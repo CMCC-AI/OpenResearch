@@ -163,6 +163,9 @@ test("a blank draft keeps the pipeline library visible while the canvas stays em
   assert.ok(text.includes("阶段分组") && text.includes("G1 · 研究范围确认") && text.includes("G4 · 交付确认"));
   // 研究交付是运行时结果出口，不再是可拖入的节点库条目。
   assert.ok(!text.includes("研究交付"));
+  // 逐项处理与事件等待已下线：节点库只剩条件分流、实验节点和人工任务三种非专家条目。
+  assert.ok(!text.includes("逐项处理") && !text.includes("事件等待"));
+  assert.ok(text.includes("条件分流") && text.includes("实验节点") && text.includes("等你完成的一项"));
   assert.ok(text.includes("从左侧把专家拖到画布上，加入第一个专家"));
   assert.ok(text.includes("专家任务"));
   // 已下线的画布连线提示不再出现。

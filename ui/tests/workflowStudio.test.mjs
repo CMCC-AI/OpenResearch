@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addAgentTask, addExperimentTask, addForeachTask, addHumanTask, addRouteTask, addWaitTask, addWorkflowFrame, connectWorkflowTasks, createBlankDraft, createLiteratureDraft, reconnectWorkflowTasks, removeWorkflowFrame, removeWorkflowTask, updateWorkflowFrame, validateWorkflowDraft } from "../src/workflow/model.ts";
+import { addAgentTask, addExperimentTask, addHumanTask, addRouteTask, addWorkflowFrame, connectWorkflowTasks, createBlankDraft, createLiteratureDraft, reconnectWorkflowTasks, removeWorkflowFrame, removeWorkflowTask, updateWorkflowFrame, validateWorkflowDraft } from "../src/workflow/model.ts";
 import { parseDestination } from "../src/workspaceState.ts";
 
 function agentsFor(draft) {
@@ -213,40 +213,7 @@ test("stage frames save, rename and enforce the cap", () => {
   assert.equal(draft.frames.length, 11);
 });
 
-// —— 逐项处理 foreach 与人工任务 human（批次二）——
-
-const loopAgent = { id: "agent-loop", name: "Lister", description: "", prompt: "", version: 1, builtIn: false, createdAt: 1, updatedAt: 1 };
-
-function foreachDraft(source) {
-  let draft = createBlankDraft();
-  draft = addAgentTask(draft, loopAgent);
-  draft.tasks[0].outputs = ["papers.md"];
-  draft = addForeachTask(draft);
-  const foreachId = draft.tasks.at(-1).id;
-  draft = connectWorkflowTasks(draft, "task-1", foreachId);
-  draft = { ...draft, tasks: draft.tasks.map((task) => task.kind === "foreach" ? { ...task, forEach: { ...task.forEach, source } } : task) };
-  return draft;
-}
-
-test("foreach nodes validate list source, item template and failure policy", () => {
-  const draft = foreachDraft("papers.md");
-  assert.deepEqual(validateWorkflowDraft(draft, agentsFor(draft)), []);
-  // 来源不是任何前置任务的产物。
-  const foreign = foreachDraft("other.md");
-  assert.ok(validateWorkflowDraft(foreign, agentsFor(foreign)).some((message) => message.includes("列表来源")));
-  // 模板缺 {item} 占位。
-  const noPlaceholder = foreachDraft("papers.md");
-  noPlaceholder.tasks.find((task) => task.kind === "foreach").forEach.itemOutput = "readings/all.md";
-  assert.ok(validateWorkflowDraft(noPlaceholder, agentsFor(noPlaceholder)).some((message) => message.includes("{item}")));
-  // 模板路径越界。
-  const escaping = foreachDraft("papers.md");
-  escaping.tasks.find((task) => task.kind === "foreach").forEach.itemOutput = "../readings/{item}.md";
-  assert.ok(validateWorkflowDraft(escaping, agentsFor(escaping)).some((message) => message.includes("相对路径")));
-  // 逐项任务不产出文件。
-  const withOutputs = foreachDraft("papers.md");
-  withOutputs.tasks.find((task) => task.kind === "foreach").outputs = ["all.md"];
-  assert.ok(validateWorkflowDraft(withOutputs, agentsFor(withOutputs)).some((message) => message.includes("不直接写产物")));
-});
+// —— 人工任务 human（批次二）——
 
 test("human nodes require exactly one output and refuse approval overlays", () => {
   let draft = createBlankDraft();
@@ -260,7 +227,7 @@ test("human nodes require exactly one output and refuse approval overlays", () =
   assert.ok(validateWorkflowDraft(withApproval, agentsFor(withApproval)).some((message) => message.includes("提交就算完成")));
 });
 
-// —— 实验节点 experiment 与事件等待 wait（批次三）——
+// —— 实验节点 experiment（批次三）——
 
 test("experiment nodes declare outputs and refuse approval overlays", () => {
   let draft = createBlankDraft();
@@ -274,17 +241,22 @@ test("experiment nodes declare outputs and refuse approval overlays", () => {
   assert.ok(validateWorkflowDraft(withApproval, agentsFor(withApproval)).some((message) => message.includes("开跑前你已经确认过一次")));
 });
 
-test("wait nodes need a safe source path and bounded timeout", () => {
+// —— 已下线的节点：逐项处理 foreach 与事件等待 wait ——
+
+test("retired nodes left in old drafts ask to be removed instead of blaming a missing expert", () => {
   let draft = createBlankDraft();
-  draft = addWaitTask(draft);
-  const wait = draft.tasks.at(-1);
-  // 新建节点还没有等待路径：保存前必须补上。
-  assert.ok(validateWorkflowDraft(draft, agentsFor(draft)).some((message) => message.includes("还没填要等哪个文件")));
-  wait.waitStep.source = "../escape.md";
-  assert.ok(validateWorkflowDraft(draft, agentsFor(draft)).some((message) => message.includes("相对路径")));
-  wait.waitStep.source = "handoff/ready.md";
-  wait.waitStep.timeoutMinutes = 25 * 60;
-  assert.ok(validateWorkflowDraft(draft, agentsFor(draft)).some((message) => message.includes("0–1440 分钟")));
-  wait.waitStep.timeoutMinutes = 240;
+  draft = addAgentTask(draft, gateAgent);
+  // 节点库和添加函数都没有这两种节点了，这里直接写入旧草稿保存时的数据形状。
+  const legacy = [
+    { id: "loop-1", role: "", brief: "逐项处理", dependsOn: ["task-1"], outputs: [], kind: "foreach", forEach: { source: "papers.md", itemOutput: "readings/{item}.md", itemBrief: "精读 {item}", onFailure: "pause" } },
+    { id: "await-1", role: "", brief: "等待结果文件", dependsOn: [], outputs: [], kind: "wait", waitStep: { source: "handoff/ready.md", timeoutMinutes: 240 } },
+  ];
+  draft = { ...draft, tasks: [...draft.tasks, ...legacy] };
+  const messages = validateWorkflowDraft(draft, agentsFor(draft));
+  assert.ok(messages.includes("「逐项处理」是已经下线的节点：把它删掉，需要的话换成专家任务。"), messages.join("\n"));
+  assert.ok(messages.includes("「等待结果文件」是已经下线的节点：把它删掉，需要的话换成专家任务。"), messages.join("\n"));
+  assert.ok(!messages.some((message) => message.includes("专家已经不在了")), messages.join("\n"));
+  // 删掉残留节点后草稿恢复可用。
+  draft = removeWorkflowTask(removeWorkflowTask(draft, "loop-1"), "await-1");
   assert.deepEqual(validateWorkflowDraft(draft, agentsFor(draft)), []);
 });

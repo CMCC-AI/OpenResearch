@@ -183,7 +183,7 @@ pub fn task_role(store: &Store, task: &crate::store::research::ResearchTask) -> 
 
 /// 专家会话实际要挂载的 MCP 服务配置：计划冻结的快照给出 id/名称，
 /// 命令与环境变量从活注册表解析；已删除或停用的服务跳过。
-/// 内置角色与逐项任务不挂载，返回空列表。
+/// 内置角色不挂载，返回空列表。
 pub fn session_mcp_servers(
     store: &Store,
     session_id: &str,
@@ -245,16 +245,10 @@ pub fn turn_context(store: &Store, session: &str) -> Result<Option<String>> {
             return Err(anyhow!("该专家任务属于旧版计划，请返回主会话"));
         }
         let task = study.task(&task_id)?;
-        // 逐项任务按契约不选专家角色（逐项简报即契约），会话上下文不能再强制解析角色。
-        let role_note = if task.spec.kind == "foreach" {
-            String::new()
-        } else {
-            format!("角色规范：\n{}\n", task_role(store, task)?)
-        };
         format!(
-            "你是独立专家，任务 {}。{}任务契约：{}",
+            "你是独立专家，任务 {}。角色规范：\n{}\n任务契约：{}",
             task_id,
-            role_note,
+            task_role(store, task)?,
             serde_json::to_string(task)?
         )
     } else {

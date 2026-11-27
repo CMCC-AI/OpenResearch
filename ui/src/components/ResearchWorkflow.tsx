@@ -160,16 +160,15 @@ export function TaskDetails({ study, task, runs, onOpenSession }: { study: Resea
   const dependencyNames = task.dependsOn.map((id) => {
     const parent = planTasks.find((entry) => entry.id === id);
     if (!parent) return id;
-    // 分流/逐项/人工/实验/等待节点没有 role，按类型兜底显示，避免空名。
-    const kindLabels: Record<string, string> = { route: "条件分流", foreach: "逐项处理", human: "人工任务", experiment: "实验节点", wait: "事件等待" };
+    // 分流/人工/实验节点没有 role，按类型兜底显示，避免空名。
+    const kindLabels: Record<string, string> = { route: "条件分流", human: "人工任务", experiment: "实验节点" };
     return parent.agent?.name ?? (expertRoles[parent.role] || kindLabels[parent.kind ?? ""] || parent.role || id);
   });
   return <section className="mt-3 rounded-lg border border-primary bg-primary-subtle p-4 text-sm" aria-label={`任务详情 ${task.id}`}>
-    <div className="flex flex-wrap justify-between gap-2"><strong>{task.agent?.name ?? expertRoles[task.role] ?? ((task.kind === "human" ? "人工任务" : task.kind === "foreach" ? "逐项处理" : task.role) || task.id)}</strong><span className="flex items-center gap-1 text-primary"><StateIcon state={status.state} />{status.label}</span></div>
+    <div className="flex flex-wrap justify-between gap-2"><strong>{task.agent?.name ?? expertRoles[task.role] ?? ((task.kind === "human" ? "人工任务" : task.role) || task.id)}</strong><span className="flex items-center gap-1 text-primary"><StateIcon state={status.state} />{status.label}</span></div>
     <p className="mt-2 whitespace-pre-wrap">{task.brief}</p>
     {dependencyNames.length > 0 && <p className="mt-2 flex items-center gap-1 text-xs text-subtext"><ArrowRight size={12} />前置：{dependencyNames.join("、")}</p>}
-    {task.kind !== "foreach" && <p className="mt-1 text-xs text-subtext">要求产物：{task.outputs.join("、")}</p>}
-    {task.kind === "foreach" && <ForEachProgress task={task} />}
+    <p className="mt-1 text-xs text-subtext">要求产物：{task.outputs.join("、")}</p>
     {task.state === "awaiting" && <HumanSubmitForm study={study} task={task} />}
     {current && task.kind === "human" && task.state === "completed" && delivered && study.status === "active" && <p className="mt-2 text-xs text-subtext">交付已确认；如需修改这一步，请在主对话让研究负责人按受影响任务修订计划（forceRerun）。</p>}
     {canReopen && <div className="mt-3 flex flex-col gap-2">
@@ -192,25 +191,6 @@ export function TaskDetails({ study, task, runs, onOpenSession }: { study: Resea
       return <p className="mt-2 text-xs text-subtext">实验运行 {runStatuses.length} 次{active ? ` · ${active} 个进行中` : ""}{cancelled}</p>;
     })()}
   </section>;
-}
-
-/** 逐项处理的迭代清单：每项显示完成状态与产物路径。 */
-function ForEachProgress({ task }: { task: ResearchTask }) {
-  const items = task.foreachItems ?? [];
-  const runsByItem = new Map((task.foreachRuns ?? []).map((run) => [run.itemId, run]));
-  if (!items.length) return null;
-  return <ul className="mt-2 flex flex-col gap-1 text-xs text-subtext" aria-label="逐项进度">
-    {items.map((item, index) => {
-      const run = runsByItem.get(item.id);
-      const label = item.title || item.id;
-      return <li key={item.id} className="flex items-center gap-1.5">
-        <span className={run?.ok ? "text-accent-green" : run && !run.ok ? "text-accent-red" : ""}>{run ? (run.ok ? "✓" : "✕") : "·"}</span>
-        <span className="min-w-0 truncate">{index + 1}. {label}</span>
-        {run?.artifact && <span className="min-w-0 truncate font-mono">{run.artifact.path}</span>}
-        {run && !run.ok && <span className="min-w-0 truncate text-accent-red">{run.summary ?? "执行失败"}</span>}
-      </li>;
-    })}
-  </ul>;
 }
 
 /** 人工任务的提交框：用户的文字直接写入任务产物并推进流程。 */

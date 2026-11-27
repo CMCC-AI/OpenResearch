@@ -209,25 +209,23 @@ test("parsePartialTasks yields only complete task objects and tolerates truncati
 
 test("parsePartialTasks keeps control nodes so they preview with their own shape", () => {
   const text = `{"tasks":[
-    {"id":"read","kind":"foreach","brief":"逐篇精读","dependsOn":["scan"],
-     "forEach":{"source":"scan/papers.md","itemBrief":"精读 {item}","itemOutput":"read/{item}.md"}},
-    {"id":"pick","kind":"human","brief":"挑复现目标","dependsOn":["read"],"outputs":["pick/choice.md"]},
+    {"id":"pick","kind":"human","brief":"挑复现目标","dependsOn":["scan"],"outputs":["pick/choice.md"]},
     {"id":"fork","kind":"route","brief":"结果分流","dependsOn":["run"],
      "route":{"on":"verdict","source":"run/out.md","verdictIs":"pass"}},
     {"id":"ok","role":"as-writer","brief":"成功","dependsOn":["fork"],"branch":"then","outputs":["ok/r.md"]},
-    {"id":"broken","brief":"既没有角色也没有节点类型"}
+    {"id":"broken","brief":"既没有角色也没有节点类型"},
+    {"id":"retired","kind":"foreach","brief":"逐篇精读","dependsOn":["scan"]}
   ]}`;
   const tasks = parsePartialTasks(text);
-  assert.deepEqual(tasks.map(item => item.id), ["read", "pick", "fork", "ok"]);
+  // 已下线的节点类型不再被当成控制节点；后端会拒绝含它的整份生成稿。
+  assert.deepEqual(tasks.map(item => item.id), ["pick", "fork", "ok"]);
   // 控制节点没有专家角色，但要保留 kind 与各自的配置供画布预览。
   assert.deepEqual(tasks[0].role, "");
-  assert.equal(tasks[0].kind, "foreach");
-  assert.equal(tasks[0].forEach.source, "scan/papers.md");
-  assert.equal(tasks[1].kind, "human");
-  assert.equal(tasks[2].kind, "route");
-  assert.equal(tasks[2].route.source, "run/out.md");
+  assert.equal(tasks[0].kind, "human");
+  assert.equal(tasks[1].kind, "route");
+  assert.equal(tasks[1].route.source, "run/out.md");
   // 专家任务的分支标记也要带出来，画布才画得出「成立」边。
-  assert.equal(tasks[3].routeBranch, "then");
+  assert.equal(tasks[2].routeBranch, "then");
 });
 
 // ---- AI 排流程：库页不再放入口 ----

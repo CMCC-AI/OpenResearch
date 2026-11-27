@@ -244,8 +244,6 @@ impl Store {
                         || prev.spec.route != spec.route
                         || prev.spec.route_branch != spec.route_branch
                         || prev.spec.wait_for != spec.wait_for
-                        || prev.spec.for_each != spec.for_each
-                        || prev.spec.wait_step != spec.wait_step
                         || !same_agent(prev, &spec.role, &agents)
                     {
                         continue;
@@ -361,8 +359,6 @@ impl Store {
                         || prev.spec.route != spec.route
                         || prev.spec.route_branch != spec.route_branch
                         || prev.spec.wait_for != spec.wait_for
-                        || prev.spec.for_each != spec.for_each
-                        || prev.spec.wait_step != spec.wait_step
                         || !same_agent(prev, &spec.role, &agents)
                         || !spec.depends_on.iter().all(|d| inherited_ids.contains(d))
                     {
@@ -430,9 +426,6 @@ impl Store {
                             rework_count: prev.rework_count,
                             rework_feedback: prev.rework_feedback.clone(),
                             route_decision: prev.route_decision.clone(),
-                            foreach_items: prev.foreach_items.clone(),
-                            foreach_runs: prev.foreach_runs.clone(),
-                            wait_started_at: None,
                         });
                         continue;
                     }
@@ -459,9 +452,6 @@ impl Store {
                     rework_count: 0,
                     rework_feedback: None,
                     route_decision: None,
-                    foreach_items: None,
-                    foreach_runs: vec![],
-                    wait_started_at: None,
                 });
             }
             study.delivery_error = None;

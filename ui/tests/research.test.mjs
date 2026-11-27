@@ -307,16 +307,12 @@ test("skipped tasks and route decisions read as plain-language statuses", () => 
   assert.deepEqual(researchProgress({ plans: [{ version: 1, tasks: [{ state: "completed" }, { state: "skipped" }, { state: "pending" }] }] }), { completed: 2, total: 3 });
 });
 
-test("awaiting human tasks and foreach progress read as plain-language statuses", () => {
+test("awaiting human tasks read as plain-language statuses", () => {
   const human = { ...task("confirm", "", [], "awaiting"), kind: "human", brief: "给出评价标准" };
   const status = researchTaskStatus(study([human]), human);
   assert.equal(status.state, "blocked");
   assert.match(status.label, /等你完成/);
   assert.match(status.label, /评价标准/);
-  const foreach = { ...task("readings", "", [], "running"), kind: "foreach", foreachItems: [{ id: "a" }, { id: "b" }], foreachRuns: [{ itemId: "a", ok: true }] };
-  const foreachStatus = researchTaskStatus(study([foreach]), foreach);
-  assert.equal(foreachStatus.state, "running");
-  assert.match(foreachStatus.label, /第 2\/2 项/);
   // 总览提示等研究负责人完成的人工任务。
   const value = study([human, { ...task("next", "as-research-synthesizer", ["confirm"]) }], [gate("G1", "approved")]);
   assert.match(researchAttention(value), /等你完成/);

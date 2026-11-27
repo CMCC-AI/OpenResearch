@@ -21,12 +21,12 @@ use super::draft_support::{
 use super::harness::{OneShot, OneShotQuality, OneShotSink};
 use crate::error::{anyhow, Result};
 use crate::store::research::{
-    validate_plan_with_roles, validate_route_rules, ForEachSpec, PlanInput, RouteSpec, TaskSpec,
+    validate_plan_with_roles, validate_route_rules, PlanInput, RouteSpec, TaskSpec,
 };
 use crate::store::Store;
 
 /// 生成上限比校验上限（40）紧：小模型节点越多质量越差，超出的直接拒绝。
-/// 控制节点（人工/逐项/分流）也占名额。
+/// 控制节点（人工/分流）也占名额。
 const MAX_TASKS: usize = 14;
 /// 自动绑定输入的条数上限：超过就把最靠前的几条留给专家按需自查。
 const MAX_INPUTS: usize = 8;
@@ -129,14 +129,6 @@ fn generation_prompt(intent: &str, locale: &str, agents: &[Pick]) -> String {
          \"as-independent-reviewer\"; \"as-research-package-curator\" must come after \
          \"as-quality-citation-auditor\" (directly or transitively).\n\n\
          CONTROL NODES — use one only when the pattern clearly applies:\n\
-         - A step reads a list of 5-20 similar items and repeats the same work per item (for \
-         example reading every shortlisted paper): emit ONE node with \"kind\":\"foreach\" \
-         instead of one expert reading them all. No \"role\", no \"outputs\", but a short \
-         \"brief\" as the node name. Add \
-         \"forEach\":{{\"source\":\"<the list artifact, an output of the direct prerequisite>\",\
-         \"itemBrief\":\"2-4 sentences with {{item}} for the current item\",\
-         \"itemOutput\":\"<id>/{{item}}.md\"}}. The runtime asks the upstream task to write the \
-         \"<source>.items.json\" list automatically. At most one such node.\n\
          - A decision only the researcher can make (which papers to reproduce, which scheme to \
          adopt) and the rest of the flow depends on it: emit \"kind\":\"human\" with no \
          \"role\", a short \"brief\" and exactly one \"outputs\" path. Put it right BEFORE the \
@@ -184,23 +176,13 @@ struct RawTask {
     /// 产出它的任务会被自动补成直接前置：只有直接前置的产物才能绑定为任务输入。
     reads: Vec<String>,
     outputs: Vec<String>,
-    /// 空或 "agent" 为专家任务；"human" / "foreach" / "route" 为控制节点。
+    /// 空或 "agent" 为专家任务；"human" / "route" 为控制节点。
     kind: String,
     /// 分流节点的子任务标记："then" 或 "else"。
     branch: String,
     /// 专家任务完成后停一次等主理人确认。
     approve: bool,
-    for_each: Option<RawForEach>,
     route: Option<RawRoute>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-struct RawForEach {
-    source: String,
-    item_output: String,
-    item_brief: String,
-    on_failure: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -289,8 +271,8 @@ fn parse_draft(raw: &str, agents: &[Pick]) -> Result<(String, Vec<TaskSpec>)> {
             route: None,
             route_branch: String::new(),
             wait_for: String::new(),
-            for_each: None,
-            wait_step: None,
+            retired_for_each: None,
+            retired_wait_step: None,
         };
         match kind.as_str() {
             "" | "agent" => {
@@ -337,38 +319,6 @@ fn parse_draft(raw: &str, agents: &[Pick]) -> Result<(String, Vec<TaskSpec>)> {
                     });
                 spec.outputs = vec![output];
             }
-            "foreach" => {
-                // 逐项任务不选专家、不声明产物：清单来源与产物模板由系统补齐。
-                // 节点名（brief）模型常只写逐项简报，缺省用固定名，画布上仍可辨认。
-                spec.kind = "foreach".into();
-                if spec.brief.is_empty() {
-                    spec.brief = "逐项处理".into();
-                }
-                let raw_for_each = raw_task.for_each.clone().unwrap_or_default();
-                let item_brief = clip(raw_for_each.item_brief.trim(), BRIEF_CHARS);
-                let item_brief = if item_brief.is_empty() {
-                    if brief.is_empty() {
-                        "完成本项：{item}".to_string()
-                    } else {
-                        format!("{brief}（本次处理：{{item}}）")
-                    }
-                } else {
-                    item_brief
-                };
-                let item_output = safe_relative(&raw_for_each.item_output)
-                    .filter(|path| path.contains("{item}"))
-                    .unwrap_or_else(|| format!("{id}/{{item}}.md"));
-                spec.for_each = Some(ForEachSpec {
-                    source: String::new(),
-                    item_output,
-                    item_brief,
-                    on_failure: if raw_for_each.on_failure.trim() == "skip" {
-                        "skip".into()
-                    } else {
-                        "pause".into()
-                    },
-                });
-            }
             "route" => {
                 // 分流节点不选专家、不产出文件：条件来源与把关由系统补齐。
                 spec.kind = "route".into();
@@ -389,14 +339,14 @@ fn parse_draft(raw: &str, agents: &[Pick]) -> Result<(String, Vec<TaskSpec>)> {
             }
             other => {
                 return Err(anyhow!(
-                    "任务「{id}」用了暂不支持自动生成的节点类型「{other}」；复现实验和事件等待请在画布上手动添加"
+                    "任务「{id}」用了暂不支持自动生成的节点类型「{other}」；复现实验请在画布上手动添加"
                 ));
             }
         }
         tasks.push(spec);
     }
 
-    // 控制节点的清单/结论来源若指向某个任务的产物，就把产出它的任务补成直接前置。
+    // 分流节点的结论来源若指向某个任务的产物，就把产出它的任务补成直接前置。
     // 专家任务的 reads 同理：说明里点名要读的文件，产出它的任务必须是直接前置，
     // 否则运行时不会把文件绑定成输入（间接祖先只保证顺序，不转交文件）。
     let owner_of_output: HashMap<String, usize> = tasks
@@ -412,18 +362,14 @@ fn parse_draft(raw: &str, agents: &[Pick]) -> Result<(String, Vec<TaskSpec>)> {
         .tasks
         .iter()
         .map(|raw_task| {
-            let source = match raw_task.kind.trim().to_ascii_lowercase().as_str() {
-                "foreach" => raw_task
-                    .for_each
-                    .as_ref()
-                    .map(|spec| spec.source.trim())
-                    .unwrap_or(""),
-                "route" => raw_task
+            let source = if raw_task.kind.trim().eq_ignore_ascii_case("route") {
+                raw_task
                     .route
                     .as_ref()
                     .map(|spec| spec.source.trim())
-                    .unwrap_or(""),
-                _ => "",
+                    .unwrap_or("")
+            } else {
+                ""
             };
             if source.is_empty() {
                 None
@@ -497,7 +443,7 @@ fn parse_draft(raw: &str, agents: &[Pick]) -> Result<(String, Vec<TaskSpec>)> {
                 deps[index].push(target);
             }
         }
-        // 清单/结论来源不在前置里时补上，随后统一破环。
+        // 结论来源不在前置里时补上，随后统一破环。
         if let Some(owner) = source_owner[index] {
             if owner != index && !deps[index].contains(&owner) {
                 deps[index].push(owner);
@@ -522,60 +468,44 @@ fn parse_draft(raw: &str, agents: &[Pick]) -> Result<(String, Vec<TaskSpec>)> {
         }
     }
 
-    // 补齐控制节点的来源：显式指定的优先，否则取第一个产出了文件的直接前置。
-    // 分流的结论来源必须是专家任务，才能读它旁边的 verdict 文件。
+    // 补齐分流节点的结论来源：显式指定的优先，否则取第一个产出了文件的直接前置。
+    // 结论来源必须是专家任务，才能读它旁边的 verdict 文件。
     let mut failure_route_ids: HashSet<String> = HashSet::new();
     for index in 0..tasks.len() {
-        let is_foreach = tasks[index].kind == "foreach";
-        let is_route = tasks[index].kind == "route";
-        if !is_foreach && !is_route {
+        if tasks[index].kind != "route" {
             continue;
         }
-        let requested = if is_foreach {
-            raw.tasks[index]
-                .for_each
-                .as_ref()
-                .map(|spec| spec.source.trim())
-                .unwrap_or("")
-        } else {
-            raw.tasks[index]
-                .route
-                .as_ref()
-                .map(|spec| spec.source.trim())
-                .unwrap_or("")
-        };
-        let Some(source) = resolve_control_source(&tasks, index, requested, is_route) else {
+        let requested = raw.tasks[index]
+            .route
+            .as_ref()
+            .map(|spec| spec.source.trim())
+            .unwrap_or("");
+        let Some(source) = resolve_control_source(&tasks, index, requested) else {
             return Err(anyhow!(
-                "节点「{}」缺少可用的来源：从产出清单或结论的上游连一条线进来；请重试或手动调整",
+                "节点「{}」缺少可用的来源：从产出结论的上游连一条线进来；请重试或手动调整",
                 tasks[index].id
             ));
         };
-        if is_foreach {
-            if let Some(spec) = tasks[index].for_each.as_mut() {
-                spec.source = source;
+        let owner = tasks
+            .iter()
+            .position(|task| task.outputs.iter().any(|output| output == &source));
+        let owner_is_experiment =
+            owner.is_some_and(|owner| tasks[owner].role == ROLE_EXPERIMENT_OPERATOR);
+        let route_id = tasks[index].id.clone();
+        if let Some(spec) = tasks[index].route.as_mut() {
+            if owner_is_experiment {
+                // 实验执行任务不支持结论把关；“跑成功/跑失败”本身就是可判定的谓词。
+                spec.on = "failure".into();
+                spec.source.clear();
+                spec.verdict_is.clear();
+                failure_route_ids.insert(route_id);
+            } else {
+                spec.source = source.clone();
             }
-        } else {
-            let owner = tasks
-                .iter()
-                .position(|task| task.outputs.iter().any(|output| output == &source));
-            let owner_is_experiment =
-                owner.is_some_and(|owner| tasks[owner].role == ROLE_EXPERIMENT_OPERATOR);
-            let route_id = tasks[index].id.clone();
-            if let Some(spec) = tasks[index].route.as_mut() {
-                if owner_is_experiment {
-                    // 实验执行任务不支持结论把关；“跑成功/跑失败”本身就是可判定的谓词。
-                    spec.on = "failure".into();
-                    spec.source.clear();
-                    spec.verdict_is.clear();
-                    failure_route_ids.insert(route_id);
-                } else {
-                    spec.source = source.clone();
-                }
-            }
-            if !owner_is_experiment {
-                if let Some(owner) = owner {
-                    tasks[owner].gate_downstream = true;
-                }
+        }
+        if !owner_is_experiment {
+            if let Some(owner) = owner {
+                tasks[owner].gate_downstream = true;
             }
         }
     }
@@ -697,7 +627,7 @@ fn parse_draft(raw: &str, agents: &[Pick]) -> Result<(String, Vec<TaskSpec>)> {
     }
 
     // 输入绑定由系统补齐：直接前置产出的文件全部登记，派发时注入并核对哈希。
-    // 控制节点保持 inputs 为空（分流/逐项由自身契约携带来源）。
+    // 分流节点保持 inputs 为空（结论来源由自身契约携带）。
     let dep_outputs: HashMap<String, Vec<String>> = tasks
         .iter()
         .map(|task| (task.id.clone(), task.outputs.clone()))
@@ -757,17 +687,11 @@ fn parse_draft(raw: &str, agents: &[Pick]) -> Result<(String, Vec<TaskSpec>)> {
     Ok((name, tasks))
 }
 
-/// 控制节点的来源解析：显式指定的产物必须来自直接前置；否则取第一个有产物的前置。
-/// `agent_only` 用于分流——结论文件只能由专家任务产出。
-fn resolve_control_source(
-    tasks: &[TaskSpec],
-    index: usize,
-    requested: &str,
-    agent_only: bool,
-) -> Option<String> {
-    let candidate = |task: &TaskSpec| {
-        !task.outputs.is_empty() && (!agent_only || matches!(task.kind.as_str(), "" | "agent"))
-    };
+/// 分流节点的结论来源：显式指定的产物必须来自直接前置的专家任务；否则取第一个有产出的直接前置专家任务。
+/// 只认专家任务，因为结论文件只能由专家任务产出。
+fn resolve_control_source(tasks: &[TaskSpec], index: usize, requested: &str) -> Option<String> {
+    let candidate =
+        |task: &TaskSpec| !task.outputs.is_empty() && matches!(task.kind.as_str(), "" | "agent");
     if !requested.is_empty() {
         let owned_by_dependency = tasks[index].depends_on.iter().any(|dep| {
             tasks.iter().any(|task| {
@@ -1149,19 +1073,18 @@ mod tests {
         assert!(prompt.contains("as-literature-researcher"));
         assert!(prompt.contains("as-independent-reviewer"));
         assert!(prompt.contains("acyclic"));
-        assert!(prompt.contains("foreach"));
+        // 逐项处理节点已下线：提示词不能再把它教给模型。
+        assert!(!prompt.contains("foreach"));
         assert!(prompt.contains("kind"));
         assert!(prompt.contains("\"reads\""));
     }
 
-    /// 一张包含逐项、人工、分流和审查链的生成稿：机械契约（来源、模板、分支标记、
-    /// 把关、输入绑定）都应该由代码补齐，模型只写语义。
+    /// 一张包含人工、分流和审查链的生成稿：机械契约（来源、分支标记、把关、
+    /// 输入绑定）都应该由代码补齐，模型只写语义。
     fn control_fixture() -> &'static str {
         r#"{"name":"复现流程","tasks":[
             {"id":"scan","role":"as-literature-researcher","brief":"梳理候选论文","outputs":["scan/papers.md"]},
-            {"id":"read","kind":"foreach","brief":"逐篇精读","dependsOn":["scan"],
-             "forEach":{"source":"scan/papers.md","itemBrief":"精读 {item} 并写证据卡","itemOutput":"read/{item}.md"}},
-            {"id":"pick","kind":"human","brief":"挑选要复现的 1-3 篇","dependsOn":["read"]},
+            {"id":"pick","kind":"human","brief":"挑选要复现的 1-3 篇","dependsOn":["scan"]},
             {"id":"run","role":"as-research-synthesizer","brief":"执行复现","dependsOn":["pick"],"outputs":["run/result.md"],"approve":true},
             {"id":"fork","kind":"route","brief":"复现结果分流","dependsOn":["run"],"route":{"verdictIs":"pass"}},
             {"id":"ok","role":"as-research-synthesizer","brief":"结果对比","dependsOn":["fork"],"branch":"then","outputs":["ok/report.md"]},
@@ -1176,16 +1099,6 @@ mod tests {
     fn control_nodes_are_synthesized_and_hardened() {
         let (_, tasks) = parse_draft(control_fixture(), &agents()).unwrap();
         let task = |id: &str| tasks.iter().find(|task| task.id == id).unwrap();
-
-        // 逐项：不选专家、不声明产物；来源与模板落位。
-        let read = task("read");
-        assert_eq!(read.kind, "foreach");
-        assert!(read.role.is_empty());
-        assert!(read.outputs.is_empty());
-        let for_each = read.for_each.as_ref().unwrap();
-        assert_eq!(for_each.source, "scan/papers.md");
-        assert_eq!(for_each.item_output, "read/{item}.md");
-        assert_eq!(for_each.item_brief, "精读 {item} 并写证据卡");
 
         // 人工：缺省产物路径；不选专家。
         let pick = task("pick");
@@ -1216,7 +1129,6 @@ mod tests {
 
         // 输入绑定：专家任务绑定直接前置产物；控制节点不绑定。
         assert!(task("scan").inputs.is_empty());
-        assert!(read.inputs.is_empty());
         assert!(pick.inputs.is_empty());
         assert_eq!(task("run").inputs, vec!["pick/decision.md"]);
         assert!(fork.inputs.is_empty());
@@ -1310,16 +1222,32 @@ mod tests {
 
     #[test]
     fn missing_control_brief_falls_back_to_a_node_name() {
+        // 分流的两条分支都必须是专家任务（人工任务不能挂在分支上）；
+        // 被分流读取结论的任务会自动开启结论把关，所以它前面还要有一步。
         let raw = r#"{"name":"n","tasks":[
-            {"id":"scan","role":"as-literature-researcher","brief":"检索","outputs":["scan/papers.md"]},
-            {"id":"read","kind":"foreach","dependsOn":["scan"],
-             "forEach":{"source":"scan/papers.md","itemBrief":"精读 {item}","itemOutput":"read/{item}.md"}}
+            {"id":"plan","role":"as-research-synthesizer","brief":"定策略","outputs":["plan/strategy.md"]},
+            {"id":"scan","role":"as-literature-researcher","brief":"检索","dependsOn":["plan"],"outputs":["scan/papers.md"]},
+            {"id":"fork","kind":"route","dependsOn":["scan"]},
+            {"id":"read","role":"as-research-synthesizer","brief":"深读","dependsOn":["fork"],"branch":"then","outputs":["read/cards.md"]},
+            {"id":"skim","role":"as-research-synthesizer","brief":"略读","dependsOn":["fork"],"branch":"else","outputs":["skim/notes.md"]}
         ]}"#;
         let (_, tasks) = parse_draft(raw, &agents()).unwrap();
-        assert_eq!(tasks[1].brief, "逐项处理");
-        assert_eq!(
-            tasks[1].for_each.as_ref().unwrap().item_brief,
-            "精读 {item}"
-        );
+        assert_eq!(tasks[2].brief, "条件分流");
+    }
+
+    #[test]
+    fn retired_node_kinds_are_rejected_instead_of_becoming_expert_tasks() {
+        // 提示词不再教这两种节点；模型若凭习惯写了，整稿拒绝并说明原因，不能悄悄降级成专家任务。
+        for kind in ["foreach", "wait"] {
+            let raw = format!(
+                r#"{{"name":"n","tasks":[
+                    {{"id":"scan","role":"as-literature-researcher","brief":"检索","outputs":["scan/papers.md"]}},
+                    {{"id":"loop","kind":"{kind}","dependsOn":["scan"]}}
+                ]}}"#
+            );
+            let error = parse_draft(&raw, &agents()).unwrap_err().to_string();
+            assert!(error.contains("暂不支持自动生成"), "{kind}: {error}");
+            assert!(error.contains(&format!("「{kind}」")), "{kind}: {error}");
+        }
     }
 }

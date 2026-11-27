@@ -175,10 +175,8 @@ pub fn plan_summary(workflow: &str, objective: &str, tasks: &[TaskSpec]) -> Stri
     let rework: u32 = tasks.iter().map(|t| t.max_rework).sum();
     let routes = tasks.iter().filter(|t| t.kind == ROUTE_KIND).count();
     let joins = tasks.iter().filter(|t| t.wait_for == "any").count();
-    let foreach = tasks.iter().filter(|t| t.kind == "foreach").count();
     let humans = tasks.iter().filter(|t| t.kind == "human").count();
     let experiments = tasks.iter().filter(|t| t.kind == "experiment").count();
-    let waits = tasks.iter().filter(|t| t.kind == "wait").count();
     let mut controls = Vec::new();
     if approvals > 0 {
         controls.push(format!("{approvals} 项完成后需你确认"));
@@ -195,17 +193,11 @@ pub fn plan_summary(workflow: &str, objective: &str, tasks: &[TaskSpec]) -> Stri
     if joins > 0 {
         controls.push(format!("{joins} 项按任一完成汇合"));
     }
-    if foreach > 0 {
-        controls.push(format!("包含 {foreach} 个逐项处理"));
-    }
     if humans > 0 {
         controls.push(format!("{humans} 项等你完成"));
     }
     if experiments > 0 {
         controls.push(format!("{experiments} 个实验节点（G2/G3 批准后自动运行）"));
-    }
-    if waits > 0 {
-        controls.push(format!("{waits} 个事件等待"));
     }
     let controls = if controls.is_empty() {
         String::new()
@@ -316,8 +308,8 @@ mod tests {
             route: None,
             route_branch: String::new(),
             wait_for: String::new(),
-            for_each: None,
-            wait_step: None,
+            retired_for_each: None,
+            retired_wait_step: None,
         }
     }
 
@@ -433,7 +425,7 @@ mod tests {
         assert_eq!(first, second);
         assert!(first.contains("包含 1 个条件分流"));
         assert!(first.contains("1 项按任一完成汇合"));
-        // 逐项与人工任务同样计入摘要，配置变化会生成新版本重新确认 G1。
+        // 人工任务同样计入摘要，配置变化会生成新版本重新确认 G1。
         let mut with_steps = tasks.clone();
         with_steps[2].kind = "human".into();
         assert!(plan_summary("custom", "综述目标", &with_steps).contains("1 项等你完成"));

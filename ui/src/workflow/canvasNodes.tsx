@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Handle, NodeResizeControl, Position, type Node, type NodeProps } from "@xyflow/react";
-import { Bot, FileText, FlaskConical, Hourglass, ListOrdered, RefreshCw, ShieldCheck, Split, Trash2, UserRound } from "lucide-react";
+import { Bot, FileText, FlaskConical, RefreshCw, ShieldCheck, Split, Trash2, UserRound } from "lucide-react";
 import { workflowTone, type WorkflowState } from "../research";
 import type { SystemNode } from "./SystemNode";
 
@@ -21,7 +21,7 @@ export type AgentNodeData = {
 };
 export type AgentNode = Node<AgentNodeData, "agent">;
 
-// 任务节点统一外壳：六类卡片共用同一套边框、宽度、选中态与头部/页脚解剖，
+// 任务节点统一外壳：四类卡片共用同一套边框、宽度、选中态与头部/页脚解剖，
 // 节点身份由图标与配色区分，正文与页脚内容由各类节点填入。
 function TaskNodeCard({ selected, icon, accent, title, taskId, onDelete, state, children, footer }: {
   selected: boolean;
@@ -53,9 +53,9 @@ function TaskNodeCard({ selected, icon, accent, title, taskId, onDelete, state, 
 }
 
 // 页脚元信息行：与专家卡片同一套「产物 + 前置」解剖。
-function TaskNodeMeta({ output, dependencyCount }: { output?: ReactNode; dependencyCount: number }) {
+function TaskNodeMeta({ output, dependencyCount }: { output: ReactNode; dependencyCount: number }) {
   return <div className="flex items-center gap-3">
-    {output && <span className="flex min-w-0 items-center gap-1">{output}</span>}
+    <span className="flex min-w-0 items-center gap-1">{output}</span>
     <span className="shrink-0">{dependencyCount ? `前置 ${dependencyCount} 项` : "无前置"}</span>
   </div>;
 }
@@ -126,33 +126,6 @@ export function FrameNodeCard({ data, selected }: NodeProps<FrameNode>) {
   </div>;
 }
 
-// 逐项处理节点：引擎按上游清单串行逐项派发，全部完成后放行下游。
-export type ForeachNodeData = {
-  taskId: string;
-  brief: string;
-  condition: string;
-  itemOutput: string;
-  dependencyCount: number;
-  state?: WorkflowState;
-  onDelete?: () => void;
-};
-export type ForeachNode = Node<ForeachNodeData, "foreach">;
-
-export function ForeachNodeCard({ data, selected }: NodeProps<ForeachNode>) {
-  return <TaskNodeCard
-    selected={selected}
-    icon={<ListOrdered size={15} />}
-    accent="bg-primary/10 text-primary"
-    title={data.brief || "逐项处理"}
-    taskId={data.taskId}
-    onDelete={data.onDelete}
-    state={data.state}
-    footer={<TaskNodeMeta output={<><FileText size={12} aria-hidden="true" /><span className="truncate font-mono">{data.itemOutput || "逐项产物"}</span></>} dependencyCount={data.dependencyCount} />}
-  >
-    <p className="mb-2 line-clamp-2 px-3 text-xs leading-4 text-subtext">{data.condition}</p>
-  </TaskNodeCard>;
-}
-
 // 人工任务节点：用户在研究面板亲自提交产出后流程继续。
 export type HumanNodeData = {
   taskId: string;
@@ -205,31 +178,5 @@ export function ExperimentNodeCard({ data, selected }: NodeProps<ExperimentNode>
   </TaskNodeCard>;
 }
 
-// 事件等待节点：等研究目录下路径出现，超时转失败等待研究负责人。
-export type WaitNodeData = {
-  taskId: string;
-  brief: string;
-  condition: string;
-  dependencyCount: number;
-  state?: WorkflowState;
-  onDelete?: () => void;
-};
-export type WaitNode = Node<WaitNodeData, "wait">;
-
-export function WaitNodeCard({ data, selected }: NodeProps<WaitNode>) {
-  return <TaskNodeCard
-    selected={selected}
-    icon={<Hourglass size={15} />}
-    accent="bg-primary/10 text-primary"
-    title={data.brief || "事件等待"}
-    taskId={data.taskId}
-    onDelete={data.onDelete}
-    state={data.state}
-    footer={<TaskNodeMeta dependencyCount={data.dependencyCount} />}
-  >
-    <p className="mb-2 line-clamp-2 px-3 text-xs leading-4 text-subtext">{data.condition}</p>
-  </TaskNodeCard>;
-}
-
-// 编辑画布与运行视图（工作流侧栏）共用同一套节点类型：同一卡片既画草稿也画执行状态。
-export type WorkflowCanvasNode = AgentNode | SystemNode | RouteNode | FrameNode | ForeachNode | HumanNode | ExperimentNode | WaitNode;
+// 编辑画布与运行视图（工作流侧栏）共用同一份节点类型：同一卡片既画草稿也画执行状态。
+export type WorkflowCanvasNode = AgentNode | SystemNode | RouteNode | FrameNode | HumanNode | ExperimentNode;

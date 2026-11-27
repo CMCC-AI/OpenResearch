@@ -102,7 +102,7 @@ export function ResearchPanel({ sessionId, onStartWorkflow, disabled, onOpenSess
 
 function GateCard({ decision, taskNames, deliveryGateName, disabled, onDecide, readOnly = false }: { readOnly?: boolean; decision: ResearchDecision; taskNames: Map<string, string>; deliveryGateName: string; disabled: boolean; onDecide: (approved: boolean, reason: string) => Promise<void> }) {
   const [reason, setReason] = useState("");
-  const scopeKindNames: Record<string, string> = { human: "人工任务", route: "条件分流", foreach: "逐项处理", experiment: "实验执行", wait: "等待事件" };
+  const scopeKindNames: Record<string, string> = { human: "人工任务", route: "条件分流", experiment: "实验执行" };
   let scope: {
     summary?: string; command?: string;
     options?: { backend?: string; flavor?: string; host?: string; timeout?: string };

@@ -13,7 +13,7 @@ import { Button } from "../components/ui";
 import { LocateCurrent } from "../components/ResearchTeamDag";
 import { TaskDetails } from "../components/ResearchWorkflow";
 import { buildWorkflowGraph, systemNodeForStudy, systemNodeIds } from "./graph";
-import { foreachConditionText, routeConditionText, waitConditionText } from "./canvasText";
+import { routeConditionText } from "./canvasText";
 import { workflowNodeTypes } from "./canvasNodeTypes";
 import type { WorkflowCanvasNode } from "./canvasNodes";
 import { ROUTE_ELSE, ROUTE_THEN, type WorkflowTask } from "./model";
@@ -52,7 +52,7 @@ export function WorkflowPane({ sessionId, onOpenSession, onOpenStudio }: {
   const [selected, setSelected] = useState<string | null>(null);
 
   const agentNames = useMemo(() => new Map((agentsQuery.data ?? []).map((agent) => [agent.id, agent.name])), [agentsQuery.data]);
-  // 分流条件、逐项与等待定义只存在于草稿；计划任务只保留分支标记等执行字段，说明文案优先读草稿定义。
+  // 分流条件只存在于草稿；计划任务只保留分支标记等执行字段，说明文案优先读草稿定义。
   const definitions = useMemo(() => new Map((draft?.tasks ?? []).map((task) => [task.id, task])), [draft]);
   const definitionOf = (task: ResearchTask): WorkflowTask => definitions.get(task.id) ?? task;
 
@@ -101,9 +101,7 @@ export function WorkflowPane({ sessionId, onOpenSession, onOpenStudio }: {
             .join("、");
           return { ...common, type: "route", ariaLabel: `条件分流 ${ariaLabel}`, data: { taskId: task.id, brief: task.brief, condition: routeConditionText(definitionOf(task)), thenTargets: names(ROUTE_THEN), elseTargets: names(ROUTE_ELSE), state } };
         }
-        if (task.kind === "foreach") return { ...common, type: "foreach", ariaLabel: `逐项处理 ${ariaLabel}`, data: { taskId: task.id, brief: task.brief, condition: foreachConditionText(definitionOf(task)), itemOutput: task.forEach?.itemOutput ?? "", dependencyCount: task.dependsOn.length, state } };
         if (task.kind === "experiment") return { ...common, type: "experiment", ariaLabel: `实验节点 ${ariaLabel}`, data: { taskId: task.id, brief: task.brief, outputCount: task.state === "completed" ? task.artifacts.length : task.outputs.length, dependencyCount: task.dependsOn.length, state } };
-        if (task.kind === "wait") return { ...common, type: "wait", ariaLabel: `事件等待 ${ariaLabel}`, data: { taskId: task.id, brief: task.brief, condition: waitConditionText(definitionOf(task)), dependencyCount: task.dependsOn.length, state } };
         if (task.kind === "human") return { ...common, type: "human", ariaLabel: `人工任务 ${ariaLabel}`, data: { taskId: task.id, brief: task.brief, output: task.outputs[0] ?? "产物", dependencyCount: task.dependsOn.length, state } };
         return { ...common, type: "agent", ariaLabel: `专家任务 ${ariaLabel}`, data: { taskId: task.id, roleName: task.agent?.name ?? agentNames.get(task.role) ?? task.role, brief: task.brief, outputCount: task.state === "completed" ? task.artifacts.length : task.outputs.length, dependencyCount: task.dependsOn.length, requiresApproval: !!task.requiresApproval, gateDownstream: !!task.gateDownstream, maxRework: task.maxRework ?? 0, state } };
       }),

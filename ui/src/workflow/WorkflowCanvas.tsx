@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Background, Controls, MarkerType, ReactFlow, type Connection, type Edge, type EdgeChange, type NodeChange, type ReactFlowInstance } from "@xyflow/react";
-import { FlaskConical, Frame, GripVertical, Hourglass, Info, ListOrdered, Plus, ShieldCheck, Split, Trash2, UserRound } from "lucide-react";
+import { FlaskConical, Frame, GripVertical, Info, Plus, ShieldCheck, Split, Trash2, UserRound } from "lucide-react";
 import { Button, Tooltip } from "../components/ui";
 import { SwitchIndicator } from "../components/ui/Switch";
-import { addAgentTask, addExperimentTask, addForeachTask, addHumanTask, addRouteTask, addWaitTask, addWorkflowFrame, connectWorkflowTasks, reconnectWorkflowTasks, removeWorkflowFrame, removeWorkflowTask, updateWorkflowFrame, MAX_REWORK, ROUTE_ELSE, ROUTE_THEN, type FlowPoint, type WorkflowAgent, type WorkflowDraftInput, type WorkflowFrame, type WorkflowTask } from "./model";
+import { addAgentTask, addExperimentTask, addHumanTask, addRouteTask, addWorkflowFrame, connectWorkflowTasks, reconnectWorkflowTasks, removeWorkflowFrame, removeWorkflowTask, updateWorkflowFrame, MAX_REWORK, ROUTE_ELSE, ROUTE_THEN, type FlowPoint, type WorkflowAgent, type WorkflowDraftInput, type WorkflowFrame, type WorkflowTask } from "./model";
 import { approvalNodeId, buildWorkflowGraph, fixedSystemData, systemNodeIds } from "./graph";
 import type { SystemNode } from "./SystemNode";
-import { AGENT_MIME, EXPERIMENT_MIME, FOREACH_MIME, HUMAN_MIME, ROUTE_MIME, SYSTEM_MIME, WAIT_MIME, foreachConditionText, routeConditionText, waitConditionText } from "./canvasText";
-import type { AgentNode, ExperimentNode, ForeachNode, FrameNode, HumanNode, RouteNode, WaitNode, WorkflowCanvasNode } from "./canvasNodes";
+import { AGENT_MIME, EXPERIMENT_MIME, HUMAN_MIME, ROUTE_MIME, SYSTEM_MIME, routeConditionText } from "./canvasText";
+import type { AgentNode, ExperimentNode, FrameNode, HumanNode, RouteNode, WorkflowCanvasNode } from "./canvasNodes";
 import { workflowNodeTypes } from "./canvasNodeTypes";
 
 const FRAME_PREFIX = "frame:";
@@ -91,7 +91,7 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false }: {
         },
       },
     })),
-    ...draft.tasks.map((task): AgentNode | RouteNode | ForeachNode | HumanNode | ExperimentNode | WaitNode => {
+    ...draft.tasks.map((task): AgentNode | RouteNode | HumanNode | ExperimentNode => {
       if (task.kind === "route") {
         const children = draft.tasks.filter((candidate) => candidate.dependsOn.includes(task.id));
         const names = (branch: string) => children
@@ -116,25 +116,6 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false }: {
           },
         };
       }
-      if (task.kind === "foreach") {
-        return {
-          id: task.id,
-          type: "foreach",
-          position: graph.taskPositions[draft.tasks.indexOf(task)],
-          ariaLabel: `逐项处理 ${task.id}`,
-          data: {
-            taskId: task.id,
-            brief: task.brief,
-            condition: foreachConditionText(task),
-            itemOutput: task.forEach?.itemOutput ?? "",
-            dependencyCount: task.dependsOn.length,
-            onDelete: () => {
-              onChange(removeWorkflowTask(draft, task.id));
-              setSelected(null);
-            },
-          },
-        };
-      }
       if (task.kind === "experiment") {
         return {
           id: task.id,
@@ -145,24 +126,6 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false }: {
             taskId: task.id,
             brief: task.brief,
             outputCount: task.outputs.length,
-            dependencyCount: task.dependsOn.length,
-            onDelete: () => {
-              onChange(removeWorkflowTask(draft, task.id));
-              setSelected(null);
-            },
-          },
-        };
-      }
-      if (task.kind === "wait") {
-        return {
-          id: task.id,
-          type: "wait",
-          position: graph.taskPositions[draft.tasks.indexOf(task)],
-          ariaLabel: `事件等待 ${task.id}`,
-          data: {
-            taskId: task.id,
-            brief: task.brief,
-            condition: waitConditionText(task),
             dependencyCount: task.dependsOn.length,
             onDelete: () => {
               onChange(removeWorkflowTask(draft, task.id));
@@ -196,7 +159,8 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false }: {
         ariaLabel: `专家任务 ${task.id}`,
         data: {
           taskId: task.id,
-          roleName: agentNames.get(task.role) ?? task.role,
+          // 旧草稿里残留的已下线节点没有专家：标题退回节点名，方便认出来删掉。
+          roleName: agentNames.get(task.role) ?? (task.role || task.brief),
           brief: task.brief,
           outputCount: task.outputs.length,
           dependencyCount: task.dependsOn.length,
@@ -434,7 +398,7 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false }: {
   }
 
   function isLibraryDrag(event: DragEvent<HTMLDivElement>) {
-    return event.dataTransfer.types.includes(AGENT_MIME) || event.dataTransfer.types.includes(SYSTEM_MIME) || event.dataTransfer.types.includes(ROUTE_MIME) || event.dataTransfer.types.includes(FOREACH_MIME) || event.dataTransfer.types.includes(HUMAN_MIME) || event.dataTransfer.types.includes(EXPERIMENT_MIME) || event.dataTransfer.types.includes(WAIT_MIME);
+    return event.dataTransfer.types.includes(AGENT_MIME) || event.dataTransfer.types.includes(SYSTEM_MIME) || event.dataTransfer.types.includes(ROUTE_MIME) || event.dataTransfer.types.includes(HUMAN_MIME) || event.dataTransfer.types.includes(EXPERIMENT_MIME);
   }
 
   function onDragOverCanvas(event: DragEvent<HTMLDivElement>) {
@@ -470,15 +434,9 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false }: {
       setSelected(added.tasks[added.tasks.length - 1].id);
       return;
     }
-    if (event.dataTransfer.getData(FOREACH_MIME) || event.dataTransfer.getData(HUMAN_MIME) || event.dataTransfer.getData(EXPERIMENT_MIME) || event.dataTransfer.getData(WAIT_MIME)) {
+    if (event.dataTransfer.getData(HUMAN_MIME) || event.dataTransfer.getData(EXPERIMENT_MIME)) {
       const at = point ? { x: point.x - 112, y: point.y - 24 } : undefined;
-      const added = event.dataTransfer.getData(FOREACH_MIME)
-        ? addForeachTask(draft, at)
-        : event.dataTransfer.getData(HUMAN_MIME)
-          ? addHumanTask(draft, at)
-          : event.dataTransfer.getData(EXPERIMENT_MIME)
-            ? addExperimentTask(draft, at)
-            : addWaitTask(draft, at);
+      const added = event.dataTransfer.getData(HUMAN_MIME) ? addHumanTask(draft, at) : addExperimentTask(draft, at);
       onChange(added);
       setSelected(added.tasks[added.tasks.length - 1].id);
       return;
@@ -527,18 +485,6 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false }: {
           <div draggable onDragStart={(event) => { event.dataTransfer.setData(ROUTE_MIME, "route"); event.dataTransfer.effectAllowed = "copy"; }} className="flex min-h-11 w-full cursor-grab items-center gap-2 rounded-md border border-transparent px-2 text-start hover:border-border hover:bg-surface active:cursor-grabbing">
             <Split size={15} className="shrink-0 text-subtext" aria-hidden="true" />
             <strong className="min-w-0 flex-1 truncate text-sm font-normal text-text">条件分流</strong>
-          </div>
-        </Tooltip>
-        <Tooltip content="按清单一项一项执行，全部完成后流程继续" interactive className="w-full">
-          <div draggable onDragStart={(event) => { event.dataTransfer.setData(FOREACH_MIME, "foreach"); event.dataTransfer.effectAllowed = "copy"; }} className="flex min-h-11 w-full cursor-grab items-center gap-2 rounded-md border border-transparent px-2 text-start hover:border-border hover:bg-surface active:cursor-grabbing">
-            <ListOrdered size={15} className="shrink-0 text-subtext" aria-hidden="true" />
-            <strong className="min-w-0 flex-1 truncate text-sm font-normal text-text">逐项处理</strong>
-          </div>
-        </Tooltip>
-        <Tooltip content="等研究目录下某个文件出现，再继续往下走" interactive className="w-full">
-          <div draggable onDragStart={(event) => { event.dataTransfer.setData(WAIT_MIME, "wait"); event.dataTransfer.effectAllowed = "copy"; }} className="flex min-h-11 w-full cursor-grab items-center gap-2 rounded-md border border-transparent px-2 text-start hover:border-border hover:bg-surface active:cursor-grabbing">
-            <Hourglass size={15} className="shrink-0 text-subtext" aria-hidden="true" />
-            <strong className="min-w-0 flex-1 truncate text-sm font-normal text-text">事件等待</strong>
           </div>
         </Tooltip>
       </section>
@@ -680,37 +626,18 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false }: {
             </div>)}
           </div> : <span className="text-subtext">还没有后续任务：从分流节点向下连出两条线。</span>}
         </div>
-      </div> : selectedTask?.kind === "foreach" ? <div className="flex flex-col gap-3">
-        <div className="flex items-start justify-between gap-2"><div><h2 className="m-0 text-base font-normal">{selectedTask.brief || "逐项处理"}</h2><p className="mb-0 mt-1 text-sm text-subtext" title="一项完成并验收后才开始下一项；成功项的产物会汇总给下游。">按清单一项一项执行，全部完成后继续</p></div><Button size="small" variant="danger" aria-label="删除逐项任务" onClick={() => deleteTask(selectedTask.id)}><Trash2 size={14} /></Button></div>
-        <label className="flex flex-col gap-1.5 text-sm">名称<input className="h-8 rounded-md border border-border bg-background px-2 text-sm text-text" value={selectedTask.brief} maxLength={120} onChange={(event) => updateTask(selectedTask.id, { brief: event.target.value })} /></label>
-        <label className="flex flex-col gap-1.5 text-sm"><FieldLabel hint={`清单来自直接前置任务的产物，上游会同时生成配套的 ${selectedTask.forEach?.source ? `${selectedTask.forEach.source}.items.json` : ".items.json"}；这个要求会自动带给上游专家。`}>列表来源</FieldLabel><select className="h-8 rounded-md border border-border bg-background px-2 text-sm text-text" value={selectedTask.forEach?.source ?? ""} onChange={(event) => updateTask(selectedTask.id, { forEach: { ...selectedTask.forEach!, source: event.target.value } })}>
-          <option value="">先连线，再选择要逐项处理的清单</option>
-          {depOutputs.map((output) => <option key={output} value={output}>{output}</option>)}
-        </select></label>
-        <label className="flex flex-col gap-1.5 text-sm"><FieldLabel hint="用 {item} 占位，比如 readings/{item}.md；每一项按它生成一个文件。">逐项产物模板</FieldLabel><input className="h-8 rounded-md border border-border bg-background px-2 font-mono text-sm text-text" value={selectedTask.forEach?.itemOutput ?? ""} maxLength={200} onChange={(event) => updateTask(selectedTask.id, { forEach: { ...selectedTask.forEach!, itemOutput: event.target.value } })} /></label>
-        <label className="flex flex-col gap-1.5 text-sm">逐项简报<textarea title="{item} 会替换为这一项的标题。" className="min-h-28 resize-y rounded-md border border-border bg-background p-2.5 text-sm text-text outline-none focus:border-text" value={selectedTask.forEach?.itemBrief ?? ""} maxLength={24000} onChange={(event) => updateTask(selectedTask.id, { forEach: { ...selectedTask.forEach!, itemBrief: event.target.value } })} /></label>
-        <label className="flex flex-col gap-1.5 text-sm">某项失败时<select className="h-8 rounded-md border border-border bg-background px-2 text-sm text-text" value={selectedTask.forEach?.onFailure ?? "pause"} onChange={(event) => updateTask(selectedTask.id, { forEach: { ...selectedTask.forEach!, onFailure: event.target.value === "skip" ? "skip" : "pause" } })}>
-          <option value="pause">暂停任务，等你处理</option>
-          <option value="skip">跳过这项，继续剩余项</option>
-        </select></label>
       </div> : selectedTask?.kind === "experiment" ? <div className="flex flex-col gap-3">
         <div className="flex items-start justify-between gap-2"><div><h2 className="m-0 text-base font-normal">{selectedTask.brief || "实验节点"}</h2><p className="mb-0 mt-1 text-sm text-subtext">不用专家，系统直接运行实验</p></div><Button size="small" variant="danger" aria-label="删除实验节点" onClick={() => deleteTask(selectedTask.id)}><Trash2 size={14} /></Button></div>
         <label className="flex flex-col gap-1.5 text-sm">名称<input className="h-8 rounded-md border border-border bg-background px-2 text-sm text-text" value={selectedTask.brief} maxLength={120} onChange={(event) => updateTask(selectedTask.id, { brief: event.target.value })} /></label>
         <label className="flex flex-col gap-1.5 text-sm">声明产物<textarea title="每行一个相对路径；跑完后逐个检查，文件缺失或为空都算这一步失败。" className="min-h-20 resize-y rounded-md border border-border bg-background p-2.5 font-mono text-sm text-text outline-none focus:border-text" value={selectedTask.outputs.join("\n")} maxLength={2000} onChange={(event) => updateTask(selectedTask.id, { outputs: event.target.value.split("\n") })} /></label>
         <p className="m-0 text-xs leading-5 text-subtext">开跑前你在聊天里确认要运行的代码、命令和算力；跑完缺文件或为空，后面的任务不会开始。</p>
-      </div> : selectedTask?.kind === "wait" ? <div className="flex flex-col gap-3">
-        <div className="flex items-start justify-between gap-2"><div><h2 className="m-0 text-base font-normal">{selectedTask.brief || "事件等待"}</h2><p className="mb-0 mt-1 text-sm text-subtext">等文件出现再继续，超时转失败等你处理</p></div><Button size="small" variant="danger" aria-label="删除等待节点" onClick={() => deleteTask(selectedTask.id)}><Trash2 size={14} /></Button></div>
-        <label className="flex flex-col gap-1.5 text-sm">名称<input className="h-8 rounded-md border border-border bg-background px-2 text-sm text-text" value={selectedTask.brief} maxLength={120} onChange={(event) => updateTask(selectedTask.id, { brief: event.target.value })} /></label>
-        <label className="flex flex-col gap-1.5 text-sm"><FieldLabel hint="填研究目录里的相对路径，比如 handoff/ready.md。">等待出现的文件</FieldLabel><input className="h-8 rounded-md border border-border bg-background px-2 font-mono text-sm text-text" value={selectedTask.waitStep?.source ?? ""} maxLength={200} onChange={(event) => updateTask(selectedTask.id, { waitStep: { source: event.target.value, timeoutMinutes: selectedTask.waitStep?.timeoutMinutes ?? 240 } })} /></label>
-        <label className="flex flex-col gap-1.5 text-sm"><FieldLabel hint="单位分钟；0 表示一直等。">超时</FieldLabel><input className="h-8 rounded-md border border-border bg-background px-2 text-sm text-text" type="number" min={0} max={1440} value={selectedTask.waitStep?.timeoutMinutes ?? 0} onChange={(event) => updateTask(selectedTask.id, { waitStep: { source: selectedTask.waitStep?.source ?? "", timeoutMinutes: Number(event.target.value) || 0 } })} /></label>
-        <p className="m-0 text-xs leading-5 text-subtext">文件出现就继续；超时转失败并通知你。</p>
       </div> : selectedTask?.kind === "human" ? <div className="flex flex-col gap-3">
         <div className="flex items-start justify-between gap-2"><div><h2 className="m-0 text-base font-normal">{selectedTask.brief || "人工任务"}</h2><p className="mb-0 mt-1 text-sm text-subtext">运行到这一步会停下来等你提交</p></div><Button size="small" variant="danger" aria-label="删除人工任务" onClick={() => deleteTask(selectedTask.id)}><Trash2 size={14} /></Button></div>
         <label className="flex flex-col gap-1.5 text-sm">任务说明<textarea title="运行到这一步时，这段说明会显示在研究面板里。" className="min-h-32 resize-y rounded-md border border-border bg-background p-2.5 text-sm text-text outline-none focus:border-text" value={selectedTask.brief} maxLength={24000} onChange={(event) => updateTask(selectedTask.id, { brief: event.target.value })} /></label>
         <label className="flex flex-col gap-1.5 text-sm">产出文件<input title="研究目录里的相对路径；你提交的文字会写进这个文件。" className="h-8 rounded-md border border-border bg-background px-2 font-mono text-sm text-text" value={selectedTask.outputs[0] ?? ""} maxLength={200} onChange={(event) => updateTask(selectedTask.id, { outputs: [event.target.value] })} /></label>
         <p className="m-0 text-xs leading-5 text-subtext">轮到你时，在研究面板提交文字；写进上面的文件后流程继续。</p>
       </div> : selectedTask ? <div className="flex flex-col gap-3">
-        <div className="flex items-start justify-between gap-2"><h2 className="m-0 text-base font-normal" title={`任务 ID：${selectedTask.id}`}>{agentNames.get(selectedTask.role) || selectedTask.role || selectedTask.id}</h2><Button size="small" variant="danger" aria-label="删除任务" onClick={() => deleteTask(selectedTask.id)}><Trash2 size={14} /></Button></div>
+        <div className="flex items-start justify-between gap-2"><h2 className="m-0 text-base font-normal" title={`任务 ID：${selectedTask.id}`}>{agentNames.get(selectedTask.role) || selectedTask.role || selectedTask.brief || selectedTask.id}</h2><Button size="small" variant="danger" aria-label="删除任务" onClick={() => deleteTask(selectedTask.id)}><Trash2 size={14} /></Button></div>
         <label className="flex flex-col gap-1.5 text-sm">Agent<select className="h-8 rounded-md border border-border bg-background px-2 text-sm text-text" value={selectedTask.role} onChange={(event) => updateTask(selectedTask.id, { role: event.target.value })}>{agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select></label>
         <label className="flex flex-col gap-1.5 text-sm">任务简报<textarea className="min-h-40 resize-y rounded-md border border-border bg-background p-2.5 text-sm text-text outline-none focus:border-text" value={selectedTask.brief} maxLength={24000} onChange={(event) => updateTask(selectedTask.id, { brief: event.target.value })} /></label>
         <label className="flex flex-col gap-1.5 text-sm">声明产物<textarea title="每行一个相对路径；文件要写在研究目录里，不能和其他任务重复。" className="min-h-24 resize-y rounded-md border border-border bg-background p-2.5 font-mono text-sm text-text outline-none focus:border-text" value={selectedTask.outputs.join("\n")} onChange={(event) => updateTask(selectedTask.id, { outputs: event.target.value.split("\n") })} /></label>

@@ -104,10 +104,8 @@ function taskDisplayName(task: ResearchTask): string {
   if (task.agent?.name) return task.agent.name;
   if (task.role && expertRoles[task.role]) return expertRoles[task.role];
   if (task.kind === "route") return "条件分流";
-  if (task.kind === "foreach") return "逐项处理";
   if (task.kind === "human") return "人工任务";
   if (task.kind === "experiment") return "实验执行";
-  if (task.kind === "wait") return "等待事件";
   return task.role || task.id;
 }
 

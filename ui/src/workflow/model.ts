@@ -117,27 +117,14 @@ export interface WorkflowTask {
   gateDownstream?: boolean;
   /** 结论为阻塞时自动带意见返工上游的轮数上限（0–3）。 */
   maxRework?: number;
-  /** 节点类型：缺省为专家任务；"route" 条件分流；"foreach" 逐项处理；"human" 研究负责人亲自完成；"experiment" 实验执行；"wait" 事件等待。 */
-  kind?: "agent" | "route" | "foreach" | "human" | "experiment" | "wait";
+  /** 节点类型：缺省为专家任务；"route" 条件分流；"human" 研究负责人亲自完成；"experiment" 实验执行。 */
+  kind?: "agent" | "route" | "human" | "experiment";
   /** kind = "route" 时的条件定义。defaultBranch：结论拿不到时（上游失败或被跳过）的兜底分支，缺省为一直等。 */
   route?: { on: "verdict" | "failure"; source?: string; verdictIs?: "pass" | "blocked"; defaultBranch?: "then" | "else" };
   /** 分流节点直接下游的分支标记：then（成立）/ else（不成立）。 */
   routeBranch?: "then" | "else";
   /** 多前置汇合策略：缺省等全部完成；"any" 任一完成即继续。 */
   waitFor?: "all" | "any";
-  /** kind = "foreach" 时的逐项处理定义（首批为串行执行）。 */
-  forEach?: {
-    /** 读取的列表产物路径（直接前置任务的产物，其旁存在 .items.json 清单）。 */
-    source: string;
-    /** 逐项产物模板，必须含 {item} 占位，如 readings/{item}.md。 */
-    itemOutput: string;
-    /** 每项派发给专家的简报；{item} 会替换为该项标题。 */
-    itemBrief: string;
-    /** 部分失败策略：缺省暂停等待研究负责人；"skip" 跳过该项继续剩余项。 */
-    onFailure?: "pause" | "skip";
-  } | null;
-  /** kind = "wait" 时的等待定义：等研究目录下路径出现，超时转失败。 */
-  waitStep?: { source: string; timeoutMinutes?: number } | null;
 }
 
 /** 阶段分组框：纯展示，只存画布位置，不进入执行计划与批准范围。 */
@@ -155,6 +142,11 @@ export const MAX_REWORK = 3;
 /** 分流节点的分支标记取值。 */
 export const ROUTE_THEN = "then";
 export const ROUTE_ELSE = "else";
+/**
+ * 已下线的节点类型：逐项处理（foreach）与事件等待（wait）。不能再添加，AI 排流程也不再生成；
+ * 留着只为认出旧草稿里的残留节点，提示研究负责人删掉，而不是报一句“专家不存在”。
+ */
+export const RETIRED_NODE_KINDS = new Set(["foreach", "wait"]);
 
 export interface FlowPoint { x: number; y: number }
 export interface FlowViewport { x: number; y: number; zoom: number }
@@ -264,7 +256,7 @@ export function migrateDraftLayout(draft: WorkflowDraftInput): WorkflowDraftInpu
   return { ...draft, positions: gridPositions(draft.tasks), viewport: null };
 }
 
-/** AI 排流程的返回：名称加一组节点（专家任务 + 可选的人工/逐项/分流节点）。后端只保证结构与引用合法，不带画布坐标。 */
+/** AI 排流程的返回：名称加一组节点（专家任务 + 可选的人工/分流节点）。后端只保证结构与引用合法，不带画布坐标。 */
 export interface GeneratedWorkflowDraft {
   name: string;
   tasks: WorkflowTask[];
@@ -395,7 +387,7 @@ export function parsePartialTasks(text: string): WorkflowTask[] {
   return tasks;
 }
 
-const STREAMED_CONTROL_KINDS = new Set(["route", "foreach", "human", "experiment", "wait"]);
+const STREAMED_CONTROL_KINDS = new Set(["route", "human", "experiment"]);
 
 function parseStreamedTask(raw: string): WorkflowTask | null {
   let value: Partial<WorkflowTask>;
@@ -427,11 +419,9 @@ function parseStreamedTask(raw: string): WorkflowTask | null {
     outputs: strings(value.outputs),
     ...(kind ? { kind } : {}),
     ...(object(value.route) ? { route: value.route } : {}),
-    ...(object(value.forEach) ? { forEach: value.forEach } : {}),
     ...(branch ? { routeBranch: branch } : {}),
     ...(value.requiresApproval === true ? { requiresApproval: true } : {}),
     ...(value.gateDownstream === true ? { gateDownstream: true } : {}),
-    ...(object(value.waitStep) ? { waitStep: value.waitStep } : {}),
   };
 }
 
@@ -482,28 +472,6 @@ export function addWorkflowFrame(draft: WorkflowDraftInput, frame: WorkflowFrame
   return { ...draft, frames: [...(draft.frames ?? []), frame] };
 }
 
-export function addForeachTask(draft: WorkflowDraftInput, position?: FlowPoint): WorkflowDraftInput {
-  let index = draft.tasks.length + 1;
-  while (draft.tasks.some((task) => task.id === `loop-${index}`)) index++;
-  const id = `loop-${index}`;
-  return {
-    ...draft,
-    tasks: [...draft.tasks, {
-      id,
-      role: "",
-      brief: "逐项处理",
-      dependsOn: [],
-      outputs: [],
-      kind: "foreach",
-      forEach: { source: "", itemOutput: "readings/{item}.md", itemBrief: "逐项处理：{item}", onFailure: "pause" },
-    }],
-    positions: {
-      ...draft.positions,
-      [id]: position ?? { x: 0, y: Math.max(-380, ...Object.values(draft.positions).map((point) => point.y)) + 380 },
-    },
-  };
-}
-
 export function addHumanTask(draft: WorkflowDraftInput, position?: FlowPoint): WorkflowDraftInput {
   let index = draft.tasks.length + 1;
   while (draft.tasks.some((task) => task.id === `mine-${index}`)) index++;
@@ -543,28 +511,6 @@ export function addExperimentTask(draft: WorkflowDraftInput, position?: FlowPoin
       dependsOn: [],
       outputs: [`${id}/metrics.md`],
       kind: "experiment",
-    }],
-    positions: {
-      ...draft.positions,
-      [id]: position ?? { x: 0, y: Math.max(-380, ...Object.values(draft.positions).map((point) => point.y)) + 380 },
-    },
-  };
-}
-
-export function addWaitTask(draft: WorkflowDraftInput, position?: FlowPoint): WorkflowDraftInput {
-  let index = draft.tasks.length + 1;
-  while (draft.tasks.some((task) => task.id === `await-${index}`)) index++;
-  const id = `await-${index}`;
-  return {
-    ...draft,
-    tasks: [...draft.tasks, {
-      id,
-      role: "",
-      brief: "等待结果文件",
-      dependsOn: [],
-      outputs: [],
-      kind: "wait",
-      waitStep: { source: "", timeoutMinutes: 240 },
     }],
     positions: {
       ...draft.positions,
@@ -651,10 +597,8 @@ export function validateWorkflowDraft(draft: WorkflowDraftInput, agents: Workflo
   // 内部 ID 不进报错——画布上看不到它，写出来只会增加阅读负担。
   const taskLabel = (task: WorkflowTask) => {
     if (task.kind === "route") return `「${task.brief.trim() || "条件分流"}」`;
-    if (task.kind === "foreach") return `「${task.brief.trim() || "逐项处理"}」`;
     if (task.kind === "human") return `「${task.brief.trim() || "人工任务"}」`;
     if (task.kind === "experiment") return `「${task.brief.trim() || "实验节点"}」`;
-    if (task.kind === "wait") return `「${task.brief.trim() || "事件等待"}」`;
     const name = agents.find((agent) => agent.id === task.role)?.name;
     return `「${name?.trim() || task.role || task.id}」`;
   };
@@ -666,6 +610,11 @@ export function validateWorkflowDraft(draft: WorkflowDraftInput, agents: Workflo
   const knownAgents = new Set(agents.map((agent) => agent.id));
   const outputs = new Set<string>();
   for (const task of draft.tasks) {
+    // 旧草稿里可能还留着已下线的节点：画布上照常显示、可以删，这里只说明该怎么处理。
+    if (RETIRED_NODE_KINDS.has(task.kind ?? "")) {
+      errors.push(`「${task.brief.trim() || task.id}」是已经下线的节点：把它删掉，需要的话换成专家任务。`);
+      continue;
+    }
     const label = taskLabel(task);
     if (!task.id || task.id.length > 80 || !/^[A-Za-z0-9_-]+$/.test(task.id)) errors.push(`任务的内部编号无效（当前：${task.id || "空"}）：只能用字母、数字、下划线和短横线，最多 80 个字符。`);
     const isRoute = task.kind === "route";
@@ -693,70 +642,25 @@ export function validateWorkflowDraft(draft: WorkflowDraftInput, agents: Workflo
         errors.push(`${label}的判断依据无效：在右侧「判断依据」里重新选。`);
       }
       if (route && route.defaultBranch && route.defaultBranch !== ROUTE_THEN && route.defaultBranch !== ROUTE_ELSE) errors.push(`${label}的兜底分支无效：在右侧「上游拿不到结论时走哪条」里重新选。`);
-      if (task.forEach) errors.push(`${label}是分流节点，用不到逐项处理：删掉这个节点，重新拖一个「条件分流」。`);
-      if (task.waitStep) errors.push(`${label}是分流节点，用不到事件等待：删掉这个节点，重新拖一个「条件分流」。`);
-    } else if (task.kind === "foreach") {
-      // 逐项任务的规则：不选专家、不产出文件，列表来源来自直接前置，模板必须含 {item}。
-      if (task.role) errors.push(`${label}是逐项任务，会按清单一项一项执行，不用选专家：删掉这个节点，重新拖一个「逐项处理」。`);
-      if (task.outputs.length) errors.push(`${label}是逐项任务，不直接写产物：每一项的文件按右侧「逐项产物模板」生成。`);
-      if (!task.brief.trim()) errors.push(`${label}还没起名：在右侧「名称」里写一个，方便在画布上认出它。`);
-      // 清单来源必须来自直接前置：下面的来源检查会一并说明怎么连线，这里不重复提示「没有前置任务」。
-      if (task.route) errors.push(`${label}是逐项任务，用不到分流条件：删掉这个节点，重新拖一个「逐项处理」。`);
-      if (task.routeBranch) errors.push(`${label}是逐项任务，不用标「成立 / 不成立」：删掉这个节点，重新拖一个「逐项处理」。`);
-      if (task.waitStep) errors.push(`${label}是逐项任务，用不到事件等待：删掉这个节点，重新拖一个「逐项处理」。`);
-      const forEach = task.forEach;
-      if (!forEach) {
-        errors.push(`${label}缺少逐项设置：删掉这个节点，重新拖一个「逐项处理」。`);
-      } else {
-        const owner = draft.tasks.find((candidate) => candidate.outputs.includes(forEach.source));
-        if (!forEach.source || !owner) errors.push(`${label}还不知道按哪份清单逐项执行：先把它连到会产出清单的任务，再在右侧「列表来源」里选那份清单。`);
-        else {
-          if (!task.dependsOn.includes(owner.id)) errors.push(`${label}选的清单不在它的前置任务里：先把它和${taskLabel(owner)}连起来，或在「列表来源」里换一份。`);
-        }
-        if (!forEach.itemOutput.includes("{item}")) errors.push(`${label}的逐项产物模板里没有 {item}：每一项都会写到同一个文件，把 {item} 放回路径里，比如 readings/{item}.md。`);
-        else if (forEach.itemOutput.replace("{item}", "x").startsWith("/") || forEach.itemOutput.replace("{item}", "x").includes("..")) errors.push(`${label}的逐项产物模板要用研究目录里的相对路径：不能以 / 开头，也不能带 ..。`);
-        if (!forEach.itemBrief?.trim()) errors.push(`${label}还没写逐项简报：每一项要做什么，写在右侧「逐项简报」里。`);
-        if (forEach.onFailure && forEach.onFailure !== "pause" && forEach.onFailure !== "skip") errors.push(`${label}的「某项失败时」只有两个选择：暂停等你处理，或跳过这一项。`);
-      }
-      if (task.requiresApproval || task.gateDownstream || (task.maxRework ?? 0) > 0) {
-        errors.push(`${label}是逐项任务，没有「完成后确认 / 结论把关 / 返工」：删掉这个节点，重新拖一个「逐项处理」。`);
-      }
     } else if (task.kind === "human") {
       // 人工任务的规则：用户亲自完成，提交即验收，不叠加确认或把关。
       if (task.role) errors.push(`${label}是人工任务，由你亲自完成，不用选专家：删掉这个节点，重新拖一个「人工任务」。`);
       if (task.outputs.length !== 1) errors.push(`${label}的「产出文件」只能填一个路径：你提交的内容会写进这个文件。`);
       if (task.requiresApproval) errors.push(`${label}是人工任务，提交就算完成，不用再设「完成后确认」：这处设置要去掉（删掉节点重新拖一个即可）。`);
       if (task.gateDownstream || (task.maxRework ?? 0) > 0) errors.push(`${label}是人工任务，不支持「结论把关」或「返工」：删掉这个节点，重新拖一个「人工任务」。`);
-      if (task.route || task.forEach || task.waitStep || task.routeBranch) errors.push(`${label}是人工任务，用不到分流、逐项、等待或分支：删掉这个节点，重新拖一个「人工任务」。`);
+      if (task.route || task.routeBranch) errors.push(`${label}是人工任务，用不到分流或分支：删掉这个节点，重新拖一个「人工任务」。`);
     } else if (task.kind === "experiment") {
       // 实验节点的规则：无专家、声明运行产物；契约绑定与 G2/G3 授权沿用运行流程。
       if (task.role) errors.push(`${label}是实验节点，由系统直接运行，不用选专家：删掉这个节点，重新拖一个「实验节点」。`);
       if (!task.outputs.length || task.outputs.length > 30) errors.push(`${label}需要声明 1–30 个产物路径（每行一个）：跑完后系统逐个检查是否生成。`);
       if (task.requiresApproval) errors.push(`${label}是实验节点，开跑前你已经确认过一次，跑完不再停：这处「完成后确认」要去掉（删掉节点重新拖一个即可）。`);
       if (task.gateDownstream || (task.maxRework ?? 0) > 0) errors.push(`${label}是实验节点，不支持「结论把关」或「返工」：删掉这个节点，重新拖一个「实验节点」。`);
-      if (task.route || task.forEach || task.waitStep || task.routeBranch) errors.push(`${label}是实验节点，用不到分流、逐项、等待或分支：删掉这个节点，重新拖一个「实验节点」。`);
-    } else if (task.kind === "wait") {
-      // 等待节点的规则：等研究目录下路径出现，超时转失败等待研究负责人。
-      if (task.role) errors.push(`${label}是等待节点，只负责等文件出现，不用选专家：删掉这个节点，重新拖一个「事件等待」。`);
-      if (task.outputs.length) errors.push(`${label}是等待节点，不产出文件：删掉这个节点，重新拖一个「事件等待」。`);
-      if (task.requiresApproval || task.gateDownstream || (task.maxRework ?? 0) > 0) errors.push(`${label}是等待节点，不支持「完成后确认 / 结论把关 / 返工」：删掉这个节点，重新拖一个「事件等待」。`);
-      if (task.route || task.forEach || task.routeBranch) errors.push(`${label}是等待节点，用不到分流、逐项或分支：删掉这个节点，重新拖一个「事件等待」。`);
-      const waitStep = task.waitStep;
-      if (!waitStep) {
-        errors.push(`${label}缺少等待设置：删掉这个节点，重新拖一个「事件等待」。`);
-      } else {
-        if (!waitStep.source) errors.push(`${label}还没填要等哪个文件：在右侧「等待出现的文件」里填上路径，文件一出现就继续。`);
-        if (waitStep.source && (waitStep.source.startsWith("/") || waitStep.source.includes(".."))) errors.push(`${label}的等待路径要用研究目录里的相对路径：不能以 / 开头，也不能带 ..。`);
-        const timeout = waitStep.timeoutMinutes ?? 0;
-        if (!Number.isInteger(timeout) || timeout < 0 || timeout > 24 * 60) errors.push(`${label}的超时要在 0–1440 分钟之间（0 表示一直等）。`);
-      }
+      if (task.route || task.routeBranch) errors.push(`${label}是实验节点，用不到分流或分支：删掉这个节点，重新拖一个「实验节点」。`);
     } else {
       if (!knownAgents.has(task.role)) errors.push(`${label}选的专家已经不在了：在右侧「Agent」里换一位。`);
       if (!task.brief.trim()) errors.push(`${label}还没写任务简报：在右侧「任务简报」里写清楚要它做什么。`);
       if (!task.outputs.length) errors.push(`${label}还没写产物：在右侧「声明产物」里写上它会生成的文件路径。`);
       if (task.route) errors.push(`${label}不是分流节点，用不到分流条件：这处设置要去掉（删掉节点重新拖一个即可）。`);
-      if (task.forEach) errors.push(`${label}不是逐项任务，用不到逐项处理：这处设置要去掉（删掉节点重新拖一个即可）。`);
-      if (task.waitStep) errors.push(`${label}不是等待节点，用不到事件等待：这处设置要去掉（删掉节点重新拖一个即可）。`);
     }
     for (const output of task.outputs) {
       if (!output || output.startsWith("/") || output.includes("..") || output.includes("\\") || output.includes(":")) errors.push(`${label}的产物路径无效（${output || "空"}）：要填研究目录里的相对路径，不能以 / 开头，也不能带 .. \\ :。`);

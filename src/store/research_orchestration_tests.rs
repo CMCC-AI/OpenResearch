@@ -353,8 +353,8 @@ fn route_spec(id: &str, deps: &[&str], route: RouteSpec) -> TaskSpec {
         route: Some(route),
         route_branch: String::new(),
         wait_for: String::new(),
-        for_each: None,
-        wait_step: None,
+        retired_for_each: None,
+        retired_wait_step: None,
     }
 }
 
@@ -744,6 +744,27 @@ fn rework_resets_routes_and_branches_then_reroutes_on_new_verdict() {
 }
 
 #[test]
+fn retired_foreach_and_wait_specs_still_parse_but_are_rejected() {
+    // 已下线的两种节点：旧草稿与旧计划里的定义要能原样读出（TaskSpec 拒绝未知字段，
+    // 读不出来会让整份工作流库打不开），也要原样写回（已批准计划的 plan_scope 哈希不变）。
+    let legacy_loop = r#"{"id":"loop-1","role":"","brief":"逐项处理","dependsOn":["scan"],"outputs":[],"kind":"foreach","forEach":{"itemBrief":"精读 {item}","itemOutput":"read/{item}.md","onFailure":"pause","source":"scan/papers.md"}}"#;
+    let parsed: TaskSpec = serde_json::from_str(legacy_loop).unwrap();
+    assert_eq!(parsed.kind, "foreach");
+    assert_eq!(serde_json::to_string(&parsed).unwrap(), legacy_loop);
+    let legacy_wait = r#"{"id":"await-1","role":"","brief":"等待结果文件","dependsOn":[],"outputs":[],"kind":"wait","waitStep":{"source":"handoff/ready.md","timeoutMinutes":240}}"#;
+    let parsed: TaskSpec = serde_json::from_str(legacy_wait).unwrap();
+    assert_eq!(parsed.kind, "wait");
+    assert_eq!(serde_json::to_string(&parsed).unwrap(), legacy_wait);
+    // 新计划不能再提交它们：节点类型校验兜底拒绝。
+    let scan = spec("scan", "as-literature-researcher", &[]);
+    let error = validate_route_rules(&[scan.clone(), parsed]).unwrap_err();
+    assert!(error.to_string().contains("节点类型无效"), "{error}");
+    // 新数据不带这两个键：空值不参与序列化。
+    let fresh = serde_json::to_value(&scan).unwrap();
+    assert!(fresh.get("forEach").is_none() && fresh.get("waitStep").is_none());
+}
+
+#[test]
 fn legacy_specs_without_route_fields_parse_and_serialize_stably() {
     let plain = spec("design", "as-experiment-designer", &[]);
     let legacy = r#"{"id":"design","role":"as-experiment-designer","brief":"produce design","dependsOn":[],"outputs":["design.md"]}"#;
@@ -753,39 +774,7 @@ fn legacy_specs_without_route_fields_parse_and_serialize_stably() {
     assert_eq!(serde_json::to_string(&parsed).unwrap(), legacy);
 }
 
-// —— 逐项处理 foreach 与人工任务 human（批次二，2026-11-16 方案）——
-
-fn foreach_spec(
-    id: &str,
-    deps: &[&str],
-    source: &str,
-    item_output: &str,
-    on_failure: &str,
-) -> TaskSpec {
-    TaskSpec {
-        id: id.into(),
-        role: String::new(),
-        brief: format!("逐项 {id}"),
-        depends_on: deps.iter().map(|d| (*d).into()).collect(),
-        outputs: vec![],
-        force_rerun: false,
-        inputs: vec![],
-        requires_approval: false,
-        gate_downstream: false,
-        max_rework: 0,
-        kind: "foreach".into(),
-        route: None,
-        route_branch: String::new(),
-        wait_for: String::new(),
-        for_each: Some(crate::store::research::ForEachSpec {
-            source: source.into(),
-            item_output: item_output.into(),
-            item_brief: "逐篇精读 {item}".into(),
-            on_failure: on_failure.into(),
-        }),
-        wait_step: None,
-    }
-}
+// —— 人工任务 human（批次二，2026-11-16 方案）——
 
 fn human_spec(id: &str, deps: &[&str], output: &str) -> TaskSpec {
     let mut task = spec(id, "as-research-synthesizer", deps);
@@ -796,280 +785,52 @@ fn human_spec(id: &str, deps: &[&str], output: &str) -> TaskSpec {
     task
 }
 
-fn foreach_plan(on_failure: &str) -> PlanInput {
+/// 人工与实验用例共用的基线计划：检索 → 清单 → 审稿 → 归档。
+fn control_plan() -> PlanInput {
     PlanInput {
         workflow: None,
-        summary: "foreach baseline".into(),
+        summary: "control baseline".into(),
         tasks: vec![
             spec("strategy", "as-literature-strategist", &[]),
             spec("papers", "as-literature-researcher", &["strategy"]),
-            foreach_spec(
-                "readings",
-                &["papers"],
-                "papers.md",
-                "readings/{item}.md",
-                on_failure,
-            ),
-            spec("review", "as-independent-reviewer", &["readings"]),
+            spec("review", "as-independent-reviewer", &["papers"]),
             spec("audit", "as-quality-citation-auditor", &["review"]),
         ],
     }
 }
 
-fn write_list(store: &Store, study: &Study) {
-    let root = store.research_root(study).unwrap();
-    std::fs::create_dir_all(&root).unwrap();
-    std::fs::write(root.join("papers.md"), "# 论文清单\n- a\n- b").unwrap();
-    std::fs::write(
-        root.join("papers.md.items.json"),
-        r#"{"items":[{"id":"paper-a","title":"论文甲"},{"id":"paper-b","title":"论文乙"}]}"#,
-    )
-    .unwrap();
-}
-
 #[test]
-fn foreach_and_human_plans_fail_validation_on_bad_shapes() {
-    let mut input = foreach_plan("pause");
-    assert!(validate_plan(&input, "team").is_ok());
-    // 列表来源不是直接前置任务的产物。
-    input.tasks[2].for_each.as_mut().unwrap().source = "review.md".into();
-    assert!(validate_plan(&input, "team").is_err());
-    // 模板缺少 {item} 占位。
-    let mut no_placeholder = foreach_plan("pause");
-    no_placeholder.tasks[2]
-        .for_each
-        .as_mut()
-        .unwrap()
-        .item_output = "readings/all.md".into();
-    assert!(validate_plan(&no_placeholder, "team").is_err());
-    // 模板路径越界。
-    let mut escaping = foreach_plan("pause");
-    escaping.tasks[2].for_each.as_mut().unwrap().item_output = "../readings/{item}.md".into();
-    assert!(validate_plan(&escaping, "team").is_err());
-    // 失败策略只允许暂停或跳过继续。
-    let mut bad_policy = foreach_plan("pause");
-    bad_policy.tasks[2].for_each.as_mut().unwrap().on_failure = "ignore".into();
-    assert!(validate_plan(&bad_policy, "team").is_err());
-    // 逐项任务不产出文件、不选专家、不支持把关。
-    let mut with_outputs = foreach_plan("pause");
-    with_outputs.tasks[2].outputs = vec!["all.md".into()];
-    assert!(validate_plan(&with_outputs, "team").is_err());
-    let mut gated = foreach_plan("pause");
-    gated.tasks[2].gate_downstream = true;
-    assert!(validate_plan(&gated, "team").is_err());
+fn human_plans_fail_validation_on_bad_shapes() {
     // 人工任务需要恰好一个产物，且不叠加确认。
-    let mut human_double = foreach_plan("pause");
+    let mut human_double = control_plan();
     human_double
         .tasks
-        .insert(3, human_spec("confirm", &["readings"], "confirm.md"));
-    human_double.tasks[3].outputs.push("confirm-2.md".into());
+        .insert(2, human_spec("confirm", &["papers"], "confirm.md"));
+    human_double.tasks[2].outputs.push("confirm-2.md".into());
     assert!(validate_plan(&human_double, "team").is_err());
-    let mut human_approval = foreach_plan("pause");
+    let mut human_approval = control_plan();
     human_approval
         .tasks
-        .insert(3, human_spec("confirm", &["readings"], "confirm.md"));
-    human_approval.tasks[3].requires_approval = true;
+        .insert(2, human_spec("confirm", &["papers"], "confirm.md"));
+    human_approval.tasks[2].requires_approval = true;
     assert!(validate_plan(&human_approval, "team").is_err());
-    assert!(validate_plan(&human_double, "team").is_err());
-}
-
-#[test]
-fn foreach_runs_items_serially_and_feeds_downstream() {
-    let (_dir, store, study) = setup();
-    store
-        .research_set_plan(&study.id, foreach_plan("pause"))
-        .unwrap();
-    approve(&store, &study, "G1");
-    // 上游派发提示词携带清单 sidecar 要求。
-    let saved = store.research_study(&study.id).unwrap();
-    let entry = saved.task("papers").unwrap();
-    let prompt =
-        crate::commands::research_dispatch::task_dispatch_prompt(&store, &saved, entry).unwrap();
-    assert!(prompt.contains("papers.md.items.json"));
-    bind(&store, &study, "strategy", "s0");
-    finish(&store, &study, "strategy");
-    bind(&store, &study, "papers", "s1");
-    write_list(&store, &study);
-    store
-        .research_finish(&study.id, "papers", true, "清单完成".into())
-        .unwrap();
-    // 清单缺失时逐项任务转失败并说明缺什么。
-    let (_dir2, store2, study2) = setup();
-    store2
-        .research_set_plan(&study2.id, foreach_plan("pause"))
-        .unwrap();
-    approve(&store2, &study2, "G1");
-    bind(&store2, &study2, "strategy", "s0");
-    finish(&store2, &study2, "strategy");
-    bind(&store2, &study2, "papers", "s1");
-    let root = store2.research_root(&study2).unwrap();
-    std::fs::write(root.join("papers.md"), "# 清单").unwrap();
-    store2
-        .research_finish(&study2.id, "papers", true, "没写清单".into())
-        .unwrap();
-    let dispatched =
-        crate::commands::research_dispatch::auto_dispatch_sync(&store2, &study2.id).unwrap();
-    assert!(dispatched.is_empty());
-    let saved2 = store2.research_study(&study2.id).unwrap();
-    assert_eq!(saved2.task("readings").unwrap().state, "failed");
-    assert!(saved2
-        .task("readings")
-        .unwrap()
-        .summary
-        .as_deref()
-        .unwrap()
-        .contains("逐项清单缺失"));
-
-    // 正常路径：物化清单 → 串行逐项派发 → 全部完成后下游可派发。
-    let dispatched =
-        crate::commands::research_dispatch::auto_dispatch_sync(&store, &study.id).unwrap();
-    assert_eq!(dispatched.len(), 1);
-    assert_eq!(dispatched[0].0, "readings");
-    let saved = store.research_study(&study.id).unwrap();
-    let readings = saved.task("readings").unwrap();
-    assert_eq!(readings.state, "running");
-    assert_eq!(readings.foreach_items.as_ref().unwrap().len(), 2);
-    assert_eq!(readings.foreach_items.as_ref().unwrap()[0].id, "paper-a");
-    // 逐项派发提示词只交代当前项。
-    let entry = saved.task("readings").unwrap();
-    let prompt =
-        crate::commands::research_dispatch::task_dispatch_prompt(&store, &saved, entry).unwrap();
-    assert!(prompt.contains("第 1/2 项"));
-    assert!(prompt.contains("论文甲"));
-    assert!(prompt.contains("readings/paper-a.md"));
-    let root = store.research_root(&study).unwrap();
-    std::fs::create_dir_all(root.join("readings")).unwrap();
-    std::fs::write(root.join("readings/paper-a.md"), "# 论文甲精读").unwrap();
-    store
-        .research_auto_finish(&study.id, "readings", "甲完成".into())
-        .unwrap();
-    let saved = store.research_study(&study.id).unwrap();
-    let readings = saved.task("readings").unwrap();
-    assert_eq!(readings.state, "pending");
-    assert_eq!(readings.foreach_runs.len(), 1);
-    assert!(readings.foreach_runs[0].ok);
-    assert_eq!(readings.summary.as_deref(), Some("逐项处理进行中（1/2）。"));
-    // 第二项派发与收束：完成后产物聚合全部项。
-    let dispatched =
-        crate::commands::research_dispatch::auto_dispatch_sync(&store, &study.id).unwrap();
-    assert_eq!(dispatched.len(), 1);
-    let prompt = crate::commands::research_dispatch::task_dispatch_prompt(
-        &store,
-        &store.research_study(&study.id).unwrap(),
-        store
-            .research_study(&study.id)
-            .unwrap()
-            .task("readings")
-            .unwrap(),
-    )
-    .unwrap();
-    assert!(prompt.contains("第 2/2 项"));
-    assert!(prompt.contains("readings/paper-b.md"));
-    std::fs::create_dir_all(root.join("readings")).unwrap();
-    std::fs::write(root.join("readings/paper-b.md"), "# 论文乙精读").unwrap();
-    store
-        .research_auto_finish(&study.id, "readings", "乙完成".into())
-        .unwrap();
-    let saved = store.research_study(&study.id).unwrap();
-    let readings = saved.task("readings").unwrap();
-    assert_eq!(readings.state, "completed");
-    assert_eq!(readings.artifacts.len(), 2);
-    assert!(saved.ready("review").is_ok());
-}
-
-#[test]
-fn foreach_failure_pauses_then_retry_reruns_that_item() {
-    let (_dir, store, study) = setup();
-    store
-        .research_set_plan(&study.id, foreach_plan("pause"))
-        .unwrap();
-    approve(&store, &study, "G1");
-    bind(&store, &study, "strategy", "s0");
-    finish(&store, &study, "strategy");
-    bind(&store, &study, "papers", "s1");
-    write_list(&store, &study);
-    store
-        .research_finish(&study.id, "papers", true, "清单完成".into())
-        .unwrap();
-    crate::commands::research_dispatch::auto_dispatch_sync(&store, &study.id).unwrap();
-    // 第一项失败：任务整体暂停，等待研究负责人重试。
-    store
-        .research_finish(&study.id, "readings", false, "没写出产物".into())
-        .unwrap();
-    let saved = store.research_study(&study.id).unwrap();
-    assert_eq!(saved.task("readings").unwrap().state, "failed");
-    assert_eq!(saved.task("readings").unwrap().foreach_runs.len(), 1);
-    assert!(!saved.task("readings").unwrap().foreach_runs[0].ok);
-    // 重试：移除失败迭代，重新派发同一项。
-    store.research_retry_task(&study.id, "readings").unwrap();
-    let saved = store.research_study(&study.id).unwrap();
-    assert_eq!(saved.task("readings").unwrap().foreach_runs.len(), 0);
-    assert_eq!(saved.task("readings").unwrap().state, "pending");
-    let dispatched =
-        crate::commands::research_dispatch::auto_dispatch_sync(&store, &study.id).unwrap();
-    assert_eq!(dispatched.len(), 1);
-    let prompt = crate::commands::research_dispatch::task_dispatch_prompt(
-        &store,
-        &store.research_study(&study.id).unwrap(),
-        store
-            .research_study(&study.id)
-            .unwrap()
-            .task("readings")
-            .unwrap(),
-    )
-    .unwrap();
-    assert!(prompt.contains("第 1/2 项"));
-}
-
-#[test]
-fn foreach_skip_policy_continues_past_failures() {
-    let (_dir, store, study) = setup();
-    store
-        .research_set_plan(&study.id, foreach_plan("skip"))
-        .unwrap();
-    approve(&store, &study, "G1");
-    bind(&store, &study, "strategy", "s0");
-    finish(&store, &study, "strategy");
-    bind(&store, &study, "papers", "s1");
-    write_list(&store, &study);
-    store
-        .research_finish(&study.id, "papers", true, "清单完成".into())
-        .unwrap();
-    crate::commands::research_dispatch::auto_dispatch_sync(&store, &study.id).unwrap();
-    // 第一项失败：跳过继续，第二项照常派发。
-    store
-        .research_finish(&study.id, "readings", false, "这项做不出来".into())
-        .unwrap();
-    let saved = store.research_study(&study.id).unwrap();
-    assert_eq!(saved.task("readings").unwrap().state, "pending");
-    assert_eq!(saved.task("readings").unwrap().foreach_runs.len(), 1);
-    let dispatched =
-        crate::commands::research_dispatch::auto_dispatch_sync(&store, &study.id).unwrap();
-    assert_eq!(dispatched.len(), 1);
-    let root = store.research_root(&study).unwrap();
-    std::fs::create_dir_all(root.join("readings")).unwrap();
-    std::fs::write(root.join("readings/paper-b.md"), "# 论文乙精读").unwrap();
-    store
-        .research_auto_finish(&study.id, "readings", "乙完成".into())
-        .unwrap();
-    let saved = store.research_study(&study.id).unwrap();
-    let readings = saved.task("readings").unwrap();
-    assert_eq!(readings.state, "completed");
-    assert_eq!(readings.foreach_runs.len(), 2);
-    // 只聚合成功项的产物。
-    assert_eq!(readings.artifacts.len(), 1);
-    assert_eq!(readings.artifacts[0].path, "readings/paper-b.md");
+    // 合法的人工任务排在审稿之前，不破坏审查链的祖先约束。
+    let mut sound = control_plan();
+    sound
+        .tasks
+        .insert(2, human_spec("confirm", &["papers"], "confirm.md"));
+    assert!(validate_plan(&sound, "team").is_ok());
 }
 
 #[test]
 fn human_task_awaits_owner_submission_and_feeds_downstream() {
     let (_dir, store, study) = setup();
-    let mut input = foreach_plan("pause");
+    let mut input = control_plan();
     input
         .tasks
-        .insert(3, human_spec("confirm", &["readings"], "criteria.md"));
-    // 审稿收束逐项与人工两条线；归档依赖审稿。
-    input.tasks[4].depends_on = vec!["readings".into(), "confirm".into()];
+        .insert(2, human_spec("confirm", &["papers"], "criteria.md"));
+    // 审稿收在人工任务之后；归档依赖审稿。
+    input.tasks[3].depends_on = vec!["confirm".into()];
     store.research_set_plan(&study.id, input).unwrap();
     approve(&store, &study, "G1");
     bind(&store, &study, "strategy", "s0");
@@ -1079,29 +840,14 @@ fn human_task_awaits_owner_submission_and_feeds_downstream() {
         .research_submit_human(&study.id, "confirm", "先给标准".into())
         .is_err());
     bind(&store, &study, "papers", "s1");
-    write_list(&store, &study);
-    store
-        .research_finish(&study.id, "papers", true, "清单完成".into())
-        .unwrap();
-    crate::commands::research_dispatch::auto_dispatch_sync(&store, &study.id).unwrap();
-    let root = store.research_root(&study).unwrap();
-    std::fs::create_dir_all(root.join("readings")).unwrap();
-    std::fs::write(root.join("readings/paper-a.md"), "# 论文甲精读").unwrap();
-    store
-        .research_auto_finish(&study.id, "readings", "甲完成".into())
-        .unwrap();
-    crate::commands::research_dispatch::auto_dispatch_sync(&store, &study.id).unwrap();
-    std::fs::create_dir_all(root.join("readings")).unwrap();
-    std::fs::write(root.join("readings/paper-b.md"), "# 论文乙精读").unwrap();
-    store
-        .research_auto_finish(&study.id, "readings", "乙完成".into())
-        .unwrap();
-    // 逐项完成后：人工任务进入等待研究负责人产出，派发器不再触碰它。
+    finish(&store, &study, "papers");
+    // 前置完成后：人工任务进入等待研究负责人产出，派发器不再触碰它。
     let dispatched =
         crate::commands::research_dispatch::auto_dispatch_sync(&store, &study.id).unwrap();
     assert!(dispatched.is_empty());
     let saved = store.research_study(&study.id).unwrap();
     assert_eq!(saved.task("confirm").unwrap().state, "awaiting");
+    let root = store.research_root(&study).unwrap();
     // 提交即验收完成，产物落盘并自动推进下游。
     store
         .research_submit_human(&study.id, "confirm", "只看消融实验与显著性行。".into())
@@ -1136,8 +882,8 @@ fn human_artifact_change_voids_acceptance_and_reopens_the_chain() {
         tasks: vec![
             human_spec("collect", &[], "notes.md"),
             human_spec("finalize", &["collect"], "summary.md"),
-            // 外部事件不完成，审稿节点不会在测试中自动派发；它仍会随人工链路一起重置。
-            wait_spec("external", &[], "never.txt", 60),
+            // 实验节点没有绑定运行契约就不会就绪，审稿节点因此不会在测试中自动派发。
+            experiment_spec("external", &[]),
             spec("review", "as-independent-reviewer", &["finalize", "external"]),
             spec("audit", "as-quality-citation-auditor", &["review"]),
         ],
@@ -1217,10 +963,10 @@ fn human_reconcile_treats_missing_artifact_as_changed() {
     let input = PlanInput {
         workflow: None,
         summary: "human missing file".into(),
-        // 审稿审计被外部事件挡住不会自动派发：重开链路时下游不在运行中。
+        // 审稿审计被一个不会就绪的实验节点挡住，不会自动派发：重开链路时下游不在运行中。
         tasks: vec![
             human_spec("collect", &[], "notes.md"),
-            wait_spec("external", &[], "never.txt", 60),
+            experiment_spec("external", &[]),
             spec("review", "as-independent-reviewer", &["collect", "external"]),
             spec("audit", "as-quality-citation-auditor", &["review"]),
         ],
@@ -1348,31 +1094,7 @@ fn human_reopen_is_blocked_after_delivery_approval() {
     assert_eq!(saved.task("finalize").unwrap().state, "completed");
 }
 
-// —— 实验节点 experiment 与事件等待 wait（批次三，2026-11-16 方案）——
-
-fn wait_spec(id: &str, deps: &[&str], source: &str, timeout_minutes: u32) -> TaskSpec {
-    TaskSpec {
-        id: id.into(),
-        role: String::new(),
-        brief: format!("等待 {source}"),
-        depends_on: deps.iter().map(|d| (*d).into()).collect(),
-        outputs: vec![],
-        force_rerun: false,
-        inputs: vec![],
-        requires_approval: false,
-        gate_downstream: false,
-        max_rework: 0,
-        kind: "wait".into(),
-        route: None,
-        route_branch: String::new(),
-        wait_for: String::new(),
-        for_each: None,
-        wait_step: Some(crate::store::research::WaitStepSpec {
-            source: source.into(),
-            timeout_minutes,
-        }),
-    }
-}
+// —— 实验节点 experiment（批次三，2026-11-16 方案）——
 
 fn experiment_spec(id: &str, deps: &[&str]) -> TaskSpec {
     let mut task = spec(id, "as-experiment-designer", deps);
@@ -1384,23 +1106,13 @@ fn experiment_spec(id: &str, deps: &[&str]) -> TaskSpec {
 }
 
 #[test]
-fn experiment_and_wait_plans_fail_validation_on_bad_shapes() {
-    let mut input = foreach_plan("pause");
+fn experiment_plans_fail_validation_on_bad_shapes() {
+    let mut input = control_plan();
     // 审稿祖先规则要求全部非审查角色都在审稿上游：实验节点插在审稿之前。
-    let mut baseline = experiment_spec("baseline", &["readings"]);
-    baseline.brief = "运行基线实验".into();
-    let review_index = input
+    input
         .tasks
-        .iter()
-        .position(|t| t.role == "as-independent-reviewer")
-        .unwrap();
-    input.tasks.insert(review_index, baseline);
-    let review_index = input
-        .tasks
-        .iter()
-        .position(|t| t.role == "as-independent-reviewer")
-        .unwrap();
-    input.tasks[review_index].depends_on = vec!["baseline".into()];
+        .insert(2, experiment_spec("baseline", &["papers"]));
+    input.tasks[3].depends_on = vec!["baseline".into()];
     assert!(validate_plan(&input, "team").is_ok());
     // 实验节点必须声明产物、不叠加确认。
     let exp_index = input
@@ -1414,127 +1126,21 @@ fn experiment_and_wait_plans_fail_validation_on_bad_shapes() {
     let mut approval = input.clone();
     approval.tasks[exp_index].requires_approval = true;
     assert!(validate_plan(&approval, "team").is_err());
-    // 等待节点需要等待定义、路径越界要拒绝、超时不超过 24 小时。
-    // 审稿祖先规则同样覆盖等待节点：审稿改挂等待之后。
-    input.tasks.insert(
-        review_index,
-        wait_spec("notify", &["baseline"], "baseline-done.md", 30),
-    );
-    let review_index = input
-        .tasks
-        .iter()
-        .position(|t| t.role == "as-independent-reviewer")
-        .unwrap();
-    input.tasks[review_index].depends_on = vec!["notify".into()];
-    assert!(validate_plan(&input, "team").is_ok());
-    let wait_index = input.tasks.iter().position(|t| t.kind == "wait").unwrap();
-    let mut missing = input.clone();
-    missing.tasks[wait_index].wait_step = None;
-    assert!(validate_plan(&missing, "team").is_err());
-    let mut escaping = input.clone();
-    escaping.tasks[wait_index]
-        .wait_step
-        .as_mut()
-        .unwrap()
-        .source = "../elsewhere.md".into();
-    assert!(validate_plan(&escaping, "team").is_err());
-    let mut too_long = input.clone();
-    too_long.tasks[wait_index]
-        .wait_step
-        .as_mut()
-        .unwrap()
-        .timeout_minutes = 25 * 60;
-    assert!(validate_plan(&too_long, "team").is_err());
-    let mut with_outputs = input.clone();
-    with_outputs.tasks[wait_index].outputs = vec!["seen.md".into()];
-    assert!(validate_plan(&with_outputs, "team").is_err());
-}
-
-#[test]
-fn wait_node_completes_when_path_appears_and_fails_on_timeout() {
-    let (_dir, store, study) = setup();
-    let mut input = foreach_plan("pause");
-    input.tasks = vec![
-        spec("strategy", "as-literature-strategist", &[]),
-        wait_spec("notify", &["strategy"], "handoff/ready.md", 30),
-        spec("review", "as-independent-reviewer", &["notify"]),
-        spec("audit", "as-quality-citation-auditor", &["review"]),
-    ];
-    store.research_set_plan(&study.id, input).unwrap();
-    approve(&store, &study, "G1");
-    bind(&store, &study, "strategy", "s0");
-    finish(&store, &study, "strategy");
-    // 路径未出现：等待节点保持待推进并记录等待说明，不派发专家。
-    let dispatched =
-        crate::commands::research_dispatch::auto_dispatch_sync(&store, &study.id).unwrap();
-    assert!(dispatched.is_empty());
-    let saved = store.research_study(&study.id).unwrap();
-    assert_eq!(saved.task("notify").unwrap().state, "pending");
-    let started_at = saved.task("notify").unwrap().wait_started_at;
-    assert!(started_at.is_some());
-    assert!(saved
-        .task("notify")
-        .unwrap()
-        .summary
-        .as_deref()
-        .unwrap()
-        .contains("handoff/ready.md"));
-    // 路径出现：等待节点完成，下游放行。
-    let root = store.research_root(&study).unwrap();
-    std::fs::create_dir_all(root.join("handoff")).unwrap();
-    std::fs::write(root.join("handoff/ready.md"), "ok").unwrap();
-    crate::commands::research_dispatch::auto_dispatch_sync(&store, &study.id).unwrap();
-    let saved = store.research_study(&study.id).unwrap();
-    assert_eq!(saved.task("notify").unwrap().state, "completed");
-    assert!(saved.ready("review").is_ok());
-}
-
-#[test]
-fn wait_node_times_out_into_failed_for_the_owner() {
-    let (_dir, store, study) = setup();
-    let mut input = foreach_plan("pause");
-    input.tasks = vec![
-        spec("strategy", "as-literature-strategist", &[]),
-        wait_spec("notify", &["strategy"], "handoff/never.md", 30),
-        spec("review", "as-independent-reviewer", &["notify"]),
-        spec("audit", "as-quality-citation-auditor", &["review"]),
-    ];
-    store.research_set_plan(&study.id, input).unwrap();
-    approve(&store, &study, "G1");
-    bind(&store, &study, "strategy", "s0");
-    finish(&store, &study, "strategy");
-    crate::commands::research_dispatch::auto_dispatch_sync(&store, &study.id).unwrap();
-    // 把等待开始时间拨回 31 分钟前：下一次求值判超时转失败。
-    store
-        .research_update(&study.id, |s| {
-            let task = s.task_mut("notify")?;
-            task.wait_started_at = Some(crate::store::now_ms() - 31 * 60_000);
-            Ok(())
-        })
-        .unwrap();
-    crate::commands::research_dispatch::auto_dispatch_sync(&store, &study.id).unwrap();
-    let saved = store.research_study(&study.id).unwrap();
-    assert_eq!(saved.task("notify").unwrap().state, "failed");
-    assert!(saved
-        .task("notify")
-        .unwrap()
-        .summary
-        .as_deref()
-        .unwrap()
-        .contains("等待超时"));
-    assert!(saved.ready("review").is_err());
 }
 
 #[test]
 fn experiment_node_accepts_attached_runs_and_wraps_up_on_terminal() {
     let (_dir, store, study) = setup();
-    let mut input = foreach_plan("pause");
-    input.tasks = vec![
-        spec("strategy", "as-literature-strategist", &[]),
-        experiment_spec("baseline", &["strategy"]),
-        spec("review", "as-independent-reviewer", &["baseline"]),
-        spec("audit", "as-quality-citation-auditor", &["review"]),
-    ];
+    let input = PlanInput {
+        workflow: None,
+        summary: "experiment baseline".into(),
+        tasks: vec![
+            spec("strategy", "as-literature-strategist", &[]),
+            experiment_spec("baseline", &["strategy"]),
+            spec("review", "as-independent-reviewer", &["baseline"]),
+            spec("audit", "as-quality-citation-auditor", &["review"]),
+        ],
+    };
     store.research_set_plan(&study.id, input).unwrap();
     approve(&store, &study, "G1");
     bind(&store, &study, "strategy", "s0");

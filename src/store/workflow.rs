@@ -476,6 +476,86 @@ mod tests {
     }
 
     #[test]
+    fn drafts_with_retired_node_kinds_still_list_and_reload() {
+        // 已下线的逐项处理 / 事件等待节点：旧草稿里的定义要能原样读出、原样写回。
+        // 工作流库逐份反序列化且遇错即返回，一份读不出来会让整份列表打不开。
+        let (_root, store) = fixture();
+        let input = WorkflowDraftInput {
+            name: "Legacy loop".into(),
+            objective: String::new(),
+            summary: String::new(),
+            workflow: "custom".into(),
+            tasks: vec![crate::store::research::TaskSpec {
+                id: "scan".into(),
+                role: "as-literature-researcher".into(),
+                brief: "检索".into(),
+                depends_on: Vec::new(),
+                outputs: vec!["scan/papers.md".into()],
+                force_rerun: false,
+                inputs: Vec::new(),
+                requires_approval: false,
+                gate_downstream: false,
+                max_rework: 0,
+                kind: String::new(),
+                route: None,
+                route_branch: String::new(),
+                wait_for: String::new(),
+                retired_for_each: None,
+                retired_wait_step: None,
+            }],
+            positions: std::collections::HashMap::new(),
+            viewport: None,
+            frames: Vec::new(),
+        };
+        let created = store.create_workflow_draft("project", input).unwrap();
+        // 模拟旧版本存下的草稿：在已保存的文档里补上两种已下线节点的原始定义。
+        let retired = serde_json::json!([
+            {"id":"loop-1","role":"","brief":"逐项处理","dependsOn":["scan"],"outputs":[],"kind":"foreach",
+             "forEach":{"itemBrief":"精读 {item}","itemOutput":"read/{item}.md","onFailure":"pause","source":"scan/papers.md"}},
+            {"id":"await-1","role":"","brief":"等待结果文件","dependsOn":[],"outputs":[],"kind":"wait",
+             "waitStep":{"source":"handoff/ready.md","timeoutMinutes":240}}
+        ]);
+        let mut document = serde_json::to_value(&created).unwrap();
+        document["tasks"]
+            .as_array_mut()
+            .unwrap()
+            .extend(retired.as_array().unwrap().iter().cloned());
+        store
+            .conn
+            .execute(
+                "UPDATE workflow_drafts SET document=?1 WHERE id=?2",
+                rusqlite::params![document.to_string(), created.id],
+            )
+            .unwrap();
+        let listed = store.list_workflow_drafts().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].input.tasks.len(), 3);
+        assert_eq!(listed[0].input.tasks[1].kind, "foreach");
+        assert_eq!(listed[0].input.tasks[2].kind, "wait");
+        // 读出再写回与库里完全一致：旧草稿原样保留，已批准范围的哈希不受影响。
+        assert_eq!(serde_json::to_value(&listed[0]).unwrap(), document);
+        let by_id = store.workflow_draft_by_id(&created.id).unwrap().unwrap();
+        assert_eq!(serde_json::to_value(&by_id).unwrap(), document);
+        // 草稿允许暂时不完整：带下线节点的旧草稿照常自动保存，定义原样留在库里；
+        // 拒绝发生在提交计划的时候，由节点类型校验兜底。
+        store
+            .save_workflow_draft_by_id(&created.id, listed[0].input.clone())
+            .unwrap();
+        let restored = store.list_workflow_drafts().unwrap();
+        assert_eq!(
+            serde_json::to_value(&restored[0].input.tasks).unwrap(),
+            document["tasks"]
+        );
+        let error = crate::store::research::validate_route_rules(
+            &restored[0].input.clone().into_plan("研究目标").tasks,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("节点类型无效"), "{error}");
+        drop(store);
+    }
+
+    #[test]
     fn drafts_round_trip_stage_frames() {
         let (root, store) = fixture();
         let input = WorkflowDraftInput {

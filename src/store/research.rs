@@ -70,102 +70,16 @@ pub struct TaskSpec {
     /// 多前置汇合策略：空或 "all"（默认，全部完成/跳过）｜"any"（任一完成即继续）。
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub wait_for: String,
-    /// kind = "foreach" 时的逐项处理定义；其他节点必须留空。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub for_each: Option<ForEachSpec>,
-    /// kind = "wait" 时的等待定义；其他节点必须留空。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub wait_step: Option<WaitStepSpec>,
-}
-/// 事件等待定义：等研究根目录下指定路径出现；超时转失败等待研究负责人处理。
-/// 时间点等待（等次日数据等）暂未纳入，待真实场景出现再评审。
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct WaitStepSpec {
-    /// 等待出现的路径（研究根目录相对路径；出现即通过，不看内容）。
-    pub source: String,
-    /// 等待超时分钟数；0 表示不限时（默认），超时后任务转失败。
-    #[serde(default, skip_serializing_if = "is_zero_u32")]
-    pub timeout_minutes: u32,
-}
-fn is_zero_u32(value: &u32) -> bool {
-    *value == 0
+    /// 已下线的「逐项处理」节点定义（旧 kind = "foreach"）。只为读出旧草稿与旧计划保留：
+    /// 原样往返、键名不变，已批准计划的 plan_scope 哈希不受影响；新计划的校验会拒绝这种节点。
+    #[serde(default, rename = "forEach", skip_serializing_if = "Option::is_none")]
+    pub retired_for_each: Option<serde_json::Value>,
+    /// 已下线的「事件等待」节点定义（旧 kind = "wait"），作用同上。
+    #[serde(default, rename = "waitStep", skip_serializing_if = "Option::is_none")]
+    pub retired_wait_step: Option<serde_json::Value>,
 }
 fn is_zero(value: &u32) -> bool {
     *value == 0
-}
-/// 逐项处理定义。首批为串行执行（并发度固定 1）。
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ForEachSpec {
-    /// 读取的列表产物路径（直接前置任务的产物，其旁存在 `.items.json` 清单）。
-    pub source: String,
-    /// 逐项产物模板，必须含 `{item}` 占位（按项 id 展开），如 `readings/{item}.md`。
-    pub item_output: String,
-    /// 每项派发给专家的简报；`{item}` 会替换为该项标题。
-    pub item_brief: String,
-    /// 部分失败策略："pause"（默认，整任务失败等待研究负责人）｜"skip"（跳过该项继续剩余项）。
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub on_failure: String,
-}
-/// 列表清单 sidecar 中的一项（`<产物>.items.json`），沿用结论文件的旁路文件模式。
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ForEachItem {
-    /// 项标识：进入产物路径，仅允许小写字母、数字、横线与下划线。
-    pub id: String,
-    /// 项标题：注入逐项简报与迭代记录，便于追溯。
-    #[serde(default)]
-    pub title: String,
-}
-/// 清单文件与产物一一对应：`discovery/papers.md` → `discovery/papers.md.items.json`。
-pub fn items_path_for(output: &str) -> String {
-    format!("{output}.items.json")
-}
-pub const MAX_FOREACH_ITEMS: usize = 20;
-/// 解析并校验逐项清单：条数、项 id 字符集与长度、标题长度、重复 id 都在此拦截。
-pub fn parse_items(path: &str, bytes: &[u8]) -> Result<Vec<ForEachItem>> {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase", deny_unknown_fields)]
-    struct ItemsFile {
-        items: Vec<ForEachItem>,
-    }
-    let file: ItemsFile = serde_json::from_slice(bytes)
-        .map_err(|error| anyhow!("清单文件 {path} 不是有效的清单 JSON: {error}"))?;
-    if file.items.is_empty() || file.items.len() > MAX_FOREACH_ITEMS {
-        return Err(anyhow!(
-            "清单文件 {path} 需要 1–{MAX_FOREACH_ITEMS} 个列表项"
-        ));
-    }
-    let mut seen = HashSet::new();
-    for item in &file.items {
-        if item.id.is_empty()
-            || item.id.len() > 40
-            || !item
-                .id
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
-        {
-            return Err(anyhow!(
-                "清单文件 {path} 的项 id 仅允许 1–40 个小写字母、数字、横线和下划线: {}",
-                item.id
-            ));
-        }
-        if item.title.len() > 120 {
-            return Err(anyhow!(
-                "清单文件 {path} 的项标题不能超过 120 字: {}",
-                item.id
-            ));
-        }
-        if !seen.insert(item.id.clone()) {
-            return Err(anyhow!("清单文件 {path} 的项 id 重复: {}", item.id));
-        }
-    }
-    Ok(file.items)
-}
-/// 展开逐项产物模板：`readings/{item}.md` + 项 id → 具体产物路径。
-pub fn item_path_for(template: &str, item_id: &str) -> String {
-    template.replace("{item}", item_id)
 }
 /// 分流节点的条件定义。首批白名单：上游结论（verdict）与上游执行失败（failure）。
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -317,28 +231,6 @@ pub struct ResearchTask {
     /// 分流节点最近一次求值结果；返工/计划修订重置时清空，重新求值。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route_decision: Option<RouteDecision>,
-    /// 逐项处理就绪时固化的清单（来自上游产物旁的 `.items.json`），执行期间不再重读。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub foreach_items: Option<Vec<ForEachItem>>,
-    /// 已结束的迭代记录，按执行顺序追加；`session_id` 始终指向当前正在执行的迭代。
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub foreach_runs: Vec<ForeachRun>,
-    /// 事件等待开始计时的时间戳；进入等待时记录，超时判定与界面提示共用。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub wait_started_at: Option<i64>,
-}
-/// 逐项处理的一次迭代记录；失败迭代 `artifact` 为空、`ok` 为 false。
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct ForeachRun {
-    pub item_id: String,
-    pub item_title: String,
-    pub session_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub artifact: Option<Artifact>,
-    pub ok: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub summary: Option<String>,
 }
 /// 人工任务等待用户提交时的状态：派发资格已满足，等待用户在任务卡提交产物。
 pub const TASK_AWAITING: &str = "awaiting";
@@ -976,29 +868,6 @@ fn route_fallback(route: &RouteSpec, deps: &[ResearchTask]) -> Option<String> {
     }
     None
 }
-/// 逐项任务的当前迭代：按已结束迭代数取下一项并展开产物路径；非逐项任务返回 None。
-pub fn foreach_current_step(task: &ResearchTask) -> Result<Option<(ForEachItem, String)>> {
-    if task.spec.kind != "foreach" {
-        return Ok(None);
-    }
-    let spec = task
-        .spec
-        .for_each
-        .as_ref()
-        .ok_or_else(|| anyhow!("逐项任务缺少逐项定义: {}", task.spec.id))?;
-    let items = task
-        .foreach_items
-        .as_ref()
-        .ok_or_else(|| anyhow!("逐项清单尚未就绪: {}", task.spec.id))?;
-    let index = task.foreach_runs.len();
-    let item = items
-        .get(index)
-        .ok_or_else(|| anyhow!("逐项清单为空或已越界: {}", task.spec.id))?;
-    Ok(Some((
-        item.clone(),
-        item_path_for(&spec.item_output, &item.id),
-    )))
-}
 impl ResearchTask {
     /// 该任务是否以 verdict 方式读取指定上游的结论（分流节点的预期读取路径）。
     fn reads_verdict_from(&self, upstream: &ResearchTask) -> bool {
@@ -1063,17 +932,9 @@ fn rework_upstream_tasks(study: &mut Study, gate_task_id: &str, reasons: &[Strin
         task.rework_feedback = None;
         // 分流节点连同其历史判定一起重置：重新求值后才放行对应分支。
         task.route_decision = None;
-        // 逐项任务连同清单与全部迭代一起重置：就绪后重新物化清单再逐项执行。
-        if task.spec.kind == "foreach" {
-            task.foreach_items = None;
-            task.foreach_runs.clear();
-        }
-        // 实验节点归档旧运行并等待重新提交；等待节点清空计时重新等待。
+        // 实验节点归档旧运行并等待重新提交。
         if task.spec.kind == "experiment" && !task.run_ids.is_empty() {
             task.previous_run_ids.append(&mut task.run_ids);
-        }
-        if task.spec.kind == "wait" {
-            task.wait_started_at = None;
         }
         task.state = "pending".into();
         if deps.contains(task_id) {
@@ -1172,13 +1033,6 @@ fn reset_human_descendants(study: &mut Study, descendants: &HashSet<String>) -> 
         task.artifacts.clear();
         task.output_baseline = None;
         task.evidence_digest = None;
-        if task.spec.kind == "foreach" {
-            task.foreach_items = None;
-            task.foreach_runs.clear();
-        }
-        if task.spec.kind == "wait" {
-            task.wait_started_at = None;
-        }
         task.state = "pending".into();
         if task.spec.requires_approval {
             gates.push(Study::task_gate_id(task_id));
@@ -1259,7 +1113,7 @@ pub(crate) fn validate_plan_with_roles(
         {
             return Err(anyhow!("任务 ID 仅允许字母、数字、横线和下划线"));
         }
-        // 非专家节点（分流/逐项/人工）不选择专家；角色与产物数量校验只针对专家任务，
+        // 非专家节点（分流/人工/实验）不选择专家；角色与产物数量校验只针对专家任务，
         // 各类型自身的条件规则统一在 validate_route_rules 中检查。
         let is_agent = task.kind.is_empty() || task.kind == "agent";
         if is_agent {
@@ -1456,20 +1310,8 @@ pub fn validate_route_rules(tasks: &[TaskSpec]) -> Result<()> {
                 if task.route.is_some() {
                     return Err(anyhow!("任务 {} 不是分流节点，不能配置分流条件", task.id));
                 }
-                if task.for_each.is_some() {
-                    return Err(anyhow!("任务 {} 不是逐项任务，不能配置逐项处理", task.id));
-                }
-                if task.wait_step.is_some() {
-                    return Err(anyhow!("任务 {} 不是等待节点，不能配置事件等待", task.id));
-                }
             }
             "route" => {
-                if task.for_each.is_some() {
-                    return Err(anyhow!("分流节点 {} 不能配置逐项处理", task.id));
-                }
-                if task.wait_step.is_some() {
-                    return Err(anyhow!("分流节点 {} 不能配置事件等待", task.id));
-                }
                 if !task.role.is_empty() {
                     return Err(anyhow!("分流节点 {} 不选择专家", task.id));
                 }
@@ -1549,88 +1391,6 @@ pub fn validate_route_rules(tasks: &[TaskSpec]) -> Result<()> {
                     }
                 }
             }
-            "foreach" => {
-                if !task.role.is_empty() {
-                    return Err(anyhow!(
-                        "逐项任务 {} 不选择专家：每项的专家角色由逐项简报决定",
-                        task.id
-                    ));
-                }
-                if !task.outputs.is_empty() {
-                    return Err(anyhow!(
-                        "逐项任务 {} 不直接声明产物：逐项产物由模板按项展开",
-                        task.id
-                    ));
-                }
-                if !task.inputs.is_empty() {
-                    return Err(anyhow!(
-                        "逐项任务 {} 不声明输入产物：列表来源即它的输入",
-                        task.id
-                    ));
-                }
-                if task.requires_approval || task.gate_downstream || task.max_rework > 0 {
-                    return Err(anyhow!(
-                        "逐项任务 {} 不支持完成后确认、结论把关或返工",
-                        task.id
-                    ));
-                }
-                if task.route.is_some() {
-                    return Err(anyhow!("逐项任务 {} 不能配置分流条件", task.id));
-                }
-                if !task.route_branch.is_empty() {
-                    return Err(anyhow!("逐项任务 {} 不设置分支标记", task.id));
-                }
-                if task.wait_step.is_some() {
-                    return Err(anyhow!("逐项任务 {} 不能配置事件等待", task.id));
-                }
-                if task.depends_on.is_empty() {
-                    return Err(anyhow!(
-                        "逐项任务 {} 需要至少一个前置任务：先连一条线上来",
-                        task.id
-                    ));
-                }
-                let Some(for_each) = task.for_each.as_ref() else {
-                    return Err(anyhow!("逐项任务 {} 缺少逐项处理定义", task.id));
-                };
-                let owner = tasks.iter().find(|candidate| {
-                    candidate
-                        .outputs
-                        .iter()
-                        .any(|output| output == &for_each.source)
-                });
-                let Some(owner) = owner else {
-                    return Err(anyhow!(
-                        "逐项任务 {} 的列表来源 {} 不是任何任务的产物",
-                        task.id,
-                        for_each.source
-                    ));
-                };
-                if !task.depends_on.contains(&owner.id) {
-                    return Err(anyhow!(
-                        "逐项任务 {} 的列表来源必须来自直接前置任务的产物",
-                        task.id
-                    ));
-                }
-                if !for_each.item_output.contains("{item}") {
-                    return Err(anyhow!(
-                        "逐项任务 {} 的产物模板必须包含 {{item}} 占位",
-                        task.id
-                    ));
-                }
-                if !safe_relative(&for_each.item_output.replace("{item}", "x")) {
-                    return Err(anyhow!("逐项任务 {} 的产物模板路径越界", task.id));
-                }
-                if for_each.item_brief.trim().is_empty() || for_each.item_brief.len() > 24000 {
-                    return Err(anyhow!("逐项任务 {} 需要逐项简报（1–24000 字）", task.id));
-                }
-                if !matches!(for_each.on_failure.as_str(), "" | "pause" | "skip") {
-                    return Err(anyhow!(
-                        "逐项任务 {} 的失败策略无效: {}（只允许暂停或跳过继续）",
-                        task.id,
-                        for_each.on_failure
-                    ));
-                }
-            }
             "human" => {
                 if !task.role.is_empty() {
                     return Err(anyhow!("人工任务 {} 不选择专家：由你亲自完成", task.id));
@@ -1650,15 +1410,8 @@ pub fn validate_route_rules(tasks: &[TaskSpec]) -> Result<()> {
                 if task.gate_downstream || task.max_rework > 0 {
                     return Err(anyhow!("人工任务 {} 不支持结论把关或返工", task.id));
                 }
-                if task.route.is_some()
-                    || task.for_each.is_some()
-                    || task.wait_step.is_some()
-                    || !task.route_branch.is_empty()
-                {
-                    return Err(anyhow!(
-                        "人工任务 {} 不支持分流、逐项、等待或分支配置",
-                        task.id
-                    ));
+                if task.route.is_some() || !task.route_branch.is_empty() {
+                    return Err(anyhow!("人工任务 {} 不支持分流或分支配置", task.id));
                 }
             }
             "experiment" => {
@@ -1683,49 +1436,8 @@ pub fn validate_route_rules(tasks: &[TaskSpec]) -> Result<()> {
                 if task.gate_downstream || task.max_rework > 0 {
                     return Err(anyhow!("实验节点 {} 不支持结论把关或返工", task.id));
                 }
-                if task.route.is_some()
-                    || task.for_each.is_some()
-                    || task.wait_step.is_some()
-                    || !task.route_branch.is_empty()
-                {
-                    return Err(anyhow!(
-                        "实验节点 {} 不支持分流、逐项、等待或分支配置",
-                        task.id
-                    ));
-                }
-            }
-            "wait" => {
-                if !task.role.is_empty() {
-                    return Err(anyhow!("等待节点 {} 不选择专家", task.id));
-                }
-                if !task.outputs.is_empty() {
-                    return Err(anyhow!("等待节点 {} 不产出文件", task.id));
-                }
-                if !task.inputs.is_empty() {
-                    return Err(anyhow!("等待节点 {} 不读取输入产物", task.id));
-                }
-                if task.requires_approval || task.gate_downstream || task.max_rework > 0 {
-                    return Err(anyhow!(
-                        "等待节点 {} 不支持完成后确认、结论把关或返工",
-                        task.id
-                    ));
-                }
-                if task.route.is_some() || task.for_each.is_some() || !task.route_branch.is_empty()
-                {
-                    return Err(anyhow!("等待节点 {} 不支持分流、逐项或分支配置", task.id));
-                }
-                let Some(wait_step) = task.wait_step.as_ref() else {
-                    return Err(anyhow!("等待节点 {} 缺少等待定义", task.id));
-                };
-                if !safe_relative(&wait_step.source) {
-                    return Err(anyhow!(
-                        "等待节点 {} 的等待路径越界: {}",
-                        task.id,
-                        wait_step.source
-                    ));
-                }
-                if wait_step.timeout_minutes > 24 * 60 {
-                    return Err(anyhow!("等待节点 {} 的超时不能超过 24 小时", task.id));
+                if task.route.is_some() || !task.route_branch.is_empty() {
+                    return Err(anyhow!("实验节点 {} 不支持分流或分支配置", task.id));
                 }
             }
             other => {
@@ -2476,15 +2188,6 @@ impl Store {
             task.attempts += 1;
             task.pending_nudge = None;
             task.pending_nudge_turn_id = None;
-            // 逐项任务重试：移除末尾失败迭代，从该项重新执行（清单保持不变）。
-            if task.spec.kind == "foreach" && task.foreach_runs.last().is_some_and(|run| !run.ok) {
-                task.foreach_runs.pop();
-            }
-            // 事件等待重试：清掉旧计时起点，从本次重试重新计时（与返工路径同语义），
-            // 否则已超时的等待节点会带着旧起点立即再次判超时，重试走不通。
-            if task.spec.kind == "wait" {
-                task.wait_started_at = None;
-            }
             task.state = "pending".into();
             task.summary = None;
             Ok(())
@@ -3140,118 +2843,32 @@ impl Store {
             if runs.iter().any(|r| !crate::local::is_terminal(&r.status)) {
                 return Err(anyhow!("仍有运行中的实验，请先等待或取消"));
             }
-            // 逐项任务的一次 finish 只验收当前迭代的产物；普通任务验收全部声明产物。
-            let foreach_step = foreach_current_step(task)?;
             if success {
                 if task.spec.role == "as-experiment-operator" && runs.is_empty() {
                     return Err(anyhow!("实验任务尚无真实 Run"));
                 }
-                let accepted: Vec<Artifact> = match &foreach_step {
-                    Some((_item, item_path)) => {
-                        let artifact = inspect_artifact(&root, item_path)?;
+                task.artifacts = task
+                    .spec
+                    .outputs
+                    .iter()
+                    .map(|path| {
+                        let artifact = inspect_artifact(&root, path)?;
                         if artifact.bytes == 0 {
-                            return Err(anyhow!("产物为空: {item_path}"));
+                            return Err(anyhow!("产物为空: {path}"));
                         }
+                        let sha256 = &artifact.sha256;
                         if automatic && task.output_baseline.as_ref().is_none_or(|baseline| {
-                            baseline.iter().any(|old| old.path == *item_path && old.sha256 == artifact.sha256)
+                            baseline.iter().any(|old| old.path == *path && old.sha256 == *sha256)
                         }) {
-                            return Err(anyhow!("产物尚未登记为本轮结果: {item_path}；请核查后执行 orx research finish 显式登记"));
+                            return Err(anyhow!("产物尚未登记为本轮结果: {path}；请核查后执行 orx research finish 显式登记"));
                         }
-                        vec![artifact]
-                    }
-                    None => task
-                        .spec
-                        .outputs
-                        .iter()
-                        .map(|path| {
-                            let artifact = inspect_artifact(&root, path)?;
-                            if artifact.bytes == 0 {
-                                return Err(anyhow!("产物为空: {path}"));
-                            }
-                            let sha256 = &artifact.sha256;
-                            if automatic && task.output_baseline.as_ref().is_none_or(|baseline| {
-                                baseline.iter().any(|old| old.path == *path && old.sha256 == *sha256)
-                            }) {
-                                return Err(anyhow!("产物尚未登记为本轮结果: {path}；请核查后执行 orx research finish 显式登记"));
-                            }
-                            Ok(artifact)
-                        })
-                        .collect::<Result<Vec<_>>>()?,
-                };
-                if let Some((item, _)) = &foreach_step {
-                    let session = task.session_id.clone().unwrap_or_default();
-                    task.foreach_runs.push(ForeachRun {
-                        item_id: item.id.clone(),
-                        item_title: item.title.clone(),
-                        session_id: session,
-                        artifact: accepted.first().cloned(),
-                        ok: true,
-                        summary: Some(summary.clone()),
-                    });
-                } else {
-                    task.artifacts = accepted;
-                }
+                        Ok(artifact)
+                    })
+                    .collect::<Result<Vec<_>>>()?;
             }
             task.pending_nudge = None;
             task.pending_nudge_turn_id = None;
             task.rework_feedback = None;
-            if task.spec.kind == "foreach" {
-                // 逐项任务按迭代推进：失败按策略暂停或跳过，全部项到达终态后收束。
-                let for_each = task
-                    .spec
-                    .for_each
-                    .clone()
-                    .ok_or_else(|| anyhow!("逐项任务缺少逐项定义: {}", task.spec.id))?;
-                if !success {
-                    let (item, _item_path) = foreach_step.clone().ok_or_else(|| anyhow!("逐项任务缺少当前迭代"))?;
-                    let session = task.session_id.clone().unwrap_or_default();
-                    task.foreach_runs.push(ForeachRun {
-                        item_id: item.id.clone(),
-                        item_title: item.title.clone(),
-                        session_id: session,
-                        artifact: None,
-                        ok: false,
-                        summary: Some(summary.clone()),
-                    });
-                    if for_each.on_failure != "skip" {
-                        task.state = "failed".into();
-                        task.summary = Some(format!(
-                            "第 {} 项「{}」执行失败：{}。逐项任务已暂停，可 `orx research retry {}` 重跑该项。",
-                            task.foreach_runs.len(),
-                            item.title,
-                            summary,
-                            task.spec.id
-                        ));
-                        study.resolve_routes()?;
-                        study.resolve_human_tasks();
-                        return Ok(());
-                    }
-                }
-                let total = task.foreach_items.as_ref().map(|items| items.len()).unwrap_or(0);
-                let done = task.foreach_runs.len();
-                if done < total {
-                    // 还有剩余项：回到待派发，由后台推进下一项。
-                    task.session_id = None;
-                    task.output_baseline = None;
-                    task.artifacts = Vec::new();
-                    task.state = "pending".into();
-                    task.summary = Some(format!("逐项处理进行中（{done}/{total}）。"));
-                    study.resolve_routes()?;
-                    study.resolve_human_tasks();
-                    return Ok(());
-                }
-                let succeeded = task.foreach_runs.iter().filter(|run| run.ok).count();
-                task.artifacts = task
-                    .foreach_runs
-                    .iter()
-                    .filter_map(|run| run.artifact.clone())
-                    .collect();
-                task.state = "completed".into();
-                task.summary = Some(format!("逐项处理完成（成功 {succeeded}/{total}）。"));
-                study.resolve_routes()?;
-                study.resolve_human_tasks();
-                return Ok(());
-            }
             task.state = if success { "completed" } else { "failed" }.into();
             task.summary = Some(summary);
             task.verdict = None;
@@ -3538,8 +3155,8 @@ mod tests {
             route: None,
             route_branch: String::new(),
             wait_for: String::new(),
-            for_each: None,
-            wait_step: None,
+            retired_for_each: None,
+            retired_wait_step: None,
         }
     }
     fn plan() -> PlanInput {
@@ -4702,9 +4319,6 @@ mod tests {
                 rework_count: 0,
                 rework_feedback: None,
                 route_decision: None,
-                foreach_items: None,
-                foreach_runs: Vec::new(),
-                wait_started_at: None,
             }],
         });
         store.conn.execute("INSERT INTO runs(id,experiment_id,project_id,status,backend_json,created_at,updated_at) VALUES('run','exp','project','running','{}',2000,2500)",[]).unwrap();

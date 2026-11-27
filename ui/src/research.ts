@@ -40,18 +40,11 @@ export interface ResearchTask {
   verdict?: ResearchTaskVerdict | null;
   reworkCount?: number;
   reworkFeedback?: string | null;
-  /** 节点类型：缺省为专家任务；"route" 分流；"foreach" 逐项处理；"human" 用户亲自完成；"experiment" 实验执行；"wait" 事件等待。 */
-  kind?: "agent" | "route" | "foreach" | "human" | "experiment" | "wait";
+  /** 节点类型：缺省为专家任务；"route" 分流；"human" 用户亲自完成；"experiment" 实验执行。 */
+  kind?: "agent" | "route" | "human" | "experiment";
   routeBranch?: "then" | "else";
   waitFor?: "all" | "any";
   routeDecision?: { outcome: "matched" | "unmatched" | "fallback"; basis: string; decidedAt: number } | null;
-  forEach?: { source: string; itemOutput: string; itemBrief: string; onFailure?: "pause" | "skip" } | null;
-  waitStep?: { source: string; timeoutMinutes?: number } | null;
-  /** 事件等待开始计时的时间戳。 */
-  waitStartedAt?: number | null;
-  /** 逐项任务：就绪时固化的清单与已结束的迭代记录。 */
-  foreachItems?: { id: string; title: string }[] | null;
-  foreachRuns?: { itemId: string; itemTitle: string; ok: boolean; artifact?: { path: string } | null; summary?: string | null }[];
 }
 export interface ResearchDecision {
   id: string; gate: string; version: number; scope: string; scopeHash: string;
@@ -302,9 +295,8 @@ export function researchProcessSummary(study: ResearchStudy): string {
   if (!walked.length) return "";
   const names = walked.slice(0, 8).map((task) => task.kind === "route" ? "条件分流"
     : task.kind === "human" ? "人工确认"
-      : task.kind === "foreach" ? "逐项处理"
-        : task.kind === "experiment" ? "实验执行"
-          : task.agent?.name ?? expertRoles[task.role] ?? task.id);
+      : task.kind === "experiment" ? "实验执行"
+        : task.agent?.name ?? expertRoles[task.role] ?? task.id);
   const skipped = tasks.length - walked.length;
   return `${names.join(" → ")}${walked.length > 8 ? " → …" : ""}${skipped ? `；另有 ${skipped} 步未走` : ""}`;
 }
@@ -456,12 +448,6 @@ export function researchTaskStatus(study: ResearchStudy, task: ResearchTask): { 
   if (task.state === "skipped") return { state: "optional", label: "已跳过 · 分流未走此分支" };
   if (task.state === "awaiting") return { state: "blocked", label: `等你完成 · ${task.brief}` };
   if (task.state === "running" && task.kind === "experiment") return { state: "running", label: "实验运行中 · 结束后按产物验收" };
-  if (task.state === "pending" && task.kind === "wait" && task.waitStep?.source) return { state: "waiting", label: `等待 ${task.waitStep.source} 出现` };
-  if (task.state === "running" && task.kind === "foreach") {
-    const done = task.foreachRuns?.length ?? 0;
-    const total = task.foreachItems?.length ?? 0;
-    return { state: "running", label: `逐项处理中 · 第 ${done + 1}/${total || "?"} 项` };
-  }
   if (task.state === "completed" && task.kind === "route") {
     const decision = task.routeDecision;
     return decision?.outcome === "matched"
