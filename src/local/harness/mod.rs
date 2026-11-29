@@ -27,6 +27,7 @@ mod options;
 mod plan_gate;
 pub(crate) mod title;
 
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -415,6 +416,13 @@ pub trait Harness: Send + Sync {
         true
     }
 
+    /// Whether `one_shot` runs on `OneShot::reasoning`. A harness that cannot
+    /// steer thinking per call keeps its own default, so a caller asking for a
+    /// tier need not resolve one for it.
+    fn one_shot_honours_reasoning(&self) -> bool {
+        false
+    }
+
     /// Decide how an answered prompt flows back, and (for inline harnesses)
     /// deliver it. See [`ResumeAction`] for the two shapes. This runs *before*
     /// `ChatHost::respond` marks the card resolved, so returning an `Err` (e.g.
@@ -594,11 +602,20 @@ pub struct OneShot<'a> {
     /// Codex and OpenCode run on it (their configured default may point at a
     /// provider with no working key); Claude keeps its per-quality alias.
     pub model: Option<&'a str>,
+    /// The reasoning tier to run at, in the harness's own vocabulary, for a
+    /// harness that steers thinking per call
+    /// ([`Harness::one_shot_honours_reasoning`]). `None` leaves the harness
+    /// default.
+    pub reasoning: Option<&'a str>,
     pub timeout: Duration,
 }
 
 /// A one-shot progress callback: receives the text accumulated so far.
 pub type OneShotTextFn = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// Decides, from the reply accumulated so far, whether the run already has
+/// everything it was for.
+pub type OneShotDoneFn = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
 /// Optional hooks for a one-shot that can report progress while it runs.
 #[derive(Clone)]
@@ -610,6 +627,11 @@ pub struct OneShotSink {
     /// stream it separately (OpenCode). `None` when the caller only wants the
     /// reply; reasoning never becomes part of the returned text.
     pub on_reasoning: Option<OneShotTextFn>,
+    /// Lets the caller end the run on its own terms: once it says the reply
+    /// accumulated so far is complete, the harness stops its child and returns
+    /// what arrived. A draft whose JSON is closed has no use for the model's
+    /// closing remarks, and on some models those run longer than the draft.
+    pub done_when: Option<OneShotDoneFn>,
     /// Cancelled when the caller goes away; the harness stops its child early.
     pub cancel: Option<CancellationToken>,
 }
@@ -677,6 +699,93 @@ pub fn chat_harness(id: &str) -> Option<Box<dyn Harness>> {
         .find(|h| h.id() == id && h.supports_chat())
 }
 
+/// 最近一次引擎探测记下的「引擎 → 模型 → 可用推理档位」（由低到高，`default` 领头）。
+/// opencode 的档位是模型属性、没有引擎级列表，而派发在同步路径里取值、不能再跑一次探测，
+/// 所以留一份进程内快照；探测只认带完整模型目录的那一轮，快照轮次不带目录、不覆盖旧值。
+static MODEL_TIERS: std::sync::OnceLock<std::sync::Mutex<HarnessTiers>> =
+    std::sync::OnceLock::new();
+
+/// 一个模型的推理档位，由低到高，`default` 领头。
+type ReasoningTiers = Vec<String>;
+/// 引擎 → 模型 → 推理档位。
+type HarnessTiers = HashMap<String, HashMap<String, ReasoningTiers>>;
+
+fn remember_model_tiers(info: &HarnessInfo) {
+    let tiers: HashMap<String, ReasoningTiers> = info
+        .models
+        .iter()
+        .filter_map(|model| {
+            let levels = model.reasoning_levels.as_ref()?;
+            Some((
+                model.id.clone(),
+                levels.iter().map(|level| level.id.clone()).collect(),
+            ))
+        })
+        .collect();
+    if tiers.is_empty() {
+        return;
+    }
+    let cache = MODEL_TIERS.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(info.id.to_string(), tiers);
+}
+
+/// 给只需要一次简短判断的子会话（流程管控）选推理档位：取除默认外最低的一档，让它少想快答。
+/// 优先用所选模型自己的档位表（档位表以 `default` 领头、由低到高排列）；模型查到了但除默认外
+/// 没有别的档，或还没探测到它，就退到引擎级的列表；两处都没有时沿用调用方给的档位。
+pub fn quickest_reasoning_level(
+    harness: &str,
+    model: Option<&str>,
+    fallback: Option<&str>,
+) -> Option<String> {
+    let lowest = |ids: &[String]| {
+        ids.iter()
+            .find(|id| id.as_str() != options::REASONING_DEFAULT_ID)
+            .cloned()
+    };
+    let inherited = || fallback.map(str::to_string);
+    if let Some(model) = model {
+        let known = MODEL_TIERS
+            .get()
+            .and_then(|cache| cache.lock().ok())
+            .and_then(|cache| {
+                cache
+                    .get(harness)
+                    .and_then(|models| models.get(model))
+                    .cloned()
+            });
+        if let Some(ids) = known {
+            return lowest(&ids).or_else(inherited);
+        }
+    }
+    let harness_wide = chat_harness(harness)
+        .map(|h| h.options().reasoning_levels)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|choice| choice.id)
+        .collect::<Vec<_>>();
+    lowest(&harness_wide).or_else(inherited)
+}
+
+/// The quickest tier like [`quickest_reasoning_level`], after making sure the
+/// engine's model catalog was probed once in this process. The tiers come from
+/// detection, so a draft requested before the dashboard ever polled
+/// `/api/harnesses` would otherwise run on the default tier — the slowest
+/// setting a reasoning model has. An engine whose catalog carries no tiers is
+/// probed again each time; its answer is still the harness default.
+pub async fn quickest_reasoning_level_probed(harness: &str, model: Option<&str>) -> Option<String> {
+    let known = MODEL_TIERS
+        .get()
+        .and_then(|cache| cache.lock().ok())
+        .is_some_and(|cache| cache.contains_key(harness));
+    if !known {
+        detect_harness(harness).await;
+    }
+    quickest_reasoning_level(harness, model, None)
+}
+
 /// True if `id` names a chat-capable harness (create-session allowlist).
 pub fn is_chat_harness(id: &str) -> bool {
     registry().iter().any(|h| h.id() == id && h.supports_chat())
@@ -721,6 +830,7 @@ async fn detect_one(harness: &dyn Harness, snapshot: bool) -> Option<HarnessInfo
             info.auth_state = HarnessAuthState::Ready;
         }
         info.options = harness.options();
+        remember_model_tiers(&info);
         // The trait is the ceiling: a `detect` narrows it for an installation
         // whose run path can't steer. A steering harness whose `detect` forgets
         // to set it reports false and silently queues every send.
@@ -970,6 +1080,58 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    /// 一份带模型目录的探测结果，档位表以 `default` 领头、由低到高。
+    fn info_with_tiers(id: &'static str, models: Vec<(&str, Vec<&str>)>) -> HarnessInfo {
+        HarnessInfo {
+            id,
+            models: models
+                .into_iter()
+                .map(|(model, levels)| detect::ModelInfo::new(model).with_reasoning(&levels))
+                .collect(),
+            ..detect::HarnessInfo::new(id, id)
+        }
+    }
+
+    #[test]
+    fn quickest_reasoning_level_prefers_the_models_own_lowest_tier() {
+        // opencode 的档位是模型属性：按模型取最低档，`minimal` 比 `low` 更低。
+        remember_model_tiers(&info_with_tiers(
+            "quickest-models",
+            vec![
+                ("p/flash", vec!["default", "minimal", "low", "high"]),
+                ("p/plain", vec!["default"]),
+            ],
+        ));
+        assert_eq!(
+            quickest_reasoning_level("quickest-models", Some("p/flash"), Some("high")),
+            Some("minimal".to_string())
+        );
+        // 模型除默认外没有别的档：不改，沿用调用方给的档位。
+        assert_eq!(
+            quickest_reasoning_level("quickest-models", Some("p/plain"), Some("high")),
+            Some("high".to_string())
+        );
+        // 还没探测到的模型：codex 有引擎级列表，取最低的 low；不存在的引擎沿用调用方给的档位。
+        assert_eq!(
+            quickest_reasoning_level("codex", Some("gpt-any"), Some("high")),
+            Some("low".to_string())
+        );
+        assert_eq!(
+            quickest_reasoning_level("no-such-harness", None, Some("high")),
+            Some("high".to_string())
+        );
+        assert_eq!(
+            quickest_reasoning_level("no-such-harness", None, None),
+            None
+        );
+        // 快照轮次不带模型目录：不覆盖上一轮记下的档位。
+        remember_model_tiers(&info_with_tiers("quickest-models", vec![]));
+        assert_eq!(
+            quickest_reasoning_level("quickest-models", Some("p/flash"), None),
+            Some("minimal".to_string())
+        );
     }
 
     #[test]

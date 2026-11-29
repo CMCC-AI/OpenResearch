@@ -303,6 +303,7 @@ fn route_plan() -> PlanInput {
             source: "design.md".into(),
             verdict_is: "blocked".into(),
             default_branch: String::new(),
+            ..Default::default()
         },
     );
     let mut fixpath = branch_spec("fixpath", "as-research-synthesizer", &["brancher"], "then");
@@ -376,6 +377,7 @@ fn an_incomplete_route_is_saveable_as_a_draft_but_not_as_a_plan() {
             source: "design.md".into(),
             verdict_is: "pass".into(),
             default_branch: "else".into(),
+            ..Default::default()
         },
     );
     let draft = crate::workflow::WorkflowDraftInput {
@@ -456,6 +458,7 @@ fn route_plans_fail_validation_without_two_branches_or_valid_source() {
         source: String::new(),
         verdict_is: String::new(),
         default_branch: String::new(),
+        ..Default::default()
     });
     assert!(validate_plan(&failure_route, "team").is_ok());
     let mut failure_with_source = failure_route.clone();
@@ -534,6 +537,7 @@ fn failed_task_routes_to_failure_fallback_branch() {
         source: String::new(),
         verdict_is: String::new(),
         default_branch: String::new(),
+        ..Default::default()
     });
     input.tasks[1].gate_downstream = false;
     store.research_set_plan(&study.id, input).unwrap();
@@ -1092,6 +1096,489 @@ fn human_reopen_is_blocked_after_delivery_approval() {
     let saved = store.research_study(&study.id).unwrap();
     assert_eq!(saved.task("collect").unwrap().state, "completed");
     assert_eq!(saved.task("finalize").unwrap().state, "completed");
+}
+
+// —— 智能体判断的分流：流程管控智能体 ——
+
+const JUDGE_CRITERIA: &str = "命中量足够且都是近五年论文走精读；命中量不足走扩检索；材料类型不对走人工确认";
+
+/// 智能体判断的分流：三条命名分支，判断记录是它声明的唯一产物，读直接前置的产物。
+fn judged_route(id: &str, deps: &[&str], default_branch: &str) -> TaskSpec {
+    let mut task = spec(id, "as-research-synthesizer", deps);
+    task.role = String::new();
+    task.kind = "route".into();
+    task.brief = "材料够不够精读".into();
+    task.outputs = vec![crate::store::research::route_decision_path_for(id)];
+    task.inputs = vec!["papers.md".into()];
+    task.route = Some(RouteSpec {
+        on: "agent".into(),
+        criteria: JUDGE_CRITERIA.into(),
+        branches: vec![
+            crate::store::research::RouteBranch {
+                id: "deep".into(),
+                label: "精读".into(),
+                when: "命中量足够".into(),
+            },
+            crate::store::research::RouteBranch {
+                id: "widen".into(),
+                label: "扩检索".into(),
+                when: "命中量不足".into(),
+            },
+            crate::store::research::RouteBranch {
+                id: "ask".into(),
+                label: "人工确认".into(),
+                when: String::new(),
+            },
+        ],
+        default_branch: default_branch.into(),
+        ..Default::default()
+    });
+    task
+}
+
+fn judged_plan(default_branch: &str) -> PlanInput {
+    PlanInput {
+        workflow: None,
+        summary: "judged route baseline".into(),
+        tasks: vec![
+            spec("strategy", "as-literature-strategist", &[]),
+            spec("papers", "as-literature-researcher", &["strategy"]),
+            judged_route("fork", &["papers"], default_branch),
+            branch_spec("deep", "as-research-synthesizer", &["fork"], "deep"),
+            branch_spec("widen", "as-outline-architect", &["fork"], "widen"),
+            branch_spec("ask", "as-paper-evidence-analyst", &["fork"], "ask"),
+            spec("review", "as-independent-reviewer", &["deep", "widen", "ask"]),
+            spec("audit", "as-quality-citation-auditor", &["review"]),
+        ],
+    }
+}
+
+/// 跑到判断这一步：登记计划、确认范围、完成前置，并派发出判断会话。
+fn run_judged_plan(store: &Store, study: &Study, default_branch: &str) {
+    store
+        .research_set_plan(&study.id, judged_plan(default_branch))
+        .unwrap();
+    approve(store, study, "G1");
+    bind(store, study, "strategy", "s0");
+    finish(store, study, "strategy");
+    bind(store, study, "papers", "s1");
+    finish(store, study, "papers");
+    let dispatched =
+        crate::commands::research_dispatch::auto_dispatch_sync(store, &study.id).unwrap();
+    assert_eq!(dispatched.len(), 1, "只应派发判断会话");
+    assert_eq!(dispatched[0].0, "fork");
+}
+
+fn write_decision(store: &Store, study: &Study, task: &str, branch: &str, reason: &str) {
+    let root = store.research_root(study).unwrap();
+    let path = root.join(crate::store::research::route_decision_path_for(task));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        path,
+        format!(r#"{{"branch":"{branch}","reason":"{reason}"}}"#),
+    )
+    .unwrap();
+}
+
+#[test]
+fn agent_route_plans_fail_validation_on_bad_shapes() {
+    fn route_of(plan: &mut PlanInput) -> &mut RouteSpec {
+        plan.tasks[2].route.as_mut().unwrap()
+    }
+    let input = judged_plan("");
+    let outcome = validate_plan(&input, "team");
+    assert!(outcome.is_ok(), "{outcome:?}");
+
+    let mut missing = judged_plan("");
+    route_of(&mut missing).criteria = "  ".into();
+    assert!(validate_plan(&missing, "team").is_err());
+
+    let mut single = judged_plan("");
+    route_of(&mut single).branches.truncate(1);
+    assert!(validate_plan(&single, "team").is_err());
+
+    let mut duplicate = judged_plan("");
+    route_of(&mut duplicate).branches[1].id = "deep".into();
+    assert!(validate_plan(&duplicate, "team").is_err());
+
+    let mut many = judged_plan("");
+    route_of(&mut many).branches = (0..7)
+        .map(|index| crate::store::research::RouteBranch {
+            id: format!("b{index}"),
+            label: format!("分支 {index}"),
+            when: String::new(),
+        })
+        .collect();
+    assert!(validate_plan(&many, "team").is_err());
+
+    let mut unnamed = judged_plan("");
+    route_of(&mut unnamed).branches[1].label = " ".into();
+    assert!(validate_plan(&unnamed, "team").is_err());
+
+    let mut no_output = judged_plan("");
+    no_output.tasks[2].outputs = Vec::new();
+    assert!(validate_plan(&no_output, "team").is_err());
+    let mut other_output = judged_plan("");
+    other_output.tasks[2].outputs = vec!["fork/decision.md".into()];
+    assert!(validate_plan(&other_output, "team").is_err());
+
+    let mut stray_fallback = judged_plan("then");
+    assert!(validate_plan(&stray_fallback, "team").is_err());
+    route_of(&mut stray_fallback).default_branch = "nope".into();
+    assert!(validate_plan(&stray_fallback, "team").is_err());
+
+    let mut unknown_branch = judged_plan("");
+    unknown_branch.tasks[3].route_branch = "nope".into();
+    assert!(validate_plan(&unknown_branch, "team").is_err());
+
+    let mut empty_branch = judged_plan("");
+    empty_branch.tasks.remove(5);
+    assert!(validate_plan(&empty_branch, "team").is_err());
+
+    let mut foreign_input = judged_plan("");
+    foreign_input.tasks[2].inputs = vec!["strategy.md".into()];
+    assert!(validate_plan(&foreign_input, "team").is_err());
+
+    // 固定规则只有「成立 / 不成立」两条，不能带判断标准或分支列表。
+    let mut legacy_with_branches = route_plan();
+    legacy_with_branches.tasks[2].route.as_mut().unwrap().branches = judged_route(
+        "fork",
+        &["papers"],
+        "",
+    )
+    .route
+    .unwrap()
+    .branches;
+    assert!(validate_plan(&legacy_with_branches, "team").is_err());
+    let mut legacy_with_criteria = route_plan();
+    legacy_with_criteria.tasks[2].route.as_mut().unwrap().criteria = "看结论".into();
+    assert!(validate_plan(&legacy_with_criteria, "team").is_err());
+}
+
+#[test]
+fn agent_route_fields_serialize_in_camel_case_and_legacy_stays_untouched() {
+    let value = serde_json::to_value(judged_route("fork", &["papers"], "ask")).unwrap();
+    assert_eq!(value["route"]["on"], "agent");
+    assert_eq!(value["route"]["criteria"], JUDGE_CRITERIA);
+    assert_eq!(value["route"]["defaultBranch"], "ask");
+    assert_eq!(value["route"]["branches"][0]["id"], "deep");
+    assert_eq!(value["route"]["branches"][0]["label"], "精读");
+    assert_eq!(value["route"]["branches"][0]["when"], "命中量足够");
+    // 没写「什么时候走」的分支不输出 when 键。
+    assert!(value["route"]["branches"][2].get("when").is_none());
+    assert_eq!(value["outputs"][0], "routes/fork.decision.json");
+
+    // 旧的固定规则分流与旧判定记录：不出现新键，读出时新字段为空。
+    let legacy = serde_json::to_value(route_plan().tasks.remove(2)).unwrap();
+    assert!(legacy["route"].get("criteria").is_none());
+    assert!(legacy["route"].get("branches").is_none());
+    let parsed: RouteDecision =
+        serde_json::from_str(r#"{"outcome":"matched","basis":"b","decidedAt":1}"#).unwrap();
+    assert_eq!(parsed.branch, "");
+    let decision = RouteDecision {
+        outcome: "matched".into(),
+        branch: "deep".into(),
+        basis: "x".into(),
+        decided_at: 1,
+    };
+    assert_eq!(serde_json::to_value(&decision).unwrap()["branch"], "deep");
+}
+
+#[test]
+fn route_decisions_outside_the_named_branches_are_rejected() {
+    let branches = judged_route("fork", &["papers"], "").route.unwrap().branches;
+    let ok = parse_route_decision("p", r#"{"branch":"deep","reason":"命中量足够"}"#.as_bytes(), &branches);
+    assert_eq!(
+        ok.unwrap(),
+        RouteChoice {
+            branch: Some("deep".into()),
+            reason: "命中量足够".into()
+        }
+    );
+    // branch 留空 = 按标准判断不了。
+    let undecided = parse_route_decision("p", r#"{"branch":"","reason":"材料不足"}"#.as_bytes(), &branches);
+    assert_eq!(undecided.unwrap().branch, None);
+    let outside = parse_route_decision("p", r#"{"branch":"nope","reason":"x"}"#.as_bytes(), &branches);
+    assert!(outside.unwrap_err().to_string().contains("只能是 deep / widen / ask"));
+    let blank = parse_route_decision("p", r#"{"branch":"deep","reason":"  "}"#.as_bytes(), &branches);
+    assert!(blank.is_err());
+    let extra = parse_route_decision("p", r#"{"branch":"deep","reason":"x","note":"y"}"#.as_bytes(), &branches);
+    assert!(extra.is_err());
+    let long = parse_route_decision(
+        "p",
+        format!(r#"{{"branch":"deep","reason":"{}"}}"#, "长".repeat(2001)).as_bytes(),
+        &branches,
+    );
+    assert!(long.is_err());
+}
+
+#[test]
+fn judged_route_dispatches_a_flow_controller_and_follows_the_chosen_branch() {
+    let (_dir, store, study) = setup();
+    run_judged_plan(&store, &study, "");
+    let saved = store.research_study(&study.id).unwrap();
+    let fork = saved.task("fork").unwrap();
+    assert_eq!(fork.state, "running");
+    assert!(fork.session_id.is_some());
+    assert!(saved.ready("deep").is_err());
+
+    // 派发的是一个流程管控会话：标题点明身份，推理档位取最低一档。
+    let session = store
+        .get_chat_session(fork.session_id.as_deref().unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(session.title.as_deref(), Some("流程管控 · 材料够不够精读"));
+    assert_eq!(
+        session.reasoning_level.as_deref(),
+        crate::local::harness::quickest_reasoning_level("codex", None, None).as_deref()
+    );
+    assert_ne!(
+        session.reasoning_level.as_deref(),
+        Some("default")
+    );
+
+    // 提示词只交代标准、分支、材料和记录格式；会话身份是流程管控，不是独立专家。
+    let prompt = crate::commands::research_dispatch::task_dispatch_prompt(
+        &store,
+        &saved,
+        fork,
+    )
+    .unwrap();
+    assert!(prompt.contains(JUDGE_CRITERIA));
+    assert!(prompt.contains("deep「精读」：命中量足够"));
+    assert!(prompt.contains("widen「扩检索」：命中量不足"));
+    assert!(prompt.contains("ask「人工确认」"));
+    assert!(prompt.contains("papers.md"));
+    assert!(prompt.contains("routes/fork.decision.json"));
+    // 登记命令收的是 {success, summary}，和判断记录不是一份文件：提示词必须讲清楚（实机上模型踩过）。
+    assert!(prompt.contains("不要把判断记录传给登记命令"));
+    assert!(prompt.contains(r#"{"success":true,"summary":"#));
+    assert!(!prompt.contains("角色规范"));
+    let context = crate::local::research::turn_context(
+        &store,
+        fork.session_id.as_deref().unwrap(),
+    )
+    .unwrap()
+    .unwrap();
+    assert!(context.contains("你是流程管控智能体"));
+    assert!(!context.contains("你是独立专家"));
+
+    // 智能体选了「扩检索」：另外两条分支跳过，汇合任务等它完成。
+    write_decision(&store, &study, "fork", "widen", "命中量只有 3 篇。");
+    store
+        .research_auto_finish(&study.id, "fork", "判断完成".into())
+        .unwrap();
+    let saved = store.research_study(&study.id).unwrap();
+    let fork = saved.task("fork").unwrap();
+    assert_eq!(fork.state, "completed");
+    let decision = fork.route_decision.as_ref().unwrap();
+    assert_eq!(decision.outcome, "matched");
+    assert_eq!(decision.branch, "widen");
+    // 理由以句号收尾时去掉它，节点说明才不会出现「。，走」。
+    assert_eq!(decision.basis, "命中量只有 3 篇");
+    assert_eq!(
+        fork.summary.as_deref(),
+        Some("分流判定：命中量只有 3 篇，走「扩检索」分支。")
+    );
+    assert_eq!(fork.artifacts[0].path, "routes/fork.decision.json");
+    assert_eq!(saved.task("deep").unwrap().state, "skipped");
+    assert_eq!(saved.task("ask").unwrap().state, "skipped");
+    assert_eq!(saved.task("widen").unwrap().state, "pending");
+    assert!(saved.ready("widen").is_ok());
+    assert!(saved.ready("review").is_err());
+    bind(&store, &study, "widen", "s2");
+    finish(&store, &study, "widen");
+    assert!(store
+        .research_study(&study.id)
+        .unwrap()
+        .ready("review")
+        .is_ok());
+}
+
+#[test]
+fn a_decision_outside_the_branches_keeps_the_route_waiting_for_a_valid_one() {
+    let (_dir, store, study) = setup();
+    run_judged_plan(&store, &study, "widen");
+    // 列表外的分支、空理由都不是有效判断：验收报错，交给派发器提醒会话补正；
+    // 此时既不兜底也不放行。
+    write_decision(&store, &study, "fork", "nope", "随手写的");
+    let error = store
+        .research_auto_finish(&study.id, "fork", "判断完成".into())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("只能是"), "{error}");
+    write_decision(&store, &study, "fork", "deep", " ");
+    assert!(store
+        .research_auto_finish(&study.id, "fork", "判断完成".into())
+        .is_err());
+    let saved = store.research_study(&study.id).unwrap();
+    assert_eq!(saved.task("fork").unwrap().state, "running");
+    assert!(saved.task("fork").unwrap().route_decision.is_none());
+    assert_eq!(saved.task("deep").unwrap().state, "pending");
+}
+
+#[test]
+fn judged_route_waits_or_falls_back_when_the_agent_cannot_decide() {
+    // 没约定去向：分流停下等研究负责人，分支都不动；重试后重新派发判断。
+    let (_dir, store, study) = setup();
+    run_judged_plan(&store, &study, "");
+    write_decision(&store, &study, "fork", "", "材料里没有命中量");
+    store
+        .research_auto_finish(&study.id, "fork", "判断完成".into())
+        .unwrap();
+    let saved = store.research_study(&study.id).unwrap();
+    let fork = saved.task("fork").unwrap();
+    assert_eq!(fork.state, "failed");
+    let summary = fork.summary.as_deref().unwrap();
+    assert!(summary.contains("无法判断") && summary.contains("材料里没有命中量"), "{summary}");
+    for id in ["deep", "widen", "ask"] {
+        assert_eq!(saved.task(id).unwrap().state, "pending");
+    }
+    store.research_retry_task(&study.id, "fork").unwrap();
+    let dispatched =
+        crate::commands::research_dispatch::auto_dispatch_sync(&store, &study.id).unwrap();
+    assert_eq!(dispatched.len(), 1);
+    assert_eq!(dispatched[0].0, "fork");
+
+    // 约定了去向：按兜底分支继续，判定记为 fallback。
+    let (_dir2, store2, study2) = setup();
+    run_judged_plan(&store2, &study2, "ask");
+    write_decision(&store2, &study2, "fork", "", "材料里没有命中量");
+    store2
+        .research_auto_finish(&study2.id, "fork", "判断完成".into())
+        .unwrap();
+    let saved = store2.research_study(&study2.id).unwrap();
+    let fork = saved.task("fork").unwrap();
+    assert_eq!(fork.state, "completed");
+    let decision = fork.route_decision.as_ref().unwrap();
+    assert_eq!(decision.outcome, "fallback");
+    assert_eq!(decision.branch, "ask");
+    assert!(decision.basis.contains("无法判断"));
+    assert_eq!(saved.task("deep").unwrap().state, "skipped");
+    assert_eq!(saved.task("widen").unwrap().state, "skipped");
+    assert!(saved.ready("ask").is_ok());
+}
+
+#[test]
+fn a_failed_judge_session_follows_the_same_fallback_rule() {
+    // 提醒与重试阶梯用尽后会话仍失败：等同「判断不了」。
+    let (_dir, store, study) = setup();
+    run_judged_plan(&store, &study, "widen");
+    store
+        .research_finish(&study.id, "fork", false, "判断会话异常退出".into())
+        .unwrap();
+    let saved = store.research_study(&study.id).unwrap();
+    let fork = saved.task("fork").unwrap();
+    assert_eq!(fork.state, "completed");
+    let decision = fork.route_decision.as_ref().unwrap();
+    assert_eq!(decision.outcome, "fallback");
+    assert_eq!(decision.branch, "widen");
+    assert!(decision.basis.contains("没能完成判断"));
+    assert!(decision.basis.contains("异常退出"));
+    assert!(fork.artifacts.is_empty());
+    assert_eq!(saved.task("deep").unwrap().state, "skipped");
+    assert_eq!(saved.task("ask").unwrap().state, "skipped");
+
+    let (_dir2, store2, study2) = setup();
+    run_judged_plan(&store2, &study2, "");
+    store2
+        .research_finish(&study2.id, "fork", false, "异常退出".into())
+        .unwrap();
+    assert_eq!(
+        store2.research_study(&study2.id).unwrap().task("fork").unwrap().state,
+        "failed"
+    );
+}
+
+#[test]
+fn re_judging_accepts_a_decision_identical_to_the_previous_round() {
+    let (_dir, store, study) = setup();
+    run_judged_plan(&store, &study, "");
+    write_decision(&store, &study, "fork", "deep", "命中量足够");
+    store
+        .research_auto_finish(&study.id, "fork", "判断完成".into())
+        .unwrap();
+    let record = store
+        .research_root(&store.research_study(&study.id).unwrap())
+        .unwrap()
+        .join("routes/fork.decision.json");
+    assert!(record.exists());
+
+    // 模拟返工把分流和它的下游全部重置：上一轮的判断记录还在磁盘上。
+    store
+        .research_update(&study.id, |s| {
+            for id in ["fork", "deep", "widen", "ask", "review", "audit"] {
+                let task = s.task_mut(id)?;
+                task.state = "pending".into();
+                task.session_id = None;
+                task.route_decision = None;
+                task.artifacts = Vec::new();
+                task.summary = None;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let dispatched =
+        crate::commands::research_dispatch::auto_dispatch_sync(&store, &study.id).unwrap();
+    assert_eq!(dispatched[0].0, "fork");
+    // 开判断前先清掉旧记录，否则一字不差的结论会被当成「尚未登记为本轮结果」拒收。
+    assert!(!record.exists());
+    write_decision(&store, &study, "fork", "deep", "命中量足够");
+    store
+        .research_auto_finish(&study.id, "fork", "判断完成".into())
+        .unwrap();
+    let saved = store.research_study(&study.id).unwrap();
+    assert_eq!(saved.task("fork").unwrap().state, "completed");
+    assert_eq!(
+        saved.task("fork").unwrap().route_decision.as_ref().unwrap().branch,
+        "deep"
+    );
+    assert_eq!(saved.task("widen").unwrap().state, "skipped");
+}
+
+#[test]
+fn a_judged_route_can_read_an_upstream_whose_verdict_blocked() {
+    // 阻塞结论只拦专家下游；对分流来说它正是要判的输入。
+    let (_dir, store, study) = setup();
+    let mut input = judged_plan("");
+    input.tasks[1].gate_downstream = true;
+    store.research_set_plan(&study.id, input).unwrap();
+    approve(&store, &study, "G1");
+    bind(&store, &study, "strategy", "s0");
+    finish(&store, &study, "strategy");
+    bind(&store, &study, "papers", "s1");
+    finish_with_verdict(&store, &study, "papers", "blocked", &["样本太少"]);
+    let dispatched =
+        crate::commands::research_dispatch::auto_dispatch_sync(&store, &study.id).unwrap();
+    assert_eq!(dispatched.len(), 1);
+    assert_eq!(dispatched[0].0, "fork");
+    write_decision(&store, &study, "fork", "widen", "审稿结论为阻塞：样本太少");
+    store
+        .research_auto_finish(&study.id, "fork", "判断完成".into())
+        .unwrap();
+    let saved = store.research_study(&study.id).unwrap();
+    assert_eq!(
+        saved.task("fork").unwrap().route_decision.as_ref().unwrap().branch,
+        "widen"
+    );
+    assert_eq!(saved.task("deep").unwrap().state, "skipped");
+    assert!(saved.ready("widen").is_ok());
+}
+
+#[test]
+fn fixed_rule_routes_are_judged_by_the_engine_not_by_a_session() {
+    let (_dir, store, study) = setup();
+    store.research_set_plan(&study.id, route_plan()).unwrap();
+    approve(&store, &study, "G1");
+    let error = crate::commands::research_dispatch::dispatch_study_task_sync(
+        &store,
+        &study.id,
+        "brancher",
+        None,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("固定规则的分流"), "{error}");
 }
 
 // —— 实验节点 experiment（批次三，2026-11-16 方案）——

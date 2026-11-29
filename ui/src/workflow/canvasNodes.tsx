@@ -79,13 +79,16 @@ export function AgentNodeCard({ data, selected }: NodeProps<AgentNode>) {
   </TaskNodeCard>;
 }
 
-// 条件分流节点：引擎在运行时判定条件并放行其中一条分支，画布上先行声明条件与两条出口。
+// 条件分流节点：运行到此处时按固定规则、或由流程管控智能体判定，只放行其中一条分支；
+// 画布上先行声明判断标准与各条出口。
 export type RouteNodeData = {
   taskId: string;
   brief: string;
   condition: string;
-  thenTargets: string;
-  elseTargets: string;
+  /** 各条分支与它接到的任务名；判定后没走的分支变淡。 */
+  branches: { label: string; targets: string; chosen?: boolean }[];
+  /** 由流程管控智能体判断时点明身份。 */
+  agent?: boolean;
   state?: WorkflowState;
   onDelete?: () => void;
 };
@@ -101,11 +104,11 @@ export function RouteNodeCard({ data, selected }: NodeProps<RouteNode>) {
     onDelete={data.onDelete}
     state={data.state}
     footer={<div className="flex flex-col gap-0.5">
-      <span className="truncate">成立 → {data.thenTargets || "未连接"}</span>
-      <span className="truncate">不成立 → {data.elseTargets || "未连接"}</span>
+      {data.branches.map((branch) => <span key={branch.label} className={`truncate ${branch.chosen === false ? "opacity-60 line-through" : ""}`}>{branch.label} → {branch.targets || "未连接"}</span>)}
     </div>}
   >
-    <p className="mb-2 line-clamp-2 px-3 text-xs leading-4 text-subtext">{data.condition}</p>
+    {data.agent && <p className="mb-1 px-3 text-xs leading-4 text-primary">由流程管控智能体判断</p>}
+    <p className="mb-2 line-clamp-3 px-3 text-xs leading-4 text-subtext">{data.condition}</p>
   </TaskNodeCard>;
 }
 

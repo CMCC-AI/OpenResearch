@@ -196,7 +196,7 @@ pub(super) struct DraftGenerationRequest {
     pub request_id: String,
 }
 
-/// 一句话生成自定义 Agent 草稿：一次 headless 模型调用（最长 300s），
+/// 一句话生成自定义 Agent 草稿：一次 headless 模型调用（最长 420s），
 /// 产出直接可进创建接口的 AgentInput；引用只来自本机库存，内置提示词不出库。
 /// 等待期借 `/api/events` 广播 `agentDraft.progress` 阶段事件（datadir.move 同款
 /// 管道），前端右侧按真实动作推进过程清单。
@@ -219,7 +219,17 @@ pub(super) async fn generate_agent_draft(
             .map_err(|e| ApiError::from(anyhow!("agent draft task failed: {e}")))?
             .map_err(ApiError::from)?;
     progress(local::agent_draft::DraftStage::Inventory);
-    let agent = local::agent_draft::generate(&intent, &locale, &inventories, progress)
+    // 和排流程一样走流式路径：客户端断开即取消，首个完整草稿一闭合就收尾。
+    // 专家表单没有流式预览，正文快照到了也不广播。
+    let cancel = CancellationToken::new();
+    let _cancel_guard = CancelOnDrop(cancel.clone());
+    let sink = local::harness::OneShotSink {
+        on_text: std::sync::Arc::new(|_| {}),
+        on_reasoning: None,
+        done_when: Some(std::sync::Arc::new(local::agent_draft::reply_complete)),
+        cancel: Some(cancel.clone()),
+    };
+    let agent = local::agent_draft::generate(&intent, &locale, &inventories, progress, sink)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(json!({
@@ -252,7 +262,7 @@ pub(super) async fn generate_workflow_draft(
             );
         }
     };
-    // 客户端断开时 handler future 被丢弃，guard 随即取消生成；否则一次 300s 的
+    // 客户端断开时 handler future 被丢弃，guard 随即取消生成；否则一次 420s 的
     // 模型调用会在后台白跑。
     let cancel = CancellationToken::new();
     let _cancel_guard = CancelOnDrop(cancel.clone());
@@ -271,7 +281,9 @@ pub(super) async fn generate_workflow_draft(
                     );
                 }
                 let mut last = last.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                if last.is_some_and(|at| at.elapsed() < DELTA_INTERVAL) {
+                // 空快照是「上一稿作废、换档重来」的信号：它紧跟在上一稿末尾发出，
+                // 不能被节流吞掉，否则作废的那稿会一直挂在画布上。
+                if !text.is_empty() && last.is_some_and(|at| at.elapsed() < DELTA_INTERVAL) {
                     return;
                 }
                 *last = Some(Instant::now());
@@ -300,6 +312,8 @@ pub(super) async fn generate_workflow_draft(
                 );
             }
         })),
+        // 首个完整草稿一闭合就收尾：模型之后的说明或重复输出不进成稿，不必等。
+        done_when: Some(std::sync::Arc::new(local::workflow_draft::reply_complete)),
         cancel: Some(cancel.clone()),
     };
     let agents =

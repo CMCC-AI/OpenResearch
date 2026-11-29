@@ -121,6 +121,14 @@ pub(crate) fn task_dispatch_prompt(
     study: &crate::store::research::Study,
     entry: &crate::store::research::ResearchTask,
 ) -> Result<String> {
+    if entry
+        .spec
+        .route
+        .as_ref()
+        .is_some_and(|route| route.is_agent_judged())
+    {
+        return route_judge_prompt(store, study, entry);
+    }
     let existing_runs_note = if entry.spec.role == "as-experiment-operator"
         && !entry.run_ids.is_empty()
     {
@@ -131,6 +139,43 @@ pub(crate) fn task_dispatch_prompt(
     } else {
         String::new()
     };
+    let inputs_note = bound_inputs_note(study, entry)?;
+    let verdict_note = if entry.spec.gate_downstream {
+        let sidecar = crate::store::research::verdict_path_for(&entry.spec.outputs[0]);
+        format!(
+            "\n本任务启用结论把关：完成全部声明产物后，必须另外生成结论文件 {sidecar}（研究根目录相对路径，UTF-8 JSON），内容为 {{\"verdict\":\"pass\",\"reasons\":[]}} 或 {{\"verdict\":\"blocked\",\"reasons\":[\"具体阻塞项…\"]}}；结论为 blocked 时 reasons 必须给出可执行的修订意见，否则无法通过验收。"
+        )
+    } else {
+        String::new()
+    };
+    let rework_note = entry
+        .rework_feedback
+        .as_ref()
+        .map(|feedback| {
+            format!("\n上一轮结论为阻塞，本轮为返工修订。返工意见（请针对性修改）：{feedback}")
+        })
+        .unwrap_or_default();
+    // 专家挂载的 MCP 服务由执行引擎在会话层原生加载（见 chat 注入链路），不进提示词。
+    Ok(format!(
+        "执行研究任务 {}。独立完成角色职责，读取声明的依赖产物，全部输出写入 {}（必须生成以下相对路径文件：{}），完成后调用 `orx research finish --file <json-path>` 登记验收。{}{}{}{}\n{}\n{}",
+        entry.spec.id,
+        store.research_root(study)?.display(),
+        entry.spec.outputs.join("、"),
+        existing_runs_note,
+        inputs_note,
+        verdict_note,
+        rework_note,
+        entry.spec.brief,
+        crate::local::research::task_role(store, entry)?
+    ))
+}
+
+/// 任务勾选的上游输入清单：列出路径与哈希前缀，派发时注入提示词。
+/// 被分流跳过的分支上没产出的输入单独说明一句，免得去找一个本次根本不存在的文件。
+fn bound_inputs_note(
+    study: &crate::store::research::Study,
+    entry: &crate::store::research::ResearchTask,
+) -> Result<String> {
     let mut inputs_note = String::new();
     if !entry.spec.inputs.is_empty() {
         let mut lines = Vec::new();
@@ -166,33 +211,61 @@ pub(crate) fn task_dispatch_prompt(
             ));
         }
     }
-    let verdict_note = if entry.spec.gate_downstream {
-        let sidecar = crate::store::research::verdict_path_for(&entry.spec.outputs[0]);
-        format!(
-            "\n本任务启用结论把关：完成全部声明产物后，必须另外生成结论文件 {sidecar}（研究根目录相对路径，UTF-8 JSON），内容为 {{\"verdict\":\"pass\",\"reasons\":[]}} 或 {{\"verdict\":\"blocked\",\"reasons\":[\"具体阻塞项…\"]}}；结论为 blocked 时 reasons 必须给出可执行的修订意见，否则无法通过验收。"
-        )
-    } else {
-        String::new()
-    };
-    let rework_note = entry
-        .rework_feedback
+    Ok(inputs_note)
+}
+
+/// 流程管控智能体的派发提示词：只交代判断标准、可选分支、要读的材料和判断记录的格式。
+/// 它不做研究、不读没勾选的材料——判断要快，依据也要留得下来。
+fn route_judge_prompt(
+    store: &Store,
+    study: &crate::store::research::Study,
+    entry: &crate::store::research::ResearchTask,
+) -> Result<String> {
+    let route = entry
+        .spec
+        .route
         .as_ref()
-        .map(|feedback| {
-            format!("\n上一轮结论为阻塞，本轮为返工修订。返工意见（请针对性修改）：{feedback}")
+        .filter(|route| route.is_agent_judged())
+        .ok_or_else(|| anyhow!("任务 {} 不是智能体判断的分流节点", entry.spec.id))?;
+    let branches = route
+        .effective_branches()
+        .iter()
+        .map(|branch| {
+            let when = branch.when.trim();
+            format!(
+                "- {}「{}」{}",
+                branch.id,
+                branch.label,
+                if when.is_empty() {
+                    String::new()
+                } else {
+                    format!("：{when}")
+                }
+            )
         })
-        .unwrap_or_default();
-    // 专家挂载的 MCP 服务由执行引擎在会话层原生加载（见 chat 注入链路），不进提示词。
+        .collect::<Vec<_>>()
+        .join("\n");
+    let inputs = bound_inputs_note(study, entry)?
+        .trim_start_matches('\n')
+        .replace(
+            "必须读取的上游输入产物（研究根目录相对路径，验收会核对未被改动）：",
+            "必须读取的材料（研究根目录相对路径）：",
+        );
+    let inputs = if inputs.is_empty() {
+        "（没有指定材料，只按判断标准本身判断）".to_string()
+    } else {
+        inputs
+    };
+    let decision_path = crate::store::research::route_decision_path_for(&entry.spec.id);
     Ok(format!(
-        "执行研究任务 {}。独立完成角色职责，读取声明的依赖产物，全部输出写入 {}（必须生成以下相对路径文件：{}），完成后调用 `orx research finish --file <json-path>` 登记验收。{}{}{}{}\n{}\n{}",
+        "执行流程判断 {}（{}）。你是流程管控智能体：这一步不做研究，只按下面的判断标准决定流程走哪条分支。\n\n判断标准：\n{}\n\n可选分支（只能选其中一条）：\n{}\n\n{}\n\n第一步，写判断记录：在 {} 下生成相对路径文件 {}，内容为 {{\"branch\":\"<分支 id>\",\"reason\":\"一两句话，说明依据了哪些材料里的什么内容\"}}；按标准判断不了时 branch 填空字符串，并在 reason 里说明原因。\n第二步，登记验收：登记命令要的是另一份文件，格式和判断记录不同——在研究目录之外（比如系统临时目录）写一个 {{\"success\":true,\"summary\":\"一句话结论\"}}，再执行 `orx research finish --file <这份登记文件的路径>`；不要把判断记录传给登记命令。\n只读取上面列出的材料，不要探索其他文件；除判断记录外，不要在研究目录里创建或修改任何文件。",
         entry.spec.id,
-        store.research_root(study)?.display(),
-        entry.spec.outputs.join("、"),
-        existing_runs_note,
-        inputs_note,
-        verdict_note,
-        rework_note,
         entry.spec.brief,
-        crate::local::research::task_role(store, entry)?
+        route.criteria.trim(),
+        branches,
+        inputs,
+        store.research_root(study)?.display(),
+        decision_path,
     ))
 }
 
@@ -320,8 +393,16 @@ pub(crate) fn dispatch_study_task_sync(
     ignore_session: Option<&str>,
 ) -> Result<Option<String>> {
     let study = store.research_study(study_id)?;
-    if study.task(task_id)?.spec.kind == "human" {
+    let spec = study.task(task_id)?.spec.clone();
+    if spec.kind == "human" {
         return Err(anyhow!("人工任务由用户在任务卡提交，不能派发专家会话"));
+    }
+    let judged_route = spec
+        .route
+        .as_ref()
+        .is_some_and(|route| route.is_agent_judged());
+    if spec.kind == crate::store::research::ROUTE_KIND && !judged_route {
+        return Err(anyhow!("固定规则的分流由引擎直接判定，不派发会话"));
     }
     study.ready(task_id)?;
     let entry = study.task(task_id)?;
@@ -332,8 +413,22 @@ pub(crate) fn dispatch_study_task_sync(
         .get_chat_session(&study.session_id)?
         .ok_or_else(|| anyhow!("The current chat session no longer exists."))?;
     let prompt = task_dispatch_prompt(store, &study, entry)?;
-    let session_title = format!("{} · {}", entry.spec.role, task_id);
+    let session_title = if judged_route {
+        format!("流程管控 · {}", entry.spec.brief)
+    } else {
+        format!("{} · {}", entry.spec.role, task_id)
+    };
     let harness = parent.harness.clone();
+    // 判断只需要一次简短结论：用当前引擎的最低推理档位，让它少想快答。
+    let reasoning_level = if judged_route {
+        crate::local::harness::quickest_reasoning_level(
+            &harness,
+            parent.model.as_deref(),
+            parent.reasoning_level.as_deref(),
+        )
+    } else {
+        parent.reasoning_level.clone()
+    };
     let plan_permission =
         crate::local::harness::permission_id_for_mode(&harness, PermissionMode::Plan);
     let session = StoredChatSession {
@@ -351,7 +446,7 @@ pub(crate) fn dispatch_study_task_sync(
             .filter(|mode| Some(mode) != plan_permission.as_ref()),
         plan_mode: false,
         plan_reset_pending: false,
-        reasoning_level: parent.reasoning_level.clone(),
+        reasoning_level,
         archived: false,
         context_usage_json: None,
         bootstrap_context: Some(match &study.plan()?.material_ids {
@@ -429,9 +524,14 @@ pub(crate) fn auto_dispatch_ignoring_session(
     let ready_ids: Vec<String> = plan
         .tasks
         .iter()
-        // 只有专家任务派发专家会话：人工与实验节点分别等待用户提交、引擎提交运行。
+        // 专家任务与智能体判断的分流派发会话；人工与实验节点分别等待用户提交、引擎提交运行，
+        // 固定规则的分流由 resolve_routes 直接判定。
         .filter(|t| {
-            matches!(t.spec.kind.as_str(), "" | "agent")
+            (matches!(t.spec.kind.as_str(), "" | "agent")
+                || t.spec
+                    .route
+                    .as_ref()
+                    .is_some_and(|route| route.is_agent_judged()))
                 && t.state == "pending"
                 && study.ready(&t.spec.id).is_ok()
         })
@@ -792,8 +892,29 @@ fn research_wakeup_text(
         })
         .collect();
     if !failed.is_empty() {
+        // 没能完成判断的分流节点会卡住它下面的全部分支：让研究负责人知道该怎么处理。
+        let undecided_routes: Vec<&str> = plan
+            .tasks
+            .iter()
+            .filter(|t| {
+                t.state == "failed"
+                    && t.spec
+                        .route
+                        .as_ref()
+                        .is_some_and(|route| route.is_agent_judged())
+            })
+            .map(|t| t.spec.id.as_str())
+            .collect();
+        let route_note = if undecided_routes.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "其中 {} 是没能完成判断的分流节点，它下面的分支都在等它：请向用户转述判断对话给出的原因，并提示可以重试该节点，或修订计划指定「判断不了时走哪条」。",
+                undecided_routes.join("、")
+            )
+        };
         return Ok(format!(
-            "[orx 研究编排] 专家任务未通过验收：{}。已完成任务（{done}/{total}）：[{}]{}。若仅需原地重跑失败任务，请执行 `orx research retry <task-id>`；若需根据审稿或诊断反馈调整计划，请执行 `orx research plan --file <path>`（只有任务输入与实际流程未变且产物有效的已完成任务才会继承，无需重跑）。",
+            "[orx 研究编排] 专家任务未通过验收：{}。{route_note}已完成任务（{done}/{total}）：[{}]{}。若仅需原地重跑失败任务，请执行 `orx research retry <task-id>`；若需根据审稿或诊断反馈调整计划，请执行 `orx research plan --file <path>`（只有任务输入与实际流程未变且产物有效的已完成任务才会继承，无需重跑）。",
             failed.join("；"),
             completed.join(", "),
             skipped_note

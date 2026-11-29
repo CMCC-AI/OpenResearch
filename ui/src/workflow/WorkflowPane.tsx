@@ -7,7 +7,7 @@ import { Background, Controls, MarkerType, ReactFlow, useNodesState, type Edge }
 import { Workflow as WorkflowIcon } from "lucide-react";
 import { getResearchStudy, getWorkflow, listWorkflowAgents } from "../api";
 import { workspaceKey } from "../queries/client";
-import { researchDagLayout, researchPackageUrl, researchProgress, researchTaskStatus, type ResearchTask, type WorkflowState } from "../research";
+import { researchDagLayout, researchPackageUrl, researchProgress, researchRouteBranches, researchRouteChoice, researchTaskStatus, type ResearchTask, type WorkflowState } from "../research";
 import { reconcileFlowNodes } from "../flowNodes";
 import { Button } from "../components/ui";
 import { LocateCurrent } from "../components/ResearchTeamDag";
@@ -16,7 +16,7 @@ import { buildWorkflowGraph, systemNodeForStudy, systemNodeIds } from "./graph";
 import { routeConditionText } from "./canvasText";
 import { workflowNodeTypes } from "./canvasNodeTypes";
 import type { WorkflowCanvasNode } from "./canvasNodes";
-import { ROUTE_ELSE, ROUTE_THEN, type WorkflowTask } from "./model";
+import type { WorkflowTask } from "./model";
 import "../components/ResearchTeamDag.css";
 
 function WorkflowRunGraph({ nodes: incoming, edges, currentIds, onSelect }: { nodes: WorkflowCanvasNode[]; edges: Edge[]; currentIds: string[]; onSelect: (id: string) => void }) {
@@ -95,11 +95,9 @@ export function WorkflowPane({ sessionId, onOpenSession, onOpenStudio }: {
         const common = { id: task.id, position: graph.taskPositions[index], selected: selected === task.id, ariaLabel };
         if (task.kind === "route") {
           const children = tasks.filter((candidate) => candidate.dependsOn.includes(task.id));
-          const names = (branch: string) => children
-            .filter((candidate) => (candidate.routeBranch ?? ROUTE_THEN) === branch)
-            .map((candidate) => candidate.agent?.name ?? agentNames.get(candidate.role) ?? candidate.id)
-            .join("、");
-          return { ...common, type: "route", ariaLabel: `条件分流 ${ariaLabel}`, data: { taskId: task.id, brief: task.brief, condition: routeConditionText(definitionOf(task)), thenTargets: names(ROUTE_THEN), elseTargets: names(ROUTE_ELSE), state } };
+          const nameOf = (candidate: ResearchTask) => candidate.agent?.name ?? agentNames.get(candidate.role) ?? candidate.brief ?? candidate.id;
+          const chosen = researchRouteChoice(task);
+          return { ...common, type: "route", ariaLabel: `条件分流 ${ariaLabel}`, data: { taskId: task.id, brief: task.brief, agent: task.route?.on === "agent", condition: routeConditionText(definitionOf(task)), branches: researchRouteBranches(task).map((branch) => ({ label: branch.label, targets: children.filter((candidate) => candidate.routeBranch === branch.id).map(nameOf).join("、"), chosen: chosen ? chosen === branch.id : undefined })), state } };
         }
         if (task.kind === "experiment") return { ...common, type: "experiment", ariaLabel: `实验节点 ${ariaLabel}`, data: { taskId: task.id, brief: task.brief, outputCount: task.state === "completed" ? task.artifacts.length : task.outputs.length, dependencyCount: task.dependsOn.length, state } };
         if (task.kind === "human") return { ...common, type: "human", ariaLabel: `人工任务 ${ariaLabel}`, data: { taskId: task.id, brief: task.brief, output: task.outputs[0] ?? "产物", dependencyCount: task.dependsOn.length, state } };
@@ -118,9 +116,9 @@ export function WorkflowPane({ sessionId, onOpenSession, onOpenStudio }: {
       const targetState = states.get(edge.target);
       const active = targetState === "running" || targetState === "blocked" || (sourceState === "completed" && targetState === "completed");
       return { ...edge, id: `${edge.source}->${edge.target}`, type: "smoothstep", interactionWidth: 24, animated: targetState === "running", markerEnd: { type: MarkerType.ArrowClosed },
-        label: edge.branch ? (edge.branch === ROUTE_THEN ? "成立" : "不成立") : undefined,
+        label: edge.branch ? edge.branchLabel ?? edge.branch : undefined,
         labelShowBg: true, labelBgPadding: [4, 2], labelBgBorderRadius: 4,
-        labelStyle: { fontSize: 11, fill: edge.branch === ROUTE_ELSE ? "var(--color-subtext)" : "var(--color-text)" },
+        labelStyle: { fontSize: 11, fill: edge.branch && !edge.branchPrimary ? "var(--color-subtext)" : "var(--color-text)" },
         style: { stroke: active ? "var(--primary)" : "var(--border)", strokeWidth: active ? 2 : 1.5, strokeDasharray: edge.dependency ? undefined : "5 4" } };
     });
   }, [graph, study, stateById]);

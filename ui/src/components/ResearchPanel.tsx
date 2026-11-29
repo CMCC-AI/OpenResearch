@@ -171,7 +171,8 @@ function GateCard({ decision, taskNames, deliveryGateName, disabled, onDecide, r
         {scopeTasks.map((task, index) => <li key={task.id} className="min-w-0 py-3 first:pt-2 last:pb-0">
           <p className="m-0 text-sm"><span className="text-subtext">第 {index + 1} 步 · </span><span className="font-medium text-text">{scopeTaskName(task)}</span></p>
           {task.brief && <p className="m-0 mt-1 whitespace-pre-wrap text-sm leading-relaxed text-subtext">{task.brief}</p>}
-          {task.outputs?.length ? <p className="m-0 mt-1 break-all text-xs text-subtext">产物：{task.outputs.join("、")}</p> : null}
+          {task.kind === "route" && task.route?.on === "agent" ? <p className="m-0 mt-1 text-xs text-subtext">由流程管控智能体按判断标准选一条分支（{task.route.branches?.map((branch) => branch.label).join(" / ") ?? "成立 / 不成立"}）</p> : null}
+          {task.outputs?.length && task.kind !== "route" ? <p className="m-0 mt-1 break-all text-xs text-subtext">产物：{task.outputs.join("、")}</p> : null}
           {task.dependsOn?.length ? <p className="m-0 mt-1 text-xs text-subtext">接在{task.dependsOn.map((id) => stepNumbers.has(id) ? `第 ${stepNumbers.get(id)} 步` : id).join("、")}之后</p> : null}
         </li>)}
       </ol>

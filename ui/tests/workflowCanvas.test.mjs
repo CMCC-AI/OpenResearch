@@ -244,7 +244,9 @@ test("route inspector offers a fallback branch for verdicts that can never arriv
   draft = model.addRouteTask(draft);
   const routeId = draft.tasks.at(-1).id;
   draft = model.connectWorkflowTasks(draft, "task-1", routeId);
-  draft = { ...draft, tasks: draft.tasks.map((task) => task.id === routeId ? { ...task, route: { on: "verdict", source: "design.md", verdictIs: "pass" } } : task) };
+  // 旧的分流按固定规则读结论：新拖入的默认是智能体判断，这里切过去。
+  draft = model.switchRouteMode(draft, routeId, "verdict");
+  draft = { ...draft, tasks: draft.tasks.map((task) => task.id === routeId ? { ...task, route: { ...task.route, source: "design.md", verdictIs: "pass" } } : task) };
   const h = harness(draft, [agent]);
   h.flow().onNodesChange([{ type: "select", id: routeId, selected: true }]);
   const fallbackSelect = () => {
@@ -255,7 +257,7 @@ test("route inspector offers a fallback branch for verdicts that can never arriv
   // 未配置兜底：默认「停在分流节点」，序列化不落盘。
   let select = fallbackSelect();
   assert.equal(select.props.value, "");
-  assert.deepEqual(select.props.children.map((option) => option.props.value), ["", "then", "else"]);
+  assert.deepEqual(select.props.children.flat().map((option) => option.props.value), ["", "then", "else"]);
   select.props.onChange({ target: { value: "else" } });
   assert.equal(h.draft().tasks.find((task) => task.id === routeId).route.defaultBranch, "else");
   select = fallbackSelect();
@@ -263,6 +265,113 @@ test("route inspector offers a fallback branch for verdicts that can never arriv
   // 改回「停在分流节点」：字段清空，不写入配置。
   select.props.onChange({ target: { value: "" } });
   assert.equal(h.draft().tasks.find((task) => task.id === routeId).route.defaultBranch, undefined);
+});
+
+/** 检索 → 智能体判断的分流 → 两条分支各接一位专家；选中分流节点后的属性面板。 */
+function judgedHarness() {
+  const reader = { id: "agent-reader", name: "Reader", description: "", prompt: "", version: 1, builtIn: false, createdAt: 1, updatedAt: 1 };
+  let draft = model.addAgentTask(model.createBlankDraft(), reader);
+  draft.tasks[0].outputs = ["papers.md"];
+  draft = model.addRouteTask(draft);
+  const routeId = draft.tasks.at(-1).id;
+  draft = model.connectWorkflowTasks(draft, "task-1", routeId);
+  const agents = [reader];
+  for (const role of ["deep", "widen"]) {
+    const agent = { ...reader, id: `agent-${role}`, name: role };
+    agents.push(agent);
+    draft = model.addAgentTask(draft, agent);
+    draft = model.connectWorkflowTasks(draft, routeId, draft.tasks.at(-1).id);
+  }
+  draft = { ...draft, tasks: draft.tasks.map((task) => task.id === routeId ? { ...task, brief: "材料够不够精读", route: { ...task.route, criteria: "看命中量" } } : task) };
+  const h = harness(draft, agents);
+  h.flow().onNodesChange([{ type: "select", id: routeId, selected: true }]);
+  // 面板里「标签 + 控件」的标签结构：<label>文字控件</label>，控件是第二个孩子。
+  const control = (text) => {
+    const label = h.render().find((node) => node.type === "label" && Array.isArray(node.props.children) && node.props.children[0] === text);
+    assert.ok(label, `应渲染「${text}」`);
+    return label.props.children[1];
+  };
+  const input = (name) => {
+    const field = h.render().find((node) => node.type === "input" && node.props["aria-label"] === name);
+    assert.ok(field, `应渲染「${name}」`);
+    return field;
+  };
+  const button = (name) => {
+    const found = h.render().find((node) => node.type === "Button" && (node.props["aria-label"] === name || node.props.children?.[1] === name));
+    assert.ok(found, `应渲染「${name}」按钮`);
+    return found;
+  };
+  return { h, routeId, control, input, button, route: () => h.draft().tasks.find((task) => task.id === routeId) };
+}
+
+test("the agent-judged route inspector edits criteria, branch names, reading list and fallback", () => {
+  const { h, control, input, button, route } = judgedHarness();
+  assert.equal(route().route.on, "agent");
+  // 判断标准原样写入分流定义。
+  const criteria = control("判断标准");
+  assert.equal(criteria.props.value, "看命中量");
+  criteria.props.onChange({ target: { value: "命中量不少于 10 篇" } });
+  assert.equal(route().route.criteria, "命中量不少于 10 篇");
+  // 分支起名与「什么时候走」。
+  input("分支 1 的名字").props.onChange({ target: { value: "精读" } });
+  assert.equal(route().route.branches[0].label, "精读");
+  input("什么时候走「精读」").props.onChange({ target: { value: "命中量够" } });
+  assert.equal(route().route.branches[0].when, "命中量够");
+  // 判断时要看：第一次连线时默认全选（专门的用例在后面）。
+  assert.deepEqual(route().inputs, ["papers.md"]);
+  // 分支增删：至少留两条，所以两条时不出现删除按钮；有任务的分支不能删。
+  assert.equal(h.render().some((node) => node.type === "Button" && String(node.props["aria-label"] ?? "").startsWith("删除分支")), false);
+  button("加一条分支").props.onClick();
+  assert.deepEqual(route().route.branches.map((branch) => branch.label), ["精读", "不成立", "分支 3"]);
+  assert.equal(button("删除分支「精读」").props.disabled, true);
+  assert.equal(button("删除分支「分支 3」").props.disabled, false);
+  button("删除分支「分支 3」").props.onClick();
+  assert.equal(route().route.branches.length, 2);
+  // 判断不了时怎么办：留空 = 停下来等我，否则走指定分支。
+  const fallback = control("判断不了时怎么办");
+  assert.deepEqual(fallback.props.children.flat().map((option) => option.props.value), ["", "b1", "b2"]);
+  assert.equal(fallback.props.value, "");
+  fallback.props.onChange({ target: { value: "b2" } });
+  assert.equal(route().route.defaultBranch, "b2");
+  control("判断不了时怎么办").props.onChange({ target: { value: "" } });
+  assert.equal(route().route.defaultBranch, undefined);
+});
+
+test("the judge's reading list defaults to every prerequisite output and can be trimmed", () => {
+  const { h, route } = judgedHarness();
+  const checkbox = h.render().find((node) => node.type === "input" && node.props.type === "checkbox");
+  assert.equal(checkbox.props.checked, true);
+  checkbox.props.onChange({ target: { checked: false } });
+  assert.deepEqual(route().inputs, []);
+  h.render().find((node) => node.type === "input" && node.props.type === "checkbox").props.onChange({ target: { checked: true } });
+  assert.deepEqual(route().inputs, ["papers.md"]);
+});
+
+test("switching the route's judgement mode keeps the branch wiring", () => {
+  const { h, routeId, control, route } = judgedHarness();
+  control("判断方式").props.onChange({ target: { value: "verdict" } });
+  assert.equal(route().route.on, "verdict");
+  assert.deepEqual(route().outputs, []);
+  assert.deepEqual(h.draft().tasks.filter((task) => task.dependsOn.includes(routeId)).map((task) => task.routeBranch), ["then", "else"]);
+  // 固定规则的面板换成读结论的控件。
+  assert.ok(h.render().some((node) => node.type === "label" && Array.isArray(node.props.children) && node.props.children[0] === "读取哪个结论"));
+  control("判断方式").props.onChange({ target: { value: "agent" } });
+  assert.equal(route().route.on, "agent");
+  assert.deepEqual(h.draft().tasks.filter((task) => task.dependsOn.includes(routeId)).map((task) => task.routeBranch), ["b1", "b2"]);
+});
+
+test("the route card and its edges show every named branch", () => {
+  const { h, routeId, input } = judgedHarness();
+  input("分支 1 的名字").props.onChange({ target: { value: "精读" } });
+  const card = h.flow().nodes.find((node) => node.id === routeId);
+  assert.equal(card.data.agent, true);
+  assert.deepEqual(card.data.branches, [{ label: "精读", targets: "deep" }, { label: "不成立", targets: "widen" }]);
+  assert.match(card.data.condition, /流程管控智能体按标准判断：看命中量/);
+  const edges = h.flow().edges.filter((edge) => edge.source === routeId);
+  assert.deepEqual(edges.map((edge) => edge.label), ["精读", "不成立"]);
+  // 第一条分支实线，其余虚线。
+  assert.equal(edges[0].style, undefined);
+  assert.equal(edges[1].style.strokeDasharray, "5 4");
 });
 
 test("a fresh canvas fits the whole flow into view but never shrinks nodes below a readable size", () => {

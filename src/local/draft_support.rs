@@ -3,16 +3,20 @@
 //! generator needs. Kept apart from the generators so each can be read, and
 //! changed, on its own.
 
-use super::harness::{chat_harness, detect_harness, Harness};
+use super::harness::{chat_harness, detect_harness, quickest_reasoning_level_probed, Harness};
 use crate::error::Result;
 use crate::store::Store;
 
 /// One reasoning round trip over a long output. Both generators write more
-/// than a title or a handful of prompts, and reasoning models take their time:
-/// on GLM-5.3 a short flow already costs ~110s, and a broad intent (survey plus
-/// reproduction) routinely spent the full 300s without emitting JSON. The
-/// canvas now streams the reasoning tail, so a longer ceiling is watchable
-/// instead of silent; 180s cut real drafts off and 300s did too.
+/// than a title or a handful of prompts. A draft now runs at the model's
+/// quickest tier where the engine can steer thinking per call (see
+/// [`generation_agent`]), so this ceiling guards against a runaway rather than
+/// being the expected wait. It stays high because the default tier is still
+/// what an engine without tiers runs on: on GLM-5.3 a short flow already costs
+/// ~110s there, and a broad intent (survey plus reproduction) routinely spent
+/// the full 300s without emitting JSON. The canvas streams the reasoning tail,
+/// so a longer ceiling is watchable instead of silent; 180s cut real drafts off
+/// and 300s did too.
 pub const GENERATION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(420);
 /// The user's one-sentence intent, as accepted from the API.
 pub const INTENT_CHARS: usize = 2000;
@@ -69,13 +73,20 @@ pub struct Pick {
     pub description: String,
 }
 
-/// The chat harness and model a draft is written on: the one the user last
-/// picked in the composer, else the first harness that is ready. A configured
-/// draft model (`provider/model`, OpenCode only) wins over the chat's model so
-/// structure writing can run on something faster. OpenCode's one-shot needs an
-/// explicit model and the fallback path picks none, so take the first of its
-/// catalog there.
-pub(crate) async fn generation_agent() -> Option<(Box<dyn Harness>, Option<String>)> {
+/// The chat harness, model and reasoning tier a draft is written on: the one
+/// the user last picked in the composer, else the first harness that is ready.
+/// A configured draft model (`provider/model`, OpenCode only) wins over the
+/// chat's model so structure writing can run on something faster. OpenCode's
+/// one-shot needs an explicit model and the fallback path picks none, so take
+/// the first of its catalog there.
+///
+/// The tier is the model's quickest, on the engines that take one per call. A
+/// draft is structure writing, not open-ended reasoning: measured on GLM-5.3
+/// Flash, the default tier thinks for ~150s before its first character where
+/// `low` starts in ~8s, for drafts of the same shape. Other engines return
+/// `None` and keep their own default.
+pub(crate) async fn generation_agent() -> Option<(Box<dyn Harness>, Option<String>, Option<String>)>
+{
     let agent = super::starter::resolve_agent(None).await?;
     let configured = tokio::task::spawn_blocking(|| {
         Store::open()
@@ -95,7 +106,13 @@ pub(crate) async fn generation_agent() -> Option<(Box<dyn Harness>, Option<Strin
             None => None,
         },
     );
-    Some((chat_harness(&agent.harness)?, model))
+    let harness = chat_harness(&agent.harness)?;
+    let reasoning = if harness.one_shot_honours_reasoning() {
+        quickest_reasoning_level_probed(&agent.harness, model.as_deref()).await
+    } else {
+        None
+    };
+    Some((harness, model, reasoning))
 }
 
 /// The draft-model preference, honoured only where a `provider/model` string
@@ -129,6 +146,39 @@ pub(crate) fn reasoning_tail(text: &str, chars: usize) -> String {
         return flat;
     }
     flat.chars().skip(count - chars).collect()
+}
+
+/// 取第一段花括号配平的 JSON 对象，忽略其后的重复对象或说明文字。
+/// 字符串里的花括号不计入配平；对象还没写完时返回 `None`。
+pub(crate) fn first_json_object(text: &str) -> Option<&str> {
+    let start = text.find('{')?;
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (offset, ch) in text[start..].char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '{' => depth += 1,
+            '}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(&text[start..start + offset + ch.len_utf8()]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// The built-in roles as picks: id plus the first two lines of the role
@@ -196,6 +246,18 @@ mod tests {
         assert_eq!(reasoning_tail("先把论文分成三类再排", 5), "成三类再排");
         // 空思考不产生可见行。
         assert_eq!(reasoning_tail(" \n\t ", 10), "");
+    }
+
+    #[test]
+    fn first_json_object_waits_for_the_closing_brace_and_skips_string_braces() {
+        assert_eq!(
+            first_json_object(r#"前言 {"a":"} x","b":{"c":1}} 后 {"d":2}"#),
+            Some(r#"{"a":"} x","b":{"c":1}}"#)
+        );
+        // 对象没写完、或者根本没有对象：都不是一份完整回复。
+        assert_eq!(first_json_object(r#"{"a":{"b":1"#), None);
+        assert_eq!(first_json_object("先想一会儿 { 不是对象"), None);
+        assert_eq!(first_json_object(""), None);
     }
 
     #[test]

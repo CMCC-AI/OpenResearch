@@ -7,9 +7,10 @@
 use serde::Deserialize;
 
 use super::draft_support::{
-    built_in_picks, clip, custom_agent_picks, generation_agent, Pick, GENERATION_TIMEOUT,
+    built_in_picks, clip, custom_agent_picks, first_json_object, generation_agent, Pick,
+    GENERATION_TIMEOUT,
 };
-use super::harness::{OneShot, OneShotQuality};
+use super::harness::{OneShot, OneShotQuality, OneShotSink};
 use crate::error::{anyhow, Result};
 use crate::store::Store;
 use crate::workflow::AgentInput;
@@ -78,31 +79,47 @@ pub fn inventories(store: &Store) -> Result<Inventories> {
 
 /// 生成一份可直接进创建接口的专家草稿。引擎不可用、模型超时或答非所问时
 /// 返回带可读文案的错误。`on_stage` 在推进到真实节点时回调（选定引擎、
-/// 开始撰写、开始校验），调用侧借此把进度广播给前端。
+/// 开始撰写、开始校验），调用侧借此把进度广播给前端。`sink` 让这次调用走
+/// 流式路径：首个完整草稿一闭合就收尾，客户端断开时也能把子进程停掉。
 pub async fn generate(
     intent: &str,
     locale: &str,
     inv: &Inventories,
     on_stage: impl Fn(DraftStage) + Send + Sync,
+    sink: OneShotSink,
 ) -> Result<AgentInput> {
-    let (harness, model) = generation_agent()
+    let (harness, model, reasoning) = generation_agent()
         .await
         .ok_or_else(|| anyhow!("没有可用的对话引擎；请先在对话设置里登录一个引擎"))?;
     let raw = staged(&on_stage, || async {
         harness
-            .one_shot(OneShot {
-                system: SYSTEM_PROMPT,
-                prompt: &generation_prompt(intent, locale, inv),
-                quality: OneShotQuality::Standard,
-                model: model.as_deref(),
-                timeout: GENERATION_TIMEOUT,
-            })
+            .one_shot_streaming(
+                OneShot {
+                    system: SYSTEM_PROMPT,
+                    prompt: &generation_prompt(intent, locale, inv),
+                    quality: OneShotQuality::Standard,
+                    model: model.as_deref(),
+                    reasoning: reasoning.as_deref(),
+                    timeout: GENERATION_TIMEOUT,
+                },
+                sink,
+            )
             .await
             .map_err(|e| anyhow!("引擎调用失败：{e}"))
     })
     .await?;
     parse_draft(&raw, &inv.mcp_servers, &inv.skills)
         .ok_or_else(|| anyhow!("模型没有返回有效的专家草稿；请重试或换个说法"))
+}
+
+/// 流式正文里是否已经有一份完整草稿。模型写完 JSON 后常接着写说明，偶尔还会把
+/// 整份草稿再写一遍，这些都不进成稿，没必要等。名称或提示词还空着的对象不算：
+/// 那只是模型先摆的一个空壳。
+pub fn reply_complete(text: &str) -> bool {
+    first_json_object(text).is_some_and(|object| {
+        serde_json::from_str::<RawDraft>(object)
+            .is_ok_and(|draft| !draft.name.trim().is_empty() && !draft.prompt.trim().is_empty())
+    })
 }
 
 fn generation_prompt(intent: &str, locale: &str, inv: &Inventories) -> String {
@@ -248,6 +265,20 @@ mod tests {
         assert_eq!(draft.name, "文献计量员");
         assert_eq!(draft.description, "跑计量分析。");
         assert_eq!(draft.prompt, "你是文献计量专家……");
+    }
+
+    #[test]
+    fn reply_is_complete_once_a_filled_in_draft_object_closes() {
+        let draft =
+            r#"{"name":"n","description":"d","prompt":"p","mcpServers":[],"userSkills":[]}"#;
+        // 写完 JSON 后接着写说明：第一个完整对象一闭合就算写完。
+        assert!(reply_complete(&format!("{draft}\n需要调整的话告诉我。")));
+        // 只写了一半：还不算。
+        assert!(!reply_complete(&draft[..draft.len() - 2]));
+        // 有名字没提示词的空壳不算：模型可能先摆一个空壳再写正文。
+        assert!(!reply_complete(
+            r#"{"name":"n","description":"","prompt":""}"#
+        ));
     }
 
     #[test]

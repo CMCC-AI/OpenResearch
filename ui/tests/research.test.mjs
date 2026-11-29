@@ -307,6 +307,29 @@ test("skipped tasks and route decisions read as plain-language statuses", () => 
   assert.deepEqual(researchProgress({ plans: [{ version: 1, tasks: [{ state: "completed" }, { state: "skipped" }, { state: "pending" }] }] }), { completed: 2, total: 3 });
 });
 
+test("agent-judged routes read as plain-language statuses", async () => {
+  const { researchRouteChoice } = await import("../src/research.ts");
+  const route = { ...task("fork", "", ["papers"], "running"), kind: "route", route: { on: "agent", criteria: "看命中量", branches: [{ id: "deep", label: "精读" }, { id: "widen", label: "扩检索" }] } };
+  assert.equal(researchTaskStatus(study([route]), route).label, "流程管控智能体判断中");
+  const chosen = { ...route, state: "completed", routeDecision: { outcome: "matched", branch: "widen", basis: "命中量只有 3 篇", decidedAt: 1 } };
+  const status = researchTaskStatus(study([chosen]), chosen);
+  assert.equal(status.state, "completed");
+  assert.equal(status.label, "已走「扩检索」分支 · 命中量只有 3 篇");
+  // 判不了又约定了去向：按约定走，并说明原因。
+  const fallback = { ...chosen, route: { ...chosen.route, defaultBranch: "deep" }, routeDecision: { outcome: "fallback", branch: "deep", basis: "流程管控智能体按判断标准无法判断：材料不足", decidedAt: 1 } };
+  const fallbackStatus = researchTaskStatus(study([fallback]), fallback);
+  assert.equal(fallbackStatus.state, "completed");
+  assert.match(fallbackStatus.label, /^没能判断，按约定走「精读」.*材料不足$/);
+  // 判不了又没约定去向：停下来等人。
+  const failed = { ...route, state: "failed" };
+  assert.equal(researchTaskStatus(study([failed]), failed).label, "没能完成判断 · 等你处理");
+  // 旧的判定记录没有 branch：按 outcome 推断，文案不变。
+  const legacy = { ...task("brancher", "", [], "completed"), kind: "route", routeDecision: { outcome: "unmatched", basis: "上游结论为 pass", decidedAt: 1 } };
+  assert.equal(researchRouteChoice(legacy), "else");
+  assert.match(researchTaskStatus(study([legacy]), legacy).label, /^已走「不成立」分支/);
+  assert.equal(researchRouteChoice({ ...legacy, routeDecision: null }), null);
+});
+
 test("awaiting human tasks read as plain-language statuses", () => {
   const human = { ...task("confirm", "", [], "awaiting"), kind: "human", brief: "给出评价标准" };
   const status = researchTaskStatus(study([human]), human);
@@ -345,6 +368,10 @@ test("approval scope summaries count people, branches and outputs instead of tem
   assert.equal(researchScopeSentence([]), "");
   assert.equal(researchScopeSentence([{ id: "collect", kind: "human", outputs: ["notes/points.md"] }]), "将执行 1 个步骤，都由你亲自完成，预计产出 1 份文件。");
   assert.equal(researchScopeOutline(tasks).outputs.length, 4);
+  // 智能体判断的分流单独点明（会开判断对话）；判断记录不算交付文件。
+  const judged = [...tasks, { id: "fork", kind: "route", route: { on: "agent", branches: [] }, outputs: ["routes/fork.decision.json"] }];
+  assert.equal(researchScopeControls(judged), "含 1 处智能体分流 · 含 1 处条件分流 · 1 项结论把关（最多返工 1 轮）");
+  assert.equal(researchScopeSentence(judged), "将执行 6 个步骤：3 位专家参与，预计最多 4 份文件。");
   assert.equal(isTemplatePlanSummary("围绕目标「x」，按「y」流程执行 1 个专家任务，各任务按依赖顺序登记产物。"), true);
   assert.equal(isTemplatePlanSummary("这是研究负责人写的真实研究边界与停止条件。"), false);
 });

@@ -186,11 +186,19 @@ impl Harness for OpenCode {
         v2::generate_streaming(
             &crate::local::opencode::resolve_binary().await?,
             model,
+            request.reasoning,
             message,
             request.timeout,
             sink,
         )
         .await
+    }
+
+    /// Only the streaming path takes the tier: it runs a session, where the
+    /// model's `variant` is a first-class field. The stateless endpoint has no
+    /// verified way to carry one, so `one_shot` keeps the model default.
+    fn one_shot_honours_reasoning(&self) -> bool {
+        true
     }
 
     async fn detect(&self) -> Option<HarnessInfo> {

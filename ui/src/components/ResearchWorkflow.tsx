@@ -165,10 +165,12 @@ export function TaskDetails({ study, task, runs, onOpenSession }: { study: Resea
     return parent.agent?.name ?? (expertRoles[parent.role] || kindLabels[parent.kind ?? ""] || parent.role || id);
   });
   return <section className="mt-3 rounded-lg border border-primary bg-primary-subtle p-4 text-sm" aria-label={`任务详情 ${task.id}`}>
-    <div className="flex flex-wrap justify-between gap-2"><strong>{task.agent?.name ?? expertRoles[task.role] ?? ((task.kind === "human" ? "人工任务" : task.role) || task.id)}</strong><span className="flex items-center gap-1 text-primary"><StateIcon state={status.state} />{status.label}</span></div>
+    <div className="flex flex-wrap justify-between gap-2"><strong>{task.agent?.name ?? expertRoles[task.role] ?? ((task.kind === "human" ? "人工任务" : task.kind === "route" ? task.brief || "条件分流" : task.role) || task.id)}</strong><span className="flex items-center gap-1 text-primary"><StateIcon state={status.state} />{status.label}</span></div>
     <p className="mt-2 whitespace-pre-wrap">{task.brief}</p>
     {dependencyNames.length > 0 && <p className="mt-2 flex items-center gap-1 text-xs text-subtext"><ArrowRight size={12} />前置：{dependencyNames.join("、")}</p>}
-    <p className="mt-1 text-xs text-subtext">要求产物：{task.outputs.join("、")}</p>
+    {task.kind !== "route" && <p className="mt-1 text-xs text-subtext">要求产物：{task.outputs.join("、")}</p>}
+    {task.kind === "route" && task.route?.on === "agent" && <p className="mt-1 text-xs text-subtext">由流程管控智能体按下面的标准在几条分支里选一条：</p>}
+    {task.kind === "route" && task.route?.on === "agent" && task.route.criteria && <p className="mt-1 whitespace-pre-wrap text-xs text-subtext">{task.route.criteria}</p>}
     {task.state === "awaiting" && <HumanSubmitForm study={study} task={task} />}
     {current && task.kind === "human" && task.state === "completed" && delivered && study.status === "active" && <p className="mt-2 text-xs text-subtext">交付已确认；如需修改这一步，请在主对话让研究负责人按受影响任务修订计划（forceRerun）。</p>}
     {canReopen && <div className="mt-3 flex flex-col gap-2">
@@ -179,7 +181,7 @@ export function TaskDetails({ study, task, runs, onOpenSession }: { study: Resea
       </div> : <Button size="small" variant="ghost" className="self-start" onClick={() => setConfirmReopen(true)}>修改这一步</Button>}
       {reopenError && <p role="alert" className="m-0 text-xs text-accent-red">撤回失败：{reopenError}</p>}
     </div>}
-    {task.sessionId && onOpenSession && <Button size="small" className="mt-3" onClick={() => onOpenSession(task.sessionId!)}>查看专家对话</Button>}
+    {task.sessionId && onOpenSession && <Button size="small" className="mt-3" onClick={() => onOpenSession(task.sessionId!)}>{task.kind === "route" ? "查看判断对话" : "查看专家对话"}</Button>}
     {task.artifacts.length > 0 && <ul className="mt-3 flex flex-col gap-1 text-xs text-accent-green" aria-label="已交付产物">{task.artifacts.map((artifact) => <li key={artifact.path} className="break-all">{artifact.path} · {artifact.bytes} 字节</li>)}</ul>}
     {task.summary && <p className="mt-2 whitespace-pre-wrap">{task.summary}</p>}
     {(() => {

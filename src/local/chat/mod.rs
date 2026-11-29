@@ -1631,6 +1631,7 @@ impl ChatHost {
                 prompt: &prompt,
                 quality: crate::local::harness::OneShotQuality::Standard,
                 model: session.model.as_deref(),
+                reasoning: None,
                 timeout: COMPACT_SUMMARY_TIMEOUT,
             })
             .await

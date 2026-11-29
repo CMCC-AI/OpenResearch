@@ -1589,9 +1589,11 @@ pub(super) async fn generate(
 /// The streaming twin of [`generate`]: same isolated child, but the prompt runs
 /// through a session so its reply reaches `sink` as it grows. Cancelling the
 /// sink stops the wait and kills the child; the caller's timeout still applies.
+/// `reasoning` is the session's reasoning tier, when the model offers one.
 pub(super) async fn generate_streaming(
     binary: &crate::local::opencode::ResolvedBinary,
     model: &str,
+    reasoning: Option<&str>,
     prompt: String,
     timeout: Duration,
     sink: OneShotSink,
@@ -1602,6 +1604,7 @@ pub(super) async fn generate_streaming(
         .filter(|(provider, id)| !provider.trim().is_empty() && !id.trim().is_empty())
         .ok_or_else(|| anyhow!("OpenCode V2 needs a model in provider/model form."))?;
     let (provider, id) = (provider.to_owned(), id.to_owned());
+    let variant = opencode_variant(reasoning).map(str::to_owned);
     let binary = binary.clone();
     tokio::spawn(async move {
         let db = native_store::prepare_opencode(NativeStore::Isolated)?;
@@ -1620,7 +1623,14 @@ pub(super) async fn generate_streaming(
         }
         let result = tokio::time::timeout(
             timeout,
-            stream_generation(&endpoint, &provider, &id, &prompt, &sink),
+            stream_generation(
+                &endpoint,
+                &provider,
+                &id,
+                variant.as_deref(),
+                &prompt,
+                &sink,
+            ),
         )
         .await
         .map_err(|_| {
@@ -1643,10 +1653,15 @@ async fn stream_generation(
     endpoint: &AgentEndpoint,
     provider: &str,
     id: &str,
+    variant: Option<&str>,
     prompt: &str,
     sink: &OneShotSink,
 ) -> Result<String> {
-    let model = json!({"providerID":provider,"id":id});
+    let mut model = json!({"providerID":provider,"id":id});
+    if let Some(variant) = variant {
+        // The same shape a chat turn sends: the session's model carries its tier.
+        model["variant"] = json!(variant);
+    }
     let directory = std::env::temp_dir();
     let body = json!({
         "agent": "plan",
@@ -1703,6 +1718,12 @@ async fn stream_generation(
             Some(Folded::Text { delta, .. }) if kind == "session.text.delta" => {
                 text.push_str(delta);
                 (sink.on_text)(&text);
+                // The caller has its complete reply: stop the model mid-sentence
+                // rather than pay for its closing remarks. The buffer goes back as
+                // is — the export below lags the deltas and may still be partial.
+                if sink.done_when.as_ref().is_some_and(|done| done(&text)) {
+                    return Ok(text);
+                }
             }
             Some(Folded::Text { delta, .. }) if kind == "session.reasoning.delta" => {
                 reasoning.push_str(delta);

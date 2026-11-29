@@ -416,6 +416,7 @@ mod tests {
             source: "design/result.md".into(),
             verdict_is: "blocked".into(),
             default_branch: String::new(),
+            ..Default::default()
         });
         tasks[1].depends_on = vec!["design".into()];
         tasks[2].wait_for = "any".into();
@@ -493,6 +494,7 @@ mod tests {
             source: "design/result.md".into(),
             verdict_is: "blocked".into(),
             default_branch: String::new(),
+            ..Default::default()
         });
         let mut fix = summary_task("fix");
         fix.route_branch = "then".into();

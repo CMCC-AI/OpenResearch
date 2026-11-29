@@ -211,21 +211,22 @@ test("parsePartialTasks keeps control nodes so they preview with their own shape
   const text = `{"tasks":[
     {"id":"pick","kind":"human","brief":"挑复现目标","dependsOn":["scan"],"outputs":["pick/choice.md"]},
     {"id":"fork","kind":"route","brief":"结果分流","dependsOn":["run"],
-     "route":{"on":"verdict","source":"run/out.md","verdictIs":"pass"}},
-    {"id":"ok","role":"as-writer","brief":"成功","dependsOn":["fork"],"branch":"then","outputs":["ok/r.md"]},
+     "route":{"criteria":"看结果是否达标","branches":[{"key":"ok","label":"达标"},{"key":"gap","label":"有差距"}]}},
+    {"id":"fine","role":"as-writer","brief":"成功","dependsOn":["fork"],"branch":"ok","outputs":["fine/r.md"]},
     {"id":"broken","brief":"既没有角色也没有节点类型"},
     {"id":"retired","kind":"foreach","brief":"逐篇精读","dependsOn":["scan"]}
   ]}`;
   const tasks = parsePartialTasks(text);
   // 已下线的节点类型不再被当成控制节点；后端会拒绝含它的整份生成稿。
-  assert.deepEqual(tasks.map(item => item.id), ["pick", "fork", "ok"]);
+  assert.deepEqual(tasks.map(item => item.id), ["pick", "fork", "fine"]);
   // 控制节点没有专家角色，但要保留 kind 与各自的配置供画布预览。
   assert.deepEqual(tasks[0].role, "");
   assert.equal(tasks[0].kind, "human");
   assert.equal(tasks[1].kind, "route");
-  assert.equal(tasks[1].route.source, "run/out.md");
-  // 专家任务的分支标记也要带出来，画布才画得出「成立」边。
-  assert.equal(tasks[2].routeBranch, "then");
+  assert.equal(tasks[1].route.criteria, "看结果是否达标");
+  assert.equal(tasks[1].route.branches[1].label, "有差距");
+  // 后续任务的分支标记也要带出来，画布才画得出带分支名的连线。
+  assert.equal(tasks[2].routeBranch, "ok");
 });
 
 // ---- AI 排流程：库页不再放入口 ----

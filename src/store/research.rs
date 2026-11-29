@@ -81,11 +81,13 @@ pub struct TaskSpec {
 fn is_zero(value: &u32) -> bool {
     *value == 0
 }
-/// 分流节点的条件定义。首批白名单：上游结论（verdict）与上游执行失败（failure）。
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+/// 分流节点的条件定义。固定规则（verdict / failure）由引擎求值，恒为「成立 / 不成立」两条分支；
+/// 智能体判断（agent）由流程管控智能体按研究负责人写的 `criteria`，在 `branches` 里选一条。
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RouteSpec {
-    /// "verdict" 读取上游结论文件；"failure" 在任一直接前置执行失败时成立。
+    /// "verdict" 读取上游结论文件；"failure" 在任一直接前置执行失败时成立；
+    /// "agent" 由流程管控智能体判断。
     pub on: String,
     /// verdict 谓词的来源产物路径（须为直接前置任务的产物，其旁存在 .verdict.json）。
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -93,19 +95,61 @@ pub struct RouteSpec {
     /// verdict 谓词的成立值："pass" 或 "blocked"。
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub verdict_is: String,
-    /// 结论永远出不来时（verdict 来源任务失败或被跳过）的兜底分支：
-    /// "then" 或 "else"；空串表示不兜底，分流节点保持等待。
+    /// 判断不了时的兜底分支：结论永远出不来（来源失败或被跳过），或智能体给不出列表内的分支。
+    /// 固定规则为 "then" 或 "else"，智能体判断为分支 id；空串表示不兜底，停下等研究负责人处理。
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub default_branch: String,
+    /// 智能体判断的判断标准（自然语言）：由研究负责人撰写，进入计划哈希与确认范围。仅 on = "agent"。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub criteria: String,
+    /// 智能体判断的可选分支。为空表示固定规则的两条隐含分支「成立 / 不成立」。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub branches: Vec<RouteBranch>,
+}
+/// 智能体判断的一条分支：画布连线上的名字，以及“什么时候走这里”。
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RouteBranch {
+    /// 分支 id：后续任务用 routeBranch 指向它，判断记录里也填它。
+    pub id: String,
+    /// 画布与运行视图显示的分支名。
+    pub label: String,
+    /// 什么情况下走这条分支；为空时只依据整体判断标准。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub when: String,
+}
+/// 一个分流节点最多有几条分支。
+pub const MAX_ROUTE_BRANCHES: usize = 6;
+impl RouteSpec {
+    pub fn is_agent_judged(&self) -> bool {
+        self.on == ROUTE_AGENT
+    }
+    /// 可选分支：智能体判断用显式列表，固定规则恒为「成立 / 不成立」两条。
+    pub fn effective_branches(&self) -> Vec<RouteBranch> {
+        if !self.branches.is_empty() {
+            return self.branches.clone();
+        }
+        [(ROUTE_THEN, "成立"), (ROUTE_ELSE, "不成立")]
+            .into_iter()
+            .map(|(id, label)| RouteBranch {
+                id: id.into(),
+                label: label.into(),
+                when: String::new(),
+            })
+            .collect()
+    }
 }
 /// 分流节点最近一次求值结果，持久化在任务上供界面与排查追溯。
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct RouteDecision {
-    /// "matched"（条件成立，走 then）、"unmatched"（不成立，走 else）
-    /// 或 "fallback"（结论无法产生，按兜底分支放行）。
+    /// "matched"（选中一条分支）、"unmatched"（固定规则不成立，走 else）
+    /// 或 "fallback"（判断不了，按兜底分支放行）。
     pub outcome: String,
-    /// 求值依据：上游结论状态或前置失败情况，人类可读。
+    /// 选中的分支：固定规则为 "then" / "else"，智能体判断为分支 id。旧记录没有此字段，按 outcome 推断。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub branch: String,
+    /// 求值依据：上游结论状态、前置失败情况或智能体给出的理由，人类可读。
     pub basis: String,
     pub decided_at: i64,
 }
@@ -113,6 +157,7 @@ pub struct RouteDecision {
 pub const ROUTE_KIND: &str = "route";
 pub const ROUTE_THEN: &str = "then";
 pub const ROUTE_ELSE: &str = "else";
+pub const ROUTE_AGENT: &str = "agent";
 pub const TASK_SKIPPED: &str = "skipped";
 /// 结论把关任务的机器可读验收结论，来自产物旁的 `<首个产物>.verdict.json`。
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -163,6 +208,59 @@ pub fn parse_verdict(path: &str, sha256: String, bytes: &[u8]) -> Result<TaskVer
         reasons: file.reasons,
         path: path.into(),
         sha256,
+    })
+}
+/// 智能体判断的判断记录：每个智能体分流声明它作为唯一产物，运行后留下分支与理由供追溯。
+pub fn route_decision_path_for(task_id: &str) -> String {
+    format!("routes/{task_id}.decision.json")
+}
+/// 流程管控智能体的一次判断结果。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RouteChoice {
+    /// 选中的分支 id；None 表示智能体按标准判断不了（记录里 branch 留空）。
+    pub branch: Option<String>,
+    pub reason: String,
+}
+/// 解析判断记录 `{"branch":"<分支 id>","reason":"…"}`。branch 只能是 `branches` 里的一条或留空；
+/// 空理由、未知字段、列表外的分支一律拒绝，不猜、不默认。
+pub fn parse_route_decision(
+    path: &str,
+    bytes: &[u8],
+    branches: &[RouteBranch],
+) -> Result<RouteChoice> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct DecisionFile {
+        #[serde(default)]
+        branch: String,
+        reason: String,
+    }
+    let file: DecisionFile = serde_json::from_slice(bytes)
+        .map_err(|error| anyhow!("判断记录 {path} 不是有效的判断 JSON: {error}"))?;
+    let reason = file.reason.trim();
+    if reason.is_empty() || reason.len() > 2000 {
+        return Err(anyhow!(
+            "判断记录 {path} 的 reason 需要 1–2000 字，说明依据了哪些材料"
+        ));
+    }
+    let branch = file.branch.trim();
+    let branch = if branch.is_empty() {
+        None
+    } else if branches.iter().any(|entry| entry.id == branch) {
+        Some(branch.to_string())
+    } else {
+        let allowed = branches
+            .iter()
+            .map(|entry| entry.id.as_str())
+            .collect::<Vec<_>>()
+            .join(" / ");
+        return Err(anyhow!(
+            "判断记录 {path} 的 branch 只能是 {allowed} 之一，当前为 {branch}"
+        ));
+    };
+    Ok(RouteChoice {
+        branch,
+        reason: reason.to_string(),
     })
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -605,9 +703,9 @@ impl Study {
                     .verdict
                     .as_ref()
                     .is_some_and(|verdict| verdict.status == "blocked")
-                && !task.reads_verdict_from(dep_task)
+                && task.spec.kind != ROUTE_KIND
             {
-                // 分流节点读取阻塞结论属于预期（按结论走备用路径）；其余下游维持暂停。
+                // 分流节点读到阻塞结论属于预期（按结论或按标准走备用路径）；其余下游维持暂停。
                 return Err(anyhow!(
                     "前置任务 {dep} 结论为阻塞，需研究负责人处理后再派发"
                 ));
@@ -629,8 +727,9 @@ impl Study {
         }
         Ok(())
     }
-    /// 求值所有就绪的分流节点并把未选中的分支传播为 skipped。
+    /// 求值所有就绪的固定规则分流节点并把未选中的分支传播为 skipped。
     /// 幂等：已求值或未就绪的节点保持原状；在派发、验收与后台对账前调用。
+    /// 智能体判断的分流不在这里求值：判定由判断对话结束时写入（见 `finish_judged_route`）。
     pub fn resolve_routes(&mut self) -> Result<()> {
         loop {
             let mut changed = false;
@@ -644,18 +743,18 @@ impl Study {
                         && task.state == "pending"
                         && task.session_id.is_none()
                         && task.spec.route.is_some()
+                        && !task
+                            .spec
+                            .route
+                            .as_ref()
+                            .is_some_and(|route| route.is_agent_judged())
                 })
                 .map(|task| task.spec.id.clone())
                 .collect();
             for route_id in route_ids {
                 let (route, deps) = {
                     let task = self.task(&route_id)?;
-                    let route = task.spec.route.clone().unwrap_or_else(|| RouteSpec {
-                        on: String::new(),
-                        source: String::new(),
-                        verdict_is: String::new(),
-                        default_branch: String::new(),
-                    });
+                    let route = task.spec.route.clone().unwrap_or_default();
                     let deps: Vec<ResearchTask> = task
                         .spec
                         .depends_on
@@ -671,58 +770,22 @@ impl Study {
                 // 正常求值优先；结论出不来且已无法再出（verdict 来源失败或被跳过）时，
                 // 按配置的兜底分支放行，分流节点不再无限等待。
                 let resolution = route_outcome(&route, &deps)
-                    .map(|(matched, basis)| (matched, basis, false))
+                    .map(|(matched, basis)| {
+                        let branch = if matched { ROUTE_THEN } else { ROUTE_ELSE };
+                        (branch, basis, false)
+                    })
                     .or_else(|| {
                         let basis = route_fallback(&route, &deps)?;
-                        let matched = route.default_branch == ROUTE_THEN;
-                        (matched || route.default_branch == ROUTE_ELSE)
-                            .then_some((matched, basis, true))
+                        (!route.default_branch.is_empty()).then_some((
+                            route.default_branch.as_str(),
+                            basis,
+                            true,
+                        ))
                     });
-                let Some((matched, basis, fallback)) = resolution else {
+                let Some((branch, basis, fallback)) = resolution else {
                     continue; // 触发条件尚未就绪或未配置兜底，等下一轮。
                 };
-                let drop = if matched { ROUTE_ELSE } else { ROUTE_THEN };
-                let children: Vec<String> = self
-                    .plan()?
-                    .tasks
-                    .iter()
-                    .filter(|candidate| {
-                        candidate.spec.depends_on.iter().any(|dep| dep == &route_id)
-                    })
-                    .map(|candidate| candidate.spec.id.clone())
-                    .collect();
-                {
-                    let task = self.task_mut(&route_id)?;
-                    let branch_name = if matched { "成立" } else { "不成立" };
-                    task.state = "completed".into();
-                    task.summary = Some(if fallback {
-                        format!("分流判定：{basis}，按兜底走「{branch_name}」分支。")
-                    } else {
-                        format!("分流判定：{basis}，走「{branch_name}」分支。")
-                    });
-                    task.route_decision = Some(RouteDecision {
-                        outcome: if fallback {
-                            "fallback".into()
-                        } else if matched {
-                            "matched".into()
-                        } else {
-                            "unmatched".into()
-                        },
-                        basis: basis.clone(),
-                        decided_at: now_ms(),
-                    });
-                }
-                for child in children {
-                    if let Ok(child_task) = self.task_mut(&child) {
-                        if child_task.state == "pending"
-                            && child_task.session_id.is_none()
-                            && child_task.spec.route_branch == drop
-                        {
-                            child_task.state = TASK_SKIPPED.into();
-                            child_task.summary = Some("上游分流未走此分支，任务已跳过。".into());
-                        }
-                    }
-                }
+                self.apply_route_decision(&route_id, branch, basis, fallback)?;
                 changed = true;
             }
             // 传播阶段：前置全部完成或跳过、且至少一个跳过的任务同样跳过；
@@ -763,6 +826,156 @@ impl Study {
                 return Ok(());
             }
         }
+    }
+    /// 写入一次分流判定：分流节点转为已完成，没选中的分支上的待执行任务标为跳过。
+    /// 固定规则求值与智能体判断共用；跳过向更下游的传播由之后的 `resolve_routes` 完成。
+    pub fn apply_route_decision(
+        &mut self,
+        route_id: &str,
+        branch: &str,
+        basis: String,
+        fallback: bool,
+    ) -> Result<()> {
+        let route = self.task(route_id)?.spec.route.clone().unwrap_or_default();
+        let label = route
+            .effective_branches()
+            .iter()
+            .find(|entry| entry.id == branch)
+            .map(|entry| entry.label.clone())
+            .unwrap_or_else(|| branch.to_string());
+        {
+            let task = self.task_mut(route_id)?;
+            task.state = "completed".into();
+            task.summary = Some(if fallback {
+                format!("分流判定：{basis}，按兜底走「{label}」分支。")
+            } else {
+                format!("分流判定：{basis}，走「{label}」分支。")
+            });
+            task.route_decision = Some(RouteDecision {
+                // 固定规则的「不成立」沿用旧记录的 unmatched，其余选中都记 matched；
+                // 选中的是哪一条以 branch 为准。
+                outcome: if fallback {
+                    "fallback".into()
+                } else if route.branches.is_empty() && branch == ROUTE_ELSE {
+                    "unmatched".into()
+                } else {
+                    "matched".into()
+                },
+                branch: branch.into(),
+                basis,
+                decided_at: now_ms(),
+            });
+        }
+        let dropped: Vec<String> = self
+            .plan()?
+            .tasks
+            .iter()
+            .filter(|candidate| {
+                candidate.spec.depends_on.iter().any(|dep| dep == route_id)
+                    && !candidate.spec.route_branch.is_empty()
+                    && candidate.spec.route_branch != branch
+            })
+            .map(|candidate| candidate.spec.id.clone())
+            .collect();
+        for child in dropped {
+            if let Ok(child_task) = self.task_mut(&child) {
+                if child_task.state == "pending" && child_task.session_id.is_none() {
+                    child_task.state = TASK_SKIPPED.into();
+                    child_task.summary = Some("上游分流未走此分支，任务已跳过。".into());
+                }
+            }
+        }
+        Ok(())
+    }
+    /// 智能体判断的收尾：判断对话结束时读取判断记录并写入判定。
+    /// 记录缺失或不合法时返回错误，交给派发器的提醒与重试阶梯；智能体明确表示判断不了、
+    /// 或对话最终失败时，按「判断不了时怎么办」处理——走约定的兜底分支，或停下来等研究负责人。
+    fn finish_judged_route(
+        &mut self,
+        task_id: &str,
+        success: bool,
+        summary: &str,
+        root: &Path,
+        automatic: bool,
+    ) -> Result<()> {
+        let (route, output) = {
+            let task = self.task(task_id)?;
+            let route = task
+                .spec
+                .route
+                .clone()
+                .ok_or_else(|| anyhow!("分流节点 {task_id} 缺少分流条件"))?;
+            (route, route_decision_path_for(task_id))
+        };
+        let choice = if success {
+            let (canonical, mut source) = files::open_artifact(root, &output)?;
+            let artifact = Artifact {
+                path: output.clone(),
+                sha256: source.hash()?,
+                bytes: source.bytes(),
+            };
+            if artifact.bytes == 0 {
+                return Err(anyhow!("产物为空: {output}"));
+            }
+            let sha256 = &artifact.sha256;
+            if automatic
+                && self
+                    .task(task_id)?
+                    .output_baseline
+                    .as_ref()
+                    .is_none_or(|baseline| {
+                        baseline
+                            .iter()
+                            .any(|old| old.path == output && old.sha256 == *sha256)
+                    })
+            {
+                return Err(anyhow!(
+                    "产物尚未登记为本轮结果: {output}；请核查后执行 orx research finish 显式登记"
+                ));
+            }
+            let bytes = std::fs::read(&canonical)?;
+            let choice = parse_route_decision(&output, &bytes, &route.branches)?;
+            self.task_mut(task_id)?.artifacts = vec![artifact];
+            choice
+        } else {
+            self.task_mut(task_id)?.artifacts = Vec::new();
+            RouteChoice {
+                branch: None,
+                reason: summary.to_string(),
+            }
+        };
+        {
+            let task = self.task_mut(task_id)?;
+            task.pending_nudge = None;
+            task.pending_nudge_turn_id = None;
+            task.rework_feedback = None;
+        }
+        match choice.branch {
+            Some(branch) => {
+                // 理由常以句号收尾，后面还要接「，走「X」分支」，去掉它免得出现「。，走」。
+                let reason = choice.reason.trim_end_matches('。').to_string();
+                self.apply_route_decision(task_id, &branch, reason, false)?;
+            }
+            None => {
+                let basis = if success {
+                    format!("流程管控智能体按判断标准无法判断：{}", choice.reason)
+                } else {
+                    format!("流程管控智能体没能完成判断：{}", choice.reason)
+                };
+                if route.default_branch.is_empty() {
+                    let task = self.task_mut(task_id)?;
+                    task.state = "failed".into();
+                    task.summary = Some(format!(
+                        "{basis}。可 `orx research retry {task_id}` 重新判断，或修订计划指定「判断不了时走哪条」。"
+                    ));
+                } else {
+                    self.apply_route_decision(task_id, &route.default_branch, basis, true)?;
+                }
+            }
+        }
+        self.resolve_routes()?;
+        self.resolve_human_tasks();
+        Ok(())
     }
     /// 就绪的人工任务转入等待用户提交：不派发专家会话，用户提交即验收完成。
     /// 幂等；在分流求值与派发判定之前调用。
@@ -867,20 +1080,6 @@ fn route_fallback(route: &RouteSpec, deps: &[ResearchTask]) -> Option<String> {
         ));
     }
     None
-}
-impl ResearchTask {
-    /// 该任务是否以 verdict 方式读取指定上游的结论（分流节点的预期读取路径）。
-    fn reads_verdict_from(&self, upstream: &ResearchTask) -> bool {
-        self.spec.kind == ROUTE_KIND
-            && self.spec.route.as_ref().is_some_and(|route| {
-                route.on == "verdict"
-                    && upstream
-                        .spec
-                        .outputs
-                        .iter()
-                        .any(|output| output == &route.source)
-            })
-    }
 }
 /// 结论阻塞触发的有界返工：重置门控任务的直接上游及其全部传递下游。
 /// 只重置已验收/已失败的任务（归档其会话回到待执行），运行中的任务不动；
@@ -1315,12 +1514,6 @@ pub fn validate_route_rules(tasks: &[TaskSpec]) -> Result<()> {
                 if !task.role.is_empty() {
                     return Err(anyhow!("分流节点 {} 不选择专家", task.id));
                 }
-                if !task.outputs.is_empty() {
-                    return Err(anyhow!("分流节点 {} 不产出文件", task.id));
-                }
-                if !task.inputs.is_empty() {
-                    return Err(anyhow!("分流节点 {} 不读取输入产物", task.id));
-                }
                 if task.requires_approval || task.gate_downstream || task.max_rework > 0 {
                     return Err(anyhow!(
                         "分流节点 {} 不支持完成后确认、结论把关或返工",
@@ -1336,7 +1529,12 @@ pub fn validate_route_rules(tasks: &[TaskSpec]) -> Result<()> {
                 let Some(route) = task.route.as_ref() else {
                     return Err(anyhow!("分流节点 {} 缺少分流条件", task.id));
                 };
-                if !matches!(route.default_branch.as_str(), "" | ROUTE_THEN | ROUTE_ELSE) {
+                let branches = route.effective_branches();
+                if !route.default_branch.is_empty()
+                    && !branches
+                        .iter()
+                        .any(|branch| branch.id == route.default_branch)
+                {
                     return Err(anyhow!(
                         "分流节点 {} 的兜底分支无效: {}",
                         task.id,
@@ -1344,42 +1542,111 @@ pub fn validate_route_rules(tasks: &[TaskSpec]) -> Result<()> {
                     ));
                 }
                 match route.on.as_str() {
-                    "verdict" => {
-                        if route.verdict_is != "pass" && route.verdict_is != "blocked" {
+                    ROUTE_AGENT => {
+                        // 智能体判断：标准由研究负责人撰写，分支显式命名，
+                        // 智能体只能在其中选一条，判断记录是它声明的唯一产物。
+                        if route.criteria.trim().is_empty() || route.criteria.len() > 24000 {
+                            return Err(anyhow!("分流节点 {} 需要判断标准（1–24000 字）", task.id));
+                        }
+                        if !route.source.is_empty() || !route.verdict_is.is_empty() {
                             return Err(anyhow!(
-                                "分流节点 {} 的结论条件只允许「通过」或「有问题」",
+                                "分流节点 {} 由智能体判断，不需要选择来源产物或结论值",
                                 task.id
                             ));
                         }
-                        let owner = tasks.iter().find(|candidate| {
-                            candidate
-                                .outputs
-                                .iter()
-                                .any(|output| output == &route.source)
-                        });
-                        let Some(owner) = owner else {
+                        if route.branches.len() < 2 || route.branches.len() > MAX_ROUTE_BRANCHES {
                             return Err(anyhow!(
-                                "分流节点 {} 的条件来源 {} 不是任何任务的产物",
+                                "分流节点 {} 需要 2–{} 条分支",
                                 task.id,
-                                route.source
-                            ));
-                        };
-                        if !task.depends_on.contains(&owner.id) {
-                            return Err(anyhow!(
-                                "分流节点 {} 的条件来源必须来自直接前置任务的产物",
-                                task.id
+                                MAX_ROUTE_BRANCHES
                             ));
                         }
-                        if !owner.gate_downstream {
+                        let mut seen = HashSet::new();
+                        for branch in &route.branches {
+                            let id_ok = !branch.id.is_empty()
+                                && branch.id.len() <= 40
+                                && branch
+                                    .id
+                                    .chars()
+                                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+                            if !id_ok || !seen.insert(branch.id.as_str()) {
+                                return Err(anyhow!(
+                                    "分流节点 {} 的分支 id 无效或重复: {}",
+                                    task.id,
+                                    branch.id
+                                ));
+                            }
+                            let label = branch.label.trim();
+                            if label.is_empty() || label.chars().count() > 60 {
+                                return Err(anyhow!(
+                                    "分流节点 {} 的分支「{}」需要 1–60 字的名字",
+                                    task.id,
+                                    branch.id
+                                ));
+                            }
+                            if branch.when.chars().count() > 2000 {
+                                return Err(anyhow!(
+                                    "分流节点 {} 的分支「{}」的说明不能超过 2000 字",
+                                    task.id,
+                                    branch.label
+                                ));
+                            }
+                        }
+                        if task.outputs != vec![route_decision_path_for(&task.id)] {
                             return Err(anyhow!(
-                                "产物 {} 所在任务 {} 未开启结论把关，分流没有可读取的结论",
-                                route.source,
-                                owner.id
+                                "分流节点 {} 的判断记录必须声明为唯一产物：{}",
+                                task.id,
+                                route_decision_path_for(&task.id)
                             ));
                         }
                     }
-                    "failure" => {
-                        if !route.source.is_empty() || !route.verdict_is.is_empty() {
+                    "verdict" | "failure" => {
+                        if !route.criteria.is_empty() || !route.branches.is_empty() {
+                            return Err(anyhow!(
+                                "分流节点 {} 按固定规则判断，只有「成立 / 不成立」两条分支；要起名或加分支请改为智能体判断",
+                                task.id
+                            ));
+                        }
+                        if !task.outputs.is_empty() {
+                            return Err(anyhow!("分流节点 {} 不产出文件", task.id));
+                        }
+                        if !task.inputs.is_empty() {
+                            return Err(anyhow!("分流节点 {} 不读取输入产物", task.id));
+                        }
+                        if route.on == "verdict" {
+                            if route.verdict_is != "pass" && route.verdict_is != "blocked" {
+                                return Err(anyhow!(
+                                    "分流节点 {} 的结论条件只允许「通过」或「有问题」",
+                                    task.id
+                                ));
+                            }
+                            let owner = tasks.iter().find(|candidate| {
+                                candidate
+                                    .outputs
+                                    .iter()
+                                    .any(|output| output == &route.source)
+                            });
+                            let Some(owner) = owner else {
+                                return Err(anyhow!(
+                                    "分流节点 {} 的条件来源 {} 不是任何任务的产物",
+                                    task.id,
+                                    route.source
+                                ));
+                            };
+                            if !task.depends_on.contains(&owner.id) {
+                                return Err(anyhow!(
+                                    "分流节点 {} 的条件来源必须来自直接前置任务的产物",
+                                    task.id
+                                ));
+                            }
+                            if !owner.gate_downstream {
+                                return Err(anyhow!(
+                                    "产物 {} 所在任务 {} 未开启结论把关，分流没有可读取的结论",
+                                    route.source,
+                                    owner.id
+                                ));
+                            }
+                        } else if !route.source.is_empty() || !route.verdict_is.is_empty() {
                             return Err(anyhow!(
                                 "分流节点 {} 的「上游失败」条件不需要选择来源产物或结论值",
                                 task.id
@@ -1458,13 +1725,6 @@ pub fn validate_route_rules(tasks: &[TaskSpec]) -> Result<()> {
                 return Err(anyhow!("任务 {} 的汇合策略无效: {other}", task.id));
             }
         }
-        if !matches!(task.route_branch.as_str(), "" | "then" | "else") {
-            return Err(anyhow!(
-                "任务 {} 的分支标记无效: {}",
-                task.id,
-                task.route_branch
-            ));
-        }
         if !task.route_branch.is_empty()
             && !task.depends_on.iter().any(|dep| {
                 tasks
@@ -1478,31 +1738,37 @@ pub fn validate_route_rules(tasks: &[TaskSpec]) -> Result<()> {
             ));
         }
     }
-    // 分支拓扑：每个分流节点的两条分支都要有后续任务，「不成立」即默认出口，必须显式存在。
+    // 分支拓扑：每个后续任务都要标一条所属分流节点已有的分支，每条分支都要有后续任务。
+    // 固定规则恒为「成立 / 不成立」两条；智能体判断按显式分支列表逐条检查。
     for route in tasks.iter().filter(|task| task.kind == ROUTE_KIND) {
+        let Some(spec) = route.route.as_ref() else {
+            continue;
+        };
+        let branches = spec.effective_branches();
         let children = tasks
             .iter()
             .filter(|candidate| candidate.depends_on.iter().any(|dep| dep == &route.id))
             .collect::<Vec<_>>();
-        let (mut then, mut otherwise) = (false, false);
         for child in &children {
-            match child.route_branch.as_str() {
-                "then" => then = true,
-                "else" => otherwise = true,
-                _ => {
-                    return Err(anyhow!(
-                        "任务 {} 连在分流节点 {} 上，但还没有标记走「成立」还是「不成立」分支",
-                        child.id,
-                        route.id
-                    ));
-                }
+            if !branches
+                .iter()
+                .any(|branch| branch.id == child.route_branch)
+            {
+                return Err(anyhow!(
+                    "任务 {} 连在分流节点 {} 上，但还没有标记它走哪条分支",
+                    child.id,
+                    route.id
+                ));
             }
         }
-        if children.is_empty() || !then || !otherwise {
-            return Err(anyhow!(
-                "分流节点 {} 需要「成立」和「不成立」两条分支都有后续任务",
-                route.id
-            ));
+        for branch in &branches {
+            if !children.iter().any(|child| child.route_branch == branch.id) {
+                return Err(anyhow!(
+                    "分流节点 {} 的分支「{}」还没有后续任务：每条分支都要接至少一个任务",
+                    route.id,
+                    branch.label
+                ));
+            }
         }
     }
     Ok(())
@@ -1868,6 +2134,17 @@ impl Store {
                 }
             }
         }
+        // 智能体判断的分流每轮都重新判断：先清掉上一轮的判断记录，
+        // 否则这轮结论一字不差时会被当成「尚未登记为本轮结果」的旧文件拒收。
+        let judged_route = study
+            .task(task_id)?
+            .spec
+            .route
+            .as_ref()
+            .is_some_and(|route| route.is_agent_judged());
+        if judged_route {
+            let _ = std::fs::remove_file(root.join(route_decision_path_for(task_id)));
+        }
         let version = study.plan()?.version;
         let task = study.task_mut(task_id)?;
         if task.state != "pending" {
@@ -1891,6 +2168,9 @@ impl Store {
         task.evidence_digest = Some(evidence_digest);
         task.state = "running".into();
         task.session_id = Some(session.into());
+        if judged_route {
+            task.route_decision = None;
+        }
         self.conn.execute(
             "INSERT INTO research_sessions VALUES(?1,?2,?3,?4)",
             params![session, study.id, task_id, version],
@@ -2828,13 +3108,20 @@ impl Store {
                 return Err(anyhow!("人工任务由用户在任务卡提交，不能通过 finish 验收"));
             }
             let root = self.research_root(study)?;
-            let task = study.task_mut(task_id)?;
-            if task.state != "running" || task.session_id.is_none() {
-                return Err(anyhow!("仅能验收已经派发的任务"));
-            }
+            let judged_route = {
+                let task = study.task_mut(task_id)?;
+                if task.state != "running" || task.session_id.is_none() {
+                    return Err(anyhow!("仅能验收已经派发的任务"));
+                }
+                task.spec.route.as_ref().is_some_and(|route| route.is_agent_judged())
+            };
             if summary.trim().is_empty() {
                 return Err(anyhow!("需要验收摘要或失败原因"));
             }
+            if judged_route {
+                return study.finish_judged_route(task_id, success, &summary, &root, automatic);
+            }
+            let task = study.task_mut(task_id)?;
             let runs = task
                 .run_ids
                 .iter()

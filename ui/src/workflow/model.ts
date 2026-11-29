@@ -102,6 +102,29 @@ export interface McpProposal {
   decidedAt: number | null;
 }
 
+/** 分流节点的条件定义。 */
+export interface WorkflowRoute {
+  /** 判断方式："agent" 由流程管控智能体按判断标准在命名分支里选一条；"verdict" 读上游结论；"failure" 看上游是否失败。 */
+  on: "agent" | "verdict" | "failure";
+  /** verdict：读哪个前置任务的结论产物。 */
+  source?: string;
+  /** verdict：结论为哪个值时走「成立」。 */
+  verdictIs?: "pass" | "blocked";
+  /** 判断不了时怎么办：留空 = 停下来等我；否则走这条分支（固定规则为 then / else，智能体判断为分支 id）。 */
+  defaultBranch?: string;
+  /** 智能体判断的判断标准：用大白话写什么情况走哪边。 */
+  criteria?: string;
+  /** 智能体判断的命名分支（2–6 条）。固定规则没有列表，恒为「成立 / 不成立」两条。 */
+  branches?: WorkflowBranch[];
+}
+
+/** 智能体判断的一条分支：画布连线上的名字，以及“什么时候走这里”。 */
+export interface WorkflowBranch {
+  id: string;
+  label: string;
+  when?: string;
+}
+
 export interface WorkflowTask {
   id: string;
   role: string;
@@ -119,10 +142,10 @@ export interface WorkflowTask {
   maxRework?: number;
   /** 节点类型：缺省为专家任务；"route" 条件分流；"human" 研究负责人亲自完成；"experiment" 实验执行。 */
   kind?: "agent" | "route" | "human" | "experiment";
-  /** kind = "route" 时的条件定义。defaultBranch：结论拿不到时（上游失败或被跳过）的兜底分支，缺省为一直等。 */
-  route?: { on: "verdict" | "failure"; source?: string; verdictIs?: "pass" | "blocked"; defaultBranch?: "then" | "else" };
-  /** 分流节点直接下游的分支标记：then（成立）/ else（不成立）。 */
-  routeBranch?: "then" | "else";
+  /** kind = "route" 时的条件定义。 */
+  route?: WorkflowRoute;
+  /** 分流节点直接下游的分支标记：固定规则为 then（成立）/ else（不成立），智能体判断为分支 id。 */
+  routeBranch?: string;
   /** 多前置汇合策略：缺省等全部完成；"any" 任一完成即继续。 */
   waitFor?: "all" | "any";
 }
@@ -139,9 +162,37 @@ export interface WorkflowFrame {
 
 /** 结论把关允许的最大自动返工轮数，与 Rust 侧 MAX_REWORK 保持一致。 */
 export const MAX_REWORK = 3;
-/** 分流节点的分支标记取值。 */
+/** 固定规则分流的分支标记取值。 */
 export const ROUTE_THEN = "then";
 export const ROUTE_ELSE = "else";
+/** 一个分流节点最多有几条分支，与 Rust 侧 MAX_ROUTE_BRANCHES 保持一致。 */
+export const MAX_ROUTE_BRANCHES = 6;
+
+/** 分流节点可选的分支：智能体判断用显式列表，固定规则恒为「成立 / 不成立」两条。 */
+export function routeBranches(task: Pick<WorkflowTask, "route">): WorkflowBranch[] {
+  const branches = task.route?.branches ?? [];
+  if (branches.length) return branches;
+  return [{ id: ROUTE_THEN, label: "成立" }, { id: ROUTE_ELSE, label: "不成立" }];
+}
+
+/** 这是不是一个由流程管控智能体判断的分流节点。 */
+export function isAgentRoute(task: Pick<WorkflowTask, "kind" | "route">): boolean {
+  return task.kind === "route" && task.route?.on === "agent";
+}
+
+/** 智能体判断的判断记录路径：由界面维护，不露给用户。 */
+export function routeDecisionPath(taskId: string): string {
+  return `routes/${taskId}.decision.json`;
+}
+
+/** 新分支的默认名：前两条沿用「成立 / 不成立」，之后按序号。 */
+const DEFAULT_BRANCH_LABELS = ["成立", "不成立"];
+
+function nextBranchId(branches: WorkflowBranch[]): string {
+  let index = branches.length + 1;
+  while (branches.some((branch) => branch.id === `b${index}`)) index++;
+  return `b${index}`;
+}
 /**
  * 已下线的节点类型：逐项处理（foreach）与事件等待（wait）。不能再添加，AI 排流程也不再生成；
  * 留着只为认出旧草稿里的残留节点，提示研究负责人删掉，而不是报一句“专家不存在”。
@@ -406,11 +457,11 @@ function parseStreamedTask(raw: string): WorkflowTask | null {
   const strings = (input: unknown) =>
     Array.isArray(input) ? input.filter((item): item is string => typeof item === "string") : [];
   const object = (input: unknown) => input && typeof input === "object" && !Array.isArray(input) ? input : null;
-  // 流式 JSON 里分支用模型协议的 "branch"；草稿字段叫 routeBranch。
+  // 流式 JSON 里分支用模型协议的 "branch"（命名分支的 key）；草稿字段叫 routeBranch。
   const rawBranch = (value as { branch?: unknown }).branch;
-  const branch = value.routeBranch === "then" || value.routeBranch === "else"
-    ? value.routeBranch
-    : rawBranch === "then" || rawBranch === "else" ? rawBranch : undefined;
+  const streamedBranch = typeof rawBranch === "string" && rawBranch.trim() ? rawBranch.trim() : undefined;
+  const namedBranch = typeof value.routeBranch === "string" && value.routeBranch.trim() ? value.routeBranch.trim() : undefined;
+  const branch = namedBranch ?? streamedBranch;
   return {
     id: value.id.trim(),
     role: kind ? "" : (value.role as string).trim(),
@@ -446,6 +497,7 @@ export function addAgentTask(draft: WorkflowDraftInput, agent: WorkflowAgent, po
   };
 }
 
+/** 新拖入的分流默认由流程管控智能体判断：先给「成立 / 不成立」两条分支，名字和标准在属性面板里改。 */
 export function addRouteTask(draft: WorkflowDraftInput, position?: FlowPoint): WorkflowDraftInput {
   let index = draft.tasks.length + 1;
   while (draft.tasks.some((task) => task.id === `route-${index}`)) index++;
@@ -457,14 +509,100 @@ export function addRouteTask(draft: WorkflowDraftInput, position?: FlowPoint): W
       role: "",
       brief: "条件分流",
       dependsOn: [],
-      outputs: [],
+      outputs: [routeDecisionPath(id)],
       kind: "route",
-      route: { on: "verdict", source: "", verdictIs: "pass" },
+      route: {
+        on: "agent",
+        criteria: "",
+        branches: DEFAULT_BRANCH_LABELS.map((label, order) => ({ id: `b${order + 1}`, label })),
+      },
     }],
     positions: {
       ...draft.positions,
       [id]: position ?? { x: 0, y: Math.max(-380, ...Object.values(draft.positions).map((point) => point.y)) + 380 },
     },
+  };
+}
+
+/** 去掉值为 undefined 的键：切换判断方式后不留空壳字段，保存与比对都干净。 */
+function pruneRoute(route: WorkflowRoute): WorkflowRoute {
+  return Object.fromEntries(Object.entries(route).filter(([, value]) => value !== undefined)) as WorkflowRoute;
+}
+
+function updateRoute(draft: WorkflowDraftInput, routeId: string, update: Partial<WorkflowRoute>): WorkflowDraftInput {
+  return { ...draft, tasks: draft.tasks.map((task) => task.id === routeId ? { ...task, route: pruneRoute({ ...task.route!, ...update }) } : task) };
+}
+
+/** 给智能体判断的分流加一条分支；已到上限或不是智能体判断时返回 null。 */
+export function addRouteBranch(draft: WorkflowDraftInput, routeId: string): WorkflowDraftInput | null {
+  const route = draft.tasks.find((task) => task.id === routeId);
+  if (!route?.route || route.route.on !== "agent") return null;
+  const branches = route.route.branches ?? [];
+  if (branches.length >= MAX_ROUTE_BRANCHES) return null;
+  const label = DEFAULT_BRANCH_LABELS[branches.length] ?? `分支 ${branches.length + 1}`;
+  return updateRoute(draft, routeId, { branches: [...branches, { id: nextBranchId(branches), label }] });
+}
+
+/** 删一条分支。至少留两条；分支上还有后续任务时不动草稿，返回 null 由界面提示先改接。 */
+export function removeRouteBranch(draft: WorkflowDraftInput, routeId: string, branchId: string): WorkflowDraftInput | null {
+  const route = draft.tasks.find((task) => task.id === routeId);
+  const branches = route?.route?.branches ?? [];
+  if (route?.route?.on !== "agent" || branches.length <= 2 || !branches.some((branch) => branch.id === branchId)) return null;
+  if (draft.tasks.some((task) => task.dependsOn.includes(routeId) && task.routeBranch === branchId)) return null;
+  const defaultBranch = route.route.defaultBranch === branchId ? undefined : route.route.defaultBranch;
+  return updateRoute(draft, routeId, { branches: branches.filter((branch) => branch.id !== branchId), defaultBranch });
+}
+
+/**
+ * 切换分流节点的判断方式，并把分支对应好：固定规则的「成立 / 不成立」对应智能体判断的第一、第二条分支。
+ * 智能体判断多出来的分支上如果还有任务，那些任务先摘掉分支标记，由校验提醒重新选。
+ */
+export function switchRouteMode(draft: WorkflowDraftInput, routeId: string, mode: WorkflowRoute["on"]): WorkflowDraftInput {
+  const route = draft.tasks.find((task) => task.id === routeId);
+  if (!route?.route || route.route.on === mode) return draft;
+  if (route.route.on !== "agent" && mode !== "agent") {
+    // 都按固定规则判断：只换规则，兜底分支原样保留。
+    return updateRoute(draft, routeId, { on: mode, source: "", verdictIs: "pass" });
+  }
+  const oldBranches = route.route.on === "agent" ? route.route.branches ?? [] : [];
+  if (mode === "agent") {
+    const branches: WorkflowBranch[] = oldBranches.length ? oldBranches : DEFAULT_BRANCH_LABELS.map((label, order) => ({ id: `b${order + 1}`, label }));
+    const pairs = [ROUTE_THEN, ROUTE_ELSE].map((legacy, index) => [legacy, branches[index]?.id] as const);
+    const remap = (branch?: string) => pairs.find(([legacy]) => legacy === branch)?.[1];
+    const next = updateRoute(draft, routeId, {
+      on: "agent",
+      source: undefined,
+      verdictIs: undefined,
+      criteria: route.route.criteria ?? "",
+      branches,
+      defaultBranch: remap(route.route.defaultBranch),
+    });
+    return {
+      ...next,
+      tasks: next.tasks.map((task): WorkflowTask => {
+        if (task.id === routeId) return { ...task, outputs: [routeDecisionPath(routeId)], inputs: [...new Set(task.dependsOn.flatMap((dependency) => next.tasks.find((candidate) => candidate.id === dependency)?.outputs ?? []))] };
+        if (!task.dependsOn.includes(routeId) || !task.routeBranch) return task;
+        return { ...task, routeBranch: remap(task.routeBranch) };
+      }),
+    };
+  }
+  const pairs = [ROUTE_THEN, ROUTE_ELSE].map((legacy, index) => [oldBranches[index]?.id, legacy] as const);
+  const remap = (branch: string) => pairs.find(([agent]) => agent === branch)?.[1];
+  const next = updateRoute(draft, routeId, {
+    on: mode,
+    source: "",
+    verdictIs: "pass",
+    criteria: undefined,
+    branches: undefined,
+    defaultBranch: remap(route.route.defaultBranch ?? ""),
+  });
+  return {
+    ...next,
+    tasks: next.tasks.map((task): WorkflowTask => {
+      if (task.id === routeId) return { ...task, outputs: [], inputs: undefined };
+      if (!task.dependsOn.includes(routeId) || !task.routeBranch) return task;
+      return { ...task, routeBranch: remap(task.routeBranch) };
+    }),
   };
 }
 
@@ -563,10 +701,15 @@ export function connectWorkflowTasks(draft: WorkflowDraftInput, source: string, 
     tasks: draft.tasks.map((task) => {
       if (task.id !== target) return task;
       const updated = { ...task, dependsOn: [...task.dependsOn, source] };
-      // 从分流节点连出的线自动打分支标记：第一条「成立」，第二条「不成立」，可在属性面板改。
+      // 从分流节点连出的线自动分配分支：先补还没有任务的分支，都占满了再回到第一条；可在属性面板改。
       if (sourceTask.kind === "route" && !updated.routeBranch) {
-        const hasThen = draft.tasks.some((candidate) => candidate.dependsOn.includes(source) && candidate.routeBranch === ROUTE_THEN);
-        updated.routeBranch = hasThen ? ROUTE_ELSE : ROUTE_THEN;
+        const taken = new Set(draft.tasks.filter((candidate) => candidate.dependsOn.includes(source) && candidate.id !== target).map((candidate) => candidate.routeBranch));
+        const branches = routeBranches(sourceTask);
+        updated.routeBranch = (branches.find((branch) => !taken.has(branch.id)) ?? branches[0]).id;
+      }
+      // 智能体判断的分流第一次连上上游时，默认把直接前置的产物都勾进「判断时要看」，之后由研究负责人取舍。
+      if (isAgentRoute(updated) && updated.inputs === undefined) {
+        updated.inputs = [...new Set(updated.dependsOn.flatMap((dependency) => draft.tasks.find((candidate) => candidate.id === dependency)?.outputs ?? []))];
       }
       return updated;
     }),
@@ -619,29 +762,48 @@ export function validateWorkflowDraft(draft: WorkflowDraftInput, agents: Workflo
     if (!task.id || task.id.length > 80 || !/^[A-Za-z0-9_-]+$/.test(task.id)) errors.push(`任务的内部编号无效（当前：${task.id || "空"}）：只能用字母、数字、下划线和短横线，最多 80 个字符。`);
     const isRoute = task.kind === "route";
     if (isRoute) {
-      // 分流节点的规则：不选专家、不产出文件、必须有前置和条件，两条分支都要有后续。
+      // 分流节点的规则：不选专家、必须有前置；固定规则按条件比对，智能体判断按标准在命名分支里选一条。
       if (task.role) errors.push(`${label}是分流节点，只负责走哪条路，不用选专家：删掉这个节点，重新拖一个「条件分流」。`);
-      if (task.outputs.length) errors.push(`${label}是分流节点，不产出文件：删掉这个节点，重新拖一个「条件分流」。`);
       if (!task.brief.trim()) errors.push(`${label}还没起名：在右侧「名称」里写一个，方便在画布上认出它。`);
       const route = task.route;
       // 判断依据要读前置结论时，下面「结论还没有来源」已经说了怎么连线，这里不再重复。
       if (!task.dependsOn.length && route?.on !== "verdict") errors.push(`${label}还没有前置任务：先从上游连一条线进来。`);
       if (!route) {
-        errors.push(`${label}还没设置判断依据：在右侧「判断依据」里选一项。`);
-      } else if (route.on === "verdict") {
-        if (route.verdictIs !== "pass" && route.verdictIs !== "blocked") errors.push(`${label}的成立条件只能是「通过」或「有问题」：在右侧重新选一次。`);
-        const owner = draft.tasks.find((candidate) => candidate.outputs.includes(route.source ?? ""));
-        if (!route.source || !owner) errors.push(`${label}要读的结论还没有来源：先把它连到会给出结论的任务，再在右侧「读取哪个结论」里选。`);
-        else {
-          if (!task.dependsOn.includes(owner.id)) errors.push(`${label}只能读直接相连任务的结论：先把它和${taskLabel(owner)}连起来。`);
-          if (!owner.gateDownstream) errors.push(`${label}想读${taskLabel(owner)}的结论，但那个任务没开「结论把关」：先给它打开，或换一处结论来源。`);
-        }
-      } else if (route.on === "failure") {
-        if (route.source || route.verdictIs) errors.push(`${label}按「上游任务失败」判断，不用再选读哪个结论：这两项清空即可。`);
+        errors.push(`${label}还没选判断方式：在右侧「判断方式」里选一项。`);
+      } else if (isAgentRoute(task)) {
+        if (route.source || route.verdictIs) errors.push(`${label}由智能体判断，用不到结论来源：删掉这个节点，重新拖一个「条件分流」。`);
+        if (!route.criteria?.trim()) errors.push(`${label}还没写判断标准：在右侧「判断标准」里写清楚什么情况走哪边。`);
+        const branches = route.branches ?? [];
+        if (branches.length < 2 || branches.length > MAX_ROUTE_BRANCHES) errors.push(`${label}要有 2–${MAX_ROUTE_BRANCHES} 条分支：在右侧「分支」里增删。`);
+        const seenBranches = new Set<string>();
+        branches.forEach((branch, index) => {
+          if (!/^[A-Za-z0-9_-]{1,40}$/.test(branch.id) || seenBranches.has(branch.id)) errors.push(`${label}第 ${index + 1} 条分支的内部编号无效或重复：删掉这个节点，重新拖一个「条件分流」。`);
+          seenBranches.add(branch.id);
+          const name = branch.label.trim();
+          if (!name) errors.push(`${label}第 ${index + 1} 条分支还没起名：在右侧「分支」里给它起个名字，画布连线上会显示它。`);
+          else if (name.length > 60) errors.push(`${label}的分支「${name.slice(0, 12)}…」名字太长：最多 60 个字。`);
+          else if (branches.slice(0, index).some((other) => other.label.trim() === name)) errors.push(`${label}有两条分支都叫「${name}」：换一个名字，免得画布上分不清。`);
+        });
+        if (route.defaultBranch && !branches.some((branch) => branch.id === route.defaultBranch)) errors.push(`${label}的「判断不了时走哪条」指向一条已经不存在的分支：在右侧重新选一次。`);
+        if (task.outputs.length !== 1 || task.outputs[0] !== routeDecisionPath(task.id)) errors.push(`${label}的判断记录被改动了：删掉这个节点，重新拖一个「条件分流」。`);
       } else {
-        errors.push(`${label}的判断依据无效：在右侧「判断依据」里重新选。`);
+        if (task.outputs.length) errors.push(`${label}是分流节点，不产出文件：删掉这个节点，重新拖一个「条件分流」。`);
+        if (route.criteria || route.branches?.length) errors.push(`${label}按固定规则判断，用不到判断标准或命名分支：想给分支起名或加分支，把右侧「判断方式」改成「智能体判断」。`);
+        if (route.on === "verdict") {
+          if (route.verdictIs !== "pass" && route.verdictIs !== "blocked") errors.push(`${label}的成立条件只能是「通过」或「有问题」：在右侧重新选一次。`);
+          const owner = draft.tasks.find((candidate) => candidate.outputs.includes(route.source ?? ""));
+          if (!route.source || !owner) errors.push(`${label}要读的结论还没有来源：先把它连到会给出结论的任务，再在右侧「读取哪个结论」里选。`);
+          else {
+            if (!task.dependsOn.includes(owner.id)) errors.push(`${label}只能读直接相连任务的结论：先把它和${taskLabel(owner)}连起来。`);
+            if (!owner.gateDownstream) errors.push(`${label}想读${taskLabel(owner)}的结论，但那个任务没开「结论把关」：先给它打开，或换一处结论来源。`);
+          }
+        } else if (route.on === "failure") {
+          if (route.source || route.verdictIs) errors.push(`${label}按「上游任务失败」判断，不用再选读哪个结论：这两项清空即可。`);
+        } else {
+          errors.push(`${label}的判断方式无效：在右侧「判断方式」里重新选。`);
+        }
+        if (route.defaultBranch && route.defaultBranch !== ROUTE_THEN && route.defaultBranch !== ROUTE_ELSE) errors.push(`${label}的兜底分支无效：在右侧「判断不了时走哪条」里重新选。`);
       }
-      if (route && route.defaultBranch && route.defaultBranch !== ROUTE_THEN && route.defaultBranch !== ROUTE_ELSE) errors.push(`${label}的兜底分支无效：在右侧「上游拿不到结论时走哪条」里重新选。`);
     } else if (task.kind === "human") {
       // 人工任务的规则：用户亲自完成，提交即验收，不叠加确认或把关。
       if (task.role) errors.push(`${label}是人工任务，由你亲自完成，不用选专家：删掉这个节点，重新拖一个「人工任务」。`);
@@ -668,11 +830,8 @@ export function validateWorkflowDraft(draft: WorkflowDraftInput, agents: Workflo
       outputs.add(output);
     }
     for (const dependency of task.dependsOn) if (!ids.has(dependency)) errors.push(`${label}连着一个已经不存在的任务（${dependency}）：重新连一条线，或删掉这条线。`);
-    if (task.routeBranch && task.routeBranch !== ROUTE_THEN && task.routeBranch !== ROUTE_ELSE) {
-      errors.push(`${label}的「成立 / 不成立」标记无效：在右侧重新选一个。`);
-    }
     if (task.routeBranch && !task.dependsOn.some((dependency) => routeById.has(dependency))) {
-      errors.push(`${label}标了「成立 / 不成立」，但它的前置里没有分流节点：先连一个分流节点，或去掉这个标记。`);
+      errors.push(`${label}标了分支，但它的前置里没有分流节点：先连一个分流节点，或去掉这个标记。`);
     }
     const waitFor = task.waitFor;
     if (waitFor && waitFor !== "all" && waitFor !== "any") errors.push(`${label}的汇合方式无效：在右侧「汇合方式」里重新选。`);
@@ -692,13 +851,22 @@ export function validateWorkflowDraft(draft: WorkflowDraftInput, agents: Workflo
       errors.push(`${label}是分流节点，不支持「完成后确认 / 结论把关 / 返工」：删掉这个节点，重新拖一个「条件分流」。`);
     }
   }
-  // 分支拓扑：每个分流节点的两条分支都要有后续任务，「不成立」即默认出口，必须显式存在。
+  // 分支拓扑：每条分支都要接任务，每个后续任务都要标一条这个分流节点已有的分支。
   for (const route of routeById.values()) {
+    if (!route.route) continue;
+    const branches = routeBranches(route);
     const children = draft.tasks.filter((task) => task.dependsOn.includes(route.id));
-    const hasThen = children.some((child) => child.routeBranch === ROUTE_THEN);
-    const hasElse = children.some((child) => child.routeBranch === ROUTE_ELSE);
-    if (children.some((child) => !child.routeBranch)) errors.push(`${taskLabel(route)}后面的任务还没定走「成立」还是「不成立」：选中那个任务，在右侧选一条分支。`);
-    if (!children.length || !hasThen || !hasElse) errors.push(`${taskLabel(route)}要有两条出路：「成立」和「不成立」各连一个后续任务。`);
+    if (!children.length) {
+      errors.push(`${taskLabel(route)}还没有后续任务：从它向下连出 ${branches.length} 条线，每条分支各接至少一个任务。`);
+      continue;
+    }
+    for (const child of children) {
+      if (!child.routeBranch) errors.push(`${taskLabel(route)}后面的${taskLabel(child)}还没定走哪条分支：选中它，在右侧选一条。`);
+      else if (!branches.some((branch) => branch.id === child.routeBranch)) errors.push(`${taskLabel(child)}标的分支不在${taskLabel(route)}的分支里：选中它，在右侧重新选一条。`);
+    }
+    for (const branch of branches) {
+      if (!children.some((child) => child.routeBranch === branch.id)) errors.push(`${taskLabel(route)}的分支「${branch.label}」还没接任务：从它向下连一条线到接任务的节点。`);
+    }
   }
   const visiting = new Set<string>();
   const visited = new Set<string>();

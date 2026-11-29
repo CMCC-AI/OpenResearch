@@ -42,9 +42,27 @@ export interface ResearchTask {
   reworkFeedback?: string | null;
   /** 节点类型：缺省为专家任务；"route" 分流；"human" 用户亲自完成；"experiment" 实验执行。 */
   kind?: "agent" | "route" | "human" | "experiment";
-  routeBranch?: "then" | "else";
+  /** 分流节点的判断定义：智能体判断带判断标准与命名分支，固定规则只带规则。 */
+  route?: { on: "agent" | "verdict" | "failure"; source?: string; verdictIs?: "pass" | "blocked"; defaultBranch?: string; criteria?: string; branches?: { id: string; label: string; when?: string }[] };
+  /** 分流节点直接下游的分支标记：固定规则为 then / else，智能体判断为分支 id。 */
+  routeBranch?: string;
   waitFor?: "all" | "any";
-  routeDecision?: { outcome: "matched" | "unmatched" | "fallback"; basis: string; decidedAt: number } | null;
+  routeDecision?: { outcome: "matched" | "unmatched" | "fallback"; branch?: string; basis: string; decidedAt: number } | null;
+}
+/** 分流任务可选的分支：智能体判断用显式列表，固定规则恒为「成立 / 不成立」两条。 */
+export function researchRouteBranches(task: ResearchTask): { id: string; label: string }[] {
+  const branches = task.route?.branches ?? [];
+  if (branches.length) return branches;
+  return [{ id: "then", label: "成立" }, { id: "else", label: "不成立" }];
+}
+/** 分流任务这一轮选中的分支 id；还没判定时为空。旧判定记录没有 branch 字段，按 outcome 推断。 */
+export function researchRouteChoice(task: ResearchTask): string | null {
+  const decision = task.routeDecision;
+  if (!decision) return null;
+  if (decision.branch) return decision.branch;
+  if (decision.outcome === "matched") return "then";
+  if (decision.outcome === "unmatched") return "else";
+  return task.route?.defaultBranch || null;
 }
 export interface ResearchDecision {
   id: string; gate: string; version: number; scope: string; scopeHash: string;
@@ -319,6 +337,7 @@ export interface ResearchScopeTask {
   outputs?: string[]; dependsOn?: string[];
   requiresApproval?: boolean; gateDownstream?: boolean; maxRework?: number;
   artifacts?: { path: string; sha256?: string; bytes?: number }[];
+  route?: ResearchTask["route"];
 }
 export interface ResearchScopeOutline {
   steps: number; humanSteps: number; expertCount: number; routeSteps: number;
@@ -328,7 +347,8 @@ export interface ResearchScopeOutline {
 export function researchScopeOutline(tasks: ResearchScopeTask[]): ResearchScopeOutline {
   const routes = tasks.filter((task) => task.kind === "route").length;
   const artifacts = tasks.flatMap((task) => (task.artifacts ?? []).map((artifact) => artifact.path));
-  const declared = tasks.flatMap((task) => task.outputs ?? []);
+  // 智能体分流的判断记录只给流程看，不算交付文件。
+  const declared = tasks.flatMap((task) => (task.kind === "route" ? [] : task.outputs ?? []));
   return {
     steps: tasks.length,
     humanSteps: tasks.filter((task) => task.kind === "human").length,
@@ -353,8 +373,12 @@ export function researchScopeSentence(tasks: ResearchScopeTask[]): string {
 }
 export function researchScopeControls(tasks: ResearchScopeTask[]): string {
   const outline = researchScopeOutline(tasks);
+  // 智能体判断的分流会开判断对话、花模型额度，在确认卡上单独点明。
+  const judged = tasks.filter((task) => task.kind === "route" && task.route?.on === "agent").length;
+  const fixed = outline.routeSteps - judged;
   return [
-    outline.routeSteps ? `含 ${outline.routeSteps} 处条件分流` : null,
+    judged ? `含 ${judged} 处智能体分流` : null,
+    fixed ? `含 ${fixed} 处条件分流` : null,
     outline.gateSteps ? `${outline.gateSteps} 项结论把关${outline.maxRework ? `（最多返工 ${outline.maxRework} 轮）` : ""}` : null,
   ].filter(Boolean).join(" · ");
 }
@@ -448,11 +472,14 @@ export function researchTaskStatus(study: ResearchStudy, task: ResearchTask): { 
   if (task.state === "skipped") return { state: "optional", label: "已跳过 · 分流未走此分支" };
   if (task.state === "awaiting") return { state: "blocked", label: `等你完成 · ${task.brief}` };
   if (task.state === "running" && task.kind === "experiment") return { state: "running", label: "实验运行中 · 结束后按产物验收" };
+  if (task.state === "running" && task.kind === "route") return { state: "running", label: task.route?.on === "agent" ? "流程管控智能体判断中" : "正在判定" };
+  if (task.state === "failed" && task.kind === "route") return { state: "blocked", label: "没能完成判断 · 等你处理" };
   if (task.state === "completed" && task.kind === "route") {
     const decision = task.routeDecision;
-    return decision?.outcome === "matched"
-      ? { state: "completed", label: `已走「成立」分支 · ${decision.basis}` }
-      : { state: "completed", label: `已走「不成立」分支 · ${decision?.basis ?? "等待判定"}` };
+    const chosen = researchRouteChoice(task);
+    const name = researchRouteBranches(task).find((branch) => branch.id === chosen)?.label ?? "未判定";
+    if (decision?.outcome === "fallback") return { state: "completed", label: `没能判断，按约定走「${name}」· ${decision.basis}` };
+    return { state: "completed", label: `已走「${name}」分支 · ${decision?.basis ?? "等待判定"}` };
   }
   if (task.state === "completed") {
     if (task.verdict?.status === "blocked") return { state: "blocked", label: "结论有问题 · 等待研究负责人处理" };

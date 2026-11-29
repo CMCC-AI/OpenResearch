@@ -1,5 +1,5 @@
 import { currentDecisions, type ResearchStudy, type WorkflowState } from "../research.ts";
-import type { FlowPoint, WorkflowTask } from "./model.ts";
+import { routeBranches, type FlowPoint, type WorkflowTask } from "./model.ts";
 
 // 冒号不属于合法任务 ID；展示节点沿用 positions 保存，不进入 tasks 或批准范围。
 export const systemNodeIds = { input: ":system:input", scope: ":system:G1", delivery: ":system:G4", output: ":system:output" };
@@ -23,8 +23,11 @@ export interface WorkflowGraphEdge {
   target: string;
   // 只有原有任务依赖可编辑，展示端点和实际依赖分开记录。
   dependency?: { source: string; target: string };
-  /** 分流节点连出的线携带分支标记，画布据此标注「成立 / 不成立」。 */
-  branch?: "then" | "else";
+  /** 分流节点连出的线携带分支 id 与分支名，画布据此标注连线。 */
+  branch?: string;
+  branchLabel?: string;
+  /** 是不是分流节点的第一条分支：第一条画实线，其余画虚线。 */
+  branchPrimary?: boolean;
 }
 
 // 三个固定系统节点的说明集中在这里：画布渲染与节点库静态展示共用，避免两处文案漂移。
@@ -86,12 +89,16 @@ export function buildWorkflowGraph(tasks: WorkflowTask[], positions: Record<stri
   function edge(source: string, target: string, dependency?: WorkflowGraphEdge["dependency"]) {
     const sourceTask = byId.get(source);
     const targetTask = byId.get(target);
+    const branch = sourceTask?.kind === "route" && targetTask?.routeBranch ? targetTask.routeBranch : undefined;
+    const order = branch && sourceTask ? routeBranches(sourceTask).findIndex((entry) => entry.id === branch) : -1;
     edges.push({
       id: dependency ? `${dependency.source}->${dependency.target}` : `:system:${source}->${target}`,
       source,
       target,
       dependency,
-      branch: sourceTask?.kind === "route" ? (targetTask?.routeBranch === "else" ? "else" : targetTask?.routeBranch === "then" ? "then" : undefined) : undefined,
+      branch,
+      branchLabel: branch && sourceTask && order >= 0 ? routeBranches(sourceTask)[order].label : undefined,
+      branchPrimary: order === 0,
     });
   }
   const byId = new Map(tasks.map((task) => [task.id, task]));
