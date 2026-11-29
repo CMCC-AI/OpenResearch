@@ -89,6 +89,18 @@ test("running experts expand by default while finished ones stay collapsed until
   assert.doesNotMatch(html, /Finished deliverable summary/);
 });
 
+test("a long route basis wraps under the title instead of crowding the row header", () => {
+  const app = load(), study = fixture();
+  const basis = "依据 data/selected-version.json（sha256 前 12 位 6008e3b04b4e，已复核一致）：study_design.type=paired_control，分组列可解析。";
+  study.plans[0].tasks[2] = { ...study.plans[0].tasks[2], state: "completed", kind: "route", role: "", sessionId: "judge", summary: null, artifacts: [], runIds: [], route: { on: "agent", criteria: "看研究设计", branches: [{ id: "paired", label: "配对设计" }] }, routeDecision: { outcome: "matched", branch: "paired", basis, decidedAt: 1 } };
+  const html = app.render(study);
+  // 状态位（宽屏在右、窄屏在标题下）只放「走了哪条分支」；长依据不挤进行首，另起一行、允许换行。
+  const statusSlots = [...html.matchAll(/<span[^>]*role="status"[^>]*>([^<]*)<\/span>/g)].map(match => match[1]);
+  assert.deepEqual(statusSlots.filter(text => text.includes("配对设计")), ["已走「配对设计」分支", "已走「配对设计」分支"]);
+  assert.ok(statusSlots.every(text => !text.includes("6008e3b04b4e")));
+  assert.match(html, /<span class="[^"]*break-words[^"]*leading-relaxed[^"]*">依据 data\/selected-version\.json（sha256 前 12 位 6008e3b04b4e，已复核一致）：study_design\.type=paired_control，分组列可解析。<\/span>/);
+});
+
 test("awaiting human tasks open their submission form inline; pending ones stay closed", () => {
   const app = load(), study = fixture();
   study.plans[0].tasks.push({ id: "pick-final-figure", kind: "human", state: "awaiting", role: "", brief: "从三张候选图里挑最终用的那张，附一句挑选理由。", dependsOn: ["draft-figures"], outputs: ["choices/final-figure.md"], sessionId: null, summary: null, artifacts: [], runIds: [] });

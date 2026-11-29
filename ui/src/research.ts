@@ -467,7 +467,9 @@ export function researchAttention(study: ResearchStudy) {
   return "计划已登记 · 等待推进就绪任务";
 }
 
-export function researchTaskStatus(study: ResearchStudy, task: ResearchTask): { state: WorkflowState; label: string } {
+/** 任务状态。`label` 是完整文案；分流判定另给 `headline`（走了哪条分支）与 `detail`（判定依据，长短不定），供清单行把长依据挪出行首状态位。 */
+export type ResearchTaskStatus = { state: WorkflowState; label: string; headline?: string; detail?: string };
+export function researchTaskStatus(study: ResearchStudy, task: ResearchTask): ResearchTaskStatus {
   if (study.staleReviewTaskIds?.includes(task.id) && task.state === "completed") return { state: "blocked", label: "证据已修订 · 等待重新审查" };
   if (task.state === "skipped") return { state: "optional", label: "已跳过 · 分流未走此分支" };
   if (task.state === "awaiting") return { state: "blocked", label: `等你完成 · ${task.brief}` };
@@ -478,8 +480,10 @@ export function researchTaskStatus(study: ResearchStudy, task: ResearchTask): { 
     const decision = task.routeDecision;
     const chosen = researchRouteChoice(task);
     const name = researchRouteBranches(task).find((branch) => branch.id === chosen)?.label ?? "未判定";
-    if (decision?.outcome === "fallback") return { state: "completed", label: `没能判断，按约定走「${name}」· ${decision.basis}` };
-    return { state: "completed", label: `已走「${name}」分支 · ${decision?.basis ?? "等待判定"}` };
+    // 判定依据是智能体写的整句话，可能很长：行首状态位只留「走了哪条分支」，依据另起一行换行。
+    const headline = decision?.outcome === "fallback" ? `没能判断，按约定走「${name}」` : `已走「${name}」分支`;
+    const detail = decision?.basis ?? "等待判定";
+    return { state: "completed", label: `${headline} · ${detail}`, headline, detail };
   }
   if (task.state === "completed") {
     if (task.verdict?.status === "blocked") return { state: "blocked", label: "结论有问题 · 等待研究负责人处理" };

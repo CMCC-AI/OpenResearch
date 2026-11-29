@@ -315,11 +315,16 @@ test("agent-judged routes read as plain-language statuses", async () => {
   const status = researchTaskStatus(study([chosen]), chosen);
   assert.equal(status.state, "completed");
   assert.equal(status.label, "已走「扩检索」分支 · 命中量只有 3 篇");
+  // 完整文案不变；清单行的状态位只放「走了哪条分支」，判定依据另起一行换行。
+  assert.equal(status.headline, "已走「扩检索」分支");
+  assert.equal(status.detail, "命中量只有 3 篇");
   // 判不了又约定了去向：按约定走，并说明原因。
   const fallback = { ...chosen, route: { ...chosen.route, defaultBranch: "deep" }, routeDecision: { outcome: "fallback", branch: "deep", basis: "流程管控智能体按判断标准无法判断：材料不足", decidedAt: 1 } };
   const fallbackStatus = researchTaskStatus(study([fallback]), fallback);
   assert.equal(fallbackStatus.state, "completed");
   assert.match(fallbackStatus.label, /^没能判断，按约定走「精读」.*材料不足$/);
+  assert.equal(fallbackStatus.headline, "没能判断，按约定走「精读」");
+  assert.equal(fallbackStatus.detail, "流程管控智能体按判断标准无法判断：材料不足");
   // 判不了又没约定去向：停下来等人。
   const failed = { ...route, state: "failed" };
   assert.equal(researchTaskStatus(study([failed]), failed).label, "没能完成判断 · 等你处理");

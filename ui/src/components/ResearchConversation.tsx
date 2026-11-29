@@ -5,7 +5,7 @@ import { artifactUrl, deliveryArtifactUrl, getArtifactFileText, getDeliveryArtif
 import { queryClient, workspaceKey } from "../queries/client";
 import { useChatState } from "../queries/chatStore";
 import { activePath } from "../transcriptTree";
-import { claimSupportLabel, currentDecisions, expertRoles, researchArtifactLabel, researchAttention, researchDeliveryArchive, researchDisplayContent, researchDuration, researchFileSize, researchOutcome, researchPackageUrl, researchProcessSummary, researchProgress, researchReviewSummary, researchTaskStatus, researchWorkflowMode, resolveArtifactLinkPath, type ResearchMetrics, type ResearchStudy, type ResearchTask, type WorkflowState } from "../research";
+import { claimSupportLabel, currentDecisions, expertRoles, researchArtifactLabel, researchAttention, researchDeliveryArchive, researchDisplayContent, researchDuration, researchFileSize, researchOutcome, researchPackageUrl, researchProcessSummary, researchProgress, researchReviewSummary, researchTaskStatus, researchWorkflowMode, resolveArtifactLinkPath, type ResearchMetrics, type ResearchStudy, type ResearchTask, type ResearchTaskStatus, type WorkflowState } from "../research";
 import { sha256Hex } from "../product/sha256";
 import type { TabOpenIntent } from "../tabPreview";
 import { Button, Spinner } from "./ui";
@@ -241,7 +241,7 @@ function ResearchOutcome({ projectId, study, metrics, onOpenArtifactFile }: { pr
   </section>;
 }
 
-function historicalStatus(task: ResearchTask): { state: WorkflowState; label: string } {
+function historicalStatus(task: ResearchTask): ResearchTaskStatus {
   return { state: task.state === "completed" ? "completed" : "stopped", label: `历史版本 · ${task.state === "completed" ? "已验收" : task.state === "running" ? "执行记录" : "未完成"}` };
 }
 
@@ -278,17 +278,26 @@ function TaskRow({ projectId, study, task, version, renderMessage, onOpenArtifac
   const runningLive = current && task.state === "running";
   const paths = new Set(study.plans.find(plan => plan.version === version)?.tasks.flatMap(item => item.artifacts.map(file => file.path)) ?? []);
   const counters = `${(task.reworkCount ?? 0) > 0 ? ` · 触发返工 ${task.reworkCount} 轮` : ""}${(task.attempts ?? 0) > 0 ? ` · 重试 ${task.attempts} 次` : ""}`;
+  // 状态文案长短不定（人工任务的简介、分流判定的依据）：宽行里标题按需占宽、最多 65%，状态拿走其余空间，
+  // 放不下才省略；行本身不够宽（窄视口，或宽视口里的窄栏）时状态排到标题下方完整换行。
+  // 长说明（detail）另起一行；图标与箭头对齐标题行，不随行高漂移。
+  // 容器查询只对子元素生效，所以断点类都放在行内各块上；行内排布时标题列至少 24px 高，
+  // 单行行高保持 44px（原先由图标行框撑出的约 43px）。
+  const headline = status.headline ?? status.label;
   const header = <>
-    <span className={`shrink-0 ${stateTextTone[status.state]}`}><StateIcon state={status.state} /></span>
-    <span className="min-w-0 flex-1">
-      <strong className="block break-words text-sm font-medium text-text">{name}</strong>
-      <span className="mt-0.5 flex items-center gap-1.5 text-xs text-subtext sm:hidden" role="status">{status.label}{counters}</span>
+    <span className={`flex h-5 shrink-0 self-start items-center ${stateTextTone[status.state]}`}><StateIcon state={status.state} /></span>
+    <span className="min-w-0 flex-1 sm:@md:min-h-6">
+      <span className="grid grid-cols-1 items-baseline gap-x-3 sm:@md:grid-cols-[fit-content(65%)_minmax(0,1fr)]">
+        <strong className="min-w-0 break-words text-sm font-medium text-text">{name}</strong>
+        <span className="hidden min-w-0 truncate text-end text-xs text-subtext sm:@md:block" role="status">{headline}{counters}</span>
+      </span>
+      <span className="mt-0.5 flex items-center gap-1.5 break-words text-xs text-subtext sm:@md:hidden" role="status">{headline}{counters}</span>
+      {status.detail && <span className="mt-0.5 block break-words text-xs leading-relaxed text-subtext">{status.detail}</span>}
     </span>
-    <span className="ms-auto hidden shrink-0 items-center gap-1.5 text-xs text-subtext sm:flex" role="status">{status.label}{counters}</span>
-    <ChevronDown size={14} className={`shrink-0 text-subtext transition-transform ${open ? "" : "-rotate-90"}`} aria-hidden="true" />
+    <span className="flex h-5 shrink-0 self-start items-center"><ChevronDown size={14} className={`shrink-0 text-subtext transition-transform ${open ? "" : "-rotate-90"}`} aria-hidden="true" /></span>
   </>;
   return <li data-research-task-id={task.id} aria-label={`专家任务 · ${name}`} className="min-w-0">
-    {canExpand ? <button type="button" aria-expanded={open} onClick={() => setExpanded(value => !value)} className="flex w-full items-center gap-2.5 px-3 py-2.5 text-start transition-colors hover:bg-surface focus-visible:outline-2 focus-visible:outline-primary">{header}</button> : <div className="flex w-full items-center gap-2.5 px-3 py-2.5">{header}</div>}
+    {canExpand ? <button type="button" aria-expanded={open} onClick={() => setExpanded(value => !value)} className="@container flex w-full items-center gap-2.5 px-3 py-2.5 text-start transition-colors hover:bg-surface focus-visible:outline-2 focus-visible:outline-primary">{header}</button> : <div className="@container flex w-full items-center gap-2.5 px-3 py-2.5">{header}</div>}
     {open && <div className="flex flex-col gap-3 border-t border-border-variant px-3 py-3">
       <div className="flex min-w-0 items-start gap-3">
         <p className="m-0 min-w-0 flex-1 whitespace-pre-wrap text-sm leading-relaxed text-subtext">{task.brief}</p>
