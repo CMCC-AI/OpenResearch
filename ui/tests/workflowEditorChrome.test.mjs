@@ -188,6 +188,11 @@ const generated = model.generatedToDraftInput({
 });
 const promptOf = (render) => render().find(node => node.type === "AiWorkflowPrompt");
 const canvasDraft = (render) => render().find(node => node.type === "WorkflowCanvas").props.draft;
+// 页头里按出现顺序排列的入口文字；AI 排流程在测试里是字符串桩，没有 children。
+const headerLabels = (render) => nodes(render().find(node => node.type === "header")).flatMap((node) => {
+  if (node.type === "AiWorkflowPrompt") return ["AI 排流程"];
+  return node.type === "Button" ? [React.Children.toArray(node.props.children).find((child) => typeof child === "string")?.trim()].filter(Boolean) : [];
+});
 
 test("the canvas page hosts the AI prompt and lands a generated flow on the blank canvas", () => {
   const h = harness();
@@ -235,4 +240,14 @@ test("a failed generation reports the reason without touching the canvas", () =>
   h.hook().onError("没有可用的对话引擎");
   assert.deepEqual(h.calls, [["start", "来一条流程"], ["alert", "没有可用的对话引擎", "error"]]);
   assert.deepEqual(canvasDraft(render).tasks, []);
+});
+
+test("the AI prompt sits before the resource tabs and only on the canvas page", () => {
+  const { render } = harness().openEditor(null);
+  // 入口紧跟「返回工作流库」，排在资源标签页之前。
+  assert.deepEqual(headerLabels(render).slice(0, 6), ["返回工作流库", "AI 排流程", "Agents", "Skills", "MCP", "工作流"]);
+  // 切到资源标签页后入口不占位，页头只剩返回和标签页。
+  render().find(node => node.type === "Button" && JSON.stringify(node.props.children).includes("Agents")).props.onClick();
+  assert.equal(promptOf(render), undefined);
+  assert.deepEqual(headerLabels(render), ["返回工作流库", "Agents", "Skills", "MCP", "工作流"]);
 });

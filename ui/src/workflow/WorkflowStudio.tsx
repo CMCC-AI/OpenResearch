@@ -248,6 +248,8 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
       <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-4 py-2">
         <div className="flex items-center gap-1" role="group" aria-label="工作流资源">
           {onBack && <Button variant="ghost" disabled={busy} onClick={() => void back()}><ArrowLeft size={15} />返回工作流库</Button>}
+          {/* 入口只属于编排页，排在资源标签页之前；切到其他标签页时不占位。 */}
+          {tab === "workflow" && <AiWorkflowPrompt disabled={!hydrated} onGenerate={startGeneration} />}
           <Button variant="ghost" active={tab === "agents"} aria-pressed={tab === "agents"} onClick={() => setTab("agents")}><Bot size={15} />Agents <span className="text-xs text-subtext">{agents.length}</span></Button>
           <Button variant="ghost" active={tab === "skills"} aria-pressed={tab === "skills"} onClick={() => setTab("skills")}><Blocks size={15} />Skills <span className="text-xs text-subtext">{skills.length}</span></Button>
           <Button variant="ghost" active={tab === "tools"} aria-pressed={tab === "tools"} onClick={() => setTab("tools")}><Plug size={15} />MCP <span className="text-xs text-subtext">{tools.length}</span></Button>
@@ -255,7 +257,6 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
         </div>
         {tab === "workflow" && <>
           {!nameSlot && nameInput}
-          <AiWorkflowPrompt disabled={!hydrated} onGenerate={startGeneration} />
           <div className="ms-auto flex flex-wrap items-center gap-2">
             {id && <Button variant="ghost" disabled={busy} onClick={() => void remove()}><Trash2 size={14} />删除</Button>}
             <span role="status" className="text-xs text-subtext">{saveState === "saving" ? "保存中…" : saveState === "error" ? "保存失败" : saveState === "saved" ? "已自动保存" : ""}</span>
