@@ -154,6 +154,10 @@ export function ModelPicker({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const submenuHeaderRef = useRef<HTMLButtonElement>(null);
   const { open, setOpen, ref: rootRef } = usePopover(triggerRef);
+  const [filter, setFilter] = useState("");
+  const [selectedProviderGroupId, setSelectedProviderGroupId] = useState<string | null>(null);
+  const [page, setPage] = useState<"root" | "models" | "reasoning" | "speed" | "permissions" | "autonomy">("root");
+
   useLayoutEffect(() => {
     if (!open) { setMenuPosition(null); return; }
     const update = () => {
@@ -164,21 +168,26 @@ export function ModelPicker({
         const rect = element.getBoundingClientRect();
         return rect.top >= 0 && rect.top < anchor.top ? Math.max(bottom, rect.bottom + 8) : bottom;
       }, 8);
-      setMenuPosition(floatingMenuPlacement(anchor, { width: window.innerWidth, height: window.innerHeight }, headerBottom));
+      setMenuPosition(
+        floatingMenuPlacement(
+          anchor,
+          { width: window.innerWidth, height: window.innerHeight },
+          headerBottom,
+          page === "models" ? 468 : 288,
+        ),
+      );
     };
     update();
     window.addEventListener("resize", update);
     window.addEventListener("scroll", update, true);
     return () => { window.removeEventListener("resize", update); window.removeEventListener("scroll", update, true); };
-  }, [open]);
-  const [filter, setFilter] = useState("");
-  const [collapsedProviders, setCollapsedProviders] = useState<Record<string, boolean>>({});
-  const [page, setPage] = useState<"root" | "models" | "reasoning" | "speed" | "permissions" | "autonomy">("root");
+  }, [open, page]);
 
   const close = () => {
     setOpen(false);
     setPage("root");
     setFilter("");
+    setSelectedProviderGroupId(null);
   };
 
   // Seeded with the mount value so a remount doesn't replay an old request.
@@ -435,110 +444,147 @@ export function ModelPicker({
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
               />
-              <div className="model-menu-list min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5 [scrollbar-width:thin] [scrollbar-color:var(--muted)_transparent] [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-muted/40 hover:[&::-webkit-scrollbar-thumb]:bg-muted/70 active:[&::-webkit-scrollbar-thumb]:bg-muted">
-                {groups.map(({ harness, providerGroups, hidden }) => (
-                  <div key={harness.id}>
-                    {!harness.agentReady ? (
+              {groups.map(({ harness, providerGroups, hidden }) => {
+                if (!harness.agentReady) {
+                  return (
+                    <div key={harness.id} className="model-menu-list min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5">
                       <div className="model-more [&_code]:font-mono [&_code]:text-xs [&_code]:bg-surface [&_code]:border [&_code]:border-border-variant [&_code]:rounded-xs [&_code]:py-px [&_code]:px-[5px] [&_code]:whitespace-nowrap pt-1 px-2 pb-2 text-sm text-muted model-unavailable leading-normal border-b border-b-border-variant">
                         {harness.catalogPending ? m.onboarding_checking() : harness.agentNote ? renderNote(harness.agentNote) : m.model_picker_not_available()}
                       </div>
-                    ) : (
-                      <>
-                        {!filter.trim() && (
-                          <MenuItem
-                            ref={value?.harness === harness.id && value?.model === null ? activeModelRef : undefined}
-                            onClick={() => pick(harness, null)}
-                          >
-                            <span>{m.model_picker_default_model()}</span>
-                            {value?.harness === harness.id && value?.model === null && (
-                              <Check size={13} />
-                            )}
-                          </MenuItem>
-                        )}
-                        {harness.models.length === 0 && harness.agentNote && (
-                          <div className={MODEL_MORE_CLASS_NAME}>{renderNote(harness.agentNote)}</div>
-                        )}
-                        {providerGroups.map((pg, groupIndex) => {
-                          const isSearching = filter.trim().length > 0;
-                          const isCollapsed = !isSearching && !!collapsedProviders[pg.groupId];
-                          return (
-                            <div
-                              key={pg.groupId}
-                              className={cn(
-                                (groupIndex > 0 || !isSearching) && "mt-1.5 border-t border-border-variant pt-1.5",
-                              )}
+                    </div>
+                  );
+                }
+
+                const isSearching = filter.trim().length > 0;
+                const currentModelGroupId = value?.harness === harness.id && value?.model ? resolveModelProvider(value.model).groupId : null;
+                const activeGroup =
+                  providerGroups.find((pg) => pg.groupId === selectedProviderGroupId) ??
+                  providerGroups.find((pg) => pg.groupId === currentModelGroupId) ??
+                  providerGroups[0] ??
+                  null;
+
+                if (isSearching) {
+                  return (
+                    <div key={harness.id} className="model-menu-list min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5 [scrollbar-width:thin] [scrollbar-color:var(--muted)_transparent] [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-muted/40 hover:[&::-webkit-scrollbar-thumb]:bg-muted/70 active:[&::-webkit-scrollbar-thumb]:bg-muted">
+                      {providerGroups.map((pg, groupIndex) => (
+                        <div key={pg.groupId} className={cn(groupIndex > 0 && "mt-1.5 border-t border-border-variant pt-1.5")}>
+                          <div className="flex items-center gap-1.5 px-2 py-1 text-xs font-medium text-subtext">
+                            <ProviderLogo providerKey={pg.key} size={13} />
+                            <span className="min-w-0 flex-1 truncate">{pg.label}</span>
+                          </div>
+                          {pg.models.map((entry) => (
+                            <MenuItem
+                              key={entry.id}
+                              ref={value?.harness === harness.id && value?.model === entry.id ? activeModelRef : undefined}
+                              title={entry.id}
+                              onClick={() => pick(harness, entry.id)}
                             >
+                              <span>{harnessModelLabel(entry)}</span>
+                              {value?.harness === harness.id && value?.model === entry.id && <Check size={13} />}
+                            </MenuItem>
+                          ))}
+                        </div>
+                      ))}
+                      {!harness.models.some((entry) => entry.id === filter.trim()) && (
+                        <MenuItem onClick={() => pick(harness, filter.trim())}>
+                          <span>
+                            {m.model_picker_use_id({ id: ltr(filter.trim()) })} · {m.model_picker_unverified()}
+                          </span>
+                        </MenuItem>
+                      )}
+                    </div>
+                  );
+                }
+
+                return (
+                  <div key={harness.id} className="flex min-h-0 flex-1 overflow-hidden">
+                    <div className="w-[172px] shrink-0 overflow-y-auto overscroll-contain border-r border-border-variant p-1.5 [scrollbar-width:thin] [scrollbar-color:var(--muted)_transparent] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-muted/40">
+                      <MenuItem
+                        ref={value?.harness === harness.id && value?.model === null ? activeModelRef : undefined}
+                        onClick={() => pick(harness, null)}
+                      >
+                        <span>{m.model_picker_default_model()}</span>
+                        {value?.harness === harness.id && value?.model === null && <Check size={13} />}
+                      </MenuItem>
+                      {providerGroups.length > 0 && (
+                        <div className="mt-1.5 border-t border-border-variant pt-1.5 space-y-0.5" role="tablist" aria-orientation="vertical">
+                          {providerGroups.map((pg) => {
+                            const selectedProvider = activeGroup?.groupId === pg.groupId;
+                            return (
                               <button
+                                key={pg.groupId}
                                 type="button"
-                                aria-expanded={!isCollapsed}
-                                className="flex w-full items-center gap-1.5 rounded-sm px-2 py-1 text-start text-xs font-medium text-subtext transition-[background,color] duration-120 ease-standard hover:bg-surface hover:text-text"
-                                onClick={() =>
-                                  setCollapsedProviders((prev) => ({
-                                    ...prev,
-                                    [pg.groupId]: !prev[pg.groupId],
-                                  }))
-                                }
+                                role="tab"
+                                aria-selected={selectedProvider}
+                                className={cn(
+                                  "flex w-full items-center gap-1.5 rounded-sm px-2 py-1.5 text-start text-xs transition-[background,color] duration-120 ease-standard",
+                                  selectedProvider
+                                    ? "bg-surface text-text font-medium"
+                                    : "text-subtext hover:bg-surface hover:text-text",
+                                )}
+                                onClick={() => setSelectedProviderGroupId(pg.groupId)}
                               >
                                 <ProviderLogo providerKey={pg.key} size={13} />
                                 <span className="min-w-0 flex-1 truncate">{pg.label}</span>
                                 <span className="text-xs font-normal tabular-nums text-muted">
                                   {pg.models.length}
                                 </span>
-                                {isCollapsed ? (
-                                  <ChevronRight size={12} className="shrink-0 text-muted" aria-hidden="true" />
-                                ) : (
-                                  <ChevronDown size={12} className="shrink-0 text-muted" aria-hidden="true" />
-                                )}
+                                <ChevronRight size={12} className="shrink-0 text-muted" aria-hidden="true" />
                               </button>
-                              {!isCollapsed && pg.models.map((entry) => (
-                                <MenuItem
-                                  key={entry.id}
-                                  ref={value?.harness === harness.id && value?.model === entry.id ? activeModelRef : undefined}
-                                  title={entry.id}
-                                  onClick={() => pick(harness, entry.id)}
-                                >
-                                  <span>{harnessModelLabel(entry)}</span>
-                                  {value?.harness === harness.id && value?.model === entry.id && (
-                                    <Check size={13} />
-                                  )}
-                                </MenuItem>
-                              ))}
-                            </div>
-                          );
-                        })}
-                        {/* An explicit ID is passed to the CLI without claiming availability. */}
-                        {filter.trim().length > 0 &&
-                          !harness.models.some((m) => m.id === filter.trim()) && (
+                            );
+                          })}
+                        </div>
+                      )}
+                      {harness.id === "opencode" && (
+                        <div className="mt-1.5 border-t border-border-variant pt-1.5">
+                          <MenuItem
+                            type="button"
+                            className="font-medium"
+                            aria-haspopup="dialog"
+                            onClick={() => {
+                              close();
+                              triggerRef.current?.focus();
+                              setAddingLocalModel(true);
+                            }}
+                          >
+                            <span className="inline-flex items-center gap-1.5">
+                              {m.model_picker_add_local_model()}<Plus size={14} aria-hidden="true" />
+                            </span>
+                          </MenuItem>
+                        </div>
+                      )}
+                    </div>
+                    <div className="model-menu-list min-w-0 flex-1 overflow-y-auto overscroll-contain p-1.5 [scrollbar-width:thin] [scrollbar-color:var(--muted)_transparent] [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-muted/40 hover:[&::-webkit-scrollbar-thumb]:bg-muted/70 active:[&::-webkit-scrollbar-thumb]:bg-muted">
+                      {harness.models.length === 0 && harness.agentNote && (
+                        <div className={MODEL_MORE_CLASS_NAME}>{renderNote(harness.agentNote)}</div>
+                      )}
+                      {activeGroup && (
+                        <>
+                          <div className="flex items-center gap-1.5 px-2 py-1 text-xs font-medium text-muted">
+                            <ProviderLogo providerKey={activeGroup.key} size={12} />
+                            <span className="truncate">{activeGroup.label}</span>
+                          </div>
+                          {activeGroup.models.map((entry) => (
                             <MenuItem
-                              onClick={() => pick(harness, filter.trim())}
+                              key={entry.id}
+                              ref={value?.harness === harness.id && value?.model === entry.id ? activeModelRef : undefined}
+                              title={entry.id}
+                              onClick={() => pick(harness, entry.id)}
                             >
-                              <span>
-                                {m.model_picker_use_id({ id: ltr(filter.trim()) })} · {m.model_picker_unverified()}
-                              </span>
+                              <span>{harnessModelLabel(entry)}</span>
+                              {value?.harness === harness.id && value?.model === entry.id && <Check size={13} />}
                             </MenuItem>
-                          )}
-                      </>
-                    )}
-                    {harness.id === "opencode" && (
-                      <div className="mt-1.5 border-t border-border-variant pt-1.5">
-                        <MenuItem type="button" className="font-medium" aria-haspopup="dialog" onClick={() => {
-                          close();
-                          triggerRef.current?.focus();
-                          setAddingLocalModel(true);
-                        }}>
-                          <span className="inline-flex items-center gap-1.5">
-                            {m.model_picker_add_local_model()}<Plus size={14} aria-hidden="true" />
-                          </span>
-                        </MenuItem>
-                      </div>
-                    )}
-                    {harness.agentReady && hidden > 0 && (
-                      <div className={MODEL_MORE_CLASS_NAME}>{m.model_picker_more({ count: fmtNumber(hidden) })}</div>
-                    )}
+                          ))}
+                        </>
+                      )}
+                      {hidden > 0 && (
+                        <div className={MODEL_MORE_CLASS_NAME}>{m.model_picker_more({ count: fmtNumber(hidden) })}</div>
+                      )}
+                    </div>
                   </div>
-                ))}
-                {harnesses.length === 0 && <div className={MODEL_MORE_CLASS_NAME}>{m.model_picker_detecting_harnesses()}</div>}
-              </div>
+                );
+              })}
+              {harnesses.length === 0 && <div className={MODEL_MORE_CLASS_NAME}>{m.model_picker_detecting_harnesses()}</div>}
               {lockHarness && value && harnesses.length > 1 && (
                 <div className="model-locked-note py-[7px] px-3 text-sm text-muted border-t border-t-border-variant">
                   <Lock size={11} className="inline-block align-baseline me-1" aria-hidden="true" />
