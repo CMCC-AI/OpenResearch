@@ -29,6 +29,7 @@ function mount(writeText) {
     Button: "Button",
     Input: "Input",
     Spinner: "Spinner",
+    Suspense: "Suspense",
     CommandTerminal: "CommandTerminal",
     SshConnectTerminal: "SshConnectTerminal",
     RemoteStopDialog: "RemoteStopDialog",
