@@ -309,6 +309,12 @@ pub async fn run(args: ResearchArgs) -> Result<()> {
             }
             let result = read::<Finish>(&file)?;
             store.research_finish(&study.id, &id, result.success, result.summary)?;
+            // 登记文件是会话在系统临时目录里的一次性信号，验收登记成功后顺手清掉，
+            // 免得每次任务或流程判断都在临时目录留下一个小 JSON；
+            // 临时目录之外的文件可能是调用方自管的，不动。
+            if std::path::Path::new(&file).starts_with(std::env::temp_dir()) {
+                let _ = std::fs::remove_file(&file);
+            }
             if result.success {
                 let _ = crate::commands::research_dispatch::auto_dispatch_ignoring_session(
                     &store,

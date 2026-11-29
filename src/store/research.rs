@@ -238,7 +238,7 @@ pub fn parse_route_decision(
     let file: DecisionFile = serde_json::from_slice(bytes)
         .map_err(|error| anyhow!("判断记录 {path} 不是有效的判断 JSON: {error}"))?;
     let reason = file.reason.trim();
-    if reason.is_empty() || reason.len() > 2000 {
+    if reason.is_empty() || reason.chars().count() > 2000 {
         return Err(anyhow!(
             "判断记录 {path} 的 reason 需要 1–2000 字，说明依据了哪些材料"
         ));
@@ -703,9 +703,15 @@ impl Study {
                     .verdict
                     .as_ref()
                     .is_some_and(|verdict| verdict.status == "blocked")
-                && task.spec.kind != ROUTE_KIND
+                && !task.reads_verdict_from(dep_task)
+                && !task
+                    .spec
+                    .route
+                    .as_ref()
+                    .is_some_and(|route| route.is_agent_judged())
             {
-                // 分流节点读到阻塞结论属于预期（按结论或按标准走备用路径）；其余下游维持暂停。
+                // 读结论的固定分流与智能体判断读到阻塞结论属于预期（阻塞本身就是
+                // 它们的判断输入，走备用路径是分流的本职）；failure 型分流与其余下游维持暂停。
                 return Err(anyhow!(
                     "前置任务 {dep} 结论为阻塞，需研究负责人处理后再派发"
                 ));
@@ -1080,6 +1086,20 @@ fn route_fallback(route: &RouteSpec, deps: &[ResearchTask]) -> Option<String> {
         ));
     }
     None
+}
+impl ResearchTask {
+    /// 该任务是否以 verdict 方式读取指定上游的结论（固定分流节点的预期读取路径）。
+    fn reads_verdict_from(&self, upstream: &ResearchTask) -> bool {
+        self.spec.kind == ROUTE_KIND
+            && self.spec.route.as_ref().is_some_and(|route| {
+                route.on == "verdict"
+                    && upstream
+                        .spec
+                        .outputs
+                        .iter()
+                        .any(|output| output == &route.source)
+            })
+    }
 }
 /// 结论阻塞触发的有界返工：重置门控任务的直接上游及其全部传递下游。
 /// 只重置已验收/已失败的任务（归档其会话回到待执行），运行中的任务不动；
@@ -1545,7 +1565,9 @@ pub fn validate_route_rules(tasks: &[TaskSpec]) -> Result<()> {
                     ROUTE_AGENT => {
                         // 智能体判断：标准由研究负责人撰写，分支显式命名，
                         // 智能体只能在其中选一条，判断记录是它声明的唯一产物。
-                        if route.criteria.trim().is_empty() || route.criteria.len() > 24000 {
+                        if route.criteria.trim().is_empty()
+                            || route.criteria.chars().count() > 24000
+                        {
                             return Err(anyhow!("分流节点 {} 需要判断标准（1–24000 字）", task.id));
                         }
                         if !route.source.is_empty() || !route.verdict_is.is_empty() {
@@ -2134,21 +2156,23 @@ impl Store {
                 }
             }
         }
-        // 智能体判断的分流每轮都重新判断：先清掉上一轮的判断记录，
+        // 智能体判断的分流每轮都重新判断：确认任务未派发后再清掉上一轮的判断记录，
         // 否则这轮结论一字不差时会被当成「尚未登记为本轮结果」的旧文件拒收。
+        // 删除放在「任务已派发」检查之后：并发重复派发在这里报错返回，
+        // 不误删上一轮记录（research_save 事务只回滚数据库，删掉的文件不会跟着恢复）。
         let judged_route = study
             .task(task_id)?
             .spec
             .route
             .as_ref()
             .is_some_and(|route| route.is_agent_judged());
-        if judged_route {
-            let _ = std::fs::remove_file(root.join(route_decision_path_for(task_id)));
-        }
         let version = study.plan()?.version;
         let task = study.task_mut(task_id)?;
         if task.state != "pending" {
             return Err(anyhow!("任务已派发；请读取已有会话"));
+        }
+        if judged_route {
+            let _ = std::fs::remove_file(root.join(route_decision_path_for(task_id)));
         }
         let mut baseline = Vec::new();
         for path in &study.task(task_id)?.spec.outputs {

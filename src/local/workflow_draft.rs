@@ -592,17 +592,25 @@ fn parse_draft(raw: &str, agents: &[Pick]) -> Result<(String, Vec<TaskSpec>)> {
         if attached {
             continue;
         }
-        let mut routes = tasks.iter().enumerate().filter(|(route, task)| {
-            task.kind == "route"
-                && task
-                    .route
-                    .as_ref()
-                    .is_some_and(|spec| spec.branches.iter().any(|entry| entry.id == branch))
-                && !reaches(&downstream, index, *route)
-        });
-        let Some((route, _)) = routes.next().filter(|_| routes.next().is_none()) else {
+        // 先收集全部候选再判「恰好一个」：边迭代边 next 会消耗元素，
+        // 三个候选时会把第三个误判成唯一匹配。
+        let routes: Vec<usize> = tasks
+            .iter()
+            .enumerate()
+            .filter(|(route, task)| {
+                task.kind == "route"
+                    && task
+                        .route
+                        .as_ref()
+                        .is_some_and(|spec| spec.branches.iter().any(|entry| entry.id == branch))
+                    && !reaches(&downstream, index, *route)
+            })
+            .map(|(route, _)| route)
+            .collect();
+        if routes.len() != 1 {
             continue;
-        };
+        }
+        let route = routes[0];
         tasks[index].depends_on.push(ids[route].clone());
         downstream[route].insert(index);
     }
