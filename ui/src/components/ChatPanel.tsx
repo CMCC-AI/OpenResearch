@@ -72,6 +72,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  CircleHelp,
   CircleX,
   Clock,
   CornerDownLeft,
@@ -102,8 +103,10 @@ import {
   X,
 } from "lucide-react";
 import {
+  createContext,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -181,6 +184,7 @@ import {
   withoutDuplicateTurnError,
   partIsVisible,
   pendingQuestionId,
+  promptPartsById,
   partsTailToolId,
   runningTailToolId,
   streamTailIsText,
@@ -823,6 +827,11 @@ const PROMPT_HEAD_CLASS_NAME = [
 ].join(" ");
 
 const PROMPT_ACTIONS_CLASS_NAME = "prompt-actions flex flex-wrap gap-2";
+
+/** Unresolved prompt parts whose actions a card docked above the composer
+ * owns, by part id. The transcript copy then steps down to a one-line marker,
+ * the way an inline plan card defers to the plan strip. */
+export const DockedPromptsContext = createContext<ReadonlySet<string>>(new Set());
 
 // --- chat state --------------------------------------------------------------
 
@@ -2671,21 +2680,26 @@ function ToolGroup({
  * a permission leaves no trace, a plan collapses to an expandable
  * "Proposed plan" row, a question collapses to a compact record of the
  * chosen answer — all inline at the card's chronological position. */
-function PromptCard({
+export function PromptCard({
   part,
   onRespond,
   onOpenFile,
   onOpenPlan,
+  docked = false,
 }: {
   part: ChatPart;
   onRespond?: (answer: PromptAnswer) => void;
   onOpenFile?: OpenTranscriptFile;
   onOpenPlan?: (plan: string, promptId: string, intent: TabOpenIntent) => void;
+  /** The copy docked above the composer: keeps the full card, while the
+   * transcript's copy of the same part steps down to a marker. */
+  docked?: boolean;
 }) {
   const p = part.prompt as ChatPrompt;
   const [picked, setPicked] = useState<string[]>([]);
   // Read-only host (no onRespond): actions disabled or hidden, card visible.
   const done = !onRespond;
+  const steppedDown = !docked && useContext(DockedPromptsContext).has(part.id);
 
   const respond = (answer: Omit<PromptAnswer, "promptId">) =>
     onRespond?.({ promptId: part.id, ...answer });
@@ -2801,6 +2815,16 @@ function PromptCard({
     );
   }
 
+  // A docked card owns the actions; keep only the card's place in the thread.
+  if (steppedDown) {
+    return (
+      <div className={`prompt-card ${p.kind} my-2 mx-0 py-2 px-3.5 border border-border border-s-[3px] rounded-sm bg-background [&.question]:border-s-accent-purple [&.question]:bg-accent-purple-subtle [&.permission]:border-s-accent-amber flex items-center gap-2`}>
+        <span dir="auto" className="min-w-0 flex-1 truncate text-base font-[375] text-subtext">{p.kind === "permission" ? m.chat_panel_approval_required() : p.header || p.question || m.chat_question()}</span>
+        <span className="shrink-0 text-sm text-subtext">{p.kind === "permission" ? m.chat_panel_confirm_above_composer() : m.chat_panel_answer_above_composer()}</span>
+      </div>
+    );
+  }
+
   if (p.kind === "permission") {
     const toolInput = p.toolInput ?? {};
     const summary =
@@ -2815,7 +2839,7 @@ function PromptCard({
     const headingId = `permission-heading-${part.id}`;
     return (
       <div
-        className={`prompt-card permission my-3 w-full max-w-2xl overflow-hidden rounded-md border border-border bg-background shadow-hairline [&.readonly]:opacity-60 ${done ? "readonly" : ""}`}
+        className={`prompt-card permission ${docked ? "my-0 max-w-none shadow-plan max-h-[min(24rem,50vh)]" : "my-3 max-w-2xl shadow-hairline"} w-full overflow-hidden rounded-md border border-border bg-background [&.readonly]:opacity-60 ${done ? "readonly" : ""}`}
         role="group"
         aria-labelledby={headingId}
       >
@@ -2869,7 +2893,11 @@ function PromptCard({
         : [label],
     );
   return (
-    <div className={`prompt-card my-2 mx-0 py-3 px-3.5 border border-border border-s-[3px] border-s-border rounded-sm bg-accent-purple-subtle flex flex-col gap-[9px] [&.plan]:border-s-accent-blue [&.permission]:border-s-accent-amber [&.question]:border-s-accent-purple [&.readonly]:opacity-60 question ${done ? "readonly" : ""}`}>
+    <div className={`prompt-card ${docked ? "my-0 rounded-md shadow-plan max-h-[min(24rem,50vh)] overflow-y-auto" : "my-2 rounded-sm"} mx-0 py-3 px-3.5 border border-border border-s-[3px] border-s-border bg-accent-purple-subtle flex flex-col gap-[9px] [&.plan]:border-s-accent-blue [&.permission]:border-s-accent-amber [&.question]:border-s-accent-purple [&.readonly]:opacity-60 question ${done ? "readonly" : ""}`}>
+      {docked && <div className="flex items-center gap-2">
+        <CircleHelp size={14} className="shrink-0 text-accent-purple" aria-hidden="true" />
+        <span className="text-sm font-semibold text-text">{m.chat_panel_research_lead_awaits()}</span>
+      </div>}
       {p.header && <div className={PROMPT_HEAD_CLASS_NAME}>{p.header}</div>}
       {p.question && <div className="prompt-q text-base font-semibold leading-normal text-text">{p.question}</div>}
       <div className="prompt-options flex flex-col gap-1.5">
@@ -5360,6 +5388,30 @@ export function ChatPanel({
     busy, stopping, waitingForInput: Boolean(pendingQuestion || pendingPermission || pendingPlan),
     busySessions: state.busySessions, runs: researchState.data?.runs ?? [], unavailable: Boolean(researchState.error),
   }) : null;
+  // 研究/工作流会话的对话流以工作流清单收尾，清单往往比可视区还高：贴底时
+  // 落在对话流末尾的待答问题、权限确认卡会被整块顶出视野。与计划审批条
+  // 一样把它们停靠到输入框上方，对话流里的原卡片退成一行标记。
+  const researchBound = Boolean(conversationStudy);
+  const dockedPromptIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (researchBound) {
+      if (pendingQuestion) ids.add(pendingQuestion);
+      if (pendingPermission) ids.add(pendingPermission.id);
+    }
+    return ids;
+  }, [researchBound, pendingQuestion, pendingPermission]);
+  const dockedPrompts = useMemo(
+    () => (dockedPromptIds.size ? promptPartsById(messages, dockedPromptIds) : []),
+    [messages, dockedPromptIds],
+  );
+  // The context carries only ids the dock actually found and rendered:
+  // promptPartsById scans top-level parts while firstPendingPermission also
+  // descends into sub-agent children, so a nested permission's id would
+  // otherwise mark a card "stepped down" with no dock owner to answer it.
+  const dockedPartIds = useMemo(
+    () => new Set(dockedPrompts.map((part) => part.id)),
+    [dockedPrompts],
+  );
   // Enter hands the message to the running turn. Attachments still park (only
   // a full turn builds their on-disk preamble), and a pending card owns typed
   // text — there the card is the affordance, not a steer.
@@ -6683,35 +6735,37 @@ export function ChatPanel({
           >
             <div className="chat-thread-inner max-w-readable my-0 mx-auto pt-4 px-4 pb-8 flex flex-col gap-4" ref={threadInnerRef}>
               <ChatImageScope projectId={projectId} sessionId={activeId}>
-                <Transcript
-                  key={activeId}
-                  sessionKey={activeId ?? undefined}
-                  // 研究/工作流会话的主线程只由研究负责人发言，署名避免读者误以为是某个专家。
-                  speaker={conversationStudy ? "研究负责人" : null}
-                  scrollRef={threadRef}
-                  scrollToEndRef={scrollToEndRef}
-                  stickToBottom={stickToBottom}
-                  programmaticScroll={programmaticScroll}
-                  onPinToBottom={pinTranscriptToBottom}
-                  messages={messages}
-                  allMessages={allMessages}
-                  canFork={canFork}
-                  onFork={forkTurn}
-                  onSelectFork={selectBranch}
-                  busy={busy}
-                  onOpenFile={openFileInSession}
-                  onOpenRun={onOpenRun}
-                  onOpenSpawnedSession={openSpawnedSession}
-                  runExperimentName={runExperimentName}
-                  onOpenExperiment={onOpenExperiment}
-                  experimentName={experimentName}
-                  onRespond={readOnly ? undefined : respond}
-                  onOpenPlan={openPlan}
-                  onOpenSubagent={openSubagent}
-                  recoveringTurnId={recoveringTurnId}
-                  onRecover={readOnly ? undefined : recoverFailedTurn}
-                  skills={transcriptSkills}
-                />
+                <DockedPromptsContext.Provider value={dockedPartIds}>
+                  <Transcript
+                    key={activeId}
+                    sessionKey={activeId ?? undefined}
+                    // 研究/工作流会话的主线程只由研究负责人发言，署名避免读者误以为是某个专家。
+                    speaker={conversationStudy ? "研究负责人" : null}
+                    scrollRef={threadRef}
+                    scrollToEndRef={scrollToEndRef}
+                    stickToBottom={stickToBottom}
+                    programmaticScroll={programmaticScroll}
+                    onPinToBottom={pinTranscriptToBottom}
+                    messages={messages}
+                    allMessages={allMessages}
+                    canFork={canFork}
+                    onFork={forkTurn}
+                    onSelectFork={selectBranch}
+                    busy={busy}
+                    onOpenFile={openFileInSession}
+                    onOpenRun={onOpenRun}
+                    onOpenSpawnedSession={openSpawnedSession}
+                    runExperimentName={runExperimentName}
+                    onOpenExperiment={onOpenExperiment}
+                    experimentName={experimentName}
+                    onRespond={readOnly ? undefined : respond}
+                    onOpenPlan={openPlan}
+                    onOpenSubagent={openSubagent}
+                    recoveringTurnId={recoveringTurnId}
+                    onRecover={readOnly ? undefined : recoverFailedTurn}
+                    skills={transcriptSkills}
+                  />
+                </DockedPromptsContext.Provider>
                 {conversationStudy && <ResearchConversation key={conversationStudy.id} projectId={projectId} study={conversationStudy} metrics={researchState.data?.metrics} onInspect={() => { stickToBottom.current = false; setTranscriptAtBottom(false); }} onOpenArtifactFile={onOpenFile ? (path, intent) => onOpenFile(path, conversationStudy.sessionId, undefined, undefined, undefined, intent) : undefined} renderMessage={(message, sessionId, running) => renderParts(message.parts, {
                   activePermissionId: firstPendingPermission([message])?.id ?? null,
                   onOpenFile: onOpenFile ? (path, line, exp, ref, intent) => onOpenFile(path, sessionId, line, exp, ref, intent) : undefined,
@@ -6814,6 +6868,15 @@ export function ChatPanel({
                 respond({ promptId: pendingPlan.promptId, approve: false, note });
               }}
             />
+          )}
+          {/* 与计划审批条一样停靠：研究/工作流会话的对话流以工作流清单收尾，清单
+              比可视区还高，对话流贴底时末尾的待答问题、权限确认卡看不见。 */}
+          {dockedPrompts.length > 0 && (
+            <div className="prompt-dock mb-2.5 flex flex-col gap-2.5">
+              {dockedPrompts.map((part) => (
+                <PromptCard key={part.id} part={part} docked onRespond={readOnly ? undefined : respond} />
+              ))}
+            </div>
           )}
           {queued.length > 0 && (
             <div className="composer-queued flex flex-col gap-1 mb-1.5">

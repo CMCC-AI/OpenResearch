@@ -5,6 +5,7 @@ import {
   partIsVisible,
   pendingQuestionId,
   partsTailToolId,
+  promptPartsById,
   runningTailToolId,
   streamTailIsText,
   streamTailTool,
@@ -171,6 +172,19 @@ test("live OpenCode questions route composer text to the existing prompt", () =>
   }
   assert.equal(pendingQuestionId([message({ ...question, prompt: { ...question.prompt, resolved: true } })], "opencode", true), null);
   assert.equal(pendingQuestionId([message(question)], "cursor", true), null);
+});
+
+test("docked cards take exactly the pending question and permission, in transcript order", () => {
+  const question = { id: "question", type: "prompt", prompt: { kind: "question", resolved: false } };
+  const permission = { id: "permission", type: "prompt", prompt: { kind: "permission", resolved: false } };
+  const answered = { id: "answered", type: "prompt", prompt: { kind: "question", resolved: true } };
+  const messages = [assistant("a1", [{ id: "t", type: "text", text: "report" }, answered]), assistant("a2", [question]), assistant("a3", [permission])];
+  assert.deepEqual(promptPartsById(messages, new Set(["question", "permission"])), [question, permission]);
+  assert.deepEqual(promptPartsById(messages, new Set(["permission"])), [permission]);
+  // An answered card, a foreign id, or nothing to find never docks.
+  assert.deepEqual(promptPartsById(messages, new Set(["answered"])), []);
+  assert.deepEqual(promptPartsById(messages, new Set(["missing"])), []);
+  assert.deepEqual(promptPartsById(messages, new Set()), []);
 });
 
 const user = (id, text) => ({ id, role: "user", createdAt: 0, parts: [{ id: `${id}-t`, type: "text", text }] });

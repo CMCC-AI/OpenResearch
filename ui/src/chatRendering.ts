@@ -35,6 +35,18 @@ export function pendingQuestionId(
   return null;
 }
 
+/** The unresolved prompt parts a card docked above the composer owns, in
+ * transcript order (most were asked by the turn in progress, so scan back). */
+export function promptPartsById(messages: ChatMessage[], ids: ReadonlySet<string>): ChatPart[] {
+  const parts: ChatPart[] = [];
+  for (let i = messages.length - 1; i >= 0 && parts.length < ids.size; i--) {
+    for (const part of messages[i].parts) {
+      if (ids.has(part.id) && part.type === "prompt" && !part.prompt?.resolved) parts.push(part);
+    }
+  }
+  return parts.reverse();
+}
+
 /** Whether a part paints anything in the transcript. */
 export function partIsVisible(part: ChatPart, activePermissionId?: string | null): boolean {
   // The persisted marker still delimits stopped turns for history consumers.
