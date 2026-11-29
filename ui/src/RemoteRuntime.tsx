@@ -9,6 +9,8 @@ import {
 } from "./queries/client";
 import { QueryEvents } from "./queries/Events";
 import {
+  Suspense,
+  lazy,
   useSyncExternalStore,
   createContext,
   useContext,
@@ -36,7 +38,12 @@ import { isLocale } from "./paraglide/runtime.js";
 import { setThemePreference } from "./theme";
 import { Button, Input, showAlert, Spinner } from "./components/ui";
 import { RemoteStopDialog } from "./components/RemoteStopDialog";
-import { CommandTerminal, SshConnectTerminal, isComplete } from "./components/SshConnectTerminal";
+const CommandTerminal = lazy(() => import("./components/SshConnectTerminal").then((mod) => ({ default: mod.CommandTerminal })));
+const SshConnectTerminal = lazy(() => import("./components/SshConnectTerminal").then((mod) => ({ default: mod.SshConnectTerminal })));
+
+function isComplete(value: unknown): boolean {
+  return typeof value === "object" && value !== null && (value as { type?: unknown }).type === "complete";
+}
 import { resetGlobalWorkspace } from "./workspacePersistence";
 import { clearProjectWorkspaceCache } from "./useProjectWorkspace";
 import { AuthSessionProvider, useAuthSession } from "./product/AuthSession";
@@ -291,23 +298,25 @@ function RemoteSetup({
                     </Button>
                   </div>
                   {repairTerminalOpen && (
-                    <CommandTerminal
-                      path="/_orx/ssh/repair"
-                      label={m.remote_repair_terminal()}
-                      command={session.repairCommand ?? undefined}
-                      frame="bare"
-                      palette="app"
-                      onComplete={(value) => {
-                        if (!isComplete(value)) return false;
-                        setRepairTerminalOpen(false);
-                        void reconnect(true);
-                        return true;
-                      }}
-                      onError={(error) => {
-                        setRepairTerminalOpen(false);
-                        showAlert(error, "error");
-                      }}
-                    />
+                    <Suspense fallback={<div className="flex justify-center py-4"><Spinner /></div>}>
+                      <CommandTerminal
+                        path="/_orx/ssh/repair"
+                        label={m.remote_repair_terminal()}
+                        command={session.repairCommand ?? undefined}
+                        frame="bare"
+                        palette="app"
+                        onComplete={(value) => {
+                          if (!isComplete(value)) return false;
+                          setRepairTerminalOpen(false);
+                          void reconnect(true);
+                          return true;
+                        }}
+                        onError={(error) => {
+                          setRepairTerminalOpen(false);
+                          showAlert(error, "error");
+                        }}
+                      />
+                    </Suspense>
                   )}
                 </div>
               )}
@@ -315,12 +324,14 @@ function RemoteSetup({
           </div>
 
           {showSshTerminal && (
-            <SshConnectTerminal
-              host={session.host}
-              backend="ssh"
-              path="/_orx/ssh/connect"
-              onComplete={() => void reconnect(true)}
-            />
+            <Suspense fallback={<div className="flex justify-center py-4"><Spinner /></div>}>
+              <SshConnectTerminal
+                host={session.host}
+                backend="ssh"
+                path="/_orx/ssh/connect"
+                onComplete={() => void reconnect(true)}
+              />
+            </Suspense>
           )}
 
           {showInstallPaths && (
