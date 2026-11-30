@@ -135,7 +135,7 @@ export function systemNodeForStudy(data: SystemNodeData, study: ResearchStudy): 
   if (data.gate === "G4" || data.kind === "output") {
     const delivered = decisions.some((item) => item.gate === "G4" && item.status === "approved" && item.scopeHash === study.deliverySnapshot?.scopeHash) && !study.evidenceReviewRequired;
     if (data.kind === "output" && delivered) { state = "completed"; label = `成果已确认${study.deliveryNotice ? " · 工作文件有改动" : ""}`; }
-    if (study.evidenceReviewRequired || study.deliveryError) { state = "blocked"; label = study.evidenceReviewRequired ? "证据已变化 · 等待重新审查" : "交付受阻 · 查看人工确认"; }
+    if (study.evidenceReviewRequired || study.deliveryError) { state = "blocked"; label = study.evidenceReviewRequired ? "结论已修改 · 等待重新审查" : "交付受阻 · 查看人工确认"; }
     else if (data.gate === "G4" && decision?.status === "approved" && !delivered) { state = "waiting"; label = "等待交付完成"; }
   }
   if (study.status === "stopped" && state !== "completed") { state = "stopped"; label = "研究已停止"; }

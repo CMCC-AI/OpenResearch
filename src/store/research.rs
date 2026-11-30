@@ -2678,7 +2678,7 @@ impl Store {
             // 与自动对账「已批准只提示、不动批准」的语义不一致；修订走计划新版本。
             if study.delivery_approved() {
                 return Err(anyhow!(
-                    "交付已确认，不能直接修改这一步；请修订计划并对需重做的任务设置 forceRerun 生成新版本"
+                    "交付已确认，不能直接修改这一步；请在主对话让研究负责人重做这一步及其后续任务"
                 ));
             }
             let (seeds, descendants) = human_reopen_sets(study, task_ids)?;
@@ -3218,9 +3218,9 @@ impl Store {
                 return Ok(());
             }
             let note = if max > 0 {
-                format!("返工上限（{max} 轮）已用完，结论仍为阻塞：需研究负责人修订计划（对相关任务设置 forceRerun）后重新审阅。")
+                format!("返工上限（{max} 轮）已用完，结论仍为阻塞：请在主对话让研究负责人重做相关任务后重新审阅。")
             } else {
-                "结论为阻塞：下游任务已暂停，需研究负责人修订计划（对相关任务设置 forceRerun）后重新审阅。".to_string()
+                "结论为阻塞：下游任务已暂停，请在主对话让研究负责人重做相关任务后重新审阅。".to_string()
             };
             let task = study.task_mut(task_id)?;
             if let Some(text) = task.summary.as_mut() {
@@ -3258,7 +3258,9 @@ impl Store {
                 "as-independent-reviewer" | "as-quality-citation-auditor"
             ) && task.evidence_digest.as_deref() != Some(&evidence_digest)
             {
-                return Err(anyhow!("审查后证据已变化，请修订计划并重新审查"));
+                return Err(anyhow!(
+                    "审查之后结论发生了变化，请重做受影响的任务并重新审查"
+                ));
             }
         }
         let root = self.research_root(study)?;

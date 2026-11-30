@@ -453,7 +453,7 @@ export function researchAttention(study: ResearchStudy) {
   if (rejected.length) return `${[...new Set(rejected.map((decision) => attentionGateName(study, decision.gate)))].join(" / ")} 已拒绝 · 等待调整计划`;
   const pending = decisions.filter((decision) => decision.status === "pending");
   if (pending.length) return `等待你确认 ${[...new Set(pending.map((decision) => attentionGateName(study, decision.gate)))].join(" / ")}`;
-  if (study.evidenceReviewRequired) return "证据已修订 · 等待重新审查与交付确认";
+  if (study.evidenceReviewRequired) return "结论已修改 · 等待重新审查与交付确认";
   const tasks = study.plans.at(-1)?.tasks ?? [];
   const failed = tasks.filter((task) => ["failed", "cancelled"].includes(task.state));
   if (failed.length) return `${failed.length} 个任务需处理`;
@@ -470,7 +470,7 @@ export function researchAttention(study: ResearchStudy) {
 /** 任务状态。`label` 是完整文案；分流判定另给 `headline`（走了哪条分支）与 `detail`（判定依据，长短不定），供清单行把长依据挪出行首状态位。 */
 export type ResearchTaskStatus = { state: WorkflowState; label: string; headline?: string; detail?: string };
 export function researchTaskStatus(study: ResearchStudy, task: ResearchTask): ResearchTaskStatus {
-  if (study.staleReviewTaskIds?.includes(task.id) && task.state === "completed") return { state: "blocked", label: "证据已修订 · 等待重新审查" };
+  if (study.staleReviewTaskIds?.includes(task.id) && task.state === "completed") return { state: "blocked", label: "结论已修改 · 这份审查需要重做" };
   if (task.state === "skipped") return { state: "optional", label: "已跳过 · 分流未走此分支" };
   if (task.state === "awaiting") return { state: "blocked", label: `等你完成 · ${task.brief}` };
   if (task.state === "running" && task.kind === "experiment") return { state: "running", label: "实验运行中 · 结束后按产物验收" };

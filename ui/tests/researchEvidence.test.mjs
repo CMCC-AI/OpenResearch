@@ -38,14 +38,15 @@ test("amended statements remain in an explicit audit section with escaped reason
   assert.match(history, /已替代/);
   assert.match(history, /&lt;script&gt;/);
   assert.doesNotMatch(html, /<script>/);
-  assert.match(html, /重新独立审查/);
+  assert.match(html, /重新审查/);
   assert.match(render({ ...study, activeClaimIds: [], claimChanges: study.claims.map(c => ({ claimId: c.id, action: "withdrawn", reason: "撤回", revision: 1 })) }), /当前没有有效声明/);
 });
 
 test("stale accepted reviews no longer present the current evidence as reviewed", () => {
   const task = { id: "review", role: "as-independent-reviewer", state: "completed", dependsOn: [], outputs: [], artifacts: [], runIds: [] };
   const amended = { ...study, evidenceReviewRequired: true, staleReviewTaskIds: ["review"], plans: [{ version: 1, tasks: [task] }] };
-  assert.match(researchAttention(amended), /证据已修订/);
+  assert.match(researchAttention(amended), /结论已修改/);
+  assert.match(researchTaskStatus(amended, task).label, /结论已修改 · 这份审查需要重做/);
   assert.equal(researchTaskStatus(amended, task).state, "blocked");
   assert.equal(researchTaskStatus({ ...amended, staleReviewTaskIds: [] }, task).state, "completed");
   assert.equal(researchWorkflow(amended).find(stage => stage.id === "review").state, "blocked");
@@ -66,5 +67,5 @@ test("fixed metric identities remain in current and retired evidence with indepe
   const metricCitation = { selection: { evidenceId: "00000000-0000-4000-8000-000000000001", name: "accuracy", split: "validation", step: 1 }, value: 0.9, unit: "1", snapshotSha256: "a".repeat(64), reportSha256: "b".repeat(64), sourceSha256: "c".repeat(64), commitSha: "d".repeat(40), runId: "run", experimentId: "exp", producerVersion: "fixture", measuredAt: 1, registeredAt: 2 };
   const value = { ...study, activeClaimIds: ["new"], evidenceReviewRequired: true, claimChanges: [{ claimId: "old", action: "withdrawn", reason: "retired" }], claims: study.claims.map(c => ({ ...c, metricCitation })) };
   const [current,history] = render(value).split("历史声明（1）");
-  assert.match(current,/登记值：0.9/);assert.match(history,/登记值：0.9/);assert.match(current,/重新独立审查/);assert.doesNotMatch(render(study),/指标登记来源/);
+  assert.match(current,/登记值：0.9/);assert.match(history,/登记值：0.9/);assert.match(current,/重新审查/);assert.doesNotMatch(render(study),/指标登记来源/);
 });
