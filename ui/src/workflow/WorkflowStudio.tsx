@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Blocks, Bot, Plug, MessagesSquare, Trash2, Workflow } from "lucide-react";
+import { ArrowLeft, Blocks, MessagesSquare, Plug, Trash2, Users, Workflow } from "lucide-react";
 import { createWorkflow, deleteWorkflow, getWorkflow, listMcpServers, listWorkflowAgents, listWorkflowSkills, listWorkflows, saveWorkflow } from "../api";
 import { queryClient, workspaceKey } from "../queries/client";
 import { listProjectsQuery } from "../queries/projects";
@@ -15,7 +15,7 @@ import { WorkflowLibrary } from "./WorkflowLibrary";
 import { WorkflowNameSlot } from "./nameSlot";
 import { createAutosave } from "./autosave";
 import { stagePendingWorkflowUse } from "./pendingUse";
-import { createBlankDraft, DEFAULT_WORKFLOW_NAME, generatedToDraftInput, migrateDraftLayout, validateWorkflowDraft, type WorkflowDraft, type WorkflowDraftInput } from "./model";
+import { createBlankDraft, DEFAULT_WORKFLOW_NAME, generatedToDraftInput, migrateDraftLayout, migrateFixedRoutes, validateWorkflowDraft, type WorkflowDraft, type WorkflowDraftInput } from "./model";
 import { stageWorkflowConversation } from "./conversation";
 import { useWorkflowDraftGeneration, WORKFLOW_DRAFT_STAGES } from "./useWorkflowDraftGeneration";
 
@@ -31,6 +31,8 @@ function draftInput(draft: WorkflowDraft): WorkflowDraftInput {
     viewport: draft.viewport,
     // 阶段分组只占画布空间；旧草稿没有 frames 字段，按空数组处理。
     frames: draft.frames ?? [],
+    // G1/G4 的手动连线同样只占画布表达；旧草稿没有这个字段，按空数组处理。
+    systemLinks: draft.systemLinks ?? [],
   };
 }
 
@@ -106,8 +108,13 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
     if (hydrated || draftQuery.isPending) return;
     const saved = draftQuery.data;
     if (!saved) return;
-    setDraft(migrateDraftLayout(draftInput(saved)));
-    setDirty(false);
+    const loaded = migrateDraftLayout(draftInput(saved));
+    // 旧的固定规则分流在打开时统一转成智能体判断：判断方式变了，算一次编辑并自动保存，
+    // 而不是只在内存里转换。
+    const converted = migrateFixedRoutes(loaded);
+    setDraft(converted);
+    setDirty(converted !== loaded);
+    if (converted !== loaded) ensureSaver().schedule();
     setHydrated(true);
   }, [draftQuery.data, draftQuery.isPending, hydrated]);
 
@@ -250,7 +257,7 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
           {onBack && <Button variant="ghost" disabled={busy} onClick={() => void back()}><ArrowLeft size={15} />返回工作流库</Button>}
           {/* 入口只属于编排页，排在资源标签页之前；切到其他标签页时不占位。 */}
           {tab === "workflow" && <AiWorkflowPrompt disabled={!hydrated} onGenerate={startGeneration} />}
-          <Button variant="ghost" active={tab === "agents"} aria-pressed={tab === "agents"} onClick={() => setTab("agents")}><Bot size={15} />Agents <span className="text-xs text-subtext">{agents.length}</span></Button>
+          <Button variant="ghost" active={tab === "agents"} aria-pressed={tab === "agents"} onClick={() => setTab("agents")}><Users size={15} />Agents <span className="text-xs text-subtext">{agents.length}</span></Button>
           <Button variant="ghost" active={tab === "skills"} aria-pressed={tab === "skills"} onClick={() => setTab("skills")}><Blocks size={15} />Skills <span className="text-xs text-subtext">{skills.length}</span></Button>
           <Button variant="ghost" active={tab === "tools"} aria-pressed={tab === "tools"} onClick={() => setTab("tools")}><Plug size={15} />MCP <span className="text-xs text-subtext">{tools.length}</span></Button>
           <Button variant="ghost" active={tab === "workflow"} aria-pressed={tab === "workflow"} onClick={() => setTab("workflow")}><Workflow size={15} />工作流</Button>

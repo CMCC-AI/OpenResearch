@@ -10,6 +10,8 @@ import type { SystemNode } from "./SystemNode";
 export type AgentNodeData = {
   taskId: string;
   roleName: string;
+  /** 内置专家的头像，与科研专家团面板同一张；自定义专家没有，卡片回退到通用图标。 */
+  avatar?: string;
   brief: string;
   outputCount: number;
   dependencyCount: number;
@@ -61,10 +63,11 @@ function TaskNodeMeta({ output, dependencyCount }: { output: ReactNode; dependen
 }
 
 export function AgentNodeCard({ data, selected }: NodeProps<AgentNode>) {
+  const avatar = data.avatar;
   return <TaskNodeCard
     selected={selected}
-    icon={<Bot size={15} />}
-    accent="bg-primary/10 text-primary"
+    icon={avatar ? <img src={avatar} alt="" className="size-full rounded-md object-cover" /> : <Bot size={15} />}
+    accent={avatar ? "" : "bg-primary/10 text-primary"}
     title={data.roleName}
     taskId={data.taskId}
     onDelete={data.onDelete}

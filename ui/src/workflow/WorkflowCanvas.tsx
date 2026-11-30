@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Background, Controls, MarkerType, ReactFlow, type Connection, type Edge, type EdgeChange, type NodeChange, type ReactFlowInstance } from "@xyflow/react";
-import { FlaskConical, Frame, GripVertical, Info, Plus, ShieldCheck, Split, Trash2, UserRound } from "lucide-react";
-import { Button, Tooltip } from "../components/ui";
+import { Bot, FlaskConical, Frame, Info, Plus, ShieldCheck, Sparkles, Split, Trash2, UserRound } from "lucide-react";
+import { Button, Spinner, Tooltip } from "../components/ui";
 import { SwitchIndicator } from "../components/ui/Switch";
-import { addAgentTask, addExperimentTask, addHumanTask, addRouteBranch, addRouteTask, addWorkflowFrame, connectWorkflowTasks, isAgentRoute, reconnectWorkflowTasks, removeRouteBranch, removeWorkflowFrame, removeWorkflowTask, routeBranches, switchRouteMode, updateWorkflowFrame, MAX_REWORK, MAX_ROUTE_BRANCHES, ROUTE_THEN, type FlowPoint, type WorkflowBranch, type WorkflowRoute, type WorkflowAgent, type WorkflowDraftInput, type WorkflowFrame, type WorkflowTask } from "./model";
+import { polishRouteCriteria } from "../api";
+import { useLocale } from "../locale";
+import { addAgentTask, addExperimentTask, addHumanTask, addRouteBranch, addRouteTask, addWorkflowFrame, connectWorkflowTasks, isAgentRoute, reconnectWorkflowTasks, removeRouteBranch, removeSystemNode, removeWorkflowFrame, removeWorkflowTask, routeBranches, updateWorkflowFrame, MAX_REWORK, MAX_ROUTE_BRANCHES, type FlowPoint, type WorkflowBranch, type WorkflowAgent, type WorkflowDraftInput, type WorkflowFrame, type WorkflowTask } from "./model";
 import { approvalNodeId, buildWorkflowGraph, fixedSystemData, systemNodeIds } from "./graph";
 import type { SystemNode } from "./SystemNode";
 import { AGENT_MIME, EXPERIMENT_MIME, FRAME_MIME, HUMAN_MIME, ROUTE_MIME, SYSTEM_MIME, routeConditionText } from "./canvasText";
+import { agentAvatarSrc } from "./agentAvatar";
 import type { AgentNode, ExperimentNode, FrameNode, HumanNode, RouteNode, WorkflowCanvasNode } from "./canvasNodes";
 import { workflowNodeTypes } from "./canvasNodeTypes";
 
@@ -68,8 +71,13 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false }: {
     void flowRef.current?.fitView({ padding: 0.1, duration: 200 });
   }, [preview, draft.tasks.length]);
   // 编辑画布只呈现研究负责人显式添加的内容：固定确认环节（G1/G4）留在节点库说明与运行视图，研究交付只在运行视图出现，都不自动铺上画布。
-  const graph = useMemo(() => buildWorkflowGraph(draft.tasks, draft.positions, { fixedChain: "never" }), [draft.tasks, draft.positions]);
+  // 拖入的 G1/G4 默认不带线，画布上只画研究负责人手动连出的线。
+  const graph = useMemo(() => buildWorkflowGraph(draft.tasks, draft.positions, { fixedChain: "never", systemLinks: draft.systemLinks }), [draft.tasks, draft.positions, draft.systemLinks]);
   const agentNames = useMemo(() => new Map(agents.map((agent) => [agent.id, agent.name])), [agents]);
+  // AI 润色是异步请求：结果回来时按发起时的分流 id 写回最新草稿，不用过期的闭包。
+  const locale = useLocale();
+  const latestDraft = useRef(draft);
+  latestDraft.current = draft;
   const baseNodes = useMemo<WorkflowCanvasNode[]>(() => [
     // 分组框最先入列：相同层级下先入列的节点画在下层，框垫在任务节点下面。
     ...(draft.frames ?? []).map((frame): FrameNode => ({
@@ -161,6 +169,7 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false }: {
           taskId: task.id,
           // 旧草稿里残留的已下线节点没有专家：标题退回节点名，方便认出来删掉。
           roleName: agentNames.get(task.role) ?? (task.role || task.brief),
+          avatar: agentAvatarSrc(task.role) ?? undefined,
           brief: task.brief,
           outputCount: task.outputs.length,
           dependencyCount: task.dependsOn.length,
@@ -174,9 +183,9 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false }: {
         },
       };
     }),
-    ...graph.systemNodes.map((node): SystemNode => ({ ...node, type: "system", // 检查点随任务配置生成不可删；拖入的系统环节可删除。
-      deletable: !node.data.taskId, connectable: false, ariaLabel: node.data.title,
-      data: node.data.taskId ? node.data : { ...node.data, onDelete: () => removeSystemNode(node.id) } })),
+    ...graph.systemNodes.map((node): SystemNode => ({ ...node, type: "system", // 检查点随任务配置生成不可删；拖入的系统环节可删除，也可以手动连线。
+      deletable: !node.data.taskId, connectable: !node.data.taskId, ariaLabel: node.data.title,
+      data: node.data.taskId ? node.data : { ...node.data, connect: node.id === systemNodeIds.scope ? "out" : "in", onDelete: () => removePlacedSystemNode(node.id) } })),
   ], [draft, graph, agentNames, onChange]);
   // 选中态与拖动坐标都只改受影响的节点对象：其余节点保持引用不变，
   // 点一下或拖动一下不会让整张画布（每条边、每张卡）重画一遍。
@@ -196,12 +205,13 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false }: {
       ...(dashed ? { strokeDasharray: "5 4" } : {}),
       ...(selected ? { stroke: "var(--primary)", strokeWidth: 2.5 } : {}),
     };
+    // 任务依赖线和系统环节的手动连线可以删、可以拖端点改接；系统维护的约束线保持固定。
+    const editable = !!edge.dependency || !!edge.systemLink;
     return {
       ...edge,
       selected,
-      deletable: !!edge.dependency,
-      // 只有任务依赖线可以拖端点改接；系统约束线保持固定。
-      reconnectable: !!edge.dependency,
+      deletable: editable,
+      reconnectable: editable,
       type: "smoothstep",
       interactionWidth: 24,
       markerEnd: { type: MarkerType.ArrowClosed, ...(selected ? { color: "var(--primary)" } : {}) },
@@ -217,13 +227,6 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false }: {
   const selectedFrame = selected?.startsWith(FRAME_PREFIX)
     ? (draft.frames ?? []).find((frame) => frame.id === selected.slice(FRAME_PREFIX.length)) ?? null
     : null;
-  // 分流节点的条件来源只允许「已开启结论把关」的直接前置产物。
-  const gatedDepOutputs = useMemo(() => (selectedTask?.kind === "route"
-    ? selectedTask.dependsOn.flatMap((dependency) => {
-      const parent = draft.tasks.find((task) => task.id === dependency);
-      return parent?.gateDownstream ? parent.outputs : [];
-    })
-    : []), [selectedTask, draft.tasks]);
   const routeParent = useMemo(() => (selectedTask?.routeBranch
     ? draft.tasks.find((task) => task.kind === "route" && selectedTask.dependsOn.includes(task.id)) ?? null
     : null), [selectedTask, draft.tasks]);
@@ -246,10 +249,49 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false }: {
     if (!route) return;
     updateTask(routeId, { route: { ...route, branches: (route.branches ?? []).map((branch) => branch.id === branchId ? { ...branch, ...patch } : branch) } });
   }
-  // 分流属性面板：是智能体判断还是固定规则，以及它可选的分支。
-  const agentRoute = selectedTask ? isAgentRoute(selectedTask) : false;
+  // 分流属性面板：智能体判断的分支。固定规则已是旧数据，打开草稿时统一转换，面板里不再出现判断方式。
   const branches = selectedTask ? routeBranches(selectedTask) : [];
   const selectedInputs = selectedTask?.inputs ?? [];
+
+  // AI 润色判断标准：一次模型调用。请求期间锁住输入框，结果按发起时的分流 id 写回最新草稿。
+  const [polishing, setPolishing] = useState(false);
+  const [polishError, setPolishError] = useState<string | null>(null);
+  const polishRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => polishRequest.current?.abort(), []);
+
+  async function polishCriteria(task: WorkflowTask) {
+    if (task.kind !== "route") return;
+    polishRequest.current?.abort();
+    const controller = new AbortController();
+    polishRequest.current = controller;
+    setPolishing(true);
+    setPolishError(null);
+    try {
+      const criteria = await polishRouteCriteria({
+        locale,
+        name: task.brief,
+        criteria: task.route?.criteria ?? "",
+        branches: routeBranches(task).map((branch) => ({ label: branch.label, when: branch.when ?? "" })),
+        upstream: task.dependsOn.flatMap((id) => {
+          const parent = latestDraft.current.tasks.find((candidate) => candidate.id === id);
+          return parent ? [{ name: agentNames.get(parent.role) ?? parent.brief, brief: parent.brief, outputs: parent.outputs }] : [];
+        }),
+      }, controller.signal);
+      if (controller.signal.aborted) return;
+      // 分流节点可能在等待期间被删掉：找不到就不写回，也不触发自动保存。
+      const current = latestDraft.current;
+      if (!current.tasks.some((candidate) => candidate.id === task.id && candidate.route)) return;
+      onChange({ ...current, tasks: current.tasks.map((candidate) => candidate.id === task.id ? { ...candidate, route: { ...candidate.route!, criteria } } : candidate) });
+    } catch (cause) {
+      if (controller.signal.aborted) return;
+      setPolishError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      if (polishRequest.current === controller) {
+        polishRequest.current = null;
+        setPolishing(false);
+      }
+    }
+  }
 
   function onNodesChange(changes: NodeChange<WorkflowCanvasNode>[]) {
     let next = draft;
@@ -291,10 +333,8 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false }: {
           next = removeWorkflowTask(next, change.id);
           if (selected === change.id) setSelected(null);
         } else if (fixedSystemData(change.id) && next.positions[change.id] !== undefined) {
-          // 拖入的系统环节可删除：移除坐标键即从画布撤下；未放置过的键删除时不产生写入。
-          const positions = { ...next.positions };
-          delete positions[change.id];
-          next = { ...next, positions };
+          // 拖入的系统环节可删除：移除坐标键和它的手动连线即从画布撤下；未放置过的键删除时不产生写入。
+          next = removeSystemNode(next, change.id);
           if (selected === change.id) setSelected(null);
         }
       }
@@ -334,7 +374,13 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false }: {
         cleaned.delete(change.id);
         return cleaned;
       });
-      const dependency = graph.edges.find((edge) => edge.id === change.id)?.dependency;
+      const edge = graph.edges.find((edge) => edge.id === change.id);
+      // 系统环节的手动连线：直接从草稿里撤掉这条记录。
+      if (edge?.systemLink) {
+        next = { ...next, systemLinks: (next.systemLinks ?? []).filter((link) => link !== edge.systemLink) };
+        continue;
+      }
+      const dependency = edge?.dependency;
       if (!dependency) continue;
       const { source, target } = dependency;
       next = {
@@ -397,12 +443,12 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false }: {
     if (selected === id) setSelected(null);
   }
 
-  // 拖入的系统环节可删除：移除坐标键即从画布撤下；未放置过的键删除时不产生写入。
-  function removeSystemNode(id: string) {
-    if (!fixedSystemData(id) || draft.positions[id] === undefined) return;
-    const positions = { ...draft.positions };
-    delete positions[id];
-    onChange({ ...draft, positions });
+  // 拖入的系统环节可删除：移除坐标键和手动连线即从画布撤下；未放置过的键删除时不产生写入。
+  function removePlacedSystemNode(id: string) {
+    if (!fixedSystemData(id)) return;
+    const next = removeSystemNode(draft, id);
+    if (next === draft) return;
+    onChange(next);
     if (selected === id) setSelected(null);
   }
 
@@ -497,7 +543,7 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false }: {
         <h3 className="mb-1 text-sm font-normal text-subtext">流程控制</h3>
         {[{ id: systemNodeIds.scope, title: "G1 · 研究范围确认" }, { id: systemNodeIds.delivery, title: "G4 · 交付确认" }].map(({ id, title }) => <button key={id} type="button" draggable title={`拖拽「${title}」到画布放置；点击查看说明`} onDragStart={dragSystem(id)} aria-pressed={selected === id} className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-start text-sm hover:bg-surface" onClick={() => selectSystem(id)}><ShieldCheck size={15} className="shrink-0 text-subtext" />{title}</button>)}
         <button type="button" disabled={!selectedTask || !!selectedTask.requiresApproval} title="先选择专家任务，再为它设置人工确认" className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-start text-sm hover:bg-surface disabled:opacity-50" onClick={addApproval}><ShieldCheck size={15} className="shrink-0 text-subtext" />任务后人工确认<Plus size={14} className="ms-auto shrink-0 text-subtext" /></button>
-        <Tooltip content="到这一步判断走哪边：默认由流程管控智能体按你写的标准选一条分支，也可以改成按上游结论或失败情况判断；向下连出的每条线是一条分支，可以起名" interactive className="w-full">
+        <Tooltip content="到这一步判断走哪边：由流程管控智能体按你写的标准选一条分支；向下连出的每条线是一条分支，可以起名" interactive className="w-full">
           <div draggable onDragStart={(event) => { event.dataTransfer.setData(ROUTE_MIME, "route"); event.dataTransfer.effectAllowed = "copy"; }} className="flex min-h-11 w-full cursor-grab items-center gap-2 rounded-md border border-transparent px-2 text-start hover:border-border hover:bg-surface active:cursor-grabbing">
             <Split size={15} className="shrink-0 text-subtext" aria-hidden="true" />
             <strong className="min-w-0 flex-1 truncate text-sm font-normal text-text">条件分流</strong>
@@ -525,12 +571,16 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false }: {
       <section aria-label="专家任务">
       <h3 className="mb-1 text-sm font-normal text-subtext">专家任务</h3>
       <div className="flex flex-col gap-1">
-        {agents.map((agent) => <Tooltip key={agent.id} content={agent.description || (agent.builtIn ? "内置专家" : `自定义 v${agent.version}`)} interactive className="w-full">
-          <div draggable onDragStart={(event) => { event.dataTransfer.setData(AGENT_MIME, agent.id); event.dataTransfer.effectAllowed = "copy"; }} className="flex min-h-11 w-full cursor-grab items-center gap-2 rounded-md border border-transparent px-2 text-start hover:border-border hover:bg-surface active:cursor-grabbing">
-            <GripVertical size={15} className="shrink-0 text-subtext" aria-hidden="true" />
-            <strong className="min-w-0 flex-1 truncate text-sm font-normal text-text">{agent.name}</strong>
-          </div>
-        </Tooltip>)}
+        {agents.map((agent) => {
+          // 内置专家沿用科研专家团面板里的头像；自定义专家没有头像，用通用图标。
+          const avatar = agentAvatarSrc(agent.id);
+          return <Tooltip key={agent.id} content={agent.description || (agent.builtIn ? "内置专家" : `自定义 v${agent.version}`)} interactive className="w-full">
+            <div draggable onDragStart={(event) => { event.dataTransfer.setData(AGENT_MIME, agent.id); event.dataTransfer.effectAllowed = "copy"; }} className="flex min-h-11 w-full cursor-grab items-center gap-2 rounded-md border border-transparent px-2 text-start hover:border-border hover:bg-surface active:cursor-grabbing">
+              {avatar ? <img src={avatar} alt="" className="size-6 shrink-0 rounded-full object-cover" /> : <Bot size={15} className="shrink-0 text-subtext" aria-hidden="true" />}
+              <strong className="min-w-0 flex-1 truncate text-sm font-normal text-text">{agent.name}</strong>
+            </div>
+          </Tooltip>;
+        })}
       </div>
       </section>
     </aside>
@@ -584,9 +634,11 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false }: {
       </ReactFlow>
       {dropActive && <div aria-hidden="true" className="pointer-events-none absolute inset-2 z-20 rounded-lg border-2 border-dashed border-primary/60 bg-primary/5" />}
       {edgeMenu && (() => {
-        const dependency = graph.edges.find((edge) => edge.id === edgeMenu.id)?.dependency;
+        const edge = graph.edges.find((edge) => edge.id === edgeMenu.id);
+        // 任务依赖线和系统环节的手动连线可以删；系统维护的约束线只解释不可删。
+        const editable = edge?.dependency || edge?.systemLink;
         return <div data-edge-menu role="menu" aria-label="连线操作" className="absolute z-30 min-w-40 rounded-md border border-border bg-background p-1 text-sm shadow-control-subtle" style={{ left: edgeMenu.x, top: edgeMenu.y }}>
-          {dependency
+          {editable
             ? <button type="button" role="menuitem" className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-start text-accent-red hover:bg-surface" onClick={() => { onEdgesChange([{ id: edgeMenu.id, type: "remove" }]); setEdgeMenu(null); }}><Trash2 size={14} />删除连线</button>
             : <p className="m-0 px-2 py-1.5 text-subtext">系统约束线，不可删除</p>}
         </div>;
@@ -605,68 +657,64 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false }: {
         <p className="m-0 leading-5 text-subtext">{selectedSystem.data.description}</p>
         {selectedSystem.data.gate && <p className="m-0 leading-5 text-subtext">在聊天里的确认卡片上批准或拒绝，可以写原因；批准只对当前这版计划或产物有效。</p>}
         {approvalTask && <><Button onClick={() => setSelected(approvalTask.id)}>查看任务 {approvalTask.id}</Button><Button onClick={() => { updateTask(approvalTask.id, { requiresApproval: false }); setSelected(approvalTask.id); }}>取消该任务的人工确认</Button></>}
-        {!selectedSystem.data.taskId && <p className="m-0 text-xs leading-4 text-subtext">系统环节的连线由系统自动维护，不用手动拖线。</p>}
-        {!selectedSystem.data.taskId && draft.positions[selectedSystem.id] !== undefined && <Button variant="danger" onClick={() => removeSystemNode(selectedSystem.id)}><Trash2 size={14} />从画布移除</Button>}
+        {!selectedSystem.data.taskId && <p className="m-0 text-xs leading-4 text-subtext">拖进画布时不带连线，需要就手动拖：{selectedSystem.id === systemNodeIds.scope ? "从它下方的圆点连到任务" : "从任务下方的圆点连到它"}。连线只表示画布上的先后，运行时该确认的环节不受影响。</p>}
+        {!selectedSystem.data.taskId && draft.positions[selectedSystem.id] !== undefined && <Button variant="danger" onClick={() => removePlacedSystemNode(selectedSystem.id)}><Trash2 size={14} />从画布移除</Button>}
         <p className="m-0 text-xs leading-5 text-subtext">{selectedSystem.data.label}。此处是草稿设计，不表示已批准或已交付。</p>
       </div> : selectedTask?.kind === "route" ? <div className="flex flex-col gap-3">
-        <div className="flex items-start justify-between gap-2"><div><h2 className="m-0 text-base font-normal">{selectedTask.brief || "条件分流"}</h2><p className="mb-0 mt-1 text-sm text-subtext">{agentRoute ? "运行到此处时由流程管控智能体判断，只放行其中一条分支" : "运行到此处时按固定规则判定，只放行其中一条分支"}</p></div><Button size="small" variant="danger" aria-label="删除分流节点" onClick={() => deleteTask(selectedTask.id)}><Trash2 size={14} /></Button></div>
+        <div className="flex items-start justify-between gap-2"><div><h2 className="m-0 text-base font-normal">{selectedTask.brief || "条件分流"}</h2><p className="mb-0 mt-1 text-sm text-subtext">运行到此处时由流程管控智能体判断，只放行其中一条分支</p></div><Button size="small" variant="danger" aria-label="删除分流节点" onClick={() => deleteTask(selectedTask.id)}><Trash2 size={14} /></Button></div>
         <label className="flex flex-col gap-1.5 text-sm">名称<input className="h-8 rounded-md border border-border bg-background px-2 text-sm text-text" value={selectedTask.brief} maxLength={120} onChange={(event) => updateTask(selectedTask.id, { brief: event.target.value })} /></label>
-        <label className="flex flex-col gap-1.5 text-sm">判断方式<select title="智能体判断：流程管控智能体读你勾选的材料，按你写的标准在命名分支里选一条。固定规则不花模型额度：读上游任务的结论，或看上游是否失败，恒为「成立 / 不成立」两条。" className="h-8 rounded-md border border-border bg-background px-2 text-sm text-text" value={selectedTask.route?.on ?? "verdict"} onChange={(event) => onChange(switchRouteMode(draft, selectedTask.id, event.target.value as WorkflowRoute["on"]))}>
-          <option value="agent">智能体判断（按你写的标准）</option>
-          <option value="verdict">固定规则：读上游任务的结论</option>
-          <option value="failure">固定规则：上游任务执行失败</option>
-        </select></label>
-        {agentRoute ? <>
-          <label className="flex flex-col gap-1.5 text-sm">判断标准<textarea title="用大白话写清楚看什么、怎么判。它会原样交给流程管控智能体，并写进你确认的研究范围；改了标准需要重新确认。" className="min-h-28 resize-y rounded-md border border-border bg-background p-2.5 text-sm text-text outline-none focus:border-text" placeholder={`例如：证据的方法和样本都达标走「${branches[0]?.label ?? "成立"}」；任何一项不达标走「${branches[1]?.label ?? "不成立"}」`} value={selectedTask.route?.criteria ?? ""} maxLength={24000} onChange={(event) => updateTask(selectedTask.id, { route: { ...selectedTask.route!, criteria: event.target.value } })} /></label>
-          <div className="flex flex-col gap-1.5 text-sm">
-            <span title="每条分支是画布上的一条出口，名字会显示在连线上；智能体只能从中选一条。">分支</span>
-            {branches.map((branch, index) => {
-              const taken = routeChildren.some((child) => child.routeBranch === branch.id);
-              return <div key={branch.id} className="flex flex-col gap-1.5 rounded-md border border-border p-2">
-                <div className="flex items-center gap-2">
-                  <span className="shrink-0 text-xs text-subtext">{index + 1}</span>
-                  <input aria-label={`分支 ${index + 1} 的名字`} className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-sm text-text" value={branch.label} maxLength={60} placeholder="给这条分支起个名字" onChange={(event) => updateRouteBranch(selectedTask.id, branch.id, { label: event.target.value })} />
-                  {branches.length > 2 && <Button size="small" variant="ghost" aria-label={`删除分支「${branch.label}」`} title={taken ? "这条分支上还有任务：先把它们改到别的分支" : "删掉这条分支"} disabled={taken} onClick={() => { const next = removeRouteBranch(draft, selectedTask.id, branch.id); if (next) onChange(next); }}><Trash2 size={14} /></Button>}
-                </div>
-                <input aria-label={`什么时候走「${branch.label}」`} title="什么情况下走这条分支；不写就只看整体判断标准。" className="h-8 w-full rounded-md border border-border bg-background px-2 text-sm text-text" placeholder="什么时候走这里（可以不填）" value={branch.when ?? ""} maxLength={2000} onChange={(event) => updateRouteBranch(selectedTask.id, branch.id, { when: event.target.value })} />
-              </div>;
-            })}
-            {branches.length < MAX_ROUTE_BRANCHES && <Button size="small" variant="ghost" className="self-start" onClick={() => onChange(addRouteBranch(draft, selectedTask.id) ?? draft)}><Plus size={14} />加一条分支</Button>}
-          </div>
-          <div className="flex flex-col gap-1.5 text-sm">
-            <span title="流程管控智能体判断时会读这些文件；默认全选，可以取消勾选。">判断时要看</span>
-            {depOutputs.length ? depOutputs.map((output) => <label key={output} className="flex min-h-8 items-center gap-2 rounded-md px-1 text-subtext hover:bg-surface">
-              <input type="checkbox" className="accent-primary" checked={selectedInputs.includes(output)} onChange={(event) => updateTask(selectedTask.id, { inputs: event.target.checked ? [...selectedInputs, output] : selectedInputs.filter((path) => path !== output) })} />
-              <span title={output} className="min-w-0 truncate font-mono text-xs">{output}</span>
-            </label>) : <span className="text-subtext">还没有直接前置任务：先连线，智能体才有材料可看。</span>}
-          </div>
-        </> : selectedTask.route?.on === "failure" ? <p className="m-0 text-xs leading-5 text-subtext">任一直接前置任务执行失败就走「成立」，全部正常走「不成立」；这种情况一定能判出来，不需要兜底。</p> : <>
-          <label className="flex flex-col gap-1.5 text-sm">读取哪个结论<select className="h-8 rounded-md border border-border bg-background px-2 text-sm text-text" value={selectedTask.route?.source ?? ""} onChange={(event) => updateTask(selectedTask.id, { route: { ...selectedTask.route!, source: event.target.value } })}>
-            <option value="">先选择前置任务的结论产物</option>
-            {gatedDepOutputs.map((output) => <option key={output} value={output}>{output}</option>)}
-          </select></label>
-          {!gatedDepOutputs.length && <p className="m-0 text-xs leading-4 text-subtext">还没有可选的结论：先连线一个开启了「结论把关」的任务。</p>}
-          <label className="flex flex-col gap-1.5 text-sm">结论为什么时走「成立」分支<select className="h-8 rounded-md border border-border bg-background px-2 text-sm text-text" value={selectedTask.route?.verdictIs ?? "pass"} onChange={(event) => updateTask(selectedTask.id, { route: { ...selectedTask.route!, verdictIs: event.target.value as "pass" | "blocked" } })}>
-            <option value="pass">结论为「通过」</option>
-            <option value="blocked">结论为「有问题」</option>
-          </select></label>
-        </>}
-        {agentRoute || selectedTask.route?.on === "verdict" ? <label className="flex flex-col gap-1.5 text-sm">{agentRoute ? "判断不了时怎么办" : "上游拿不到结论时走哪条"}<select title={agentRoute ? "智能体明确表示判断不了、或判断对话失败时怎么办：不选就停在这里等你，选了就按所选分支继续。" : "上游失败或被跳过时拿不到结论：不选就停在这里等你，选了就按所选分支继续。"} className="h-8 rounded-md border border-border bg-background px-2 text-sm text-text" value={selectedTask.route?.defaultBranch ?? ""} onChange={(event) => updateTask(selectedTask.id, { route: { ...selectedTask.route!, defaultBranch: event.target.value || undefined } })}>
-          <option value="">{agentRoute ? "停下来等我处理" : "停在分流节点等你处理"}</option>
-          {branches.map((branch) => <option key={branch.id} value={branch.id}>{agentRoute ? `直接走「${branch.label}」` : branch.id === ROUTE_THEN ? "直接走「成立」分支" : "直接走「不成立」分支"}</option>)}
-        </select></label> : null}
+        <div className="flex flex-col gap-1.5 text-sm">
+          <span className="flex items-center justify-between gap-2">
+            <span>判断标准</span>
+            <Button size="small" variant="ghost" title="让 AI 把判断标准写清楚；还没写时，按分支和前面的任务起草一版。结果填进下面的输入框，你可以再改。" disabled={polishing} onClick={() => void polishCriteria(selectedTask)}>{polishing ? <><Spinner />AI 正在润色…</> : <><Sparkles size={14} />AI 润色</>}</Button>
+          </span>
+          <textarea aria-label="判断标准" title="用大白话写清楚看什么、怎么判。它会原样交给流程管控智能体，并写进你确认的研究范围；改了标准需要重新确认。" className="min-h-28 resize-y rounded-md border border-border bg-background p-2.5 text-sm text-text outline-none focus:border-text" placeholder={`例如：证据的方法和样本都达标走「${branches[0]?.label ?? "成立"}」；任何一项不达标走「${branches[1]?.label ?? "不成立"}」`} value={selectedTask.route?.criteria ?? ""} maxLength={24000} disabled={polishing} onChange={(event) => updateTask(selectedTask.id, { route: { ...selectedTask.route!, criteria: event.target.value } })} />
+          {polishError && <p role="alert" className="m-0 text-xs leading-5 text-accent-red">{polishError}</p>}
+        </div>
+        <div className="flex flex-col gap-1.5 text-sm">
+          <span title="每条分支是画布上的一条出口，名字会显示在连线上；智能体只能从中选一条。">分支</span>
+          {branches.map((branch, index) => {
+            const taken = routeChildren.some((child) => child.routeBranch === branch.id);
+            return <div key={branch.id} className="flex flex-col gap-1.5 rounded-md border border-border p-2">
+              <div className="flex items-center gap-2">
+                <span className="shrink-0 text-xs text-subtext">{index + 1}</span>
+                <input aria-label={`分支 ${index + 1} 的名字`} className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-sm text-text" value={branch.label} maxLength={60} placeholder="给这条分支起个名字" onChange={(event) => updateRouteBranch(selectedTask.id, branch.id, { label: event.target.value })} />
+                {branches.length > 2 && <Button size="small" variant="ghost" aria-label={`删除分支「${branch.label}」`} title={taken ? "这条分支上还有任务：先把它们改到别的分支" : "删掉这条分支"} disabled={taken} onClick={() => { const next = removeRouteBranch(draft, selectedTask.id, branch.id); if (next) onChange(next); }}><Trash2 size={14} /></Button>}
+              </div>
+              <input aria-label={`什么时候走「${branch.label}」`} title="什么情况下走这条分支；不写就只看整体判断标准。" className="h-8 w-full rounded-md border border-border bg-background px-2 text-sm text-text" placeholder="什么时候走这里（可以不填）" value={branch.when ?? ""} maxLength={2000} onChange={(event) => updateRouteBranch(selectedTask.id, branch.id, { when: event.target.value })} />
+            </div>;
+          })}
+          {branches.length < MAX_ROUTE_BRANCHES && <Button size="small" variant="ghost" className="self-start" onClick={() => onChange(addRouteBranch(draft, selectedTask.id) ?? draft)}><Plus size={14} />加一条分支</Button>}
+        </div>
         <div className="flex flex-col gap-1.5 text-sm">
           <span title="每个后续任务标一条分支，每条分支都要有任务；运行时没走的分支显示「已跳过」，不算失败。">分支走向</span>
-          {routeChildren.length ? routeChildren.map((child) => <div key={child.id} className="flex items-center justify-between gap-2">
-            <span className="min-w-0 truncate">{(agentNames.get(child.role) ?? child.brief) || child.id}</span>
-            {agentRoute ? <select aria-label={`${(agentNames.get(child.role) ?? child.brief) || child.id}走哪条分支`} className="h-8 max-w-36 rounded-md border border-border bg-background px-2 text-xs text-text" value={child.routeBranch ?? ""} onChange={(event) => onChange({ ...draft, tasks: draft.tasks.map((task) => task.id === child.id ? { ...task, routeBranch: event.target.value || undefined } : task) })}>
-              <option value="" disabled>选一条分支</option>
-              {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.label}</option>)}
-            </select> :               <span className="flex shrink-0 gap-1">
-                {[["then", "成立"], ["else", "不成立"]].map(([value, name]) => <button key={value} type="button" aria-pressed={(child.routeBranch ?? "") === value} className={`rounded-md border px-2 py-0.5 text-xs ${(child.routeBranch ?? "") === value ? "border-primary bg-primary/10 text-primary" : "border-border text-subtext hover:bg-surface"}`} onClick={() => onChange({ ...draft, tasks: draft.tasks.map((task) => task.id === child.id ? { ...task, routeBranch: value as "then" | "else" } : task) })}>{name}</button>)}
-              </span>}
-          </div>) : <span className="text-subtext">还没有后续任务：从分流节点向下连出 {branches.length} 条线。</span>}
+          {routeChildren.length ? routeChildren.map((child) => {
+            const name = (agentNames.get(child.role) ?? child.brief) || child.id;
+            return <div key={child.id} className="flex items-center justify-between gap-2">
+              <span className="min-w-0 truncate">{name}</span>
+              <select aria-label={`${name}走哪条分支`} className="h-8 max-w-36 rounded-md border border-border bg-background px-2 text-xs text-text" value={child.routeBranch ?? ""} onChange={(event) => onChange({ ...draft, tasks: draft.tasks.map((task) => task.id === child.id ? { ...task, routeBranch: event.target.value || undefined } : task) })}>
+                <option value="" disabled>选一条分支</option>
+                {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.label}</option>)}
+              </select>
+            </div>;
+          }) : <span className="text-subtext">还没有后续任务：从分流节点向下连出 {branches.length} 条线。</span>}
         </div>
+        <details className="text-sm">
+          <summary className="cursor-pointer text-subtext">更多设置</summary>
+          <div className="mt-3 flex flex-col gap-3">
+            <div className="flex flex-col gap-1.5 text-sm">
+              <span title="流程管控智能体判断时会读这些文件；默认全选，可以取消勾选。">判断时要看</span>
+              {depOutputs.length ? depOutputs.map((output) => <label key={output} className="flex min-h-8 items-center gap-2 rounded-md px-1 text-subtext hover:bg-surface">
+                <input type="checkbox" className="accent-primary" checked={selectedInputs.includes(output)} onChange={(event) => updateTask(selectedTask.id, { inputs: event.target.checked ? [...selectedInputs, output] : selectedInputs.filter((path) => path !== output) })} />
+                <span title={output} className="min-w-0 truncate font-mono text-xs">{output}</span>
+              </label>) : <span className="text-subtext">还没有直接前置任务：先连线，智能体才有材料可看。</span>}
+            </div>
+            <label className="flex flex-col gap-1.5 text-sm">判断不了时怎么办<select title="智能体明确表示判断不了、或判断对话失败时怎么办：不选就停在这里等你，选了就按所选分支继续。" className="h-8 rounded-md border border-border bg-background px-2 text-sm text-text" value={selectedTask.route?.defaultBranch ?? ""} onChange={(event) => updateTask(selectedTask.id, { route: { ...selectedTask.route!, defaultBranch: event.target.value || undefined } })}>
+              <option value="">停下来等我处理</option>
+              {branches.map((branch) => <option key={branch.id} value={branch.id}>直接走「{branch.label}」</option>)}
+            </select></label>
+          </div>
+        </details>
       </div> : selectedTask?.kind === "experiment" ? <div className="flex flex-col gap-3">
         <div className="flex items-start justify-between gap-2"><div><h2 className="m-0 text-base font-normal">{selectedTask.brief || "实验节点"}</h2><p className="mb-0 mt-1 text-sm text-subtext">不用专家，系统直接运行实验</p></div><Button size="small" variant="danger" aria-label="删除实验节点" onClick={() => deleteTask(selectedTask.id)}><Trash2 size={14} /></Button></div>
         <label className="flex flex-col gap-1.5 text-sm">名称<input className="h-8 rounded-md border border-border bg-background px-2 text-sm text-text" value={selectedTask.brief} maxLength={120} onChange={(event) => updateTask(selectedTask.id, { brief: event.target.value })} /></label>

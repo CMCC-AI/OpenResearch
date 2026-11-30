@@ -202,6 +202,13 @@ export const RETIRED_NODE_KINDS = new Set(["foreach", "wait"]);
 export interface FlowPoint { x: number; y: number }
 export interface FlowViewport { x: number; y: number; zoom: number }
 
+/** 编辑画布上可手动连线的两个固定系统环节（G1/G4）；与 graph.ts 的 systemNodeIds 同值。 */
+export const SCOPE_GATE_ID = ":system:G1";
+export const DELIVERY_GATE_ID = ":system:G4";
+
+/** 系统环节与任务之间的手动连线：只在编辑画布上表达先后，不进入执行计划，也不参与批准。 */
+export interface WorkflowSystemLink { source: string; target: string }
+
 /** 草稿流程标记：literature 是旧数据兼容取值；提交时一律按自定义编排（workflow:null）处理。 */
 export type WorkflowIdentity = "literature" | "custom";
 
@@ -217,6 +224,8 @@ export interface WorkflowDraftInput {
   viewport?: FlowViewport | null;
   /** 阶段分组框；旧草稿没有此字段，读取时按空数组处理。 */
   frames?: WorkflowFrame[];
+  /** 拖入画布的 G1/G4 与任务之间的手动连线；旧草稿没有此字段，读取时按空数组处理。 */
+  systemLinks?: WorkflowSystemLink[];
 }
 
 export interface WorkflowDraft extends WorkflowDraftInput {
@@ -606,6 +615,18 @@ export function switchRouteMode(draft: WorkflowDraftInput, routeId: string, mode
   };
 }
 
+/**
+ * 打开草稿时把旧的固定规则分流统一转成智能体判断：两条分支按「成立 / 不成立」对应过去，
+ * 后续任务的走向保留；判断标准留空，由研究负责人重写（可点 AI 润色起草）。
+ */
+export function migrateFixedRoutes(draft: WorkflowDraftInput): WorkflowDraftInput {
+  let next = draft;
+  for (const task of draft.tasks) {
+    if (task.kind === "route" && task.route && task.route.on !== "agent") next = switchRouteMode(next, task.id, "agent");
+  }
+  return next;
+}
+
 export function addWorkflowFrame(draft: WorkflowDraftInput, frame: WorkflowFrame): WorkflowDraftInput {
   return { ...draft, frames: [...(draft.frames ?? []), frame] };
 }
@@ -665,13 +686,20 @@ export function removeWorkflowFrame(draft: WorkflowDraftInput, id: string): Work
   return { ...draft, frames: (draft.frames ?? []).filter((frame) => frame.id !== id) };
 }
 
+/** 任务被删、系统环节被撤下时，把连着它的手动连线一起清掉；没有命中的连线就原样返回。 */
+function withoutSystemLinks(draft: WorkflowDraftInput, touches: (link: WorkflowSystemLink) => boolean): WorkflowDraftInput {
+  const links = draft.systemLinks;
+  if (!links?.some(touches)) return draft;
+  return { ...draft, systemLinks: links.filter((link) => !touches(link)) };
+}
+
 export function removeWorkflowTask(draft: WorkflowDraftInput, id: string): WorkflowDraftInput {
   const positions = { ...draft.positions };
   delete positions[id];
   delete positions[`:system:G5:${id}`];
   const remaining = draft.tasks.filter((task) => task.id !== id);
   const isRoute = (taskId: string) => remaining.find((task) => task.id === taskId)?.kind === "route";
-  return {
+  return withoutSystemLinks({
     ...draft,
     // 删除分流节点后，原先指向它的分支标记一并失效。
     tasks: remaining.map((task) => ({
@@ -680,13 +708,42 @@ export function removeWorkflowTask(draft: WorkflowDraftInput, id: string): Workf
       routeBranch: task.dependsOn.some((dependency) => dependency !== id && isRoute(dependency)) ? task.routeBranch : undefined,
     })),
     positions,
-  };
+  }, (link) => link.source === id || link.target === id);
+}
+
+/** 把拖入画布的系统环节撤下：移除坐标键和它的手动连线；没放置过的键删除时不产生写入。 */
+export function removeSystemNode(draft: WorkflowDraftInput, id: string): WorkflowDraftInput {
+  if (draft.positions[id] === undefined) return draft;
+  const positions = { ...draft.positions };
+  delete positions[id];
+  return withoutSystemLinks({ ...draft, positions }, (link) => link.source === id || link.target === id);
+}
+
+const isFixedGate = (id: string) => id === SCOPE_GATE_ID || id === DELIVERY_GATE_ID;
+
+/**
+ * 系统环节与任务之间的连线：拖入画布的 G1 只能连向任务，任务只能连向 G4；其余系统环节
+ * （任务后的确认点等）的连线由系统维护。G1/G4 拖进来时不带线，这里按手动拖出的方向登记。
+ */
+function connectSystemLine(draft: WorkflowDraftInput, source: string, target: string): WorkflowDraftInput {
+  const forward = isFixedGate(source);
+  if (forward && isFixedGate(target)) throw new Error("G1 和 G4 之间要先放任务，再分别连线");
+  if (!forward && !isFixedGate(target)) throw new Error("这个环节的连线由系统自动维护，不用手动拖线");
+  const gate = forward ? source : target;
+  if (gate === DELIVERY_GATE_ID && forward) throw new Error("「G4 · 交付确认」在流程最后面，只能从任务连向它");
+  if (gate === SCOPE_GATE_ID && !forward) throw new Error("「G1 · 研究范围确认」在流程最前面，只能从它连向任务");
+  if (draft.positions[gate] === undefined) throw new Error("先把这个系统环节拖到画布上，再连线");
+  if (!draft.tasks.some((task) => task.id === (forward ? target : source))) throw new Error(forward ? "G1 只能连到任务" : "只能从任务连向 G4");
+  if ((draft.systemLinks ?? []).some((link) => link.source === source && link.target === target)) return draft;
+  return { ...draft, systemLinks: [...(draft.systemLinks ?? []), { source, target }] };
 }
 
 export function connectWorkflowTasks(draft: WorkflowDraftInput, source: string, target: string): WorkflowDraftInput {
   if (source === target) throw new Error("任务不能依赖自身");
   const sourceTask = draft.tasks.find((task) => task.id === source);
   const targetTask = draft.tasks.find((task) => task.id === target);
+  // 系统展示节点的 id 以冒号开头（合法任务 ID 不含冒号）：与它们相连的线单独登记，不进依赖。
+  if (source.startsWith(":system:") || target.startsWith(":system:")) return connectSystemLine(draft, source, target);
   if (!sourceTask || !targetTask) throw new Error("依赖任务不存在");
   if (targetTask.dependsOn.includes(source)) return draft;
   const reachesTarget = (id: string, visited = new Set<string>()): boolean => {
@@ -716,21 +773,23 @@ export function connectWorkflowTasks(draft: WorkflowDraftInput, source: string, 
   };
 }
 
-/** 拖动已有连线端点改接专家：先移除旧线再按新端点连线，换向（A→B 改为 B→A）不误报循环。 */
+/** 拖动已有连线端点改接：先移除旧线（任务依赖或系统环节的手动连线）再按新端点连线，换向（A→B 改为 B→A）不误报循环。 */
 export function reconnectWorkflowTasks(
   draft: WorkflowDraftInput,
   oldEdge: { source: string; target: string },
   nextSource: string,
   nextTarget: string,
 ): WorkflowDraftInput {
-  if (!draft.tasks.some((task) => task.id === oldEdge.source) || !draft.tasks.some((task) => task.id === oldEdge.target)) {
-    throw new Error("这条连线不再存在，请刷新后重试");
-  }
+  const oldLink = (draft.systemLinks ?? []).find((link) => link.source === oldEdge.source && link.target === oldEdge.target);
+  const oldDependency = draft.tasks.some((task) => task.id === oldEdge.target && task.dependsOn.includes(oldEdge.source));
+  if (!oldLink && !oldDependency) throw new Error("这条连线不再存在，请刷新后重试");
   if (oldEdge.source === nextSource && oldEdge.target === nextTarget) return draft;
-  const withoutOld: WorkflowDraftInput = {
-    ...draft,
-    tasks: draft.tasks.map((task) => task.id === oldEdge.target ? { ...task, dependsOn: task.dependsOn.filter((id) => id !== oldEdge.source) } : task),
-  };
+  const withoutOld: WorkflowDraftInput = oldLink
+    ? withoutSystemLinks(draft, (link) => link === oldLink)
+    : {
+      ...draft,
+      tasks: draft.tasks.map((task) => task.id === oldEdge.target ? { ...task, dependsOn: task.dependsOn.filter((id) => id !== oldEdge.source) } : task),
+    };
   return connectWorkflowTasks(withoutOld, nextSource, nextTarget);
 }
 

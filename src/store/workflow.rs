@@ -446,6 +446,7 @@ mod tests {
             )]),
             viewport: None,
             frames: Vec::new(),
+            system_links: Vec::new(),
         };
         let created = store
             .create_workflow_draft("project", input.clone())
@@ -506,6 +507,7 @@ mod tests {
             positions: std::collections::HashMap::new(),
             viewport: None,
             frames: Vec::new(),
+            system_links: Vec::new(),
         };
         let created = store.create_workflow_draft("project", input).unwrap();
         // 模拟旧版本存下的草稿：在已保存的文档里补上两种已下线节点的原始定义。
@@ -574,20 +576,39 @@ mod tests {
                 width: 640.0,
                 height: 480.0,
             }],
+            system_links: vec![crate::workflow::SystemLink {
+                source: ":system:G1".into(),
+                target: "search".into(),
+            }],
         };
         let created = store.create_workflow_draft("project", input).unwrap();
         drop(store);
         let store = Store::open_at(root.clone()).unwrap();
         let restored = store.workflow_draft_by_id(&created.id).unwrap().unwrap();
-        let frames = restored.input.frames;
+        let frames = restored.input.frames.clone();
         assert_eq!(frames.len(), 1);
         assert_eq!(frames[0].title, "检索阶段");
         assert_eq!(frames[0].width, 640.0);
-        // 旧草稿没有 frames 字段：读取按空数组处理，不受影响。
+        // 拖入画布的 G1/G4 手动连线随草稿保存，重开后原样读回。
+        assert_eq!(
+            restored.input.system_links,
+            vec![crate::workflow::SystemLink {
+                source: ":system:G1".into(),
+                target: "search".into(),
+            }]
+        );
+        // 旧草稿没有 frames / systemLinks 字段：读取按空处理，不受影响。
         let legacy: WorkflowDraftInput =
             serde_json::from_str(r#"{"name":"Legacy","workflow":"literature","tasks":[]}"#)
                 .unwrap();
         assert!(legacy.frames.is_empty());
+        assert!(legacy.system_links.is_empty());
+        // 没有手动连线时不写这个键，旧草稿保存后文档形状不变。
+        let mut without_links = restored.input.clone();
+        without_links.system_links = Vec::new();
+        assert!(!serde_json::to_string(&without_links)
+            .unwrap()
+            .contains("systemLinks"));
         drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -604,6 +625,7 @@ mod tests {
             positions: std::collections::HashMap::new(),
             viewport: None,
             frames: Vec::new(),
+            system_links: Vec::new(),
         };
         let created = store.create_workflow_draft("project", input).unwrap();
         assert_eq!(
@@ -631,6 +653,7 @@ mod tests {
             positions: std::collections::HashMap::new(),
             viewport: None,
             frames: Vec::new(),
+            system_links: Vec::new(),
         };
         let global = store
             .create_workflow_draft(GLOBAL_WORKFLOW_DRAFT_PROJECT, input.clone())
@@ -733,6 +756,7 @@ mod tests {
                     positions: std::collections::HashMap::new(),
                     viewport: None,
                     frames: Vec::new(),
+                    system_links: Vec::new(),
                 },
             )
             .unwrap();

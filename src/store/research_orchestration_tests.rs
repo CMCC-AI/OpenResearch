@@ -389,6 +389,7 @@ fn an_incomplete_route_is_saveable_as_a_draft_but_not_as_a_plan() {
         positions: std::collections::HashMap::new(),
         viewport: None,
         frames: Vec::new(),
+        system_links: Vec::new(),
     };
     // 画布自动保存允许草稿暂时不完整，否则刚拖入分流就会把编辑器卡在“保存失败”。
     crate::workflow::validate_draft(&draft).expect("草稿应可保存");

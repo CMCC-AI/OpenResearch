@@ -3508,6 +3508,7 @@ mod tests {
                     positions: std::collections::HashMap::new(),
                     viewport: None,
                     frames: Vec::new(),
+                    system_links: Vec::new(),
                 },
             )
             .unwrap()
@@ -3608,6 +3609,7 @@ mod tests {
             summary: String::new(),
             workflow: "custom".into(),
             frames: Vec::new(),
+            system_links: Vec::new(),
             tasks: vec![
                 spec("strategy", "as-literature-strategist", &[]),
                 spec("evidence", "as-paper-evidence-analyst", &["strategy"]),
@@ -3805,6 +3807,7 @@ mod tests {
                     positions: HashMap::new(),
                     viewport: None,
                     frames: Vec::new(),
+                    system_links: Vec::new(),
                 },
             )
             .unwrap();

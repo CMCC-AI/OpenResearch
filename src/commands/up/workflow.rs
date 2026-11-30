@@ -338,6 +338,31 @@ pub(super) async fn generate_workflow_draft(
     })))
 }
 
+/// 分流节点判断标准的 AI 润色：一次 headless 模型调用（最长 120s），只回一段文字；
+/// 分支、走向和落不落稿都留在编辑器里。客户端断开即取消，不让模型调用在后台白跑。
+pub(super) async fn polish_route_criteria(
+    Json(req): Json<local::route_criteria::PolishRequest>,
+) -> ApiResult {
+    let locale = if req.locale.trim().is_empty() {
+        "en".to_string()
+    } else {
+        req.locale.trim().to_string()
+    };
+    let req = local::route_criteria::PolishRequest { locale, ..req };
+    let cancel = CancellationToken::new();
+    let _cancel_guard = CancelOnDrop(cancel.clone());
+    let sink = local::harness::OneShotSink {
+        on_text: std::sync::Arc::new(|_| {}),
+        on_reasoning: None,
+        done_when: None,
+        cancel: Some(cancel.clone()),
+    };
+    let criteria = local::route_criteria::polish(&req, sink)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(json!({ "criteria": criteria })))
+}
+
 fn draft_intent(req: DraftGenerationRequest) -> std::result::Result<(String, String), ApiError> {
     let intent = req.intent.trim().to_string();
     if intent.is_empty() {
