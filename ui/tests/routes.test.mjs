@@ -37,6 +37,7 @@ function loadModule(filename, api = {}, remembered = null) {
       if (id === "../product/LandingPage") return { LandingPage: () => null };
       if (id === "../product/WorkspaceSettingsPage") return { WorkspaceSettingsPage: () => null };
       if (id === "../product/CapabilitiesPage") return { CapabilitiesPage: () => null };
+      if (id === "../product/DisciplinesPage") return { DisciplinesPage: () => null };
       if (id === "../product/DiscoverPage") return { DiscoverPage: () => null };
       if (id === "../product/LiteraturePage") return { LiteraturePage: () => null };
       if (id === "../product/FeaturedCases") return { CasesPage: () => null, CaseDetailPage: () => null };
@@ -67,6 +68,7 @@ test("real file routes distinguish task/new, task IDs, project index, and settin
   for (const [path, routeId] of [
     ["/", "/"],
     ["/capabilities", "/capabilities"],
+    ["/disciplines", "/disciplines"],
     ["/settings/account", "/settings/account"],
     ["/settings/quota", "/settings/quota"],
     ["/admin/quotas", "/admin/quotas"],

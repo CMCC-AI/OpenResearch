@@ -32,7 +32,7 @@ type AuthSessionValue = {
 };
 
 const AuthSessionContext = createContext<AuthSessionValue | null>(null);
-const protectedPrefixes = ["/settings", "/projects", "/discover", "/literature", "/capabilities", "/cases", "/admin"];
+const protectedPrefixes = ["/settings", "/projects", "/discover", "/literature", "/capabilities", "/disciplines", "/cases", "/admin"];
 
 export function AuthSessionProvider({
   runtime,
@@ -134,8 +134,8 @@ export function AuthSessionProvider({
     return <main className="app flex h-full items-center justify-center bg-background"><Spinner /></main>;
   if (protectedRoute && !user) return <Navigate to="/" replace />;
   const personalSettings = pathname === "/settings/account" || pathname === "/settings/quota";
-  if (user && !canAccessResearch && !personalSettings && protectedRoute && !pathname.startsWith("/cases") && !pathname.startsWith("/admin")) return <Navigate to="/cases" replace />;
-  const needsRuntime = privateResearch && user && !personalSettings && protectedRoute && !pathname.startsWith("/admin") && !pathname.startsWith("/cases") && !pathname.startsWith("/literature");
+  if (user && !canAccessResearch && !personalSettings && protectedRoute && !pathname.startsWith("/cases") && !pathname.startsWith("/disciplines") && !pathname.startsWith("/admin")) return <Navigate to="/cases" replace />;
+  const needsRuntime = privateResearch && user && !personalSettings && protectedRoute && !pathname.startsWith("/admin") && !pathname.startsWith("/cases") && !pathname.startsWith("/disciplines") && !pathname.startsWith("/literature");
   return <AuthSessionContext value={value}>{needsRuntime ? <PersonalResearchGate key={user.id} accountUrl={accountUrl}>{children}</PersonalResearchGate> : children}</AuthSessionContext>;
 }
 

@@ -57,7 +57,7 @@ const RuntimeContext = createContext<RuntimeInfo | null>(null);
 function LocalResearchEffects() {
   const { user, canAccessResearch, loading } = useAuthSession();
   const locale = useLocale();
-  const passivePage = useLocation({ select: (location) => { const path = stripAppBase(location.pathname); return path === "/cases" || path.startsWith("/cases/") || path === "/admin" || path.startsWith("/admin/") || path === "/settings/account" || path === "/settings/quota"; } });
+  const passivePage = useLocation({ select: (location) => { const path = stripAppBase(location.pathname); return path === "/cases" || path.startsWith("/cases/") || path === "/disciplines" || path.startsWith("/disciplines/") || path === "/admin" || path.startsWith("/admin/") || path === "/settings/account" || path === "/settings/quota"; } });
   useQuery({ ...reportLocaleQuery(locale), enabled: !passivePage && !loading && Boolean(user) && canAccessResearch });
   return !passivePage && !loading && user && canAccessResearch ? <QueryEvents /> : null;
 }

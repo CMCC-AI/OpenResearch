@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AdminRouteImport } from './routes/admin'
 import { Route as CapabilitiesRouteImport } from './routes/capabilities'
 import { Route as CasesRouteImport } from './routes/cases'
+import { Route as DisciplinesRouteImport } from './routes/disciplines'
 import { Route as DiscoverRouteImport } from './routes/discover'
 import { Route as LiteratureRouteImport } from './routes/literature'
 import { Route as ProjectsRouteImport } from './routes/projects'
@@ -54,6 +55,11 @@ const CapabilitiesRoute = CapabilitiesRouteImport.update({
 const CasesRoute = CasesRouteImport.update({
   id: '/cases',
   path: '/cases',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DisciplinesRoute = DisciplinesRouteImport.update({
+  id: '/disciplines',
+  path: '/disciplines',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DiscoverRoute = DiscoverRouteImport.update({
@@ -175,6 +181,7 @@ export interface FileRoutesByFullPath {
   '/admin': typeof AdminRouteWithChildren
   '/capabilities': typeof CapabilitiesRoute
   '/cases': typeof CasesRouteWithChildren
+  '/disciplines': typeof DisciplinesRoute
   '/discover': typeof DiscoverRoute
   '/literature': typeof LiteratureRoute
   '/projects': typeof ProjectsRouteWithChildren
@@ -201,6 +208,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/capabilities': typeof CapabilitiesRoute
+  '/disciplines': typeof DisciplinesRoute
   '/discover': typeof DiscoverRoute
   '/literature': typeof LiteratureRoute
   '/remote-launch': typeof RemoteLaunchRoute
@@ -228,6 +236,7 @@ export interface FileRoutesById {
   '/admin': typeof AdminRouteWithChildren
   '/capabilities': typeof CapabilitiesRoute
   '/cases': typeof CasesRouteWithChildren
+  '/disciplines': typeof DisciplinesRoute
   '/discover': typeof DiscoverRoute
   '/literature': typeof LiteratureRoute
   '/projects': typeof ProjectsRouteWithChildren
@@ -258,6 +267,7 @@ export interface FileRouteTypes {
     | '/admin'
     | '/capabilities'
     | '/cases'
+    | '/disciplines'
     | '/discover'
     | '/literature'
     | '/projects'
@@ -284,6 +294,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/capabilities'
+    | '/disciplines'
     | '/discover'
     | '/literature'
     | '/remote-launch'
@@ -310,6 +321,7 @@ export interface FileRouteTypes {
     | '/admin'
     | '/capabilities'
     | '/cases'
+    | '/disciplines'
     | '/discover'
     | '/literature'
     | '/projects'
@@ -339,6 +351,7 @@ export interface RootRouteChildren {
   AdminRoute: typeof AdminRouteWithChildren
   CapabilitiesRoute: typeof CapabilitiesRoute
   CasesRoute: typeof CasesRouteWithChildren
+  DisciplinesRoute: typeof DisciplinesRoute
   DiscoverRoute: typeof DiscoverRoute
   LiteratureRoute: typeof LiteratureRoute
   ProjectsRoute: typeof ProjectsRouteWithChildren
@@ -376,6 +389,13 @@ declare module '@tanstack/react-router' {
       path: '/cases'
       fullPath: '/cases'
       preLoaderRoute: typeof CasesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/disciplines': {
+      id: '/disciplines'
+      path: '/disciplines'
+      fullPath: '/disciplines'
+      preLoaderRoute: typeof DisciplinesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/discover': {
@@ -605,6 +625,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminRoute: AdminRouteWithChildren,
   CapabilitiesRoute: CapabilitiesRoute,
   CasesRoute: CasesRouteWithChildren,
+  DisciplinesRoute: DisciplinesRoute,
   DiscoverRoute: DiscoverRoute,
   LiteratureRoute: LiteratureRoute,
   ProjectsRoute: ProjectsRouteWithChildren,

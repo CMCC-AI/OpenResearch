@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" fill="none">
+  <defs>
+    <linearGradient id="bg-io" x1="0" y1="0" x2="960" y2="540" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#072838"/>
+      <stop offset="0.52" stop-color="#0C4A63"/>
+      <stop offset="1" stop-color="#0F6B88"/>
+    </linearGradient>
+    <radialGradient id="glow-io" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(520 250) rotate(-10) scale(340 210)">
+      <stop offset="0" stop-color="#2DD4BF" stop-opacity="0.34"/>
+      <stop offset="1" stop-color="#2DD4BF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="curve-io" x1="150" y1="390" x2="800" y2="135" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#38BDF8"/>
+      <stop offset="0.55" stop-color="#2DD4BF"/>
+      <stop offset="1" stop-color="#A7F3D0"/>
+    </linearGradient>
+    <linearGradient id="layer-io" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#BAE6FD" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#2DD4BF" stop-opacity="0.08"/>
+    </linearGradient>
+    <filter id="blur-io" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+  </defs>
+  <rect width="960" height="540" fill="url(#bg-io)"/>
+  <rect width="960" height="540" fill="url(#glow-io)"/>
+  <g stroke="#5EEAD4" stroke-opacity="0.16" stroke-width="1">
+    <path d="M100 130 H860 M100 200 H860 M100 270 H860 M100 340 H860 M100 410 H860"/>
+    <path d="M180 90 V450 M310 90 V450 M440 90 V450 M570 90 V450 M700 90 V450 M830 90 V450"/>
+  </g>
+  <g transform="translate(150 260)">
+    <polygon points="0,70 320,0 660,70 340,140" fill="url(#layer-io)" stroke="#5EEAD4" stroke-opacity="0.45" stroke-width="1.5"/>
+    <polygon points="0,120 320,50 660,120 340,190" fill="url(#layer-io)" stroke="#38BDF8" stroke-opacity="0.35" stroke-width="1.2"/>
+  </g>
+  <g>
+    <rect x="195" y="146" width="142" height="24" rx="12" fill="#38BDF8" fill-opacity="0.28" stroke="#7DD3FC" stroke-width="1.4"/>
+    <rect x="268" y="188" width="184" height="24" rx="12" fill="#2DD4BF" fill-opacity="0.3" stroke="#5EEAD4" stroke-width="1.4"/>
+    <rect x="412" y="230" width="166" height="24" rx="12" fill="#38BDF8" fill-opacity="0.28" stroke="#93C5FD" stroke-width="1.4"/>
+    <rect x="546" y="168" width="194" height="24" rx="12" fill="#5EEAD4" fill-opacity="0.28" stroke="#99F6E4" stroke-width="1.4"/>
+  </g>
+  <g filter="url(#blur-io)" opacity="0.7">
+    <path d="M160 392 C265 360, 315 268, 428 260 C535 252, 610 170, 785 138" stroke="url(#curve-io)" stroke-width="7" stroke-linecap="round"/>
+  </g>
+  <path d="M160 392 C265 360, 315 268, 428 260 C535 252, 610 170, 785 138" stroke="url(#curve-io)" stroke-width="3.5" stroke-linecap="round"/>
+  <g>
+    <circle cx="268" cy="322" r="24" fill="#38BDF8" fill-opacity="0.16" stroke="#7DD3FC" stroke-width="1.4"/>
+    <circle cx="268" cy="322" r="7" fill="#E0F2FE"/>
+    <circle cx="428" cy="260" r="30" fill="#2DD4BF" fill-opacity="0.18" stroke="#5EEAD4" stroke-width="1.6"/>
+    <circle cx="428" cy="260" r="9" fill="#CCFBF1"/>
+    <circle cx="624" cy="182" r="26" fill="#2DD4BF" fill-opacity="0.18" stroke="#99F6E4" stroke-width="1.5"/>
+    <circle cx="624" cy="182" r="8" fill="#ECFDF5"/>
+    <circle cx="785" cy="138" r="18" fill="#A7F3D0" fill-opacity="0.24" stroke="#ECFDF5" stroke-width="1.6"/>
+    <circle cx="785" cy="138" r="6" fill="#FFFFFF"/>
+  </g>
+</svg>
