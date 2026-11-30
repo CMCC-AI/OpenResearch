@@ -24,9 +24,11 @@ function loadModule(file, mocks) {
   return exports;
 }
 
+const workflowModelModule = loadModule("workflow/model.ts", {});
 const badgeModule = loadModule("product/UniversityBadge.tsx", {});
 const dataModule = loadModule("product/disciplinesData.ts", {
   "./UniversityBadge": badgeModule,
+  "../workflow/model": workflowModelModule,
 });
 
 test("disciplines catalog covers the 4 partner universities and 6 co-built platforms", () => {
@@ -68,13 +70,35 @@ test("filterDisciplinePlatforms filters by discipline, university, and keyword q
   }
 });
 
-test("DisciplinesPage renders all 4 universities, 6 platforms, and emblem disclaimer", () => {
+test("DisciplinesPage renders all 4 universities, 6 platforms, workflow shelf, and emblem disclaimer", () => {
   const icons = new Proxy({}, { get: () => () => null });
   const { DisciplinesPage } = loadModule("product/DisciplinesPage.tsx", {
     "@tanstack/react-router": {
       Link: ({ to, children, ...props }) => React.createElement("a", { href: to, ...props }, children),
+      useNavigate: () => () => {},
+    },
+    "@tanstack/react-query": {
+      useQuery: () => ({ data: [], isPending: false, error: null }),
     },
     "lucide-react": icons,
+    "../api": {
+      createWorkflow: async () => ({ id: "wf-1" }),
+      listWorkflows: async () => [],
+    },
+    "../components/ui": {
+      showAlert: () => {},
+    },
+    "../queries/client": {
+      queryClient: { invalidateQueries: () => {} },
+      workspaceKey: (...args) => args,
+    },
+    "../workflow/model": workflowModelModule,
+    "../workflow/pendingUse": {
+      stagePendingWorkflowUse: () => {},
+    },
+    "./AuthSession": {
+      useOptionalAuthSession: () => ({ canAccessResearch: true }),
+    },
     "./ProductNav": { PlatformFrame: ({ children }) => React.createElement("div", null, children) },
     "./UniversityBadge": badgeModule,
     "./disciplinesData": dataModule,
@@ -82,6 +106,10 @@ test("DisciplinesPage renders all 4 universities, 6 platforms, and emblem discla
   const html = renderToStaticMarkup(React.createElement(DisciplinesPage));
   assert.ok(html.includes("学科广场"));
   assert.ok(html.includes("高校平台"));
+  assert.ok(html.includes("工作流货架"));
+  assert.ok(html.includes("在 MobileSci 中使用"));
+  assert.ok(html.includes("获取流程后，在对话中补充您的研究目标与材料。"));
+  assert.ok(!html.includes("高校联动共建生态"));
   assert.ok(html.includes("校徽及标识以高校最终提供素材为准，当前为界面示意。"));
   for (const name of ["北京大学", "西安交通大学", "北京邮电大学", "东南大学"]) {
     assert.ok(html.includes(name), `missing university ${name}`);
@@ -89,6 +117,45 @@ test("DisciplinesPage renders all 4 universities, 6 platforms, and emblem discla
   for (const platform of dataModule.DISCIPLINE_PLATFORMS) {
     assert.ok(html.includes(platform.title), `missing platform ${platform.title}`);
   }
+  for (const workflow of dataModule.WORKFLOW_SHELF_ITEMS) {
+    assert.ok(html.includes(workflow.title), `missing workflow ${workflow.title}`);
+  }
+});
+
+test("WORKFLOW_SHELF_ITEMS covers categories, universities, valid DAGs, and filters cleanly", () => {
+  assert.equal(dataModule.WORKFLOW_SHELF_ITEMS.length, 6);
+  const categories = new Set(dataModule.WORKFLOW_SHELF_ITEMS.map((item) => item.category));
+  assert.deepEqual([...categories].sort(), ["文献与综述", "数据分析", "计算与仿真"].sort());
+  const universities = new Set(dataModule.WORKFLOW_SHELF_ITEMS.map((item) => item.universityId));
+  assert.deepEqual([...universities].sort(), ["bupt", "pku", "seu", "xjtu"].sort());
+
+  for (const item of dataModule.WORKFLOW_SHELF_ITEMS) {
+    const ids = new Set(item.tasks.map((task) => task.id));
+    assert.equal(ids.size, item.tasks.length, `duplicate task ids in ${item.id}`);
+    for (const task of item.tasks) {
+      assert.ok(task.role in dataModule.WORKFLOW_ROLE_LABELS, `unknown role ${task.role}`);
+      for (const dep of task.dependsOn) {
+        assert.ok(ids.has(dep), `missing dep ${dep} in ${item.id}`);
+      }
+    }
+    const draft = dataModule.toWorkflowDraftInput(item);
+    assert.equal(draft.name, item.title);
+    assert.equal(draft.workflow, "custom");
+    assert.equal(draft.tasks.length, item.tasks.length);
+    assert.equal(Object.keys(draft.positions).length, item.tasks.length);
+  }
+
+  assert.equal(
+    dataModule.filterWorkflowShelf(dataModule.WORKFLOW_SHELF_ITEMS, { category: "文献与综述" }).length,
+    1,
+  );
+  assert.equal(
+    dataModule.filterWorkflowShelf(dataModule.WORKFLOW_SHELF_ITEMS, { discipline: "具身智能" }).length,
+    1,
+  );
+  const redteam = dataModule.filterWorkflowShelf(dataModule.WORKFLOW_SHELF_ITEMS, { query: "红蓝" });
+  assert.equal(redteam.length, 1);
+  assert.equal(redteam[0].id, "xjtu-agent-redteam");
 });
 
 test("ProductSidebar renders the /disciplines navigation link regardless of personal research access", () => {

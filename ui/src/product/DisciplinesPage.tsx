@@ -1,16 +1,32 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowRight,
   ArrowUp,
   ArrowUpRight,
+  BookOpen,
+  Bookmark,
+  BookmarkCheck,
+  Bot,
   CheckCircle2,
+  Dna,
   ExternalLink,
+  FileInput,
   Search,
+  ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   X,
+  Zap,
 } from "lucide-react";
+import { createWorkflow, listWorkflows } from "../api";
+import { showAlert } from "../components/ui";
+import { queryClient, workspaceKey } from "../queries/client";
+import { type WorkflowDraft } from "../workflow/model";
+import { stagePendingWorkflowUse } from "../workflow/pendingUse";
+import { useOptionalAuthSession } from "./AuthSession";
 import { PlatformFrame } from "./ProductNav";
 import { UniversityBadge, type UniversityId } from "./UniversityBadge";
 import {
@@ -18,16 +34,34 @@ import {
   DISCIPLINE_PLATFORMS,
   HERO_CRYSTAL_COVER,
   UNIVERSITY_PARTNERS,
+  WORKFLOW_ROLE_LABELS,
+  WORKFLOW_SHELF_CATEGORIES,
+  WORKFLOW_SHELF_ITEMS,
   filterDisciplinePlatforms,
+  filterWorkflowShelf,
+  toWorkflowDraftInput,
   type CoBuildStatus,
   type DisciplineCategory,
   type DisciplinePlatform,
+  type WorkflowShelfCategory,
+  type WorkflowShelfIcon,
+  type WorkflowShelfItem,
 } from "./disciplinesData";
 
 type ModalState =
   | { kind: "platform"; platform: DisciplinePlatform }
+  | { kind: "workflow"; workflow: WorkflowShelfItem }
   | { kind: "cobuild" }
   | null;
+
+const WORKFLOW_ICON_MAP = {
+  dna: Dna,
+  sliders: SlidersHorizontal,
+  book: BookOpen,
+  bot: Bot,
+  zap: Zap,
+  shield: ShieldCheck,
+} as const satisfies Record<WorkflowShelfIcon, typeof Dna>;
 
 function statusBadgeClass(status: CoBuildStatus): string {
   switch (status) {
@@ -44,16 +78,71 @@ export function DisciplinesPage() {
   const mainRef = useRef<HTMLElement>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const modalHeadingId = useId();
+  const navigate = useNavigate();
+  const auth = useOptionalAuthSession();
+  const canAccessResearch = auth ? auth.canAccessResearch : true;
   const [searchInput, setSearchInput] = useState("");
   const [selectedDiscipline, setSelectedDiscipline] = useState<DisciplineCategory>("全部");
   const [selectedUniversity, setSelectedUniversity] = useState<UniversityId | "all">("all");
+  const [selectedWorkflowCategory, setSelectedWorkflowCategory] = useState<WorkflowShelfCategory>("全部方法");
+  const [savedDraftIds, setSavedDraftIds] = useState<Record<string, string>>({});
+  const [busyWorkflowId, setBusyWorkflowId] = useState<string | null>(null);
   const [modal, setModal] = useState<ModalState>(null);
+
+  const draftsQuery = useQuery({
+    queryKey: workspaceKey("workflowList"),
+    queryFn: ({ signal }) => listWorkflows(signal),
+    enabled: canAccessResearch,
+    retry: false,
+    staleTime: 30_000,
+  });
 
   const visiblePlatforms = filterDisciplinePlatforms(DISCIPLINE_PLATFORMS, {
     query: searchInput,
     discipline: selectedDiscipline,
     universityId: selectedUniversity,
   });
+
+  const visibleWorkflows = filterWorkflowShelf(WORKFLOW_SHELF_ITEMS, {
+    query: searchInput,
+    discipline: selectedDiscipline,
+    category: selectedWorkflowCategory,
+  });
+
+  const resolvedDraftId = (item: WorkflowShelfItem): string | undefined =>
+    savedDraftIds[item.id] ?? draftsQuery.data?.find((draft) => draft.name === item.title)?.id;
+
+  const ensureWorkflowDraft = async (item: WorkflowShelfItem): Promise<{ draftId: string; created: boolean } | null> => {
+    const existingId = resolvedDraftId(item);
+    if (existingId) return { draftId: existingId, created: false };
+    setBusyWorkflowId(item.id);
+    try {
+      const saved: WorkflowDraft = await createWorkflow(toWorkflowDraftInput(item), "");
+      setSavedDraftIds((prev) => ({ ...prev, [item.id]: saved.id }));
+      void queryClient.invalidateQueries({ queryKey: workspaceKey("workflowList") });
+      return { draftId: saved.id, created: true };
+    } catch (error) {
+      showAlert(error instanceof Error ? error.message : String(error), "error");
+      return null;
+    } finally {
+      setBusyWorkflowId(null);
+    }
+  };
+
+  const addToMyWorkflows = async (item: WorkflowShelfItem) => {
+    const result = await ensureWorkflowDraft(item);
+    if (result?.created) {
+      showAlert("已加入「我的工作流」", "success");
+    }
+  };
+
+  const useInConversation = async (item: WorkflowShelfItem) => {
+    const result = await ensureWorkflowDraft(item);
+    if (!result) return;
+    stagePendingWorkflowUse({ id: result.draftId, name: item.title });
+    setModal(null);
+    void navigate({ to: "/projects" });
+  };
 
   const scrollToSection = (sectionId: string) => {
     const container = mainRef.current;
@@ -106,6 +195,7 @@ export function DisciplinesPage() {
     setSearchInput("");
     setSelectedDiscipline("全部");
     setSelectedUniversity("all");
+    setSelectedWorkflowCategory("全部方法");
   };
 
   return (
@@ -141,7 +231,11 @@ export function DisciplinesPage() {
             <form
               onSubmit={(event) => {
                 event.preventDefault();
-                scrollToSection("discipline-platforms");
+                scrollToSection(
+                  visiblePlatforms.length > 0 || visibleWorkflows.length === 0
+                    ? "discipline-platforms"
+                    : "discipline-workflows",
+                );
               }}
               className="discipline-search-shell flex items-center gap-2 rounded-2xl p-1.5"
             >
@@ -150,8 +244,8 @@ export function DisciplinesPage() {
                 type="search"
                 value={searchInput}
                 onChange={(event) => setSearchInput(event.target.value)}
-                placeholder="搜索高校平台、合作院校或研究方向…"
-                aria-label="搜索高校平台"
+                placeholder="搜索高校平台、研究方向或工作流…"
+                aria-label="搜索高校平台或工作流"
                 className="min-w-0 flex-1 border-0 bg-transparent px-1 py-2 text-sm text-text placeholder:text-muted focus:border-0 focus:outline-none"
               />
               {searchInput && (
@@ -205,10 +299,10 @@ export function DisciplinesPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => scrollToSection("discipline-ecosystem")}
+                  onClick={() => scrollToSection("discipline-workflows")}
                   className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border-variant bg-background px-3 py-1.5 text-xs font-medium text-subtext transition-colors hover:border-primary hover:text-primary"
                 >
-                  <span>共建生态</span>
+                  <span>工作流货架</span>
                   <ArrowDown size={12} aria-hidden="true" />
                 </button>
               </div>
@@ -248,10 +342,10 @@ export function DisciplinesPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setModal({ kind: "cobuild" })}
+                  onClick={() => scrollToSection("discipline-workflows")}
                   className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-background/90 px-4 text-sm font-medium text-text transition-colors hover:border-primary hover:text-primary"
                 >
-                  <span>了解共建机制</span>
+                  <span>浏览工作流</span>
                 </button>
               </div>
             </div>
@@ -395,70 +489,168 @@ export function DisciplinesPage() {
             </p>
           </section>
 
-          <section id="discipline-ecosystem" aria-labelledby="discipline-ecosystem-title" className="scroll-mt-4">
-            <div className="mb-5">
-              <h2 id="discipline-ecosystem-title" className="product-page-section-title m-0 text-text">
-                高校联动共建生态
+          <section id="discipline-workflows" aria-labelledby="discipline-workflows-title" className="scroll-mt-4">
+            <div className="mb-3">
+              <h2 id="discipline-workflows-title" className="product-page-section-title m-0 text-text">
+                工作流货架
               </h2>
-              <p className="m-0 mt-1.5 max-w-3xl text-sm leading-relaxed text-subtext">
-                以真实科研课题与 3D 教学实验为抓手，联合北大、西交大、北邮、东南等高校将前沿算法、安全攻防与可信核验能力沉淀至 MobileSci 科研广场与“焕新社区”。
+              <p className="m-0 mt-1 text-sm text-subtext">
+                把各领域的方法，带回自己的研究。
               </p>
             </div>
 
-            <div className="grid grid-cols-2 gap-4 max-md:grid-cols-1">
-              {UNIVERSITY_PARTNERS.map((partner) => (
-                <article
-                  key={partner.universityId}
-                  className="flex flex-col gap-3 rounded-2xl border border-border-variant bg-background p-5 shadow-hairline"
+            <div className="mb-4 flex flex-wrap items-center gap-2.5">
+              <span className="inline-flex items-center rounded-full bg-primary px-3 py-1 text-xs font-medium text-background">
+                在 MobileSci 中使用
+              </span>
+              <span className="text-xs text-subtext">
+                高校与研究者发布的可复用流程，可查看方法结构，再加入自己的工作流。
+              </span>
+            </div>
+
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+              <div role="group" aria-label="按工作流方法分类筛选" className="flex flex-wrap items-center gap-2">
+                {WORKFLOW_SHELF_CATEGORIES.map((category) => {
+                  const active = selectedWorkflowCategory === category;
+                  return (
+                    <button
+                      key={category}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setSelectedWorkflowCategory(category)}
+                      className={`inline-flex cursor-pointer items-center rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                        active
+                          ? "border-primary bg-primary text-background"
+                          : "border-border-variant bg-background text-subtext hover:border-border hover:text-text"
+                      }`}
+                    >
+                      {category}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {canAccessResearch && (
+                <Link
+                  to="/workflows"
+                  className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-primary no-underline hover:underline"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <UniversityBadge universityId={partner.universityId} size={28} />
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <h3 className="m-0 text-base font-semibold text-text">
-                            {partner.universityName}
-                          </h3>
-                          <span className="text-xs font-medium text-muted">
-                            {partner.universityShort}
+                  <span>查看全部工作流</span>
+                  <ArrowRight size={13} aria-hidden="true" />
+                </Link>
+              )}
+            </div>
+
+            {visibleWorkflows.length === 0 ? (
+              <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border bg-background/70 px-6 py-12 text-center">
+                <p className="m-0 text-sm text-subtext">没有找到符合当前筛选条件的工作流。</p>
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="inline-flex h-8 cursor-pointer items-center rounded-lg border border-border bg-background px-3.5 text-xs font-medium text-text hover:border-primary hover:text-primary"
+                >
+                  重置筛选
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-3 gap-5 max-lg:grid-cols-2 max-sm:grid-cols-1">
+                {visibleWorkflows.map((item) => {
+                  const Icon = WORKFLOW_ICON_MAP[item.icon];
+                  const savedId = resolvedDraftId(item);
+                  const isBusy = busyWorkflowId === item.id;
+                  return (
+                    <article
+                      key={item.id}
+                      className="discipline-card flex h-full flex-col overflow-hidden rounded-2xl border border-border-variant bg-background shadow-hairline"
+                    >
+                      <div className={`discipline-wf-band discipline-wf-band--${item.tone} flex flex-col gap-3 border-b border-divider-faint px-4 py-3.5`}>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="discipline-wf-icon inline-flex h-7 w-7 items-center justify-center rounded-lg">
+                            <Icon size={15} aria-hidden="true" />
+                          </span>
+                          <span className="inline-flex items-center rounded-full border border-border-variant bg-background/85 px-2.5 py-0.5 text-xs font-medium text-subtext">
+                            {item.discipline}
                           </span>
                         </div>
-                        <p className="m-0 text-xs text-subtext">
-                          {partner.directions.join(" · ")}
-                        </p>
+
+                        <div className="flex items-center gap-1 text-xs" aria-label={`流程步骤：${item.steps.join(" → ")}`}>
+                          {item.steps.map((step, index) => (
+                            <div key={step} className="flex min-w-0 flex-1 items-center gap-1">
+                              <span className="discipline-wf-step min-w-0 flex-1 truncate rounded-md px-2 py-1 text-center font-medium">
+                                {step}
+                              </span>
+                              {index < item.steps.length - 1 && (
+                                <ArrowRight size={11} className="shrink-0 text-muted" aria-hidden="true" />
+                              )}
+                            </div>
+                          ))}
+                        </div>
                       </div>
-                    </div>
-                    <span
-                      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${statusBadgeClass(partner.status)}`}
-                    >
-                      {partner.status}
-                    </span>
-                  </div>
 
-                  <p className="m-0 text-sm leading-relaxed text-subtext">
-                    {partner.summary}
-                  </p>
+                      <div className="discipline-card-body flex flex-1 flex-col p-5">
+                        <h3 className="product-page-card-title m-0 text-text line-clamp-1">
+                          {item.title}
+                        </h3>
+                        <p className="m-0 mt-2 text-sm leading-relaxed text-subtext line-clamp-2">
+                          {item.description}
+                        </p>
+                        <div className="mt-4 flex items-center gap-2 pt-1">
+                          <UniversityBadge universityId={item.universityId} size={20} />
+                          <span className="text-sm font-medium text-text">{item.universityName}</span>
+                          <span className="text-xs text-muted">{item.universityShort}</span>
+                        </div>
+                        <div className="mt-2.5 flex items-center gap-1.5 text-xs text-muted">
+                          <FileInput size={13} className="shrink-0" aria-hidden="true" />
+                          <span className="truncate">{item.inputLabel}</span>
+                          <ArrowRight size={11} className="shrink-0" aria-hidden="true" />
+                          <span className="truncate">{item.outputLabel}</span>
+                        </div>
+                      </div>
 
-                  <footer className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-divider-faint pt-3">
-                    <span className="text-xs text-muted">
-                      {partner.ecosystemRole} · {partner.ecosystemProgress}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedDiscipline("全部");
-                        setSelectedUniversity(partner.universityId);
-                        scrollToSection("discipline-platforms");
-                      }}
-                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 text-xs font-medium text-primary hover:underline"
-                    >
-                      <span>查看该校平台</span>
-                      <ArrowRight size={13} aria-hidden="true" />
-                    </button>
-                  </footer>
-                </article>
-              ))}
-            </div>
+                      <footer className="discipline-card-footer mt-auto flex items-center justify-between gap-3 border-t border-divider-faint px-5 py-3.5">
+                        <button
+                          type="button"
+                          onClick={() => setModal({ kind: "workflow", workflow: item })}
+                          className="discipline-action-pill inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-xs font-medium"
+                        >
+                          <span>查看工作流</span>
+                          <ArrowRight size={13} aria-hidden="true" />
+                        </button>
+
+                        {canAccessResearch && (
+                          savedId ? (
+                            <Link
+                              to="/workflows"
+                              search={{ draftId: savedId }}
+                              aria-label={`在我的工作流中打开：${item.title}`}
+                              title="已加入我的工作流，点击编辑"
+                              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-accent-blue-border bg-accent-blue-subtle text-primary transition-colors hover:bg-primary hover:text-background"
+                            >
+                              <BookmarkCheck size={15} aria-hidden="true" />
+                            </Link>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              aria-label={`加入我的工作流：${item.title}`}
+                              title="加入我的工作流"
+                              onClick={() => void addToMyWorkflows(item)}
+                              className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border-variant bg-background text-subtext transition-colors hover:border-primary hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              <Bookmark size={15} aria-hidden="true" />
+                            </button>
+                          )
+                        )}
+                      </footer>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+
+            <p className="m-0 mt-4 text-xs text-muted">
+              获取流程后，在对话中补充您的研究目标与材料。
+            </p>
           </section>
 
           <section className="discipline-cta-banner flex flex-wrap items-center justify-between gap-4 rounded-2xl px-6 py-5">
@@ -584,6 +776,149 @@ export function DisciplinesPage() {
             </div>
           </>
         )}
+
+        {modal?.kind === "workflow" && (() => {
+          const item = modal.workflow;
+          const Icon = WORKFLOW_ICON_MAP[item.icon];
+          const savedId = resolvedDraftId(item);
+          const isBusy = busyWorkflowId === item.id;
+          return (
+            <>
+              <div className={`discipline-wf-band discipline-wf-band--${item.tone} flex shrink-0 items-center justify-between gap-3 border-b border-divider-faint px-6 py-4`}>
+                <div className="flex items-center gap-2.5">
+                  <span className="discipline-wf-icon inline-flex h-8 w-8 items-center justify-center rounded-lg">
+                    <Icon size={16} aria-hidden="true" />
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex items-center rounded-full border border-border-variant bg-background/85 px-2.5 py-0.5 text-xs font-medium text-text">
+                      {item.category}
+                    </span>
+                    <span className="inline-flex items-center rounded-full border border-border-variant bg-background/85 px-2.5 py-0.5 text-xs font-medium text-subtext">
+                      {item.discipline}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <UniversityBadge universityId={item.universityId} size={22} />
+                  <span className="text-sm font-medium text-text">{item.universityName}</span>
+                </div>
+              </div>
+
+              <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-6">
+                <div>
+                  <h1 id={modalHeadingId} className="m-0 text-xl font-semibold text-text">
+                    {item.title}
+                  </h1>
+                  <p className="m-0 mt-2 text-sm leading-relaxed text-subtext">
+                    {item.description}
+                  </p>
+                  <div className="mt-3 inline-flex items-center gap-2 rounded-full border border-border-variant bg-surface px-3 py-1 text-xs text-subtext">
+                    <FileInput size={13} aria-hidden="true" />
+                    <span>输入：{item.inputLabel}</span>
+                    <ArrowRight size={12} aria-hidden="true" />
+                    <span>输出：{item.outputLabel}</span>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-border-variant bg-surface p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="m-0 text-xs font-semibold text-text">方法结构</h2>
+                    <span className="text-xs text-muted">{item.tasks.length} 个协作步骤</span>
+                  </div>
+                  <ol className="m-0 mt-3 space-y-2.5 p-0 list-none">
+                    {item.tasks.map((task, index) => (
+                      <li
+                        key={task.id}
+                        className="flex items-start gap-3 rounded-lg border border-border-variant bg-background p-3"
+                      >
+                        <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary-subtle text-xs font-semibold text-primary">
+                          {index + 1}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-semibold text-text">
+                              {WORKFLOW_ROLE_LABELS[task.role] ?? task.role}
+                            </span>
+                            {task.requiresApproval && (
+                              <span className="inline-flex items-center rounded-full border border-border-variant bg-surface px-2 py-0.5 text-xs text-subtext">
+                                需人工确认
+                              </span>
+                            )}
+                            {task.gateDownstream && (
+                              <span className="inline-flex items-center rounded-full border border-accent-blue-border bg-accent-blue-subtle px-2 py-0.5 text-xs text-primary">
+                                结论把关
+                              </span>
+                            )}
+                          </div>
+                          <p className="m-0 mt-1 text-xs leading-relaxed text-subtext">
+                            {task.brief}
+                          </p>
+                          {task.outputs[0] && (
+                            <p className="m-0 mt-1 text-xs text-muted">
+                              产物：{task.outputs[0]}
+                            </p>
+                          )}
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+
+                {!canAccessResearch && (
+                  <p className="m-0 text-xs text-muted">
+                    当前账号未开通个人研究空间，暂无法加入或运行工作流。
+                  </p>
+                )}
+
+                <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
+                  {canAccessResearch && (
+                    <>
+                      {savedId ? (
+                        <Link
+                          to="/workflows"
+                          search={{ draftId: savedId }}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-background px-4 text-sm font-medium text-text no-underline transition-colors hover:border-primary hover:text-primary"
+                        >
+                          <BookmarkCheck size={14} aria-hidden="true" />
+                          <span>在工作流中编辑</span>
+                        </Link>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void addToMyWorkflows(item)}
+                          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-4 text-sm font-medium text-text transition-colors hover:border-primary hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <Bookmark size={14} aria-hidden="true" />
+                          <span>{isBusy ? "正在加入…" : "加入我的工作流"}</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void useInConversation(item)}
+                        className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-medium text-background transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <span>在对话中使用</span>
+                        <ArrowRight size={14} aria-hidden="true" />
+                      </button>
+                    </>
+                  )}
+                  <form method="dialog">
+                    <button
+                      type="submit"
+                      value="close"
+                      autoFocus
+                      className="inline-flex h-9 cursor-pointer items-center rounded-lg border border-border bg-background px-4 text-sm font-medium text-subtext transition-colors hover:border-primary hover:text-text"
+                    >
+                      关闭
+                    </button>
+                  </form>
+                </div>
+              </div>
+            </>
+          );
+        })()}
 
         {modal?.kind === "cobuild" && (
           <div className="flex flex-col gap-4 p-6">
