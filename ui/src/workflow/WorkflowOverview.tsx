@@ -123,7 +123,9 @@ export function WorkflowOverview({ nodes, edges, selected, currentIds, onSelect,
             {routes.trunks.map((trunk: OverviewTrunk) => {
               const group = trunkEdges.get(trunk.source) ?? [];
               const tone: Tone = group.some((edge) => edge.active) ? "active" : "quiet";
-              return <Wire key={trunk.source} path={trunk.path} tone={tone} dashed={group.length > 0 && group.every((edge) => edge.dashed)} animated={group.some((edge) => edge.animated)} />;
+              // 干线不参与流动动画：它通到最深的目标口为止，最深那段常常没有在走的目标，
+              // 虚线流过去就停在半空，看着像没画完。流动只放在终于目标的那几段上。
+              return <Wire key={trunk.source} path={trunk.path} tone={tone} dashed={group.length > 0 && group.every((edge) => edge.dashed)} animated={false} />;
             })}
             {routes.edges.map((edge: OverviewRoute) => {
               const link = byId.get(edge.id);

@@ -161,3 +161,28 @@ test("without a saved draft the pane still lists the plan's nodes in plan order 
   assert.deepEqual(seen[0].nodes.filter((entry) => !entry.id.startsWith(":system:")).map((entry) => entry.id), ["search", "route", "yes", "no", "human", "exp"], "没有画布坐标时同一层按计划顺序排");
   assert.equal(seen[0].nodes.find((entry) => entry.id === "yes").title, "证据写作专家");
 });
+
+test("the trunk stays solid and the flow animation only runs on wires that end at the running node", () => {
+  const { WorkflowOverview } = load("../src/workflow/WorkflowOverview.tsx", { "./overview": overview, "./WorkflowOverview.css": {} });
+  const items = [{ id: "a" }, { id: "b" }, { id: "c" }];
+  const links = [{ source: "a", target: "b" }, { source: "a", target: "c" }, { source: "b", target: "c" }];
+  const nodes = [
+    { id: "a", kind: "agent", title: "上游", state: "completed" },
+    { id: "b", kind: "agent", title: "旁支", state: "completed" },
+    { id: "c", kind: "agent", title: "在走", state: "running" },
+  ];
+  const edges = [
+    { source: "a", target: "b", dashed: false, active: true, animated: false },
+    { source: "a", target: "c", dashed: false, active: true, animated: true },
+    { source: "b", target: "c", dashed: false, active: true, animated: true },
+  ];
+  const markup = renderToStaticMarkup(React.createElement(WorkflowOverview, { nodes, edges, selected: null, currentIds: ["c"], onSelect() {} }));
+  const routes = (() => {
+    const layout = overview.layoutOverview(items, links, { width: 360, height: 600 });
+    return overview.routeOverview(layout, links);
+  })();
+  assert.equal(routes.trunks.length, 1, "样本里有一条跨行干线");
+  // 干线只是点亮；流动虚线只出现在终于在走节点的那几段，数出来正好是动画边的条数。
+  assert.equal(count(markup, "workflow-overview-flow"), edges.filter((edge) => edge.animated).length);
+  assert.equal(count(markup, 'class="stroke-primary "'), 2, "干线与直连线照旧点亮为实线");
+});
