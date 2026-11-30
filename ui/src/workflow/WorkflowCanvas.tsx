@@ -6,7 +6,7 @@ import { SwitchIndicator } from "../components/ui/Switch";
 import { addAgentTask, addExperimentTask, addHumanTask, addRouteBranch, addRouteTask, addWorkflowFrame, connectWorkflowTasks, isAgentRoute, reconnectWorkflowTasks, removeRouteBranch, removeWorkflowFrame, removeWorkflowTask, routeBranches, switchRouteMode, updateWorkflowFrame, MAX_REWORK, MAX_ROUTE_BRANCHES, ROUTE_THEN, type FlowPoint, type WorkflowBranch, type WorkflowRoute, type WorkflowAgent, type WorkflowDraftInput, type WorkflowFrame, type WorkflowTask } from "./model";
 import { approvalNodeId, buildWorkflowGraph, fixedSystemData, systemNodeIds } from "./graph";
 import type { SystemNode } from "./SystemNode";
-import { AGENT_MIME, EXPERIMENT_MIME, HUMAN_MIME, ROUTE_MIME, SYSTEM_MIME, routeConditionText } from "./canvasText";
+import { AGENT_MIME, EXPERIMENT_MIME, FRAME_MIME, HUMAN_MIME, ROUTE_MIME, SYSTEM_MIME, routeConditionText } from "./canvasText";
 import type { AgentNode, ExperimentNode, FrameNode, HumanNode, RouteNode, WorkflowCanvasNode } from "./canvasNodes";
 import { workflowNodeTypes } from "./canvasNodeTypes";
 
@@ -407,7 +407,7 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false }: {
   }
 
   function isLibraryDrag(event: DragEvent<HTMLDivElement>) {
-    return event.dataTransfer.types.includes(AGENT_MIME) || event.dataTransfer.types.includes(SYSTEM_MIME) || event.dataTransfer.types.includes(ROUTE_MIME) || event.dataTransfer.types.includes(HUMAN_MIME) || event.dataTransfer.types.includes(EXPERIMENT_MIME);
+    return event.dataTransfer.types.includes(AGENT_MIME) || event.dataTransfer.types.includes(SYSTEM_MIME) || event.dataTransfer.types.includes(ROUTE_MIME) || event.dataTransfer.types.includes(HUMAN_MIME) || event.dataTransfer.types.includes(EXPERIMENT_MIME) || event.dataTransfer.types.includes(FRAME_MIME);
   }
 
   function onDragOverCanvas(event: DragEvent<HTMLDivElement>) {
@@ -450,6 +450,11 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false }: {
       setSelected(added.tasks[added.tasks.length - 1].id);
       return;
     }
+    if (event.dataTransfer.getData(FRAME_MIME)) {
+      // 分组框默认 480×360，落点对准框中心。
+      addFrame(point);
+      return;
+    }
     const systemId = event.dataTransfer.getData(SYSTEM_MIME);
     if (!fixedSystemData(systemId)) return;
     // 系统环节“存在即渲染”：写入坐标键即放置，删除节点即移除。
@@ -457,15 +462,15 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false }: {
     setSelected(systemId);
   }
 
-  // 阶段分组通过按钮添加：放在当前视口中心，研究负责人再拖动调整范围。
-  function addFrame() {
-    const bounds = flowRef.current?.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
+  // 阶段分组可点击添加（落在当前视口中心），也可从节点库拖到画布落点放置。
+  function addFrame(at?: FlowPoint) {
+    const center = at ?? flowRef.current?.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
     const index = (draft.frames?.length ?? 0) + 1;
     const frame: WorkflowFrame = {
       id: `stage-${index}`,
       title: `阶段 ${index}`,
-      x: (bounds?.x ?? 0) - 240,
-      y: (bounds?.y ?? 0) - 180,
+      x: (center?.x ?? 0) - 240,
+      y: (center?.y ?? 0) - 180,
       width: 480,
       height: 360,
     };
@@ -486,7 +491,7 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false }: {
       <p className="mt-0 text-sm leading-5 text-subtext">把专家和系统环节拖进画布组合任务；点击条目查看说明。</p>
       <section aria-label="阶段分组" className="mb-4">
         <h3 className="mb-1 text-sm font-normal text-subtext">阶段分组</h3>
-        <button type="button" title="画布放不下时，用分组框把节点圈成几个阶段，只作展示，不影响执行" className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-start text-sm hover:bg-surface" onClick={addFrame}><Frame size={15} className="shrink-0 text-subtext" />添加阶段分组<Plus size={14} className="ms-auto shrink-0 text-subtext" /></button>
+        <button type="button" draggable title="拖到画布想圈的位置放置分组框；点击则加在当前视图中央。分组框只作展示，不影响执行" onDragStart={(event) => { event.dataTransfer.setData(FRAME_MIME, "frame"); event.dataTransfer.effectAllowed = "copy"; }} className="flex min-h-11 w-full cursor-grab items-center gap-2 rounded-md px-2 text-start text-sm hover:bg-surface active:cursor-grabbing" onClick={() => addFrame()}><Frame size={15} className="shrink-0 text-subtext" />添加阶段分组<Plus size={14} className="ms-auto shrink-0 text-subtext" /></button>
       </section>
       <section aria-label="流程控制" className="mb-4">
         <h3 className="mb-1 text-sm font-normal text-subtext">流程控制</h3>

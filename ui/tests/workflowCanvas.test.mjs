@@ -199,6 +199,28 @@ test("agent entries are drag sources; dropping on the canvas adds the dragged ag
   assert.ok(!h.render().some(node => typeof node.props.className === "string" && node.props.className.includes("border-dashed")), "落放后提示应消失");
 });
 
+test("stage group entries are drag sources; dropping on the canvas places the frame at the drop point", () => {
+  const h = harness(model.createBlankDraft());
+  const entry = h.render().find(node => node.props.draggable && JSON.stringify(node.props.children).includes("添加阶段分组"));
+  assert.ok(entry, "阶段分组条目应作为拖拽源渲染");
+  let transferred = null;
+  entry.props.onDragStart({ dataTransfer: { setData: (type, value) => { transferred = { type, value }; }, effectAllowed: "" } });
+  assert.deepEqual(transferred, { type: "application/x-orx-frame-node", value: "frame" });
+  const canvas = h.render().find(node => node.props.onDrop);
+  assert.ok(canvas, "画布容器应接受拖放");
+  const data = { types: ["application/x-orx-frame-node"], getData: type => (type === "application/x-orx-frame-node" ? "frame" : ""), dropEffect: "none" };
+  canvas.props.onDragOver({ dataTransfer: data, preventDefault() {} });
+  assert.ok(h.render().some(node => typeof node.props.className === "string" && node.props.className.includes("border-dashed")), "拖拽悬停时画布应显示落点提示");
+  // harness 无真实画布实例（screenToFlowPosition 不可用）：分组框中心回退对准原点，不因缺落点丢框。
+  canvas.props.onDrop({ dataTransfer: data, preventDefault() {}, clientX: 0, clientY: 0 });
+  assert.equal(h.draft().frames.length, 1);
+  assert.deepEqual(h.draft().frames[0], { id: "stage-1", title: "阶段 1", x: -240, y: -180, width: 480, height: 360 });
+  // 非节点库条目拖进画布不产生写入。
+  canvas.props.onDrop({ dataTransfer: { types: ["text/plain"], getData: () => "" }, preventDefault() {}, clientX: 0, clientY: 0 });
+  assert.equal(h.draft().frames.length, 1);
+  assert.ok(!h.render().some(node => typeof node.props.className === "string" && node.props.className.includes("border-dashed")), "落放后提示应消失");
+});
+
 test("placed system nodes render with their constraint edges; unplaced ones stay off", () => {
   const editor = { fixedChain: "never" };
   const agent = { id: "agent-solo", name: "Solo analyst", description: "", prompt: "", version: 1, builtIn: false, createdAt: 1, updatedAt: 1 };

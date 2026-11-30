@@ -5,8 +5,10 @@ import { routeBranches, type WorkflowTask } from "./model.ts";
 export const AGENT_MIME = "application/x-orx-agent";
 // 拖拽添加系统环节（G1/G4）时，携带系统节点 id。
 export const SYSTEM_MIME = "application/x-orx-system-node";
-// 拖拽添加条件分流节点时使用；阶段分组通过按钮添加，不需要拖拽 MIME。
+// 拖拽添加条件分流节点时使用。
 export const ROUTE_MIME = "application/x-orx-route-node";
+// 拖拽添加阶段分组框时使用。
+export const FRAME_MIME = "application/x-orx-frame-node";
 // 拖拽添加人工任务 / 实验节点时使用。
 export const HUMAN_MIME = "application/x-orx-human-node";
 export const EXPERIMENT_MIME = "application/x-orx-experiment-node";
