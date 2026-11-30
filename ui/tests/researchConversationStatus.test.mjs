@@ -16,7 +16,7 @@ test("an idle lead with dispatched experts keeps the research visibly in progres
   const value = study();
   const waiting = status(value);
   assert.equal(waiting.kind, "experts");
-  assert.match(waiting.label, /主理人正在等待专家结果/);
+  assert.match(waiting.label, /1 项任务处理中/);
   assert.match(waiting.placeholder, /可以补充要求或提出问题/);
   assert.equal(status(value, { busy: true }).kind, "working");
   // A live child overrides a delayed persisted task state; unrelated sessions do not.
@@ -43,7 +43,16 @@ test("completion requires accepted tasks and the current plan's result confirmat
   value.decisions = [decision("approved", 0)];
   assert.notEqual(status(value).kind, "complete");
   value.decisions.push(decision("approved"));
+  assert.notEqual(status(value).kind, "complete");
+  value.decisions.at(-1).scopeHash = "current";
+  value.deliverySnapshot = { scopeHash: "current" };
   assert.equal(status(value).kind, "complete");
+  value.evidenceReviewRequired = true;
+  assert.equal(status(value).kind, "attention");
+  value.evidenceReviewRequired = false;
+  value.plans[0].tasks[0].verdict = { status: "blocked", reasons: ["Review required"] };
+  assert.equal(status(value).kind, "attention");
+  value.plans[0].tasks[0].verdict = null;
   assert.equal(status(value, { busy: true }).kind, "working");
   assert.equal(status(value, { busySessions: new Set(["expert"]) }).kind, "experts");
   for (const runState of ["starting", "running", "unknown"]) {
@@ -59,6 +68,8 @@ test("routed proposal studies use G3 confirmation without implying experiment ex
   value.plans[0].workflow = "proposal";
   assert.notEqual(status(value).kind, "complete");
   value.decisions.push(decision("approved", 1, "G3"));
+  value.decisions.at(-1).scopeHash = "proposal";
+  value.deliverySnapshot = { scopeHash: "proposal" };
   assert.equal(status(value).kind, "complete");
 });
 
@@ -67,7 +78,13 @@ test("failed, stopped, unavailable, and unplanned studies never appear completed
   assert.equal(status(study([task("completed")], [decision("rejected")])).kind, "attention");
   assert.equal(status(study([])).kind, "idle");
   assert.match(status({ ...study(), status: "stopped" }).label, /已停止/);
-  assert.match(status(study(), { stopping: true }).label, /停止主理人的当前回复/);
+  assert.equal(status({ ...study(), status: "paused" }).kind, "paused");
+  assert.match(status({ ...study(), status: "paused" }).label, /已暂停/);
+  const blocked = { ...study(), status: "paused", modelBlock: { sessionId: "lead", model: "provider/a", createdAt: 1 } };
+  assert.equal(status(blocked).kind, "attention");
+  assert.match(status(blocked).label, /模型额度已用完/);
+  assert.doesNotMatch(status(blocked).label, /点击继续/);
+  assert.match(status(study(), { stopping: true }).label, /停止当前回复/);
   assert.equal(status(study([task("completed")], [decision("approved")]), { unavailable: true }).kind, "attention");
 });
 
@@ -81,7 +98,7 @@ test("the status is announced and offers progress navigation without a stop cont
   const props = { status: status(study()), onOpen() {} };
   const html = renderToStaticMarkup(React.createElement(exported.ResearchConversationStatus, props));
   assert.match(html, /role="status"/);
-  assert.match(html, /主理人正在等待专家结果/);
+  assert.match(html, /1 项任务处理中/);
   assert.match(html, /<button/);
   assert.doesNotMatch(html, /停止/);
   const nonInteractive = renderToStaticMarkup(React.createElement(exported.ResearchConversationStatus, { status: props.status }));

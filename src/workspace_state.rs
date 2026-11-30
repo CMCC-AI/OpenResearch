@@ -111,6 +111,7 @@ pub enum HomeView {
     Terminal,
     Research,
     Materials,
+    Workflow,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
@@ -266,6 +267,7 @@ fn valid_location(location: &str) -> bool {
     let valid_path = match parts.as_slice() {
         ["", "projects"] => true,
         ["", "projects", project, "skills"] => valid_id(project),
+        ["", "projects", project, "workflows"] => valid_id(project),
         ["", "projects", project, "tasks", task] => valid_id(project) && valid_id(task),
         ["", "projects", project, "settings", tab] => {
             valid_id(project)
@@ -340,6 +342,17 @@ mod tests {
     }
 
     #[test]
+    fn workflow_home_pane_round_trips() {
+        let value = json!({"kind":"home","view":"workflow"});
+        let pane: Pane = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(serde_json::to_value(pane).unwrap(), value);
+        assert!(valid_location(&format!(
+            "/projects/demo/tasks/parent?pane={}",
+            urlencoding::encode(&value.to_string())
+        )));
+    }
+
+    #[test]
     fn tree_viewport_is_optional_and_validated() {
         let mut value = json!({"version":1,"tasks":{"new":{
             "tabs":[],"active":null,"previewKey":null,"history":[],"expanded":{},
@@ -404,6 +417,7 @@ mod tests {
             urlencoding::encode(&pane.to_string())
         );
         assert!(valid_location(&location));
+        assert!(valid_location("/projects/demo/workflows"));
         assert!(valid_location("/projects/demo/settings/%67it"));
         assert!(valid_location(&format!(
             "/projects/demo/tasks/new?%70ane={}&",

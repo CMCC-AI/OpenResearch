@@ -143,6 +143,93 @@ function emitDataDirMove(ev: DataDirMoveEvent) {
   dataDirMoveListeners.forEach((fn) => fn(ev));
 }
 
+// AI 生成专家草稿的阶段事件：生成要等一两分钟，右侧过程清单按它推进，
+// 每个阶段都对应后端真实动作（整理清单 → 选引擎 → 模型撰写 → 校验草稿）。
+export interface AgentDraftProgressEvent {
+  /** 发起生成时的请求标识：只有匹配的标签页推进自己的清单。 */
+  requestId: string;
+  stage: "inventory" | "engine" | "writing" | "reviewing";
+}
+
+type AgentDraftProgressListener = (ev: AgentDraftProgressEvent) => void;
+const agentDraftProgressListeners = new Set<AgentDraftProgressListener>();
+
+export function onAgentDraftProgress(fn: AgentDraftProgressListener): () => void {
+  agentDraftProgressListeners.add(fn);
+  return () => {
+    agentDraftProgressListeners.delete(fn);
+  };
+}
+
+function emitAgentDraftProgress(ev: AgentDraftProgressEvent) {
+  agentDraftProgressListeners.forEach((fn) => fn(ev));
+}
+
+// AI 排流程的阶段事件：和 AI 建专家共用同一套阶段名，发起页按 requestId
+// 推进自己的生成状态条；生成中的正文另走 workflowDraft.delta。
+export interface WorkflowDraftProgressEvent {
+  requestId: string;
+  stage: "inventory" | "engine" | "writing" | "reviewing";
+}
+
+export type WorkflowDraftStage = WorkflowDraftProgressEvent["stage"];
+
+type WorkflowDraftProgressListener = (ev: WorkflowDraftProgressEvent) => void;
+const workflowDraftProgressListeners = new Set<WorkflowDraftProgressListener>();
+
+export function onWorkflowDraftProgress(fn: WorkflowDraftProgressListener): () => void {
+  workflowDraftProgressListeners.add(fn);
+  return () => {
+    workflowDraftProgressListeners.delete(fn);
+  };
+}
+
+function emitWorkflowDraftProgress(ev: WorkflowDraftProgressEvent) {
+  workflowDraftProgressListeners.forEach((fn) => fn(ev));
+}
+
+// 生成中的正文快照（累计到当前的全部文本）：前端据此增量解析已完成的节点，
+// 在画布上逐个铺开；事件按约 150ms 节流，只会带来最新快照。
+export interface WorkflowDraftDeltaEvent {
+  requestId: string;
+  text: string;
+}
+
+type WorkflowDraftDeltaListener = (ev: WorkflowDraftDeltaEvent) => void;
+const workflowDraftDeltaListeners = new Set<WorkflowDraftDeltaListener>();
+
+export function onWorkflowDraftDelta(fn: WorkflowDraftDeltaListener): () => void {
+  workflowDraftDeltaListeners.add(fn);
+  return () => {
+    workflowDraftDeltaListeners.delete(fn);
+  };
+}
+
+function emitWorkflowDraftDelta(ev: WorkflowDraftDeltaEvent) {
+  workflowDraftDeltaListeners.forEach((fn) => fn(ev));
+}
+
+// 生成中的思考尾段：模型先想很久才吐 JSON，画布把最新一小段思考显示在状态条下，
+// 让等待有可看的动静。只保留尾部，不做持久化；正文一开始后端就发空串清掉。
+export interface WorkflowDraftReasoningEvent {
+  requestId: string;
+  text: string;
+}
+
+type WorkflowDraftReasoningListener = (ev: WorkflowDraftReasoningEvent) => void;
+const workflowDraftReasoningListeners = new Set<WorkflowDraftReasoningListener>();
+
+export function onWorkflowDraftReasoning(fn: WorkflowDraftReasoningListener): () => void {
+  workflowDraftReasoningListeners.add(fn);
+  return () => {
+    workflowDraftReasoningListeners.delete(fn);
+  };
+}
+
+function emitWorkflowDraftReasoning(ev: WorkflowDraftReasoningEvent) {
+  workflowDraftReasoningListeners.forEach((fn) => fn(ev));
+}
+
 // Overleaf live-sync events fan out the same way: the .tex tab that opened the
 // channel is the one that reloads on a pull or shows the connection state.
 export type OverleafEvent =
@@ -393,6 +480,22 @@ export function useOrxEventStream(handlers: OrxEventHandlers) {
       es.addEventListener("datadir.move.error", (e) => {
         const d = parse<{ error: string }>(e as MessageEvent);
         if (d) emitDataDirMove({ type: "error", error: d.error });
+      });
+      es.addEventListener("agentDraft.progress", (e) => {
+        const d = parse<{ requestId?: string; stage?: string }>(e as MessageEvent);
+        if (d?.requestId && d.stage) emitAgentDraftProgress({ requestId: d.requestId, stage: d.stage as AgentDraftProgressEvent["stage"] });
+      });
+      es.addEventListener("workflowDraft.progress", (e) => {
+        const d = parse<{ requestId?: string; stage?: string }>(e as MessageEvent);
+        if (d?.requestId && d.stage) emitWorkflowDraftProgress({ requestId: d.requestId, stage: d.stage as WorkflowDraftProgressEvent["stage"] });
+      });
+      es.addEventListener("workflowDraft.delta", (e) => {
+        const d = parse<{ requestId?: string; text?: string }>(e as MessageEvent);
+        if (d?.requestId && typeof d.text === "string") emitWorkflowDraftDelta({ requestId: d.requestId, text: d.text });
+      });
+      es.addEventListener("workflowDraft.reasoning", (e) => {
+        const d = parse<{ requestId?: string; text?: string }>(e as MessageEvent);
+        if (d?.requestId && typeof d.text === "string") emitWorkflowDraftReasoning({ requestId: d.requestId, text: d.text });
       });
       es.addEventListener("update.status", (e) => {
         const d = parse<UpdateStatus>(e as MessageEvent);

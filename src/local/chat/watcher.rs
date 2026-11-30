@@ -605,6 +605,22 @@ async fn process_chat_spawns_guarded(
         })
         .await?;
     *checks = updated_checks;
+    // 重启恢复兜底：G2/G3 已批准但尚未运行的实验节点由每次对账循环异步补交，
+    // `compute::submit` 需要 async 执行，不能进上面的同步 stage。
+    let (store, study_ids) = spawn_store_stage(store, gate.clone(), |s| {
+        Ok(s.research_active_studies()?
+            .into_iter()
+            .map(|s| s.id.clone())
+            .collect::<Vec<_>>())
+    })
+    .await?;
+    for study_id in &study_ids {
+        if let Err(error) =
+            crate::commands::research_dispatch::submit_ready_experiment_tasks(study_id).await
+        {
+            eprintln!("orx up: experiment submit: {error}");
+        }
+    }
     let store =
         start_pending_chat_spawns(chat, store, data_dir_move_in_progress, gate.clone()).await?;
     let (mut store, running) = spawn_store_stage(store, gate.clone(), |s| {
@@ -780,6 +796,31 @@ async fn deliver_wake_up(
     Ok(store)
 }
 
+/// A model that ran out of quota cannot make progress on any expert. Pause the
+/// study (soft-returning running tasks to pending) and interrupt the bound
+/// sessions, mirroring the user-initiated pause handler. The block stays until
+/// the lead conversation switches models, which resumes the study.
+async fn process_model_blocked_studies(chat: &Arc<ChatHost>, store: Store) -> Result<()> {
+    for study in store.research_active_studies()? {
+        if study.model_block.is_none() {
+            continue;
+        }
+        let version = study.plans.last().map_or(0, |plan| plan.version);
+        let sessions = match store.research_pause(&study.id, version) {
+            Ok(sessions) => sessions,
+            // A plan revision raced this tick; the next one retries on it.
+            Err(error) => {
+                eprintln!("orx up: pause quota-blocked study {}: {error}", study.id);
+                continue;
+            }
+        };
+        for session in sessions.iter().chain(std::iter::once(&study.session_id)) {
+            let _ = chat.interrupt_by_user(session).await;
+        }
+    }
+    Ok(())
+}
+
 /// Resume explicitly subscribed agent sessions after a run finishes. Busy and
 /// draining sessions retain their durable wake-up until they become idle.
 pub async fn watch_runs(
@@ -836,6 +877,18 @@ pub async fn watch_runs(
         .await
         {
             eprintln!("orx up: spawn watcher: {err}");
+        }
+        let gate = data_dir_guard.clone();
+        let Ok(Ok(store)) = crate::local::blocking::run(move || {
+            let _gate = gate;
+            Store::open()
+        })
+        .await
+        else {
+            continue;
+        };
+        if let Err(err) = process_model_blocked_studies(&chat, store).await {
+            eprintln!("orx up: model block watcher: {err}");
         }
     }
 }

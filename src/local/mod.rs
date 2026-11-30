@@ -7,6 +7,7 @@
 //! Experiment and run identifiers resolve only when their records belong to a
 //! project registered in the local store.
 
+pub mod agent_draft;
 pub mod agent_lifecycle;
 pub mod agent_skills;
 pub mod autonomy;
@@ -18,6 +19,7 @@ pub mod claude;
 pub mod codex;
 pub mod datadir;
 pub mod demo;
+pub mod draft_support;
 pub mod experiments;
 pub mod files;
 pub mod git;
@@ -30,6 +32,7 @@ pub mod latex_templates;
 pub mod local_models;
 pub mod localrun;
 pub mod materials;
+pub mod mcp_registry;
 pub mod modal;
 pub mod model;
 pub mod native_chats;
@@ -51,6 +54,7 @@ pub mod ssh_identity;
 pub mod starter;
 pub mod storage;
 pub mod user_skills;
+pub mod workflow_draft;
 
 use crate::error::{anyhow, Result};
 use crate::store::{now_ms, Store, StoredRun};

@@ -1,0 +1,286 @@
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useQuery } from "@tanstack/react-query";
+import { ArrowLeft, Blocks, Bot, Plug, MessagesSquare, Trash2, Workflow } from "lucide-react";
+import { createWorkflow, deleteWorkflow, getWorkflow, listMcpServers, listWorkflowAgents, listWorkflowSkills, listWorkflows, saveWorkflow } from "../api";
+import { queryClient, workspaceKey } from "../queries/client";
+import { listProjectsQuery } from "../queries/projects";
+import { Button, showAlert, Spinner } from "../components/ui";
+import { AgentLibrary } from "./AgentLibrary";
+import { AiWorkflowPrompt } from "./AiWorkflowPrompt";
+import { SkillsLibrary } from "./SkillsLibrary";
+import { McpLibrary } from "./McpLibrary";
+import { WorkflowCanvas } from "./WorkflowCanvas";
+import { WorkflowLibrary } from "./WorkflowLibrary";
+import { WorkflowNameSlot } from "./nameSlot";
+import { createAutosave } from "./autosave";
+import { stagePendingWorkflowUse } from "./pendingUse";
+import { createBlankDraft, DEFAULT_WORKFLOW_NAME, generatedToDraftInput, migrateDraftLayout, validateWorkflowDraft, type WorkflowDraft, type WorkflowDraftInput } from "./model";
+import { stageWorkflowConversation } from "./conversation";
+import { useWorkflowDraftGeneration, WORKFLOW_DRAFT_STAGES } from "./useWorkflowDraftGeneration";
+
+function draftInput(draft: WorkflowDraft): WorkflowDraftInput {
+  return {
+    name: draft.name,
+    objective: "",
+    summary: "",
+    // 画布草稿一律按自定义编排提交；literature 只是旧数据的兼容取值。
+    workflow: "custom",
+    tasks: draft.tasks,
+    positions: draft.positions,
+    viewport: draft.viewport,
+    // 阶段分组只占画布空间；旧草稿没有 frames 字段，按空数组处理。
+    frames: draft.frames ?? [],
+  };
+}
+
+type SaveState = "idle" | "saving" | "saved" | "error";
+
+export function WorkflowStudio({ projectId, sessionId = null, onOpenSession, onOpenChats }: { projectId?: string; sessionId?: string | null; onOpenSession: (sessionId: string, projectId: string) => void; onOpenChats?: () => void }) {
+  // undefined=工作流库总览，null=新建，字符串=编辑库里这条；项目与全局共用同一个库。
+  const [draftId, setDraftId] = useState<string | null | undefined>(undefined);
+  if (draftId === undefined) return <WorkflowLibrary onEdit={(id) => setDraftId(id)} />;
+  return <WorkflowEditor key={draftId ?? "new"} projectId={projectId} sessionId={sessionId} draftId={draftId} onOpenSession={onOpenSession} onOpenChats={onOpenChats} onBack={() => setDraftId(undefined)} />;
+}
+
+function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, onOpenSession, onOpenChats, onBack }: {
+  projectId?: string;
+  sessionId?: string | null;
+  draftId: string | null;
+  onOpenSession: (sessionId: string, projectId: string) => void;
+  onOpenChats?: () => void;
+  onBack?: () => void;
+}) {
+  const [tab, setTab] = useState<"workflow" | "agents" | "skills" | "tools">("workflow");
+  const [id, setId] = useState<string | null>(initialDraftId);
+  const agentsQuery = useQuery({ queryKey: workspaceKey("workflowAgents"), queryFn: ({ signal }) => listWorkflowAgents(signal) });
+  const toolsQuery = useQuery({ queryKey: workspaceKey("mcpServers"), queryFn: ({ signal }) => listMcpServers(signal) });
+  const skillsQuery = useQuery({ queryKey: workspaceKey("workflowSkills"), queryFn: ({ signal }) => listWorkflowSkills(signal) });
+  const draftQuery = useQuery({
+    queryKey: workspaceKey("workflowDraft", id ?? "new"),
+    queryFn: ({ signal }) => getWorkflow(id as string, signal),
+    enabled: id !== null,
+  });
+  const libraryQuery = useQuery({ queryKey: workspaceKey("workflowList"), queryFn: ({ signal }) => listWorkflows(signal) });
+  // 项目列表常开：技能生效范围的绑定勾选在项目工作区内也要可用。
+  const projectsQuery = useQuery({ ...listProjectsQuery() });
+  // AI 生成稿整份换掉画布；生成算一次编辑，照常走自动保存。
+  const [draft, setDraft] = useState<WorkflowDraftInput>(() => createBlankDraft());
+  // 重挂载画布用：换掉整份流程后按新坐标重新自适应视野，而不是停在旧画布的缩放与位置。
+  const [canvasVersion, setCanvasVersion] = useState(0);
+  const [hydrated, setHydrated] = useState(id === null);
+  const [dirty, setDirty] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [errors, setErrors] = useState<string[]>([]);
+  const [saveState, setSaveState] = useState<SaveState>("idle");
+  const agents = agentsQuery.data ?? [];
+  const tools = toolsQuery.data ?? [];
+  const skills = skillsQuery.data ?? [];
+  const projects = projectsQuery.data ?? [];
+  // 改名输入框放在全局页头的「科研首页 / 工作流」后面：受控状态仍归编辑器，
+  // 槽位由 App 提供；单独渲染编辑器（槽位不存在）时留在工具栏里。
+  const nameSlot = useContext(WorkflowNameSlot);
+  const nameInput = <input aria-label="工作流名称" value={draft.name} maxLength={200} placeholder={DEFAULT_WORKFLOW_NAME} onChange={(event) => change({ ...draft, name: event.target.value })} className="h-8 w-56 min-w-0 max-w-full rounded-md border border-transparent bg-transparent px-1.5 text-sm font-medium text-text transition-colors hover:border-border focus:border-border focus:bg-background focus:outline-none" />
+
+  // AI 排流程：进度与流式节点挂在编排页上，切标签页也不会丢；生成期间画布只作预览，
+  // 不写回 canonical 草稿，也不触发自动保存。
+  const generation = useWorkflowDraftGeneration({
+    onGenerated: (generated) => applyGenerated(generated, true),
+    onError: (message) => showAlert(message, "error"),
+  });
+  const previewDraft = useMemo(
+    () => (generation.previewTasks.length > 0 ? generatedToDraftInput({ name: "", tasks: generation.previewTasks }) : null),
+    [generation.previewTasks],
+  );
+  const generationStage = WORKFLOW_DRAFT_STAGES.find((step) => step.key === generation.stage) ?? WORKFLOW_DRAFT_STAGES[0];
+
+  // 自动保存按最新渲染状态取值：定时器闭包里只留 ref，避免拿到旧草稿。
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  const saveStateRef = useRef(saveState);
+  saveStateRef.current = saveState;
+  const saverRef = useRef<ReturnType<typeof createAutosave> | null>(null);
+  const persistRef = useRef<(() => Promise<WorkflowDraft>) | undefined>(undefined);
+
+  useEffect(() => {
+    if (hydrated || draftQuery.isPending) return;
+    const saved = draftQuery.data;
+    if (!saved) return;
+    setDraft(migrateDraftLayout(draftInput(saved)));
+    setDirty(false);
+    setHydrated(true);
+  }, [draftQuery.data, draftQuery.isPending, hydrated]);
+
+  function invalidateLibrary() {
+    void queryClient.invalidateQueries({ queryKey: workspaceKey("workflowList") });
+    void queryClient.invalidateQueries({ queryKey: workspaceKey("workflowDraft") });
+  }
+
+  function change(next: WorkflowDraftInput) {
+    setDraft(next);
+    setDirty(true);
+    setErrors([]);
+    ensureSaver().schedule();
+  }
+
+  // 生成会整份替换画布：已有内容先让用户确认，名字只在空白画布或默认名下才跟随生成稿。
+  // 流式模式在开始生成前就确认过（旧节点要先退场），落稿时不再问第二遍。
+  function applyGenerated(generated: WorkflowDraftInput, confirmed = false): boolean {
+    if (!confirmed && draft.tasks.length > 0 && !window.confirm("生成后会替换画布上现有内容，继续？")) return false;
+    const keepName = draft.tasks.length > 0 && Boolean(draft.name.trim()) && draft.name !== DEFAULT_WORKFLOW_NAME;
+    setCanvasVersion((version) => version + 1);
+    change(keepName ? { ...generated, name: draft.name } : generated);
+    return true;
+  }
+
+  /** AI 排流程开始：确认替换放在生成之前，随后的节点逐个落到预览画布上。 */
+  function startGeneration(intent: string): boolean {
+    if (draft.tasks.length > 0 && !window.confirm("生成会替换画布上现有内容，继续？")) return false;
+    generation.start(intent);
+    return true;
+  }
+
+  async function persist(): Promise<WorkflowDraft> {
+    // 自动保存不卡命名：空名兜底为默认名；内容校验仍由「在对话中使用」提交时把关。
+    const input = draft.name.trim() ? draft : { ...draft, name: DEFAULT_WORKFLOW_NAME };
+    const saved = id ? await saveWorkflow(id, input) : await createWorkflow(input, projectId ?? "");
+    setId(saved.id);
+    setDraft(draftInput(saved));
+    setDirty(false);
+    invalidateLibrary();
+    return saved;
+  }
+  persistRef.current = persist;
+
+  // 卸载会清空 saverRef（StrictMode 也会走一遍），所以按需重建而不是只在渲染期初始化。
+  function ensureSaver() {
+    if (!saverRef.current) {
+      saverRef.current = createAutosave(async () => {
+        if (!dirtyRef.current) return;
+        setSaveState("saving");
+        try {
+          await persistRef.current?.();
+          setSaveState("saved");
+        } catch {
+          setSaveState("error");
+        }
+      });
+    }
+    return saverRef.current;
+  }
+
+  // 卸载或关闭页面前，把还没落盘的改动补发一次；fetch 不随组件卸载中断。
+  useEffect(() => {
+    const current = ensureSaver();
+    const onHide = () => { void current.dispose().catch(() => {}); };
+    window.addEventListener("pagehide", onHide);
+    return () => {
+      window.removeEventListener("pagehide", onHide);
+      void current.dispose().catch(() => {});
+      saverRef.current = null;
+    };
+  }, []);
+
+  async function remove() {
+    if (!window.confirm(`删除工作流「${draft.name}」？已登记的研究计划不受影响。`)) return;
+    // 先停掉防抖定时器：否则删除落库后自动保存会把这条草稿重新写回来。
+    saverRef.current?.cancel();
+    setBusy(true);
+    try {
+      await deleteWorkflow(id as string);
+      invalidateLibrary();
+      showAlert("工作流已删除", "success");
+      onBack?.();
+    } catch (error) {
+      showAlert(error instanceof Error ? error.message : String(error), "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function back() {
+    setBusy(true);
+    try {
+      await saverRef.current?.flush();
+      if (saveStateRef.current === "error") {
+        showAlert("自动保存失败，请检查网络后重试", "error");
+        return;
+      }
+      onBack?.();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submit() {
+    const validation = validateWorkflowDraft(draft, agents);
+    if (validation.length) {
+      setErrors(validation);
+      return;
+    }
+    setBusy(true);
+    setErrors([]);
+    try {
+      saverRef.current?.cancel();
+      const saved = await persist();
+      if (projectId && sessionId) {
+        // 已有会话沿用文本预填；换绑由服务端的绑定锁定规则约束。
+        stageWorkflowConversation(projectId, sessionId, saved);
+        onOpenSession(sessionId, projectId);
+      } else if (projectId) {
+        // 新会话在对话页以工作流模式开始：记待用标记，首条消息发送时绑定并锁定。
+        stagePendingWorkflowUse(saved);
+        onOpenSession("new", projectId);
+      } else {
+        // 全局工作流：还不知道用哪个项目，先记待用标记，回主对话页选择。
+        stagePendingWorkflowUse(saved);
+        onOpenChats?.();
+      }
+    } catch (error) {
+      showAlert(error instanceof Error ? error.message : String(error), "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <>
+    <div className="flex h-full min-h-0 flex-col bg-background">
+      <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-4 py-2">
+        <div className="flex items-center gap-1" role="group" aria-label="工作流资源">
+          {onBack && <Button variant="ghost" disabled={busy} onClick={() => void back()}><ArrowLeft size={15} />返回工作流库</Button>}
+          {/* 入口只属于编排页，排在资源标签页之前；切到其他标签页时不占位。 */}
+          {tab === "workflow" && <AiWorkflowPrompt disabled={!hydrated} onGenerate={startGeneration} />}
+          <Button variant="ghost" active={tab === "agents"} aria-pressed={tab === "agents"} onClick={() => setTab("agents")}><Bot size={15} />Agents <span className="text-xs text-subtext">{agents.length}</span></Button>
+          <Button variant="ghost" active={tab === "skills"} aria-pressed={tab === "skills"} onClick={() => setTab("skills")}><Blocks size={15} />Skills <span className="text-xs text-subtext">{skills.length}</span></Button>
+          <Button variant="ghost" active={tab === "tools"} aria-pressed={tab === "tools"} onClick={() => setTab("tools")}><Plug size={15} />MCP <span className="text-xs text-subtext">{tools.length}</span></Button>
+          <Button variant="ghost" active={tab === "workflow"} aria-pressed={tab === "workflow"} onClick={() => setTab("workflow")}><Workflow size={15} />工作流</Button>
+        </div>
+        {tab === "workflow" && <>
+          {!nameSlot && nameInput}
+          <div className="ms-auto flex flex-wrap items-center gap-2">
+            {id && <Button variant="ghost" disabled={busy} onClick={() => void remove()}><Trash2 size={14} />删除</Button>}
+            <span role="status" className="text-xs text-subtext">{saveState === "saving" ? "保存中…" : saveState === "error" ? "保存失败" : saveState === "saved" ? "已自动保存" : ""}</span>
+            {saveState === "error" && <Button variant="ghost" onClick={() => void saverRef.current?.flush()}>重试</Button>}
+            <Button variant="primary" disabled={busy || agentsQuery.isPending} onClick={() => void submit()}>{busy ? <Spinner /> : <MessagesSquare size={14} />}在对话中使用</Button>
+          </div>
+        </>}
+      </header>
+      {agentsQuery.isPending || toolsQuery.isPending || skillsQuery.isPending || !hydrated ? <div role="status" className="flex flex-1 items-center justify-center gap-2 text-sm text-subtext"><Spinner />正在加载工作流资源…</div> : agentsQuery.error || toolsQuery.error || skillsQuery.error || draftQuery.error ? <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-sm text-accent-red"><p>{(agentsQuery.error ?? toolsQuery.error ?? skillsQuery.error ?? draftQuery.error) instanceof Error ? String((agentsQuery.error ?? toolsQuery.error ?? skillsQuery.error ?? draftQuery.error) as Error) : "资源读取失败"}</p><Button onClick={() => { void agentsQuery.refetch(); void toolsQuery.refetch(); void skillsQuery.refetch(); void draftQuery.refetch(); void libraryQuery.refetch(); }}>重试</Button></div> : tab === "agents" ? <AgentLibrary agents={agents} mcpServers={tools} userSkills={skills.filter((skill) => skill.source === "user")} onChanged={() => agentsQuery.refetch()} /> : tab === "skills" ? <SkillsLibrary skills={skills} agents={agents} projects={projects} projectId={projectId} sessionId={sessionId} onOpenSession={onOpenSession} onOpenChats={onOpenChats} onChanged={() => skillsQuery.refetch()} /> : tab === "tools" ? <McpLibrary /> : <div className="relative flex min-h-0 flex-1 flex-col">
+        {errors.length > 0 && <div role="alert" className="shrink-0 border-b border-accent-red bg-background px-4 py-2 text-sm text-accent-red"><strong>还不能使用，先改这几处：</strong><ul className="mb-0 mt-1 max-h-40 overflow-y-auto ps-5">{errors.slice(0, 8).map((error, index) => <li key={`${index}-${error}`}>{error}</li>)}</ul>{errors.length > 8 && <p className="mb-0 mt-1">还有 {errors.length - 8} 处没列出。</p>}</div>}
+        <WorkflowCanvas key={canvasVersion} draft={previewDraft ?? draft} agents={agents} onChange={previewDraft ? () => {} : change} preview={Boolean(previewDraft)} />
+        {generation.running && <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex flex-col items-center gap-1 px-4">
+          <div role="status" aria-label="正在编排流程" className="pointer-events-auto flex flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-full border border-border bg-background px-4 py-2 text-sm shadow-dropdown">
+            <span className="flex items-center gap-2"><Spinner />{generationStage.label}</span>
+            <span className="text-xs text-subtext">已等待 {generation.elapsed} 秒</span>
+            {generation.previewTasks.length > 0 && <span className="text-xs text-subtext">已生成 {generation.previewTasks.length} 个节点</span>}
+            <Button size="small" variant="ghost" onClick={generation.stop}>停止生成</Button>
+          </div>
+          {generation.thinking && <div className="flex max-w-[min(36rem,80vw)] justify-end overflow-hidden rounded-full border border-border bg-background/90 px-3 py-1 shadow-sm">
+            <span aria-hidden="true" className="whitespace-nowrap text-xs text-subtext">{generation.thinking}</span>
+          </div>}
+        </div>}
+      </div>}
+      {nameSlot && createPortal(<><span aria-hidden="true" className="shrink-0">/</span>{nameInput}</>, nameSlot)}
+    </div>
+  </>;
+}

@@ -32,7 +32,7 @@ type AuthSessionValue = {
 };
 
 const AuthSessionContext = createContext<AuthSessionValue | null>(null);
-const protectedPrefixes = ["/settings", "/projects", "/discover", "/literature", "/capabilities", "/disciplines", "/cases", "/admin"];
+const protectedPrefixes = ["/settings", "/projects", "/workflows", "/discover", "/literature", "/capabilities", "/disciplines", "/cases", "/admin"];
 
 export function AuthSessionProvider({
   runtime,

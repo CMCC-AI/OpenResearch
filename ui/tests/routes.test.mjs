@@ -49,6 +49,8 @@ function loadModule(filename, api = {}, remembered = null) {
       if (id === "../product/AdminTokenQuotasPage") return { AdminTokenQuotasPage: () => null };
       if (id === "../product/PersonalSettingsPage") return { PersonalSettingsPage: () => null };
       if (id === "../product/ManageCasesPage") return { ManageCasesPage: () => null };
+      if (id === "../product/ProductNav") return { PlatformFrame: () => null };
+      if (id === "../workflow/WorkflowStudio") return { WorkflowStudio: () => null };
       if (id.startsWith("./routes/")) return load(new URL(`${id}.tsx`, url));
       throw new Error(`Unexpected dependency: ${id}`);
     }, exports);
@@ -74,6 +76,8 @@ test("real file routes distinguish task/new, task IDs, project index, and settin
     ["/admin/quotas", "/admin/quotas"],
     ["/discover", "/discover"],
     ["/literature", "/literature"],
+    ["/workflows", "/workflows"],
+    ["/projects/p/workflows", "/projects/$projectId/workflows"],
     ["/projects", "/projects/"],
     ["/projects/p", "/projects/$projectId/"],
     ["/projects/p/tasks/old", "/projects/$projectId/tasks/$sessionId"],
@@ -100,6 +104,19 @@ test("retired new-task bookmarks redirect to the unified home with their project
       assert.equal(routing.isRedirect(error), true);
       assert.equal(error.options.to, "/projects");
       assert.deepEqual(error.options.search, { project: projectId });
+      assert.equal(error.options.replace, true);
+      return true;
+    });
+  }
+});
+
+test("retired deliverables bookmarks redirect to the project conversation", () => {
+  const { Route } = loadModule("routes/projects.$projectId.deliverables.tsx");
+  for (const projectId of ["p", "研究 空间"]) {
+    assert.throws(() => Route.options.beforeLoad({ params: { projectId } }), (error) => {
+      assert.equal(routing.isRedirect(error), true);
+      assert.equal(error.options.to, "/projects/$projectId");
+      assert.deepEqual(error.options.params, { projectId });
       assert.equal(error.options.replace, true);
       return true;
     });

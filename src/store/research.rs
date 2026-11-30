@@ -1,13 +1,13 @@
 //! Durable research orchestration. One versioned aggregate is updated under a
 //! SQLite write transaction; native chats, experiments and runs remain canonical.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{now_ms, Store, StoredRun};
+use super::{now_ms, Store, StoredChatMessage, StoredRun};
 use crate::error::{anyhow, Result};
 
 mod archive_retention;
@@ -45,6 +45,223 @@ pub struct TaskSpec {
     pub outputs: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub force_rerun: bool,
+    /// 声明要读取的上游产物路径；派发时注入子会话提示词并核对哈希。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<String>,
+    /// 完成后需用户在人工确认页批准（G5:{任务id}）才放行下游。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub requires_approval: bool,
+    /// 结论把关：完成时读取 `<首个产物>.verdict.json`，结论为阻塞时拦截下游派发。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gate_downstream: bool,
+    /// 结论为阻塞时自动带意见返工上游的轮数上限（0–3）。
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub max_rework: u32,
+    /// 节点类型：空或 "agent" 为专家任务；"route" 为条件分流节点（引擎求值，不派发专家会话）。
+    /// 空值兼容旧计划，不参与 plan_scope 哈希，已批准计划的哈希保持不变。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub kind: String,
+    /// kind = "route" 时的条件定义；专家任务必须留空。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<RouteSpec>,
+    /// 分流节点直接下游的分支标记："then"（条件成立）或 "else"（不成立）。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub route_branch: String,
+    /// 多前置汇合策略：空或 "all"（默认，全部完成/跳过）｜"any"（任一完成即继续）。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub wait_for: String,
+    /// 已下线的「逐项处理」节点定义（旧 kind = "foreach"）。只为读出旧草稿与旧计划保留：
+    /// 原样往返、键名不变，已批准计划的 plan_scope 哈希不受影响；新计划的校验会拒绝这种节点。
+    #[serde(default, rename = "forEach", skip_serializing_if = "Option::is_none")]
+    pub retired_for_each: Option<serde_json::Value>,
+    /// 已下线的「事件等待」节点定义（旧 kind = "wait"），作用同上。
+    #[serde(default, rename = "waitStep", skip_serializing_if = "Option::is_none")]
+    pub retired_wait_step: Option<serde_json::Value>,
+}
+fn is_zero(value: &u32) -> bool {
+    *value == 0
+}
+/// 分流节点的条件定义。固定规则（verdict / failure）由引擎求值，恒为「成立 / 不成立」两条分支；
+/// 智能体判断（agent）由流程管控智能体按研究负责人写的 `criteria`，在 `branches` 里选一条。
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RouteSpec {
+    /// "verdict" 读取上游结论文件；"failure" 在任一直接前置执行失败时成立；
+    /// "agent" 由流程管控智能体判断。
+    pub on: String,
+    /// verdict 谓词的来源产物路径（须为直接前置任务的产物，其旁存在 .verdict.json）。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
+    /// verdict 谓词的成立值："pass" 或 "blocked"。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub verdict_is: String,
+    /// 判断不了时的兜底分支：结论永远出不来（来源失败或被跳过），或智能体给不出列表内的分支。
+    /// 固定规则为 "then" 或 "else"，智能体判断为分支 id；空串表示不兜底，停下等研究负责人处理。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub default_branch: String,
+    /// 智能体判断的判断标准（自然语言）：由研究负责人撰写，进入计划哈希与确认范围。仅 on = "agent"。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub criteria: String,
+    /// 智能体判断的可选分支。为空表示固定规则的两条隐含分支「成立 / 不成立」。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub branches: Vec<RouteBranch>,
+}
+/// 智能体判断的一条分支：画布连线上的名字，以及“什么时候走这里”。
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RouteBranch {
+    /// 分支 id：后续任务用 routeBranch 指向它，判断记录里也填它。
+    pub id: String,
+    /// 画布与运行视图显示的分支名。
+    pub label: String,
+    /// 什么情况下走这条分支；为空时只依据整体判断标准。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub when: String,
+}
+/// 一个分流节点最多有几条分支。
+pub const MAX_ROUTE_BRANCHES: usize = 6;
+impl RouteSpec {
+    pub fn is_agent_judged(&self) -> bool {
+        self.on == ROUTE_AGENT
+    }
+    /// 可选分支：智能体判断用显式列表，固定规则恒为「成立 / 不成立」两条。
+    pub fn effective_branches(&self) -> Vec<RouteBranch> {
+        if !self.branches.is_empty() {
+            return self.branches.clone();
+        }
+        [(ROUTE_THEN, "成立"), (ROUTE_ELSE, "不成立")]
+            .into_iter()
+            .map(|(id, label)| RouteBranch {
+                id: id.into(),
+                label: label.into(),
+                when: String::new(),
+            })
+            .collect()
+    }
+}
+/// 分流节点最近一次求值结果，持久化在任务上供界面与排查追溯。
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RouteDecision {
+    /// "matched"（选中一条分支）、"unmatched"（固定规则不成立，走 else）
+    /// 或 "fallback"（判断不了，按兜底分支放行）。
+    pub outcome: String,
+    /// 选中的分支：固定规则为 "then" / "else"，智能体判断为分支 id。旧记录没有此字段，按 outcome 推断。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub branch: String,
+    /// 求值依据：上游结论状态、前置失败情况或智能体给出的理由，人类可读。
+    pub basis: String,
+    pub decided_at: i64,
+}
+/// 分流节点求值后的分支与任务状态常量。
+pub const ROUTE_KIND: &str = "route";
+pub const ROUTE_THEN: &str = "then";
+pub const ROUTE_ELSE: &str = "else";
+pub const ROUTE_AGENT: &str = "agent";
+pub const TASK_SKIPPED: &str = "skipped";
+/// 结论把关任务的机器可读验收结论，来自产物旁的 `<首个产物>.verdict.json`。
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskVerdict {
+    /// `pass` 或 `blocked`。
+    pub status: String,
+    pub reasons: Vec<String>,
+    pub path: String,
+    pub sha256: String,
+}
+pub const MAX_REWORK: u32 = 3;
+/// 结论文件与产物一一对应：`review/independent.md` → `review/independent.md.verdict.json`。
+pub fn verdict_path_for(output: &str) -> String {
+    format!("{output}.verdict.json")
+}
+pub fn parse_verdict(path: &str, sha256: String, bytes: &[u8]) -> Result<TaskVerdict> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct VerdictFile {
+        verdict: String,
+        #[serde(default)]
+        reasons: Vec<String>,
+    }
+    let file: VerdictFile = serde_json::from_slice(bytes)
+        .map_err(|error| anyhow!("结论文件 {path} 不是有效的结论 JSON: {error}"))?;
+    let status = match file.verdict.as_str() {
+        "pass" => "pass",
+        "blocked" => "blocked",
+        other => {
+            return Err(anyhow!(
+                "结论文件 {path} 的 verdict 必须是 pass 或 blocked，当前为 {other}"
+            ))
+        }
+    };
+    if file.reasons.len() > 20 || file.reasons.iter().any(|r| r.len() > 500) {
+        return Err(anyhow!(
+            "结论文件 {path} 的 reasons 最多 20 条且每条不超过 500 字"
+        ));
+    }
+    if status == "blocked" && file.reasons.iter().all(|r| r.trim().is_empty()) {
+        return Err(anyhow!(
+            "结论文件 {path} 结论为阻塞，需要在 reasons 中给出具体修订意见"
+        ));
+    }
+    Ok(TaskVerdict {
+        status: status.into(),
+        reasons: file.reasons,
+        path: path.into(),
+        sha256,
+    })
+}
+/// 智能体判断的判断记录：每个智能体分流声明它作为唯一产物，运行后留下分支与理由供追溯。
+pub fn route_decision_path_for(task_id: &str) -> String {
+    format!("routes/{task_id}.decision.json")
+}
+/// 流程管控智能体的一次判断结果。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RouteChoice {
+    /// 选中的分支 id；None 表示智能体按标准判断不了（记录里 branch 留空）。
+    pub branch: Option<String>,
+    pub reason: String,
+}
+/// 解析判断记录 `{"branch":"<分支 id>","reason":"…"}`。branch 只能是 `branches` 里的一条或留空；
+/// 空理由、未知字段、列表外的分支一律拒绝，不猜、不默认。
+pub fn parse_route_decision(
+    path: &str,
+    bytes: &[u8],
+    branches: &[RouteBranch],
+) -> Result<RouteChoice> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct DecisionFile {
+        #[serde(default)]
+        branch: String,
+        reason: String,
+    }
+    let file: DecisionFile = serde_json::from_slice(bytes)
+        .map_err(|error| anyhow!("判断记录 {path} 不是有效的判断 JSON: {error}"))?;
+    let reason = file.reason.trim();
+    if reason.is_empty() || reason.chars().count() > 2000 {
+        return Err(anyhow!(
+            "判断记录 {path} 的 reason 需要 1–2000 字，说明依据了哪些材料"
+        ));
+    }
+    let branch = file.branch.trim();
+    let branch = if branch.is_empty() {
+        None
+    } else if branches.iter().any(|entry| entry.id == branch) {
+        Some(branch.to_string())
+    } else {
+        let allowed = branches
+            .iter()
+            .map(|entry| entry.id.as_str())
+            .collect::<Vec<_>>()
+            .join(" / ");
+        return Err(anyhow!(
+            "判断记录 {path} 的 branch 只能是 {allowed} 之一，当前为 {branch}"
+        ));
+    };
+    Ok(RouteChoice {
+        branch,
+        reason: reason.to_string(),
+    })
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -98,7 +315,23 @@ pub struct ResearchTask {
     pub previous_run_ids: Vec<String>,
     #[serde(default)]
     pub evidence_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<crate::workflow::AgentSnapshot>,
+    /// 结论把关任务最近一次验收结论；返工期间保留供界面展示，下一次验收覆盖。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<TaskVerdict>,
+    /// 结论阻塞触发的自动返工已用轮数（上限为 spec.max_rework）。
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rework_count: u32,
+    /// 返工时附加给直接上游的修订意见，派发时注入提示词，验收后清空。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rework_feedback: Option<String>,
+    /// 分流节点最近一次求值结果；返工/计划修订重置时清空，重新求值。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_decision: Option<RouteDecision>,
 }
+/// 人工任务等待用户提交时的状态：派发资格已满足，等待用户在任务卡提交产物。
+pub const TASK_AWAITING: &str = "awaiting";
 impl ResearchTask {
     pub fn run_gate_scope(&self) -> Result<String> {
         let contract = self
@@ -121,6 +354,8 @@ impl ResearchTask {
 #[serde(rename_all = "camelCase")]
 pub struct ResearchPlan {
     pub version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_source: Option<crate::workflow::WorkflowSource>,
     /// Immutable package IDs visible on the lead's branch when this plan was created.
     /// None is legacy data; Some(empty) explicitly fixes a plan with no materials.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -176,6 +411,23 @@ pub struct EvidenceClaim {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct ModelBlock {
+    /// 触发额度失败的研究会话（负责人或某个专家）。
+    pub session_id: String,
+    /// 该会话当时使用的模型；没有显式模型时为空。
+    pub model: Option<String>,
+    pub created_at: i64,
+}
+/// Result of switching a blocked study to a new model.
+pub struct ModelSwitch {
+    pub lead_session: String,
+    /// The lead itself hit the limit, so it needs an explicit continuation.
+    pub lead_failed: bool,
+    /// Dedupes the continuation note when the same block is switched twice.
+    pub block_created_at: i64,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct Study {
     pub id: String,
     pub project_id: String,
@@ -194,8 +446,21 @@ pub struct Study {
     pub metric_citation_revision: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery_error: Option<String>,
+    /// 已确认交付仍然有效，但工作区文件在确认后被改动；这不是阻断错误。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_notice: Option<String>,
+    /// `delivery_notice` 的来源：`human`（人工产物对账）或 `package`（交付包校验）。
+    /// 写入方只清除自己的提示，避免两个周期任务互相清掉对方造成提示振荡。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_notice_source: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery_snapshot: Option<DeliverySnapshot>,
+    /// 模型额度耗尽后的研究级阻断：派发停止、由负责人对话上的换模型卡片清除。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_block: Option<ModelBlock>,
+    /// 上次换模型的时刻：换模型前已在跑的 turn 失败时不得重新阻断。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_switched_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -268,7 +533,11 @@ impl Study {
     }
     pub fn ensure_active(&self) -> Result<()> {
         if self.status != "active" {
-            return Err(anyhow!("研究已停止"));
+            return Err(anyhow!(if self.status == "paused" {
+                "研究已暂停，请先继续研究"
+            } else {
+                "研究已停止"
+            }));
         }
         Ok(())
     }
@@ -340,6 +609,19 @@ impl Study {
             &self.mode
         }
     }
+    /// 当前交付快照是否已通过交付门（默认 G4）人工确认；研究成果页与下载入口共用这一判定。
+    pub fn delivery_approved(&self) -> bool {
+        let Some(snapshot) = self.delivery_snapshot.as_ref() else {
+            return false;
+        };
+        let gate = crate::local::research::delivery_gate(self.workflow_mode());
+        self.decisions.iter().any(|d| {
+            d.version == self.plans.last().map_or(0, |p| p.version)
+                && d.gate == gate
+                && d.status == "approved"
+                && d.scope_hash == snapshot.scope_hash
+        })
+    }
     pub fn plan_scope(&self) -> Result<String> {
         let plan = self.plan()?;
         let mut scope = serde_json::json!({"objective":self.objective,"version":plan.version,"summary":plan.summary,"tasks":plan.tasks.iter().map(|t| &t.spec).collect::<Vec<_>>()});
@@ -350,25 +632,637 @@ impl Study {
         if let Some(ids) = &plan.material_ids {
             scope["materialIds"] = serde_json::json!(ids);
         }
+        if let Some(source) = &plan.workflow_source {
+            scope["workflowSource"] = serde_json::to_value(source)?;
+        }
+        let agents: Vec<_> = plan
+            .tasks
+            .iter()
+            .filter_map(|task| {
+                task.agent.as_ref().map(|agent| {
+                    serde_json::json!({
+                        "role": task.spec.role,
+                        "version": agent.version,
+                        "promptSha256": digest(agent.prompt.as_bytes()),
+                    })
+                })
+            })
+            .collect();
+        if !agents.is_empty() {
+            scope["agentDefinitions"] = serde_json::json!(agents);
+        }
         Ok(serde_json::to_string(&scope)?)
+    }
+    /// 任务确认门的范围：同一任务产物或摘要变化后哈希随之变化，旧的批准自动失效。
+    pub fn task_gate_scope(&self, task_id: &str) -> Result<String> {
+        let task = self.task(task_id)?;
+        let scope = serde_json::json!({
+            "kind": "taskApproval",
+            "taskId": task_id,
+            "version": self.plan()?.version,
+            "artifacts": task.artifacts,
+            "summary": task.summary,
+        });
+        Ok(serde_json::to_string(&scope)?)
+    }
+    pub fn task_gate_id(task_id: &str) -> String {
+        format!("G5:{task_id}")
     }
     pub fn ready(&self, id: &str) -> Result<()> {
         self.ensure_active()?;
+        if self.model_block.is_some() {
+            return Err(anyhow!("模型额度已用完，请先在对话上方切换模型"));
+        }
         self.require_gate("G1", &self.plan_scope()?)?;
         let task = self.task(id)?;
+        let wait_any = task.spec.wait_for == "any";
+        let mut completed = 0usize;
+        let mut satisfied = 0usize;
         for dep in &task.spec.depends_on {
-            if self.task(dep)?.state != "completed" {
+            let dep_task = self.task(dep)?;
+            if dep_task.state == "completed" {
+                completed += 1;
+                satisfied += 1;
+            } else if dep_task.state == TASK_SKIPPED {
+                // 分流未走此分支：默认汇合下视为已满足；「任一完成」不把跳过计入满足数。
+                if !wait_any {
+                    satisfied += 1;
+                }
+            } else if !wait_any {
                 return Err(anyhow!("前置任务 {dep} 未通过产物验收"));
             }
+            if dep_task.state != "completed" {
+                continue;
+            }
+            if dep_task.spec.requires_approval {
+                let scope = self.task_gate_scope(dep)?;
+                self.require_gate(&Self::task_gate_id(dep), &scope)?;
+            }
+            if dep_task.spec.gate_downstream
+                && dep_task
+                    .verdict
+                    .as_ref()
+                    .is_some_and(|verdict| verdict.status == "blocked")
+                && !task.reads_verdict_from(dep_task)
+                && !task
+                    .spec
+                    .route
+                    .as_ref()
+                    .is_some_and(|route| route.is_agent_judged())
+            {
+                // 读结论的固定分流与智能体判断读到阻塞结论属于预期（阻塞本身就是
+                // 它们的判断输入，走备用路径是分流的本职）；failure 型分流与其余下游维持暂停。
+                return Err(anyhow!(
+                    "前置任务 {dep} 结论为阻塞，需研究负责人处理后再派发"
+                ));
+            }
         }
-        if task.spec.role == "as-experiment-operator" {
+        if task.spec.depends_on.is_empty() {
+            // 无前置任务时不需要汇合判定。
+        } else if wait_any {
+            if completed == 0 {
+                return Err(anyhow!("汇合策略为「任一完成」，但前置任务还没有完成的"));
+            }
+        } else if satisfied < task.spec.depends_on.len() {
+            return Err(anyhow!("前置任务未全部通过产物验收或被分流跳过"));
+        }
+        if task.spec.role == "as-experiment-operator" || task.spec.kind == "experiment" {
             let scope = task.run_gate_scope()?;
             self.require_gate("G2", &scope)?;
             self.require_gate("G3", &scope)?;
         }
         Ok(())
     }
+    /// 求值所有就绪的固定规则分流节点并把未选中的分支传播为 skipped。
+    /// 幂等：已求值或未就绪的节点保持原状；在派发、验收与后台对账前调用。
+    /// 智能体判断的分流不在这里求值：判定由判断对话结束时写入（见 `finish_judged_route`）。
+    pub fn resolve_routes(&mut self) -> Result<()> {
+        loop {
+            let mut changed = false;
+            // 求值阶段：先收集待求值节点及其前置快照，再逐个写回，避免同时借用。
+            let route_ids: Vec<String> = self
+                .plan()?
+                .tasks
+                .iter()
+                .filter(|task| {
+                    task.spec.kind == ROUTE_KIND
+                        && task.state == "pending"
+                        && task.session_id.is_none()
+                        && task.spec.route.is_some()
+                        && !task
+                            .spec
+                            .route
+                            .as_ref()
+                            .is_some_and(|route| route.is_agent_judged())
+                })
+                .map(|task| task.spec.id.clone())
+                .collect();
+            for route_id in route_ids {
+                let (route, deps) = {
+                    let task = self.task(&route_id)?;
+                    let route = task.spec.route.clone().unwrap_or_default();
+                    let deps: Vec<ResearchTask> = task
+                        .spec
+                        .depends_on
+                        .iter()
+                        .filter_map(|dep| self.task(dep).ok())
+                        .cloned()
+                        .collect();
+                    (route, deps)
+                };
+                if deps.len() != self.task(&route_id)?.spec.depends_on.len() {
+                    continue;
+                }
+                // 正常求值优先；结论出不来且已无法再出（verdict 来源失败或被跳过）时，
+                // 按配置的兜底分支放行，分流节点不再无限等待。
+                let resolution = route_outcome(&route, &deps)
+                    .map(|(matched, basis)| {
+                        let branch = if matched { ROUTE_THEN } else { ROUTE_ELSE };
+                        (branch, basis, false)
+                    })
+                    .or_else(|| {
+                        let basis = route_fallback(&route, &deps)?;
+                        (!route.default_branch.is_empty()).then_some((
+                            route.default_branch.as_str(),
+                            basis,
+                            true,
+                        ))
+                    });
+                let Some((branch, basis, fallback)) = resolution else {
+                    continue; // 触发条件尚未就绪或未配置兜底，等下一轮。
+                };
+                self.apply_route_decision(&route_id, branch, basis, fallback)?;
+                changed = true;
+            }
+            // 传播阶段：前置全部完成或跳过、且至少一个跳过的任务同样跳过；
+            // 「任一完成」的汇合不传播，只有全部前置都被跳过时才跳过。
+            let candidates: Vec<(String, bool)> = self
+                .plan()?
+                .tasks
+                .iter()
+                .filter(|task| {
+                    task.state == "pending"
+                        && task.session_id.is_none()
+                        && !task.spec.depends_on.is_empty()
+                })
+                .map(|task| {
+                    // 只有全部前置都被跳过才传播跳过：混合「已完成 + 已跳过」前置的任务
+                    // 仍然运行（跳过的一侧按默认汇合视为已满足），与 ready() 语义一致。
+                    let all_deps_skipped = !task.spec.depends_on.is_empty()
+                        && task.spec.depends_on.iter().all(|dep| {
+                            self.task(dep)
+                                .map(|t| t.state == TASK_SKIPPED)
+                                .unwrap_or(false)
+                        });
+                    (task.spec.id.clone(), all_deps_skipped)
+                })
+                .collect();
+            for (task_id, skippable) in candidates {
+                if !skippable {
+                    continue;
+                }
+                let task = self.task_mut(&task_id)?;
+                if task.state == "pending" && task.session_id.is_none() {
+                    task.state = TASK_SKIPPED.into();
+                    task.summary = Some("上游分流未走此分支，任务已跳过。".into());
+                    changed = true;
+                }
+            }
+            if !changed {
+                return Ok(());
+            }
+        }
+    }
+    /// 写入一次分流判定：分流节点转为已完成，没选中的分支上的待执行任务标为跳过。
+    /// 固定规则求值与智能体判断共用；跳过向更下游的传播由之后的 `resolve_routes` 完成。
+    pub fn apply_route_decision(
+        &mut self,
+        route_id: &str,
+        branch: &str,
+        basis: String,
+        fallback: bool,
+    ) -> Result<()> {
+        let route = self.task(route_id)?.spec.route.clone().unwrap_or_default();
+        let label = route
+            .effective_branches()
+            .iter()
+            .find(|entry| entry.id == branch)
+            .map(|entry| entry.label.clone())
+            .unwrap_or_else(|| branch.to_string());
+        {
+            let task = self.task_mut(route_id)?;
+            task.state = "completed".into();
+            task.summary = Some(if fallback {
+                format!("分流判定：{basis}，按兜底走「{label}」分支。")
+            } else {
+                format!("分流判定：{basis}，走「{label}」分支。")
+            });
+            task.route_decision = Some(RouteDecision {
+                // 固定规则的「不成立」沿用旧记录的 unmatched，其余选中都记 matched；
+                // 选中的是哪一条以 branch 为准。
+                outcome: if fallback {
+                    "fallback".into()
+                } else if route.branches.is_empty() && branch == ROUTE_ELSE {
+                    "unmatched".into()
+                } else {
+                    "matched".into()
+                },
+                branch: branch.into(),
+                basis,
+                decided_at: now_ms(),
+            });
+        }
+        let dropped: Vec<String> = self
+            .plan()?
+            .tasks
+            .iter()
+            .filter(|candidate| {
+                candidate.spec.depends_on.iter().any(|dep| dep == route_id)
+                    && !candidate.spec.route_branch.is_empty()
+                    && candidate.spec.route_branch != branch
+            })
+            .map(|candidate| candidate.spec.id.clone())
+            .collect();
+        for child in dropped {
+            if let Ok(child_task) = self.task_mut(&child) {
+                if child_task.state == "pending" && child_task.session_id.is_none() {
+                    child_task.state = TASK_SKIPPED.into();
+                    child_task.summary = Some("上游分流未走此分支，任务已跳过。".into());
+                }
+            }
+        }
+        Ok(())
+    }
+    /// 智能体判断的收尾：判断对话结束时读取判断记录并写入判定。
+    /// 记录缺失或不合法时返回错误，交给派发器的提醒与重试阶梯；智能体明确表示判断不了、
+    /// 或对话最终失败时，按「判断不了时怎么办」处理——走约定的兜底分支，或停下来等研究负责人。
+    fn finish_judged_route(
+        &mut self,
+        task_id: &str,
+        success: bool,
+        summary: &str,
+        root: &Path,
+        automatic: bool,
+    ) -> Result<()> {
+        let (route, output) = {
+            let task = self.task(task_id)?;
+            let route = task
+                .spec
+                .route
+                .clone()
+                .ok_or_else(|| anyhow!("分流节点 {task_id} 缺少分流条件"))?;
+            (route, route_decision_path_for(task_id))
+        };
+        let choice = if success {
+            let (canonical, mut source) = files::open_artifact(root, &output)?;
+            let artifact = Artifact {
+                path: output.clone(),
+                sha256: source.hash()?,
+                bytes: source.bytes(),
+            };
+            if artifact.bytes == 0 {
+                return Err(anyhow!("产物为空: {output}"));
+            }
+            let sha256 = &artifact.sha256;
+            if automatic
+                && self
+                    .task(task_id)?
+                    .output_baseline
+                    .as_ref()
+                    .is_none_or(|baseline| {
+                        baseline
+                            .iter()
+                            .any(|old| old.path == output && old.sha256 == *sha256)
+                    })
+            {
+                return Err(anyhow!(
+                    "产物尚未登记为本轮结果: {output}；请核查后执行 orx research finish 显式登记"
+                ));
+            }
+            let bytes = std::fs::read(&canonical)?;
+            let choice = parse_route_decision(&output, &bytes, &route.branches)?;
+            self.task_mut(task_id)?.artifacts = vec![artifact];
+            choice
+        } else {
+            self.task_mut(task_id)?.artifacts = Vec::new();
+            RouteChoice {
+                branch: None,
+                reason: summary.to_string(),
+            }
+        };
+        {
+            let task = self.task_mut(task_id)?;
+            task.pending_nudge = None;
+            task.pending_nudge_turn_id = None;
+            task.rework_feedback = None;
+        }
+        match choice.branch {
+            Some(branch) => {
+                // 理由常以句号收尾，后面还要接「，走「X」分支」，去掉它免得出现「。，走」。
+                let reason = choice.reason.trim_end_matches('。').to_string();
+                self.apply_route_decision(task_id, &branch, reason, false)?;
+            }
+            None => {
+                let basis = if success {
+                    format!("流程管控智能体按判断标准无法判断：{}", choice.reason)
+                } else {
+                    format!("流程管控智能体没能完成判断：{}", choice.reason)
+                };
+                if route.default_branch.is_empty() {
+                    let task = self.task_mut(task_id)?;
+                    task.state = "failed".into();
+                    task.summary = Some(format!(
+                        "{basis}。可 `orx research retry {task_id}` 重新判断，或修订计划指定「判断不了时走哪条」。"
+                    ));
+                } else {
+                    self.apply_route_decision(task_id, &route.default_branch, basis, true)?;
+                }
+            }
+        }
+        self.resolve_routes()?;
+        self.resolve_human_tasks();
+        Ok(())
+    }
+    /// 就绪的人工任务转入等待用户提交：不派发专家会话，用户提交即验收完成。
+    /// 幂等；在分流求值与派发判定之前调用。
+    pub fn resolve_human_tasks(&mut self) {
+        loop {
+            let mut changed = false;
+            let candidates: Vec<String> = self
+                .plan()
+                .map(|plan| {
+                    plan.tasks
+                        .iter()
+                        .filter(|task| task.spec.kind == "human" && task.state == "pending")
+                        .map(|task| task.spec.id.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            for task_id in candidates {
+                if self.ready(&task_id).is_ok() {
+                    let task = self.task_mut(&task_id);
+                    if let Ok(task) = task {
+                        if task.state == "pending" && task.session_id.is_none() {
+                            task.state = TASK_AWAITING.into();
+                            task.summary = Some("等待你完成并提交产物。".into());
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if !changed {
+                return;
+            }
+        }
+    }
 }
+/// 分流谓词求值：返回 None 表示触发条件未就绪。
+fn route_outcome(route: &RouteSpec, deps: &[ResearchTask]) -> Option<(bool, String)> {
+    match route.on.as_str() {
+        "verdict" => {
+            let source_task = deps.iter().find(|task| {
+                task.spec
+                    .outputs
+                    .iter()
+                    .any(|output| output == &route.source)
+            })?;
+            if source_task.state != "completed" {
+                return None;
+            }
+            let verdict = source_task
+                .verdict
+                .as_ref()
+                .map(|verdict| verdict.status.clone())
+                .unwrap_or_else(|| "missing".into());
+            Some((verdict == route.verdict_is, format!("上游结论为 {verdict}")))
+        }
+        "failure" => {
+            // 任一直接前置仍在执行或等待时不下结论；全部到达终态后按失败情况判定。
+            if !deps
+                .iter()
+                .all(|task| matches!(task.state.as_str(), "completed" | "failed" | "skipped"))
+            {
+                return None;
+            }
+            let failed = deps
+                .iter()
+                .filter(|task| task.state == "failed")
+                .map(|task| task.spec.id.as_str())
+                .collect::<Vec<_>>();
+            Some((
+                !failed.is_empty(),
+                if failed.is_empty() {
+                    "上游任务全部通过".into()
+                } else {
+                    format!("上游任务失败：{}", failed.join("、"))
+                },
+            ))
+        }
+        _ => None,
+    }
+}
+/// 分流兜底判定：结论永远出不来时返回依据文案，否则 None。
+/// verdict 来源任务失败或被跳过后不再有结论；failure 谓词在前置到终态后必然可判定。
+fn route_fallback(route: &RouteSpec, deps: &[ResearchTask]) -> Option<String> {
+    if route.on != "verdict" {
+        return None;
+    }
+    let source_task = deps.iter().find(|task| {
+        task.spec
+            .outputs
+            .iter()
+            .any(|output| output == &route.source)
+    })?;
+    if source_task.state == "failed" {
+        return Some(format!(
+            "条件来源任务 {} 失败，结论无法产生",
+            source_task.spec.id
+        ));
+    }
+    if source_task.state == TASK_SKIPPED {
+        return Some(format!(
+            "条件来源任务 {} 被跳过，结论无法产生",
+            source_task.spec.id
+        ));
+    }
+    None
+}
+impl ResearchTask {
+    /// 该任务是否以 verdict 方式读取指定上游的结论（固定分流节点的预期读取路径）。
+    fn reads_verdict_from(&self, upstream: &ResearchTask) -> bool {
+        self.spec.kind == ROUTE_KIND
+            && self.spec.route.as_ref().is_some_and(|route| {
+                route.on == "verdict"
+                    && upstream
+                        .spec
+                        .outputs
+                        .iter()
+                        .any(|output| output == &route.source)
+            })
+    }
+}
+/// 结论阻塞触发的有界返工：重置门控任务的直接上游及其全部传递下游。
+/// 只重置已验收/已失败的任务（归档其会话回到待执行），运行中的任务不动；
+/// 实验执行任务保持原状，避免已批准的 G2/G3 运行契约被作废。
+/// 直接上游附带本轮返工意见，派发时注入提示词。
+fn rework_upstream_tasks(study: &mut Study, gate_task_id: &str, reasons: &[String]) -> Result<()> {
+    let (round, deps) = {
+        let gate_task = study.task(gate_task_id)?;
+        (
+            gate_task.rework_count + 1,
+            gate_task.spec.depends_on.clone(),
+        )
+    };
+    let feedback = format!("第 {round} 轮返工意见：{}", reasons.join("；"));
+    // 重置范围 = 直接上游 ∪ 其全部传递下游（含门控任务自身）。
+    let mut reset_ids: HashSet<String> = deps.iter().cloned().collect();
+    loop {
+        let before = reset_ids.len();
+        for task in study.plan()?.tasks.iter() {
+            if task
+                .spec
+                .depends_on
+                .iter()
+                .any(|dep| reset_ids.contains(dep))
+            {
+                reset_ids.insert(task.spec.id.clone());
+            }
+        }
+        if reset_ids.len() == before {
+            break;
+        }
+    }
+    for task_id in &reset_ids {
+        let task = study.task_mut(task_id)?;
+        if task.spec.role == "as-experiment-operator"
+            || !matches!(
+                task.state.as_str(),
+                "completed" | "failed" | "skipped" | "awaiting"
+            )
+        {
+            continue;
+        }
+        if let Some(old_session) = task.session_id.take() {
+            task.previous_sessions.push(old_session);
+        }
+        task.pending_nudge = None;
+        task.pending_nudge_turn_id = None;
+        task.summary = None;
+        task.rework_feedback = None;
+        // 分流节点连同其历史判定一起重置：重新求值后才放行对应分支。
+        task.route_decision = None;
+        // 实验节点归档旧运行并等待重新提交。
+        if task.spec.kind == "experiment" && !task.run_ids.is_empty() {
+            task.previous_run_ids.append(&mut task.run_ids);
+        }
+        task.state = "pending".into();
+        if deps.contains(task_id) {
+            task.rework_feedback = Some(feedback.clone());
+        }
+    }
+    let task = study.task_mut(gate_task_id)?;
+    task.rework_count = round;
+    Ok(())
+}
+
+/// 人工任务验收作废时，计算需要重新等待提交的种子，以及它们的全部传递下游。
+/// 如果某个种子本身是另一个种子的下游，它会被级联重置，不再单独作为 awaiting 种子。
+fn human_reopen_sets(study: &Study, task_ids: &[String]) -> Result<(Vec<String>, HashSet<String>)> {
+    let plan = study.plan()?;
+    let requested: HashSet<&str> = task_ids.iter().map(String::as_str).collect();
+    let candidates: Vec<String> = plan
+        .tasks
+        .iter()
+        .filter(|task| {
+            requested.contains(task.spec.id.as_str())
+                && task.spec.kind == "human"
+                && task.state == "completed"
+        })
+        .map(|task| task.spec.id.clone())
+        .collect();
+    if candidates.is_empty() {
+        return Ok((Vec::new(), HashSet::new()));
+    }
+    let mut closures: Vec<(String, HashSet<String>)> = Vec::new();
+    for seed in &candidates {
+        let mut ids = HashSet::from([seed.clone()]);
+        loop {
+            let before = ids.len();
+            for task in plan.tasks.iter() {
+                if task.spec.depends_on.iter().any(|dep| ids.contains(dep)) {
+                    ids.insert(task.spec.id.clone());
+                }
+            }
+            if ids.len() == before {
+                break;
+            }
+        }
+        closures.push((seed.clone(), ids));
+    }
+    // 只保留最上游的种子；更下游的种子会随上游一起被重置。
+    let seeds: Vec<String> = candidates
+        .into_iter()
+        .filter(|seed| {
+            !closures
+                .iter()
+                .any(|(other, ids)| other != seed && ids.contains(seed))
+        })
+        .collect();
+    let seed_set: HashSet<&str> = seeds.iter().map(String::as_str).collect();
+    let mut descendants = HashSet::new();
+    for seed in &seeds {
+        if let Some((_, ids)) = closures.iter().find(|(candidate, _)| candidate == seed) {
+            for id in ids {
+                if !seed_set.contains(id.as_str()) {
+                    descendants.insert(id.clone());
+                }
+            }
+        }
+    }
+    Ok((seeds, descendants))
+}
+
+/// 验收作废时重置人工任务的下游：归档会话与运行，清空产物/判定，回到 pending。
+/// 运行中的下游拒绝重置，避免打断正在执行的专家或实验。
+fn reset_human_descendants(study: &mut Study, descendants: &HashSet<String>) -> Result<()> {
+    let mut gates = Vec::new();
+    for task_id in descendants {
+        let task = study.task_mut(task_id)?;
+        if task.state == "running" {
+            return Err(anyhow!("下游任务 {task_id} 正在运行，结束后才能修改这一步"));
+        }
+        if let Some(old_session) = task.session_id.take() {
+            task.previous_sessions.push(old_session);
+        }
+        let experiment =
+            task.spec.kind == "experiment" || task.spec.role == "as-experiment-operator";
+        if experiment {
+            if !task.run_ids.is_empty() {
+                task.previous_run_ids.append(&mut task.run_ids);
+            }
+            task.run_contract = None;
+            task.contract_batch = 0;
+        }
+        task.pending_nudge = None;
+        task.pending_nudge_turn_id = None;
+        task.summary = None;
+        task.rework_feedback = None;
+        task.verdict = None;
+        task.route_decision = None;
+        task.artifacts.clear();
+        task.output_baseline = None;
+        task.evidence_digest = None;
+        task.state = "pending".into();
+        if task.spec.requires_approval {
+            gates.push(Study::task_gate_id(task_id));
+        }
+    }
+    for gate in gates {
+        study.supersede_gate(&gate)?;
+    }
+    Ok(())
+}
+
 pub fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
@@ -390,7 +1284,19 @@ pub fn inspect_artifact(root: &Path, relative: &str) -> Result<Artifact> {
         bytes: source.bytes(),
     })
 }
+#[cfg(test)]
 pub fn validate_plan(input: &PlanInput, mode: &str) -> Result<()> {
+    validate_plan_with_roles(input, mode, false, |role| {
+        crate::local::research::role(role).map(|_| ())
+    })
+}
+
+pub(crate) fn validate_plan_with_roles(
+    input: &PlanInput,
+    mode: &str,
+    explicit_method: bool,
+    mut validate_role: impl FnMut(&str) -> Result<()>,
+) -> Result<()> {
     if let Some(workflow) = &input.workflow {
         if !crate::local::research::workflows().contains_key(workflow)
             || (mode != "team" && mode != workflow)
@@ -411,6 +1317,11 @@ pub fn validate_plan(input: &PlanInput, mode: &str) -> Result<()> {
         return Err(anyhow!("任务 ID 重复"));
     }
     let mut paths = HashSet::new();
+    let outputs_by_id: HashMap<&str, &Vec<String>> = input
+        .tasks
+        .iter()
+        .map(|task| (task.id.as_str(), &task.outputs))
+        .collect();
     for task in &input.tasks {
         if task.id.is_empty()
             || task.id.len() > 80
@@ -421,13 +1332,20 @@ pub fn validate_plan(input: &PlanInput, mode: &str) -> Result<()> {
         {
             return Err(anyhow!("任务 ID 仅允许字母、数字、横线和下划线"));
         }
-        crate::local::research::role(&task.role)?;
-        if task.brief.trim().is_empty()
-            || task.brief.len() > 24000
-            || task.outputs.is_empty()
-            || task.outputs.len() > 30
-        {
-            return Err(anyhow!("每个任务需要简报和 1–30 个产物路径"));
+        // 非专家节点（分流/人工/实验）不选择专家；角色与产物数量校验只针对专家任务，
+        // 各类型自身的条件规则统一在 validate_route_rules 中检查。
+        let is_agent = task.kind.is_empty() || task.kind == "agent";
+        if is_agent {
+            validate_role(&task.role)?;
+            if task.brief.trim().is_empty()
+                || task.brief.len() > 24000
+                || task.outputs.is_empty()
+                || task.outputs.len() > 30
+            {
+                return Err(anyhow!("每个任务需要简报和 1–30 个产物路径"));
+            }
+        } else if task.brief.trim().is_empty() || task.brief.len() > 24000 {
+            return Err(anyhow!("节点 {} 需要名称说明", task.id));
         }
         if task.depends_on.iter().any(|d| !ids.contains(d)) {
             return Err(anyhow!("未知前置任务"));
@@ -449,7 +1367,42 @@ pub fn validate_plan(input: &PlanInput, mode: &str) -> Result<()> {
                 "所选流程不运行实验；需要真实复现请新建论文复现流程"
             ));
         }
+        if task.inputs.iter().any(|path| !safe_relative(path)) {
+            return Err(anyhow!("任务 {} 的输入路径越界", task.id));
+        }
+        if task.inputs.iter().collect::<HashSet<_>>().len() != task.inputs.len() {
+            return Err(anyhow!("任务 {} 的输入存在重复路径", task.id));
+        }
+        let dep_outputs = task
+            .depends_on
+            .iter()
+            .flat_map(|dep| outputs_by_id[dep.as_str()].iter())
+            .collect::<HashSet<_>>();
+        if let Some(missing) = task.inputs.iter().find(|path| !dep_outputs.contains(path)) {
+            return Err(anyhow!(
+                "任务 {} 的输入必须来自直接前置任务的产物: {missing}",
+                task.id
+            ));
+        }
+        if task.gate_downstream {
+            if task.role == "as-experiment-operator" {
+                return Err(anyhow!("实验执行任务不支持结论把关: {}", task.id));
+            }
+            if task.depends_on.is_empty() {
+                return Err(anyhow!("结论把关任务需要至少一个前置任务: {}", task.id));
+            }
+        }
+        if task.max_rework > MAX_REWORK {
+            return Err(anyhow!(
+                "任务 {} 的返工上限不能超过 {MAX_REWORK} 轮",
+                task.id
+            ));
+        }
+        if task.max_rework > 0 && !task.gate_downstream {
+            return Err(anyhow!("任务 {} 设置返工上限需要同时开启结论把关", task.id));
+        }
     }
+    validate_route_rules(&input.tasks)?;
     let mut visited = HashSet::new();
     loop {
         let before = visited.len();
@@ -484,14 +1437,25 @@ pub fn validate_plan(input: &PlanInput, mode: &str) -> Result<()> {
                     break;
                 }
             }
-            for upstream in &input.tasks {
-                let required = match task.role.as_str() {
-                    "as-independent-reviewer" => !matches!(
+            // 独立审稿只需要“待审材料”里的至少一个上游，不能要求计划中
+            // 每个非审查角色都是它的祖先：分流、人工任务、成稿等常常排在
+            // 审稿之后。审计/归档仍要求各自的上游审查者在祖先集合里。
+            if task.role == "as-independent-reviewer" {
+                let has_material = input.tasks.iter().any(|upstream| {
+                    !matches!(
                         upstream.role.as_str(),
                         "as-independent-reviewer"
                             | "as-quality-citation-auditor"
                             | "as-research-package-curator"
-                    ),
+                    ) && ancestors.contains(&upstream.id)
+                });
+                if !has_material {
+                    return Err(anyhow!("审查任务必须依赖待审材料: {}", task.id));
+                }
+                continue;
+            }
+            for upstream in &input.tasks {
+                let required = match task.role.as_str() {
                     "as-quality-citation-auditor" => upstream.role == "as-independent-reviewer",
                     _ => upstream.role == "as-quality-citation-auditor",
                 };
@@ -543,10 +1507,287 @@ pub fn validate_plan(input: &PlanInput, mode: &str) -> Result<()> {
             }
         }
     }
-    if matches!(mode, "team" | "review") {
+    // 专家团自动编排以独立审稿+引用审计兜底；用户显式提交的方法按其编排执行（W1 契约另行约束）。
+    if (mode == "team" && !explicit_method) || mode == "review" {
         for required in ["as-independent-reviewer", "as-quality-citation-auditor"] {
             if !input.tasks.iter().any(|t| t.role == required) {
                 return Err(anyhow!("计划必须包含独立审稿和引用审计"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 条件分流与汇合的共享规则：草稿保存与计划提交共用同一套校验，
+/// 保证画布保存、提交计划与引擎执行对分支拓扑的理解一致。
+pub fn validate_route_rules(tasks: &[TaskSpec]) -> Result<()> {
+    for task in tasks {
+        match task.kind.as_str() {
+            "" | "agent" => {
+                if task.route.is_some() {
+                    return Err(anyhow!("任务 {} 不是分流节点，不能配置分流条件", task.id));
+                }
+            }
+            "route" => {
+                if !task.role.is_empty() {
+                    return Err(anyhow!("分流节点 {} 不选择专家", task.id));
+                }
+                if task.requires_approval || task.gate_downstream || task.max_rework > 0 {
+                    return Err(anyhow!(
+                        "分流节点 {} 不支持完成后确认、结论把关或返工",
+                        task.id
+                    ));
+                }
+                if task.depends_on.is_empty() {
+                    return Err(anyhow!(
+                        "分流节点 {} 还没有前置任务：先从上游连一条线进来",
+                        task.id
+                    ));
+                }
+                let Some(route) = task.route.as_ref() else {
+                    return Err(anyhow!("分流节点 {} 缺少分流条件", task.id));
+                };
+                let branches = route.effective_branches();
+                if !route.default_branch.is_empty()
+                    && !branches
+                        .iter()
+                        .any(|branch| branch.id == route.default_branch)
+                {
+                    return Err(anyhow!(
+                        "分流节点 {} 的兜底分支无效: {}",
+                        task.id,
+                        route.default_branch
+                    ));
+                }
+                match route.on.as_str() {
+                    ROUTE_AGENT => {
+                        // 智能体判断：标准由研究负责人撰写，分支显式命名，
+                        // 智能体只能在其中选一条，判断记录是它声明的唯一产物。
+                        if route.criteria.trim().is_empty()
+                            || route.criteria.chars().count() > 24000
+                        {
+                            return Err(anyhow!("分流节点 {} 需要判断标准（1–24000 字）", task.id));
+                        }
+                        if !route.source.is_empty() || !route.verdict_is.is_empty() {
+                            return Err(anyhow!(
+                                "分流节点 {} 由智能体判断，不需要选择来源产物或结论值",
+                                task.id
+                            ));
+                        }
+                        if route.branches.len() < 2 || route.branches.len() > MAX_ROUTE_BRANCHES {
+                            return Err(anyhow!(
+                                "分流节点 {} 需要 2–{} 条分支",
+                                task.id,
+                                MAX_ROUTE_BRANCHES
+                            ));
+                        }
+                        let mut seen = HashSet::new();
+                        for branch in &route.branches {
+                            let id_ok = !branch.id.is_empty()
+                                && branch.id.len() <= 40
+                                && branch
+                                    .id
+                                    .chars()
+                                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+                            if !id_ok || !seen.insert(branch.id.as_str()) {
+                                return Err(anyhow!(
+                                    "分流节点 {} 的分支 id 无效或重复: {}",
+                                    task.id,
+                                    branch.id
+                                ));
+                            }
+                            let label = branch.label.trim();
+                            if label.is_empty() || label.chars().count() > 60 {
+                                return Err(anyhow!(
+                                    "分流节点 {} 的分支「{}」需要 1–60 字的名字",
+                                    task.id,
+                                    branch.id
+                                ));
+                            }
+                            if branch.when.chars().count() > 2000 {
+                                return Err(anyhow!(
+                                    "分流节点 {} 的分支「{}」的说明不能超过 2000 字",
+                                    task.id,
+                                    branch.label
+                                ));
+                            }
+                        }
+                        if task.outputs != vec![route_decision_path_for(&task.id)] {
+                            return Err(anyhow!(
+                                "分流节点 {} 的判断记录必须声明为唯一产物：{}",
+                                task.id,
+                                route_decision_path_for(&task.id)
+                            ));
+                        }
+                    }
+                    "verdict" | "failure" => {
+                        if !route.criteria.is_empty() || !route.branches.is_empty() {
+                            return Err(anyhow!(
+                                "分流节点 {} 按固定规则判断，只有「成立 / 不成立」两条分支；要起名或加分支请改为智能体判断",
+                                task.id
+                            ));
+                        }
+                        if !task.outputs.is_empty() {
+                            return Err(anyhow!("分流节点 {} 不产出文件", task.id));
+                        }
+                        if !task.inputs.is_empty() {
+                            return Err(anyhow!("分流节点 {} 不读取输入产物", task.id));
+                        }
+                        if route.on == "verdict" {
+                            if route.verdict_is != "pass" && route.verdict_is != "blocked" {
+                                return Err(anyhow!(
+                                    "分流节点 {} 的结论条件只允许「通过」或「有问题」",
+                                    task.id
+                                ));
+                            }
+                            let owner = tasks.iter().find(|candidate| {
+                                candidate
+                                    .outputs
+                                    .iter()
+                                    .any(|output| output == &route.source)
+                            });
+                            let Some(owner) = owner else {
+                                return Err(anyhow!(
+                                    "分流节点 {} 的条件来源 {} 不是任何任务的产物",
+                                    task.id,
+                                    route.source
+                                ));
+                            };
+                            if !task.depends_on.contains(&owner.id) {
+                                return Err(anyhow!(
+                                    "分流节点 {} 的条件来源必须来自直接前置任务的产物",
+                                    task.id
+                                ));
+                            }
+                            if !owner.gate_downstream {
+                                return Err(anyhow!(
+                                    "产物 {} 所在任务 {} 未开启结论把关，分流没有可读取的结论",
+                                    route.source,
+                                    owner.id
+                                ));
+                            }
+                        } else if !route.source.is_empty() || !route.verdict_is.is_empty() {
+                            return Err(anyhow!(
+                                "分流节点 {} 的「上游失败」条件不需要选择来源产物或结论值",
+                                task.id
+                            ));
+                        }
+                    }
+                    other => {
+                        return Err(anyhow!("分流节点 {} 的条件类型无效: {other}", task.id));
+                    }
+                }
+            }
+            "human" => {
+                if !task.role.is_empty() {
+                    return Err(anyhow!("人工任务 {} 不选择专家：由你亲自完成", task.id));
+                }
+                if task.outputs.len() != 1 {
+                    return Err(anyhow!(
+                        "人工任务 {} 需要恰好一个产物路径：你的提交会写入它",
+                        task.id
+                    ));
+                }
+                if task.requires_approval {
+                    return Err(anyhow!(
+                        "人工任务 {} 不需要完成后确认：你的提交本身就是产出",
+                        task.id
+                    ));
+                }
+                if task.gate_downstream || task.max_rework > 0 {
+                    return Err(anyhow!("人工任务 {} 不支持结论把关或返工", task.id));
+                }
+                if task.route.is_some() || !task.route_branch.is_empty() {
+                    return Err(anyhow!("人工任务 {} 不支持分流或分支配置", task.id));
+                }
+            }
+            "experiment" => {
+                if !task.role.is_empty() {
+                    return Err(anyhow!(
+                        "实验节点 {} 不选择专家：运行由引擎按已批准的契约提交",
+                        task.id
+                    ));
+                }
+                if task.outputs.is_empty() || task.outputs.len() > 30 {
+                    return Err(anyhow!(
+                        "实验节点 {} 需要 1–30 个产物路径：运行结束后按它们验收",
+                        task.id
+                    ));
+                }
+                if task.requires_approval {
+                    return Err(anyhow!(
+                        "实验节点 {} 不需要完成后确认：G2/G3 批准即授权运行",
+                        task.id
+                    ));
+                }
+                if task.gate_downstream || task.max_rework > 0 {
+                    return Err(anyhow!("实验节点 {} 不支持结论把关或返工", task.id));
+                }
+                if task.route.is_some() || !task.route_branch.is_empty() {
+                    return Err(anyhow!("实验节点 {} 不支持分流或分支配置", task.id));
+                }
+            }
+            other => {
+                return Err(anyhow!("任务 {} 的节点类型无效: {other}", task.id));
+            }
+        }
+        match task.wait_for.as_str() {
+            "" | "all" => {}
+            "any" => {
+                if task.depends_on.len() < 2 {
+                    return Err(anyhow!(
+                        "任务 {} 的汇合策略「任一完成」需要至少两条前置连线",
+                        task.id
+                    ));
+                }
+            }
+            other => {
+                return Err(anyhow!("任务 {} 的汇合策略无效: {other}", task.id));
+            }
+        }
+        if !task.route_branch.is_empty()
+            && !task.depends_on.iter().any(|dep| {
+                tasks
+                    .iter()
+                    .any(|candidate| candidate.id == *dep && candidate.kind == ROUTE_KIND)
+            })
+        {
+            return Err(anyhow!(
+                "任务 {} 标记了分支，但它的前置里没有分流节点",
+                task.id
+            ));
+        }
+    }
+    // 分支拓扑：每个后续任务都要标一条所属分流节点已有的分支，每条分支都要有后续任务。
+    // 固定规则恒为「成立 / 不成立」两条；智能体判断按显式分支列表逐条检查。
+    for route in tasks.iter().filter(|task| task.kind == ROUTE_KIND) {
+        let Some(spec) = route.route.as_ref() else {
+            continue;
+        };
+        let branches = spec.effective_branches();
+        let children = tasks
+            .iter()
+            .filter(|candidate| candidate.depends_on.iter().any(|dep| dep == &route.id))
+            .collect::<Vec<_>>();
+        for child in &children {
+            if !branches
+                .iter()
+                .any(|branch| branch.id == child.route_branch)
+            {
+                return Err(anyhow!(
+                    "任务 {} 连在分流节点 {} 上，但还没有标记它走哪条分支",
+                    child.id,
+                    route.id
+                ));
+            }
+        }
+        for branch in &branches {
+            if !children.iter().any(|child| child.route_branch == branch.id) {
+                return Err(anyhow!(
+                    "分流节点 {} 的分支「{}」还没有后续任务：每条分支都要接至少一个任务",
+                    route.id,
+                    branch.label
+                ));
             }
         }
     }
@@ -605,6 +1846,134 @@ impl Store {
             )
             .optional()?)
     }
+    /// Carry a lead's model change into the expert sessions that never picked a
+    /// model of their own: same harness, and still on the lead's previous model
+    /// (or none). A session already on another model was chosen explicitly and
+    /// keeps it. Running turns finish on their current model; the next turn
+    /// reads the new one. `service_tier` is dropped because it is tied to the
+    /// model on that harness, exactly as at dispatch.
+    pub fn research_inherit_model(
+        &self,
+        study_id: &str,
+        lead_id: &str,
+        lead_harness: &str,
+        from: Option<&str>,
+        to: &str,
+    ) -> Result<usize> {
+        Ok(self.conn.execute(
+            "UPDATE chat_sessions SET model = ?4, service_tier = NULL
+             WHERE harness = ?3 AND id != ?2 AND (model IS NULL OR model IS ?5)
+               AND id IN (SELECT session_id FROM research_sessions WHERE study_id = ?1)",
+            params![study_id, lead_id, lead_harness, to, from],
+        )?)
+    }
+    /// Stop a study whose selected model ran out of quota. Only an active study
+    /// blocks, and the first failure is the cause — later failures (which are
+    /// consequences) must not rewrite which session/model the card explains.
+    /// The pause itself happens in the watcher, which can also interrupt the
+    /// bound sessions. `turn_id` identifies the failing turn: one that started
+    /// before the last model switch ran on the old model, so its late-arriving
+    /// failure must not re-block the study under the new model.
+    pub fn research_block_model_usage(&self, session: &str, turn_id: &str) -> Result<bool> {
+        let Some(study) = self.research_for_session(session)? else {
+            return Ok(false);
+        };
+        if study.status != "active" || study.model_block.is_some() {
+            return Ok(false);
+        }
+        if let Some(switched_at) = study.model_switched_at {
+            let stale = self
+                .turn_created_at(turn_id)?
+                .is_some_and(|created_at| created_at < switched_at);
+            if stale {
+                return Ok(false);
+            }
+        }
+        let model = self
+            .get_chat_session(session)?
+            .and_then(|session| session.model);
+        self.research_update(&study.id, |study| {
+            if study.status == "active" && study.model_block.is_none() {
+                study.model_block = Some(ModelBlock {
+                    session_id: session.to_string(),
+                    model,
+                    created_at: now_ms(),
+                });
+            }
+            Ok(())
+        })?;
+        Ok(true)
+    }
+    fn turn_created_at(&self, turn_id: &str) -> Result<Option<i64>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT created_at FROM chat_turns WHERE id=?1",
+                [turn_id],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()?)
+    }
+    /// Switch the lead model for a blocked study, carry it into the inheriting
+    /// experts, clear the block and resume, all in one transaction. The caller
+    /// dispatches and nudges the lead afterwards.
+    pub fn research_switch_model(
+        &self,
+        id: &str,
+        model: &str,
+        service_tier: Option<&str>,
+        reasoning_level: Option<&str>,
+    ) -> Result<ModelSwitch> {
+        let model = model.trim();
+        let tx = self.begin_immediate()?;
+        let mut study = self.research_study(id)?;
+        let block = study
+            .model_block
+            .clone()
+            .ok_or_else(|| anyhow!("模型额度提示已失效，请刷新后重试"))?;
+        let lead = self
+            .get_chat_session(&study.session_id)?
+            .ok_or_else(|| anyhow!("研究主会话不存在"))?;
+        if study.status != "active" && study.status != "paused" {
+            return Err(anyhow!("研究已停止，无法继续"));
+        }
+        // 空 model 表示沿用当前模型：只清阻断恢复（额度重置后继续），
+        // 不改任何会话的模型，也不做继承。
+        if !model.is_empty() {
+            self.set_chat_session_model(&lead.id, model)?;
+            self.set_chat_session_service_tier(
+                &lead.id,
+                service_tier.filter(|tier| !tier.is_empty()),
+            )?;
+            if let Some(level) = reasoning_level.filter(|level| !level.is_empty()) {
+                self.set_chat_session_reasoning_level(&lead.id, level)?;
+            }
+            self.research_inherit_model(id, &lead.id, &lead.harness, lead.model.as_deref(), model)?;
+        } else {
+            self.set_chat_session_service_tier(
+                &lead.id,
+                service_tier.filter(|tier| !tier.is_empty()),
+            )?;
+            if let Some(level) = reasoning_level.filter(|level| !level.is_empty()) {
+                self.set_chat_session_reasoning_level(&lead.id, level)?;
+            }
+        }
+        let was_paused = study.status == "paused";
+        study.model_block = None;
+        // 记下切换时刻：换模型前已在跑的 turn 属于旧模型，其迟到的失败
+        // 不能重新阻断研究（见 research_block_model_usage）。
+        study.model_switched_at = Some(now_ms());
+        if was_paused {
+            study.status = "active".into();
+        }
+        self.research_save(&study)?;
+        tx.commit()?;
+        Ok(ModelSwitch {
+            lead_session: lead.id,
+            lead_failed: block.session_id == study.session_id,
+            block_created_at: block.created_at,
+        })
+    }
     pub fn research_save(&self, study: &Study) -> Result<()> {
         self.conn.execute(
             "UPDATE research_studies SET document=?2 WHERE id=?1",
@@ -634,6 +2003,12 @@ impl Store {
         id: &str,
         update: impl FnOnce(&mut Study) -> Result<T>,
     ) -> Result<T> {
+        // Callers that already hold a write transaction (notably creating a chat
+        // session with a bound workflow) must join it: SQLite rejects a nested
+        // BEGIN, and the caller owns the commit/rollback either way.
+        if !self.conn.is_autocommit() {
+            return self.research_update_in_tx(id, update);
+        }
         let tx = self.begin_immediate()?;
         let value = self.research_update_in_tx(id, update)?;
         tx.commit()?;
@@ -666,7 +2041,11 @@ impl Store {
             material_citation_revision: None,
             metric_citation_revision: None,
             delivery_error: None,
+            delivery_notice: None,
+            delivery_notice_source: None,
             delivery_snapshot: None,
+            model_block: None,
+            model_switched_at: None,
             created_at: now_ms(),
             updated_at: now_ms(),
         };
@@ -680,6 +2059,51 @@ impl Store {
             ],
         )?;
         Ok(study)
+    }
+    /// 研究目标以真实用户消息开场。画布、脚本与测试脚本常经 API 建会话并登记
+    /// 计划，全程未经过聊天发送，对话记录里就只剩模型回复。计划首次落库时若
+    /// 会话尚无任何用户消息，把目标播种成开场提问（真实 StoredChatMessage，
+    /// 置为 active leaf，后续唤醒与回复经 upsert_chat_message_on_branch 接在
+    /// 它下面）。聊天里的正常发送流先有用户消息，此处自动跳过，不会重复。
+    pub fn research_ensure_objective_message(&self, study: &Study) -> Result<()> {
+        let has_user: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM chat_messages WHERE session_id = ?1 AND role = 'user')",
+            params![study.session_id],
+            |row| row.get(0),
+        )?;
+        if has_user {
+            return Ok(());
+        }
+        let id = format!("research-objective-{}", study.id);
+        let parts = serde_json::to_string(&vec![crate::local::chat::WirePart::text(
+            format!("{id}-part"),
+            study.objective.clone(),
+        )])?;
+        let created_at: i64 = self
+            .conn
+            .query_row(
+                "SELECT created_at FROM chat_sessions WHERE id = ?1",
+                params![study.session_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or_else(now_ms);
+        self.upsert_chat_message(&StoredChatMessage {
+            id: id.clone(),
+            session_id: study.session_id.clone(),
+            role: "user".into(),
+            parts_json: parts,
+            created_at,
+            completed_at: None,
+            parent_id: None,
+            base_native_session_id: None,
+            result_native_session_id: None,
+        })?;
+        self.conn.execute(
+            "UPDATE chat_sessions SET active_leaf_id = ?2 WHERE id = ?1 AND active_leaf_id IS NULL",
+            params![study.session_id, id],
+        )?;
+        Ok(())
     }
     pub fn research_log_path(&self, run_id: &str) -> Result<PathBuf> {
         if !run_id
@@ -715,6 +2139,12 @@ impl Store {
     /// Called inside the same transaction that creates the native helper.
     pub fn research_bind_task(&self, study_id: &str, task_id: &str, session: &str) -> Result<()> {
         let mut study = self.research_study(study_id)?;
+        if study.task(task_id)?.spec.kind == "human" {
+            return Err(anyhow!("人工任务由用户在任务卡提交，不能派发专家会话"));
+        }
+        // 派发前先求值就绪的分流节点：分支放行与 skipped 传播要在就绪判定之前完成。
+        study.resolve_routes()?;
+        study.resolve_human_tasks();
         study.ready(task_id)?;
         let root = self.research_root(&study)?;
         for dependency in &study.task(task_id)?.spec.depends_on {
@@ -724,10 +2154,23 @@ impl Store {
                 }
             }
         }
+        // 智能体判断的分流每轮都重新判断：确认任务未派发后再清掉上一轮的判断记录，
+        // 否则这轮结论一字不差时会被当成「尚未登记为本轮结果」的旧文件拒收。
+        // 删除放在「任务已派发」检查之后：并发重复派发在这里报错返回，
+        // 不误删上一轮记录（research_save 事务只回滚数据库，删掉的文件不会跟着恢复）。
+        let judged_route = study
+            .task(task_id)?
+            .spec
+            .route
+            .as_ref()
+            .is_some_and(|route| route.is_agent_judged());
         let version = study.plan()?.version;
         let task = study.task_mut(task_id)?;
         if task.state != "pending" {
             return Err(anyhow!("任务已派发；请读取已有会话"));
+        }
+        if judged_route {
+            let _ = std::fs::remove_file(root.join(route_decision_path_for(task_id)));
         }
         let mut baseline = Vec::new();
         for path in &study.task(task_id)?.spec.outputs {
@@ -747,6 +2190,9 @@ impl Store {
         task.evidence_digest = Some(evidence_digest);
         task.state = "running".into();
         task.session_id = Some(session.into());
+        if judged_route {
+            task.route_decision = None;
+        }
         self.conn.execute(
             "INSERT INTO research_sessions VALUES(?1,?2,?3,?4)",
             params![session, study.id, task_id, version],
@@ -759,7 +2205,7 @@ impl Store {
             study.require_gate("G1", &study.plan_scope()?)?;
             let version = study.plan()?.version;
             let task = study.task(task_id)?;
-            if task.spec.role != "as-experiment-operator"
+            if task.spec.role != "as-experiment-operator" && task.spec.kind != "experiment"
                 || !matches!(task.state.as_str(), "pending" | "failed")
             {
                 return Err(anyhow!("只能为待执行或失败待重试的实验执行任务准备运行"));
@@ -1049,6 +2495,342 @@ impl Store {
             Ok(())
         })
     }
+    /// 实验节点挂接引擎提交的运行：仅接受待提交状态的任务；重复挂接同一 Run 幂等跳过。
+    pub fn research_attach_experiment_run(
+        &self,
+        study_id: &str,
+        task_id: &str,
+        run_id: &str,
+    ) -> Result<()> {
+        self.research_update(study_id, |study| {
+            study.ensure_active()?;
+            let task = study.task_mut(task_id)?;
+            if task.spec.kind != "experiment" {
+                return Err(anyhow!("只有实验节点可以挂接引擎提交的运行"));
+            }
+            if task.state != "pending" {
+                return Err(anyhow!("实验节点不在待提交状态"));
+            }
+            // reserve 阶段已登记 run_id 时（提交检查先行写入），仍要完成状态迁移。
+            if !task.run_ids.iter().any(|id| id == run_id) {
+                task.run_ids.push(run_id.into());
+                task.attempts += 1;
+            }
+            task.state = "running".into();
+            task.summary = Some(format!(
+                "运行已提交（Run: {run_id}），等待结束后按产物验收。"
+            ));
+            Ok(())
+        })
+    }
+    /// 实验节点的运行终态验收：全部 Run 到达终态后按声明产物收束（幂等，reconcile 周期调用）。
+    /// 运行成功但产物缺失/为空按失败处理，等待研究负责人重试；失败不伪装为下游可用。
+    pub fn research_reconcile_experiment_tasks(&self, study_id: &str) -> Result<()> {
+        let study = self.research_study(study_id)?;
+        if study.status != "active" {
+            return Ok(());
+        }
+        let pending: Vec<(String, Vec<String>)> = study
+            .plan()
+            .ok()
+            .map(|plan| {
+                plan.tasks
+                    .iter()
+                    .filter(|t| t.spec.kind == "experiment" && t.state == "running")
+                    .map(|t| (t.spec.id.clone(), t.run_ids.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for (task_id, run_ids) in pending {
+            if run_ids.is_empty() {
+                continue;
+            }
+            let mut runs = Vec::new();
+            for run_id in &run_ids {
+                let Some(run) = self.get_run(run_id)? else {
+                    continue;
+                };
+                runs.push(run);
+            }
+            if runs.len() != run_ids.len() {
+                continue;
+            }
+            if runs.iter().any(|r| !crate::local::is_terminal(&r.status)) {
+                continue;
+            }
+            let all_done = runs.iter().all(|r| r.status == "done");
+            let failed_runs = runs
+                .iter()
+                .filter(|r| r.status != "done")
+                .map(|r| format!("{}({})", r.id, r.status))
+                .collect::<Vec<_>>()
+                .join("、");
+            self.research_update(study_id, |study| {
+                study.ensure_active()?;
+                let root = self.research_root(study)?;
+                let task = study.task_mut(&task_id)?;
+                if task.state != "running" || task.spec.kind != "experiment" {
+                    return Ok(());
+                }
+                // 状态收束后立刻在同一事务里推进分流与人工就绪：事务外的读改写
+                // 会覆盖并发写者的更新，必须留在 research_update 保护模式内。
+                if !all_done {
+                    task.state = "failed".into();
+                    task.summary = Some(format!(
+                        "实验运行失败或被取消：{failed_runs}。可 `orx research retry {}` 重跑。",
+                        task_id
+                    ));
+                } else {
+                    let mut missing = Vec::new();
+                    let mut artifacts = Vec::new();
+                    for path in &task.spec.outputs {
+                        match inspect_artifact(&root, path) {
+                            Ok(artifact) if artifact.bytes > 0 => artifacts.push(artifact),
+                            _ => missing.push(path.clone()),
+                        }
+                    }
+                    if missing.is_empty() {
+                        task.artifacts = artifacts;
+                        task.state = "completed".into();
+                        task.summary = Some(format!(
+                            "实验运行完成，产物已按 SHA-256 验收（{}）。",
+                            task.artifacts.len()
+                        ));
+                    } else {
+                        task.state = "failed".into();
+                        task.summary = Some(format!(
+                            "运行成功但声明产物缺失或为空：{}。请检查实验命令是否写出这些文件，然后 `orx research retry {}` 重跑。",
+                            missing.join("、"),
+                            task_id
+                        ));
+                    }
+                }
+                study.resolve_routes()?;
+                study.resolve_human_tasks();
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+    /// 人工任务提交：用户的文本直接写入声明产物并完成验收，不经专家会话、
+    /// 不叠加第二套批准；提交后立即推进分流与下游就绪判定。
+    pub fn research_submit_human(&self, id: &str, task_id: &str, content: String) -> Result<()> {
+        self.research_update(id, |study| {
+            study.ensure_active()?;
+            let root = self.research_root(study)?;
+            let task = study.task(task_id)?;
+            if task.spec.kind != "human" {
+                return Err(anyhow!("只有人工任务可以由用户提交产出"));
+            }
+            if task.state != TASK_AWAITING {
+                return Err(anyhow!(
+                    "人工任务尚未进入等待提交状态：前置任务完成后才能提交"
+                ));
+            }
+            if content.trim().is_empty() {
+                return Err(anyhow!("提交内容不能为空"));
+            }
+            if content.len() > 24000 {
+                return Err(anyhow!("提交内容不能超过 24000 字"));
+            }
+            let path = task.spec.outputs[0].clone();
+            let full = root.join(&path);
+            if let Some(parent) = full.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(&full, content.as_bytes())?;
+            let artifact = inspect_artifact(&root, &path)?;
+            let task = study.task_mut(task_id)?;
+            task.artifacts = vec![artifact];
+            task.state = "completed".into();
+            let excerpt: String = content.chars().take(160).collect();
+            task.summary = Some(format!("你已提交产出。内容摘录：{excerpt}"));
+            study.resolve_routes()?;
+            study.resolve_human_tasks();
+            Ok(())
+        })?;
+        crate::commands::research_dispatch::auto_dispatch_sync(self, id)?;
+        Ok(())
+    }
+
+    /// 用户撤回/修改一个已完成的人工任务：验收作废，下游回到待执行。
+    pub fn research_reopen_human_task(&self, id: &str, task_id: &str) -> Result<()> {
+        self.research_reopen_human_tasks(
+            id,
+            &[task_id.to_owned()],
+            "已撤回该步验收，请重新提交产物。",
+        )
+    }
+
+    /// 批量重开人工任务；产物被外部改动时由 reconcile 调用，用户主动修改时由界面调用。
+    pub fn research_reopen_human_tasks(
+        &self,
+        id: &str,
+        task_ids: &[String],
+        summary: &str,
+    ) -> Result<()> {
+        let summary = summary.to_owned();
+        self.research_update(id, |study| {
+            study.ensure_active()?;
+            // 已确认交付绑定的是封存归档：直接重做会作废整条链路与确认状态，
+            // 与自动对账「已批准只提示、不动批准」的语义不一致；修订走计划新版本。
+            if study.delivery_approved() {
+                return Err(anyhow!(
+                    "交付已确认，不能直接修改这一步；请修订计划并对需重做的任务设置 forceRerun 生成新版本"
+                ));
+            }
+            let (seeds, descendants) = human_reopen_sets(study, task_ids)?;
+            if seeds.is_empty() {
+                // 幂等：已经 awaiting 的任务不重复处理；非 human/未完成的任务报错。
+                let plan = study.plan()?;
+                for task_id in task_ids {
+                    let task = plan
+                        .tasks
+                        .iter()
+                        .find(|task| task.spec.id == *task_id)
+                        .ok_or_else(|| anyhow!("任务不存在: {task_id}"))?;
+                    if task.spec.kind != "human" {
+                        return Err(anyhow!("只有人工任务可以修改"));
+                    }
+                    if task.state != TASK_AWAITING {
+                        return Err(anyhow!("人工任务尚未完成，无需修改"));
+                    }
+                }
+                return Ok(());
+            }
+            reset_human_descendants(study, &descendants)?;
+            let mut gates = Vec::new();
+            for seed in &seeds {
+                let task = study.task_mut(seed)?;
+                if let Some(old_session) = task.session_id.take() {
+                    task.previous_sessions.push(old_session);
+                }
+                task.artifacts.clear();
+                task.output_baseline = None;
+                task.pending_nudge = None;
+                task.pending_nudge_turn_id = None;
+                task.verdict = None;
+                task.rework_feedback = None;
+                task.summary = Some(summary.clone());
+                task.state = TASK_AWAITING.into();
+                if task.spec.requires_approval {
+                    gates.push(Study::task_gate_id(seed));
+                }
+            }
+            for gate in gates {
+                study.supersede_gate(&gate)?;
+            }
+            let delivery = crate::local::research::delivery_gate(study.workflow_mode()).to_string();
+            study.supersede_gate(&delivery)?;
+            study.delivery_error = None;
+            study.delivery_notice = None;
+            study.delivery_notice_source = None;
+            study.resolve_routes()?;
+            study.resolve_human_tasks();
+            Ok(())
+        })?;
+        crate::commands::research_dispatch::auto_dispatch_sync(self, id)?;
+        Ok(())
+    }
+
+    /// 对账：completed human task 的产物必须与验收哈希一致。
+    /// 未批准交付时验收作废并重开；已批准交付时只提示，不动批准。
+    pub fn research_reconcile_human_artifacts(&self, id: &str) -> Result<()> {
+        let study = self.research_study(id)?;
+        if study.status != "active" {
+            return Ok(());
+        }
+        let Ok(plan) = study.plan() else {
+            return Ok(());
+        };
+        let root = self.research_root(&study)?;
+        let mut changed: Vec<(String, String)> = Vec::new();
+        for task in plan
+            .tasks
+            .iter()
+            .filter(|task| task.spec.kind == "human" && task.state == "completed")
+        {
+            for artifact in &task.artifacts {
+                match inspect_artifact(&root, &artifact.path) {
+                    Ok(current) if current.sha256 == artifact.sha256 => {}
+                    Ok(_) => changed.push((task.spec.id.clone(), artifact.path.clone())),
+                    // 读取失败但文件仍在（占用、权限等瞬态错误）不能证明产物被改：
+                    // 本轮跳过、保住验收，下一轮对账再查；文件确实消失才视为被改动。
+                    Err(_) if root.join(&artifact.path).is_file() => {}
+                    Err(_) => changed.push((task.spec.id.clone(), artifact.path.clone())),
+                }
+            }
+        }
+        if changed.is_empty() {
+            // 只清除人工产物对账自己的提示；交付包校验写入的提示由包校验成功后清除。
+            if study.delivery_notice.is_some()
+                && study.delivery_notice_source.as_deref() != Some("package")
+            {
+                self.research_update(id, |study| {
+                    study.delivery_notice = None;
+                    study.delivery_notice_source = None;
+                    Ok(())
+                })?;
+            }
+            return Ok(());
+        }
+        let mut seen_paths = HashSet::new();
+        let paths: Vec<String> = changed
+            .iter()
+            .map(|(_, path)| path.clone())
+            .filter(|path| seen_paths.insert(path.clone()))
+            .collect();
+        if study.delivery_approved() {
+            let notice = format!(
+                "工作区文件在交付确认后有改动：{}。已确认版本不受影响；如需交付新版本，请修改对应步骤后重新确认。",
+                paths.join("、")
+            );
+            // 交付包校验写入的提示由包校验自己清除：这里覆盖会让两条提示每轮互换。
+            if study.delivery_notice_source.as_deref() != Some("package")
+                && (study.delivery_notice.as_deref() != Some(notice.as_str())
+                    || study.delivery_error.is_some())
+            {
+                self.research_update(id, |study| {
+                    study.delivery_notice = Some(notice);
+                    study.delivery_notice_source = Some("human".into());
+                    study.delivery_error = None;
+                    Ok(())
+                })?;
+            }
+            return Ok(());
+        }
+        let mut seen_tasks = HashSet::new();
+        let task_ids: Vec<String> = changed
+            .iter()
+            .map(|(task_id, _)| task_id.clone())
+            .filter(|task_id| seen_tasks.insert(task_id.clone()))
+            .collect();
+        // 下游正在运行时先不动，下一轮对账再重开；避免打断专家/实验。
+        let (_, descendants) = human_reopen_sets(&study, &task_ids)?;
+        if descendants.iter().any(|task_id| {
+            study
+                .task(task_id)
+                .is_ok_and(|task| task.state == "running")
+        }) {
+            let error = format!(
+                "人工产物已变化（{}），但有下游任务正在运行；结束后会自动退回待提交。",
+                paths.join("、")
+            );
+            if study.delivery_error.as_deref() != Some(error.as_str()) {
+                self.research_update(id, |study| {
+                    study.delivery_error = Some(error);
+                    Ok(())
+                })?;
+            }
+            return Ok(());
+        }
+        self.research_reopen_human_tasks(
+            id,
+            &task_ids,
+            "产物在验收后被改动，原验收作废，请重新提交。",
+        )
+    }
+
     pub fn research_session_has_active_runs(&self, session: &str) -> Result<bool> {
         let Some((study_id, task_id, version)) = self
             .conn
@@ -1108,7 +2890,9 @@ impl Store {
             if study.status == "stopped" {
                 return Ok(());
             }
-            study.ensure_active()?;
+            if study.status != "paused" {
+                study.ensure_active()?;
+            }
             if study.plan().is_ok_and(|plan| plan.tasks.iter().any(|task| task.state == "running")) {
                 return Err(anyhow!("仍有执行中或待验收的专家任务，请先完成或停止任务"));
             }
@@ -1136,6 +2920,55 @@ impl Store {
         })
     }
 
+    /// Pause an active study: block auto-dispatch and soft-return running expert
+    /// tasks to pending without consuming attempts; running experiments keep
+    /// running. Returns the bound expert sessions so the caller can interrupt
+    /// them after the state flip — their settlement then retires silently.
+    pub fn research_pause(&self, id: &str, version: u32) -> Result<Vec<String>> {
+        let mut sessions = Vec::new();
+        self.research_update(id, |study| {
+            if study.plans.last().map_or(0, |plan| plan.version) != version {
+                return Err(anyhow!("研究计划已变化，请刷新后再操作"));
+            }
+            if study.status == "paused" {
+                return Ok(());
+            }
+            study.ensure_active()?;
+            let plan = study.plan_mut()?;
+            for task in plan.tasks.iter_mut() {
+                if task.state == "running" {
+                    if let Some(session) = task.session_id.take() {
+                        sessions.push(session);
+                    }
+                    task.state = "pending".into();
+                    task.pending_nudge = None;
+                    task.pending_nudge_turn_id = None;
+                }
+            }
+            study.status = "paused".into();
+            Ok(())
+        })?;
+        Ok(sessions)
+    }
+
+    /// Resume a paused study; dispatching is left to the caller or the
+    /// background reconcile, which picks the study back up once it is active.
+    pub fn research_resume(&self, id: &str, version: u32) -> Result<()> {
+        self.research_update(id, |study| {
+            if study.plans.last().map_or(0, |plan| plan.version) != version {
+                return Err(anyhow!("研究计划已变化，请刷新后再操作"));
+            }
+            if study.status == "active" {
+                return Ok(());
+            }
+            if study.status != "paused" {
+                return Err(anyhow!("研究已停止，无法继续"));
+            }
+            study.status = "active".into();
+            Ok(())
+        })
+    }
+
     pub fn research_active_studies(&self) -> Result<Vec<Study>> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT document FROM research_studies WHERE {ACTIVE_STUDY_FILTER}"
@@ -1149,6 +2982,24 @@ impl Store {
                 }
             }
         }
+        Ok(studies)
+    }
+    /// 项目内已通过交付确认的研究，按更新时间倒序，供项目研究成果页列举。
+    pub fn research_delivered_studies(&self, project_id: &str) -> Result<Vec<Study>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT document FROM research_studies WHERE project_id=?1")?;
+        let rows = stmt.query_map([project_id], |r| r.get::<_, String>(0))?;
+        let mut studies = Vec::new();
+        for row in rows {
+            if let Ok(study) = serde_json::from_str::<Study>(&row?) {
+                if study.delivery_approved() {
+                    studies.push(study);
+                }
+            }
+        }
+        // updated_at 只存在于文档 JSON 内，不是表列，须在反序列化后排序。
+        studies.sort_by_key(|study| std::cmp::Reverse(study.updated_at));
         Ok(studies)
     }
     pub fn research_requires_gate(&self, experiment: &str, session: Option<&str>) -> Result<bool> {
@@ -1219,7 +3070,12 @@ impl Store {
         if task.run_contract.as_ref() != Some(contract) {
             return Err(anyhow!("代码、命令或资源已变化，请修订计划并重新批准"));
         }
-        if task.state != "running" || task.session_id.as_deref() != session {
+        if session.is_none() {
+            // 引擎自动提交发生在挂接之前：任务仍处于待提交状态，无专家会话。
+            if task.state != "pending" {
+                return Err(anyhow!("运行批准已消费或任务状态已变化，请检查研究状态"));
+            }
+        } else if task.state != "running" || task.session_id.as_deref() != session {
             return Err(anyhow!("请由获批任务的执行专家启动运行"));
         }
         if !task.run_ids.is_empty() {
@@ -1270,14 +3126,24 @@ impl Store {
     ) -> Result<()> {
         self.research_update(id, |study| {
             study.ensure_active()?;
-            let root = self.research_root(study)?;
-            let task = study.task_mut(task_id)?;
-            if task.state != "running" || task.session_id.is_none() {
-                return Err(anyhow!("仅能验收已经派发的任务"));
+            if study.task(task_id)?.spec.kind == "human" {
+                return Err(anyhow!("人工任务由用户在任务卡提交，不能通过 finish 验收"));
             }
+            let root = self.research_root(study)?;
+            let judged_route = {
+                let task = study.task_mut(task_id)?;
+                if task.state != "running" || task.session_id.is_none() {
+                    return Err(anyhow!("仅能验收已经派发的任务"));
+                }
+                task.spec.route.as_ref().is_some_and(|route| route.is_agent_judged())
+            };
             if summary.trim().is_empty() {
                 return Err(anyhow!("需要验收摘要或失败原因"));
             }
+            if judged_route {
+                return study.finish_judged_route(task_id, success, &summary, &root, automatic);
+            }
+            let task = study.task_mut(task_id)?;
             let runs = task
                 .run_ids
                 .iter()
@@ -1311,15 +3177,69 @@ impl Store {
             }
             task.pending_nudge = None;
             task.pending_nudge_turn_id = None;
+            task.rework_feedback = None;
             task.state = if success { "completed" } else { "failed" }.into();
             task.summary = Some(summary);
+            task.verdict = None;
+            if success && task.spec.gate_downstream && !task.spec.outputs.is_empty() {
+                let sidecar = verdict_path_for(&task.spec.outputs[0]);
+                let (canonical, mut source) = files::open_artifact(&root, &sidecar)?;
+                let sha256 = source.hash()?;
+                let bytes = std::fs::read(&canonical)?;
+                task.verdict = Some(parse_verdict(&sidecar, sha256, &bytes)?);
+            }
+            if !success {
+                // 失败也是失败分流谓词的触发条件：验收落定后立即求值分流节点。
+                study.resolve_routes()?;
+                study.resolve_human_tasks();
+                return Ok(());
+            }
+            // 先汇总本轮验收结果，结束任务的可变借用后再执行编排动作。
+            let verdict = task.verdict.clone();
+            let (requires_approval, count, max) =
+                (task.spec.requires_approval, task.rework_count, task.spec.max_rework);
+            if requires_approval {
+                let scope = study.task_gate_scope(task_id)?;
+                study.request_gate(&Study::task_gate_id(task_id), scope)?;
+            }
+            let blocked = verdict.as_ref().is_some_and(|v| v.status == "blocked");
+            if !blocked {
+                study.resolve_routes()?;
+                study.resolve_human_tasks();
+                return Ok(());
+            }
+            if max > 0 && count < max {
+                let reasons = verdict.map(|v| v.reasons).unwrap_or_default();
+                rework_upstream_tasks(study, task_id, &reasons)?;
+                study.resolve_routes()?;
+                study.resolve_human_tasks();
+                return Ok(());
+            }
+            let note = if max > 0 {
+                format!("返工上限（{max} 轮）已用完，结论仍为阻塞：需研究负责人修订计划（对相关任务设置 forceRerun）后重新审阅。")
+            } else {
+                "结论为阻塞：下游任务已暂停，需研究负责人修订计划（对相关任务设置 forceRerun）后重新审阅。".to_string()
+            };
+            let task = study.task_mut(task_id)?;
+            if let Some(text) = task.summary.as_mut() {
+                if !text.contains(&note) {
+                    text.push('\n');
+                    text.push_str(&note);
+                }
+            }
+            study.resolve_routes()?;
+            study.resolve_human_tasks();
             Ok(())
         })
     }
     #[cfg(test)]
     pub fn research_package_scope(&self, study: &Study) -> Result<String> {
         let plan = study.plan()?;
-        if plan.tasks.iter().any(|t| t.state != "completed") {
+        if plan
+            .tasks
+            .iter()
+            .any(|t| !matches!(t.state.as_str(), "completed" | "skipped"))
+        {
             return Err(anyhow!("全部计划任务必须通过验收后才能申请交付确认"));
         }
         let evidence = self.research_evidence(study)?;
@@ -1536,6 +3456,16 @@ mod tests {
             depends_on: deps.iter().map(|d| (*d).into()).collect(),
             outputs: vec![format!("{id}.md")],
             force_rerun: false,
+            inputs: vec![],
+            requires_approval: false,
+            gate_downstream: false,
+            max_rework: 0,
+            kind: String::new(),
+            route: None,
+            route_branch: String::new(),
+            wait_for: String::new(),
+            retired_for_each: None,
+            retired_wait_step: None,
         }
     }
     fn plan() -> PlanInput {
@@ -1549,6 +3479,350 @@ mod tests {
             ],
         }
     }
+    fn saved_literature_workflow(store: &Store) -> crate::workflow::WorkflowDraft {
+        let profile = &crate::local::research::workflows()["literature"];
+        let tasks = profile
+            .required_roles
+            .iter()
+            .map(|role| {
+                let deps: Vec<_> = profile
+                    .dependencies
+                    .iter()
+                    .filter(|edge| &edge[1] == role)
+                    .map(|edge| edge[0].as_str())
+                    .collect();
+                spec(role, role, &deps)
+            })
+            .collect();
+        store
+            .create_workflow_draft(
+                "",
+                crate::workflow::WorkflowDraftInput {
+                    name: "Saved evidence review".into(),
+                    objective: String::new(),
+                    summary: String::new(),
+                    workflow: "literature".into(),
+                    tasks,
+                    positions: std::collections::HashMap::new(),
+                    viewport: None,
+                    frames: Vec::new(),
+                },
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn workflow_attaches_to_normal_chat_with_history_and_keeps_versioned_approval() {
+        let (dir, store, _) = setup();
+        store.conn.execute("INSERT INTO chat_sessions(id,project_id,harness,created_at,updated_at) VALUES('normal','project','codex',1,1)", []).unwrap();
+        store.conn.execute("INSERT INTO chat_messages(id,session_id,role,parts_json,created_at) VALUES('existing-message','normal','user','[]',1)", []).unwrap();
+        let draft = saved_literature_workflow(&store);
+        let (id, version, duplicate) = store
+            .research_use_workflow("normal", &draft.id, "Compare evidence")
+            .unwrap();
+        assert_eq!(version, 1);
+        assert!(!duplicate);
+        let study = store.research_study(&id).unwrap();
+        assert_eq!(study.session_id, "normal");
+        assert_eq!(store.list_chat_messages("normal").unwrap().len(), 1);
+        assert_eq!(
+            study.plan().unwrap().workflow_source.as_ref().unwrap().id,
+            draft.id
+        );
+        let task_id = &study.plan().unwrap().tasks[0].spec.id;
+        assert!(study.ready(task_id).is_err());
+        assert_eq!(store.count_live_chat_spawns("normal").unwrap(), 0);
+        assert_eq!(
+            store
+                .research_use_workflow("normal", &draft.id, "Compare evidence")
+                .unwrap(),
+            (id.clone(), 1, true)
+        );
+        approve(&store, &study, "G1");
+        assert!(store.research_study(&id).unwrap().ready(task_id).is_ok());
+        let old = store.research_study(&id).unwrap().decisions[0].clone();
+        assert_eq!(
+            store
+                .research_use_workflow("normal", &draft.id, "A different goal")
+                .unwrap()
+                .1,
+            2
+        );
+        let changed = store.research_study(&id).unwrap();
+        assert_eq!(changed.objective, "A different goal");
+        assert!(changed.ready(task_id).is_err());
+        assert!(store
+            .research_decide(&id, &old.id, &old.scope_hash, true, String::new())
+            .is_err());
+        store.delete_workflow_draft(&draft.id).unwrap();
+        drop(store);
+        let reopened = Store::open_at(dir.path().to_path_buf()).unwrap();
+        assert_eq!(
+            reopened
+                .research_study(&id)
+                .unwrap()
+                .plan()
+                .unwrap()
+                .workflow_source
+                .as_ref()
+                .unwrap()
+                .name,
+            "Saved evidence review"
+        );
+    }
+
+    #[test]
+    fn workflow_binding_locks_session_against_other_workflows() {
+        let (_dir, store, _) = setup();
+        store.conn.execute("INSERT INTO chat_sessions(id,project_id,harness,created_at,updated_at) VALUES('normal','project','codex',1,1)", []).unwrap();
+        let bound = saved_literature_workflow(&store);
+        store
+            .research_use_workflow("normal", &bound.id, "Compare evidence")
+            .unwrap();
+        // 换绑另一条工作流被拒：会话一旦绑定就不再更换编排。
+        let other = saved_literature_workflow(&store);
+        let error = store
+            .research_use_workflow("normal", &other.id, "Another goal")
+            .unwrap_err();
+        assert!(error.to_string().contains("已绑定工作流"));
+        // 同一工作流的目标迭代依旧放行（G1 确认后调整目标重发走这条路径）。
+        assert_eq!(
+            store
+                .research_use_workflow("normal", &bound.id, "A different goal")
+                .unwrap()
+                .1,
+            2
+        );
+    }
+
+    #[test]
+    fn custom_workflow_drafts_register_without_preset_roles() {
+        let (_dir, store, _) = setup();
+        store.conn.execute("INSERT INTO chat_sessions(id,project_id,harness,created_at,updated_at) VALUES('normal','project','codex',1,1)", []).unwrap();
+        // 只有两位专家的小 DAG：custom 流程不要求 W1 必需专家队伍。
+        let input = crate::workflow::WorkflowDraftInput {
+            name: "Custom pipeline".into(),
+            objective: String::new(),
+            summary: String::new(),
+            workflow: "custom".into(),
+            frames: Vec::new(),
+            tasks: vec![
+                spec("strategy", "as-literature-strategist", &[]),
+                spec("evidence", "as-paper-evidence-analyst", &["strategy"]),
+            ],
+            positions: HashMap::new(),
+            viewport: None,
+        };
+        let draft = store.create_workflow_draft("", input).unwrap();
+        let (study_id, version, deduplicated) = store
+            .research_use_workflow("normal", &draft.id, "只查文献证据")
+            .unwrap();
+        assert_eq!(version, 1);
+        assert!(!deduplicated);
+        let study = store.research_study(&study_id).unwrap();
+        // custom 提交为 workflow:null 的专家团动态计划，不套用模板契约。
+        assert!(study.plan().unwrap().workflow.is_none());
+        assert_eq!(study.plan().unwrap().tasks.len(), 2);
+    }
+
+    #[test]
+    fn invalid_workflows_and_child_chats_cannot_create_studies_or_bypass_gates() {
+        let (_dir, store, _) = setup();
+        store.conn.execute("INSERT INTO chat_sessions(id,project_id,harness,created_at,updated_at) VALUES('normal','project','codex',1,1)", []).unwrap();
+        let draft = saved_literature_workflow(&store);
+        let mut invalid = draft.input.clone();
+        assert!(crate::local::research::turn_context(&store, "normal")
+            .unwrap()
+            .unwrap()
+            .contains("orx research workflow list"));
+        assert!(store.research_for_session("normal").unwrap().is_none());
+        invalid.tasks.clear();
+        let invalid = store.create_workflow_draft("", invalid).unwrap();
+        assert!(store
+            .research_use_workflow("normal", &invalid.id, "Goal")
+            .is_err());
+        assert!(store.research_for_session("normal").unwrap().is_none());
+        assert!(store
+            .research_use_workflow("normal", &draft.id, " ")
+            .is_err());
+        assert!(store
+            .research_use_workflow("normal", "missing", "Goal")
+            .is_err());
+        store
+            .conn
+            .execute(
+                "UPDATE chat_sessions SET parent_session_id='lead' WHERE id='normal'",
+                [],
+            )
+            .unwrap();
+        assert!(store
+            .research_use_workflow("normal", &draft.id, "Goal")
+            .is_err());
+        let direct: i64 = store
+            .conn
+            .query_row(
+                "SELECT count(*) FROM research_studies WHERE session_id='normal'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(direct, 0);
+    }
+
+    #[test]
+    fn workflow_binding_joins_an_outer_transaction() {
+        // 新会话首条消息携带 workflowDraftId 时，聊天会话与计划在同一事务里落库。
+        // 不得在事务内再开 BEGIN：SQLite 会报 cannot start a transaction within a transaction。
+        let (_dir, store, _) = setup();
+        let draft = saved_literature_workflow(&store);
+        let tx = store.begin_immediate().unwrap();
+        let (id, version, duplicate) = store
+            .research_use_workflow("lead", &draft.id, "Compare evidence")
+            .unwrap();
+        tx.commit().unwrap();
+        assert_eq!(version, 1);
+        assert!(!duplicate);
+        let study = store.research_study(&id).unwrap();
+        assert_eq!(study.session_id, "lead");
+        assert_eq!(
+            store
+                .get_chat_session("lead")
+                .unwrap()
+                .unwrap()
+                .title
+                .as_deref(),
+            Some("Saved evidence review")
+        );
+        assert!(study
+            .decisions
+            .iter()
+            .any(|d| d.gate == "G1" && d.status == "pending"));
+    }
+
+    #[test]
+    fn workflow_binding_keeps_an_existing_user_title() {
+        let (_dir, store, _) = setup();
+        store
+            .set_chat_session_title("lead", "我的旧标题", "user")
+            .unwrap();
+        let draft = saved_literature_workflow(&store);
+        store
+            .research_use_workflow("lead", &draft.id, "Compare evidence")
+            .unwrap();
+        assert_eq!(
+            store
+                .get_chat_session("lead")
+                .unwrap()
+                .unwrap()
+                .title
+                .as_deref(),
+            Some("我的旧标题")
+        );
+    }
+
+    #[test]
+    fn research_update_joins_an_outer_transaction_instead_of_committing() {
+        let (_dir, store, study) = setup();
+        let tx = store.begin_immediate().unwrap();
+        store
+            .research_update(&study.id, |study| {
+                study.status = "paused".into();
+                Ok(())
+            })
+            .unwrap();
+        tx.rollback().unwrap();
+        assert_eq!(store.research_study(&study.id).unwrap().status, "active");
+    }
+
+    #[test]
+    fn workflow_goal_changes_do_not_inherit_outputs_for_the_previous_question() {
+        let (_dir, store, _) = setup();
+        let draft = saved_literature_workflow(&store);
+        let (id, _, _) = store
+            .research_use_workflow("lead", &draft.id, "First goal")
+            .unwrap();
+        let study = store.research_study(&id).unwrap();
+        approve(&store, &study, "G1");
+        let task = &study.plan().unwrap().tasks[0].spec.id;
+        bind(&store, &study, task, "expert-attempt");
+        finish(&store, &study, task);
+        assert_eq!(
+            store.research_study(&id).unwrap().task(task).unwrap().state,
+            "completed"
+        );
+        store
+            .research_use_workflow("lead", &draft.id, "Second goal")
+            .unwrap();
+        let changed = store.research_study(&id).unwrap();
+        assert_eq!(changed.task(task).unwrap().state, "pending");
+        assert!(changed.task(task).unwrap().artifacts.is_empty());
+    }
+    #[test]
+    fn plan_revision_keeps_workflow_binding() {
+        let (_dir, store, _) = setup();
+        let draft = saved_literature_workflow(&store);
+        let (id, version, _) = store
+            .research_use_workflow("lead", &draft.id, "Compare evidence")
+            .unwrap();
+        let study = store.research_study(&id).unwrap();
+        let source = study.plan().unwrap().workflow_source.clone();
+        assert!(source.is_some());
+        assert!(study.plan_scope().unwrap().contains(&draft.id));
+        approve(&store, &study, "G1");
+        let mut input = PlanInput {
+            workflow: None,
+            summary: study.plan().unwrap().summary.clone(),
+            tasks: study
+                .plan()
+                .unwrap()
+                .tasks
+                .iter()
+                .map(|task| task.spec.clone())
+                .collect(),
+        };
+        input.tasks[0].force_rerun = true;
+        store.research_set_plan(&id, input).unwrap();
+        let revised = store.research_study(&id).unwrap();
+        assert!(revised.plan().unwrap().version > version);
+        assert_eq!(revised.plan().unwrap().workflow_source, source);
+        assert!(revised.plan_scope().unwrap().contains(&draft.id));
+        // 修订继承的绑定让换绑锁依然生效：再绑另一条工作流（不同名称与节点）
+        // 被拒；若修订丢失 workflow_source，这里会静默放行而不是报错。
+        let other = store
+            .create_workflow_draft(
+                "",
+                crate::workflow::WorkflowDraftInput {
+                    name: "Custom pipeline".into(),
+                    objective: String::new(),
+                    summary: String::new(),
+                    workflow: "custom".into(),
+                    tasks: vec![
+                        spec("strategy", "as-literature-strategist", &[]),
+                        spec("evidence", "as-paper-evidence-analyst", &["strategy"]),
+                    ],
+                    positions: HashMap::new(),
+                    viewport: None,
+                    frames: Vec::new(),
+                },
+            )
+            .unwrap();
+        let error = store
+            .research_use_workflow("lead", &other.id, "Another goal")
+            .unwrap_err();
+        assert!(error.to_string().contains("不能更换"));
+        // 锁读到的是继承下来的 A 的名字，而不是新草稿自身。
+        assert!(error.to_string().contains("Saved evidence review"));
+        assert_eq!(
+            store
+                .research_study(&id)
+                .unwrap()
+                .plan()
+                .unwrap()
+                .workflow_source,
+            source
+        );
+    }
+
     fn approve(store: &Store, study: &Study, gate: &str) {
         let study = store.research_study(&study.id).unwrap();
         let decision = study
@@ -2029,6 +4303,215 @@ mod tests {
         assert_eq!(artifact.bytes, 2);
     }
     #[test]
+    fn lead_model_change_reaches_inheriting_experts_only() {
+        let (_dir, store, study) = setup();
+        let insert = |id: &str, harness: &str, model: Option<&str>| {
+            store
+                .conn
+                .execute(
+                    "INSERT INTO chat_sessions(id,project_id,harness,model,created_at,updated_at) VALUES(?1,'project',?2,?3,1,1)",
+                    params![id, harness, model],
+                )
+                .unwrap();
+            store
+                .conn
+                .execute(
+                    "INSERT INTO research_sessions(session_id,study_id,task_id,version) VALUES(?1,?2,'task',1)",
+                    params![id, study.id],
+                )
+                .unwrap();
+        };
+        insert("inherited", "codex", Some("provider/a"));
+        insert("unset", "codex", None);
+        insert("explicit", "codex", Some("provider/c"));
+        // A model id only means something on its own harness.
+        insert("other-harness", "claude-code", Some("provider/a"));
+        store
+            .conn
+            .execute(
+                "INSERT INTO chat_sessions(id,project_id,harness,model,created_at,updated_at) VALUES('outsider','project','codex','provider/a',1,1)",
+                [],
+            )
+            .unwrap();
+        store
+            .conn
+            .execute(
+                "UPDATE chat_sessions SET service_tier='priority' WHERE id='inherited'",
+                [],
+            )
+            .unwrap();
+
+        let changed = store
+            .research_inherit_model(&study.id, "lead", "codex", Some("provider/a"), "provider/b")
+            .unwrap();
+        assert_eq!(changed, 2);
+        let model = |id: &str| store.get_chat_session(id).unwrap().unwrap().model.clone();
+        assert_eq!(model("inherited").as_deref(), Some("provider/b"));
+        assert_eq!(model("unset").as_deref(), Some("provider/b"));
+        // An explicit choice, another harness, and another study stay put.
+        assert_eq!(model("explicit").as_deref(), Some("provider/c"));
+        assert_eq!(model("other-harness").as_deref(), Some("provider/a"));
+        assert_eq!(model("outsider").as_deref(), Some("provider/a"));
+        // Changing a model is not activity: Recents ordering must not move.
+        let inherited = store.get_chat_session("inherited").unwrap().unwrap();
+        assert_eq!(inherited.service_tier, None);
+        assert_eq!(inherited.updated_at, 1);
+    }
+    #[test]
+    fn quota_block_stops_dispatch_and_model_switch_resumes_the_team() {
+        let (_dir, store, study) = setup();
+        store.set_chat_session_model("lead", "provider/a").unwrap();
+        for (id, model) in [
+            ("inherited", Some("provider/a")),
+            ("explicit", Some("provider/c")),
+        ] {
+            store
+                .conn
+                .execute(
+                    "INSERT INTO chat_sessions(id,project_id,harness,model,created_at,updated_at,parent_session_id) VALUES(?1,'project','codex',?2,1,1,'lead')",
+                    params![id, model],
+                )
+                .unwrap();
+            store
+                .conn
+                .execute(
+                    "INSERT INTO research_sessions(session_id,study_id,task_id,version) VALUES(?1,?2,'task',1)",
+                    params![id, study.id],
+                )
+                .unwrap();
+        }
+        store.research_set_plan(&study.id, plan()).unwrap();
+        approve(&store, &study, "G1");
+
+        assert!(store
+            .research_block_model_usage("lead", "turn-late")
+            .unwrap());
+        let blocked = store.research_study(&study.id).unwrap();
+        let block = blocked.model_block.clone().unwrap();
+        assert_eq!(block.session_id, "lead");
+        assert_eq!(block.model.as_deref(), Some("provider/a"));
+        // A later consequence must not rewrite which failure the card explains.
+        assert!(!store
+            .research_block_model_usage("inherited", "turn-late")
+            .unwrap());
+        assert_eq!(
+            store
+                .research_study(&study.id)
+                .unwrap()
+                .model_block
+                .unwrap()
+                .session_id,
+            "lead"
+        );
+        assert!(blocked
+            .ready("design")
+            .unwrap_err()
+            .to_string()
+            .contains("模型额度"));
+        assert!(
+            crate::commands::research_dispatch::auto_dispatch_sync(&store, &study.id)
+                .unwrap()
+                .is_empty()
+        );
+
+        // The watcher pauses within a tick; switching then resumes and rebinds.
+        let version = blocked.plans.last().unwrap().version;
+        store.research_pause(&study.id, version).unwrap();
+        let switched = store
+            .research_switch_model(&study.id, "provider/b", None, None)
+            .unwrap();
+        assert!(switched.lead_failed);
+        assert_eq!(switched.block_created_at, block.created_at);
+        let resumed = store.research_study(&study.id).unwrap();
+        assert_eq!(resumed.status, "active");
+        assert!(resumed.model_block.is_none());
+        assert_eq!(
+            store
+                .get_chat_session("lead")
+                .unwrap()
+                .unwrap()
+                .model
+                .as_deref(),
+            Some("provider/b")
+        );
+        assert_eq!(
+            store
+                .get_chat_session("inherited")
+                .unwrap()
+                .unwrap()
+                .model
+                .as_deref(),
+            Some("provider/b")
+        );
+        assert_eq!(
+            store
+                .get_chat_session("explicit")
+                .unwrap()
+                .unwrap()
+                .model
+                .as_deref(),
+            Some("provider/c")
+        );
+    }
+    #[test]
+    fn late_failure_from_a_turn_started_before_the_switch_does_not_reblock() {
+        let (_dir, store, study) = setup();
+        store.set_chat_session_model("lead", "provider/a").unwrap();
+        store.research_set_plan(&study.id, plan()).unwrap();
+        approve(&store, &study, "G1");
+        // 换模型之前就在跑的旧 turn（created_at 远小于真实时钟的 now_ms）。
+        store
+            .conn
+            .execute(
+                "INSERT INTO chat_turns(id,session_id,assistant_message_id,client_turn_id,request_hash,prepared_input,settings_json,state,delivery_state,created_at,updated_at) VALUES('turn-old','lead','m1','c1','hash','input','{}','running','unknown',100,100)",
+                [],
+            )
+            .unwrap();
+        store
+            .research_block_model_usage("lead", "turn-old")
+            .unwrap();
+        assert!(store
+            .research_study(&study.id)
+            .unwrap()
+            .model_block
+            .is_some());
+        let version = store
+            .research_study(&study.id)
+            .unwrap()
+            .plans
+            .last()
+            .map_or(0, |p| p.version);
+        store.research_pause(&study.id, version).unwrap();
+        store
+            .research_switch_model(&study.id, "provider/b", None, None)
+            .unwrap();
+        // 换模型前已开始的 turn 迟到落地失败：不得归咎新模型、不得重新阻断。
+        assert!(!store
+            .research_block_model_usage("lead", "turn-old")
+            .unwrap());
+        assert!(store
+            .research_study(&study.id)
+            .unwrap()
+            .model_block
+            .is_none());
+        // 换模型之后开始的新 turn 失败仍然照常阻断。
+        store
+            .conn
+            .execute(
+                "INSERT INTO chat_turns(id,session_id,assistant_message_id,client_turn_id,request_hash,prepared_input,settings_json,state,delivery_state,created_at,updated_at) VALUES('turn-new','lead','m2','c2','hash','input','{}','running','unknown',99000000000000,99000000000000)",
+                [],
+            )
+            .unwrap();
+        assert!(store
+            .research_block_model_usage("lead", "turn-new")
+            .unwrap());
+        assert!(store
+            .research_study(&study.id)
+            .unwrap()
+            .model_block
+            .is_some());
+    }
+    #[test]
     fn research_metrics_union_activity_and_scope_real_token_usage() {
         let (_dir, store, mut study) = setup();
         study.created_at = 1000;
@@ -2119,6 +4602,7 @@ mod tests {
         let (_dir, store, mut study) = setup();
         study.created_at = 1000;
         study.plans.push(ResearchPlan {
+            workflow_source: None,
             version: 1,
             material_ids: None,
             workflow: None,
@@ -2139,6 +4623,11 @@ mod tests {
                 run_ids: vec!["run".into()],
                 previous_run_ids: vec![],
                 evidence_digest: None,
+                agent: None,
+                verdict: None,
+                rework_count: 0,
+                rework_feedback: None,
+                route_decision: None,
             }],
         });
         store.conn.execute("INSERT INTO runs(id,experiment_id,project_id,status,backend_json,created_at,updated_at) VALUES('run','exp','project','running','{}',2000,2500)",[]).unwrap();
@@ -2322,7 +4811,7 @@ mod tests {
         assert!(matches!(
             action,
             Some(crate::commands::research_dispatch::ResearchWakeAction::WakeLead(text))
-                if text.contains("全部 3 个专家任务均已完成") && text.contains("G4")
+                if text.contains("全部任务均已完成或跳过") && text.contains("G4")
         ));
         let saved = store.research_study(&study.id).unwrap();
         assert!(saved
@@ -2876,4 +5365,5 @@ mod tests {
     include!("research_file_tests.rs");
     include!("research_aggregate_tests.rs");
     include!("research_settlement_tests.rs");
+    include!("research_orchestration_tests.rs");
 }

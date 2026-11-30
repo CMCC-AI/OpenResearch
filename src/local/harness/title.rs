@@ -30,6 +30,7 @@ pub(crate) fn title_request(prompt: &str) -> super::OneShot<'_> {
         prompt,
         quality: super::OneShotQuality::Cheap,
         model: None,
+        reasoning: None,
         timeout: TITLE_TIMEOUT,
     }
 }

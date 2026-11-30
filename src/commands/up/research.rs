@@ -37,11 +37,62 @@ pub(super) async fn package(Path(id): Path<String>) -> std::result::Result<Respo
     Ok((headers, axum::body::Body::from_stream(stream)).into_response())
 }
 
+/// 研究成果页：列举项目内已通过交付确认（默认 G4）的研究及其最终产物清单。
+/// 产物内容仍走既有的项目文件端点，这里只提供元数据与下载入口。
+pub(super) async fn deliveries(Path(project): Path<String>) -> ApiResult {
+    blocking_api(move || {
+        let store = Store::open()?;
+        store
+            .get_local_project(&project)?
+            .ok_or_else(|| not_found("project"))?;
+        let deliveries = store
+            .research_delivered_studies(&project)?
+            .iter()
+            .map(|study| -> Result<serde_json::Value> {
+                let plan = study.plan()?;
+                let snapshot = study
+                    .delivery_snapshot
+                    .as_ref()
+                    .ok_or_else(|| anyhow!("交付快照缺失"))?;
+                let gate = crate::local::research::delivery_gate(study.workflow_mode());
+                let decided_at = study
+                    .decisions
+                    .iter()
+                    .filter(|d| d.gate == gate && d.status == "approved")
+                    .filter_map(|d| d.decided_at)
+                    .max();
+                Ok(json!({
+                    "studyId": study.id,
+                    "sessionId": study.session_id,
+                    "objective": study.objective,
+                    "mode": study.workflow_mode(),
+                    "planVersion": plan.version,
+                    "summary": plan.summary,
+                    "scopeHash": snapshot.scope_hash,
+                    "decidedAt": decided_at,
+                    "artifacts": plan.tasks.iter().flat_map(|t| &t.artifacts).map(|a| json!({
+                        "path": a.path,
+                        "sha256": a.sha256,
+                        "bytes": a.bytes,
+                    })).collect::<Vec<_>>(),
+                    "packageUrl": format!("/api/research/studies/{}/package", study.id),
+                }))
+            })
+            .collect::<Result<Vec<_>>>()
+            .map_err(bad_request)?;
+        Ok(Json(json!({"deliveries":deliveries})))
+    })
+    .await
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct NewResearch {
     pub mode: String,
     pub objective: String,
+    /// 新会话首条消息直接绑定保存的工作流；与 study 同事务落计划并登记 G1 确认。
+    #[serde(default)]
+    pub workflow_draft_id: Option<String>,
 }
 
 pub(super) async fn session(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
@@ -130,6 +181,284 @@ pub(super) async fn end(
     .map_err(|error| ApiError::from(anyhow!("research end task failed: {error}")))?
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct PauseReq {
+    version: u32,
+}
+
+pub(super) async fn pause(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(req): Json<PauseReq>,
+) -> ApiResult {
+    browser_decision(&headers)?;
+    reject_if_stopping(&state)?;
+    reject_if_moving(&state)?;
+    tokio::spawn(async move {
+        let gate = state.data_dir_gate.clone().lock_owned().await;
+        reject_if_stopping(&state)?;
+        reject_if_moving(&state)?;
+        // Flip the study to paused first: expert settlement then retires
+        // silently, so interrupting the sessions below cannot fail tasks.
+        let (sessions, lead) = blocking_task(move || {
+            let _gate = gate;
+            let store = Store::open()?;
+            let sessions = store.research_pause(&id, req.version)?;
+            Ok::<_, crate::error::Error>((sessions, store.research_study(&id)?.session_id))
+        })
+        .await
+        .map_err(|error| ApiError::from(anyhow!("research pause failed: {error}")))?
+        .map_err(bad_request)?;
+        // Interrupt the lead's in-flight turn plus every unbound expert session.
+        let mut interrupted = Vec::new();
+        for session in sessions.iter().chain(std::iter::once(&lead)) {
+            if state.chat.interrupt_by_user(session).await.is_ok() {
+                interrupted.push(session.clone());
+            }
+        }
+        Ok(Json(json!({"ok": true, "interrupted": interrupted})))
+    })
+    .await
+    .map_err(|error| ApiError::from(anyhow!("research pause task failed: {error}")))?
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct ResumeReq {
+    version: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct HumanSubmitReq {
+    content: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct DeliveryFileQuery {
+    path: String,
+    archive: String,
+}
+
+/// 人工任务提交：用户的文本写入任务声明产物并完成验收，随后自动推进下游。
+pub(super) async fn submit_human(
+    State(state): State<AppState>,
+    Path((id, task_id)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(req): Json<HumanSubmitReq>,
+) -> ApiResult {
+    browser_decision(&headers)?;
+    reject_if_stopping(&state)?;
+    reject_if_moving(&state)?;
+    tokio::spawn(async move {
+        let gate = state.data_dir_gate.clone().lock_owned().await;
+        reject_if_stopping(&state)?;
+        reject_if_moving(&state)?;
+        let result = blocking_task(move || {
+            let _gate = gate;
+            let store = Store::open()?;
+            store.research_submit_human(&id, &task_id, req.content)?;
+            Ok::<_, crate::error::Error>(json!({"ok": true}))
+        })
+        .await
+        .map_err(|error| ApiError::from(anyhow!("research human submit failed: {error}")))?
+        .map_err(bad_request)?;
+        Ok(Json(result))
+    })
+    .await
+    .map_err(|error| ApiError::from(anyhow!("research human submit task failed: {error}")))?
+}
+
+/// 用户撤回/修改人工任务：验收作废，下游回到待执行，等待用户重新提交。
+pub(super) async fn reopen_human(
+    State(state): State<AppState>,
+    Path((id, task_id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> ApiResult {
+    browser_decision(&headers)?;
+    reject_if_stopping(&state)?;
+    reject_if_moving(&state)?;
+    tokio::spawn(async move {
+        let gate = state.data_dir_gate.clone().lock_owned().await;
+        reject_if_stopping(&state)?;
+        reject_if_moving(&state)?;
+        let result = blocking_task(move || {
+            let _gate = gate;
+            let store = Store::open()?;
+            store.research_reopen_human_task(&id, &task_id)?;
+            Ok::<_, crate::error::Error>(json!({"ok": true}))
+        })
+        .await
+        .map_err(|error| ApiError::from(anyhow!("research human reopen failed: {error}")))?
+        .map_err(bad_request)?;
+        Ok(Json(result))
+    })
+    .await
+    .map_err(|error| ApiError::from(anyhow!("research human reopen task failed: {error}")))?
+}
+
+/// 已确认交付的单个文件；字节来自封存 ZIP，不读工作区。
+pub(super) async fn delivery_file(
+    Path(id): Path<String>,
+    Query(q): Query<DeliveryFileQuery>,
+    method: Method,
+    headers: HeaderMap,
+) -> std::result::Result<Response, ApiError> {
+    let (path, bytes) = blocking_task(move || {
+        let store = Store::open()?;
+        let study = store.research_study(&id)?;
+        let expected = study
+            .delivery_snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.archive.sha256.as_str());
+        if expected != Some(q.archive.as_str()) {
+            return Err(anyhow!("交付版本已变化，请刷新后查看"));
+        }
+        let bytes = store.read_delivery_member(&id, &q.path)?;
+        Ok::<_, crate::error::Error>((q.path, bytes))
+    })
+    .await
+    .map_err(|error| ApiError::from(anyhow!("delivery file task failed: {error}")))?
+    .map_err(bad_request)?;
+    let presentation = crate::local::files::presentation_for_path(&path);
+    crate::commands::file_serve::bytes_response(
+        &path,
+        &bytes,
+        presentation,
+        &method,
+        &headers,
+        "private, max-age=31536000, immutable",
+    )
+    .map_err(ApiError::from)
+}
+
+pub(super) async fn resume(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(req): Json<ResumeReq>,
+) -> ApiResult {
+    browser_decision(&headers)?;
+    reject_if_stopping(&state)?;
+    reject_if_moving(&state)?;
+    tokio::spawn(async move {
+        let gate = state.data_dir_gate.clone().lock_owned().await;
+        reject_if_stopping(&state)?;
+        reject_if_moving(&state)?;
+        blocking_api(move || {
+            let _gate = gate;
+            let store = Store::open().map_err(bad_request)?;
+            store
+                .research_resume(&id, req.version)
+                .map_err(bad_request)?;
+            // Continue where the study left off instead of waiting for the
+            // background reconcile to notice the reactivated study.
+            crate::commands::research_dispatch::auto_dispatch_sync(&store, &id)
+                .map_err(bad_request)?;
+            Ok(Json(json!({"ok": true})))
+        })
+        .await
+    })
+    .await
+    .map_err(|error| ApiError::from(anyhow!("research resume task failed: {error}")))?
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct SwitchModelReq {
+    model: String,
+    #[serde(default)]
+    service_tier: Option<String>,
+    #[serde(default)]
+    reasoning_level: Option<String>,
+}
+
+/// Apply the user's model choice to a quota-blocked study: persist it on the
+/// lead (and the experts that inherit from it), clear the block, resume, and
+/// dispatch. An empty `model` keeps the current one — that is the recovery path
+/// for harnesses without a model picker (and for waiting out a quota reset).
+/// The continuation turn is a hidden note so the user does not have to send
+/// anything after clicking.
+pub(super) async fn switch_model(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(req): Json<SwitchModelReq>,
+) -> ApiResult {
+    browser_decision(&headers)?;
+    reject_if_stopping(&state)?;
+    reject_if_moving(&state)?;
+    let model = req.model.trim().to_string();
+    tokio::spawn(async move {
+        let gate = state.data_dir_gate.clone().lock_owned().await;
+        reject_if_stopping(&state)?;
+        reject_if_moving(&state)?;
+        let switch_id = id.clone();
+        let chosen = model.clone();
+        let (switched, dispatched, running) = blocking_task(move || {
+            let _gate = gate;
+            let store = Store::open()?;
+            let switched = store.research_switch_model(
+                &switch_id,
+                &chosen,
+                req.service_tier.as_deref(),
+                req.reasoning_level.as_deref(),
+            )?;
+            let dispatched =
+                crate::commands::research_dispatch::auto_dispatch_sync(&store, &switch_id)?;
+            let running = store.research_study(&switch_id).map_or(true, |study| {
+                study
+                    .plan()
+                    .is_ok_and(|plan| plan.tasks.iter().any(|task| task.state == "running"))
+            });
+            Ok::<_, crate::error::Error>((switched, dispatched, running))
+        })
+        .await
+        .map_err(|error| ApiError::from(anyhow!("research switch-model failed: {error}")))?
+        .map_err(bad_request)?;
+        // Continue when the lead's own turn was interrupted, or when nothing is
+        // running and nothing was re-dispatched. Otherwise the engine already
+        // has work in flight and will wake the lead by itself.
+        let should_continue = switched.lead_failed || (dispatched.is_empty() && !running);
+        let resume_error = if should_continue {
+            let text = if model.is_empty() {
+                // 沿用原模型的恢复：措辞不再提“切换”。
+                if switched.lead_failed {
+                    "[orx 研究编排] 额度限制已解除（沿用原模型），请从中断处继续推进当前研究；已完成的任务不要重做。".to_string()
+                } else {
+                    "[orx 研究编排] 额度限制已解除（沿用原模型），研究已恢复。请查看当前状态并继续推进剩余任务。".to_string()
+                }
+            } else if switched.lead_failed {
+                format!(
+                    "[orx 研究编排] 模型已切换为 {model}，额度问题已解除。请从中断处继续推进当前研究；已完成的任务不要重做。"
+                )
+            } else {
+                format!(
+                    "[orx 研究编排] 模型已切换为 {model}，额度问题已解除，研究已恢复。请查看当前状态并继续推进剩余任务。"
+                )
+            };
+            state
+                .chat
+                .send_hidden_note(
+                    &switched.lead_session,
+                    text,
+                    format!("orx-model-switch-{id}-{}", switched.block_created_at),
+                )
+                .await
+                .err()
+                .map(|error| error.to_string())
+        } else {
+            None
+        };
+        Ok(Json(json!({"ok": true, "resumeError": resume_error})))
+    })
+    .await
+    .map_err(|error| ApiError::from(anyhow!("research switch-model task failed: {error}")))?
+}
+
 pub(super) async fn decide(
     State(state): State<AppState>,
     Path((id, decision)): Path<(String, String)>,
@@ -195,7 +524,7 @@ async fn prepare_decision(
             None
         } else {
             Some(format!(
-                "研究闸门 {gate} 已由用户批准。前置已完成任务已保留，请立即为下一环节实验任务执行 `orx research prepare-run` 绑定运行契约，或推进剩余未完成步骤；严禁重新调用 `orx research plan` 重置已有进度。"
+                "研究闸门 {gate} 已由用户批准。前置已完成任务已保留，请查看当前研究状态并推进剩余未完成步骤；如下一环节是实验节点，再执行 `orx research prepare-run` 绑定运行契约。严禁重新调用 `orx research plan` 重置已有进度。"
             ))
         };
         Ok::<_, ApiError>((lifecycle_gate, study.session_id, prompt))
@@ -213,7 +542,10 @@ async fn apply_decision(
     reject_if_moving(&state)?;
     let client_turn_id = format!("research-decision-{decision}");
     let (_gate, session, wakeup_prompt) =
-        prepare_decision(gate, id, decision, req, Store::open).await?;
+        prepare_decision(gate, id.clone(), decision, req, Store::open).await?;
+    // 决策已持久化：G2/G3 批准即授权，就绪的实验节点在此自动提交运行；
+    // 提交失败不回滚批准，任务详情里会带原因等待研究负责人处理。
+    let _ = crate::commands::research_dispatch::submit_ready_experiment_tasks(&id).await;
     let resume_error = if let Some(prompt) = wakeup_prompt {
         state
             .chat

@@ -1,0 +1,17 @@
+/* 紧凑总览里目标正在执行的连线：虚线朝目标方向流动。 */
+@keyframes workflow-overview-flow {
+  to {
+    stroke-dashoffset: -9;
+  }
+}
+
+.workflow-overview-flow {
+  stroke-dasharray: 5 4;
+  animation: workflow-overview-flow 0.5s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workflow-overview-flow {
+    animation: none;
+  }
+}

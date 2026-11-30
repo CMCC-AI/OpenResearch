@@ -4,23 +4,196 @@ use std::collections::HashMap;
 
 use super::files::PreparedArtifact;
 use super::*;
+use crate::workflow::{AgentSnapshot, McpServerSnapshot};
 
 pub(super) struct PreparedPlan {
     study: Study,
     input: PlanInput,
     artifacts: HashMap<String, Vec<PreparedArtifact>>,
+    agents: HashMap<String, AgentSnapshot>,
+    deduplicate: bool,
+    source: Option<crate::workflow::WorkflowSource>,
+    objective: Option<String>,
+    /// 计划来自用户显式提交的方法草稿：按用户编排执行，免专家团自动编排的审稿+审计兜底。
+    explicit_method: bool,
+}
+
+fn same_agent(
+    previous: &ResearchTask,
+    role: &str,
+    agents: &HashMap<String, AgentSnapshot>,
+) -> bool {
+    match agents.get(role) {
+        Some(agent) => previous.agent.as_ref() == Some(agent),
+        None => previous.agent.is_none(),
+    }
 }
 
 impl Store {
+    /// Bind a saved method to this conversation without creating another chat.
+    /// Invalid drafts are rejected before a normal chat becomes a study.
+    pub fn research_use_workflow(
+        &self,
+        session_id: &str,
+        draft_id: &str,
+        objective: &str,
+    ) -> Result<(String, u32, bool)> {
+        let objective = objective.trim();
+        if objective.is_empty() || objective.len() > 24000 {
+            return Err(anyhow!("请在对话中明确研究目标（最多 24000 字节）"));
+        }
+        let session = self
+            .get_chat_session(session_id)?
+            .ok_or_else(|| anyhow!("会话不存在"))?;
+        if session.parent_session_id.is_some() || session.side_parent_session_id.is_some() {
+            return Err(anyhow!("请在主聊天中使用工作流"));
+        }
+        let draft = self
+            .workflow_draft_by_id(draft_id)?
+            .ok_or_else(|| anyhow!("工作流不存在"))?;
+        crate::workflow::validate_draft(&draft.input)?;
+        let draft_id = draft.id.clone();
+        let source = crate::workflow::WorkflowSource {
+            id: draft.id,
+            name: draft.input.name.clone(),
+            updated_at: draft.updated_at,
+        };
+        // 工作流绑定后给新会话一个稳定标题：否则标题生成器可能拿后续的
+        // 编排唤醒文案当标题（例如“G3通过后执行实验任务”）。已有用户标题
+        // 保持不动。
+        let workflow_name = source.name.clone();
+        let input = draft.input.into_plan(objective);
+        let existing = self.research_for_session(session_id)?;
+        // 先检查绑定锁定，再校验新草稿：已经绑定了别的工作流的会话应看到
+        // “不能更换”，而不是新草稿自身的一条结构校验错误。
+        if let Some(study) = &existing {
+            study.ensure_active()?;
+            // 绑定锁定：会话已经用过别的工作流就不再换绑；同一工作流的迭代提交
+            // （G1 范围确认后调整目标重发）保持放行，否则确认流程会被卡死。
+            if let Some(bound) = study
+                .plans
+                .last()
+                .and_then(|plan| plan.workflow_source.as_ref())
+            {
+                if bound.id != draft_id {
+                    return Err(anyhow!("该对话已绑定工作流「{}」，不能更换", bound.name));
+                }
+            }
+        }
+        validate_plan_with_roles(
+            &input,
+            existing.as_ref().map_or("team", |s| s.mode.as_str()),
+            true,
+            |role| crate::local::research::role_for_store(self, role).map(|_| ()),
+        )?;
+        let study = match existing {
+            Some(study) => study,
+            None => self.research_create(session_id, "team", objective)?,
+        };
+        let agents = self.research_agent_snapshots(&input)?;
+        if study.objective == objective
+            && study
+                .plans
+                .last()
+                .is_some_and(|plan| plan.workflow_source.as_ref() == Some(&source))
+            && self.research_plan_equivalent(&study, &input, &agents)?
+        {
+            self.set_chat_session_title_if_placeholder(session_id, &workflow_name)?;
+            return Ok((study.id.clone(), study.plan()?.version, true));
+        }
+        let mut prepared = self.research_prepare_plan_with_inspector(
+            &study.id,
+            input,
+            PreparedArtifact::inspect,
+            true,
+        )?;
+        if study.objective != objective {
+            prepared.artifacts.clear();
+        }
+        prepared.source = Some(source);
+        prepared.objective = Some(objective.to_owned());
+        prepared.deduplicate = true;
+        let (version, deduplicated) = self.research_commit_plan(prepared)?;
+        self.set_chat_session_title_if_placeholder(session_id, &workflow_name)?;
+        Ok((study.id, version, deduplicated))
+    }
     pub fn research_set_plan(&self, id: &str, input: PlanInput) -> Result<()> {
         let prepared =
-            self.research_prepare_plan_with_inspector(id, input, PreparedArtifact::inspect)?;
+            self.research_prepare_plan_with_inspector(id, input, PreparedArtifact::inspect, false)?;
+        self.research_commit_plan(prepared).map(|_| ())
+    }
+
+    #[cfg(test)]
+    pub fn research_set_plan_idempotent(&self, id: &str, input: PlanInput) -> Result<(u32, bool)> {
+        let study = self.research_study(id)?;
+        let agents = self.research_agent_snapshots(&input)?;
+        if self.research_plan_equivalent(&study, &input, &agents)? {
+            return Ok((study.plan()?.version, true));
+        }
+        let mut prepared =
+            self.research_prepare_plan_with_inspector(id, input, PreparedArtifact::inspect, false)?;
+        prepared.deduplicate = true;
         self.research_commit_plan(prepared)
     }
 
-    fn research_validate_plan_revision(&self, study: &Study, input: &PlanInput) -> Result<()> {
+    fn research_agent_snapshots(
+        &self,
+        input: &PlanInput,
+    ) -> Result<HashMap<String, AgentSnapshot>> {
+        let mut agents = HashMap::new();
+        for task in &input.tasks {
+            if let Some(agent) = self.workflow_agent(&task.role)? {
+                let mut snapshot = AgentSnapshot::from(&agent);
+                // MCP 挂载随 agent 一起冻结（仅 id，名称 best-effort，不含命令与密钥）。
+                // 注册表里的配置与存在性在派发注入时从活注册表解析，删掉的服务跳过。
+                snapshot.mcp_servers = self
+                    .workflow_agent_mcp_ids(&agent.id)?
+                    .into_iter()
+                    .map(|mcp_id| McpServerSnapshot {
+                        name: crate::local::mcp_registry::server(&mcp_id)
+                            .map(|server| server.name)
+                            .unwrap_or_else(|| mcp_id.clone()),
+                        id: mcp_id,
+                    })
+                    .collect();
+                // 技能挂载只冻结名字；派发的会话注入时已删除的技能自然跳过。
+                snapshot.user_skills =
+                    self.skill_bindings_for_scope(crate::store::skills::SCOPE_AGENT, &agent.id)?;
+                agents.insert(task.role.clone(), snapshot);
+            }
+        }
+        Ok(agents)
+    }
+
+    fn research_plan_equivalent(
+        &self,
+        study: &Study,
+        input: &PlanInput,
+        agents: &HashMap<String, AgentSnapshot>,
+    ) -> Result<bool> {
+        let Ok(plan) = study.plan() else {
+            return Ok(false);
+        };
+        let material_ids = crate::local::materials::session_ids(self, &study.session_id)?;
+        Ok(plan.summary == input.summary
+            && plan.workflow == input.workflow
+            && plan.material_ids.as_ref() == Some(&material_ids)
+            && plan.tasks.len() == input.tasks.len()
+            && plan.tasks.iter().zip(&input.tasks).all(|(previous, spec)| {
+                previous.spec == *spec && same_agent(previous, &spec.role, agents)
+            }))
+    }
+
+    fn research_validate_plan_revision(
+        &self,
+        study: &Study,
+        input: &PlanInput,
+        explicit_method: bool,
+    ) -> Result<()> {
         study.ensure_active()?;
-        validate_plan(input, &study.mode)?;
+        validate_plan_with_roles(input, &study.mode, explicit_method, |role| {
+            crate::local::research::role_for_store(self, role).map(|_| ())
+        })?;
         if study.claim_revision.is_some() || study.metric_citation_revision.is_some() {
             claims::require_review_roles(input.tasks.iter().map(|task| task.role.as_str()))?;
         }
@@ -47,9 +220,11 @@ impl Store {
         id: &str,
         input: PlanInput,
         mut inspect: impl FnMut(&Path, &str) -> Result<PreparedArtifact>,
+        explicit_method: bool,
     ) -> Result<PreparedPlan> {
         let study = self.research_study(id)?;
-        self.research_validate_plan_revision(&study, &input)?;
+        self.research_validate_plan_revision(&study, &input, explicit_method)?;
+        let agents = self.research_agent_snapshots(&input)?;
         let mut artifacts = HashMap::new();
         if input.workflow.as_deref().unwrap_or(&study.mode) == study.workflow_mode() {
             if let (Some(previous), Ok(root)) = (study.plans.last(), self.research_root(&study)) {
@@ -65,6 +240,11 @@ impl Store {
                         || prev.spec.brief != spec.brief
                         || prev.spec.outputs != spec.outputs
                         || prev.spec.depends_on != spec.depends_on
+                        || prev.spec.kind != spec.kind
+                        || prev.spec.route != spec.route
+                        || prev.spec.route_branch != spec.route_branch
+                        || prev.spec.wait_for != spec.wait_for
+                        || !same_agent(prev, &spec.role, &agents)
                     {
                         continue;
                     }
@@ -84,20 +264,41 @@ impl Store {
                 }
             }
         }
+        // 计划修订保留会话已经绑定的工作流；绑定锁不允许换绑，修订也不应静默解绑。
+        // `research_use_workflow` 仍会在准备完成后用显式 source 覆盖。
+        let source = study
+            .plans
+            .last()
+            .and_then(|plan| plan.workflow_source.clone());
         Ok(PreparedPlan {
             study,
             input,
             artifacts,
+            agents,
+            deduplicate: false,
+            source,
+            objective: None,
+            explicit_method,
         })
     }
 
-    pub(super) fn research_commit_plan(&self, prepared: PreparedPlan) -> Result<()> {
+    pub(super) fn research_commit_plan(&self, prepared: PreparedPlan) -> Result<(u32, bool)> {
+        let mut submission = None;
         self.research_update(&prepared.study.id, |study| {
             if !study.same_document(&prepared.study) {
                 return Err(anyhow!("研究状态在产物核验期间发生变化，请刷新后重新提交计划"));
             }
+            if prepared.deduplicate
+                && prepared.objective.as_ref().is_none_or(|objective| objective == &study.objective)
+                && prepared.source.as_ref().is_none_or(|source| study.plans.last().is_some_and(|plan| plan.workflow_source.as_ref() == Some(source)))
+                && self.research_plan_equivalent(study, &prepared.input, &prepared.agents)?
+            {
+                submission = Some((study.plan()?.version, true));
+                return Ok(());
+            }
             let input = prepared.input;
-            self.research_validate_plan_revision(study, &input)?;
+            let agents = prepared.agents;
+            self.research_validate_plan_revision(study, &input, prepared.explicit_method)?;
             let version = study.plans.last().map_or(1, |p| p.version + 1);
             // Compare effective routes: legacy manual plans may omit workflow,
             // while a team plan may select a different research contract.
@@ -153,6 +354,12 @@ impl Store {
                         || prev.spec.brief != spec.brief
                         || prev.spec.outputs != spec.outputs
                         || prev.spec.depends_on != spec.depends_on
+                        || prev.spec.inputs != spec.inputs
+                        || prev.spec.kind != spec.kind
+                        || prev.spec.route != spec.route
+                        || prev.spec.route_branch != spec.route_branch
+                        || prev.spec.wait_for != spec.wait_for
+                        || !same_agent(prev, &spec.role, &agents)
                         || !spec.depends_on.iter().all(|d| inherited_ids.contains(d))
                     {
                         continue;
@@ -214,10 +421,16 @@ impl Store {
                             run_ids: prev.run_ids.clone(),
                             previous_run_ids: prev.previous_run_ids.clone(),
                             evidence_digest: prev.evidence_digest.clone(),
+                            agent: prev.agent.clone(),
+                            verdict: prev.verdict.clone(),
+                            rework_count: prev.rework_count,
+                            rework_feedback: prev.rework_feedback.clone(),
+                            route_decision: prev.route_decision.clone(),
                         });
                         continue;
                     }
                 }
+                let agent = agents.get(&spec.role).cloned();
                 tasks.push(ResearchTask {
                     spec,
                     state: "pending".into(),
@@ -234,17 +447,45 @@ impl Store {
                     run_ids: vec![],
                     previous_run_ids: vec![],
                     evidence_digest: None,
+                    agent,
+                    verdict: None,
+                    rework_count: 0,
+                    rework_feedback: None,
+                    route_decision: None,
                 });
             }
             study.delivery_error = None;
+            if let Some(objective) = prepared.objective { study.objective = objective; }
             study.plans.push(ResearchPlan {
                 version,
+                workflow_source: prepared.source,
                 material_ids: Some(material_ids),
                 workflow: input.workflow,
                 summary: input.summary,
                 tasks,
             });
-            study.request_gate("G1", study.plan_scope()?)
-        })
+            study.request_gate("G1", study.plan_scope()?)?;
+            // 继承下来的需确认任务在新版本下重新生成任务确认门，随 G1 一起出现在人工确认页。
+            let approval_ids: Vec<String> = study
+                .plan()?
+                .tasks
+                .iter()
+                .filter(|task| {
+                    task.state == "completed"
+                        && task.spec.requires_approval
+                        && !task.artifacts.is_empty()
+                })
+                .map(|task| task.spec.id.clone())
+                .collect();
+            for task_id in &approval_ids {
+                let scope = study.task_gate_scope(task_id)?;
+                study.request_gate(&Study::task_gate_id(task_id), scope)?;
+            }
+            submission = Some((version, false));
+            Ok(())
+        })?;
+        let study = self.research_study(&prepared.study.id)?;
+        self.research_ensure_objective_message(&study)?;
+        Ok(submission.expect("research plan update must return a submission"))
     }
 }

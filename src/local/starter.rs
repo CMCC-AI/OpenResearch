@@ -273,6 +273,7 @@ async fn generate_uncached(
             prompt: &prompt,
             quality: OneShotQuality::Standard,
             model: agent.effective_model(),
+            reasoning: None,
             timeout: GENERATION_TIMEOUT,
         })
         .await

@@ -53,6 +53,7 @@ pub(crate) mod compute_settings;
 mod event_stream;
 mod harness_setup;
 mod materials;
+mod mcp;
 mod message_delta;
 #[cfg(test)]
 mod submission_tests;
@@ -60,6 +61,7 @@ mod submission_tests;
 use event_stream::forward_chat_events;
 use event_stream::{events, log_size, read_log_from, UPDATE_SAMPLE_INTERVAL};
 mod research;
+mod workflow;
 use compute_settings::*;
 
 pub async fn run(args: UpArgs) -> Result<()> {
@@ -511,12 +513,79 @@ impl ProjectLifecycle {
 fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
     let app = Router::new()
         .route("/api/health", get(health))
+        .route(
+            "/api/workflow/agents",
+            get(workflow::agents).post(workflow::create_agent),
+        )
+        .route(
+            "/api/workflow/agents/{id}",
+            axum::routing::put(workflow::update_agent).delete(workflow::delete_agent),
+        )
+        .route(
+            "/api/workflow/agents/generate",
+            post(workflow::generate_agent_draft),
+        )
+        .route("/api/workflow/skills", get(workflow::skills))
+        .route("/api/workflow/skills/{name}", get(workflow::skill_detail))
+        .route(
+            "/api/mcp/servers",
+            get(mcp::servers).post(mcp::create_server),
+        )
+        .route(
+            "/api/mcp/servers/{id}",
+            axum::routing::put(mcp::update_server).delete(mcp::delete_server),
+        )
+        .route("/api/mcp/test", post(mcp::test_server))
+        .route("/api/mcp/parse", post(mcp::parse_config))
+        .route("/api/mcp/import", post(mcp::import_config))
+        .route("/api/mcp/proposals/{session_id}", get(mcp::proposals))
+        .route("/api/mcp/proposals/{id}/decide", post(mcp::decide_proposal))
+        .route(
+            "/api/workflows",
+            get(workflow::list_workflows).post(workflow::create_workflow),
+        )
+        .route(
+            "/api/workflows/{id}",
+            get(workflow::get_workflow)
+                .put(workflow::save_workflow)
+                .delete(workflow::delete_workflow),
+        )
+        .route(
+            "/api/workflows/generate",
+            post(workflow::generate_workflow_draft),
+        )
+        .route(
+            "/api/projects/{project}/research/deliveries",
+            get(research::deliveries),
+        )
+        .route(
+            "/api/research/sessions/{id}/workflow-plan",
+            post(workflow::submit_draft),
+        )
         .route("/api/research/sessions/{id}", get(research::session))
         .route("/api/research/studies/{id}/end", post(research::end))
+        .route("/api/research/studies/{id}/pause", post(research::pause))
+        .route("/api/research/studies/{id}/resume", post(research::resume))
+        .route(
+            "/api/research/studies/{id}/switch-model",
+            post(research::switch_model),
+        )
         .route("/api/research/studies/{id}/package", get(research::package))
+        .route(
+            "/api/research/studies/{id}/delivery/file",
+            get(research::delivery_file),
+        )
         .route(
             "/api/research/studies/{id}/decisions/{decision}",
             post(research::decide),
+        )
+        .route(
+            "/api/research/studies/{id}/tasks/{task_id}/submit",
+            post(research::submit_human),
+        )
+        .route(
+            "/api/research/studies/{id}/tasks/{task_id}/reopen",
+            post(research::reopen_human),
         )
         .route("/api/onboarding/complete", post(complete_onboarding))
         .route("/api/project-path/status", get(project_path_status))
@@ -764,6 +833,16 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
             get(list_user_skills)
                 .post(upload_user_skill)
                 .delete(delete_user_skill),
+        )
+        .route(
+            "/api/user-skills/{name}",
+            axum::routing::put(update_user_skill),
+        )
+        .route("/api/user-skills/{name}/archive", get(download_user_skill))
+        .route("/api/skill-bindings", post(bind_skill).delete(unbind_skill))
+        .route(
+            "/api/skill-bindings/legacy/{name}/demote",
+            post(demote_legacy_skill),
         )
         .route(
             "/api/latex-templates",
@@ -1297,11 +1376,123 @@ struct DeleteByNameQ {
 }
 
 async fn delete_user_skill(Query(q): Query<DeleteByNameQ>) -> ApiResult {
-    tokio::task::spawn_blocking(move || crate::local::user_skills::delete(&q.name))
-        .await
-        .map_err(|e| ApiError::from(anyhow!(e)))?
-        .map_err(bad_request)?;
-    Ok(Json(json!({ "ok": true })))
+    blocking_api(move || {
+        crate::local::user_skills::delete(&q.name).map_err(bad_request)?;
+        // 技能没了，绑定关系一并清掉，避免残留引用出现在生效范围里。
+        Store::open()?
+            .purge_skill_bindings(&q.name)
+            .map_err(bad_request)?;
+        Ok(Json(json!({ "ok": true })))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AuthorSkillReq {
+    description: String,
+    instructions: String,
+}
+
+/// 页内修改：只重写 SKILL.md 的用途说明与正文，包里的其它文件保持原样。
+async fn update_user_skill(Path(name): Path<String>, Json(req): Json<AuthorSkillReq>) -> ApiResult {
+    blocking_api(move || {
+        let saved = crate::local::user_skills::update(&name, &req.description, &req.instructions)
+            .map_err(bad_request)?;
+        Ok(Json(json!({ "skill": user_skill_json(&saved) })))
+    })
+    .await
+}
+
+/// 下载技能包：`<name>/...` 的 zip，可直接分享，也能用「上传技能」原样导回。
+async fn download_user_skill(Path(name): Path<String>) -> std::result::Result<Response, ApiError> {
+    let archive_name = name.clone();
+    let bytes =
+        tokio::task::spawn_blocking(move || crate::local::user_skills::archive(&archive_name))
+            .await
+            .map_err(|e| ApiError::from(anyhow!(e)))?
+            .map_err(bad_request)?;
+    let mut response = Response::new(axum::body::Body::from(bytes));
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_static("application/zip"),
+    );
+    // 技能名是校验过的 slug，拼进响应头不会带引号或换行。
+    headers.insert(
+        header::CONTENT_DISPOSITION,
+        header::HeaderValue::from_str(&format!("attachment; filename=\"{name}.zip\""))
+            .unwrap_or_else(|_| header::HeaderValue::from_static("attachment")),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        header::HeaderValue::from_static("nosniff"),
+    );
+    Ok(response)
+}
+
+/// 技能绑定/解绑：`scopeKind` 为 `project`（研究项目）或 `agent`（自定义专家）。
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SkillBindingReq {
+    scope_kind: String,
+    scope_id: String,
+    skill_name: String,
+}
+
+async fn bind_skill(Json(req): Json<SkillBindingReq>) -> ApiResult {
+    blocking_api(move || {
+        let store = Store::open()?;
+        ensure_binding_target_exists(&store, &req)?;
+        store
+            .bind_skill(&req.scope_kind, &req.scope_id, &req.skill_name)
+            .map_err(bad_request)?;
+        Ok(Json(json!({ "ok": true })))
+    })
+    .await
+}
+
+async fn unbind_skill(Json(req): Json<SkillBindingReq>) -> ApiResult {
+    blocking_api(move || {
+        Store::open()?
+            .unbind_skill(&req.scope_kind, &req.scope_id, &req.skill_name)
+            .map_err(bad_request)?;
+        Ok(Json(json!({ "ok": true })))
+    })
+    .await
+}
+
+/// 绑定目标必须真实存在：项目或自定义专家。技能本身的存在性由注入阶段兜底
+/// （已删除的技能自然跳过），这里只挡住指错对象的绑定。
+fn ensure_binding_target_exists(store: &Store, req: &SkillBindingReq) -> Result<()> {
+    match req.scope_kind.as_str() {
+        crate::store::skills::SCOPE_PROJECT => {
+            if store.get_local_project(&req.scope_id)?.is_none() {
+                return Err(anyhow!("未知项目: {}", req.scope_id));
+            }
+        }
+        crate::store::skills::SCOPE_AGENT => {
+            if store.workflow_agent(&req.scope_id)?.is_none() {
+                return Err(anyhow!("未知自定义专家: {}", req.scope_id));
+            }
+        }
+        other => return Err(anyhow!("未知的技能生效范围: {other}")),
+    }
+    Ok(())
+}
+
+/// 存量技能从“保留全局”改为按需绑定：之后只随绑定的项目/专家生效。
+async fn demote_legacy_skill(Path(name): Path<String>) -> ApiResult {
+    blocking_api(move || {
+        let demoted = Store::open()?
+            .demote_legacy_global_skill(&name)
+            .map_err(bad_request)?;
+        if !demoted {
+            return Err(not_found("legacy skill"));
+        }
+        Ok(Json(json!({ "ok": true })))
+    })
+    .await
 }
 
 fn latex_template_json(t: &crate::local::latex_templates::LatexTemplate) -> Value {
@@ -6243,6 +6434,8 @@ struct SetUiStateReq {
     preferred_autonomy: Option<Autonomy>,
     /// `provider/model`, or empty for the chat's own.
     opencode_review_model: Option<String>,
+    /// `provider/model` for one-sentence drafts, or empty for the chat's own.
+    draft_model: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -6259,21 +6452,14 @@ async fn set_ui_state(Json(mut req): Json<SetUiStateReq>) -> ApiResult {
     if let Some(workspace) = &req.workspace {
         workspace.validate().map_err(bad_request)?;
     }
-    let review_model = req
-        .opencode_review_model
-        .take()
-        .map(|model| model.trim().to_owned());
-    if review_model.as_deref().is_some_and(|model| {
-        !model.is_empty()
-            && (model.len() > 200
-                || model
-                    .split_once('/')
-                    .is_none_or(|(provider, id)| provider.is_empty() || id.is_empty()))
-    }) {
-        return Err(bad_request(
-            "The Auto reviewer must be a model in provider/model form",
-        ));
-    }
+    let review_model = validated_model_ref(
+        req.opencode_review_model.take(),
+        "The Auto reviewer must be a model in provider/model form",
+    )?;
+    let draft_model = validated_model_ref(
+        req.draft_model.take(),
+        "The draft model must be a model in provider/model form",
+    )?;
     tokio::task::spawn_blocking(move || -> Result<Json<Value>> {
         let store = Store::open()?;
         let selection = req
@@ -6319,11 +6505,32 @@ async fn set_ui_state(Json(mut req): Json<SetUiStateReq>) -> ApiResult {
         if let Some(model) = review_model {
             store.set_opencode_review_model((!model.is_empty()).then_some(model.as_str()))?;
         }
+        if let Some(model) = draft_model {
+            store.set_draft_model((!model.is_empty()).then_some(model.as_str()))?;
+        }
         Ok(Json(json!(store.ui_state()?)))
     })
     .await
     .map_err(|error| ApiError::from(anyhow!("UI state task failed: {error}")))?
     .map_err(bad_request)
+}
+
+/// A `provider/model` preference, trimmed; empty means "inherit the chat's own".
+fn validated_model_ref(
+    value: Option<String>,
+    message: &str,
+) -> std::result::Result<Option<String>, ApiError> {
+    let model = value.map(|model| model.trim().to_owned());
+    if model.as_deref().is_some_and(|model| {
+        !model.is_empty()
+            && (model.len() > 200
+                || model
+                    .split_once('/')
+                    .is_none_or(|(provider, id)| provider.is_empty() || id.is_empty()))
+    }) {
+        return Err(bad_request(message));
+    }
+    Ok(model)
 }
 
 /// The lit-source toggles as booleans (enabled = not in the disabled set).
@@ -8300,8 +8507,18 @@ async fn create_chat_session(
         store
             .research_create(&session.id, &research.mode, &research.objective)
             .map_err(bad_request)?;
+        // 带着保存的工作流开新会话：首条消息发送时即绑定，绑定后该会话不能换绑。
+        if let Some(draft_id) = research.workflow_draft_id.as_deref() {
+            store
+                .research_use_workflow(&session.id, draft_id, &research.objective)
+                .map_err(bad_request)?;
+        }
     }
     tx.commit().map_err(bad_request)?;
+    // A bound workflow sets the session title inside the transaction; return
+    // the persisted row so the sidebar shows it immediately instead of the
+    // pre-title snapshot.
+    let session = store.get_chat_session(&session.id)?.unwrap_or(session);
     state.chat.emit_session(Some(session.clone())).await;
     Ok(Json(
         json!({ "session": local::chat::session_json(&session, false) }),

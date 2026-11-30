@@ -1,5 +1,5 @@
 export type Pane =
-  | { kind: "home"; view: "experiments" | "files" | "artifacts" | "terminal" | "research" | "materials" }
+  | { kind: "home"; view: "experiments" | "files" | "artifacts" | "terminal" | "research" | "materials" | "workflow" }
   | { kind: "experiment"; experimentId: string; view: "overview" | "terminal"; runId?: string }
   | { kind: "file"; path: string; source?: "repo" | "artifacts" | "abs"; sessionId?: string; ref?: string; line?: number; branchLabel?: string }
   | { kind: "code"; experimentId: string; branch: string; view: "files" | "changes" }
@@ -57,7 +57,7 @@ export function parsePane(value: unknown): Pane | undefined {
   const only = (...fields: string[]) => Object.keys(value).every((field) => fields.includes(field));
   switch (value.kind) {
     case "home":
-      if (only("kind", "view") && (value.view === "experiments" || value.view === "files" || value.view === "artifacts" || value.view === "terminal" || value.view === "research" || value.view === "materials"))
+      if (only("kind", "view") && (value.view === "experiments" || value.view === "files" || value.view === "artifacts" || value.view === "terminal" || value.view === "research" || value.view === "materials" || value.view === "workflow"))
         return { kind: "home", view: value.view };
       break;
     case "experiment":
@@ -88,7 +88,7 @@ export function parsePane(value: unknown): Pane | undefined {
 }
 
 export interface Destination {
-  kind: "home" | "resume" | "task" | "skills" | "settings";
+  kind: "home" | "resume" | "task" | "skills" | "settings" | "workflows";
   projectId?: string;
   sessionId?: string;
   section?: SettingsSection;
@@ -107,6 +107,7 @@ export function parseDestination(pathname: string): Destination | null {
   if (parts.length === 3 || (parts.length === 4 && parts[3] === "")) return { kind: "resume", projectId };
   // Hidden configuration pages must not be restored or reached by a bookmarked URL.
   if (parts.length === 4 && parts[3] === "skills") return null;
+  if (parts.length === 4 && parts[3] === "workflows") return { kind: "workflows", projectId };
   if (parts.length === 5 && parts[3] === "tasks" && validId(leaf)) return { kind: "task", projectId, ...(leaf === "new" ? {} : { sessionId: leaf }) };
   if (parts.length === 5 && parts[3] === "settings" && isSettingsSection(leaf)) return { kind: "settings", projectId, section: leaf };
   return null;

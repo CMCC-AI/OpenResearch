@@ -7,6 +7,7 @@ import { isChatLayoutPending } from "../chatLayout";
 import { ChatLoadingShell } from "./ChatLoadingShell";
 import { pendingMaterials, droppedMaterials, prepareMaterialAttachments, validateMaterialFiles } from "../materialUploads";
 import { useReadOnlyWorkspace } from "./ReadOnlyWorkspace";
+import { ResearchPauseControl } from "./ResearchPauseControl";
 import { createClientTurnId } from "../clientTurnId";
 import { QuickChatGroupControls, SessionFilterMenu, SessionRow, TitleReveal, TITLE_REVEAL_CLEAR_MS, useCollapsedSidebarGroups, type SessionFilter } from "./NativeSidebarRows";
 import { ResearchNavigationMore } from "./ResearchNavigation";
@@ -14,9 +15,14 @@ import { ProductSidebar } from "../product/ProductNav";
 import { isDemoProjectId, withAutoReviewer } from "../api";
 import { WorkModeSwitch, type WorkMode } from "./WorkModeSwitch";
 import { getResearchStudy } from "../api";
-import { researchModes, type ResearchMode } from "../research";
+import { researchModes } from "../research";
 import { researchConversationStatus } from "../researchConversationStatus";
 import { ResearchConversationStatus } from "./ResearchConversationStatus";
+import { ResearchConversation } from "./ResearchConversation";
+import { McpProposalCards } from "./McpProposalCards";
+import { ChatWorkflowChooser } from "../workflow/ChatWorkflowChooser";
+import { takeComposerHandoff } from "../workflow/conversation";
+import { takePendingWorkflowUse } from "../workflow/pendingUse";
 import { expertSessionContext, isSidebarSession, mainSessionId } from "../researchSessions";
 import { ExpertConversationHeader } from "./ExpertConversationHeader";
 import { readTranscriptScroll, rememberTranscriptScroll } from "../transcriptScrollMemory";
@@ -25,6 +31,7 @@ import { fitSidebarRows, sidebarRowHeight, sidebarClasses, type SidebarRow } fro
 import { useVirtualizer, defaultRangeExtractor, elementScroll, measureElement as measureVirtualElement, type Range as VirtualRange } from "@tanstack/react-virtual";
 import { markLiveUpdate } from "../queries/live";
 import { removeSession as removeCachedSession } from "../queries/invalidation";
+import { deleteSessionEndingResearch, researchBlocksSessionDelete } from "../deleteSession";
 import {
   isCurrentScope,
   setScopedQueryData,
@@ -65,6 +72,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  CircleHelp,
   CircleX,
   Clock,
   CornerDownLeft,
@@ -95,8 +103,10 @@ import {
   X,
 } from "lucide-react";
 import {
+  createContext,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -174,7 +184,9 @@ import {
   withoutDuplicateTurnError,
   partIsVisible,
   pendingQuestionId,
+  promptPartsById,
   partsTailToolId,
+  runningTailToolId,
   streamTailIsText,
   streamTailTool,
   lastResponseText,
@@ -223,6 +235,7 @@ import {
   type ModelSelection,
 } from "./ModelPicker";
 import { ContextMeter } from "./ContextMeter";
+import { ModelQuotaCard } from "./ModelQuotaCard";
 import { renderNote } from "./agentNote";
 import {
   canonicalSkillName,
@@ -254,7 +267,7 @@ import {
   shouldRecoverLegacyMath,
   tableMarkdown,
 } from "./annotationMarkdown";
-import { Button, IconButton, LoadingRow, showAlert, Spinner, Tooltip } from "./ui";
+import { Button, dismissAlert, IconButton, LoadingRow, showAlert, Spinner, Tooltip } from "./ui";
 import { PaperTitle } from "./PaperTitle";
 
 const TOOL_LINE_CLASS_NAME = "tool-line flex-1 min-w-0 line-clamp-2 break-words text-base leading-6";
@@ -814,6 +827,11 @@ const PROMPT_HEAD_CLASS_NAME = [
 ].join(" ");
 
 const PROMPT_ACTIONS_CLASS_NAME = "prompt-actions flex flex-wrap gap-2";
+
+/** Unresolved prompt parts whose actions a card docked above the composer
+ * owns, by part id. The transcript copy then steps down to a one-line marker,
+ * the way an inline plan card defers to the plan strip. */
+export const DockedPromptsContext = createContext<ReadonlySet<string>>(new Set());
 
 // --- chat state --------------------------------------------------------------
 
@@ -2381,11 +2399,14 @@ function TurnStatusRow({
 }
 
 /** Routine successful calls are static activity rows. Only failures disclose
- * raw command/output, because that detail is useful for diagnosis. */
+ * raw command/output, because that detail is useful for diagnosis. A call the
+ * transcript knows is still running (a long shell command, a live expert
+ * transcript) keeps its label and shimmers instead of looking finished. */
 function ToolRow({
   part,
   activity,
   repeatCount = 1,
+  running = false,
   onOpenFile,
   onOpenRun,
   onOpenSpawnedSession,
@@ -2396,6 +2417,7 @@ function ToolRow({
   part: ChatPart;
   activity: ToolActivity;
   repeatCount?: number;
+  running?: boolean;
   onOpenFile?: OpenTranscriptFile;
   onOpenRun?: OpenTranscriptTarget;
   onOpenSpawnedSession?: (sessionId: string) => void;
@@ -2415,6 +2437,9 @@ function ToolRow({
   if (part.tool === "error") {
     return <TurnStatusRow part={part} busy={false} recovering={false} usageLimited={isUsageLimitPart(part)} />;
   }
+  // Only the transcript's live tail animates: a persisted row that still
+  // claims to run in a finished turn stays static.
+  const live = running && state?.status === "running";
   const line = (
     <>
       {failed && <span className="sr-only">{m.chat_panel_failed()} </span>}
@@ -2423,9 +2448,9 @@ function ToolRow({
           <CircleX size={16} strokeWidth={1.75} className="tool-kind-icon" aria-hidden="true" />
         </span>
       ) : (
-        <ToolActivityIcon activity={activity} className="text-muted" />
+        <ToolActivityIcon activity={activity} className={live ? "tool-running-shimmer-icon" : "text-muted"} />
       )}
-      <span className={`${TOOL_LINE_CLASS_NAME} ${failed ? "text-accent-red group-hover/detail:text-text" : "text-subtext"}`}>
+      <span className={`${TOOL_LINE_CLASS_NAME} ${live ? "tool-running-shimmer" : failed ? "text-accent-red group-hover/detail:text-text" : "text-subtext"}`} title={live ? activity.label : undefined}>
         <ToolActivityLabel
           activity={activity}
           onOpenFile={onOpenFile}
@@ -2440,6 +2465,7 @@ function ToolRow({
             ×{repeatCount}
           </span>
         )}
+        {live && <span className="sr-only"> {m.activity_running()}</span>}
       </span>
     </>
   );
@@ -2491,6 +2517,7 @@ function toggleUnlessControl(toggle: () => void) {
 function ToolGroup({
   parts,
   pendingTail,
+  liveTailId = null,
   onOpenFile,
   onOpenRun,
   onOpenSpawnedSession,
@@ -2500,6 +2527,9 @@ function ToolGroup({
 }: {
   parts: ChatPart[];
   pendingTail?: boolean;
+  /** The tool a live transcript still reports running (expert sub-transcripts
+   * have no turn-level pending tool id). It keeps its label and shimmers. */
+  liveTailId?: string | null;
   onOpenFile?: OpenTranscriptFile;
   onOpenRun?: OpenTranscriptTarget;
   onOpenSpawnedSession?: (sessionId: string) => void;
@@ -2515,6 +2545,7 @@ function ToolGroup({
   };
   const displayParts = squashToolParts(parts);
   const activities = displayParts.map(({ activity }) => activity);
+  const livePart = liveTailId ? displayParts.find(({ part }) => part.id === liveTailId)?.part : undefined;
   const tail = pendingTail ? displayParts.at(-1) : undefined;
   const tailPart = tail?.part;
   const tailActivity = tail?.activity;
@@ -2527,7 +2558,7 @@ function ToolGroup({
     !rawPending?.progressLabel &&
     (emptyToolInput(tailPart.state?.input) || (rawPending?.kind === "command" && !inputString(tailPart.state?.input ?? {}, "command", "cmd")));
   const pendingActivity = useDwelledActivity(rawPending, tailUnclassified);
-  const shimmering = useDelayedToolShimmer(pendingActivity != null);
+  const shimmering = useDelayedToolShimmer(pendingActivity != null || livePart != null);
   const iconActivity = pendingActivity ?? groupIconActivity(activities);
   const summaryLabel = pendingActivity
     ? pendingActivity.label
@@ -2561,6 +2592,7 @@ function ToolGroup({
         <ToolRow
           part={parts[0]}
           activity={displayParts[0].activity}
+          running={shimmering && livePart?.id === parts[0].id}
           onOpenFile={onOpenFile}
           onOpenRun={onOpenRun}
           onOpenSpawnedSession={onOpenSpawnedSession}
@@ -2627,6 +2659,7 @@ function ToolGroup({
                 part={part}
                 repeatCount={count}
                 activity={activity}
+                running={shimmering && livePart?.id === part.id}
                 onOpenFile={onOpenFile}
                 onOpenRun={onOpenRun}
                 onOpenSpawnedSession={onOpenSpawnedSession}
@@ -2647,21 +2680,26 @@ function ToolGroup({
  * a permission leaves no trace, a plan collapses to an expandable
  * "Proposed plan" row, a question collapses to a compact record of the
  * chosen answer — all inline at the card's chronological position. */
-function PromptCard({
+export function PromptCard({
   part,
   onRespond,
   onOpenFile,
   onOpenPlan,
+  docked = false,
 }: {
   part: ChatPart;
   onRespond?: (answer: PromptAnswer) => void;
   onOpenFile?: OpenTranscriptFile;
   onOpenPlan?: (plan: string, promptId: string, intent: TabOpenIntent) => void;
+  /** The copy docked above the composer: keeps the full card, while the
+   * transcript's copy of the same part steps down to a marker. */
+  docked?: boolean;
 }) {
   const p = part.prompt as ChatPrompt;
   const [picked, setPicked] = useState<string[]>([]);
   // Read-only host (no onRespond): actions disabled or hidden, card visible.
   const done = !onRespond;
+  const steppedDown = !docked && useContext(DockedPromptsContext).has(part.id);
 
   const respond = (answer: Omit<PromptAnswer, "promptId">) =>
     onRespond?.({ promptId: part.id, ...answer });
@@ -2777,6 +2815,16 @@ function PromptCard({
     );
   }
 
+  // A docked card owns the actions; keep only the card's place in the thread.
+  if (steppedDown) {
+    return (
+      <div className={`prompt-card ${p.kind} my-2 mx-0 py-2 px-3.5 border border-border border-s-[3px] rounded-sm bg-background [&.question]:border-s-accent-purple [&.question]:bg-accent-purple-subtle [&.permission]:border-s-accent-amber flex items-center gap-2`}>
+        <span dir="auto" className="min-w-0 flex-1 truncate text-base font-[375] text-subtext">{p.kind === "permission" ? m.chat_panel_approval_required() : p.header || p.question || m.chat_question()}</span>
+        <span className="shrink-0 text-sm text-subtext">{p.kind === "permission" ? m.chat_panel_confirm_above_composer() : m.chat_panel_answer_above_composer()}</span>
+      </div>
+    );
+  }
+
   if (p.kind === "permission") {
     const toolInput = p.toolInput ?? {};
     const summary =
@@ -2791,7 +2839,7 @@ function PromptCard({
     const headingId = `permission-heading-${part.id}`;
     return (
       <div
-        className={`prompt-card permission my-3 w-full max-w-2xl overflow-hidden rounded-md border border-border bg-background shadow-hairline [&.readonly]:opacity-60 ${done ? "readonly" : ""}`}
+        className={`prompt-card permission ${docked ? "my-0 max-w-none shadow-plan max-h-[min(24rem,50vh)]" : "my-3 max-w-2xl shadow-hairline"} w-full overflow-hidden rounded-md border border-border bg-background [&.readonly]:opacity-60 ${done ? "readonly" : ""}`}
         role="group"
         aria-labelledby={headingId}
       >
@@ -2845,7 +2893,11 @@ function PromptCard({
         : [label],
     );
   return (
-    <div className={`prompt-card my-2 mx-0 py-3 px-3.5 border border-border border-s-[3px] border-s-border rounded-sm bg-accent-purple-subtle flex flex-col gap-[9px] [&.plan]:border-s-accent-blue [&.permission]:border-s-accent-amber [&.question]:border-s-accent-purple [&.readonly]:opacity-60 question ${done ? "readonly" : ""}`}>
+    <div className={`prompt-card ${docked ? "my-0 rounded-md shadow-plan max-h-[min(24rem,50vh)] overflow-y-auto" : "my-2 rounded-sm"} mx-0 py-3 px-3.5 border border-border border-s-[3px] border-s-border bg-accent-purple-subtle flex flex-col gap-[9px] [&.plan]:border-s-accent-blue [&.permission]:border-s-accent-amber [&.question]:border-s-accent-purple [&.readonly]:opacity-60 question ${done ? "readonly" : ""}`}>
+      {docked && <div className="flex items-center gap-2">
+        <CircleHelp size={14} className="shrink-0 text-accent-purple" aria-hidden="true" />
+        <span className="text-sm font-semibold text-text">{m.chat_panel_research_lead_awaits()}</span>
+      </div>}
       {p.header && <div className={PROMPT_HEAD_CLASS_NAME}>{p.header}</div>}
       {p.question && <div className="prompt-q text-base font-semibold leading-normal text-text">{p.question}</div>}
       <div className="prompt-options flex flex-col gap-1.5">
@@ -3023,6 +3075,7 @@ function ForkControls({
 
 export const Message = memo(function Message({
   message,
+  speaker,
   activePermissionId,
   pendingTailToolId,
   onOpenFile,
@@ -3049,6 +3102,8 @@ export const Message = memo(function Message({
   onSelectFork,
 }: {
   message: ChatMessage;
+  /** 研究/工作流会话里这条回答的发言人（研究负责人或专家名）；普通对话为空。 */
+  speaker?: string | null;
   activePermissionId: string | null;
   pendingTailToolId?: string | null;
   onOpenFile?: OpenTranscriptFile;
@@ -3212,6 +3267,7 @@ export const Message = memo(function Message({
   const copyText = predictTextTail && !message.completedAt ? "" : responseText(message);
   return (
     <div className="msg-assistant group/turn text-base leading-[1.62] text-text min-w-0">
+      {speaker ? <SpeakerLabel name={speaker} /> : null}
       <AssistantTurn message={message} parts={regularParts} options={{
         activePermissionId,
         pendingTailToolId,
@@ -3251,6 +3307,16 @@ export const Message = memo(function Message({
     </div>
   );
 });
+
+/** 多专家对话里标明这条回答的发言人；普通一对一对话不传 speaker，保持匿名。 */
+function SpeakerLabel({ name }: { name: string }) {
+  return (
+    <div className="msg-speaker mb-2 flex items-center gap-1.5 text-sm font-medium text-subtext" data-speaker-name={name}>
+      <Users size={15} className="shrink-0" aria-hidden="true" />
+      <span className="min-w-0 truncate">{name}</span>
+    </div>
+  );
+}
 
 function AssistantTurn({ message, parts, options }: {
   message: ChatMessage;
@@ -3387,6 +3453,7 @@ function renderParts(
         key={`tg-${toolRun[0].id}`}
         parts={toolRun}
         pendingTail={toolRun.some((part) => part.id === pendingTailToolId)}
+        liveTailId={runningTailToolId(toolRun, predictTextTail)}
         onOpenFile={onOpenFile}
         onOpenRun={onOpenRun}
         onOpenSpawnedSession={onOpenSpawnedSession}
@@ -3785,6 +3852,7 @@ const TRANSCRIPT_ROW_SIZES_LIMIT = 5_000;
 
 export const Transcript = memo(function Transcript({
   messages,
+  speaker,
   sessionKey,
   scrollRef,
   scrollToEndRef,
@@ -3811,6 +3879,8 @@ export const Transcript = memo(function Transcript({
 }: {
   /** The branch on screen, oldest first. */
   messages: ChatMessage[];
+  /** 研究/工作流会话里助手回复的发言人；为空时保持普通匿名对话。 */
+  speaker?: string | null;
   sessionKey?: string;
   scrollRef: React.RefObject<HTMLDivElement | null>;
   scrollToEndRef: React.RefObject<(() => void) | null>;
@@ -3911,7 +3981,12 @@ export const Transcript = memo(function Transcript({
     },
   });
   useLayoutEffect(() => {
-    const scroll = () => virtualizer.scrollToEnd();
+    const scroll = () => {
+      virtualizer.scrollToEnd();
+      // Expert activity and confirmation cards follow the virtual message list.
+      const element = scrollRef.current;
+      if (element) element.scrollTop = element.scrollHeight;
+    };
     scrollToEndRef.current = scroll;
     const element = scrollRef.current;
     let position = rememberedScroll ?? { offset: element?.scrollTop ?? 0, atBottom: true, width: element?.offsetWidth };
@@ -3996,6 +4071,7 @@ export const Transcript = memo(function Transcript({
           >
           <Message
             message={m}
+            speaker={speaker}
             forkCount={positions.get(m.id)?.count}
             forkIndex={positions.get(m.id)?.index}
             forkPrevId={positions.get(m.id)?.prevId}
@@ -4066,6 +4142,7 @@ export function deriveComposerSelection(
 
 export function ChatPanel({
   onOpenResearch,
+  onOpenWorkflow,
   projectId,
   projectName,
   contentLoading = false,
@@ -4114,8 +4191,8 @@ export function ChatPanel({
   /** Run a harness setup command (`path` is its setup route) in the right panel's terminal tab. */
   onRunSetup?: (command: string, path: string) => void;
   /** Settings sections replace chat; Artifacts remains a right-panel tool. */
-  mainView: "chat" | "skills" | SettingsTab;
-  onSelectMainView: (view: "chat" | "skills" | SettingsTab) => void;
+  mainView: "chat" | "skills" | "workflows" | SettingsTab;
+  onSelectMainView: (view: "chat" | "skills" | "workflows" | SettingsTab) => void;
   /** Open a project file in the right pane (chat tool rows are clickable).
    * `sessionId` is the chat session the click came from, so relative paths
    * can resolve against that session's worktree. */
@@ -4138,6 +4215,8 @@ export function ChatPanel({
   experimentName?: (experimentId: string) => string;
   /** Open a plan's markdown as a right-pane tab (plan strip / plan cards). */
   onOpenResearch?: () => void;
+  /** 打开工作流画布侧栏；工作流对话的状态条点击跳这里，不再落回专家团面板。 */
+  onOpenWorkflow?: () => void;
   onOpenPlan?: (
     plan: string,
     sessionId: string,
@@ -4279,6 +4358,8 @@ export function ChatPanel({
   const [unreadSessionIds, setUnreadSessionIds] = useState<ReadonlySet<string>>(new Set());
   const [draft, setDraft] = useState("");
   const [researchMode, setResearchMode] = useState<WorkMode>("normal");
+  // 新会话预选绑定的保存工作流；发送时随会话创建一起落库并锁定。
+  const [workflowDraftId, setWorkflowDraftId] = useState<string | null>(null);
   const [demoHintDismissed, setDemoHintDismissed] = useState(false);
   const [annotations, setAnnotations] = useState<ComposerAnnotation[]>([]);
   const annotationId = useRef(0);
@@ -4302,7 +4383,7 @@ export function ChatPanel({
   const homeSubmission = researchSubmissions.get(stashKey);
   const [startingHomeSubmission, setStartingHomeSubmission] = useState<string | null>(null);
   const composerLiveRef = useRef(EMPTY_COMPOSER_STASH);
-  composerLiveRef.current = { draft, attachments, annotations, workMode: researchMode };
+  composerLiveRef.current = { draft, attachments, annotations, workMode: researchMode, workflowDraftId };
   // On offer until the user has sent anything in the demo: a send either adds
   // a session or moves a recorded session's leaf off its seeded message. The
   // nudge anchors to the first scope that had it — seeding it in every scope
@@ -4327,6 +4408,7 @@ export function ChatPanel({
     composerLiveRef.current = restored;
     setDraft(restored.draft);
     setResearchMode(restored.workMode ?? "normal");
+    setWorkflowDraftId(restored.workflowDraftId ?? null);
     setAttachments(restored.attachments);
     setAnnotations(restored.annotations);
     setImageRefusedFor(null);
@@ -4336,11 +4418,35 @@ export function ChatPanel({
       else composerStashRef.current.delete(stashKey);
     };
   }, [stashKey, composerPrefill]);
+  useEffect(() => {
+    if (embedded || readOnly || mainView !== "chat") return;
+    const request = takeComposerHandoff(projectId, activeId);
+    if (!request) return;
+    const current = composerLiveRef.current;
+    const next = current.draft.startsWith(request) ? current.draft : request + current.draft;
+    // Keep StrictMode's stash cleanup from restoring the pre-handoff draft.
+    composerLiveRef.current = { ...current, draft: next };
+    setDraft(next);
+    setSkillMenuDismissed(false);
+    window.requestAnimationFrame(() => composerRef.current?.focus());
+  }, [projectId, activeId, mainView, embedded, readOnly]);
+  // 编辑器「在对话中使用」留下的待用工作流：只在新会话里预选工作流模式，
+  // 首条消息发送时随会话创建绑定并锁定；打开旧会话不会消费标记。
+  useEffect(() => {
+    if (embedded || readOnly || mainView !== "chat" || activeId !== null) return;
+    const pending = takePendingWorkflowUse();
+    if (!pending) return;
+    setResearchMode("workflow");
+    setWorkflowDraftId(pending.draftId);
+  }, [projectId, activeId, mainView, embedded, readOnly]);
   const [settingsError, setSettingsError] = useState<string | null>(null);
-  const researchState = useQuery({ queryKey: workspaceKey("researchStudy", activeId), queryFn: ({ signal }) => getResearchStudy(activeId!, signal), enabled: Boolean(activeId) && !embedded, refetchInterval: (query) => query.state.data?.study?.status === "active" ? 2500 : false });
+  const researchState = useQuery({ queryKey: workspaceKey("researchStudy", activeId), queryFn: ({ signal }) => getResearchStudy(activeId!, signal), enabled: Boolean(activeId) && !embedded, refetchInterval: (query) => ["active", "paused"].includes(query.state.data?.study?.status ?? "") ? 2500 : false });
   const expertContext = expertSessionContext(sessions.find((session) => session.id === activeId), researchState.data?.study);
   const sidebarActiveId = mainSessionId(activeId, sessions);
-  const currentWorkMode: WorkMode = activeId ? researchState.data?.study?.mode ?? "normal" : researchMode;
+  // 会话已绑定保存的工作流（最新计划的 workflow_source）：绑定后不能再换，
+  // 界面按独立的「工作流模式」展示，不再归入专家团模式。
+  const workflowBound = Boolean(researchState.data?.study?.plans.at(-1)?.workflowSource);
+  const currentWorkMode: WorkMode = activeId ? (workflowBound ? "workflow" : researchState.data?.study?.mode ?? "normal") : researchMode;
   const settingsMutationTail = useRef<Promise<void>>(Promise.resolve());
   const settingsMutationSeq = useRef(0);
   const planMutationSeq = useRef(0);
@@ -5282,6 +5388,30 @@ export function ChatPanel({
     busy, stopping, waitingForInput: Boolean(pendingQuestion || pendingPermission || pendingPlan),
     busySessions: state.busySessions, runs: researchState.data?.runs ?? [], unavailable: Boolean(researchState.error),
   }) : null;
+  // 研究/工作流会话的对话流以工作流清单收尾，清单往往比可视区还高：贴底时
+  // 落在对话流末尾的待答问题、权限确认卡会被整块顶出视野。与计划审批条
+  // 一样把它们停靠到输入框上方，对话流里的原卡片退成一行标记。
+  const researchBound = Boolean(conversationStudy);
+  const dockedPromptIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (researchBound) {
+      if (pendingQuestion) ids.add(pendingQuestion);
+      if (pendingPermission) ids.add(pendingPermission.id);
+    }
+    return ids;
+  }, [researchBound, pendingQuestion, pendingPermission]);
+  const dockedPrompts = useMemo(
+    () => (dockedPromptIds.size ? promptPartsById(messages, dockedPromptIds) : []),
+    [messages, dockedPromptIds],
+  );
+  // The context carries only ids the dock actually found and rendered:
+  // promptPartsById scans top-level parts while firstPendingPermission also
+  // descends into sub-agent children, so a nested permission's id would
+  // otherwise mark a card "stepped down" with no dock owner to answer it.
+  const dockedPartIds = useMemo(
+    () => new Set(dockedPrompts.map((part) => part.id)),
+    [dockedPrompts],
+  );
   // Enter hands the message to the running turn. Attachments still park (only
   // a full turn builds their on-disk preamble), and a pending card owns typed
   // text — there the card is the affordance, not a steer.
@@ -5347,7 +5477,7 @@ export function ChatPanel({
   }, [activeId]);
 
   // Opening a session or returning from settings starts pinned at the latest messages.
-  const threadMounted = mainView === "chat" && (messages.length > 0 || busy);
+  const threadMounted = mainView === "chat" && (messages.length > 0 || busy || !!conversationStudy);
 
   const historyError = !historyQuery.data ? historyQuery.error : null;
   const layoutPending = isChatLayoutPending({
@@ -5422,6 +5552,11 @@ export function ChatPanel({
   async function send({ queue = false }: { queue?: boolean } = {}) {
     if (pendingLoading || (activeId && pendingStorageScope && hasPendingFlight(pendingKey(pendingStorageScope, activeId)))) return;
     if (activeId && stopRequests.current.has(activeId)) return;
+    // 工作流模式必须先挑一条保存的工作流：没有目标就不创建会话，输入原样保留。
+    if (!activeId && researchMode === "workflow" && !workflowDraftId) {
+      setAttachError("请先在上方选择一条工作流，再发送。");
+      return;
+    }
     // Slash tokens stay in the wire form: the server resolves every selected
     // skill and supplies this exact message as their shared request context.
     const originalText = draft.trim();
@@ -5838,9 +5973,15 @@ export function ChatPanel({
   });
 
   /** Create the session a first message (or `!` command) lands in and open it. */
-  async function openNewSession(selection: ModelSelection, planMode: boolean | undefined, objective = draft, mode: ResearchMode | "normal" = researchMode) {
+  async function openNewSession(selection: ModelSelection, planMode: boolean | undefined, objective = draft, mode: WorkMode = researchMode) {
+    // 工作流模式必须先挑一条保存的工作流；兜底拦住 /goal 等旁路入口。
+    if (mode === "workflow" && !workflowDraftId) throw new Error("请先选择一条工作流，再开始。");
     const scope = composerScopeRef.current;
     const visit = projectVisitRef.current;
+    // 工作流模式在底层仍编译为专家团模式 + 绑定的工作流，这里做身份翻译。
+    const researchOption = mode === "workflow" ? { mode: "team" as const, objective: objective.trim() || "工作流研究", workflowDraftId }
+      : mode === "normal" ? null
+        : { mode, objective: objective.trim() || researchModes[mode], workflowDraftId };
     let session = sideParentSessionId
       ? await openSideChatMutation.mutateAsync(sideParentSessionId)
       : await createChatSessionMutation.mutateAsync([projectId, selection.harness, {
@@ -5850,7 +5991,7 @@ export function ChatPanel({
       planMode,
       reasoningLevel: selection.reasoningLevel,
       autonomy: preferredAutonomy,
-      ...(mode !== "normal" ? { research: { mode, objective: objective.trim() || researchModes[mode] } } : {}),
+      ...(researchOption ? { research: researchOption } : {}),
     }]);
     if (sideParentSessionId && sideDraftAutonomy !== null && session.autonomy !== sideDraftAutonomy) {
       session = await setChatSessionAutonomyMutation.mutateAsync([session.id, sideDraftAutonomy]);
@@ -5883,6 +6024,11 @@ export function ChatPanel({
     if (activeId && stopRequests.current.has(activeId)) return;
     const command = shellCommand;
     if (!command) return;
+    // 新会话的工作流模式同样要先挑一条工作流。
+    if (!activeId && researchMode === "workflow" && !workflowDraftId) {
+      setSettingsError("请先选择一条工作流，再运行命令。");
+      return;
+    }
     setSettingsError(null);
     if (busy) {
       setSettingsError(m.chat_bash_busy());
@@ -6148,10 +6294,23 @@ export function ChatPanel({
   async function removeSession(session: ChatSession) {
     const title = session.title?.trim() || m.chat_untitled();
     if (!window.confirm(m.chat_delete_session_confirm({ title: autoDir(title) }))) return;
+    const failed = (reason: string) => m.chat_delete_session_failed({ title: autoDir(title), error: ltr(reason) });
     try {
       await deleteChatSessionMutation.mutateAsync(session.id);
     } catch (err) {
-      showAlert(m.chat_delete_session_failed({ title: autoDir(title), error: ltr(err instanceof Error ? err.message : String(err)) }), "error");
+      const reason = err instanceof Error ? err.message : String(err);
+      // 进行中的研究会挡住删除：给出一键结束本轮研究并删除的入口，而不是让用户卡在错误上。
+      const alertId = showAlert(failed(reason), "error", researchBlocksSessionDelete(reason) ? {
+        action: {
+          label: m.chat_end_research_then_delete(),
+          onClick: () => {
+            dismissAlert(alertId);
+            void deleteSessionEndingResearch(session.id)
+              .then(() => forgetSession(session.id))
+              .catch((next) => showAlert(failed(next instanceof Error ? next.message : String(next)), "error"));
+          },
+        },
+      } : undefined);
       return;
     }
     forgetSession(session.id);
@@ -6304,7 +6463,7 @@ export function ChatPanel({
   }, [sidebarGrouping, railOpen, embedded, lastVisibleIndex, sidebarRows.length, flatSessions.hasNextPage, flatSessions.isFetching, flatSessions.isError, flatSessions.fetchNextPage]);
 
   const rail = readOnly ? <ProductSidebar onCollapse={onCollapseRail} /> : (
-    <ProductSidebar onCollapse={onCollapseRail} connectionInfo={<WorkspaceConnection runtime={runtime} />}>
+    <ProductSidebar onCollapse={onCollapseRail} connectionInfo={<WorkspaceConnection runtime={runtime} />} projectId={projectId}>
       <div className={sidebarClasses.heading}>
         <div className={sidebarClasses.label}>
           {sidebarGrouping === "projects" ? m.projects_home_projects() : m.chat_all_sessions()}
@@ -6576,33 +6735,47 @@ export function ChatPanel({
           >
             <div className="chat-thread-inner max-w-readable my-0 mx-auto pt-4 px-4 pb-8 flex flex-col gap-4" ref={threadInnerRef}>
               <ChatImageScope projectId={projectId} sessionId={activeId}>
-                <Transcript
-                  key={activeId}
-                  sessionKey={activeId ?? undefined}
-                  scrollRef={threadRef}
-                  scrollToEndRef={scrollToEndRef}
-                  stickToBottom={stickToBottom}
-                  programmaticScroll={programmaticScroll}
-                  onPinToBottom={pinTranscriptToBottom}
-                  messages={messages}
-                  allMessages={allMessages}
-                  canFork={canFork}
-                  onFork={forkTurn}
-                  onSelectFork={selectBranch}
-                  busy={busy}
-                  onOpenFile={openFileInSession}
-                  onOpenRun={onOpenRun}
-                  onOpenSpawnedSession={openSpawnedSession}
-                  runExperimentName={runExperimentName}
-                  onOpenExperiment={onOpenExperiment}
-                  experimentName={experimentName}
-                  onRespond={readOnly ? undefined : respond}
-                  onOpenPlan={openPlan}
-                  onOpenSubagent={openSubagent}
-                  recoveringTurnId={recoveringTurnId}
-                  onRecover={readOnly ? undefined : recoverFailedTurn}
-                  skills={transcriptSkills}
-                />
+                <DockedPromptsContext.Provider value={dockedPartIds}>
+                  <Transcript
+                    key={activeId}
+                    sessionKey={activeId ?? undefined}
+                    // 研究/工作流会话的主线程只由研究负责人发言，署名避免读者误以为是某个专家。
+                    speaker={conversationStudy ? "研究负责人" : null}
+                    scrollRef={threadRef}
+                    scrollToEndRef={scrollToEndRef}
+                    stickToBottom={stickToBottom}
+                    programmaticScroll={programmaticScroll}
+                    onPinToBottom={pinTranscriptToBottom}
+                    messages={messages}
+                    allMessages={allMessages}
+                    canFork={canFork}
+                    onFork={forkTurn}
+                    onSelectFork={selectBranch}
+                    busy={busy}
+                    onOpenFile={openFileInSession}
+                    onOpenRun={onOpenRun}
+                    onOpenSpawnedSession={openSpawnedSession}
+                    runExperimentName={runExperimentName}
+                    onOpenExperiment={onOpenExperiment}
+                    experimentName={experimentName}
+                    onRespond={readOnly ? undefined : respond}
+                    onOpenPlan={openPlan}
+                    onOpenSubagent={openSubagent}
+                    recoveringTurnId={recoveringTurnId}
+                    onRecover={readOnly ? undefined : recoverFailedTurn}
+                    skills={transcriptSkills}
+                  />
+                </DockedPromptsContext.Provider>
+                {conversationStudy && <ResearchConversation key={conversationStudy.id} projectId={projectId} study={conversationStudy} metrics={researchState.data?.metrics} onInspect={() => { stickToBottom.current = false; setTranscriptAtBottom(false); }} onOpenArtifactFile={onOpenFile ? (path, intent) => onOpenFile(path, conversationStudy.sessionId, undefined, undefined, undefined, intent) : undefined} renderMessage={(message, sessionId, running) => renderParts(message.parts, {
+                  activePermissionId: firstPendingPermission([message])?.id ?? null,
+                  onOpenFile: onOpenFile ? (path, line, exp, ref, intent) => onOpenFile(path, sessionId, line, exp, ref, intent) : undefined,
+                  onOpenRun,
+                  onOpenExperiment,
+                  runExperimentName,
+                  experimentName,
+                  onRespond: readOnly ? undefined : answer => { void respondChat(sessionId, answer).finally(() => { void queryClient.invalidateQueries({ queryKey: getChatMessagesQuery(sessionId).queryKey }); }).catch(error => showAlert(`专家请求回复失败：${error instanceof Error ? error.message : String(error)}`, "error")); },
+                  predictTextTail: running,
+                })} />}
               </ChatImageScope>
               {busy && awaitingInput && (
                 <div className="flex items-center gap-2 text-subtext text-sm pt-0.5 px-0 pb-2 italic">{m.chat_panel_waiting_for_your_input()}</div>
@@ -6652,6 +6825,16 @@ export function ChatPanel({
               )}
             </IconButton>
           )}
+          {/* A quota-exhausted model pauses the study; this is its only resume path. */}
+          {!embedded && !readOnly && activeId && researchState.data?.study?.sessionId === activeId && (
+            <ModelQuotaCard
+              study={researchState.data.study}
+              session={sessions.find((session) => session.id === researchState.data?.study?.sessionId)}
+              onSwitched={(selection) => void onPreferredAgentChange(selection)}
+            />
+          )}
+          {/* 研究负责人的 MCP 服务提案确认卡：批准才写入登记表。 */}
+          {activeId && <McpProposalCards sessionId={activeId} />}
           {/* Inside the composer so the composer's popovers (mode/model pickers,
             z 50 within this stacking context) layer above the strip — as a
             sibling, the composer's own z-index: 4 capped them below it. */}
@@ -6685,6 +6868,15 @@ export function ChatPanel({
                 respond({ promptId: pendingPlan.promptId, approve: false, note });
               }}
             />
+          )}
+          {/* 与计划审批条一样停靠：研究/工作流会话的对话流以工作流清单收尾，清单
+              比可视区还高，对话流贴底时末尾的待答问题、权限确认卡看不见。 */}
+          {dockedPrompts.length > 0 && (
+            <div className="prompt-dock mb-2.5 flex flex-col gap-2.5">
+              {dockedPrompts.map((part) => (
+                <PromptCard key={part.id} part={part} docked onRespond={readOnly ? undefined : respond} />
+              ))}
+            </div>
           )}
           {queued.length > 0 && (
             <div className="composer-queued flex flex-col gap-1 mb-1.5">
@@ -6773,7 +6965,7 @@ export function ChatPanel({
             {activeHarness && !activeHarness.agentReady && (
               <div className="composer-harness-warning py-2 px-3 text-subtext text-sm leading-normal border-b border-b-border-variant [&_strong]:text-accent-amber [&_strong]:font-medium [&_code]:font-mono [&_code]:text-text">
                 {activeHarness.catalogPending ? (
-                  <span>{activeHarness.name} — {m.onboarding_checking()}</span>
+                  <span>{activeHarness.name}：{m.onboarding_checking()}</span>
                 ) : (
                   <>
                     <strong>{activeHarness.name} {m.chat_panel_is_unavailable()}</strong>{" "}
@@ -6879,8 +7071,8 @@ export function ChatPanel({
                 {settingsError}
               </div>
             )}
-            {!embedded && !isDemoProjectId(projectId) && (!activeId || researchState.data) && <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 pt-3 pb-1"><WorkModeSwitch value={currentWorkMode} onChange={setResearchMode} readOnly={Boolean(activeId)} activeWorkflow={researchState.data?.study?.plans.at(-1)?.workflow} />
-              {conversationStatus ? <ResearchConversationStatus status={conversationStatus} onOpen={onOpenResearch} /> : stopping && <span role="status" className="text-xs text-subtext">{m.common_stopping()}</span>}
+            {!embedded && !isDemoProjectId(projectId) && (!activeId || researchState.data) && <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 pt-3 pb-1"><WorkModeSwitch value={currentWorkMode} onChange={setResearchMode} readOnly={Boolean(activeId)} activeWorkflow={researchState.data?.study?.plans.at(-1)?.workflow} workflowDraftId={workflowDraftId} onWorkflowDraftChange={setWorkflowDraftId} boundWorkflowName={researchState.data?.study?.plans.at(-1)?.workflowSource?.name ?? null} />
+              {conversationStatus ? <ResearchConversationStatus status={conversationStatus} onOpen={workflowBound && onOpenWorkflow ? onOpenWorkflow : onOpenResearch} /> : stopping && <span role="status" className="text-xs text-subtext">{m.common_stopping()}</span>}
             </div>}
             <div className={`composer-input relative flex overflow-hidden [&_textarea]:flex-1 ${bashActive ? "[&_textarea]:font-mono [&_textarea]:text-sm" : ""}`}>
               <textarea
@@ -6902,7 +7094,7 @@ export function ChatPanel({
                       ? m.chat_steer_placeholder({ harness: "科研助手", shortcut: ltr(queueChord) })
                       : composerSelection && !activeHarness?.agentReady
                         ? m.chat_harness_unavailable({ harness: "模型服务" })
-                        : conversationStatus?.placeholder ?? "请输入您的研究内容，输入/使用命令和技能"
+                        : conversationStatus?.placeholder ?? (conversationStudy ? "向研究负责人补充要求或提问" : "请输入您的研究内容，输入/使用命令和技能")
                 }
                 rows={2}
                 onPaste={onComposerPaste}
@@ -7032,6 +7224,7 @@ export function ChatPanel({
             </div>
 
             <div className="composer-actions flex min-w-0 justify-end items-center gap-2 pt-1.5 px-2 pb-2">
+              {!embedded && !readOnly && !expertContext && !workflowBound && !workflowDraftId && <ChatWorkflowChooser disabled={busy} onChoose={request => { setDraft(current => request + current); setSkillMenuDismissed(false); composerRef.current?.focus(); }} />}
               <div className="option-picker relative inline-flex shrink-0" ref={dataSources.ref}>
                 <IconButton
                   type="button"
@@ -7144,6 +7337,7 @@ export function ChatPanel({
                 />
                 <ContextMeter usage={openSession?.contextUsage} />
               </div>
+              {!embedded && !isDemoProjectId(projectId) && !researchState.data?.study?.modelBlock && (researchState.data?.study?.status === "active" || researchState.data?.study?.status === "paused") && <ResearchPauseControl study={researchState.data.study} />}
               {stopping || (busy && !pendingQuestion) ? (
                 // Stop whenever the turn is busy and typed text has nowhere to
                 // go — actively streaming, or held on a plan/permission card

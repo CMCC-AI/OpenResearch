@@ -17,6 +17,16 @@ pub struct ResearchArgs {
 pub enum ResearchCommand {
     Status,
     Roles,
+    /// Inspect saved methods or use one in the current conversation.
+    Workflow {
+        #[command(subcommand)]
+        command: WorkflowCommand,
+    },
+    /// Manage custom agents in the capability library (usable without a study).
+    Agent {
+        #[command(subcommand)]
+        command: CapabilityCommand,
+    },
     Plan {
         #[arg(long)]
         file: String,
@@ -38,6 +48,7 @@ pub enum ResearchCommand {
         #[arg(long)]
         file: String,
     },
+    /// Register one user-readable conclusion with verifiable evidence.
     Claim {
         #[arg(long)]
         file: String,
@@ -51,6 +62,122 @@ pub enum ResearchCommand {
     Package,
     /// Stream the approved immutable research ZIP to stdout.
     Export,
+}
+#[derive(Subcommand, Debug)]
+pub enum WorkflowCommand {
+    List,
+    Show {
+        id: String,
+    },
+    Use {
+        id: String,
+        #[arg(long)]
+        objective: String,
+    },
+}
+/// 能力库（自定义 Agent）管理子命令；与工作流一样在会话门外处理。
+#[derive(Subcommand, Debug)]
+pub enum CapabilityCommand {
+    Create {
+        #[arg(long)]
+        file: String,
+    },
+    List,
+    Remove {
+        id: String,
+    },
+}
+#[derive(Clone, Copy, Debug)]
+enum CapabilityKind {
+    Agent,
+}
+
+impl CapabilityKind {
+    fn label(self) -> &'static str {
+        match self {
+            CapabilityKind::Agent => "Agent",
+        }
+    }
+}
+
+/// 能力库登记入口：研究负责人在对话里用它扩充自定义专家，无需已启用研究。
+/// 只触自定义表，内置 20 角色不受影响；已在跑的研究按冻结快照继续。
+/// MCP 服务引用必须在登记前已存在（走 `orx mcp propose` 并经用户批准）。
+fn capability_command(
+    store: &Store,
+    command: &CapabilityCommand,
+    kind: CapabilityKind,
+) -> Result<()> {
+    let value = match command {
+        CapabilityCommand::Create { file } => {
+            let input: crate::workflow::AgentInput = read(file)?;
+            crate::local::mcp_registry::validate_mcp_refs(&input.mcp_servers)?;
+            let uploaded = crate::local::user_skills::list_uploaded();
+            for name in &input.user_skills {
+                if !uploaded.iter().any(|skill| &skill.name == name) {
+                    return Err(anyhow!("未知技能: {name}"));
+                }
+            }
+            let agent = store.create_workflow_agent(input)?;
+            let mcps = store.workflow_agent_mcp_ids(&agent.id)?;
+            let skills =
+                store.skill_bindings_for_scope(crate::store::skills::SCOPE_AGENT, &agent.id)?;
+            serde_json::json!({
+                "agent": {
+                    "id": agent.id,
+                    "name": agent.name,
+                    "version": agent.version,
+                    "mcpServers": mcps,
+                    "userSkills": skills,
+                },
+                "next": "已登记到自定义 Agent 库。在 orx research plan 的 role 字段使用该 id；等待用户批准后再派发。",
+            })
+        }
+        CapabilityCommand::List => {
+            let attachments = store.list_workflow_agent_mcps()?;
+            let skill_attachments = store.list_skill_bindings()?;
+            serde_json::to_value(
+                store
+                    .list_workflow_agents()?
+                    .iter()
+                    .map(|agent| {
+                        let mcps: Vec<&String> = attachments
+                            .iter()
+                            .filter(|(id, _)| id == &agent.id)
+                            .map(|(_, mcp_id)| mcp_id)
+                            .collect();
+                        let skills: Vec<&String> = skill_attachments
+                            .iter()
+                            .filter(|(kind, id, _)| {
+                                kind == crate::store::skills::SCOPE_AGENT && id == &agent.id
+                            })
+                            .map(|(_, _, name)| name)
+                            .collect();
+                        serde_json::json!({
+                            "id": agent.id,
+                            "name": agent.name,
+                            "description": agent.description,
+                            "version": agent.version,
+                            "mcpServers": mcps,
+                            "userSkills": skills,
+                            "updatedAt": agent.updated_at,
+                        })
+                    })
+                    .collect::<Vec<_>>(),
+            )?
+        }
+        CapabilityCommand::Remove { id } => {
+            let deleted = match kind {
+                CapabilityKind::Agent => store.delete_workflow_agent(id)?,
+            };
+            if !deleted {
+                return Err(anyhow!("{} {id} 不存在", kind.label()));
+            }
+            serde_json::json!({"ok": true, "removed": id, "note": "已在跑的研究使用登记时的冻结快照，不受删除影响。"})
+        }
+    };
+    println!("{}", serde_json::to_string_pretty(&value)?);
+    Ok(())
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -70,13 +197,40 @@ fn read_request<T: serde::de::DeserializeOwned>(reader: impl Read) -> Result<T> 
     Ok(serde_json::from_slice(&bytes)?)
 }
 pub async fn run(args: ResearchArgs) -> Result<()> {
+    let store = Store::open()?;
+    if let ResearchCommand::Workflow { command } = args.command {
+        let value = match command {
+            WorkflowCommand::List => serde_json::to_value(store.list_workflow_drafts()?.iter().map(|draft| {
+                serde_json::json!({"id":draft.id,"name":draft.input.name,"updatedAt":draft.updated_at,"workflow":draft.input.workflow,"taskCount":draft.input.tasks.len()})
+            }).collect::<Vec<_>>())?,
+            WorkflowCommand::Show { id } => serde_json::to_value(
+                store
+                    .workflow_draft_by_id(&id)?
+                    .ok_or_else(|| anyhow!("工作流不存在"))?,
+            )?,
+            WorkflowCommand::Use { id, objective } => {
+                let session = crate::local::chat::launching_chat_session()
+                    .ok_or_else(|| anyhow!("请在当前主聊天中使用工作流"))?;
+                let (study_id, version, deduplicated) =
+                    store.research_use_workflow(&session, &id, &objective)?;
+                serde_json::json!({"studyId": study_id, "sessionId": session, "version": version, "deduplicated": deduplicated, "next": "在当前聊天等待用户确认研究范围；不要自行批准或提前派发。"})
+            }
+        };
+        println!("{}", serde_json::to_string_pretty(&value)?);
+        return Ok(());
+    }
     if matches!(args.command, ResearchCommand::Roles) {
         for (id, prompt) in crate::local::research::ROLES {
             println!("{}: {}", id, prompt.lines().next().unwrap_or(id));
         }
+        for agent in store.list_workflow_agents()? {
+            println!("{}: {} (custom v{})", agent.id, agent.name, agent.version);
+        }
         return Ok(());
     }
-    let store = Store::open()?;
+    if let ResearchCommand::Agent { command } = &args.command {
+        return capability_command(&store, command, CapabilityKind::Agent);
+    }
     let session = crate::local::chat::launching_chat_session()
         .ok_or_else(|| anyhow!("请在本地研究会话内使用 orx research"))?;
     let study = store
@@ -91,6 +245,8 @@ pub async fn run(args: ResearchArgs) -> Result<()> {
             );
         }
         ResearchCommand::Roles => unreachable!(),
+        ResearchCommand::Workflow { .. } => unreachable!(),
+        ResearchCommand::Agent { .. } => unreachable!(),
         ResearchCommand::Plan { file } => {
             require_lead(lead)?;
             store.research_set_plan(&study.id, read::<PlanInput>(&file)?)?;
@@ -99,13 +255,8 @@ pub async fn run(args: ResearchArgs) -> Result<()> {
         ResearchCommand::Dispatch { task } => {
             require_lead(lead)?;
             let entry = study.task(&task)?;
-            let prompt = format!(
-                "执行研究任务 {}。独立完成角色职责，读取声明的依赖产物，全部输出写入 {}。\n{}\n{}",
-                task,
-                store.research_root(&study)?.display(),
-                entry.spec.brief,
-                crate::local::research::role(&entry.spec.role)?
-            );
+            let prompt =
+                crate::commands::research_dispatch::task_dispatch_prompt(&store, &study, entry)?;
             crate::commands::research_dispatch::spawn(
                 &store,
                 crate::commands::research_dispatch::SpawnRequest {
@@ -146,7 +297,7 @@ pub async fn run(args: ResearchArgs) -> Result<()> {
             let own = store.research_session_task(&session)?;
             let id = task
                 .or_else(|| own.as_ref().map(|(id, _)| id.clone()))
-                .ok_or_else(|| anyhow!("主理人验收需要 --task"))?;
+                .ok_or_else(|| anyhow!("研究负责人验收需要 --task"))?;
             if !lead
                 && (own.as_ref().is_none_or(|(task, version)| {
                     task != &id || study.plan().map_or(true, |p| p.version != *version)
@@ -158,6 +309,12 @@ pub async fn run(args: ResearchArgs) -> Result<()> {
             }
             let result = read::<Finish>(&file)?;
             store.research_finish(&study.id, &id, result.success, result.summary)?;
+            // 登记文件是会话在系统临时目录里的一次性信号，验收登记成功后顺手清掉，
+            // 免得每次任务或流程判断都在临时目录留下一个小 JSON；
+            // 临时目录之外的文件可能是调用方自管的，不动。
+            if std::path::Path::new(&file).starts_with(std::env::temp_dir()) {
+                let _ = std::fs::remove_file(&file);
+            }
             if result.success {
                 let _ = crate::commands::research_dispatch::auto_dispatch_ignoring_session(
                     &store,
@@ -194,7 +351,7 @@ pub async fn run(args: ResearchArgs) -> Result<()> {
             require_lead(lead)?;
             store.research_request_package(&study.id)?;
             println!(
-                "已封存研究包并申请 {} 人工确认；确认后可在科研专家团下载，或运行 orx research export 导出 ZIP。",
+                "已封存研究包并申请 {} 人工确认；确认后可运行 orx research export 导出 ZIP。",
                 crate::local::research::delivery_gate(study.workflow_mode())
             );
         }
@@ -203,7 +360,7 @@ pub async fn run(args: ResearchArgs) -> Result<()> {
 }
 fn require_lead(lead: bool) -> Result<()> {
     if !lead {
-        return Err(anyhow!("此操作仅允许研究主理人执行"));
+        return Err(anyhow!("此操作仅允许研究负责人执行"));
     }
     Ok(())
 }

@@ -35,6 +35,18 @@ export function pendingQuestionId(
   return null;
 }
 
+/** The unresolved prompt parts a card docked above the composer owns, in
+ * transcript order (most were asked by the turn in progress, so scan back). */
+export function promptPartsById(messages: ChatMessage[], ids: ReadonlySet<string>): ChatPart[] {
+  const parts: ChatPart[] = [];
+  for (let i = messages.length - 1; i >= 0 && parts.length < ids.size; i--) {
+    for (const part of messages[i].parts) {
+      if (ids.has(part.id) && part.type === "prompt" && !part.prompt?.resolved) parts.push(part);
+    }
+  }
+  return parts.reverse();
+}
+
 /** Whether a part paints anything in the transcript. */
 export function partIsVisible(part: ChatPart, activePermissionId?: string | null): boolean {
   // The persisted marker still delimits stopped turns for history consumers.
@@ -71,6 +83,19 @@ export function partsTailToolId(parts: ChatPart[]): string | null {
     if (part.type === "steer" || isTurnStatusPart(part) || !partIsVisible(part)) continue;
     if (part.type !== "tool" || part.state?.status === "error") return null;
     return part.id;
+  }
+  return null;
+}
+
+/** The tool a live transcript animates: the last visible part, only while it
+ * is a tool still running. Finished tails stay static so a stale turn never
+ * shimmers forever. */
+export function runningTailToolId(parts: ChatPart[], live: boolean): string | null {
+  if (!live) return null;
+  for (let index = parts.length - 1; index >= 0; index--) {
+    const part = parts[index];
+    if (part.type === "steer" || isTurnStatusPart(part) || !partIsVisible(part)) continue;
+    return part.type === "tool" && part.state?.status === "running" ? part.id : null;
   }
   return null;
 }

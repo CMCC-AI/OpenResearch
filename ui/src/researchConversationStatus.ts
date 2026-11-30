@@ -1,7 +1,7 @@
-import { currentDecisions, deliveryGate, researchWorkflowMode, type ResearchStudy } from "./research.ts";
+import { currentDecisions, researchPackageUrl, type ResearchStudy } from "./research.ts";
 
 export type ResearchConversationStatus = {
-  kind: "working" | "experts" | "confirmation" | "attention" | "complete" | "idle";
+  kind: "working" | "experts" | "confirmation" | "attention" | "complete" | "paused" | "idle";
   label: string;
   placeholder?: string;
 };
@@ -17,9 +17,11 @@ export function researchConversationStatus(study: ResearchStudy, {
   runs: readonly { id: string; status: string }[];
   unavailable?: boolean;
 }): ResearchConversationStatus {
-  if (unavailable) return { kind: "attention", label: "专家团状态暂不可用 · 点击查看" };
+  if (unavailable) return { kind: "attention", label: "研究状态暂不可用 · 点击查看" };
   if (study.status === "stopped") return { kind: "idle", label: "本轮研究已停止" };
-  if (stopping) return { kind: "working", label: "正在停止主理人的当前回复…" };
+  if (study.modelBlock) return { kind: "attention", label: "模型额度已用完 · 换模型后继续" };
+  if (study.status === "paused") return { kind: "paused", label: "研究已暂停 · 点击继续按钮恢复" };
+  if (stopping) return { kind: "working", label: "正在停止当前回复…" };
   const tasks = study.plans.at(-1)?.tasks ?? [];
   const decisions = currentDecisions(study);
   const activeRuns = runs.filter((run) => !["done", "failed", "cancelled"].includes(run.status));
@@ -28,26 +30,32 @@ export function researchConversationStatus(study: ResearchStudy, {
   const pending = decisions.filter((decision) => decision.status === "pending");
   if (pending.length || waitingForInput) return {
     kind: "confirmation",
-    label: `${pending.length ? `待你确认 · ${pending.length} 项` : "主理人正在等待你的回复"}${activeTasks.length ? ` · ${activeTasks.length} 项专家任务处理中` : ""}`,
+    label: `${pending.length ? `待你确认 · ${pending.length} 项` : "等你回复"}${activeTasks.length ? ` · ${activeTasks.length} 项专家任务处理中` : ""}`,
   };
-  if (busy) return { kind: "working", label: "主理人正在处理…" };
+  if (busy) return { kind: "working", label: "正在处理…" };
   if (activeTasks.length) return {
     kind: "experts",
-    label: `主理人正在等待专家结果 · ${activeTasks.length} 项任务处理中`,
-    placeholder: "专家正在处理，你可以补充要求或提出问题…",
+    label: `${activeTasks.length} 项任务处理中`,
+    placeholder: "任务正在处理，你可以补充要求或提出问题…",
   };
   if (activeRuns.length) return {
-    kind: "experts", label: `专家团正在等待实验结果 · ${activeRuns.length} 个实验进行中`,
+    kind: "experts", label: `正在等待实验结果 · ${activeRuns.length} 个实验进行中`,
     placeholder: "实验正在进行，你可以补充要求或提出问题…",
   };
   if (decisions.some((decision) => decision.status === "rejected")
     || tasks.some((task) => ["failed", "cancelled"].includes(task.state))) {
     return { kind: "attention", label: "研究需要调整 · 查看任务与确认反馈" };
   }
-  if (tasks.length && tasks.every((task) => task.state === "completed")) {
-    return decisions.some((decision) => decision.gate === deliveryGate(researchWorkflowMode(study)) && decision.status === "approved")
-      ? { kind: "complete", label: "本轮研究已完成" }
+  const awaitingHuman = tasks.find((task) => task.state === "awaiting");
+  if (awaitingHuman) {
+    return { kind: "confirmation", label: `等你完成一项 · 在研究清单提交${activeTasks.length ? ` · ${activeTasks.length} 项专家任务处理中` : ""}` };
+  }
+  if (tasks.length && tasks.every((task) => task.state === "completed" || task.state === "skipped")) {
+    if (study.evidenceReviewRequired) return { kind: "attention", label: "证据已修订 · 等待重新审查与交付确认" };
+    if (tasks.some(task => task.verdict?.status === "blocked")) return { kind: "attention", label: "专家结论有问题 · 等待处理" };
+    return researchPackageUrl(study) && !study.deliveryError
+      ? { kind: "complete", label: `本轮研究已完成 · 查看成果${study.deliveryNotice ? " · 工作文件有改动" : ""}` }
       : { kind: "attention", label: study.deliveryError ? `交付确认受阻 · ${study.deliveryError}` : "本轮任务已验收 · 交付确认尚未生成" };
   }
-  return { kind: "idle", label: tasks.length ? "专家团流程未完成 · 等待下一步处理" : "专家团已就绪 · 等待明确研究计划" };
+  return { kind: "idle", label: tasks.length ? "研究流程未完成 · 等待下一步处理" : "研究已就绪 · 等待明确计划" };
 }
