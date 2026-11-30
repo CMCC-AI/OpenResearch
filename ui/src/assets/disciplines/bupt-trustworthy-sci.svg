@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" fill="none">
+  <defs>
+    <linearGradient id="bg-trust" x1="0" y1="0" x2="960" y2="540" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0A214A"/>
+      <stop offset="0.52" stop-color="#143D7A"/>
+      <stop offset="1" stop-color="#1F5CB8"/>
+    </linearGradient>
+    <radialGradient id="glow-prism" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(480 268) scale(260 190)">
+      <stop offset="0" stop-color="#7DD3FC" stop-opacity="0.4"/>
+      <stop offset="1" stop-color="#7DD3FC" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="prism-face" x1="410" y1="130" x2="550" y2="395" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#E0F2FE" stop-opacity="0.55"/>
+      <stop offset="0.5" stop-color="#60A5FA" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#38BDF8" stop-opacity="0.12"/>
+    </linearGradient>
+    <filter id="blur-trust" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
+  </defs>
+  <rect width="960" height="540" fill="url(#bg-trust)"/>
+  <rect width="960" height="540" fill="url(#glow-prism)"/>
+  <g stroke="#93C5FD" stroke-opacity="0.16" stroke-width="1">
+    <path d="M80 150 H880 M80 270 H880 M80 390 H880"/>
+    <path d="M220 90 V450 M480 90 V450 M740 90 V450"/>
+  </g>
+  <g filter="url(#blur-trust)" opacity="0.6">
+    <path d="M120 315 C185 215, 245 340, 325 270 H425" stroke="#38BDF8" stroke-width="6" stroke-linecap="round"/>
+    <path d="M535 270 H625 C695 270, 740 190, 840 168" stroke="#6EE7B7" stroke-width="6" stroke-linecap="round"/>
+  </g>
+  <g>
+    <rect x="115" y="188" width="184" height="164" rx="18" fill="#0F2952" fill-opacity="0.72" stroke="#60A5FA" stroke-opacity="0.55" stroke-width="1.5"/>
+    <path d="M140 302 C162 248, 186 318, 212 254 C230 212, 248 286, 274 246" stroke="#38BDF8" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="176" cy="281" r="4" fill="#BAE6FD"/>
+    <circle cx="212" cy="254" r="4.5" fill="#E0F2FE"/>
+    <circle cx="248" cy="264" r="4" fill="#BAE6FD"/>
+  </g>
+  <path d="M299 270 H415" stroke="#7DD3FC" stroke-width="2.5" stroke-dasharray="6 5"/>
+  <g>
+    <polygon points="480,126 572,270 480,414 388,270" fill="url(#prism-face)" stroke="#BAE6FD" stroke-width="2"/>
+    <polygon points="480,126 572,270 480,270" fill="#E0F2FE" fill-opacity="0.22"/>
+    <polygon points="480,270 572,270 480,414" fill="#38BDF8" fill-opacity="0.14"/>
+    <circle cx="480" cy="270" r="24" fill="#0EA5E9" fill-opacity="0.35" stroke="#E0F2FE" stroke-width="1.8"/>
+    <path d="M470 270 L477 278 L492 261" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <path d="M545 270 H661" stroke="#6EE7B7" stroke-width="2.5"/>
+  <g>
+    <rect x="661" y="188" width="184" height="164" rx="18" fill="#0F2952" fill-opacity="0.72" stroke="#6EE7B7" stroke-opacity="0.6" stroke-width="1.5"/>
+    <path d="M688 312 L728 284 L768 250 L818 214" stroke="#6EE7B7" stroke-width="3.2" stroke-linecap="round"/>
+    <circle cx="688" cy="312" r="4.5" fill="#A7F3D0"/>
+    <circle cx="728" cy="284" r="4.5" fill="#A7F3D0"/>
+    <circle cx="768" cy="250" r="4.5" fill="#A7F3D0"/>
+    <circle cx="818" cy="214" r="5.5" fill="#ECFDF5"/>
+    <rect x="688" y="214" width="66" height="8" rx="4" fill="#93C5FD" fill-opacity="0.45"/>
+    <rect x="688" y="232" width="44" height="7" rx="3.5" fill="#6EE7B7" fill-opacity="0.55"/>
+  </g>
+</svg>

@@ -1344,10 +1344,8 @@ pub(crate) fn validate_plan_with_roles(
             {
                 return Err(anyhow!("每个任务需要简报和 1–30 个产物路径"));
             }
-        } else {
-            if task.brief.trim().is_empty() || task.brief.len() > 24000 {
-                return Err(anyhow!("节点 {} 需要名称说明", task.id));
-            }
+        } else if task.brief.trim().is_empty() || task.brief.len() > 24000 {
+            return Err(anyhow!("节点 {} 需要名称说明", task.id));
         }
         if task.depends_on.iter().any(|d| !ids.contains(d)) {
             return Err(anyhow!("未知前置任务"));

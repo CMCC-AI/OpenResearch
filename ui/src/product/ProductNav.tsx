@@ -1,7 +1,7 @@
 import { stripAppBase } from "../appBasePath";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { useState, type CSSProperties, type ReactNode } from "react";
-import { PanelLeft, Star, Workflow } from "lucide-react";
+import { LayoutGrid, PanelLeft, Star, Workflow } from "lucide-react";
 import brand from "../assets/workbench/brand.svg";
 import newChat from "../assets/workbench/new-chat.svg";
 import discover from "../assets/workbench/discover.svg";
@@ -54,6 +54,7 @@ export function ProductSidebar({ children, connectionInfo, onCollapse, collapsed
         return <Link key={to} to={to} title={label} aria-label={label} aria-current={active ? "page" : undefined} className="product-nav-item flex h-9 items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-text no-underline"><img src={image} width={18} height={18} alt="" className="shrink-0" /><span className="research-nav-label">{label}</span></Link>;
       })}
       {canAccessResearch && <WorkflowNavigationLink projectId={projectId} active={pathname === "/workflows" || pathname === `/projects/${encodeURIComponent(projectId ?? "")}/workflows`} />}
+      <Link to="/disciplines" title="学科广场" aria-label="学科广场" aria-current={pathname === "/disciplines" || pathname.startsWith("/disciplines/") ? "page" : undefined} className="product-nav-item flex h-9 items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-text no-underline"><LayoutGrid size={18} className="shrink-0" /><span className="research-nav-label">学科广场</span></Link>
       <Link to="/cases" title="精选案例" aria-label="精选案例" aria-current={pathname === "/cases" || pathname.startsWith("/cases/") ? "page" : undefined} className="product-nav-item flex h-9 items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-text no-underline"><Star size={18} className="shrink-0" /><span className="research-nav-label">精选案例</span></Link>
     </nav>
     <div aria-label="OpenResearch 项目与会话" className="product-research-navigation flex min-h-0 flex-1 flex-col border-t border-border-variant pt-2">{children ?? (canAccessResearch ? <ResearchProjectNavigation enabled={Boolean(user) && pathname !== "/settings/account" && pathname !== "/settings/quota"} /> : <p className="px-2 text-xs text-subtext">浏览管理员发布的公共案例，原项目保持独立访问权限。</p>)}</div>

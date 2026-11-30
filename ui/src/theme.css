@@ -792,3 +792,125 @@
   --landing-insights-bar-2: linear-gradient(180deg, #b6d4fd, #8bb9fa);
   --landing-insights-bar-3: linear-gradient(180deg, #d7e7fe, #b9d5fb);
 }
+
+/* Discipline plaza (学科广场). */
+.discipline-hero {
+  background: linear-gradient(112deg, #eaf3ff 0%, #dbeafe 42%, #9dc4fb 100%);
+  border: 1px solid #d2e4fb;
+  box-shadow: var(--shadow-elevated);
+}
+.discipline-hero-scrim {
+  background: linear-gradient(90deg, rgb(234 243 255 / 96%) 0%, rgb(225 238 254 / 88%) 46%, rgb(219 234 254 / 0%) 78%);
+}
+.discipline-search-shell {
+  background: var(--base);
+  border: 1px solid var(--border-variant);
+  box-shadow: var(--shadow-elevated);
+}
+.discipline-search-shell:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 14%, transparent), var(--shadow-elevated);
+}
+.discipline-card {
+  container-type: inline-size;
+  transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+}
+.discipline-card-img {
+  transition: transform 280ms ease;
+}
+.discipline-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent-blue-border);
+  box-shadow: var(--shadow-elevated);
+}
+.discipline-card:hover .discipline-card-img {
+  transform: scale(1.03);
+}
+@container (max-width: 260px) {
+  .discipline-card-body { padding: 0.875rem; }
+  .discipline-card-footer { padding: 0.625rem 0.875rem; }
+}
+.discipline-action-pill {
+  border: 1px solid var(--accent-blue-border);
+  background: var(--accent-blue-subtle);
+  color: var(--primary);
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+.discipline-action-pill:hover {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--base);
+}
+.discipline-tier-badge--key {
+  background: color-mix(in srgb, var(--primary) 12%, var(--base));
+  color: var(--primary);
+  border-color: color-mix(in srgb, var(--primary) 26%, transparent);
+}
+.discipline-tier-badge--deep {
+  background: color-mix(in srgb, var(--accent-teal) 14%, var(--base));
+  color: var(--accent-teal);
+  border-color: color-mix(in srgb, var(--accent-teal) 28%, transparent);
+}
+.discipline-tier-badge--prep {
+  background: color-mix(in srgb, var(--accent-amber) 14%, var(--base));
+  color: var(--accent-amber);
+  border-color: color-mix(in srgb, var(--accent-amber) 28%, transparent);
+}
+.discipline-cta-banner {
+  background: linear-gradient(96deg, #edf4ff 0%, #f6f9ff 55%, #e8f1ff 100%);
+  border: 1px solid var(--border-variant);
+}
+.discipline-dialog {
+  margin: auto;
+  max-width: min(40rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2.5rem);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  background: var(--base);
+  color: var(--text);
+  box-shadow: var(--shadow-modal);
+  overflow: hidden;
+}
+.discipline-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.discipline-dialog:modal {
+  overscroll-behavior: contain;
+}
+.discipline-dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: var(--color-modal-backdrop);
+  backdrop-filter: blur(2px);
+}
+:root[data-theme="dark"] .discipline-hero {
+  background: linear-gradient(112deg, #10243a 0%, #15314f 48%, #1a416b 100%);
+  border-color: var(--border-variant);
+}
+:root[data-theme="dark"] .discipline-hero-scrim {
+  background: linear-gradient(90deg, rgb(16 36 58 / 96%) 0%, rgb(21 49 79 / 84%) 46%, rgb(26 65 107 / 0%) 78%);
+}
+:root[data-theme="dark"] .discipline-cta-banner {
+  background: linear-gradient(96deg, var(--surface) 0%, var(--surface-bright) 60%, var(--primary-subtle) 100%);
+}
+:root[data-theme="dark"] .discipline-card-img {
+  filter: brightness(0.92);
+}
+:root[data-theme="dark"] .discipline-action-pill:hover {
+  color: #091725;
+}
+@media (prefers-reduced-motion: reduce) {
+  .discipline-card,
+  .discipline-card-img,
+  .discipline-action-pill {
+    transition: none;
+  }
+  .discipline-card:hover {
+    transform: none;
+  }
+  .discipline-card:hover .discipline-card-img {
+    transform: none;
+  }
+}
