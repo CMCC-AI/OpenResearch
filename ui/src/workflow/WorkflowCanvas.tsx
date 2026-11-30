@@ -477,8 +477,10 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false }: {
     setSelected(`${FRAME_PREFIX}${unique.id}`);
   }
 
-  // 窄于 xl 时三栏纵向堆叠并整页滚动；xl 起恢复三栏各自滚动，避免两栏被画布挤成细条。
-  return <div className="grid min-h-0 flex-1 auto-rows-max grid-cols-1 overflow-y-auto xl:auto-rows-auto xl:grid-cols-[240px_minmax(0,1fr)_300px] xl:overflow-hidden">
+  // 属性栏只在选中节点、分组或系统环节时出现；没选中就不占第三列，画布吃满剩余宽度。
+  const hasInspector = Boolean(selectedFrame || selectedSystem || selectedTask);
+  // 窄于 xl 时各栏纵向堆叠并整页滚动；xl 起恢复多栏各自滚动，避免两栏被画布挤成细条。
+  return <div className={`grid min-h-0 flex-1 auto-rows-max grid-cols-1 overflow-y-auto xl:auto-rows-auto xl:overflow-hidden ${hasInspector ? "xl:grid-cols-[240px_minmax(0,1fr)_300px]" : "xl:grid-cols-[240px_minmax(0,1fr)]"}`}>
     <aside className="max-h-80 min-w-0 overflow-y-auto border-b border-border p-3 xl:max-h-none xl:min-h-0 xl:border-b-0 xl:border-e">
       <h2 className="m-0 mb-1 text-base font-normal">节点库</h2>
       <p className="mt-0 text-sm leading-5 text-subtext">把专家和系统环节拖进画布组合任务；点击条目查看说明。</p>
@@ -587,7 +589,7 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false }: {
       {!draft.tasks.length && <div className="pointer-events-none absolute inset-x-3 top-14 text-center text-sm text-subtext">从左侧把专家拖到画布上，加入第一个专家；也可以点上方「AI 排流程」，用一句话生成整条流程。</div>}
       {error && <div role="alert" className="absolute inset-x-3 bottom-3 rounded-md border border-accent-red bg-background px-3 py-2 text-sm text-accent-red">{error}</div>}
     </div>
-    <aside className="p-4 xl:min-h-0 xl:overflow-y-auto xl:border-s xl:border-border">
+    {hasInspector && <aside className="p-4 xl:min-h-0 xl:overflow-y-auto xl:border-s xl:border-border">
       {selectedFrame ? <div className="flex flex-col gap-3 text-sm">
         <div className="flex items-start justify-between gap-2"><h2 className="m-0 text-base font-normal">阶段分组</h2><Button size="small" variant="danger" aria-label="删除阶段分组" onClick={() => { onChange(removeWorkflowFrame(draft, selectedFrame.id)); setSelected(null); }}><Trash2 size={14} /></Button></div>
         <label className="flex flex-col gap-1.5 text-sm">名称<input className="h-8 rounded-md border border-border bg-background px-2 text-sm text-text" value={selectedFrame.title} maxLength={60} onChange={(event) => onChange(updateWorkflowFrame(draft, selectedFrame.id, { title: event.target.value }))} /></label>
@@ -719,6 +721,6 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false }: {
         </div>
         {selectedTask.dependsOn.length > 0 && <p className="m-0 border-t border-border pt-3 text-xs leading-5 text-subtext">前置任务：{selectedTask.dependsOn.map((id) => draft.tasks.find((task) => task.id === id)).map((task) => task ? agentNames.get(task.role) ?? task.role : "").join("、")}</p>}
       </div> : null}
-    </aside>
+    </aside>}
   </div>;
 }
