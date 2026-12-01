@@ -3,8 +3,6 @@ import { routeBranches, type WorkflowTask } from "./model.ts";
 // 拖拽添加节点时 dataTransfer 里携带的数据类型，以及节点库里可拖入的类别。
 // 拖拽添加专家任务时，dataTransfer 里携带 agent id 的数据类型。
 export const AGENT_MIME = "application/x-orx-agent";
-// 拖拽添加系统环节（G1/G4）时，携带系统节点 id。
-export const SYSTEM_MIME = "application/x-orx-system-node";
 // 拖拽添加条件分流节点时使用。
 export const ROUTE_MIME = "application/x-orx-route-node";
 // 拖拽添加阶段分组框时使用。

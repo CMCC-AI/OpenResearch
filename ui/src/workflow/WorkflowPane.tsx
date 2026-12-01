@@ -4,7 +4,7 @@
 // 连线长度随可用高度伸缩；点击节点在下方看详情，进度与图例和专家团面板保持同一套。
 import { useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Workflow as WorkflowIcon } from "lucide-react";
+import { ArrowDown, Diamond, Workflow as WorkflowIcon } from "lucide-react";
 import { appHref } from "../appBasePath";
 import { getResearchStudy, getWorkflow, listWorkflowAgents } from "../api";
 import { workspaceKey } from "../queries/client";
@@ -89,7 +89,7 @@ export function WorkflowPane({ sessionId, onOpenSession, onOpenStudio }: {
         if (task.kind === "route") {
           const title = task.brief || "条件分流";
           return [
-            { id: task.id, kind: "route", title, hint: researchRouteBranches(task).map((branch) => branch.label).join(" / ") || undefined, state: status.state, detail: `${title} · ${routeConditionText(definitionOf(task))} · ${status.label}` },
+            { id: task.id, kind: "route", title, hint: `分支 · ${researchRouteBranches(task).map((branch) => branch.label).join(" / ") || "等待定义"}`, state: status.state, detail: `${title} · ${routeConditionText(definitionOf(task))} · ${status.label}` },
             ...(checkpoint ? [checkpoint] : []),
           ];
         }
@@ -121,8 +121,6 @@ export function WorkflowPane({ sessionId, onOpenSession, onOpenStudio }: {
         source: edge.source,
         target: edge.target,
         label: edge.branch ? clipLabel(edge.branchLabel ?? edge.branch) : undefined,
-        // 系统约束线（研究范围确认 → 首批任务、叶子任务 → 交付确认等）不对应任务依赖，画成虚线。
-        dashed: !edge.dependency,
         active: target === "running" || target === "blocked" || (source === "completed" && target === "completed"),
         animated: target === "running",
         muted: Boolean(edge.branch) && !edge.branchPrimary,
@@ -162,6 +160,12 @@ export function WorkflowPane({ sessionId, onOpenSession, onOpenStudio }: {
         <div className="flex flex-1 items-center gap-2 @max-lg:basis-full"><span className="shrink-0 text-sm text-text"><span className="text-primary">{progress.completed}</span>/{progress.total} 已验收</span><div className="research-team-progress-track h-2 min-w-12 flex-1 overflow-hidden rounded-full" role="progressbar" aria-label="专家任务验收进度" aria-valuemin={0} aria-valuemax={progress.total || 1} aria-valuenow={progress.completed}><div className="h-full rounded-full bg-primary" style={{ width: `${progress.total ? progress.completed / progress.total * 100 : 0}%` }} /></div>
           <Button size="small" className="research-team-locate ms-1" disabled={!currentIds.length} onClick={() => overview.current?.locate()}><img src={appHref("/research-team/locate.svg")} alt="" width={16} height={16} />定位当前</Button></div>
         <div className="flex flex-wrap gap-3 text-xs text-subtext" aria-label="任务状态图例">{[{ label: "执行中", state: "running" }, { label: "已验收", state: "completed" }, { label: "已跳过", state: "optional" }, { label: "待处理", state: "blocked" }, { label: "未安排", state: "waiting" }].map((item) => <span key={item.state} className="flex items-center gap-1.5"><span data-state={item.state} className="research-team-legend-dot size-2 shrink-0 rounded-full" />{item.label}</span>)}</div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-subtext" aria-label="连线图例">
+          <span className="flex items-center gap-1.5"><span aria-hidden="true" className="h-0 w-4 border-t-2 border-subtext" />任务依赖</span>
+          <span className="flex items-center gap-1.5"><span aria-hidden="true" className="h-0 w-4 border-t border-dashed border-subtext" />系统约束</span>
+          <span className="flex items-center gap-1.5"><Diamond size={12} className="text-primary" aria-hidden="true" />条件分支</span>
+          <span className="flex items-center gap-1.5"><span aria-hidden="true" className="h-0 w-4 border-t-2 border-accent-amber" />循环返回</span>
+        </div>
       </div>
       <section hidden={!selected} className="max-h-60 shrink-0 overflow-y-auto border-t border-border p-3" aria-label="节点详情">
         {systemSelection ? <div className="flex flex-col items-start gap-2 text-sm"><strong>{systemSelection.title} · {systemSelection.label}</strong><p className="m-0 text-subtext">{systemSelection.description}</p>{selectedSystem?.id === systemNodeIds.output && delivered && study && onOpenSession && <Button size="small" onClick={() => onOpenSession(study.sessionId)}>查看研究成果</Button>}</div>

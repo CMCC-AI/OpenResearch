@@ -200,6 +200,14 @@ test("custom agents attach MCP servers; the create form lists every server as a 
   assert.doesNotMatch(blank, /删除/);
 });
 
+test("Agents page can open directly on the custom-expert creation form", () => {
+  const { AgentLibrary } = loadComponent("../src/workflow/AgentLibrary.tsx");
+  const html = renderToStaticMarkup(React.createElement(AgentLibrary, { agents: [], initialView: "form", onChanged: async () => {} }));
+  assert.match(html, /aria-label="创建 Agent"/);
+  assert.match(html, /创建自定义 Agent/);
+  assert.doesNotMatch(html, /AI 帮我建/);
+});
+
 test("Agents page lays experts out as avatar cards with their group and a plain-language duty line", () => {
   const { AgentLibrary, AgentDetail } = loadComponent("../src/workflow/AgentLibrary.tsx");
   const agents = [

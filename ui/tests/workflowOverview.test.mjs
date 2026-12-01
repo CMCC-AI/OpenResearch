@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { layoutOverview, overviewLabelWidth, overviewMetrics, overviewRanks, routeOverview } from "../src/workflow/overview.ts";
+import { layoutOverview, overviewDisplayLinks, overviewLabelWidth, overviewMetrics, overviewRanks, routeOverview } from "../src/workflow/overview.ts";
 
 // 一份带确认点、分流和跨行依赖的样本：覆盖真实草稿里出现过的几种连线形态。
 function fixture() {
@@ -77,9 +77,24 @@ test("rows follow the longest path, checkpoints take their own row, and item ord
   assert.ok(row("b").x < row("c").x, "同一层按传入顺序从左到右");
   assert.equal(row("a-check").height, overviewMetrics.pill.height);
   assert.equal(row("a-check").pill, true);
-  // 循环等不到上游的节点落回第 0 行，不让界面卡死；指向未知节点的连线被忽略。
+  // 循环按声明顺序解开，保留能确定的先后；指向未知节点的连线被忽略。
   const cyclic = overviewRanks([{ id: "x" }, { id: "y" }, { id: "z" }], [{ source: "x", target: "y" }, { source: "y", target: "x" }, { source: "z", target: "missing" }, { source: "missing", target: "x" }]);
-  assert.deepEqual([...cyclic.values()], [0, 0, 0]);
+  assert.equal(cyclic.get("x"), 0);
+  assert.equal(cyclic.get("y"), 1);
+  assert.equal(cyclic.get("z"), 0);
+});
+
+test("display links omit redundant forward paths without changing the source data or hiding back edges", () => {
+  const items = ["a", "p", "b", "c", "d"].map((id) => ({ id }));
+  const links = [
+    { source: "a", target: "p" }, { source: "p", target: "b" }, { source: "a", target: "b" },
+    { source: "b", target: "c" }, { source: "c", target: "d" }, { source: "b", target: "d" },
+  ];
+  const display = overviewDisplayLinks(items, links);
+  assert.deepEqual(display.map((link) => `${link.source}->${link.target}`), ["a->p", "p->b", "b->c", "c->d"]);
+  assert.equal(links.length, 6, "约简只返回展示子集，不改原数组");
+  const cyclic = [{ source: "a", target: "b" }, { source: "b", target: "a" }];
+  assert.deepEqual(overviewDisplayLinks([{ id: "a" }, { id: "b" }], cyclic), cyclic, "循环返回始终保留");
 });
 
 test("line length shrinks with the available height down to a floor, then the whole picture scales down and finally scrolls", () => {
@@ -91,18 +106,19 @@ test("line length shrinks with the available height down to a floor, then the wh
   const mid = layoutOverview(items, links, { width: 360, height: 800 });
   assert.ok(mid.gap < m.gap.max && mid.gap > m.gap.min, "行距随可用高度收短");
   assert.ok(Math.abs(mid.height * mid.scale - 800) < 0.51, "收短行距后正好装满高度");
-  // 12 张卡片加留白共 504px，11 段连线各压到下限 12px：636px 是不缩小就能装下的最小高度。
-  const tight = layoutOverview(items, links, { width: 360, height: 636 });
+  // 12 张卡片加留白共 504px，再加上 11 段最短连线，是不缩小就能装下的最小高度。
+  const tightHeight = 504 + 11 * m.gap.min;
+  const tight = layoutOverview(items, links, { width: 360, height: tightHeight });
   assert.equal(tight.gap, m.gap.min, "行距最短压到下限");
   assert.equal(tight.scale, 1);
-  const smaller = layoutOverview(items, links, { width: 360, height: 600 });
+  const smaller = layoutOverview(items, links, { width: 360, height: tightHeight - 44 });
   assert.ok(smaller.scale > m.minScale && smaller.scale < 1, "行距到底后改为整体缩小");
   assert.equal(smaller.gap, m.gap.min);
-  assert.ok(Math.abs(smaller.height * smaller.scale - 600) < 0.51);
-  // 636px 压到下限缩放后是 540px：再矮就不会继续缩小。
-  const floor = layoutOverview(items, links, { width: 360, height: 520 });
+  assert.ok(Math.abs(smaller.height * smaller.scale - (tightHeight - 44)) < 0.51);
+  // 最小高度再乘缩放下限：更矮时不再缩小，交给滚动。
+  const floor = layoutOverview(items, links, { width: 360, height: tightHeight * m.minScale - 20 });
   assert.equal(floor.scale, m.minScale, "缩放不低于下限，节点保持可读");
-  assert.ok(floor.height * floor.scale > 520, "到了下限还放不下就交给滚动");
+  assert.ok(floor.height * floor.scale > tightHeight * m.minScale - 20, "到了下限还放不下就交给滚动");
   const overflow = layoutOverview(items, links, { width: 360, height: 200 });
   assert.equal(overflow.offsetY, 0);
 });
@@ -156,32 +172,37 @@ test("boxes never overlap and stay inside the content bounds at every size", () 
 test("adjacent rows connect straight through the gap; links that skip rows run along side lanes instead of over nodes", () => {
   const { items, links } = fixture();
   const layout = layoutOverview(items, links, { width: 360, height: 620 });
-  const { trunks, edges } = routeOverview(layout, links);
+  const { edges } = routeOverview(layout, links);
   const box = (id) => layout.boxes.find((entry) => entry.id === id);
-  const laneOf = (source) => layout.lanes.find((lane) => lane.source === source);
+  const laneOf = (id) => layout.lanes.find((lane) => lane.id === id);
   const columnsLeft = Math.min(...layout.boxes.map((entry) => entry.x));
   const columnsRight = Math.max(...layout.boxes.map((entry) => entry.x + entry.width));
   assert.deepEqual([...new Set(layout.lanes.map((lane) => lane.source))].sort(), ["b", "c", "left", "right"], "只有跨行的依赖占用边道");
-  assert.ok(laneOf("b").x < columnsLeft && laneOf("left").x < columnsLeft, "偏左的上游从左侧绕");
-  assert.ok(laneOf("c").x > columnsRight && laneOf("right").x > columnsRight, "偏右的上游从右侧绕");
+  assert.ok(laneOf("b->join").x < columnsLeft && laneOf("left->delivery").x < columnsLeft, "偏左的上游从左侧绕");
+  assert.ok(laneOf("c->tail").x > columnsRight && laneOf("right->delivery").x > columnsRight, "偏右的上游从右侧绕");
   // b → join 与 left → delivery 占用的行数区间有交集，同一侧不能叠在一条线上。
-  assert.equal(Math.abs(laneOf("b").x - laneOf("left").x), overviewMetrics.lane.pitch);
-  assert.equal(trunks.length, 4, "同一个上游的多条跨行依赖共用一条边道竖线");
+  assert.equal(Math.abs(laneOf("b->join").x - laneOf("left->delivery").x), overviewMetrics.lane.pitch);
+  assert.equal(layout.lanes.length, 4, "每条跨行依赖各占一条边道，不再按上游合并");
   // 上游同时有跨行依赖时，它连到紧邻下一行的依赖照常直连，不被一起带走绕边道。
   const direct = samples(edges.find((edge) => edge.id === "left->join").path)[0];
   const left = box("left");
   assert.ok(Math.abs(direct.x - (left.x + left.width / 2)) < 0.3 && Math.abs(direct.y - (left.y + left.height)) < 0.3, "left → join 仍从 left 底部直接出发");
-  assert.equal(trunks.find((trunk) => trunk.source === "left").path.match(/Q/g).length, 2, "边道只拐两个弯");
-  // 边道从上游底部出发，竖线落在列外侧，一直通到最深的那个目标上方。
-  const run = samples(trunks.find((trunk) => trunk.source === "left").path);
+  const bypass = edges.find((edge) => edge.id === "left->delivery");
+  assert.equal(bypass.path.match(/Q/g).length, 4, "跨行依赖是一条完整的四段直角路径");
+  // 跨行线从上游底部连续出发，竖线落在列外侧，一直通到目标上方。
+  const run = samples(bypass.path);
   const source = box("left");
   assert.ok(Math.abs(run[0].x - (source.x + source.width / 2)) < 0.3 && Math.abs(run[0].y - (source.y + source.height)) < 0.3);
-  const vertical = run.filter((point) => Math.abs(point.x - laneOf("left").x) < 0.01).map((point) => point.y);
-  assert.ok(Math.min(...vertical) > source.y + source.height && Math.abs(Math.max(...vertical) - layout.channels[8]) < 0.3);
-  // 每条连线的终点落在目标顶边中点。
+  const vertical = run.filter((point) => Math.abs(point.x - laneOf("left->delivery").x) < 0.01).map((point) => point.y);
+  assert.ok(Math.min(...vertical) > source.y + source.height && Math.max(...vertical) <= layout.channels[8] && layout.channels[8] - Math.max(...vertical) <= 6.5, "竖线通过圆角接入目标上方通道");
+  // 每条连线都从自己的上游底部连续画到目标顶边中点。
   for (const edge of edges) {
+    const source = box(edge.source);
     const target = box(edge.target);
-    const end = samples(edge.path).at(-1);
+    const points = samples(edge.path);
+    const start = points[0];
+    const end = points.at(-1);
+    assert.ok(Math.abs(start.x - (source.x + source.width / 2)) < 0.3 && Math.abs(start.y - (source.y + source.height)) < 0.3, `${edge.id} 没有从上游底部出发`);
     assert.ok(Math.abs(end.x - (target.x + target.width / 2)) < 0.3 && Math.abs(end.y - target.y) < 0.3, `${edge.id} 的箭头没有落在目标顶部`);
   }
 });
@@ -190,8 +211,8 @@ test("no wire crosses a node, whatever the pane size", () => {
   for (const [width, height] of [[360, 560], [480, 620], [1100, 620], [180, 180]]) {
     const { items, links } = fixture();
     const layout = layoutOverview(items, links, { width, height });
-    const { trunks, edges } = routeOverview(layout, links);
-    for (const path of [...trunks, ...edges]) {
+    const { edges } = routeOverview(layout, links);
+    for (const path of edges) {
       for (const point of samples(path.path)) {
         for (const box of layout.boxes) assert.ok(!inside(point, box), `${path.source} 的连线压到了 ${box} 上（${width}×${height}）`);
       }
@@ -225,8 +246,8 @@ test("channels that carry branch names keep room for the text even when everythi
   assert.ok(below(squeezed, 4) >= 20 - 0.01, "带分支名的通道保底留出文字高度");
   assert.ok(below(squeezed, 3) < below(squeezed, 4), "没有文字的通道照常压到下限");
   assert.ok(Math.abs(below(squeezed, 3) - overviewMetrics.gap.min) < 0.01);
-  // 这份样本压到下限再缩到 0.85 是 448px，行距涨到上限是 849px：两者之间都应该正好装满。
-  for (const height of [470, 640, 800]) {
+  // 最小布局缩到下限与行距涨到上限之间，都应该正好装满。
+  for (const height of [590, 720, 900]) {
     const fit = layoutOverview(items, links, { width: 360, height });
     assert.ok(Math.abs(fit.height * fit.scale - height) < 0.51, `通道保底不影响正好装满（${height}）`);
   }
@@ -244,12 +265,12 @@ test("lanes balance across both sides and never stack overlapping runs on one li
     { source: "d", target: "t4" },
   ];
   const layout = layoutOverview(items, links, { width: 700, height: 600 });
-  const lanes = new Map(layout.lanes.map((lane) => [lane.source, lane.x]));
+  const lanes = new Map(layout.lanes.map((lane) => [lane.id, lane.x]));
   const centre = (id) => { const box = layout.boxes.find((entry) => entry.id === id); return box.x + box.width / 2; };
-  const side = (source) => (lanes.get(source) < centre("s") ? "left" : "right");
-  assert.deepEqual(["a", "b", "c", "d"].map(side), ["left", "left", "right", "right"], "上游偏向哪一侧就从那一侧绕");
-  assert.equal(new Set(lanes.values()).size, 4, "区间重叠的边道各自占一条线");
-  assert.ok(lanes.get("b") < lanes.get("a") && lanes.get("c") > lanes.get("b") && lanes.get("d") > lanes.get("c"), "同侧后一条排在外面");
+  const side = (id) => (lanes.get(id) < centre("s") ? "left" : "right");
+  assert.deepEqual(["a->t3", "b->t2", "c->t3", "c->t4", "d->t4"].map(side), ["left", "left", "right", "right", "right"], "上游偏向哪一侧就从那一侧绕");
+  assert.equal(new Set(lanes.values()).size, 5, "区间重叠的每条依赖各占一条线");
+  assert.ok(lanes.get("b->t2") < lanes.get("a->t3") && lanes.get("c->t3") > lanes.get("b->t2") && lanes.get("c->t4") > lanes.get("c->t3") && lanes.get("d->t4") > lanes.get("c->t4"), "同侧后一条排在外面");
   // 边道占的宽度计入内容宽度：最宽一行仍要在缩放下限以内放得下。
   assert.ok(layout.width * layout.scale <= 700.01);
 });
@@ -265,4 +286,30 @@ test("a lane is reused once the rows it served have been released", () => {
   // 分不出偏向时用占用少的一侧；两边一样空时固定走左侧，不让同一条线的位置来回跳。
   const centre = layout.boxes.find((box) => box.id === "s");
   assert.ok(layout.lanes.every((lane) => lane.x < centre.x + centre.width / 2));
+});
+
+test("backward links keep the top-down node order but use their own outer lanes and return labels", () => {
+  const items = [{ id: "a" }, { id: "b" }, { id: "c" }];
+  const links = [{ source: "a", target: "b" }, { source: "b", target: "c" }, { source: "b", target: "a" }, { source: "c", target: "a" }];
+  for (const [width, height] of [[360, 560], [480, 620], [180, 180]]) {
+    const layout = layoutOverview(items, links, { width, height });
+    const routes = routeOverview(layout, links);
+    const back = routes.edges.filter((edge) => edge.backward);
+    assert.equal(back.length, 2);
+    assert.equal(routes.edges.length, links.length, "每条依赖都只有一条连续路径");
+    assert.equal(layout.backLanes.length, 2);
+    assert.equal(new Set(layout.backLanes.map((lane) => lane.x)).size, 2, "每条回边独占一条外侧通道");
+    assert.ok(layout.backLanes.every((lane) => lane.x > layout.columns.right));
+    for (const edge of back) {
+      assert.equal(edge.label.text, "循环返回");
+      const points = samples(edge.path);
+      const source = layout.boxes.find((box) => box.id === edge.source);
+      const target = layout.boxes.find((box) => box.id === edge.target);
+      assert.ok(Math.abs(points[0].x - (source.x + source.width / 2)) < 0.3 && Math.abs(points[0].y - (source.y + source.height)) < 0.3);
+      assert.ok(Math.abs(points.at(-1).x - (target.x + target.width / 2)) < 0.3 && Math.abs(points.at(-1).y - target.y) < 0.3, "回边箭头仍落在目标顶部");
+      for (const point of points) {
+        for (const box of layout.boxes) assert.ok(!inside(point, box), `${edge.id} 压到了 ${box.id} 上（${width}×${height}）`);
+      }
+    }
+  }
 });

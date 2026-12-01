@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addAgentTask, addExperimentTask, addHumanTask, addRouteBranch, addRouteTask, addWorkflowFrame, connectWorkflowTasks, createBlankDraft, createLiteratureDraft, migrateFixedRoutes, reconnectWorkflowTasks, removeRouteBranch, removeSystemNode, removeWorkflowFrame, removeWorkflowTask, routeBranches, routeDecisionPath, switchRouteMode, updateWorkflowFrame, validateWorkflowDraft, MAX_ROUTE_BRANCHES } from "../src/workflow/model.ts";
+import { addAgentTask, addExperimentTask, addHumanTask, addRouteBranch, addRouteTask, addWorkflowFrame, connectWorkflowTasks, createBlankDraft, createLiteratureDraft, migrateFixedRoutes, reconnectWorkflowTasks, removeRouteBranch, removeWorkflowFrame, removeWorkflowTask, routeBranches, routeDecisionPath, switchRouteMode, updateWorkflowFrame, validateWorkflowDraft, MAX_ROUTE_BRANCHES } from "../src/workflow/model.ts";
 import { parseDestination } from "../src/workspaceState.ts";
 
 function agentsFor(draft) {
@@ -64,26 +64,20 @@ test("dragging an edge endpoint reroutes it; swapping direction does not read as
   assert.equal(reconnectWorkflowTasks(draft, { source: first, target: second }, first, second), draft);
   // 会成环的改接仍然拦截：second→third 改接到 second→first。
   assert.throws(() => reconnectWorkflowTasks(draft, { source: second, target: third }, second, first), /循环/);
-  // 系统环节不是专家任务：没拖到画布上的 G1 改接不过去，提示先去节点库拖进来。
-  assert.throws(() => reconnectWorkflowTasks(draft, { source: first, target: second }, ":system:G1", second), /先把这个系统环节拖到画布上/);
-  // 已经在画布上的 G1 可以接：first→second 改成 G1→second，second 不再依赖 first，依赖换成一条手动连线。
-  const placed = { ...draft, positions: { ...draft.positions, ":system:G1": { x: -300, y: -200 } } };
-  const toGate = reconnectWorkflowTasks(placed, { source: first, target: second }, ":system:G1", second);
+  // G1/G4 固定在画布上：改接到 G1 直接可行，first→second 改成 G1→second，second 不再依赖 first，依赖换成一条手动连线。
+  const toGate = reconnectWorkflowTasks(draft, { source: first, target: second }, ":system:G1", second);
   assert.deepEqual(toGate.tasks.find((task) => task.id === second).dependsOn, []);
   assert.deepEqual(toGate.systemLinks, [{ source: ":system:G1", target: second }]);
 });
 
-test("lines between G1/G4 and tasks are drawn by hand only, in one direction, and cleaned up with their nodes", () => {
+test("lines between G1/G4 and tasks are drawn by hand only, in one direction, and cleaned up with their tasks", () => {
   const solo = { id: "agent-solo", name: "Solo analyst", description: "", prompt: "", version: 1, builtIn: false, createdAt: 1, updatedAt: 1 };
   const G1 = ":system:G1", G4 = ":system:G4";
-  let draft = addAgentTask(createBlankDraft(), solo);
-  // 还没拖到画布上的 G1/G4 连不了。
-  assert.throws(() => connectWorkflowTasks(draft, G1, "task-1"), /先把这个系统环节拖到画布上/);
-  draft = { ...draft, positions: { ...draft.positions, [G1]: { x: 0, y: -200 }, [G4]: { x: 0, y: 400 } } };
+  const draft = addAgentTask(createBlankDraft(), solo);
   // G1 只能连向任务，任务只能连向 G4。
   assert.throws(() => connectWorkflowTasks(draft, "task-1", G1), /只能从它连向任务/);
   assert.throws(() => connectWorkflowTasks(draft, G4, "task-1"), /只能从任务连向它/);
-  assert.throws(() => connectWorkflowTasks(draft, G1, G4), /G1 和 G4 之间要先放任务/);
+  assert.throws(() => connectWorkflowTasks(draft, G1, G4), /「研究范围确认」和「交付确认」之间要先放任务/);
   assert.equal(draft.systemLinks, undefined, "被拒绝的线不登记");
   const linked = connectWorkflowTasks(connectWorkflowTasks(draft, G1, "task-1"), "task-1", G4);
   assert.deepEqual(linked.systemLinks, [{ source: G1, target: "task-1" }, { source: "task-1", target: G4 }]);
@@ -92,11 +86,6 @@ test("lines between G1/G4 and tasks are drawn by hand only, in one direction, an
   assert.deepEqual(linked.tasks[0].dependsOn, []);
   // 手动连线不进入校验：没有前置的任务照旧有效，连线本身不产生报错。
   assert.deepEqual(validateWorkflowDraft(linked, agentsFor(linked)), []);
-  // 撤下 G4：它的坐标键和名下的线一起移除；没放置过的键删除时原样返回。
-  const dropped = removeSystemNode(linked, G4);
-  assert.equal(dropped.positions[G4], undefined);
-  assert.deepEqual(dropped.systemLinks, [{ source: G1, target: "task-1" }]);
-  assert.equal(removeSystemNode(dropped, G4), dropped);
   // 删掉连着线的任务：线跟着清掉。
   assert.deepEqual(removeWorkflowTask(linked, "task-1").systemLinks, []);
   // 没有手动连线的草稿保持原样，不会凭空多出空数组。

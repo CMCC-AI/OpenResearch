@@ -1,9 +1,9 @@
 // 工作流侧栏的紧凑总览：把当前工作流画成一列自上而下的节点，连线长度随可用高度伸缩。
 // 编辑画布负责编排；这里只回答"有哪些节点、大概做什么、走到哪一步"。
 import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
-import { Bot, FlaskConical, PackageCheck, ShieldCheck, Split, UserRound } from "lucide-react";
+import { Bot, Diamond, FlaskConical, PackageCheck, ShieldCheck, UserRound } from "lucide-react";
 import type { WorkflowState } from "../research";
-import { layoutOverview, routeOverview, type OverviewItem, type OverviewLink, type OverviewRoute, type OverviewTrunk } from "./overview";
+import { layoutOverview, overviewDisplayLinks, routeOverview, type OverviewItem, type OverviewLink, type OverviewRoute } from "./overview";
 import "./WorkflowOverview.css";
 
 export interface WorkflowOverviewNode extends OverviewItem {
@@ -17,8 +17,6 @@ export interface WorkflowOverviewNode extends OverviewItem {
 }
 
 export interface WorkflowOverviewEdge extends OverviewLink {
-  /** 系统约束线：不对应任务依赖。 */
-  dashed?: boolean;
   /** 已经走完或正在走的线加粗着色。 */
   active?: boolean;
   /** 目标正在执行时虚线流动。 */
@@ -32,7 +30,7 @@ export interface WorkflowOverviewHandle {
   locate: () => void;
 }
 
-const ICON = { agent: Bot, route: Split, human: UserRound, experiment: FlaskConical, approval: ShieldCheck, output: PackageCheck } as const;
+const ICON = { agent: Bot, route: Diamond, human: UserRound, experiment: FlaskConical, approval: ShieldCheck, output: PackageCheck } as const;
 const ICON_TONE = { agent: "text-primary", route: "text-primary", human: "text-accent-amber", experiment: "text-accent-green" } as const;
 // 状态只占一个小圆点的面积，节点本体保持中性。
 const DOT: Record<WorkflowState, string> = {
@@ -43,14 +41,14 @@ const DOT: Record<WorkflowState, string> = {
   optional: "bg-muted",
   stopped: "bg-subtext",
 };
-const STROKE = { active: "stroke-primary", quiet: "stroke-border" } as const;
-const FILL = { active: "fill-primary", quiet: "fill-border" } as const;
+const STROKE = { active: "stroke-primary", quiet: "stroke-border", back: "stroke-accent-amber" } as const;
+const FILL = { active: "fill-primary", quiet: "fill-border", back: "fill-accent-amber" } as const;
 const FOCUS = "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-text focus-visible:outline-offset-2";
 
 type Tone = keyof typeof STROKE;
 
-function Wire({ path, tone, dashed, animated, marker }: { path: string; tone: Tone; dashed: boolean; animated: boolean; marker?: string }) {
-  return <path d={path} className={`${STROKE[tone]} ${animated ? "workflow-overview-flow" : ""}`} strokeWidth={tone === "active" ? 2 : 1.5} strokeDasharray={dashed && !animated ? "5 4" : undefined} markerEnd={marker} />;
+function Wire({ path, tone, animated, marker }: { path: string; tone: Tone; animated: boolean; marker?: string }) {
+  return <path d={path} className={`${STROKE[tone]} ${animated ? "workflow-overview-flow" : ""}`} strokeWidth={tone === "quiet" ? 1.5 : 2} markerEnd={marker} />;
 }
 
 export function WorkflowOverview({ nodes, edges, selected, currentIds, onSelect, freezeHeight = false, ref }: {
@@ -83,21 +81,10 @@ export function WorkflowOverview({ nodes, edges, selected, currentIds, onSelect,
     return () => observer.disconnect();
   }, [freezeHeight]);
 
-  const layout = useMemo(() => layoutOverview(nodes, edges, size), [nodes, edges, size]);
-  const routes = useMemo(() => routeOverview(layout, edges), [layout, edges]);
+  const displayEdges = useMemo(() => overviewDisplayLinks(nodes, edges), [nodes, edges]);
+  const layout = useMemo(() => layoutOverview(nodes, displayEdges, size), [nodes, displayEdges, size]);
+  const routes = useMemo(() => routeOverview(layout, displayEdges), [layout, displayEdges]);
   const byId = useMemo(() => new Map(edges.map((edge) => [`${edge.source}->${edge.target}`, edge])), [edges]);
-  // 一条边道竖线由它的各个依赖共同决定样子：任一条在走就按在走画，全部是约束线才画虚线。
-  const trunkEdges = useMemo(() => {
-    const grouped = new Map<string, WorkflowOverviewEdge[]>();
-    const sources = new Set(layout.lanes.map((lane) => lane.source));
-    for (const edge of edges) {
-      if (!sources.has(edge.source)) continue;
-      const group = grouped.get(edge.source);
-      if (group) group.push(edge);
-      else grouped.set(edge.source, [edge]);
-    }
-    return grouped;
-  }, [edges, layout.lanes]);
   const markerId = useId().replace(/[^a-zA-Z0-9]/g, "");
 
   function locate() {
@@ -120,23 +107,16 @@ export function WorkflowOverview({ nodes, edges, selected, currentIds, onSelect,
             {(Object.keys(FILL) as Tone[]).map((tone) => <marker key={tone} id={`${markerId}-${tone}`} viewBox="0 0 8 8" refX={7} refY={4} markerWidth={8} markerHeight={8} markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0.8L7.4,4L0,7.2Z" className={FILL[tone]} /></marker>)}
           </defs>
           <g fill="none" strokeLinecap="round" strokeLinejoin="round">
-            {routes.trunks.map((trunk: OverviewTrunk) => {
-              const group = trunkEdges.get(trunk.source) ?? [];
-              const tone: Tone = group.some((edge) => edge.active) ? "active" : "quiet";
-              // 干线不参与流动动画：它通到最深的目标口为止，最深那段常常没有在走的目标，
-              // 虚线流过去就停在半空，看着像没画完。流动只放在终于目标的那几段上。
-              return <Wire key={trunk.source} path={trunk.path} tone={tone} dashed={group.length > 0 && group.every((edge) => edge.dashed)} animated={false} />;
-            })}
             {routes.edges.map((edge: OverviewRoute) => {
               const link = byId.get(edge.id);
-              const tone: Tone = link?.active ? "active" : "quiet";
-              return <Wire key={edge.id} path={edge.path} tone={tone} dashed={Boolean(link?.dashed)} animated={Boolean(link?.animated)} marker={`url(#${markerId}-${tone})`} />;
+              const tone: Tone = edge.backward ? "back" : link?.active ? "active" : "quiet";
+              return <Wire key={edge.id} path={edge.path} tone={tone} animated={Boolean(link?.animated)} marker={`url(#${markerId}-${tone})`} />;
             })}
           </g>
           {routes.edges.flatMap((edge) => {
             if (!edge.label) return [];
             const label = edge.label;
-            return <text key={`${edge.id}-label`} x={label.x} y={label.y} textAnchor={label.anchor} dominantBaseline="central" className={byId.get(edge.id)?.muted ? "fill-subtext" : "fill-text"} stroke="var(--surface)" strokeWidth={3} strokeLinejoin="round" style={{ fontSize: 11, paintOrder: "stroke" }}>{label.text}</text>;
+            return <text key={`${edge.id}-label`} x={label.x} y={label.y} textAnchor={label.anchor} dominantBaseline="central" className={edge.backward ? "fill-accent-amber" : byId.get(edge.id)?.muted ? "fill-subtext" : "fill-text"} stroke="var(--surface)" strokeWidth={3} strokeLinejoin="round" style={{ fontSize: 11, paintOrder: "stroke" }}>{label.text}</text>;
           })}
         </svg>
         {nodes.map((node) => {

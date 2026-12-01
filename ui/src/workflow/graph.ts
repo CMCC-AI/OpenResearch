@@ -1,9 +1,9 @@
 import { currentDecisions, type ResearchStudy, type WorkflowState } from "../research.ts";
-import { DELIVERY_GATE_ID, SCOPE_GATE_ID, routeBranches, type FlowPoint, type WorkflowSystemLink, type WorkflowTask } from "./model.ts";
+import { APPROVAL_GATE_PREFIX, approvalGateId, DELIVERY_GATE_ID, SCOPE_GATE_ID, routeBranches, type FlowPoint, type WorkflowSystemLink, type WorkflowTask } from "./model.ts";
 
 // 冒号不属于合法任务 ID；展示节点沿用 positions 保存，不进入 tasks 或批准范围。
 export const systemNodeIds = { input: ":system:input", scope: SCOPE_GATE_ID, delivery: DELIVERY_GATE_ID, output: ":system:output" };
-export const approvalNodeId = (taskId: string) => `:system:G5:${taskId}`;
+export const approvalNodeId = approvalGateId;
 
 export interface SystemNodeData extends Record<string, unknown> {
   kind: "input" | "approval" | "output";
@@ -13,10 +13,8 @@ export interface SystemNodeData extends Record<string, unknown> {
   taskId?: string;
   label: string;
   state?: WorkflowState;
-  /** 拖入画布的系统环节携带删除回调；运行视图与任务检查点不提供。 */
-  onDelete?: () => void;
-  /** 手动连线的方向：拖入画布的 G1 只能连出去，G4 只能连进来；系统维护的环节不提供。 */
-  connect?: "out" | "in";
+  /** 手动连线的方向：固定在画布上的 G1 只能连出去，G4 只能连进来；任务检查点两个方向都能连。 */
+  connect?: "out" | "in" | "both";
 }
 
 export interface WorkflowGraphEdge {
@@ -25,7 +23,7 @@ export interface WorkflowGraphEdge {
   target: string;
   // 只有原有任务依赖可编辑，展示端点和实际依赖分开记录。
   dependency?: { source: string; target: string };
-  /** 研究负责人手动连出的系统环节连线（G1 → 任务、任务 → G4）：可删可改接，只表达画布上的先后。 */
+  /** 研究负责人手动连出的系统环节连线（G1/检查点 → 任务、任务 → G4/检查点）：可删可改接，只表达画布上的先后。 */
   systemLink?: WorkflowSystemLink;
   /** 分流节点连出的线携带分支 id 与分支名，画布据此标注连线。 */
   branch?: string;
@@ -34,24 +32,19 @@ export interface WorkflowGraphEdge {
   branchPrimary?: boolean;
 }
 
-// 三个固定系统节点的说明集中在这里：画布渲染与节点库静态展示共用，避免两处文案漂移。
+/** 三个固定系统节点的说明集中在这里：画布渲染共用这份说明，避免两处文案漂移。 */
 function fixedChainCatalog(): { id: string; data: SystemNodeData }[] {
   return [
-    { id: systemNodeIds.scope, data: { kind: "approval", title: "G1 · 研究范围确认", description: "研究负责人批准当前计划后启动专家任务", gate: "G1", label: "运行时确认" } },
-    { id: systemNodeIds.delivery, data: { kind: "approval", title: "G4 · 交付确认", description: "全部任务验收、结论与证据检查通过后，确认成果交付", gate: "G4", label: "运行时确认" } },
+    { id: systemNodeIds.scope, data: { kind: "approval", title: "研究范围确认", description: "研究负责人批准当前计划后启动专家任务", gate: "G1", label: "运行时确认" } },
+    { id: systemNodeIds.delivery, data: { kind: "approval", title: "交付确认", description: "全部任务验收、结论与证据检查通过后，确认成果交付", gate: "G4", label: "运行时确认" } },
     { id: systemNodeIds.output, data: { kind: "output", title: "研究交付", description: "交付确认后在当前对话查看研究成果", label: "运行时生成" } },
   ];
 }
 
-/** 运行视图与节点库共用这份系统节点说明；编辑画布选中 G1/G4 时，用它展示属性面板。 */
-export function fixedSystemData(id: string): SystemNodeData | null {
-  return fixedChainCatalog().find((node) => node.id === id)?.data ?? null;
-}
-
 export interface WorkflowGraphOptions {
-  /** 固定链路渲染策略："always"（默认，运行视图）始终渲染 G1、G4 与研究交付，并把 G1 连到每个起始任务、
-   *  把每个末尾任务连到 G4；"never"（编辑画布）只渲染研究负责人拖入画布的 G1/G4（positions 里的 :system:
-   *  坐标键即“已放置”），且不带自动连线，研究交付是运行时结果出口，只在运行视图出现。 */
+  /** 固定链路渲染策略：G1、G4 在编辑画布与运行视图都固定渲染（首尾各一，不可删除）。
+   *  "always"（默认，运行视图）额外渲染研究交付，并把 G1 连到每个起始任务、把每个末尾任务连到 G4；
+   *  "never"（编辑画布）不画自动连线，画布上只画研究负责人手动连出的线，研究交付只在运行视图出现。 */
   fixedChain?: "always" | "never";
   /** 编辑画布上系统环节的手动连线；只在 fixedChain:"never" 时生效，运行视图始终画完整链路。 */
   systemLinks?: WorkflowSystemLink[];
@@ -74,20 +67,18 @@ export function buildWorkflowGraph(tasks: WorkflowTask[], positions: Record<stri
     systemNodes.push({ id, position, data });
   }
   const chainAlways = (options.fixedChain ?? "always") === "always";
-  // never 模式按“存在即渲染”：positions 里留有坐标的系统节点才上画布，节点不凭空出现。
-  const placed = (id: string) => positions[id] !== undefined;
-  const showFixed = (id: string) => chainAlways || placed(id);
   // 研究交付是运行时生成的结果出口，编辑画布不放置它；旧草稿里的坐标继续留给运行视图定位。
   const outputRendered = chainAlways;
   const fixedData = new Map(fixedChainCatalog().map((node) => [node.id, node.data]));
   // 旧 :system:input 坐标可继续读取保存；运行输入来自当前聊天，不再生成可见输入节点。
-  if (showFixed(systemNodeIds.scope)) add(systemNodeIds.scope, { x: minX, y: minY - 180 }, fixedData.get(systemNodeIds.scope)!);
+  // G1/G4 固定在画布首尾：编辑画布与运行视图都渲染，缺坐标时按任务包围盒给出默认位置。
+  add(systemNodeIds.scope, { x: minX, y: minY - 180 }, fixedData.get(systemNodeIds.scope)!);
   for (const [index, task] of tasks.entries()) {
     if (task.requiresApproval) add(approvalNodeId(task.id), { x: taskPositions[index].x, y: taskPositions[index].y + 200 }, {
       kind: "approval", title: "任务后人工确认", description: `确认 ${task.id} 的产物后放行下游任务`, gate: `G5:${task.id}`, taskId: task.id, label: "运行时确认",
     });
   }
-  if (showFixed(systemNodeIds.delivery)) add(systemNodeIds.delivery, { x: minX, y: maxY + 400 }, fixedData.get(systemNodeIds.delivery)!);
+  add(systemNodeIds.delivery, { x: minX, y: maxY + 400 }, fixedData.get(systemNodeIds.delivery)!);
   // 研究交付只挂在运行视图的交付确认下方，沿用草稿里保存的坐标。
   if (outputRendered) add(systemNodeIds.output, { x: minX, y: (systemNodes.at(-1)?.position.y ?? maxY + 400) + 180 }, fixedData.get(systemNodeIds.output)!);
 
@@ -110,22 +101,25 @@ export function buildWorkflowGraph(tasks: WorkflowTask[], positions: Record<stri
   }
   const byId = new Map(tasks.map((task) => [task.id, task]));
   const hasDownstream = new Set(tasks.flatMap((task) => task.dependsOn));
-  // 系统连线跟随已放置/已渲染的系统节点：never 模式下没放置就不画约束线。
-  const deliveryRendered = showFixed(systemNodeIds.delivery);
-  // G1 → 起始任务、末尾任务 → G4 的约束线只画在运行视图。编辑画布上拖入的 G1/G4 默认不带线，
-  // 画的是研究负责人手动连出的线（见下）。
+  // G1 → 起始任务、末尾任务 → G4 只画在运行视图。编辑画布上系统环节默认都不带线：
+  // 任务依赖直接从任务画到任务；涉及确认点的线由研究负责人手动拖出（见下）。
   for (const task of tasks) {
     if (chainAlways && !task.dependsOn.length) edge(systemNodeIds.scope, task.id);
-    for (const source of task.dependsOn) edge(byId.get(source)?.requiresApproval ? approvalNodeId(source) : source, task.id, { source, target: task.id });
-    if (task.requiresApproval) edge(task.id, approvalNodeId(task.id));
+    for (const source of task.dependsOn) {
+      // 运行视图把开过确认的任务的出线画在它的检查点上；编辑画布不自动画检查点的线。
+      const via = chainAlways && byId.get(source)?.requiresApproval ? approvalNodeId(source) : source;
+      edge(via, task.id, { source, target: task.id });
+    }
+    if (chainAlways && task.requiresApproval) edge(task.id, approvalNodeId(task.id));
     // 现有 G5 约束下游派发，G4 自身并不额外要求叶子任务的 G5。
     if (chainAlways && !hasDownstream.has(task.id)) edge(task.id, systemNodeIds.delivery);
   }
   if (!tasks.length && chainAlways) edge(systemNodeIds.scope, systemNodeIds.delivery);
-  if (deliveryRendered && outputRendered) edge(systemNodeIds.delivery, systemNodeIds.output);
-  // 手动连线两端都在画布上才画：任务被删、系统环节被撤下后，残留的记录不凭空画出线来。
+  if (outputRendered) edge(systemNodeIds.delivery, systemNodeIds.output);
+  // 手动连线两端都在画布上才画：任务被删后，残留的记录不凭空画出线来；固定环节始终算在，
+  // 检查点随任务配置生成，任务还在它就还在。
   if (!chainAlways) {
-    const onCanvas = (id: string) => byId.has(id) || placed(id);
+    const onCanvas = (id: string) => byId.has(id) || id === systemNodeIds.scope || id === systemNodeIds.delivery || id.startsWith(APPROVAL_GATE_PREFIX);
     for (const link of options.systemLinks ?? []) {
       if (onCanvas(link.source) && onCanvas(link.target)) edge(link.source, link.target, undefined, link);
     }

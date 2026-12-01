@@ -202,9 +202,12 @@ export const RETIRED_NODE_KINDS = new Set(["foreach", "wait"]);
 export interface FlowPoint { x: number; y: number }
 export interface FlowViewport { x: number; y: number; zoom: number }
 
-/** 编辑画布上可手动连线的两个固定系统环节（G1/G4）；与 graph.ts 的 systemNodeIds 同值。 */
+/** 编辑画布上可手动连线的固定系统环节（G1/G4）与任务检查点（G5）的 id 前缀；与 graph.ts 的 systemNodeIds 同值。 */
 export const SCOPE_GATE_ID = ":system:G1";
 export const DELIVERY_GATE_ID = ":system:G4";
+export const APPROVAL_GATE_PREFIX = ":system:G5:";
+export const approvalGateId = (taskId: string) => `${APPROVAL_GATE_PREFIX}${taskId}`;
+export const isApprovalGateId = (id: string) => id.startsWith(APPROVAL_GATE_PREFIX);
 
 /** 系统环节与任务之间的手动连线：只在编辑画布上表达先后，不进入执行计划，也不参与批准。 */
 export interface WorkflowSystemLink { source: string; target: string }
@@ -224,7 +227,7 @@ export interface WorkflowDraftInput {
   viewport?: FlowViewport | null;
   /** 阶段分组框；旧草稿没有此字段，读取时按空数组处理。 */
   frames?: WorkflowFrame[];
-  /** 拖入画布的 G1/G4 与任务之间的手动连线；旧草稿没有此字段，读取时按空数组处理。 */
+  /** 画布上系统环节（G1/G4、任务检查点）与任务之间的手动连线；旧草稿没有此字段，读取时按空数组处理。 */
   systemLinks?: WorkflowSystemLink[];
 }
 
@@ -686,7 +689,7 @@ export function removeWorkflowFrame(draft: WorkflowDraftInput, id: string): Work
   return { ...draft, frames: (draft.frames ?? []).filter((frame) => frame.id !== id) };
 }
 
-/** 任务被删、系统环节被撤下时，把连着它的手动连线一起清掉；没有命中的连线就原样返回。 */
+/** 任务被删时，把连着它的手动连线一起清掉；没有命中的连线就原样返回。 */
 function withoutSystemLinks(draft: WorkflowDraftInput, touches: (link: WorkflowSystemLink) => boolean): WorkflowDraftInput {
   const links = draft.systemLinks;
   if (!links?.some(touches)) return draft;
@@ -696,7 +699,8 @@ function withoutSystemLinks(draft: WorkflowDraftInput, touches: (link: WorkflowS
 export function removeWorkflowTask(draft: WorkflowDraftInput, id: string): WorkflowDraftInput {
   const positions = { ...draft.positions };
   delete positions[id];
-  delete positions[`:system:G5:${id}`];
+  const gateId = approvalGateId(id);
+  delete positions[gateId];
   const remaining = draft.tasks.filter((task) => task.id !== id);
   const isRoute = (taskId: string) => remaining.find((task) => task.id === taskId)?.kind === "route";
   return withoutSystemLinks({
@@ -708,32 +712,35 @@ export function removeWorkflowTask(draft: WorkflowDraftInput, id: string): Workf
       routeBranch: task.dependsOn.some((dependency) => dependency !== id && isRoute(dependency)) ? task.routeBranch : undefined,
     })),
     positions,
-  }, (link) => link.source === id || link.target === id);
-}
-
-/** 把拖入画布的系统环节撤下：移除坐标键和它的手动连线；没放置过的键删除时不产生写入。 */
-export function removeSystemNode(draft: WorkflowDraftInput, id: string): WorkflowDraftInput {
-  if (draft.positions[id] === undefined) return draft;
-  const positions = { ...draft.positions };
-  delete positions[id];
-  return withoutSystemLinks({ ...draft, positions }, (link) => link.source === id || link.target === id);
+    // 撤下人工确认后检查点消失：连向它的手动连线一并清理。
+  }, (link) => link.source === id || link.target === id || link.source === gateId || link.target === gateId);
 }
 
 const isFixedGate = (id: string) => id === SCOPE_GATE_ID || id === DELIVERY_GATE_ID;
 
 /**
- * 系统环节与任务之间的连线：拖入画布的 G1 只能连向任务，任务只能连向 G4；其余系统环节
- * （任务后的确认点等）的连线由系统维护。G1/G4 拖进来时不带线，这里按手动拖出的方向登记。
+ * 系统环节与任务之间的手动连线：G1 只能连向任务，任务只能连向 G4；任务检查点（G5）双向手动连，
+ * 只能从所属任务连进、再连向它的直接下游任务。这些线只表达画布上的先后，不进执行计划，默认都不带线。
  */
 function connectSystemLine(draft: WorkflowDraftInput, source: string, target: string): WorkflowDraftInput {
-  const forward = isFixedGate(source);
-  if (forward && isFixedGate(target)) throw new Error("G1 和 G4 之间要先放任务，再分别连线");
-  if (!forward && !isFixedGate(target)) throw new Error("这个环节的连线由系统自动维护，不用手动拖线");
-  const gate = forward ? source : target;
-  if (gate === DELIVERY_GATE_ID && forward) throw new Error("「G4 · 交付确认」在流程最后面，只能从任务连向它");
-  if (gate === SCOPE_GATE_ID && !forward) throw new Error("「G1 · 研究范围确认」在流程最前面，只能从它连向任务");
-  if (draft.positions[gate] === undefined) throw new Error("先把这个系统环节拖到画布上，再连线");
-  if (!draft.tasks.some((task) => task.id === (forward ? target : source))) throw new Error(forward ? "G1 只能连到任务" : "只能从任务连向 G4");
+  if (isFixedGate(source) || isFixedGate(target)) {
+    const forward = isFixedGate(source);
+    if (forward && isFixedGate(target)) throw new Error("「研究范围确认」和「交付确认」之间要先放任务，再分别连线");
+    const gate = forward ? source : target;
+    if (gate === DELIVERY_GATE_ID && forward) throw new Error("「交付确认」在流程最后面，只能从任务连向它");
+    if (gate === SCOPE_GATE_ID && !forward) throw new Error("「研究范围确认」在流程最前面，只能从它连向任务");
+    if (!draft.tasks.some((task) => task.id === (forward ? target : source))) throw new Error(forward ? "「研究范围确认」只能连到任务" : "只能从任务连向「交付确认」");
+  } else if (isApprovalGateId(target)) {
+    const owner = target.slice(APPROVAL_GATE_PREFIX.length);
+    if (source !== owner) throw new Error("只能从该任务自己连到它的确认点");
+  } else {
+    // 检查点连出的线必须落在它所属任务的直接下游上，画布先后才和实际放行一致。
+    const owner = source.slice(APPROVAL_GATE_PREFIX.length);
+    if (!draft.tasks.some((task) => task.id === owner)) throw new Error("这个确认点所属的任务已不存在");
+    const downstream = draft.tasks.find((task) => task.id === target);
+    if (!downstream) throw new Error("确认点只能连向任务");
+    if (!downstream.dependsOn.includes(owner)) throw new Error("先从任务连到该任务建立依赖，确认点再连向它");
+  }
   if ((draft.systemLinks ?? []).some((link) => link.source === source && link.target === target)) return draft;
   return { ...draft, systemLinks: [...(draft.systemLinks ?? []), { source, target }] };
 }
