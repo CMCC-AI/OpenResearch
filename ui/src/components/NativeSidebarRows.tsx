@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronRight, Folder, FolderOpen, MessageCircle, MoreHorizontal, Plus, SlidersHorizontal, Users } from "lucide-react";
 import { QUICK_CHAT_PROJECT_NAME, type ChatSession } from "../api";
 import { m } from "../paraglide/messages.js";
@@ -169,6 +169,27 @@ export function TitleReveal({ title, animate }: { title: string; animate: boolea
   );
 }
 
+const MENU_EDGE_GAP = 8;
+const MENU_TRIGGER_GAP = 4;
+
+/** Compute viewport-clamped fixed coordinates for a session row popover menu. */
+export function sessionMenuPosition(
+  anchor: { top: number; bottom: number; right: number },
+  menu: { width: number; height: number },
+  viewport: { width: number; height: number },
+) {
+  const maxLeft = Math.max(MENU_EDGE_GAP, viewport.width - menu.width - MENU_EDGE_GAP);
+  const left = Math.max(MENU_EDGE_GAP, Math.min(anchor.right - menu.width, maxLeft));
+  const fitsBelow = anchor.bottom + MENU_TRIGGER_GAP + menu.height <= viewport.height - MENU_EDGE_GAP;
+  const fitsAbove = anchor.top - MENU_TRIGGER_GAP - menu.height >= MENU_EDGE_GAP;
+  const rawTop = fitsBelow || !fitsAbove
+    ? anchor.bottom + MENU_TRIGGER_GAP
+    : anchor.top - menu.height - MENU_TRIGGER_GAP;
+  const maxTop = Math.max(MENU_EDGE_GAP, viewport.height - menu.height - MENU_EDGE_GAP);
+  const top = Math.max(MENU_EDGE_GAP, Math.min(rawTop, maxTop));
+  return { left, top };
+}
+
 /** One Recents row. Hover swaps the timestamp for a three-dot menu with
  * Rename, Archive/Unarchive, and Delete (Claude-desktop style). Rename turns
  * the title into an inline input. */
@@ -201,12 +222,47 @@ export function SessionRow({
   onDelete: () => void;
   readOnly?: boolean;
 }) {
-  const { open, setOpen, ref } = usePopover();
+  const [open, setOpen] = useState(false);
+  const menuId = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const wasOpenRef = useRef(false);
   const title = session.title?.trim() || "Untitled";
   const [editing, setEditing] = useState(false);
   // Seeded by startEditing() before the input mounts; "" is just a placeholder.
   const [draft, setDraft] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
+
+  function closeMenu() {
+    if (menuRef.current?.matches(":popover-open")) menuRef.current.hidePopover();
+  }
+
+  function openMenu(focusFirst: boolean) {
+    const menu = menuRef.current;
+    const trigger = triggerRef.current;
+    if (!menu || !trigger) return;
+    menu.showPopover();
+    const anchor = trigger.getBoundingClientRect();
+    const bounds = menu.getBoundingClientRect();
+    const pos = sessionMenuPosition(anchor, bounds, { width: window.innerWidth, height: window.innerHeight });
+    menu.style.left = `${pos.left}px`;
+    menu.style.top = `${pos.top}px`;
+    if (focusFirst) menu.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+  }
+
+  useEffect(() => {
+    if (!open) return;
+    const dismiss = (event: Event) => {
+      if (event.target instanceof Node && menuRef.current?.contains(event.target)) return;
+      closeMenu();
+    };
+    window.addEventListener("scroll", dismiss, true);
+    window.addEventListener("resize", dismiss);
+    return () => {
+      window.removeEventListener("scroll", dismiss, true);
+      window.removeEventListener("resize", dismiss);
+    };
+  }, [open]);
 
   function startEditing() {
     setDraft(session.title?.trim() || "");
@@ -230,7 +286,6 @@ export function SessionRow({
   // Not a <button>: the kebab is a real button and can't nest inside one.
   return (
     <div
-      ref={ref}
       role="button"
       tabIndex={0}
       className={`session-row relative flex items-center gap-2 w-full text-start py-[7px] ps-2.5 pe-1.5 rounded-md text-sm text-text cursor-pointer select-none [&:hover:not(.active)]:bg-surface [&.active]:bg-panel [&.active]:font-medium [&_.session-dot:empty]:hidden [&_.session-dot]:w-4 [&_.session-dot]:inline-flex [&_.session-dot]:items-center [&_.session-dot]:justify-center [&_.session-dot]:shrink-0 [&_.session-title]:flex-1 [&_.session-title]:min-w-0 [&_.session-title]:overflow-hidden [&_.session-title]:[mask-image:linear-gradient(to_right,black_calc(100%_-_16px),transparent)] [&_.session-title]:whitespace-nowrap [&_.session-menu-btn]:hidden [&_.session-menu-btn]:items-center [&_.session-menu-btn]:justify-center [&_.session-menu-btn]:w-4 [&_.session-menu-btn]:h-4 [&_.session-menu-btn]:-my-0.5 [&_.session-menu-btn]:mx-0 [&_.session-menu-btn]:rounded-sm [&_.session-menu-btn]:text-muted [&_.session-menu-btn]:shrink-0 [&_.session-menu-btn:hover]:text-text [&_.session-menu-btn:hover]:bg-panel [&:hover_.session-menu-btn]:inline-flex [&:focus-visible_.session-menu-btn]:inline-flex [&_.session-menu-btn:focus-visible]:inline-flex [&.menu-open_.session-menu-btn]:inline-flex [&:hover_.session-dot]:hidden [&:focus-visible_.session-dot]:hidden [&:has(.session-menu-btn:focus-visible)_.session-dot]:hidden [&.menu-open_.session-dot]:hidden [&_.busy-dot]:w-[7px] [&_.busy-dot]:h-[7px] [&_.busy-dot]:rounded-full [&_.busy-dot]:bg-primary [&_.busy-dot]:animate-[or-pulse_1.2s_infinite] [&_.busy-dot]:shrink-0 [&_.unread-dot]:w-[7px] [&_.unread-dot]:h-[7px] [&_.unread-dot]:rounded-full [&_.unread-dot]:bg-primary [&_.unread-dot]:shrink-0 [&_.busy-dot.waiting]:animate-none [&_.session-title-input]:flex-1 [&_.session-title-input]:min-w-0 [&_.session-title-input]:py-px [&_.session-title-input]:px-[5px] [&_.session-title-input]:-my-0.5 [&_.session-title-input]:mx-0 [&_.session-title-input]:[font:inherit] [&_.session-title-input]:text-text [&_.session-title-input]:bg-background [&_.session-title-input]:border [&_.session-title-input]:border-primary [&_.session-title-input]:rounded-sm [&_.session-title-input]:outline-none [&.editing]:bg-surface [&.editing]:cursor-default [&.editing_.session-menu-btn]:hidden [&.editing_.session-dot]:hidden ${active ? "active" : ""}  ${unread ? "unread" : ""}  ${open ? "menu-open" : ""}  ${
@@ -239,13 +294,20 @@ export function SessionRow({
       title={`${session.model ?? session.title}${
         session.parentSessionId ? m.chat_spawned_by_agent() : ""
       }`}
+      onPointerDownCapture={() => {
+        wasOpenRef.current = menuRef.current?.matches(":popover-open") ?? false;
+      }}
       onClick={() => {
         // While editing, a body click is a no-op; blur/Enter/Esc drive it.
         if (editing) return;
         // With the menu open, a body click just dismisses it — switching
         // sessions underneath an open menu would leave it orphaned.
-        if (open) setOpen(false);
-        else onOpen();
+        if (wasOpenRef.current || open) {
+          wasOpenRef.current = false;
+          closeMenu();
+          return;
+        }
+        onOpen();
       }}
       onKeyDown={(e) => {
         // Only keys aimed at the row itself: the kebab, menu items, and the
@@ -256,7 +318,7 @@ export function SessionRow({
           e.preventDefault();
           // Mirror the click branch: dismiss an open menu instead of
           // navigating underneath it.
-          if (open) setOpen(false);
+          if (open) closeMenu();
           else onOpen();
         }
       }}
@@ -300,48 +362,90 @@ export function SessionRow({
           unread && <span className="unread-dot" />
         )}
       </span>
-      {!readOnly && <button
-        className="session-menu-btn"
-        title={m.chat_panel_session_options()}
-        aria-label={m.chat_panel_session_options()}
-        onClick={(e) => {
-          e.stopPropagation();
-          setOpen((v) => !v);
-        }}
-      >
-        <MoreHorizontal size={14} />
-      </button>}
-      {!readOnly && open && (
-        <div className="option-menu absolute bottom-[calc(100%_+_8px)] start-0 max-h-95 flex flex-col bg-background border border-border rounded-lg shadow-menu z-50 overflow-hidden min-w-47.5 p-1.5 [&.align-right]:start-auto [&.align-right]:end-0 [&.drop-down]:bottom-auto [&.drop-down]:top-[calc(100%_+_4px)] [&.session-menu]:start-auto [&.session-menu]:end-1.5 [&.session-menu]:top-[calc(100%_-_2px)] [&.session-menu]:min-w-35 drop-down session-menu">
+      {!readOnly && <>
+        <button
+          type="button"
+          ref={triggerRef}
+          className="session-menu-btn"
+          title={m.chat_panel_session_options()}
+          aria-label={m.chat_panel_session_options()}
+          aria-controls={menuId}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (wasOpenRef.current) {
+              wasOpenRef.current = false;
+              return;
+            }
+            if (menuRef.current?.matches(":popover-open")) closeMenu();
+            else openMenu(e.detail === 0);
+          }}
+        >
+          <MoreHorizontal size={14} />
+        </button>
+        <div
+          ref={menuRef}
+          id={menuId}
+          popover="auto"
+          role="menu"
+          aria-label={title}
+          onToggle={(e) => setOpen(e.newState === "open")}
+          onClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              closeMenu();
+              triggerRef.current?.focus();
+              return;
+            }
+            if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
+            e.preventDefault();
+            const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+            if (!buttons.length) return;
+            if (e.key === "Home") { buttons[0]?.focus(); return; }
+            if (e.key === "End") { buttons[buttons.length - 1]?.focus(); return; }
+            const index = buttons.findIndex((button) => button === document.activeElement);
+            const delta = e.key === "ArrowDown" ? 1 : -1;
+            const next = index < 0 ? (delta > 0 ? 0 : buttons.length - 1) : (index + delta + buttons.length) % buttons.length;
+            buttons[next]?.focus();
+          }}
+          className="option-menu session-menu fixed inset-auto m-0 max-h-95 min-w-35 overflow-hidden rounded-lg border border-border bg-background p-1.5 text-text shadow-menu [&:popover-open]:flex [&:popover-open]:flex-col"
+        >
           <MenuItem
+            role="menuitem"
             onClick={(e) => {
               e.stopPropagation();
-              setOpen(false);
+              closeMenu();
               startEditing();
             }}
           >
             <span>{m.chat_panel_rename()}</span>
           </MenuItem>
           <MenuItem
+            role="menuitem"
             onClick={(e) => {
               e.stopPropagation();
-              setOpen(false);
+              closeMenu();
               onSetArchived(!session.archived);
             }}
           >
             <span>{session.archived ? m.chat_unarchive() : m.chat_archive()}</span>
           </MenuItem>
-          <MenuItem danger
+          <MenuItem
+            role="menuitem"
+            danger
             onClick={(e) => {
               e.stopPropagation();
-              setOpen(false);
+              closeMenu();
               onDelete();
             }}
           >
             <span>{m.chat_panel_delete()}</span>
           </MenuItem>
         </div>
-      )}
+      </>}
     </div>
   );
 }
