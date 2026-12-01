@@ -800,17 +800,19 @@ export function reconnectWorkflowTasks(
   return connectWorkflowTasks(withoutOld, nextSource, nextTarget);
 }
 
+// 报错与提醒要能和画布对上：卡片上显示的就是节点名（专家名或自起的名称），这里只用名字指代节点。
+// 内部 ID 不进文案——画布上看不到它，写出来只会增加阅读负担。
+function taskLabel(agents: WorkflowAgent[], task: WorkflowTask): string {
+  if (task.kind === "route") return `「${task.brief.trim() || "条件分流"}」`;
+  if (task.kind === "human") return `「${task.brief.trim() || "人工任务"}」`;
+  if (task.kind === "experiment") return `「${task.brief.trim() || "实验节点"}」`;
+  const name = agents.find((agent) => agent.id === task.role)?.name;
+  return `「${name?.trim() || task.role || task.id}」`;
+}
+
 export function validateWorkflowDraft(draft: WorkflowDraftInput, agents: WorkflowAgent[]): string[] {
   const errors: string[] = [];
-  // 报错要能和画布对上：卡片上显示的就是节点名（专家名或自起的名称），这里只用名字指代节点。
-  // 内部 ID 不进报错——画布上看不到它，写出来只会增加阅读负担。
-  const taskLabel = (task: WorkflowTask) => {
-    if (task.kind === "route") return `「${task.brief.trim() || "条件分流"}」`;
-    if (task.kind === "human") return `「${task.brief.trim() || "人工任务"}」`;
-    if (task.kind === "experiment") return `「${task.brief.trim() || "实验节点"}」`;
-    const name = agents.find((agent) => agent.id === task.role)?.name;
-    return `「${name?.trim() || task.role || task.id}」`;
-  };
+  const labelOf = (task: WorkflowTask) => taskLabel(agents, task);
   const routeById = new Map(draft.tasks.filter((task) => task.kind === "route").map((task) => [task.id, task]));
   if (!draft.tasks.length) errors.push("画布上还没有任务：从左侧拖一个专家进来，或点「AI 排流程」用一句话生成。");
   if (draft.tasks.length > 40) errors.push("任务太多了：一个工作流最多 40 个任务，先合并或删掉一些。");
@@ -824,7 +826,7 @@ export function validateWorkflowDraft(draft: WorkflowDraftInput, agents: Workflo
       errors.push(`「${task.brief.trim() || task.id}」是已经下线的节点：把它删掉，需要的话换成专家任务。`);
       continue;
     }
-    const label = taskLabel(task);
+    const label = labelOf(task);
     if (!task.id || task.id.length > 80 || !/^[A-Za-z0-9_-]+$/.test(task.id)) errors.push(`任务的内部编号无效（当前：${task.id || "空"}）：只能用字母、数字、下划线和短横线，最多 80 个字符。`);
     const isRoute = task.kind === "route";
     if (isRoute) {
@@ -860,8 +862,8 @@ export function validateWorkflowDraft(draft: WorkflowDraftInput, agents: Workflo
           const owner = draft.tasks.find((candidate) => candidate.outputs.includes(route.source ?? ""));
           if (!route.source || !owner) errors.push(`${label}要读的结论还没有来源：先把它连到会给出结论的任务，再在右侧「读取哪个结论」里选。`);
           else {
-            if (!task.dependsOn.includes(owner.id)) errors.push(`${label}只能读直接相连任务的结论：先把它和${taskLabel(owner)}连起来。`);
-            if (!owner.gateDownstream) errors.push(`${label}想读${taskLabel(owner)}的结论，但那个任务没开「结论把关」：先给它打开，或换一处结论来源。`);
+            if (!task.dependsOn.includes(owner.id)) errors.push(`${label}只能读直接相连任务的结论：先把它和${labelOf(owner)}连起来。`);
+            if (!owner.gateDownstream) errors.push(`${label}想读${labelOf(owner)}的结论，但那个任务没开「结论把关」：先给它打开，或换一处结论来源。`);
           }
         } else if (route.on === "failure") {
           if (route.source || route.verdictIs) errors.push(`${label}按「上游任务失败」判断，不用再选读哪个结论：这两项清空即可。`);
@@ -923,15 +925,15 @@ export function validateWorkflowDraft(draft: WorkflowDraftInput, agents: Workflo
     const branches = routeBranches(route);
     const children = draft.tasks.filter((task) => task.dependsOn.includes(route.id));
     if (!children.length) {
-      errors.push(`${taskLabel(route)}还没有后续任务：从它向下连出 ${branches.length} 条线，每条分支各接至少一个任务。`);
+      errors.push(`${labelOf(route)}还没有后续任务：从它向下连出 ${branches.length} 条线，每条分支各接至少一个任务。`);
       continue;
     }
     for (const child of children) {
-      if (!child.routeBranch) errors.push(`${taskLabel(route)}后面的${taskLabel(child)}还没定走哪条分支：选中它，在右侧选一条。`);
-      else if (!branches.some((branch) => branch.id === child.routeBranch)) errors.push(`${taskLabel(child)}标的分支不在${taskLabel(route)}的分支里：选中它，在右侧重新选一条。`);
+      if (!child.routeBranch) errors.push(`${labelOf(route)}后面的${labelOf(child)}还没定走哪条分支：选中它，在右侧选一条。`);
+      else if (!branches.some((branch) => branch.id === child.routeBranch)) errors.push(`${labelOf(child)}标的分支不在${labelOf(route)}的分支里：选中它，在右侧重新选一条。`);
     }
     for (const branch of branches) {
-      if (!children.some((child) => child.routeBranch === branch.id)) errors.push(`${taskLabel(route)}的分支「${branch.label}」还没接任务：从它向下连一条线到接任务的节点。`);
+      if (!children.some((child) => child.routeBranch === branch.id)) errors.push(`${labelOf(route)}的分支「${branch.label}」还没接任务：从它向下连一条线到接任务的节点。`);
     }
   }
   const visiting = new Set<string>();
@@ -954,4 +956,42 @@ export function validateWorkflowDraft(draft: WorkflowDraftInput, agents: Workflo
   // 画布草稿按自定义编排提交：专家与依赖由研究负责人自由组合，不做预设名册检查。
   // W1–W4 预设契约只约束聊天里 AI 自动路由登记的计划。
   return [...new Set(errors)];
+}
+
+/** 提交前的软提醒：与主流程不相连的任务不算错误（多起点并行是合法用法），但批准研究范围后
+ *  它们会作为独立起点直接开跑，研究负责人应当知情。返回空数组表示画布是一个整体。 */
+export function workflowDraftWarnings(draft: WorkflowDraftInput, agents: WorkflowAgent[]): string[] {
+  if (draft.tasks.length < 2) return [];
+  const byId = new Map(draft.tasks.map((task) => [task.id, task]));
+  const seen = new Set<string>();
+  const components: WorkflowTask[][] = [];
+  for (const task of draft.tasks) {
+    if (seen.has(task.id)) continue;
+    const component: WorkflowTask[] = [];
+    const queue = [task.id];
+    seen.add(task.id);
+    while (queue.length) {
+      const current = byId.get(queue.pop() as string);
+      if (!current) continue;
+      component.push(current);
+      // 无向遍历：前置与后继都算相连，孤岛按「整组与主流程断开」识别。
+      const downstream = draft.tasks.filter((other) => other.dependsOn.includes(current.id)).map((other) => other.id);
+      for (const id of [...current.dependsOn, ...downstream]) {
+        if (!seen.has(id) && byId.has(id)) {
+          seen.add(id);
+          queue.push(id);
+        }
+      }
+    }
+    components.push(component);
+  }
+  if (components.length < 2) return [];
+  // 最大的一块视为主流程（并列时取画布顺序靠前的），其余的逐块提醒。
+  const main = components.reduce((best, component) => (component.length > best.length ? component : best));
+  return components.filter((component) => component !== main).map((component) => {
+    const names = component.map((task) => taskLabel(agents, task)).join("、");
+    return component.length === 1
+      ? `${names}与主流程没有连线：批准研究范围后会作为独立起点直接开跑。有意并行就继续，否则先把它连回主流程。`
+      : `${names}连在一起但与主流程不相连：批准研究范围后会作为独立的一组直接开跑。有意并行就继续，否则先把它们连回主流程。`;
+  });
 }

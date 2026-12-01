@@ -15,7 +15,7 @@ import { WorkflowLibrary } from "./WorkflowLibrary";
 import { WorkflowNameSlot } from "./nameSlot";
 import { createAutosave } from "./autosave";
 import { stagePendingWorkflowUse } from "./pendingUse";
-import { createBlankDraft, DEFAULT_WORKFLOW_NAME, generatedToDraftInput, migrateDraftLayout, migrateFixedRoutes, validateWorkflowDraft, type WorkflowAgent, type WorkflowDraft, type WorkflowDraftInput } from "./model";
+import { createBlankDraft, DEFAULT_WORKFLOW_NAME, generatedToDraftInput, migrateDraftLayout, migrateFixedRoutes, validateWorkflowDraft, workflowDraftWarnings, type WorkflowAgent, type WorkflowDraft, type WorkflowDraftInput } from "./model";
 import { stageWorkflowConversation } from "./conversation";
 import { useWorkflowDraftGeneration, WORKFLOW_DRAFT_STAGES } from "./useWorkflowDraftGeneration";
 
@@ -244,6 +244,9 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
       setErrors(validation);
       return;
     }
+    // 孤岛任务不拦提交（多起点并行是合法用法），但要让研究负责人知情确认。
+    const warnings = workflowDraftWarnings(draft, agents);
+    if (warnings.length && !window.confirm(`${warnings.join("\n")}\n\n仍要在对话中使用吗？`)) return;
     setBusy(true);
     setErrors([]);
     try {

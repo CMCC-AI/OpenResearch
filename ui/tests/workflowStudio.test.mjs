@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addAgentTask, addExperimentTask, addHumanTask, addRouteBranch, addRouteTask, addWorkflowFrame, connectWorkflowTasks, createBlankDraft, createLiteratureDraft, migrateFixedRoutes, reconnectWorkflowTasks, removeRouteBranch, removeWorkflowFrame, removeWorkflowTask, routeBranches, routeDecisionPath, switchRouteMode, updateWorkflowFrame, validateWorkflowDraft, MAX_ROUTE_BRANCHES } from "../src/workflow/model.ts";
+import { addAgentTask, addExperimentTask, addHumanTask, addRouteBranch, addRouteTask, addWorkflowFrame, connectWorkflowTasks, createBlankDraft, createLiteratureDraft, migrateFixedRoutes, reconnectWorkflowTasks, removeRouteBranch, removeWorkflowFrame, removeWorkflowTask, routeBranches, routeDecisionPath, switchRouteMode, updateWorkflowFrame, validateWorkflowDraft, workflowDraftWarnings, MAX_ROUTE_BRANCHES } from "../src/workflow/model.ts";
 import { parseDestination } from "../src/workspaceState.ts";
 
 function agentsFor(draft) {
@@ -439,4 +439,41 @@ test("retired nodes left in old drafts ask to be removed instead of blaming a mi
   // 删掉残留节点后草稿恢复可用。
   draft = removeWorkflowTask(removeWorkflowTask(draft, "loop-1"), "await-1");
   assert.deepEqual(validateWorkflowDraft(draft, agentsFor(draft)), []);
+});
+
+// —— 孤岛任务：提交时的软提醒，不算校验错误 ——
+
+test("an unconnected task passes validation but raises a submit-time warning", () => {
+  const draft = createLiteratureDraft();
+  // 一个整体的画布没有提醒；单个任务也谈不上孤岛。
+  assert.deepEqual(workflowDraftWarnings(draft, agentsFor(draft)), []);
+  const single = addAgentTask(createBlankDraft(), { id: "agent-solo", name: "Solo analyst", description: "", prompt: "", version: 1, builtIn: false, createdAt: 1, updatedAt: 1 });
+  assert.deepEqual(workflowDraftWarnings(single, agentsFor(single)), []);
+  // 拖进来却忘了连线的任务：校验放行（多起点并行是合法用法），但提交前要知情确认。
+  const withOrphan = addAgentTask(draft, { id: "agent-custom", name: "Custom reviewer", description: "", prompt: "", version: 1, builtIn: false, createdAt: 1, updatedAt: 1 });
+  assert.deepEqual(validateWorkflowDraft(withOrphan, agentsFor(withOrphan)), []);
+  const orphanId = withOrphan.tasks.at(-1).id;
+  const warnings = workflowDraftWarnings(withOrphan, agentsFor(withOrphan));
+  assert.equal(warnings.length, 1);
+  assert.ok(warnings[0].includes("agent-custom") && warnings[0].includes("独立起点"), warnings.join("\n"));
+  // 连回主流程后提醒消失；多个无前置任务汇入同一流程也不算孤岛。
+  const linked = connectWorkflowTasks(withOrphan, withOrphan.tasks[0].id, orphanId);
+  assert.deepEqual(workflowDraftWarnings(linked, agentsFor(linked)), []);
+});
+
+test("a disconnected sub-chain is warned as a group, with the largest component as the main flow", () => {
+  let draft = addAgentTask(createBlankDraft(), { id: "agent-a", name: "A", description: "", prompt: "", version: 1, builtIn: false, createdAt: 1, updatedAt: 1 });
+  draft = addAgentTask(draft, { id: "agent-b", name: "B", description: "", prompt: "", version: 1, builtIn: false, createdAt: 1, updatedAt: 1 });
+  draft = connectWorkflowTasks(draft, draft.tasks[0].id, draft.tasks[1].id);
+  // A→B 一组，C 单独：只提醒 C，不冤枉主流程。
+  draft = addAgentTask(draft, { id: "agent-c", name: "C", description: "", prompt: "", version: 1, builtIn: false, createdAt: 1, updatedAt: 1 });
+  const single = workflowDraftWarnings(draft, agentsFor(draft));
+  assert.equal(single.length, 1);
+  assert.ok(single[0].includes("agent-c") && !single[0].includes("agent-a"), single.join("\n"));
+  // 两条互不相连的链：画布顺序靠前的一块视为主流程，另一组按「独立的一组」提醒。
+  draft = addAgentTask(draft, { id: "agent-d", name: "D", description: "", prompt: "", version: 1, builtIn: false, createdAt: 1, updatedAt: 1 });
+  draft = connectWorkflowTasks(draft, draft.tasks[2].id, draft.tasks[3].id);
+  const grouped = workflowDraftWarnings(draft, agentsFor(draft));
+  assert.equal(grouped.length, 1);
+  assert.ok(grouped[0].includes("agent-c") && grouped[0].includes("agent-d") && grouped[0].includes("独立的一组"), grouped.join("\n"));
 });
