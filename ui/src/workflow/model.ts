@@ -223,6 +223,8 @@ export interface WorkflowDraftInput {
   summary: string;
   workflow: WorkflowIdentity;
   tasks: WorkflowTask[];
+  /** 当前工作流专家栏里的候选专家；只加入候选不会自动生成画布任务。 */
+  expertIds?: string[];
   positions: Record<string, FlowPoint>;
   viewport?: FlowViewport | null;
   /** 阶段分组框；旧草稿没有此字段，读取时按空数组处理。 */
@@ -270,6 +272,7 @@ export function createBlankDraft(): WorkflowDraftInput {
     summary: "",
     workflow: "custom",
     tasks: [],
+    expertIds: [],
     positions: {},
     viewport: null,
     frames: [],
@@ -299,6 +302,7 @@ export function createLiteratureDraft(): WorkflowDraftInput {
     summary: "",
     workflow: "custom",
     tasks,
+    expertIds: literatureTasks.map(([role]) => role),
     positions: gridPositions(tasks),
     viewport: null,
   };
@@ -390,6 +394,10 @@ export function layeredPositions(tasks: WorkflowTask[]): Record<string, FlowPoin
  * AI 生成的任务组 → 可直接进编辑器的完整草稿。坐标按依赖分层补齐；名称用模型给的，
  * 空则落回默认名；目标与摘要是提交运行时才收集的内容，这里保持为空。
  */
+export function workflowExpertIds(draft: Pick<WorkflowDraftInput, "expertIds" | "tasks">): string[] {
+  return [...new Set([...(draft.expertIds ?? []), ...draft.tasks.map((task) => task.role).filter(Boolean)])];
+}
+
 export function generatedToDraftInput(generated: GeneratedWorkflowDraft): WorkflowDraftInput {
   return {
     name: generated.name.trim() || DEFAULT_WORKFLOW_NAME,
@@ -397,6 +405,7 @@ export function generatedToDraftInput(generated: GeneratedWorkflowDraft): Workfl
     summary: "",
     workflow: "custom",
     tasks: generated.tasks,
+    expertIds: generated.tasks.map((task) => task.role).filter(Boolean),
     positions: layeredPositions(generated.tasks),
     viewport: null,
     frames: [],
@@ -494,6 +503,7 @@ export function addAgentTask(draft: WorkflowDraftInput, agent: WorkflowAgent, po
   const id = `task-${index}`;
   return {
     ...draft,
+    expertIds: [...new Set([...workflowExpertIds(draft), agent.id])],
     tasks: [...draft.tasks, {
       id,
       role: agent.id,

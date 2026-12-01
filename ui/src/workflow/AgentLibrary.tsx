@@ -239,9 +239,9 @@ export function AgentForm({ selected, form, typed, busy, mcpServers, userSkills,
 
 /** Agents 页：专家以卡片铺开（头像、一句话职责、专家组），可搜索和按专家组筛选；
  * 内置专家点开看说明弹窗，自定义 Agent 点开进编辑表单。新建靠空白表单或「AI 帮我建」生成草稿。 */
-export function AgentLibrary({ agents, mcpServers = [], userSkills = [], initialView = "browse", onChanged }: { agents: WorkflowAgent[]; mcpServers?: McpServer[]; userSkills?: WorkflowLibrarySkill[]; initialView?: "browse" | "form"; onChanged: () => Promise<unknown> }) {
+export function AgentLibrary({ agents, mcpServers = [], userSkills = [], onChanged }: { agents: WorkflowAgent[]; mcpServers?: McpServer[]; userSkills?: WorkflowLibrarySkill[]; onChanged: () => Promise<unknown> }) {
   // browse=卡片网格；form=新建或编辑自定义专家，占满内容区。
-  const [view, setView] = useState<"browse" | "form">(initialView);
+  const [view, setView] = useState<"browse" | "form">("browse");
   // 表单正在编辑的自定义专家；为空表示新建。
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = agents.find((agent) => agent.id === selectedId) ?? null;

@@ -440,6 +440,7 @@ mod tests {
             summary: "Draft may still be incomplete".into(),
             workflow: "literature".into(),
             tasks: vec![],
+            expert_ids: vec!["as-literature-researcher".into()],
             positions: std::collections::HashMap::from([(
                 "task".into(),
                 FlowPoint { x: 20.0, y: 40.0 },
@@ -472,6 +473,7 @@ mod tests {
         assert_eq!(restored.input.name, "Renamed literature review");
         assert_eq!(restored.input.positions["task"].x, 20.0);
         assert_eq!(restored.input.positions[":system:G1"].y, -180.0);
+        assert_eq!(restored.input.expert_ids, ["as-literature-researcher"]);
         assert!(restored.input.into_plan("Run goal").tasks.is_empty());
         drop(store);
     }
@@ -507,6 +509,7 @@ mod tests {
             positions: std::collections::HashMap::new(),
             viewport: None,
             frames: Vec::new(),
+            expert_ids: Vec::new(),
             system_links: Vec::new(),
         };
         let created = store.create_workflow_draft("project", input).unwrap();
@@ -576,6 +579,7 @@ mod tests {
                 width: 640.0,
                 height: 480.0,
             }],
+            expert_ids: Vec::new(),
             system_links: vec![crate::workflow::SystemLink {
                 source: ":system:G1".into(),
                 target: "search".into(),
@@ -625,6 +629,7 @@ mod tests {
             positions: std::collections::HashMap::new(),
             viewport: None,
             frames: Vec::new(),
+            expert_ids: Vec::new(),
             system_links: Vec::new(),
         };
         let created = store.create_workflow_draft("project", input).unwrap();
@@ -653,6 +658,7 @@ mod tests {
             positions: std::collections::HashMap::new(),
             viewport: None,
             frames: Vec::new(),
+            expert_ids: Vec::new(),
             system_links: Vec::new(),
         };
         let global = store
@@ -756,6 +762,7 @@ mod tests {
                     positions: std::collections::HashMap::new(),
                     viewport: None,
                     frames: Vec::new(),
+                    expert_ids: Vec::new(),
                     system_links: Vec::new(),
                 },
             )

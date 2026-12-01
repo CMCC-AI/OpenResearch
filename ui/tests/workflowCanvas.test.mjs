@@ -207,9 +207,9 @@ test("a blank draft keeps the pipeline library visible while the canvas pins the
   assert.ok(text.includes("研究负责人批准当前计划后启动专家任务"));
 });
 
-test("agent entries are drag sources; dropping on the canvas adds the dragged agent", () => {
+test("selected agent entries are drag sources; dropping on the canvas adds the dragged agent", () => {
   const agent = { id: "agent-solo", name: "Solo analyst", description: "", prompt: "", version: 1, builtIn: false, createdAt: 1, updatedAt: 1 };
-  const h = harness(model.createBlankDraft(), [agent]);
+  const h = harness(model.addAgentTask(model.createBlankDraft(), agent), [agent]);
   const entry = h.render().find(node => node.props.draggable && JSON.stringify(node.props.children).includes("Solo analyst"));
   assert.ok(entry, "专家条目应作为拖拽源渲染");
   let transferred = null;
@@ -222,37 +222,37 @@ test("agent entries are drag sources; dropping on the canvas adds the dragged ag
   assert.ok(h.render().some(node => typeof node.props.className === "string" && node.props.className.includes("border-dashed")), "拖拽悬停时画布应显示落点提示");
   // harness 无真实画布实例（screenToFlowPosition 不可用）：回退自动排位，不因缺落点丢任务。
   canvas.props.onDrop({ dataTransfer: data, preventDefault() {}, clientX: 0, clientY: 0 });
-  assert.equal(h.draft().tasks.length, 1);
-  assert.equal(h.draft().tasks[0].role, "agent-solo");
-  assert.deepEqual(h.draft().positions["task-1"], { x: 0, y: 0 });
+  assert.equal(h.draft().tasks.length, 2);
+  assert.equal(h.draft().tasks[1].role, "agent-solo");
+  assert.deepEqual(h.draft().positions["task-2"], { x: 0, y: 380 });
   assert.ok(!h.render().some(node => typeof node.props.className === "string" && node.props.className.includes("border-dashed")), "落放后提示应消失");
 });
 
-test("expert list rows omit trailing add buttons and retain creation and custom-expert deletion", async () => {
+test("expert panel starts empty and lists only selected agents with local remove actions", () => {
   const custom = { ...customAgent("agent-solo", "Solo analyst"), description: "独立检查分析结论。" };
   const builtin = { ...customAgent("agent-builtin", "Built-in reviewer"), builtIn: true, description: "负责审查研究结果。" };
-  const created = [], deleted = [];
-  const h = harness(model.createBlankDraft(), [custom, builtin], {
-    onCreateAgent: () => created.push("create"),
-    onDeleteAgent: async agent => { deleted.push(agent.id); },
+  const opened = [], removed = [];
+  const empty = harness(model.createBlankDraft(), [custom, builtin]);
+  assert.equal(empty.render().filter(node => node.props.role === "listitem").length, 0);
+  assert.ok(empty.render().some(node => node.props.children === "还没有专家，从 Agents 中选择。"));
+
+  const draft = { ...model.createBlankDraft(), expertIds: [custom.id, builtin.id] };
+  const h = harness(draft, [custom, builtin], {
+    onAddAgents: () => opened.push("add"),
+    onRemoveAgent: agent => removed.push(agent.id),
   });
-  // 左侧沿用简洁的纵向列表，不加卡片边框或底色；职责说明收到悬浮提示。
-  const list = h.render().find(node => node.props.role === "list");
-  assert.ok(list.props.className.includes("flex-col"));
-  const row = h.render().find(node => node.props.role === "listitem" && node.props.title?.endsWith("独立检查分析结论。"));
-  assert.ok(row.props.className.includes("hover:bg-surface"));
-  assert.ok(!row.props.className.includes("border") && !row.props.className.includes("bg-background"));
-  assert.ok(!h.render().some(node => node.type === "p" && node.props.children === "独立检查分析结论。"));
-  // 条目尾部不再放加号；加入画布仍由上面的拖拽用例覆盖。
+  // 左侧沿用简洁的纵向列表，只展示已选择的两项，不泄露整个 Agents 库。
+  const rows = h.render().filter(node => node.props.role === "listitem");
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every(row => row.props.className.includes("hover:bg-surface")));
   assert.ok(!h.render().some(node => node.props["aria-label"] === "添加专家 Solo analyst 到画布"));
-  assert.equal(h.draft().tasks.length, 0);
+  assert.equal(h.draft().tasks.length, 0, "选择候选专家不直接创建画布任务");
   h.render().find(node => node.type === "Button" && JSON.stringify(node.props.children).includes("添加专家")).props.onClick();
-  assert.deepEqual(created, ["create"]);
-  // 内置专家不提供删除；自定义专家走工作室提供的真实删除回调。
-  assert.ok(!h.render().some(node => node.props["aria-label"] === "删除专家 Built-in reviewer"));
-  h.render().find(node => node.props["aria-label"] === "删除专家 Solo analyst").props.onClick();
-  await settle();
-  assert.deepEqual(deleted, [custom.id]);
+  assert.deepEqual(opened, ["add"]);
+  // 内置和自定义专家都可从当前工作流移除；不会调用全局 Agent 删除 API。
+  h.render().find(node => node.props["aria-label"] === "移除专家 Built-in reviewer").props.onClick();
+  h.render().find(node => node.props["aria-label"] === "移除专家 Solo analyst").props.onClick();
+  assert.deepEqual(removed, [builtin.id, custom.id]);
 });
 
 test("stage group entries are drag sources; dropping on the canvas places the frame at the drop point", () => {

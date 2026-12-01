@@ -21,8 +21,10 @@ test("new workflows start from a blank canvas and the first added task lands at 
   // 自动保存下新草稿带默认名，可随时落库；研究负责人改名直接覆盖。
   assert.equal(draft.name, "未命名工作流");
   assert.deepEqual(draft.tasks, []);
+  assert.deepEqual(draft.expertIds, []);
   assert.deepEqual(draft.positions, {});
   const withTask = addAgentTask(draft, { id: "agent-solo", name: "Solo analyst", description: "", prompt: "", version: 1, builtIn: false, createdAt: 1, updatedAt: 1 });
+  assert.deepEqual(withTask.expertIds, ["agent-solo"]);
   assert.deepEqual(withTask.positions["task-1"], { x: 0, y: 0 });
   assert.deepEqual(validateWorkflowDraft(withTask, agentsFor(withTask)), []);
 });

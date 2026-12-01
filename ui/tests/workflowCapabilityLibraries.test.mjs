@@ -200,12 +200,20 @@ test("custom agents attach MCP servers; the create form lists every server as a 
   assert.doesNotMatch(blank, /删除/);
 });
 
-test("Agents page can open directly on the custom-expert creation form", () => {
-  const { AgentLibrary } = loadComponent("../src/workflow/AgentLibrary.tsx");
-  const html = renderToStaticMarkup(React.createElement(AgentLibrary, { agents: [], initialView: "form", onChanged: async () => {} }));
-  assert.match(html, /aria-label="创建 Agent"/);
-  assert.match(html, /创建自定义 Agent/);
-  assert.doesNotMatch(html, /AI 帮我建/);
+test("Agent picker selects existing Agents without opening the creation form", () => {
+  const { AgentPicker } = loadComponent("../src/workflow/AgentPicker.tsx");
+  const agents = [
+    { id: "as-asset-auditor", name: "科研资产审计专家 - 阿简", description: "你是 AI for Science 科研专家团规划专家组的科研资产审计专家。负责盘点科研资产。", version: 0, builtIn: true, createdAt: 0, updatedAt: 0 },
+    { id: "agent-quant", name: "量化分析师", description: "做因子回测。", prompt: "", version: 2, builtIn: false, createdAt: 1, updatedAt: 1 },
+  ];
+  const html = renderToStaticMarkup(React.createElement(AgentPicker, { agents, existingAgentIds: ["agent-quant"], onAdd() {}, onBack() {} }));
+  assert.match(html, /aria-label="添加专家"/);
+  assert.match(html, /从 Agents 中选择现有专家/);
+  assert.match(html, /选择专家 科研资产审计专家 - 阿简/);
+  assert.match(html, /选择专家 量化分析师/);
+  assert.match(html, /已加入/);
+  assert.match(html, /不会在这里创建新 Agent/);
+  assert.doesNotMatch(html, /创建自定义 Agent|AI 帮我建|角色提示词/);
 });
 
 test("Agents page lays experts out as avatar cards with their group and a plain-language duty line", () => {

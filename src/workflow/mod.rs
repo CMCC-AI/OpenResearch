@@ -132,6 +132,9 @@ pub struct WorkflowDraftInput {
     pub workflow: String,
     #[serde(default)]
     pub tasks: Vec<TaskSpec>,
+    /// 专家栏里已选择的候选专家；不生成任务，也不进入执行计划。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expert_ids: Vec<String>,
     #[serde(default)]
     pub positions: HashMap<String, FlowPoint>,
     #[serde(default)]
@@ -246,6 +249,14 @@ pub fn validate_draft(input: &WorkflowDraftInput) -> Result<()> {
     }
     if input.tasks.len() > 40 {
         return Err(anyhow!("工作流最多包含 40 个任务"));
+    }
+    if input.expert_ids.len() > 40
+        || input
+            .expert_ids
+            .iter()
+            .any(|id| id.is_empty() || id.len() > 120)
+    {
+        return Err(anyhow!("专家栏最多保存 40 个有效专家编号"));
     }
     // 画布草稿允许暂时不完整（例如分流刚拖入、还没连两条分支）：自动保存
     // 不应因此失败，把工作卡死在编辑器里。跨任务拓扑在提交计划时由
@@ -372,6 +383,7 @@ mod tests {
             positions,
             viewport: None,
             frames: Vec::new(),
+            expert_ids: Vec::new(),
             system_links: Vec::new(),
         };
         validate_draft(&draft).unwrap();
@@ -490,6 +502,7 @@ mod tests {
                 width: 480.0,
                 height: 360.0,
             }],
+            expert_ids: Vec::new(),
             system_links: Vec::new(),
         };
         validate_draft(&draft).unwrap();
@@ -531,6 +544,7 @@ mod tests {
             viewport: None,
             frames: Vec::new(),
             // G1 → 任务、任务 → G4 两个方向都合法；指向哪个任务不在这里核对。
+            expert_ids: Vec::new(),
             system_links: vec![
                 link(":system:G1", "search"),
                 link("search", ":system:G4"),
@@ -598,6 +612,7 @@ mod tests {
             positions: HashMap::new(),
             viewport: None,
             frames: Vec::new(),
+            expert_ids: Vec::new(),
             system_links: Vec::new(),
         };
         validate_draft(&draft).unwrap();
