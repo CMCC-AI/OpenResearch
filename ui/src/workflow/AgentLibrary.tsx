@@ -16,7 +16,7 @@ const emptyAgent: WorkflowAgentInput = { name: "", description: "", prompt: "", 
 const CARD_GRID = "grid gap-3 sm:grid-cols-2 xl:grid-cols-3";
 
 /** 专家头像：内置专家用专家团的头像图（与节点库、画布卡片同一张）；
- * 自定义专家没有头像，沿用那两处的机器人图标；头像图加载失败也退回机器人。 */
+ * 自定义专家按 id 从头像池里稳定分一张；头像图加载失败退回机器人图标。 */
 function AgentAvatar({ agent, size }: { agent: Pick<WorkflowAgent, "id">; size: "card" | "detail" }) {
   return <AvatarImage key={agent.id} src={agentAvatarSrc(agent.id)} size={size} />;
 }
@@ -311,7 +311,7 @@ export function AgentLibrary({ agents, mcpServers = [], userSkills = [], onChang
   // 筛选的组里最后一个专家被删掉后，选项随之消失：这时回到「全部」，不留一个点不到的筛选。
   const activeFilter = filters.some((option) => option.value === filter) ? filter : "all";
   const visible = agents.filter((agent) => agentMatchesFilter(agent, activeFilter) && agentMatchesQuery(agent, query));
-  // 网格里同组的专家挨在一起，按研究流程先后排；自定义专家另起一组排在后面。
+  // 自定义 Agent 单独一组排在前面，方便找到自己的；内置专家按专家组分组排在后面，同组挨在一起。
   const byGroup = (left: WorkflowAgent, right: WorkflowAgent) => expertGroupRank(agentDisplay(left).group) - expertGroupRank(agentDisplay(right).group);
   const builtin = visible.filter((agent) => agent.builtIn).sort(byGroup);
   const custom = visible.filter((agent) => !agent.builtIn);
@@ -429,13 +429,13 @@ export function AgentLibrary({ agents, mcpServers = [], userSkills = [], onChang
       : visible.length === 0
         ? <p className="m-0 text-sm text-subtext">没有匹配的 Agent，换个关键词或切回「全部」。</p>
         : <>
-          {builtin.length > 0 && <section aria-label="内置专家" className="flex flex-col gap-2">
-            <h3 className="m-0 text-sm font-normal text-subtext">{activeFilter === "all" || activeFilter === "custom" ? "内置专家" : activeFilter}（{builtin.length}）</h3>
-            <div className={CARD_GRID}>{builtin.map((agent) => <AgentCard key={agent.id} agent={agent} info={agentDisplay(agent)} onOpen={() => setDetailId(agent.id)} />)}</div>
-          </section>}
           {custom.length > 0 && <section aria-label="自定义 Agent" className="flex flex-col gap-2">
             <h3 className="m-0 text-sm font-normal text-subtext">自定义 Agent（{custom.length}）</h3>
             <div className={CARD_GRID}>{custom.map((agent) => <AgentCard key={agent.id} agent={agent} info={agentDisplay(agent)} onOpen={() => openForm(agent)} />)}</div>
+          </section>}
+          {builtin.length > 0 && <section aria-label="内置专家" className="flex flex-col gap-2">
+            <h3 className="m-0 text-sm font-normal text-subtext">{activeFilter === "all" || activeFilter === "custom" ? "内置专家" : activeFilter}（{builtin.length}）</h3>
+            <div className={CARD_GRID}>{builtin.map((agent) => <AgentCard key={agent.id} agent={agent} info={agentDisplay(agent)} onOpen={() => setDetailId(agent.id)} />)}</div>
           </section>}
         </>}
   </>;

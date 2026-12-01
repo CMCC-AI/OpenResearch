@@ -224,14 +224,14 @@ test("Agents page lays experts out as avatar cards with their group and a plain-
     { id: "as-asset-auditor", name: "科研资产审计专家 - 阿简", description: "你是 AI for Science 科研专家团规划专家组的科研资产审计专家。负责盘点用户真实拥有的科研资产，建立可信的资产注册表。所有输出以中文为主。", version: 0, builtIn: true, createdAt: 0, updatedAt: 0, mcpServers: [], toolPermissions: ["不得自行批准 G1–G4"], skills: [{ name: "orx-git", description: "Git 操作指南" }] },
   ];
   const html = renderToStaticMarkup(React.createElement(AgentLibrary, { agents, mcpServers: servers, onChanged: async () => {} }));
-  // 网格按研究流程排专家组（规划在文献前），不照接口顺序；自定义专家另起一组排在后面。
+  // 网格按研究流程排专家组（规划在文献前），不照接口顺序；自定义专家另起一组排在前面，方便找到自己的。
   const ascending = (texts) => {
     const indexes = texts.map((text) => html.indexOf(text));
     assert.ok(indexes.every((index) => index >= 0), `缺失：${texts}`);
     assert.ok(indexes.every((index, position) => position === 0 || index > indexes[position - 1]), `顺序不对：${texts} → ${indexes}`);
   };
   ascending(["科研资产审计专家", "论文证据分析专家"]);
-  ascending(["内置专家（2）", "自定义 Agent（1）", "量化分析师"]);
+  ascending(["自定义 Agent（1）", "量化分析师", "内置专家（2）"]);
   // 内置专家卡片：专家团头像、角色名、昵称、一句话职责、专家组标签。
   assert.match(html, /src="\/research-experts\/as-asset-auditor\.png"/);
   assert.match(html, /科研资产审计专家/);
@@ -246,10 +246,10 @@ test("Agents page lays experts out as avatar cards with their group and a plain-
   // 没进弹窗：详情内容不随网格渲染。
   assert.doesNotMatch(html, /role="dialog" aria-modal/);
   assert.doesNotMatch(html, /不得自行批准 G1–G4/);
-  // 自定义 Agent 单独成组：没有头像图，沿用机器人图标，标版本号。
+  // 自定义 Agent 单独成组排在前面：按 id 从头像池分一张头像，标版本号。
   assert.match(html, /内置专家（2）/);
   assert.match(html, /自定义 Agent（1）/);
-  assert.match(html, /data-icon="Bot"/);
+  assert.ok(html.includes(`src="${agentAvatarSrc("agent-quant")}"`), "自定义 Agent 卡片应有池内头像");
   assert.match(html, /data-badge="v2"/);
   // 搜索框与专家组筛选都在；专家组按研究流程顺序排，自定义排最后。
   assert.match(html, /aria-label="搜索 Agent"/);

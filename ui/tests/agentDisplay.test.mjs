@@ -35,10 +35,14 @@ test("every built-in expert yields a nickname, a research group, a duty line and
   }
 });
 
-test("custom agents pass their own name and description through and get no avatar", () => {
+test("custom agents pass their own name and description through and get a stable pooled avatar", () => {
   const custom = { id: "agent-quant", name: " 量化分析师 - 回测 ", description: " 做因子回测。 ", prompt: "", version: 2, builtIn: false, createdAt: 1, updatedAt: 1, mcpServers: [] };
   assert.deepEqual(agentDisplay(custom), { title: "量化分析师 - 回测", nickname: null, group: null, summary: "做因子回测。", brief: "做因子回测。" });
-  assert.equal(agentAvatarSrc(custom.id), null);
+  // 自定义专家从头像池里按 id 稳定挑一张：两次调用结果一致，且图片真实存在。
+  const src = agentAvatarSrc(custom.id);
+  assert.ok(src && src.startsWith("/research-experts/"), `自定义专家应有池内头像：${src}`);
+  assert.equal(agentAvatarSrc(custom.id), src);
+  assert.ok(existsSync(new URL(`${src.split("/").pop()}`, avatars)), `${src} 缺头像图`);
 });
 
 test("groups follow the research flow and filters only list what exists", () => {

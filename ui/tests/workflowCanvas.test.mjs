@@ -489,29 +489,31 @@ function judgedHarness() {
   return { h, routeId, control, input, button, polishButton, polish: h.polish, route: () => h.draft().tasks.find((task) => task.id === routeId) };
 }
 
-test("the agent-judged route inspector edits criteria, branch names, reading list and fallback", () => {
-  const { h, control, input, button, route } = judgedHarness();
+test("the agent-judged route inspector edits criteria, branch labels on children, reading list and fallback", () => {
+  const { h, control, input, route } = judgedHarness();
   assert.equal(route().route.on, "agent");
   // 判断标准原样写入分流定义。
   const criteria = control("判断标准");
   assert.equal(criteria.props.value, "看命中量");
   criteria.props.onChange({ target: { value: "命中量不少于 10 篇" } });
   assert.equal(route().route.criteria, "命中量不少于 10 篇");
-  // 分支起名与「什么时候走」。
-  input("分支 1 的名字").props.onChange({ target: { value: "精读" } });
-  assert.equal(route().route.branches[0].label, "精读");
-  input("什么时候走「精读」").props.onChange({ target: { value: "命中量够" } });
-  assert.equal(route().route.branches[0].when, "命中量够");
   // 判断时要看：第一次连线时默认全选（专门的用例在后面）。
   assert.deepEqual(route().inputs, ["papers.md"]);
-  // 分支增删：至少留两条，所以两条时不出现删除按钮；有任务的分支不能删。
-  assert.equal(h.render().some((node) => node.type === "Button" && String(node.props["aria-label"] ?? "").startsWith("删除分支")), false);
-  button("加一条分支").props.onClick();
-  assert.deepEqual(route().route.branches.map((branch) => branch.label), ["精读", "不成立", "分支 3"]);
-  assert.equal(button("删除分支「精读」").props.disabled, true);
-  assert.equal(button("删除分支「分支 3」").props.disabled, false);
-  button("删除分支「分支 3」").props.onClick();
-  assert.equal(route().route.branches.length, 2);
+  // 分支走向：写名字就接分支/起分支；同名的接到同一条，没人走的分支被清掉。
+  const widen = () => h.draft().tasks.find((task) => task.role === "agent-widen");
+  const deepBranch = input("deep走哪条分支");
+  assert.equal(deepBranch.props.value, "成立");
+  deepBranch.props.onChange({ target: { value: "精读" } });
+  assert.deepEqual(route().route.branches.map((branch) => branch.label), ["精读", "不成立"]);
+  const widenBranch = input("widen走哪条分支");
+  assert.equal(widenBranch.props.value, "不成立");
+  // 写成和 deep 同名：接到同一条分支，原来的「不成立」没人走随即被清掉。
+  widenBranch.props.onChange({ target: { value: "精读" } });
+  assert.deepEqual(route().route.branches.map((branch) => branch.label), ["精读"]);
+  assert.equal(widen().routeBranch, route().route.branches[0].id);
+  // 再写一个新名字：自动多一条分支。
+  input("widen走哪条分支").props.onChange({ target: { value: "扩检索" } });
+  assert.deepEqual(route().route.branches.map((branch) => branch.label), ["精读", "扩检索"]);
   // 判断不了时怎么办：留空 = 停下来等我，否则走指定分支。
   const fallback = control("判断不了时怎么办");
   assert.deepEqual(fallback.props.children.flat().map((option) => option.props.value), ["", "b1", "b2"]);
@@ -535,17 +537,17 @@ test("the judge's reading list defaults to every prerequisite output and can be 
 test("the route inspector has no judgement mode and folds the secondary settings away by default", () => {
   const { h } = judgedHarness();
   const text = JSON.stringify(h.render());
-  // 判断方式不再是面板里的选项：分流统一由流程管控智能体判断。
+  // 判断方式不再是面板里的选项：分流统一由流程管控智能体判断；分支也不再单列，只在「分支走向」里起名。
   assert.ok(!text.includes("判断方式") && !text.includes("固定规则") && !text.includes("读取哪个结论"));
+  assert.ok(!text.includes("加一条分支") && !text.includes("删除分支"));
   assert.ok(text.includes("判断标准") && text.includes("分支走向"));
   const details = h.render().find((node) => node.type === "details");
   assert.ok(details, "次要设置应收进折叠区");
   assert.equal(details.props.open, undefined, "默认收起");
   const folded = JSON.stringify(elements(details).map((node) => node.props.children ?? ""));
   assert.ok(folded.includes("判断时要看") && folded.includes("判断不了时怎么办"));
-  // 分支和分支走向留在折叠区外面。
-  assert.ok(!folded.includes("分支走向") && !folded.includes("加一条分支"));
-  assert.ok(text.includes("加一条分支"));
+  // 分支走向留在折叠区外面。
+  assert.ok(!folded.includes("分支走向"));
 });
 
 test("AI polish sends the route's context, fills the criteria in place and reports a failure without touching it", async () => {
@@ -565,7 +567,7 @@ test("AI polish sends the route's context, fills the criteria in place and repor
     locale: "zh-CN",
     name: "材料够不够精读",
     criteria: "看命中量",
-    branches: [{ label: "成立", when: "" }, { label: "不成立", when: "" }],
+    branches: [{ label: "成立" }, { label: "不成立" }],
     upstream: [{ name: "Reader", brief: "请完成“Reader”承担的科研任务，并记录使用的方法、证据和限制。", outputs: ["papers.md"] }],
   }]);
   // 失败：原位给出原因，判断标准保持原样。
@@ -612,18 +614,18 @@ test("the node library and the agent card use the research team's expert avatars
   draft = model.addAgentTask(draft, custom);
   const h = harness(draft, [builtIn, custom]);
   const rows = (name) => elements(h.render().find((node) => node.props.draggable && JSON.stringify(node.props.children).includes(name)));
-  // 内置专家用专家团面板里的头像；自定义专家没有头像，回退到通用图标。
+  // 内置专家用专家团面板里的头像；自定义专家按 id 从头像池里稳定分一张。
   assert.equal(rows("研究规划专家").find((node) => node.type === "img").props.src, "/research-experts/as-research-planner.png");
-  assert.equal(rows("Solo analyst").some((node) => node.type === "img"), false);
+  const soloAvatar = agentAvatar.agentAvatarSrc("agent-solo");
+  assert.ok(soloAvatar && soloAvatar.startsWith("/research-experts/"), "自定义专家应有池内头像");
+  assert.equal(rows("Solo analyst").find((node) => node.type === "img").props.src, soloAvatar);
   assert.equal(h.flow().nodes.find((node) => node.id === "task-1").data.avatar, "/research-experts/as-research-planner.png");
-  assert.equal(h.flow().nodes.find((node) => node.id === "task-2").data.avatar, undefined);
-  // 挂载在子路径下时头像地址跟着前缀走。
-  assert.equal(agentAvatar.agentAvatarSrc("agent-solo"), null);
+  assert.equal(h.flow().nodes.find((node) => node.id === "task-2").data.avatar, soloAvatar);
 });
 
 test("the route card and its edges show every named branch", () => {
   const { h, routeId, input } = judgedHarness();
-  input("分支 1 的名字").props.onChange({ target: { value: "精读" } });
+  input("deep走哪条分支").props.onChange({ target: { value: "精读" } });
   const card = h.flow().nodes.find((node) => node.id === routeId);
   assert.equal(card.data.agent, true);
   assert.deepEqual(card.data.branches, [{ label: "精读", targets: "deep" }, { label: "不成立", targets: "widen" }]);
