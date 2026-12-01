@@ -5,6 +5,7 @@ import test from "node:test";
 import React from "react";
 import ts from "typescript";
 import * as model from "../src/workflow/model.ts";
+import * as tidy from "../src/workflow/tidy.ts";
 const require = createRequire(import.meta.url);
 const code = ts.transpileModule(readFileSync(new URL("../src/workflow/WorkflowStudio.tsx", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
 const agents = [{ id: "as-experiment-designer", name: "实验设计" }];
@@ -44,6 +45,8 @@ function harness({ projectId, sessionId = null, nameSlot = null, savedDraft = nu
     if (name === "../queries/projects") return { listProjectsQuery: () => ({ queryKey: ["projects"] }) };
     if (name === "../components/ui") return { Button: "Button", Spinner: "Spinner", showAlert: (...args) => calls.push(["alert", ...args]) };
     if (name === "./model") return model;
+    // 落稿前会真的跑一次整理：用真实模块，顺带验证生成稿拿到的是分层坐标。
+    if (name === "./tidy") return tidy;
     if (name === "./AgentLibrary") return { AgentLibrary: "AgentLibrary" };
     if (name === "./AgentPicker") return { AgentPicker: "AgentPicker" };
     if (name === "./AiWorkflowPrompt") return { AiWorkflowPrompt: "AiWorkflowPrompt" };
@@ -200,7 +203,7 @@ const headerLabels = (render) => nodes(render().find(node => node.type === "head
   return node.type === "Button" ? [React.Children.toArray(node.props.children).find((child) => typeof child === "string")?.trim()].filter(Boolean) : [];
 });
 
-test("the canvas page hosts the AI prompt and lands a generated flow on the blank canvas", () => {
+test("the canvas page hosts the AI prompt and lands a generated flow on the blank canvas", async () => {
   const h = harness();
   const { render } = h.openEditor(null);
   assert.ok(promptOf(render), "编排页缺少 AI 排流程入口");
@@ -210,13 +213,18 @@ test("the canvas page hosts the AI prompt and lands a generated flow on the blan
   assert.deepEqual(h.calls, [["start", "先检索再精读最后成稿"]]);
   // 生成完成：算一次编辑，草稿整份换成生成稿。
   render();
-  h.hook().onGenerated(generated);
+  await h.hook().onGenerated(generated);
   assert.deepEqual(h.calls, [["start", "先检索再精读最后成稿"], ["schedule"]]);
   assert.equal(canvasDraft(render).name, "综述流水线");
   assert.deepEqual(canvasDraft(render).tasks.map(task => task.id), ["search", "read", "write"]);
+  // 生成稿直接是整理后的坐标：G1 在链首、三层自上而下，不用用户再点一次「整理布局」。
+  const positions = canvasDraft(render).positions;
+  assert.ok(positions[":system:G1"].y < positions.search.y);
+  assert.ok(positions.search.y < positions.read.y && positions.read.y < positions.write.y);
+  assert.equal(positions.search.x, positions.read.x);
 });
 
-test("generating over an existing flow asks before starting and keeps the workflow's own name", () => {
+test("generating over an existing flow asks before starting and keeps the workflow's own name", async () => {
   globalThis.window = { confirm: () => false };
   const h = harness();
   const { render } = h.openEditor(null);
@@ -231,7 +239,7 @@ test("generating over an existing flow asks before starting and keeps the workfl
   assert.deepEqual(h.calls, [["schedule"], ["start", "换一版"]]);
   // 已确认过替换：落稿时不再问第二遍，且工作流已有的名字不被顺手改掉。
   render();
-  h.hook().onGenerated(generated);
+  await h.hook().onGenerated(generated);
   assert.deepEqual(h.calls, [["schedule"], ["start", "换一版"], ["schedule"]]);
   assert.equal(canvasDraft(render).name, "我的流程");
   assert.deepEqual(canvasDraft(render).tasks.map(task => task.id), ["search", "read", "write"]);

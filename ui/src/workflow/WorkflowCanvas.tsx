@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Background, Controls, MarkerType, ReactFlow, type Connection, type Edge, type EdgeChange, type NodeChange, type ReactFlowInstance } from "@xyflow/react";
-import { Bot, FlaskConical, Frame, Info, Plus, ShieldCheck, Sparkles, Split, Trash2, UserRound } from "lucide-react";
+import { Bot, Check, FlaskConical, Frame, Info, LayoutGrid, Plus, ShieldCheck, Sparkles, Split, Trash2, UserRound } from "lucide-react";
 import { Button, Spinner, Tooltip } from "../components/ui";
 import { SwitchIndicator } from "../components/ui/Switch";
 import { polishRouteCriteria } from "../api";
 import { useLocale } from "../locale";
-import { addAgentTask, addExperimentTask, addHumanTask, addRouteTask, addWorkflowFrame, connectWorkflowTasks, isAgentRoute, reconnectWorkflowTasks, removeWorkflowFrame, removeWorkflowTask, updateWorkflowFrame, workflowExpertIds, MAX_REWORK, type FlowPoint, type WorkflowAgent, type WorkflowDraftInput, type WorkflowFrame, type WorkflowTask } from "./model";
+import { addAgentTask, addExperimentTask, addHumanTask, addRouteTask, addWorkflowFrame, connectWorkflowTasks, isAgentRoute, reconnectWorkflowTasks, removeWorkflowFrame, removeWorkflowTask, updateWorkflowFrame, workflowExpertIds, MAX_REWORK, type FlowPoint, type FlowViewport, type WorkflowAgent, type WorkflowDraftInput, type WorkflowFrame, type WorkflowTask } from "./model";
+import { tidyWorkflowLayout } from "./tidy";
 import { approvalNodeId, buildWorkflowGraph, systemNodeIds } from "./graph";
 import type { SystemNode } from "./SystemNode";
 import { AGENT_MIME, EXPERIMENT_MIME, FRAME_MIME, HUMAN_MIME, ROUTE_MIME, routeConditionText } from "./canvasText";
@@ -85,6 +86,69 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onAdd
   const locale = useLocale();
   const latestDraft = useRef(draft);
   latestDraft.current = draft;
+  // 一键整理：按依赖重新分层，规则见 tidy.ts。整理会覆盖研究负责人手摆的坐标，
+  // 所以留一个撤销窗口；和 n8n 的 Tidy up 一样对齐网格、把分组框当整体一起搬。
+  const [tidying, setTidying] = useState(false);
+  const [tidyOffer, setTidyOffer] = useState(0);
+  const [fitToken, setFitToken] = useState(0);
+  const tidyUndo = useRef<{ positions: Record<string, FlowPoint>; frames: WorkflowFrame[]; viewport: FlowViewport | null } | null>(null);
+  useEffect(() => {
+    if (!tidyOffer) return;
+    const timer = window.setTimeout(() => { tidyUndo.current = null; setTidyOffer(0); }, 8000);
+    return () => window.clearTimeout(timer);
+  }, [tidyOffer]);
+  // 坐标换掉之后补一次取景：fitView 只在挂载时生效，命令式调用要等新坐标渲染完。
+  useEffect(() => {
+    if (!fitToken) return;
+    const frame = window.requestAnimationFrame(() => { void flowRef.current?.fitView({ padding: 0.12, minZoom: 0.4, duration: 300 }); });
+    return () => window.cancelAnimationFrame(frame);
+  }, [fitToken]);
+
+  async function tidyLayout() {
+    if (tidying) return;
+    setError(null);
+    setTidying(true);
+    try {
+      // 用画布实测尺寸：卡片高度随简报行数变，按默认值估会让同层节点贴在一起。
+      const sizes: Record<string, { width: number; height: number }> = {};
+      for (const node of flowRef.current?.getNodes() ?? []) {
+        const width = node.measured?.width ?? node.width;
+        const height = node.measured?.height ?? node.height;
+        if (width && height) sizes[node.id] = { width, height };
+      }
+      const current = latestDraft.current;
+      const result = await tidyWorkflowLayout({
+        tasks: current.tasks,
+        systemLinks: current.systemLinks,
+        frames: current.frames,
+        sizes,
+        positions: current.positions,
+      });
+      tidyUndo.current = { positions: current.positions, frames: current.frames ?? [], viewport: current.viewport ?? null };
+      // 视口一起清掉：刷新后按新坐标重新自适应，而不是停在整理前的缩放位置。
+      onChange({ ...current, positions: result.positions, frames: result.frames, viewport: null });
+      setTidyOffer((count) => count + 1);
+      setFitToken((token) => token + 1);
+    } catch (cause) {
+      console.error("整理工作流布局失败", cause);
+      setError("整理布局失败，请稍后再试");
+    } finally {
+      setTidying(false);
+    }
+  }
+
+  function undoTidy() {
+    const snapshot = tidyUndo.current;
+    if (!snapshot) return;
+    tidyUndo.current = null;
+    setTidyOffer(0);
+    onChange({ ...latestDraft.current, positions: snapshot.positions, frames: snapshot.frames, viewport: snapshot.viewport });
+    if (snapshot.viewport) {
+      const viewport = snapshot.viewport;
+      window.requestAnimationFrame(() => { void flowRef.current?.setViewport(viewport); });
+    }
+  }
+
   const baseNodes = useMemo<WorkflowCanvasNode[]>(() => [
     // 分组框最先入列：相同层级下先入列的节点画在下层，框垫在任务节点下面。
     ...(draft.frames ?? []).map((frame): FrameNode => ({
@@ -583,6 +647,17 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onAdd
         <Background />
         <Controls showInteractive={false} position="bottom-right" />
       </ReactFlow>
+      {!preview && <div className="absolute end-3 top-3 z-10">
+        <Tooltip content="按依赖把节点重新分层：G1 在前、G4 在后，同层并排，连线交叉尽量少。整理会挪动所有节点，可以撤销。">
+          <Button size="small" className="shadow-control-subtle" disabled={tidying || !draft.tasks.length} aria-label="整理布局" onClick={() => void tidyLayout()}>
+            {tidying ? <Spinner /> : <LayoutGrid size={14} aria-hidden="true" />}整理布局
+          </Button>
+        </Tooltip>
+      </div>}
+      {tidyOffer > 0 && <div role="status" className="absolute start-3 top-3 z-20 flex items-center gap-2 rounded-md border border-border bg-background px-2.5 py-1.5 text-sm shadow-control-subtle">
+        <Check size={14} className="text-accent-green" aria-hidden="true" />布局已整理
+        <button type="button" className="text-primary underline-offset-2 hover:underline" onClick={undoTidy}>撤销</button>
+      </div>}
       {dropActive && <div aria-hidden="true" className="pointer-events-none absolute inset-2 z-20 rounded-lg border-2 border-dashed border-primary/60 bg-primary/5" />}
       {edgeMenu && (() => {
         const edge = graph.edges.find((edge) => edge.id === edgeMenu.id);

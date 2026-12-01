@@ -18,6 +18,7 @@ import { createAutosave } from "./autosave";
 import { stagePendingWorkflowUse } from "./pendingUse";
 import { createBlankDraft, DEFAULT_WORKFLOW_NAME, generatedToDraftInput, migrateDraftLayout, migrateFixedRoutes, removeWorkflowTask, validateWorkflowDraft, workflowDraftWarnings, workflowExpertIds, type WorkflowAgent, type WorkflowDraft, type WorkflowDraftInput } from "./model";
 import { stageWorkflowConversation } from "./conversation";
+import { preloadWorkflowLayout, tidyWorkflowLayout } from "./tidy";
 import { useWorkflowDraftGeneration, WORKFLOW_DRAFT_STAGES } from "./useWorkflowDraftGeneration";
 
 function draftInput(draft: WorkflowDraft): WorkflowDraftInput {
@@ -144,17 +145,26 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
 
   // 生成会整份替换画布：已有内容先让用户确认，名字只在空白画布或默认名下才跟随生成稿。
   // 流式模式在开始生成前就确认过（旧节点要先退场），落稿时不再问第二遍。
-  function applyGenerated(generated: WorkflowDraftInput, confirmed = false): boolean {
+  // 落稿前先按同一套规则整理一次：生成稿打开就是分好层的，不用再点一次「整理布局」。
+  // 这时节点还没上屏、量不到真实高度，按默认卡片尺寸排；之后随时可以再整理。
+  async function applyGenerated(generated: WorkflowDraftInput, confirmed = false): Promise<boolean> {
     if (!confirmed && draft.tasks.length > 0 && !window.confirm("生成后会替换画布上现有内容，继续？")) return false;
     const keepName = draft.tasks.length > 0 && Boolean(draft.name.trim()) && draft.name !== DEFAULT_WORKFLOW_NAME;
+    const layout = await tidyWorkflowLayout({ tasks: generated.tasks }).catch((cause: unknown) => {
+      console.error("生成稿整理布局失败，退回分层网格", cause);
+      return null;
+    });
     setCanvasVersion((version) => version + 1);
-    change(keepName ? { ...generated, name: draft.name } : generated);
+    const next = keepName ? { ...generated, name: draft.name } : generated;
+    change(layout ? { ...next, positions: { ...next.positions, ...layout.positions } } : next);
     return true;
   }
 
   /** AI 排流程开始：确认替换放在生成之前，随后的节点逐个落到预览画布上。 */
   function startGeneration(intent: string): boolean {
     if (draft.tasks.length > 0 && !window.confirm("生成会替换画布上现有内容，继续？")) return false;
+    // 生成要跑好几秒，趁这段时间把排布引擎预载好，落稿时排版是瞬时的。
+    preloadWorkflowLayout();
     generation.start(intent);
     return true;
   }

@@ -8,6 +8,7 @@ import * as model from "../src/workflow/model.ts";
 import * as graph from "../src/workflow/graph.ts";
 import * as research from "../src/research.ts";
 import * as canvasText from "../src/workflow/canvasText.ts";
+import * as tidy from "../src/workflow/tidy.ts";
 import * as agentAvatar from "../src/workflow/agentAvatar.ts";
 import * as agentDisplay from "../src/workflow/agentDisplay.ts";
 const require = createRequire(import.meta.url);
@@ -31,7 +32,7 @@ function harness(startDraft = model.createLiteratureDraft(), agents = [], extras
     "@xyflow/react": { ReactFlow: "Flow", Handle: "Handle", Controls: "Controls", Background: "Background", MarkerType: { ArrowClosed: "arrow" }, Position: { Top: "top", Bottom: "bottom" } },
     "./model": model, "./graph": graph, "./SystemNode": { SystemNodeCard: "SystemNode" }, "../research": research,
     "../components/ui": { Button: "Button", Spinner: "Spinner", Tooltip: "Tooltip" }, "../components/ui/Switch": { Switch: "Switch" },
-    "./canvasText": canvasText, "./canvasNodeTypes": { workflowNodeTypes: {} }, "./agentAvatar": agentAvatar, "./agentDisplay": agentDisplay,
+    "./canvasText": canvasText, "./tidy": tidy, "./canvasNodeTypes": { workflowNodeTypes: {} }, "./agentAvatar": agentAvatar, "./agentDisplay": agentDisplay,
     "../locale": { useLocale: () => "zh-CN" },
     "../api": { polishRouteCriteria: (body, signal) => { polish.calls.push(body); return polish.handler(body, signal); } },
   };
