@@ -53,7 +53,35 @@ export function ProductSidebar({ children, connectionInfo, onCollapse, collapsed
   // 所以用 CSS 变量 + 媒体查询消费，窄屏仍保持自己的收缩行为。
   const railStyle = width !== undefined ? ({ "--product-sidebar-width": `${width}px` } as CSSProperties) : undefined;
   return <aside style={railStyle} className={`product-sidebar session-rail [&_.rail-body]:ps-1 [&_.rail-body]:pe-1 flex min-h-0 shrink-0 flex-col py-4 mac-titlebar:pt-10 win-titlebar:pt-10 ${collapsed ? collapsedClasses : "w-70 px-3 [@media((min-width:_821px))]:w-[var(--product-sidebar-width,17.5rem)]"} ${mobileOpen ? "[@media((max-width:_820px))]:absolute [@media((max-width:_820px))]:inset-y-0 [@media((max-width:_820px))]:start-0 [@media((max-width:_820px))]:z-40" : ""} ${children || mobileOpen || collapsed ? "" : "[@media((max-width:_820px))]:w-16 [@media((max-width:_820px))]:px-2 [@media((max-width:_820px))]:[&_.product-brand-text]:hidden [@media((max-width:_820px))]:[&_.research-nav-label]:hidden [@media((max-width:_820px))]:[&_.research-projects]:hidden"}`}>
-    <div className={`flex shrink-0 items-center justify-between gap-1 px-2 pb-4 ${!children && !mobileOpen ? "[@media((max-width:_820px))]:flex-col [@media((max-width:_820px))]:px-0 [@media((max-width:_820px))]:gap-2" : ""}`}><ProductWordmark compact={collapsed} />{!children && <button type="button" aria-label={mobileOpen ? "收起项目导航" : "展开历史项目"} aria-expanded={mobileOpen} onClick={() => setMobileOpen((value) => !value)} className="hidden [@media((max-width:_820px))]:block"><PanelLeft size={17} /></button>}{onCollapse && <IconButton size="small" aria-label={collapsed ? "展开导航" : "收起导航"} title={collapsed ? "展开导航" : "收起导航"} onClick={onCollapse}><PanelLeft size={17} /></IconButton>}</div>
+    <div className={`flex shrink-0 items-center ${collapsed ? "justify-center px-0 pb-4" : `justify-between gap-1 px-2 pb-4 ${!children && !mobileOpen ? "[@media((max-width:_820px))]:flex-col [@media((max-width:_820px))]:px-0 [@media((max-width:_820px))]:gap-2" : ""}`}`}>
+      {collapsed && onCollapse ? (
+        <button
+          type="button"
+          onClick={onCollapse}
+          aria-label="展开导航"
+          title="展开导航"
+          className="group relative flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl text-text transition-colors hover:bg-base/65 focus-visible:bg-base/65 focus-visible:outline-none"
+        >
+          <img
+            src={brand}
+            width={30}
+            height={30}
+            alt=""
+            className="shrink-0 transition-all duration-150 group-hover:scale-90 group-hover:opacity-0 group-focus-visible:scale-90 group-focus-visible:opacity-0"
+          />
+          <PanelLeft
+            size={18}
+            className="absolute scale-90 text-subtext opacity-0 transition-all duration-150 group-hover:scale-100 group-hover:opacity-100 group-focus-visible:scale-100 group-focus-visible:opacity-100"
+          />
+        </button>
+      ) : (
+        <>
+          <ProductWordmark compact={collapsed} />
+          {!children && <button type="button" aria-label={mobileOpen ? "收起项目导航" : "展开历史项目"} aria-expanded={mobileOpen} onClick={() => setMobileOpen((value) => !value)} className="hidden [@media((max-width:_820px))]:block"><PanelLeft size={17} /></button>}
+          {onCollapse && <IconButton size="small" aria-label="收起导航" title="收起导航" onClick={onCollapse}><PanelLeft size={17} /></IconButton>}
+        </>
+      )}
+    </div>
     <nav aria-label="MobileSci 菜单" className="product-navigation flex shrink-0 flex-col gap-1 pb-4">
       {canAccessResearch && productLinks.map((link) => <ProductImageNavLink key={link.to} {...link} pathname={pathname} />)}
       {canAccessResearch && <WorkflowNavigationLink projectId={projectId} active={pathname === "/workflows" || pathname === `/projects/${encodeURIComponent(projectId ?? "")}/workflows`} />}
