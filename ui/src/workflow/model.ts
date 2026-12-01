@@ -524,15 +524,22 @@ export function migrateFixedRoutes(draft: WorkflowDraftInput): WorkflowDraftInpu
     const clean = stripLegacy(task);
     if (clean.kind !== "route" || !clean.route) { if (clean !== task) changed = true; return clean; }
     if (clean.route.on === "agent") {
-      // 新协议的分流：只留下判断标准与有效兜底，其余旧键（source/verdictIs/branches）摘掉；
-      // 没有旧键、产物齐、兜底有效时原样返回。
+      // 新协议的分流：只留下判断标准与有效兜底，其余旧键（source/verdictIs/branches）摘掉。
+      // 旧的兜底填的是命名分支 id：先按后续任务的分支标记折算成任务 id，再决定去留。
+      // 没有旧键、产物齐、兜底已经落在直连任务上时才原样返回。
+      const children = draft.tasks.filter((candidate) => candidate.dependsOn.includes(clean.id));
+      const fallback = clean.route.defaultBranch;
+      const fallbackTask = !fallback
+        ? undefined
+        : children.find((candidate) => candidate.id === fallback)
+          ?? children.find((candidate) => (candidate as WorkflowTask & { routeBranch?: string }).routeBranch === fallback);
+      const defaultSettled = !fallback || fallbackTask?.id === fallback;
       const extraKeys = Object.keys(clean.route).filter((key) => !["on", "criteria", "defaultBranch"].includes(key));
-      const defaultValid = !clean.route.defaultBranch || draft.tasks.some((candidate) => candidate.dependsOn.includes(clean.id) && candidate.id === clean.route!.defaultBranch);
       const outputsOk = clean.outputs.length === 1 && clean.outputs[0] === routeDecisionPath(clean.id);
-      if (!extraKeys.length && defaultValid && outputsOk && clean === task) return task;
+      if (!extraKeys.length && defaultSettled && outputsOk && clean === task) return task;
       changed = true;
       const route: WorkflowRoute = { on: "agent", criteria: clean.route.criteria ?? "" };
-      if (defaultValid && clean.route.defaultBranch) route.defaultBranch = clean.route.defaultBranch;
+      if (fallbackTask) route.defaultBranch = fallbackTask.id;
       return { ...clean, route, outputs: outputsOk ? clean.outputs : [routeDecisionPath(clean.id)] };
     }
     changed = true;

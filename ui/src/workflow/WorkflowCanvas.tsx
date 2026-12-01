@@ -595,7 +595,6 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onAdd
             : <p className="m-0 px-2 py-1.5 text-subtext">系统约束线，不可删除</p>}
         </div>;
       })()}
-      {!draft.tasks.length && <div className="pointer-events-none absolute inset-x-3 top-14 text-center text-sm text-subtext">从左侧把专家拖到画布上，加入第一个专家；也可以点上方「AI 排流程」，用一句话生成整条流程。</div>}
       {error && <div role="alert" className="absolute inset-x-3 bottom-3 rounded-md border border-accent-red bg-background px-3 py-2 text-sm text-accent-red">{error}</div>}
     </div>
     {hasInspector && <aside className="p-4 xl:min-h-0 xl:overflow-y-auto xl:border-s xl:border-border">

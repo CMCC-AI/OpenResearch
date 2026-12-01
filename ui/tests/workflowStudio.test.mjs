@@ -129,6 +129,30 @@ test("opening a draft turns legacy fixed-rule routes into agent-judged ones and 
   assert.equal(migrateFixedRoutes(blank), blank);
 });
 
+test("opening an old agent draft maps its branch fallback onto the option task", () => {
+  // 旧协议：兜底填的是命名分支 id「b2」，后续任务带分支标记。
+  const legacy = routedDraft();
+  const routeId = legacy.tasks.find((task) => task.kind === "route").id;
+  const archived = {
+    ...legacy,
+    tasks: legacy.tasks.map((task) => {
+      if (task.id === routeId) {
+        return { ...task, route: { ...task.route, defaultBranch: "b2", branches: [{ id: "b1", label: "成立" }, { id: "b2", label: "不成立" }] } };
+      }
+      return task.dependsOn.includes(routeId)
+        ? { ...task, routeBranch: task.id === "task-4" ? "b1" : "b2" }
+        : task;
+    }),
+  };
+  const converted = migrateFixedRoutes(archived);
+  const route = converted.tasks.find((task) => task.id === routeId);
+  // 兜底折算成挂着 b2 标记的任务，而不是随旧分支一起被丢掉。
+  assert.equal(route.route.defaultBranch, "task-5");
+  assert.ok(converted.tasks.every((task) => !("routeBranch" in task)));
+  // 已经折算过的草稿再次打开不再产生改动。
+  assert.equal(migrateFixedRoutes(converted), converted);
+});
+
 test("removing a node removes incoming and outgoing edges without changing other tasks", () => {
   const draft = createLiteratureDraft();
   const removed = removeWorkflowTask(draft, draft.tasks[1].id);

@@ -102,9 +102,10 @@ pub struct RouteSpec {
     /// 智能体判断的判断标准（自然语言）：由研究负责人撰写，进入计划哈希与确认范围。仅 on = "agent"。
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub criteria: String,
-    /// 旧版智能体判断的命名分支，已下线：读入时接受、不再写回，存一次就清掉。
-    /// 选项改为全部直连下游任务，固定规则仍用「成立 / 不成立」两条隐含分支。
-    #[serde(default, skip_serializing)]
+    /// 旧版智能体判断的命名分支，已下线：读入时接受、原样往返，不再参与判断。
+    /// 必须原样往返：`plan_scope` 由任务 spec 的序列化结果算哈希，丢掉旧字段会让
+    /// 升级前已批准的研究被判成「计划有变」而卡在确认门。新计划不会产生这个字段。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub branches: Vec<RouteBranch>,
 }
 /// 智能体判断的一条分支：画布连线上的名字。
@@ -116,8 +117,8 @@ pub struct RouteBranch {
     /// 画布与运行视图显示的分支名。
     pub label: String,
     /// 旧数据里每条分支的「什么时候走这里」说明，与判断标准重复，已下线：
-    /// 读入时接受、不再写回，存一次就清掉。
-    #[serde(default, skip_serializing)]
+    /// 读入时接受、原样往返（同上，保住旧计划的 `plan_scope` 哈希），新数据不再产生。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub when: String,
 }
 /// 一个分流节点最多有几条分支。
@@ -844,6 +845,25 @@ impl Study {
         let route = self.task(route_id)?.spec.route.clone().unwrap_or_default();
         let agent_judged = route.is_agent_judged();
         let plan = self.plan()?;
+        // 旧计划里判断记录与兜底填的是命名分支 id：折算成直连下游任务 id，
+        // 升级前批准的计划也按任务推进；新计划里两者本来就相同。任务 id 先认，
+        // 免得某个旧分支 id 恰好同名时把选中的任务换成另一个。
+        let branch = if agent_judged
+            && !plan.tasks.iter().any(|candidate| {
+                candidate.spec.id == branch
+                    && candidate.spec.depends_on.iter().any(|dep| dep == route_id)
+            }) {
+            plan.tasks
+                .iter()
+                .find(|candidate| {
+                    candidate.spec.route_branch == branch
+                        && candidate.spec.depends_on.iter().any(|dep| dep == route_id)
+                })
+                .map(|candidate| candidate.spec.id.clone())
+                .unwrap_or_else(|| branch.to_string())
+        } else {
+            branch.to_string()
+        };
         // 显示名：智能体判断用选中的下游任务名；固定规则用分支名。
         let label = if agent_judged {
             plan.tasks
@@ -900,7 +920,7 @@ impl Study {
                 } else {
                     "matched".into()
                 },
-                branch: branch.into(),
+                branch,
                 basis,
                 decided_at: now_ms(),
             });
@@ -1016,7 +1036,7 @@ impl Study {
                     let task = self.task_mut(task_id)?;
                     task.state = "failed".into();
                     task.summary = Some(format!(
-                        "{basis}。可 `orx research retry {task_id}` 重新判断，或修订计划指定「判断不了时走哪条」。"
+                        "{basis}。可 `orx research retry {task_id}` 重新判断，或修订计划指定「判断不了时怎么办」。"
                     ));
                 } else {
                     self.apply_route_decision(task_id, &route.default_branch, basis, true)?;
@@ -1592,11 +1612,13 @@ pub fn validate_route_rules(tasks: &[TaskSpec]) -> Result<()> {
                     return Err(anyhow!("分流节点 {} 缺少分流条件", task.id));
                 };
                 let branches = route.effective_branches();
-                // 「判断不了时」的去向：智能体判断是一个直连下游任务，固定规则是一条分支。
+                // 「判断不了时」的去向：智能体判断是一个直连下游任务（旧计划填的是命名分支 id，
+                // 只要那个分支挂着直连下游任务，就仍折算得到任务），固定规则是一条分支。
                 let default_ok = if route.is_agent_judged() {
                     tasks.iter().any(|candidate| {
                         candidate.depends_on.iter().any(|dep| dep == &task.id)
-                            && candidate.id == route.default_branch
+                            && (candidate.id == route.default_branch
+                                || candidate.route_branch == route.default_branch)
                     })
                 } else {
                     branches

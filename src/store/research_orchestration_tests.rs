@@ -1217,6 +1217,15 @@ fn agent_route_plans_fail_validation_on_bad_shapes() {
     let mut good_fallback = judged_plan("");
     route_of(&mut good_fallback).default_branch = "ask".into();
     assert!(validate_plan(&good_fallback, "team").is_ok());
+    // 旧计划的兜底填的是命名分支 id：折算得到直连下游任务就仍可保存，旧计划修订不用先改这里。
+    let mut legacy_fallback = judged_plan("more");
+    route_of(&mut legacy_fallback).branches = vec![crate::store::research::RouteBranch {
+        id: "more".into(),
+        label: "扩检索".into(),
+        when: String::new(),
+    }];
+    legacy_fallback.tasks[4].route_branch = "more".into();
+    assert!(validate_plan(&legacy_fallback, "team").is_ok());
 
     let mut foreign_input = judged_plan("");
     foreign_input.tasks[2].inputs = vec!["strategy.md".into()];
@@ -1246,15 +1255,16 @@ fn agent_route_fields_serialize_in_camel_case_and_legacy_stays_untouched() {
     assert!(value["route"].get("branches").is_none());
     assert_eq!(value["outputs"][0], "routes/fork.decision.json");
 
-    // 旧存档里带 branches 的计划仍能读出，重新保存时丢掉。
-    let archived: TaskSpec = serde_json::from_str(
-        r#"{"id":"fork","role":"","brief":"分流","dependsOn":[],"outputs":["routes/fork.decision.json"],
+    // 旧存档里带 branches 的计划原样往返：plan_scope 由任务 spec 的序列化结果算哈希，
+    // 丢掉旧字段会让升级前已批准的研究被判成「计划有变」，所以旧分支只是不再参与判断。
+    let archived_json = r#"{"id":"fork","role":"","brief":"分流","dependsOn":[],"outputs":["routes/fork.decision.json"],
             "kind":"route","route":{"on":"agent","criteria":"看","defaultBranch":"deep",
-            "branches":[{"id":"deep","label":"精读","when":"命中量足够"}]}}"#,
-    )
-    .unwrap();
-    let archived = serde_json::to_value(&archived).unwrap();
-    assert!(archived["route"].get("branches").is_none());
+            "branches":[{"id":"deep","label":"精读","when":"命中量足够"}]}}"#;
+    let archived: TaskSpec = serde_json::from_str(archived_json).unwrap();
+    assert_eq!(
+        serde_json::to_value(&archived).unwrap(),
+        serde_json::from_str::<serde_json::Value>(archived_json).unwrap()
+    );
 
     // 旧的固定规则分流与旧判定记录：不出现新键，读出时新字段为空。
     let legacy = serde_json::to_value(route_plan().tasks.remove(2)).unwrap();
@@ -1447,6 +1457,90 @@ fn judged_route_waits_or_falls_back_when_the_agent_cannot_decide() {
     assert_eq!(saved.task("deep").unwrap().state, "skipped");
     assert_eq!(saved.task("widen").unwrap().state, "skipped");
     assert!(saved.ready("ask").is_ok());
+}
+
+#[test]
+fn legacy_named_branch_records_and_fallbacks_map_onto_the_option_tasks() {
+    // 升级前派发的判断记录填的是分支 id「more」：验收时折算成直连下游任务 widen。
+    let (_dir, store, study) = setup();
+    run_legacy_judged_plan(&store, &study, "");
+    write_decision(&store, &study, "fork", "more", "命中量只有 3 篇。");
+    store
+        .research_auto_finish(&study.id, "fork", "判断完成".into())
+        .unwrap();
+    let saved = store.research_study(&study.id).unwrap();
+    assert_eq!(
+        saved
+            .task("fork")
+            .unwrap()
+            .route_decision
+            .as_ref()
+            .unwrap()
+            .branch,
+        "widen"
+    );
+    assert_eq!(saved.task("deep").unwrap().state, "skipped");
+    assert_eq!(saved.task("ask").unwrap().state, "skipped");
+    assert_eq!(saved.task("widen").unwrap().state, "pending");
+
+    // 旧计划的「判断不了时怎么办」也填分支 id：兜底同样落到对应任务，
+    // 而不是因为对不上任何任务 id 把三个选项全跳过。
+    let (_dir2, store2, study2) = setup();
+    run_legacy_judged_plan(&store2, &study2, "more");
+    store2
+        .research_finish(&study2.id, "fork", false, "判断会话异常退出".into())
+        .unwrap();
+    let saved = store2.research_study(&study2.id).unwrap();
+    let fork = saved.task("fork").unwrap();
+    assert_eq!(fork.state, "completed");
+    let decision = fork.route_decision.as_ref().unwrap();
+    assert_eq!(decision.outcome, "fallback");
+    assert_eq!(decision.branch, "widen");
+    assert_eq!(saved.task("deep").unwrap().state, "skipped");
+    assert_eq!(saved.task("ask").unwrap().state, "skipped");
+    assert_eq!(saved.task("widen").unwrap().state, "pending");
+}
+
+/// 升级前形状的计划：分支显式命名，后续任务带 route_branch 标记，兜底也填分支 id。
+fn legacy_judged_plan(default_branch: &str) -> PlanInput {
+    let mut plan = judged_plan(default_branch);
+    plan.tasks[2].route.as_mut().unwrap().branches = vec![
+        crate::store::research::RouteBranch {
+            id: "keep".into(),
+            label: "精读".into(),
+            when: "命中量足够".into(),
+        },
+        crate::store::research::RouteBranch {
+            id: "more".into(),
+            label: "扩检索".into(),
+            when: String::new(),
+        },
+        crate::store::research::RouteBranch {
+            id: "human".into(),
+            label: "人工确认".into(),
+            when: String::new(),
+        },
+    ];
+    plan.tasks[3].route_branch = "keep".into();
+    plan.tasks[4].route_branch = "more".into();
+    plan.tasks[5].route_branch = "human".into();
+    plan
+}
+
+/// 跑升级前形状的计划到判断这一步：与 `run_judged_plan` 相同，只是计划带着旧的分支标签。
+fn run_legacy_judged_plan(store: &Store, study: &Study, default_branch: &str) {
+    store
+        .research_set_plan(&study.id, legacy_judged_plan(default_branch))
+        .unwrap();
+    approve(store, study, "G1");
+    bind(store, study, "strategy", "s0");
+    finish(store, study, "strategy");
+    bind(store, study, "papers", "s1");
+    finish(store, study, "papers");
+    let dispatched =
+        crate::commands::research_dispatch::auto_dispatch_sync(store, &study.id).unwrap();
+    assert_eq!(dispatched.len(), 1, "只应派发判断会话");
+    assert_eq!(dispatched[0].0, "fork");
 }
 
 #[test]
