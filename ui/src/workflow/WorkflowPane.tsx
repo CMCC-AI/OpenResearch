@@ -8,17 +8,13 @@ import { ArrowDown, Diamond, Workflow as WorkflowIcon } from "lucide-react";
 import { appHref } from "../appBasePath";
 import { getResearchStudy, getWorkflow, listWorkflowAgents } from "../api";
 import { workspaceKey } from "../queries/client";
-import { researchPackageUrl, researchProgress, researchRouteBranches, researchTaskStatus, type ResearchTask, type WorkflowState } from "../research";
+import { researchPackageUrl, researchProgress, researchTaskStatus, type ResearchTask, type WorkflowState } from "../research";
 import { Button } from "../components/ui";
 import { TaskDetails } from "../components/ResearchWorkflow";
 import { buildWorkflowGraph, systemNodeForStudy, systemNodeIds } from "./graph";
 import { routeConditionText } from "./canvasText";
 import { WorkflowOverview, type WorkflowOverviewEdge, type WorkflowOverviewHandle, type WorkflowOverviewNode } from "./WorkflowOverview";
 import "../components/ResearchTeamDag.css";
-
-// 连线上的分支名最多露出这几个字，完整内容在节点详情里。
-const EDGE_LABEL_LIMIT = 10;
-const clipLabel = (text: string) => (text.length > EDGE_LABEL_LIMIT ? `${text.slice(0, EDGE_LABEL_LIMIT - 1)}…` : text);
 
 function EmptyHint({ text }: { text: string }) {
   return <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center"><WorkflowIcon size={20} className="shrink-0 text-subtext" /><p className="m-0 max-w-64 text-sm leading-5 text-subtext">{text}</p></div>;
@@ -88,8 +84,10 @@ export function WorkflowPane({ sessionId, onOpenSession, onOpenStudio }: {
         // 专家任务用专家名当标题、任务简报当说明；其余节点没有短名字，标题退回任务说明，第二行说明它是干什么的。
         if (task.kind === "route") {
           const title = task.brief || "条件分流";
+          const options = tasks.filter((candidate) => candidate.dependsOn.includes(task.id));
+          const names = options.map((candidate) => candidate.brief.trim() || candidate.id).join(" / ");
           return [
-            { id: task.id, kind: "route", title, hint: `分支 · ${researchRouteBranches(task).map((branch) => branch.label).join(" / ") || "等待定义"}`, state: status.state, detail: `${title} · ${routeConditionText(definitionOf(task))} · ${status.label}` },
+            { id: task.id, kind: "route", title, hint: `选项 · ${names || "还没连下游任务"}`, state: status.state, detail: `${title} · ${routeConditionText(definitionOf(task))} · ${status.label}` },
             ...(checkpoint ? [checkpoint] : []),
           ];
         }
@@ -120,10 +118,8 @@ export function WorkflowPane({ sessionId, onOpenSession, onOpenStudio }: {
       return {
         source: edge.source,
         target: edge.target,
-        label: edge.branch ? clipLabel(edge.branchLabel ?? edge.branch) : undefined,
         active: target === "running" || target === "blocked" || (source === "completed" && target === "completed"),
         animated: target === "running",
-        muted: Boolean(edge.branch) && !edge.branchPrimary,
       };
     });
   }, [graph, study, tasks]);

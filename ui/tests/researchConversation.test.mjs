@@ -96,7 +96,7 @@ test("a long route basis wraps under the title instead of crowding the row heade
   const html = app.render(study);
   // 状态位（宽屏在右、窄屏在标题下）只放「走了哪条分支」；长依据不挤进行首，另起一行、允许换行。
   const statusSlots = [...html.matchAll(/<span[^>]*role="status"[^>]*>([^<]*)<\/span>/g)].map(match => match[1]);
-  assert.deepEqual(statusSlots.filter(text => text.includes("配对设计")), ["已走「配对设计」分支", "已走「配对设计」分支"]);
+  assert.deepEqual(statusSlots.filter(text => text.includes("配对设计")), ["已继续「配对设计」", "已继续「配对设计」"]);
   assert.ok(statusSlots.every(text => !text.includes("6008e3b04b4e")));
   assert.match(html, /<span class="[^"]*break-words[^"]*leading-relaxed[^"]*">依据 data\/selected-version\.json（sha256 前 12 位 6008e3b04b4e，已复核一致）：study_design\.type=paired_control，分组列可解析。<\/span>/);
 });

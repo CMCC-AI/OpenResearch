@@ -15,7 +15,7 @@ const validDraft = {
 function nodes(tree) { return React.isValidElement(tree) ? [tree, ...React.Children.toArray(tree.props.children).flatMap(nodes)] : []; }
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-function harness({ projectId, sessionId = null, nameSlot = null, savedDraft = null } = {}) {
+function harness({ projectId, sessionId = null, nameSlot = null, savedDraft = null, initialDraftId } = {}) {
   let cursor = 0;
   const slots = [], calls = [], exported = {}, effects = [];
   let hookOptions = null;
@@ -45,6 +45,7 @@ function harness({ projectId, sessionId = null, nameSlot = null, savedDraft = nu
     if (name === "../components/ui") return { Button: "Button", Spinner: "Spinner", showAlert: (...args) => calls.push(["alert", ...args]) };
     if (name === "./model") return model;
     if (name === "./AgentLibrary") return { AgentLibrary: "AgentLibrary" };
+    if (name === "./AgentPicker") return { AgentPicker: "AgentPicker" };
     if (name === "./AiWorkflowPrompt") return { AiWorkflowPrompt: "AiWorkflowPrompt" };
     if (name === "./SkillsLibrary") return { SkillsLibrary: "SkillsLibrary" };
     if (name === "./McpLibrary") return { McpLibrary: "McpLibrary" };
@@ -88,7 +89,7 @@ function harness({ projectId, sessionId = null, nameSlot = null, savedDraft = nu
   }, exported);
   // 工作流库是字符串桩：手动触发 onEdit 进入编辑器。渲染始终从
   // WorkflowStudio 进入再调起内层组件，保证 hook 槽位顺序与 React 一致。
-  const studioProps = { projectId, sessionId, onOpenSession: (...args) => calls.push(["open", ...args]), onOpenChats: () => calls.push(["chats"]) };
+  const studioProps = { projectId, sessionId, initialDraftId, onOpenSession: (...args) => calls.push(["open", ...args]), onOpenChats: () => calls.push(["chats"]) };
   const render = () => {
     cursor = 0;
     effects.length = 0;
@@ -278,12 +279,13 @@ test("opening a saved flow converts legacy fixed-rule routes, keeps hand-drawn g
     legacy = model.addRouteTask(legacy);
     const routeId = legacy.tasks.at(-1).id;
     legacy = model.connectWorkflowTasks(legacy, "task-1", routeId);
-    legacy = model.switchRouteMode(legacy, routeId, "verdict");
+    // 存档里还是旧的固定规则分流：读上游结论。
+    legacy = { ...legacy, tasks: legacy.tasks.map((task) => task.id === routeId ? { ...task, route: { on: "verdict", source: "task-1/result.md", verdictIs: "blocked" } } : task) };
     const link = { source: ":system:G1", target: "task-1" };
     legacy = { ...legacy, positions: { ...legacy.positions, ":system:G1": { x: 0, y: -200 } }, systemLinks: [link] };
     const saved = { ...legacy, id: "wf9", projectId: "", createdAt: 1, updatedAt: 1 };
-    const h = harness({ savedDraft: saved });
-    h.openEditor("wf9");
+    // 直接以 initialDraftId 进入编辑器：draftId 同步 effect 会把 onEdit 的导航回退掉。
+    const h = harness({ savedDraft: saved, initialDraftId: "wf9" });
     h.render();
     assert.deepEqual(h.calls, [], "渲染本身不触发保存");
     h.runEffects();
@@ -292,7 +294,7 @@ test("opening a saved flow converts legacy fixed-rule routes, keeps hand-drawn g
     const draft = canvasDraft(h.render);
     const route = draft.tasks.find((task) => task.id === routeId);
     assert.equal(route.route.on, "agent");
-    assert.deepEqual(route.route.branches.map((branch) => branch.label), ["成立", "不成立"]);
+    assert.deepEqual(route.route, { on: "agent", criteria: "" });
     // 手动连线随草稿回读，不丢。
     assert.deepEqual(draft.systemLinks, [link]);
     // 没有旧分流的已保存流程打开时不算编辑。

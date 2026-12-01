@@ -294,7 +294,7 @@ test("skipped tasks and route decisions read as plain-language statuses", () => 
   const skipped = { ...task("fix", "as-research-synthesizer", [], "skipped") };
   const status = researchTaskStatus(study([skipped]), skipped);
   assert.equal(status.state, "optional");
-  assert.equal(status.label, "已跳过 · 分流未走此分支");
+  assert.equal(status.label, "已跳过 · 分流未选中此任务");
   const routed = { ...task("brancher", "", ["design"], "completed"), kind: "route", routeDecision: { outcome: "matched", basis: "上游结论为 blocked", decidedAt: 1 } };
   const routedStatus = researchTaskStatus(study([routed]), routed);
   assert.equal(routedStatus.state, "completed");
@@ -309,29 +309,34 @@ test("skipped tasks and route decisions read as plain-language statuses", () => 
 
 test("agent-judged routes read as plain-language statuses", async () => {
   const { researchRouteChoice } = await import("../src/research.ts");
-  const route = { ...task("fork", "", ["papers"], "running"), kind: "route", route: { on: "agent", criteria: "看命中量", branches: [{ id: "deep", label: "精读" }, { id: "widen", label: "扩检索" }] } };
-  assert.equal(researchTaskStatus(study([route]), route).label, "流程管控智能体判断中");
+  const route = { ...task("fork", "", ["papers"], "running"), kind: "route", route: { on: "agent", criteria: "看命中量" } };
+  const widen = task("widen", "as-research-synthesizer", ["fork"]);
+  const deep = task("deep", "as-research-synthesizer", ["fork"]);
+  assert.equal(researchTaskStatus(study([route, widen, deep]), route).label, "流程管控智能体判断中");
   const chosen = { ...route, state: "completed", routeDecision: { outcome: "matched", branch: "widen", basis: "命中量只有 3 篇", decidedAt: 1 } };
-  const status = researchTaskStatus(study([chosen]), chosen);
+  const status = researchTaskStatus(study([chosen, widen, deep]), chosen);
   assert.equal(status.state, "completed");
-  assert.equal(status.label, "已走「扩检索」分支 · 命中量只有 3 篇");
-  // 完整文案不变；清单行的状态位只放「走了哪条分支」，判定依据另起一行换行。
-  assert.equal(status.headline, "已走「扩检索」分支");
+  assert.equal(status.label, "已继续「widen」 · 命中量只有 3 篇");
+  // 完整文案不变；清单行的状态位只放「继续了哪个任务」，判定依据另起一行换行。
+  assert.equal(status.headline, "已继续「widen」");
   assert.equal(status.detail, "命中量只有 3 篇");
-  // 判不了又约定了去向：按约定走，并说明原因。
+  // 判不了又约定了去向：按约定继续，并说明原因。
   const fallback = { ...chosen, route: { ...chosen.route, defaultBranch: "deep" }, routeDecision: { outcome: "fallback", branch: "deep", basis: "流程管控智能体按判断标准无法判断：材料不足", decidedAt: 1 } };
-  const fallbackStatus = researchTaskStatus(study([fallback]), fallback);
+  const fallbackStatus = researchTaskStatus(study([fallback, widen, deep]), fallback);
   assert.equal(fallbackStatus.state, "completed");
-  assert.match(fallbackStatus.label, /^没能判断，按约定走「精读」.*材料不足$/);
-  assert.equal(fallbackStatus.headline, "没能判断，按约定走「精读」");
+  assert.match(fallbackStatus.label, /^没能判断，按约定继续「deep」.*材料不足$/);
+  assert.equal(fallbackStatus.headline, "没能判断，按约定继续「deep」");
   assert.equal(fallbackStatus.detail, "流程管控智能体按判断标准无法判断：材料不足");
   // 判不了又没约定去向：停下来等人。
   const failed = { ...route, state: "failed" };
-  assert.equal(researchTaskStatus(study([failed]), failed).label, "没能完成判断 · 等你处理");
-  // 旧的判定记录没有 branch：按 outcome 推断，文案不变。
+  assert.equal(researchTaskStatus(study([failed, widen, deep]), failed).label, "没能完成判断 · 等你处理");
+  // 旧计划的判定记录填的是分支 id：退回分支名显示。
+  const legacyRouted = { ...task("fork", "", ["papers"], "completed"), kind: "route", route: { on: "agent", criteria: "看命中量", branches: [{ id: "deep", label: "精读" }, { id: "widen", label: "扩检索" }] }, routeDecision: { outcome: "matched", branch: "widen", basis: "命中量只有 3 篇", decidedAt: 1 } };
+  assert.match(researchTaskStatus(study([legacyRouted]), legacyRouted).label, /已继续「扩检索」/);
+  // 更旧的判定记录没有 branch：按 outcome 推断，文案不变。
   const legacy = { ...task("brancher", "", [], "completed"), kind: "route", routeDecision: { outcome: "unmatched", basis: "上游结论为 pass", decidedAt: 1 } };
   assert.equal(researchRouteChoice(legacy), "else");
-  assert.match(researchTaskStatus(study([legacy]), legacy).label, /^已走「不成立」分支/);
+  assert.match(researchTaskStatus(study([legacy]), legacy).label, /^已继续「不成立」/);
   assert.equal(researchRouteChoice({ ...legacy, routeDecision: null }), null);
 });
 

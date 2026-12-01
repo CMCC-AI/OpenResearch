@@ -1,5 +1,5 @@
 import { currentDecisions, type ResearchStudy, type WorkflowState } from "../research.ts";
-import { APPROVAL_GATE_PREFIX, approvalGateId, DELIVERY_GATE_ID, SCOPE_GATE_ID, routeBranches, type FlowPoint, type WorkflowSystemLink, type WorkflowTask } from "./model.ts";
+import { APPROVAL_GATE_PREFIX, approvalGateId, DELIVERY_GATE_ID, SCOPE_GATE_ID, type FlowPoint, type WorkflowSystemLink, type WorkflowTask } from "./model.ts";
 
 // 冒号不属于合法任务 ID；展示节点沿用 positions 保存，不进入 tasks 或批准范围。
 export const systemNodeIds = { input: ":system:input", scope: SCOPE_GATE_ID, delivery: DELIVERY_GATE_ID, output: ":system:output" };
@@ -25,11 +25,6 @@ export interface WorkflowGraphEdge {
   dependency?: { source: string; target: string };
   /** 研究负责人手动连出的系统环节连线（G1/检查点 → 任务、任务 → G4/检查点）：可删可改接，只表达画布上的先后。 */
   systemLink?: WorkflowSystemLink;
-  /** 分流节点连出的线携带分支 id 与分支名，画布据此标注连线。 */
-  branch?: string;
-  branchLabel?: string;
-  /** 是不是分流节点的第一条分支：非首选分支的连线标签用次要颜色。 */
-  branchPrimary?: boolean;
 }
 
 /** 三个固定系统节点的说明集中在这里：画布渲染共用这份说明，避免两处文案漂移。 */
@@ -84,19 +79,12 @@ export function buildWorkflowGraph(tasks: WorkflowTask[], positions: Record<stri
 
   const edges: WorkflowGraphEdge[] = [];
   function edge(source: string, target: string, dependency?: WorkflowGraphEdge["dependency"], systemLink?: WorkflowSystemLink) {
-    const sourceTask = byId.get(source);
-    const targetTask = byId.get(target);
-    const branch = sourceTask?.kind === "route" && targetTask?.routeBranch ? targetTask.routeBranch : undefined;
-    const order = branch && sourceTask ? routeBranches(sourceTask).findIndex((entry) => entry.id === branch) : -1;
     edges.push({
       id: dependency ? `${dependency.source}->${dependency.target}` : `:system:${source}->${target}`,
       source,
       target,
       dependency,
       systemLink,
-      branch,
-      branchLabel: branch && sourceTask && order >= 0 ? routeBranches(sourceTask)[order].label : undefined,
-      branchPrimary: order === 0,
     });
   }
   const byId = new Map(tasks.map((task) => [task.id, task]));

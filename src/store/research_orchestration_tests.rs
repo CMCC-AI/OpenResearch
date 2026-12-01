@@ -628,7 +628,7 @@ fn route_falls_back_when_verdict_source_is_skipped() {
         .research_update(&study.id, |s| {
             let task = s.task_mut("design")?;
             task.state = TASK_SKIPPED.into();
-            task.summary = Some("上游分流未走此分支，任务已跳过。".into());
+            task.summary = Some("上游分流未选中，任务已跳过。".into());
             s.resolve_routes()?;
             Ok(())
         })
@@ -1104,7 +1104,7 @@ fn human_reopen_is_blocked_after_delivery_approval() {
 
 const JUDGE_CRITERIA: &str = "命中量足够且都是近五年论文走精读；命中量不足走扩检索；材料类型不对走人工确认";
 
-/// 智能体判断的分流：三条命名分支，判断记录是它声明的唯一产物，读直接前置的产物。
+/// 智能体判断的分流：选项是三个直连下游任务，判断记录是它声明的唯一产物，读直接前置的产物。
 fn judged_route(id: &str, deps: &[&str], default_branch: &str) -> TaskSpec {
     let mut task = spec(id, "as-research-synthesizer", deps);
     task.role = String::new();
@@ -1115,23 +1115,6 @@ fn judged_route(id: &str, deps: &[&str], default_branch: &str) -> TaskSpec {
     task.route = Some(RouteSpec {
         on: "agent".into(),
         criteria: JUDGE_CRITERIA.into(),
-        branches: vec![
-            crate::store::research::RouteBranch {
-                id: "deep".into(),
-                label: "精读".into(),
-                when: "命中量足够".into(),
-            },
-            crate::store::research::RouteBranch {
-                id: "widen".into(),
-                label: "扩检索".into(),
-                when: "命中量不足".into(),
-            },
-            crate::store::research::RouteBranch {
-                id: "ask".into(),
-                label: "人工确认".into(),
-                when: String::new(),
-            },
-        ],
         default_branch: default_branch.into(),
         ..Default::default()
     });
@@ -1146,9 +1129,9 @@ fn judged_plan(default_branch: &str) -> PlanInput {
             spec("strategy", "as-literature-strategist", &[]),
             spec("papers", "as-literature-researcher", &["strategy"]),
             judged_route("fork", &["papers"], default_branch),
-            branch_spec("deep", "as-research-synthesizer", &["fork"], "deep"),
-            branch_spec("widen", "as-outline-architect", &["fork"], "widen"),
-            branch_spec("ask", "as-paper-evidence-analyst", &["fork"], "ask"),
+            spec("deep", "as-research-synthesizer", &["fork"]),
+            spec("widen", "as-outline-architect", &["fork"]),
+            spec("ask", "as-paper-evidence-analyst", &["fork"]),
             spec("review", "as-independent-reviewer", &["deep", "widen", "ask"]),
             spec("audit", "as-quality-citation-auditor", &["review"]),
         ],
@@ -1195,27 +1178,29 @@ fn agent_route_plans_fail_validation_on_bad_shapes() {
     route_of(&mut missing).criteria = "  ".into();
     assert!(validate_plan(&missing, "team").is_err());
 
+    // 选项少于两个：摘掉一个下游任务。
     let mut single = judged_plan("");
-    route_of(&mut single).branches.truncate(1);
+    single.tasks.retain(|task| task.id != "ask");
     assert!(validate_plan(&single, "team").is_err());
 
-    let mut duplicate = judged_plan("");
-    route_of(&mut duplicate).branches[1].id = "deep".into();
-    assert!(validate_plan(&duplicate, "team").is_err());
-
+    // 选项超过六个。
     let mut many = judged_plan("");
-    route_of(&mut many).branches = (0..7)
-        .map(|index| crate::store::research::RouteBranch {
-            id: format!("b{index}"),
-            label: format!("分支 {index}"),
-            when: String::new(),
-        })
-        .collect();
+    for index in 0..5 {
+        many.tasks.insert(
+            3,
+            spec(&format!("extra-{index}"), "as-research-synthesizer", &["fork"]),
+        );
+    }
     assert!(validate_plan(&many, "team").is_err());
 
-    let mut unnamed = judged_plan("");
-    route_of(&mut unnamed).branches[1].label = " ".into();
-    assert!(validate_plan(&unnamed, "team").is_err());
+    // 旧协议的分支列表不再参与校验：带着也能通过，保存时丢弃。
+    let mut legacy = judged_plan("");
+    route_of(&mut legacy).branches = vec![crate::store::research::RouteBranch {
+        id: "deep".into(),
+        label: "精读".into(),
+        when: String::new(),
+    }];
+    assert!(validate_plan(&legacy, "team").is_ok());
 
     let mut no_output = judged_plan("");
     no_output.tasks[2].outputs = Vec::new();
@@ -1224,18 +1209,14 @@ fn agent_route_plans_fail_validation_on_bad_shapes() {
     other_output.tasks[2].outputs = vec!["fork/decision.md".into()];
     assert!(validate_plan(&other_output, "team").is_err());
 
+    // 兜底去向必须是直连下游任务之一。
     let mut stray_fallback = judged_plan("then");
     assert!(validate_plan(&stray_fallback, "team").is_err());
     route_of(&mut stray_fallback).default_branch = "nope".into();
     assert!(validate_plan(&stray_fallback, "team").is_err());
-
-    let mut unknown_branch = judged_plan("");
-    unknown_branch.tasks[3].route_branch = "nope".into();
-    assert!(validate_plan(&unknown_branch, "team").is_err());
-
-    let mut empty_branch = judged_plan("");
-    empty_branch.tasks.remove(5);
-    assert!(validate_plan(&empty_branch, "team").is_err());
+    let mut good_fallback = judged_plan("");
+    route_of(&mut good_fallback).default_branch = "ask".into();
+    assert!(validate_plan(&good_fallback, "team").is_ok());
 
     let mut foreign_input = judged_plan("");
     foreign_input.tasks[2].inputs = vec!["strategy.md".into()];
@@ -1243,14 +1224,12 @@ fn agent_route_plans_fail_validation_on_bad_shapes() {
 
     // 固定规则只有「成立 / 不成立」两条，不能带判断标准或分支列表。
     let mut legacy_with_branches = route_plan();
-    legacy_with_branches.tasks[2].route.as_mut().unwrap().branches = judged_route(
-        "fork",
-        &["papers"],
-        "",
-    )
-    .route
-    .unwrap()
-    .branches;
+    legacy_with_branches.tasks[2].route.as_mut().unwrap().branches =
+        vec![crate::store::research::RouteBranch {
+            id: "deep".into(),
+            label: "精读".into(),
+            when: String::new(),
+        }];
     assert!(validate_plan(&legacy_with_branches, "team").is_err());
     let mut legacy_with_criteria = route_plan();
     legacy_with_criteria.tasks[2].route.as_mut().unwrap().criteria = "看结论".into();
@@ -1263,12 +1242,19 @@ fn agent_route_fields_serialize_in_camel_case_and_legacy_stays_untouched() {
     assert_eq!(value["route"]["on"], "agent");
     assert_eq!(value["route"]["criteria"], JUDGE_CRITERIA);
     assert_eq!(value["route"]["defaultBranch"], "ask");
-    assert_eq!(value["route"]["branches"][0]["id"], "deep");
-    assert_eq!(value["route"]["branches"][0]["label"], "精读");
-    assert_eq!(value["route"]["branches"][0]["when"], "命中量足够");
-    // 没写「什么时候走」的分支不输出 when 键。
-    assert!(value["route"]["branches"][2].get("when").is_none());
+    // 命名分支已下线：新数据不再输出 branches 键。
+    assert!(value["route"].get("branches").is_none());
     assert_eq!(value["outputs"][0], "routes/fork.decision.json");
+
+    // 旧存档里带 branches 的计划仍能读出，重新保存时丢掉。
+    let archived: TaskSpec = serde_json::from_str(
+        r#"{"id":"fork","role":"","brief":"分流","dependsOn":[],"outputs":["routes/fork.decision.json"],
+            "kind":"route","route":{"on":"agent","criteria":"看","defaultBranch":"deep",
+            "branches":[{"id":"deep","label":"精读","when":"命中量足够"}]}}"#,
+    )
+    .unwrap();
+    let archived = serde_json::to_value(&archived).unwrap();
+    assert!(archived["route"].get("branches").is_none());
 
     // 旧的固定规则分流与旧判定记录：不出现新键，读出时新字段为空。
     let legacy = serde_json::to_value(route_plan().tasks.remove(2)).unwrap();
@@ -1287,9 +1273,9 @@ fn agent_route_fields_serialize_in_camel_case_and_legacy_stays_untouched() {
 }
 
 #[test]
-fn route_decisions_outside_the_named_branches_are_rejected() {
-    let branches = judged_route("fork", &["papers"], "").route.unwrap().branches;
-    let ok = parse_route_decision("p", r#"{"branch":"deep","reason":"命中量足够"}"#.as_bytes(), &branches);
+fn route_decisions_outside_the_options_are_rejected() {
+    let options: Vec<String> = ["deep", "widen", "ask"].into_iter().map(str::to_string).collect();
+    let ok = parse_route_decision("p", r#"{"branch":"deep","reason":"命中量足够"}"#.as_bytes(), &options);
     assert_eq!(
         ok.unwrap(),
         RouteChoice {
@@ -1298,18 +1284,18 @@ fn route_decisions_outside_the_named_branches_are_rejected() {
         }
     );
     // branch 留空 = 按标准判断不了。
-    let undecided = parse_route_decision("p", r#"{"branch":"","reason":"材料不足"}"#.as_bytes(), &branches);
+    let undecided = parse_route_decision("p", r#"{"branch":"","reason":"材料不足"}"#.as_bytes(), &options);
     assert_eq!(undecided.unwrap().branch, None);
-    let outside = parse_route_decision("p", r#"{"branch":"nope","reason":"x"}"#.as_bytes(), &branches);
+    let outside = parse_route_decision("p", r#"{"branch":"nope","reason":"x"}"#.as_bytes(), &options);
     assert!(outside.unwrap_err().to_string().contains("只能是 deep / widen / ask"));
-    let blank = parse_route_decision("p", r#"{"branch":"deep","reason":"  "}"#.as_bytes(), &branches);
+    let blank = parse_route_decision("p", r#"{"branch":"deep","reason":"  "}"#.as_bytes(), &options);
     assert!(blank.is_err());
-    let extra = parse_route_decision("p", r#"{"branch":"deep","reason":"x","note":"y"}"#.as_bytes(), &branches);
+    let extra = parse_route_decision("p", r#"{"branch":"deep","reason":"x","note":"y"}"#.as_bytes(), &options);
     assert!(extra.is_err());
     let long = parse_route_decision(
         "p",
         format!(r#"{{"branch":"deep","reason":"{}"}}"#, "长".repeat(2001)).as_bytes(),
-        &branches,
+        &options,
     );
     assert!(long.is_err());
 }
@@ -1339,7 +1325,7 @@ fn judged_route_dispatches_a_flow_controller_and_follows_the_chosen_branch() {
         Some("default")
     );
 
-    // 提示词只交代标准、分支、材料和记录格式；会话身份是流程管控，不是独立专家。
+    // 提示词只交代标准、可选去向、材料和记录格式；会话身份是流程管控，不是独立专家。
     let prompt = crate::commands::research_dispatch::task_dispatch_prompt(
         &store,
         &saved,
@@ -1347,9 +1333,11 @@ fn judged_route_dispatches_a_flow_controller_and_follows_the_chosen_branch() {
     )
     .unwrap();
     assert!(prompt.contains(JUDGE_CRITERIA));
-    assert!(prompt.contains("deep「精读」：命中量足够"));
-    assert!(prompt.contains("widen「扩检索」：命中量不足"));
-    assert!(prompt.contains("ask「人工确认」"));
+    assert!(prompt.contains("可选去向（只能选其中一个，判断记录里填它的任务 id）"));
+    assert!(prompt.contains("- deep「produce deep」"));
+    assert!(prompt.contains("- widen「produce widen」"));
+    assert!(prompt.contains("- ask「produce ask」"));
+    assert!(!prompt.contains("可选分支"));
     assert!(prompt.contains("papers.md"));
     assert!(prompt.contains("routes/fork.decision.json"));
     // 登记命令收的是 {success, summary}，和判断记录不是一份文件：提示词必须讲清楚（实机上模型踩过）。
@@ -1380,7 +1368,7 @@ fn judged_route_dispatches_a_flow_controller_and_follows_the_chosen_branch() {
     assert_eq!(decision.basis, "命中量只有 3 篇");
     assert_eq!(
         fork.summary.as_deref(),
-        Some("分流判定：命中量只有 3 篇，走「扩检索」分支。")
+        Some("分流判定：命中量只有 3 篇，继续「produce widen」。")
     );
     assert_eq!(fork.artifacts[0].path, "routes/fork.decision.json");
     assert_eq!(saved.task("deep").unwrap().state, "skipped");

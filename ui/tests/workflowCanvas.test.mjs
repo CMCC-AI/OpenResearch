@@ -489,8 +489,8 @@ function judgedHarness() {
   return { h, routeId, control, input, button, polishButton, polish: h.polish, route: () => h.draft().tasks.find((task) => task.id === routeId) };
 }
 
-test("the agent-judged route inspector edits criteria, branch labels on children, reading list and fallback", () => {
-  const { h, control, input, route } = judgedHarness();
+test("the agent-judged route inspector edits criteria, reading list and fallback", () => {
+  const { h, control, route } = judgedHarness();
   assert.equal(route().route.on, "agent");
   // 判断标准原样写入分流定义。
   const criteria = control("判断标准");
@@ -499,27 +499,13 @@ test("the agent-judged route inspector edits criteria, branch labels on children
   assert.equal(route().route.criteria, "命中量不少于 10 篇");
   // 判断时要看：第一次连线时默认全选（专门的用例在后面）。
   assert.deepEqual(route().inputs, ["papers.md"]);
-  // 分支走向：写名字就接分支/起分支；同名的接到同一条，没人走的分支被清掉。
-  const widen = () => h.draft().tasks.find((task) => task.role === "agent-widen");
-  const deepBranch = input("deep走哪条分支");
-  assert.equal(deepBranch.props.value, "成立");
-  deepBranch.props.onChange({ target: { value: "精读" } });
-  assert.deepEqual(route().route.branches.map((branch) => branch.label), ["精读", "不成立"]);
-  const widenBranch = input("widen走哪条分支");
-  assert.equal(widenBranch.props.value, "不成立");
-  // 写成和 deep 同名：接到同一条分支，原来的「不成立」没人走随即被清掉。
-  widenBranch.props.onChange({ target: { value: "精读" } });
-  assert.deepEqual(route().route.branches.map((branch) => branch.label), ["精读"]);
-  assert.equal(widen().routeBranch, route().route.branches[0].id);
-  // 再写一个新名字：自动多一条分支。
-  input("widen走哪条分支").props.onChange({ target: { value: "扩检索" } });
-  assert.deepEqual(route().route.branches.map((branch) => branch.label), ["精读", "扩检索"]);
-  // 判断不了时怎么办：留空 = 停下来等我，否则走指定分支。
+  // 判断不了时怎么办：留空 = 停下来等我，否则直接继续所选下游任务。
+  const children = h.draft().tasks.filter((task) => task.dependsOn.includes(route().id)).map((task) => task.id);
   const fallback = control("判断不了时怎么办");
-  assert.deepEqual(fallback.props.children.flat().map((option) => option.props.value), ["", "b1", "b2"]);
+  assert.deepEqual(fallback.props.children.flat().map((option) => option.props.value), ["", ...children]);
   assert.equal(fallback.props.value, "");
-  fallback.props.onChange({ target: { value: "b2" } });
-  assert.equal(route().route.defaultBranch, "b2");
+  fallback.props.onChange({ target: { value: children[1] } });
+  assert.equal(route().route.defaultBranch, children[1]);
   control("判断不了时怎么办").props.onChange({ target: { value: "" } });
   assert.equal(route().route.defaultBranch, undefined);
 });
@@ -534,47 +520,45 @@ test("the judge's reading list defaults to every prerequisite output and can be 
   assert.deepEqual(route().inputs, ["papers.md"]);
 });
 
-test("the route inspector has no judgement mode and folds the secondary settings away by default", () => {
+test("the route inspector has no judgement mode, no branch editors and folds the secondary settings away by default", () => {
   const { h } = judgedHarness();
   const text = JSON.stringify(h.render());
-  // 判断方式不再是面板里的选项：分流统一由流程管控智能体判断；分支也不再单列，只在「分支走向」里起名。
+  // 判断方式不再是面板里的选项：分流统一由流程管控智能体判断；分支不再单列，选项就是连出去的线。
   assert.ok(!text.includes("判断方式") && !text.includes("固定规则") && !text.includes("读取哪个结论"));
-  assert.ok(!text.includes("加一条分支") && !text.includes("删除分支"));
-  assert.ok(text.includes("判断标准") && text.includes("分支走向"));
+  assert.ok(!text.includes("分支走向") && !text.includes("加一条分支") && !text.includes("删除分支"));
+  assert.ok(text.includes("判断标准") && text.includes("AI 润色"));
   const details = h.render().find((node) => node.type === "details");
   assert.ok(details, "次要设置应收进折叠区");
   assert.equal(details.props.open, undefined, "默认收起");
   const folded = JSON.stringify(elements(details).map((node) => node.props.children ?? ""));
   assert.ok(folded.includes("判断时要看") && folded.includes("判断不了时怎么办"));
-  // 分支走向留在折叠区外面。
-  assert.ok(!folded.includes("分支走向"));
 });
 
 test("AI polish sends the route's context, fills the criteria in place and reports a failure without touching it", async () => {
   const { h, route, polish, polishButton, control } = judgedHarness();
   assert.equal(typeof polishButton("AI 润色").props.onClick, "function");
-  polish.handler = async () => "命中量不少于 10 篇走「deep」；否则走「widen」";
+  polish.handler = async () => "命中量不少于 10 篇走「task-3」；否则走「task-4」";
   polishButton("AI 润色").props.onClick();
   // 请求期间按钮显示进行中，输入框和按钮一起锁住，免得结果盖住刚敲的字。
   assert.equal(polishButton("AI 正在润色…").props.disabled, true);
   assert.equal(control("判断标准").props.disabled, true);
   await settle();
-  assert.equal(route().route.criteria, "命中量不少于 10 篇走「deep」；否则走「widen」");
+  assert.equal(route().route.criteria, "命中量不少于 10 篇走「task-3」；否则走「task-4」");
   assert.equal(polishButton("AI 润色").props.disabled, false);
   assert.equal(control("判断标准").props.disabled, false);
-  // 请求带上界面语言、分流名、现有标准、分支和直接前置任务，模型据此润色或起草。
+  // 请求带上界面语言、分流名、现有标准、下游选项和直接前置任务，模型据此润色或起草。
   assert.deepEqual(polish.calls, [{
     locale: "zh-CN",
     name: "材料够不够精读",
     criteria: "看命中量",
-    branches: [{ label: "成立" }, { label: "不成立" }],
+    options: [{ id: "task-3", name: "deep" }, { id: "task-4", name: "widen" }],
     upstream: [{ name: "Reader", brief: "请完成“Reader”承担的科研任务，并记录使用的方法、证据和限制。", outputs: ["papers.md"] }],
   }]);
   // 失败：原位给出原因，判断标准保持原样。
   polish.handler = async () => { throw new Error("没有可用的对话引擎；请先在对话设置里登录一个引擎"); };
   polishButton("AI 润色").props.onClick();
   await settle();
-  assert.equal(route().route.criteria, "命中量不少于 10 篇走「deep」；否则走「widen」");
+  assert.equal(route().route.criteria, "命中量不少于 10 篇走「task-3」；否则走「task-4」");
   assert.ok(h.render().some((node) => node.props.role === "alert" && node.props.children === "没有可用的对话引擎；请先在对话设置里登录一个引擎"));
   assert.equal(polishButton("AI 润色").props.disabled, false);
 });
@@ -623,20 +607,17 @@ test("the node library and the agent card use the research team's expert avatars
   assert.equal(h.flow().nodes.find((node) => node.id === "task-2").data.avatar, soloAvatar);
 });
 
-test("the route card and its edges show every named branch", () => {
-  const { h, routeId, input } = judgedHarness();
-  input("deep走哪条分支").props.onChange({ target: { value: "精读" } });
+test("the route card states the judge and criteria; edges carry no branch labels", () => {
+  const { h, routeId } = judgedHarness();
   const card = h.flow().nodes.find((node) => node.id === routeId);
   assert.equal(card.data.agent, true);
-  assert.deepEqual(card.data.branches, [{ label: "精读", targets: "deep" }, { label: "不成立", targets: "widen" }]);
+  assert.equal(card.data.branches, undefined);
   assert.match(card.data.condition, /流程管控智能体按标准判断：看命中量/);
   const edges = h.flow().edges.filter((edge) => edge.source === routeId);
-  assert.deepEqual(edges.map((edge) => edge.label), ["精读", "不成立"]);
-  // 连线统一实线，分支只靠标签区分：非首选分支的文字用次要颜色。
+  assert.deepEqual(edges.map((edge) => edge.label), [undefined, undefined]);
+  // 连线统一实线、不带标签：选项就是连线指向的任务本身。
   assert.equal(edges[0].style, undefined);
   assert.equal(edges[1].style, undefined);
-  assert.equal(edges[0].labelStyle.fill, "var(--color-text)");
-  assert.equal(edges[1].labelStyle.fill, "var(--color-subtext)");
 });
 
 test("a fresh canvas fits the whole flow into view but never shrinks nodes below a readable size", () => {

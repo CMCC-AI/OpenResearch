@@ -25,9 +25,9 @@ const fixture = () => {
   const task = (id, extra) => ({ id, role: "expert", brief: `简报 ${id}`, dependsOn: [], outputs: [`${id}.md`], state: "pending", sessionId: null, summary: null, artifacts: [], runIds: [], ...extra });
   const tasks = [
     task("search", { brief: "制定检索策略", requiresApproval: true, state: "completed", agent: agent("strategist", "文献策略师") }),
-    task("route", { kind: "route", role: "router", brief: "是否达标", dependsOn: ["search"], state: "completed", route: { on: "agent", criteria: "证据的方法和样本都达标", branches: [{ id: "yes", label: "达标" }, { id: "no", label: "不达标" }] } }),
-    task("yes", { dependsOn: ["route"], routeBranch: "yes", state: "running", agent: agent("writer", "证据写作专家") }),
-    task("no", { dependsOn: ["route"], routeBranch: "no", state: "skipped" }),
+    task("route", { kind: "route", role: "router", brief: "是否达标", dependsOn: ["search"], state: "completed", route: { on: "agent", criteria: "证据的方法和样本都达标" } }),
+    task("yes", { dependsOn: ["route"], state: "running", agent: agent("writer", "证据写作专家") }),
+    task("no", { dependsOn: ["route"], state: "skipped" }),
     task("human", { kind: "human", role: "human", brief: "补充样本信息", dependsOn: ["yes"], state: "pending" }),
     task("exp", { kind: "experiment", role: "experiment", brief: "运行统计检验", dependsOn: ["human"], state: "pending" }),
   ];
@@ -121,7 +121,7 @@ test("the pane hands the overview the plan's nodes and links with runtime state,
   assert.equal(node(graph.approvalNodeId("search")).title, "人工确认");
   assert.equal(node(graph.approvalNodeId("search")).state, "completed", "已批准的确认点跟着完成");
   assert.deepEqual([node("search").kind, node("search").title, node("search").hint, node("search").state], ["agent", "文献策略师", "制定检索策略", "completed"]);
-  assert.deepEqual([node("route").kind, node("route").title, node("route").hint], ["route", "是否达标", "分支 · 达标 / 不达标"]);
+  assert.deepEqual([node("route").kind, node("route").title, node("route").hint], ["route", "是否达标", "选项 · 简报 yes / 简报 no"]);
   assert.match(node("route").detail, /证据的方法和样本都达标/, "分流详情带上草稿里的判断标准");
   assert.deepEqual([node("human").hint, node("exp").hint], ["等你提交后继续", "你确认后自动开跑"]);
   assert.equal(node("no").state, "optional");
@@ -131,9 +131,9 @@ test("the pane hands the overview the plan's nodes and links with runtime state,
   // 5 条任务依赖，加上研究范围确认 → 首个任务、任务 → 确认点、两个叶子 → 交付确认、交付确认 → 研究交付。
   assert.equal(props.edges.length, 10);
   assert.ok(props.edges.every((entry) => !("dashed" in entry)), "缩略图不再给系统环节附加虚线语义");
-  assert.deepEqual(edge("route", "yes"), { source: "route", target: "yes", label: "达标", active: true, animated: true, muted: false });
-  assert.equal(edge("route", "no").muted, true);
-  assert.equal(edge("route", "no").active, false, "没走的分支不点亮");
+  assert.deepEqual(edge("route", "yes"), { source: "route", target: "yes", active: true, animated: true });
+  assert.equal(edge("route", "no").active, false, "没选中的任务不点亮");
+  assert.equal(edge("route", "no").animated, false);
   assert.equal(edge(graph.approvalNodeId("search"), "route").active, true, "走过的线保持点亮");
   assert.deepEqual(props.currentIds, ["yes"]);
   assert.equal(props.selected, null);

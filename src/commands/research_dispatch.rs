@@ -214,7 +214,7 @@ fn bound_inputs_note(
     Ok(inputs_note)
 }
 
-/// 流程管控智能体的派发提示词：只交代判断标准、可选分支、要读的材料和判断记录的格式。
+/// 流程管控智能体的派发提示词：只交代判断标准、可选去向（直连下游任务）、要读的材料和判断记录的格式。
 /// 它不做研究、不读没勾选的材料——判断要快，依据也要留得下来。
 fn route_judge_prompt(
     store: &Store,
@@ -227,22 +227,19 @@ fn route_judge_prompt(
         .as_ref()
         .filter(|route| route.is_agent_judged())
         .ok_or_else(|| anyhow!("任务 {} 不是智能体判断的分流节点", entry.spec.id))?;
-    let branches = route
-        .effective_branches()
+    let plan = study.plan()?;
+    // 选项是全部直连的下游任务：判断记录里填其中之一的任务 id。
+    let options = plan
+        .tasks
         .iter()
-        .map(|branch| {
-            let when = branch.when.trim();
-            format!(
-                "- {}「{}」{}",
-                branch.id,
-                branch.label,
-                if when.is_empty() {
-                    String::new()
-                } else {
-                    format!("：{when}")
-                }
-            )
+        .filter(|candidate| {
+            candidate
+                .spec
+                .depends_on
+                .iter()
+                .any(|dep| dep == &entry.spec.id)
         })
+        .map(|candidate| format!("- {}「{}」", candidate.spec.id, candidate.spec.brief.trim()))
         .collect::<Vec<_>>()
         .join("\n");
     let inputs = bound_inputs_note(study, entry)?
@@ -258,11 +255,11 @@ fn route_judge_prompt(
     };
     let decision_path = crate::store::research::route_decision_path_for(&entry.spec.id);
     Ok(format!(
-        "执行流程判断 {}（{}）。你是流程管控智能体：这一步不做研究，只按下面的判断标准决定流程走哪条分支。\n\n判断标准：\n{}\n\n可选分支（只能选其中一条）：\n{}\n\n{}\n\n第一步，写判断记录：在 {} 下生成相对路径文件 {}，内容为 {{\"branch\":\"<分支 id>\",\"reason\":\"一两句话，说明依据了哪些材料里的什么内容\"}}；按标准判断不了时 branch 填空字符串，并在 reason 里说明原因。\n第二步，登记验收：登记命令要的是另一份文件，格式和判断记录不同——在研究目录之外（比如系统临时目录）写一个 {{\"success\":true,\"summary\":\"一句话结论\"}}，再执行 `orx research finish --file <这份登记文件的路径>`；不要把判断记录传给登记命令。\n只读取上面列出的材料，不要探索其他文件；除判断记录外，不要在研究目录里创建或修改任何文件。",
+        "执行流程判断 {}（{}）。你是流程管控智能体：这一步不做研究，只按下面的判断标准决定流程继续哪一个下游任务。\n\n判断标准：\n{}\n\n可选去向（只能选其中一个，判断记录里填它的任务 id）：\n{}\n\n{}\n\n第一步，写判断记录：在 {} 下生成相对路径文件 {}，内容为 {{\"branch\":\"<其中一个任务 id>\",\"reason\":\"一两句话，说明依据了哪些材料里的什么内容\"}}；按标准判断不了时 branch 填空字符串，并在 reason 里说明原因。\n第二步，登记验收：登记命令要的是另一份文件，格式和判断记录不同——在研究目录之外（比如系统临时目录）写一个 {{\"success\":true,\"summary\":\"一句话结论\"}}，再执行 `orx research finish --file <这份登记文件的路径>`；不要把判断记录传给登记命令。\n只读取上面列出的材料，不要探索其他文件；除判断记录外，不要在研究目录里创建或修改任何文件。",
         entry.spec.id,
         entry.spec.brief,
         route.criteria.trim(),
-        branches,
+        options,
         inputs,
         store.research_root(study)?.display(),
         decision_path,
