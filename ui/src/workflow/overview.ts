@@ -2,7 +2,8 @@
 // 侧栏只有一列多宽，放不下编辑画布那种大卡片，所以这里单独排一版：节点保持可读大小，
 // 按执行先后自上而下分层，同一层的节点居中并排。行与行之间的距离（也就是连线的长短）
 // 按可用高度自动伸缩：放不下就先压到下限，再把整张图缩小到不低于 minScale，仍放不下就交给滚动。
-// 跨行的依赖不穿过中间的节点，从两侧的边道绕行；同一个上游的跨行依赖共用一条边道竖线。
+// 跨行依赖不穿过中间的节点，每条依赖各自占用一条边道，并从上游连续画到目标箭头。
+// 回边单独走最右侧的琥珀色通道，不与向前依赖共用边道。
 
 export interface OverviewItem {
   id: string;
@@ -27,9 +28,11 @@ export interface OverviewBox {
   pill: boolean;
 }
 
-/** 一条边道竖线：从上游节点出发、通向它最深的那个跨行目标。 */
+/** 一条前向跨行依赖的独立边道。 */
 export interface OverviewLane {
+  id: string;
   source: string;
+  target: string;
   top: number;
   bottom: number;
   x: number;
@@ -53,6 +56,8 @@ export interface OverviewLayout {
   /** 节点所在列区域的左右边界；边道在这两条线的外侧。 */
   columns: { left: number; right: number };
   lanes: OverviewLane[];
+  /** 每条回边独占一条最右侧通道，避免回边与向前依赖汇成一条线。 */
+  backLanes: { id: string; x: number }[];
   ranks: Map<string, number>;
 }
 
@@ -68,22 +73,18 @@ export interface OverviewRoute {
   source: string;
   target: string;
   path: string;
+  /** 指向同层或上层的回边：独立边道与颜色，箭头仍落在目标顶部。 */
+  backward?: boolean;
   label?: OverviewLabel;
-}
-
-/** 边道竖线连同从上游引出的那一段；同一条边道只画一次，各个目标再从边道上分出去。 */
-export interface OverviewTrunk {
-  source: string;
-  path: string;
 }
 
 export const overviewMetrics = {
   pad: 12,
   card: { height: 40, minWidth: 104, maxWidth: 240 },
   pill: { width: 100, height: 24 },
-  columnGap: 12,
-  gap: { min: 12, rest: 36, max: 72 },
-  pillGapWeight: 0.6,
+  columnGap: 16,
+  gap: { min: 20, rest: 44, max: 80 },
+  pillGapWeight: 0.75,
   lane: { pitch: 6, margin: 8 },
   minScale: 0.85,
 };
@@ -91,7 +92,10 @@ export const overviewMetrics = {
 const LABEL_FONT = 11;
 const LABEL_GAP = 5;
 /** 带分支名的通道至少留这么高，文字才不会贴到上下两张卡片上。 */
-const LABEL_CHANNEL = 20;
+const LABEL_CHANNEL = 28;
+const JUNCTION_CHANNEL = 36;
+const JUNCTION_PITCH = 8;
+const PORT_SPREAD = 72;
 const CORNER = 6;
 
 type Point = { x: number; y: number };
@@ -99,7 +103,7 @@ type Side = "left" | "right";
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
-/** 每个节点所在的行：比它最晚完成的上游再往下一行；成环等不到上游的落回第 0 行。 */
+/** 每个节点所在的行：比它最晚完成的上游再往下一行；成环时按声明顺序解开一个节点，剩余的反向依赖画成回边。 */
 export function overviewRanks(items: OverviewItem[], links: OverviewLink[]): Map<string, number> {
   const known = new Set(items.map((item) => item.id));
   const parents = new Map<string, string[]>();
@@ -122,50 +126,73 @@ export function overviewRanks(items: OverviewItem[], links: OverviewLink[]): Map
       advanced = true;
     }
     if (!advanced) {
-      for (const id of remaining) ranks.set(id, 0);
-      break;
+      const id = [...known].find((candidate) => remaining.has(candidate))!;
+      const resolved = (parents.get(id) ?? []).filter((parent) => !remaining.has(parent));
+      ranks.set(id, Math.max(-1, ...resolved.map((parent) => ranks.get(parent) ?? -1)) + 1);
+      remaining.delete(id);
     }
   }
   return ranks;
 }
 
+/** 省略已经由其他前向路径表达的重复依赖；回边和原始数据都保留。 */
+export function overviewDisplayLinks(items: OverviewItem[], links: OverviewLink[]): OverviewLink[] {
+  const ranks = overviewRanks(items, links);
+  const forward = links.flatMap((link, index) => {
+    const from = ranks.get(link.source);
+    const to = ranks.get(link.target);
+    return from !== undefined && to !== undefined && to > from ? [{ ...link, index, from, to }] : [];
+  });
+  const redundant = new Set<number>();
+  for (const edge of forward) {
+    const pending = [edge.source];
+    const seen = new Set<string>();
+    while (pending.length && !redundant.has(edge.index)) {
+      const current = pending.shift()!;
+      for (const candidate of forward) {
+        if (candidate.index === edge.index || candidate.source !== current) continue;
+        if (candidate.target === edge.target) {
+          redundant.add(edge.index);
+          break;
+        }
+        if (candidate.to > edge.to || seen.has(candidate.target)) continue;
+        seen.add(candidate.target);
+        pending.push(candidate.target);
+      }
+    }
+  }
+  return links.filter((_, index) => !redundant.has(index));
+}
+
 /**
- * 给跨行依赖分配边道。每条边道竖线记下它占用的行数区间，区间不重叠的依赖可以共用一条；
+ * 给每条跨行依赖分配独立边道。区间不重叠的依赖可以复用同一位置；
  * 优先从上游与目标偏向的那一侧绕，分不出偏向时用占用少的一侧，让两侧均衡。
  */
-function placeLanes(ranks: Map<string, number>, members: string[][], links: OverviewLink[]): { source: string; top: number; bottom: number; side: Side; index: number }[] {
-  const trunks = new Map<string, { top: number; bottom: number; targets: string[] }>();
-  for (const { source, target } of links) {
-    const from = ranks.get(source);
-    const to = ranks.get(target);
-    // 紧邻的两行直接连，不用绕。
-    if (from === undefined || to === undefined || to - from === 1) continue;
-    const trunk = trunks.get(source);
-    if (trunk) {
-      trunk.bottom = Math.max(trunk.bottom, to);
-      trunk.targets.push(target);
-    } else trunks.set(source, { top: from, bottom: to, targets: [target] });
-  }
+function placeLanes(ranks: Map<string, number>, members: string[][], links: OverviewLink[]): { id: string; source: string; target: string; top: number; bottom: number; side: Side; index: number }[] {
   // 节点在一行里的相对位置（0 最左，1 最右）；独占一行时没有偏向。
   const leanOf = (id: string): number | null => {
     const ids = members[ranks.get(id)!];
     return ids.length > 1 ? ids.indexOf(id) / (ids.length - 1) : null;
   };
-  // 两条边道占用的行数区间有交集时不能共用一条，否则竖线会叠在一起。
+  // 两条边道占用的行数区间有交集时不能共用位置，否则竖线会叠在一起。
   const overlaps = (a: { top: number; bottom: number }, b: { top: number; bottom: number }) => a.top < b.bottom && a.bottom > b.top;
   const used: { side: Side; index: number; top: number; bottom: number }[] = [];
-  const placed: { source: string; top: number; bottom: number; side: Side; index: number }[] = [];
-  for (const [source, trunk] of trunks) {
-    const leans = [source, ...trunk.targets].map(leanOf).filter((lean): lean is number => lean !== null);
+  const placed: { id: string; source: string; target: string; top: number; bottom: number; side: Side; index: number }[] = [];
+  for (const { source, target } of links) {
+    const from = ranks.get(source);
+    const to = ranks.get(target);
+    // 紧邻的两行直接连；回边另有独立通道。
+    if (from === undefined || to === undefined || to <= from || to - from === 1) continue;
+    const span = { top: from, bottom: to };
+    const leans = [source, target].map(leanOf).filter((lean): lean is number => lean !== null);
     const average = leans.length ? leans.reduce((sum, value) => sum + value, 0) / leans.length : null;
-    const busy = (side: Side) => used.filter((entry) => entry.side === side && overlaps(trunk, entry)).length;
+    const busy = (side: Side) => used.filter((entry) => entry.side === side && overlaps(span, entry)).length;
     const balanced = busy("left") <= busy("right") ? "left" : "right";
     const side: Side = average === null || Math.abs(average - 0.5) < 1e-6 ? balanced : average < 0.5 ? "left" : "right";
-    // 同一侧里找一条在这段行数内空着的边道。
     let index = 0;
-    while (used.some((entry) => entry.side === side && entry.index === index && overlaps(trunk, entry))) index += 1;
-    used.push({ side, index, top: trunk.top, bottom: trunk.bottom });
-    placed.push({ source, top: trunk.top, bottom: trunk.bottom, side, index });
+    while (used.some((entry) => entry.side === side && entry.index === index && overlaps(span, entry))) index += 1;
+    used.push({ side, index, ...span });
+    placed.push({ id: `${source}->${target}`, source, target, ...span, side, index });
   }
   return placed;
 }
@@ -184,18 +211,26 @@ export function layoutOverview(items: OverviewItem[], links: OverviewLink[], vie
   const pillRow = members.map((ids) => ids.every((id) => pillOf.get(id)));
   // 细条行只是行进中的确认点，和上下行贴得更近，不占整段连线。
   const weights = members.slice(1).map((_, index) => (pillRow[index] || pillRow[index + 1] ? m.pillGapWeight : 1));
-  // 有分支名要写的通道保底留出文字的高度。
+  // 分支名和多路分汇合都需要额外通道高度，文字与错开的水平线才不会贴到节点。
   const labeled = members.slice(1).map((_, index) => links.some((link) => ranks.get(link.target) === index + 1 && link.label?.trim()));
-  const channelOf = (index: number, gap: number) => (labeled[index] ? Math.max(weights[index] * gap, LABEL_CHANNEL) : weights[index] * gap);
+  const junction = members.slice(1).map((_, index) => links.filter((link) => ranks.get(link.source) === index && ranks.get(link.target) === index + 1).length > 1);
+  const channelOf = (index: number, gap: number) => Math.max(weights[index] * gap, labeled[index] ? LABEL_CHANNEL : 0, junction[index] ? JUNCTION_CHANNEL : 0);
   const gapHeight = (gap: number) => weights.reduce((sum, _, index) => sum + channelOf(index, gap), 0);
   const placed = placeLanes(ranks, members, links);
+  const backward = links.filter((link) => {
+    const from = ranks.get(link.source);
+    const to = ranks.get(link.target);
+    return from !== undefined && to !== undefined && to <= from;
+  });
   // 每侧的边道数取最大编号加一：区间不重叠的依赖共用同一条边道。
   const laneWidth = (side: Side) => {
     const count = Math.max(0, ...placed.filter((lane) => lane.side === side).map((lane) => lane.index + 1));
     return count ? m.lane.margin + count * m.lane.pitch : 0;
   };
   const laneLeft = laneWidth("left");
-  const laneRight = laneWidth("right");
+  const forwardRight = laneWidth("right");
+  const backWidth = backward.length ? m.lane.margin + backward.length * m.lane.pitch : 0;
+  const laneRight = forwardRight + backWidth;
   const widest = Math.max(1, ...members.map((ids) => ids.length));
   const viewWidth = Math.max(0, viewport.width);
   const viewHeight = Math.max(0, viewport.height);
@@ -253,12 +288,18 @@ export function layoutOverview(items: OverviewItem[], links: OverviewLink[], vie
   const height = y + m.pad;
   channels.push(y + m.pad / 2);
   const lanes = placed.map((lane): OverviewLane => ({
+    id: lane.id,
     source: lane.source,
+    target: lane.target,
     top: lane.top,
     bottom: lane.bottom,
     x: lane.side === "left"
       ? m.pad + laneLeft - m.lane.margin / 2 - lane.index * m.lane.pitch
       : m.pad + laneLeft + columnsWidth + m.lane.margin / 2 + lane.index * m.lane.pitch,
+  }));
+  const backLanes = backward.map((link, index) => ({
+    id: `${link.source}->${link.target}`,
+    x: m.pad + laneLeft + columnsWidth + forwardRight + m.lane.margin / 2 + index * m.lane.pitch,
   }));
   return {
     width,
@@ -272,6 +313,7 @@ export function layoutOverview(items: OverviewItem[], links: OverviewLink[], vie
     channels,
     columns: { left: m.pad + laneLeft, right: m.pad + laneLeft + columnsWidth },
     lanes,
+    backLanes,
     ranks,
   };
 }
@@ -327,50 +369,86 @@ function placeLabel(layout: OverviewLayout, text: string | undefined, span: { fr
   return order[0];
 }
 
-/** 按布局把每条依赖画成路径：终点都落在目标节点顶边中点，箭头朝下。 */
-export function routeOverview(layout: OverviewLayout, links: OverviewLink[]): { trunks: OverviewTrunk[]; edges: OverviewRoute[] } {
+/** 按布局把每条依赖画成连续路径；多路分汇合使用不同端口与通道，箭头互不重叠。 */
+export function routeOverview(layout: OverviewLayout, links: OverviewLink[]): { edges: OverviewRoute[] } {
   const boxes = new Map(layout.boxes.map((box) => [box.id, box]));
-  const lanes = new Map(layout.lanes.map((lane) => [lane.source, lane]));
+  const lanes = new Map(layout.lanes.map((lane) => [lane.id, lane]));
+  const backLanes = new Map(layout.backLanes.map((lane) => [lane.id, lane]));
   const channel = (row: number) => layout.channels[clamp(row, 0, layout.channels.length - 1)];
-  const trunks: OverviewTrunk[] = [];
+  const outgoing = new Map<string, string[]>();
+  const incoming = new Map<string, string[]>();
+  for (const link of links) {
+    if (!boxes.has(link.source) || !boxes.has(link.target) || layout.ranks.get(link.target)! <= layout.ranks.get(link.source)!) continue;
+    const id = `${link.source}->${link.target}`;
+    outgoing.set(link.source, [...(outgoing.get(link.source) ?? []), id]);
+    incoming.set(link.target, [...(incoming.get(link.target) ?? []), id]);
+  }
+  const portX = (box: OverviewBox, group: string[] | undefined, id: string) => {
+    const centre = box.x + box.width / 2;
+    if (!group || group.length < 2) return centre;
+    const index = group.indexOf(id);
+    const spread = Math.min(PORT_SPREAD, box.width * 0.6);
+    return centre + (index - (group.length - 1) / 2) * spread / (group.length - 1);
+  };
+  const staggered = (y: number, group: string[] | undefined, id: string) => {
+    if (!group || group.length < 2) return y;
+    const pitch = Math.min(JUNCTION_PITCH, 16 / (group.length - 1));
+    return y + (group.indexOf(id) - (group.length - 1) / 2) * pitch;
+  };
   const edges: OverviewRoute[] = [];
-  const drawn = new Set<string>();
   for (const link of links) {
     const source = boxes.get(link.source);
     const target = boxes.get(link.target);
     if (!source || !target) continue;
     const id = `${link.source}->${link.target}`;
-    const start = { x: source.x + source.width / 2, y: source.y + source.height };
-    const end = { x: target.x + target.width / 2, y: target.y };
-    // 只有跨行的依赖才走边道；同一个上游连到紧邻下一行的依赖照常直连。
-    const lane = layout.ranks.get(link.target)! - layout.ranks.get(link.source)! === 1 ? undefined : lanes.get(link.source);
+    const centreStart = { x: source.x + source.width / 2, y: source.y + source.height };
+    const centreEnd = { x: target.x + target.width / 2, y: target.y };
+    const sourceRank = layout.ranks.get(link.source)!;
+    const targetRank = layout.ranks.get(link.target)!;
+    if (targetRank <= sourceRank) {
+      const lane = backLanes.get(id)!;
+      const below = channel(sourceRank + 1);
+      const above = channel(targetRank);
+      edges.push({
+        id,
+        source: link.source,
+        target: link.target,
+        backward: true,
+        path: pathOf([centreStart, { x: centreStart.x, y: below }, { x: lane.x, y: below }, { x: lane.x, y: above }, { x: centreEnd.x, y: above }, centreEnd]),
+        label: { text: link.label?.trim() || "循环返回", x: (centreStart.x + lane.x) / 2, y: below, anchor: "middle" },
+      });
+      continue;
+    }
+    const out = outgoing.get(link.source);
+    const into = incoming.get(link.target);
+    const start = { x: portX(source, out, id), y: centreStart.y };
+    const end = { x: portX(target, into, id), y: centreEnd.y };
+    const lane = targetRank - sourceRank === 1 ? undefined : lanes.get(id);
     if (!lane) {
-      // 紧邻两行：在两行之间的通道里拐一次弯。
-      const y = channel(layout.ranks.get(link.target)!);
+      // 分叉按出口组错开，汇合按入口组错开；单线仍使用通道中央。
+      const group = into && into.length > 1 ? into : out;
+      const y = staggered(channel(targetRank), group, id);
       const straight = Math.abs(start.x - end.x) < 0.5;
+      const shared = (out?.length ?? 0) > 1 || (into?.length ?? 0) > 1;
       edges.push({
         id,
         source: link.source,
         target: link.target,
         path: pathOf(straight ? [start, end] : [start, { x: start.x, y }, { x: end.x, y }, end]),
-        label: placeLabel(layout, link.label, straight ? null : { from: start.x, to: end.x }, y, end.x),
+        label: placeLabel(layout, link.label, shared || straight ? null : { from: start.x, to: end.x }, y, end.x),
       });
       continue;
     }
-    // 跨行：上游 → 下行通道 → 边道 → 目标上方的通道 → 目标顶部。
-    if (!drawn.has(link.source)) {
-      drawn.add(link.source);
-      const below = channel(layout.ranks.get(link.source)! + 1);
-      trunks.push({ source: link.source, path: pathOf([start, { x: start.x, y: below }, { x: lane.x, y: below }, { x: lane.x, y: channel(lane.bottom) }]) });
-    }
-    const above = channel(layout.ranks.get(link.target)!);
+    // 跨行依赖从上游一路画到目标，整条路径只用一个终点箭头。
+    const below = staggered(channel(sourceRank + 1), out, id);
+    const above = staggered(channel(targetRank), into, id);
     edges.push({
       id,
       source: link.source,
       target: link.target,
-      path: pathOf([{ x: lane.x, y: above }, { x: end.x, y: above }, end]),
+      path: pathOf([start, { x: start.x, y: below }, { x: lane.x, y: below }, { x: lane.x, y: above }, { x: end.x, y: above }, end]),
       label: placeLabel(layout, link.label, null, above, end.x),
     });
   }
-  return { trunks, edges };
+  return { edges };
 }

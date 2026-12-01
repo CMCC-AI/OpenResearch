@@ -13,5 +13,7 @@
 @media (prefers-reduced-motion: reduce) {
   .workflow-overview-flow {
     animation: none;
+    /* 动画关掉时不留冻住的虚线：一段断续的线看起来像没渲染完，改画整条实线。 */
+    stroke-dasharray: none;
   }
 }

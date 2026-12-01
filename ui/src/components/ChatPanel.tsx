@@ -21,7 +21,7 @@ import { ResearchConversationStatus } from "./ResearchConversationStatus";
 import { ResearchConversation } from "./ResearchConversation";
 import { McpProposalCards } from "./McpProposalCards";
 import { ChatWorkflowChooser } from "../workflow/ChatWorkflowChooser";
-import { takeComposerHandoff } from "../workflow/conversation";
+import { composerDraftEvent, takeComposerHandoff } from "../workflow/conversation";
 import { takePendingWorkflowUse } from "../workflow/pendingUse";
 import { expertSessionContext, isSidebarSession, mainSessionId } from "../researchSessions";
 import { ExpertConversationHeader } from "./ExpertConversationHeader";
@@ -4432,6 +4432,24 @@ export function ChatPanel({
     setDraft(next);
     setSkillMenuDismissed(false);
     window.requestAnimationFrame(() => composerRef.current?.focus());
+  }, [projectId, activeId, mainView, embedded, readOnly]);
+  // 研究卡片「填入重做请求」等入口：会话同屏时事件直接落到输入框；对不上当前
+  // 会话的请求忽略，留给导航后的 handoff 消费，避免草稿串到别的会话。
+  useEffect(() => {
+    if (embedded || readOnly || mainView !== "chat") return;
+    const applyDraft = (event: Event) => {
+      const detail = (event as CustomEvent<{ projectId: string; sessionId: string | null }>).detail;
+      if (detail.projectId !== projectId || detail.sessionId !== activeId) return;
+      const request = takeComposerHandoff(projectId, activeId);
+      if (!request) return;
+      const current = composerLiveRef.current;
+      const next = current.draft.startsWith(request) ? current.draft : request + current.draft;
+      composerLiveRef.current = { ...current, draft: next };
+      setDraft(next);
+      window.requestAnimationFrame(() => composerRef.current?.focus());
+    };
+    window.addEventListener(composerDraftEvent, applyDraft);
+    return () => window.removeEventListener(composerDraftEvent, applyDraft);
   }, [projectId, activeId, mainView, embedded, readOnly]);
   // 编辑器「在对话中使用」留下的待用工作流：只在新会话里预选工作流模式，
   // 首条消息发送时随会话创建绑定并锁定；打开旧会话不会消费标记。

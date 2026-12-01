@@ -252,9 +252,9 @@ pub fn turn_context(store: &Store, session: &str) -> Result<Option<String>> {
             .as_ref()
             .is_some_and(|route| route.is_agent_judged())
         {
-            // 判断会话不是专家：只按判断标准在已命名的分支里选一条，不做研究、不动别的文件。
+            // 判断会话不是专家：只按判断标准在直连的下游任务里选一个，不做研究、不动别的文件。
             format!(
-                "你是流程管控智能体，负责流程判断 {task_id}：只按任务契约里的判断标准，在已命名的分支里选一条，不完成研究任务，除判断记录外不修改任何文件。任务契约：{contract}"
+                "你是流程管控智能体，负责流程判断 {task_id}：只按任务契约里的判断标准，在下游任务里选一个继续，不完成研究任务，除判断记录外不修改任何文件。任务契约：{contract}"
             )
         } else {
             format!(

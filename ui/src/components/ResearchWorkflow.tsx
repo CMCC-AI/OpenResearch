@@ -172,7 +172,7 @@ export function TaskDetails({ study, task, runs, onOpenSession }: { study: Resea
     {task.kind === "route" && task.route?.on === "agent" && <p className="mt-1 text-xs text-subtext">由流程管控智能体按下面的标准在几条分支里选一条：</p>}
     {task.kind === "route" && task.route?.on === "agent" && task.route.criteria && <p className="mt-1 whitespace-pre-wrap text-xs text-subtext">{task.route.criteria}</p>}
     {task.state === "awaiting" && <HumanSubmitForm study={study} task={task} />}
-    {current && task.kind === "human" && task.state === "completed" && delivered && study.status === "active" && <p className="mt-2 text-xs text-subtext">交付已确认；如需修改这一步，请在主对话让研究负责人按受影响任务修订计划（forceRerun）。</p>}
+    {current && task.kind === "human" && task.state === "completed" && delivered && study.status === "active" && <p className="mt-2 text-xs text-subtext">交付已确认；如需修改这一步，请在主对话让研究负责人重做这一步及其后续任务。</p>}
     {canReopen && <div className="mt-3 flex flex-col gap-2">
       {confirmReopen ? <div className="flex flex-wrap items-center gap-2 rounded-md border border-accent-amber bg-background p-2 text-xs">
         <span className="min-w-0 flex-1">修改后，这一步的下游任务和当前交付确认都会失效，需要重新提交并确认。</span>

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addAgentTask, addExperimentTask, addHumanTask, addRouteBranch, addRouteTask, addWorkflowFrame, connectWorkflowTasks, createBlankDraft, createLiteratureDraft, reconnectWorkflowTasks, removeRouteBranch, removeWorkflowFrame, removeWorkflowTask, routeBranches, routeDecisionPath, switchRouteMode, updateWorkflowFrame, validateWorkflowDraft, MAX_ROUTE_BRANCHES } from "../src/workflow/model.ts";
+import { addAgentTask, addExperimentTask, addHumanTask, addRouteTask, addWorkflowFrame, connectWorkflowTasks, createBlankDraft, createLiteratureDraft, migrateFixedRoutes, reconnectWorkflowTasks, removeWorkflowFrame, removeWorkflowTask, routeDecisionPath, updateWorkflowFrame, validateWorkflowDraft, workflowDraftWarnings, MAX_ROUTE_BRANCHES } from "../src/workflow/model.ts";
 import { parseDestination } from "../src/workspaceState.ts";
 
 function agentsFor(draft) {
@@ -21,8 +21,10 @@ test("new workflows start from a blank canvas and the first added task lands at 
   // 自动保存下新草稿带默认名，可随时落库；研究负责人改名直接覆盖。
   assert.equal(draft.name, "未命名工作流");
   assert.deepEqual(draft.tasks, []);
+  assert.deepEqual(draft.expertIds, []);
   assert.deepEqual(draft.positions, {});
   const withTask = addAgentTask(draft, { id: "agent-solo", name: "Solo analyst", description: "", prompt: "", version: 1, builtIn: false, createdAt: 1, updatedAt: 1 });
+  assert.deepEqual(withTask.expertIds, ["agent-solo"]);
   assert.deepEqual(withTask.positions["task-1"], { x: 0, y: 0 });
   assert.deepEqual(validateWorkflowDraft(withTask, agentsFor(withTask)), []);
 });
@@ -64,8 +66,91 @@ test("dragging an edge endpoint reroutes it; swapping direction does not read as
   assert.equal(reconnectWorkflowTasks(draft, { source: first, target: second }, first, second), draft);
   // 会成环的改接仍然拦截：second→third 改接到 second→first。
   assert.throws(() => reconnectWorkflowTasks(draft, { source: second, target: third }, second, first), /循环/);
-  // 系统环节不是专家任务：改接到系统节点同样拒绝。
-  assert.throws(() => reconnectWorkflowTasks(draft, { source: first, target: second }, ":system:G1", second), /不存在/);
+  // G1/G4 固定在画布上：改接到 G1 直接可行，first→second 改成 G1→second，second 不再依赖 first，依赖换成一条手动连线。
+  const toGate = reconnectWorkflowTasks(draft, { source: first, target: second }, ":system:G1", second);
+  assert.deepEqual(toGate.tasks.find((task) => task.id === second).dependsOn, []);
+  assert.deepEqual(toGate.systemLinks, [{ source: ":system:G1", target: second }]);
+});
+
+test("lines between G1/G4 and tasks are drawn by hand only, in one direction, and cleaned up with their tasks", () => {
+  const solo = { id: "agent-solo", name: "Solo analyst", description: "", prompt: "", version: 1, builtIn: false, createdAt: 1, updatedAt: 1 };
+  const G1 = ":system:G1", G4 = ":system:G4";
+  const draft = addAgentTask(createBlankDraft(), solo);
+  // G1 只能连向任务，任务只能连向 G4。
+  assert.throws(() => connectWorkflowTasks(draft, "task-1", G1), /只能从它连向任务/);
+  assert.throws(() => connectWorkflowTasks(draft, G4, "task-1"), /只能从任务连向它/);
+  assert.throws(() => connectWorkflowTasks(draft, G1, G4), /「研究范围确认」和「交付确认」之间要先放任务/);
+  assert.equal(draft.systemLinks, undefined, "被拒绝的线不登记");
+  const linked = connectWorkflowTasks(connectWorkflowTasks(draft, G1, "task-1"), "task-1", G4);
+  assert.deepEqual(linked.systemLinks, [{ source: G1, target: "task-1" }, { source: "task-1", target: G4 }]);
+  // 同一条线不重复登记，也不改动任务的依赖。
+  assert.equal(connectWorkflowTasks(linked, G1, "task-1"), linked);
+  assert.deepEqual(linked.tasks[0].dependsOn, []);
+  // 手动连线不进入校验：没有前置的任务照旧有效，连线本身不产生报错。
+  assert.deepEqual(validateWorkflowDraft(linked, agentsFor(linked)), []);
+  // 删掉连着线的任务：线跟着清掉。
+  assert.deepEqual(removeWorkflowTask(linked, "task-1").systemLinks, []);
+  // 没有手动连线的草稿保持原样，不会凭空多出空数组。
+  assert.equal("systemLinks" in removeWorkflowTask(draft, "task-1"), false);
+});
+
+test("opening a draft turns legacy fixed-rule routes into agent-judged ones and leaves the rest alone", () => {
+  // 旧的分流按固定规则读结论：选项任务带 then/else 标记，分流自己带命名分支。
+  const legacy = routedDraft();
+  const routeId = legacy.tasks.find((task) => task.kind === "route").id;
+  const archived = {
+    ...legacy,
+    tasks: legacy.tasks.map((task) => {
+      if (task.id === routeId) {
+        return {
+          ...task,
+          route: { on: "verdict", source: "design.md", verdictIs: "blocked", defaultBranch: "else", branches: [{ id: "b1", label: "成立" }, { id: "b2", label: "不成立" }] },
+        };
+      }
+      return task.dependsOn.includes(routeId)
+        ? { ...task, routeBranch: task.id === "task-4" ? "then" : "else" }
+        : task;
+    }),
+  };
+  const converted = migrateFixedRoutes(archived);
+  const route = converted.tasks.find((task) => task.id === routeId);
+  assert.equal(route.route.on, "agent");
+  // 旧的分支与标记全部摘掉：选项就是直连下游任务，判断标准留空待补。
+  assert.deepEqual(route.route, { on: "agent", criteria: "" });
+  assert.deepEqual(route.outputs, [routeDecisionPath(routeId)]);
+  assert.ok(converted.tasks.every((task) => !("routeBranch" in task)));
+  // 转换后提交会被提醒先写标准，而不是带着空标准直接跑。
+  assert.ok(validateWorkflowDraft(converted, agentsFor(converted)).some((error) => error.includes("还没写判断标准")));
+  // 其余任务原样；再次打开不再产生改动（幂等）。
+  assert.deepEqual(converted.tasks.filter((task) => task.id !== routeId).map((task) => task.brief), archived.tasks.filter((task) => task.id !== routeId).map((task) => task.brief));
+  assert.equal(migrateFixedRoutes(converted), converted);
+  // 没有分流的草稿原样返回。
+  const blank = createBlankDraft();
+  assert.equal(migrateFixedRoutes(blank), blank);
+});
+
+test("opening an old agent draft maps its branch fallback onto the option task", () => {
+  // 旧协议：兜底填的是命名分支 id「b2」，后续任务带分支标记。
+  const legacy = routedDraft();
+  const routeId = legacy.tasks.find((task) => task.kind === "route").id;
+  const archived = {
+    ...legacy,
+    tasks: legacy.tasks.map((task) => {
+      if (task.id === routeId) {
+        return { ...task, route: { ...task.route, defaultBranch: "b2", branches: [{ id: "b1", label: "成立" }, { id: "b2", label: "不成立" }] } };
+      }
+      return task.dependsOn.includes(routeId)
+        ? { ...task, routeBranch: task.id === "task-4" ? "b1" : "b2" }
+        : task;
+    }),
+  };
+  const converted = migrateFixedRoutes(archived);
+  const route = converted.tasks.find((task) => task.id === routeId);
+  // 兜底折算成挂着 b2 标记的任务，而不是随旧分支一起被丢掉。
+  assert.equal(route.route.defaultBranch, "task-5");
+  assert.ok(converted.tasks.every((task) => !("routeBranch" in task)));
+  // 已经折算过的草稿再次打开不再产生改动。
+  assert.equal(migrateFixedRoutes(converted), converted);
 });
 
 test("removing a node removes incoming and outgoing edges without changing other tasks", () => {
@@ -129,84 +214,75 @@ function routedDraft() {
   let draft = createBlankDraft();
   draft = addAgentTask(draft, gateAgent);
   draft = addAgentTask(draft, keepAgent);
-  // 把关任务不能是根节点：task-1 → task-2（结论把关）→ route → 两条分支。
+  // 把关任务不能是根节点：task-1 → task-2（结论把关）→ route → 两个选项。
   draft = connectWorkflowTasks(draft, "task-1", "task-2");
   draft.tasks[1].gateDownstream = true;
   draft.tasks[1].outputs = ["design.md"];
   draft = addRouteTask(draft);
   const routeId = draft.tasks.at(-1).id;
   draft = connectWorkflowTasks(draft, "task-2", routeId);
+  draft.tasks[2].route.criteria = "看结论是否通过";
   draft = addAgentTask(draft, fixAgent);
   draft = addAgentTask(draft, keepAgent);
-  // 从分流节点连出的两条线：第一条自动落到第一条分支，第二条落到第二条分支。
+  // 从分流节点连出的两条线就是两个选项。
   draft = connectWorkflowTasks(draft, routeId, "task-4");
   draft = connectWorkflowTasks(draft, routeId, "task-5");
-  // 旧的分流按固定规则读结论：切过去后两条分支对应「成立 / 不成立」。
-  draft = switchRouteMode(draft, routeId, "verdict");
-  draft = { ...draft, tasks: draft.tasks.map((task) => task.kind === "route" ? { ...task, route: { ...task.route, source: "design.md", verdictIs: "blocked" } } : task) };
   return draft;
 }
 
-test("route nodes send the first line to then and the second to else", () => {
+test("every line out of a route is one of its options", () => {
   const draft = routedDraft();
-  assert.equal(draft.tasks.find((task) => task.id === "task-4").routeBranch, "then");
-  assert.equal(draft.tasks.find((task) => task.id === "task-5").routeBranch, "else");
+  const routeId = draft.tasks.find((task) => task.kind === "route").id;
+  assert.deepEqual(draft.tasks.filter((task) => task.dependsOn.includes(routeId)).map((task) => task.id), ["task-4", "task-5"]);
   assert.deepEqual(validateWorkflowDraft(draft, agentsFor(draft)), []);
 });
 
-test("route drafts refuse to save without both branches or a gated source", () => {
+test("route drafts refuse to save without two options or with a tampered record path", () => {
   const draft = routedDraft();
-  // 拆掉「成立」分支：每条分支都必须有后续任务。
-  const missingThen = removeWorkflowTask(draft, "task-4");
-  assert.ok(validateWorkflowDraft(missingThen, agentsFor(missingThen)).some((message) => message.includes("分支「成立」还没接任务")));
-  // 来源任务没开结论把关：分流没有可读取的结论。
-  const ungated = { ...draft, tasks: draft.tasks.map((task) => task.id === "task-2" ? { ...task, gateDownstream: false } : task) };
-  assert.ok(validateWorkflowDraft(ungated, agentsFor(ungated)).some((message) => message.includes("结论把关")));
-  // 来源产物不属于任何前置任务：先连线再选结论。
-  const foreign = { ...draft, tasks: draft.tasks.map((task) => task.kind === "route" ? { ...task, route: { on: "verdict", source: "other.md", verdictIs: "pass" } } : task) };
-  assert.ok(validateWorkflowDraft(foreign, agentsFor(foreign)).some((message) => message.includes("结论还没有来源")));
-  // 分流节点不产出文件。
+  // 只剩一个选项：分流没有意义。
+  const single = removeWorkflowTask(draft, "task-4");
+  assert.ok(validateWorkflowDraft(single, agentsFor(single)).some((message) => message.includes("要有 2–6 个直连下游任务作为选项")));
+  // 判断记录路径被改动。
   const withOutputs = { ...draft, tasks: draft.tasks.map((task) => task.kind === "route" ? { ...task, outputs: ["route.md"] } : task) };
-  assert.ok(validateWorkflowDraft(withOutputs, agentsFor(withOutputs)).some((message) => message.includes("不产出文件")));
+  assert.ok(validateWorkflowDraft(withOutputs, agentsFor(withOutputs)).some((message) => message.includes("判断记录被改动了")));
+  // 旧的固定规则分流已不支持。
+  const legacy = { ...draft, tasks: draft.tasks.map((task) => task.kind === "route" ? { ...task, route: { on: "verdict", source: "design.md", verdictIs: "pass" } } : task) };
+  assert.ok(validateWorkflowDraft(legacy, agentsFor(legacy)).some((message) => message.includes("旧的固定规则分流，已不支持")));
 });
 
-test("removing a route node clears stale branch labels on its children", () => {
+test("removing a route node clears the lines into it without touching other tasks", () => {
   const draft = routedDraft();
   const removed = removeWorkflowTask(draft, draft.tasks.find((task) => task.kind === "route").id);
-  assert.equal(removed.tasks.find((task) => task.id === "task-4").routeBranch, undefined);
-  assert.equal(removed.tasks.find((task) => task.id === "task-5").routeBranch, undefined);
+  assert.equal(removed.tasks.find((task) => task.id === "task-4").dependsOn.length, 0);
+  assert.equal(removed.tasks.find((task) => task.id === "task-5").dependsOn.length, 0);
 });
 
-test("route fallback branch accepts then and else, rejects other values", () => {
+test("route fallback must point at a direct child task", () => {
   const draft = routedDraft();
   const rewrite = (defaultBranch) => ({ ...draft, tasks: draft.tasks.map((task) => task.kind === "route" ? { ...task, route: { ...task.route, defaultBranch } } : task) });
-  const withThen = rewrite("then");
-  assert.deepEqual(validateWorkflowDraft(withThen, agentsFor(withThen)), []);
-  const withElse = rewrite("else");
-  assert.deepEqual(validateWorkflowDraft(withElse, agentsFor(withElse)), []);
+  const withChild = rewrite("task-5");
+  assert.deepEqual(validateWorkflowDraft(withChild, agentsFor(withChild)), []);
   const invalid = rewrite("both");
-  assert.ok(validateWorkflowDraft(invalid, agentsFor(invalid)).some((message) => message.includes("兜底分支无效")));
+  assert.ok(validateWorkflowDraft(invalid, agentsFor(invalid)).some((message) => message.includes("指向一个不存在或不直连的任务")));
 });
 
 // —— 智能体判断的分流：流程管控智能体 ——
 
 const reader = { id: "agent-reader", name: "Reader", description: "", prompt: "", version: 1, builtIn: false, createdAt: 1, updatedAt: 1 };
 
-/** 检索 → 智能体分流（三条命名分支）→ 三条分支各接一位专家。 */
+/** 检索 → 智能体分流（三个选项）→ 三条线各接一位专家。 */
 function judgedDraft(criteria = "命中量够就走精读；不够就扩检索；材料类型不对就人工确认") {
   let draft = addAgentTask(createBlankDraft(), reader);
   draft.tasks[0].outputs = ["papers.md"];
   draft = addRouteTask(draft);
   const routeId = draft.tasks.at(-1).id;
   draft = connectWorkflowTasks(draft, "task-1", routeId);
-  draft = addRouteBranch(draft, routeId);
+  // 连出去的每条线就是一个选项。
   for (const role of ["deep", "widen", "ask"]) {
     draft = addAgentTask(draft, { ...reader, id: `agent-${role}`, name: role });
     draft = connectWorkflowTasks(draft, routeId, draft.tasks.at(-1).id);
   }
-  draft = { ...draft, tasks: draft.tasks.map((task) => task.id === routeId
-    ? { ...task, brief: "材料够不够精读", route: { ...task.route, criteria, branches: routeBranches(task).map((branch, index) => ({ ...branch, label: ["精读", "扩检索", "人工确认"][index] })) } }
-    : task) };
+  draft = { ...draft, tasks: draft.tasks.map((task) => task.id === routeId ? { ...task, brief: "材料够不够精读", route: { ...task.route, criteria } } : task) };
   return draft;
 }
 
@@ -214,8 +290,7 @@ test("a new route node is judged by an agent and still needs a criteria and prer
   const draft = addRouteTask(createBlankDraft());
   const route = draft.tasks[0];
   assert.equal(route.kind, "route");
-  assert.equal(route.route.on, "agent");
-  assert.deepEqual(route.route.branches, [{ id: "b1", label: "成立" }, { id: "b2", label: "不成立" }]);
+  assert.deepEqual(route.route, { on: "agent", criteria: "" });
   // 判断记录由界面维护，作为唯一产物声明；判断标准要先写，前置要先连。
   assert.deepEqual(route.outputs, [routeDecisionPath(route.id)]);
   const messages = validateWorkflowDraft(draft, agentsFor(draft));
@@ -223,7 +298,7 @@ test("a new route node is judged by an agent and still needs a criteria and prer
   assert.ok(messages.some((message) => message.includes("还没有前置任务")), messages.join("\n"));
 });
 
-test("agent-judged routes validate criteria, branches, reading list and branch topology", () => {
+test("agent-judged routes validate criteria, options, reading list and fallback", () => {
   const draft = judgedDraft();
   assert.deepEqual(validateWorkflowDraft(draft, agentsFor(draft)), []);
   const rewrite = (edit) => ({ ...draft, tasks: draft.tasks.map((task) => task.kind === "route" ? edit({ ...task, route: { ...task.route } }) : task) });
@@ -232,90 +307,54 @@ test("agent-judged routes validate criteria, branches, reading list and branch t
     assert.ok(messages.some((message) => message.includes(needle)), messages.join("\n"));
   };
   some(rewrite((task) => ({ ...task, route: { ...task.route, criteria: "  " } })), "还没写判断标准");
-  some(rewrite((task) => ({ ...task, route: { ...task.route, branches: task.route.branches.slice(0, 1) } })), "要有 2–6 条分支");
-  const tooMany = rewrite((task) => ({ ...task, route: { ...task.route, branches: Array.from({ length: MAX_ROUTE_BRANCHES + 1 }, (_, index) => ({ id: `x${index}`, label: `分支 ${index}` })) } }));
-  some(tooMany, "要有 2–6 条分支");
-  some(rewrite((task) => ({ ...task, route: { ...task.route, branches: task.route.branches.map((branch, index) => index === 1 ? { ...branch, label: "精读" } : branch) } })), "有两条分支都叫「精读」");
-  some(rewrite((task) => ({ ...task, route: { ...task.route, defaultBranch: "gone" } })), "指向一条已经不存在的分支");
+  // 选项少于两个。
+  const single = { ...draft, tasks: draft.tasks.filter((task) => !["agent-widen", "agent-ask"].includes(task.role)) };
+  some(single, "要有 2–6 个直连下游任务作为选项");
+  // 选项超过六个。
+  let many = judgedDraft();
+  for (let index = 0; index < 4; index += 1) {
+    many = addAgentTask(many, { ...reader, id: `agent-x${index}`, name: `x${index}` });
+    many = connectWorkflowTasks(many, many.tasks.find((task) => task.kind === "route").id, many.tasks.at(-1).id);
+  }
+  some(many, "要有 2–6 个直连下游任务作为选项");
+  // 兜底去向必须是直连下游任务之一。
+  some(rewrite((task) => ({ ...task, route: { ...task.route, defaultBranch: "gone" } })), "指向一个不存在或不直连的任务");
   some(rewrite((task) => ({ ...task, outputs: ["route.md"] })), "判断记录被改动了");
   some(rewrite((task) => ({ ...task, route: { ...task.route, criteria: "x", source: "papers.md" } })), "用不到结论来源");
-  const deep = draft.tasks.find((task) => task.role === "agent-deep").id;
-  some({ ...draft, tasks: draft.tasks.map((task) => task.id === deep ? { ...task, routeBranch: "nope" } : task) }, "标的分支不在");
-  some({ ...draft, tasks: draft.tasks.map((task) => task.id === deep ? { ...task, routeBranch: undefined } : task) }, "还没定走哪条分支");
-  some(removeWorkflowTask(draft, deep), "分支「精读」还没接任务");
   some({ ...draft, tasks: draft.tasks.map((task) => task.kind === "route" ? { ...task, inputs: ["other.md"] } : task) }, "不是直接前置任务的产物");
 });
 
-test("lines from a route fill untouched branches first, then wrap to the first", () => {
+test("connecting more tasks to a route grows its option list; removing shrinks it", () => {
   let draft = addAgentTask(createBlankDraft(), reader);
   draft = addRouteTask(draft);
   const routeId = draft.tasks.at(-1).id;
   draft = connectWorkflowTasks(draft, "task-1", routeId);
-  draft = addRouteBranch(draft, routeId);
-  const branches = routeBranches(draft.tasks.find((task) => task.id === routeId));
-  const assigned = [];
-  for (let index = 0; index < 4; index++) {
-    draft = addAgentTask(draft, { ...reader, id: `agent-${index}`, name: `专家 ${index}` });
-    draft = connectWorkflowTasks(draft, routeId, draft.tasks.at(-1).id);
-    assigned.push(draft.tasks.at(-1).routeBranch);
-  }
-  assert.deepEqual(assigned, [branches[0].id, branches[1].id, branches[2].id, branches[0].id]);
+  const options = () => draft.tasks.filter((task) => task.dependsOn.includes(routeId)).map((task) => task.id);
+  // 只有一个选项时提交会被拦下。
+  draft = addAgentTask(draft, { ...reader, id: "agent-a", name: "A" });
+  draft = connectWorkflowTasks(draft, routeId, draft.tasks.at(-1).id);
+  assert.deepEqual(options(), ["task-3"]);
+  assert.ok(validateWorkflowDraft(draft, agentsFor(draft)).some((message) => message.includes("要有 2–6 个直连下游任务作为选项")));
+  // 补上第二个选项即可提交。
+  draft = addAgentTask(draft, { ...reader, id: "agent-b", name: "B" });
+  draft = connectWorkflowTasks(draft, routeId, draft.tasks.at(-1).id);
+  draft.tasks[1].route.criteria = "看情况";
+  assert.deepEqual(options(), ["task-3", "task-4"]);
+  assert.deepEqual(validateWorkflowDraft(draft, agentsFor(draft)), []);
 });
 
-test("branches can be added up to the cap and removed only when nothing hangs on them", () => {
+test("the fallback option disappears with its task", () => {
   let draft = addRouteTask(createBlankDraft());
   const routeId = draft.tasks.at(-1).id;
-  assert.equal(removeRouteBranch(draft, routeId, "b1"), null, "至少留两条");
-  for (let index = 0; index < MAX_ROUTE_BRANCHES - 2; index++) draft = addRouteBranch(draft, routeId);
-  assert.equal(routeBranches(draft.tasks[0]).length, MAX_ROUTE_BRANCHES);
-  assert.equal(addRouteBranch(draft, routeId), null, "到了上限");
-  assert.deepEqual(routeBranches(draft.tasks[0]).map((branch) => branch.label), ["成立", "不成立", "分支 3", "分支 4", "分支 5", "分支 6"]);
-  const last = routeBranches(draft.tasks[0]).at(-1).id;
-  // 最后一条分支被设成「判断不了时」的去向：删掉它时兜底设置一并清掉。
-  draft = { ...draft, tasks: draft.tasks.map((task) => ({ ...task, route: { ...task.route, defaultBranch: last } })) };
-  const trimmed = removeRouteBranch(draft, routeId, last);
-  assert.equal(routeBranches(trimmed.tasks[0]).length, MAX_ROUTE_BRANCHES - 1);
-  assert.equal(trimmed.tasks[0].route.defaultBranch, undefined);
-  // 分支上有任务：不能删，提示先把任务改接。
-  const withExpert = addAgentTask(draft, reader);
-  const wired = connectWorkflowTasks(withExpert, routeId, withExpert.tasks.at(-1).id);
-  assert.equal(removeRouteBranch(wired, routeId, "b1"), null);
-});
-
-test("switching between fixed rules and agent judgement keeps branches aligned", () => {
-  let draft = addAgentTask(createBlankDraft(), reader);
-  draft.tasks[0].outputs = ["papers.md"];
-  draft = addRouteTask(draft);
-  const routeId = draft.tasks.at(-1).id;
-  draft = connectWorkflowTasks(draft, "task-1", routeId);
-  // 第一次连上上游：直接前置的产物默认都勾进「判断时要看」。
-  assert.deepEqual(draft.tasks.find((task) => task.id === routeId).inputs, ["papers.md"]);
-  for (const role of ["a", "b", "c"]) {
-    draft = addAgentTask(draft, { ...reader, id: `agent-${role}`, name: role });
+  for (const name of ["甲", "乙"]) {
+    draft = addAgentTask(draft, { ...reader, id: `agent-${name}`, name });
     draft = connectWorkflowTasks(draft, routeId, draft.tasks.at(-1).id);
   }
-  const tagged = () => draft.tasks.filter((task) => task.dependsOn.includes(routeId)).map((task) => task.routeBranch);
-  assert.deepEqual(tagged(), ["b1", "b2", "b1"]);
-
-  // 智能体判断 → 读结论的固定规则：前两条对应「成立 / 不成立」，第三条分支上的任务摘掉标记等人工选。
-  draft = switchRouteMode(draft, routeId, "verdict");
-  const legacy = draft.tasks.find((task) => task.id === routeId);
-  assert.deepEqual(legacy.route, { on: "verdict", source: "", verdictIs: "pass" });
-  assert.deepEqual(legacy.outputs, []);
-  assert.equal(legacy.inputs, undefined);
-  assert.deepEqual(tagged(), ["then", "else", "then"]);
-
-  // 固定规则 → 智能体判断：分支、兜底和判断记录对应回去。
-  draft = { ...draft, tasks: draft.tasks.map((task) => task.id === routeId ? { ...task, route: { ...task.route, defaultBranch: "else" } } : task) };
-  draft = switchRouteMode(draft, routeId, "agent");
-  const agent = draft.tasks.find((task) => task.id === routeId);
-  assert.equal(agent.route.on, "agent");
-  assert.deepEqual(agent.route.branches, [{ id: "b1", label: "成立" }, { id: "b2", label: "不成立" }]);
-  assert.equal(agent.route.defaultBranch, "b2");
-  assert.deepEqual(agent.outputs, [routeDecisionPath(routeId)]);
-  assert.deepEqual(agent.inputs, ["papers.md"]);
-  assert.deepEqual(tagged(), ["b1", "b2", "b1"]);
-  assert.equal(routeBranches(agent)[0].label, "成立");
+  draft.tasks[0].route.criteria = "看情况";
+  draft.tasks[0].route.defaultBranch = draft.tasks.at(-1).id;
+  // 删掉兜底任务：兜底设置失效，校验指出来重选。
+  const removed = removeWorkflowTask(draft, draft.tasks.at(-1).id);
+  assert.ok(validateWorkflowDraft(removed, agentsFor(removed)).some((message) => message.includes("指向一个不存在或不直连的任务")));
 });
 
 test("join-any strategy needs at least two incoming connections", () => {
@@ -391,4 +430,41 @@ test("retired nodes left in old drafts ask to be removed instead of blaming a mi
   // 删掉残留节点后草稿恢复可用。
   draft = removeWorkflowTask(removeWorkflowTask(draft, "loop-1"), "await-1");
   assert.deepEqual(validateWorkflowDraft(draft, agentsFor(draft)), []);
+});
+
+// —— 孤岛任务：提交时的软提醒，不算校验错误 ——
+
+test("an unconnected task passes validation but raises a submit-time warning", () => {
+  const draft = createLiteratureDraft();
+  // 一个整体的画布没有提醒；单个任务也谈不上孤岛。
+  assert.deepEqual(workflowDraftWarnings(draft, agentsFor(draft)), []);
+  const single = addAgentTask(createBlankDraft(), { id: "agent-solo", name: "Solo analyst", description: "", prompt: "", version: 1, builtIn: false, createdAt: 1, updatedAt: 1 });
+  assert.deepEqual(workflowDraftWarnings(single, agentsFor(single)), []);
+  // 拖进来却忘了连线的任务：校验放行（多起点并行是合法用法），但提交前要知情确认。
+  const withOrphan = addAgentTask(draft, { id: "agent-custom", name: "Custom reviewer", description: "", prompt: "", version: 1, builtIn: false, createdAt: 1, updatedAt: 1 });
+  assert.deepEqual(validateWorkflowDraft(withOrphan, agentsFor(withOrphan)), []);
+  const orphanId = withOrphan.tasks.at(-1).id;
+  const warnings = workflowDraftWarnings(withOrphan, agentsFor(withOrphan));
+  assert.equal(warnings.length, 1);
+  assert.ok(warnings[0].includes("agent-custom") && warnings[0].includes("独立起点"), warnings.join("\n"));
+  // 连回主流程后提醒消失；多个无前置任务汇入同一流程也不算孤岛。
+  const linked = connectWorkflowTasks(withOrphan, withOrphan.tasks[0].id, orphanId);
+  assert.deepEqual(workflowDraftWarnings(linked, agentsFor(linked)), []);
+});
+
+test("a disconnected sub-chain is warned as a group, with the largest component as the main flow", () => {
+  let draft = addAgentTask(createBlankDraft(), { id: "agent-a", name: "A", description: "", prompt: "", version: 1, builtIn: false, createdAt: 1, updatedAt: 1 });
+  draft = addAgentTask(draft, { id: "agent-b", name: "B", description: "", prompt: "", version: 1, builtIn: false, createdAt: 1, updatedAt: 1 });
+  draft = connectWorkflowTasks(draft, draft.tasks[0].id, draft.tasks[1].id);
+  // A→B 一组，C 单独：只提醒 C，不冤枉主流程。
+  draft = addAgentTask(draft, { id: "agent-c", name: "C", description: "", prompt: "", version: 1, builtIn: false, createdAt: 1, updatedAt: 1 });
+  const single = workflowDraftWarnings(draft, agentsFor(draft));
+  assert.equal(single.length, 1);
+  assert.ok(single[0].includes("agent-c") && !single[0].includes("agent-a"), single.join("\n"));
+  // 两条互不相连的链：画布顺序靠前的一块视为主流程，另一组按「独立的一组」提醒。
+  draft = addAgentTask(draft, { id: "agent-d", name: "D", description: "", prompt: "", version: 1, builtIn: false, createdAt: 1, updatedAt: 1 });
+  draft = connectWorkflowTasks(draft, draft.tasks[2].id, draft.tasks[3].id);
+  const grouped = workflowDraftWarnings(draft, agentsFor(draft));
+  assert.equal(grouped.length, 1);
+  assert.ok(grouped[0].includes("agent-c") && grouped[0].includes("agent-d") && grouped[0].includes("独立的一组"), grouped.join("\n"));
 });

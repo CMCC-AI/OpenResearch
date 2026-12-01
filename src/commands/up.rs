@@ -555,6 +555,10 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
             post(workflow::generate_workflow_draft),
         )
         .route(
+            "/api/workflows/route-criteria/polish",
+            post(workflow::polish_route_criteria),
+        )
+        .route(
             "/api/projects/{project}/research/deliveries",
             get(research::deliveries),
         )

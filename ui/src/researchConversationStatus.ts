@@ -51,7 +51,7 @@ export function researchConversationStatus(study: ResearchStudy, {
     return { kind: "confirmation", label: `等你完成一项 · 在研究清单提交${activeTasks.length ? ` · ${activeTasks.length} 项专家任务处理中` : ""}` };
   }
   if (tasks.length && tasks.every((task) => task.state === "completed" || task.state === "skipped")) {
-    if (study.evidenceReviewRequired) return { kind: "attention", label: "证据已修订 · 等待重新审查与交付确认" };
+    if (study.evidenceReviewRequired) return { kind: "attention", label: "结论已修改 · 等待重新审查与交付确认" };
     if (tasks.some(task => task.verdict?.status === "blocked")) return { kind: "attention", label: "专家结论有问题 · 等待处理" };
     return researchDeliveryConfirmed(study)
       ? { kind: "complete", label: `本轮研究已完成 · 查看成果${study.deliveryNotice ? " · 工作文件有改动" : ""}` }

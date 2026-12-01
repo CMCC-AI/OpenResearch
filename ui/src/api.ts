@@ -2506,6 +2506,17 @@ export const saveWorkflow = (id: string, input: import("./workflow/model").Workf
  *  `workflowDraft.delta` snapshots while it runs; aborting `signal` stops it. */
 export const generateWorkflowDraft = (body: { intent: string; locale: string; requestId?: string }, signal?: AbortSignal) =>
   post<{ draft: import("./workflow/model").GeneratedWorkflowDraft }>("/api/workflows/generate", body, false, false, signal).then((result) => result.draft);
+/** Slow: one headless model call (up to 120s) that rewrites a route's criteria in plain
+ *  language, or drafts one from the downstream options and preceding tasks when none is written.
+ *  Only the text comes back; wiring stays in the editor. Aborting `signal` stops it. */
+export const polishRouteCriteria = (body: {
+  locale: string;
+  name: string;
+  criteria: string;
+  options: { id: string; name: string }[];
+  upstream: { name: string; brief: string; outputs: string[] }[];
+}, signal?: AbortSignal) =>
+  post<{ criteria: string }>("/api/workflows/route-criteria/polish", body, false, false, signal).then((result) => result.criteria);
 export const deleteWorkflow = (id: string) =>
   writeResponse(`/api/workflows/${encodeURIComponent(id)}`, { method: "DELETE" }).then((response) => json<{ ok: boolean }>(response));
 export const submitWorkflowDraft = (sessionId: string, draftId: string, objective: string) =>

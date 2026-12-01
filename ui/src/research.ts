@@ -42,20 +42,20 @@ export interface ResearchTask {
   reworkFeedback?: string | null;
   /** 节点类型：缺省为专家任务；"route" 分流；"human" 用户亲自完成；"experiment" 实验执行。 */
   kind?: "agent" | "route" | "human" | "experiment";
-  /** 分流节点的判断定义：智能体判断带判断标准与命名分支，固定规则只带规则。 */
-  route?: { on: "agent" | "verdict" | "failure"; source?: string; verdictIs?: "pass" | "blocked"; defaultBranch?: string; criteria?: string; branches?: { id: string; label: string; when?: string }[] };
-  /** 分流节点直接下游的分支标记：固定规则为 then / else，智能体判断为分支 id。 */
+  /** 分流节点的判断定义：智能体判断带判断标准；选项是全部直连下游任务。旧协议的命名分支读入时忽略。 */
+  route?: { on: "agent" | "verdict" | "failure"; source?: string; verdictIs?: "pass" | "blocked"; defaultBranch?: string; criteria?: string; branches?: { id: string; label: string }[] };
+  /** 旧协议下游任务的分支标记，读入时忽略。 */
   routeBranch?: string;
   waitFor?: "all" | "any";
   routeDecision?: { outcome: "matched" | "unmatched" | "fallback"; branch?: string; basis: string; decidedAt: number } | null;
 }
-/** 分流任务可选的分支：智能体判断用显式列表，固定规则恒为「成立 / 不成立」两条。 */
+/** 旧协议的分支列表：只为读出旧计划里的判定记录保留；新计划不再有命名分支。 */
 export function researchRouteBranches(task: ResearchTask): { id: string; label: string }[] {
   const branches = task.route?.branches ?? [];
   if (branches.length) return branches;
   return [{ id: "then", label: "成立" }, { id: "else", label: "不成立" }];
 }
-/** 分流任务这一轮选中的分支 id；还没判定时为空。旧判定记录没有 branch 字段，按 outcome 推断。 */
+/** 分流任务这一轮选中的下游任务 id；还没判定时为空。旧判定记录没有 branch 字段，按 outcome 推断（then/else 是旧固定规则的分支 id）。 */
 export function researchRouteChoice(task: ResearchTask): string | null {
   const decision = task.routeDecision;
   if (!decision) return null;
@@ -453,7 +453,7 @@ export function researchAttention(study: ResearchStudy) {
   if (rejected.length) return `${[...new Set(rejected.map((decision) => attentionGateName(study, decision.gate)))].join(" / ")} 已拒绝 · 等待调整计划`;
   const pending = decisions.filter((decision) => decision.status === "pending");
   if (pending.length) return `等待你确认 ${[...new Set(pending.map((decision) => attentionGateName(study, decision.gate)))].join(" / ")}`;
-  if (study.evidenceReviewRequired) return "证据已修订 · 等待重新审查与交付确认";
+  if (study.evidenceReviewRequired) return "结论已修改 · 等待重新审查与交付确认";
   const tasks = study.plans.at(-1)?.tasks ?? [];
   const failed = tasks.filter((task) => ["failed", "cancelled"].includes(task.state));
   if (failed.length) return `${failed.length} 个任务需处理`;
@@ -470,8 +470,8 @@ export function researchAttention(study: ResearchStudy) {
 /** 任务状态。`label` 是完整文案；分流判定另给 `headline`（走了哪条分支）与 `detail`（判定依据，长短不定），供清单行把长依据挪出行首状态位。 */
 export type ResearchTaskStatus = { state: WorkflowState; label: string; headline?: string; detail?: string };
 export function researchTaskStatus(study: ResearchStudy, task: ResearchTask): ResearchTaskStatus {
-  if (study.staleReviewTaskIds?.includes(task.id) && task.state === "completed") return { state: "blocked", label: "证据已修订 · 等待重新审查" };
-  if (task.state === "skipped") return { state: "optional", label: "已跳过 · 分流未走此分支" };
+  if (study.staleReviewTaskIds?.includes(task.id) && task.state === "completed") return { state: "blocked", label: "结论已修改 · 这份审查需要重做" };
+  if (task.state === "skipped") return { state: "optional", label: "已跳过 · 分流未选中此任务" };
   if (task.state === "awaiting") return { state: "blocked", label: `等你完成 · ${task.brief}` };
   if (task.state === "running" && task.kind === "experiment") return { state: "running", label: "实验运行中 · 结束后按产物验收" };
   if (task.state === "running" && task.kind === "route") return { state: "running", label: task.route?.on === "agent" ? "流程管控智能体判断中" : "正在判定" };
@@ -479,9 +479,13 @@ export function researchTaskStatus(study: ResearchStudy, task: ResearchTask): Re
   if (task.state === "completed" && task.kind === "route") {
     const decision = task.routeDecision;
     const chosen = researchRouteChoice(task);
-    const name = researchRouteBranches(task).find((branch) => branch.id === chosen)?.label ?? "未判定";
-    // 判定依据是智能体写的整句话，可能很长：行首状态位只留「走了哪条分支」，依据另起一行换行。
-    const headline = decision?.outcome === "fallback" ? `没能判断，按约定走「${name}」` : `已走「${name}」分支`;
+    // branch 是选中的下游任务 id：用任务名显示；旧计划的旧分支 id 退回分支名。
+    const chosenTask = (study.plans.at(-1)?.tasks ?? []).find((candidate) => candidate.id === chosen);
+    const name = chosenTask
+      ? (chosenTask.brief.trim() || chosenTask.id)
+      : researchRouteBranches(task).find((branch) => branch.id === chosen)?.label ?? "未判定";
+    // 判定依据是智能体写的整句话，可能很长：行首状态位只留「选了哪个任务」，依据另起一行换行。
+    const headline = decision?.outcome === "fallback" ? `没能判断，按约定继续「${name}」` : `已继续「${name}」`;
     const detail = decision?.basis ?? "等待判定";
     return { state: "completed", label: `${headline} · ${detail}`, headline, detail };
   }

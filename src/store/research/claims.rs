@@ -180,12 +180,30 @@ impl Store {
 
     pub fn research_study_view(&self, study: &Study) -> Result<serde_json::Value> {
         let evidence = self.research_evidence(study)?;
+        let evidence_digest = evidence.digest()?;
+        // 审查签字过期与有没有修订记录无关：结论在审查后被重新登记同样使签字失效，
+        // 界面任何时候都要能点名过期的审查任务，所以这份名单不随修订记录一起缺省。
+        let stale_review_task_ids = study
+            .plans
+            .last()
+            .map(|plan| {
+                plan.tasks
+                    .iter()
+                    .filter(|task| {
+                        matches!(
+                            task.spec.role.as_str(),
+                            "as-independent-reviewer" | "as-quality-citation-auditor"
+                        ) && task.evidence_digest.as_deref() != Some(&evidence_digest)
+                    })
+                    .map(|task| &task.spec.id)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         let mut value = serde_json::to_value(study)?;
         if !evidence.changes.is_empty()
             || study.material_citation_revision.is_some()
             || study.metric_citation_revision.is_some()
         {
-            let evidence_digest = evidence.digest()?;
             let needs_review = study.plans.last().is_none_or(|plan| {
                 ["as-independent-reviewer", "as-quality-citation-auditor"]
                     .iter()
@@ -209,22 +227,10 @@ impl Store {
                 .collect::<Vec<_>>());
             value["claimChanges"] = serde_json::to_value(&evidence.changes)?;
             value["evidenceReviewRequired"] = needs_review.into();
-            value["staleReviewTaskIds"] = serde_json::json!(study
-                .plans
-                .last()
-                .map(|plan| {
-                    plan.tasks
-                        .iter()
-                        .filter(|task| {
-                            matches!(
-                                task.spec.role.as_str(),
-                                "as-independent-reviewer" | "as-quality-citation-auditor"
-                            ) && task.evidence_digest.as_deref() != Some(&evidence_digest)
-                        })
-                        .map(|task| &task.spec.id)
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default());
+        }
+        // 空名单保持视图与原始序列化逐字节一致（legacy 契约）；有点名的过期签字才附加。
+        if !stale_review_task_ids.is_empty() {
+            value["staleReviewTaskIds"] = serde_json::json!(stale_review_task_ids);
         }
         Ok(value)
     }

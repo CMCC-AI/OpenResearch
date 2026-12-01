@@ -15,9 +15,9 @@ const validDraft = {
 function nodes(tree) { return React.isValidElement(tree) ? [tree, ...React.Children.toArray(tree.props.children).flatMap(nodes)] : []; }
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-function harness({ projectId, sessionId = null, nameSlot = null } = {}) {
+function harness({ projectId, sessionId = null, nameSlot = null, savedDraft = null, initialDraftId } = {}) {
   let cursor = 0;
-  const slots = [], calls = [], exported = {};
+  const slots = [], calls = [], exported = {}, effects = [];
   let hookOptions = null;
   const state = (initial) => {
     const index = cursor++;
@@ -31,11 +31,13 @@ function harness({ projectId, sessionId = null, nameSlot = null } = {}) {
   };
   const query = (data = []) => ({ data, isPending: false, error: null, refetch() {} });
   new Function("require", "exports", code)(name => {
-    if (name === "react") return { ...React, useState: state, useRef: ref, useEffect: () => {}, useContext: () => nameSlot, useMemo: (factory) => factory() };
+    // effect 先收着不跑：大多数用例只关心渲染结果，需要时用 runEffects 手动触发。
+    if (name === "react") return { ...React, useState: state, useRef: ref, useEffect: (effect) => { effects.push(effect); }, useContext: () => nameSlot, useMemo: (factory) => factory() };
     if (name === "react-dom") return { createPortal: (children, target) => React.createElement("portal", { "data-target": target }, children) };
     if (name === "@tanstack/react-query") return { useQuery: (options) => {
       const key = options.queryKey.join(":");
       if (key.startsWith("workflowAgents")) return query(agents);
+      if (key.startsWith("workflowDraft")) return query(savedDraft);
       return query();
     } };
     if (name === "../queries/client") return { workspaceKey: (...parts) => parts, queryClient: { invalidateQueries() {} } };
@@ -43,6 +45,7 @@ function harness({ projectId, sessionId = null, nameSlot = null } = {}) {
     if (name === "../components/ui") return { Button: "Button", Spinner: "Spinner", showAlert: (...args) => calls.push(["alert", ...args]) };
     if (name === "./model") return model;
     if (name === "./AgentLibrary") return { AgentLibrary: "AgentLibrary" };
+    if (name === "./AgentPicker") return { AgentPicker: "AgentPicker" };
     if (name === "./AiWorkflowPrompt") return { AiWorkflowPrompt: "AiWorkflowPrompt" };
     if (name === "./SkillsLibrary") return { SkillsLibrary: "SkillsLibrary" };
     if (name === "./McpLibrary") return { McpLibrary: "McpLibrary" };
@@ -86,9 +89,10 @@ function harness({ projectId, sessionId = null, nameSlot = null } = {}) {
   }, exported);
   // 工作流库是字符串桩：手动触发 onEdit 进入编辑器。渲染始终从
   // WorkflowStudio 进入再调起内层组件，保证 hook 槽位顺序与 React 一致。
-  const studioProps = { projectId, sessionId, onOpenSession: (...args) => calls.push(["open", ...args]), onOpenChats: () => calls.push(["chats"]) };
+  const studioProps = { projectId, sessionId, initialDraftId, onOpenSession: (...args) => calls.push(["open", ...args]), onOpenChats: () => calls.push(["chats"]) };
   const render = () => {
     cursor = 0;
+    effects.length = 0;
     const tree = nodes(exported.WorkflowStudio(studioProps));
     const editorElement = tree.find(node => typeof node.type === "function" && node.type.name === "WorkflowEditor");
     if (!editorElement) return tree;
@@ -98,7 +102,9 @@ function harness({ projectId, sessionId = null, nameSlot = null } = {}) {
     render().find(node => node.type === "WorkflowLibrary").props.onEdit(draftId);
     return { render, calls };
   };
-  return { openEditor, render, calls, hook: () => hookOptions };
+  /** 跑掉最近一次渲染登记的 effect（按声明顺序），相当于 React 提交后的那一步。 */
+  const runEffects = () => effects.splice(0).map((effect) => effect());
+  return { openEditor, render, calls, hook: () => hookOptions, runEffects };
 }
 
 test("editor opens with the default name and drops the removed chrome", () => {
@@ -250,4 +256,55 @@ test("the AI prompt sits before the resource tabs and only on the canvas page", 
   render().find(node => node.type === "Button" && JSON.stringify(node.props.children).includes("Agents")).props.onClick();
   assert.equal(promptOf(render), undefined);
   assert.deepEqual(headerLabels(render), ["返回工作流库", "Agents", "Skills", "MCP", "工作流"]);
+});
+
+// ---- Agents 标签沿用专家团图标；打开已保存流程时的迁移 ----
+
+test("the Agents tab carries the research team icon rather than a generic bot", () => {
+  // 与垫片同一个 lucide 实例（CJS），才能按组件身份比较。
+  const { Users, Bot } = require("lucide-react");
+  const { render } = harness().openEditor(null);
+  const tab = render().find(node => node.type === "Button" && JSON.stringify(node.props.children).includes("Agents"));
+  const icon = React.Children.toArray(tab.props.children)[0];
+  assert.equal(icon.type, Users);
+  assert.notEqual(icon.type, Bot);
+});
+
+test("opening a saved flow converts legacy fixed-rule routes, keeps hand-drawn gate lines and schedules a save", () => {
+  const original = globalThis.window;
+  globalThis.window = { addEventListener() {}, removeEventListener() {} };
+  try {
+    // 一条旧的固定规则分流（读上游结论），外加一条 G1 的手动连线。
+    let legacy = model.addAgentTask(model.createBlankDraft(), { id: "as-experiment-designer", name: "实验设计", description: "", prompt: "", version: 1, builtIn: true, createdAt: 1, updatedAt: 1 });
+    legacy = model.addRouteTask(legacy);
+    const routeId = legacy.tasks.at(-1).id;
+    legacy = model.connectWorkflowTasks(legacy, "task-1", routeId);
+    // 存档里还是旧的固定规则分流：读上游结论。
+    legacy = { ...legacy, tasks: legacy.tasks.map((task) => task.id === routeId ? { ...task, route: { on: "verdict", source: "task-1/result.md", verdictIs: "blocked" } } : task) };
+    const link = { source: ":system:G1", target: "task-1" };
+    legacy = { ...legacy, positions: { ...legacy.positions, ":system:G1": { x: 0, y: -200 } }, systemLinks: [link] };
+    const saved = { ...legacy, id: "wf9", projectId: "", createdAt: 1, updatedAt: 1 };
+    // 直接以 initialDraftId 进入编辑器：draftId 同步 effect 会把 onEdit 的导航回退掉。
+    const h = harness({ savedDraft: saved, initialDraftId: "wf9" });
+    h.render();
+    assert.deepEqual(h.calls, [], "渲染本身不触发保存");
+    h.runEffects();
+    // 判断方式变了算一次编辑：自动保存排上，转换不只停留在内存里。
+    assert.deepEqual(h.calls, [["schedule"]]);
+    const draft = canvasDraft(h.render);
+    const route = draft.tasks.find((task) => task.id === routeId);
+    assert.equal(route.route.on, "agent");
+    assert.deepEqual(route.route, { on: "agent", criteria: "" });
+    // 手动连线随草稿回读，不丢。
+    assert.deepEqual(draft.systemLinks, [link]);
+    // 没有旧分流的已保存流程打开时不算编辑。
+    const clean = harness({ savedDraft: { ...model.createBlankDraft(), ...validDraft, id: "wf2", projectId: "", createdAt: 1, updatedAt: 1 } });
+    clean.openEditor("wf2");
+    clean.render();
+    clean.runEffects();
+    assert.deepEqual(clean.calls, []);
+  } finally {
+    if (original === undefined) delete globalThis.window;
+    else globalThis.window = original;
+  }
 });

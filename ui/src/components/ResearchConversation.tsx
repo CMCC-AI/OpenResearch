@@ -310,7 +310,7 @@ function TaskRow({ projectId, study, task, version, renderMessage, onOpenArtifac
       {cancelError && <p role="alert" className="m-0 text-sm text-accent-red">停止失败：{cancelError}</p>}
       {task.verdict?.status === "blocked" && <p role="status" className="m-0 text-sm text-accent-amber">需处理：{task.verdict.reasons.join("；")}</p>}
       {task.summary && <div className="flex min-w-0 flex-col gap-1 rounded-lg bg-surface p-3"><span className="text-xs text-subtext">专家工作摘要</span><div className="min-w-0 text-sm leading-relaxed text-text"><Md text={task.summary} /></div></div>}
-      {current && task.kind === "human" && task.state === "completed" && delivery && study.status === "active" && <p className="m-0 text-xs text-subtext">交付已确认；如需修改这一步，请在主对话让研究负责人按受影响任务修订计划（forceRerun）。</p>}
+      {current && task.kind === "human" && task.state === "completed" && delivery && study.status === "active" && <p className="m-0 text-xs text-subtext">交付已确认；如需修改这一步，请在下方输入框让研究负责人重做这一步及其后续任务。</p>}
       {canReopen && <div className="flex flex-col gap-2">
         {confirmReopen ? <div className="flex flex-wrap items-center gap-2 rounded-lg bg-accent-amber-subtle p-2.5 text-xs">
           <span className="min-w-0 flex-1">修改后，这一步的下游任务和当前交付确认都会失效，需要重新提交并确认。</span>

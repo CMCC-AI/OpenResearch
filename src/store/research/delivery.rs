@@ -225,7 +225,9 @@ impl Store {
                 "as-independent-reviewer" | "as-quality-citation-auditor"
             ) && t.evidence_digest.as_deref() != Some(&evidence_digest)
         }) {
-            return Err(anyhow!("审查后证据已变化，请修订计划并重新审查"));
+            return Err(anyhow!(
+                "审查之后结论发生了变化，请重做受影响的任务并重新审查"
+            ));
         }
         let directory = self.archive_dir(study)?;
         std::fs::create_dir_all(&directory)?;

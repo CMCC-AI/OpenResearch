@@ -82,7 +82,7 @@ fn is_zero(value: &u32) -> bool {
     *value == 0
 }
 /// 分流节点的条件定义。固定规则（verdict / failure）由引擎求值，恒为「成立 / 不成立」两条分支；
-/// 智能体判断（agent）由流程管控智能体按研究负责人写的 `criteria`，在 `branches` 里选一条。
+/// 智能体判断（agent）由流程管控智能体按研究负责人写的 `criteria`，在直连的下游任务里选一个继续。
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RouteSpec {
@@ -95,18 +95,20 @@ pub struct RouteSpec {
     /// verdict 谓词的成立值："pass" 或 "blocked"。
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub verdict_is: String,
-    /// 判断不了时的兜底分支：结论永远出不来（来源失败或被跳过），或智能体给不出列表内的分支。
-    /// 固定规则为 "then" 或 "else"，智能体判断为分支 id；空串表示不兜底，停下等研究负责人处理。
+    /// 判断不了时的兜底去向：结论永远出不来（来源失败或被跳过），或智能体给不出列表内的去向。
+    /// 固定规则为 "then" 或 "else"，智能体判断为下游任务 id；空串表示不兜底，停下等研究负责人处理。
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub default_branch: String,
     /// 智能体判断的判断标准（自然语言）：由研究负责人撰写，进入计划哈希与确认范围。仅 on = "agent"。
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub criteria: String,
-    /// 智能体判断的可选分支。为空表示固定规则的两条隐含分支「成立 / 不成立」。
+    /// 旧版智能体判断的命名分支，已下线：读入时接受、原样往返，不再参与判断。
+    /// 必须原样往返：`plan_scope` 由任务 spec 的序列化结果算哈希，丢掉旧字段会让
+    /// 升级前已批准的研究被判成「计划有变」而卡在确认门。新计划不会产生这个字段。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub branches: Vec<RouteBranch>,
 }
-/// 智能体判断的一条分支：画布连线上的名字，以及“什么时候走这里”。
+/// 智能体判断的一条分支：画布连线上的名字。
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RouteBranch {
@@ -114,7 +116,8 @@ pub struct RouteBranch {
     pub id: String,
     /// 画布与运行视图显示的分支名。
     pub label: String,
-    /// 什么情况下走这条分支；为空时只依据整体判断标准。
+    /// 旧数据里每条分支的「什么时候走这里」说明，与判断标准重复，已下线：
+    /// 读入时接受、原样往返（同上，保住旧计划的 `plan_scope` 哈希），新数据不再产生。
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub when: String,
 }
@@ -217,17 +220,13 @@ pub fn route_decision_path_for(task_id: &str) -> String {
 /// 流程管控智能体的一次判断结果。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RouteChoice {
-    /// 选中的分支 id；None 表示智能体按标准判断不了（记录里 branch 留空）。
+    /// 选中的下游任务 id；None 表示智能体按标准判断不了（记录里 branch 留空）。
     pub branch: Option<String>,
     pub reason: String,
 }
-/// 解析判断记录 `{"branch":"<分支 id>","reason":"…"}`。branch 只能是 `branches` 里的一条或留空；
-/// 空理由、未知字段、列表外的分支一律拒绝，不猜、不默认。
-pub fn parse_route_decision(
-    path: &str,
-    bytes: &[u8],
-    branches: &[RouteBranch],
-) -> Result<RouteChoice> {
+/// 解析判断记录 `{"branch":"<下游任务 id>","reason":"…"}`。branch 只能是 `allowed` 里的一项或留空；
+/// 空理由、未知字段、列表外的去向一律拒绝，不猜、不默认。
+pub fn parse_route_decision(path: &str, bytes: &[u8], allowed: &[String]) -> Result<RouteChoice> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase", deny_unknown_fields)]
     struct DecisionFile {
@@ -246,12 +245,12 @@ pub fn parse_route_decision(
     let branch = file.branch.trim();
     let branch = if branch.is_empty() {
         None
-    } else if branches.iter().any(|entry| entry.id == branch) {
+    } else if allowed.iter().any(|entry| entry == branch) {
         Some(branch.to_string())
     } else {
-        let allowed = branches
+        let allowed = allowed
             .iter()
-            .map(|entry| entry.id.as_str())
+            .map(|entry| entry.as_str())
             .collect::<Vec<_>>()
             .join(" / ");
         return Err(anyhow!(
@@ -824,7 +823,7 @@ impl Study {
                 let task = self.task_mut(&task_id)?;
                 if task.state == "pending" && task.session_id.is_none() {
                     task.state = TASK_SKIPPED.into();
-                    task.summary = Some("上游分流未走此分支，任务已跳过。".into());
+                    task.summary = Some("上游分流未选中，任务已跳过。".into());
                     changed = true;
                 }
             }
@@ -833,8 +832,9 @@ impl Study {
             }
         }
     }
-    /// 写入一次分流判定：分流节点转为已完成，没选中的分支上的待执行任务标为跳过。
-    /// 固定规则求值与智能体判断共用；跳过向更下游的传播由之后的 `resolve_routes` 完成。
+    /// 写入一次分流判定：分流节点转为已完成，没选中的下游任务标为跳过。
+    /// 智能体判断的选项是直连的下游任务（记录里填任务 id）；固定规则求值沿用「成立 / 不成立」。
+    /// 跳过向更下游的传播由之后的 `resolve_routes` 完成。
     pub fn apply_route_decision(
         &mut self,
         route_id: &str,
@@ -843,23 +843,76 @@ impl Study {
         fallback: bool,
     ) -> Result<()> {
         let route = self.task(route_id)?.spec.route.clone().unwrap_or_default();
-        let label = route
-            .effective_branches()
+        let agent_judged = route.is_agent_judged();
+        let plan = self.plan()?;
+        // 旧计划里判断记录与兜底填的是命名分支 id：折算成直连下游任务 id，
+        // 升级前批准的计划也按任务推进；新计划里两者本来就相同。任务 id 先认，
+        // 免得某个旧分支 id 恰好同名时把选中的任务换成另一个。
+        let branch = if agent_judged
+            && !plan.tasks.iter().any(|candidate| {
+                candidate.spec.id == branch
+                    && candidate.spec.depends_on.iter().any(|dep| dep == route_id)
+            }) {
+            plan.tasks
+                .iter()
+                .find(|candidate| {
+                    candidate.spec.route_branch == branch
+                        && candidate.spec.depends_on.iter().any(|dep| dep == route_id)
+                })
+                .map(|candidate| candidate.spec.id.clone())
+                .unwrap_or_else(|| branch.to_string())
+        } else {
+            branch.to_string()
+        };
+        // 显示名：智能体判断用选中的下游任务名；固定规则用分支名。
+        let label = if agent_judged {
+            plan.tasks
+                .iter()
+                .find(|entry| entry.spec.id == branch)
+                .map(|entry| entry.spec.brief.trim().to_string())
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| branch.to_string())
+        } else {
+            route
+                .effective_branches()
+                .iter()
+                .find(|entry| entry.id == branch)
+                .map(|entry| entry.label.clone())
+                .unwrap_or_else(|| branch.to_string())
+        };
+        // 没选中的下游标为跳过：智能体判断按任务 id，固定规则按分支标记。
+        let dropped: Vec<String> = plan
+            .tasks
             .iter()
-            .find(|entry| entry.id == branch)
-            .map(|entry| entry.label.clone())
-            .unwrap_or_else(|| branch.to_string());
+            .filter(|candidate| {
+                candidate.spec.depends_on.iter().any(|dep| dep == route_id) && {
+                    if agent_judged {
+                        candidate.spec.id != branch
+                    } else {
+                        !candidate.spec.route_branch.is_empty()
+                            && candidate.spec.route_branch != branch
+                    }
+                }
+            })
+            .map(|candidate| candidate.spec.id.clone())
+            .collect();
         {
             let task = self.task_mut(route_id)?;
             task.state = "completed".into();
-            task.summary = Some(if fallback {
+            task.summary = Some(if agent_judged {
+                if fallback {
+                    format!("分流判定：{basis}，按兜底继续「{label}」。")
+                } else {
+                    format!("分流判定：{basis}，继续「{label}」。")
+                }
+            } else if fallback {
                 format!("分流判定：{basis}，按兜底走「{label}」分支。")
             } else {
                 format!("分流判定：{basis}，走「{label}」分支。")
             });
             task.route_decision = Some(RouteDecision {
                 // 固定规则的「不成立」沿用旧记录的 unmatched，其余选中都记 matched；
-                // 选中的是哪一条以 branch 为准。
+                // 选中的是哪一个以 branch 为准。
                 outcome: if fallback {
                     "fallback".into()
                 } else if route.branches.is_empty() && branch == ROUTE_ELSE {
@@ -867,27 +920,16 @@ impl Study {
                 } else {
                     "matched".into()
                 },
-                branch: branch.into(),
+                branch,
                 basis,
                 decided_at: now_ms(),
             });
         }
-        let dropped: Vec<String> = self
-            .plan()?
-            .tasks
-            .iter()
-            .filter(|candidate| {
-                candidate.spec.depends_on.iter().any(|dep| dep == route_id)
-                    && !candidate.spec.route_branch.is_empty()
-                    && candidate.spec.route_branch != branch
-            })
-            .map(|candidate| candidate.spec.id.clone())
-            .collect();
         for child in dropped {
             if let Ok(child_task) = self.task_mut(&child) {
                 if child_task.state == "pending" && child_task.session_id.is_none() {
                     child_task.state = TASK_SKIPPED.into();
-                    child_task.summary = Some("上游分流未走此分支，任务已跳过。".into());
+                    child_task.summary = Some("上游分流未选中此任务，已跳过。".into());
                 }
             }
         }
@@ -940,7 +982,29 @@ impl Study {
                 ));
             }
             let bytes = std::fs::read(&canonical)?;
-            let choice = parse_route_decision(&output, &bytes, &route.branches)?;
+            // 选项是直连的下游任务；旧计划里判断记录填的是分支 id，按后续任务的分支标记折算成任务 id，
+            // 让升级前派发、升级后收尾的旧流程也能验收。
+            let plan = self.plan()?;
+            let children: Vec<String> = plan
+                .tasks
+                .iter()
+                .filter(|candidate| candidate.spec.depends_on.iter().any(|dep| dep == task_id))
+                .map(|candidate| candidate.spec.id.clone())
+                .collect();
+            let mut allowed = children.clone();
+            allowed.extend(route.branches.iter().map(|branch| branch.id.clone()));
+            let mut choice = parse_route_decision(&output, &bytes, &allowed)?;
+            if let Some(branch) = choice.branch.clone() {
+                if !children.iter().any(|child| child == &branch) {
+                    let legacy = plan.tasks.iter().find(|candidate| {
+                        candidate.spec.route_branch == branch
+                            && candidate.spec.depends_on.iter().any(|dep| dep == task_id)
+                    });
+                    if let Some(child) = legacy {
+                        choice.branch = Some(child.spec.id.clone());
+                    }
+                }
+            }
             self.task_mut(task_id)?.artifacts = vec![artifact];
             choice
         } else {
@@ -972,7 +1036,7 @@ impl Study {
                     let task = self.task_mut(task_id)?;
                     task.state = "failed".into();
                     task.summary = Some(format!(
-                        "{basis}。可 `orx research retry {task_id}` 重新判断，或修订计划指定「判断不了时走哪条」。"
+                        "{basis}。可 `orx research retry {task_id}` 重新判断，或修订计划指定「判断不了时怎么办」。"
                     ));
                 } else {
                     self.apply_route_decision(task_id, &route.default_branch, basis, true)?;
@@ -1548,21 +1612,30 @@ pub fn validate_route_rules(tasks: &[TaskSpec]) -> Result<()> {
                     return Err(anyhow!("分流节点 {} 缺少分流条件", task.id));
                 };
                 let branches = route.effective_branches();
-                if !route.default_branch.is_empty()
-                    && !branches
+                // 「判断不了时」的去向：智能体判断是一个直连下游任务（旧计划填的是命名分支 id，
+                // 只要那个分支挂着直连下游任务，就仍折算得到任务），固定规则是一条分支。
+                let default_ok = if route.is_agent_judged() {
+                    tasks.iter().any(|candidate| {
+                        candidate.depends_on.iter().any(|dep| dep == &task.id)
+                            && (candidate.id == route.default_branch
+                                || candidate.route_branch == route.default_branch)
+                    })
+                } else {
+                    branches
                         .iter()
                         .any(|branch| branch.id == route.default_branch)
-                {
+                };
+                if !route.default_branch.is_empty() && !default_ok {
                     return Err(anyhow!(
-                        "分流节点 {} 的兜底分支无效: {}",
+                        "分流节点 {} 的兜底去向无效: {}",
                         task.id,
                         route.default_branch
                     ));
                 }
                 match route.on.as_str() {
                     ROUTE_AGENT => {
-                        // 智能体判断：标准由研究负责人撰写，分支显式命名，
-                        // 智能体只能在其中选一条，判断记录是它声明的唯一产物。
+                        // 智能体判断：标准由研究负责人撰写，选项是全部直连的下游任务，
+                        // 智能体在其中选一个继续，判断记录是它声明的唯一产物。
                         if route.criteria.trim().is_empty()
                             || route.criteria.chars().count() > 24000
                         {
@@ -1574,43 +1647,18 @@ pub fn validate_route_rules(tasks: &[TaskSpec]) -> Result<()> {
                                 task.id
                             ));
                         }
-                        if route.branches.len() < 2 || route.branches.len() > MAX_ROUTE_BRANCHES {
+                        let options = tasks
+                            .iter()
+                            .filter(|candidate| {
+                                candidate.depends_on.iter().any(|dep| dep == &task.id)
+                            })
+                            .count();
+                        if !(2..=MAX_ROUTE_BRANCHES).contains(&options) {
                             return Err(anyhow!(
-                                "分流节点 {} 需要 2–{} 条分支",
+                                "分流节点 {} 需要 2–{} 个直连下游任务作为判断选项",
                                 task.id,
                                 MAX_ROUTE_BRANCHES
                             ));
-                        }
-                        let mut seen = HashSet::new();
-                        for branch in &route.branches {
-                            let id_ok = !branch.id.is_empty()
-                                && branch.id.len() <= 40
-                                && branch
-                                    .id
-                                    .chars()
-                                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-                            if !id_ok || !seen.insert(branch.id.as_str()) {
-                                return Err(anyhow!(
-                                    "分流节点 {} 的分支 id 无效或重复: {}",
-                                    task.id,
-                                    branch.id
-                                ));
-                            }
-                            let label = branch.label.trim();
-                            if label.is_empty() || label.chars().count() > 60 {
-                                return Err(anyhow!(
-                                    "分流节点 {} 的分支「{}」需要 1–60 字的名字",
-                                    task.id,
-                                    branch.id
-                                ));
-                            }
-                            if branch.when.chars().count() > 2000 {
-                                return Err(anyhow!(
-                                    "分流节点 {} 的分支「{}」的说明不能超过 2000 字",
-                                    task.id,
-                                    branch.label
-                                ));
-                            }
                         }
                         if task.outputs != vec![route_decision_path_for(&task.id)] {
                             return Err(anyhow!(
@@ -1758,12 +1806,15 @@ pub fn validate_route_rules(tasks: &[TaskSpec]) -> Result<()> {
             ));
         }
     }
-    // 分支拓扑：每个后续任务都要标一条所属分流节点已有的分支，每条分支都要有后续任务。
-    // 固定规则恒为「成立 / 不成立」两条；智能体判断按显式分支列表逐条检查。
+    // 分支拓扑（固定规则）：每个后续任务都要标一条「成立 / 不成立」，每条分支都要有后续任务。
+    // 智能体判断的选项就是全部直连下游，数量在逐任务检查里把关，这里不再重复。
     for route in tasks.iter().filter(|task| task.kind == ROUTE_KIND) {
         let Some(spec) = route.route.as_ref() else {
             continue;
         };
+        if spec.is_agent_judged() {
+            continue;
+        }
         let branches = spec.effective_branches();
         let children = tasks
             .iter()
@@ -2676,7 +2727,7 @@ impl Store {
             // 与自动对账「已批准只提示、不动批准」的语义不一致；修订走计划新版本。
             if study.delivery_approved() {
                 return Err(anyhow!(
-                    "交付已确认，不能直接修改这一步；请修订计划并对需重做的任务设置 forceRerun 生成新版本"
+                    "交付已确认，不能直接修改这一步；请在主对话让研究负责人重做这一步及其后续任务"
                 ));
             }
             let (seeds, descendants) = human_reopen_sets(study, task_ids)?;
@@ -3216,9 +3267,9 @@ impl Store {
                 return Ok(());
             }
             let note = if max > 0 {
-                format!("返工上限（{max} 轮）已用完，结论仍为阻塞：需研究负责人修订计划（对相关任务设置 forceRerun）后重新审阅。")
+                format!("返工上限（{max} 轮）已用完，结论仍为阻塞：请在主对话让研究负责人重做相关任务后重新审阅。")
             } else {
-                "结论为阻塞：下游任务已暂停，需研究负责人修订计划（对相关任务设置 forceRerun）后重新审阅。".to_string()
+                "结论为阻塞：下游任务已暂停，请在主对话让研究负责人重做相关任务后重新审阅。".to_string()
             };
             let task = study.task_mut(task_id)?;
             if let Some(text) = task.summary.as_mut() {
@@ -3256,7 +3307,9 @@ impl Store {
                 "as-independent-reviewer" | "as-quality-citation-auditor"
             ) && task.evidence_digest.as_deref() != Some(&evidence_digest)
             {
-                return Err(anyhow!("审查后证据已变化，请修订计划并重新审查"));
+                return Err(anyhow!(
+                    "审查之后结论发生了变化，请重做受影响的任务并重新审查"
+                ));
             }
         }
         let root = self.research_root(study)?;
@@ -3506,6 +3559,8 @@ mod tests {
                     positions: std::collections::HashMap::new(),
                     viewport: None,
                     frames: Vec::new(),
+                    expert_ids: Vec::new(),
+                    system_links: Vec::new(),
                 },
             )
             .unwrap()
@@ -3606,6 +3661,8 @@ mod tests {
             summary: String::new(),
             workflow: "custom".into(),
             frames: Vec::new(),
+            expert_ids: Vec::new(),
+            system_links: Vec::new(),
             tasks: vec![
                 spec("strategy", "as-literature-strategist", &[]),
                 spec("evidence", "as-paper-evidence-analyst", &["strategy"]),
@@ -3803,6 +3860,8 @@ mod tests {
                     positions: HashMap::new(),
                     viewport: None,
                     frames: Vec::new(),
+                    expert_ids: Vec::new(),
+                    system_links: Vec::new(),
                 },
             )
             .unwrap();

@@ -26,3 +26,13 @@ export function takeComposerHandoff(projectId: string, sessionId: string | null)
   handoffs.delete(key);
   return text;
 }
+
+/** 卡片请求把一句话填进会话输入框。同屏时 ChatPanel 监听事件直接落草稿并吃掉
+ *  handoff；跨视图（侧栏/弹窗）时事件对不上当前会话，暂存的 handoff 由导航后的
+ *  消费补上。发送仍是用户自己的动作。 */
+export const composerDraftEvent = "openresearch.composer-draft";
+export function requestComposerDraft(projectId: string, sessionId: string | null, text: string) {
+  stageComposerHandoff(projectId, sessionId, text);
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(composerDraftEvent, { detail: { projectId, sessionId, text } }));
+}

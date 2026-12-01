@@ -2,6 +2,7 @@ import { useReadOnlyWorkspace } from "./ReadOnlyWorkspace";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getResearchStudy, decideResearchGate } from "../api";
+import { requestComposerDraft } from "../workflow/conversation";
 import { workspaceKey } from "../queries/client";
 import { claimSupportLabel, currentDecisions, deliveryGate, expertRoles, isTemplatePlanSummary, researchFileSize, researchScopeControls, researchScopeSentence, researchProgress, researchModes, presetWorkflowModes, researchWorkflowMode, researchAttention, researchWorkflow, gateNames, type ResearchDecision, type ResearchMode, type ResearchScopeTask } from "../research";
 import { Button } from "./ui/Button";
@@ -37,6 +38,17 @@ export function ResearchPanel({ sessionId, onStartWorkflow, disabled, onOpenSess
   const activeStages = study ? researchWorkflow(study).filter((stage) => ["running", "blocked"].includes(stage.state)) : [];
   // 确认卡用任务/专家名代替内部任务号；分流等无角色节点按类型兜底。
   const taskNames = new Map((plan?.tasks ?? []).map((task) => [task.id, task.agent?.name ?? expertRoles[task.role] ?? (task.kind === "human" ? "人工任务" : task.id)]));
+  // 交付受阻时把「什么变了、谁受影响」说清楚：过期的是审查签字，只点名已完成的
+  // 审查任务；结论变化给出条数和第一条原因，没走修订登记的变更加兜底说法。
+  const staleReviewerNames = (study?.staleReviewTaskIds ?? [])
+    .map((id) => plan?.tasks.find((task) => task.id === id))
+    .filter((task): task is NonNullable<typeof task> => task?.state === "completed")
+    .map((task) => taskNames.get(task.id) ?? "审查任务");
+  const claimChanges = study?.claimChanges ?? [];
+  const firstReason = claimChanges.find((change) => change.reason.trim())?.reason.trim() ?? "";
+  const claimChangeNote = claimChanges.length > 0
+    ? `，之后有 ${claimChanges.length} 条结论被撤回或替代${firstReason ? `（原因：${firstReason.length > 30 ? `${firstReason.slice(0, 30)}…` : firstReason}）` : ""}`
+    : "，之后结论发生了变化";
   const renderDecision = (decision: ResearchDecision) => <GateCard key={decision.id} decision={decision} taskNames={taskNames} deliveryGateName={study ? deliveryGate(researchWorkflowMode(study)) : "G4"} readOnly={Boolean(readOnly)} disabled={working || study?.status === "stopped"} onDecide={(accepted, reason) => act(async () => {
     if (!study) return;
     const result = await decideResearchGate(study.id, decision.id, decision.scopeHash, accepted, reason);
@@ -50,8 +62,16 @@ export function ResearchPanel({ sessionId, onStartWorkflow, disabled, onOpenSess
     : null;
   const decisionCards = <>
     {study?.deliveryError && <div role="alert" className="flex flex-col gap-1">
-      <p className="m-0 text-sm text-accent-red">交付确认受阻：{study.deliveryError}</p>
-      <p className="m-0 text-xs text-subtext">人工任务可直接在任务卡点「修改这一步」；专家任务请在主对话让研究负责人按受影响任务修订计划（forceRerun）。</p>
+      <p className="m-0 text-sm text-accent-red">还不能确认交付：{study.deliveryError}</p>
+      {staleReviewerNames.length > 0 && <p className="m-0 text-xs text-subtext">
+        {staleReviewerNames.join("、")}签「没问题」时看的是修改前的结论{claimChangeNote}。现在的结论还没有被重新审查，直接交付会把没审过的内容当成审过的。
+      </p>}
+      <p className="m-0 text-xs text-subtext">人工任务可在任务卡上点「修改这一步」；其余任务由研究负责人重做。点「填入重做请求」，检查后发送即可。</p>
+      {study.status === "active" && !readOnly && <Button size="small" variant="ghost" className="self-start" onClick={() => {
+        requestComposerDraft(study.projectId, study.sessionId, "请重做受影响的任务并重新审查，完成后再次申请交付确认。");
+        onOpenSession?.(study.sessionId);
+        setDagOpen(false);
+      }}>填入重做请求</Button>}
     </div>}
     {study?.deliveryNotice && <p role="status" className="text-sm text-accent-amber">{study.deliveryNotice}</p>}
     {study?.status === "stopped" && <p role="status" className="text-sm text-subtext">本轮研究已结束，历史记录继续保留。</p>}
@@ -171,7 +191,7 @@ function GateCard({ decision, taskNames, deliveryGateName, disabled, onDecide, r
         {scopeTasks.map((task, index) => <li key={task.id} className="min-w-0 py-3 first:pt-2 last:pb-0">
           <p className="m-0 text-sm"><span className="text-subtext">第 {index + 1} 步 · </span><span className="font-medium text-text">{scopeTaskName(task)}</span></p>
           {task.brief && <p className="m-0 mt-1 whitespace-pre-wrap text-sm leading-relaxed text-subtext">{task.brief}</p>}
-          {task.kind === "route" && task.route?.on === "agent" ? <p className="m-0 mt-1 text-xs text-subtext">由流程管控智能体按判断标准选一条分支（{task.route.branches?.map((branch) => branch.label).join(" / ") ?? "成立 / 不成立"}）</p> : null}
+          {task.kind === "route" && task.route?.on === "agent" ? <p className="m-0 mt-1 text-xs text-subtext">由流程管控智能体按判断标准，在后续任务里选一个继续</p> : null}
           {task.outputs?.length && task.kind !== "route" ? <p className="m-0 mt-1 break-all text-xs text-subtext">产物：{task.outputs.join("、")}</p> : null}
           {task.dependsOn?.length ? <p className="m-0 mt-1 text-xs text-subtext">接在{task.dependsOn.map((id) => stepNumbers.has(id) ? `第 ${stepNumbers.get(id)} 步` : id).join("、")}之后</p> : null}
         </li>)}

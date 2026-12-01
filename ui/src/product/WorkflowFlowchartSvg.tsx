@@ -257,7 +257,7 @@ export function WorkflowFlowchartSvg() {
         <rect width="410" height="40" rx="20" fill="#ffffff" stroke="#cde0fa" strokeWidth="1.2" />
         <circle cx="22" cy="20" r="4.5" fill="#1d6ef5" />
         <text x="36" y="25" fill="#1e3a8a" fontSize="13" fontWeight="600" fontFamily="PingFang SC, -apple-system, sans-serif">
-          实验反馈与审稿修订闭环 · G1–G4 关键节点人工确认
+          实验反馈与审稿修订闭环 · 关键节点人工确认
         </text>
       </g>
     </svg>

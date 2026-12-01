@@ -111,6 +111,15 @@ pub struct FlowFrame {
     pub height: f64,
 }
 
+/// 系统环节（G1/G4）与任务之间的手动连线：拖入画布的 G1/G4 默认不带线，研究负责人
+/// 手动连出的线记在这里。只占画布表达，不进入执行计划，也不参与批准与等价比对。
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SystemLink {
+    pub source: String,
+    pub target: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowDraftInput {
@@ -123,12 +132,18 @@ pub struct WorkflowDraftInput {
     pub workflow: String,
     #[serde(default)]
     pub tasks: Vec<TaskSpec>,
+    /// 专家栏里已选择的候选专家；不生成任务，也不进入执行计划。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expert_ids: Vec<String>,
     #[serde(default)]
     pub positions: HashMap<String, FlowPoint>,
     #[serde(default)]
     pub viewport: Option<FlowViewport>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub frames: Vec<FlowFrame>,
+    /// 拖入画布的 G1/G4 与任务之间的手动连线；旧草稿没有该字段，读取按空处理。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub system_links: Vec<SystemLink>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -235,6 +250,14 @@ pub fn validate_draft(input: &WorkflowDraftInput) -> Result<()> {
     if input.tasks.len() > 40 {
         return Err(anyhow!("工作流最多包含 40 个任务"));
     }
+    if input.expert_ids.len() > 40
+        || input
+            .expert_ids
+            .iter()
+            .any(|id| id.is_empty() || id.len() > 120)
+    {
+        return Err(anyhow!("专家栏最多保存 40 个有效专家编号"));
+    }
     // 画布草稿允许暂时不完整（例如分流刚拖入、还没连两条分支）：自动保存
     // 不应因此失败，把工作卡死在编辑器里。跨任务拓扑在提交计划时由
     // validate_plan_with_roles / validate_route_rules 统一把关。
@@ -270,6 +293,28 @@ pub fn validate_draft(input: &WorkflowDraftInput) -> Result<()> {
             || frame.height > 6000.0
         {
             return Err(anyhow!("阶段分组尺寸无效"));
+        }
+    }
+    // G1/G4 的手动连线只占画布表达：一端是 G1 或 G4，另一端是任务编号（不在这里核对任务
+    // 是否还在——草稿允许暂时不完整，画布只画两端都在的线）。条数与坐标同一量级。
+    if input.system_links.len() > 84 {
+        return Err(anyhow!("工作流最多保存 84 条系统环节连线"));
+    }
+    let gate = |id: &str| id == ":system:G1" || id == ":system:G4";
+    let task_id = |id: &str| {
+        !id.is_empty()
+            && id.len() <= 80
+            && id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    };
+    for link in &input.system_links {
+        let ends_ok = (gate(&link.source) && task_id(&link.target))
+            || (gate(&link.target) && task_id(&link.source));
+        if link.source == link.target || !ends_ok {
+            return Err(anyhow!(
+                "系统环节连线无效：一端必须是 G1 或 G4，另一端是任务"
+            ));
         }
     }
     if input
@@ -338,6 +383,8 @@ mod tests {
             positions,
             viewport: None,
             frames: Vec::new(),
+            expert_ids: Vec::new(),
+            system_links: Vec::new(),
         };
         validate_draft(&draft).unwrap();
         assert_eq!(draft.clone().into_plan("Goal").tasks, tasks);
@@ -455,6 +502,8 @@ mod tests {
                 width: 480.0,
                 height: 360.0,
             }],
+            expert_ids: Vec::new(),
+            system_links: Vec::new(),
         };
         validate_draft(&draft).unwrap();
         // 名称过长、尺寸过小、数量超限都要被拒绝。
@@ -477,6 +526,58 @@ mod tests {
         assert!(validate_draft(&draft).is_err());
         draft.frames.truncate(11);
         validate_draft(&draft).unwrap();
+    }
+
+    #[test]
+    fn draft_system_links_need_a_gate_on_one_end_and_stay_out_of_the_plan() {
+        let link = |source: &str, target: &str| SystemLink {
+            source: source.into(),
+            target: target.into(),
+        };
+        let mut draft = WorkflowDraftInput {
+            name: "Manual gates".into(),
+            objective: String::new(),
+            summary: String::new(),
+            workflow: "custom".into(),
+            tasks: vec![summary_task("search")],
+            positions: HashMap::new(),
+            viewport: None,
+            frames: Vec::new(),
+            // G1 → 任务、任务 → G4 两个方向都合法；指向哪个任务不在这里核对。
+            expert_ids: Vec::new(),
+            system_links: vec![
+                link(":system:G1", "search"),
+                link("search", ":system:G4"),
+                link(":system:G1", "not-on-canvas-yet"),
+            ],
+        };
+        validate_draft(&draft).unwrap();
+        assert!(draft.clone().into_plan("目标").tasks.len() == 1);
+        // 两端都不是 G1/G4、连到别的系统环节、自连、另一端不是任务编号，都要被拒绝。
+        for bad in [
+            link("search", "review"),
+            link(":system:G1", ":system:G5:search"),
+            link(":system:G4", ":system:G4"),
+            link("", ":system:G1"),
+            link(":system:G1", "has space"),
+        ] {
+            let mut invalid = draft.clone();
+            invalid.system_links = vec![bad.clone()];
+            let error = validate_draft(&invalid).unwrap_err().to_string();
+            assert!(
+                error.contains("系统环节连线无效：一端必须是 G1 或 G4，另一端是任务"),
+                "{bad:?}: {error}"
+            );
+        }
+        draft.system_links = (0..85)
+            .map(|index| link(":system:G1", &format!("task-{index}")))
+            .collect();
+        assert!(validate_draft(&draft).is_err());
+        // 前端写来的键名是 camelCase；未知键照旧整体拒绝。
+        let unknown = serde_json::from_str::<WorkflowDraftInput>(
+            r#"{"name":"Legacy","workflow":"custom","tasks":[],"systemLinks":[{"source":":system:G1","target":"a","extra":1}]}"#,
+        );
+        assert!(unknown.is_err());
     }
 
     #[test]
@@ -511,6 +612,8 @@ mod tests {
             positions: HashMap::new(),
             viewport: None,
             frames: Vec::new(),
+            expert_ids: Vec::new(),
+            system_links: Vec::new(),
         };
         validate_draft(&draft).unwrap();
         // 画布自动保存允许半成品分流；提交计划时才拒绝缺分支或未开结论把关。

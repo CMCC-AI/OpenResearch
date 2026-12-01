@@ -25,9 +25,9 @@ const fixture = () => {
   const task = (id, extra) => ({ id, role: "expert", brief: `简报 ${id}`, dependsOn: [], outputs: [`${id}.md`], state: "pending", sessionId: null, summary: null, artifacts: [], runIds: [], ...extra });
   const tasks = [
     task("search", { brief: "制定检索策略", requiresApproval: true, state: "completed", agent: agent("strategist", "文献策略师") }),
-    task("route", { kind: "route", role: "router", brief: "是否达标", dependsOn: ["search"], state: "completed", route: { on: "agent", criteria: "证据的方法和样本都达标", branches: [{ id: "yes", label: "达标" }, { id: "no", label: "不达标" }] } }),
-    task("yes", { dependsOn: ["route"], routeBranch: "yes", state: "running", agent: agent("writer", "证据写作专家") }),
-    task("no", { dependsOn: ["route"], routeBranch: "no", state: "skipped" }),
+    task("route", { kind: "route", role: "router", brief: "是否达标", dependsOn: ["search"], state: "completed", route: { on: "agent", criteria: "证据的方法和样本都达标" } }),
+    task("yes", { dependsOn: ["route"], state: "running", agent: agent("writer", "证据写作专家") }),
+    task("no", { dependsOn: ["route"], state: "skipped" }),
     task("human", { kind: "human", role: "human", brief: "补充样本信息", dependsOn: ["yes"], state: "pending" }),
     task("exp", { kind: "experiment", role: "experiment", brief: "运行统计检验", dependsOn: ["human"], state: "pending" }),
   ];
@@ -43,7 +43,7 @@ const fixture = () => {
 };
 
 test("the overview renders one readable card per node and wires that end on the target's top edge", () => {
-  const { WorkflowOverview } = load("../src/workflow/WorkflowOverview.tsx", { "./overview": overview, "./WorkflowOverview.css": {} });
+  const { WorkflowOverview } = load("../src/workflow/WorkflowOverview.tsx", { "./overview": overview, "./overviewElk": { layoutOverviewElk() {} }, "./WorkflowOverview.css": {} });
   const { items, links } = (() => {
     const items = [{ id: "a" }, { id: "p", pill: true }, { id: "b" }, { id: "c" }, { id: "d" }, { id: "e" }];
     const links = [{ source: "a", target: "p" }, { source: "p", target: "b" }, { source: "p", target: "c" }, { source: "b", target: "d", label: "成立" }, { source: "c", target: "d", label: "不成立" }, { source: "b", target: "e" }];
@@ -57,7 +57,7 @@ test("the overview renders one readable card per node and wires that end on the 
     { id: "d", kind: "experiment", title: "运行统计", state: "running" },
     { id: "e", kind: "output", title: "研究交付", state: "waiting" },
   ];
-  const edges = links.map((link, index) => ({ ...link, dashed: index % 2 === 0, active: index === 2, animated: index === 4, muted: index === 4 }));
+  const edges = links.map((link, index) => ({ ...link, active: index === 2, animated: index === 4, muted: index === 4 }));
   const markup = renderToStaticMarkup(React.createElement(WorkflowOverview, { nodes, edges, selected: "a", currentIds: ["d"], onSelect() {} }));
   // 每个节点是一枚可以点选的按钮，带完整说明；状态只落在小圆点和边框上。
   assert.equal(count(markup, "data-overview-node="), nodes.length);
@@ -67,7 +67,7 @@ test("the overview renders one readable card per node and wires that end on the 
   assert.match(markup, /aria-label="任务后人工确认 · 等待你确认"/);
   assert.match(markup, /aria-label="文献策略师 · 制定检索策略"/, "没有单独说明时用标题加说明");
   assert.match(markup, /role="group" aria-label="工作流总览"/);
-  assert.match(markup, /lucide-split/, "分流节点用分流图标");
+  assert.match(markup, /lucide-diamond/, "分流节点用流程图菱形图标");
   assert.match(markup, /lucide-package-check/, "研究交付用交付图标");
   assert.match(markup, /lucide-shield-check[\s\S]*人工确认/, "人工确认画成细条");
   const card = (id) => markup.slice(markup.lastIndexOf("<button", markup.indexOf(`data-overview-node="${id}"`)), markup.indexOf("</button>", markup.indexOf(`data-overview-node="${id}"`)));
@@ -75,13 +75,13 @@ test("the overview renders one readable card per node and wires that end on the 
   assert.match(card("p"), /border-accent-amber/);
   assert.match(card("c"), /opacity-60[\s\S]*line-through/, "已跳过的节点变淡并划掉");
   assert.match(card("e"), /border-border/);
-  // 连线：每条依赖一段带箭头的路径，跨行依赖另有一条共用竖线；箭头标记只挂在依赖自己的那段上。
+  // 连线：每条依赖都是一段从上游到目标的完整路径，并且只有一个终点箭头。
   const expected = routeCount(items, links);
   // 图标自己也有 <path>，只数带描边色的连线。
   assert.equal((markup.match(/<path [^>]*class="stroke-(?:primary|border)/g) ?? []).length, expected.wires);
-  assert.equal((markup.match(/class="fill-(?:primary|border)"/g) ?? []).length, 2, "两种颜色的箭头各一个标记");
+  assert.equal((markup.match(/class="fill-(?:primary|border|accent-amber)"/g) ?? []).length, 3, "普通、点亮和循环连线各一个箭头标记");
   assert.equal((markup.match(/marker-?[Ee]nd=/g) ?? []).length, links.length);
-  assert.equal((markup.match(/stroke-?[Dd]asharray="5 4"/g) ?? []).length, edges.filter((edge) => edge.dashed && !edge.animated).length, "虚线约束线保持虚线");
+  assert.equal((markup.match(/stroke-?[Dd]asharray="5 4"/g) ?? []).length, 0, "静态连线统一实线，不再区分任务与系统环节");
   assert.equal(count(markup, "workflow-overview-flow"), edges.filter((edge) => edge.animated).length);
   assert.match(markup, /<text[\s\S]*?>成立<\/text>/);
   assert.match(markup, /fill-subtext"[\s\S]*?>不成立</, "不是首选的分支用次要颜色");
@@ -90,7 +90,7 @@ test("the overview renders one readable card per node and wires that end on the 
 function routeCount(items, links) {
   const layout = overview.layoutOverview(items, links, { width: 360, height: 600 });
   const routes = overview.routeOverview(layout, links);
-  return { wires: routes.edges.length + routes.trunks.length };
+  return { wires: routes.edges.length };
 }
 
 test("the pane hands the overview the plan's nodes and links with runtime state, and no longer shrinks an editing canvas into the sidebar", () => {
@@ -121,7 +121,7 @@ test("the pane hands the overview the plan's nodes and links with runtime state,
   assert.equal(node(graph.approvalNodeId("search")).title, "人工确认");
   assert.equal(node(graph.approvalNodeId("search")).state, "completed", "已批准的确认点跟着完成");
   assert.deepEqual([node("search").kind, node("search").title, node("search").hint, node("search").state], ["agent", "文献策略师", "制定检索策略", "completed"]);
-  assert.deepEqual([node("route").kind, node("route").title, node("route").hint], ["route", "是否达标", "达标 / 不达标"]);
+  assert.deepEqual([node("route").kind, node("route").title, node("route").hint], ["route", "是否达标", "选项 · 简报 yes / 简报 no"]);
   assert.match(node("route").detail, /证据的方法和样本都达标/, "分流详情带上草稿里的判断标准");
   assert.deepEqual([node("human").hint, node("exp").hint], ["等你提交后继续", "你确认后自动开跑"]);
   assert.equal(node("no").state, "optional");
@@ -130,10 +130,10 @@ test("the pane hands the overview the plan's nodes and links with runtime state,
   assert.ok(props.nodes.every((entry) => typeof entry.title === "string" && entry.title.length > 0), "每个节点都有标题");
   // 5 条任务依赖，加上研究范围确认 → 首个任务、任务 → 确认点、两个叶子 → 交付确认、交付确认 → 研究交付。
   assert.equal(props.edges.length, 10);
-  assert.deepEqual([edge(scope, "search").dashed, edge("search", graph.approvalNodeId("search")).dashed, edge(graph.approvalNodeId("search"), "route").dashed, edge("exp", delivery).dashed, edge(delivery, output).dashed], [true, true, false, true, true]);
-  assert.deepEqual(edge("route", "yes"), { source: "route", target: "yes", label: "达标", dashed: false, active: true, animated: true, muted: false });
-  assert.equal(edge("route", "no").muted, true);
-  assert.equal(edge("route", "no").active, false, "没走的分支不点亮");
+  assert.ok(props.edges.every((entry) => !("dashed" in entry)), "缩略图不再给系统环节附加虚线语义");
+  assert.deepEqual(edge("route", "yes"), { source: "route", target: "yes", active: true, animated: true });
+  assert.equal(edge("route", "no").active, false, "没选中的任务不点亮");
+  assert.equal(edge("route", "no").animated, false);
   assert.equal(edge(graph.approvalNodeId("search"), "route").active, true, "走过的线保持点亮");
   assert.deepEqual(props.currentIds, ["yes"]);
   assert.equal(props.selected, null);
@@ -142,6 +142,7 @@ test("the pane hands the overview the plan's nodes and links with runtime state,
   assert.doesNotMatch(compile("../src/workflow/WorkflowPane.tsx"), /@xyflow\/react/, "侧栏不再整体缩放编辑画布");
   assert.match(markup, /定位当前/, "定位当前的入口保留在进度行");
   assert.match(markup, /工作流 · 数据流程/);
+  assert.match(markup, /aria-label="连线图例"[\s\S]*执行方向[\s\S]*条件分支[\s\S]*循环返回/);
 });
 
 test("without a saved draft the pane still lists the plan's nodes in plan order and says the workflow is gone", () => {
@@ -160,4 +161,58 @@ test("without a saved draft the pane still lists the plan's nodes in plan order 
   assert.match(markup, /原工作流已被删除/);
   assert.deepEqual(seen[0].nodes.filter((entry) => !entry.id.startsWith(":system:")).map((entry) => entry.id), ["search", "route", "yes", "no", "human", "exp"], "没有画布坐标时同一层按计划顺序排");
   assert.equal(seen[0].nodes.find((entry) => entry.id === "yes").title, "证据写作专家");
+});
+
+test("a cross-row dependency is one continuous wire and only target-bound wires animate", () => {
+  const { WorkflowOverview } = load("../src/workflow/WorkflowOverview.tsx", { "./overview": overview, "./overviewElk": { layoutOverviewElk() {} }, "./WorkflowOverview.css": {} });
+  const items = [{ id: "a" }, { id: "x" }, { id: "b" }, { id: "d" }];
+  const links = [{ source: "x", target: "b" }, { source: "a", target: "d" }, { source: "b", target: "d" }];
+  const nodes = [
+    { id: "a", kind: "agent", title: "跨层上游", state: "completed" },
+    { id: "x", kind: "agent", title: "另一上游", state: "completed" },
+    { id: "b", kind: "agent", title: "中间任务", state: "completed" },
+    { id: "d", kind: "agent", title: "在走", state: "running" },
+  ];
+  const edges = [
+    { source: "x", target: "b", active: true, animated: false },
+    { source: "a", target: "d", active: true, animated: true },
+    { source: "b", target: "d", active: true, animated: true },
+  ];
+  const markup = renderToStaticMarkup(React.createElement(WorkflowOverview, { nodes, edges, selected: null, currentIds: ["d"], onSelect() {} }));
+  const routes = (() => {
+    const layout = overview.layoutOverview(items, links, { width: 360, height: 600 });
+    return overview.routeOverview(layout, links);
+  })();
+  assert.equal(routes.edges.length, links.length, "跨行依赖不额外生成干线");
+  // 每条依赖保留自己的颜色和动画；正在走向执行节点的整条连线都会流动。
+  assert.equal(count(markup, "workflow-overview-flow"), edges.filter((edge) => edge.animated).length);
+  assert.equal(count(markup, 'class="stroke-primary'), links.length, "三条点亮的依赖各自画一条完整路径");
+});
+
+test("the component does not draw a redundant direct edge when a forward path already connects the same nodes", () => {
+  const { WorkflowOverview } = load("../src/workflow/WorkflowOverview.tsx", { "./overview": overview, "./overviewElk": { layoutOverviewElk() {} }, "./WorkflowOverview.css": {} });
+  const nodes = [
+    { id: "a", kind: "agent", title: "上游", state: "completed" },
+    { id: "p", kind: "approval", title: "人工确认", state: "completed", pill: true },
+    { id: "b", kind: "agent", title: "下游", state: "waiting" },
+  ];
+  const edges = [{ source: "a", target: "p" }, { source: "p", target: "b" }, { source: "a", target: "b" }];
+  const markup = renderToStaticMarkup(React.createElement(WorkflowOverview, { nodes, edges, selected: null, currentIds: [], onSelect() {} }));
+  assert.equal((markup.match(/marker-?[Ee]nd=/g) ?? []).length, 2);
+  assert.equal(count(markup, "data-overview-node="), 3, "省略重复连线不会省略节点");
+});
+
+test("return wires are amber and labelled as loops instead of using another static dash", () => {
+  const { WorkflowOverview } = load("../src/workflow/WorkflowOverview.tsx", { "./overview": overview, "./overviewElk": { layoutOverviewElk() {} }, "./WorkflowOverview.css": {} });
+  const nodes = [
+    { id: "a", kind: "agent", title: "上游", state: "completed" },
+    { id: "b", kind: "agent", title: "下游", state: "waiting" },
+  ];
+  const edges = [{ source: "a", target: "b" }, { source: "b", target: "a" }];
+  const markup = renderToStaticMarkup(React.createElement(WorkflowOverview, { nodes, edges, selected: null, currentIds: [], onSelect() {} }));
+  const back = markup.match(/<path [^>]*class="stroke-accent-amber[^>]*>/g) ?? [];
+  assert.equal(back.length, 1);
+  assert.doesNotMatch(back[0], /stroke-dasharray/, "静态回边同样使用实线");
+  assert.match(back[0], /stroke-width="2"/);
+  assert.match(markup, /fill-accent-amber[\s\S]*?>循环返回<\/text>/);
 });

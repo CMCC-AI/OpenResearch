@@ -10,6 +10,8 @@ import type { SystemNode } from "./SystemNode";
 export type AgentNodeData = {
   taskId: string;
   roleName: string;
+  /** 内置专家的头像，与科研专家团面板同一张；自定义专家没有，卡片回退到通用图标。 */
+  avatar?: string;
   brief: string;
   outputCount: number;
   dependencyCount: number;
@@ -61,10 +63,11 @@ function TaskNodeMeta({ output, dependencyCount }: { output: ReactNode; dependen
 }
 
 export function AgentNodeCard({ data, selected }: NodeProps<AgentNode>) {
+  const avatar = data.avatar;
   return <TaskNodeCard
     selected={selected}
-    icon={<Bot size={15} />}
-    accent="bg-primary/10 text-primary"
+    icon={avatar ? <img src={avatar} alt="" className="size-full rounded-md object-cover" /> : <Bot size={15} />}
+    accent={avatar ? "" : "bg-primary/10 text-primary"}
     title={data.roleName}
     taskId={data.taskId}
     onDelete={data.onDelete}
@@ -79,14 +82,12 @@ export function AgentNodeCard({ data, selected }: NodeProps<AgentNode>) {
   </TaskNodeCard>;
 }
 
-// 条件分流节点：运行到此处时按固定规则、或由流程管控智能体判定，只放行其中一条分支；
-// 画布上先行声明判断标准与各条出口。
+// 条件分流节点：运行到此处时由流程管控智能体按判断标准，在下游任务里选一个继续；
+// 画布上先行写明判断标准，选项就是连出去的线。
 export type RouteNodeData = {
   taskId: string;
   brief: string;
   condition: string;
-  /** 各条分支与它接到的任务名；判定后没走的分支变淡。 */
-  branches: { label: string; targets: string; chosen?: boolean }[];
   /** 由流程管控智能体判断时点明身份。 */
   agent?: boolean;
   state?: WorkflowState;
@@ -103,9 +104,6 @@ export function RouteNodeCard({ data, selected }: NodeProps<RouteNode>) {
     taskId={data.taskId}
     onDelete={data.onDelete}
     state={data.state}
-    footer={<div className="flex flex-col gap-0.5">
-      {data.branches.map((branch) => <span key={branch.label} className={`truncate ${branch.chosen === false ? "opacity-60 line-through" : ""}`}>{branch.label} → {branch.targets || "未连接"}</span>)}
-    </div>}
   >
     {data.agent && <p className="mb-1 px-3 text-xs leading-4 text-primary">由流程管控智能体判断</p>}
     <p className="mb-2 line-clamp-3 px-3 text-xs leading-4 text-subtext">{data.condition}</p>
@@ -123,9 +121,12 @@ export type FrameNodeData = {
 export type FrameNode = Node<FrameNodeData, "frame">;
 
 export function FrameNodeCard({ data, selected }: NodeProps<FrameNode>) {
-  return <div className={`relative h-full w-full rounded-xl border-2 border-dashed ${selected ? "border-subtext bg-surface/60" : "border-border bg-surface/40"}`}>
+  return <div className={`group relative h-full w-full rounded-xl border-2 border-dashed ${selected ? "border-subtext bg-surface/60" : "border-border bg-surface/40"}`}>
     {data.onChange && selected && <NodeResizeControl minWidth={160} minHeight={120} className="!border-none" />}
     <span className="pointer-events-none absolute -top-3 start-3 max-w-[calc(100%-1.5rem)] truncate rounded bg-background px-1.5 text-xs text-subtext">{data.title}</span>
+    {data.onDelete && <button type="button" className={`nodrag absolute -top-3 end-3 h-6 w-6 items-center justify-center rounded-md border border-border bg-background text-subtext hover:border-accent-red hover:text-accent-red ${selected ? "flex" : "hidden group-hover:flex"}`} aria-label={`删除阶段分组 ${data.title}`} title="删除分组框" onClick={data.onDelete}>
+      <Trash2 size={12} />
+    </button>}
   </div>;
 }
 

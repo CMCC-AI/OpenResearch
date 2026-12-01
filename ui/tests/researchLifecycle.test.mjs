@@ -16,10 +16,10 @@ const endFile = ts.createSourceFile("EndResearchControl.tsx", readFileSync(new U
 const endDeclarations = endFile.statements.filter(ts.isFunctionDeclaration).map(node => node.getText(endFile).replace(/^export /, "")).join("\n");
 const endCode = ts.transpileModule(`${endDeclarations}\nexports.EndResearchControl = EndResearchControl;`, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
 
-function setup({ status = "active", readOnly = false, failure = null, disabled = false, decisions = [], tasks = [], placement = "pane" } = {}) {
-  const buttons = [], calls = [], errors = [];
+function setup({ status = "active", readOnly = false, failure = null, disabled = false, decisions = [], tasks = [], placement = "pane", deliveryError = null, staleReviewTaskIds = [], claimChanges = [] } = {}) {
+  const buttons = [], calls = [], errors = [], drafts = [];
   let refetches = 0;
-  const study = { id: "study", sessionId: "lead", mode: "team", status, plans: [{ version: 7, tasks, summary: "scope" }], decisions, claims: [] };
+  const study = { id: "study", projectId: "proj", sessionId: "lead", mode: "team", status, plans: [{ version: 7, tasks, summary: "scope" }], decisions, claims: [], deliveryError, staleReviewTaskIds, claimChanges };
   const bindings = {
     ...research, require,
     useState: initial => [initial, value => { if (typeof value === "string") errors.push(value); }],
@@ -30,6 +30,7 @@ function setup({ status = "active", readOnly = false, failure = null, disabled =
     CheckCircle2: () => null, ChevronDown: () => null, CircleDot: () => null, XCircle: () => null,
     ResearchTeamDagDialog: ({ confirmationContent }) => React.createElement("div", null, confirmationContent),
     ResearchModulePreview: () => null,
+    requestComposerDraft: (...args) => { drafts.push(args); },
     endResearchStudy: async (...args) => { calls.push(args); if (failure) throw new Error(failure); },
   };
   const endExports = {};
@@ -38,7 +39,7 @@ function setup({ status = "active", readOnly = false, failure = null, disabled =
   const exports = {};
   new Function(...Object.keys(bindings), "exports", code)(...Object.values(bindings), exports);
   const html = renderToStaticMarkup(React.createElement(exports.Panel, { sessionId: "lead", placement, disabled }));
-  return { html, buttons, calls, errors, get refetches() { return refetches; } };
+  return { html, buttons, calls, errors, drafts, get refetches() { return refetches; } };
 }
 
 test("research panel explicitly ends the displayed version and refetches persisted status", async () => {
@@ -69,6 +70,35 @@ test("ended and read-only studies offer no end action and busy controls stay dis
   }
   const app = setup({ disabled: true });
   assert.equal(app.buttons.find(button => button.children === "确认结束研究").disabled, true);
+});
+
+test("blocked delivery names the stale reviewers and explains why it blocks", () => {
+  const error = "审查之后结论发生了变化，请重做受影响的任务并重新审查";
+  const tasks = [{ id: "review", role: "as-independent-reviewer", state: "completed" }, { id: "audit", role: "as-quality-citation-auditor", state: "completed" }];
+  const claimChanges = [{ claimId: "claim", action: "withdrawn", reason: "标定失效，结论不再成立" }];
+  const app = setup({ deliveryError: error, tasks, staleReviewTaskIds: ["review", "audit"], claimChanges });
+  assert.match(app.html, /还不能确认交付：审查之后结论发生了变化/);
+  assert.match(app.html, /独立审稿专家、引用审计专家签「没问题」时看的是修改前的结论，之后有 1 条结论被撤回或替代（原因：标定失效，结论不再成立）/);
+  assert.match(app.html, /现在的结论还没有被重新审查，直接交付会把没审过的内容当成审过的/);
+  // 没走修订登记的变化退回兜底说法，不虚构条数与原因。
+  const bare = setup({ deliveryError: error, tasks, staleReviewTaskIds: ["review", "audit"] });
+  assert.match(bare.html, /看的是修改前的结论，之后结论发生了变化。/);
+});
+
+test("blocked delivery stages the revision request in the composer", () => {
+  const app = setup({ deliveryError: "审查之后结论发生了变化，请重做受影响的任务并重新审查" });
+  assert.match(app.html, /人工任务可在任务卡上点「修改这一步」/);
+  assert.doesNotMatch(app.html, /forceRerun/);
+  app.buttons.find(button => button.children === "填入重做请求").onClick();
+  assert.deepEqual(app.drafts, [["proj", "lead", "请重做受影响的任务并重新审查，完成后再次申请交付确认。"]]);
+});
+
+test("stopped or read-only studies keep the blocked notice without the request button", () => {
+  for (const options of [{ status: "stopped" }, { readOnly: true }]) {
+    const app = setup({ ...options, deliveryError: "审查之后结论发生了变化，请重做受影响的任务并重新审查" });
+    assert.match(app.html, /还不能确认交付/);
+    assert.ok(!app.buttons.some(button => button.children === "填入重做请求"));
+  }
 });
 
 test("approval scope reads as a task plan instead of raw JSON", () => {

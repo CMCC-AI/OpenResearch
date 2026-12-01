@@ -4,7 +4,7 @@
 //! the editor can save and submit. The model only writes the semantic half —
 //! which step repeats per item, where a person must decide, where a run may
 //! fail and what the fallback is. The mechanical half (list sidecar, verdict
-//! gate, branch markers, input bindings, review gates) is derived here so a
+//! gate, route wiring, input bindings, review gates) is derived here so a
 //! small model cannot get the dense contracts wrong. Roles must exist locally;
 //! the result passes `validate_route_rules` and the plan validator, so a
 //! generated draft never fails at submission. No cache: every draft starts
@@ -21,8 +21,8 @@ use super::draft_support::{
 use super::harness::{OneShot, OneShotQuality, OneShotSink};
 use crate::error::{anyhow, Result};
 use crate::store::research::{
-    route_decision_path_for, validate_plan_with_roles, validate_route_rules, PlanInput,
-    RouteBranch, RouteSpec, TaskSpec, ROUTE_AGENT,
+    route_decision_path_for, validate_plan_with_roles, validate_route_rules, PlanInput, RouteSpec,
+    TaskSpec, ROUTE_AGENT,
 };
 use crate::store::Store;
 
@@ -36,8 +36,6 @@ const BRIEF_CHARS: usize = 4000;
 const OUTPUTS_PER_TASK: usize = 4;
 /// AI 生成的分流最多几条分支：再多模型写不准，人也看不过来。
 const MAX_GENERATED_ROUTE_BRANCHES: usize = 4;
-const BRANCH_LABEL_CHARS: usize = 60;
-const BRANCH_WHEN_CHARS: usize = 2000;
 const ID_CHARS: usize = 80;
 /// 审查链三角色：提交计划时的祖先约束（validate_plan_with_roles），生成时提前把关。
 const ROLE_REVIEWER: &str = "as-independent-reviewer";
@@ -158,7 +156,7 @@ fn generation_prompt(intent: &str, locale: &str, agents: &[Pick]) -> String {
          \"name\" and every task \"brief\", control nodes included) MUST be written in the \
          language with IETF tag \"{locale}\" — the same language as the request above. Do not \
          answer them in English just because these instructions are in English. Only \"id\", \
-         \"role\", \"kind\", \"branch\", \"reads\" and \"outputs\" stay in ASCII.\n\n\
+         \"role\", \"kind\", \"reads\" and \"outputs\" stay in ASCII.\n\n\
          Rules:\n\
          - \"name\": a short title for this workflow, at most 30 characters, in the language \
          with IETF tag \"{locale}\" (for example a literature review is \"文献综述流程\").\n\
@@ -198,22 +196,19 @@ fn generation_prompt(intent: &str, locale: &str, agents: &[Pick]) -> String {
          the result credible? which kind of material is this?) and the next steps differ by the \
          answer: emit \"kind\":\"route\" with no \"role\"/\"outputs\", a short \"brief\" as the \
          node name, and \"route\":{{\"criteria\":\"2-4 sentences: what to check in the upstream \
-         outputs and how to decide\",\"branches\":[{{\"key\":\"<short ascii key>\",\"label\":\"<branch \
-         name in the request language>\",\"when\":\"one sentence: when to take this branch\"}}]}}. \
-         Give 2 to 4 branches and order them so the LAST one is the catch-all for \"none of the \
-         above\". The route takes the step it judges as its direct prerequisite; a flow-control \
-         agent reads that step's outputs and picks exactly one branch. Every task right after \
-         the route lists the route's own id in \"dependsOn\" (not only the step it judges) and \
-         carries \"branch\":\"<one of its keys>\", and every branch needs at least one such \
-         task; branches may merge into a later task that lists them all in \"dependsOn\". At most \
-         two.\n\
+         outputs and which NEXT TASK to run — name every option task by its exact id in 「」, \
+         one condition per task, the LAST one a catch-all for none of the above\"}}. The route \
+         takes the step it judges as its direct prerequisite; a flow-control agent reads that \
+         step's outputs and picks exactly one of the tasks that directly follow the route. \
+         Every task right after the route lists the route's own id in \"dependsOn\" (not only \
+         the step it judges); those tasks are the options: give 2 to 4 of them, one per outcome, \
+         and name every one in the criteria. At most two.\n\
          - Route shape, exactly: the route node {{\"id\":\"fork\",\"kind\":\"route\",\"dependsOn\":[\"task-3\"],\
-         \"route\":{{...}}}}, then per branch one or more tasks with \
-         \"dependsOn\":[\"fork\"],\"branch\":\"<key>\", then (optional) one merge task with \
-         \"dependsOn\":[\"<a task from each branch>\"] and no \"branch\". List a branch only \
-         together with its own task. An outcome that only continues to the shared next step still \
-         needs a task on its branch (a short analysis or a confirmation step), and the merge task \
-         must not list the route in \"dependsOn\".\n\
+         \"route\":{{\"criteria\":\"...\"}}}}, then 2 to 4 option tasks with \
+         \"dependsOn\":[\"fork\"], then (optional) one merge task with \
+         \"dependsOn\":[\"<an option task from each outcome>\"] and never the route itself. \
+         An outcome that only continues to the shared next step still needs an option task of \
+         its own (a short analysis or a confirmation step).\n\
          - \"approve\":true on an expert task adds a short confirmation checkpoint after it. \
          Prefer it over a human task when nobody has to produce content, only to approve.\n\
          - Do not add control nodes the request does not need; no empty forks.\n\
@@ -251,27 +246,16 @@ struct RawTask {
     outputs: Vec<String>,
     /// 空或 "agent" 为专家任务；"human" / "route" 为控制节点。
     kind: String,
-    /// 分流节点子任务的分支标记：所属分流节点某个分支的 key。
-    branch: String,
     /// 专家任务完成后停一次等主理人确认。
     approve: bool,
     route: Option<RawRoute>,
 }
 
-/// 智能体判断的分流：模型只写判断标准与命名分支，分支 id 由代码按 key 消毒后落位。
+/// 智能体判断的分流：模型只写判断标准，选项是直连的下游任务。
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct RawRoute {
     criteria: String,
-    branches: Vec<RawBranch>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-struct RawBranch {
-    key: String,
-    label: String,
-    when: String,
 }
 
 /// 模型输出 → 合法 DAG。容忍代码围栏与前后杂文；逐层消毒：
@@ -403,8 +387,8 @@ fn parse_draft(raw: &str, agents: &[Pick]) -> Result<(String, Vec<TaskSpec>)> {
                 spec.outputs = vec![output];
             }
             "route" => {
-                // 智能体判断的分流：模型只写判断标准与命名分支，分支 id 由代码按 key 消毒；
-                // 最后一条分支当作「判断不了时」的去向，判断记录是它声明的唯一产物。
+                // 智能体判断的分流：模型只写判断标准；选项是直连的下游任务，
+                // 判断记录是它声明的唯一产物。
                 spec.kind = "route".into();
                 if spec.brief.is_empty() {
                     spec.brief = "条件分流".into();
@@ -414,58 +398,9 @@ fn parse_draft(raw: &str, agents: &[Pick]) -> Result<(String, Vec<TaskSpec>)> {
                 if criteria.is_empty() {
                     return Err(anyhow!("分流节点「{id}」缺少判断标准；请重试或换个说法"));
                 }
-                if raw_route.branches.len() < 2 {
-                    return Err(anyhow!(
-                        "分流节点「{id}」至少需要两条分支；请重试或手动调整"
-                    ));
-                }
-                // 分支太多时保留前几条和最后一条：最后一条是「其余情况」的兜底，不能丢。
-                let count = raw_route.branches.len();
-                let kept: Vec<usize> = (0..count)
-                    .filter(|index| {
-                        *index < MAX_GENERATED_ROUTE_BRANCHES - 1 || *index == count - 1
-                    })
-                    .collect();
-                let mut used_keys = HashSet::new();
-                let mut branches = Vec::new();
-                for (position, index) in kept.into_iter().enumerate() {
-                    let raw_branch = &raw_route.branches[index];
-                    let key = raw_branch.key.trim();
-                    let usable = !key.is_empty()
-                        && key.len() <= 40
-                        && key
-                            .chars()
-                            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-                        && used_keys.insert(key.to_string());
-                    let id = if usable {
-                        key.to_string()
-                    } else {
-                        let mut fallback = format!("b{}", position + 1);
-                        while !used_keys.insert(fallback.clone()) {
-                            fallback.push('_');
-                        }
-                        fallback
-                    };
-                    let label = clip(raw_branch.label.trim(), BRANCH_LABEL_CHARS);
-                    branches.push(RouteBranch {
-                        id,
-                        label: if label.is_empty() {
-                            format!("分支 {}", position + 1)
-                        } else {
-                            label
-                        },
-                        when: clip(raw_branch.when.trim(), BRANCH_WHEN_CHARS),
-                    });
-                }
-                let default_branch = branches
-                    .last()
-                    .map(|branch| branch.id.clone())
-                    .unwrap_or_default();
                 spec.route = Some(RouteSpec {
                     on: ROUTE_AGENT.into(),
-                    default_branch,
                     criteria,
-                    branches,
                     ..Default::default()
                 });
                 spec.outputs = vec![unique_output(
@@ -576,195 +511,36 @@ fn parse_draft(raw: &str, agents: &[Pick]) -> Result<(String, Vec<TaskSpec>)> {
         }
     }
 
-    // 分支任务漏连分流节点：模型常把分支任务的前置写成被判断的那一步，分支标记却写对了
-    // （各推理档位下都会出现）。标记能唯一对上某个分流节点的分支、且补线不成环时，
-    // 把分流节点补成直接前置；对不上或对上多个的留给下面的规则报错，不猜。
+    // 选项数量：每个分流节点的直连下游任务就是它的选项（2–4 个），
+    // 数量不对直接报错，不猜、不补。
     for index in 0..tasks.len() {
-        let branch = raw.tasks[index].branch.trim();
-        if branch.is_empty() || tasks[index].kind == "route" {
+        if tasks[index].kind != "route" {
             continue;
         }
-        let attached = tasks[index].depends_on.iter().any(|dep| {
-            tasks
-                .iter()
-                .any(|task| &task.id == dep && task.kind == "route")
-        });
-        if attached {
-            continue;
-        }
-        // 先收集全部候选再判「恰好一个」：边迭代边 next 会消耗元素，
-        // 三个候选时会把第三个误判成唯一匹配。
-        let routes: Vec<usize> = tasks
+        let options = tasks
             .iter()
             .enumerate()
-            .filter(|(route, task)| {
-                task.kind == "route"
-                    && task
-                        .route
-                        .as_ref()
-                        .is_some_and(|spec| spec.branches.iter().any(|entry| entry.id == branch))
-                    && !reaches(&downstream, index, *route)
-            })
-            .map(|(route, _)| route)
-            .collect();
-        if routes.len() != 1 {
-            continue;
-        }
-        let route = routes[0];
-        tasks[index].depends_on.push(ids[route].clone());
-        downstream[route].insert(index);
-    }
-
-    // 分支标记：挂在哪个分流节点下，就记那个分流节点的哪条分支（按 key）。
-    // 模型偶尔把标记写错位置：分流节点自身的标记忽略。
-    for index in 0..tasks.len() {
-        if tasks[index].kind == "route" {
-            continue;
-        }
-        let branch = raw.tasks[index].branch.trim();
-        if branch.is_empty() {
-            continue;
-        }
-        let routes: Vec<usize> = tasks[index]
-            .depends_on
-            .iter()
-            .filter_map(|dep| {
-                tasks
-                    .iter()
-                    .position(|task| &task.id == dep && task.kind == "route")
-            })
-            .collect();
-        match routes.len() {
-            1 => {
-                let route = &tasks[routes[0]];
-                let known = route
-                    .route
-                    .as_ref()
-                    .is_some_and(|spec| spec.branches.iter().any(|entry| entry.id == branch));
-                if !known {
-                    return Err(anyhow!(
-                        "任务「{}」标记的分支「{branch}」不在分流节点「{}」的分支里；请重试或手动调整",
-                        tasks[index].id,
-                        route.brief
-                    ));
-                }
-                tasks[index].route_branch = branch.to_string();
-            }
-            0 => {
-                return Err(anyhow!(
-                    "任务「{}」标记了分支，但前置里没有分流节点；请重试或手动调整",
-                    tasks[index].id
-                ))
-            }
-            _ => {
-                return Err(anyhow!(
-                    "任务「{}」同时挂在多个分流节点下，无法判断分支；请重试或手动调整",
-                    tasks[index].id
-                ))
-            }
-        }
-    }
-    // 没写分支的后续任务按声明顺序补到还没有任务的分支上；补完每条分支都要有任务。
-    let route_ids: Vec<String> = tasks
-        .iter()
-        .filter(|task| task.kind == "route")
-        .map(|task| task.id.clone())
-        .collect();
-    // 没写分支标记、却挂在分流节点下的后续任务，看它等的是谁。等的是好几条分支上的任务，
-    // 它就是汇合点：不属于任何分支，只等各分支任务，把分流节点从它的前置里摘掉
-    // （挂着就成了「每条分支都已经有任务」的错）。人工任务不能进分支，同样按汇合处理。
-    // 只等一条分支上任务的，是这条分支里的后续步骤，沿用该分支。
-    // 两种情况都不是的，留给下一条规则按顺序补位。
-    for index in 0..tasks.len() {
-        if tasks[index].kind == "route" || !tasks[index].route_branch.is_empty() {
-            continue;
-        }
-        for route_id in &route_ids {
-            if !tasks[index].depends_on.contains(route_id) {
-                continue;
-            }
-            let mut waited: Vec<String> = tasks[index]
-                .depends_on
-                .iter()
-                .filter_map(|dep| tasks.iter().find(|task| &task.id == dep))
-                .filter(|task| !task.route_branch.is_empty() && task.depends_on.contains(route_id))
-                .map(|task| task.route_branch.clone())
-                .collect();
-            waited.sort();
-            waited.dedup();
-            if waited.len() > 1 || tasks[index].kind == "human" {
-                tasks[index].depends_on.retain(|dep| dep != route_id);
-            } else if let Some(mark) = waited.first() {
-                tasks[index].route_branch = mark.clone();
-            }
-        }
-    }
-    for route_id in route_ids {
-        let route_index = tasks
-            .iter()
-            .position(|task| task.id == route_id)
-            .ok_or_else(|| anyhow!("分流节点不存在"))?;
-        let branch_ids: Vec<String> = tasks[route_index]
-            .route
-            .as_ref()
-            .map(|spec| {
-                spec.branches
-                    .iter()
-                    .map(|branch| branch.id.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
-        let children: Vec<usize> = tasks
-            .iter()
-            .enumerate()
-            .filter(|(index, task)| *index != route_index && task.depends_on.contains(&route_id))
-            .map(|(index, _)| index)
-            .collect();
-        let mut unmarked: Vec<usize> = children
-            .iter()
-            .copied()
-            .filter(|index| tasks[*index].route_branch.is_empty())
-            .collect();
-        for branch in &branch_ids {
-            if unmarked.is_empty() {
-                break;
-            }
-            if !children
-                .iter()
-                .any(|index| tasks[*index].route_branch == *branch)
-            {
-                let index = unmarked.remove(0);
-                tasks[index].route_branch = branch.clone();
-            }
-        }
-        if let Some(index) = unmarked.first() {
+            .filter(|(child, task)| *child != index && task.depends_on.contains(&tasks[index].id))
+            .count();
+        if !(2..=MAX_GENERATED_ROUTE_BRANCHES).contains(&options) {
             return Err(anyhow!(
-                "任务「{}」连在分流节点「{}」上，但每条分支都已经有任务；请重试或手动调整",
-                tasks[*index].id,
-                tasks[route_index].brief
-            ));
-        }
-        let taken: Vec<&str> = children
-            .iter()
-            .map(|index| tasks[*index].route_branch.as_str())
-            .collect();
-        if let Some(branch) = tasks[route_index].route.as_ref().and_then(|spec| {
-            spec.branches
-                .iter()
-                .find(|branch| !taken.contains(&branch.id.as_str()))
-        }) {
-            return Err(anyhow!(
-                "分流节点「{}」的分支「{}」还没有后续任务；请重试或手动调整",
-                tasks[route_index].brief,
-                branch.label
+                "分流节点「{}」需要 2–{} 个直连下游任务作为选项；请重试或手动调整",
+                tasks[index].brief,
+                MAX_GENERATED_ROUTE_BRANCHES
             ));
         }
     }
 
-    // 分支任务还要直接连回分流节点的前置：分支里要读的运行结果/证据只有作为
+    // 选项任务还要直接连回分流节点的前置：选项里要读的运行结果/证据只有作为
     // 直接前置才能绑定输入，否则只剩一个不产出文件的分流节点可连。
     for index in 0..tasks.len() {
-        if tasks[index].route_branch.is_empty() {
+        if tasks[index].kind == "route"
+            || !tasks[index].depends_on.iter().any(|dep| {
+                tasks
+                    .iter()
+                    .any(|task| &task.id == dep && task.kind == "route")
+            })
+        {
             continue;
         }
         let route_deps: Vec<String> = tasks[index]
@@ -785,7 +561,7 @@ fn parse_draft(raw: &str, agents: &[Pick]) -> Result<(String, Vec<TaskSpec>)> {
     }
 
     // 输入绑定由系统补齐：直接前置产出的文件全部登记，派发时注入并核对哈希。
-    // 智能体判断的分流同样绑定：流程管控智能体按这些材料判断走哪条分支。
+    // 智能体判断的分流同样绑定：流程管控智能体按这些材料在下游任务里选。
     let dep_outputs: HashMap<String, Vec<String>> = tasks
         .iter()
         .map(|task| {
@@ -1214,28 +990,25 @@ mod tests {
         assert!(prompt.contains("acyclic"));
         // 逐项处理节点已下线：提示词不能再把它教给模型。
         assert!(!prompt.contains("foreach"));
-        // 分流改为智能体判断：提示词教的是判断标准加命名分支，不再是读结论。
+        // 分流改为智能体判断：提示词教的是判断标准，选项是直连的下游任务。
         assert!(prompt.contains("\"criteria\""));
-        assert!(prompt.contains("\"branches\""));
+        assert!(!prompt.contains("\"branch\""));
         assert!(prompt.contains("kind"));
         assert!(prompt.contains("\"reads\""));
     }
 
-    /// 一张包含人工、三分流和审查链的生成稿：机械契约（分支 id、兜底分支、
-    /// 分支标记、把关、输入绑定）都应该由代码补齐，模型只写语义。
+    /// 一张包含人工、三分流和审查链的生成稿：机械契约（兜底、选项连线、把关、
+    /// 输入绑定）都应该由代码补齐，模型只写语义。
     fn control_fixture() -> &'static str {
         r#"{"name":"复现流程","tasks":[
             {"id":"scan","role":"as-literature-researcher","brief":"梳理候选论文","outputs":["scan/papers.md"]},
             {"id":"pick","kind":"human","brief":"挑选要复现的 1-3 篇","dependsOn":["scan"]},
             {"id":"run","role":"as-research-synthesizer","brief":"执行复现","dependsOn":["pick"],"outputs":["run/result.md"],"approve":true},
             {"id":"fork","kind":"route","brief":"复现结果分流","dependsOn":["run"],
-             "route":{"criteria":"对照原文指标：差距在可接受范围内走可信；差距明显走需复核；材料不足无法判断走其余情况",
-                      "branches":[{"key":"trust","label":"可信","when":"指标差距可接受"},
-                                   {"key":"recheck","label":"需复核","when":"指标差距明显"},
-                                   {"key":"other","label":"其余情况","when":"材料不足或无法判断"}]}},
-            {"id":"ok","role":"as-research-synthesizer","brief":"结果对比","dependsOn":["fork"],"branch":"trust","outputs":["ok/report.md"]},
-            {"id":"fail","role":"as-research-synthesizer","brief":"失败分析","dependsOn":["fork"],"branch":"recheck","outputs":["fail/analysis.md"]},
-            {"id":"note","role":"as-research-synthesizer","brief":"记录待定","dependsOn":["fork"],"branch":"other","outputs":["note/pending.md"]},
+             "route":{"criteria":"对照原文指标：差距在可接受范围内走「ok」；差距明显走「fail」；材料不足无法判断走「note」"}},
+            {"id":"ok","role":"as-research-synthesizer","brief":"结果对比","dependsOn":["fork"],"outputs":["ok/report.md"]},
+            {"id":"fail","role":"as-research-synthesizer","brief":"失败分析","dependsOn":["fork"],"outputs":["fail/analysis.md"]},
+            {"id":"note","role":"as-research-synthesizer","brief":"记录待定","dependsOn":["fork"],"outputs":["note/pending.md"]},
             {"id":"review","role":"as-independent-reviewer","brief":"审稿","dependsOn":["ok","fail"],"outputs":["review/report.md"]},
             {"id":"audit","role":"as-quality-citation-auditor","brief":"审计","dependsOn":["review"],"outputs":["audit/report.md"]},
             {"id":"package","role":"as-research-package-curator","brief":"归档","dependsOn":["audit"],"outputs":["package/manifest.md"]}
@@ -1256,7 +1029,7 @@ mod tests {
         // 专家任务上的 approve 变成 G5 检查点。
         assert!(task("run").requires_approval);
 
-        // 分流：智能体判断，分支按 key 落位，最后一条是「判断不了时」的去向；
+        // 分流：智能体判断，模型只写判断标准；选项是直连的下游任务；
         // 判断记录是它声明的唯一产物；来源任务不再被自动打开结论把关。
         let fork = task("fork");
         assert_eq!(fork.kind, "route");
@@ -1264,27 +1037,14 @@ mod tests {
         assert_eq!(route.on, "agent");
         assert!(route.source.is_empty() && route.verdict_is.is_empty());
         assert!(route.criteria.starts_with("对照原文指标"));
-        let branches: Vec<(&str, &str)> = route
-            .branches
-            .iter()
-            .map(|branch| (branch.id.as_str(), branch.label.as_str()))
-            .collect();
-        assert_eq!(
-            branches,
-            [
-                ("trust", "可信"),
-                ("recheck", "需复核"),
-                ("other", "其余情况")
-            ]
-        );
-        assert_eq!(route.default_branch, "other");
+        assert!(route.branches.is_empty() && route.default_branch.is_empty());
         assert_eq!(fork.outputs, vec!["routes/fork.decision.json"]);
         assert!(!task("run").gate_downstream);
 
-        // 分支标记按 key 归位；分支任务直接连回分流的前置，才读得到运行结果。
-        assert_eq!(task("ok").route_branch, "trust");
-        assert_eq!(task("fail").route_branch, "recheck");
-        assert_eq!(task("note").route_branch, "other");
+        // 选项任务不带分支标记，直接连回分流的前置，才读得到运行结果。
+        assert!(task("ok").route_branch.is_empty());
+        assert!(task("fail").route_branch.is_empty());
+        assert!(task("note").route_branch.is_empty());
         assert_eq!(task("ok").depends_on, vec!["fork", "run"]);
         assert_eq!(task("fail").depends_on, vec!["fork", "run"]);
 
@@ -1311,128 +1071,71 @@ mod tests {
     }
 
     #[test]
-    fn generated_route_needs_criteria_and_a_task_on_every_branch() {
-        let route = |route: &str, children: &str| {
+    fn generated_route_needs_criteria_and_two_to_four_options() {
+        let route = |children: &str| {
             format!(
                 r#"{{"name":"n","tasks":[
                     {{"id":"run","role":"as-research-synthesizer","brief":"跑","outputs":["run/result.md"]}},
-                    {{"id":"fork","kind":"route","brief":"分流","dependsOn":["run"],"route":{route}}},
+                    {{"id":"fork","kind":"route","brief":"分流","dependsOn":["run"],"route":{{"criteria":"看结果"}}}},
                     {children}
                 ]}}"#
             )
         };
-        let child = |id: &str, branch: &str| {
+        let child = |id: &str| {
             format!(
-                r#"{{"id":"{id}","role":"as-research-synthesizer","brief":"{id}","dependsOn":["fork"],"branch":"{branch}","outputs":["{id}/report.md"]}}"#
+                r#"{{"id":"{id}","role":"as-research-synthesizer","brief":"{id}","dependsOn":["fork"],"outputs":["{id}/report.md"]}}"#
             )
         };
-        let list = r#"[{"key":"a","label":"甲"},{"key":"b","label":"乙"}]"#;
-        let branches = format!(r#"{{"branches":{list}}}"#);
         // 缺判断标准。
         let error = parse_draft(
-            &route(
-                &branches,
-                &format!("{},{}", child("x", "a"), child("y", "b")),
+            &format!(
+                r#"{{"name":"n","tasks":[
+                    {{"id":"run","role":"as-research-synthesizer","brief":"跑","outputs":["run/result.md"]}},
+                    {{"id":"fork","kind":"route","brief":"分流","dependsOn":["run"],"route":{{}}}},
+                    {},{}
+                ]}}"#,
+                child("x"),
+                child("y")
             ),
             &agents(),
         )
         .unwrap_err()
         .to_string();
         assert!(error.contains("缺少判断标准"), "{error}");
-        // 不足两条分支。
+        // 只有一个选项。
+        let error = parse_draft(&route(&child("x")), &agents())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("2–4 个直连下游任务"), "{error}");
+        // 超过四个选项。
         let error = parse_draft(
             &route(
-                r#"{"criteria":"看结果","branches":[{"key":"a","label":"甲"}]}"#,
-                &child("x", "a"),
+                &(1..=5)
+                    .map(|n| child(&format!("t{n}")))
+                    .collect::<Vec<_>>()
+                    .join(","),
             ),
             &agents(),
         )
         .unwrap_err()
         .to_string();
-        assert!(error.contains("至少需要两条分支"), "{error}");
-        // 某条分支没有后续任务。
-        let error = parse_draft(
-            &route(
-                &format!(r#"{{"criteria":"看结果","branches":{list}}}"#),
-                &child("x", "a"),
+        assert!(error.contains("2–4 个直连下游任务"), "{error}");
+        // 模型若还按旧协议写 branches/branch 键：整稿不受影响，选项只看连线。
+        let legacy = parse_draft(
+            &format!(
+                r#"{{"name":"n","tasks":[
+                    {{"id":"run","role":"as-research-synthesizer","brief":"跑","outputs":["run/result.md"]}},
+                    {{"id":"fork","kind":"route","brief":"分流","dependsOn":["run"],"route":{{"criteria":"看结果","branches":[{{"key":"a","label":"甲"}}]}}}},
+                    {},{}
+                ]}}"#,
+                child("x"),
+                child("y")
             ),
             &agents(),
         )
-        .unwrap_err()
-        .to_string();
-        assert!(error.contains("「乙」还没有后续任务"), "{error}");
-        // 后续任务标了分流节点没有的分支。
-        let error = parse_draft(
-            &route(
-                &format!(r#"{{"criteria":"看结果","branches":{list}}}"#),
-                &format!("{},{}", child("x", "a"), child("y", "nope")),
-            ),
-            &agents(),
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(error.contains("「nope」不在分流节点"), "{error}");
-    }
-
-    #[test]
-    fn unmarked_children_fill_free_branches_and_keys_are_sanitized() {
-        // 一个后续任务没写分支：补到还没有任务的分支上；非法或重复的 key 换成 b1、b2…。
-        let raw = r#"{"name":"n","tasks":[
-            {"id":"run","role":"as-research-synthesizer","brief":"跑","outputs":["run/result.md"]},
-            {"id":"fork","kind":"route","brief":"分流","dependsOn":["run"],
-             "route":{"criteria":"看结果","branches":[{"key":"好的 分支!","label":"甲"},{"key":"","label":"乙"}]}},
-            {"id":"x","role":"as-research-synthesizer","brief":"x","dependsOn":["fork"],"branch":"b1","outputs":["x/report.md"]},
-            {"id":"y","role":"as-research-synthesizer","brief":"y","dependsOn":["fork"],"outputs":["y/report.md"]}
-        ]}"#;
-        let (_, tasks) = parse_draft(raw, &agents()).unwrap();
-        let task = |id: &str| tasks.iter().find(|task| task.id == id).unwrap();
-        let ids: Vec<&str> = task("fork")
-            .route
-            .as_ref()
-            .unwrap()
-            .branches
-            .iter()
-            .map(|branch| branch.id.as_str())
-            .collect();
-        assert_eq!(ids, ["b1", "b2"]);
-        assert_eq!(task("x").route_branch, "b1");
-        assert_eq!(task("y").route_branch, "b2");
-        assert!(validate_route_rules(&tasks).is_ok());
-    }
-
-    #[test]
-    fn extra_branches_keep_the_catch_all_last_one() {
-        let branches = (1..=5)
-            .map(|n| format!(r#"{{"key":"b{n}","label":"分支{n}"}}"#))
-            .collect::<Vec<_>>()
-            .join(",");
-        let children = (1..=4)
-            .map(|n| {
-                format!(
-                    r#"{{"id":"t{n}","role":"as-research-synthesizer","brief":"t{n}","dependsOn":["fork"],"branch":"{}","outputs":["t{n}/report.md"]}}"#,
-                    if n == 4 { "b5".to_string() } else { format!("b{n}") }
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(",");
-        let raw = format!(
-            r#"{{"name":"n","tasks":[
-                {{"id":"run","role":"as-research-synthesizer","brief":"跑","outputs":["run/result.md"]}},
-                {{"id":"fork","kind":"route","brief":"分流","dependsOn":["run"],"route":{{"criteria":"看结果","branches":[{branches}]}}}},
-                {children}
-            ]}}"#
-        );
-        let (_, tasks) = parse_draft(&raw, &agents()).unwrap();
-        let route = tasks[1].route.as_ref().unwrap();
-        let ids: Vec<&str> = route
-            .branches
-            .iter()
-            .map(|branch| branch.id.as_str())
-            .collect();
-        // 最多 4 条：前 3 条加最后一条兜底。
-        assert_eq!(ids, ["b1", "b2", "b3", "b5"]);
-        assert_eq!(route.default_branch, "b5");
-        assert!(validate_route_rules(&tasks).is_ok());
+        .unwrap();
+        assert!(legacy.1.iter().all(|task| task.route_branch.is_empty()));
+        assert!(validate_route_rules(&legacy.1).is_ok());
     }
 
     #[test]
@@ -1448,13 +1151,13 @@ mod tests {
     #[test]
     fn a_route_on_an_experiment_step_reads_its_report() {
         // 实验执行任务不支持结论把关；以前分流只能改用「上游失败」谓词，
-        // 现在流程管控智能体直接读运行报告，按判断标准走分支。
+        // 现在流程管控智能体直接读运行报告，按判断标准在下游任务里选。
         let raw = r#"{"name":"n","tasks":[
             {"id":"run","role":"as-experiment-operator","brief":"跑复现","outputs":["run/report.md"]},
             {"id":"fork","kind":"route","brief":"复现结果分流","dependsOn":["run"],
-             "route":{"criteria":"报告里的指标达到原文即走复现成功","branches":[{"key":"ok","label":"复现成功"},{"key":"gap","label":"存在差距"}]}},
-            {"id":"cmp","role":"as-research-synthesizer","brief":"成功对照","dependsOn":["fork"],"branch":"ok","outputs":["cmp/report.md"]},
-            {"id":"why","role":"as-research-synthesizer","brief":"差距分析","dependsOn":["fork"],"branch":"gap","outputs":["why/report.md"]}
+             "route":{"criteria":"报告里的指标达到原文即走「cmp」；有差距走「why」"}},
+            {"id":"cmp","role":"as-research-synthesizer","brief":"成功对照","dependsOn":["fork"],"outputs":["cmp/report.md"]},
+            {"id":"why","role":"as-research-synthesizer","brief":"差距分析","dependsOn":["fork"],"outputs":["why/report.md"]}
         ]}"#;
         let (_, tasks) = parse_draft(raw, &agents()).unwrap();
         let task = |id: &str| tasks.iter().find(|task| task.id == id).unwrap();
@@ -1462,8 +1165,8 @@ mod tests {
         assert_eq!(route.on, "agent");
         assert!(!task("run").gate_downstream);
         assert_eq!(task("fork").inputs, vec!["run/report.md"]);
-        assert_eq!(task("cmp").route_branch, "ok");
-        assert_eq!(task("why").route_branch, "gap");
+        assert!(task("cmp").route_branch.is_empty());
+        assert!(task("why").route_branch.is_empty());
         assert!(validate_route_rules(&tasks).is_ok());
     }
 
@@ -1489,44 +1192,38 @@ mod tests {
     }
 
     #[test]
-    fn branch_tasks_missing_the_route_edge_are_attached_to_their_route() {
-        // 实机样本（各推理档位都会出现）：分支标记写对了，前置却只连了被判断的那一步。
+    fn option_tasks_missing_the_route_edge_are_rejected() {
+        // 实机样本（各推理档位都会出现）：选项任务的前置只连了被判断的那一步，漏连分流节点。
+        // 新协议下选项由连线声明：漏连就凑不齐选项数，直接报错，不猜。
         let raw = r#"{"name":"复现流程","tasks":[
             {"id":"run","role":"as-experiment-operator","brief":"跑复现","outputs":["run/result.md"]},
-            {"id":"fork","kind":"route","brief":"结果分流","dependsOn":["run"],
-             "route":{"criteria":"对照原文指标","branches":[{"key":"match","label":"一致"},{"key":"deviate","label":"有差距"}]}},
-            {"id":"compare","role":"as-research-synthesizer","brief":"成功对照","dependsOn":["run"],"branch":"match","outputs":["compare/report.md"]},
-            {"id":"diagnose","role":"as-research-synthesizer","brief":"差距诊断","dependsOn":["run"],"branch":"deviate","outputs":["diagnose/report.md"]},
-            {"id":"fix","role":"as-research-synthesizer","brief":"修正后重跑","dependsOn":["diagnose"],"branch":"deviate","outputs":["fix/log.md"]}
+            {"id":"fork","kind":"route","brief":"结果分流","dependsOn":["run"],"route":{"criteria":"对照原文指标"}},
+            {"id":"compare","role":"as-research-synthesizer","brief":"成功对照","dependsOn":["run"],"outputs":["compare/report.md"]},
+            {"id":"diagnose","role":"as-research-synthesizer","brief":"差距诊断","dependsOn":["fork"],"outputs":["diagnose/report.md"]}
         ]}"#;
-        let (_, tasks) = parse_draft(raw, &agents()).unwrap();
-        let task = |id: &str| tasks.iter().find(|task| task.id == id).unwrap();
-        assert_eq!(task("compare").depends_on, vec!["run", "fork"]);
-        assert_eq!(task("compare").route_branch, "match");
-        assert_eq!(task("diagnose").depends_on, vec!["run", "fork"]);
-        // 同一条分支上的后续任务也补线：它原本只连了上一个分支任务，
-        // 同时按既有规则连回分流节点的前置。
-        assert_eq!(task("fix").depends_on, vec!["diagnose", "fork", "run"]);
-        assert_eq!(task("fix").route_branch, "deviate");
-        // 分支任务读得到被判断那一步的产物。
-        assert_eq!(task("compare").inputs, vec!["run/result.md"]);
-        assert!(validate_route_rules(&tasks).is_ok());
+        let error = parse_draft(raw, &agents()).unwrap_err().to_string();
+        assert!(error.contains("2–4 个直连下游任务"), "{error}");
     }
 
     #[test]
-    fn a_branch_mark_matching_no_route_is_still_rejected() {
-        // 对不上任何分流节点的分支：不猜，仍按原规则报错。
-        let raw = r#"{"name":"n","tasks":[
-            {"id":"run","role":"as-research-synthesizer","brief":"跑","outputs":["run/result.md"]},
-            {"id":"fork","kind":"route","brief":"分流","dependsOn":["run"],"route":{"criteria":"看结果","branches":[{"key":"a","label":"甲"},{"key":"b","label":"乙"}]}},
-            {"id":"x","role":"as-research-synthesizer","brief":"x","dependsOn":["run"],"branch":"nope","outputs":["x/report.md"]},
-            {"id":"y","role":"as-research-synthesizer","brief":"y","dependsOn":["fork"],"branch":"b","outputs":["y/report.md"]}
+    fn a_merge_lists_the_option_tasks_and_never_the_route() {
+        // 汇合任务只等两条路径上的任务，不能挂在分流节点上——挂着就会被当成第三个选项。
+        let raw = r#"{"name":"复现流程","tasks":[
+            {"id":"run","role":"as-experiment-operator","brief":"跑复现","outputs":["run/result.md"]},
+            {"id":"fork","kind":"route","brief":"结果判定","dependsOn":["run"],"route":{"criteria":"对照原文指标"}},
+            {"id":"analysis","role":"as-research-synthesizer","brief":"成功分析","dependsOn":["fork"],"outputs":["analysis/report.md"]},
+            {"id":"diagnose","role":"as-research-synthesizer","brief":"偏差诊断","dependsOn":["fork"],"outputs":["diagnose/report.md"]},
+            {"id":"write","role":"as-research-synthesizer","brief":"写成对比报告","dependsOn":["analysis","diagnose"],"outputs":["write/report.md"]}
         ]}"#;
-        let error = parse_draft(raw, &agents()).unwrap_err().to_string();
-        assert!(
-            error.contains("标记了分支，但前置里没有分流节点"),
-            "{error}"
+        let (_, tasks) = parse_draft(raw, &agents()).unwrap();
+        let task = |id: &str| tasks.iter().find(|task| task.id == id).unwrap();
+        assert_eq!(task("write").depends_on, vec!["analysis", "diagnose"]);
+        assert!(task("write").route_branch.is_empty());
+        assert_eq!(
+            task("write").inputs,
+            vec!["analysis/report.md", "diagnose/report.md"]
         );
+        assert!(validate_route_rules(&tasks).is_ok());
     }
 
     #[test]
@@ -1544,8 +1241,8 @@ mod tests {
 
     #[test]
     fn null_valued_fields_fall_back_to_their_defaults() {
-        // 实机样本：人工任务写了 "role": null，专家任务写了 "branch": null。显式 null 等于没写，
-        // 不能让整稿反序列化失败。
+        // 实机样本：人工任务写了 "role": null。显式 null 等于没写，不能让整稿反序列化失败；
+        // 旧协议的分支键（"branch"）不再解析，模型若还写，按未知字段忽略。
         let raw = r#"{"name":"n","tasks":[
             {"id":"scan","role":"as-literature-researcher","brief":"检索","dependsOn":null,"branch":null,"outputs":["scan/papers.md"]},
             {"id":"pick","kind":"human","role":null,"brief":"挑选","dependsOn":["scan"],"route":null},
@@ -1559,42 +1256,19 @@ mod tests {
     }
 
     #[test]
-    fn a_merge_hanging_off_the_route_waits_on_the_branches_only() {
-        // 实机样本：汇合任务同时列了分流节点和两条分支上的任务。它是汇合点，不属于任何
-        // 分支；挂在分流节点上会被判成「每条分支都已经有任务」。
-        let raw = r#"{"name":"复现流程","tasks":[
-            {"id":"run","role":"as-experiment-operator","brief":"跑复现","outputs":["run/result.md"]},
-            {"id":"fork","kind":"route","brief":"结果判定","dependsOn":["run"],"route":{"criteria":"对照原文指标","branches":[{"key":"ok","label":"复现成功"},{"key":"off","label":"存在偏差"}]}},
-            {"id":"analysis","role":"as-research-synthesizer","brief":"成功分析","dependsOn":["fork"],"branch":"ok","outputs":["analysis/report.md"]},
-            {"id":"diagnose","role":"as-research-synthesizer","brief":"偏差诊断","dependsOn":["fork"],"branch":"off","outputs":["diagnose/report.md"]},
-            {"id":"write","role":"as-research-synthesizer","brief":"写成对比报告","dependsOn":["fork","analysis","diagnose"],"outputs":["write/report.md"]}
-        ]}"#;
-        let (_, tasks) = parse_draft(raw, &agents()).unwrap();
-        let task = |id: &str| tasks.iter().find(|task| task.id == id).unwrap();
-        // 汇合任务只等两条分支上的任务，不进任何分支；两份产物都读得到。
-        assert_eq!(task("write").depends_on, vec!["analysis", "diagnose"]);
-        assert!(task("write").route_branch.is_empty());
-        assert_eq!(
-            task("write").inputs,
-            vec!["analysis/report.md", "diagnose/report.md"]
-        );
-        assert!(validate_route_rules(&tasks).is_ok());
-    }
-
-    #[test]
-    fn an_unmarked_follower_of_one_branch_stays_on_that_branch() {
-        // 分支里的第二个步骤没写标记、只等同分支的上一步：沿用该分支，而不是报错或被补到别的分支。
+    fn a_follow_up_of_an_option_depends_on_that_task_only() {
+        // 选项路径上的第二个步骤只连同路径的上一步，不挂分流节点——挂着就会被当成额外选项。
         let raw = r#"{"name":"n","tasks":[
             {"id":"run","role":"as-research-synthesizer","brief":"跑","outputs":["run/result.md"]},
-            {"id":"fork","kind":"route","brief":"分流","dependsOn":["run"],"route":{"criteria":"看结果","branches":[{"key":"a","label":"甲"},{"key":"b","label":"乙"}]}},
-            {"id":"a1","role":"as-research-synthesizer","brief":"甲一","dependsOn":["fork"],"branch":"a","outputs":["a1/o.md"]},
-            {"id":"a2","role":"as-research-synthesizer","brief":"甲二","dependsOn":["fork","a1"],"outputs":["a2/o.md"]},
-            {"id":"b1","role":"as-research-synthesizer","brief":"乙一","dependsOn":["fork"],"branch":"b","outputs":["b1/o.md"]}
+            {"id":"fork","kind":"route","brief":"分流","dependsOn":["run"],"route":{"criteria":"看结果"}},
+            {"id":"a1","role":"as-research-synthesizer","brief":"甲一","dependsOn":["fork"],"outputs":["a1/o.md"]},
+            {"id":"a2","role":"as-research-synthesizer","brief":"甲二","dependsOn":["a1"],"outputs":["a2/o.md"]},
+            {"id":"b1","role":"as-research-synthesizer","brief":"乙一","dependsOn":["fork"],"outputs":["b1/o.md"]}
         ]}"#;
         let (_, tasks) = parse_draft(raw, &agents()).unwrap();
         let task = |id: &str| tasks.iter().find(|task| task.id == id).unwrap();
-        assert_eq!(task("a2").route_branch, "a");
-        assert_eq!(task("a2").depends_on, vec!["fork", "a1", "run"]);
+        assert!(task("a2").route_branch.is_empty());
+        assert_eq!(task("a2").depends_on, vec!["a1"]);
         assert!(validate_route_rules(&tasks).is_ok());
     }
 
@@ -1706,13 +1380,12 @@ mod tests {
 
     #[test]
     fn missing_control_brief_falls_back_to_a_node_name() {
-        // 分支上只能挂专家任务（人工任务和实验节点不能挂在分支上）。
+        // 缺名字的自动补齐：人工任务补「等你完成的一项」，分流节点补「条件分流」。
         let raw = r#"{"name":"n","tasks":[
             {"id":"scan","role":"as-literature-researcher","brief":"检索","outputs":["scan/papers.md"]},
-            {"id":"fork","kind":"route","dependsOn":["scan"],
-             "route":{"criteria":"看命中量","branches":[{"key":"deep","label":"够精读"},{"key":"widen","label":"要扩检索"}]}},
-            {"id":"read","role":"as-research-synthesizer","brief":"深读","dependsOn":["fork"],"branch":"deep","outputs":["read/cards.md"]},
-            {"id":"more","role":"as-literature-researcher","brief":"扩检索","dependsOn":["fork"],"branch":"widen","outputs":["more/papers.md"]}
+            {"id":"fork","kind":"route","dependsOn":["scan"],"route":{"criteria":"看命中量"}},
+            {"id":"read","role":"as-research-synthesizer","brief":"深读","dependsOn":["fork"],"outputs":["read/cards.md"]},
+            {"id":"more","role":"as-literature-researcher","brief":"扩检索","dependsOn":["fork"],"outputs":["more/papers.md"]}
         ]}"#;
         let (_, tasks) = parse_draft(raw, &agents()).unwrap();
         assert_eq!(tasks[1].brief, "条件分流");
