@@ -40,11 +40,21 @@ function draftInput(draft: WorkflowDraft): WorkflowDraftInput {
 
 type SaveState = "idle" | "saving" | "saved" | "error";
 
-export function WorkflowStudio({ projectId, sessionId = null, onOpenSession, onOpenChats }: { projectId?: string; sessionId?: string | null; onOpenSession: (sessionId: string, projectId: string) => void; onOpenChats?: () => void }) {
+export function WorkflowStudio({ projectId, sessionId = null, initialDraftId, onBackToLibrary, onOpenSession, onOpenChats }: {
+  projectId?: string;
+  sessionId?: string | null;
+  initialDraftId?: string;
+  onBackToLibrary?: () => void;
+  onOpenSession: (sessionId: string, projectId: string) => void;
+  onOpenChats?: () => void;
+}) {
   // undefined=工作流库总览，null=新建，字符串=编辑库里这条；项目与全局共用同一个库。
-  const [draftId, setDraftId] = useState<string | null | undefined>(undefined);
+  const [draftId, setDraftId] = useState<string | null | undefined>(initialDraftId ?? undefined);
+  useEffect(() => {
+    setDraftId(initialDraftId ?? undefined);
+  }, [initialDraftId]);
   if (draftId === undefined) return <WorkflowLibrary onEdit={(id) => setDraftId(id)} />;
-  return <WorkflowEditor key={draftId ?? "new"} projectId={projectId} sessionId={sessionId} draftId={draftId} onOpenSession={onOpenSession} onOpenChats={onOpenChats} onBack={() => setDraftId(undefined)} />;
+  return <WorkflowEditor key={draftId ?? "new"} projectId={projectId} sessionId={sessionId} draftId={draftId} onOpenSession={onOpenSession} onOpenChats={onOpenChats} onBack={() => { setDraftId(undefined); onBackToLibrary?.(); }} />;
 }
 
 function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, onOpenSession, onOpenChats, onBack }: {
