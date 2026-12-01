@@ -174,3 +174,17 @@ test("an undelivered study keeps every task row collapsed with no result block",
   assert.doesNotMatch(html, /aria-label="研究成果"/);
   assert.doesNotMatch(html, /Mid-chain summary/);
 });
+
+test("a legacy delivered study without deliverySnapshot surfaces results without archive URLs", async () => {
+  const file = { content: "Legacy accepted report\n", binary: false, truncated: false };
+  const app = load({ file }), study = fixture();
+  const hash = await sha256Hex(new TextEncoder().encode(file.content));
+  const leaf = study.plans[0].tasks.at(-1);
+  study.plans[0].tasks[study.plans[0].tasks.length - 1] = { ...leaf, state: "completed", summary: "Legacy conclusion", artifacts: [{ path: "package/manifest.md", sha256: hash, bytes: file.content.length }], runIds: [] };
+  study.deliverySnapshot = undefined;
+  study.decisions.push({ id: "g4", gate: "G4", version: 1, status: "approved", scopeHash: "legacy-scope" });
+  const html = app.render(study);
+  assert.match(html, /aria-label="研究成果"/);
+  assert.match(html, /Legacy accepted report/);
+  assert.doesNotMatch(html, /\/delivery\/study\/.*\?archive=/);
+});

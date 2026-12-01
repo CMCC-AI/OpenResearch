@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 import { createPortal } from "react-dom";
 import { ArrowRight, CheckCircle2, Circle, CircleDot, GitBranch, ShieldCheck, Users, Workflow, X } from "lucide-react";
 import { Background, Controls, Handle, MarkerType, Position, ReactFlow, type Node, type NodeProps } from "@xyflow/react";
-import { consultationCoverage, researchWorkflowMode, expertRoles, isTemplatePlanSummary, researchAttention, researchPackageUrl, researchScopeControls, researchScopeSentence, currentDecisions, researchDagLayout, researchModes, researchProgress, researchTaskStatus, researchWorkflow, workflowStateNames, workflowTone, type ResearchStudy, type ResearchTask, type WorkflowState } from "../research";
+import { consultationCoverage, researchWorkflowMode, expertRoles, isTemplatePlanSummary, researchAttention, researchDeliveryConfirmed, researchScopeControls, researchScopeSentence, currentDecisions, researchDagLayout, researchModes, researchProgress, researchTaskStatus, researchWorkflow, workflowStateNames, workflowTone, type ResearchStudy, type ResearchTask, type WorkflowState } from "../research";
 import { invalidateFamilies } from "../queries/invalidation";
 import * as api from "../api";
 import { ResearchEvidence } from "./ResearchEvidence";
@@ -140,7 +140,7 @@ export function TaskDetails({ study, task, runs, onOpenSession }: { study: Resea
   const planTasks = study.plans.at(-1)?.tasks ?? [];
   const current = planTasks.some((entry) => entry.id === task.id);
   // 已确认交付后不能直接重开：修订走计划新版本（forceRerun），与后端守卫一致。
-  const delivered = Boolean(researchPackageUrl(study));
+  const delivered = researchDeliveryConfirmed(study);
   const canReopen = current && !readOnly && study.status === "active" && task.kind === "human" && task.state === "completed" && !delivered;
   const [confirmReopen, setConfirmReopen] = useState(false);
   const [reopening, setReopening] = useState(false);

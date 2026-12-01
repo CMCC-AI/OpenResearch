@@ -34,7 +34,24 @@ function page({ projects = [], projectState = "success", status = "draft", resea
     "./FeaturedCases": { useCasesBase: () => "" },
     "./addProjectToCases": { addProjectToCases: async (...args) => calls.push(["capture", ...args]) },
     "./caseCovers": {
-      CASE_COVER_PRESETS: [{ id: "preset:experiment", label: "科学实验", src: "exp.png" }],
+      CASE_COVER_TAGS: [
+        { id: "experiment", label: "科研实践", categoryPreset: "科研实践" },
+        { id: "review", label: "文献综述", categoryPreset: "文献综述" },
+        { id: "reproduction", label: "实验复现", categoryPreset: "实验复现" },
+        { id: "analysis", label: "数据分析", categoryPreset: "数据分析" },
+        { id: "ideation", label: "课题构思", categoryPreset: "课题构思" },
+        { id: "computation", label: "数值仿真", categoryPreset: "数值仿真" },
+      ],
+      CASE_COVER_PRESETS: [
+        { id: "preset:experiment", label: "实验全流程看板", tag: "experiment", style: "diagram", src: "exp.png" },
+        { id: "preset:reproduction-2", label: "双曲线一致度对标", tag: "reproduction", style: "diagram", src: "repro2.png" },
+        { id: "preset:computation-6", label: "2.5D 立体场仿真工作台", tag: "computation", style: "isometric", src: "comp6.png" },
+      ],
+      inferCaseCoverTag: ({ category = "" }) => {
+        if (/复现/.test(category)) return "reproduction";
+        if (/仿真/.test(category)) return "computation";
+        return "experiment";
+      },
       resolveCaseCoverSrc: (_base, item) => item.cover || "auto.png",
     },
     "./featuredCasesApi": {
@@ -202,4 +219,30 @@ test("editing metadata works on both draft and published cases and invalidates q
     assert.equal(p.invalidations.length, 3);
     assert.equal(p.button("保存修改"), undefined);
   }
+});
+
+test("category presets include 数值仿真 and cover preset selection persists in submit and edit payloads", async () => {
+  const createPage = page({
+    projects: [{ id: "gone", name: "研究项目" }],
+    sessions: [{ id: "s1", title: "湍流仿真" }],
+  });
+  const selects = () => createPage.nodes(createPage.render()).filter((node) => node.type === "select");
+  selects()[1].props.onChange({ target: { value: "s1" } });
+
+  assert.ok(createPage.button("数值仿真"));
+  createPage.button("数值仿真").props.onClick();
+  createPage.button("2.5D 立体场仿真工作台").props.onClick();
+  createPage.nodes(createPage.render()).find((node) => node.type === "form").props.onSubmit({ preventDefault() {} });
+  await settle();
+  assert.equal(createPage.calls[0][7].category, "数值仿真");
+  assert.equal(createPage.calls[0][7].cover, "preset:computation-6");
+
+  const editPage = page({ status: "draft" });
+  editPage.button("编辑信息").props.onClick();
+  editPage.button("实验复现").props.onClick();
+  editPage.button("双曲线一致度对标").props.onClick();
+  editPage.button("保存修改").props.onClick();
+  await settle();
+  assert.equal(editPage.calls[0][3].category, "实验复现");
+  assert.equal(editPage.calls[0][3].cover, "preset:reproduction-2");
 });

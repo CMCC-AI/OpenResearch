@@ -14,7 +14,7 @@ const require=createRequire(import.meta.url);
 function load(path,stubs) {
   const source=readFileSync(new URL(path,import.meta.url),"utf8");
   const code=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
-  const exports={};new Function("require","exports",code)((name)=>name in stubs?stubs[name]:/\.(svg|png)$/.test(name)?{default:name}:require(name),exports);return exports;
+  const exports={};new Function("require","exports",code)((name)=>name in stubs?stubs[name]:/\.(svg|png|webp)$/.test(name)?{default:name}:require(name),exports);return exports;
 }
 const detail={id:"case-1",title:"一个真实项目",summary:"已完成的研究",category:"人工智能",status:"published",revision:1,files:[{id:"file-1",name:"成果.html",size:10,sha256:"abc"}],snapshot:{sessions:[{title:"原有研究会话",messages:[{id:"message-1",parentId:null,role:"assistant",createdAt:1,content:'<script>window.executed=true</script>\n![private](/api/projects/private/file/raw?p=secret)\n工具输出：完整结果'}]}]}};
 let mountedWorkspace = null;
@@ -224,4 +224,46 @@ test("full-page cases view renders category filters, search, badges, and avoids 
   const assetView = components([assetCoverCase], false);
   const assetHtml = renderToStaticMarkup(React.createElement(assetView.ResearchCases, { fullPage: true }));
   assert.ok(assetHtml.includes(`/api/platform/cases/case-asset/assets?name=cover-${"a".repeat(64)}.png`));
+});
+
+test("caseCovers catalog provides 60 unique presets across 6 tags with dual styles and legacy compatibility", () => {
+  const caseCovers = load("../src/product/caseCovers.ts", {});
+  assert.equal(caseCovers.CASE_COVER_TAGS.length, 6);
+  assert.equal(caseCovers.CASE_COVER_PRESETS.length, 60);
+
+  const ids = new Set();
+  for (const tag of caseCovers.CASE_COVER_TAGS) {
+    const items = caseCovers.CASE_COVER_PRESETS.filter((preset) => preset.tag === tag.id);
+    assert.equal(items.length, 10, `expected 10 covers for tag ${tag.id}`);
+    assert.equal(items.filter((preset) => preset.style === "diagram").length, 5);
+    assert.equal(items.filter((preset) => preset.style === "isometric").length, 5);
+  }
+  for (const preset of caseCovers.CASE_COVER_PRESETS) {
+    assert.match(preset.id, /^preset:[a-z0-9_-]{1,40}$/i);
+    assert.equal(ids.has(preset.id), false, `duplicate preset id: ${preset.id}`);
+    ids.add(preset.id);
+    assert.equal(caseCovers.resolveCaseCoverSrc("", { id: "c", cover: preset.id }, 0), preset.src);
+  }
+  for (const legacyId of [
+    "preset:experiment",
+    "preset:review",
+    "preset:reproduction",
+    "preset:analysis",
+    "preset:ideation",
+    "preset:computation",
+  ]) {
+    assert.ok(ids.has(legacyId), `missing legacy preset id: ${legacyId}`);
+  }
+
+  assert.equal(caseCovers.inferCaseCoverTag({ category: "实验复现" }), "reproduction");
+  assert.equal(caseCovers.inferCaseCoverTag({ category: "科研实践" }), "experiment");
+  assert.equal(caseCovers.inferCaseCoverTag({ category: "数值仿真" }), "computation");
+
+  const reproSrcs = new Set(
+    caseCovers.CASE_COVER_PRESETS.filter((preset) => preset.tag === "reproduction").map((preset) => preset.src),
+  );
+  const autoRepro1 = caseCovers.pickAutoCaseCover({ id: "case-a", category: "实验复现", title: "复现实验" }, 0);
+  const autoRepro2 = caseCovers.pickAutoCaseCover({ id: "case-a", category: "实验复现", title: "复现实验" }, 4);
+  assert.ok(reproSrcs.has(autoRepro1));
+  assert.equal(autoRepro1, autoRepro2);
 });

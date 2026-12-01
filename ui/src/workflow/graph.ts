@@ -1,4 +1,4 @@
-import { currentDecisions, type ResearchStudy, type WorkflowState } from "../research.ts";
+import { currentDecisions, researchDeliveryConfirmed, type ResearchStudy, type WorkflowState } from "../research.ts";
 import { routeBranches, type FlowPoint, type WorkflowTask } from "./model.ts";
 
 // 冒号不属于合法任务 ID；展示节点沿用 positions 保存，不进入 tasks 或批准范围。
@@ -133,7 +133,7 @@ export function systemNodeForStudy(data: SystemNodeData, study: ResearchStudy): 
   }
   if (task && task.state !== "completed") { state = "waiting"; label = "等待任务产物验收"; }
   if (data.gate === "G4" || data.kind === "output") {
-    const delivered = decisions.some((item) => item.gate === "G4" && item.status === "approved" && item.scopeHash === study.deliverySnapshot?.scopeHash) && !study.evidenceReviewRequired;
+    const delivered = researchDeliveryConfirmed(study);
     if (data.kind === "output" && delivered) { state = "completed"; label = `成果已确认${study.deliveryNotice ? " · 工作文件有改动" : ""}`; }
     if (study.evidenceReviewRequired || study.deliveryError) { state = "blocked"; label = study.evidenceReviewRequired ? "证据已变化 · 等待重新审查" : "交付受阻 · 查看人工确认"; }
     else if (data.gate === "G4" && decision?.status === "approved" && !delivered) { state = "waiting"; label = "等待交付完成"; }
