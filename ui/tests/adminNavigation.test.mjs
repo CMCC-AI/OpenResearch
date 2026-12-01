@@ -29,7 +29,7 @@ test("administrators share user and case navigation independently of research ac
   assert.match(layout({id:"admin",isAdmin:true},true),/返回科研工作台/);
 });
 
-function researchSidebar(user, canAccessResearch = true, projectId, pathname = "/mobilesci/projects") {
+function loadProductNav(user, canAccessResearch = true, pathname = "/mobilesci/projects") {
   const code = ts.transpileModule(readFileSync(new URL("../src/product/ProductNav.tsx", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   const exports = {};
   const mocks = {
@@ -49,6 +49,11 @@ function researchSidebar(user, canAccessResearch = true, projectId, pathname = "
     "../components/AccountMenu": { AccountMenu: () => null },
   };
   new Function("require", "exports", code)((id) => id in mocks ? mocks[id] : /\.(svg|png)$/.test(id) ? { default: id } : require(id), exports);
+  return exports;
+}
+
+function researchSidebar(user, canAccessResearch = true, projectId, pathname = "/mobilesci/projects") {
+  const exports = loadProductNav(user, canAccessResearch, pathname);
   return renderToStaticMarkup(React.createElement(exports.ProductSidebar, { projectId }));
 }
 
@@ -80,4 +85,35 @@ test("workflow navigation opens the global studio without a project and remains 
   assert.match(html, /href="\/workflows" title="我的工作流" aria-label="我的工作流" aria-current="page"/);
   assert.ok(!html.includes('/projects?new=true'));
   assert.ok(!researchSidebar({ id: "reader" }, false).includes("我的工作流"));
+});
+
+test("ProductSidebar and ProductSidebarResizer keep fixed fallback width and shared resize geometry", () => {
+  const { ProductSidebar, ProductSidebarResizer, storedSidebarWidth } = loadProductNav({ id: "researcher" });
+  const defaultHtml = renderToStaticMarkup(React.createElement(ProductSidebar));
+  assert.ok(defaultHtml.includes("[@media((min-width:_821px))]:w-[var(--product-sidebar-width,17.5rem)]"));
+
+  const sizedHtml = renderToStaticMarkup(React.createElement(ProductSidebar, { width: 320 }));
+  assert.match(sizedHtml, /--product-sidebar-width:320px/);
+
+  const resizerHtml = renderToStaticMarkup(React.createElement(ProductSidebarResizer, { width: 320, onPointerDown: () => {} }));
+  assert.match(resizerHtml, /role="separator"/);
+  assert.match(resizerHtml, /aria-label="拖拽调整导航宽度"/);
+  assert.match(resizerHtml, /inset-inline-start:317px/);
+
+  const hadLocalStorage = "localStorage" in globalThis;
+  const previousLocalStorage = globalThis.localStorage;
+  let storedValue = null;
+  globalThis.localStorage = { getItem: (key) => (key === "product-sidebar-width" ? storedValue : null) };
+  try {
+    assert.equal(storedSidebarWidth(), 280);
+    storedValue = "120";
+    assert.equal(storedSidebarWidth(), 220);
+    storedValue = "600";
+    assert.equal(storedSidebarWidth(), 360);
+    storedValue = "310";
+    assert.equal(storedSidebarWidth(), 310);
+  } finally {
+    if (hadLocalStorage) globalThis.localStorage = previousLocalStorage;
+    else delete globalThis.localStorage;
+  }
 });

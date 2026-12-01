@@ -96,3 +96,20 @@ test("delivery only displays approval for the current confirmed package and vali
   study.evidenceReviewRequired = true;
   assert.equal(systemNodeForStudy(data, study).state, "blocked");
 });
+
+test("legacy approved G4 with scopeHash and no deliverySnapshot marks output and gate completed", () => {
+  const { study } = fixture();
+  const graph = buildWorkflowGraph([], {});
+  const data = graph.systemNodes.find(node => node.id === systemNodeIds.output).data;
+  const gate = graph.systemNodes.find(node => node.id === systemNodeIds.delivery).data;
+  study.deliverySnapshot = undefined;
+  study.decisions = [{ version: 2, gate: "G4", status: "approved", scopeHash: "legacy-scope" }];
+  assert.deepEqual(
+    { state: systemNodeForStudy(data, study).state, label: systemNodeForStudy(data, study).label },
+    { state: "completed", label: "成果已确认" },
+  );
+  assert.deepEqual(
+    { state: systemNodeForStudy(gate, study).state, label: systemNodeForStudy(gate, study).label },
+    { state: "completed", label: "已批准当前版本" },
+  );
+});

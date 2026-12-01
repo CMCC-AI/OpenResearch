@@ -5,7 +5,7 @@ import { artifactUrl, deliveryArtifactUrl, getArtifactFileText, getDeliveryArtif
 import { queryClient, workspaceKey } from "../queries/client";
 import { useChatState } from "../queries/chatStore";
 import { activePath } from "../transcriptTree";
-import { claimSupportLabel, currentDecisions, expertRoles, researchArtifactLabel, researchAttention, researchDeliveryArchive, researchDisplayContent, researchDuration, researchFileSize, researchOutcome, researchPackageUrl, researchProcessSummary, researchProgress, researchReviewSummary, researchTaskStatus, researchWorkflowMode, resolveArtifactLinkPath, type ResearchMetrics, type ResearchStudy, type ResearchTask, type ResearchTaskStatus, type WorkflowState } from "../research";
+import { claimSupportLabel, currentDecisions, expertRoles, researchArtifactLabel, researchAttention, researchDeliveryArchive, researchDeliveryConfirmed, researchDisplayContent, researchDuration, researchFileSize, researchOutcome, researchProcessSummary, researchProgress, researchReviewSummary, researchTaskStatus, researchWorkflowMode, resolveArtifactLinkPath, type ResearchMetrics, type ResearchStudy, type ResearchTask, type ResearchTaskStatus, type WorkflowState } from "../research";
 import { sha256Hex } from "../product/sha256";
 import type { TabOpenIntent } from "../tabPreview";
 import { Button, Spinner } from "./ui";
@@ -332,7 +332,7 @@ export function ResearchConversation({ projectId, study, metrics, renderMessage,
   const [historyOpen, setHistoryOpen] = useState(false);
   const tasks = plan?.tasks ?? [];
   const progress = researchProgress(study);
-  const delivered = Boolean(researchPackageUrl(study)) && !study.evidenceReviewRequired;
+  const delivered = researchDeliveryConfirmed(study);
   const archive = researchDeliveryArchive(study);
   const delivery: DeliverySource = delivered && archive ? { studyId: study.id, archive } : null;
   // 计划还没开始时，每个任务都显示同一条「等待确认」：折成一行摘要，展开才看名单。

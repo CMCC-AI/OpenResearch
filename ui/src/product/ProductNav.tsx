@@ -1,6 +1,6 @@
 import { stripAppBase } from "../appBasePath";
 import { Link, useRouterState } from "@tanstack/react-router";
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { LayoutGrid, PanelLeft, Star, Workflow } from "lucide-react";
 import brand from "../assets/workbench/brand.svg";
 import newChat from "../assets/workbench/new-chat.svg";
@@ -16,8 +16,14 @@ const productLinks = [
   { to: "/projects" as const, label: "新对话", image: newChat },
   { to: "/discover" as const, label: "论文发现", image: discover },
   { to: "/literature" as const, label: "论文精读", image: literature },
-  { to: "/capabilities" as const, label: "能力中心", image: capabilities },
 ];
+
+const capabilitiesLink = { to: "/capabilities" as const, label: "能力中心", image: capabilities };
+
+function ProductImageNavLink({ to, label, image, pathname }: { to: "/projects" | "/discover" | "/literature" | "/capabilities"; label: string; image: string; pathname: string }) {
+  const active = to === "/projects" ? pathname === to : pathname === to || pathname.startsWith(`${to}/`);
+  return <Link to={to} title={label} aria-label={label} aria-current={active ? "page" : undefined} className="product-nav-item flex h-9 items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-text no-underline"><img src={image} width={18} height={18} alt="" className="shrink-0" /><span className="research-nav-label">{label}</span></Link>;
+}
 
 function WorkflowNavigationLink({ projectId, active }: { projectId?: string; active: boolean }) {
   const label = projectId ? "工作流" : "我的工作流";
@@ -46,16 +52,14 @@ export function ProductSidebar({ children, connectionInfo, onCollapse, collapsed
   // 拖拽宽度只在大屏生效：内联 width 会盖过窄屏的 w-16 图标栏规则，
   // 所以用 CSS 变量 + 媒体查询消费，窄屏仍保持自己的收缩行为。
   const railStyle = width !== undefined ? ({ "--product-sidebar-width": `${width}px` } as CSSProperties) : undefined;
-  return <aside style={railStyle} className={`product-sidebar session-rail [&_.rail-body]:ps-1 [&_.rail-body]:pe-1 flex min-h-0 shrink-0 flex-col py-4 mac-titlebar:pt-10 win-titlebar:pt-10 ${collapsed ? collapsedClasses : "w-70 px-3 [@media((min-width:_821px))]:w-[var(--product-sidebar-width)]"} ${mobileOpen ? "[@media((max-width:_820px))]:absolute [@media((max-width:_820px))]:inset-y-0 [@media((max-width:_820px))]:start-0 [@media((max-width:_820px))]:z-40" : ""} ${children || mobileOpen || collapsed ? "" : "[@media((max-width:_820px))]:w-16 [@media((max-width:_820px))]:px-2 [@media((max-width:_820px))]:[&_.product-brand-text]:hidden [@media((max-width:_820px))]:[&_.research-nav-label]:hidden [@media((max-width:_820px))]:[&_.research-projects]:hidden"}`}>
+  return <aside style={railStyle} className={`product-sidebar session-rail [&_.rail-body]:ps-1 [&_.rail-body]:pe-1 flex min-h-0 shrink-0 flex-col py-4 mac-titlebar:pt-10 win-titlebar:pt-10 ${collapsed ? collapsedClasses : "w-70 px-3 [@media((min-width:_821px))]:w-[var(--product-sidebar-width,17.5rem)]"} ${mobileOpen ? "[@media((max-width:_820px))]:absolute [@media((max-width:_820px))]:inset-y-0 [@media((max-width:_820px))]:start-0 [@media((max-width:_820px))]:z-40" : ""} ${children || mobileOpen || collapsed ? "" : "[@media((max-width:_820px))]:w-16 [@media((max-width:_820px))]:px-2 [@media((max-width:_820px))]:[&_.product-brand-text]:hidden [@media((max-width:_820px))]:[&_.research-nav-label]:hidden [@media((max-width:_820px))]:[&_.research-projects]:hidden"}`}>
     <div className={`flex shrink-0 items-center justify-between gap-1 px-2 pb-4 ${!children && !mobileOpen ? "[@media((max-width:_820px))]:flex-col [@media((max-width:_820px))]:px-0 [@media((max-width:_820px))]:gap-2" : ""}`}><ProductWordmark compact={collapsed} />{!children && <button type="button" aria-label={mobileOpen ? "收起项目导航" : "展开历史项目"} aria-expanded={mobileOpen} onClick={() => setMobileOpen((value) => !value)} className="hidden [@media((max-width:_820px))]:block"><PanelLeft size={17} /></button>}{onCollapse && <IconButton size="small" aria-label={collapsed ? "展开导航" : "收起导航"} title={collapsed ? "展开导航" : "收起导航"} onClick={onCollapse}><PanelLeft size={17} /></IconButton>}</div>
     <nav aria-label="MobileSci 菜单" className="product-navigation flex shrink-0 flex-col gap-1 pb-4">
-      {productLinks.filter(() => canAccessResearch).map(({ to, label, image }) => {
-        const active = to === "/projects" ? pathname === to : pathname === to || pathname.startsWith(`${to}/`);
-        return <Link key={to} to={to} title={label} aria-label={label} aria-current={active ? "page" : undefined} className="product-nav-item flex h-9 items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-text no-underline"><img src={image} width={18} height={18} alt="" className="shrink-0" /><span className="research-nav-label">{label}</span></Link>;
-      })}
+      {canAccessResearch && productLinks.map((link) => <ProductImageNavLink key={link.to} {...link} pathname={pathname} />)}
       {canAccessResearch && <WorkflowNavigationLink projectId={projectId} active={pathname === "/workflows" || pathname === `/projects/${encodeURIComponent(projectId ?? "")}/workflows`} />}
       <Link to="/disciplines" title="学科广场" aria-label="学科广场" aria-current={pathname === "/disciplines" || pathname.startsWith("/disciplines/") ? "page" : undefined} className="product-nav-item flex h-9 items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-text no-underline"><LayoutGrid size={18} className="shrink-0" /><span className="research-nav-label">学科广场</span></Link>
       <Link to="/cases" title="精选案例" aria-label="精选案例" aria-current={pathname === "/cases" || pathname.startsWith("/cases/") ? "page" : undefined} className="product-nav-item flex h-9 items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-text no-underline"><Star size={18} className="shrink-0" /><span className="research-nav-label">精选案例</span></Link>
+      {canAccessResearch && <ProductImageNavLink {...capabilitiesLink} pathname={pathname} />}
     </nav>
     <div aria-label="OpenResearch 项目与会话" className="product-research-navigation flex min-h-0 flex-1 flex-col border-t border-border-variant pt-2">{children ?? (canAccessResearch ? <ResearchProjectNavigation enabled={Boolean(user) && pathname !== "/settings/account" && pathname !== "/settings/quota"} /> : <p className="px-2 text-xs text-subtext">浏览管理员发布的公共案例，原项目保持独立访问权限。</p>)}</div>
     <AccountMenu connectionInfo={connectionInfo} />
@@ -76,7 +80,7 @@ const SIDEBAR_DEFAULT_WIDTH = 280;
 const SIDEBAR_MIN_WIDTH = 220;
 const SIDEBAR_MAX_WIDTH = 360;
 
-function storedSidebarWidth(): number {
+export function storedSidebarWidth(): number {
   try {
     const parsed = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY));
     if (Number.isFinite(parsed) && parsed > 0) return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, parsed));
@@ -84,17 +88,10 @@ function storedSidebarWidth(): number {
   return SIDEBAR_DEFAULT_WIDTH;
 }
 
-export function PlatformFrame({ title, children, projectId }: { title?: string; children: ReactNode; projectId?: string }) {
-  const [collapsed, setCollapsed] = useState(() => {
-    try { return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1"; } catch { return false; }
-  });
+export function useProductSidebarWidth() {
   const [width, setWidth] = useState(storedSidebarWidth);
-  const toggleCollapse = () => setCollapsed((value) => {
-    try { localStorage.setItem(SIDEBAR_COLLAPSED_KEY, value ? "0" : "1"); } catch { /* 忽略 */ }
-    return !value;
-  });
   // 拖侧栏右缘调宽：与工作区右栏同一套指针捕获手法，松手时持久化。
-  const startResize = (event: React.PointerEvent<HTMLDivElement>) => {
+  const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
     event.preventDefault();
     const startX = event.clientX;
     const startWidth = width;
@@ -119,9 +116,25 @@ export function PlatformFrame({ title, children, projectId }: { title?: string; 
     window.addEventListener("pointerup", stop);
     window.addEventListener("pointercancel", stop);
   };
+  return { width, startResize };
+}
+
+export function ProductSidebarResizer({ width, onPointerDown }: { width: number; onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void }) {
+  return <div role="separator" aria-orientation="vertical" aria-label="拖拽调整导航宽度" className="absolute top-0 bottom-0 z-30 hidden w-1.5 cursor-col-resize [&:hover]:bg-resizer-hover [&:active]:bg-resizer-hover [@media((min-width:_821px))]:block" style={{ insetInlineStart: `${width - 3}px` }} onPointerDown={onPointerDown} />;
+}
+
+export function PlatformFrame({ title, children, projectId }: { title?: string; children: ReactNode; projectId?: string }) {
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1"; } catch { return false; }
+  });
+  const { width, startResize } = useProductSidebarWidth();
+  const toggleCollapse = () => setCollapsed((value) => {
+    try { localStorage.setItem(SIDEBAR_COLLAPSED_KEY, value ? "0" : "1"); } catch { /* 忽略 */ }
+    return !value;
+  });
   return <div className="product-frame relative flex h-full min-h-0 overflow-hidden">
     <ProductSidebar projectId={projectId} collapsed={collapsed} onCollapse={toggleCollapse} width={width} />
-    {!collapsed && <div role="separator" aria-orientation="vertical" aria-label="拖拽调整导航宽度" className="absolute top-0 bottom-0 z-30 hidden w-1.5 cursor-col-resize [&:hover]:bg-resizer-hover [&:active]:bg-resizer-hover [@media((min-width:_821px))]:block" style={{ insetInlineStart: `${width - 3}px` }} onPointerDown={startResize} />}
+    {!collapsed && <ProductSidebarResizer width={width} onPointerDown={startResize} />}
     <div className="flex min-w-0 flex-1 flex-col">{title != null && <ProductHeader title={title} />}{children}</div>
   </div>;
 }

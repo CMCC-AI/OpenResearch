@@ -8,11 +8,218 @@ import { useCasesBase } from "./FeaturedCases";
 import { CaseArtifactPicker } from "./CaseArtifactPicker";
 import { listCaseArtifacts, selectedCaseArtifacts, artifactSelectionSummary } from "./caseArtifacts";
 import { addProjectToCases } from "./addProjectToCases";
-import { CASE_COVER_PRESETS, resolveCaseCoverSrc } from "./caseCovers";
+import {
+  CASE_COVER_PRESETS,
+  CASE_COVER_TAGS,
+  inferCaseCoverTag,
+  resolveCaseCoverSrc,
+  type CaseCoverStyle,
+  type CaseCoverTagId,
+} from "./caseCovers";
 import { caseRequest, caseWrite, uploadCaseCover, type FeaturedCase } from "./featuredCasesApi";
 
-const CASE_CATEGORY_PRESETS = ["科研实践", "文献综述", "实验复现", "数据分析", "课题构思"];
+const CASE_CATEGORY_PRESETS = CASE_COVER_TAGS.map((tag) => tag.categoryPreset);
 const IMAGE_ARTIFACT_RE = /\.(png|jpe?g|webp|svg)$/i;
+
+interface CaseCoverPickerProps {
+  title: string;
+  uploadLabel: string;
+  category: string;
+  cover: string | null;
+  coverFile: File | null;
+  coverArtifactPath?: string | null;
+  artifactName?: string | null;
+  currentAssetSrc?: string | null;
+  selectedTag: CaseCoverTagId | "all" | null;
+  selectedStyle: CaseCoverStyle | "all";
+  disabled: boolean;
+  onTagChange: (tag: CaseCoverTagId | "all") => void;
+  onStyleChange: (style: CaseCoverStyle | "all") => void;
+  onSelectAuto: () => void;
+  onSelectPreset: (presetId: string) => void;
+  onSelectFile: (file: File) => void;
+}
+
+function renderCaseCoverPicker({
+  title,
+  uploadLabel,
+  category,
+  cover,
+  coverFile,
+  coverArtifactPath = null,
+  artifactName = null,
+  currentAssetSrc = null,
+  selectedTag,
+  selectedStyle,
+  disabled,
+  onTagChange,
+  onStyleChange,
+  onSelectAuto,
+  onSelectPreset,
+  onSelectFile,
+}: CaseCoverPickerProps) {
+  const matchedPreset = cover ? CASE_COVER_PRESETS.find((preset) => preset.id === cover) : undefined;
+  const activeTag: CaseCoverTagId | "all" =
+    selectedTag ?? matchedPreset?.tag ?? inferCaseCoverTag({ category }) ?? CASE_COVER_TAGS[0].id;
+  const filteredPresets = CASE_COVER_PRESETS.filter(
+    (preset) =>
+      (activeTag === "all" || preset.tag === activeTag) &&
+      (selectedStyle === "all" || preset.style === selectedStyle),
+  );
+  const tagCounts = new Map<CaseCoverTagId, number>();
+  for (const preset of CASE_COVER_PRESETS) {
+    tagCounts.set(preset.tag, (tagCounts.get(preset.tag) ?? 0) + 1);
+  }
+  const activeSummary = coverFile
+    ? `本地上传：${coverFile.name}`
+    : coverArtifactPath
+      ? `成果图片：${artifactName || coverArtifactPath}`
+      : matchedPreset
+        ? `${CASE_COVER_TAGS.find((tag) => tag.id === matchedPreset.tag)?.label ?? ""} · ${matchedPreset.label}`
+        : currentAssetSrc
+          ? "当前自定义图片"
+          : "按分类自动匹配";
+
+  return (
+    <div className="flex flex-col gap-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-medium text-text">{title}</span>
+          <span className="inline-flex items-center rounded-full border border-border-variant bg-background px-2 py-0.5 text-xs text-subtext">
+            {activeSummary}
+          </span>
+        </div>
+        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-primary transition-colors hover:bg-primary-subtle">
+          <span>{coverFile ? `已选：${coverFile.name}` : uploadLabel}</span>
+          <input
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/svg+xml"
+            disabled={disabled}
+            onChange={(event) => {
+              const file = event.target.files?.[0] ?? null;
+              if (file) onSelectFile(file);
+            }}
+            className="sr-only"
+          />
+        </label>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div role="group" aria-label="按科研标签筛选封面" className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={onSelectAuto}
+            className={`rounded-full border px-2.5 py-1 text-xs transition-colors ${
+              cover === null && !coverArtifactPath && !coverFile
+                ? "border-primary bg-primary-subtle font-medium text-primary"
+                : "border-border-variant bg-background text-subtext hover:border-border hover:text-text"
+            } disabled:opacity-50`}
+          >
+            自动匹配
+          </button>
+          {CASE_COVER_TAGS.map((tag) => (
+            <button
+              key={tag.id}
+              type="button"
+              disabled={disabled}
+              aria-pressed={activeTag === tag.id}
+              onClick={() => onTagChange(tag.id)}
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors ${
+                activeTag === tag.id
+                  ? "border-primary bg-primary-subtle font-medium text-primary"
+                  : "border-border-variant bg-background text-subtext hover:border-border hover:text-text"
+              } disabled:opacity-50`}
+            >
+              <span>{tag.label}</span>
+              <span className="tabular-nums opacity-70">{tagCounts.get(tag.id) ?? 0}</span>
+            </button>
+          ))}
+          <button
+            type="button"
+            disabled={disabled}
+            aria-pressed={activeTag === "all"}
+            onClick={() => onTagChange("all")}
+            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors ${
+              activeTag === "all"
+                ? "border-primary bg-primary-subtle font-medium text-primary"
+                : "border-border-variant bg-background text-subtext hover:border-border hover:text-text"
+            } disabled:opacity-50`}
+          >
+            <span>全部</span>
+            <span className="tabular-nums opacity-70">{CASE_COVER_PRESETS.length}</span>
+          </button>
+        </div>
+
+        <div role="group" aria-label="按封面风格筛选" className="flex items-center gap-1">
+          {[
+            { id: "all" as const, label: "全部风格" },
+            { id: "diagram" as const, label: "平面图解" },
+            { id: "isometric" as const, label: "2.5D 立体卡" },
+          ].map((styleOption) => (
+            <button
+              key={styleOption.id}
+              type="button"
+              disabled={disabled}
+              aria-pressed={selectedStyle === styleOption.id}
+              onClick={() => onStyleChange(styleOption.id)}
+              className={`rounded-md border px-2 py-0.5 text-xs transition-colors ${
+                selectedStyle === styleOption.id
+                  ? "border-primary bg-primary-subtle font-medium text-primary"
+                  : "border-border-variant bg-background text-subtext hover:border-border hover:text-text"
+              } disabled:opacity-50`}
+            >
+              {styleOption.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div
+        className={`grid grid-cols-5 gap-2 max-lg:grid-cols-4 max-sm:grid-cols-2 ${
+          activeTag === "all" ? "max-h-72 overflow-y-auto pr-1" : ""
+        }`}
+      >
+        {currentAssetSrc && !coverFile && (
+          <div className="relative aspect-[16/10] overflow-hidden rounded-lg border border-primary ring-2 ring-primary/30">
+            <img src={currentAssetSrc} alt="当前封面" className="block h-full w-full object-cover" />
+            <span className="absolute inset-x-0 bottom-0 truncate bg-background/85 px-1.5 py-0.5 text-center text-xs text-primary">
+              当前图片
+            </span>
+          </div>
+        )}
+        {filteredPresets.map((preset) => {
+          const selected = cover === preset.id && !coverArtifactPath && !coverFile;
+          return (
+            <button
+              key={preset.id}
+              type="button"
+              disabled={disabled}
+              aria-pressed={selected}
+              onClick={() => onSelectPreset(preset.id)}
+              className={`group relative aspect-[16/10] overflow-hidden rounded-lg border transition-colors ${
+                selected
+                  ? "border-primary ring-2 ring-primary/30"
+                  : "border-border-variant hover:border-border"
+              } disabled:opacity-50`}
+            >
+              <img
+                src={preset.src}
+                alt={preset.label}
+                loading="lazy"
+                decoding="async"
+                className="block h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+              />
+              <span className="absolute inset-x-0 bottom-0 truncate bg-background/85 px-1.5 py-0.5 text-center text-xs text-text">
+                {preset.label}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 function collectImageArtifacts(entries: ArtifactEntry[] = []): ArtifactEntry[] {
   const result: ArtifactEntry[] = [];
@@ -40,6 +247,10 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
   const [caseCover, setCaseCover] = useState<string | null>(null);
   const [coverArtifactPath, setCoverArtifactPath] = useState<string | null>(null);
   const [coverFile, setCoverFile] = useState<File | null>(null);
+  const [createCoverTag, setCreateCoverTag] = useState<CaseCoverTagId | "all" | null>(null);
+  const [createCoverStyle, setCreateCoverStyle] = useState<CaseCoverStyle | "all">("all");
+  const [editCoverTag, setEditCoverTag] = useState<CaseCoverTagId | "all" | null>(null);
+  const [editCoverStyle, setEditCoverStyle] = useState<CaseCoverStyle | "all">("all");
   const [editing, setEditing] = useState<{
     id: string;
     revision: number;
@@ -266,7 +477,10 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
                         maxLength={80}
                         value={caseCategory}
                         disabled={busy || existing?.status === "published"}
-                        onChange={(event) => setCaseCategory(event.target.value)}
+                        onChange={(event) => {
+                          setCaseCategory(event.target.value);
+                          setCreateCoverTag(null);
+                        }}
                         placeholder="如：科研实践、文献综述、实验复现"
                         className="h-9 rounded-md border border-border bg-background px-3 text-sm font-normal text-text focus:border-primary focus:outline-none disabled:opacity-60"
                       />
@@ -277,7 +491,10 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
                           key={preset}
                           type="button"
                           disabled={busy || existing?.status === "published"}
-                          onClick={() => setCaseCategory(preset)}
+                          onClick={() => {
+                            setCaseCategory(preset);
+                            setCreateCoverTag(null);
+                          }}
                           className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
                             caseCategory.trim() === preset
                               ? "border-primary bg-primary-subtle font-medium text-primary"
@@ -307,66 +524,35 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
                   />
                 </label>
                 <div className="flex flex-col gap-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-text">封面图（可选，默认按分类自动匹配）</span>
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-primary transition-colors hover:bg-primary-subtle">
-                      <span>{coverFile ? `已选：${coverFile.name}` : "上传本地封面"}</span>
-                      <input
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                        disabled={busy || existing?.status === "published"}
-                        onChange={(event) => {
-                          const file = event.target.files?.[0] ?? null;
-                          if (file) {
-                            setCoverFile(file);
-                            setCoverArtifactPath(null);
-                            setCaseCover(null);
-                          }
-                        }}
-                        className="sr-only"
-                      />
-                    </label>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      disabled={busy || existing?.status === "published"}
-                      onClick={() => {
-                        setCaseCover(null);
-                        setCoverArtifactPath(null);
-                        setCoverFile(null);
-                      }}
-                      className={`flex h-16 w-24 flex-col items-center justify-center rounded-lg border text-xs transition-colors ${
-                        caseCover === null && !coverArtifactPath && !coverFile
-                          ? "border-primary bg-primary-subtle font-medium text-primary"
-                          : "border-border-variant bg-background text-subtext hover:border-border hover:text-text"
-                      } disabled:opacity-50`}
-                    >
-                      <span>自动匹配</span>
-                    </button>
-                    {CASE_COVER_PRESETS.map((preset) => (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        disabled={busy || existing?.status === "published"}
-                        onClick={() => {
-                          setCaseCover(preset.id);
-                          setCoverArtifactPath(null);
-                          setCoverFile(null);
-                        }}
-                        className={`group relative h-16 w-24 overflow-hidden rounded-lg border transition-colors ${
-                          caseCover === preset.id && !coverArtifactPath && !coverFile
-                            ? "border-primary ring-2 ring-primary/30"
-                            : "border-border-variant hover:border-border"
-                        } disabled:opacity-50`}
-                      >
-                        <img src={preset.src} alt={preset.label} className="block h-full w-full object-cover" />
-                        <span className="absolute inset-x-0 bottom-0 bg-background/85 px-1 py-0.5 text-center text-xs text-text">
-                          {preset.label}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
+                  {renderCaseCoverPicker({
+                    title: "封面图（可选，默认按分类自动匹配）",
+                    uploadLabel: "上传本地封面",
+                    category: caseCategory,
+                    cover: caseCover,
+                    coverFile,
+                    coverArtifactPath,
+                    artifactName: imageArtifacts.find((entry) => entry.path === coverArtifactPath)?.name ?? null,
+                    selectedTag: createCoverTag,
+                    selectedStyle: createCoverStyle,
+                    disabled: busy || existing?.status === "published",
+                    onTagChange: setCreateCoverTag,
+                    onStyleChange: setCreateCoverStyle,
+                    onSelectAuto: () => {
+                      setCaseCover(null);
+                      setCoverArtifactPath(null);
+                      setCoverFile(null);
+                    },
+                    onSelectPreset: (presetId) => {
+                      setCaseCover(presetId);
+                      setCoverArtifactPath(null);
+                      setCoverFile(null);
+                    },
+                    onSelectFile: (file) => {
+                      setCoverFile(file);
+                      setCoverArtifactPath(null);
+                      setCaseCover(null);
+                    },
+                  })}
                   {imageArtifacts.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5 pt-1">
                       <span className="text-xs text-subtext">从所选成果图片选取：</span>
@@ -585,6 +771,8 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
                         disabled={busy}
                         onClick={() => {
                           setConfirmation(null);
+                          setEditCoverTag(null);
+                          setEditCoverStyle("all");
                           setEditing(
                             isEditing
                               ? null
@@ -691,7 +879,10 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
                               maxLength={80}
                               value={editing.category}
                               disabled={busy}
-                              onChange={(event) => setEditing({ ...editing, category: event.target.value })}
+                              onChange={(event) => {
+                                setEditing({ ...editing, category: event.target.value });
+                                setEditCoverTag(null);
+                              }}
                               placeholder="如：科研实践、文献综述"
                               className="h-9 rounded-md border border-border bg-background px-3 text-sm font-normal text-text focus:border-primary focus:outline-none"
                             />
@@ -702,7 +893,10 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
                                 key={preset}
                                 type="button"
                                 disabled={busy}
-                                onClick={() => setEditing({ ...editing, category: preset })}
+                                onClick={() => {
+                                  setEditing({ ...editing, category: preset });
+                                  setEditCoverTag(null);
+                                }}
                                 className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
                                   editing.category.trim() === preset
                                     ? "border-primary bg-primary-subtle font-medium text-primary"
@@ -730,71 +924,29 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
                           className="rounded-md border border-border bg-background px-3 py-2 text-sm font-normal text-text focus:border-primary focus:outline-none"
                         />
                       </label>
-                      <div className="flex flex-col gap-2">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-xs font-medium text-text">
-                            封面图
-                            {editing.cover?.startsWith("asset:") && !editing.coverFile ? "（当前为自定义/成果图片）" : ""}
-                          </span>
-                          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-primary transition-colors hover:bg-primary-subtle">
-                            <span>{editing.coverFile ? `已选：${editing.coverFile.name}` : "上传新封面"}</span>
-                            <input
-                              type="file"
-                              accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                              disabled={busy}
-                              onChange={(event) => {
-                                const file = event.target.files?.[0] ?? null;
-                                if (file) setEditing({ ...editing, coverFile: file });
-                              }}
-                              className="sr-only"
-                            />
-                          </label>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => setEditing({ ...editing, cover: null, coverFile: null })}
-                            className={`flex h-14 w-22 items-center justify-center rounded-lg border text-xs transition-colors ${
-                              editing.cover === null && !editing.coverFile
-                                ? "border-primary bg-primary-subtle font-medium text-primary"
-                                : "border-border-variant bg-background text-subtext hover:border-border hover:text-text"
-                            }`}
-                          >
-                            自动匹配
-                          </button>
-                          {CASE_COVER_PRESETS.map((preset) => (
-                            <button
-                              key={preset.id}
-                              type="button"
-                              disabled={busy}
-                              onClick={() => setEditing({ ...editing, cover: preset.id, coverFile: null })}
-                              className={`relative h-14 w-22 overflow-hidden rounded-lg border transition-colors ${
-                                editing.cover === preset.id && !editing.coverFile
-                                  ? "border-primary ring-2 ring-primary/30"
-                                  : "border-border-variant hover:border-border"
-                              }`}
-                            >
-                              <img src={preset.src} alt={preset.label} className="block h-full w-full object-cover" />
-                              <span className="absolute inset-x-0 bottom-0 bg-background/85 px-1 py-0.5 text-center text-xs text-text">
-                                {preset.label}
-                              </span>
-                            </button>
-                          ))}
-                          {editing.cover?.startsWith("asset:") && !editing.coverFile && (
-                            <div className="relative h-14 w-22 overflow-hidden rounded-lg border border-primary ring-2 ring-primary/30">
-                              <img
-                                src={resolveCaseCoverSrc(base, { id: editing.id, cover: editing.cover, category: editing.category, title: editing.title }, 0, true)}
-                                alt="当前封面"
-                                className="block h-full w-full object-cover"
-                              />
-                              <span className="absolute inset-x-0 bottom-0 bg-background/85 px-1 py-0.5 text-center text-xs text-primary">
-                                当前图片
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                      </div>
+                      {renderCaseCoverPicker({
+                        title: "封面图",
+                        uploadLabel: "上传新封面",
+                        category: editing.category,
+                        cover: editing.cover,
+                        coverFile: editing.coverFile,
+                        currentAssetSrc: editing.cover?.startsWith("asset:")
+                          ? resolveCaseCoverSrc(
+                              base,
+                              { id: editing.id, cover: editing.cover, category: editing.category, title: editing.title },
+                              0,
+                              true,
+                            )
+                          : null,
+                        selectedTag: editCoverTag,
+                        selectedStyle: editCoverStyle,
+                        disabled: busy,
+                        onTagChange: setEditCoverTag,
+                        onStyleChange: setEditCoverStyle,
+                        onSelectAuto: () => setEditing({ ...editing, cover: null, coverFile: null }),
+                        onSelectPreset: (presetId) => setEditing({ ...editing, cover: presetId, coverFile: null }),
+                        onSelectFile: (file) => setEditing({ ...editing, coverFile: file }),
+                      })}
                       <div className="flex flex-wrap items-center justify-end gap-2">
                         <Button size="small" disabled={busy} onClick={() => setEditing(null)}>
                           取消

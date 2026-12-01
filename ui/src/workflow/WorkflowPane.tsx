@@ -8,7 +8,7 @@ import { ArrowDown, Diamond, Workflow as WorkflowIcon } from "lucide-react";
 import { appHref } from "../appBasePath";
 import { getResearchStudy, getWorkflow, listWorkflowAgents } from "../api";
 import { workspaceKey } from "../queries/client";
-import { researchPackageUrl, researchProgress, researchTaskStatus, type ResearchTask, type WorkflowState } from "../research";
+import { researchDeliveryConfirmed, researchProgress, researchTaskStatus, type ResearchTask, type WorkflowState } from "../research";
 import { Button } from "../components/ui";
 import { TaskDetails } from "../components/ResearchWorkflow";
 import { buildWorkflowGraph, systemNodeForStudy, systemNodeIds } from "./graph";
@@ -137,7 +137,7 @@ export function WorkflowPane({ sessionId, onOpenSession, onOpenStudio }: {
   const systemSelection = selectedSystem && study ? systemNodeForStudy(selectedSystem.data, study) : null;
   const progress = study ? researchProgress(study) : { completed: 0, total: 0 };
   // 交付确认已批准且与验收快照一致时，成果就绪，可在主对话查看。
-  const delivered = Boolean(study && researchPackageUrl(study) && !study.evidenceReviewRequired);
+  const delivered = Boolean(study && researchDeliveryConfirmed(study));
   // 已绑定是正常状态，不需要一行说明；只有异常情况才提示。
   const statusLine = !study ? "尚未开始研究" : draftMissing ? "原工作流已被删除 · 这里显示当前执行计划" : source ? "" : "未绑定工作流 · 显示当前执行计划";
 

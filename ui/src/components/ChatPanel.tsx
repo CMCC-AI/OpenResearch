@@ -4150,6 +4150,7 @@ export function ChatPanel({
   onRetryContent,
   onCollapseRail,
   railOpen,
+  railWidth,
   onShowRail,
   onNewProject,
   mainView,
@@ -4185,6 +4186,8 @@ export function ChatPanel({
   onCollapseRail?: () => void;
   /** Whether the agents rail is showing (collapsed via its own header icon). */
   railOpen: boolean;
+  /** Shared sidebar width persisted across product pages and workspaces. */
+  railWidth?: number;
   /** Reopen the rail (from the chat header's sidebar icon). */
   onShowRail: () => void;
   onNewProject?: () => void;
@@ -6480,8 +6483,8 @@ export function ChatPanel({
     }
   }, [sidebarGrouping, railOpen, embedded, lastVisibleIndex, sidebarRows.length, flatSessions.hasNextPage, flatSessions.isFetching, flatSessions.isError, flatSessions.fetchNextPage]);
 
-  const rail = readOnly ? <ProductSidebar onCollapse={onCollapseRail} /> : (
-    <ProductSidebar onCollapse={onCollapseRail} connectionInfo={<WorkspaceConnection runtime={runtime} />} projectId={projectId}>
+  const rail = readOnly ? <ProductSidebar onCollapse={onCollapseRail} width={railWidth} /> : (
+    <ProductSidebar onCollapse={onCollapseRail} width={railWidth} connectionInfo={<WorkspaceConnection runtime={runtime} />} projectId={projectId}>
       <div className={sidebarClasses.heading}>
         <div className={sidebarClasses.label}>
           {sidebarGrouping === "projects" ? m.projects_home_projects() : m.chat_all_sessions()}

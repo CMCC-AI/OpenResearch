@@ -73,6 +73,20 @@ test("routed proposal studies use G3 confirmation without implying experiment ex
   assert.equal(status(value).kind, "complete");
 });
 
+test("legacy approved studies without deliverySnapshot display as completed unless snapshot mismatches", () => {
+  const legacy = study([task("completed")], [{ ...decision("approved", 1, "G4"), scopeHash: "legacy-scope" }]);
+  const result = status(legacy);
+  assert.equal(result.kind, "complete");
+  assert.match(result.label, /本轮研究已完成 · 查看成果/);
+
+  legacy.deliverySnapshot = { scopeHash: "other" };
+  assert.equal(status(legacy).kind, "attention");
+
+  const legacyProposal = study([task("completed")], [{ ...decision("approved", 1, "G3"), scopeHash: "proposal-scope" }]);
+  legacyProposal.plans[0].workflow = "proposal";
+  assert.equal(status(legacyProposal).kind, "complete");
+});
+
 test("failed, stopped, unavailable, and unplanned studies never appear completed", () => {
   assert.equal(status(study([task("failed")])).kind, "attention");
   assert.equal(status(study([task("completed")], [decision("rejected")])).kind, "attention");

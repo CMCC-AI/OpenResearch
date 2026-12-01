@@ -131,7 +131,7 @@ import { TabStrip } from "./components/TabStrip";
 import { DetailDrawer, type ExperimentView } from "./components/DetailDrawer";
 import { FileViewer, type FileScrollPosition } from "./components/FileViewer";
 import { confirmFileDiscard, FileBufferSession } from "./fileSync";
-import { ProductHeader } from "./product/ProductNav";
+import { ProductHeader, ProductSidebarResizer, useProductSidebarWidth } from "./product/ProductNav";
 import { UpdateBanner, useUpdateStatus } from "./components/UpdateBanner";
 import { OfflineBanner } from "./components/OfflineBanner";
 import { ExperimentsTable } from "./components/ExperimentsTable";
@@ -480,6 +480,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const workspaceCardVisible = mainView === "chat" && !panelOpen && workspaceWide;
   // The agents rail is a floating panel too: fixed-width, collapsible.
   const [railOpen, setRailOpen] = useState(true);
+  const { width: sidebarWidth, startResize: startSidebarResize } = useProductSidebarWidth();
   const currentRightPaneStateRef = useRef<RightPaneSessionState>(initialRightPaneSessionState());
   const activeSessionIdRef = useRef<string | null>(activeSessionId);
   activeSessionIdRef.current = activeSessionId;
@@ -1820,7 +1821,8 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       {runtime.kind === "local" && <OfflineBanner />}
       {runtime.kind === "local" && <UpdateBanner status={updateStatus} />}
       {workspaceError && <div role="alert" className="flex items-center gap-2 px-4 mac-titlebar:ps-20 win-titlebar:pe-36 py-2 text-subtext"><span>{workspaceError}</span><Button onClick={retryWorkspace}>{m.app_retry()}</Button></div>}
-      <div className={`app-body workspace-body relative grid flex-1 min-h-0 grid-rows-[4rem_minmax(0,1fr)] [&>.product-sidebar]:row-span-2 [&>.product-sidebar]:row-start-1 [&>.chat-pane]:row-start-2 [&>.right-pane]:row-start-2 ${railOpen ? readOnly ? "grid-cols-[auto_minmax(0,1fr)_auto]" : "grid-cols-[17.5rem_minmax(0,1fr)_auto]" : "grid-cols-[minmax(0,1fr)_auto]"} ${workspaceCardVisible ? "workspace-card-visible" : ""}`}>
+      <div className={`app-body workspace-body relative grid flex-1 min-h-0 grid-rows-[4rem_minmax(0,1fr)] [&>.product-sidebar]:row-span-2 [&>.product-sidebar]:row-start-1 [&>.chat-pane]:row-start-2 [&>.right-pane]:row-start-2 ${railOpen ? "grid-cols-[auto_minmax(0,1fr)_auto]" : "grid-cols-[minmax(0,1fr)_auto]"} ${workspaceCardVisible ? "workspace-card-visible" : ""}`}>
+        {railOpen && <ProductSidebarResizer width={sidebarWidth} onPointerDown={startSidebarResize} />}
         <div className="workspace-global-header min-w-0" style={{ gridColumn: railOpen ? "2 / -1" : "1 / -1", gridRow: 1 }}><ProductHeader actions={!workspaceCardVisible ? workspaceTools : undefined} title={<div className="flex min-w-0 items-center gap-2"><nav aria-label="当前位置" className="flex min-w-0 items-center gap-2"><Link to="/projects" className="shrink-0 text-subtext no-underline hover:text-primary">科研首页</Link><span aria-hidden="true">/</span>{mainView !== "workflows" && <>{readOnly ? <Link to="/cases" className="truncate text-subtext no-underline hover:text-primary">精选案例 · {activeProject.name}</Link> : <Link to="/projects/$projectId" params={{ projectId }} className="truncate text-subtext no-underline hover:text-primary">{activeProject.name}</Link>}<span aria-hidden="true">/</span></>}<span className="shrink-0 text-text">{mainView === "workflows" ? "工作流" : mainView === "chat" ? "研究工作区" : mainView === "skills" ? "自定义能力" : "项目设置"}</span></nav>{mainView === "workflows" && <span ref={setWorkflowNameSlot} className="flex min-w-0 flex-1 items-center gap-2" />}</div>} /></div>
         {projectId && (
           <ChatPanel
@@ -1831,6 +1833,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
             onRetryContent={retryConversation}
             onCollapseRail={() => setRailOpen(false)}
             railOpen={railOpen}
+            railWidth={sidebarWidth}
             onShowRail={() => setRailOpen(true)}
             onNewProject={readOnly ? undefined : () => void router.navigate({ to: "/projects", search: { new: true } })}
             mainView={mainView}

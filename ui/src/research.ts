@@ -693,6 +693,22 @@ export function researchPackageUrl(study: ResearchStudy): string | null {
   return `/api/research/studies/${encodeURIComponent(study.id)}/package`;
 }
 
+/**
+ * 当前计划的交付确认是否已生效：
+ * - 新版研究带 `deliverySnapshot` 时，要求已批准交付门的 `scopeHash` 与封存快照一致；
+ * - 历史研究或旧版导出案例无 `deliverySnapshot` 时，兼容按当前计划已批准且带 `scopeHash` 的交付门判定。
+ */
+export function researchDeliveryConfirmed(study: ResearchStudy): boolean {
+  if (study.deliveryError || study.evidenceReviewRequired) return false;
+  const gate = deliveryGate(researchWorkflowMode(study));
+  const snapshot = study.deliverySnapshot;
+  return currentDecisions(study).some((decision) =>
+    decision.gate === gate
+    && decision.status === "approved"
+    && (snapshot ? decision.scopeHash === snapshot.scopeHash : Boolean(decision.scopeHash)),
+  );
+}
+
 /** 已确认交付的归档哈希；成果页与下载只从这个归档读字节。 */
 export function researchDeliveryArchive(study: ResearchStudy): string | null {
   return researchPackageUrl(study) ? study.deliverySnapshot?.archive?.sha256 ?? null : null;
