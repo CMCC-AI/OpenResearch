@@ -11,9 +11,9 @@ export const FRAME_MIME = "application/x-orx-frame-node";
 export const HUMAN_MIME = "application/x-orx-human-node";
 export const EXPERIMENT_MIME = "application/x-orx-experiment-node";
 
-/** 分流卡片的说明：智能体判断显示判断标准，固定规则显示规则。 */
+/** 分流卡片的说明：智能体判断显示判断标准，旧数据兜底说明怎么修。 */
 export function routeConditionText(task: WorkflowTask): string {
-  if (!task.route) return "还没选判断方式";
+  if (!task.route) return "分流配置缺失：删掉重新拖一个「条件分流」";
   if (task.route.on === "agent") {
     const criteria = task.route.criteria?.trim();
     return criteria ? `流程管控智能体按标准判断：${criteria}` : "还没写判断标准";

@@ -835,7 +835,7 @@ export function validateWorkflowDraft(draft: WorkflowDraftInput, agents: Workflo
       // 判断依据要读前置结论时，下面「结论还没有来源」已经说了怎么连线，这里不再重复。
       if (!task.dependsOn.length && route?.on !== "verdict") errors.push(`${label}还没有前置任务：先从上游连一条线进来。`);
       if (!route) {
-        errors.push(`${label}还没选判断方式：在右侧「判断方式」里选一项。`);
+        errors.push(`${label}的分流配置缺失：删掉这个节点，重新拖一个「条件分流」。`);
       } else if (isAgentRoute(task)) {
         if (route.source || route.verdictIs) errors.push(`${label}由智能体判断，用不到结论来源：删掉这个节点，重新拖一个「条件分流」。`);
         if (!route.criteria?.trim()) errors.push(`${label}还没写判断标准：在右侧「判断标准」里写清楚什么情况走哪边。`);
@@ -854,7 +854,7 @@ export function validateWorkflowDraft(draft: WorkflowDraftInput, agents: Workflo
         if (task.outputs.length !== 1 || task.outputs[0] !== routeDecisionPath(task.id)) errors.push(`${label}的判断记录被改动了：删掉这个节点，重新拖一个「条件分流」。`);
       } else {
         if (task.outputs.length) errors.push(`${label}是分流节点，不产出文件：删掉这个节点，重新拖一个「条件分流」。`);
-        if (route.criteria || route.branches?.length) errors.push(`${label}按固定规则判断，用不到判断标准或命名分支：想给分支起名或加分支，把右侧「判断方式」改成「智能体判断」。`);
+        if (route.criteria || route.branches?.length) errors.push(`${label}是旧的固定规则分流，已不支持：删掉这个节点，重新拖一个「条件分流」，写判断标准即可。`);
         if (route.on === "verdict") {
           if (route.verdictIs !== "pass" && route.verdictIs !== "blocked") errors.push(`${label}的成立条件只能是「通过」或「有问题」：在右侧重新选一次。`);
           const owner = draft.tasks.find((candidate) => candidate.outputs.includes(route.source ?? ""));
@@ -866,7 +866,7 @@ export function validateWorkflowDraft(draft: WorkflowDraftInput, agents: Workflo
         } else if (route.on === "failure") {
           if (route.source || route.verdictIs) errors.push(`${label}按「上游任务失败」判断，不用再选读哪个结论：这两项清空即可。`);
         } else {
-          errors.push(`${label}的判断方式无效：在右侧「判断方式」里重新选。`);
+          errors.push(`${label}的分流配置无效：删掉这个节点，重新拖一个「条件分流」。`);
         }
         if (route.defaultBranch && route.defaultBranch !== ROUTE_THEN && route.defaultBranch !== ROUTE_ELSE) errors.push(`${label}的兜底分支无效：在右侧「判断不了时走哪条」里重新选。`);
       }

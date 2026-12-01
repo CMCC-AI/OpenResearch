@@ -429,12 +429,6 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onCre
     if (selected === id) setSelected(null);
   }
 
-  function addAgent(agent: WorkflowAgent) {
-    const added = addAgentTask(draft, agent);
-    onChange(added);
-    setSelected(added.tasks[added.tasks.length - 1].id);
-  }
-
   async function deleteAgent(agent: WorkflowAgent) {
     if (!onDeleteAgent || deletingAgentId) return;
     setDeletingAgentId(agent.id);
@@ -522,7 +516,7 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onCre
   return <div className={`grid min-h-0 flex-1 auto-rows-max grid-cols-1 overflow-y-auto xl:auto-rows-auto xl:overflow-hidden ${hasInspector ? "xl:grid-cols-[240px_minmax(0,1fr)_300px]" : "xl:grid-cols-[240px_minmax(0,1fr)]"}`}>
     <aside className="max-h-80 min-w-0 overflow-y-auto border-b border-border p-3 xl:max-h-none xl:min-h-0 xl:border-b-0 xl:border-e">
       <h2 className="m-0 mb-1 text-base font-normal">节点库</h2>
-      <p className="mt-0 text-sm leading-5 text-subtext">把专家拖进画布组合任务；专家也可以直接点击添加。</p>
+      <p className="mt-0 text-sm leading-5 text-subtext">把专家拖进画布组合任务；「添加专家」用于创建自定义专家。</p>
       <section aria-label="阶段分组" className="mb-4">
         <h3 className="mb-1 text-sm font-normal text-subtext">阶段分组</h3>
         <button type="button" draggable title="拖到画布想圈的位置放置分组框；点击则加在当前视图中央。分组框只作展示，不影响执行" onDragStart={(event) => { event.dataTransfer.setData(FRAME_MIME, "frame"); event.dataTransfer.effectAllowed = "copy"; }} className="flex min-h-11 w-full cursor-grab items-center gap-2 rounded-md px-2 text-start text-sm hover:bg-surface active:cursor-grabbing" onClick={() => addFrame()}><Frame size={15} className="shrink-0 text-subtext" />添加阶段分组<Plus size={14} className="ms-auto shrink-0 text-subtext" /></button>
@@ -561,7 +555,7 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onCre
           <h3 className="m-0 text-sm font-normal text-subtext">专家 <span className="text-xs">（{agents.length}）</span></h3>
           {onCreateAgent && <Button size="small" variant="ghost" disabled={preview} onClick={onCreateAgent}><Plus size={14} />添加专家</Button>}
         </div>
-        <p className="mb-2 mt-0 text-xs leading-5 text-subtext">拖到画布，或点 + 添加。</p>
+        <p className="mb-2 mt-0 text-xs leading-5 text-subtext">拖到画布加入当前流程。</p>
         <div role="list" className="flex flex-col gap-0.5">
           {agents.map((agent) => {
             const avatar = agentAvatarSrc(agent.id);
@@ -569,10 +563,7 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onCre
             return <div key={agent.id} role="listitem" draggable={!preview} title={`${agent.name}\n${info.summary || info.brief}`} onDragStart={(event) => { event.dataTransfer.setData(AGENT_MIME, agent.id); event.dataTransfer.effectAllowed = "copy"; }} className={`flex min-h-10 w-full items-center gap-2 rounded-md px-2 py-1.5 text-start hover:bg-surface ${preview ? "" : "cursor-grab active:cursor-grabbing"}`}>
               {avatar ? <img src={avatar} alt="" className="size-6 shrink-0 rounded-full object-cover" /> : <Bot size={15} className="shrink-0 text-subtext" aria-hidden="true" />}
               <strong className="min-w-0 flex-1 truncate text-sm font-normal text-text" title={agent.name}>{info.title}</strong>
-              <div className="flex shrink-0 items-center gap-0.5">
-                {!agent.builtIn && onDeleteAgent && <Button size="small" variant="ghost" className="size-7 px-0 text-accent-red" disabled={preview || deletingAgentId !== null} aria-label={`删除专家 ${agent.name}`} title={deletingAgentId === agent.id ? "删除中" : "删除专家"} onClick={() => void deleteAgent(agent)}>{deletingAgentId === agent.id ? <Spinner /> : <Trash2 size={13} />}</Button>}
-                <Button size="small" variant="ghost" className="size-7 px-0" disabled={preview} aria-label={`添加专家 ${agent.name} 到画布`} title="添加到画布" onClick={() => addAgent(agent)}><Plus size={14} /></Button>
-              </div>
+              {!agent.builtIn && onDeleteAgent && <Button size="small" variant="ghost" className="size-7 shrink-0 px-0 text-accent-red" disabled={preview || deletingAgentId !== null} aria-label={`删除专家 ${agent.name}`} title={deletingAgentId === agent.id ? "删除中" : "删除专家"} onClick={() => void deleteAgent(agent)}>{deletingAgentId === agent.id ? <Spinner /> : <Trash2 size={13} />}</Button>}
             </div>;
           })}
         </div>
@@ -637,7 +628,7 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onCre
             : <p className="m-0 px-2 py-1.5 text-subtext">系统约束线，不可删除</p>}
         </div>;
       })()}
-      {!draft.tasks.length && <div className="pointer-events-none absolute inset-x-3 top-14 text-center text-sm text-subtext">从左侧点「添加」或把专家拖到画布上，加入第一个专家；也可以点上方「AI 排流程」，用一句话生成整条流程。</div>}
+      {!draft.tasks.length && <div className="pointer-events-none absolute inset-x-3 top-14 text-center text-sm text-subtext">从左侧把专家拖到画布上，加入第一个专家；也可以点上方「AI 排流程」，用一句话生成整条流程。</div>}
       {error && <div role="alert" className="absolute inset-x-3 bottom-3 rounded-md border border-accent-red bg-background px-3 py-2 text-sm text-accent-red">{error}</div>}
     </div>
     {hasInspector && <aside className="p-4 xl:min-h-0 xl:overflow-y-auto xl:border-s xl:border-border">

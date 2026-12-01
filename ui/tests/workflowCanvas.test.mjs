@@ -195,7 +195,7 @@ test("a blank draft keeps the pipeline library visible while the canvas pins the
   // 逐项处理与事件等待已下线：节点库只剩条件分流、实验节点和人工任务三种非专家条目。
   assert.ok(!text.includes("逐项处理") && !text.includes("事件等待"));
   assert.ok(text.includes("条件分流") && text.includes("实验节点") && text.includes("等你完成的一项"));
-  assert.ok(text.includes("从左侧点「添加」或把专家拖到画布上，加入第一个专家"));
+  assert.ok(text.includes("从左侧把专家拖到画布上，加入第一个专家"));
   assert.ok(text.includes("专家"));
   // 已下线的画布连线提示不再出现。
   assert.ok(!text.includes("点选实线按 Delete 删除"));
@@ -228,7 +228,7 @@ test("agent entries are drag sources; dropping on the canvas adds the dragged ag
   assert.ok(!h.render().some(node => typeof node.props.className === "string" && node.props.className.includes("border-dashed")), "落放后提示应消失");
 });
 
-test("expert list rows add tasks directly and expose creation and custom-expert deletion", async () => {
+test("expert list rows omit trailing add buttons and retain creation and custom-expert deletion", async () => {
   const custom = { ...customAgent("agent-solo", "Solo analyst"), description: "独立检查分析结论。" };
   const builtin = { ...customAgent("agent-builtin", "Built-in reviewer"), builtIn: true, description: "负责审查研究结果。" };
   const created = [], deleted = [];
@@ -243,12 +243,9 @@ test("expert list rows add tasks directly and expose creation and custom-expert 
   assert.ok(row.props.className.includes("hover:bg-surface"));
   assert.ok(!row.props.className.includes("border") && !row.props.className.includes("bg-background"));
   assert.ok(!h.render().some(node => node.type === "p" && node.props.children === "独立检查分析结论。"));
-  h.render().find(node => node.props["aria-label"] === "添加专家 Solo analyst 到画布").props.onClick();
-  assert.equal(h.draft().tasks.length, 1);
-  assert.equal(h.draft().tasks[0].role, custom.id);
-  // 同一专家可以重复添加，每次生成独立任务。
-  h.render().find(node => node.props["aria-label"] === "添加专家 Solo analyst 到画布").props.onClick();
-  assert.deepEqual(h.draft().tasks.map(task => task.id), ["task-1", "task-2"]);
+  // 条目尾部不再放加号；加入画布仍由上面的拖拽用例覆盖。
+  assert.ok(!h.render().some(node => node.props["aria-label"] === "添加专家 Solo analyst 到画布"));
+  assert.equal(h.draft().tasks.length, 0);
   h.render().find(node => node.type === "Button" && JSON.stringify(node.props.children).includes("添加专家")).props.onClick();
   assert.deepEqual(created, ["create"]);
   // 内置专家不提供删除；自定义专家走工作室提供的真实删除回调。

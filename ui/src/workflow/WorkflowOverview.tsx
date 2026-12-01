@@ -19,7 +19,7 @@ export interface WorkflowOverviewNode extends OverviewItem {
 export interface WorkflowOverviewEdge extends OverviewLink {
   /** 已经走完或正在走的线加粗着色。 */
   active?: boolean;
-  /** 目标正在执行时虚线流动。 */
+  /** 目标正在执行时显示流动动画。 */
   animated?: boolean;
   /** 不是首选分支的连线，文字用次要颜色。 */
   muted?: boolean;

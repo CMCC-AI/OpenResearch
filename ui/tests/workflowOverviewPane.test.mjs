@@ -57,7 +57,7 @@ test("the overview renders one readable card per node and wires that end on the 
     { id: "d", kind: "experiment", title: "运行统计", state: "running" },
     { id: "e", kind: "output", title: "研究交付", state: "waiting" },
   ];
-  const edges = links.map((link, index) => ({ ...link, dashed: index % 2 === 0, active: index === 2, animated: index === 4, muted: index === 4 }));
+  const edges = links.map((link, index) => ({ ...link, active: index === 2, animated: index === 4, muted: index === 4 }));
   const markup = renderToStaticMarkup(React.createElement(WorkflowOverview, { nodes, edges, selected: "a", currentIds: ["d"], onSelect() {} }));
   // 每个节点是一枚可以点选的按钮，带完整说明；状态只落在小圆点和边框上。
   assert.equal(count(markup, "data-overview-node="), nodes.length);
@@ -79,9 +79,9 @@ test("the overview renders one readable card per node and wires that end on the 
   const expected = routeCount(items, links);
   // 图标自己也有 <path>，只数带描边色的连线。
   assert.equal((markup.match(/<path [^>]*class="stroke-(?:primary|border)/g) ?? []).length, expected.wires);
-  assert.equal((markup.match(/class="fill-(?:primary|border|accent-amber)"/g) ?? []).length, 3, "依赖、系统约束和循环各自使用箭头颜色");
+  assert.equal((markup.match(/class="fill-(?:primary|border|accent-amber)"/g) ?? []).length, 3, "普通、点亮和循环连线各一个箭头标记");
   assert.equal((markup.match(/marker-?[Ee]nd=/g) ?? []).length, links.length);
-  assert.equal((markup.match(/stroke-?[Dd]asharray="5 4"/g) ?? []).length, edges.filter((edge) => edge.dashed && !edge.animated).length, "虚线约束线保持虚线");
+  assert.equal((markup.match(/stroke-?[Dd]asharray="5 4"/g) ?? []).length, 0, "静态连线统一实线，不再区分任务与系统环节");
   assert.equal(count(markup, "workflow-overview-flow"), edges.filter((edge) => edge.animated).length);
   assert.match(markup, /<text[\s\S]*?>成立<\/text>/);
   assert.match(markup, /fill-subtext"[\s\S]*?>不成立</, "不是首选的分支用次要颜色");
@@ -130,8 +130,8 @@ test("the pane hands the overview the plan's nodes and links with runtime state,
   assert.ok(props.nodes.every((entry) => typeof entry.title === "string" && entry.title.length > 0), "每个节点都有标题");
   // 5 条任务依赖，加上研究范围确认 → 首个任务、任务 → 确认点、两个叶子 → 交付确认、交付确认 → 研究交付。
   assert.equal(props.edges.length, 10);
-  assert.deepEqual([edge(scope, "search").dashed, edge("search", graph.approvalNodeId("search")).dashed, edge(graph.approvalNodeId("search"), "route").dashed, edge("exp", delivery).dashed, edge(delivery, output).dashed], [true, true, false, true, true]);
-  assert.deepEqual(edge("route", "yes"), { source: "route", target: "yes", label: "达标", dashed: false, active: true, animated: true, muted: false });
+  assert.ok(props.edges.every((entry) => !("dashed" in entry)), "缩略图不再给系统环节附加虚线语义");
+  assert.deepEqual(edge("route", "yes"), { source: "route", target: "yes", label: "达标", active: true, animated: true, muted: false });
   assert.equal(edge("route", "no").muted, true);
   assert.equal(edge("route", "no").active, false, "没走的分支不点亮");
   assert.equal(edge(graph.approvalNodeId("search"), "route").active, true, "走过的线保持点亮");
@@ -142,7 +142,7 @@ test("the pane hands the overview the plan's nodes and links with runtime state,
   assert.doesNotMatch(compile("../src/workflow/WorkflowPane.tsx"), /@xyflow\/react/, "侧栏不再整体缩放编辑画布");
   assert.match(markup, /定位当前/, "定位当前的入口保留在进度行");
   assert.match(markup, /工作流 · 数据流程/);
-  assert.match(markup, /aria-label="连线图例"[\s\S]*任务依赖[\s\S]*系统约束[\s\S]*条件分支[\s\S]*循环返回/);
+  assert.match(markup, /aria-label="连线图例"[\s\S]*执行方向[\s\S]*条件分支[\s\S]*循环返回/);
 });
 
 test("without a saved draft the pane still lists the plan's nodes in plan order and says the workflow is gone", () => {
@@ -174,9 +174,9 @@ test("a cross-row dependency is one continuous wire and only target-bound wires 
     { id: "d", kind: "agent", title: "在走", state: "running" },
   ];
   const edges = [
-    { source: "x", target: "b", dashed: false, active: true, animated: false },
-    { source: "a", target: "d", dashed: false, active: true, animated: true },
-    { source: "b", target: "d", dashed: false, active: true, animated: true },
+    { source: "x", target: "b", active: true, animated: false },
+    { source: "a", target: "d", active: true, animated: true },
+    { source: "b", target: "d", active: true, animated: true },
   ];
   const markup = renderToStaticMarkup(React.createElement(WorkflowOverview, { nodes, edges, selected: null, currentIds: ["d"], onSelect() {} }));
   const routes = (() => {
@@ -202,17 +202,17 @@ test("the component does not draw a redundant direct edge when a forward path al
   assert.equal(count(markup, "data-overview-node="), 3, "省略重复连线不会省略节点");
 });
 
-test("return wires are amber and labelled as loops instead of borrowing the system-constraint dash", () => {
+test("return wires are amber and labelled as loops instead of using another static dash", () => {
   const { WorkflowOverview } = load("../src/workflow/WorkflowOverview.tsx", { "./overview": overview, "./WorkflowOverview.css": {} });
   const nodes = [
     { id: "a", kind: "agent", title: "上游", state: "completed" },
     { id: "b", kind: "agent", title: "下游", state: "waiting" },
   ];
-  const edges = [{ source: "a", target: "b" }, { source: "b", target: "a", dashed: true }];
+  const edges = [{ source: "a", target: "b" }, { source: "b", target: "a" }];
   const markup = renderToStaticMarkup(React.createElement(WorkflowOverview, { nodes, edges, selected: null, currentIds: [], onSelect() {} }));
   const back = markup.match(/<path [^>]*class="stroke-accent-amber[^>]*>/g) ?? [];
   assert.equal(back.length, 1);
-  assert.doesNotMatch(back[0], /stroke-dasharray/, "循环返回不再复用系统约束的虚线");
+  assert.doesNotMatch(back[0], /stroke-dasharray/, "静态回边同样使用实线");
   assert.match(back[0], /stroke-width="2"/);
   assert.match(markup, /fill-accent-amber[\s\S]*?>循环返回<\/text>/);
 });

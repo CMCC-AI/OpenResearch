@@ -161,8 +161,7 @@ export function WorkflowPane({ sessionId, onOpenSession, onOpenStudio }: {
           <Button size="small" className="research-team-locate ms-1" disabled={!currentIds.length} onClick={() => overview.current?.locate()}><img src={appHref("/research-team/locate.svg")} alt="" width={16} height={16} />定位当前</Button></div>
         <div className="flex flex-wrap gap-3 text-xs text-subtext" aria-label="任务状态图例">{[{ label: "执行中", state: "running" }, { label: "已验收", state: "completed" }, { label: "已跳过", state: "optional" }, { label: "待处理", state: "blocked" }, { label: "未安排", state: "waiting" }].map((item) => <span key={item.state} className="flex items-center gap-1.5"><span data-state={item.state} className="research-team-legend-dot size-2 shrink-0 rounded-full" />{item.label}</span>)}</div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-subtext" aria-label="连线图例">
-          <span className="flex items-center gap-1.5"><span aria-hidden="true" className="h-0 w-4 border-t-2 border-subtext" />任务依赖</span>
-          <span className="flex items-center gap-1.5"><span aria-hidden="true" className="h-0 w-4 border-t border-dashed border-subtext" />系统约束</span>
+          <span className="flex items-center gap-1.5"><ArrowDown size={12} className="text-subtext" aria-hidden="true" />执行方向</span>
           <span className="flex items-center gap-1.5"><Diamond size={12} className="text-primary" aria-hidden="true" />条件分支</span>
           <span className="flex items-center gap-1.5"><span aria-hidden="true" className="h-0 w-4 border-t-2 border-accent-amber" />循环返回</span>
         </div>
