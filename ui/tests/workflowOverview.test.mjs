@@ -186,25 +186,54 @@ test("adjacent rows connect straight through the gap; links that skip rows run a
   // 上游同时有跨行依赖时，它连到紧邻下一行的依赖照常直连，不被一起带走绕边道。
   const direct = samples(edges.find((edge) => edge.id === "left->join").path)[0];
   const left = box("left");
-  assert.ok(Math.abs(direct.x - (left.x + left.width / 2)) < 0.3 && Math.abs(direct.y - (left.y + left.height)) < 0.3, "left → join 仍从 left 底部直接出发");
+  assert.ok(direct.x >= left.x && direct.x <= left.x + left.width && Math.abs(direct.y - (left.y + left.height)) < 0.3, "left → join 仍从 left 底部直接出发");
   const bypass = edges.find((edge) => edge.id === "left->delivery");
   assert.equal(bypass.path.match(/Q/g).length, 4, "跨行依赖是一条完整的四段直角路径");
   // 跨行线从上游底部连续出发，竖线落在列外侧，一直通到目标上方。
   const run = samples(bypass.path);
   const source = box("left");
-  assert.ok(Math.abs(run[0].x - (source.x + source.width / 2)) < 0.3 && Math.abs(run[0].y - (source.y + source.height)) < 0.3);
+  assert.ok(Math.abs(run[0].y - (source.y + source.height)) < 0.3 && run[0].x >= source.x && run[0].x <= source.x + source.width);
   const vertical = run.filter((point) => Math.abs(point.x - laneOf("left->delivery").x) < 0.01).map((point) => point.y);
   assert.ok(Math.min(...vertical) > source.y + source.height && Math.max(...vertical) <= layout.channels[8] && layout.channels[8] - Math.max(...vertical) <= 6.5, "竖线通过圆角接入目标上方通道");
-  // 每条连线都从自己的上游底部连续画到目标顶边中点。
+  // 每条连线都落在自己节点的边缘；多路分汇合的端口可以偏离中心。
   for (const edge of edges) {
     const source = box(edge.source);
     const target = box(edge.target);
     const points = samples(edge.path);
     const start = points[0];
     const end = points.at(-1);
-    assert.ok(Math.abs(start.x - (source.x + source.width / 2)) < 0.3 && Math.abs(start.y - (source.y + source.height)) < 0.3, `${edge.id} 没有从上游底部出发`);
-    assert.ok(Math.abs(end.x - (target.x + target.width / 2)) < 0.3 && Math.abs(end.y - target.y) < 0.3, `${edge.id} 的箭头没有落在目标顶部`);
+    assert.ok(start.x >= source.x - 0.3 && start.x <= source.x + source.width + 0.3 && Math.abs(start.y - (source.y + source.height)) < 0.3, `${edge.id} 没有从上游底部出发`);
+    assert.ok(end.x >= target.x - 0.3 && end.x <= target.x + target.width + 0.3 && Math.abs(end.y - target.y) < 0.3, `${edge.id} 的箭头没有落在目标顶部`);
   }
+});
+
+test("forks and joins use separate horizontal tracks and separate node ports", () => {
+  const items = [{ id: "s" }, { id: "a" }, { id: "b" }, { id: "c" }, { id: "t" }];
+  const links = [
+    { source: "s", target: "a", label: "甲" }, { source: "s", target: "b", label: "乙" }, { source: "s", target: "c", label: "丙" },
+    { source: "a", target: "t" }, { source: "b", target: "t" }, { source: "c", target: "t" },
+  ];
+  const layout = layoutOverview(items, links, { width: 500, height: 250 });
+  const { edges } = routeOverview(layout, links);
+  const horizontalY = (path) => {
+    const points = samples(path);
+    const runs = new Map();
+    for (let index = 1; index < points.length; index++) {
+      if (Math.abs(points[index].y - points[index - 1].y) > 0.001 || Math.abs(points[index].x - points[index - 1].x) < 0.5) continue;
+      const y = Math.round(points[index].y * 10) / 10;
+      runs.set(y, (runs.get(y) ?? 0) + 1);
+    }
+    return [...runs.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  };
+  const merge = ["a->t", "b->t", "c->t"].map((id) => edges.find((edge) => edge.id === id));
+  const horizontal = merge.map((edge) => horizontalY(edge.path));
+  assert.equal(new Set(horizontal.filter((y) => y !== null)).size, 2, "左右两路汇合的水平线互不重叠");
+  assert.equal(horizontal.filter((y) => y === null).length, 1, "中间一路保持独立竖线");
+  assert.equal(new Set(merge.map((edge) => samples(edge.path).at(-1).x)).size, 3, "三个箭头落在目标顶部的不同端口");
+  const fork = ["s->a", "s->b", "s->c"].map((id) => edges.find((edge) => edge.id === id));
+  assert.equal(new Set(fork.map((edge) => samples(edge.path)[0].x)).size, 3, "三条分支从上游底部的不同端口出发");
+  const distance = layout.rows[2].y - (layout.rows[1].y + layout.rows[1].height);
+  assert.ok(distance >= 36 - 0.01, "多路通道保留错线所需的高度");
 });
 
 test("no wire crosses a node, whatever the pane size", () => {
@@ -241,13 +270,14 @@ test("channels that carry branch names keep room for the text even when everythi
   const squeezed = layoutOverview(items, links, { width: 360, height: 300 });
   // 下一行顶部到这一行底部的距离，就是这一段连线的长度。
   const below = (layout, row) => layout.rows[row + 1].y - (layout.rows[row].y + layout.rows[row].height);
-  // route 在第 4 行，它连出的两条分支带着分支名。
+  // route 在第 4 行，它连出的两条分支带着分支名；前后多路通道也要容纳错开的线。
   assert.equal(squeezed.gap, overviewMetrics.gap.min);
-  assert.ok(below(squeezed, 4) >= 20 - 0.01, "带分支名的通道保底留出文字高度");
-  assert.ok(below(squeezed, 3) < below(squeezed, 4), "没有文字的通道照常压到下限");
-  assert.ok(Math.abs(below(squeezed, 3) - overviewMetrics.gap.min) < 0.01);
+  assert.ok(below(squeezed, 4) >= 36 - 0.01, "带分支名的多路通道保留文字与错线高度");
+  assert.ok(below(squeezed, 3) >= 36 - 0.01, "没有文字的汇合通道也要容纳多条水平线");
+  assert.ok(below(squeezed, 3) > below(squeezed, 6), "普通单线通道照常压到下限");
+  assert.ok(Math.abs(below(squeezed, 6) - overviewMetrics.gap.min) < 0.01);
   // 最小布局缩到下限与行距涨到上限之间，都应该正好装满。
-  for (const height of [590, 720, 900]) {
+  for (const height of [640, 800, 900]) {
     const fit = layoutOverview(items, links, { width: 360, height });
     assert.ok(Math.abs(fit.height * fit.scale - height) < 0.51, `通道保底不影响正好装满（${height}）`);
   }

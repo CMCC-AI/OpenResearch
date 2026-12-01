@@ -93,6 +93,9 @@ const LABEL_FONT = 11;
 const LABEL_GAP = 5;
 /** 带分支名的通道至少留这么高，文字才不会贴到上下两张卡片上。 */
 const LABEL_CHANNEL = 28;
+const JUNCTION_CHANNEL = 36;
+const JUNCTION_PITCH = 8;
+const PORT_SPREAD = 72;
 const CORNER = 6;
 
 type Point = { x: number; y: number };
@@ -208,9 +211,10 @@ export function layoutOverview(items: OverviewItem[], links: OverviewLink[], vie
   const pillRow = members.map((ids) => ids.every((id) => pillOf.get(id)));
   // 细条行只是行进中的确认点，和上下行贴得更近，不占整段连线。
   const weights = members.slice(1).map((_, index) => (pillRow[index] || pillRow[index + 1] ? m.pillGapWeight : 1));
-  // 有分支名要写的通道保底留出文字的高度。
+  // 分支名和多路分汇合都需要额外通道高度，文字与错开的水平线才不会贴到节点。
   const labeled = members.slice(1).map((_, index) => links.some((link) => ranks.get(link.target) === index + 1 && link.label?.trim()));
-  const channelOf = (index: number, gap: number) => (labeled[index] ? Math.max(weights[index] * gap, LABEL_CHANNEL) : weights[index] * gap);
+  const junction = members.slice(1).map((_, index) => links.filter((link) => ranks.get(link.source) === index && ranks.get(link.target) === index + 1).length > 1);
+  const channelOf = (index: number, gap: number) => Math.max(weights[index] * gap, labeled[index] ? LABEL_CHANNEL : 0, junction[index] ? JUNCTION_CHANNEL : 0);
   const gapHeight = (gap: number) => weights.reduce((sum, _, index) => sum + channelOf(index, gap), 0);
   const placed = placeLanes(ranks, members, links);
   const backward = links.filter((link) => {
@@ -365,20 +369,40 @@ function placeLabel(layout: OverviewLayout, text: string | undefined, span: { fr
   return order[0];
 }
 
-/** 按布局把每条依赖画成一条连续路径：终点都落在目标节点顶边中点，箭头朝下。 */
+/** 按布局把每条依赖画成连续路径；多路分汇合使用不同端口与通道，箭头互不重叠。 */
 export function routeOverview(layout: OverviewLayout, links: OverviewLink[]): { edges: OverviewRoute[] } {
   const boxes = new Map(layout.boxes.map((box) => [box.id, box]));
   const lanes = new Map(layout.lanes.map((lane) => [lane.id, lane]));
   const backLanes = new Map(layout.backLanes.map((lane) => [lane.id, lane]));
   const channel = (row: number) => layout.channels[clamp(row, 0, layout.channels.length - 1)];
+  const outgoing = new Map<string, string[]>();
+  const incoming = new Map<string, string[]>();
+  for (const link of links) {
+    if (!boxes.has(link.source) || !boxes.has(link.target) || layout.ranks.get(link.target)! <= layout.ranks.get(link.source)!) continue;
+    const id = `${link.source}->${link.target}`;
+    outgoing.set(link.source, [...(outgoing.get(link.source) ?? []), id]);
+    incoming.set(link.target, [...(incoming.get(link.target) ?? []), id]);
+  }
+  const portX = (box: OverviewBox, group: string[] | undefined, id: string) => {
+    const centre = box.x + box.width / 2;
+    if (!group || group.length < 2) return centre;
+    const index = group.indexOf(id);
+    const spread = Math.min(PORT_SPREAD, box.width * 0.6);
+    return centre + (index - (group.length - 1) / 2) * spread / (group.length - 1);
+  };
+  const staggered = (y: number, group: string[] | undefined, id: string) => {
+    if (!group || group.length < 2) return y;
+    const pitch = Math.min(JUNCTION_PITCH, 16 / (group.length - 1));
+    return y + (group.indexOf(id) - (group.length - 1) / 2) * pitch;
+  };
   const edges: OverviewRoute[] = [];
   for (const link of links) {
     const source = boxes.get(link.source);
     const target = boxes.get(link.target);
     if (!source || !target) continue;
     const id = `${link.source}->${link.target}`;
-    const start = { x: source.x + source.width / 2, y: source.y + source.height };
-    const end = { x: target.x + target.width / 2, y: target.y };
+    const centreStart = { x: source.x + source.width / 2, y: source.y + source.height };
+    const centreEnd = { x: target.x + target.width / 2, y: target.y };
     const sourceRank = layout.ranks.get(link.source)!;
     const targetRank = layout.ranks.get(link.target)!;
     if (targetRank <= sourceRank) {
@@ -390,28 +414,34 @@ export function routeOverview(layout: OverviewLayout, links: OverviewLink[]): { 
         source: link.source,
         target: link.target,
         backward: true,
-        path: pathOf([start, { x: start.x, y: below }, { x: lane.x, y: below }, { x: lane.x, y: above }, { x: end.x, y: above }, end]),
-        label: { text: link.label?.trim() || "循环返回", x: (start.x + lane.x) / 2, y: below, anchor: "middle" },
+        path: pathOf([centreStart, { x: centreStart.x, y: below }, { x: lane.x, y: below }, { x: lane.x, y: above }, { x: centreEnd.x, y: above }, centreEnd]),
+        label: { text: link.label?.trim() || "循环返回", x: (centreStart.x + lane.x) / 2, y: below, anchor: "middle" },
       });
       continue;
     }
+    const out = outgoing.get(link.source);
+    const into = incoming.get(link.target);
+    const start = { x: portX(source, out, id), y: centreStart.y };
+    const end = { x: portX(target, into, id), y: centreEnd.y };
     const lane = targetRank - sourceRank === 1 ? undefined : lanes.get(id);
     if (!lane) {
-      // 紧邻两行：在两行之间的通道里拐一次弯。
-      const y = channel(targetRank);
+      // 分叉按出口组错开，汇合按入口组错开；单线仍使用通道中央。
+      const group = into && into.length > 1 ? into : out;
+      const y = staggered(channel(targetRank), group, id);
       const straight = Math.abs(start.x - end.x) < 0.5;
+      const shared = (out?.length ?? 0) > 1 || (into?.length ?? 0) > 1;
       edges.push({
         id,
         source: link.source,
         target: link.target,
         path: pathOf(straight ? [start, end] : [start, { x: start.x, y }, { x: end.x, y }, end]),
-        label: placeLabel(layout, link.label, straight ? null : { from: start.x, to: end.x }, y, end.x),
+        label: placeLabel(layout, link.label, shared || straight ? null : { from: start.x, to: end.x }, y, end.x),
       });
       continue;
     }
     // 跨行依赖从上游一路画到目标，整条路径只用一个终点箭头。
-    const below = channel(sourceRank + 1);
-    const above = channel(targetRank);
+    const below = staggered(channel(sourceRank + 1), out, id);
+    const above = staggered(channel(targetRank), into, id);
     edges.push({
       id,
       source: link.source,

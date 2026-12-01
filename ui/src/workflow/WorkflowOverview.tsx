@@ -4,6 +4,7 @@ import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef
 import { Bot, Diamond, FlaskConical, PackageCheck, ShieldCheck, UserRound } from "lucide-react";
 import type { WorkflowState } from "../research";
 import { layoutOverview, overviewDisplayLinks, routeOverview, type OverviewItem, type OverviewLink, type OverviewRoute } from "./overview";
+import { layoutOverviewElk, type OverviewElkResult } from "./overviewElk";
 import "./WorkflowOverview.css";
 
 export interface WorkflowOverviewNode extends OverviewItem {
@@ -82,15 +83,35 @@ export function WorkflowOverview({ nodes, edges, selected, currentIds, onSelect,
   }, [freezeHeight]);
 
   const displayEdges = useMemo(() => overviewDisplayLinks(nodes, edges), [nodes, edges]);
-  const layout = useMemo(() => layoutOverview(nodes, displayEdges, size), [nodes, displayEdges, size]);
-  const routes = useMemo(() => routeOverview(layout, displayEdges), [layout, displayEdges]);
+  // 浏览器只展示 ELK 的最终布局；同步旧布局仅用于静态渲染和加载失败时的回退。
+  const [computed, setComputed] = useState<OverviewElkResult | null>(() => {
+    if (typeof window !== "undefined") return null;
+    const layout = layoutOverview(nodes, displayEdges, { width: 0, height: 0 });
+    return { layout, routes: routeOverview(layout, displayEdges) };
+  });
+  useEffect(() => {
+    let cancelled = false;
+    if (!size.width || !size.height) return () => { cancelled = true; };
+    void layoutOverviewElk(nodes, displayEdges, size).then((result) => {
+      if (!cancelled) setComputed(result);
+    }).catch((error: unknown) => {
+      if (cancelled) return;
+      console.error("工作流总览的 ELK 布局失败", error);
+      const layout = layoutOverview(nodes, displayEdges, size);
+      setComputed({ layout, routes: routeOverview(layout, displayEdges) });
+    });
+    return () => { cancelled = true; };
+  }, [nodes, displayEdges, size]);
+  const layout = computed?.layout;
+  const routes = computed?.routes;
   const byId = useMemo(() => new Map(edges.map((edge) => [`${edge.source}->${edge.target}`, edge])), [edges]);
   const markerId = useId().replace(/[^a-zA-Z0-9]/g, "");
 
   function locate() {
     const element = scrollRef.current;
+    if (!element || !layout) return;
     const box = layout.boxes.find((candidate) => currentIds.includes(candidate.id));
-    if (!element || !box) return;
+    if (!box) return;
     element.scrollTo({
       left: layout.offsetX + (box.x + box.width / 2) * layout.scale - element.clientWidth / 2,
       top: layout.offsetY + (box.y + box.height / 2) * layout.scale - element.clientHeight / 2,
@@ -99,9 +120,9 @@ export function WorkflowOverview({ nodes, edges, selected, currentIds, onSelect,
   }
   useImperativeHandle(ref, () => ({ locate }));
 
-  return <div ref={scrollRef} role="group" aria-label="工作流总览" className="h-full w-full min-w-0 overflow-auto overscroll-contain bg-surface">
-    <div className="relative" style={{ width: Math.max(size.width, layout.width * layout.scale), height: Math.max(size.height, layout.height * layout.scale) }}>
-      <div className="absolute" style={{ left: layout.offsetX, top: layout.offsetY, width: layout.width, height: layout.height, transform: `scale(${layout.scale})`, transformOrigin: "top left" }}>
+  return <div ref={scrollRef} role="group" aria-label="工作流总览" aria-busy={!layout} className="h-full w-full min-w-0 overflow-auto overscroll-contain bg-surface">
+    <div className="relative" style={{ width: Math.max(size.width, (layout?.width ?? 0) * (layout?.scale ?? 1)), height: Math.max(size.height, (layout?.height ?? 0) * (layout?.scale ?? 1)) }}>
+      {layout && routes && <div className="absolute" style={{ left: layout.offsetX, top: layout.offsetY, width: layout.width, height: layout.height, transform: `scale(${layout.scale})`, transformOrigin: "top left" }}>
         <svg className="absolute inset-0 overflow-visible" width={layout.width} height={layout.height} aria-hidden="true">
           <defs>
             {(Object.keys(FILL) as Tone[]).map((tone) => <marker key={tone} id={`${markerId}-${tone}`} viewBox="0 0 8 8" refX={7} refY={4} markerWidth={8} markerHeight={8} markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0.8L7.4,4L0,7.2Z" className={FILL[tone]} /></marker>)}
@@ -140,7 +161,7 @@ export function WorkflowOverview({ nodes, edges, selected, currentIds, onSelect,
             {node.hint && <span className="block w-full truncate pl-5 text-xs leading-4 text-subtext">{node.hint}</span>}
           </button>;
         })}
-      </div>
+      </div>}
     </div>
   </div>;
 }

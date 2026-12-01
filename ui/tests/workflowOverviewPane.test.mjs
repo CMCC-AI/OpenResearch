@@ -43,7 +43,7 @@ const fixture = () => {
 };
 
 test("the overview renders one readable card per node and wires that end on the target's top edge", () => {
-  const { WorkflowOverview } = load("../src/workflow/WorkflowOverview.tsx", { "./overview": overview, "./WorkflowOverview.css": {} });
+  const { WorkflowOverview } = load("../src/workflow/WorkflowOverview.tsx", { "./overview": overview, "./overviewElk": { layoutOverviewElk() {} }, "./WorkflowOverview.css": {} });
   const { items, links } = (() => {
     const items = [{ id: "a" }, { id: "p", pill: true }, { id: "b" }, { id: "c" }, { id: "d" }, { id: "e" }];
     const links = [{ source: "a", target: "p" }, { source: "p", target: "b" }, { source: "p", target: "c" }, { source: "b", target: "d", label: "成立" }, { source: "c", target: "d", label: "不成立" }, { source: "b", target: "e" }];
@@ -164,7 +164,7 @@ test("without a saved draft the pane still lists the plan's nodes in plan order 
 });
 
 test("a cross-row dependency is one continuous wire and only target-bound wires animate", () => {
-  const { WorkflowOverview } = load("../src/workflow/WorkflowOverview.tsx", { "./overview": overview, "./WorkflowOverview.css": {} });
+  const { WorkflowOverview } = load("../src/workflow/WorkflowOverview.tsx", { "./overview": overview, "./overviewElk": { layoutOverviewElk() {} }, "./WorkflowOverview.css": {} });
   const items = [{ id: "a" }, { id: "x" }, { id: "b" }, { id: "d" }];
   const links = [{ source: "x", target: "b" }, { source: "a", target: "d" }, { source: "b", target: "d" }];
   const nodes = [
@@ -190,7 +190,7 @@ test("a cross-row dependency is one continuous wire and only target-bound wires 
 });
 
 test("the component does not draw a redundant direct edge when a forward path already connects the same nodes", () => {
-  const { WorkflowOverview } = load("../src/workflow/WorkflowOverview.tsx", { "./overview": overview, "./WorkflowOverview.css": {} });
+  const { WorkflowOverview } = load("../src/workflow/WorkflowOverview.tsx", { "./overview": overview, "./overviewElk": { layoutOverviewElk() {} }, "./WorkflowOverview.css": {} });
   const nodes = [
     { id: "a", kind: "agent", title: "上游", state: "completed" },
     { id: "p", kind: "approval", title: "人工确认", state: "completed", pill: true },
@@ -203,7 +203,7 @@ test("the component does not draw a redundant direct edge when a forward path al
 });
 
 test("return wires are amber and labelled as loops instead of using another static dash", () => {
-  const { WorkflowOverview } = load("../src/workflow/WorkflowOverview.tsx", { "./overview": overview, "./WorkflowOverview.css": {} });
+  const { WorkflowOverview } = load("../src/workflow/WorkflowOverview.tsx", { "./overview": overview, "./overviewElk": { layoutOverviewElk() {} }, "./WorkflowOverview.css": {} });
   const nodes = [
     { id: "a", kind: "agent", title: "上游", state: "completed" },
     { id: "b", kind: "agent", title: "下游", state: "waiting" },
