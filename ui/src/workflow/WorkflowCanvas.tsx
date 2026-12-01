@@ -490,7 +490,6 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onAdd
       </section>
       <section aria-label="流程控制" className="mb-4">
         <h3 className="mb-1 text-sm font-normal text-subtext">流程控制</h3>
-        <p className="mb-1 mt-0 px-2 text-xs leading-4 text-subtext">「研究范围确认」和「交付确认」已固定在画布首尾，点击画布上的节点查看说明。</p>
         <button type="button" disabled={!selectedTask || !!selectedTask.requiresApproval} title="先选择专家任务，再为它设置人工确认" className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-start text-sm hover:bg-surface disabled:opacity-50" onClick={addApproval}><ShieldCheck size={15} className="shrink-0 text-subtext" />任务后人工确认<Plus size={14} className="ms-auto shrink-0 text-subtext" /></button>
         <Tooltip content="到这一步判断走哪边：由流程管控智能体按你写的标准选一条分支；向下连出的每条线是一条分支，可以起名" interactive className="w-full">
           <div draggable onDragStart={(event) => { event.dataTransfer.setData(ROUTE_MIME, "route"); event.dataTransfer.effectAllowed = "copy"; }} className="flex min-h-11 w-full cursor-grab items-center gap-2 rounded-md border border-transparent px-2 text-start hover:border-border hover:bg-surface active:cursor-grabbing">

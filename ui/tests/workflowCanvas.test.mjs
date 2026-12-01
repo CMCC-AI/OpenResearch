@@ -188,8 +188,9 @@ test("a blank draft keeps the pipeline library visible while the canvas pins the
   const labels = () => h.render().map(node => JSON.stringify(node.props.children ?? "")).join("\n");
   let text = labels();
   assert.ok(text.includes("阶段分组") && text.includes("研究范围确认") && text.includes("交付确认"));
-  // 节点库不再提供 G1/G4 条目：只有固定说明，没有「从画布移除」。
+  // 节点库不再提供 G1/G4 条目，也不用一段说明复述首尾两个确认点；名称只来自画布节点本身。
   assert.ok(!text.includes("从画布移除"));
+  assert.ok(!text.includes("已固定在画布首尾"));
   // 研究交付是运行时结果出口，不出现在编辑画布。
   assert.ok(!text.includes("研究交付"));
   // 逐项处理与事件等待已下线：节点库只剩条件分流、实验节点和人工任务三种非专家条目。
