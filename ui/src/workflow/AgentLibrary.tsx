@@ -8,7 +8,7 @@ import { useDialogFocus } from "../components/useDialogFocus";
 import { Badge, Button, IconButton, Input, showAlert, Spinner } from "../components/ui";
 import { useLocale } from "../locale";
 import { agentAvatarSrc } from "./agentAvatar";
-import { agentDisplay, agentFilters, agentMatchesFilter, agentMatchesQuery, expertGroupRank, type AgentDisplay } from "./agentDisplay";
+import { AGENT_SOURCE_FILTERS, agentDisplay, agentFilters, agentMatchesFilter, agentMatchesQuery, agentMatchesSource, expertGroupRank, type AgentDisplay, type AgentSourceFilter } from "./agentDisplay";
 import type { WorkflowAgent, WorkflowAgentInput, WorkflowAgentSkill, WorkflowLibrarySkill, McpServer } from "./model";
 
 const emptyAgent: WorkflowAgentInput = { name: "", description: "", prompt: "", mcpServers: [], userSkills: [] };
@@ -139,7 +139,7 @@ function SkillBadge({ skill }: { skill: WorkflowAgentSkill }) {
   </span>;
 }
 
-/** 专家卡片：头像、角色名与昵称、一句话职责、专家组标签；自定义专家只多出版本号。 */
+/** 专家卡片：头像、角色名与昵称、一句话职责、专家组标签，底部标清来源（内置 / 自定义）与自定义版本号。 */
 function AgentCard({ agent, info, onOpen }: { agent: WorkflowAgent; info: AgentDisplay; onOpen: () => void }) {
   return <button type="button" onClick={onOpen} className="capability-card flex min-w-0 items-start gap-3 rounded-lg border border-border-variant bg-background p-3 text-start focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-text focus-visible:outline-offset-2">
     <AgentAvatar agent={agent} size="card" />
@@ -151,7 +151,8 @@ function AgentCard({ agent, info, onOpen }: { agent: WorkflowAgent; info: AgentD
       <span className="mt-1 line-clamp-2 block text-xs leading-relaxed text-subtext">{info.summary || "暂无能力说明"}</span>
       <span className="mt-2 flex flex-wrap gap-1.5">
         {info.group && <Badge size="small">{info.group}</Badge>}
-        <Badge size="small">{agent.builtIn ? "内置" : `v${agent.version}`}</Badge>
+        <Badge size="small">{agent.builtIn ? "内置" : "自定义"}</Badge>
+        {!agent.builtIn && <Badge size="small">v{agent.version}</Badge>}
       </span>
     </span>
   </button>;
@@ -237,7 +238,8 @@ export function AgentForm({ selected, form, typed, busy, mcpServers, userSkills,
   </div>;
 }
 
-/** Agents 页：专家以卡片铺开（头像、一句话职责、专家组），可搜索和按专家组筛选；
+/** Agents 页：专家以卡片铺开（头像、一句话职责、专家组、来源标签），可搜索；
+ * 顶部「全部 / 内置 / 自定义」按来源分开找，内置页里再按专家组细分。
  * 内置专家点开看说明弹窗，自定义 Agent 点开进编辑表单。新建靠空白表单或「AI 帮我建」生成草稿。 */
 export function AgentLibrary({ agents, mcpServers = [], userSkills = [], onChanged }: { agents: WorkflowAgent[]; mcpServers?: McpServer[]; userSkills?: WorkflowLibrarySkill[]; onChanged: () => Promise<unknown> }) {
   // browse=卡片网格；form=新建或编辑自定义专家，占满内容区。
@@ -249,6 +251,8 @@ export function AgentLibrary({ agents, mcpServers = [], userSkills = [], onChang
   const [detailId, setDetailId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
+  // 来源标签：内置 / 自定义分开找，几十位内置专家不会把自建的挤到后面。
+  const [source, setSource] = useState<AgentSourceFilter>("all");
   const [form, setForm] = useState<WorkflowAgentInput>(emptyAgent);
   const [busy, setBusy] = useState(false);
   // AI 生成的草稿：非空时覆盖表单重置逻辑，让生成结果落进创建表单。
@@ -310,7 +314,15 @@ export function AgentLibrary({ agents, mcpServers = [], userSkills = [], onChang
   const filters = useMemo(() => agentFilters(agents), [agents]);
   // 筛选的组里最后一个专家被删掉后，选项随之消失：这时回到「全部」，不留一个点不到的筛选。
   const activeFilter = filters.some((option) => option.value === filter) ? filter : "all";
-  const visible = agents.filter((agent) => agentMatchesFilter(agent, activeFilter) && agentMatchesQuery(agent, query));
+  // 来源标签上先标出每边有多少位，点之前就知道会不会空。
+  const sourceCounts = useMemo(() => {
+    const builtin = agents.filter((agent) => agent.builtIn).length;
+    return { all: agents.length, builtin, custom: agents.length - builtin } as Record<AgentSourceFilter, number>;
+  }, [agents]);
+  // 专家组只描述内置专家；自定义页不受专家组筛选影响。
+  const visible = agents.filter((agent) => agentMatchesSource(agent, source)
+    && agentMatchesFilter(agent, source === "builtin" ? activeFilter : "all")
+    && agentMatchesQuery(agent, query));
   // 自定义 Agent 单独一组排在前面，方便找到自己的；内置专家按专家组分组排在后面，同组挨在一起。
   const byGroup = (left: WorkflowAgent, right: WorkflowAgent) => expertGroupRank(agentDisplay(left).group) - expertGroupRank(agentDisplay(right).group);
   const builtin = visible.filter((agent) => agent.builtIn).sort(byGroup);
@@ -394,7 +406,7 @@ export function AgentLibrary({ agents, mcpServers = [], userSkills = [], onChang
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="m-0 text-lg font-normal">Agents</h2>
-          <p className="mb-0 mt-1 text-sm leading-relaxed text-subtext">内置专家来自科研专家团，在编排页的节点库里可以直接拖用；自定义 Agent 按你的需要创建，和内置专家混合编排。</p>
+          <p className="mb-0 mt-1 text-sm leading-relaxed text-subtext">内置专家来自科研专家团，随产品发布、配置只读；自定义 Agent 由你新建，可以和内置专家混合编排。用来源标签分开找。</p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           <div className="relative" onKeyDown={(event) => { if (event.key === "Escape" && draftOpen) { event.stopPropagation(); setDraftOpen(false); } }}>
@@ -415,26 +427,47 @@ export function AgentLibrary({ agents, mcpServers = [], userSkills = [], onChang
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
+        <div role="group" aria-label="按来源筛选" className="inline-flex flex-none items-center gap-1 rounded-lg border border-border bg-surface p-0.5">
+          {AGENT_SOURCE_FILTERS.map((option) => {
+            const active = source === option.value;
+            return <Button
+              key={option.value}
+              size="small"
+              variant={active ? "primary" : "ghost"}
+              active={active}
+              aria-pressed={active}
+              onClick={() => setSource(option.value)}
+            >
+              {option.label}
+              <span className={`text-xs ${active ? "opacity-75" : "text-muted"}`}>{sourceCounts[option.value]}</span>
+            </Button>;
+          })}
+        </div>
         <label className="relative min-w-0 flex-1 sm:max-w-xs">
           <Search size={14} aria-hidden="true" className="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-subtext" />
           <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索名称、昵称或职责" aria-label="搜索 Agent" className="ps-8" />
         </label>
-        <div role="group" aria-label="按专家组筛选" className="flex flex-wrap items-center gap-2">
+      </div>
+      {/* 专家组只归属内置专家：内置页里再细分，全部和自定义页不显示这排无效筛选。
+          另起一行并标出「专家组」，避免和来源标签里的「全部」重名。 */}
+      {source === "builtin" && filters.length > 1 && <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs text-subtext">专家组</span>
+        <div role="group" aria-label="按专家组筛选" className="flex flex-wrap items-center gap-1">
           {filters.map((option) => <Button key={option.value} size="small" variant="ghost" active={activeFilter === option.value} aria-pressed={activeFilter === option.value} onClick={() => setFilter(option.value)}>{option.label}</Button>)}
         </div>
-      </div>
+      </div>}
     </header>
     {agents.length === 0
       ? <p className="m-0 text-sm text-subtext">内置专家随产品发布；自定义 Agent 点右上角「新建 Agent」创建。</p>
       : visible.length === 0
-        ? <p className="m-0 text-sm text-subtext">没有匹配的 Agent，换个关键词或切回「全部」。</p>
+        ? <p className="m-0 text-sm text-subtext">{source === "custom" ? "还没有自定义 Agent，点右上角「新建 Agent」创建。" : "没有匹配的 Agent，换个关键词或切回「全部」。"}</p>
         : <>
           {custom.length > 0 && <section aria-label="自定义 Agent" className="flex flex-col gap-2">
             <h3 className="m-0 text-sm font-normal text-subtext">自定义 Agent（{custom.length}）</h3>
             <div className={CARD_GRID}>{custom.map((agent) => <AgentCard key={agent.id} agent={agent} info={agentDisplay(agent)} onOpen={() => openForm(agent)} />)}</div>
           </section>}
           {builtin.length > 0 && <section aria-label="内置专家" className="flex flex-col gap-2">
-            <h3 className="m-0 text-sm font-normal text-subtext">{activeFilter === "all" || activeFilter === "custom" ? "内置专家" : activeFilter}（{builtin.length}）</h3>
+            <h3 className="m-0 text-sm font-normal text-subtext">{activeFilter === "all" ? "内置专家" : activeFilter}（{builtin.length}）</h3>
             <div className={CARD_GRID}>{builtin.map((agent) => <AgentCard key={agent.id} agent={agent} info={agentDisplay(agent)} onOpen={() => setDetailId(agent.id)} />)}</div>
           </section>}
         </>}

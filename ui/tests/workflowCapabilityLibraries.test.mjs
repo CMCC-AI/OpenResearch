@@ -214,6 +214,9 @@ test("Agent picker selects existing Agents without opening the creation form", (
   assert.match(html, /已加入/);
   assert.match(html, /不会在这里创建新 Agent/);
   assert.doesNotMatch(html, /创建自定义 Agent|AI 帮我建|角色提示词/);
+  // 添加专家沿用 Agents 页的来源标签：内置和自定义分得开。
+  assert.match(html, /aria-label="按来源筛选"/);
+  assert.ok(html.includes(">内置<") && html.includes(">自定义<"), "来源标签不全");
 });
 
 test("Agents page lays experts out as avatar cards with their group and a plain-language duty line", () => {
@@ -246,17 +249,22 @@ test("Agents page lays experts out as avatar cards with their group and a plain-
   // 没进弹窗：详情内容不随网格渲染。
   assert.doesNotMatch(html, /role="dialog" aria-modal/);
   assert.doesNotMatch(html, /不得自行批准 G1–G4/);
-  // 自定义 Agent 单独成组排在前面：按 id 从头像池分一张头像，标版本号。
+  // 自定义 Agent 单独成组排在前面：按 id 从头像池分一张头像，标来源与版本号。
   assert.match(html, /内置专家（2）/);
   assert.match(html, /自定义 Agent（1）/);
   assert.ok(html.includes(`src="${agentAvatarSrc("agent-quant")}"`), "自定义 Agent 卡片应有池内头像");
+  assert.match(html, /data-badge="自定义"/);
   assert.match(html, /data-badge="v2"/);
-  // 搜索框与专家组筛选都在；专家组按研究流程顺序排，自定义排最后。
+  // 顶部按来源分开：全部 / 内置 / 自定义，标签上带各边数量。
+  assert.match(html, /aria-label="按来源筛选"/);
+  const sources = ["全部", "内置", "自定义"].map((label) => html.indexOf(`>${label}<`));
+  assert.ok(sources.every((index) => index >= 0), `来源标签不全：${sources}`);
+  assert.ok(sources.every((index, position) => position === 0 || index > sources[position - 1]), `来源标签顺序不对：${sources}`);
+  const counts = ['>3</span>', '>2</span>', '>1</span>'].map((markup) => html.indexOf(markup));
+  assert.ok(counts.every((index) => index >= 0), `来源数量缺失：${counts}`);
+  // 搜索框在；专家组筛选只归属内置页，默认「全部」视图里不出现这排无效筛选。
   assert.match(html, /aria-label="搜索 Agent"/);
-  assert.match(html, /aria-label="按专家组筛选"/);
-  const order = ["全部", "规划", "文献", "自定义"].map((label) => html.indexOf(`>${label}<`));
-  assert.ok(order.every((index) => index >= 0), `筛选项不全：${order}`);
-  assert.ok(order.every((index, position) => position === 0 || index > order[position - 1]), `筛选项顺序不对：${order}`);
+  assert.doesNotMatch(html, /aria-label="按专家组筛选"/);
 
   // 详情弹窗：大头像、角色名与昵称、完整能力说明、专家组、工具权限、内置技能，技术编号只作底部小字。
   const detail = renderToStaticMarkup(React.createElement(AgentDetail, { agent: agents[2], onClose: () => {} }));

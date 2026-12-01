@@ -1,0 +1,10 @@
+<<<<<<<< HEAD:ui/dist/assets/book-open-DQkawF_z.js
+import{c as o}from"./createLucideIcon-DXkMi-GB.js";/**
+========
+import{c as o}from"./createLucideIcon-B9Kxnmca.js";/**
+>>>>>>>> 39806002 (feat(agents): 按来源标签区分内置与自定义专家):ui/dist/assets/book-open-R92Rfz7h.js
+ * @license lucide-react v1.23.0 - ISC
+ *
+ * This source code is licensed under the ISC license.
+ * See the LICENSE file in the root directory of this source tree.
+ */const a=[["path",{d:"M12 7v14",key:"1akyts"}],["path",{d:"M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z",key:"ruj8y"}]],t=o("book-open",a);export{t as B};

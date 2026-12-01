@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { ArrowLeft, Bot, Check, Plus, Search } from "lucide-react";
 import { Button, Input } from "../components/ui";
 import { agentAvatarSrc } from "./agentAvatar";
-import { agentDisplay, agentFilters, agentMatchesFilter, agentMatchesQuery, expertGroupRank } from "./agentDisplay";
+import { AGENT_SOURCE_FILTERS, agentDisplay, agentFilters, agentMatchesFilter, agentMatchesQuery, agentMatchesSource, expertGroupRank, type AgentSourceFilter } from "./agentDisplay";
 import type { WorkflowAgent } from "./model";
 
 export function AgentPicker({ agents, existingAgentIds, onAdd, onBack }: {
@@ -13,12 +13,20 @@ export function AgentPicker({ agents, existingAgentIds, onAdd, onBack }: {
 }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
+  // 与 Agents 页同一套来源标签：几十位内置专家里找自己新建的那位，不用翻页。
+  const [source, setSource] = useState<AgentSourceFilter>("all");
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const existing = useMemo(() => new Set(existingAgentIds), [existingAgentIds]);
   const filters = useMemo(() => agentFilters(agents), [agents]);
   const activeFilter = filters.some((option) => option.value === filter) ? filter : "all";
+  const sourceCounts = useMemo(() => {
+    const builtin = agents.filter((agent) => agent.builtIn).length;
+    return { all: agents.length, builtin, custom: agents.length - builtin } as Record<AgentSourceFilter, number>;
+  }, [agents]);
   const visible = agents
-    .filter((agent) => agentMatchesFilter(agent, activeFilter) && agentMatchesQuery(agent, query))
+    .filter((agent) => agentMatchesSource(agent, source)
+      && agentMatchesFilter(agent, source === "builtin" ? activeFilter : "all")
+      && agentMatchesQuery(agent, query))
     .sort((left, right) => expertGroupRank(agentDisplay(left).group) - expertGroupRank(agentDisplay(right).group));
 
   function toggle(id: string, checked: boolean) {
@@ -42,16 +50,28 @@ export function AgentPicker({ agents, existingAgentIds, onAdd, onBack }: {
           <Button variant="primary" disabled={selected.size === 0} onClick={() => onAdd([...selected])}><Plus size={15} />{selected.size ? `添加 ${selected.size} 位专家` : "添加专家"}</Button>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <div role="group" aria-label="按来源筛选" className="inline-flex flex-none items-center gap-1 rounded-lg border border-border bg-surface p-0.5">
+            {AGENT_SOURCE_FILTERS.map((option) => {
+              const active = source === option.value;
+              return <Button key={option.value} size="small" variant={active ? "primary" : "ghost"} active={active} aria-pressed={active} onClick={() => setSource(option.value)}>
+                {option.label}
+                <span className={`text-xs ${active ? "opacity-75" : "text-muted"}`}>{sourceCounts[option.value]}</span>
+              </Button>;
+            })}
+          </div>
           <label className="relative min-w-0 flex-1 sm:max-w-xs">
             <Search size={14} aria-hidden="true" className="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-subtext" />
             <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索名称、昵称或职责" aria-label="搜索现有专家" className="ps-8" />
           </label>
-          <div role="group" aria-label="按专家组筛选" className="flex flex-wrap items-center gap-2">
+        </div>
+        {source === "builtin" && filters.length > 1 && <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs text-subtext">专家组</span>
+          <div role="group" aria-label="按专家组筛选" className="flex flex-wrap items-center gap-1">
             {filters.map((option) => <Button key={option.value} size="small" variant="ghost" active={activeFilter === option.value} aria-pressed={activeFilter === option.value} onClick={() => setFilter(option.value)}>{option.label}</Button>)}
           </div>
-        </div>
+        </div>}
       </header>
-      {visible.length === 0 ? <p className="m-0 text-sm text-subtext">没有匹配的专家，换个关键词或切回「全部」。</p> : <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      {visible.length === 0 ? <p className="m-0 text-sm text-subtext">{source === "custom" ? "还没有自定义 Agent；先到 Agents 页新建，再回来加入工作流。" : "没有匹配的专家，换个关键词或切回「全部」。"}</p> : <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {visible.map((agent) => {
           const info = agentDisplay(agent);
           const avatar = agentAvatarSrc(agent.id);
