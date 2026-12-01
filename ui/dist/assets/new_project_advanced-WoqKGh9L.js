@@ -1,1 +1,0 @@
-import{D as r}from"./index-Bl3SMVgA.js";const t=()=>"Advanced",a=()=>"高级",c=()=>"پیشرفته",o=()=>"متقدم",_=()=>"Avanzado",d=()=>"उन्नत",u=()=>"고급",s=()=>"詳細",p=()=>"Zaawansowane",v=((i={},n={})=>{const e=n.locale??r();return e==="zh-CN"?a():e==="fa"?c():e==="ar"?o():e==="es"?_():e==="hi"?d():e==="ko"?u():e==="ja"?s():e==="pl"?p():t()});export{v as n};

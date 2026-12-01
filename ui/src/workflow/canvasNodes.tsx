@@ -129,7 +129,7 @@ export function FrameNodeCard({ data, selected }: NodeProps<FrameNode>) {
   return <div className={`group relative h-full w-full rounded-xl border-2 border-dashed ${selected ? "border-subtext bg-surface/60" : "border-border bg-surface/40"}`}>
     {data.onChange && selected && <NodeResizeControl minWidth={160} minHeight={120} className="!border-none" />}
     <span className="pointer-events-none absolute -top-3 start-3 max-w-[calc(100%-1.5rem)] truncate rounded bg-background px-1.5 text-xs text-subtext">{data.title}</span>
-    {data.onDelete && <button type="button" className="nodrag absolute -top-3 end-3 hidden h-6 w-6 items-center justify-center rounded-md border border-border bg-background text-subtext hover:border-accent-red hover:text-accent-red group-hover:flex" aria-label={`删除阶段分组 ${data.title}`} title="删除分组框" onClick={data.onDelete}>
+    {data.onDelete && <button type="button" className={`nodrag absolute -top-3 end-3 h-6 w-6 items-center justify-center rounded-md border border-border bg-background text-subtext hover:border-accent-red hover:text-accent-red ${selected ? "flex" : "hidden group-hover:flex"}`} aria-label={`删除阶段分组 ${data.title}`} title="删除分组框" onClick={data.onDelete}>
       <Trash2 size={12} />
     </button>}
   </div>;
