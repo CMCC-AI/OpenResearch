@@ -204,11 +204,8 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onCre
   }, [baseNodes, dragPositions, selected]);
   const edges = useMemo<Edge[]>(() => graph.edges.map((edge) => {
     const selected = selectedEdges.has(edge.id);
-    const dashed = !edge.dependency || (edge.branch !== undefined && !edge.branchPrimary);
-    const style = {
-      ...(dashed ? { strokeDasharray: "5 4" } : {}),
-      ...(selected ? { stroke: "var(--primary)", strokeWidth: 2.5 } : {}),
-    };
+    // 所有连线统一实线：实虚不再区分依赖与手动线、首选与非首选分支，分支只看连线上的名字。
+    const style = selected ? { stroke: "var(--primary)", strokeWidth: 2.5 } : undefined;
     // 任务依赖线和系统环节的手动连线可以删、可以拖端点改接。
     const editable = !!edge.dependency || !!edge.systemLink;
     return {
@@ -224,7 +221,7 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onCre
       labelBgPadding: [4, 2],
       labelBgBorderRadius: 4,
       labelStyle: { fontSize: 11, fill: edge.branch && !edge.branchPrimary ? "var(--color-subtext)" : "var(--color-text)" },
-      style: Object.keys(style).length ? style : undefined,
+      style,
     };
   }), [graph, selectedEdges]);
   const selectedTask = draft.tasks.find((task) => task.id === selected) ?? null;

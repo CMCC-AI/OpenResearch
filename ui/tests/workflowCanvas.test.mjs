@@ -630,9 +630,11 @@ test("the route card and its edges show every named branch", () => {
   assert.match(card.data.condition, /流程管控智能体按标准判断：看命中量/);
   const edges = h.flow().edges.filter((edge) => edge.source === routeId);
   assert.deepEqual(edges.map((edge) => edge.label), ["精读", "不成立"]);
-  // 第一条分支实线，其余虚线。
+  // 连线统一实线，分支只靠标签区分：非首选分支的文字用次要颜色。
   assert.equal(edges[0].style, undefined);
-  assert.equal(edges[1].style.strokeDasharray, "5 4");
+  assert.equal(edges[1].style, undefined);
+  assert.equal(edges[0].labelStyle.fill, "var(--color-text)");
+  assert.equal(edges[1].labelStyle.fill, "var(--color-subtext)");
 });
 
 test("a fresh canvas fits the whole flow into view but never shrinks nodes below a readable size", () => {

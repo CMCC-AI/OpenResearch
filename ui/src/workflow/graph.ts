@@ -28,7 +28,7 @@ export interface WorkflowGraphEdge {
   /** 分流节点连出的线携带分支 id 与分支名，画布据此标注连线。 */
   branch?: string;
   branchLabel?: string;
-  /** 是不是分流节点的第一条分支：第一条画实线，其余画虚线。 */
+  /** 是不是分流节点的第一条分支：非首选分支的连线标签用次要颜色。 */
   branchPrimary?: boolean;
 }
 
