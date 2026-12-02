@@ -118,8 +118,8 @@ jobs:
       - run: npm test
       - run: npm run test:integration
       - run: npm audit --omit=dev --audit-level=high
-  check:
-    name: fmt, clippy, test
+  deploy-and-scripts:
+    name: scripts and deploy checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -135,31 +135,28 @@ jobs:
           node scripts/check-upstream-base.mjs
           node --test scripts/product-version.test.mjs scripts/source-release.test.mjs
 
-      - name: Localization catalogs
-        run: node ui/scripts/check-i18n.mjs
-
-      - name: Style tokens
-        run: node ui/scripts/check-styles.mjs
-
-      - name: Dev-slot helper tests
-        run: node --test scripts/dev-slot.test.mjs
-
-      - name: Product release evidence checks
-        run: node --test scripts/release-evidence.test.mjs
-
-      - name: Local startup helper tests
-        run: node --test scripts/start-local.test.mjs scripts/start-mobilesci.test.mjs
-
-      - name: Remote deployment helper tests
+      - name: Localization and style checks
         run: |
+          node ui/scripts/check-i18n.mjs
+          node ui/scripts/check-styles.mjs
+
+      - name: Script and release tests
+        run: |
+          node --test scripts/dev-slot.test.mjs scripts/release-evidence.test.mjs scripts/start-local.test.mjs scripts/start-mobilesci.test.mjs
           python3 -m unittest discover -s scripts/deploy -p 'test_*.py'
           bash -n scripts/deploy/server.sh scripts/deploy/start.sh deploy-mobilesci.command
+          python3 scripts/test_orx_chart.py
+          python3 scripts/test_release_notes.py
 
-      - name: Interactive chart authoring tests
-        run: python3 scripts/test_orx_chart.py
+  ui-checks:
+    name: ui build and tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
 
-      - name: Release notes composition
-        run: python3 scripts/test_release_notes.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
 
       - uses: pnpm/action-setup@v4
         with:
@@ -196,6 +193,12 @@ jobs:
             exit 1
           fi
 
+  rust-checks:
+    name: rust fmt, clippy, test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -227,6 +230,43 @@ jobs:
       - name: Test
         run: cargo test --locked
 
+      # Keep interactive feedback ahead of the slower optimized rebuild; both
+      # development-channel assertions remain required before this job passes.
+      - name: Source builds cannot enable production telemetry
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(target/debug/orx --no-telemetry version --build-channel)" = "development"
+          cargo build --release --locked
+          test "$(target/release/orx --no-telemetry version --build-channel)" = "development"
+
+  e2e-acceptance:
+    name: real PDF and workspace acceptance
+    needs: [ui-checks, rust-checks]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Install UI dependencies
+        working-directory: ui
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build debug binary
+        run: cargo build --locked
+
       - name: Real PDF acceptance
         run: |
           sudo apt-get update
@@ -252,16 +292,6 @@ jobs:
             node scripts/dev-slot.mjs stop
           fi
 
-      # Keep interactive feedback ahead of the slower optimized rebuild; both
-      # development-channel assertions remain required before this job passes.
-      - name: Source builds cannot enable production telemetry
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(target/debug/orx --no-telemetry version --build-channel)" = "development"
-          cargo build --release --locked
-          test "$(target/release/orx --no-telemetry version --build-channel)" = "development"
-
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -269,6 +299,13 @@ jobs:
           path: ui/test-results/
           if-no-files-found: warn
           retention-days: 7
+
+  check:
+    name: fmt, clippy, test
+    needs: [deploy-and-scripts, ui-checks, rust-checks, e2e-acceptance]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "All CI checks passed"
 
   # The Linux desktop app: a glibc build with the `desktop` feature, packaged as
   # an AppImage on the oldest Ubuntu it supports and launched under a virtual
