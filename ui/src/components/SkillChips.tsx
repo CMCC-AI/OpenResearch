@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Copy, Cpu, Download, FoldVertical, Goal, History, ListChecks, MessagesSquare, SquarePen, WandSparkles, type LucideIcon } from "lucide-react";
+import { Copy, Cpu, Download, FoldVertical, Goal, History, ListChecks, MessagesSquare, SquarePen, type LucideIcon } from "lucide-react";
 
 import { getSkillContentQuery } from "../queries/settings";
 import { m } from "../paraglide/messages.js";
@@ -17,6 +17,7 @@ import {
 import { createPortal } from "react-dom";
 import { type SkillInfo } from "../api";
 import { canonicalSkillName, commandDisplayName, isComposerCommand, splitCommandTokens, type ComposerCommandName } from "../composerCommands";
+import { skillIconFor } from "../workflow/CapabilityTile";
 import { Md } from "./Md";
 import { Badge } from "./ui";
 
@@ -70,9 +71,9 @@ const COMMAND_ICONS: Record<ComposerCommandName, LucideIcon> = {
   side: MessagesSquare,
 };
 
-/** Skills never share a command's name (see `commandsForHarness`), so the name alone picks the icon. */
+/** Commands keep their dedicated icons; skills reuse the same per-skill icon as the skill library tile. */
 export function CommandIcon({ name, className }: { name: string; className?: string }) {
-  const Icon = isComposerCommand(name) ? COMMAND_ICONS[name] : WandSparkles;
+  const Icon = isComposerCommand(name) ? COMMAND_ICONS[name] : skillIconFor(name);
   return <Icon size={16} strokeWidth={1.5} className={className} aria-hidden="true" />;
 }
 

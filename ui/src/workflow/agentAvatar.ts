@@ -1,28 +1,16 @@
 import { appHref } from "../appBasePath.ts";
 import { expertRoles } from "../research.ts";
 
-/** 自定义专家的头像池：从专家团头像里挑一批，按 id 哈希稳定分配，同一个专家每次看到的都是同一张。 */
+/** 自定义专家的专属头像池：与内置专家同风格的 3D 卡通人物头像，但人物造型和背景配色
+ * 都是独立的一套，不会顶着某位内置专家的脸。按 id 哈希稳定分配，每次看到同一张。
+ * 新增头像请用 scripts/generate-agent-avatar.mjs 注册，避免漏改池子。 */
 const customAvatarPool = [
-  "as-asset-auditor",
-  "as-code-data-engineer",
-  "as-evidence-writer",
-  "as-experiment-designer",
-  "as-experiment-diagnostician",
-  "as-experiment-operator",
-  "as-feasibility-advisor",
-  "as-figure-citation-editor",
-  "as-independent-reviewer",
-  "as-intent-router",
-  "as-literature-researcher",
-  "as-literature-strategist",
-  "as-methodology-designer",
-  "as-outline-architect",
-  "as-paper-evidence-analyst",
-  "as-quality-citation-auditor",
-  "as-research-package-curator",
-  "as-research-planner",
-  "as-research-synthesizer",
-  "as-result-analyst",
+  "custom-01",
+  "custom-02",
+  "custom-03",
+  "custom-04",
+  "custom-05",
+  "custom-06",
 ];
 
 /** djb2 哈希：只需要把 id 稳定映射到池子里的一张头像，不需要加密强度。 */
@@ -34,10 +22,10 @@ function hashId(id: string): number {
   return hash;
 }
 
-/** 内置专家沿用科研专家团面板里的头像；自定义专家从头像池里按 id 稳定挑一张，加载失败由调用方回退到通用图标。 */
+/** 内置专家沿用科研专家团面板里的卡通头像（as-*.png）；自定义专家从专属卡通头像池（custom-*.png）
+ * 按 id 稳定挑一张。两类头像前缀不同，人物和配色也不重复，不会撞脸；加载失败由调用方回退到通用图标。 */
 export function agentAvatarSrc(agentId: string): string | null {
-  const name = agentId in expertRoles
-    ? agentId
-    : customAvatarPool[hashId(agentId) % customAvatarPool.length];
+  if (agentId in expertRoles) return appHref(`/research-experts/${agentId}.png`);
+  const name = customAvatarPool[hashId(agentId) % customAvatarPool.length];
   return appHref(`/research-experts/${name}.png`);
 }
