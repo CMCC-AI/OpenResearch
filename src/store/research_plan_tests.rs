@@ -383,7 +383,7 @@ fn plan_inheritance_accepts_full_output_budget_with_low_descriptor_limit() {
 }
 
 #[test]
-fn custom_agents_are_snapshotted_and_duplicate_submissions_share_a_version() {
+fn custom_agents_are_snapshotted_and_duplicate_submissions_are_deduplicated() {
     let (_dir, store, study) = setup();
     let agent = store
         .create_workflow_agent(crate::workflow::AgentInput {
@@ -406,8 +406,8 @@ fn custom_agents_are_snapshotted_and_duplicate_submissions_share_a_version() {
             .agent
             .as_ref()
             .unwrap()
-            .version,
-        1
+            .prompt,
+        "Use only traceable quantitative evidence."
     );
     assert!(saved.plan_scope().unwrap().contains("agentDefinitions"));
     let (same_version, duplicate) = store
@@ -442,8 +442,8 @@ fn custom_agents_are_snapshotted_and_duplicate_submissions_share_a_version() {
             .agent
             .as_ref()
             .unwrap()
-            .version,
-        2
+            .prompt,
+        "Use only traceable quantitative evidence and report uncertainty."
     );
     assert!(store.delete_workflow_agent(&agent.id).unwrap());
     let saved = store.research_study(&study.id).unwrap();

@@ -86,7 +86,7 @@ export function AgentPicker({ agents, existingAgentIds, onAdd, onBack }: {
                 {info.nickname && <span className="shrink-0 text-xs text-subtext">{info.nickname}</span>}
               </span>
               <span className="mt-1 line-clamp-2 block text-xs leading-5 text-subtext">{info.summary || "按你的设定完成科研任务"}</span>
-              <span className="mt-2 flex items-center gap-1 text-xs text-subtext">{added ? <><Check size={12} className="text-primary" />已加入</> : (info.group ?? `自定义 v${agent.version}`)}</span>
+              <span className="mt-2 flex items-center gap-1 text-xs text-subtext">{added ? <><Check size={12} className="text-primary" />已加入</> : (info.group ?? "自定义")}</span>
             </span>
           </label>;
         })}

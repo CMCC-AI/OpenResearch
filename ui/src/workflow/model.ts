@@ -48,7 +48,6 @@ export interface WorkflowAgent {
   userSkills?: string[];
   toolPermissions?: string[];
   skills?: WorkflowAgentSkill[];
-  version: number;
   builtIn: boolean;
   createdAt: number;
   updatedAt: number;

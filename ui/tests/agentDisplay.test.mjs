@@ -36,13 +36,21 @@ test("every built-in expert yields a nickname, a research group, a duty line and
 });
 
 test("custom agents pass their own name and description through and get a stable pooled avatar", () => {
-  const custom = { id: "agent-quant", name: " 量化分析师 - 回测 ", description: " 做因子回测。 ", prompt: "", version: 2, builtIn: false, createdAt: 1, updatedAt: 1, mcpServers: [] };
+  const custom = { id: "agent-quant", name: " 量化分析师 - 回测 ", description: " 做因子回测。 ", prompt: "", builtIn: false, createdAt: 1, updatedAt: 1, mcpServers: [] };
   assert.deepEqual(agentDisplay(custom), { title: "量化分析师 - 回测", nickname: null, group: null, summary: "做因子回测。", brief: "做因子回测。" });
-  // 自定义专家从头像池里按 id 稳定挑一张：两次调用结果一致，且图片真实存在。
+  // 自定义专家从专属头像池里按 id 稳定挑一张：两次调用结果一致，且图片真实存在。
   const src = agentAvatarSrc(custom.id);
   assert.ok(src && src.startsWith("/research-experts/"), `自定义专家应有池内头像：${src}`);
   assert.equal(agentAvatarSrc(custom.id), src);
   assert.ok(existsSync(new URL(`${src.split("/").pop()}`, avatars)), `${src} 缺头像图`);
+  // 自定义头像与内置同为 3D 卡通风格，但用独立的一套人物和配色（custom-*.png），不能撞脸。
+  assert.match(src, /\/research-experts\/custom-\d{2}\.png$/, `自定义专家应使用专属卡通头像：${src}`);
+  const builtinSrcs = new Set(builtinAgents().map((agent) => agentAvatarSrc(agent.id)));
+  assert.ok(!builtinSrcs.has(src), `${src} 与内置专家头像撞脸`);
+  // 6 张自定义头像都要真实存在，否则按哈希分到的那张可能加载失败。
+  for (let n = 1; n <= 6; n += 1) {
+    assert.ok(existsSync(new URL(`custom-${String(n).padStart(2, "0")}.png`, avatars)), `缺自定义头像 custom-${n}`);
+  }
 });
 
 test("groups follow the research flow and filters only list what exists", () => {

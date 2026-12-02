@@ -15,7 +15,6 @@ pub(super) fn migrate(conn: &rusqlite::Connection) -> Result<()> {
             name TEXT NOT NULL,
             description TEXT NOT NULL,
             prompt TEXT NOT NULL,
-            version INTEGER NOT NULL,
             created_at INTEGER NOT NULL,
             updated_at INTEGER NOT NULL
         );
@@ -32,7 +31,51 @@ pub(super) fn migrate(conn: &rusqlite::Connection) -> Result<()> {
             updated_at INTEGER NOT NULL
         );",
     )?;
-    migrate_shared_workflow_drafts(conn)
+    migrate_shared_workflow_drafts(conn)?;
+    migrate_drop_agent_version(conn)
+}
+
+/// 自定义 Agent 只保留最新内容：去掉递增的版本号列。旧库重建表丢弃该列；
+/// 已冻结进历史计划的 AgentSnapshot JSON 仍带 version 字段，serde 读取时忽略。
+fn migrate_drop_agent_version(conn: &rusqlite::Connection) -> Result<()> {
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS product_migrations (name TEXT PRIMARY KEY)")?;
+    let migrated: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM product_migrations WHERE name = 'drop-agent-version-v1')",
+        [],
+        |row| row.get(0),
+    )?;
+    if migrated {
+        tx.commit()?;
+        return Ok(());
+    }
+    let has_version: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('workflow_agents') WHERE name = 'version')",
+        [],
+        |row| row.get(0),
+    )?;
+    if has_version {
+        tx.execute_batch(
+            "CREATE TABLE workflow_agents_no_version (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                description TEXT NOT NULL,
+                prompt TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+             );
+             INSERT INTO workflow_agents_no_version(id,name,description,prompt,created_at,updated_at)
+                SELECT id,name,description,prompt,created_at,updated_at FROM workflow_agents;
+             DROP TABLE workflow_agents;
+             ALTER TABLE workflow_agents_no_version RENAME TO workflow_agents;",
+        )?;
+    }
+    tx.execute(
+        "INSERT INTO product_migrations (name) VALUES ('drop-agent-version-v1')",
+        [],
+    )?;
+    tx.commit()?;
+    Ok(())
 }
 
 /// Rebuild `workflow_drafts` into a shared library: several workflows may live
@@ -79,13 +122,12 @@ fn agent_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentDefinition> 
         name: row.get(1)?,
         description: row.get(2)?,
         prompt: row.get(3)?,
-        version: row.get(4)?,
-        created_at: row.get(5)?,
-        updated_at: row.get(6)?,
+        created_at: row.get(4)?,
+        updated_at: row.get(5)?,
     })
 }
 
-const AGENT_COLUMNS: &str = "id,name,description,prompt,version,created_at,updated_at";
+const AGENT_COLUMNS: &str = "id,name,description,prompt,created_at,updated_at";
 
 /// 重写一个 agent 的 MCP 挂载（在写事务内调用，agent 行与关联表保持原子）。
 /// 注册表存在性校验在 API/CLI 入口做；这里只负责持久化，重复项静默去重，
@@ -161,7 +203,6 @@ impl Store {
             name: input.name.trim().to_string(),
             description: input.description,
             prompt: input.prompt,
-            version: 1,
             created_at: now,
             updated_at: now,
         };
@@ -170,13 +211,12 @@ impl Store {
             rusqlite::TransactionBehavior::Immediate,
         )?;
         tx.execute(
-            "INSERT INTO workflow_agents VALUES(?1,?2,?3,?4,?5,?6,?7)",
+            "INSERT INTO workflow_agents VALUES(?1,?2,?3,?4,?5,?6)",
             params![
                 agent.id,
                 agent.name,
                 agent.description,
                 agent.prompt,
-                agent.version,
                 agent.created_at,
                 agent.updated_at
             ],
@@ -197,7 +237,6 @@ impl Store {
             name: input.name.trim().to_string(),
             description: input.description,
             prompt: input.prompt,
-            version: previous.version + 1,
             created_at: previous.created_at,
             updated_at: now_ms(),
         };
@@ -206,13 +245,12 @@ impl Store {
             rusqlite::TransactionBehavior::Immediate,
         )?;
         tx.execute(
-            "UPDATE workflow_agents SET name=?2,description=?3,prompt=?4,version=?5,updated_at=?6 WHERE id=?1",
+            "UPDATE workflow_agents SET name=?2,description=?3,prompt=?4,updated_at=?5 WHERE id=?1",
             params![
                 agent.id,
                 agent.name,
                 agent.description,
                 agent.prompt,
-                agent.version,
                 agent.updated_at
             ],
         )?;
@@ -371,15 +409,14 @@ mod tests {
     }
 
     #[test]
-    fn custom_agents_are_versioned_without_changing_old_ids() {
+    fn custom_agents_update_in_place_without_changing_ids() {
         let (root, store) = fixture();
         let created = store.create_workflow_agent(agent("Reviewer")).unwrap();
         let updated = store
             .update_workflow_agent(&created.id, agent("Senior reviewer"))
             .unwrap();
         assert_eq!(updated.id, created.id);
-        assert_eq!(created.version, 1);
-        assert_eq!(updated.version, 2);
+        assert_eq!(updated.name, "Senior reviewer");
         assert_eq!(store.list_workflow_agents().unwrap(), vec![updated.clone()]);
         assert!(store.delete_workflow_agent(&created.id).unwrap());
         assert!(store.workflow_agent(&created.id).unwrap().is_none());
@@ -401,13 +438,12 @@ mod tests {
             store.workflow_agent_mcp_ids(&analyst.id).unwrap(),
             vec!["mcp-a".to_string(), "mcp-b".to_string()]
         );
-        // 保存新版本会整体重写挂载关系。
+        // 保存会整体重写挂载关系。
         let mut reattached = agent("Analyst v2");
         reattached.mcp_servers = Vec::new();
-        let analyst_v2 = store
+        store
             .update_workflow_agent(&analyst.id, reattached)
             .unwrap();
-        assert_eq!(analyst_v2.version, 2);
         assert!(store
             .workflow_agent_mcp_ids(&analyst.id)
             .unwrap()

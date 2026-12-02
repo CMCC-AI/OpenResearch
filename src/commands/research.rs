@@ -126,7 +126,6 @@ fn capability_command(
                 "agent": {
                     "id": agent.id,
                     "name": agent.name,
-                    "version": agent.version,
                     "mcpServers": mcps,
                     "userSkills": skills,
                 },
@@ -157,7 +156,6 @@ fn capability_command(
                             "id": agent.id,
                             "name": agent.name,
                             "description": agent.description,
-                            "version": agent.version,
                             "mcpServers": mcps,
                             "userSkills": skills,
                             "updatedAt": agent.updated_at,
@@ -224,7 +222,7 @@ pub async fn run(args: ResearchArgs) -> Result<()> {
             println!("{}: {}", id, prompt.lines().next().unwrap_or(id));
         }
         for agent in store.list_workflow_agents()? {
-            println!("{}: {} (custom v{})", agent.id, agent.name, agent.version);
+            println!("{}: {} (custom)", agent.id, agent.name);
         }
         return Ok(());
     }

@@ -139,7 +139,7 @@ function SkillBadge({ skill }: { skill: WorkflowAgentSkill }) {
   </span>;
 }
 
-/** 专家卡片：头像、角色名与昵称、一句话职责、专家组标签，底部标清来源（内置 / 自定义）与自定义版本号。 */
+/** 专家卡片：头像、角色名与昵称、一句话职责、专家组标签，底部标清来源（内置 / 自定义）。 */
 function AgentCard({ agent, info, onOpen }: { agent: WorkflowAgent; info: AgentDisplay; onOpen: () => void }) {
   return <button type="button" onClick={onOpen} className="capability-card flex min-w-0 items-start gap-3 rounded-lg border border-border-variant bg-background p-3 text-start focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-text focus-visible:outline-offset-2">
     <AgentAvatar agent={agent} size="card" />
@@ -152,7 +152,6 @@ function AgentCard({ agent, info, onOpen }: { agent: WorkflowAgent; info: AgentD
       <span className="mt-2 flex flex-wrap gap-1.5">
         {info.group && <Badge size="small">{info.group}</Badge>}
         <Badge size="small">{agent.builtIn ? "内置" : "自定义"}</Badge>
-        {!agent.builtIn && <Badge size="small">v{agent.version}</Badge>}
       </span>
     </span>
   </button>;
@@ -209,7 +208,7 @@ export function AgentForm({ selected, form, typed, busy, mcpServers, userSkills,
   const edit = (field: "name" | "description" | "prompt", value: string) => onFormChange({ ...form, [field]: value });
   return <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
     <Button variant="ghost" className="self-start" disabled={busy} onClick={onBack}><ArrowLeft size={14} />返回 Agents</Button>
-    <div><h2 className="m-0 text-lg font-normal">{selected ? `编辑 ${selected.name}` : "创建自定义 Agent"}</h2><p className="mb-0 mt-1 text-sm text-subtext">自定义 Agent 可与内置专家混合编排。保存修改会递增版本，不会改写已批准任务。</p></div>
+    <div><h2 className="m-0 text-lg font-normal">{selected ? `编辑 ${selected.name}` : "创建自定义 Agent"}</h2><p className="mb-0 mt-1 text-sm text-subtext">自定义 Agent 可与内置专家混合编排。保存即更新现有 Agent，只保留最新内容。</p></div>
     <label className="flex flex-col gap-1.5 text-sm">名称<Input value={typed ? typed.name : form.name} maxLength={120} placeholder="例如：论文统计审查员" onChange={(event) => edit("name", event.target.value)} /></label>
     <label className="flex flex-col gap-1.5 text-sm">能力说明<Input value={typed ? typed.description : form.description} maxLength={2048} placeholder="用于识别该 Agent 的职责和适用范围" onChange={(event) => edit("description", event.target.value)} /></label>
     <label className="flex flex-col gap-1.5 text-sm">角色提示词<textarea className="min-h-64 resize-y rounded-md border border-border bg-background p-3 text-sm text-text outline-none focus:border-text" value={typed ? typed.prompt : form.prompt} maxLength={24000} placeholder="说明这个专家的职责、怎么使用证据、要输出什么、不能做什么" onChange={(event) => edit("prompt", event.target.value)} /></label>
@@ -233,7 +232,7 @@ export function AgentForm({ selected, form, typed, busy, mcpServers, userSkills,
     </fieldset>
     <div className="flex items-center justify-between gap-3">
       <div>{selected && !selected.builtIn && <Button variant="danger" disabled={busy} onClick={onDelete}><Trash2 size={14} />删除</Button>}</div>
-      <Button variant="primary" disabled={busy || !form.name.trim() || !form.prompt.trim()} onClick={onSave}>{selected ? "保存新版本" : "创建 Agent"}</Button>
+      <Button variant="primary" disabled={busy || !form.name.trim() || !form.prompt.trim()} onClick={onSave}>{selected ? "保存" : "创建 Agent"}</Button>
     </div>
   </div>;
 }
@@ -377,7 +376,7 @@ export function AgentLibrary({ agents, mcpServers = [], userSkills = [], onChang
         : await createWorkflowAgent(form);
       await onChanged();
       setSelectedId(saved.id);
-      showAlert(selected ? "Agent 已保存为新版本；已经在跑的研究继续用原来的版本" : "自定义 Agent 已创建", "success");
+      showAlert(selected ? "Agent 已保存" : "自定义 Agent 已创建", "success");
     } catch (error) {
       showAlert(error instanceof Error ? error.message : String(error), "error");
     } finally {

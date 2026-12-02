@@ -171,7 +171,7 @@ test("SkillsLibrary shows the effective scope with legacy badge, project checkbo
 
 test("custom agents attach MCP servers; the create form lists every server as a checkbox", () => {
   const { AgentForm } = loadComponent("../src/workflow/AgentLibrary.tsx");
-  const quant = { id: "agent-quant", name: "量化分析师", description: "", prompt: "", version: 1, builtIn: false, createdAt: 1, updatedAt: 1, mcpServers: ["mcp-rsi"] };
+  const quant = { id: "agent-quant", name: "量化分析师", description: "", prompt: "", builtIn: false, createdAt: 1, updatedAt: 1, mcpServers: ["mcp-rsi"] };
   const blankForm = { name: "", description: "", prompt: "", mcpServers: [], userSkills: [] };
   const base = { selected: null, form: blankForm, typed: null, busy: false, userSkills: [], onFormChange() {}, onBack() {}, onSave() {}, onDelete() {} };
   // 新建表单带“MCP 服务”复选框组，列出全部已登记服务，顶部可以返回卡片网格。
@@ -192,10 +192,10 @@ test("custom agents attach MCP servers; the create form lists every server as a 
   assert.match(withSkills, /未勾选的技能不生效/);
   const noSkills = renderToStaticMarkup(React.createElement(AgentForm, { ...base, mcpServers: servers, userSkills: [] }));
   assert.match(noSkills, /还没有上传技能/);
-  // 编辑已有自定义专家：标题点明是谁、按钮变成保存新版本，删除只在编辑时出现。
+  // 编辑已有自定义专家：标题点明是谁、按钮变成保存，删除只在编辑时出现。
   const editing = renderToStaticMarkup(React.createElement(AgentForm, { ...base, selected: quant, form: { ...blankForm, name: "量化分析师" }, mcpServers: servers }));
   assert.match(editing, /编辑 量化分析师/);
-  assert.match(editing, /保存新版本/);
+  assert.match(editing, />保存</);
   assert.match(editing, /删除/);
   assert.doesNotMatch(blank, /删除/);
 });
@@ -203,8 +203,8 @@ test("custom agents attach MCP servers; the create form lists every server as a 
 test("Agent picker selects existing Agents without opening the creation form", () => {
   const { AgentPicker } = loadComponent("../src/workflow/AgentPicker.tsx");
   const agents = [
-    { id: "as-asset-auditor", name: "科研资产审计专家 - 阿简", description: "你是 AI for Science 科研专家团规划专家组的科研资产审计专家。负责盘点科研资产。", version: 0, builtIn: true, createdAt: 0, updatedAt: 0 },
-    { id: "agent-quant", name: "量化分析师", description: "做因子回测。", prompt: "", version: 2, builtIn: false, createdAt: 1, updatedAt: 1 },
+    { id: "as-asset-auditor", name: "科研资产审计专家 - 阿简", description: "你是 AI for Science 科研专家团规划专家组的科研资产审计专家。负责盘点科研资产。", builtIn: true, createdAt: 0, updatedAt: 0 },
+    { id: "agent-quant", name: "量化分析师", description: "做因子回测。", prompt: "", builtIn: false, createdAt: 1, updatedAt: 1 },
   ];
   const html = renderToStaticMarkup(React.createElement(AgentPicker, { agents, existingAgentIds: ["agent-quant"], onAdd() {}, onBack() {} }));
   assert.match(html, /aria-label="添加专家"/);
@@ -222,9 +222,9 @@ test("Agent picker selects existing Agents without opening the creation form", (
 test("Agents page lays experts out as avatar cards with their group and a plain-language duty line", () => {
   const { AgentLibrary, AgentDetail } = loadComponent("../src/workflow/AgentLibrary.tsx");
   const agents = [
-    { id: "as-paper-evidence-analyst", name: "论文证据分析专家 - 阿读", description: "你是 AI for Science 科研专家团文献专家组的论文证据分析专家。负责深读论文并建立可追溯的证据声明。", version: 0, builtIn: true, createdAt: 0, updatedAt: 0, mcpServers: [] },
-    { id: "agent-quant", name: "量化分析师", description: "做因子回测。", prompt: "", version: 2, builtIn: false, createdAt: 1, updatedAt: 1, mcpServers: [] },
-    { id: "as-asset-auditor", name: "科研资产审计专家 - 阿简", description: "你是 AI for Science 科研专家团规划专家组的科研资产审计专家。负责盘点用户真实拥有的科研资产，建立可信的资产注册表。所有输出以中文为主。", version: 0, builtIn: true, createdAt: 0, updatedAt: 0, mcpServers: [], toolPermissions: ["不得自行批准 G1–G4"], skills: [{ name: "orx-git", description: "Git 操作指南" }] },
+    { id: "as-paper-evidence-analyst", name: "论文证据分析专家 - 阿读", description: "你是 AI for Science 科研专家团文献专家组的论文证据分析专家。负责深读论文并建立可追溯的证据声明。", builtIn: true, createdAt: 0, updatedAt: 0, mcpServers: [] },
+    { id: "agent-quant", name: "量化分析师", description: "做因子回测。", prompt: "", builtIn: false, createdAt: 1, updatedAt: 1, mcpServers: [] },
+    { id: "as-asset-auditor", name: "科研资产审计专家 - 阿简", description: "你是 AI for Science 科研专家团规划专家组的科研资产审计专家。负责盘点用户真实拥有的科研资产，建立可信的资产注册表。所有输出以中文为主。", builtIn: true, createdAt: 0, updatedAt: 0, mcpServers: [], toolPermissions: ["不得自行批准 G1–G4"], skills: [{ name: "orx-git", description: "Git 操作指南" }] },
   ];
   const html = renderToStaticMarkup(React.createElement(AgentLibrary, { agents, mcpServers: servers, onChanged: async () => {} }));
   // 网格按研究流程排专家组（规划在文献前），不照接口顺序；自定义专家另起一组排在前面，方便找到自己的。
@@ -249,12 +249,12 @@ test("Agents page lays experts out as avatar cards with their group and a plain-
   // 没进弹窗：详情内容不随网格渲染。
   assert.doesNotMatch(html, /role="dialog" aria-modal/);
   assert.doesNotMatch(html, /不得自行批准 G1–G4/);
-  // 自定义 Agent 单独成组排在前面：按 id 从头像池分一张头像，标来源与版本号。
+  // 自定义 Agent 单独成组排在前面：按 id 从头像池分一张头像，标来源。
   assert.match(html, /内置专家（2）/);
   assert.match(html, /自定义 Agent（1）/);
   assert.ok(html.includes(`src="${agentAvatarSrc("agent-quant")}"`), "自定义 Agent 卡片应有池内头像");
   assert.match(html, /data-badge="自定义"/);
-  assert.match(html, /data-badge="v2"/);
+  assert.doesNotMatch(html, /data-badge="v\d+"/);
   // 顶部按来源分开：全部 / 内置 / 自定义，标签上带各边数量。
   assert.match(html, /aria-label="按来源筛选"/);
   const sources = ["全部", "内置", "自定义"].map((label) => html.indexOf(`>${label}<`));

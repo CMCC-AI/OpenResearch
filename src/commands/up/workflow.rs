@@ -33,7 +33,6 @@ fn agent_json(
         "prompt": agent.prompt,
         "mcpServers": mcp_ids,
         "userSkills": skill_names,
-        "version": agent.version,
         "builtIn": built_in,
         "createdAt": agent.created_at,
         "updatedAt": agent.updated_at,
