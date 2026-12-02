@@ -209,8 +209,8 @@ test("a blank draft keeps the pipeline library visible while the canvas pins the
   assert.deepEqual(flow.edges, []);
   const labels = () => h.render().map(node => JSON.stringify(node.props.children ?? "")).join("\n");
   let text = labels();
-  assert.ok(text.includes("阶段分组") && text.includes("研究范围确认") && text.includes("交付确认"));
-  // 节点库不再提供 G1/G4 条目，也不用一段说明复述首尾两个确认点；名称只来自画布节点本身。
+  assert.ok(text.includes("阶段分组") && text.includes("研究开始") && text.includes("研究结束"));
+  // 节点库不再提供 G1/G4 条目，也不用一段说明复述首尾两个逻辑节点；名称只来自画布节点本身。
   assert.ok(!text.includes("从画布移除"));
   assert.ok(!text.includes("已固定在画布首尾"));
   // 研究交付是运行时结果出口，不出现在编辑画布。
@@ -224,11 +224,11 @@ test("a blank draft keeps the pipeline library visible while the canvas pins the
   // 已下线的画布连线提示不再出现。
   assert.ok(!text.includes("点选实线按 Delete 删除"));
   assert.ok(!text.includes("约束线自动生成"));
-  // 选中画布上的固定系统节点：属性面板给出静态说明。
+  // 选中画布上的逻辑节点：属性面板给出静态说明。
   h.flow().onNodesChange([{ type: "select", id: G1, selected: true }]);
   text = labels();
-  assert.ok(text.includes("系统环节 · 运行时执行"));
-  assert.ok(text.includes("研究负责人批准当前计划后启动专家任务"));
+  assert.ok(text.includes("逻辑节点 · 仅作展示"));
+  assert.ok(text.includes("计划登记后自动开跑，无需人工确认"));
 });
 
 test("selected agent entries are drag sources; dropping on the canvas adds the dragged agent", () => {
@@ -268,10 +268,10 @@ test("expert panel starts empty and lists only selected agents with local remove
   // 左侧沿用简洁的纵向列表，只展示已选择的两项，不泄露整个 Agents 库。
   const rows = h.render().filter(node => node.props.role === "listitem");
   assert.equal(rows.length, 2);
-  assert.ok(rows.every(row => row.props.className.includes("hover:bg-surface")));
+  assert.ok(rows.every(row => row.props.className.includes("wf-palette-item")));
   assert.ok(!h.render().some(node => node.props["aria-label"] === "添加专家 Solo analyst 到画布"));
   assert.equal(h.draft().tasks.length, 0, "选择候选专家不直接创建画布任务");
-  h.render().find(node => node.type === "Button" && JSON.stringify(node.props.children).includes("添加专家")).props.onClick();
+  h.render().find(node => node.type === "Button" && JSON.stringify(node.props.children).includes("添加")).props.onClick();
   assert.deepEqual(opened, ["add"]);
   // 内置和自定义专家都可从当前工作流移除；不会调用全局 Agent 删除 API。
   h.render().find(node => node.props["aria-label"] === "移除专家 Built-in reviewer").props.onClick();
@@ -319,9 +319,9 @@ test("the pinned gates start without lines in the editor; only hand-drawn links 
   const unplaced = graph.buildWorkflowGraph(withTask.tasks, withTask.positions, { ...editor, systemLinks: links });
   assert.deepEqual(unplaced.edges.map(edge => [edge.source, edge.target]), [[G1, "task-1"], ["task-1", G4]]);
   assert.ok(!linked.systemNodes.some(node => node.id === graph.systemNodeIds.output));
-  // 运行视图不受手动连线影响：始终是完整的 G1 → 起始任务、末尾任务 → G4。
+  // 运行视图不受手动连线影响：首尾逻辑节点不带自动连线，只剩研究结束 → 研究交付。
   const run = graph.buildWorkflowGraph(withTask.tasks, placed, { systemLinks: links });
-  assert.deepEqual(run.edges.map(edge => [edge.source, edge.target]), [[G1, "task-1"], ["task-1", G4], [G4, graph.systemNodeIds.output]]);
+  assert.deepEqual(run.edges.map(edge => [edge.source, edge.target]), [[G4, graph.systemNodeIds.output]]);
   assert.ok(run.edges.every(edge => edge.systemLink === undefined));
 });
 
@@ -352,17 +352,17 @@ test("lines to G1/G4 refuse the wrong direction and so do lines between checkpoi
   const base = model.addAgentTask(model.createBlankDraft(), agent);
   const h = harness(base, [agent]);
   h.flow().onConnect({ source: "task-1", target: G1 });
-  assert.match(lineError(h), /「研究范围确认」在流程最前面，只能从它连向任务/);
+  assert.match(lineError(h), /「研究开始」在流程最前面，只能从它连向任务/);
   h.flow().onConnect({ source: G4, target: "task-1" });
-  assert.match(lineError(h), /「交付确认」在流程最后面，只能从任务连向它/);
+  assert.match(lineError(h), /「研究结束」在流程最后面，只能从任务连向它/);
   h.flow().onConnect({ source: G1, target: G4 });
-  assert.match(lineError(h), /「研究范围确认」和「交付确认」之间要先放任务/);
+  assert.match(lineError(h), /「研究开始」和「研究结束」之间要先放任务/);
   assert.equal(h.draft().systemLinks, undefined, "方向不对的线不登记");
-  // 检查点不直接连 G4：从它连向 G4 会被当成「任务 → 交付确认」拒绝。
+  // 检查点不直接连 G4：从它连向 G4 会被当成「任务 → 研究结束」拒绝。
   const gated = { ...base, tasks: base.tasks.map((task) => ({ ...task, requiresApproval: true })) };
   const approval = harness(gated, [agent]);
   approval.flow().onConnect({ source: graph.approvalNodeId("task-1"), target: G4 });
-  assert.match(lineError(approval), /只能从任务连向「交付确认」/);
+  assert.match(lineError(approval), /只能从任务连向「研究结束」/);
   assert.equal(approval.draft().systemLinks, undefined);
 });
 

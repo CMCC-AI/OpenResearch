@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 import { createPortal } from "react-dom";
 import { ArrowRight, CheckCircle2, Circle, CircleDot, GitBranch, ShieldCheck, Users, Workflow, X } from "lucide-react";
 import { Background, Controls, Handle, MarkerType, Position, ReactFlow, type Node, type NodeProps } from "@xyflow/react";
-import { consultationCoverage, researchWorkflowMode, expertRoles, isTemplatePlanSummary, researchAttention, researchDeliveryConfirmed, researchScopeControls, researchScopeSentence, currentDecisions, researchDagLayout, researchModes, researchProgress, researchTaskStatus, researchWorkflow, workflowStateNames, workflowTone, type ResearchStudy, type ResearchTask, type WorkflowState } from "../research";
+import { consultationCoverage, researchWorkflowMode, expertRoles, isTemplatePlanSummary, researchAttention, researchDeliveryConfirmed, researchScopeControls, researchScopeSentence, researchDagLayout, researchModes, researchProgress, researchTaskStatus, researchWorkflow, workflowStateNames, workflowTone, type ResearchStudy, type ResearchTask, type WorkflowState } from "../research";
 import { invalidateFamilies } from "../queries/invalidation";
 import * as api from "../api";
 import { ResearchEvidence } from "./ResearchEvidence";
@@ -45,7 +45,7 @@ export function ResearchWorkflowDialog({ study, runs, decisionCards, actions, on
   useDialogFocus(ref, onClose);
   // 绑定了保存工作流的对话按「工作流模式」呈现：标题用工作流名，不展示团队预设的阶段概览。
   const workflowSource = study.plans.at(-1)?.workflowSource ?? null;
-  const [layer, setLayer] = useState<"preview" | "plan" | "execution">(() => study.plans.length ? (currentDecisions(study).some((decision) => decision.gate === "G1" && decision.status === "pending") ? "plan" : "execution") : workflowSource ? "plan" : "preview");
+  const [layer, setLayer] = useState<"preview" | "plan" | "execution">(() => study.plans.length ? "execution" : workflowSource ? "plan" : "preview");
   const [view, setView] = useState<"dag" | "list">("dag");
   const [selected, setSelected] = useState<string | null>(null);
   const tasks = study.plans.at(-1)?.tasks ?? [];
@@ -175,7 +175,7 @@ export function TaskDetails({ study, task, runs, onOpenSession }: { study: Resea
     {current && task.kind === "human" && task.state === "completed" && delivered && study.status === "active" && <p className="mt-2 text-xs text-subtext">交付已确认；如需修改这一步，请在主对话让研究负责人重做这一步及其后续任务。</p>}
     {canReopen && <div className="mt-3 flex flex-col gap-2">
       {confirmReopen ? <div className="flex flex-wrap items-center gap-2 rounded-md border border-accent-amber bg-background p-2 text-xs">
-        <span className="min-w-0 flex-1">修改后，这一步的下游任务和当前交付确认都会失效，需要重新提交并确认。</span>
+        <span className="min-w-0 flex-1">修改后，这一步的下游任务和当前交付都会失效，需要重新提交。</span>
         <Button size="small" disabled={reopening} onClick={() => void reopen()}>{reopening ? "撤回中…" : "确认修改"}</Button>
         <Button size="small" variant="ghost" disabled={reopening} onClick={() => setConfirmReopen(false)}>取消</Button>
       </div> : <Button size="small" variant="ghost" className="self-start" onClick={() => setConfirmReopen(true)}>修改这一步</Button>}

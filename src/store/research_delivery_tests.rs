@@ -208,7 +208,7 @@ fn delivery_scope_requires_logs_for_inherited_current_results() {
 }
 
 #[test]
-fn delivery_scope_change_requires_fresh_confirmation_and_ignores_later_history_edits() {
+fn delivery_scope_change_supersedes_stale_decision_and_ignores_later_history_edits() {
     let (_dir, store, study) = delivery_scope_fixture();
     let completed = finish_delivery_scope(&store, &study);
     let mut legacy: serde_json::Value =
@@ -232,17 +232,9 @@ fn delivery_scope_change_requires_fresh_confirmation_and_ignores_later_history_e
         .last()
         .unwrap()
         .clone();
-    assert!(store
-        .research_decide(
-            &study.id,
-            &pending.id,
-            &pending.scope_hash,
-            true,
-            "old click".into()
-        )
-        .is_err());
     crate::commands::research_dispatch::reconcile_active_studies(&store).unwrap();
     let updated = store.research_study(&study.id).unwrap();
+    // 范围变化后旧决策被取代：针对旧范围的批准点击不再生效。
     assert_eq!(
         updated
             .decisions
@@ -252,9 +244,18 @@ fn delivery_scope_change_requires_fresh_confirmation_and_ignores_later_history_e
             .status,
         "superseded"
     );
+    assert!(store
+        .research_decide(
+            &study.id,
+            &pending.id,
+            &pending.scope_hash,
+            true,
+            "old click".into()
+        )
+        .is_err());
     let current = updated.decisions.last().unwrap().clone();
-    assert_eq!(current.status, "pending");
-    approve(&store, &study, "G4");
+    // 自动交付：当前范围的决策登记即系统批准。
+    assert_eq!(current.status, "approved");
     std::fs::write(
         store.research_log_path("historical").unwrap(),
         b"unrelated history changed\n",

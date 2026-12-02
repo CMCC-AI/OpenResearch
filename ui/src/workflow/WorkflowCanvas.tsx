@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Background, Controls, MarkerType, ReactFlow, type Connection, type Edge, type EdgeChange, type NodeChange, type ReactFlowInstance } from "@xyflow/react";
-import { Bot, Check, FlaskConical, Frame, Info, LayoutGrid, Plus, ShieldCheck, Sparkles, Split, Trash2, UserRound } from "lucide-react";
+import { Bot, Check, FlaskConical, Frame, GitBranch, Info, LayoutGrid, Plus, ShieldCheck, Sparkles, Split, Trash2, UserRound, Users } from "lucide-react";
 import { Button, Spinner, Tooltip } from "../components/ui";
 import { SwitchIndicator } from "../components/ui/Switch";
 import { polishRouteCriteria } from "../api";
@@ -548,53 +548,55 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onAdd
   const hasInspector = Boolean(selectedFrame || selectedSystem || selectedTask);
   // 窄于 xl 时各栏纵向堆叠并整页滚动；xl 起恢复多栏各自滚动，避免两栏被画布挤成细条。
   return <div className={`grid min-h-0 flex-1 auto-rows-max grid-cols-1 overflow-y-auto xl:auto-rows-auto xl:overflow-hidden ${hasInspector ? "xl:grid-cols-[240px_minmax(0,1fr)_300px]" : "xl:grid-cols-[240px_minmax(0,1fr)]"}`}>
-    <aside className="max-h-80 min-w-0 overflow-y-auto border-b border-border p-3 xl:max-h-none xl:min-h-0 xl:border-b-0 xl:border-e">
-      <h2 className="m-0 mb-1 text-base font-normal">节点库</h2>
-      <p className="mt-0 text-sm leading-5 text-subtext">先从 Agents 选择专家，再把左侧专家拖进画布组合任务。</p>
-      <section aria-label="阶段分组" className="mb-4">
-        <h3 className="mb-1 text-sm font-normal text-subtext">阶段分组</h3>
-        <button type="button" draggable title="拖到画布想圈的位置放置分组框；点击则加在当前视图中央。分组框只作展示，不影响执行" onDragStart={(event) => { event.dataTransfer.setData(FRAME_MIME, "frame"); event.dataTransfer.effectAllowed = "copy"; }} className="flex min-h-11 w-full cursor-grab items-center gap-2 rounded-md px-2 text-start text-sm hover:bg-surface active:cursor-grabbing" onClick={() => addFrame()}><Frame size={15} className="shrink-0 text-subtext" />添加阶段分组<Plus size={14} className="ms-auto shrink-0 text-subtext" /></button>
+    <aside className="wf-palette m-2 max-h-80 min-w-0 overflow-y-auto rounded-xl border border-border-variant p-3 shadow-elevated xl:max-h-none xl:min-h-0">
+      <div className="wf-palette-head">
+        <h2 className="m-0 text-base font-normal">节点库</h2>
+        <p className="m-0 text-xs leading-5 text-subtext">从 Agents 选专家，再拖进画布组合任务。</p>
+      </div>
+      <section aria-label="阶段分组" className="wf-palette-group">
+        <h3 className="wf-palette-label"><Frame size={13} aria-hidden="true" />阶段分组</h3>
+        <button type="button" draggable title="拖到画布想圈的位置放置分组框；点击则加在当前视图中央。分组框只作展示，不影响执行" onDragStart={(event) => { event.dataTransfer.setData(FRAME_MIME, "frame"); event.dataTransfer.effectAllowed = "copy"; }} className="wf-palette-item" onClick={() => addFrame()}><span className="wf-palette-item-icon"><Frame size={15} /></span>添加阶段分组<Plus size={14} className="ms-auto shrink-0 text-subtext" /></button>
       </section>
-      <section aria-label="流程控制" className="mb-4">
-        <h3 className="mb-1 text-sm font-normal text-subtext">流程控制</h3>
-        <button type="button" disabled={!selectedTask || !!selectedTask.requiresApproval} title="先选择专家任务，再为它设置人工确认" className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-start text-sm hover:bg-surface disabled:opacity-50" onClick={addApproval}><ShieldCheck size={15} className="shrink-0 text-subtext" />任务后人工确认<Plus size={14} className="ms-auto shrink-0 text-subtext" /></button>
+      <section aria-label="流程控制" className="wf-palette-group">
+        <h3 className="wf-palette-label"><GitBranch size={13} aria-hidden="true" />流程控制</h3>
+        <button type="button" disabled={!selectedTask || !!selectedTask.requiresApproval} title="先选择专家任务，再为它设置人工确认" className="wf-palette-item" onClick={addApproval}><span className="wf-palette-item-icon"><ShieldCheck size={15} /></span>任务后人工确认<Plus size={14} className="ms-auto shrink-0 text-subtext" /></button>
         <Tooltip content="到这一步判断走哪边：由流程管控智能体按你写的标准选一条分支；向下连出的每条线是一条分支，可以起名" interactive className="w-full">
-          <div draggable onDragStart={(event) => { event.dataTransfer.setData(ROUTE_MIME, "route"); event.dataTransfer.effectAllowed = "copy"; }} className="flex min-h-11 w-full cursor-grab items-center gap-2 rounded-md border border-transparent px-2 text-start hover:border-border hover:bg-surface active:cursor-grabbing">
-            <Split size={15} className="shrink-0 text-subtext" aria-hidden="true" />
+          <div draggable onDragStart={(event) => { event.dataTransfer.setData(ROUTE_MIME, "route"); event.dataTransfer.effectAllowed = "copy"; }} className="wf-palette-item w-full cursor-grab active:cursor-grabbing">
+            <span className="wf-palette-item-icon"><Split size={15} /></span>
             <strong className="min-w-0 flex-1 truncate text-sm font-normal text-text">条件分流</strong>
           </div>
         </Tooltip>
       </section>
-      <section aria-label="实验" className="mb-4">
-        <h3 className="mb-1 text-sm font-normal text-subtext">实验</h3>
+      <section aria-label="实验" className="wf-palette-group">
+        <h3 className="wf-palette-label"><FlaskConical size={13} aria-hidden="true" />实验</h3>
         <Tooltip content="系统直接跑实验，不用专家；开跑前先请你在聊天里确认，同意后自动运行，跑完检查产物文件是否齐全" interactive className="w-full">
-          <div draggable onDragStart={(event) => { event.dataTransfer.setData(EXPERIMENT_MIME, "experiment"); event.dataTransfer.effectAllowed = "copy"; }} className="flex min-h-11 w-full cursor-grab items-center gap-2 rounded-md border border-transparent px-2 text-start hover:border-border hover:bg-surface active:cursor-grabbing">
-            <FlaskConical size={15} className="shrink-0 text-subtext" aria-hidden="true" />
+          <div draggable onDragStart={(event) => { event.dataTransfer.setData(EXPERIMENT_MIME, "experiment"); event.dataTransfer.effectAllowed = "copy"; }} className="wf-palette-item w-full cursor-grab active:cursor-grabbing">
+            <span className="wf-palette-item-icon"><FlaskConical size={15} /></span>
             <strong className="min-w-0 flex-1 truncate text-sm font-normal text-text">实验节点</strong>
           </div>
         </Tooltip>
       </section>
-      <section aria-label="人工任务" className="mb-4">
-        <h3 className="mb-1 text-sm font-normal text-subtext">人工任务</h3>
+      <section aria-label="人工任务" className="wf-palette-group">
+        <h3 className="wf-palette-label"><UserRound size={13} aria-hidden="true" />人工任务</h3>
         <Tooltip content="运行到这一步会停下来等你；在研究面板亲自提交文字产出后，流程继续" interactive className="w-full">
-          <div draggable onDragStart={(event) => { event.dataTransfer.setData(HUMAN_MIME, "human"); event.dataTransfer.effectAllowed = "copy"; }} className="flex min-h-11 w-full cursor-grab items-center gap-2 rounded-md border border-transparent px-2 text-start hover:border-border hover:bg-surface active:cursor-grabbing">
-            <UserRound size={15} className="shrink-0 text-subtext" aria-hidden="true" />
+          <div draggable onDragStart={(event) => { event.dataTransfer.setData(HUMAN_MIME, "human"); event.dataTransfer.effectAllowed = "copy"; }} className="wf-palette-item w-full cursor-grab active:cursor-grabbing">
+            <span className="wf-palette-item-icon"><UserRound size={15} /></span>
             <strong className="min-w-0 flex-1 truncate text-sm font-normal text-text">等你完成的一项</strong>
           </div>
         </Tooltip>
       </section>
-      <section aria-label="专家">
-        <div className="mb-1 flex items-center justify-between gap-2">
-          <h3 className="m-0 text-sm font-normal text-subtext">专家 <span className="text-xs">（{panelAgents.length}）</span></h3>
-          {onAddAgents && <Button size="small" variant="ghost" disabled={preview} onClick={onAddAgents}><Plus size={14} />添加专家</Button>}
+      <section aria-label="专家" className="wf-palette-group">
+        <div className="mb-1.5 flex items-center justify-between gap-2">
+          <h3 className="wf-palette-label !mb-0"><Users size={13} aria-hidden="true" />专家 <span className="text-xs">（{panelAgents.length}）</span></h3>
+          {onAddAgents && <Button size="small" variant="ghost" disabled={preview} onClick={onAddAgents}><Plus size={14} />添加</Button>}
         </div>
         <p className="mb-2 mt-0 text-xs leading-5 text-subtext">{panelAgents.length ? "拖到画布加入当前流程。" : "还没有专家，从 Agents 中选择。"}</p>
-        <div role="list" className="flex flex-col gap-0.5">
+        <div role="list" className="flex flex-col gap-1">
           {panelAgents.map((agent) => {
             const avatar = agentAvatarSrc(agent.id);
             const info = agentDisplay(agent);
-            return <div key={agent.id} role="listitem" draggable={!preview} title={`${agent.name}\n${info.summary || info.brief}`} onDragStart={(event) => { event.dataTransfer.setData(AGENT_MIME, agent.id); event.dataTransfer.effectAllowed = "copy"; }} className={`flex min-h-10 w-full items-center gap-2 rounded-md px-2 py-1.5 text-start hover:bg-surface ${preview ? "" : "cursor-grab active:cursor-grabbing"}`}>
-              {avatar ? <img src={avatar} alt="" className="size-6 shrink-0 rounded-full object-cover" /> : <Bot size={15} className="shrink-0 text-subtext" aria-hidden="true" />}
+            return <div key={agent.id} role="listitem" draggable={!preview} title={`${agent.name}\n${info.summary || info.brief}`} onDragStart={(event) => { event.dataTransfer.setData(AGENT_MIME, agent.id); event.dataTransfer.effectAllowed = "copy"; }} className={`wf-palette-item !min-h-10 ${preview ? "" : "cursor-grab active:cursor-grabbing"}`}>
+              {avatar ? <img src={avatar} alt="" className="size-6 shrink-0 rounded-full object-cover" /> : <span className="wf-palette-item-icon"><Bot size={15} /></span>}
               <strong className="min-w-0 flex-1 truncate text-sm font-normal text-text" title={agent.name}>{info.title}</strong>
               {onRemoveAgent && <Button size="small" variant="ghost" className="size-7 shrink-0 px-0 text-subtext hover:text-accent-red" disabled={preview} aria-label={`移除专家 ${agent.name}`} title="从当前工作流移除" onClick={() => onRemoveAgent(agent)}><Trash2 size={13} /></Button>}
             </div>;
@@ -674,20 +676,20 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onAdd
       })()}
       {error && <div role="alert" className="absolute inset-x-3 bottom-3 rounded-md border border-accent-red bg-background px-3 py-2 text-sm text-accent-red">{error}</div>}
     </div>
-    {hasInspector && <aside className="p-4 xl:min-h-0 xl:overflow-y-auto xl:border-s xl:border-border">
+    {hasInspector && <aside className="m-2 min-w-0 overflow-y-auto rounded-xl border border-border-variant bg-background p-4 shadow-elevated xl:min-h-0">
       {selectedFrame ? <div className="flex flex-col gap-3 text-sm">
         <div className="flex items-start justify-between gap-2"><h2 className="m-0 text-base font-normal">阶段分组</h2><Button size="small" variant="danger" aria-label="删除阶段分组" onClick={() => { onChange(removeWorkflowFrame(draft, selectedFrame.id)); setSelected(null); }}><Trash2 size={14} /></Button></div>
         <label className="flex flex-col gap-1.5 text-sm">名称<input className="h-8 rounded-md border border-border bg-background px-2 text-sm text-text" value={selectedFrame.title} maxLength={60} onChange={(event) => onChange(updateWorkflowFrame(draft, selectedFrame.id, { title: event.target.value }))} /></label>
         <p className="m-0 text-xs leading-5 text-subtext">分组框只是画布上的展示辅助，把节点圈成阶段；不进入执行计划，也不影响任何确认。</p>
       </div> : selectedSystem ? <div className="flex flex-col gap-3 text-sm">
         <h2 className="m-0 text-base font-normal">{selectedSystem.data.title}</h2>
-        <span className="text-xs text-subtext">{selectedSystem.data.taskId ? "任务检查点 · 随任务配置生成" : "系统环节 · 运行时执行"}</span>
+        <span className="text-xs text-subtext">{selectedSystem.data.taskId ? "任务检查点 · 随任务配置生成" : "逻辑节点 · 仅作展示"}</span>
         <p className="m-0 leading-5 text-subtext">{selectedSystem.data.description}</p>
         {selectedSystem.data.gate && <p className="m-0 leading-5 text-subtext">在聊天里的确认卡片上批准或拒绝，可以写原因；批准只对当前这版计划或产物有效。</p>}
         {approvalTask && <><Button onClick={() => setSelected(approvalTask.id)}>查看任务 {approvalTask.id}</Button><Button onClick={() => { updateTask(approvalTask.id, { requiresApproval: false }); setSelected(approvalTask.id); }}>取消该任务的人工确认</Button></>}
-        {!selectedSystem.data.taskId && <p className="m-0 text-xs leading-4 text-subtext">固定在画布{selectedSystem.id === systemNodeIds.scope ? "最前面，默认不带连线，需要就手动拖：从它下方的圆点连到任务" : "最后面，默认不带连线，需要就手动拖：从任务下方的圆点连到它"}。连线只表示画布上的先后，运行时该确认的环节不受影响。</p>}
+        {!selectedSystem.data.taskId && <p className="m-0 text-xs leading-4 text-subtext">固定在画布{selectedSystem.id === systemNodeIds.scope ? "最前面，默认不带连线，需要就手动拖：从它下方的圆点连到任务" : "最后面，默认不带连线，需要就手动拖：从任务下方的圆点连到它"}。连线只表示画布上的先后，不影响执行。</p>}
         {selectedSystem.data.taskId && <p className="m-0 text-xs leading-4 text-subtext">默认不带连线，需要就手动拖：从所属任务下方的圆点连到它，再从它下方的圆点连向直接下游任务。连线只表示画布上的先后，运行时放行规则不受影响。</p>}
-        <p className="m-0 text-xs leading-5 text-subtext">{selectedSystem.data.label}。此处是草稿设计，不表示已批准或已交付。</p>
+        <p className="m-0 text-xs leading-5 text-subtext">{selectedSystem.data.taskId ? `${selectedSystem.data.label}。此处是草稿设计，不表示已批准。` : "逻辑节点帮助理解流程走向，不参与执行，也没有确认环节。"}</p>
       </div> : selectedTask?.kind === "route" ? <div className="flex flex-col gap-3">
         <div className="flex items-start justify-between gap-2"><div><h2 className="m-0 text-base font-normal">{selectedTask.brief || "条件分流"}</h2><p className="mb-0 mt-1 text-sm text-subtext">运行到此处时由流程管控智能体按判断标准，在下游任务里选一个继续</p></div><Button size="small" variant="danger" aria-label="删除分流节点" onClick={() => deleteTask(selectedTask.id)}><Trash2 size={14} /></Button></div>
         <label className="flex flex-col gap-1.5 text-sm">名称<input className="h-8 rounded-md border border-border bg-background px-2 text-sm text-text" value={selectedTask.brief} maxLength={120} onChange={(event) => updateTask(selectedTask.id, { brief: event.target.value })} /></label>

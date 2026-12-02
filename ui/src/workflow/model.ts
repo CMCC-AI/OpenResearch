@@ -644,11 +644,11 @@ const isFixedGate = (id: string) => id === SCOPE_GATE_ID || id === DELIVERY_GATE
 function connectSystemLine(draft: WorkflowDraftInput, source: string, target: string): WorkflowDraftInput {
   if (isFixedGate(source) || isFixedGate(target)) {
     const forward = isFixedGate(source);
-    if (forward && isFixedGate(target)) throw new Error("「研究范围确认」和「交付确认」之间要先放任务，再分别连线");
+    if (forward && isFixedGate(target)) throw new Error("「研究开始」和「研究结束」之间要先放任务，再分别连线");
     const gate = forward ? source : target;
-    if (gate === DELIVERY_GATE_ID && forward) throw new Error("「交付确认」在流程最后面，只能从任务连向它");
-    if (gate === SCOPE_GATE_ID && !forward) throw new Error("「研究范围确认」在流程最前面，只能从它连向任务");
-    if (!draft.tasks.some((task) => task.id === (forward ? target : source))) throw new Error(forward ? "「研究范围确认」只能连到任务" : "只能从任务连向「交付确认」");
+    if (gate === DELIVERY_GATE_ID && forward) throw new Error("「研究结束」在流程最后面，只能从任务连向它");
+    if (gate === SCOPE_GATE_ID && !forward) throw new Error("「研究开始」在流程最前面，只能从它连向任务");
+    if (!draft.tasks.some((task) => task.id === (forward ? target : source))) throw new Error(forward ? "「研究开始」只能连到任务" : "只能从任务连向「研究结束」");
   } else if (isApprovalGateId(target)) {
     const owner = target.slice(APPROVAL_GATE_PREFIX.length);
     if (source !== owner) throw new Error("只能从该任务自己连到它的确认点");

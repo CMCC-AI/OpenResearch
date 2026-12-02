@@ -13,7 +13,7 @@ import type { WorkflowAgent, WorkflowAgentInput, WorkflowAgentSkill, WorkflowLib
 
 const emptyAgent: WorkflowAgentInput = { name: "", description: "", prompt: "", mcpServers: [], userSkills: [] };
 
-const CARD_GRID = "grid gap-3 sm:grid-cols-2 xl:grid-cols-3";
+const CARD_GRID = "grid gap-x-5 gap-y-2.5 sm:grid-cols-2 xl:grid-cols-3";
 
 /** 专家头像：内置专家用专家团的头像图（与节点库、画布卡片同一张）；
  * 自定义专家按 id 从头像池里稳定分一张；头像图加载失败退回机器人图标。 */
@@ -23,7 +23,7 @@ function AgentAvatar({ agent, size }: { agent: Pick<WorkflowAgent, "id">; size: 
 
 function AvatarImage({ src, size }: { src: string | null; size: "card" | "detail" }) {
   const [failed, setFailed] = useState(false);
-  const box = size === "detail" ? "size-16 rounded-2xl" : "size-12 rounded-xl";
+  const box = size === "detail" ? "size-16 rounded-2xl" : "size-10 rounded-lg";
   if (!src || failed) return <span aria-hidden="true" className={`flex shrink-0 items-center justify-center bg-primary/10 text-primary ${box}`}><Bot size={size === "detail" ? 28 : 22} /></span>;
   return <img src={src} alt="" className={`shrink-0 object-cover ${box}`} onError={() => setFailed(true)} />;
 }
@@ -139,20 +139,17 @@ function SkillBadge({ skill }: { skill: WorkflowAgentSkill }) {
   </span>;
 }
 
-/** 专家卡片：头像、角色名与昵称、一句话职责、专家组标签，底部标清来源（内置 / 自定义）。 */
+/** 专家条目：头像 + 角色名 + 一行职责，来源与专家组由分组标题承担，条目本身不描边。 */
 function AgentCard({ agent, info, onOpen }: { agent: WorkflowAgent; info: AgentDisplay; onOpen: () => void }) {
-  return <button type="button" onClick={onOpen} className="capability-card flex min-w-0 items-start gap-3 rounded-lg border border-border-variant bg-background p-3 text-start focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-text focus-visible:outline-offset-2">
+  const summary = info.summary || "暂无能力说明";
+  return <button type="button" onClick={onOpen} title={`${info.title}：${summary}`} className="capability-card flex min-w-0 items-center gap-3 rounded-lg p-2.5 text-start focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-text focus-visible:outline-offset-2">
     <AgentAvatar agent={agent} size="card" />
     <span className="min-w-0 flex-1">
       <span className="flex min-w-0 items-baseline gap-1.5">
         <strong className="min-w-0 truncate text-sm font-normal text-text">{info.title}</strong>
         {info.nickname && <span className="shrink-0 text-sm text-subtext">{info.nickname}</span>}
       </span>
-      <span className="mt-1 line-clamp-2 block text-xs leading-relaxed text-subtext">{info.summary || "暂无能力说明"}</span>
-      <span className="mt-2 flex flex-wrap gap-1.5">
-        {info.group && <Badge size="small">{info.group}</Badge>}
-        <Badge size="small">{agent.builtIn ? "内置" : "自定义"}</Badge>
-      </span>
+      <span className="mt-1 block truncate text-xs leading-relaxed text-subtext">{info.group ? `${info.group} · ` : ""}{summary}</span>
     </span>
   </button>;
 }
@@ -522,7 +519,7 @@ export function AgentLibrary({ agents, mcpServers = [], userSkills = [], onChang
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           <div className="relative" onKeyDown={(event) => { if (event.key === "Escape" && draftOpen) { event.stopPropagation(); setDraftOpen(false); } }}>
-            <Button variant="ghost" aria-expanded={draftOpen} aria-haspopup="dialog" onClick={() => setDraftOpen((value) => !value)}><Sparkles size={15} />AI 帮我建</Button>
+            <Button variant="ghost" className="rounded-full" aria-expanded={draftOpen} aria-haspopup="dialog" onClick={() => setDraftOpen((value) => !value)}><Sparkles size={15} />AI 帮我建</Button>
             {draftOpen && <div role="dialog" aria-label="AI 建专家" className="absolute top-full end-0 z-50 mt-2 flex w-80 flex-col gap-2 rounded-md border border-border bg-background p-3 shadow-dropdown">
               <strong className="text-sm font-normal">用一句话描述这个专家</strong>
               <p className="m-0 text-xs text-subtext">比如：帮我建一个专门做文献计量分析的专家。生成后会填进表单，确认或修改后再保存。</p>
@@ -535,18 +532,18 @@ export function AgentLibrary({ agents, mcpServers = [], userSkills = [], onChang
               </div>
             </div>}
           </div>
-          <Button variant="primary" onClick={() => openForm(null)}><Plus size={15} />新建 Agent</Button>
+          <Button variant="primary" className="rounded-full border-text bg-text text-background [&:hover:not(:disabled)]:border-text [&:hover:not(:disabled)]:bg-text/90" onClick={() => openForm(null)}><Plus size={15} />新建 Agent</Button>
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <div role="group" aria-label="按来源筛选" className="inline-flex flex-none items-center gap-1 rounded-lg border border-border bg-surface p-0.5">
+        <div role="group" aria-label="按来源筛选" className="inline-flex flex-none items-center gap-0.5 rounded-full bg-surface p-0.5">
           {AGENT_SOURCE_FILTERS.map((option) => {
             const active = source === option.value;
             return <Button
               key={option.value}
               size="small"
-              variant={active ? "primary" : "ghost"}
-              active={active}
+              variant="ghost"
+              className={`rounded-full ${active ? "bg-background text-text" : ""}`}
               aria-pressed={active}
               onClick={() => setSource(option.value)}
             >
@@ -556,8 +553,8 @@ export function AgentLibrary({ agents, mcpServers = [], userSkills = [], onChang
           })}
         </div>
         <label className="relative min-w-0 flex-1 sm:max-w-xs">
-          <Search size={14} aria-hidden="true" className="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-subtext" />
-          <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索名称、昵称或职责" aria-label="搜索 Agent" className="ps-8" />
+          <Search size={14} aria-hidden="true" className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-subtext" />
+          <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索名称、昵称或职责" aria-label="搜索 Agent" className="rounded-full border-border-variant ps-9" />
         </label>
       </div>
       {/* 专家组只归属内置专家：内置页里再细分，全部和自定义页不显示这排无效筛选。
@@ -565,7 +562,7 @@ export function AgentLibrary({ agents, mcpServers = [], userSkills = [], onChang
       {source === "builtin" && filters.length > 1 && <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs text-subtext">专家组</span>
         <div role="group" aria-label="按专家组筛选" className="flex flex-wrap items-center gap-1">
-          {filters.map((option) => <Button key={option.value} size="small" variant="ghost" active={activeFilter === option.value} aria-pressed={activeFilter === option.value} onClick={() => setFilter(option.value)}>{option.label}</Button>)}
+          {filters.map((option) => <Button key={option.value} size="small" variant="ghost" className={`rounded-full ${activeFilter === option.value ? "bg-background text-text" : ""}`} aria-pressed={activeFilter === option.value} onClick={() => setFilter(option.value)}>{option.label}</Button>)}
         </div>
       </div>}
     </header>
@@ -575,11 +572,11 @@ export function AgentLibrary({ agents, mcpServers = [], userSkills = [], onChang
         ? <p className="m-0 text-sm text-subtext">{source === "custom" ? "还没有自定义 Agent，点右上角「新建 Agent」创建。" : "没有匹配的 Agent，换个关键词或切回「全部」。"}</p>
         : <>
           {custom.length > 0 && <section aria-label="自定义 Agent" className="flex flex-col gap-2">
-            <h3 className="m-0 text-sm font-normal text-subtext">自定义 Agent（{custom.length}）</h3>
+            <h3 className="mb-1 mt-0 text-xs font-normal text-subtext">自定义 Agent（{custom.length}）</h3>
             <div className={CARD_GRID}>{custom.map((agent) => <AgentCard key={agent.id} agent={agent} info={agentDisplay(agent)} onOpen={() => openForm(agent)} />)}</div>
           </section>}
           {builtin.length > 0 && <section aria-label="内置专家" className="flex flex-col gap-2">
-            <h3 className="m-0 text-sm font-normal text-subtext">{activeFilter === "all" ? "内置专家" : activeFilter}（{builtin.length}）</h3>
+            <h3 className="mb-1 mt-0 text-xs font-normal text-subtext">{activeFilter === "all" ? "内置专家" : activeFilter}（{builtin.length}）</h3>
             <div className={CARD_GRID}>{builtin.map((agent) => <AgentCard key={agent.id} agent={agent} info={agentDisplay(agent)} onOpen={() => setDetailId(agent.id)} />)}</div>
           </section>}
         </>}

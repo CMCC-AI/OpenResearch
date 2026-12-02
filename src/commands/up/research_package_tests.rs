@@ -23,8 +23,7 @@ fn approved_package_http_streams_the_confirmed_snapshot_without_reading_mutable_
             let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();let address=listener.local_addr().unwrap();
             let app=axum::Router::new().route("/api/research/studies/{id}/package",get(package)).route("/api/research/studies/{id}/delivery/file",get(delivery_file));let server=tokio::spawn(async move {axum::serve(listener,app).await.unwrap();});
             let url=format!("http://{address}/api/research/studies/{}/package",study.id);let client=crate::net::loopback_client().build().unwrap();
-            assert_eq!(client.get(&url).send().await.unwrap().status(),reqwest::StatusCode::BAD_REQUEST);
-            let pending=store.research_study(&study.id).unwrap();let gate=pending.decisions.last().unwrap();store.research_decide(&study.id,&gate.id,&gate.scope_hash,true,"human package approval".into()).unwrap();
+            // 自动交付：封存即系统批准，下载立即可用，无需人工确认。
             let approved=store.research_study(&study.id).unwrap();let snapshot=approved.delivery_snapshot.as_ref().unwrap();
             std::fs::remove_file(crate::local::materials::original(&materials.id,"project",&materials.files[0].id).unwrap()).unwrap();
             let response=client.get(&url).send().await.unwrap();assert!(response.status().is_success());

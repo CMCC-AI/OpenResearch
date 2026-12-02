@@ -610,13 +610,36 @@ mod tests {
             )
             .unwrap();
         let study = store.research_study(&study.id).unwrap();
-        let decision = study.decisions.iter().find(|d| d.gate == "G1").unwrap();
+        // G1 已改为逻辑节点（登记即系统批准）；补一个真实待确认的任务确认门，
+        // 让批准/拒绝两条路径都有可决策的对象。
+        let scope = serde_json::json!({"kind":"taskApproval","taskId":"experiment","version":1})
+            .to_string();
+        let decision = crate::store::research::HumanDecision {
+            id: uuid::Uuid::new_v4().to_string(),
+            gate: "G5:experiment".into(),
+            scope_hash: crate::store::research::digest(scope.as_bytes()),
+            scope,
+            version: study.plan().unwrap().version,
+            status: "pending".into(),
+            reason: None,
+            approver: None,
+            requested_at: 1,
+            decided_at: None,
+        };
+        let decision_id = decision.id.clone();
+        let scope_hash = decision.scope_hash.clone();
+        store
+            .research_update(&study.id, |s| {
+                s.decisions.push(decision);
+                Ok(())
+            })
+            .unwrap();
         let request = DecisionReq {
-            scope_hash: decision.scope_hash.clone(),
+            scope_hash,
             approved: false,
             reason: "revise".into(),
         };
-        (root, store, study.id, decision.id.clone(), request)
+        (root, store, study.id, decision_id, request)
     }
 
     #[tokio::test]
@@ -638,7 +661,14 @@ mod tests {
             assert_eq!(session, "lead");
             let store = Store::open_at(root.clone()).unwrap();
             assert_eq!(
-                store.research_study(&study_id).unwrap().decisions[0].status,
+                store
+                    .research_study(&study_id)
+                    .unwrap()
+                    .decisions
+                    .iter()
+                    .find(|d| d.gate == "G5:experiment")
+                    .unwrap()
+                    .status,
                 if approved { "approved" } else { "rejected" }
             );
             // Pause at the real persistence/admission boundary. End takes this same gate.
@@ -682,7 +712,14 @@ mod tests {
         let _guard = gate.try_lock().unwrap();
         let store = Store::open_at(root.clone()).unwrap();
         assert_eq!(
-            store.research_study(&study_id).unwrap().decisions[0].status,
+            store
+                .research_study(&study_id)
+                .unwrap()
+                .decisions
+                .iter()
+                .find(|d| d.gate == "G5:experiment")
+                .unwrap()
+                .status,
             "pending"
         );
         store.research_end(&study_id, 1, &[]).unwrap();

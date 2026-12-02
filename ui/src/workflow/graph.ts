@@ -6,7 +6,7 @@ export const systemNodeIds = { input: ":system:input", scope: SCOPE_GATE_ID, del
 export const approvalNodeId = approvalGateId;
 
 export interface SystemNodeData extends Record<string, unknown> {
-  kind: "input" | "approval" | "output";
+  kind: "input" | "approval" | "output" | "start" | "end";
   title: string;
   description: string;
   gate?: string;
@@ -27,18 +27,20 @@ export interface WorkflowGraphEdge {
   systemLink?: WorkflowSystemLink;
 }
 
-/** 三个固定系统节点的说明集中在这里：画布渲染共用这份说明，避免两处文案漂移。 */
+/** 首尾两个逻辑节点的说明集中在这里：画布渲染共用这份说明，避免两处文案漂移。
+ *  它们是纯展示的研究开始/研究结束标记，帮助理解编排，不参与执行，也没有任何确认功能。 */
 function fixedChainCatalog(): { id: string; data: SystemNodeData }[] {
   return [
-    { id: systemNodeIds.scope, data: { kind: "approval", title: "研究范围确认", description: "研究负责人批准当前计划后启动专家任务", gate: "G1", label: "运行时确认" } },
-    { id: systemNodeIds.delivery, data: { kind: "approval", title: "交付确认", description: "全部任务验收、结论与证据检查通过后，确认成果交付", gate: "G4", label: "运行时确认" } },
-    { id: systemNodeIds.output, data: { kind: "output", title: "研究交付", description: "交付确认后在当前对话查看研究成果", label: "运行时生成" } },
+    { id: systemNodeIds.scope, data: { kind: "start", title: "研究开始", description: "逻辑起点：计划登记后自动开跑，无需人工确认", label: "流程起点" } },
+    { id: systemNodeIds.delivery, data: { kind: "end", title: "研究结束", description: "逻辑终点：全部任务验收后自动交付", label: "流程终点" } },
+    { id: systemNodeIds.output, data: { kind: "output", title: "研究交付", description: "交付后在当前对话查看研究成果", label: "运行时生成" } },
   ];
 }
 
 export interface WorkflowGraphOptions {
   /** 固定链路渲染策略：G1、G4 在编辑画布与运行视图都固定渲染（首尾各一，不可删除）。
-   *  "always"（默认，运行视图）额外渲染研究交付，并把 G1 连到每个起始任务、把每个末尾任务连到 G4；
+   *  "always"（默认，运行视图）额外渲染研究交付；G1/G4 只作首尾标记，不带自动连线——
+   *  起点任务没有入线、终点任务没有出线，先后顺序已由任务间依赖线表达；
    *  "never"（编辑画布）不画自动连线，画布上只画研究负责人手动连出的线，研究交付只在运行视图出现。 */
   fixedChain?: "always" | "never";
   /** 编辑画布上系统环节的手动连线；只在 fixedChain:"never" 时生效，运行视图始终画完整链路。 */
@@ -74,7 +76,7 @@ export function buildWorkflowGraph(tasks: WorkflowTask[], positions: Record<stri
     });
   }
   add(systemNodeIds.delivery, { x: minX, y: maxY + 400 }, fixedData.get(systemNodeIds.delivery)!);
-  // 研究交付只挂在运行视图的交付确认下方，沿用草稿里保存的坐标。
+  // 研究交付只挂在运行视图的研究结束下方，沿用草稿里保存的坐标。
   if (outputRendered) add(systemNodeIds.output, { x: minX, y: (systemNodes.at(-1)?.position.y ?? maxY + 400) + 180 }, fixedData.get(systemNodeIds.output)!);
 
   const edges: WorkflowGraphEdge[] = [];
@@ -88,21 +90,16 @@ export function buildWorkflowGraph(tasks: WorkflowTask[], positions: Record<stri
     });
   }
   const byId = new Map(tasks.map((task) => [task.id, task]));
-  const hasDownstream = new Set(tasks.flatMap((task) => task.dependsOn));
-  // G1 → 起始任务、末尾任务 → G4 只画在运行视图。编辑画布上系统环节默认都不带线：
-  // 任务依赖直接从任务画到任务；涉及确认点的线由研究负责人手动拖出（见下）。
+  // G1/G4 只作首尾标记，不画扇出扇入线：没有入线的任务就是起点、没有出线的任务就是终点，
+  // 连线只保留有真实语义的两种——任务间依赖（顺序）和检查点（人工确认后放行）。
   for (const task of tasks) {
-    if (chainAlways && !task.dependsOn.length) edge(systemNodeIds.scope, task.id);
     for (const source of task.dependsOn) {
       // 运行视图把开过确认的任务的出线画在它的检查点上；编辑画布不自动画检查点的线。
       const via = chainAlways && byId.get(source)?.requiresApproval ? approvalNodeId(source) : source;
       edge(via, task.id, { source, target: task.id });
     }
     if (chainAlways && task.requiresApproval) edge(task.id, approvalNodeId(task.id));
-    // 现有 G5 约束下游派发，G4 自身并不额外要求叶子任务的 G5。
-    if (chainAlways && !hasDownstream.has(task.id)) edge(task.id, systemNodeIds.delivery);
   }
-  if (!tasks.length && chainAlways) edge(systemNodeIds.scope, systemNodeIds.delivery);
   if (outputRendered) edge(systemNodeIds.delivery, systemNodeIds.output);
   // 手动连线两端都在画布上才画：任务被删后，残留的记录不凭空画出线来；固定环节始终算在，
   // 检查点随任务配置生成，任务还在它就还在。
@@ -122,18 +119,25 @@ export function systemNodeForStudy(data: SystemNodeData, study: ResearchStudy): 
   const decisions = currentDecisions(study);
   const decision = [...decisions].reverse().find((item) => item.gate === data.gate && (!task || taskScopeMatches(item.scope, task.id, task.summary, task.artifacts)));
   let state: WorkflowState = "waiting";
-  let label = data.kind === "input" ? "来自本次研究" : data.kind === "output" ? "等待交付确认" : "等待生成确认项";
+  let label = data.kind === "input" ? "来自本次研究" : data.kind === "output" ? "等待交付" : "等待生成确认项";
   if (data.kind === "input") state = "completed";
+  // 逻辑起点：研究已登记即为已开跑；它是展示标记，不代表任何人工确认。
+  if (data.kind === "start") { state = "completed"; label = "已开跑"; }
   if (decision) {
     state = decision.status === "approved" ? "completed" : "blocked";
     label = decision.status === "approved" ? "已批准当前版本" : decision.status === "rejected" ? "已拒绝 · 等待处理" : "等待你确认";
   }
   if (task && task.state !== "completed") { state = "waiting"; label = "等待任务产物验收"; }
-  if (data.gate === "G4" || data.kind === "output") {
+  if (data.kind === "end" || data.kind === "output") {
     const delivered = researchDeliveryConfirmed(study);
-    if (data.kind === "output" && delivered) { state = "completed"; label = `成果已确认${study.deliveryNotice ? " · 工作文件有改动" : ""}`; }
-    if (study.evidenceReviewRequired || study.deliveryError) { state = "blocked"; label = study.evidenceReviewRequired ? "结论已修改 · 等待重新审查" : "交付受阻 · 查看人工确认"; }
-    else if (data.gate === "G4" && decision?.status === "approved" && !delivered) { state = "waiting"; label = "等待交付完成"; }
+    if (delivered) {
+      state = "completed";
+      label = data.kind === "output" ? `成果已确认${study.deliveryNotice ? " · 工作文件有改动" : ""}` : `研究已交付${study.deliveryNotice ? " · 工作文件有改动" : ""}`;
+    } else if (data.kind === "end") {
+      state = "waiting";
+      label = "等待全部任务验收";
+    }
+    if (study.evidenceReviewRequired || study.deliveryError) { state = "blocked"; label = study.evidenceReviewRequired ? "结论已修改 · 等待重新审查" : "交付受阻 · 查看研究面板"; }
   }
   if (study.status === "stopped" && state !== "completed") { state = "stopped"; label = "研究已停止"; }
   return { ...data, state, label };

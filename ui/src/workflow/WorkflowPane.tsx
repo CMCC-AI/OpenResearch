@@ -45,7 +45,7 @@ export function WorkflowPane({ sessionId, onOpenSession, onOpenStudio }: {
   const definitions = useMemo(() => new Map((draft?.tasks ?? []).map((task) => [task.id, task])), [draft]);
   const definitionOf = (task: ResearchTask) => definitions.get(task.id) ?? task;
 
-  // 连线与系统节点（研究范围确认、任务后人工确认、交付确认、研究交付）和编辑画布取自同一份图结构。
+  // 连线与系统节点（研究开始、任务后人工确认、研究结束、研究交付）和编辑画布取自同一份图结构。
   const graph = useMemo(() => (study && tasks.length ? buildWorkflowGraph(tasks, draft?.positions ?? {}, { fixedChain: "always" }) : null), [study, tasks, draft?.positions]);
 
   // 同一层的节点沿用画布上的左右顺序；没有保存坐标的按计划顺序排在后面。
@@ -64,7 +64,7 @@ export function WorkflowPane({ sessionId, onOpenSession, onOpenStudio }: {
         node: {
           id: node.id,
           pill: checkpoint,
-          kind: node.data.kind === "output" ? "output" : "approval",
+          kind: node.data.kind === "output" ? "output" : node.data.kind === "start" ? "start" : node.data.kind === "end" ? "end" : "approval",
           title: checkpoint ? "人工确认" : node.data.title,
           hint: data.label,
           state: data.state ?? "waiting",
@@ -136,7 +136,7 @@ export function WorkflowPane({ sessionId, onOpenSession, onOpenStudio }: {
   const selectedSystem = graph?.systemNodes.find((node) => node.id === selected) ?? null;
   const systemSelection = selectedSystem && study ? systemNodeForStudy(selectedSystem.data, study) : null;
   const progress = study ? researchProgress(study) : { completed: 0, total: 0 };
-  // 交付确认已批准且与验收快照一致时，成果就绪，可在主对话查看。
+  // 交付已生效且与验收快照一致时，成果就绪，可在主对话查看。
   const delivered = Boolean(study && researchDeliveryConfirmed(study));
   // 已绑定是正常状态，不需要一行说明；只有异常情况才提示。
   const statusLine = !study ? "尚未开始研究" : draftMissing ? "原工作流已被删除 · 这里显示当前执行计划" : source ? "" : "未绑定工作流 · 显示当前执行计划";

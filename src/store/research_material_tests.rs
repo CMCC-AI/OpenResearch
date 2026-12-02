@@ -58,8 +58,8 @@ fn material_plan_revision_invalidates_results_only_when_the_active_input_set_cha
             "material change {change} incorrectly inherited previous results"
         );
         assert!(
-            saved.ready("design").is_err(),
-            "a revised plan still requires G1"
+            saved.ready("design").is_ok(),
+            "a revised plan starts immediately (logical G1)"
         );
         if expected == "pending" {
             assert!(saved
@@ -87,8 +87,8 @@ fn material_plan_scope_binds_registered_ids_and_preserves_legacy_hash_shape() {
     raw["plans"][0]["materialIds"] = serde_json::json!(["different-input"]);
     let changed: Study = serde_json::from_value(raw.clone()).unwrap();
     assert!(
-        changed.ready("design").is_err(),
-        "input changes must not retain the old G1"
+        changed.ready("design").is_ok(),
+        "logical G1 no longer blocks on input changes"
     );
     raw["plans"][0]
         .as_object_mut()

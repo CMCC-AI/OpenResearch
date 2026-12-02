@@ -450,9 +450,7 @@ pub(crate) fn dispatch_study_task_sync(
             Some(ids) => crate::local::materials::context_for(ids, &parent.project_id)?,
             None => {
                 if !crate::local::materials::session_ids(store, &parent.id)?.is_empty() {
-                    return Err(anyhow!(
-                        "旧计划未固定材料范围，请修订计划并重新确认 G1 后再派发"
-                    ));
+                    return Err(anyhow!("旧计划未固定材料范围，请修订计划后再派发"));
                 }
                 String::new()
             }
@@ -588,7 +586,7 @@ fn persist_package_check(
                     .is_some_and(|snapshot| snapshot.scope_hash != prepared.scope_hash());
                 if drifted {
                     let notice =
-                        "交付确认已冻结；工作区内容与确认版本不一致。已确认版本不受影响；如需交付新版本，请处理后再申请。";
+                        "交付已封存；工作区内容与交付版本不一致。已交付版本不受影响；如需交付新版本，请处理后再申请。";
                     if study.delivery_notice.as_deref() != Some(notice)
                         || study.delivery_notice_source.as_deref() != Some("package")
                     {
@@ -617,7 +615,7 @@ fn persist_package_check(
                 study.delivery_error = None;
                 if study.delivery_notice.is_none() {
                     study.delivery_notice = Some(format!(
-                        "交付确认已冻结；工作区后续校验未通过：{error}。已确认版本不受影响；如需交付新版本，请处理后再申请。"
+                        "交付已封存；工作区后续校验未通过：{error}。已交付版本不受影响；如需交付新版本，请处理后再申请。"
                     ));
                     study.delivery_notice_source = Some("package".into());
                 }
@@ -643,6 +641,13 @@ pub(crate) fn reconcile_active_studies_with_checks(
     let studies = store.research_active_studies()?;
     checks.retain(|id, _| studies.iter().any(|s| &s.id == id));
     for study in studies {
+        // 旧数据里残留的 G1/G4 待确认记录：逻辑节点不再等待人工，补记为系统批准。
+        if let Err(error) = store.research_update(&study.id, |s| {
+            s.auto_approve_logical_gates();
+            Ok(())
+        }) {
+            eprintln!("[orx 研究编排] 逻辑闸门对账失败 {}: {error}", study.id);
+        }
         // 人工任务只在提交接口产生验收；文件被外部改写时验收作废并回到待提交。
         // 下游刚好开始运行时保留错误、下一轮再重开，不影响其他研究。
         if let Err(error) = store.research_reconcile_human_artifacts(&study.id) {
@@ -982,10 +987,29 @@ fn research_wakeup_text(
     }
     if done == total {
         let gate = crate::local::research::delivery_gate(study.workflow_mode());
-        if let Some(err) = package_error {
+        // 提案模式的方案确认（G3）仍由用户完成；其余流程的 G4 是逻辑节点，验收即自动交付。
+        let manual = gate == "G3";
+        // 交付封存后工作区再变化：封存版本不受影响，只如实提示差异（与对账的冻结语义一致）。
+        if !manual && study.delivery_approved() {
+            let drift = if study.delivery_notice.is_some() {
+                "；工作区文件在交付后有改动，已交付版本不受影响"
+            } else {
+                ""
+            };
             return Ok(format!(
-                "[orx 研究编排] 当前计划（v{}）全部任务均已完成或跳过，但最终交付校验未通过（原因：{}），未能发起有效的 {} 确认申请。请执行 `orx research plan --file <path>` 提交修订计划，对受影响的任务及独立审稿/引用审计节点设置 `\"forceRerun\": true` 重新执行与审查（未受影响且产物完好的前置任务会自动继承）。",
-                plan.version, err, gate
+                "[orx 研究编排] 当前计划（v{}）全部任务均已完成或跳过{}，系统已自动完成交付封存{}。请直接向用户总结本次研究的核心结论、证据状态与局限性，并提示用户在产物页面查看和下载文件；请勿重新调用 `orx research plan` 或派发任务。",
+                plan.version, skipped_note, drift
+            ));
+        }
+        if let Some(err) = package_error {
+            let action = if manual {
+                format!("发起有效的 {gate} 确认申请")
+            } else {
+                "完成交付封存".to_string()
+            };
+            return Ok(format!(
+                "[orx 研究编排] 当前计划（v{}）全部任务均已完成或跳过，但最终交付校验未通过（原因：{}），未能{}。请执行 `orx research plan --file <path>` 提交修订计划，对受影响的任务及独立审稿/引用审计节点设置 `\"forceRerun\": true` 重新执行与审查（未受影响且产物完好的前置任务会自动继承）。",
+                plan.version, err, action
             ));
         }
         let has_matching_delivery_gate = valid_package_hash.is_some_and(|hash| {
@@ -997,14 +1021,25 @@ fn research_wakeup_text(
             })
         });
         if !has_matching_delivery_gate {
+            let action = if manual {
+                format!("生成匹配当前交付范围的 {gate} 确认申请")
+            } else {
+                "生成匹配当前交付范围的交付封存".to_string()
+            };
             return Ok(format!(
-                "[orx 研究编排] 当前计划（v{}）全部任务均已完成或跳过，但尚未生成匹配当前交付范围的 {} 确认申请。请执行 `orx research package` 检查交付范围，若存在证据或产物变更请通过 `orx research plan --file <path>` 设置 `\"forceRerun\": true` 重新执行受影响任务。",
-                plan.version, gate
+                "[orx 研究编排] 当前计划（v{}）全部任务均已完成或跳过，但尚未{}。请执行 `orx research package` 检查交付范围，若存在证据或产物变更请通过 `orx research plan --file <path>` 设置 `\"forceRerun\": true` 重新执行受影响任务。",
+                plan.version, action
+            ));
+        }
+        if manual {
+            return Ok(format!(
+                "[orx 研究编排] 当前计划（v{}）全部任务均已完成或跳过{}，系统已自动发起 {} 交付确认申请。请直接向用户总结本次研究的核心结论、证据状态与局限性，并提示用户在人工确认页面处理 {}，在产物页面查看和下载文件；请勿重新调用 `orx research plan` 或派发任务。",
+                plan.version, skipped_note, gate, gate
             ));
         }
         return Ok(format!(
-            "[orx 研究编排] 当前计划（v{}）全部任务均已完成或跳过{}，系统已自动发起 {} 交付确认申请。请直接向用户总结本次研究的核心结论、证据状态与局限性，并提示用户在人工确认页面处理 {}，在产物页面查看和下载文件；请勿重新调用 `orx research plan` 或派发任务。",
-            plan.version, skipped_note, gate, gate
+            "[orx 研究编排] 当前计划（v{}）全部任务均已完成或跳过{}，系统已自动完成交付封存。请直接向用户总结本次研究的核心结论、证据状态与局限性，并提示用户在产物页面查看和下载文件；请勿重新调用 `orx research plan` 或派发任务。",
+            plan.version, skipped_note
         ));
     }
     if let Some(exp_task) = plan.tasks.iter().find(|t| {

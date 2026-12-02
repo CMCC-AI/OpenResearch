@@ -49,7 +49,7 @@ fn research_settlement_persistence_errors_do_not_retire_or_consume_recovery() {
                 finish(&store, &study, task);
             }
             if phase == "invalidate" {
-                // 仍在等待确认的交付会被后续产物变化作废；已批准交付的冻结语义
+                // 自动交付后即冻结：后续产物变化只提示，不作废已交付版本；冻结语义
                 // 由 completed_delivery_reconciliation_does_not_rewrite_unchanged_study 覆盖。
                 crate::commands::research_dispatch::reconcile_active_studies(&store).unwrap();
                 std::fs::write(
@@ -119,16 +119,15 @@ fn research_settlement_persistence_errors_do_not_retire_or_consume_recovery() {
             "gate" => assert!(saved
                 .decisions
                 .iter()
-                .any(|d| d.gate == "G4" && d.status == "pending")),
+                .any(|d| d.gate == "G4" && d.status == "approved")),
             "invalidate" => {
-                assert!(
-                    !saved
-                        .decisions
-                        .iter()
-                        .any(|d| d.gate == "G4"
-                            && matches!(d.status.as_str(), "pending" | "approved"))
-                );
-                assert!(saved.delivery_error.is_some());
+                // 自动交付后即冻结：产物变化只提示，已交付版本保持有效。
+                assert!(saved
+                    .decisions
+                    .iter()
+                    .any(|d| d.gate == "G4" && d.status == "approved"));
+                assert!(saved.delivery_notice.is_some());
+                assert!(saved.delivery_error.is_none());
             }
             _ => unreachable!(),
         }

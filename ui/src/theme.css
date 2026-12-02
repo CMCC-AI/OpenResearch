@@ -517,14 +517,18 @@
   filter: brightness(0.9);
 }
 .research-cases-empty { border-color: var(--workbench-border); }
-/* 能力库卡片（工作流区域）：悬浮轻抬升，按下落回原位，与 research-case-card 同一套动效约定。 */
-.capability-card { transition: transform 150ms ease, border-color 150ms ease, box-shadow 150ms ease; }
+/* 能力库条目（Agents / Skills / 工作流）：不描边、不抬升，靠一致栅格与留白建立秩序；悬浮只透出浅底。 */
+.capability-card { border-radius: 0.75rem; transition: background-color 150ms ease; }
 .capability-card:hover,
-.capability-card:focus-visible { transform: translateY(-2px); border-color: var(--border-strong); box-shadow: var(--workbench-shadow); }
-.capability-card:active { transform: none; }
+.capability-card:focus-visible,
+.capability-card:focus-within { background: color-mix(in oklab, var(--text) 4%, transparent); }
+.capability-card:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) {
-  .capability-card, .capability-card:hover, .capability-card:focus-visible, .capability-card:active { transition: none; transform: none; }
+  .capability-card { transition: none; }
 }
+/* 列表里的磁贴降饱和：保留图标形状，颜色让位给文本内容；详情/画布里的彩色磁贴不受影响。 */
+.library-tile > span,
+.skill-card-tile > span { color: var(--subtext); background: color-mix(in oklab, var(--text) 7%, transparent); }
 @keyframes case-fade-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes progress-indeterminate { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
 .case-content-enter { animation: case-fade-in 180ms ease-out; }
@@ -1115,3 +1119,159 @@
     transform: none;
   }
 }
+
+/* Workflow library: guided empty state and card metrics. */
+.wf-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.25rem;
+  max-width: 34rem;
+  margin: 3rem auto 0;
+  padding: 2.5rem 2rem;
+  text-align: center;
+  border: 1px solid var(--workbench-border);
+  border-radius: 1rem;
+  background:
+    radial-gradient(120% 120% at 50% 0%, color-mix(in srgb, var(--workbench-blue) 7%, transparent), transparent 60%),
+    var(--background);
+}
+.wf-empty-art {
+  width: 15rem;
+  max-width: 100%;
+  padding: 0.5rem 0.75rem;
+}
+.wf-empty-art svg { width: 100%; height: auto; display: block; }
+.wf-empty-line { stroke: color-mix(in srgb, var(--workbench-blue) 45%, transparent); }
+.wf-empty-node-a { fill: color-mix(in srgb, var(--workbench-blue) 14%, var(--base)); stroke: color-mix(in srgb, var(--workbench-blue) 35%, transparent); stroke-width: 1; }
+.wf-empty-node-b { fill: color-mix(in srgb, #14b8a6 14%, var(--base)); stroke: color-mix(in srgb, #14b8a6 35%, transparent); stroke-width: 1; }
+.wf-empty-node-c { fill: color-mix(in srgb, #7c6cf0 14%, var(--base)); stroke: color-mix(in srgb, #7c6cf0 35%, transparent); stroke-width: 1; }
+.wf-empty-dot { fill: var(--workbench-blue); }
+.wf-empty-check { stroke: var(--workbench-blue); }
+.wf-empty-text { display: flex; flex-direction: column; gap: 0.5rem; }
+.wf-empty-title { margin: 0; font-size: 1.375rem; font-weight: 500; letter-spacing: -0.02em; line-height: 1.35; color: var(--text); }
+.wf-empty-desc { margin: 0; font-size: 0.9375rem; line-height: 1.6; color: var(--subtext); }
+.wf-empty-steps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; width: 100%; }
+.wf-empty-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+  padding: 0.75rem;
+  text-align: start;
+  border: 1px solid var(--border-variant);
+  border-radius: 0.625rem;
+  background: color-mix(in srgb, var(--base) 70%, transparent);
+}
+.wf-empty-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 1.375rem;
+  height: 1.375rem;
+  border-radius: 50%;
+  font-size: 0.75rem;
+  color: var(--workbench-on-blue);
+  background: linear-gradient(135deg, var(--workbench-blue-bright), var(--workbench-blue));
+}
+.wf-empty-step > span:last-child { display: flex; flex-direction: column; gap: 0.15rem; min-width: 0; }
+.wf-empty-step b { font-size: 0.8125rem; font-weight: 500; color: var(--text); }
+.wf-empty-step small { font-size: 0.75rem; line-height: 1.5; color: var(--muted); }
+.wf-metric { color: var(--subtext); font-size: 0.8125rem; }
+.wf-metric-value { color: var(--text); font-weight: 500; }
+.wf-metric-dot { width: 3px; height: 3px; border-radius: 50%; background: var(--border); }
+@media (max-width: 520px) {
+  .wf-empty { padding: 1.75rem 1.25rem; margin-top: 2rem; }
+  .wf-empty-steps { grid-template-columns: 1fr; }
+}
+
+/* Workflow editor: palette toolbox and canvas node polish. */
+.wf-palette {
+  background: linear-gradient(180deg, var(--background), color-mix(in srgb, var(--workbench-blue) 3%, var(--background)));
+}
+.wf-palette-head {
+  padding-bottom: 0.75rem;
+  margin-bottom: 0.25rem;
+  border-bottom: 1px solid var(--border-variant);
+}
+.wf-palette-group { margin-bottom: 0.875rem; }
+.wf-palette-label {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin: 0 0 0.375rem;
+  color: var(--subtext);
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+.wf-palette-label svg { color: color-mix(in srgb, var(--workbench-blue) 70%, var(--subtext)); }
+.wf-palette-item {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-height: 2.5rem;
+  width: 100%;
+  padding: 0.25rem 0.375rem;
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+  text-align: start;
+  font-size: 0.875rem;
+  color: var(--text);
+  cursor: grab;
+  transition: background 130ms ease, border-color 130ms ease;
+}
+.wf-palette-item:hover { background: var(--surface); border-color: var(--border-variant); }
+.wf-palette-item:active { cursor: grabbing; }
+.wf-palette-item:disabled { opacity: 0.5; cursor: not-allowed; }
+.wf-palette-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 0.4rem;
+  color: var(--workbench-blue);
+  background: color-mix(in srgb, var(--workbench-blue) 10%, transparent);
+}
+.wf-node-card { border-radius: 0.625rem; }
+.wf-node-card:hover { border-color: var(--border-strong); }
+.wf-node-icon { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--base) 40%, transparent); }
+.wf-system-start { color: #0f9e75; background: color-mix(in srgb, #14b8a6 14%, transparent); }
+.wf-system-end { color: #7c6cf0; background: color-mix(in srgb, #7c6cf0 14%, transparent); }
+.wf-system-check { color: var(--workbench-blue); background: color-mix(in srgb, var(--workbench-blue) 12%, transparent); }
+:root[data-theme="dark"] .wf-system-start { color: #5eead4; }
+:root[data-theme="dark"] .wf-system-end { color: #a99bff; }
+@media (prefers-reduced-motion: reduce) { .wf-palette-item { transition: none; } }
+
+/* Workflow skill library: grouped sections and card polish. */
+.skill-group { margin-top: 0.25rem; }
+.skill-group-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 0.75rem;
+  color: var(--text);
+  font-size: 0.9375rem;
+  font-weight: 500;
+}
+.skill-group-title > svg { color: var(--workbench-blue); }
+.skill-group-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  color: var(--workbench-blue);
+  background: color-mix(in srgb, var(--workbench-blue) 12%, transparent);
+}
+.skill-card { align-items: flex-start; }
+.skill-card-tile > span { display: inline-flex; }
+.skill-card:hover .skill-card-tile { transform: translateY(-1px); }
+.skill-card-tile { display: inline-flex; transition: transform 150ms ease; }
+@media (prefers-reduced-motion: reduce) { .skill-card-tile { transition: none; } }

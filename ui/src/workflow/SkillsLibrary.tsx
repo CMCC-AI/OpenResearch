@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Download, MessagesSquare, PencilLine, Search, Trash2, Upload } from "lucide-react";
+import { ArrowLeft, Boxes, Download, FolderOpen, MessagesSquare, PencilLine, Search, Trash2, Upload } from "lucide-react";
 import { useRef, useState } from "react";
 import {
   bindSkill,
@@ -219,15 +219,14 @@ export function SkillsLibrary({ skills, agents, projects, projectId, sessionId =
         skill.bytes != null ? fmtBytes(skill.bytes) : null,
         skill.updatedAt ? timeAgo(skill.updatedAt) : null,
       ].filter(Boolean).join(" · ");
-    return <button key={`${skill.source}:${skill.name}`} type="button" onClick={() => { setSelectedName(skill.name); setMode("browse"); }} className="capability-card flex min-w-0 items-start gap-3 rounded-lg border border-border-variant bg-background p-3 text-start transition-colors hover:border-primary">
-      <CapabilityTile kind="skill" name={skill.name} size="md" />
+    return <button key={`${skill.source}:${skill.name}`} type="button" onClick={() => { setSelectedName(skill.name); setMode("browse"); }} title={meta ? `${skillTitle(skill)} · ${meta}` : skillTitle(skill)} className="skill-card capability-card flex min-w-0 items-center gap-3 rounded-lg p-2.5 text-start focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-text focus-visible:outline-offset-2">
+      <span className="skill-card-tile library-tile"><CapabilityTile kind="skill" name={skill.name} size="list" /></span>
       <span className="min-w-0 flex-1">
-        <span className="flex min-w-0 items-center gap-2">
+        <span className="flex min-w-0 items-baseline gap-2">
           <strong className="min-w-0 flex-1 truncate text-sm font-normal text-text">{skillTitle(skill)}</strong>
+          {skill.source === "builtin" && <span className="min-w-0 shrink truncate font-mono text-xs text-muted">{skill.name}</span>}
         </span>
-        {skill.source === "builtin" && <span className="mt-0.5 block truncate font-mono text-xs text-muted">{skill.name}</span>}
-        <span className="mt-1 line-clamp-2 block text-xs leading-relaxed text-subtext">{skillSummary(skill)}</span>
-        {meta && <span className="mt-2 block text-xs text-muted">{meta}</span>}
+        <span className="mt-1 block truncate text-xs leading-relaxed text-subtext">{skillSummary(skill)}</span>
       </span>
     </button>;
   }
@@ -368,17 +367,17 @@ export function SkillsLibrary({ skills, agents, projects, projectId, sessionId =
               <p className="mb-0 mt-1 text-sm leading-relaxed text-subtext">内置技能随产品发布；我的技能默认不生效，绑定项目或专家后自动带上，也可以在对话里用 /技能名 调用。{canOpenConversation ? "不知道怎么写，可以点「在对话中创建」让 AI 起草。" : "也可以回对话让 AI 帮你创建。"}</p>
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2">
-              <Button variant="primary" disabled={busy} onClick={() => inputRef.current?.click()}>{busy ? <Spinner /> : <Upload size={15} />}上传</Button>
-              {canOpenConversation && <Button variant="ghost" onClick={openConversation}><MessagesSquare size={15} />在对话中创建</Button>}
+              <Button variant="primary" className="rounded-full border-text bg-text text-background [&:hover:not(:disabled)]:border-text [&:hover:not(:disabled)]:bg-text/90" disabled={busy} onClick={() => inputRef.current?.click()}>{busy ? <Spinner /> : <Upload size={15} />}上传</Button>
+              {canOpenConversation && <Button variant="ghost" className="rounded-full" onClick={openConversation}><MessagesSquare size={15} />在对话中创建</Button>}
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <label className="relative min-w-0 flex-1 sm:max-w-xs">
-              <Search size={14} aria-hidden="true" className="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-subtext" />
-              <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索名称或用途" aria-label="搜索技能" className="ps-8" />
+              <Search size={14} aria-hidden="true" className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-subtext" />
+              <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索名称或用途" aria-label="搜索技能" className="rounded-full border-border-variant ps-9" />
             </label>
-            <div role="group" aria-label="按来源筛选" className="flex items-center gap-1">
-              {SOURCE_FILTERS.map((option) => <Button key={option.value} size="small" variant="ghost" active={filter === option.value} aria-pressed={filter === option.value} onClick={() => setFilter(option.value)}>{option.label}</Button>)}
+            <div role="group" aria-label="按来源筛选" className="flex items-center gap-0.5 rounded-full bg-surface p-0.5">
+              {SOURCE_FILTERS.map((option) => <Button key={option.value} size="small" variant="ghost" className={`rounded-full ${filter === option.value ? "bg-background text-text" : ""}`} aria-pressed={filter === option.value} onClick={() => setFilter(option.value)}>{option.label}</Button>)}
             </div>
             <span className="text-xs text-muted">SKILL.md 或 zip 也可以直接拖进来</span>
           </div>
@@ -393,8 +392,8 @@ export function SkillsLibrary({ skills, agents, projects, projectId, sessionId =
           : visible.length === 0
             ? <p className="m-0 text-sm text-subtext">没有匹配的技能，换个关键词或切回「全部」。</p>
             : <>
-              {mine.length > 0 && <section aria-label="我的技能总览"><h3 className="mb-2 mt-0 text-sm font-normal text-subtext">我的技能（{mine.length}）</h3><div className="grid gap-2 sm:grid-cols-2">{mine.map(card)}</div></section>}
-              {builtin.length > 0 && <section aria-label="内置技能总览"><h3 className="mb-2 mt-0 text-sm font-normal text-subtext">内置技能（{builtin.length}）</h3><div className="grid gap-2 sm:grid-cols-2">{builtin.map(card)}</div></section>}
+              {mine.length > 0 && <section aria-label="我的技能总览" className="skill-group"><h3 className="skill-group-title"><FolderOpen size={15} aria-hidden="true" />我的技能<span className="skill-group-count">{mine.length}</span></h3><div className="grid gap-x-6 gap-y-2 sm:grid-cols-2">{mine.map(card)}</div></section>}
+              {builtin.length > 0 && <section aria-label="内置技能总览" className="skill-group"><h3 className="skill-group-title"><Boxes size={15} aria-hidden="true" />内置技能<span className="skill-group-count">{builtin.length}</span></h3><div className="grid gap-x-6 gap-y-2 sm:grid-cols-2">{builtin.map(card)}</div></section>}
             </>}
       </>}
     </div>

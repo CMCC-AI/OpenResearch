@@ -16,10 +16,10 @@ const endFile = ts.createSourceFile("EndResearchControl.tsx", readFileSync(new U
 const endDeclarations = endFile.statements.filter(ts.isFunctionDeclaration).map(node => node.getText(endFile).replace(/^export /, "")).join("\n");
 const endCode = ts.transpileModule(`${endDeclarations}\nexports.EndResearchControl = EndResearchControl;`, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
 
-function setup({ status = "active", readOnly = false, failure = null, disabled = false, decisions = [], tasks = [], placement = "pane", deliveryError = null, staleReviewTaskIds = [], claimChanges = [] } = {}) {
+function setup({ status = "active", readOnly = false, failure = null, disabled = false, decisions = [], tasks = [], placement = "pane", deliveryError = null, staleReviewTaskIds = [], claimChanges = [], workflow = null } = {}) {
   const buttons = [], calls = [], errors = [], drafts = [];
   let refetches = 0;
-  const study = { id: "study", projectId: "proj", sessionId: "lead", mode: "team", status, plans: [{ version: 7, tasks, summary: "scope" }], decisions, claims: [], deliveryError, staleReviewTaskIds, claimChanges };
+  const study = { id: "study", projectId: "proj", sessionId: "lead", mode: "team", status, plans: [{ version: 7, tasks, summary: "scope", workflow }], decisions, claims: [], deliveryError, staleReviewTaskIds, claimChanges };
   const bindings = {
     ...research, require,
     useState: initial => [initial, value => { if (typeof value === "string") errors.push(value); }],
@@ -90,7 +90,7 @@ test("blocked delivery stages the revision request in the composer", () => {
   assert.match(app.html, /人工任务可在任务卡上点「修改这一步」/);
   assert.doesNotMatch(app.html, /forceRerun/);
   app.buttons.find(button => button.children === "填入重做请求").onClick();
-  assert.deepEqual(app.drafts, [["proj", "lead", "请重做受影响的任务并重新审查，完成后再次申请交付确认。"]]);
+  assert.deepEqual(app.drafts, [["proj", "lead", "请重做受影响的任务并重新审查，完成后会自动重新交付。"]]);
 });
 
 test("stopped or read-only studies keep the blocked notice without the request button", () => {
@@ -101,49 +101,43 @@ test("stopped or read-only studies keep the blocked notice without the request b
   }
 });
 
-test("approval scope reads as a task plan instead of raw JSON", () => {
-  const scope = {
-    materialIds: [],
-    objective: "验证绑定工作流后的会话标题是否使用工作流名。",
-    summary: "围绕目标「验证绑定工作流后的会话标题是否使用工作流名。」，按「研究工作流」流程执行 2 个专家任务（2 项等你完成），各任务按依赖顺序登记产物，最终整理为可追溯的研究成果。",
-    tasks: [
-      { id: "collect", kind: "human", role: "", brief: "列出三条最值得写进综述的观察，每条一句话。", outputs: ["notes/points.md"], dependsOn: [] },
-      { id: "finalize", kind: "human", role: "", brief: "定稿综述标题与三段式提纲。", outputs: ["summary/outline.md"], dependsOn: ["collect"] },
+test("logical gates stay out of the confirmation list while task approvals still render", () => {
+  // G1/G4 已改为逻辑节点：系统登记即批准，不再出现待确认卡片，也不进确认记录。
+  const logical = setup({
+    decisions: [
+      { id: "g1", gate: "G1", version: 7, status: "pending", scope: JSON.stringify({ objective: "看结论" }), scopeHash: "g1", reason: null },
+      { id: "g4", gate: "G4", version: 7, status: "approved", scope: JSON.stringify({ plan: { tasks: [] } }), scopeHash: "g4", reason: null },
     ],
-    version: 1,
-  };
-  const tasks = scope.tasks.map((task) => ({ ...task, artifacts: [], runIds: [], sessionId: null, summary: null }));
-  const app = setup({ tasks, decisions: [{ id: "g1", gate: "G1", version: 7, status: "pending", scope: JSON.stringify(scope), scopeHash: "bf9df78f3bed3b32c6134787fcfe693dc704eab48b8f43a187daa3107b9398a9", reason: null }] });
-  assert.match(app.html, /研究目标：验证绑定工作流后的会话标题/);
-  assert.match(app.html, /将执行 2 个步骤，都由你亲自完成，预计产出 2 份文件。/);
-  assert.doesNotMatch(app.html, /2 个专家任务|各任务按依赖顺序登记产物/);
-  assert.doesNotMatch(app.html, /未附加研究材料|计划 v\d/);
-  // 只在真的附加了材料时提一句，方便核对输入范围。
-  const withMaterials = setup({ decisions: [{ id: "g1", gate: "G1", version: 7, status: "pending", scope: JSON.stringify({ ...scope, materialIds: ["m1", "m2"] }), scopeHash: "g1hash", reason: null }] });
-  assert.match(withMaterials.html, /2 份研究材料/);
-  assert.match(app.html, /查看任务安排（2）/);
-  assert.match(app.html, /第 1 步/);
-  assert.match(app.html, /人工任务/);
-  assert.match(app.html, /列出三条最值得写进综述的观察/);
-  assert.match(app.html, /产物：notes\/points\.md/);
-  assert.match(app.html, /接在第 1 步之后/);
-  assert.doesNotMatch(app.html, /查看完整审批范围/);
-  // 原始 scope JSON 和范围校验编码只留在持久化审批记录里，不再出现在界面。
-  assert.doesNotMatch(app.html, /原始审批数据|范围校验|scopeHash|"materialIds"/);
-  assert.doesNotMatch(app.html, /bf9df78f/);
+  });
+  assert.doesNotMatch(logical.html, /研究范围与目标|成果交付/);
+  assert.match(logical.html, /暂无待确认事项/);
+  assert.doesNotMatch(logical.html, /确认记录（/);
+  // 任务确认（G5）仍是真实的人工环节：卡片照常渲染，产物清单可见。
+  const approval = setup({
+    tasks: [{ id: "collect", role: "as-literature-researcher", state: "completed" }],
+    decisions: [{ id: "g5", gate: "G5:collect", version: 7, status: "pending", scope: JSON.stringify({ taskId: "collect", artifacts: [{ path: "notes/points.md", sha256: "a".repeat(64) }] }), scopeHash: "g5", reason: null }],
+  });
+  assert.match(approval.html, /任务确认 · 论文发现专家/);
+  assert.match(approval.html, /已验收产物：notes\/points\.md/);
+  assert.match(approval.html, /批准后它的下游任务才会开始/);
 });
 
 test("the conversation card stays out of the way when nothing needs a decision", () => {
   // 没有待确认、没有记录、没有交付提示时，对话里不留空壳也不写「暂无待确认事项」。
   assert.equal(setup({ placement: "conversation" }).html, "");
-  const pending = setup({
+  // 逻辑门（G1/G4）不再产生待办：只有它们时对话里同样不出现确认卡片。
+  assert.equal(setup({
     placement: "conversation",
     decisions: [{ id: "g1", gate: "G1", version: 7, status: "pending", scope: JSON.stringify({ objective: "看结论" }), scopeHash: "g1", reason: null }],
+  }).html, "");
+  const pending = setup({
+    placement: "conversation",
+    decisions: [{ id: "g5", gate: "G5:collect", version: 7, status: "pending", scope: JSON.stringify({ taskId: "collect" }), scopeHash: "g5", reason: null }],
   });
-  assert.match(pending.html, /研究范围与目标/);
+  assert.match(pending.html, /任务确认/);
 });
 
-test("delivery confirmation shows registered conclusions and the actual files, not the task schedule", () => {
+test("proposal plan delivery shows registered conclusions and the actual files, not the task schedule", () => {
   const scope = {
     plan: {
       summary: "",
@@ -163,7 +157,8 @@ test("delivery confirmation shows registered conclusions and the actual files, n
     ],
     runs: [],
   };
-  const app = setup({ decisions: [{ id: "g4", gate: "G4", version: 7, status: "pending", scope: JSON.stringify(scope), scopeHash: "g4hash", reason: null }] });
+  // G4 已改为逻辑节点自动交付；提案模式的交付门仍是 G3，由用户确认实验方案。
+  const app = setup({ workflow: "proposal", decisions: [{ id: "g3", gate: "G3", version: 7, status: "pending", scope: JSON.stringify(scope), scopeHash: "g3hash", reason: null }] });
   // 批准绑定的是结论：先看到登记过的结论及其证据强度，再决定是否批准。
   assert.match(app.html, /研究结论（2）/);
   assert.match(app.html, /该方法在 3 个基线上均优于对照。/);

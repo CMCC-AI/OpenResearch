@@ -171,6 +171,7 @@ fn claim_amendments_withdraw_preserves_history_and_requires_new_independent_revi
     );
     assert_eq!(store.research_runs(&reviewed).unwrap().len(), 1);
     crate::commands::research_dispatch::reconcile_active_studies(&store).unwrap();
+    // 自动交付：对账后交付门登记即系统批准。
     assert_eq!(
         store
             .research_study(&study.id)
@@ -179,7 +180,7 @@ fn claim_amendments_withdraw_preserves_history_and_requires_new_independent_revi
             .last()
             .unwrap()
             .status,
-        "pending"
+        "approved"
     );
     approve(&store, &study, "G4");
     store

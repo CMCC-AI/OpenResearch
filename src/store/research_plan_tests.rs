@@ -58,7 +58,7 @@ fn plan_inheritance_hashing_allows_an_independent_writer() {
         other.research_session_task("designer").unwrap(),
         Some(("design".into(), 2))
     );
-    assert!(saved.ready("design").is_err()); // New G1 still needs approval.
+    assert!(saved.ready("design").is_ok()); // Logical G1: a revised plan starts immediately.
 }
 
 #[test]

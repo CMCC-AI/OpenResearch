@@ -49,7 +49,8 @@ fn delivery_snapshot_archives_verified_originals_and_is_stable_after_approval_an
     assert!(scope["deliveryBundle"]["sha256"].is_string());
     assert!(store.research_download_package(&study.id).is_err());
     request_snapshot(&store, &study, &first);
-    assert!(store.research_download_package(&study.id).is_err());
+    // 自动交付：申请即系统批准，封存包立即可下载。
+    assert!(store.research_download_package(&study.id).is_ok());
     let second = store
         .research_prepare_delivery_at(&store.research_study(&study.id).unwrap(), &root, |_| Ok(()))
         .unwrap();
@@ -273,7 +274,7 @@ fn delivery_snapshot_preserves_legacy_scope_and_selected_runs_without_backend_co
 }
 
 #[test]
-fn delivery_snapshot_stale_approval_rolls_back_but_rejection_needs_no_originals() {
+fn delivery_snapshot_stale_approval_rolls_back_and_sealed_archive_survives_original_loss() {
     let (_dir, store, study, root, event) = snapshot_fixture();
     let prepared = store
         .research_prepare_delivery_at(&study, &root, |_| Ok(()))
@@ -283,6 +284,7 @@ fn delivery_snapshot_stale_approval_rolls_back_but_rejection_needs_no_originals(
     let gate = pending.decisions.last().unwrap();
     let citation = store.material_citation("project", &event).unwrap();
     std::fs::remove_file(root.join(&citation.package_id).join("originals/notes.txt")).unwrap();
+    // 带着过期准备内容重复批准：校验回滚，研究保持不变。
     assert!(store
         .research_commit_decision(
             &study.id,
@@ -294,24 +296,6 @@ fn delivery_snapshot_stale_approval_rolls_back_but_rejection_needs_no_originals(
         )
         .is_err());
     assert_eq!(store.research_study(&study.id).unwrap(), pending);
-    assert!(store.research_download_package(&study.id).is_err());
-    store
-        .research_decide(
-            &study.id,
-            &gate.id,
-            &gate.scope_hash,
-            false,
-            "original missing".into(),
-        )
-        .unwrap();
-    assert_eq!(
-        store
-            .research_study(&study.id)
-            .unwrap()
-            .decisions
-            .last()
-            .unwrap()
-            .status,
-        "rejected"
-    );
+    // 封存归档自包含：原件丢失不影响已交付包的下载。
+    assert!(store.research_download_package(&study.id).is_ok());
 }

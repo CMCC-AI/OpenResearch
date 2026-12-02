@@ -115,7 +115,7 @@ test("the pane hands the overview the plan's nodes and links with runtime state,
   const edge = (source, target) => props.edges.find((entry) => entry.source === source && entry.target === target);
   const { scope, delivery, output } = graph.systemNodeIds;
   assert.deepEqual(props.nodes.map((entry) => entry.id), [scope, "search", graph.approvalNodeId("search"), "route", "no", "yes", "human", "exp", delivery, output], "确认点紧跟任务，收尾节点排在最后，同层沿用画布顺序");
-  assert.equal(node(scope).kind, "approval");
+  assert.equal(node(scope).kind, "start");
   assert.equal(node(scope).pill, false);
   assert.equal(node(graph.approvalNodeId("search")).pill, true);
   assert.equal(node(graph.approvalNodeId("search")).title, "人工确认");
@@ -128,8 +128,8 @@ test("the pane hands the overview the plan's nodes and links with runtime state,
   assert.equal(node("yes").state, "running");
   assert.equal(node(output).kind, "output");
   assert.ok(props.nodes.every((entry) => typeof entry.title === "string" && entry.title.length > 0), "每个节点都有标题");
-  // 5 条任务依赖，加上研究范围确认 → 首个任务、任务 → 确认点、两个叶子 → 交付确认、交付确认 → 研究交付。
-  assert.equal(props.edges.length, 10);
+  // 5 条任务依赖（search 的出线经过确认点），加上任务 → 确认点、研究结束 → 研究交付；首尾逻辑节点不带自动连线。
+  assert.equal(props.edges.length, 7);
   assert.ok(props.edges.every((entry) => !("dashed" in entry)), "缩略图不再给系统环节附加虚线语义");
   assert.deepEqual(edge("route", "yes"), { source: "route", target: "yes", active: true, animated: true });
   assert.equal(edge("route", "no").active, false, "没选中的任务不点亮");

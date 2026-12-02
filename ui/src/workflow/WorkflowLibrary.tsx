@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Plus, Trash2, Workflow } from "lucide-react";
+import { ArrowRight, Plus, Trash2, Workflow } from "lucide-react";
 import { deleteWorkflow, listWorkflows, timeAgo } from "../api";
 import { queryClient, workspaceKey } from "../queries/client";
 import { Button, IconButton, showAlert, Spinner } from "../components/ui";
@@ -49,10 +49,30 @@ export function WorkflowLibrary({ onEdit }: {
       {drafts.isPending ? <p role="status" className="flex items-center gap-2 text-sm text-subtext"><Spinner />正在读取工作流库…</p> : drafts.error ? <div role="alert" className="flex flex-col items-start gap-3 text-sm text-accent-red">
         <p className="m-0">工作流读取失败：{drafts.error.message}</p>
         <Button onClick={() => void drafts.refetch()}>重试</Button>
-      </div> : all.length === 0 ? <section className="flex flex-col items-start gap-3 py-8">
-        <h2 className="product-page-section-title m-0">工作流库还是空的</h2>
-        <p className="product-page-copy m-0 text-subtext">从空白画布编排一条工作流保存入库，所有项目都能在聊天中按它执行。</p>
-        <Button variant="primary" onClick={() => onEdit(null)}>编排一条新工作流</Button>
+      </div> : all.length === 0 ? <section className="wf-empty">
+        <div className="wf-empty-art" aria-hidden="true">
+          <svg viewBox="0 0 240 132" fill="none" role="presentation">
+            <path d="M60 40 H120 C132 40 132 96 144 96 H180" className="wf-empty-line" strokeWidth="2" strokeDasharray="4 4" />
+            <path d="M60 96 H120 C132 96 132 40 144 40 H180" className="wf-empty-line" strokeWidth="2" strokeDasharray="4 4" />
+            <rect x="12" y="24" width="48" height="32" rx="8" className="wf-empty-node-a" />
+            <rect x="12" y="80" width="48" height="32" rx="8" className="wf-empty-node-b" />
+            <rect x="180" y="24" width="48" height="32" rx="8" className="wf-empty-node-c" />
+            <rect x="180" y="80" width="48" height="32" rx="8" className="wf-empty-node-a" />
+            <circle cx="120" cy="40" r="4" className="wf-empty-dot" />
+            <circle cx="120" cy="96" r="4" className="wf-empty-dot" />
+            <path d="M30 40 l3 3 6-7" className="wf-empty-check" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M198 96 l3 3 6-7" className="wf-empty-check" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </div>
+        <div className="wf-empty-text">
+          <h2 className="wf-empty-title">把研究方法，编排成可复用的流程</h2>
+          <p className="wf-empty-desc">画布上组合专家与任务、连好步骤，保存后所有项目都能在聊天里让 AI 按这条流程执行。</p>
+        </div>
+        <div className="wf-empty-steps">
+          <div className="wf-empty-step"><span className="wf-empty-step-num">1</span><span><b>编排画布</b><small>把专家和任务拖进画布，连成一条流程</small></span></div>
+          <div className="wf-empty-step"><span className="wf-empty-step-num">2</span><span><b>在对话中执行</b><small>保存后即可在聊天中按流程自动推进</small></span></div>
+        </div>
+        <Button variant="primary" onClick={() => onEdit(null)}><Plus size={14} />新建工作流<ArrowRight size={14} /></Button>
       </section> : <>
         <WorkflowSearchBox value={search} onChange={setSearch} matched={matched.length} total={all.length} />
         {matched.length === 0 ? <p role="status" className="m-0 text-sm text-subtext">没有匹配「{search.trim()}」的工作流，换个关键词试试。</p> : <div className="grid grid-cols-3 gap-4 max-lg:grid-cols-2 max-sm:grid-cols-1">
@@ -60,8 +80,15 @@ export function WorkflowLibrary({ onEdit }: {
             <button type="button" onClick={() => onEdit(draft.id)} className="m-0 flex min-w-0 flex-1 cursor-pointer flex-col border-0 bg-transparent p-0 text-start">
               <CapabilityTile kind="workflow" name={draft.name} hint={source} size="md" />
               <strong className="product-page-card-title mt-4 break-words line-clamp-2">{draft.name}</strong>
-              <span className="product-page-copy mt-2 break-words text-subtext">{source} · {draft.tasks.length} 个任务 · {experts} 位专家</span>
-              <span className="mt-1 text-xs text-muted">更新于 {timeAgo(draft.updatedAt)}</span>
+              <span className="mt-2 flex flex-wrap items-center gap-1.5">
+                <span className="wf-metric"><span className="wf-metric-value">{draft.tasks.length}</span> 个任务</span>
+                <span className="wf-metric-dot" />
+                <span className="wf-metric"><span className="wf-metric-value">{experts}</span> 位专家</span>
+              </span>
+              <span className="mt-3 flex items-center justify-between gap-2 border-t border-border-variant pt-3 text-xs text-muted">
+                <span>{source}</span>
+                <span>{timeAgo(draft.updatedAt)}</span>
+              </span>
             </button>
             <div className="absolute end-4 top-4">
               <IconButton size="small" aria-label={`删除 ${draft.name}`} title="删除" disabled={busyId === draft.id} onClick={() => setRemoving(draft)}><Trash2 size={14} /></IconButton>

@@ -5,7 +5,7 @@ import { artifactUrl, deliveryArtifactUrl, getArtifactFileText, getDeliveryArtif
 import { queryClient, workspaceKey } from "../queries/client";
 import { useChatState } from "../queries/chatStore";
 import { activePath } from "../transcriptTree";
-import { claimSupportLabel, currentDecisions, expertRoles, researchArtifactLabel, researchAttention, researchDeliveryArchive, researchDeliveryConfirmed, researchDisplayContent, researchDuration, researchFileSize, researchOutcome, researchProcessSummary, researchProgress, researchReviewSummary, researchTaskStatus, researchWorkflowMode, resolveArtifactLinkPath, type ResearchMetrics, type ResearchStudy, type ResearchTask, type ResearchTaskStatus, type WorkflowState } from "../research";
+import { claimSupportLabel, expertRoles, researchArtifactLabel, researchAttention, researchDeliveryArchive, researchDeliveryConfirmed, researchDisplayContent, researchDuration, researchFileSize, researchOutcome, researchProcessSummary, researchProgress, researchReviewSummary, researchTaskStatus, researchWorkflowMode, resolveArtifactLinkPath, type ResearchMetrics, type ResearchStudy, type ResearchTask, type ResearchTaskStatus, type WorkflowState } from "../research";
 import { sha256Hex } from "../product/sha256";
 import type { TabOpenIntent } from "../tabPreview";
 import { Button, Spinner } from "./ui";
@@ -179,7 +179,7 @@ function ClaimsConclusion({ study }: { study: ResearchStudy }) {
   </div>;
 }
 
-/** 交付确认后的研究结果：先结论，再过程可信度，最后才是其他文件；各专家的摘要留在执行过程里。 */
+/** 交付后的研究结果：先结论，再过程可信度，最后才是其他文件；各专家的摘要留在执行过程里。 */
 function ResearchOutcome({ projectId, study, metrics, onOpenArtifactFile }: { projectId: string; study: ResearchStudy; metrics?: ResearchMetrics | null; onOpenArtifactFile?: (path: string, intent: TabOpenIntent) => void }) {
   const [filesOpen, setFilesOpen] = useState(false);
   const outcome = researchOutcome(study);
@@ -313,7 +313,7 @@ function TaskRow({ projectId, study, task, version, renderMessage, onOpenArtifac
       {current && task.kind === "human" && task.state === "completed" && delivery && study.status === "active" && <p className="m-0 text-xs text-subtext">交付已确认；如需修改这一步，请在下方输入框让研究负责人重做这一步及其后续任务。</p>}
       {canReopen && <div className="flex flex-col gap-2">
         {confirmReopen ? <div className="flex flex-wrap items-center gap-2 rounded-lg bg-accent-amber-subtle p-2.5 text-xs">
-          <span className="min-w-0 flex-1">修改后，这一步的下游任务和当前交付确认都会失效，需要重新提交并确认。</span>
+          <span className="min-w-0 flex-1">修改后，这一步的下游任务和当前交付都会失效，需要重新提交。</span>
           <Button size="small" disabled={reopening} onClick={() => void actReopen()}>{reopening ? "撤回中…" : "确认修改"}</Button>
           <Button size="small" variant="ghost" disabled={reopening} onClick={() => setConfirmReopen(false)}>取消</Button>
         </div> : <Button size="small" variant="ghost" className="self-start" onClick={() => setConfirmReopen(true)}>修改这一步</Button>}
@@ -356,7 +356,7 @@ export function ResearchConversation({ projectId, study, metrics, renderMessage,
         </summary>
         <div className="border-t border-border-variant">{taskList}</div>
       </details>
-      : <div className="overflow-hidden rounded-lg border border-border-variant bg-background">{taskList}</div>) : plan && <p role="status" className="m-0 text-sm text-subtext">{currentDecisions(study).some(decision => decision.gate === "G1" && decision.status === "approved") ? "范围已确认，等待就绪专家开始。" : "请先确认本次研究范围，专家随后按依赖执行。"}</p>}
+      : <div className="overflow-hidden rounded-lg border border-border-variant bg-background">{taskList}</div>) : plan && <p role="status" className="m-0 text-sm text-subtext">研究已开跑，等待就绪专家开始。</p>}
     {study.plans.length > 1 && <details open={historyOpen} onToggle={event => setHistoryOpen(event.currentTarget.open)}><summary className="cursor-pointer text-sm text-subtext">历史计划（{study.plans.length - 1}）</summary>{historyOpen && <div className="mt-3 flex flex-col gap-3">{study.plans.slice(0, -1).map(previous => <details key={previous.version}><summary className="cursor-pointer text-xs text-subtext">计划 v{previous.version}</summary><div className="mt-2 overflow-hidden rounded-lg border border-border-variant bg-background"><ol className="m-0 flex list-none flex-col divide-y divide-border-variant p-0">{previous.tasks.map(task => <TaskRow key={`${previous.version}:${task.id}:${task.sessionId ?? "pending"}`} projectId={projectId} study={study} task={task} version={previous.version} renderMessage={renderMessage} onOpenArtifactFile={onOpenArtifactFile} delivery={null} />)}</ol></div></details>)}</div>}</details>}
   </section>;
 }

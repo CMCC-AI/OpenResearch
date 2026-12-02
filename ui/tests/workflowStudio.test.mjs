@@ -79,7 +79,7 @@ test("lines between G1/G4 and tasks are drawn by hand only, in one direction, an
   // G1 只能连向任务，任务只能连向 G4。
   assert.throws(() => connectWorkflowTasks(draft, "task-1", G1), /只能从它连向任务/);
   assert.throws(() => connectWorkflowTasks(draft, G4, "task-1"), /只能从任务连向它/);
-  assert.throws(() => connectWorkflowTasks(draft, G1, G4), /「研究范围确认」和「交付确认」之间要先放任务/);
+  assert.throws(() => connectWorkflowTasks(draft, G1, G4), /「研究开始」和「研究结束」之间要先放任务/);
   assert.equal(draft.systemLinks, undefined, "被拒绝的线不登记");
   const linked = connectWorkflowTasks(connectWorkflowTasks(draft, G1, "task-1"), "task-1", G4);
   assert.deepEqual(linked.systemLinks, [{ source: G1, target: "task-1" }, { source: "task-1", target: G4 }]);

@@ -34,8 +34,12 @@ test("overview exposes the full path before tasks exist without inventing task p
 test("current phase distinguishes independent review, blocking gates, and stopped work", () => {
   const value = study([task("review", "as-independent-reviewer", [], "running")], [gate("G1", "approved"), gate("G4", "pending")]);
   assert.equal(researchWorkflow(value).find((stage) => stage.id === "review").state, "running");
+  // G4 已改为逻辑节点：残留的待确认记录不再阻塞交付阶段，也不再有可操作的确认。
+  assert.notEqual(researchWorkflow(value).find((stage) => stage.id === "delivery").state, "blocked");
+  assert.doesNotMatch(researchAttention(value), /成果交付/);
+  value.evidenceReviewRequired = true;
   assert.equal(researchWorkflow(value).find((stage) => stage.id === "delivery").state, "blocked");
-  assert.match(researchAttention(value), /成果交付/);
+  value.evidenceReviewRequired = false;
   value.status = "paused";
   assert.equal(researchAttention(value), "研究已暂停 · 可继续");
   assert.equal(researchTaskStatus(value, task("review", "as-independent-reviewer", [], "running")).state, "stopped");
@@ -71,7 +75,8 @@ test("plan revision and non-experimental consultations do not inherit obsolete p
   value.mode = "design";
   assert.equal(researchWorkflow(value).find((stage) => stage.id === "approval").state, "optional");
   assert.equal(researchWorkflow(value).find((stage) => stage.id === "delivery").state, "waiting");
-  assert.match(researchAttention(value), /研究范围与目标/);
+  // G1 待确认记录是旧数据残留：逻辑节点不再阻塞，注意力落在流程推进上。
+  assert.match(researchAttention(value), /等待推进就绪任务/);
 });
 
 test("verdict gating, task approval, and bounded rework surface as task states", async () => {
@@ -257,7 +262,7 @@ test("original preset profiles cover W1–W4 and share execution and delivery ru
   assert.ok(!researchPresets.proposal.requiredRoles.includes("as-independent-reviewer"));
 });
 test("W4 G3 means completed plan delivery, not experiment authorization or G4 publication", () => {
-  const value = { ...study([task("plan", "as-experiment-designer", [], "completed")], [gate("G1", "approved"), gate("G3", "pending")]), mode: "proposal" };
+  const value = { ...study([task("plan", "as-experiment-designer", [], "completed")], [gate("G1", "approved"), { ...gate("G3", "pending"), scopeHash: "g3hash" }]), mode: "proposal" };
   assert.equal(researchWorkflow(value).find((s) => s.id === "approval").state, "optional");
   assert.equal(researchWorkflow(value).find((s) => s.id === "delivery").state, "blocked");
   value.decisions[1].status = "approved";
@@ -268,7 +273,7 @@ test("W4 G3 means completed plan delivery, not experiment authorization or G4 pu
 });
 
 test("automatic routing reads the current versioned workflow without changing the team category", () => {
-  const value = study([task("design", "as-experiment-designer", [], "completed")], [gate("G1", "approved"), gate("G3", "approved")]);
+  const value = study([task("design", "as-experiment-designer", [], "completed")], [gate("G1", "approved"), { ...gate("G3", "approved"), scopeHash: "g3hash" }]);
   value.plans[0].workflow = "proposal";
   assert.equal(value.mode, "team");
   assert.match(researchAttention(value), /方案已确认.*未授权/);

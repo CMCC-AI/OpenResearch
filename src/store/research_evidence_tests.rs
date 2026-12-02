@@ -48,7 +48,7 @@ fn package_distinguishes_run_references_from_experiment_log_evidence() {
         .unwrap()
         .decisions
         .iter()
-        .any(|d| d.gate == "G4" && d.status == "pending"));
+        .any(|d| d.gate == "G4" && d.status == "approved"));
     std::fs::write(
         store.research_log_path("evidence-run").unwrap(),
         b"changed\n",
@@ -61,26 +61,26 @@ fn package_distinguishes_run_references_from_experiment_log_evidence() {
         .contains("证据日志已变化"));
     crate::commands::research_dispatch::reconcile_active_studies(&store).unwrap();
     let blocked = store.research_study(&study.id).unwrap();
+    // 自动交付后即冻结：证据日志变化只提示，已交付版本保持有效。
+    assert!(blocked.delivery_error.is_none());
     assert!(blocked
-        .delivery_error
+        .delivery_notice
         .as_deref()
         .unwrap()
         .contains("证据日志已变化"));
-    assert!(!blocked
+    assert!(blocked
         .decisions
         .iter()
-        .any(|d| d.gate == "G4" && d.status == "pending"));
+        .any(|d| d.gate == "G4" && d.status == "approved"));
     std::fs::write(
         store.research_log_path("evidence-run").unwrap(),
         b"first\r\nresult\r\nlast\n",
     )
     .unwrap();
     crate::commands::research_dispatch::reconcile_active_studies(&store).unwrap();
-    assert!(store
-        .research_study(&study.id)
-        .unwrap()
-        .delivery_error
-        .is_none());
+    let restored = store.research_study(&study.id).unwrap();
+    assert!(restored.delivery_error.is_none());
+    assert!(restored.delivery_notice.is_none());
 }
 
 #[test]

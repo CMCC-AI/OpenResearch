@@ -211,7 +211,10 @@ pub async fn run(args: ResearchArgs) -> Result<()> {
                     .ok_or_else(|| anyhow!("请在当前主聊天中使用工作流"))?;
                 let (study_id, version, deduplicated) =
                     store.research_use_workflow(&session, &id, &objective)?;
-                serde_json::json!({"studyId": study_id, "sessionId": session, "version": version, "deduplicated": deduplicated, "next": "在当前聊天等待用户确认研究范围；不要自行批准或提前派发。"})
+                // 研究范围确认已改为逻辑节点：登记即开跑，就绪任务立即派发。
+                let dispatched =
+                    crate::commands::research_dispatch::auto_dispatch_sync(&store, &study_id)?;
+                serde_json::json!({"studyId": study_id, "sessionId": session, "version": version, "deduplicated": deduplicated, "dispatched": dispatched.len(), "next": "研究已自动开跑；在聊天中简要说明选用的方法与正在执行的任务。"})
             }
         };
         println!("{}", serde_json::to_string_pretty(&value)?);
@@ -248,7 +251,13 @@ pub async fn run(args: ResearchArgs) -> Result<()> {
         ResearchCommand::Plan { file } => {
             require_lead(lead)?;
             store.research_set_plan(&study.id, read::<PlanInput>(&file)?)?;
-            println!("计划已登记。等待用户在研究面板批准 G1，结束本轮即可。");
+            // 研究范围确认已改为逻辑节点：登记即开跑，就绪任务立即派发。
+            let dispatched =
+                crate::commands::research_dispatch::auto_dispatch_sync(&store, &study.id)?;
+            println!(
+                "计划已登记，{} 个就绪任务已自动派发；后续波次由平台按依赖自动推进。",
+                dispatched.len()
+            );
         }
         ResearchCommand::Dispatch { task } => {
             require_lead(lead)?;
@@ -348,10 +357,7 @@ pub async fn run(args: ResearchArgs) -> Result<()> {
         ResearchCommand::Package => {
             require_lead(lead)?;
             store.research_request_package(&study.id)?;
-            println!(
-                "已封存研究包并申请 {} 人工确认；确认后可运行 orx research export 导出 ZIP。",
-                crate::local::research::delivery_gate(study.workflow_mode())
-            );
+            println!("已封存研究包并完成交付；可运行 orx research export 导出 ZIP。");
         }
     }
     Ok(())

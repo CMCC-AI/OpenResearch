@@ -96,8 +96,8 @@ test("SkillsLibrary groups builtin modules and user skills; uploads and deletes 
     { name: "mirrored-skill", description: null, source: "user", origin: "claude", bytes: 1024, updatedAt: 1700000000000 },
   ];
   const html = renderToStaticMarkup(React.createElement(SkillsLibrary, { skills, agents: [], projects: [], onChanged: async () => {} }));
-  assert.match(html, /我的技能（2）/);
-  assert.match(html, /内置技能（1）/);
+  assert.match(html, /我的技能<span class="skill-group-count">2<\/span>/);
+  assert.match(html, /内置技能<span class="skill-group-count">1<\/span>/);
   // 内置技能卡片用中文展示名，技术标识 orx-* 保留为次要文字。
   assert.match(html, /文献证据/);
   assert.match(html, /orx-lit-review/);

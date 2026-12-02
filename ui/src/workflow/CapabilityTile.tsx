@@ -17,8 +17,8 @@ const TONE_CLASSES: Record<CapabilityTone, string> = {
 
 const TONES: CapabilityTone[] = ["blue", "green", "amber", "teal", "purple", "red"];
 
-const SIZE_CLASSES = { sm: "size-6 rounded-md", md: "size-10 rounded-lg" } as const;
-const ICON_SIZES = { sm: 14, md: 20 } as const;
+const SIZE_CLASSES = { sm: "size-6 rounded-md", list: "size-9 rounded-lg", md: "size-10 rounded-lg" } as const;
+const ICON_SIZES = { sm: 14, list: 18, md: 20 } as const;
 
 type Icon = typeof Blocks;
 
