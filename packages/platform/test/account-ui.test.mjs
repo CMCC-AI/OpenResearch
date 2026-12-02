@@ -120,7 +120,7 @@ test("password visibility toggles locally without changing or submitting the pas
   assert.equal(button["aria-pressed"], "false");
   assert.deepEqual(b.calls, []);
 });
-test("administrator lands on user management and normal users have no management link", async () => {
+test("administrator lands on home by default and user management only with ?admin=1", async () => {
   const b = browser({
     "/api/platform/me": {
       name: "Admin",
@@ -133,10 +133,25 @@ test("administrator lands on user management and normal users have no management
   });
   await b.ui.load();
   assert.deepEqual(b.redirects, [
+    "http://localhost:4791/mobilesci/projects",
+  ]);
+  const explicitAdmin = browser({
+    "/api/platform/me": {
+      name: "Admin",
+      email: "admin@test.invalid",
+      isAdmin: true,
+    },
+    "/api/platform/capabilities": {
+      openResearchAppUrl: "http://localhost:4791/mobilesci/projects",
+    },
+  });
+  explicitAdmin.context.location.search = "?admin=1";
+  await explicitAdmin.ui.load();
+  assert.deepEqual(explicitAdmin.redirects, [
     "http://localhost:4791/mobilesci/admin/users",
   ]);
   assert.ok(
-    !b.calls.some((path) => path.startsWith("/api/platform/admin/users")),
+    !explicitAdmin.calls.some((path) => path.startsWith("/api/platform/admin/users")),
   );
   const ordinary = browser({
     "/api/platform/me": { name: "Reader", isAdmin: false },

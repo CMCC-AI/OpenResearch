@@ -494,10 +494,7 @@ async function load() {
     return;
   }
   const capabilities = await api("/capabilities");
-  if (
-    new URLSearchParams(location.search).has("admin") ||
-    (me.isAdmin && !new URLSearchParams(location.search).has("account"))
-  ) {
+  if (new URLSearchParams(location.search).has("admin")) {
     renderAccount(capabilities);
     await administration(capabilities);
     return;
