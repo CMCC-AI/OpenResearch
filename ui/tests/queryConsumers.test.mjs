@@ -43,7 +43,7 @@ function sendPreparation() {
 }
 
 function settingsRenderer(name, returns, bindings) {
-  const file = source("SettingsPage.tsx");
+  const file = source("settings/HarnessesTab.tsx");
   const component = file.statements.find((node) => ts.isFunctionDeclaration(node) && node.name.text === name);
   const statements = component.body.statements;
   const prefix = statements.slice(0, statements.findIndex(ts.isReturnStatement)).map((node) => node.getText(file)).join("\n");
@@ -89,7 +89,7 @@ test("harness settings keep the settled selection when readiness changes", () =>
 
 for (const [name, fields] of [["K8s", ["context", "namespace"]], ["Slurm", ["host", "partition", "account", "timeLimit"]], ["Ray", ["address"]]]) {
   test(`${name} settings refresh clean fields while preserving edits`, () => {
-    const file = source("SettingsPage.tsx");
+    const file = source("settings/ComputeClusterSections.tsx");
     const component = file.statements.find((node) => ts.isFunctionDeclaration(node) && node.name.text === `${name}Section`);
     const statements = component.body.statements;
     const prefix = statements.slice(0, statements.findIndex(ts.isReturnStatement)).map((node) => node.getText(file)).join("\n");
