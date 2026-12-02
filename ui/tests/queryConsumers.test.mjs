@@ -514,7 +514,7 @@ test("assigning a new session preserves its pending identity before navigation e
 test("receipt recovery keeps HTTP rejections distinct from ambiguous responses and steering", async () => {
   const { reconcileSubmission } = await import("../src/chatSubmission.ts");
   const file = source("ChatPanel.tsx");
-  const api = ts.createSourceFile("api.ts", readFileSync(new URL("../src/api.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
+  const api = ts.createSourceFile("client.ts", readFileSync(new URL("../src/api/client.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
   const type = api.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === "HttpResponseError");
   const HttpResponseError = evaluate(`return (${type.getText(api).replace(/^export /, "")});`, {});
   const error = new HttpResponseError("rejected", 409);

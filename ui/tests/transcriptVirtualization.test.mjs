@@ -7,6 +7,7 @@ import ts from "typescript";
 import { defaultRangeExtractor } from "@tanstack/react-virtual";
 
 const file = ts.createSourceFile("ChatPanel.tsx", readFileSync(new URL("../src/components/ChatPanel.tsx", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+const transcriptFile = ts.createSourceFile("Transcript.tsx", readFileSync(new URL("../src/components/chat/Transcript.tsx", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const toolActivityFile = ts.createSourceFile("toolActivity.ts", readFileSync(new URL("../src/components/chat/toolActivity.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
 const messagePartsFile = ts.createSourceFile("MessageParts.tsx", readFileSync(new URL("../src/components/chat/MessageParts.tsx", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 function find(predicate, sourceFile = file) {
@@ -25,9 +26,9 @@ function evaluate(code, bindings) {
 }
 
 test("virtual history retains interacted rows outside the viewport and drops absent branch IDs", () => {
-  const expression = find(node => ts.isVariableDeclaration(node) && node.name.getText(file) === "rangeExtractor").initializer;
+  const expression = find(node => ts.isVariableDeclaration(node) && node.name.getText(transcriptFile) === "rangeExtractor", transcriptFile).initializer;
   const retainedRows = { current: new Set(["a", "deleted"]) };
-  const extract = evaluate(`return ${expression.getText(file)}`, {
+  const extract = evaluate(`return ${expression.getText(transcriptFile)}`, {
     useCallback: callback => callback,
     visibleMessages: ["a", "b", "c", "d", "e"].map(id => ({ id })),
     retainedRows,
@@ -56,8 +57,8 @@ test("tool labels reuse immutable parts but refresh after stream replacement or 
 });
 
 test("accessible full history includes every message", () => {
-  const expression = find(node => ts.isVariableDeclaration(node) && node.name.getText(file) === "rangeExtractor").initializer;
-  const extract = evaluate(`return ${expression.getText(file)}`, {
+  const expression = find(node => ts.isVariableDeclaration(node) && node.name.getText(transcriptFile) === "rangeExtractor", transcriptFile).initializer;
+  const extract = evaluate(`return ${expression.getText(transcriptFile)}`, {
     useCallback: callback => callback,
     visibleMessages: ["a", "b", "c"].map(id => ({ id })),
     retainedRows: { current: new Set() }, fullHistory: true, defaultRangeExtractor,
@@ -98,14 +99,14 @@ test("viewport and footer resizing preserve bottom pin without moving a reader",
 
 test("mounting a different conversation resets both bottom-pin representations", () => {
   const expression = find(node => ts.isVariableDeclaration(node) && node.name.getText(file) === "pinTranscriptToBottom").initializer;
-  const effect = find(node => ts.isCallExpression(node) && node.expression.getText(file) === "useLayoutEffect" && node.getText(file).includes("onPinToBottom()")).arguments[0];
+  const effect = find(node => ts.isCallExpression(node) && node.expression.getText(transcriptFile) === "useLayoutEffect" && node.getText(transcriptFile).includes("onPinToBottom()"), transcriptFile).arguments[0];
   const stickToBottom = { current: false }, scrollToEndRef = { current: null };
   let atBottom = false, scrolls = 0;
   const pin = evaluate(`return ${expression.getText(file)}`, {
     useCallback: callback => callback, stickToBottom, scrollToEndRef,
     setTranscriptAtBottom: value => { atBottom = value; },
   });
-  const mount = evaluate(`return ${effect.getText(file)}`, {
+  const mount = evaluate(`return ${effect.getText(transcriptFile)}`, {
     virtualizer: { scrollToEnd: () => { scrolls++; } }, scrollToEndRef, onPinToBottom: pin,
     scrollRef: { current: null }, rememberedScroll: undefined, scrollMemoryKey: null, stickToBottom,
   });
@@ -118,17 +119,17 @@ test("mounting a different conversation resets both bottom-pin representations",
 });
 
 function measurementLifecycle({ messages, sizes, widths, retained = [], cache = new Map(), scope = "workspace-a" }) {
-  const effect = find(node => ts.isCallExpression(node) && node.expression.getText(file) === "useLayoutEffect"
-    && node.getText(file).includes("transcriptRowSizes.set")).arguments[0];
-  const mount = evaluate(`return ${effect.getText(file)}`, {
+  const effect = find(node => ts.isCallExpression(node) && node.expression.getText(transcriptFile) === "useLayoutEffect"
+    && node.getText(transcriptFile).includes("transcriptRowSizes.set"), transcriptFile).arguments[0];
+  const mount = evaluate(`return ${effect.getText(transcriptFile)}`, {
     latestMessages: { current: messages }, virtualizer: { itemSizeCache: sizes },
     measuredWidths: { current: widths }, retainedRows: { current: new Set(retained) },
     transcriptRowSizes: cache, measurementScope: scope, TRANSCRIPT_ROW_SIZES_LIMIT: 5000,
   });
   mount()();
-  const declaration = find(node => ts.isVariableDeclaration(node) && node.name.getText(file) === "[initialMeasurementsCache]");
+  const declaration = find(node => ts.isVariableDeclaration(node) && node.name.getText(transcriptFile) === "[initialMeasurementsCache]", transcriptFile);
   const seed = (width = 840, measurementScope = scope, visibleMessages = messages) => evaluate(
-    `return (${declaration.initializer.arguments[0].getText(file)})();`, {
+    `return (${declaration.initializer.arguments[0].getText(transcriptFile)})();`, {
       visibleMessages, transcriptRowSizes: cache, measurementScope, scrollRef: { current: { offsetWidth: width } },
     });
   return { cache, seed };
@@ -164,11 +165,11 @@ test("measurement cache evicts oldest dimensions at its fixed limit", () => {
 });
 
 test("entry-less cached measurements do not adopt the width of an unmeasured resize", () => {
-  const options = find(node => ts.isCallExpression(node) && node.expression.getText(file) === "useVirtualizer"
-    && node.getText(file).includes("initialMeasurementsCache")).arguments[0];
-  const measure = options.properties.find(property => property.name?.getText(file) === "measureElement").initializer;
+  const options = find(node => ts.isCallExpression(node) && node.expression.getText(transcriptFile) === "useVirtualizer"
+    && node.getText(transcriptFile).includes("initialMeasurementsCache"), transcriptFile).arguments[0];
+  const measure = options.properties.find(property => property.name?.getText(transcriptFile) === "measureElement").initializer;
   const measuredWidths = { current: new Map([["answer", 840]]) };
-  const callback = evaluate(`return ${measure.getText(file)}`, {
+  const callback = evaluate(`return ${measure.getText(transcriptFile)}`, {
     measuredWidths, measureVirtualElement: () => 100,
   });
   const element = { getAttribute: () => "answer" };
@@ -180,12 +181,12 @@ test("entry-less cached measurements do not adopt the width of an unmeasured res
 });
 
 test("returning from an expert restores reading instead of forcing the main transcript to its tail", () => {
-  const effect = find(node => ts.isCallExpression(node) && node.expression.getText(file) === "useLayoutEffect" && node.getText(file).includes("onPinToBottom()")).arguments[0];
+  const effect = find(node => ts.isCallExpression(node) && node.expression.getText(transcriptFile) === "useLayoutEffect" && node.getText(transcriptFile).includes("onPinToBottom()"), transcriptFile).arguments[0];
   let listener, restored, pins = 0, remembered;
   const element = { scrollTop: 1350, scrollHeight: 5000, clientHeight: 600, offsetWidth: 800,
     addEventListener: (name, callback) => { listener = callback; }, removeEventListener: () => {} };
   const stickToBottom = { current: true };
-  const mount = evaluate(`return ${effect.getText(file)}`, {
+  const mount = evaluate(`return ${effect.getText(transcriptFile)}`, {
     virtualizer: { scrollToEnd() {}, scrollToOffset: (offset) => { restored = offset; } },
     scrollRef: { current: element }, scrollToEndRef: { current: null }, stickToBottom,
     onPinToBottom: () => { pins++; },
@@ -213,7 +214,7 @@ test("research conversations state who is answering above each reply", () => {
   assert.match(html, />研究负责人</);
   // 主线程按研究状态署名，逐条消息把 speaker 传给助手回复；普通对话不传，保持匿名。
   find(node => ts.isJsxAttribute(node) && node.name.getText(file) === "speaker" && node.initializer?.getText(file).includes("conversationStudy"));
-  find(node => ts.isJsxAttribute(node) && node.name.getText(file) === "speaker" && node.initializer?.getText(file) === "{speaker}");
+  find(node => ts.isJsxAttribute(node) && node.name.getText(transcriptFile) === "speaker" && node.initializer?.getText(transcriptFile) === "{speaker}", transcriptFile);
 });
 
 test("any upward user scroll unpins from bottom while virtualizer adjustments preserve pin", () => {

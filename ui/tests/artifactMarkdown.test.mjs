@@ -13,7 +13,7 @@ import { rehypeNetworkImages, resolveMarkdownTarget } from "../src/markdownTarge
 import { normalizeMarkdownForRendering } from "../src/markdownNormalization.ts";
 
 const source = ts.createSourceFile("ArtifactsTab.tsx", readFileSync(new URL("../src/components/ArtifactsTab.tsx", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-const api = ts.createSourceFile("api.ts", readFileSync(new URL("../src/api.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
+const api = ts.createSourceFile("files.ts", readFileSync(new URL("../src/api/files.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
 let artifactUrl;
 function findUrl(node) {
   if (ts.isVariableDeclaration(node) && node.name.getText(api) === "artifactUrl") artifactUrl = node.initializer.getText(api);

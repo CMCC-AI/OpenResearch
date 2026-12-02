@@ -735,3 +735,49 @@ pub(super) async fn session_worktree(Path(id): Path<String>) -> ApiResult {
     })
     .await
 }
+
+/// The Run entity the API serves: StoredRun with `backend_json` parsed into an
+/// object and cancellation intent exposed for pending UI state.
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ApiRun {
+    id: String,
+    experiment_id: String,
+    project_id: String,
+    status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    backend: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    command: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    commit_sha: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    result_markdown: Option<String>,
+    created_at: i64,
+    updated_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ended_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exit_code: Option<i64>,
+    cancel_requested: bool,
+}
+
+impl From<&StoredRun> for ApiRun {
+    fn from(run: &StoredRun) -> Self {
+        Self {
+            id: run.id.clone(),
+            experiment_id: run.experiment_id.clone(),
+            project_id: run.project_id.clone(),
+            status: run.status.clone(),
+            backend: serde_json::from_str(&run.backend_json).ok(),
+            command: Some(run.command.clone()).filter(|c| !c.is_empty()),
+            commit_sha: run.commit_sha.clone(),
+            result_markdown: run.result_markdown.clone(),
+            created_at: run.created_at,
+            updated_at: run.updated_at,
+            ended_at: run.ended_at,
+            exit_code: run.exit_code,
+            cancel_requested: run.cancel_requested,
+        }
+    }
+}

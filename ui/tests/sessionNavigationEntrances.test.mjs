@@ -10,7 +10,7 @@ const compile=(expression,root,dependencies)=>{
   const exports={};new Function("exports",...Object.keys(dependencies),code)(exports,...Object.values(dependencies));return exports.action;
 };
 test("the actual sidebar SessionRow dispatches both same-project and cross-project clicks through workspace restoration",()=>{
-  const root=source("components/ChatPanel.tsx");
+  const root=source("components/chat/ChatRail.tsx");
   const attribute=find(root,node=>ts.isJsxAttribute(node)&&node.name.getText(root)==="onOpen"&&node.initializer?.getText(root).includes("markDemoSessionRead"));
   for(const target of ["current","other"]){
     const calls=[],direct=[];

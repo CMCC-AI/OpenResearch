@@ -1,94 +1,6 @@
-import { appBasePath } from "../appBasePath";
-import { useOptionalAuthSession } from "../product/AuthSession";
-import { pendingJournal, pendingOwner, pendingScope, pendingKey, rescopePendingSignature, recoveredSettings, PendingConflictError, beginPendingFlight, hasPendingFlight, subscribePendingFlights, samePendingComposer, type PendingSubmission } from "../pendingSubmissions";
-import { reconcileSubmission } from "../chatSubmission";
-import { isChatLayoutPending } from "../chatLayout";
-import { ChatLoadingShell } from "./ChatLoadingShell";
-import { pendingMaterials, droppedMaterials, prepareMaterialAttachments, validateMaterialFiles } from "../materialUploads";
-import { useReadOnlyWorkspace } from "./ReadOnlyWorkspace";
-import { ResearchPauseControl } from "./ResearchPauseControl";
-import { createClientTurnId } from "../clientTurnId";
-import { QuickChatGroupControls, SessionFilterMenu, SessionRow, TitleReveal, TITLE_REVEAL_CLEAR_MS, useCollapsedSidebarGroups, type SessionFilter } from "./NativeSidebarRows";
-import { ResearchNavigationMore } from "./ResearchNavigation";
-import { ProductSidebar } from "../product/ProductNav";
-import { isDemoProjectId, withAutoReviewer } from "../api";
-import { WorkModeSwitch, type WorkMode } from "./WorkModeSwitch";
-import { getResearchStudy } from "../api";
-import { researchModes } from "../research";
-import { researchConversationStatus } from "../researchConversationStatus";
-import { ResearchConversationStatus } from "./ResearchConversationStatus";
-import { ResearchConversation } from "./ResearchConversation";
-import { McpProposalCards } from "./McpProposalCards";
-import { ChatWorkflowChooser } from "../workflow/ChatWorkflowChooser";
-import { composerDraftEvent, takeComposerHandoff } from "../workflow/conversation";
-import { takePendingWorkflowUse } from "../workflow/pendingUse";
-import { expertSessionContext, isSidebarSession, mainSessionId } from "../researchSessions";
-import { ExpertConversationHeader } from "./ExpertConversationHeader";
-import { readTranscriptScroll, rememberTranscriptScroll } from "../transcriptScrollMemory";
-import { ProjectInfoCard } from "./ProjectInfoCard";
-import { fitSidebarRows, sidebarRowHeight, sidebarClasses, type SidebarRow } from "../sidebarLayout";
-import { useVirtualizer, defaultRangeExtractor, elementScroll, measureElement as measureVirtualElement, type Range as VirtualRange } from "@tanstack/react-virtual";
-import { markLiveUpdate } from "../queries/live";
-import { removeSession as removeCachedSession } from "../queries/invalidation";
-import { deleteSessionEndingResearch, researchBlocksSessionDelete } from "../deleteSession";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { CancelledError } from "@tanstack/react-query";
 import {
-  isCurrentScope,
-  setScopedQueryData,
-  deletedSessionIds,
-  queryClient,
-  workspaceKey,
-  getWorkspaceGeneration,
-  getWorkspaceIdentity,
-} from "../queries/client";
-import { LOCAL_PREFIX } from "../queries/chatState";
-import { CancelledError, useInfiniteQuery, useMutation, useQueries, useQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
-import { useChatState } from "../queries/chatStore";
-
-import {
-  getHarnessesQuery,
-  getHarnessSetupCommandsQuery,
-  getSkillsQuery,
-} from "../queries/settings";
-import { listChatSessionsQuery, getChatMessagesQuery, listNativeChatsQuery, readSidebarChatPage } from "../queries/chat";
-import { getUiStateQuery, listProjectsQuery, listProjectActivityQuery } from "../queries/projects";
-import { getCodeTreeQuery } from "../queries/files";
-import {
-  fileMentionContext,
-  insertFileMention,
-  matchFileMentions,
-  mentionCandidates,
-  type FileMentionMatch,
-} from "../fileMentions";
-import { m } from "../paraglide/messages.js";
-import { autoDir, ltr } from "../i18n";
-import { useLocale } from "../locale";
-import {
-  ArrowDown,
-  Clock,
-  CornerDownLeft,
-  FileText,
-  FlaskConical,
-  FolderPlus,
-  HelpCircle,
-  Goal,
-  Lightbulb,
-  MessageSquareQuote,
-  MessagesSquare,
-  MoreHorizontal,
-  PanelLeft,
-  FileUp,
-  FolderUp,
-  Square,
-  SquareTerminal,
-  ToggleRight,
-  TriangleAlert,
-  Trash2,
-  Users,
-  X,
-} from "lucide-react";
-import {
-  memo,
   useCallback,
   useEffect,
   useId,
@@ -98,148 +10,127 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
 } from "react";
+import { ArrowDown, MessageSquareQuote, MoreHorizontal, PanelLeft } from "lucide-react";
+import { appBasePath } from "../appBasePath";
 import {
-  type SidebarChatCursor,
-  cancelQueuedMessage,
-  createChatSession,
-  openSideChat,
-  getChatSession,
-  deleteChatSession,
-  DEMO_FIGURE_SESSION_ID,
-  DEMO_LITERATURE_SESSION_ID,
   captureUiEvent,
-  DEMO_EXPERIMENT_LABELS,
+  createChatSession,
   DEMO_PROJECT_ID,
   DEMO_RUN_EXPERIMENT_PROMPT,
   DEMO_SEEDED_LEAF_IDS,
-  QUICK_CHAT_PROJECT_ID,
-  QUICK_CHAT_PROJECT_NAME,
-  isQuickChatProject,
-  forkChatTurn,
-  harnessModelLabel,
-  interruptChat,
-  reasoningFor,
-  recoverChatTurn,
+  getChatSession,
+  getResearchStudy,
+  openSideChat,
   reconcileReasoning,
   reconcileServiceTier,
-  renameChatSession,
-  retryQueuedMessage,
   respondChat,
-  selectChatBranch,
-  compactChatSession,
-  runShellCommand,
   sendChatMessage,
+  setChatSessionAutonomy,
   getChatSubmission,
   HttpResponseError,
-  setChatSessionArchived,
-  setChatSessionAutonomy,
-  setChatSessionPermissionMode,
-  importNativeChat,
-  setChatSessionGoal,
-  setChatSessionPlanMode,
-  type FirstActionSurface,
+  type Autonomy,
   type ChatImageAttachment,
   type ChatMessage,
-  type Autonomy,
   type ChatSession,
+  type FirstActionSurface,
   type Harness,
-  type Project,
   type PromptAnswer,
-  type RuntimeInfo,
-  type NativeChat,
-  type SkillInfo,
 } from "../api";
-import { getLocale } from "../paraglide/runtime.js";
-import { activePath, forkPositions } from "../transcriptTree";
+import { bashCommand } from "../bashCommand";
+import { isChatLayoutPending } from "../chatLayout";
 import {
   pendingPlanForTurn,
-  unreadAfterBusyChange,
-  isTurnStatusPart,
   pendingQuestionId,
   promptPartsById,
   streamTailIsText,
   streamTailTool,
-  lastResponseText,
-  transcriptFileName,
-  transcriptMarkdown,
+  unreadAfterBusyChange,
 } from "../chatRendering";
-import { onChatEvent } from "../events";
+import { reconcileSubmission } from "../chatSubmission";
+import { createClientTurnId } from "../clientTurnId";
 import {
-  queuedRetryLabel,
-  recoveryTurnOptions,
-} from "../chatRecovery";
-import {
-  composerStashContent,
-  getComposerStashStore,
-  getResearchSubmissionStore,
-  EMPTY_COMPOSER_STASH,
-  type ComposerAnnotation,
-  type ComposerAttachment,
-} from "../composerStash";
-import { LitSourcesList } from "./LitSourcesPicker";
-import { ChatImageScope } from "./Md";
-import { PlanStrip } from "./PlanStrip";
-import { harnessSetupPath } from "../harnessSetupPath";
-import type { SettingsTab } from "./SettingsPage";
-import { SkillMenu } from "./SkillMenu";
-import { FileMentionMenu } from "./FileMentionMenu";
-import { ComposerSkillChips, skillMarginSpaces } from "./SkillChips";
-import { WorkspaceConnection } from "./WorkspaceConnection";
-import {
-  defaultSelection,
-  ModelPicker,
-  usePopover,
-  type ModelSelection,
-} from "./ModelPicker";
-import { ContextMeter } from "./ContextMeter";
-import { ModelQuotaCard } from "./ModelQuotaCard";
-import { renderNote } from "./agentNote";
-import {
-  canonicalSkillName,
-  commandMatchesQuery,
-  commandsForHarness,
   effectiveCommandPlanMode,
-  insertSlashCommand,
-  isComposerCommand,
   parseComposerCommand,
-  removeSlashCommand,
   resolveComposerCommand,
   slashCommandContext,
   takesArgument,
-  type ComposerCommandName,
-  type SlashCommandContext,
 } from "../composerCommands";
-import { ResumeDialog } from "./ResumeDialog";
-import { bashCommand, withoutBashPrefix } from "../bashCommand";
-import { loadReadDemoSessions, markDemoSessionRead } from "../demoSessionState";
-import { type TabOpenIntent } from "../tabPreview";
-import { Button, dismissAlert, IconButton, LoadingRow, showAlert, Spinner, Tooltip } from "./ui";
-import { PaperTitle } from "./PaperTitle";
-
+import { activePath } from "../transcriptTree";
+import {
+  composerStashContent,
+  EMPTY_COMPOSER_STASH,
+  getComposerStashStore,
+  getResearchSubmissionStore,
+  type ComposerAnnotation,
+  type ComposerAttachment,
+} from "../composerStash";
+import { ltr } from "../i18n";
+import { droppedMaterials } from "../materialUploads";
+import { m } from "../paraglide/messages.js";
+import {
+  beginPendingFlight,
+  hasPendingFlight,
+  pendingJournal,
+  pendingKey,
+  pendingOwner,
+  pendingScope,
+  recoveredSettings,
+  rescopePendingSignature,
+  samePendingComposer,
+  subscribePendingFlights,
+  PendingConflictError,
+  type PendingSubmission,
+} from "../pendingSubmissions";
+import { useOptionalAuthSession } from "../product/AuthSession";
+import { getChatMessagesQuery, listChatSessionsQuery } from "../queries/chat";
+import { useChatState } from "../queries/chatStore";
+import {
+  deletedSessionIds,
+  getWorkspaceGeneration,
+  getWorkspaceIdentity,
+  isCurrentScope,
+  queryClient,
+  setScopedQueryData,
+  workspaceKey,
+} from "../queries/client";
+import { markLiveUpdate } from "../queries/live";
+import { getHarnessesQuery } from "../queries/settings";
+import { getUiStateQuery } from "../queries/projects";
+import { researchModes } from "../research";
+import { researchConversationStatus } from "../researchConversationStatus";
+import { expertSessionContext, mainSessionId } from "../researchSessions";
+import { composerDraftEvent, takeComposerHandoff } from "../workflow/conversation";
+import { takePendingWorkflowUse } from "../workflow/pendingUse";
+import { ChatLoadingShell } from "./ChatLoadingShell";
+import { ChatImageScope } from "./Md";
+import { McpProposalCards } from "./McpProposalCards";
+import { defaultSelection, usePopover, type ModelSelection } from "./ModelPicker";
+import { ModelQuotaCard } from "./ModelQuotaCard";
+import { type SessionFilter } from "./NativeSidebarRows";
+import { PlanStrip } from "./PlanStrip";
+import { useReadOnlyWorkspace } from "./ReadOnlyWorkspace";
+import { ResearchConversation } from "./ResearchConversation";
+import { ComposerSkillChips } from "./SkillChips";
+import { Button, IconButton, LoadingRow, showAlert, Spinner } from "./ui";
+import { type WorkMode } from "./WorkModeSwitch";
 import {
   CHAT_ANNOTATION_HIGHLIGHT_NAME,
-  ComposerAnnotations,
   SIDE_CHAT_ANNOTATION_HIGHLIGHT_NAME,
   useAnnotationHighlights,
   useTranscriptSelection,
   type SelectionAction,
 } from "./chat/annotations";
-import {
-  type OpenSubagent,
-  type OpenTranscriptFile,
-  type OpenTranscriptTarget,
-} from "./chat/toolActivity";
-import {
-  copyToClipboard,
-  downloadMarkdown,
-  firstPendingPermission,
-  Message,
-  messageHasVisibleContent,
-  renderParts,
-  startsTurn,
-  useTranscriptAnnouncement,
-} from "./chat/MessageParts";
+import { ChatHeader, ChatPaneFallback } from "./chat/ChatHeader";
+import { ChatRail } from "./chat/ChatRail";
+import { ComposerActionBar } from "./chat/ComposerActionBar";
+import { ComposerBoxBanners, DemoComposerHint } from "./chat/ComposerBanners";
+import { firstPendingPermission, renderParts } from "./chat/MessageParts";
 import { DockedPromptsContext, PromptCard } from "./chat/PromptCard";
+import { QueuedMessagesBar } from "./chat/QueuedMessagesBar";
+import { Transcript } from "./chat/Transcript";
+import { type ChatPanelProps } from "./chat/types";
+import { useChatComposerControls } from "./chat/useChatComposerControls";
+import { useChatSessionOps } from "./chat/useChatSessionOps";
 
 export { DockedPromptsContext, PromptCard } from "./chat/PromptCard";
 export {
@@ -249,303 +140,19 @@ export {
   startsTurn,
   SubagentTranscript,
 } from "./chat/MessageParts";
-
-// --- chat state --------------------------------------------------------------
+export { Transcript } from "./chat/Transcript";
+export type { ChatPanelProps } from "./chat/types";
 
 const NO_MESSAGES: ChatMessage[] = [];
 const EMPTY_SESSIONS: ChatSession[] = [];
 const EMPTY_RECOVERY_OVERRIDES = {};
-
-/** Memoized transcript: composer keystrokes re-render ChatPanel (draft state
- * lives there), and this boundary keeps them from re-allocating N Message
- * elements and running N memo comparisons. Every prop passed here must stay
- * referentially stable across keystrokes (memoized/useCallback, never inline)
- * or the boundary silently breaks — with that held, typing costs one shallow
- * compare instead of O(messages) work. */
-// Only dimensions survive a chat remount, never message bodies or DOM nodes.
-const transcriptRowSizes = new Map<string, { size: number; width: number; scope: string; completedAt: ChatMessage["completedAt"] }>();
-const TRANSCRIPT_ROW_SIZES_LIMIT = 5_000;
-
-export const Transcript = memo(function Transcript({
-  messages,
-  speaker,
-  sessionKey,
-  scrollRef,
-  scrollToEndRef,
-  stickToBottom,
-  programmaticScroll,
-  onPinToBottom,
-  allMessages,
-  canFork,
-  onFork,
-  onSelectFork,
-  busy,
-  onOpenFile,
-  onOpenRun,
-  onOpenSpawnedSession,
-  runExperimentName,
-  onOpenExperiment,
-  experimentName,
-  onRespond,
-  onOpenPlan,
-  onOpenSubagent,
-  recoveringTurnId,
-  onRecover,
-  skills,
-}: {
-  /** The branch on screen, oldest first. */
-  messages: ChatMessage[];
-  /** 研究/工作流会话里助手回复的发言人；为空时保持普通匿名对话。 */
-  speaker?: string | null;
-  sessionKey?: string;
-  scrollRef: React.RefObject<HTMLDivElement | null>;
-  scrollToEndRef: React.RefObject<(() => void) | null>;
-  stickToBottom: React.RefObject<boolean>;
-  /** Where the virtualizer last scrolled, so the bottom pin follows only other scrolls. */
-  programmaticScroll?: React.RefObject<number | null>;
-  onPinToBottom: () => void;
-  /** Every branch, for counting the forks of each turn. */
-  allMessages: ChatMessage[];
-  /** False greys out the edit control (busy turn, harness not ready). */
-  canFork: boolean;
-  onFork: (messageId: string, text: string) => void;
-  onSelectFork: (leafId: string) => void;
-  busy: boolean;
-  onOpenFile?: OpenTranscriptFile;
-  onOpenRun?: OpenTranscriptTarget;
-  onOpenSpawnedSession?: (sessionId: string) => void;
-  runExperimentName?: (runId: string) => string;
-  onOpenExperiment?: OpenTranscriptTarget;
-  experimentName?: (experimentId: string) => string;
-  onRespond?: (answer: PromptAnswer) => void;
-  onOpenPlan?: (plan: string, promptId: string, intent: TabOpenIntent) => void;
-  onOpenSubagent?: OpenSubagent;
-  recoveringTurnId?: string | null;
-  onRecover?: (turnId: string, action: "retry" | "continue") => void;
-  skills?: SkillInfo[];
-}) {
-  useLocale();
-  const activePermissionId = firstPendingPermission(messages)?.id ?? null;
-  const visibleMessages = useMemo(
-    () => messages.filter((message) => messageHasVisibleContent(message, activePermissionId)),
-    [messages, activePermissionId],
-  );
-  // forkPositions indexes only non-local ids, so a local bearer would page as 0/1.
-  const positions = useMemo(() => {
-    const bearers = visibleMessages.filter(
-      (m) => m.role === "user" && !m.id.startsWith(LOCAL_PREFIX),
-    );
-    return forkPositions(allMessages, messages, bearers, (id) => id.startsWith(LOCAL_PREFIX));
-  }, [messages, visibleMessages, allMessages]);
-  // ponytail: interacted rows stay mounted for this visit; lift row state if retention becomes costly.
-  const retainedRows = useRef(new Set<string>());
-  const latestMessages = useRef(visibleMessages);
-  latestMessages.current = visibleMessages;
-  const measurementScope = JSON.stringify([workspaceKey("transcript")[1], getLocale()]);
-  const scrollMemoryKey = sessionKey ? JSON.stringify([measurementScope, sessionKey]) : null;
-  const [rememberedScroll] = useState(() => scrollMemoryKey ? readTranscriptScroll(scrollMemoryKey) : undefined);
-  const [fullHistory, setFullHistory] = useState(false);
-  const getItemKey = useCallback((index: number) => visibleMessages[index].id, [visibleMessages]);
-  const rangeExtractor = useCallback((range: VirtualRange) => {
-    if (fullHistory) return visibleMessages.map((_, index) => index);
-    const indexes = new Set(defaultRangeExtractor(range));
-    visibleMessages.forEach((message, index) => {
-      if (retainedRows.current.has(message.id)) indexes.add(index);
-    });
-    return [...indexes].sort((a, b) => a - b);
-  }, [visibleMessages, fullHistory]);
-  // Real measurements also seed anchoring; estimates alone do not mark rows measured.
-  const [initialMeasurementsCache] = useState(() => visibleMessages.flatMap((message, index) => {
-    const remembered = transcriptRowSizes.get(message.id);
-    if (!remembered || remembered.scope !== measurementScope || remembered.width !== (scrollRef.current?.offsetWidth ?? rememberedScroll?.width)
-      || remembered.completedAt !== message.completedAt || (message.role === "assistant" && message.completedAt == null)) return [];
-    const { size } = remembered;
-    return [{ key: message.id, index, start: 0, end: size, size, lane: 0 }];
-  }));
-  const measuredWidths = useRef(new Map<string, number>());
-  const virtualizer = useVirtualizer({
-    count: visibleMessages.length,
-    getScrollElement: () => scrollRef.current,
-    getItemKey,
-    estimateSize: () => 400,
-    initialMeasurementsCache,
-    measureElement: (element, entry, instance) => {
-      const id = element.getAttribute("data-message-id");
-      // Entry-less calls can reuse a cached height. Preserve its actual measuring width.
-      if (id && (entry || !instance.itemSizeCache.has(id))) measuredWidths.current.set(id, instance.scrollElement?.offsetWidth ?? 0);
-      return measureVirtualElement(element, entry, instance);
-    },
-    overscan: 4,
-    initialRect: { width: scrollRef.current?.clientWidth ?? 0, height: scrollRef.current?.clientHeight ?? 0 },
-    initialOffset: () => {
-      if (rememberedScroll && !rememberedScroll.atBottom) return rememberedScroll.offset;
-      const measured = initialMeasurementsCache.reduce((sum, item) => sum + item.size, 0);
-      return Math.max(0, measured + (visibleMessages.length - initialMeasurementsCache.length) * 400 - (scrollRef.current?.clientHeight ?? 0));
-    },
-    anchorTo: stickToBottom.current ? "end" : "start",
-    followOnAppend: true,
-    scrollEndThreshold: 60,
-    rangeExtractor,
-    scrollToFn: (offset, options, instance) => {
-      // virtual-core passes size corrections with the last scroll event's offset; apply them to the live scrollTop so a scroll since isn't undone.
-      const element = instance.scrollElement;
-      const target = options.adjustments === undefined ? offset : (element?.scrollTop ?? offset) + options.adjustments;
-      // A write that leaves scrollTop in place fires no scroll event, and a stale record would claim the user's next one.
-      const landing = element ? Math.max(0, Math.min(target, element.scrollHeight - element.clientHeight)) : target;
-      if (programmaticScroll) programmaticScroll.current = element && Math.abs(landing - element.scrollTop) < 0.5 ? null : landing;
-      elementScroll(target, { behavior: options.behavior }, instance);
-    },
-  });
-  useLayoutEffect(() => {
-    const scroll = () => {
-      virtualizer.scrollToEnd();
-      // Expert activity and confirmation cards follow the virtual message list.
-      const element = scrollRef.current;
-      if (element) element.scrollTop = element.scrollHeight;
-    };
-    scrollToEndRef.current = scroll;
-    const element = scrollRef.current;
-    let position = rememberedScroll ?? { offset: element?.scrollTop ?? 0, atBottom: true, width: element?.offsetWidth };
-    if (rememberedScroll && !rememberedScroll.atBottom) {
-      stickToBottom.current = false;
-      virtualizer.scrollToOffset(rememberedScroll.offset);
-    } else onPinToBottom();
-    const remember = () => {
-      if (element) position = { offset: element.scrollTop, atBottom: element.scrollHeight - element.scrollTop - element.clientHeight < 60, width: element.offsetWidth };
-    };
-    element?.addEventListener("scroll", remember);
-    return () => {
-      element?.removeEventListener("scroll", remember);
-      if (scrollMemoryKey) rememberTranscriptScroll(scrollMemoryKey, position);
-      scrollToEndRef.current = null;
-    };
-  }, [virtualizer, scrollToEndRef, onPinToBottom, scrollRef, stickToBottom, rememberedScroll, scrollMemoryKey]);
-  useLayoutEffect(() => () => {
-    const currentMessages = new Map(latestMessages.current.map(message => [message.id, message]));
-    for (const [key, size] of virtualizer.itemSizeCache) {
-      const id = String(key);
-      const previous = transcriptRowSizes.get(id);
-      const width = measuredWidths.current.get(id) ?? (previous?.scope === measurementScope ? previous.width : undefined);
-      const message = currentMessages.get(id);
-      transcriptRowSizes.delete(id);
-      // Disclosure state resets on remount; a streaming tail can change while away.
-      if (message && !retainedRows.current.has(id) && width && (message.role === "user" || message.completedAt != null)) {
-        transcriptRowSizes.set(id, { size, width, scope: measurementScope, completedAt: message.completedAt });
-      }
-    }
-    for (const id of transcriptRowSizes.keys()) {
-      if (transcriptRowSizes.size <= TRANSCRIPT_ROW_SIZES_LIMIT) break;
-      transcriptRowSizes.delete(id);
-    }
-  }, [virtualizer, measurementScope]);
-  useEffect(() => {
-    const retainSelection = () => {
-      const selection = window.getSelection();
-      if (!selection || selection.isCollapsed || !selection.rangeCount) return;
-      const range = selection.getRangeAt(0);
-      for (const row of scrollRef.current?.querySelectorAll<HTMLElement>("[data-message-id]") ?? []) {
-        if (range.intersectsNode(row) && row.dataset.messageId) retainedRows.current.add(row.dataset.messageId);
-      }
-    };
-    document.addEventListener("selectionchange", retainSelection);
-    return () => document.removeEventListener("selectionchange", retainSelection);
-  }, [scrollRef]);
-  const activeMessage = visibleMessages.at(-1);
-  // A later agent turn takes a failed turn's place; shell exchanges and local send errors start none.
-  let latestTurnRow = visibleMessages.length - 1;
-  while (latestTurnRow > 0 && !startsTurn(visibleMessages[latestTurnRow])) latestTurnRow--;
-  const transcriptAnnouncement = useTranscriptAnnouncement(messages);
-  const pendingTailTool = busy ? streamTailTool(messages) : null;
-  return (
-    <>
-      <span className="sr-only" role="status" aria-live="polite">
-        <span key={transcriptAnnouncement.sequence}>{transcriptAnnouncement.text}</span>
-      </span>
-      <button type="button" className="sr-only focus:not-sr-only" aria-pressed={fullHistory} onClick={() => setFullHistory((value) => !value)}>
-        {m.chat_show_full_conversation()}
-      </button>
-      <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
-      {virtualizer.getVirtualItems().map((item) => {
-        const m = visibleMessages[item.index];
-        const turnStatus = m.parts.find(isTurnStatusPart);
-        const turnId = turnStatus?.state?.input?.turnId;
-        // A session owns one turn slot, so one recovery disables every status
-        // card until its durable admission resolves.
-        const recoveryDisabled = turnStatus ? busy || recoveringTurnId !== null : false;
-        const latest = item.index === latestTurnRow;
-        return (
-          <div
-            key={m.id}
-            data-index={item.index}
-            data-message-id={m.id}
-            ref={virtualizer.measureElement}
-            className="absolute left-0 w-full pb-4"
-            style={{ top: item.start }}
-            onClickCapture={(event) => {
-              if (!(event.target instanceof Element) || !event.target.closest("[data-work-toggle]")) return;
-              stickToBottom.current = false;
-              virtualizer.setOptions({ ...virtualizer.options, anchorTo: "start" });
-            }}
-            onPointerDownCapture={() => retainedRows.current.add(m.id)}
-            onFocusCapture={() => retainedRows.current.add(m.id)}
-          >
-          <Message
-            message={m}
-            speaker={speaker}
-            forkCount={positions.get(m.id)?.count}
-            forkIndex={positions.get(m.id)?.index}
-            forkPrevId={positions.get(m.id)?.prevId}
-            forkNextId={positions.get(m.id)?.nextId}
-            forkDisabled={!canFork}
-            branchDisabled={busy}
-            onFork={onFork}
-            onSelectFork={onSelectFork}
-            activePermissionId={activePermissionId}
-            pendingTailToolId={pendingTailTool?.messageId === m.id ? pendingTailTool.toolId : null}
-            onOpenFile={onOpenFile}
-            onOpenRun={onOpenRun}
-            onOpenSpawnedSession={onOpenSpawnedSession}
-            runExperimentName={runExperimentName}
-            onOpenExperiment={onOpenExperiment}
-            experimentName={experimentName}
-            onRespond={onRespond}
-            onOpenPlan={onOpenPlan}
-            onOpenSubagent={onOpenSubagent}
-            busy={recoveryDisabled}
-            recoveringTurnId={turnId === recoveringTurnId ? recoveringTurnId : null}
-            onRecover={latest ? onRecover : undefined}
-            skills={skills}
-            predictTextTail={busy && m === activeMessage && m.role === "assistant"}
-          />
-          </div>
-        );
-      })}
-      </div>
-    </>
-  );
-});
-
-// --- session rail ------------------------------------------------------------
-
-
-
-/** Whether the rail's current filter shows a session in this archived state. */
-const matchesFilter = (filter: SessionFilter, archived: boolean) =>
-  filter === "all" ? true : filter === "archived" ? archived : !archived;
-
-/** Whether an event target sits inside the side-chat pane. */
-function inSideChat(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest("[data-side-chat]") !== null;
-}
-
-/** Menu label + rail section heading per filter — "Recents" for the default view. */
-// --- panel -------------------------------------------------------------------
+const EMPTY_HARNESSES: Harness[] = [];
 
 /** Reconcile the settings attached to a selected model without treating the
  * catalog as an allowlist. The picker deliberately accepts free-form ids, so
- * replacing an unlisted id with the catalog's first entry changes both what
- * the composer displays and what the next request sends. Invalid ids should
- * reach the CLI and surface its real error instead. */
+ * a user preference must never be overwritten with `defaultModel` just because
+ * the provider hasn't surfaced that id; only its service tier and reasoning
+ * variant are clamped to what the active harness/model accepts. */
 export function deriveComposerSelection(
   rawSelection: ModelSelection | null,
   activeHarness: Harness | undefined,
@@ -596,168 +203,16 @@ export function ChatPanel({
   onOpenSideChat,
   onRunSetup,
   children,
-}: {
-  projectId: string;
-  projectName: string;
-  contentLoading?: boolean;
-  contentError?: string | null;
-  onRetryContent?: () => void;
-  /** Brand and project creation controls at the top of the rail. */
-  onCollapseRail?: () => void;
-  /** Whether the agents rail is showing (collapsed via its own header icon). */
-  railOpen: boolean;
-  /** Shared sidebar width persisted across product pages and workspaces. */
-  railWidth?: number;
-  /** Reopen the rail (from the chat header's sidebar icon). */
-  onShowRail: () => void;
-  onNewProject?: () => void;
-  /** Run a harness setup command (`path` is its setup route) in the right panel's terminal tab. */
-  onRunSetup?: (command: string, path: string) => void;
-  /** Settings sections replace chat; Artifacts remains a right-panel tool. */
-  mainView: "chat" | "skills" | "workflows" | SettingsTab;
-  onSelectMainView: (view: "chat" | "skills" | "workflows" | SettingsTab) => void;
-  /** Open a project file in the right pane (chat tool rows are clickable).
-   * `sessionId` is the chat session the click came from, so relative paths
-   * can resolve against that session's worktree. */
-  onOpenFile?: (
-    path: string,
-    sessionId: string | undefined,
-    line: number | undefined,
-    exp: string | undefined,
-    ref: string | undefined,
-    intent: TabOpenIntent,
-  ) => void;
-  /** Open a run's logs in the right pane (agent-emitted `<run>` evidence chips).
-   * Run ids are globally unique, so no session context is needed. */
-  onOpenRun?: OpenTranscriptTarget;
-  /** Resolve a run to the experiment name shown on tool activity links. */
-  runExperimentName?: (runId: string) => string;
-  /** Open an experiment overview, where its notes are displayed. */
-  onOpenExperiment?: OpenTranscriptTarget;
-  /** Resolve an experiment id to the name shown on tool activity links. */
-  experimentName?: (experimentId: string) => string;
-  /** Open a plan's markdown as a right-pane tab (plan strip / plan cards). */
-  onOpenResearch?: () => void;
-  /** 打开工作流画布侧栏；工作流对话的状态条点击跳这里，不再落回专家团面板。 */
-  onOpenWorkflow?: () => void;
-  onOpenPlan?: (
-    plan: string,
-    sessionId: string,
-    promptId: string,
-    intent: TabOpenIntent,
-  ) => void;
-  /** Open a sub-agent's transcript as a right-pane tab (spawn-row "view").
-   * `sessionId` is the chat session; `spawnPartId` locates the spawn part. */
-  onOpenSubagent?: (
-    sessionId: string,
-    spawnPartId: string,
-    label: string | undefined,
-    intent: TabOpenIntent,
-  ) => void;
-  runtime: RuntimeInfo;
-  /** Reopen the demo welcome modal without changing the main workspace header. */
-  onOpenDemoWelcome?: () => void;
-  /** Increments when the demo welcome hands focus to the composer. */
-  composerFocusNonce?: number;
-  /** Demo run currently executing, for the monitor-it hint above the composer. */
-  activeSessionId: string | null;
-  onActiveSessionChange: (sessionId: string | null, options?: { replace?: boolean; projectId?: string; preservePane?: boolean }) => void;
-  /** Database-backed selection used to seed new chat sessions. */
-  preferredAgent: ModelSelection | null;
-  onPreferredAgentChange: (selection: ModelSelection) => Promise<void>;
-  preferredAutonomy: Autonomy;
-  onPreferredAutonomyChange: (autonomy: Autonomy) => void;
-  /** A second instance hosting a side chat in the right pane: no rail, and
-   * global shortcuts act on it only while focus is inside it. */
-  embedded?: boolean;
-  sideParentSessionId?: string;
-  /** Branch a side chat off `parentSessionId`; a question, if given, is its first message. */
-  onOpenSideChat?: (parentSessionId: string, question: string) => void;
-  /** Middle-pane content when a settings section is active. */
-  children?: React.ReactNode;
-}) {
+}: ChatPanelProps) {
   const readOnly = useReadOnlyWorkspace();
-  const setChatSessionPermissionModeMutation = useMutation({ mutationFn: (args: Parameters<typeof setChatSessionPermissionMode>) => setChatSessionPermissionMode(...args) });
-  const setChatSessionPlanModeMutation = useMutation({ mutationFn: (args: Parameters<typeof setChatSessionPlanMode>) => setChatSessionPlanMode(...args) });
-  const setChatSessionAutonomyMutation = useMutation({ mutationFn: (args: Parameters<typeof setChatSessionAutonomy>) => setChatSessionAutonomy(...args) });
-  const setChatSessionGoalMutation = useMutation({ mutationFn: (args: Parameters<typeof setChatSessionGoal>) => setChatSessionGoal(...args) });
-  const importNativeChatMutation = useMutation({ mutationFn: (args: Parameters<typeof importNativeChat>) => importNativeChat(...args) });
+  const setChatSessionAutonomyMutation = useMutation({
+    mutationFn: (args: Parameters<typeof setChatSessionAutonomy>) => setChatSessionAutonomy(...args),
+  });
   const openSideChatMutation = useMutation({ mutationFn: openSideChat });
-  const createChatSessionMutation = useMutation({ mutationFn: (args: Parameters<typeof createChatSession>) => createChatSession(...args) });
-  const setChatSessionArchivedMutation = useMutation({ mutationFn: (args: Parameters<typeof setChatSessionArchived>) => setChatSessionArchived(...args) });
-  const renameChatSessionMutation = useMutation({ mutationFn: (args: Parameters<typeof renameChatSession>) => renameChatSession(...args) });
-  const deleteChatSessionMutation = useMutation({ mutationFn: (id: string) => deleteChatSession(id) });
+  const createChatSessionMutation = useMutation({
+    mutationFn: (args: Parameters<typeof createChatSession>) => createChatSession(...args),
+  });
 
-  const navigate = useNavigate();
-  const { data: rawSidebarProjects = [] } = useQuery({ ...listProjectsQuery(), enabled: !embedded });
-  const sidebarProjects = useMemo(() => rawSidebarProjects.filter((project) => !isQuickChatProject(project)), [rawSidebarProjects]);
-  const { data: projectActivity = [] } = useQuery({ ...listProjectActivityQuery(), enabled: !embedded });
-  const [sidebarGrouping, setSidebarGrouping] = useState<"projects" | "list">(() => {
-    try { return localStorage.getItem("sidebar-grouping") === "list" ? "list" : "projects"; }
-    catch { return "projects"; }
-  });
-  const [pinnedProjects, setPinnedProjects] = useState<string[]>(() => {
-    try {
-      const stored: unknown = JSON.parse(localStorage.getItem("sidebar-pinned-projects") ?? "[]");
-      return Array.isArray(stored) ? stored.filter((id): id is string => typeof id === "string") : [];
-    } catch { return []; }
-  });
-  const [collapsedGroups, toggleCollapsedGroup] = useCollapsedSidebarGroups();
-  const [sessionFilter, setSessionFilter] = useState<SessionFilter>("active");
-  const [sidebarExpanded, setSidebarExpanded] = useState(false);
-  const railBodyRef = useRef<HTMLDivElement>(null);
-  const [railHeight, setRailHeight] = useState(0);
-  const [focusedSidebarRow, setFocusedSidebarRow] = useState<string | null>(null);
-  const [chatLimits, setChatLimits] = useState<Record<string, number>>({});
-  useLayoutEffect(() => {
-    const body = railBodyRef.current;
-    if (!body || embedded) return;
-    const resize = () => setRailHeight(body.clientHeight);
-    const observer = new ResizeObserver(resize);
-    observer.observe(body);
-    resize();
-    return () => observer.disconnect();
-  }, [railOpen, embedded, mainView]);
-  const recentActivity = new Map(projectActivity.map((activity) => [activity.projectId, activity.lastActivityAt]));
-  const sortedProjects = [...sidebarProjects].sort((a, b) => Number(pinnedProjects.includes(b.id)) - Number(pinnedProjects.includes(a.id)) || Math.max(recentActivity.get(b.id) ?? 0, b.updatedAt) - Math.max(recentActivity.get(a.id) ?? 0, a.updatedAt));
-  const candidateLimit = sidebarGrouping === "list" || sidebarExpanded ? sortedProjects.length : Math.max(1, Math.ceil(railHeight / 36));
-  let shownProjects = sortedProjects.slice(0, candidateLimit);
-  const currentProject = sidebarProjects.find((project) => project.id === projectId);
-  if (currentProject && !shownProjects.some((project) => project.id === projectId)) {
-    shownProjects = [...shownProjects.slice(0, candidateLimit - 1), currentProject];
-  }
-  const projectSessionsQueries = useQueries({
-    queries: (sidebarGrouping === "projects" ? shownProjects : []).map((project) => ({
-      ...listChatSessionsQuery(project.id),
-      enabled: !embedded,
-    })),
-  });
-  const quickChatProject = useMemo<Project>(() => ({
-    id: QUICK_CHAT_PROJECT_ID,
-    name: QUICK_CHAT_PROJECT_NAME,
-    slug: "__quick_chat__",
-    githubOwner: "",
-    githubRepo: "",
-    baselineBranch: "main",
-    repoPath: "",
-    path: "",
-    isQuickChat: true,
-    githubEnabled: false,
-    artifactsDir: "",
-    createdAt: 0,
-    updatedAt: 0,
-  }), []);
-  const quickChatSessionsQuery = useQuery({
-    ...listChatSessionsQuery(QUICK_CHAT_PROJECT_ID),
-    enabled: !embedded && sidebarGrouping === "projects" && projectId !== QUICK_CHAT_PROJECT_ID,
-  });
-  const flatSessions = useInfiniteQuery({
-    queryKey: workspaceKey("listSidebarChatSessions", sessionFilter),
-    queryFn: ({ pageParam, signal }: { pageParam: SidebarChatCursor | null; signal: AbortSignal }) => readSidebarChatPage(sessionFilter, pageParam, signal),
-    initialPageParam: null,
-    getNextPageParam: (page): SidebarChatCursor | undefined => page.next ?? undefined,
-    enabled: !embedded && sidebarGrouping === "list",
-  });
   const sessionsOptions = useMemo(() => listChatSessionsQuery(projectId), [projectId]);
   const { data: sessions = EMPTY_SESSIONS } = useQuery(sessionsOptions);
   const setSessions = useCallback((value: React.SetStateAction<ChatSession[]>) => {
@@ -773,12 +228,14 @@ export function ChatPanel({
       return next;
     });
   }, [sessionsOptions]);
+
   const activeId = activeSessionId;
   const onActiveSessionChangeRef = useRef(onActiveSessionChange);
   onActiveSessionChangeRef.current = onActiveSessionChange;
   const projectVisitRef = useRef({ projectId });
   if (projectVisitRef.current.projectId !== projectId) projectVisitRef.current = { projectId };
-  const [unreadSessionIds, setUnreadSessionIds] = useState<ReadonlySet<string>>(new Set());
+
+  const [sessionFilter, setSessionFilter] = useState<SessionFilter>("active");
   const [draft, setDraft] = useState("");
   const [researchMode, setResearchMode] = useState<WorkMode>("normal");
   // 新会话预选绑定的保存工作流；发送时随会话创建一起落库并锁定。
@@ -787,19 +244,21 @@ export function ChatPanel({
   const [annotations, setAnnotations] = useState<ComposerAnnotation[]>([]);
   const annotationId = useRef(0);
   const composerScopeRef = useRef({ projectId, activeId, mainView });
-  if (composerScopeRef.current.projectId !== projectId
-    || composerScopeRef.current.activeId !== activeId
-    || composerScopeRef.current.mainView !== mainView) {
+  if (
+    composerScopeRef.current.projectId !== projectId ||
+    composerScopeRef.current.activeId !== activeId ||
+    composerScopeRef.current.mainView !== mainView
+  ) {
     composerScopeRef.current = { projectId, activeId, mainView };
   }
-  // Pasted/dropped/uploaded attachments waiting in the composer, as data URLs.
+
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [uploadingMaterials, setUploadingMaterials] = useState(false);
   const uploadingMaterialsRef = useRef(false);
   const [attachError, setAttachError] = useState<string | null>(null);
   const [imageRefusedFor, setImageRefusedFor] = useState<string | null>(null);
-  // Unsent composer content belongs to the scope it was typed in — stash on
-  // the way out, restore on return, so a draft can't bleed into another chat.
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+
   const stashKey = activeId ?? `${projectId}:new`;
   const composerStashRef = useRef(getComposerStashStore(getWorkspaceGeneration()));
   const researchSubmissions = getResearchSubmissionStore(getWorkspaceGeneration());
@@ -807,10 +266,7 @@ export function ChatPanel({
   const [startingHomeSubmission, setStartingHomeSubmission] = useState<string | null>(null);
   const composerLiveRef = useRef(EMPTY_COMPOSER_STASH);
   composerLiveRef.current = { draft, attachments, annotations, workMode: researchMode, workflowDraftId };
-  // On offer until the user has sent anything in the demo: a send either adds
-  // a session or moves a recorded session's leaf off its seeded message. The
-  // nudge anchors to the first scope that had it — seeding it in every scope
-  // would read as the draft bleeding across chats.
+
   const composerPrefillOffer =
     projectId === DEMO_PROJECT_ID && !embedded &&
       sessions.length > 0 &&
@@ -822,12 +278,9 @@ export function ChatPanel({
     prefillScopeRef.current = stashKey;
   }
   const composerPrefill = stashKey === prefillScopeRef.current ? composerPrefillOffer : null;
-  // Layout effect: the restore must land before paint or the outgoing chat's
-  // draft flashes for a frame inside the incoming one.
+
   useLayoutEffect(() => {
     const restored = composerStashRef.current.get(stashKey) ?? EMPTY_COMPOSER_STASH;
-    // StrictMode double-invokes: the cleanup must see the restored value, not
-    // the pre-restore render's.
     composerLiveRef.current = restored;
     setDraft(restored.draft);
     setResearchMode(restored.workMode ?? "normal");
@@ -841,20 +294,18 @@ export function ChatPanel({
       else composerStashRef.current.delete(stashKey);
     };
   }, [stashKey, composerPrefill]);
+
   useEffect(() => {
     if (embedded || readOnly || mainView !== "chat") return;
     const request = takeComposerHandoff(projectId, activeId);
     if (!request) return;
     const current = composerLiveRef.current;
     const next = current.draft.startsWith(request) ? current.draft : request + current.draft;
-    // Keep StrictMode's stash cleanup from restoring the pre-handoff draft.
     composerLiveRef.current = { ...current, draft: next };
     setDraft(next);
-    setSkillMenuDismissed(false);
     window.requestAnimationFrame(() => composerRef.current?.focus());
   }, [projectId, activeId, mainView, embedded, readOnly]);
-  // 研究卡片「填入重做请求」等入口：会话同屏时事件直接落到输入框；对不上当前
-  // 会话的请求忽略，留给导航后的 handoff 消费，避免草稿串到别的会话。
+
   useEffect(() => {
     if (embedded || readOnly || mainView !== "chat") return;
     const applyDraft = (event: Event) => {
@@ -871,8 +322,7 @@ export function ChatPanel({
     window.addEventListener(composerDraftEvent, applyDraft);
     return () => window.removeEventListener(composerDraftEvent, applyDraft);
   }, [projectId, activeId, mainView, embedded, readOnly]);
-  // 编辑器「在对话中使用」留下的待用工作流：只在新会话里预选工作流模式，
-  // 首条消息发送时随会话创建绑定并锁定；打开旧会话不会消费标记。
+
   useEffect(() => {
     if (embedded || readOnly || mainView !== "chat" || activeId !== null) return;
     const pending = takePendingWorkflowUse();
@@ -880,20 +330,23 @@ export function ChatPanel({
     setResearchMode("workflow");
     setWorkflowDraftId(pending.draftId);
   }, [projectId, activeId, mainView, embedded, readOnly]);
-  const [settingsError, setSettingsError] = useState<string | null>(null);
-  const researchState = useQuery({ queryKey: workspaceKey("researchStudy", activeId), queryFn: ({ signal }) => getResearchStudy(activeId!, signal), enabled: Boolean(activeId) && !embedded, refetchInterval: (query) => ["active", "paused"].includes(query.state.data?.study?.status ?? "") ? 2500 : false });
+
+  const researchState = useQuery({
+    queryKey: workspaceKey("researchStudy", activeId),
+    queryFn: ({ signal }) => getResearchStudy(activeId!, signal),
+    enabled: Boolean(activeId) && !embedded,
+    refetchInterval: (query) =>
+      ["active", "paused"].includes(query.state.data?.study?.status ?? "") ? 2500 : false,
+  });
   const expertContext = expertSessionContext(sessions.find((session) => session.id === activeId), researchState.data?.study);
   const sidebarActiveId = mainSessionId(activeId, sessions);
-  // 会话已绑定保存的工作流（最新计划的 workflow_source）：绑定后不能再换，
-  // 界面按独立的「工作流模式」展示，不再归入专家团模式。
   const workflowBound = Boolean(researchState.data?.study?.plans.at(-1)?.workflowSource);
-  const currentWorkMode: WorkMode = activeId ? (workflowBound ? "workflow" : researchState.data?.study?.mode ?? "normal") : researchMode;
+  const currentWorkMode: WorkMode = activeId
+    ? (workflowBound ? "workflow" : researchState.data?.study?.mode ?? "normal")
+    : researchMode;
+
   const settingsMutationTail = useRef<Promise<void>>(Promise.resolve());
   const settingsMutationSeq = useRef(0);
-  const planMutationSeq = useRef(0);
-  const [planModeOverride, setPlanModeOverride] = useState<boolean | null>(null);
-  const planModeOverrideRef = useRef<boolean | null>(null);
-  const queuedPlanOverrideSeen = useRef(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const [state, dispatch, historyQuery] = useChatState(projectId, mainView === "chat" ? activeId : null);
@@ -902,121 +355,25 @@ export function ChatPanel({
   const { data: harnesses = EMPTY_HARNESSES } = harnessesQuery;
   const [selection, setSelection] = useState<ModelSelection | null>(preferredAgent);
   useEffect(() => setSelection(preferredAgent), [preferredAgent]);
-  // Unsent composer tweaks (model/mode/reasoning) for the *open* session — the
-  // session's harness is fixed, so these override only its mutable settings and
-  // are applied (and persisted server-side) on the next send. Cleared when the
-  // active session changes. Distinct from `selection`, which is the sticky
-  // global preference that seeds *new* sessions.
   const [sessionOverride, setSessionOverride] = useState<Partial<ModelSelection>>({});
   const [sideDraftAutonomy, setSideDraftAutonomy] = useState<Autonomy | null>(null);
   useEffect(() => setSideDraftAutonomy(null), [sideParentSessionId]);
   const [recoveryOverrides, setRecoveryOverrides] = useState<
     Partial<ModelSelection> & { planMode?: boolean }
   >(EMPTY_RECOVERY_OVERRIDES);
-  const [recoveringTurnId, setRecoveringTurnId] = useState<string | null>(null);
-  const recoveringTurnRef = useRef(false);
   const activeLeafRef = useRef<string | null>(null);
-  const [retryingQueuedId, setRetryingQueuedId] = useState<string | null>(null);
   const preparingSend = useRef(false);
   const pendingClientTurn = useRef<{ signature: string; id: string; sessionId: string | null; mode?: "steer" } | null>(null);
   const pendingAuth = useOptionalAuthSession();
   const pendingActor = pendingAuth?.user ? pendingOwner(pendingAuth.accountUrl, pendingAuth.user.id) : null;
   const runtimeIdentity = getWorkspaceIdentity();
   const pendingStorageScope = !readOnly && pendingActor && runtimeIdentity
-    ? pendingScope(pendingActor, appBasePath, runtimeIdentity, projectId) : null;
+    ? pendingScope(pendingActor, appBasePath, runtimeIdentity, projectId)
+    : null;
   const [pendingRecovery, setPendingRecovery] = useState<PendingSubmission | null>(null);
   const [pendingLoading, setPendingLoading] = useState(false);
   const [pendingRefresh, setPendingRefresh] = useState(0);
-  useEffect(() => subscribePendingFlights(key => {
-    if (activeId && pendingStorageScope && key === pendingKey(pendingStorageScope, activeId)) setPendingRefresh(value => value + 1);
-  }), [activeId, pendingStorageScope]);
-  useEffect(() => {
-    if (!activeId || mainView !== "chat" || !pendingStorageScope) { setPendingRecovery(null); setPendingLoading(false); return; }
-    let current = true;
-    const sid = activeId;
-    const entryComposer = composerLiveRef.current;
-    setPendingLoading(true);
-    if (hasPendingFlight(pendingKey(pendingStorageScope, sid))) return () => { current = false; };
-    void (async () => {
-      const row = await pendingJournal.read(pendingStorageScope, sid);
-      if (!current || !isCurrentScope(sessionsOptions.queryKey) || deletedSessionIds.has(sid)) return;
-      if (!row) { setPendingRecovery(null); return; }
-      const resolution = await reconcileSubmission({ sessionId: sid, clientTurnId: row.id, rejected: false,
-        isCurrent: () => current && isCurrentScope(sessionsOptions.queryKey) && !deletedSessionIds.has(sid),
-        lookup: signal => getChatSubmission(sid, row.id, signal) });
-      if (resolution === "retired" || hasPendingFlight(pendingKey(pendingStorageScope, sid))) return;
-      if (pendingClientTurn.current?.sessionId === sid && pendingClientTurn.current.id !== row.id) return;
-      if (resolution === "accepted") {
-        await pendingJournal.remove(pendingStorageScope, sid, row.id).catch(() => undefined);
-        if (current) {
-          if (pendingClientTurn.current?.id === row.id) pendingClientTurn.current = null;
-          setPendingRecovery(null);
-          setAttachError(value => value?.startsWith("发送结果尚未确认") || value === "上次发送仍未确认，请先核实结果或放弃本地记录。" ? null : value);
-          if (samePendingComposer(entryComposer, row.composer) && samePendingComposer(composerLiveRef.current, entryComposer)) {
-            composerLiveRef.current = { ...entryComposer, draft: "", attachments: [], annotations: [] };
-            setDraft(""); setAttachments([]); setAnnotations([]);
-          }
-          void reseedSession(sid);
-        }
-        return;
-      }
-      if (!current) return;
-      pendingClientTurn.current = { ...row, signature: rescopePendingSignature(row.signature, sessionsOptions.queryKey) };
-      setPendingRecovery(row);
-      const live = composerLiveRef.current;
-      if (!live.draft && !live.attachments.length && !live.annotations.length) {
-        composerLiveRef.current = row.composer;
-        setDraft(row.composer.draft);
-        setAttachments(row.composer.attachments);
-        setAnnotations(row.composer.annotations);
-        setResearchMode(row.composer.workMode ?? "normal");
-      }
-    })().catch(error => { if (current) setAttachError(error instanceof Error ? error.message : String(error)); })
-      .finally(() => { if (current) setPendingLoading(false); });
-    return () => { current = false; };
-  }, [activeId, mainView, pendingStorageScope, pendingRefresh, sessionsOptions]);
 
-  function restorePendingRecovery() {
-    const row = pendingRecovery;
-    if (!row || row.scope !== pendingStorageScope || composerScopeRef.current.activeId !== row.sessionId || hasPendingFlight(row.key)) return;
-    const live = composerLiveRef.current;
-    if ((live.draft || live.attachments.length || live.annotations.length) && !samePendingComposer(live, row.composer)) {
-      setAttachError("编辑区已有内容，请先保留或清空后恢复上次草稿。"); return;
-    }
-    composerLiveRef.current = row.composer;
-    setDraft(row.composer.draft); setAttachments(row.composer.attachments); setAnnotations(row.composer.annotations);
-    setResearchMode(row.composer.workMode ?? "normal");
-    const settings = recoveredSettings(row.signature);
-    if (settings) { const { planMode, ...selection } = settings; setSessionOverride(selection); setPlanModeOverride(planMode ?? null); planModeOverrideRef.current = planMode ?? null; }
-  }
-
-  async function discardPendingRecovery() {
-    const row = pendingRecovery;
-    if (!row || !pendingStorageScope || row.scope !== pendingStorageScope || hasPendingFlight(row.key)) return;
-    const finish = beginPendingFlight(row.key, `discard:${row.id}`);
-    try {
-      await pendingJournal.remove(pendingStorageScope, row.sessionId, row.id);
-      if (composerScopeRef.current.activeId !== row.sessionId) return;
-      if (pendingClientTurn.current?.id === row.id) pendingClientTurn.current = null;
-      setPendingRecovery(null);
-      setAttachError(null);
-    } catch (error) { setAttachError(error instanceof Error ? error.message : String(error)); }
-    finally { finish(); }
-  }
-
-  // Sessions whose title was just replaced by a harness-generated one, mapped
-  // to a nonce that bumps per reveal so a second retitle remounts the spans and
-  // replays the animation instead of sitting on a finished one.
-  const [titleReveals, setTitleReveals] = useState<Map<string, number>>(new Map());
-  // Last title seen per session id. The SSE subscription is keyed on projectId
-  // alone, so its closure can't read `sessions`; this ref is what tells an
-  // incoming title from the one already on screen.
-  const seenTitles = useRef(new Map<string, string | null>());
-  // Tombstones: a turn finishing in the same instant as a delete can emit its
-  // final chat.session upsert *after* chat.session.deleted; ignoring upserts
-  // for known-deleted ids keeps the ghost row from coming back.
-  // Render-fresh mirror of `sessions` for callbacks memoized on projectId
-  // alone (syncSessionList snapshots it before fetching).
   const threadRef = useRef<HTMLDivElement>(null);
   const threadInnerRef = useRef<HTMLDivElement>(null);
   const scrollToEndRef = useRef<(() => void) | null>(null);
@@ -1025,13 +382,13 @@ export function ChatPanel({
   const lastTranscriptTop = useRef(0);
   const [transcriptAtBottom, setTranscriptAtBottom] = useState(true);
   const composerRef = useRef<HTMLTextAreaElement>(null);
-  const [resumeOpen, setResumeOpen] = useState(false);
   const dataSources = usePopover();
-  const addTranscriptSelection = useCallback((selection: Pick<SelectionAction, "text" | "range">) => {
+
+  const addTranscriptSelection = useCallback((sel: Pick<SelectionAction, "text" | "range">) => {
     annotationId.current += 1;
     setAnnotations((current) => [
       ...current,
-      { id: `annotation-${annotationId.current}`, ...selection },
+      { id: `annotation-${annotationId.current}`, ...sel },
     ]);
     composerRef.current?.focus();
   }, []);
@@ -1039,123 +396,10 @@ export function ChatPanel({
   useAnnotationHighlights(annotations, embedded ? SIDE_CHAT_ANNOTATION_HIGHLIGHT_NAME : CHAT_ANNOTATION_HIGHLIGHT_NAME);
 
   useEffect(() => {
-    setResumeOpen(false);
     transcriptSelection.dismiss();
   }, [activeId, projectId, transcriptSelection.dismiss]);
 
-  // Slash-skills: menu state is derived from the draft — open while the token
-  // under the caret is an unfinished `/command` (no whitespace yet) with
-  // matches, wherever in the message it was typed.
-
-  const [skillIdx, setSkillIdx] = useState(0);
-  const [mentionIdx, setMentionIdx] = useState(0);
-  const [skillMenuDismissed, setSkillMenuDismissed] = useState(false);
-  const [modelPickerRequest, setModelPickerRequest] = useState(0);
-  const [composerCursor, setComposerCursor] = useState(0);
-  // IME guard: mid-composition text can transiently look like a full command.
-  const composingRef = useRef(false);
-
-  // Only reachable while the menu is open, which needs a live slash context.
-  function pickSkill(skill: SkillInfo) {
-    if (!slashContext) return;
-    // Goal is the one command picked from the menu that inserts its token
-    // instead of running: the goal itself is typed after it.
-    if (
-      !pendingQuestion && skill.source === "command" && isComposerCommand(skill.name)
-      && skill.name !== "goal"
-    ) {
-      activateComposerCommand(skill.name, draft, slashContext);
-      return;
-    }
-    // The command replaces the `/query` token in place, so the chip lands where
-    // it was typed and the rest of the message stays untouched. Only a skill
-    // chip is painted wider than its token, so only it reserves a margin.
-    const tokenName = skill.name.replace(/@u$/, "^").replace(/@p$/, "~");
-    const marginSpaces = skill.source === "command" ? 1 : skillMarginSpaces(tokenName, composerRef.current);
-    const next = insertSlashCommand(draft, slashContext, tokenName, marginSpaces);
-    setDraft(next.text);
-    window.requestAnimationFrame(() => {
-      composerRef.current?.focus();
-      composerRef.current?.setSelectionRange(next.cursor, next.cursor);
-      setComposerCursor(next.cursor);
-    });
-  }
-
-  function pickFileMention(match: FileMentionMatch) {
-    if (!mentionContext) return;
-    const next = insertFileMention(draft, mentionContext, match);
-    setDraft(next.text);
-    window.requestAnimationFrame(() => {
-      composerRef.current?.focus();
-      composerRef.current?.setSelectionRange(next.cursor, next.cursor);
-      setComposerCursor(next.cursor);
-    });
-  }
-
-  /** Backspace just behind a chip deletes the whole command, the way the chip
-   * it paints reads — a single object, not eight characters. */
-  function deleteCommandBehindCaret(textarea: HTMLTextAreaElement): boolean {
-    if (typingCommand) return false;
-    const cursor = textarea.selectionStart;
-    if (composingRef.current || cursor !== textarea.selectionEnd) return false;
-    const tokenEnd = draft.slice(0, cursor).replace(/[ \t]+$/, "").length;
-    const context = slashCommandContext(draft, tokenEnd);
-    if (!context || context.end !== tokenEnd) return false;
-    if (!knownCommand(context.query)) return false;
-    if (cursor > tokenEnd && cursor - tokenEnd !== skillMarginSpaces(context.query, textarea)) return false;
-    const next = removeSlashCommand(draft, { ...context, end: cursor });
-    setDraft(next.text);
-    setComposerCursor(next.cursor);
-    window.requestAnimationFrame(() =>
-      textarea.setSelectionRange(next.cursor, next.cursor),
-    );
-    return true;
-  }
-
-  async function uploadSendMaterials(pending: ComposerAttachment[]) {
-    if (uploadingMaterialsRef.current) throw new Error("材料正在上传，请稍候。");
-    uploadingMaterialsRef.current = true;
-    setUploadingMaterials(pending.some(a => a.file));
-    try { return await prepareMaterialAttachments(projectId, pending); }
-    finally { uploadingMaterialsRef.current = false; setUploadingMaterials(false); }
-  }
-
-  /** Materials remain files in the draft; transfer happens separately before sending. */
-  function addMaterialEntries(entries: ComposerAttachment[]) {
-    setAttachError(null);
-    setAttachments(current => {
-      try { validateMaterialFiles(entries.map(a => ({ name: a.name || "file", size: a.size })), current); return [...current, ...entries]; }
-      catch (error) { setAttachError(error instanceof Error ? error.message : String(error)); return current; }
-    });
-  }
-  function addFiles(files: File[]) {
-    try { addMaterialEntries(pendingMaterials(files)); }
-    catch (error) { setAttachError(error instanceof Error ? error.message : String(error)); }
-  }
-
-  function onComposerPaste(e: React.ClipboardEvent) {
-    const files = Array.from(e.clipboardData.items)
-      .filter(
-        (item) =>
-          item.kind === "file" &&
-          (item.type.startsWith("image/") || item.type === "application/pdf"),
-      )
-      .map((item) => item.getAsFile())
-      .filter((f): f is File => f !== null);
-    if (files.length > 0) {
-      e.preventDefault();
-      addFiles(files);
-    }
-  }
-
-  // The open session, if any (its harness is locked; its model/mode/reasoning
-  // are what the composer should reflect and edit).
   const openSession = sessions.find((s) => s.id === activeId);
-
-  // The selection the composer displays and edits:
-  //  * with a session open — that session's stored settings, with any unsent
-  //    picker tweaks layered on. The harness is the session's, not the global.
-  //  * with no session — the sticky global preference (seeds a new session).
   const savedSelection = defaultSelection(harnesses, selection);
   const rawSelection: ModelSelection | null = openSession
     ? {
@@ -1171,118 +415,10 @@ export function ChatPanel({
     : savedSelection
       ? { ...savedSelection, ...sessionOverride }
       : null;
-  const { data: skills = EMPTY_SKILLS } = useQuery(getSkillsQuery(rawSelection?.harness, projectId));
-  const activeHarness = rawSelection
-    ? harnesses.find((h) => h.id === rawSelection.harness)
-    : undefined;
+  const activeHarness = rawSelection ? harnesses.find((h) => h.id === rawSelection.harness) : undefined;
   const opts = activeHarness?.options;
-  const { data: setupCommands } = useQuery({ ...getHarnessSetupCommandsQuery(), enabled: !!onRunSetup });
-  const setupPath = (command: string) => {
-    if (!activeHarness) return undefined;
-    const setup = setupCommands?.[activeHarness.id];
-    // The setup route refuses a Claude login its auth state rules out.
-    if (activeHarness.id === "claude-code" && command === setup?.login && !activeHarness.loginEligible) return undefined;
-    return harnessSetupPath(activeHarness, setup, command);
-  };
-  const commands = useMemo(
-    () => commandsForHarness(skills, opts?.planActivation),
-    [skills, opts?.planActivation],
-  );
-  // `!` at the start of the draft is a shell command, not a message (Claude
-  // Code's bash mode); the slash menu stays shut over paths like `!ls /tmp`.
-  const shellCommand = bashCommand(draft);
-  const bashMode = shellCommand !== null;
-  const slashContext = slashCommandContext(draft, composerCursor);
-  const slashToken = slashContext?.query ?? null;
-  const completions =
-    slashToken === null
-      ? []
-      : commands.filter((command) => commandMatchesQuery(command, slashToken));
-  const typingCommand =
-    !bashMode &&
-    slashToken !== null &&
-    slashContext?.end === composerCursor &&
-    completions.length > 0;
-  const skillMatches =
-    typingCommand && !skillMenuDismissed ? completions : [];
-  const skillMenuOpen = skillMatches.length > 0;
-  const activeSkillIdx = Math.min(skillIdx, Math.max(0, skillMatches.length - 1));
-  useEffect(() => setSkillIdx(0), [slashToken]);
-  // `@path` mentions list the checkout the agent works in; the text is sent as typed.
-  const mentionContext = bashMode ? null : fileMentionContext(draft, composerCursor);
-  const mentionQuery = mentionContext?.end === composerCursor ? mentionContext.query : null;
-  const mentionTree = useQuery({
-    ...getCodeTreeQuery(projectId, activeId ? { sessionId: activeId } : {}),
-    enabled: mentionQuery !== null,
-  });
-  const mentionEntries = mentionTree.data?.entries;
-  const mentionPool = useMemo(() => mentionCandidates(mentionEntries ?? []), [mentionEntries]);
-  const mentionMatches = useMemo(
-    () => (mentionQuery !== null && !skillMenuDismissed ? matchFileMentions(mentionPool, mentionQuery) : []),
-    [mentionPool, mentionQuery, skillMenuDismissed],
-  );
-  const mentionMenuOpen = mentionMatches.length > 0;
-  const activeMentionIdx = Math.min(mentionIdx, Math.max(0, mentionMatches.length - 1));
-  useEffect(() => setMentionIdx(0), [mentionQuery]);
-  // Reconcile the selected model's settings, including stale saved preferences,
-  // without replacing custom model IDs that are absent from the catalog.
   const composerSelection = deriveComposerSelection(rawSelection, activeHarness);
-  // Reasoning choices follow the *selected model*, not just the harness — an
-  // OpenCode model with no `variants` hides the picker entirely, and Codex's
-  // top tiers appear only on the models that accept them.
-  const reasoning = reasoningFor(activeHarness, composerSelection?.model);
-  const selectedModel = activeHarness?.models.find((model) => model.id === composerSelection?.model);
-  // OpenCode reports a text-only model's image Read as both success and error, so refuse up front.
-  const noImageInputError = selectedModel?.imageInput === false
-    ? m.chat_model_no_image_input({ model: ltr(harnessModelLabel(selectedModel)) })
-    : null;
-  const imageInputBlocked =
-    !!noImageInputError && attachments.some((a) => a.mediaType.startsWith("image/"));
-  const imageRefused = !!selectedModel && imageRefusedFor === selectedModel.id;
-  const imageInputError = imageInputBlocked || imageRefused ? noImageInputError : null;
-  useEffect(() => setImageRefusedFor(null), [selectedModel?.id]);
 
-  // Editing the pickers: every change updates the sticky global preference —
-  // the config a "New session" composer opens with is whatever the user chose
-  // LAST, whether they chose it on an empty composer or inside a session. With
-  // a session open the change additionally lands as that session's unsent
-  // tweak (applied on the next send).
-  //
-  // The session override is *merged*, never replaced. It has to be: the pickers
-  // build their `next` by spreading `composerSelection`, whose reasoning level
-  // is a reconciled value rather than the session's stored one. Replacing would
-  // let a change on one axis pin a reconciled value on another — picking a
-  // permission mode would write a reasoning level the user never chose, and the
-  // next send would persist it over their real setting.
-  const selectModel = (next: Partial<ModelSelection>) => {
-    if (!composerSelection) return;
-    const merged = { ...composerSelection, ...next };
-    const changed: Partial<ModelSelection> = {};
-    if (next.model !== undefined && next.model !== composerSelection.model) changed.model = next.model;
-    if (
-      next.serviceTier !== undefined &&
-      next.serviceTier !== composerSelection.serviceTier
-    )
-      changed.serviceTier = next.serviceTier;
-    if (
-      next.permissionMode !== undefined &&
-      next.permissionMode !== composerSelection.permissionMode
-    )
-      changed.permissionMode = next.permissionMode;
-    if (
-      next.reasoningLevel !== undefined &&
-      next.reasoningLevel !== composerSelection.reasoningLevel
-    )
-      changed.reasoningLevel = next.reasoningLevel;
-    setRecoveryOverrides((current) => ({ ...current, ...changed }));
-    setSelection(merged);
-    void onPreferredAgentChange(merged).catch(() => {});
-    if (openSession) {
-      setSessionOverride((cur) => ({ ...cur, ...next }));
-    } else if (next.harness && next.harness !== composerSelection.harness) {
-      setSessionOverride({});
-    }
-  };
   const queueSessionMutation = useCallback(<T,>(mutation: () => Promise<T>): Promise<T> => {
     const result = settingsMutationTail.current.catch(() => {}).then(() => {
       if (!isCurrentScope(sessionsOptions.queryKey)) throw new DOMException("Workspace changed", "AbortError");
@@ -1294,48 +430,7 @@ export function ChatPanel({
     );
     return result;
   }, [sessionsOptions]);
-  const setPermissionMode = (id: string) => {
-    // Plan is session-scoped. Claude exposes it in the permission dropdown,
-    // but it must not become the saved default for future sessions.
-    if (id === "plan" && activeHarness?.id === "claude-code") {
-      setRecoveryOverrides((current) => ({ ...current, permissionMode: id }));
-      setSessionOverride((current) => ({ ...current, permissionMode: id }));
-    } else {
-      setSessionOverride((current) => {
-        const next = { ...current };
-        delete next.permissionMode;
-        return next;
-      });
-      selectModel({ permissionMode: id });
-    }
-    if (!openSession) return;
-    const sessionId = openSession.id;
-    const mutation = ++settingsMutationSeq.current;
-    setSettingsError(null);
-    void queueSessionMutation(() => setChatSessionPermissionModeMutation.mutateAsync([sessionId, id]))
-      .then((session) => {
-        setSessions((current) =>
-          current.map((candidate) => (candidate.id === session.id ? session : candidate)),
-        );
-        if (settingsMutationSeq.current === mutation) {
-          setSessionOverride((current) => {
-            const next = { ...current };
-            delete next.permissionMode;
-            return next;
-          });
-        }
-      })
-      .catch(() => {
-        if (settingsMutationSeq.current !== mutation) return;
-        setSessionOverride((current) => {
-          const next = { ...current };
-          delete next.permissionMode;
-          return next;
-        });
-        setSettingsError(m.chat_update_permissions_failed());
-      });
-  };
-  const setReasoningLevel = (id: string) => selectModel({ reasoningLevel: id });
+
   const setAutonomy = (autonomy: Autonomy) => {
     if (!openSession) {
       if (sideParentSessionId) setSideDraftAutonomy(autonomy);
@@ -1363,340 +458,260 @@ export function ChatPanel({
         if (settingsMutationSeq.current === mutation) setSettingsError(m.chat_update_autonomy_failed());
       });
   };
-  const sessionGoal = openSession?.goal?.trim() || "";
-  const planActive = composerSelection?.harness === "claude-code"
-    ? composerSelection.permissionMode === "plan"
-    : opts?.planActivation === "command"
-      ? planModeOverride ?? openSession?.planMode ?? false
-      : false;
-  useEffect(() => {
-    if (planModeOverride === null || openSession?.planMode !== planModeOverride) return;
-    planModeOverrideRef.current = null;
-    setPlanModeOverride(null);
-  }, [openSession?.planMode, planModeOverride]);
 
-  async function setIndependentPlanMode(planMode: boolean) {
-    setRecoveryOverrides((current) => ({ ...current, planMode }));
-    planModeOverrideRef.current = planMode;
-    setPlanModeOverride(planMode);
-    if (!openSession) return;
-    const sessionId = openSession.id;
-    const mutation = ++planMutationSeq.current;
-    setSettingsError(null);
-    try {
-      const session = await queueSessionMutation(() => setChatSessionPlanModeMutation.mutateAsync([sessionId, planMode]));
-      setSessions((current) =>
-        current.map((candidate) => (candidate.id === session.id ? session : candidate)),
-      );
-      if (planMutationSeq.current === mutation) {
-        planModeOverrideRef.current = null;
-        setPlanModeOverride(null);
-        setSettingsError(null);
-      }
-    } catch (error) {
-      if (planMutationSeq.current === mutation) {
-        planModeOverrideRef.current = null;
-        setPlanModeOverride(null);
-      }
-      throw error;
-    }
-  }
+  const updateTranscriptBottom = useCallback((el: HTMLDivElement) => {
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const atBottom = distance < 60;
+    const programmatic = programmaticScroll.current !== null && Math.abs(el.scrollTop - programmaticScroll.current) <= 1;
+    const movedUp = el.scrollTop < lastTranscriptTop.current;
+    programmaticScroll.current = null;
+    lastTranscriptTop.current = el.scrollTop;
+    if (!programmatic) stickToBottom.current = distance <= 1 || (atBottom && !movedUp);
+    setTranscriptAtBottom(atBottom);
+  }, []);
 
-  async function exitPlanMode() {
-    if (composerSelection?.harness === "claude-code") {
-      setPermissionMode("auto");
-      return;
-    }
-    if (!openSession) return;
-    try {
-      await setIndependentPlanMode(false);
-    } catch {
-      setSettingsError(m.chat_exit_plan_failed());
-    }
-  }
+  const pinTranscriptToBottom = useCallback(() => {
+    stickToBottom.current = true;
+    setTranscriptAtBottom(true);
+    scrollToEndRef.current?.();
+  }, []);
 
-  async function togglePlanMode() {
-    const nextPlanMode = !planActive;
-    try {
-      if (composerSelection?.harness === "claude-code") {
-        setPermissionMode(nextPlanMode ? "plan" : "auto");
-      } else if (opts?.planActivation === "command") {
-        await setIndependentPlanMode(nextPlanMode);
-      } else {
-        throw new Error(m.chat_selected_harness_unavailable());
-      }
-    } catch {
-      setSettingsError(m.chat_toggle_plan_failed());
-    }
-  }
+  const scrollToTranscriptBottom = useCallback((event: ReactMouseEvent<HTMLButtonElement>) => {
+    event.currentTarget.blur();
+    pinTranscriptToBottom();
+  }, [pinTranscriptToBottom]);
 
-  /** Returns whether the command took focus for itself (a picker or dialog). */
-  function runComposerCommand(name: ComposerCommandName, argument = ""): boolean {
-    switch (name) {
-      case "plan":
-        void togglePlanMode();
-        return false;
-      case "new":
-        // In a side chat, a new chat is another side chat off the same parent.
-        if (embedded) {
-          const parent = openSession?.sideParentSessionId ?? sideParentSessionId;
-          if (parent) onOpenSideChat?.(parent, "");
-        } else startNewTask();
-        return false;
-      case "resume":
-        setResumeOpen(true);
-        return true;
-      case "model":
-        setModelPickerRequest((request) => request + 1);
-        return true;
-      case "compact":
-        void compactSession();
-        return false;
-      case "goal":
-        void setGoal(argument);
-        return false;
-      case "side":
-        openSide(argument);
-        return false;
-      case "copy": {
-        const tail = messages.at(-1);
-        const streamingTail = busy && tail?.role === "assistant" && !tail.completedAt;
-        const text = lastResponseText(streamingTail ? messages.slice(0, -1) : messages);
-        if (text) void copyToClipboard(text);
-        else showAlert(m.chat_nothing_to_copy(), "info");
-        return false;
-      }
-      case "export": {
-        const title = openSession?.title?.trim() || m.chat_untitled();
-        const markdown = openSession
-          ? transcriptMarkdown(title, messages, {
-            user: m.chat_export_you(),
-            assistant: "MobileSci",
-          })
-          : null;
-        if (markdown) downloadMarkdown(transcriptFileName(title), markdown);
-        else showAlert(m.chat_nothing_to_export(), "info");
-        return false;
-      }
-    }
-  }
-
-  function openSide(question: string) {
-    if (embedded) showAlert(m.side_chat_nested(), "info");
-    else if (!openSession || !onOpenSideChat) showAlert(m.side_chat_needs_a_chat(), "info");
-    else onOpenSideChat(openSession.id, question);
-  }
-
-  /** Adopt a chat from an agent's own CLI into this project, then open it. */
-  async function importChat(chat: NativeChat) {
-    setSettingsError(null);
-    const visit = projectVisitRef.current;
-    try {
-      const session = await importNativeChatMutation.mutateAsync([projectId, chat]);
-      // The adopted chat is no longer one of the agent's unclaimed ones.
-      void queryClient.invalidateQueries({ queryKey: listNativeChatsQuery().queryKey });
-      if (projectVisitRef.current !== visit) return;
-      setSessions((current) => [session, ...current.filter((row) => row.id !== session.id)]);
-      setSessionFilter("all");
-      onActiveSessionChange(session.id, { projectId: session.projectId });
-    } catch (err) {
-      if (projectVisitRef.current !== visit) return;
-      setSettingsError(m.chat_import_failed({ error: ltr(err instanceof Error ? err.message : String(err)) }));
-    }
-  }
-
-  /** `/goal <text>` sets, `/goal clear` clears, and a bare `/goal` reports what
-   * the agent is currently working toward. */
-  async function setGoal(argument: string) {
-    const wanted = argument.trim();
-    if (!wanted) {
-      const goal = openSession?.goal?.trim();
-      showAlert(goal ? m.chat_goal_current({ goal: autoDir(goal) }) : m.chat_goal_none(), "info");
-      return;
-    }
-    const sourceScope = composerScopeRef.current;
-    const inSourceScope = () => composerScopeRef.current.activeId === sourceScope.activeId;
-    setSettingsError(null);
-    let sessionId = activeId;
-    // Declaring the goal before the first message is the natural moment for it,
-    // so an empty composer gets a session rather than losing the goal.
-    if (!sessionId) {
-      if (!activeHarness?.agentReady || !composerSelection) {
-        setSettingsError(m.chat_selected_harness_unavailable());
-        return;
-      }
-      try {
-        sessionId = (await openNewSession(
-          composerSelection,
-          effectiveCommandPlanMode(opts?.planActivation, undefined, planModeOverrideRef.current),
-        )).id;
-      } catch (err) {
-        setSettingsError(m.chat_goal_failed({ error: ltr(err instanceof Error ? err.message : String(err)) }));
-        return;
-      }
-    }
-    const clearing = /^(clear|none|off)$/i.test(wanted);
-    try {
-      const session = await queueSessionMutation(() =>
-        setChatSessionGoalMutation.mutateAsync([sessionId, clearing ? null : wanted]),
-      );
-      setSessions((current) => current.map((candidate) => (candidate.id === session.id ? session : candidate)));
-      showAlert(clearing ? m.chat_goal_cleared() : m.chat_goal_set(), "success");
-    } catch (err) {
-      if (!inSourceScope()) return;
-      setSettingsError(m.chat_goal_failed({ error: ltr(err instanceof Error ? err.message : String(err)) }));
-    }
-  }
-
-  /** Compaction runs in the backend; its progress is the transcript row it
-   * publishes over SSE, so only a failure needs a toast. */
-  async function compactSession() {
-    const sessionId = activeId;
-    if (!sessionId) {
-      showAlert(m.chat_nothing_to_compact(), "info");
-      return;
-    }
-    if (busy) {
-      setSettingsError(m.chat_compact_busy());
-      return;
-    }
-    setSettingsError(null);
-    // Compacting unarchives the session, so the archived filter would hide it.
-    if (sessionFilter === "archived") setSessionFilter("active");
-    const sourceScope = composerScopeRef.current;
-    try {
-      // SSE may already have completed this row before the HTTP response arrives.
-      // Seed a missing row, but never replace the newer streamed state.
-      const { message } = await compactChatSession(sessionId);
-      dispatch({ type: "upsertMessage", sessionId, message, onlyIfMissing: true });
-    } catch (err) {
-      if (composerScopeRef.current.activeId !== sourceScope.activeId) return;
-      setSettingsError(m.chat_compact_failed({ error: ltr(err instanceof Error ? err.message : String(err)) }));
-    }
-  }
-
-  function activateComposerCommand(name: ComposerCommandName, text: string, context: SlashCommandContext) {
-    const next = removeSlashCommand(text, context);
-    setDraft(next.text);
-    setSkillMenuDismissed(true);
-    if (runComposerCommand(name)) return;
-    window.requestAnimationFrame(() => {
-      composerRef.current?.focus();
-      composerRef.current?.setSelectionRange(next.cursor, next.cursor);
-      setComposerCursor(next.cursor);
-    });
-  }
-
-  // Reconcile deletions and title animations after missed session events.
-  const syncSessionList = useCallback(async (force = false): Promise<ChatSession[] | null> => {
-    // Snapshot BEFORE the fetch: a session created while the request is in
-    // flight is absent from the response but also absent here, so it can
-    // never be mistaken for deleted (forgetSession tombstones — a false
-    // positive would kill a live session for good).
-    const visit = projectVisitRef.current;
-    if (visit.projectId !== projectId || !isCurrentScope(sessionsOptions.queryKey)) return null;
-    const before = (queryClient.getQueryData(sessionsOptions.queryKey) ?? []).map((s) => s.id);
-    try {
-      const response = await queryClient.fetchQuery({ ...sessionsOptions, ...(force ? { staleTime: 0 } : {}) });
-      if (projectVisitRef.current !== visit || !isCurrentScope(sessionsOptions.queryKey)) return null;
-      const list = response.filter((s) => !deletedSessionIds.has(s.id));
-      const ids = new Set(list.map((s) => s.id));
-      for (const id of before) if (!ids.has(id)) forgetSession(id);
-      seenTitles.current = new Map(list.map((s) => [s.id, s.title]));
-      return list;
-    } catch {
-      return null;
-    }
-  }, [projectId]);
-
-  const reseedSession = useCallback(
-    async (sessionId: string) => {
-      if (projectVisitRef.current.projectId !== projectId || !isCurrentScope(sessionsOptions.queryKey)) return;
-      await Promise.all([
-        queryClient.fetchQuery({ ...getChatMessagesQuery(sessionId), staleTime: 0 }),
-        syncSessionList(true),
-      ]).catch(() => {});
+  const respond = useCallback(
+    (answer: PromptAnswer): Promise<boolean> => {
+      if (!activeId) return Promise.resolve(false);
+      const sid = activeId;
+      dispatch({ type: "busy", sessionId: sid, busy: true });
+      return queueSessionMutation(() => respondChat(sid, answer))
+        .then(() => true)
+        .catch(() => false)
+        .finally(() => {
+          if (!isCurrentScope(sessionsOptions.queryKey)) return;
+          void queryClient.fetchQuery({ ...getChatMessagesQuery(sid), staleTime: 0 }).catch(() => {});
+          void queryClient.fetchQuery({ ...listChatSessionsQuery(projectId), staleTime: 0 }).catch(() => {});
+        });
     },
-    [projectId, syncSessionList],
+    [activeId, projectId, queueSessionMutation, sessionsOptions],
   );
 
-  // Reset everything when the project changes.
-  useEffect(() => {
-    const readDemoSessions = loadReadDemoSessions();
-    setUnreadSessionIds(
-      projectId === DEMO_PROJECT_ID
-        ? new Set(
-          [DEMO_FIGURE_SESSION_ID, DEMO_LITERATURE_SESSION_ID].filter(
-            (sessionId) => !readDemoSessions.has(sessionId),
-          ),
-        )
-        : new Set(),
-    );
-    setDemoHintDismissed(false);
-    setTitleReveals(new Map());
-    seenTitles.current = new Map();
-    void syncSessionList();
-    const visit = projectVisitRef.current;
-    return () => {
-      if (projectVisitRef.current === visit) projectVisitRef.current = { projectId };
-    };
-  }, [projectId, syncSessionList]);
+  const startNewTask = useCallback(() => {
+    setSessionFilter("active");
+    onActiveSessionChange(null);
+  }, [onActiveSessionChange]);
 
-  // Load message history when a session becomes active.
+  const openSpawnedSession = useCallback(
+    async (sessionId: string) => {
+      const visit = projectVisitRef.current;
+      const scope = composerScopeRef.current;
+      try {
+        const session = await getChatSession(sessionId);
+        if (projectVisitRef.current !== visit || composerScopeRef.current !== scope) return;
+        setSessionFilter("all");
+        onActiveSessionChange(sessionId, { projectId: session.projectId, preservePane: true });
+      } catch (error) {
+        if (projectVisitRef.current !== visit || composerScopeRef.current !== scope) return;
+        showAlert(error instanceof Error ? error.message : String(error), "error");
+      }
+    },
+    [onActiveSessionChange],
+  );
+
+  const allMessages = activeId ? (state.messagesBySession[activeId] ?? NO_MESSAGES) : NO_MESSAGES;
+  const activeLeafId = activeId ? (state.activeLeafBySession[activeId] ?? null) : null;
+  activeLeafRef.current = activeLeafId;
+  const messages = useMemo(() => activePath(allMessages, activeLeafId), [allMessages, activeLeafId]);
+  const busy = activeId ? state.busySessions.has(activeId) : false;
+
+  const sessionOps = useChatSessionOps({
+    projectId,
+    activeId,
+    mainView,
+    embedded,
+    busy,
+    sessionsOptions,
+    activeHarnessReady: !!activeHarness?.agentReady,
+    activeLeafRef,
+    projectVisitRef,
+    composerScopeRef,
+    onActiveSessionChangeRef,
+    pendingStorageScope,
+    composerStashRef,
+    prefillScopeRef,
+    composerRef,
+    recoveryOverrides,
+    setRecoveryOverrides,
+    emptyRecoveryOverrides: EMPTY_RECOVERY_OVERRIDES,
+    dispatch,
+    queueSessionMutation,
+    pinTranscriptToBottom,
+    setDraft,
+    setAttachments,
+    setAnnotations,
+    setDemoHintDismissed,
+    setSettingsError,
+    startNewTask,
+  });
+  const {
+    unreadSessionIds,
+    setUnreadSessionIds,
+    titleReveals,
+    stopRequests,
+    stopping,
+    recoveringTurnId,
+    retryingQueuedId,
+    syncSessionList,
+    reseedSession,
+    stop,
+    recoverFailedTurn,
+    forkTurn,
+    selectBranch,
+    cancelQueued,
+    retryQueued,
+    setArchived,
+    rename,
+    removeSession,
+  } = sessionOps;
+
   useEffect(() => {
     setRecoveryOverrides(EMPTY_RECOVERY_OVERRIDES);
     if (pendingClientTurn.current?.sessionId !== activeId) pendingClientTurn.current = null;
   }, [activeId]);
 
+  useEffect(() => subscribePendingFlights((key) => {
+    if (activeId && pendingStorageScope && key === pendingKey(pendingStorageScope, activeId)) {
+      setPendingRefresh((value) => value + 1);
+    }
+  }), [activeId, pendingStorageScope]);
+
   useEffect(() => {
-    return onChatEvent((ev) => {
-      switch (ev.type) {
-        case "session": {
-          if (ev.session.projectId !== projectId) return;
-          if (deletedSessionIds.has(ev.session.id)) return;
-          // A generated title landing on a session already on screen is the
-          // auto-title arriving — reveal it. A session we've never seen is
-          // skipped on purpose: a list load or a newly created row must not
-          // animate a title that was simply always there.
-          const known = seenTitles.current.has(ev.session.id);
-          const changed = seenTitles.current.get(ev.session.id) !== ev.session.title;
-          seenTitles.current.set(ev.session.id, ev.session.title);
-          if (known && changed && ev.session.titleSource === "generated") {
-            setTitleReveals((cur) => {
-              const next = new Map(cur);
-              next.set(ev.session.id, (cur.get(ev.session.id) ?? 0) + 1);
-              return next;
-            });
-            // Drop the flag once the run is over (longest stagger + one char
-            // duration, plus slack) so later re-renders show a static title.
-            window.setTimeout(() => {
-              setTitleReveals((cur) => {
-                if (!cur.has(ev.session.id)) return cur;
-                const next = new Map(cur);
-                next.delete(ev.session.id);
-                return next;
-              });
-            }, TITLE_REVEAL_CLEAR_MS);
+    if (!activeId || mainView !== "chat" || !pendingStorageScope) { setPendingRecovery(null); setPendingLoading(false); return; }
+    let current = true;
+    const sid = activeId;
+    const entryComposer = composerLiveRef.current;
+    setPendingLoading(true);
+    if (hasPendingFlight(pendingKey(pendingStorageScope, sid))) return () => { current = false; };
+    void (async () => {
+      const row = await pendingJournal.read(pendingStorageScope, sid);
+      if (!current || !isCurrentScope(sessionsOptions.queryKey) || deletedSessionIds.has(sid)) return;
+      if (!row) { setPendingRecovery(null); return; }
+      const resolution = await reconcileSubmission({
+        sessionId: sid,
+        clientTurnId: row.id,
+        rejected: false,
+        isCurrent: () => current && isCurrentScope(sessionsOptions.queryKey) && !deletedSessionIds.has(sid),
+        lookup: (signal) => getChatSubmission(sid, row.id, signal),
+      });
+      if (resolution === "retired" || hasPendingFlight(pendingKey(pendingStorageScope, sid))) return;
+      if (pendingClientTurn.current?.sessionId === sid && pendingClientTurn.current.id !== row.id) return;
+      if (resolution === "accepted") {
+        await pendingJournal.remove(pendingStorageScope, sid, row.id).catch(() => undefined);
+        if (current) {
+          if (pendingClientTurn.current?.id === row.id) pendingClientTurn.current = null;
+          setPendingRecovery(null);
+          setAttachError((value) => value?.startsWith("发送结果尚未确认") || value === "上次发送仍未确认，请先核实结果或放弃本地记录。" ? null : value);
+          if (samePendingComposer(entryComposer, row.composer) && samePendingComposer(composerLiveRef.current, entryComposer)) {
+            composerLiveRef.current = { ...entryComposer, draft: "", attachments: [], annotations: [] };
+            setDraft(""); setAttachments([]); setAnnotations([]);
           }
-          break;
+          void reseedSession(sid);
         }
-        case "sessionDeleted":
-          forgetSession(ev.sessionId);
-          break;
+        return;
       }
-    });
-  }, [projectId]);
+      if (!current) return;
+      pendingClientTurn.current = { ...row, signature: rescopePendingSignature(row.signature, sessionsOptions.queryKey) };
+      setPendingRecovery(row);
+      const live = composerLiveRef.current;
+      if (!live.draft && !live.attachments.length && !live.annotations.length) {
+        composerLiveRef.current = row.composer;
+        setDraft(row.composer.draft);
+        setAttachments(row.composer.attachments);
+        setAnnotations(row.composer.annotations);
+        setResearchMode(row.composer.workMode ?? "normal");
+      }
+    })().catch((error) => { if (current) setAttachError(error instanceof Error ? error.message : String(error)); })
+      .finally(() => { if (current) setPendingLoading(false); });
+    return () => { current = false; };
+  }, [activeId, mainView, pendingStorageScope, pendingRefresh, sessionsOptions]);
 
-  useEffect(() => onChatEvent((event) => {
-    if (event.type === "reconnected") void syncSessionList(true);
-  }), [syncSessionList]);
+  function restorePendingRecovery() {
+    const row = pendingRecovery;
+    if (!row || row.scope !== pendingStorageScope || composerScopeRef.current.activeId !== row.sessionId || hasPendingFlight(row.key)) return;
+    const live = composerLiveRef.current;
+    if ((live.draft || live.attachments.length || live.annotations.length) && !samePendingComposer(live, row.composer)) {
+      setAttachError("编辑区已有内容，请先保留或清空后恢复上次草稿。");
+      return;
+    }
+    composerLiveRef.current = row.composer;
+    setDraft(row.composer.draft);
+    setAttachments(row.composer.attachments);
+    setAnnotations(row.composer.annotations);
+    setResearchMode(row.composer.workMode ?? "normal");
+    const settings = recoveredSettings(row.signature);
+    if (settings) {
+      const { planMode, ...sel } = settings;
+      setSessionOverride(sel);
+      setPlanModeOverride(planMode ?? null);
+      planModeOverrideRef.current = planMode ?? null;
+    }
+  }
 
-  // Every fork stays loaded; only the branch on screen drives the transcript,
-  // the streaming tail, and the pending-permission lookup.
-  const allMessages = activeId ? (state.messagesBySession[activeId] ?? NO_MESSAGES) : NO_MESSAGES;
-  const activeLeafId = activeId ? (state.activeLeafBySession[activeId] ?? null) : null;
-  activeLeafRef.current = activeLeafId;
-  const messages = useMemo(() => activePath(allMessages, activeLeafId), [allMessages, activeLeafId]);
+  async function discardPendingRecovery() {
+    const row = pendingRecovery;
+    if (!row || !pendingStorageScope || row.scope !== pendingStorageScope || hasPendingFlight(row.key)) return;
+    const finish = beginPendingFlight(row.key, `discard:${row.id}`);
+    try {
+      await pendingJournal.remove(pendingStorageScope, row.sessionId, row.id);
+      if (composerScopeRef.current.activeId !== row.sessionId) return;
+      if (pendingClientTurn.current?.id === row.id) pendingClientTurn.current = null;
+      setPendingRecovery(null);
+      setAttachError(null);
+    } catch (error) {
+      setAttachError(error instanceof Error ? error.message : String(error));
+    } finally {
+      finish();
+    }
+  }
+
+  /** Create the session a first message (or `!` command) lands in and open it. */
+  async function openNewSession(selectionArg: ModelSelection, planMode: boolean | undefined, objective = draft, mode: WorkMode = researchMode) {
+    if (mode === "workflow" && !workflowDraftId) throw new Error("请先选择一条工作流，再开始。");
+    const scope = composerScopeRef.current;
+    const visit = projectVisitRef.current;
+    const researchOption = mode === "workflow"
+      ? { mode: "team" as const, objective: objective.trim() || "工作流研究", workflowDraftId }
+      : mode === "normal"
+        ? null
+        : { mode, objective: objective.trim() || researchModes[mode], workflowDraftId };
+    let session = sideParentSessionId
+      ? await openSideChatMutation.mutateAsync(sideParentSessionId)
+      : await createChatSessionMutation.mutateAsync([projectId, selectionArg.harness, {
+        model: selectionArg.model,
+        serviceTier: selectionArg.serviceTier,
+        permissionMode: selectionArg.permissionMode,
+        planMode,
+        reasoningLevel: selectionArg.reasoningLevel,
+        autonomy: preferredAutonomy,
+        ...(researchOption ? { research: researchOption } : {}),
+      }]);
+    if (sideParentSessionId && sideDraftAutonomy !== null && session.autonomy !== sideDraftAutonomy) {
+      session = await setChatSessionAutonomyMutation.mutateAsync([session.id, sideDraftAutonomy]);
+    }
+    if (isCurrentScope(sessionsOptions.queryKey) && projectVisitRef.current === visit) {
+      setSessions((cur) => [session, ...cur.filter((row) => row.id !== session.id)]);
+      if (!queryClient.getQueryData(sessionsOptions.queryKey)) void syncSessionList(true);
+    }
+    if (isCurrentScope(sessionsOptions.queryKey) && projectVisitRef.current === visit && composerScopeRef.current === scope) {
+      if (preparingSend.current && pendingClientTurn.current?.sessionId === null) pendingClientTurn.current.sessionId = session.id;
+      onActiveSessionChangeRef.current(session.id, { replace: true });
+      composerScopeRef.current = { ...scope, activeId: session.id };
+    }
+    return session;
+  }
+
   const previousBusySessions = useRef({ projectId, ids: state.busySessions });
   useEffect(() => {
     const previous = previousBusySessions.current;
@@ -1707,15 +722,6 @@ export function ChatPanel({
     ));
   }, [projectId, state.busySessions, sessions, activeId, mainView]);
 
-  const busy = activeId ? state.busySessions.has(activeId) : false;
-  const stopRequests = useRef(new Set<string>());
-  const [stoppingSessionIds, setStoppingSessionIds] = useState<ReadonlySet<string>>(() => new Set());
-  const stopping = Boolean(activeId && stoppingSessionIds.has(activeId));
-  const canFork = !readOnly && !busy && !!activeHarness?.agentReady;
-  const hasPendingTailTool = busy && streamTailTool(messages) != null;
-  const hasStreamingText = busy && streamTailIsText(messages);
-  // Messages the user parked behind the running turn (oldest first). Populated
-  // by chat.queued events and the seed snapshot; each runs when its turn ends.
   const queued = activeId ? (state.queuedBySession[activeId] ?? []) : [];
   const hasRetryingQueue = queued.some((item) => item.dispatchState === "retrying");
   const firstBlockedQueueIndex = queued.findIndex((item) => item.dispatchState === "blocked");
@@ -1735,175 +741,112 @@ export function ChatPanel({
     }, 1000);
     return () => window.clearInterval(timer);
   }, [hasRetryingQueue, nextQueueRetryAt]);
-  useEffect(() => {
-    const queuedMode = queued.reduce<boolean | undefined>(
-      (mode, item) => item.planMode ?? mode,
-      undefined,
-    );
-    if (queuedMode !== undefined) {
-      queuedPlanOverrideSeen.current = true;
-      planModeOverrideRef.current = queuedMode;
-      setPlanModeOverride(queuedMode);
-    } else if (queuedPlanOverrideSeen.current) {
-      queuedPlanOverrideSeen.current = false;
-      planModeOverrideRef.current = null;
-      setPlanModeOverride(null);
-    }
-  }, [queued]);
-  const historyLoading = !!activeId && historyQuery.isPending;
-  // A busy turn blocked on an unanswered HELD card (nativeId — a bridge or
-  // inline mid-turn request) is waiting on the user, not the model. Drives
-  // the status line and the rail dot (the composer button is keyed on
-  // `pendingQuestion` instead — what send() can actually service). End-turn
-  // cards (no nativeId) never coexist with a busy turn of their own, so
-  // keying on nativeId avoids false positives from stale cards. (Sessions
-  // whose transcripts aren't loaded fall back to plain busy.) Memoized so the
-  // messages × parts scan stays off the per-keystroke render path.
-  const waitingSessions = useMemo(() => {
-    const waiting = new Set<string>();
-    for (const id of state.busySessions) {
-      if (
-        (state.messagesBySession[id] ?? []).some((m) =>
-          m.parts.some(
-            (p) => p.type === "prompt" && p.prompt && !p.prompt.resolved && p.prompt.nativeId,
-          ),
-        )
-      )
-        waiting.add(id);
-    }
-    return waiting;
-  }, [state.busySessions, state.messagesBySession]);
-  const awaitingInput = activeId ? waitingSessions.has(activeId) : false;
-  const activeSession = openSession;
-  // Nonce while the open session's title is mid-reveal; undefined = static.
-  const activeTitleReveal = activeSession ? titleReveals.get(activeSession.id) : undefined;
 
   const pendingPlan = useMemo(() => pendingPlanForTurn(messages), [messages]);
-
-  // Native questions own the composer only while their turn is still running.
   const pendingQuestion = useMemo(
-    () => activeId ? pendingQuestionId(messages, activeSession?.harness, state.busySessions.has(activeId)) : null,
-    [messages, activeSession?.harness, activeId, state.busySessions],
-  );
-  // A pending question card owns typed text, so `!` is just an answer there.
-  const bashActive = bashMode && !pendingQuestion;
-
-  // A pending question card owns the composer's text as a plain answer — no
-  // command in it is ever expanded, so none of it is chipped either.
-  const knownCommand = (name: string) => {
-    if (pendingQuestion || bashMode) return false;
-    const resolved = resolveComposerCommand(name);
-    const command = commands.find((candidate) => candidate.name === canonicalSkillName(resolved ?? name));
-    if (!command || command.source !== "command") return !!command;
-    // Chip a command only where it would run: plan composes with a prompt, the
-    // rest are whole-message commands and are otherwise ordinary prose.
-    if (resolved && takesArgument(resolved)) {
-      return resolved === "plan" || draft.trim().toLowerCase().startsWith(`/${name}`);
-    }
-    return draft.trim().toLowerCase() === `/${name}`;
-  };
-  /** Sent messages keep any command token as prose — it was never intercepted. */
-  const transcriptSkills = useMemo(
-    () => commands.filter((command) => command.source !== "command"),
-    [commands],
-  );
-  // A submitted plan revision, until its replacement card arrives: hides the
-  // outgoing card's strip so it never sits there looking actionable while
-  // the model rewrites the plan (the transcript's Working… spinner is the
-  // feedback). Cleared when the session's turn ends or a DIFFERENT plan card
-  // shows up in the same session — pendingPlan derives from the ACTIVE
-  // session, so the replaced check must not fire on a session switch.
-  const [revising, setRevising] = useState<{ sessionId: string; promptId: string } | null>(null);
-  const revisingPlan = revising && revising.sessionId === activeId ? revising : null;
-  useEffect(() => {
-    if (!revising) return;
-    const stillBusy = state.busySessions.has(revising.sessionId);
-    const replaced =
-      revising.sessionId === activeId && pendingPlan && pendingPlan.promptId !== revising.promptId;
-    if (!stillBusy || replaced) setRevising(null);
-  }, [revising, pendingPlan, state.busySessions, activeId]);
-
-  const pendingPermission = useMemo(() => firstPendingPermission(messages), [messages]);
-  const conversationStudy = !embedded && researchState.data?.study?.sessionId === activeId ? researchState.data.study : null;
-  const conversationStatus = conversationStudy ? researchConversationStatus(conversationStudy, {
-    busy, stopping, waitingForInput: Boolean(pendingQuestion || pendingPermission || pendingPlan),
-    busySessions: state.busySessions, runs: researchState.data?.runs ?? [], unavailable: Boolean(researchState.error),
-  }) : null;
-  // 研究/工作流会话的对话流以工作流清单收尾，清单往往比可视区还高：贴底时
-  // 落在对话流末尾的待答问题、权限确认卡会被整块顶出视野。与计划审批条
-  // 一样把它们停靠到输入框上方，对话流里的原卡片退成一行标记。
-  const researchBound = Boolean(conversationStudy);
-  const dockedPromptIds = useMemo(() => {
-    const ids = new Set<string>();
-    if (researchBound) {
-      if (pendingQuestion) ids.add(pendingQuestion);
-      if (pendingPermission) ids.add(pendingPermission.id);
-    }
-    return ids;
-  }, [researchBound, pendingQuestion, pendingPermission]);
-  const dockedPrompts = useMemo(
-    () => (dockedPromptIds.size ? promptPartsById(messages, dockedPromptIds) : []),
-    [messages, dockedPromptIds],
-  );
-  // The context carries only ids the dock actually found and rendered:
-  // promptPartsById scans top-level parts while firstPendingPermission also
-  // descends into sub-agent children, so a nested permission's id would
-  // otherwise mark a card "stepped down" with no dock owner to answer it.
-  const dockedPartIds = useMemo(
-    () => new Set(dockedPrompts.map((part) => part.id)),
-    [dockedPrompts],
-  );
-  // Enter hands the message to the running turn. Attachments still park (only
-  // a full turn builds their on-disk preamble), and a pending card owns typed
-  // text — there the card is the affordance, not a steer.
-  const steering =
-    busy &&
-    !!activeHarness?.supportsSteering &&
-    !!activeHarness?.agentReady &&
-    !pendingPlan &&
-    !pendingQuestion &&
-    !pendingPermission &&
-    attachments.length === 0 &&
-    annotations.length === 0;
-
-  // Plan opens are stamped with the session like file opens are. Memoized
-  // (along with openFileInSession and respond below) so the memoized Message
-  // rows don't all re-render on every streaming tick.
-  const openPlan = useMemo(
-    () =>
-      onOpenPlan && activeId
-        ? (plan: string, promptId: string, intent: TabOpenIntent) =>
-          onOpenPlan(plan, activeId, promptId, intent)
-        : undefined,
-    [onOpenPlan, activeId],
+    () => activeId ? pendingQuestionId(messages, openSession?.harness, state.busySessions.has(activeId)) : null,
+    [messages, openSession?.harness, activeId, state.busySessions],
   );
 
-  const openSubagent = useMemo(
-    () =>
-      onOpenSubagent && activeId
-        ? (spawnPartId: string, label: string | undefined, intent: TabOpenIntent) =>
-          onOpenSubagent(activeId, spawnPartId, label, intent)
-        : undefined,
-    [onOpenSubagent, activeId],
-  );
+  const composerControls = useChatComposerControls({
+    projectId,
+    activeId,
+    embedded,
+    sideParentSessionId,
+    draft,
+    setDraft,
+    attachments,
+    setAttachments,
+    setAttachError,
+    imageRefusedFor,
+    setImageRefusedFor,
+    setSettingsError,
+    openSession,
+    rawSelection,
+    activeHarness,
+    composerSelection,
+    setSelection,
+    onPreferredAgentChange,
+    setSessionOverride,
+    setRecoveryOverrides,
+    messages,
+    busy,
+    pendingQuestion,
+    queued,
+    researchMode,
+    workflowDraftId,
+    composerRef,
+    uploadingMaterialsRef,
+    setUploadingMaterials,
+    composerScopeRef,
+    projectVisitRef,
+    stopRequests,
+    settingsMutationSeq,
+    queueSessionMutation,
+    setSessions,
+    sessionFilter,
+    setSessionFilter,
+    onActiveSessionChange,
+    onOpenSideChat,
+    onRunSetup,
+    startNewTask,
+    openNewSession,
+    pinTranscriptToBottom,
+    dispatch,
+  });
+  const {
+    composingRef,
+    setSkillIdx,
+    setMentionIdx,
+    setSkillMenuDismissed,
+    modelPickerRequest,
+    resumeOpen,
+    setResumeOpen,
+    setComposerCursor,
+    planModeOverrideRef,
+    queuedPlanOverrideSeen,
+    setPlanModeOverride,
+    planMutationSeq,
+    setupPath,
+    commands,
+    shellCommand,
+    bashActive,
+    slashContext,
+    skillMatches,
+    skillMenuOpen,
+    activeSkillIdx,
+    mentionQuery,
+    mentionMatches,
+    mentionMenuOpen,
+    activeMentionIdx,
+    reasoning,
+    imageInputBlocked,
+    imageInputError,
+    sessionGoal,
+    planActive,
+    knownCommand,
+    transcriptSkills,
+    pickSkill,
+    pickFileMention,
+    deleteCommandBehindCaret,
+    uploadSendMaterials,
+    addMaterialEntries,
+    addFiles,
+    onComposerPaste,
+    selectModel,
+    setPermissionMode,
+    setReasoningLevel,
+    setIndependentPlanMode,
+    exitPlanMode,
+    runComposerCommand,
+    importChat,
+    setGoal,
+    activateComposerCommand,
+    exitBashMode,
+    runShell,
+  } = composerControls;
 
-  // File opens resolve against the active session's worktree — the agent runs
-  // there, so that's where its paths point.
-  const openFileInSession = useMemo(
-    () =>
-      onOpenFile &&
-      ((
-        path: string,
-        line: number | undefined,
-        exp: string | undefined,
-        ref: string | undefined,
-        intent: TabOpenIntent,
-      ) => onOpenFile(path, activeId ?? undefined, line, exp, ref, intent)),
-    [onOpenFile, activeId],
-  );
-
-  // Drop any unsent composer tweak when switching sessions, so it never bleeds
-  // from one session's pickers onto another's.
+  // Drop any unsent composer tweak when switching sessions.
   useEffect(() => {
     settingsMutationSeq.current += 1;
     planMutationSeq.current += 1;
@@ -1917,29 +860,132 @@ export function ChatPanel({
     setSettingsError(null);
   }, [activeId]);
 
-  // Opening a session or returning from settings starts pinned at the latest messages.
-  const threadMounted = mainView === "chat" && (messages.length > 0 || busy || !!conversationStudy);
+  const canFork = !readOnly && !busy && !!activeHarness?.agentReady;
+  const hasPendingTailTool = busy && streamTailTool(messages) != null;
+  const hasStreamingText = busy && streamTailIsText(messages);
+  const historyLoading = !!activeId && historyQuery.isPending;
 
+  const waitingSessions = useMemo(() => {
+    const waiting = new Set<string>();
+    for (const id of state.busySessions) {
+      if (
+        (state.messagesBySession[id] ?? []).some((part) =>
+          part.parts.some(
+            (p) => p.type === "prompt" && p.prompt && !p.prompt.resolved && p.prompt.nativeId,
+          ),
+        )
+      ) {
+        waiting.add(id);
+      }
+    }
+    return waiting;
+  }, [state.busySessions, state.messagesBySession]);
+  const awaitingInput = activeId ? waitingSessions.has(activeId) : false;
+  const activeSession = openSession;
+  const activeTitleReveal = activeSession ? titleReveals.get(activeSession.id) : undefined;
+
+  const [revising, setRevising] = useState<{ sessionId: string; promptId: string } | null>(null);
+  const revisingPlan = revising && revising.sessionId === activeId ? revising : null;
+  useEffect(() => {
+    if (!revising) return;
+    const stillBusy = state.busySessions.has(revising.sessionId);
+    const replaced =
+      revising.sessionId === activeId && pendingPlan && pendingPlan.promptId !== revising.promptId;
+    if (!stillBusy || replaced) setRevising(null);
+  }, [revising, pendingPlan, state.busySessions, activeId]);
+
+  const pendingPermission = useMemo(() => firstPendingPermission(messages), [messages]);
+  const conversationStudy = !embedded && researchState.data?.study?.sessionId === activeId ? researchState.data.study : null;
+  const conversationStatus = conversationStudy
+    ? researchConversationStatus(conversationStudy, {
+      busy,
+      stopping,
+      waitingForInput: Boolean(pendingQuestion || pendingPermission || pendingPlan),
+      busySessions: state.busySessions,
+      runs: researchState.data?.runs ?? [],
+      unavailable: Boolean(researchState.error),
+    })
+    : null;
+  const researchBound = Boolean(conversationStudy);
+  const dockedPromptIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (researchBound) {
+      if (pendingQuestion) ids.add(pendingQuestion);
+      if (pendingPermission) ids.add(pendingPermission.id);
+    }
+    return ids;
+  }, [researchBound, pendingQuestion, pendingPermission]);
+  const dockedPrompts = useMemo(
+    () => (dockedPromptIds.size ? promptPartsById(messages, dockedPromptIds) : []),
+    [messages, dockedPromptIds],
+  );
+  const dockedPartIds = useMemo(
+    () => new Set(dockedPrompts.map((part) => part.id)),
+    [dockedPrompts],
+  );
+  const steering =
+    busy &&
+    !!activeHarness?.supportsSteering &&
+    !!activeHarness?.agentReady &&
+    !pendingPlan &&
+    !pendingQuestion &&
+    !pendingPermission &&
+    attachments.length === 0 &&
+    annotations.length === 0;
+
+  const openPlan = useMemo(
+    () =>
+      onOpenPlan && activeId
+        ? (plan: string, promptId: string, intent: import("../tabPreview").TabOpenIntent) =>
+          onOpenPlan(plan, activeId, promptId, intent)
+        : undefined,
+    [onOpenPlan, activeId],
+  );
+
+  const openSubagent = useMemo(
+    () =>
+      onOpenSubagent && activeId
+        ? (spawnPartId: string, label: string | undefined, intent: import("../tabPreview").TabOpenIntent) =>
+          onOpenSubagent(activeId, spawnPartId, label, intent)
+        : undefined,
+    [onOpenSubagent, activeId],
+  );
+
+  const openFileInSession = useMemo(
+    () =>
+      onOpenFile &&
+      ((
+        path: string,
+        line: number | undefined,
+        exp: string | undefined,
+        ref: string | undefined,
+        intent: import("../tabPreview").TabOpenIntent,
+      ) => onOpenFile(path, activeId ?? undefined, line, exp, ref, intent)),
+    [onOpenFile, activeId],
+  );
+
+  const threadMounted = mainView === "chat" && (messages.length > 0 || busy || !!conversationStudy);
   const historyError = !historyQuery.data ? historyQuery.error : null;
   const layoutPending = isChatLayoutPending({
-    mainView, embedded, hasMessages: messages.length > 0, busy, contentLoading, historyLoading,
+    mainView,
+    embedded,
+    hasMessages: messages.length > 0,
+    busy,
+    contentLoading,
+    historyLoading,
   });
   const homeSubmissionPending = Boolean(homeSubmission) || startingHomeSubmission === projectId;
-  // The demo project is the only surface that isn't a user-created project.
-  const telemetrySurface: FirstActionSurface =
-    projectId === DEMO_PROJECT_ID ? "demo" : "project";
-  // Seeds without taking focus; focus may still belong to the welcome dialog.
-  // Declared after the stash-restore effect so `current` below is the scope's
-  // just-restored draft.
+  const telemetrySurface: FirstActionSurface = projectId === DEMO_PROJECT_ID ? "demo" : "project";
+
   useEffect(() => {
     if (!composerPrefill) return;
     setDraft((current) => current || composerPrefill);
     setSkillMenuDismissed(false);
     setComposerCursor(composerPrefill.length);
   }, [composerPrefill]);
+
   useEffect(() => {
     if (composerFocusNonce === 0) return;
-    // The welcome dialog restores its previous focus on unmount; run after that.
     const frame = window.requestAnimationFrame(() => {
       const el = composerRef.current;
       if (!el) return;
@@ -1949,34 +995,17 @@ export function ChatPanel({
     });
     return () => window.cancelAnimationFrame(frame);
   }, [composerFocusNonce]);
+
   const demoHintId = useId();
   const demoHintVisible =
     projectId === DEMO_PROJECT_ID && draft === DEMO_RUN_EXPERIMENT_PROMPT && !demoHintDismissed;
-  const updateTranscriptBottom = useCallback((el: HTMLDivElement) => {
-    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const atBottom = distance < 60;
-    // Wheels, keys, focus moves and screen readers scroll unannounced; only the virtualizer's own scrolls are recorded.
-    const programmatic = programmaticScroll.current !== null && Math.abs(el.scrollTop - programmaticScroll.current) <= 1;
-    const movedUp = el.scrollTop < lastTranscriptTop.current;
-    programmaticScroll.current = null;
-    lastTranscriptTop.current = el.scrollTop;
-    // Trackpads scroll a pixel at a time, so any upward scroll lets go before the next resize re-pins it.
-    if (!programmatic) stickToBottom.current = distance <= 1 || (atBottom && !movedUp);
-    setTranscriptAtBottom(atBottom);
-  }, []);
-  const pinTranscriptToBottom = useCallback(() => {
-    stickToBottom.current = true;
-    setTranscriptAtBottom(true);
-    scrollToEndRef.current?.();
-  }, []);
+
   useEffect(() => {
     const el = threadRef.current;
     const inner = threadInnerRef.current;
     if (!el || !inner) return;
-    // Virtual rows anchor their own growth; viewport and footer changes need the same pin.
     const observer = new ResizeObserver(() => {
       if (stickToBottom.current) scrollToEndRef.current?.();
-      // Disclosure animation must not re-pin while its first frames remain near the bottom.
       else setTranscriptAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 60);
     });
     observer.observe(el);
@@ -1984,22 +1013,13 @@ export function ChatPanel({
     return () => observer.disconnect();
   }, [threadMounted]);
 
-  const scrollToTranscriptBottom = useCallback((event: ReactMouseEvent<HTMLButtonElement>) => {
-    event.currentTarget.blur();
-    pinTranscriptToBottom();
-  }, [pinTranscriptToBottom]);
-
-  /** `queue` (the ⌘/Ctrl+Enter chord) parks the message even on a harness that steers. */
   async function send({ queue = false }: { queue?: boolean } = {}) {
     if (pendingLoading || (activeId && pendingStorageScope && hasPendingFlight(pendingKey(pendingStorageScope, activeId)))) return;
     if (activeId && stopRequests.current.has(activeId)) return;
-    // 工作流模式必须先挑一条保存的工作流：没有目标就不创建会话，输入原样保留。
     if (!activeId && researchMode === "workflow" && !workflowDraftId) {
       setAttachError("请先在上方选择一条工作流，再发送。");
       return;
     }
-    // Slash tokens stay in the wire form: the server resolves every selected
-    // skill and supplies this exact message as their shared request context.
     const originalText = draft.trim();
     const replayingPending = pendingRecovery?.sessionId === activeId
       && pendingRecovery.scope === pendingStorageScope && samePendingComposer(composerLiveRef.current, pendingRecovery.composer) ? pendingRecovery : null;
@@ -2021,20 +1041,20 @@ export function ChatPanel({
     if (preparingSend.current || uploadingMaterialsRef.current) return;
     const planRequested = !!composerCommand;
     const toggledPlanMode = !planActive;
-    const independentPlanMode = replayingPending ? recoveredSettings(replayingPending.signature)?.planMode : effectiveCommandPlanMode(
-      opts?.planActivation,
-      planRequested ? toggledPlanMode : undefined,
-      planModeOverrideRef.current,
-    );
+    const independentPlanMode = replayingPending
+      ? recoveredSettings(replayingPending.signature)?.planMode
+      : effectiveCommandPlanMode(
+        opts?.planActivation,
+        planRequested ? toggledPlanMode : undefined,
+        planModeOverrideRef.current,
+      );
     const planPermissionMode = planRequested && activeHarness?.id === "claude-code"
       ? toggledPlanMode ? "plan" : "auto"
       : undefined;
     const text = replayingPending ? JSON.parse(replayingPending.signature).text as string : composerCommand ? composerCommand.prompt : originalText;
     const pending = attachments;
     const pendingAnnotations = annotations;
-    const wireAnnotations = pendingAnnotations.map((annotation) => ({
-      text: annotation.text,
-    }));
+    const wireAnnotations = pendingAnnotations.map((annotation) => ({ text: annotation.text }));
     const sourceProjectId = projectId;
     const sourceView = mainView;
     let sourceSessionId = activeId;
@@ -2088,12 +1108,6 @@ export function ChatPanel({
       setPlanModeOverride(previousPlanModeOverride);
     };
     if (!text && pending.length === 0 && pendingAnnotations.length === 0) return;
-    // A pending question card owns plain typed text as a custom answer
-    // (Claude-desktop behavior). This also works while the turn is HELD on
-    // the card — where a new message would be rejected as busy and silently
-    // dropped. A failed answer restores the draft so the text isn't lost.
-    // (Nothing is chipped or expanded while a card is pending — a `/command`
-    // in the answer serializes into the note text exactly as it reads.)
     if ((text || pendingAnnotations.length > 0) && pendingQuestion && pending.length === 0) {
       setDraft("");
       setAnnotations([]);
@@ -2108,7 +1122,8 @@ export function ChatPanel({
       return;
     }
     const signatureFor = (sessionId: string | null) => JSON.stringify({
-      sessionId, workspace: sessionsOptions.queryKey,
+      sessionId,
+      workspace: sessionsOptions.queryKey,
       text,
       images: pending.map((attachment) => ({
         mediaType: attachment.mediaType,
@@ -2129,9 +1144,11 @@ export function ChatPanel({
         : null,
     });
     const turnSignature = signatureFor(sourceSessionId);
-    if (pendingClientTurn.current?.sessionId === sourceSessionId
-      && JSON.stringify(JSON.parse(pendingClientTurn.current.signature).workspace) === JSON.stringify(sessionsOptions.queryKey)
-      && pendingClientTurn.current.signature !== turnSignature) {
+    if (
+      pendingClientTurn.current?.sessionId === sourceSessionId &&
+      JSON.stringify(JSON.parse(pendingClientTurn.current.signature).workspace) === JSON.stringify(sessionsOptions.queryKey) &&
+      pendingClientTurn.current.signature !== turnSignature
+    ) {
       setAttachError("上次发送仍未确认，请先核实结果或放弃本地记录。");
       return;
     }
@@ -2150,10 +1167,19 @@ export function ChatPanel({
       if (!endPendingFlight) endPendingFlight = beginPendingFlight(pendingKey(pendingStorageScope, sid), clientTurnId);
       const row: PendingSubmission = {
         wire: { images, options, annotations: wireAnnotations },
-        key: pendingKey(pendingStorageScope, sid), scope: pendingStorageScope, owner: pendingActor,
-        id: clientTurnId, sessionId: sid, mode: submissionMode, signature: signatureFor(sid),
-        composer: { draft: originalText, workMode: researchMode, attachments: pending,
-          annotations: pendingAnnotations.map(({ range: _range, ...annotation }) => annotation) },
+        key: pendingKey(pendingStorageScope, sid),
+        scope: pendingStorageScope,
+        owner: pendingActor,
+        id: clientTurnId,
+        sessionId: sid,
+        mode: submissionMode,
+        signature: signatureFor(sid),
+        composer: {
+          draft: originalText,
+          workMode: researchMode,
+          attachments: pending,
+          annotations: pendingAnnotations.map(({ range: _range, ...annotation }) => annotation),
+        },
       };
       const persisted = await pendingJournal.save(row);
       pendingSaved = row;
@@ -2165,8 +1191,8 @@ export function ChatPanel({
       if (pendingStorageScope) await pendingJournal.remove(pendingStorageScope, sid, clientTurnId).catch(() => undefined);
       if (inSourceScope() && pendingClientTurn.current?.id === clientTurnId) pendingClientTurn.current = null;
       if (inSourceScope()) {
-        setPendingRecovery(current => current?.id === clientTurnId ? null : current);
-        setAttachError(current => current === "浏览器无法持久保存恢复记录；本次仅在当前页面保留，请勿刷新。" ? null : current);
+        setPendingRecovery((current) => current?.id === clientTurnId ? null : current);
+        setAttachError((current) => current === "浏览器无法持久保存恢复记录；本次仅在当前页面保留，请勿刷新。" ? null : current);
       }
     };
     let deliveryAttempted = false;
@@ -2174,22 +1200,16 @@ export function ChatPanel({
       if (!inSourceScope() || deletedSessionIds.has(sessionId)) return "retired";
       if (!deliveryAttempted) return "rejected";
       return reconcileSubmission({
-        sessionId, clientTurnId,
+        sessionId,
+        clientTurnId,
         isCurrent: () => inSourceScope() && !deletedSessionIds.has(sessionId),
         lookup: (signal) => getChatSubmission(sessionId, clientTurnId, signal),
-        // The send API also maps internal/admission failures to 400, so that
-        // status alone cannot establish that nothing was persisted.
         rejected: error instanceof HttpResponseError && [401, 403, 404, 409, 413, 415, 422, 429].includes(error.status),
       });
     };
     try {
       if (pendingStorageScope && sourceSessionId) endPendingFlight = beginPendingFlight(pendingKey(pendingStorageScope, sourceSessionId), clientTurnId);
       if (busy) {
-        // A turn is already running. Steering hands the message to it now, and
-        // the delivered text comes back inline on the assistant message. Parking
-        // (no steering support, or the queue chord) instead runs it when the turn
-        // ends: the server enqueues it and echoes chat.queued to render the chip
-        // — no optimistic transcript bubble, since it hasn't run yet.
         if (!activeId || !activeHarness?.agentReady) {
           clearFailedPlanCommand();
           return;
@@ -2200,18 +1220,11 @@ export function ChatPanel({
         setAnnotations([]);
         setAttachError(null);
         setImageRefusedFor(null);
-        // Always send the composer's settings, steer or not: a permission or
-        // plan change persists itself before this message, so the server's
-        // comparison against the *running* turn is the only thing that catches
-        // it — and a mismatch parks the message, which also persists the change.
         const turnOpts = retryWire?.options ?? (effective
           ? {
             model: effective.model,
             serviceTier: effective.serviceTier,
             permissionMode: effective.permissionMode,
-            // The composer's plan state, not just an unpersisted toggle: a
-            // toggle that already persisted would otherwise reach the server
-            // as "no change" and steer into a turn still running without it.
             planMode:
               opts?.planActivation === "command"
                 ? (independentPlanMode ?? openSession?.planMode)
@@ -2249,7 +1262,7 @@ export function ChatPanel({
             return;
           }
           if (resolution === "rejected") await finishPendingSubmission(sid);
-          if (error instanceof PendingConflictError) setPendingRefresh(value => value + 1);
+          if (error instanceof PendingConflictError) setPendingRefresh((value) => value + 1);
           if (resolution === "unknown" && pendingSaved) setPendingRecovery(pendingSaved);
           setAttachError(resolution === "unknown" ? "发送结果尚未确认，请先检查对话与排队消息，避免重复提交。" : error instanceof Error ? error.message : String(error));
           clearFailedPlanCommand();
@@ -2261,17 +1274,12 @@ export function ChatPanel({
         clearFailedPlanCommand();
         return;
       }
-      // `composerSelection` already resolves to the open session's settings (+ any
-      // unsent tweak) or, for a new session, the global preference.
       if (!effective) {
         clearFailedPlanCommand();
         return;
       }
       let sid = activeId;
       try {
-        // Clear before the first await — once the scope can move, a stash
-        // cleanup must never see the sent text still in the composer. Failure
-        // paths below restore it via restoreComposer().
         setDraft((current) => current === draft ? "" : current);
         setAttachments((current) => current === pending ? [] : current);
         setAnnotations((current) => (current === pendingAnnotations ? [] : current));
@@ -2295,7 +1303,6 @@ export function ChatPanel({
           for (;;) {
             if (!isCurrentScope(sessionsOptions.queryKey) || deletedSessionIds.has(historySid)) return;
             try {
-              // Join pending repair; a cancelled repair's cached baseline is not final.
               await queryClient.fetchQuery({
                 ...history,
                 ...(cancelledHistory || queryClient.getQueryState(history.queryKey)?.fetchStatus === "fetching" ? { staleTime: 0 } : {}),
@@ -2305,7 +1312,6 @@ export function ChatPanel({
               if (!(cause instanceof CancelledError)) throw cause;
               if (!isCurrentScope(sessionsOptions.queryKey) || deletedSessionIds.has(historySid)) return;
               cancelledHistory = true;
-              // Yield so repeated reconnect cancellation cannot starve scope retirement.
               await new Promise<void>((resolve) => setTimeout(resolve, 0));
             }
           }
@@ -2322,13 +1328,7 @@ export function ChatPanel({
         });
         dispatch({ type: "busy", sessionId: sid, busy: true });
         if (inSourceScope()) pinTranscriptToBottom();
-        // The session being sent to is never archived after this turn (new ones
-        // start active; existing ones are unarchived server-side by activity) —
-        // leave the Archived-only view so its row stays visible.
         if (inSourceScope() && sessionFilter === "archived") setSessionFilter("active");
-        // `effective.harness` is always the target session's harness (locked once
-        // it exists), so these overrides are always valid — the backend persists
-        // them as the session's sticky settings. Clear the unsent tweak now.
         const turnOpts = retryWire?.options ?? (effective
           ? {
             model: effective.model,
@@ -2370,31 +1370,26 @@ export function ChatPanel({
           return;
         }
         if (resolution === "rejected" && sid) await finishPendingSubmission(sid);
-        if (err instanceof PendingConflictError) setPendingRefresh(value => value + 1);
+        if (err instanceof PendingConflictError) setPendingRefresh((value) => value + 1);
         restoreComposer();
         clearFailedPlanCommand();
         if (!sid) return;
         if (resolution === "unknown") {
           if (pendingSaved) setPendingRecovery(pendingSaved);
-          // Keep the request identity and the restored draft; busy belongs to a session,
-          // not necessarily this submission. Reconciliation may also refresh that state.
           if (inSourceScope()) setAttachError("发送结果尚未确认，请检查对话与排队消息后再重试。");
           await reseedSession(sid);
           return;
         }
         const msg = err instanceof Error ? err.message : String(err);
-        // An explicit rejection may belong to a session running somebody else's turn.
-        // Refresh its actual state rather than clearing busy on behalf of this request.
         await reseedSession(sid);
         if (!inSourceScope() || deletedSessionIds.has(sid)) return;
         dispatch({ type: "localError", sessionId: sid, text: m.chat_message_not_sent({ error: ltr(msg) }) });
       }
-    } finally { endPendingFlight?.(); }
+    } finally {
+      endPendingFlight?.();
+    }
   }
 
-  // The home send button already submitted this content. Wait for the restored
-  // composer and project settings, then use the regular send path (materials,
-  // work mode, slash commands and failed-send recovery included).
   useEffect(() => {
     if (!homeSubmission || !activeId || mainView !== "chat" || embedded || readOnly
       || contentLoading || contentError || historyLoading || historyError || !openSession || pendingLoading || harnessesQuery.isPending) return;
@@ -2413,642 +1408,34 @@ export function ChatPanel({
     void (bashActive ? runShell() : send()).finally(() => setStartingHomeSubmission(null));
   });
 
-  /** Create the session a first message (or `!` command) lands in and open it. */
-  async function openNewSession(selection: ModelSelection, planMode: boolean | undefined, objective = draft, mode: WorkMode = researchMode) {
-    // 工作流模式必须先挑一条保存的工作流；兜底拦住 /goal 等旁路入口。
-    if (mode === "workflow" && !workflowDraftId) throw new Error("请先选择一条工作流，再开始。");
-    const scope = composerScopeRef.current;
-    const visit = projectVisitRef.current;
-    // 工作流模式在底层仍编译为专家团模式 + 绑定的工作流，这里做身份翻译。
-    const researchOption = mode === "workflow" ? { mode: "team" as const, objective: objective.trim() || "工作流研究", workflowDraftId }
-      : mode === "normal" ? null
-        : { mode, objective: objective.trim() || researchModes[mode], workflowDraftId };
-    let session = sideParentSessionId
-      ? await openSideChatMutation.mutateAsync(sideParentSessionId)
-      : await createChatSessionMutation.mutateAsync([projectId, selection.harness, {
-      model: selection.model,
-      serviceTier: selection.serviceTier,
-      permissionMode: selection.permissionMode,
-      planMode,
-      reasoningLevel: selection.reasoningLevel,
-      autonomy: preferredAutonomy,
-      ...(researchOption ? { research: researchOption } : {}),
-    }]);
-    if (sideParentSessionId && sideDraftAutonomy !== null && session.autonomy !== sideDraftAutonomy) {
-      session = await setChatSessionAutonomyMutation.mutateAsync([session.id, sideDraftAutonomy]);
-    }
-    if (isCurrentScope(sessionsOptions.queryKey) && projectVisitRef.current === visit) {
-      setSessions((cur) => [session, ...cur.filter((row) => row.id !== session.id)]);
-      if (!queryClient.getQueryData(sessionsOptions.queryKey)) void syncSessionList(true);
-    }
-    if (isCurrentScope(sessionsOptions.queryKey) && projectVisitRef.current === visit && composerScopeRef.current === scope) {
-      if (preparingSend.current && pendingClientTurn.current?.sessionId === null) pendingClientTurn.current.sessionId = session.id;
-      onActiveSessionChangeRef.current(session.id, { replace: true });
-      composerScopeRef.current = { ...scope, activeId: session.id };
-    }
-    return session;
-  }
-
-  function exitBashMode() {
-    const next = withoutBashPrefix(draft);
-    setDraft(next);
-    window.requestAnimationFrame(() => {
-      composerRef.current?.focus();
-      composerRef.current?.setSelectionRange(next.length, next.length);
-      setComposerCursor(next.length);
-    });
-  }
-
-  /** Enter in bash mode: run the command where the agent works and show the
-   * exchange on the branch. A new chat gets its session first, as send() does. */
-  async function runShell() {
-    if (activeId && stopRequests.current.has(activeId)) return;
-    const command = shellCommand;
-    if (!command) return;
-    // 新会话的工作流模式同样要先挑一条工作流。
-    if (!activeId && researchMode === "workflow" && !workflowDraftId) {
-      setSettingsError("请先选择一条工作流，再运行命令。");
-      return;
-    }
-    setSettingsError(null);
-    if (busy) {
-      setSettingsError(m.chat_bash_busy());
-      return;
-    }
-    const originalDraft = draft;
-    const sourceScope = composerScopeRef.current;
-    let sourceSessionId = activeId;
-    const inSourceScope = () => {
-      const current = composerScopeRef.current;
-      return current.projectId === sourceScope.projectId
-        && current.activeId === sourceSessionId
-        && current.mainView === sourceScope.mainView;
-    };
-    const restoreDraft = () => {
-      if (!inSourceScope()) return;
-      setDraft((value) => value || originalDraft);
-    };
-    setDraft("");
-    setSkillMenuDismissed(false);
-    let sid = activeId;
-    if (!sid) {
-      if (!activeHarness?.agentReady || !composerSelection) {
-        restoreDraft();
-        setSettingsError(m.chat_selected_harness_unavailable());
-        return;
-      }
-      try {
-        const planMode = effectiveCommandPlanMode(
-          opts?.planActivation,
-          undefined,
-          planModeOverrideRef.current,
-        );
-        sid = (await openNewSession(composerSelection, planMode)).id;
-        sourceSessionId = sid;
-        if (inSourceScope()) setSessionOverride({});
-      } catch (err) {
-        restoreDraft();
-        const detail = err instanceof Error ? err.message : String(err);
-        if (inSourceScope()) setSettingsError(m.chat_bash_failed({ error: ltr(detail) }));
-        return;
-      }
-    }
-    if (inSourceScope() && sessionFilter === "archived") setSessionFilter("active");
-    const localId = `${LOCAL_PREFIX}shell-${Date.now()}`;
-    dispatch({ type: "localShell", sessionId: sid, id: localId, command });
-    if (inSourceScope()) pinTranscriptToBottom();
-    try {
-      const { message } = await runShellCommand(sid, command);
-      dispatch({ type: "upsertMessage", sessionId: sid, message });
-    } catch (err) {
-      const detail = err instanceof Error ? err.message : String(err);
-      dispatch({
-        type: "localShell",
-        sessionId: sid,
-        id: localId,
-        command,
-        error: m.chat_bash_failed({ error: ltr(detail) }),
-      });
-    }
-  }
-
-  function stop() {
-    const sessionId = activeId;
-    if (!sessionId || stopRequests.current.has(sessionId)) return;
-    stopRequests.current.add(sessionId);
-    setStoppingSessionIds(new Set(stopRequests.current));
-    void interruptChat(sessionId).then(() => reseedSession(sessionId)).catch(() => {
-      if (composerScopeRef.current.projectId === projectId && composerScopeRef.current.activeId === sessionId) {
-        setSettingsError(m.chat_stop_failed());
-      }
-    }).finally(() => {
-      stopRequests.current.delete(sessionId);
-      setStoppingSessionIds(new Set(stopRequests.current));
-    });
-  }
-
-  const recoverFailedTurn = useCallback(
-    async (turnId: string, action: "retry" | "continue") => {
-      if (!activeId || recoveringTurnRef.current) return;
-      recoveringTurnRef.current = true;
-      setSettingsError(null);
-      setRecoveringTurnId(turnId);
-      try {
-        const turnOpts = recoveryTurnOptions({
-          model: recoveryOverrides.model,
-          serviceTier: recoveryOverrides.serviceTier,
-          permissionMode: recoveryOverrides.permissionMode,
-          planMode: recoveryOverrides.planMode,
-          reasoningLevel: recoveryOverrides.reasoningLevel,
-        });
-        const sessionId = activeId;
-        const response = await recoverChatTurn(sessionId, turnId, action, turnOpts);
-        if (response.turn.existing) await reseedSession(sessionId);
-        setRecoveryOverrides(EMPTY_RECOVERY_OVERRIDES);
-      } catch {
-        setSettingsError(m.chat_recover_failed());
-      } finally {
-        recoveringTurnRef.current = false;
-        setRecoveringTurnId(null);
-      }
-    },
-    [activeId, recoveryOverrides, reseedSession],
-  );
-
-  const forkTurn = useCallback(
-    (messageId: string, text: string) => {
-      if (!activeId || busy || !activeHarness?.agentReady) return;
-      const sid = activeId;
-      dispatch({ type: "busy", sessionId: sid, busy: true });
-      pinTranscriptToBottom();
-      void queueSessionMutation(() => forkChatTurn(sid, messageId, text)).catch((err) => {
-        dispatch({ type: "busy", sessionId: sid, busy: false });
-        const detail = err instanceof Error ? err.message : String(err);
-        dispatch({ type: "localError", sessionId: sid, text: m.chat_resend_failed({ error: ltr(detail) }) });
-      });
-    },
-    [activeId, busy, activeHarness?.agentReady, pinTranscriptToBottom, queueSessionMutation],
-  );
-
-  /** Show a different fork. The server descends to that branch's newest tip and
-   * echoes the real leaf back over chat.branch. */
-  const selectBranch = useCallback(
-    (leafId: string) => {
-      // Moving the branch pointer out from under a running turn would land that
-      // turn's reply on whichever branch the pointer stopped at.
-      if (!activeId || busy) return;
-      const sid = activeId;
-      // Via the ref, not a dep: the leaf changes on every new message, and this
-      // callback reaches every row through the memoized `Message`.
-      const previous = activeLeafRef.current;
-      dispatch({ type: "activeLeaf", sessionId: sid, leafId });
-      void queueSessionMutation(() => selectChatBranch(sid, leafId)).catch((err) => {
-        // Leaving the client on a branch the server did not switch to would send
-        // the next message somewhere other than what is on screen.
-        dispatch({ type: "activeLeaf", sessionId: sid, leafId: previous });
-        const detail = err instanceof Error ? err.message : String(err);
-        dispatch({ type: "localError", sessionId: sid, text: m.chat_switch_fork_failed({ error: ltr(detail) }) });
-      });
-    },
-    [activeId, busy, queueSessionMutation],
-  );
-
-  // Durable cancellation wins before the chip disappears. If persistence
-  // fails, leave it visible so a restart cannot surprise the user by sending it.
-  function cancelQueued(itemId: string) {
-    if (!activeId) return;
-    const sid = activeId;
-    void cancelQueuedMessage(sid, itemId)
-      .then(({ removed }) => {
-        if (!removed) return;
-        return reseedSession(sid);
-      })
-      .catch(() => setSettingsError(m.chat_remove_queued_failed()));
-  }
-
-  async function retryQueued(itemId: string) {
-    if (!activeId || retryingQueuedId) return;
-    const sid = activeId;
-    setSettingsError(null);
-    setRetryingQueuedId(itemId);
-    try {
-      await retryQueuedMessage(sid, itemId);
-      await reseedSession(sid);
-    } catch {
-      setSettingsError(m.chat_retry_queued_failed());
-    } finally {
-      setRetryingQueuedId(null);
-    }
-  }
-
-  const lastPointerInSide = useRef(false);
-  useEffect(() => {
-    const onDown = (e: PointerEvent) => { lastPointerInSide.current = inSideChat(e.target); };
-    document.addEventListener("pointerdown", onDown, true);
-    return () => document.removeEventListener("pointerdown", onDown, true);
-  }, []);
-
-  // Escape stops the streaming turn and drops focus back into the composer,
-  // mirroring the Claude Code desktop app. Harness-agnostic — `stop()` →
-  // `interruptChat` interrupts whichever harness (Claude, Codex, OpenCode, …)
-  // is running the active session. Only armed while chat is visible.
-  //
-  // An overlay that should swallow Escape (rather than let it stop the turn)
-  // must own the key ahead of this document-level bubble listener, by one of
-  // two means already in use — a new overlay has to pick one or it will
-  // interrupt the turn on Escape:
-  //   - the slash and @file menus preventDefault in the composer's onKeyDown (bubble),
-  //     so the `defaultPrevented` guard below defers to it;
-  //   - the composer pickers (usePopover) stopPropagation in the capture phase,
-  //     so their Escape never reaches this listener at all.
-  useEffect(() => {
-    if (!busy || mainView !== "chat") return;
-    function onKey(e: KeyboardEvent) {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
-      // Clicking a transcript leaves focus on body; the click says which pane it was.
-      const side = e.target === document.body ? lastPointerInSide.current : inSideChat(e.target);
-      if (side !== embedded) return;
-      e.preventDefault();
-      stop();
-      composerRef.current?.focus();
-    }
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [busy, activeId, mainView, embedded]);
-
-  /** Drop every trace of a session — the local row, the open-thread selection,
-   * and the cached transcript. Used on delete (ours or another dashboard's). */
-  function forgetSession(sessionId: string) {
-    removeCachedSession(sessionId);
-    if (pendingStorageScope) void pendingJournal.read(pendingStorageScope, sessionId).then(row => row && pendingJournal.remove(pendingStorageScope, sessionId, row.id)).catch(() => undefined);
-    composerStashRef.current.delete(sessionId);
-    if (prefillScopeRef.current === sessionId) prefillScopeRef.current = null;
-    if (composerScopeRef.current.projectId === projectId
-      && composerScopeRef.current.activeId === sessionId
-      && composerScopeRef.current.mainView === "chat") {
-      // The session is gone — its composer dies with it. Cleared in the same
-      // batch as the navigation so the stash cleanup can't resurrect the key.
-      setDraft("");
-      setAttachments([]);
-      setAnnotations([]);
-      onActiveSessionChangeRef.current(null, { replace: true });
-    }
-    setUnreadSessionIds((current) => {
-      if (!current.has(sessionId)) return current;
-      const next = new Set(current);
-      next.delete(sessionId);
-      return next;
-    });
-    seenTitles.current.delete(sessionId);
-  }
-
-  function updateSidebarSession(session: ChatSession, changes: Partial<ChatSession>) {
-    const options = listChatSessionsQuery(session.projectId);
-    markLiveUpdate(queryClient, options.queryKey, session.id);
-    setScopedQueryData(options.queryKey, (current) =>
-      current?.map((row) => row.id === session.id ? { ...row, ...changes } : row),
-    );
-  }
-
-  function setArchived(session: ChatSession, archived: boolean) {
-    // Optimistic; the server also broadcasts the row over chat.session. On
-    // failure restore the pre-request snapshot (not the request's negation,
-    // which could undo a concurrent authoritative update).
-    const prev = session.archived;
-    updateSidebarSession(session, { archived });
-    void setChatSessionArchivedMutation.mutateAsync([session.id, archived]).catch(() => {
-      updateSidebarSession(session, { archived: prev });
-    });
-  }
-
-  function rename(session: ChatSession, title: string) {
-    // Optimistic; the server trims and re-broadcasts the row over chat.session.
-    // On failure restore the pre-request title (not the draft) so a concurrent
-    // authoritative update isn't undone.
-    const prev = session.title;
-    updateSidebarSession(session, { title });
-    void renameChatSessionMutation.mutateAsync([session.id, title]).catch(() => {
-      updateSidebarSession(session, { title: prev });
-    });
-  }
-
-  async function removeSession(session: ChatSession) {
-    const title = session.title?.trim() || m.chat_untitled();
-    if (!window.confirm(m.chat_delete_session_confirm({ title: autoDir(title) }))) return;
-    const failed = (reason: string) => m.chat_delete_session_failed({ title: autoDir(title), error: ltr(reason) });
-    try {
-      await deleteChatSessionMutation.mutateAsync(session.id);
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
-      // 进行中的研究会挡住删除：给出一键结束本轮研究并删除的入口，而不是让用户卡在错误上。
-      const alertId = showAlert(failed(reason), "error", researchBlocksSessionDelete(reason) ? {
-        action: {
-          label: m.chat_end_research_then_delete(),
-          onClick: () => {
-            dismissAlert(alertId);
-            void deleteSessionEndingResearch(session.id)
-              .then(() => forgetSession(session.id))
-              .catch((next) => showAlert(failed(next instanceof Error ? next.message : String(next)), "error"));
-          },
-        },
-      } : undefined);
-      return;
-    }
-    forgetSession(session.id);
-  }
-
-  /** Deliver a card answer; resolves `false` when delivery failed (so a
-   * caller can e.g. restore a consumed draft). Stable per session so the
-   * memoized Message rows don't re-render on unrelated state changes. */
-  const respond = useCallback(
-    (answer: PromptAnswer): Promise<boolean> => {
-      if (!activeId) return Promise.resolve(false);
-      const sid = activeId;
-      // The resumed turn streams over SSE; optimistically mark busy.
-      dispatch({ type: "busy", sessionId: sid, busy: true });
-      return queueSessionMutation(() => respondChat(sid, answer))
-        .then(() => true)
-        .catch(() => false)
-        .finally(() => {
-          if (!isCurrentScope(sessionsOptions.queryKey)) return;
-          // Reconcile with the store: if this tab's copy of the card was stale
-          // (e.g. the held turn timed out and resolved it while our SSE was
-          // dropped), the answer no-ops server-side and nothing re-broadcasts —
-          // without this the card stays actionable forever and every answer
-          // silently dead-ends. Busy is reconciled from the server for THIS
-          // session only (a whole-set replace could stomp another session's
-          // just-started optimistic flag), so the optimistic dispatch above
-          // can't wedge true after a no-op or failure.
-          void queryClient.fetchQuery({ ...getChatMessagesQuery(sid), staleTime: 0 }).catch(() => {});
-          void queryClient.fetchQuery({ ...listChatSessionsQuery(projectId), staleTime: 0 }).catch(() => {});
-        });
-    },
-    [activeId, projectId, queueSessionMutation, sessionsOptions],
-  );
-
   const isApple = /Mac|iPhone|iPad/.test(navigator.platform);
   const queueChord = isApple ? "⌘ Enter" : "Ctrl + Enter";
-  const startNewTask = useCallback(() => {
-    setSessionFilter("active");
-    onActiveSessionChange(null);
-  }, [onActiveSessionChange]);
 
-  const openSpawnedSession = useCallback(
-    async (sessionId: string) => {
-      const visit = projectVisitRef.current;
-      const scope = composerScopeRef.current;
-      try {
-        const session = await getChatSession(sessionId);
-        if (projectVisitRef.current !== visit || composerScopeRef.current !== scope) return;
-        setSessionFilter("all");
-        onActiveSessionChange(sessionId, { projectId: session.projectId, preservePane: true });
-      } catch (error) {
-        if (projectVisitRef.current !== visit || composerScopeRef.current !== scope) return;
-        showAlert(error instanceof Error ? error.message : String(error), "error");
-      }
-    },
-    [onActiveSessionChange],
-  );
-
-  useEffect(() => {
-    if (embedded) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.repeat ||
-        event.key !== "Enter" ||
-        (!event.metaKey && !event.ctrlKey) ||
-        event.altKey ||
-        !event.shiftKey ||
-        inSideChat(event.target)
-      )
-        return;
-      event.preventDefault();
-      startNewTask();
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [startNewTask, embedded]);
-
-  const sessionBusy = (project: Project, session: ChatSession) => project.id === projectId ? state.busySessions.has(session.id) : session.busy;
-  const sidebarRows: SidebarRow[] = [];
-  if (sidebarGrouping === "projects") {
-    const groups = [...shownProjects.map((project, index) => ({ project, query: projectSessionsQueries[index] })),
-      { project: quickChatProject, query: quickChatSessionsQuery }];
-    for (const { project, query } of groups) {
-      const projectSessions = project.id === projectId ? sessions : query.data ?? EMPTY_SESSIONS;
-      const collapsed = collapsedGroups.includes(project.id);
-      const busy = collapsed && projectSessions.some((session) => isSidebarSession(session) && sessionBusy(project, session) && !waitingSessions.has(session.id));
-      sidebarRows.push({ kind: "project", project, collapsed, busy });
-      if (collapsed) continue;
-
-      const matching = projectSessions
-        .filter((session) => isSidebarSession(session) && (matchesFilter(sessionFilter, session.archived) || session.id === sidebarActiveId))
-        .sort((a, b) => b.updatedAt - a.updatedAt);
-      const chatLimit = chatLimits[project.id] ?? 6;
-      let visible = matching.slice(0, chatLimit);
-      const selected = matching.find((session) => session.id === sidebarActiveId);
-      if (selected && !visible.some((session) => session.id === sidebarActiveId)) visible = [...visible.slice(0, chatLimit - 1), selected];
-      visible.forEach((session) => sidebarRows.push({ kind: "chat", project, session, indented: true }));
-      if (matching.length > chatLimit) sidebarRows.push({ kind: "more", project, indented: true });
-      if (!visible.length) {
-        const useQueryStatus = project.id !== QUICK_CHAT_PROJECT_ID || project.id !== projectId;
-        sidebarRows.push({ kind: "status", project, pending: useQueryStatus && query.isPending, error: useQueryStatus && Boolean(query.error), retry: () => { void query.refetch(); }, indented: true });
-      }
-    }
-  }
-  if (sidebarGrouping === "list") {
-    const flat = flatSessions.data?.pages.flatMap((page) => page.sessions) ?? [];
-    const selected = sessions.find((session) => session.id === sidebarActiveId);
-    if (selected && !flat.some((session) => session.id === selected.id)) flat.push(selected);
-    flat.filter((session) => isSidebarSession(session) && !deletedSessionIds.has(session.id)).sort((a, b) => b.updatedAt - a.updatedAt).forEach((session) => {
-      const project = session.projectId === QUICK_CHAT_PROJECT_ID
-        ? quickChatProject
-        : sidebarProjects.find((project) => project.id === session.projectId);
-      if (project) sidebarRows.push({ kind: "chat", project, session, indented: false });
-    });
-    const project = currentProject ?? (projectId === QUICK_CHAT_PROJECT_ID ? quickChatProject : sidebarProjects[0]);
-    if (project && (!sidebarRows.length || flatSessions.isFetchingNextPage || flatSessions.isError)) {
-      sidebarRows.push({ kind: "status", project, pending: flatSessions.isPending || flatSessions.isFetchingNextPage, error: flatSessions.isError,
-        retry: () => { void (flatSessions.isFetchNextPageError ? flatSessions.fetchNextPage() : flatSessions.refetch()); }, indented: false });
-    }
-  }
-  const sidebarScrollable = sidebarGrouping === "list" || sidebarExpanded;
-  const initialRows = fitSidebarRows(sidebarRows, railHeight, sidebarActiveId);
-  const hasHiddenProjects = initialRows.length < sidebarRows.length || shownProjects.length < sortedProjects.length;
-  const defaultRows = sidebarGrouping === "projects" && hasHiddenProjects
-    ? fitSidebarRows(sidebarRows, Math.max(0, railHeight - 38), sidebarActiveId) : initialRows;
-  const showProjectMore = sidebarGrouping === "projects" && !sidebarExpanded && hasHiddenProjects;
-  const defaultRowsHeight = defaultRows.reduce((height, row) => height + sidebarRowHeight(row), 0);
-  const sidebarRowKey = (row: SidebarRow) => row.kind === "chat" ? row.session.id : `${row.kind}:${row.project.id}`;
-  const sidebarVirtualizer = useVirtualizer({
-    count: sidebarRows.length,
-    getScrollElement: () => railBodyRef.current,
-    getItemKey: (index) => sidebarRowKey(sidebarRows[index]),
-    estimateSize: (index) => sidebarRowHeight(sidebarRows[index]),
-    overscan: 5,
-    rangeExtractor: (range) => {
-      const indexes = defaultRangeExtractor(range);
-      const focused = sidebarRows.findIndex((row) => sidebarRowKey(row) === focusedSidebarRow);
-      return focused < 0 || indexes.includes(focused) ? indexes : [...indexes, focused].sort((a, b) => a - b);
-    },
-    enabled: sidebarScrollable && railOpen && !embedded,
-  });
-
-  const sidebarVirtualItems = sidebarVirtualizer.getVirtualItems();
-  const lastVisibleIndex = sidebarVirtualItems.at(-1)?.index ?? -1;
-  useEffect(() => {
-    if (sidebarGrouping === "list" && railOpen && !embedded && lastVisibleIndex >= sidebarRows.length - 6
-      && flatSessions.hasNextPage && !flatSessions.isFetching && !flatSessions.isError) {
-      void flatSessions.fetchNextPage();
-    }
-  }, [sidebarGrouping, railOpen, embedded, lastVisibleIndex, sidebarRows.length, flatSessions.hasNextPage, flatSessions.isFetching, flatSessions.isError, flatSessions.fetchNextPage]);
-
-  const rail = readOnly ? <ProductSidebar onCollapse={onCollapseRail} width={railWidth} /> : (
-    <ProductSidebar onCollapse={onCollapseRail} width={railWidth} connectionInfo={<WorkspaceConnection runtime={runtime} />} projectId={projectId}>
-      <div className={sidebarClasses.heading}>
-        <div className={sidebarClasses.label}>
-          {sidebarGrouping === "projects" ? m.projects_home_projects() : m.chat_all_sessions()}
-        </div>
-        <div className={sidebarClasses.actions}>
-          {onNewProject && <Tooltip interactive content={m.projects_home_new_project()} className="rounded-sm">
-            <IconButton size="small" className="text-subtext" aria-label={m.projects_home_new_project()} onClick={onNewProject}>
-              <FolderPlus size={15} className="text-subtext" />
-            </IconButton>
-          </Tooltip>}
-          <SessionFilterMenu value={sessionFilter} onChange={setSessionFilter} grouping={sidebarGrouping} onGroupingChange={(grouping) => {
-            setSidebarGrouping(grouping);
-            try { localStorage.setItem("sidebar-grouping", grouping); } catch {}
-            setSidebarExpanded(false);
-            setChatLimits({});
-            if (railBodyRef.current) railBodyRef.current.scrollTop = 0;
-          }} />
-        </div>
-      </div>
-      <div className="relative flex-1 min-h-0">
-      <div ref={railBodyRef} tabIndex={-1} className={`rail-body h-full overflow-x-hidden ${sidebarScrollable ? "overflow-y-auto" : "overflow-y-hidden"}`}>
-        <div className="relative" style={{ height: (sidebarScrollable ? sidebarVirtualizer.getTotalSize() : defaultRowsHeight) + (showProjectMore ? 38 : 0) + (sidebarExpanded ? 46 : 0) }}>
-          {(sidebarScrollable
-            ? sidebarVirtualItems.map((item) => ({ row: sidebarRows[item.index], top: item.start, index: item.index }))
-            : defaultRows.map((row, index) => ({ row, top: 0, index }))
-          ).map(({ row, top, index }) => {
-            const project = row.project;
-            const s = row.kind === "chat" ? row.session : null;
-            return (
-              <div
-                key={sidebarRowKey(row)}
-                data-index={index}
-                onFocusCapture={() => setFocusedSidebarRow(sidebarRowKey(row))}
-                onBlurCapture={(event) => {
-                  if (!event.currentTarget.contains(event.relatedTarget)) setFocusedSidebarRow(null);
-                }}
-                className={sidebarScrollable ? "absolute top-0 start-0 w-full" : "relative"}
-                style={{ height: sidebarRowHeight(row), transform: sidebarScrollable ? `translateY(${top}px)` : undefined }}
-              >
-                {row.kind === "project" ? (
-                  <div className={sidebarClasses.project}>
-                    {project.id === QUICK_CHAT_PROJECT_ID ? <QuickChatGroupControls
-                      collapsed={row.collapsed}
-                      busy={row.busy}
-                      onToggle={() => toggleCollapsedGroup(project.id)}
-                      onNewChat={() => void navigate({ to: "/projects", search: {} })}
-                    /> : <ProjectInfoCard
-                      readOnly={Boolean(readOnly)}
-                      onNewChat={readOnly ? undefined : () => void navigate({ to: "/projects", search: { project: project.id } })}
-                      onOpen={() => readOnly ? onActiveSessionChange(activeId || null) : void navigate({ to: "/projects/$projectId", params: { projectId: project.id } })}
-                      project={project}
-                      chatCount={project.id === projectId ? sessions.filter(isSidebarSession).length : projectSessionsQueries[shownProjects.findIndex((item) => item.id === project.id)]?.data?.filter(isSidebarSession).length}
-                      collapsed={row.collapsed}
-                      busy={row.busy}
-                      onToggleCollapsed={() => toggleCollapsedGroup(project.id)}
-                      pinned={pinnedProjects.includes(project.id)}
-                      onPin={() => {
-                        const next = pinnedProjects.includes(project.id) ? pinnedProjects.filter((id) => id !== project.id) : [...pinnedProjects, project.id];
-                        setPinnedProjects(next);
-                        try { localStorage.setItem("sidebar-pinned-projects", JSON.stringify(next)); } catch {}
-                      }}
-                      onRemoved={() => { if (project.id === projectId) void navigate({ to: "/projects" }); }}
-                    />}
-                  </div>
-                ) : s ? (
-                  <div className={row.indented !== false && sidebarGrouping === "projects" ? sidebarClasses.indent : undefined}>
-                    <SessionRow
-                      readOnly={Boolean(readOnly)}
-                      key={s.id}
-                      session={s}
-                      active={s.id === sidebarActiveId && mainView === "chat"}
-                      unread={unreadSessionIds.has(s.id)}
-                      busy={sessionBusy(project, s)}
-                      waiting={waitingSessions.has(s.id)}
-                      revealTitle={titleReveals.get(s.id)}
-                      onOpen={() => {
-                        onActiveSessionChange(s.id, { projectId: project.id });
-                        if (project.id === DEMO_PROJECT_ID) {
-                          markDemoSessionRead(s.id);
-                          const experiment = DEMO_EXPERIMENT_LABELS[s.id];
-                          if (experiment) {
-                            captureUiEvent({
-                              name: "demo_experiment_started",
-                              kind: "curated",
-                              experiment,
-                            });
-                            captureUiEvent({
-                              name: "first_action",
-                              surface: "demo",
-                              action: "open_experiment",
-                            });
-                          }
-                        }
-                      }}
-                      onRename={(title) => rename(s, title)}
-                      onSetArchived={(archived) => setArchived(s, archived)}
-                      onDelete={() => void removeSession(s)}
-                    />
-                  </div>
-                ) : row.kind === "more" ? (
-                  <ResearchNavigationMore indented={row.indented !== false} onClick={() => {
-                    setSidebarExpanded(true);
-                    setChatLimits((current) => ({ ...current, [project.id]: (current[project.id] ?? 6) + 6 }));
-                  }} />
-                ) : row.kind === "status" && (
-                  <div className={`${sidebarClasses.status} ${row.indented !== false && sidebarGrouping === "projects" ? sidebarClasses.indent : ""}`}>
-                    {row.error ? <Button size="small" onClick={row.retry}>{m.app_retry()}</Button>
-                      : row.pending ? <Spinner />
-                        : sessionFilter === "archived" ? m.chat_no_archived_sessions() : m.chat_no_sessions_yet()}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-          {showProjectMore && (
-            <div className="absolute start-0 flex h-9.5 w-full items-center pt-1" style={{ top: sidebarScrollable ? sidebarVirtualizer.getTotalSize() : defaultRowsHeight }}>
-              <Button variant="ghost" size="small" className="text-subtext" onClick={() => {
-                setSidebarExpanded(true);
-              }}>{m.common_show_more()}</Button>
-            </div>
-          )}
-          {sidebarExpanded && (
-            <div className="absolute start-0 w-full pt-1" style={{ top: sidebarVirtualizer.getTotalSize() + (showProjectMore ? 38 : 0) }}>
-              <Button variant="ghost" size="small" className="text-subtext" onClick={() => {
-                setSidebarExpanded(false);
-                setChatLimits({});
-                setFocusedSidebarRow(null);
-                if (railBodyRef.current) {
-                  railBodyRef.current.scrollTop = 0;
-                  railBodyRef.current.focus();
-                }
-              }}>
-                {m.common_show_less()}
-              </Button>
-            </div>
-          )}
-        </div>
-      </div>
-      {sidebarScrollable && <>
-        {(sidebarVirtualizer.scrollOffset ?? 0) > 0 && <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 z-5 h-3 bg-linear-to-b from-background to-transparent" />}
-        <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 z-5 h-3 bg-linear-to-t from-background to-transparent" />
-      </>}
-      </div>
-    </ProductSidebar>
+  const rail = (
+    <ChatRail
+      readOnly={Boolean(readOnly)}
+      embedded={embedded}
+      railOpen={railOpen}
+      railWidth={railWidth}
+      mainView={mainView}
+      projectId={projectId}
+      activeId={activeId}
+      sidebarActiveId={sidebarActiveId}
+      sessions={sessions}
+      busySessions={state.busySessions}
+      waitingSessions={waitingSessions}
+      unreadSessionIds={unreadSessionIds}
+      titleReveals={titleReveals}
+      runtime={runtime}
+      sessionFilter={sessionFilter}
+      onSessionFilterChange={setSessionFilter}
+      onCollapseRail={onCollapseRail}
+      onNewProject={onNewProject}
+      onActiveSessionChange={onActiveSessionChange}
+      onRename={rename}
+      onSetArchived={setArchived}
+      onRemoveSession={(session) => void removeSession(session)}
+    />
   );
 
   const headerClass = `chat-header flex items-center gap-2 py-0 px-4 bg-background shrink-0 ${expertContext ? "min-h-12" : "h-12"} relative z-4 w-full max-w-readable my-0 mx-auto [&::after]:content-[''] [&::after]:absolute [&::after]:top-full [&::after]:start-0 [&::after]:end-0 [&::after]:h-6 [&::after]:bg-[linear-gradient(to_bottom,_var(--base),_transparent)] [&::after]:pointer-events-none`;
@@ -3069,10 +1456,14 @@ export function ChatPanel({
         {railOpen && rail}
         <section className="chat-pane flex-1 min-w-0 flex flex-col bg-background min-h-0">
           {!railOpen && <div className="flex h-12 shrink-0 items-center">{railReopen}</div>}
-          {/* Keyed per view so no tab inherits the chat thread's or another tab's scroll offset. */}
           <div key={mainView} className="settings-view-scroll flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
-            {contentError ? <div role="alert" className="p-6 text-subtext">{contentError}<Button onClick={onRetryContent}>{m.app_retry()}</Button></div>
-              : contentLoading ? <LoadingRow className="p-6"><Spinner />{m.chat_panel_loading_conversation()}</LoadingRow> : children}
+            {contentError ? (
+              <div role="alert" className="p-6 text-subtext">{contentError}<Button onClick={onRetryContent}>{m.app_retry()}</Button></div>
+            ) : contentLoading ? (
+              <LoadingRow className="p-6"><Spinner />{m.chat_panel_loading_conversation()}</LoadingRow>
+            ) : (
+              children
+            )}
           </div>
         </section>
       </>
@@ -3087,81 +1478,35 @@ export function ChatPanel({
     <>
       {railOpen && rail}
       <section data-side-chat={embedded || undefined} className={`chat-pane flex-1 min-w-0 flex flex-col bg-background min-h-0 ${embedded ? "" : "mt-5"}`}>
-        {/* Header — session title on the left, end-pane view switchers on the
-          right, fading into the chat below (sessions live in the rail). */}
-        {<div className={railOpen || embedded ? "contents" : "grid shrink-0 grid-cols-[2rem_minmax(0,1fr)_2rem] mac-titlebar:grid-cols-[6rem_minmax(0,1fr)_6rem] items-center"}>
-          {railReopen}
-          <div className={headerClass}>
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            {expertContext ? <ExpertConversationHeader name={expertContext.name} task={expertContext.task} onReturn={() => onActiveSessionChange(expertContext.mainSessionId, { preservePane: true })} /> : activeSession && <>
-              {activeSession.title?.trim() ? (
-                <PaperTitle variant="header" className="flex-initial" title={activeSession.title.trim()}>
-                  <TitleReveal
-                    key={activeTitleReveal ?? "static"}
-                    title={activeSession.title.trim()}
-                    animate={activeTitleReveal !== undefined}
-                  />
-                </PaperTitle>
-              ) : busy ? <Spinner /> : null}
-              <span className="min-w-0 truncate rounded-md border border-border bg-surface px-2.5 py-0.5 text-sm font-normal text-subtext" title={projectName}>
-                {projectName}
-              </span>
-            </>}
-          </div>
-          {readOnly && !embedded && <select aria-label="案例对话" value={activeId ?? ""} onChange={(event) => onActiveSessionChange(event.target.value)} className="min-w-0 max-w-60 rounded-md border border-border bg-background px-2 py-1 text-sm text-text">
-            {sessions.filter(isSidebarSession).map((session) => <option key={session.id} value={session.id}>{session.title || m.chat_untitled()}</option>)}
-          </select>}
-          {!embedded && onOpenDemoWelcome && (
-            <IconButton data-tip={m.chat_panel_about_this_demo()} aria-label={m.chat_panel_about_this_demo()} onClick={onOpenDemoWelcome}>
-              <HelpCircle size={15} />
-            </IconButton>
-          )}
-          {embedded && activeSession && !readOnly && (
-            <IconButton aria-label={m.side_chat_delete()} data-tip={m.side_chat_delete()} onClick={() => void removeSession(activeSession)}>
-              <Trash2 size={15} />
-            </IconButton>
-          )}
-          </div>
-        </div>}
+        <ChatHeader
+          railOpen={railOpen}
+          embedded={embedded}
+          railReopen={railReopen}
+          headerClass={headerClass}
+          expertContext={expertContext}
+          activeSession={activeSession}
+          activeTitleReveal={activeTitleReveal}
+          busy={busy}
+          projectName={projectName}
+          readOnly={Boolean(readOnly)}
+          activeId={activeId}
+          sessions={sessions}
+          onActiveSessionChange={onActiveSessionChange}
+          onOpenDemoWelcome={onOpenDemoWelcome}
+          onRemoveSession={(session) => void removeSession(session)}
+        />
 
-        {contentError ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-3 p-5 text-subtext" role="alert">
-            <p>{contentError}</p><Button onClick={onRetryContent}>{m.app_retry()}</Button>
-          </div>
-        ) : historyError ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-3 p-5 text-subtext" role="alert">
-            <p>{historyError.message}</p>
-            <Button onClick={() => void historyQuery.refetch()}>{m.app_retry()}</Button>
-          </div>
-        ) : contentLoading || historyLoading ? (
-          <div className="chat-loading flex-1 min-h-0 overflow-hidden [scrollbar-gutter:stable_both-edges]" role="status" aria-label={m.chat_panel_loading_conversation()} aria-busy="true">
-            <div aria-hidden="true" className="mx-auto flex h-full w-full max-w-readable flex-col gap-6 px-4 pb-8 pt-4 motion-safe:animate-pulse">
-              <div className="ms-auto h-14 w-3/5 shrink-0 rounded-lg bg-panel" />
-              <div className="flex shrink-0 flex-col gap-3">
-                {["w-5/6", "w-full", "w-11/12", "w-2/3", "w-full", "w-3/4", "w-1/2"].map((width, index) => (
-                  <div key={index} className={`h-3 rounded bg-panel ${width}`} />
-                ))}
-              </div>
-              <div className="ms-auto h-10 w-2/5 shrink-0 rounded-lg bg-panel" />
-              <div className="flex shrink-0 flex-col gap-3">
-                {["w-full", "w-11/12", "w-3/4", "w-5/6", "w-1/2", "w-full", "w-5/6", "w-11/12", "w-2/3", "w-3/4", "w-1/3"].map((width, index) => (
-                  <div key={index} className={`h-3 rounded bg-panel ${width}`} />
-                ))}
-              </div>
-              <div className="ms-auto h-16 w-1/2 shrink-0 rounded-lg bg-panel" />
-            </div>
-          </div>
-        ) : !threadMounted && expertContext ? (
-          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-8 text-center text-subtext"><Users size={22} aria-hidden="true" /><p className="m-0">暂无执行记录，专家的处理过程会显示在这里。</p></div>
-        ) : !threadMounted && (activeSession?.sideParentSessionId || sideParentSessionId) ? (
-          <div className="chat-empty flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center text-subtext">
-            <MessagesSquare size={22} />
-            <p className="m-0 text-balance">{m.side_chat_empty()}</p>
-          </div>
-        ) : !threadMounted ? (
-          <div className="flex min-h-0 flex-1 items-center justify-center p-8 text-sm text-subtext">
-            {readOnly ? "暂无对话记录。" : "暂无消息，可在下方继续对话。"}
-          </div>
+        {contentError || historyError || contentLoading || historyLoading || !threadMounted ? (
+          <ChatPaneFallback
+            contentError={contentError}
+            onRetryContent={onRetryContent}
+            historyError={historyError}
+            onRetryHistory={() => void historyQuery.refetch()}
+            loading={contentLoading || historyLoading}
+            expertContext={Boolean(expertContext)}
+            isSideChat={Boolean(activeSession?.sideParentSessionId || sideParentSessionId)}
+            readOnly={Boolean(readOnly)}
+          />
         ) : (
           <div
             className="chat-thread flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable_both-edges]"
@@ -3180,7 +1525,6 @@ export function ChatPanel({
                   <Transcript
                     key={activeId}
                     sessionKey={activeId ?? undefined}
-                    // 研究/工作流会话的主线程只由研究负责人发言，署名避免读者误以为是某个专家。
                     speaker={conversationStudy ? "研究负责人" : null}
                     scrollRef={threadRef}
                     scrollToEndRef={scrollToEndRef}
@@ -3207,16 +1551,30 @@ export function ChatPanel({
                     skills={transcriptSkills}
                   />
                 </DockedPromptsContext.Provider>
-                {conversationStudy && <ResearchConversation key={conversationStudy.id} projectId={projectId} study={conversationStudy} metrics={researchState.data?.metrics} onInspect={() => { stickToBottom.current = false; setTranscriptAtBottom(false); }} onOpenArtifactFile={onOpenFile ? (path, intent) => onOpenFile(path, conversationStudy.sessionId, undefined, undefined, undefined, intent) : undefined} renderMessage={(message, sessionId, running) => renderParts(message.parts, {
-                  activePermissionId: firstPendingPermission([message])?.id ?? null,
-                  onOpenFile: onOpenFile ? (path, line, exp, ref, intent) => onOpenFile(path, sessionId, line, exp, ref, intent) : undefined,
-                  onOpenRun,
-                  onOpenExperiment,
-                  runExperimentName,
-                  experimentName,
-                  onRespond: readOnly ? undefined : answer => { void respondChat(sessionId, answer).finally(() => { void queryClient.invalidateQueries({ queryKey: getChatMessagesQuery(sessionId).queryKey }); }).catch(error => showAlert(`专家请求回复失败：${error instanceof Error ? error.message : String(error)}`, "error")); },
-                  predictTextTail: running,
-                })} />}
+                {conversationStudy && (
+                  <ResearchConversation
+                    key={conversationStudy.id}
+                    projectId={projectId}
+                    study={conversationStudy}
+                    metrics={researchState.data?.metrics}
+                    onInspect={() => { stickToBottom.current = false; setTranscriptAtBottom(false); }}
+                    onOpenArtifactFile={onOpenFile ? (path, intent) => onOpenFile(path, conversationStudy.sessionId, undefined, undefined, undefined, intent) : undefined}
+                    renderMessage={(message, sessionId, running) => renderParts(message.parts, {
+                      activePermissionId: firstPendingPermission([message])?.id ?? null,
+                      onOpenFile: onOpenFile ? (path, line, exp, ref, intent) => onOpenFile(path, sessionId, line, exp, ref, intent) : undefined,
+                      onOpenRun,
+                      onOpenExperiment,
+                      runExperimentName,
+                      experimentName,
+                      onRespond: readOnly ? undefined : (answer) => {
+                        void respondChat(sessionId, answer)
+                          .finally(() => { void queryClient.invalidateQueries({ queryKey: getChatMessagesQuery(sessionId).queryKey }); })
+                          .catch((error) => showAlert(`专家请求回复失败：${error instanceof Error ? error.message : String(error)}`, "error"));
+                      },
+                      predictTextTail: running,
+                    })}
+                  />
+                )}
               </ChatImageScope>
               {busy && awaitingInput && (
                 <div className="flex items-center gap-2 text-subtext text-sm pt-0.5 px-0 pb-2 italic">{m.chat_panel_waiting_for_your_input()}</div>
@@ -3248,9 +1606,10 @@ export function ChatPanel({
           </Button>
         )}
 
-        {/* Docked while a plan awaits a decision, so the approval controls never
-          scroll away. Actions mirror the (now compact) inline card's wire. */}
-        <div inert={contentLoading || Boolean(contentError) || historyLoading} className={`composer px-3 pb-5 max-w-readable shrink-0 relative z-4 bg-background w-full my-0 mx-auto [&_textarea]:border-0 [&_textarea]:bg-none [&_textarea]:bg-transparent [&_textarea]:resize-none [&_textarea]:pt-2.5 [&_textarea]:px-3 [&_textarea]:pb-1 [&_textarea]:text-base [&_textarea]:field-sizing-content [&_textarea]:min-h-18 [&_textarea]:max-h-45`}>
+        <div
+          inert={contentLoading || Boolean(contentError) || historyLoading}
+          className="composer px-3 pb-5 max-w-readable shrink-0 relative z-4 bg-background w-full my-0 mx-auto [&_textarea]:border-0 [&_textarea]:bg-none [&_textarea]:bg-transparent [&_textarea]:resize-none [&_textarea]:pt-2.5 [&_textarea]:px-3 [&_textarea]:pb-1 [&_textarea]:text-base [&_textarea]:field-sizing-content [&_textarea]:min-h-18 [&_textarea]:max-h-45"
+        >
           {threadMounted && (
             <IconButton
               className={`absolute bottom-full left-1/2 z-5 mb-6 h-9 w-9 -translate-x-1/2 rounded-full border border-border bg-background shadow-control transition-opacity duration-150 ease-standard ${transcriptAtBottom ? "opacity-0" : "opacity-100"}`}
@@ -3259,37 +1618,21 @@ export function ChatPanel({
               inert={transcriptAtBottom}
               onClick={scrollToTranscriptBottom}
             >
-              {busy && !awaitingInput ? (
-                <MoreHorizontal size={18} className="tool-running-shimmer-icon" />
-              ) : (
-                <ArrowDown size={16} />
-              )}
+              {busy && !awaitingInput ? <MoreHorizontal size={18} className="tool-running-shimmer-icon" /> : <ArrowDown size={16} />}
             </IconButton>
           )}
-          {/* A quota-exhausted model pauses the study; this is its only resume path. */}
           {!embedded && !readOnly && activeId && researchState.data?.study?.sessionId === activeId && (
             <ModelQuotaCard
               study={researchState.data.study}
               session={sessions.find((session) => session.id === researchState.data?.study?.sessionId)}
-              onSwitched={(selection) => void onPreferredAgentChange(selection)}
+              onSwitched={(sel) => void onPreferredAgentChange(sel)}
             />
           )}
-          {/* 研究负责人的 MCP 服务提案确认卡：批准才写入登记表。 */}
           {activeId && <McpProposalCards sessionId={activeId} />}
-          {/* Inside the composer so the composer's popovers (mode/model pickers,
-            z 50 within this stacking context) layer above the strip — as a
-            sibling, the composer's own z-index: 4 capped them below it. */}
-          {/* Hidden while a submitted revision is in flight so the outgoing
-            card never sits there looking actionable; the revised card swaps
-            in when it arrives (effect above). The transcript status covers
-            the interim ("Waiting for your input…" for a beat until the old
-            card's resolve broadcast lands, then Working…). */}
           {pendingPlan && !(revisingPlan && pendingPlan.promptId === revisingPlan.promptId) && (
             <PlanStrip
               synthesized={pendingPlan.synthesized}
-              agentLabel={
-                activeSession ? "科研助手" : m.chat_the_agent()
-              }
+              agentLabel={activeSession ? "科研助手" : m.chat_the_agent()}
               showResumeModes={activeSession?.harness === "claude-code"}
               onView={(intent) => openPlan?.(pendingPlan.plan, pendingPlan.promptId, intent)}
               onApprove={(resumeMode) =>
@@ -3299,19 +1642,13 @@ export function ChatPanel({
                   ...(resumeMode ? { resumeMode } : {}),
                 })
               }
-              // Plain rejection — no note; the model stops and waits.
               onReject={() => respond({ promptId: pendingPlan.promptId, approve: false })}
-              // The strip owns its own revise textarea (Claude-desktop style);
-              // the note comes back on submit, always non-empty (note presence
-              // is what distinguishes revise from reject on the wire).
               onRevise={(note) => {
                 if (activeId) setRevising({ sessionId: activeId, promptId: pendingPlan.promptId });
                 respond({ promptId: pendingPlan.promptId, approve: false, note });
               }}
             />
           )}
-          {/* 与计划审批条一样停靠：研究/工作流会话的对话流以工作流清单收尾，清单
-              比可视区还高，对话流贴底时末尾的待答问题、权限确认卡看不见。 */}
           {dockedPrompts.length > 0 && (
             <div className="prompt-dock mb-2.5 flex flex-col gap-2.5">
               {dockedPrompts.map((part) => (
@@ -3319,503 +1656,272 @@ export function ChatPanel({
               ))}
             </div>
           )}
-          {queued.length > 0 && (
-            <div className="composer-queued flex flex-col gap-1 mb-1.5">
-              {queued.map((q, index) => (
-                <div
-                  key={q.id}
-                  className="queued-chip flex flex-wrap items-center gap-x-2 gap-y-1 py-1.5 px-2.5 text-sm text-subtext bg-background border border-border rounded-sm"
-                  title={q.error ? `${q.text}\n\n${q.error}` : q.text}
-                >
-                  {q.dispatchState === "blocked"
-                    ? <TriangleAlert size={13} className="shrink-0 text-accent-amber" />
-                    : <Clock size={13} className="shrink-0 text-muted" />}
-                  <span className="flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-text">
-                    {q.text}
-                  </span>
-                  {q.dispatchState !== "blocked" && (
-                    <span className="shrink-0 text-sm text-muted">
-                      {q.dispatchState === "retrying"
-                        ? queuedRetryLabel(q.nextRetryAt, queueClock)
-                        : m.chat_queued()}
-                    </span>
-                  )}
-                  {q.dispatchState === "blocked" ? (
-                    <>
-                      <button
-                        onClick={() => void retryQueued(q.id)}
-                        aria-label={m.a11y_retry_queued_message({ text: q.text })}
-                        disabled={retryingQueuedId !== null}
-                        className="shrink-0 px-1.5 py-0.5 border border-border rounded-sm text-sm text-text bg-background cursor-pointer disabled:opacity-50 disabled:cursor-default [&:hover:not(:disabled)]:border-text"
-                      >
-                        {retryingQueuedId === q.id ? m.retrying() : m.app_retry()}
-                      </button>
-                      <button
-                        onClick={() => cancelQueued(q.id)}
-                        aria-label={m.a11y_remove_queued_message({ text: q.text })}
-                        disabled={retryingQueuedId !== null}
-                        className="shrink-0 px-1.5 py-0.5 border-0 text-sm text-muted bg-transparent cursor-pointer disabled:opacity-50 disabled:cursor-default [&:hover:not(:disabled)]:text-text"
-                      >
-                        {m.chat_panel_remove()}
-                      </button>
-                      {index === firstBlockedQueueIndex && index < queued.length - 1 && (
-                        <span className="basis-full ps-5 text-sm text-muted">
-                          {m.chat_panel_later_queued_messages_will_wait_until_this_is()}
-                        </span>
-                      )}
-                    </>
-                  ) : (
-                    <button
-                      title={m.chat_panel_remove_queued_message()}
-                      aria-label={m.chat_panel_remove_queued_message()}
-                      onClick={() => cancelQueued(q.id)}
-                      className="shrink-0 inline-flex items-center justify-center w-4 h-4 p-0 border-0 rounded-full text-muted cursor-pointer [&:hover]:bg-text [&:hover]:text-background"
-                    >
-                      <X size={11} />
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
+          <QueuedMessagesBar
+            queued={queued}
+            firstBlockedQueueIndex={firstBlockedQueueIndex}
+            queueClock={queueClock}
+            retryingQueuedId={retryingQueuedId}
+            onRetryQueued={(id) => void retryQueued(id)}
+            onCancelQueued={cancelQueued}
+          />
           {demoHintVisible && (
-            <div
+            <DemoComposerHint
               id={demoHintId}
-              role="note"
-              className={`composer-demo-hint ${COMPOSER_HINT_CLASS}`}
-            >
-              <span className="flex-1" dir="auto">
-                <FlaskConical size={16} className="inline-block align-text-bottom me-2 text-primary" />
-                {m.chat_panel_demo_hint_body()}
-              </span>
-              <IconButton
-                size="small"
-                aria-label={m.chat_panel_dismiss_demo_hint()}
-                title={m.chat_panel_dismiss_demo_hint()}
-                onClick={() => {
-                  setDemoHintDismissed(true);
-                  composerRef.current?.focus();
-                }}
-              >
-                <X size={14} />
-              </IconButton>
-            </div>
+              onDismiss={() => {
+                setDemoHintDismissed(true);
+                composerRef.current?.focus();
+              }}
+            />
           )}
           <fieldset disabled={Boolean(readOnly)} className="contents">
-          <div className={`composer-box relative flex flex-col border ${bashActive ? "border-accent-amber" : "border-border"} rounded-lg bg-background shadow-elevated`} data-onboarding="composer">
-            {activeHarness && !activeHarness.agentReady && (
-              <div className="composer-harness-warning py-2 px-3 text-subtext text-sm leading-normal border-b border-b-border-variant [&_strong]:text-accent-amber [&_strong]:font-medium [&_code]:font-mono [&_code]:text-text">
-                {activeHarness.catalogPending ? (
-                  <span>{activeHarness.name}：{m.onboarding_checking()}</span>
-                ) : (
-                  <>
-                    <strong>{activeHarness.name} {m.chat_panel_is_unavailable()}</strong>{" "}
-                    {activeHarness.agentNote
-                      ? renderNote(activeHarness.agentNote, onRunSetup && {
-                        canRun: (command) => setupPath(command) !== undefined,
-                        onRun: (command) => {
-                          const path = setupPath(command);
-                          if (path) onRunSetup(command, path);
-                        },
-                      })
-                      : m.chat_recheck_setup()}
-                  </>
-                )}
-              </div>
-            )}
-            {skillMenuOpen && (
-              <SkillMenu
-                skills={skillMatches}
-                activeIndex={activeSkillIdx}
-                onPick={pickSkill}
-                onHover={setSkillIdx}
-              />
-            )}
-            {mentionMenuOpen && (
-              <FileMentionMenu
-                matches={mentionMatches}
-                activeIndex={activeMentionIdx}
-                onPick={pickFileMention}
-                onHover={setMentionIdx}
-              />
-            )}
-            {resumeOpen && (
-              <ResumeDialog
-                activeSessionId={activeId}
-                onClose={() => setResumeOpen(false)}
-                onResume={(session) => {
+            <div className={`composer-box relative flex flex-col border ${bashActive ? "border-accent-amber" : "border-border"} rounded-lg bg-background shadow-elevated`} data-onboarding="composer">
+              <ComposerBoxBanners
+                activeHarness={activeHarness}
+                setupPath={setupPath}
+                onRunSetup={onRunSetup}
+                skillMenuOpen={skillMenuOpen}
+                skillMatches={skillMatches}
+                activeSkillIdx={activeSkillIdx}
+                onPickSkill={pickSkill}
+                onHoverSkill={setSkillIdx}
+                mentionMenuOpen={mentionMenuOpen}
+                mentionMatches={mentionMatches}
+                activeMentionIdx={activeMentionIdx}
+                onPickMention={pickFileMention}
+                onHoverMention={setMentionIdx}
+                resumeOpen={resumeOpen}
+                activeId={activeId}
+                onCloseResume={() => setResumeOpen(false)}
+                onResumeSession={(session) => {
                   setResumeOpen(false);
                   setSessionFilter("all");
                   onActiveSessionChange(session.id, { projectId: session.projectId });
                 }}
-                onImport={(chat) => {
+                onImportChat={(chat) => {
                   setResumeOpen(false);
                   void importChat(chat);
                 }}
-              />
-            )}
-            {annotations.length > 0 && (
-              <ComposerAnnotations
                 annotations={annotations}
-                onClear={() => {
+                onClearAnnotations={() => {
                   setAnnotations([]);
                   window.requestAnimationFrame(() => composerRef.current?.focus());
                 }}
-                onRemove={(id) => {
+                onRemoveAnnotation={(id) => {
                   const remaining = annotations.filter((annotation) => annotation.id !== id);
                   setAnnotations(remaining);
-                  if (remaining.length === 0) {
-                    window.requestAnimationFrame(() => composerRef.current?.focus());
-                  }
+                  if (remaining.length === 0) window.requestAnimationFrame(() => composerRef.current?.focus());
                 }}
-              />
-            )}
-            {attachments.length > 0 && (
-              <div className="composer-attachments flex flex-wrap gap-1.5 pt-2 px-3 pb-0">
-                {attachments.map((a, i) => {
-                  const remove = () =>
-                    setAttachments((cur) => cur.filter((_, j) => j !== i));
-                  return a.file || a.mediaType === "application/pdf" ? (
-                    <div key={i} className="attachment-file [&_button]:absolute [&_button]:-top-[5px] [&_button]:-right-[5px] [&_button]:inline-flex [&_button]:items-center [&_button]:justify-center [&_button]:w-4 [&_button]:h-4 [&_button]:p-0 [&_button]:border [&_button]:border-border [&_button]:rounded-full [&_button]:bg-surface [&_button]:text-text [&_button]:cursor-pointer [&_button:hover]:bg-text [&_button:hover]:text-background relative inline-flex items-center gap-2 max-w-55 py-2 px-2.5 border border-border rounded-sm text-text bg-surface [&_svg]:shrink-0 [&_svg]:text-muted" title={a.name}>
-                      <FileText size={22} />
-                      <span className="attachment-file-name overflow-hidden text-ellipsis whitespace-nowrap text-sm">{a.name ?? "document.pdf"}</span>
-                      <button title={m.chat_panel_remove_file()} aria-label={m.chat_panel_remove_file()} onClick={remove}>
-                        <X size={11} />
-                      </button>
-                    </div>
-                  ) : (
-                    <div key={i} className="attachment-thumb relative [&_img]:w-13 [&_img]:h-13 [&_img]:object-cover [&_img]:border [&_img]:border-border [&_img]:rounded-sm [&_img]:block [&_button]:absolute [&_button]:-top-[5px] [&_button]:-right-[5px] [&_button]:inline-flex [&_button]:items-center [&_button]:justify-center [&_button]:w-4 [&_button]:h-4 [&_button]:p-0 [&_button]:border [&_button]:border-border [&_button]:rounded-full [&_button]:bg-surface [&_button]:text-text [&_button]:cursor-pointer [&_button:hover]:bg-text [&_button:hover]:text-background">
-                      <img src={a.dataUrl} alt={m.chat_pasted_image()} />
-                      <button title={m.chat_panel_remove_image()} aria-label={m.chat_panel_remove_image()} onClick={remove}>
-                        <X size={11} />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-            {uploadingMaterials && <div className="px-3 pt-2 text-sm text-subtext" role="status">正在上传研究材料，请稍候…</div>}
-            {(imageInputError ?? attachError) && (
-              <div className="composer-attach-error pt-1.5 px-3 pb-0 text-sm text-accent-red" role="alert">
-                {imageInputError ?? attachError}
-              </div>
-            )}
-            {pendingLoading && <div className="px-3 pt-2 text-sm text-subtext" role="status">正在核实待确认请求…</div>}
-            {pendingRecovery?.sessionId === activeId && pendingRecovery.scope === pendingStorageScope && <div className="flex flex-wrap items-center gap-2 px-3 pt-2 text-sm text-subtext" role="status">
-              <span>上次发送尚未确认，重试将保留原请求身份。放弃记录不会撤回已发送的请求。</span>
-              <button type="button" className="underline" disabled={pendingLoading || hasPendingFlight(pendingRecovery.key)} onClick={() => setPendingRefresh(value => value + 1)}>核实发送结果</button>
-              <button type="button" className="underline" disabled={pendingLoading || hasPendingFlight(pendingRecovery.key)} onClick={restorePendingRecovery}>恢复上次草稿与设置</button>
-              <button type="button" className="underline" disabled={pendingLoading || hasPendingFlight(pendingRecovery.key)} onClick={() => void discardPendingRecovery()}>仅放弃本地记录</button>
-            </div>}
-            {settingsError && (
-              <div className="composer-settings-error pt-1.5 px-3 pb-0 text-sm text-accent-red" role="alert">
-                {settingsError}
-              </div>
-            )}
-            {!embedded && !isDemoProjectId(projectId) && (!activeId || researchState.data) && <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 pt-3 pb-1"><WorkModeSwitch value={currentWorkMode} onChange={setResearchMode} readOnly={Boolean(activeId)} activeWorkflow={researchState.data?.study?.plans.at(-1)?.workflow} workflowDraftId={workflowDraftId} onWorkflowDraftChange={setWorkflowDraftId} boundWorkflowName={researchState.data?.study?.plans.at(-1)?.workflowSource?.name ?? null} />
-              {conversationStatus ? <ResearchConversationStatus status={conversationStatus} onOpen={workflowBound && onOpenWorkflow ? onOpenWorkflow : onOpenResearch} /> : stopping && <span role="status" className="text-xs text-subtext">{m.common_stopping()}</span>}
-            </div>}
-            <div className={`composer-input relative flex overflow-hidden [&_textarea]:flex-1 ${bashActive ? "[&_textarea]:font-mono [&_textarea]:text-sm" : ""}`}>
-              <textarea
-                dir="auto"
-                ref={composerRef}
-                aria-describedby={demoHintVisible ? demoHintId : undefined}
-                // Native prose stays visible; the aligned mirror paints only skill tokens.
-                className="relative z-1 bg-transparent"
-                value={draft}
-                placeholder={
-                  // A pending question card owns typed text (see send()); say so.
-                  // While a steerable turn runs, Enter goes to that turn, so name
-                  // the gesture and its queue chord — the send button is a Stop
-                  // button for the whole busy stretch.
-                  // Ordinary input uses the same hint as the new-chat composer.
-                  pendingQuestion
-                    ? m.chat_type_custom_answer()
-                    : steering && activeHarness
-                      ? m.chat_steer_placeholder({ harness: "科研助手", shortcut: ltr(queueChord) })
-                      : composerSelection && !activeHarness?.agentReady
-                        ? m.chat_harness_unavailable({ harness: "模型服务" })
-                        : conversationStatus?.placeholder ?? (conversationStudy ? "向研究负责人补充要求或提问" : "请输入您的研究内容，输入/使用命令和技能")
-                }
-                rows={2}
-                onPaste={onComposerPaste}
-                onDragOver={(e) => {
-                  if (e.dataTransfer.types.includes("Files")) e.preventDefault();
-                }}
-                onDrop={(e) => {
-                  if (e.dataTransfer.files.length === 0) return;
-                  e.preventDefault();
-                  const scope = composerScopeRef.current;
-                  void droppedMaterials(e.dataTransfer).then(entries => {
-                    if (composerScopeRef.current.projectId === scope.projectId && composerScopeRef.current.activeId === scope.activeId) addMaterialEntries(entries);
-                    else setAttachError("会话已切换，请在目标会话重新选择材料。");
-                  }).catch(error => setAttachError(String(error)));
-                }}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  const cursor = e.target.selectionStart;
-                  setComposerCursor(cursor);
-                  // Composer commands run rather than send: each fires the moment
-                  // its space lands. Not while a question card is pending (its
-                  // answer is a note, never a command) and not mid-IME-composition,
-                  // where the text can transiently look complete.
-                  const completedCommand =
-                    cursor > 0 && /\s/.test(v[cursor - 1]) && !pendingQuestion && !composingRef.current && bashCommand(v) === null
-                      ? slashCommandContext(v, cursor - 1)
-                      : null;
-                  const completedName = completedCommand && resolveComposerCommand(completedCommand.query);
-                  const restOfDraft = completedCommand
-                    ? (v.slice(0, completedCommand.start) + v.slice(completedCommand.end)).trim()
-                    : "";
-                  if (
-                    completedCommand && completedName
-                    && (completedName === "plan" || (!takesArgument(completedName) && !restOfDraft))
-                    && commands.some((command) => command.name === completedName)
-                  ) {
-                    activateComposerCommand(completedName, v, completedCommand);
-                    return;
-                  }
-                  setDraft(v);
-                  setSkillMenuDismissed(false);
-                }}
-                onSelect={(e) => setComposerCursor(e.currentTarget.selectionStart)}
-                onCompositionStart={() => {
-                  composingRef.current = true;
-                }}
-                onCompositionEnd={() => {
-                  composingRef.current = false;
-                }}
-                onKeyDown={(e) => {
-                  // WebKit can end composition before the confirming keydown (keyCode 229).
-                  if (composingRef.current || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
-                    e.stopPropagation();
-                    return;
-                  }
-                  if (skillMenuOpen) {
-                    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                      e.preventDefault();
-                      const delta = e.key === "ArrowDown" ? 1 : -1;
-                      setSkillIdx(
-                        (activeSkillIdx + delta + skillMatches.length) % skillMatches.length,
-                      );
-                      return;
-                    }
-                    if (e.key === "Tab" || e.key === "Enter") {
-                      e.preventDefault();
-                      pickSkill(skillMatches[activeSkillIdx]);
-                      return;
-                    }
-                    if (e.key === "Escape") {
-                      e.preventDefault();
-                      setSkillMenuDismissed(true);
-                      return;
-                    }
-                  }
-                  if (mentionMenuOpen) {
-                    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                      e.preventDefault();
-                      const delta = e.key === "ArrowDown" ? 1 : -1;
-                      setMentionIdx(
-                        (activeMentionIdx + delta + mentionMatches.length) % mentionMatches.length,
-                      );
-                      return;
-                    }
-                    // A bare trailing `@` still sends on Enter; `@` is common in prose.
-                    if (
-                      e.key === "Tab"
-                      || (e.key === "Enter" && mentionQuery !== "" && !e.shiftKey && !e.metaKey && !e.ctrlKey)
-                    ) {
-                      e.preventDefault();
-                      pickFileMention(mentionMatches[activeMentionIdx]);
-                      return;
-                    }
-                    if (e.key === "Escape") {
-                      e.preventDefault();
-                      setSkillMenuDismissed(true);
-                      return;
-                    }
-                  }
-                  // Backspace just behind a chip deletes the whole command.
-                  // (Escape deliberately doesn't touch it — that's the
-                  // stop-the-turn gesture, see the document listener above.)
-                  if (e.key === "Backspace" && deleteCommandBehindCaret(e.currentTarget)) {
-                    e.preventDefault();
-                    return;
-                  }
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    if (bashActive) {
-                      void runShell();
-                      return;
-                    }
-                    void send({ queue: e.metaKey || e.ctrlKey });
-                  }
-                }}
-              />
-              {/* After the textarea: its ref must be attached before the mirror
-              * measures it. */}
-              <ComposerSkillChips
-                text={draft}
-                editingTokenEnd={slashContext?.end}
-                isCommand={knownCommand}
-                skills={commands}
+                attachments={attachments}
+                onRemoveAttachment={(index) => setAttachments((cur) => cur.filter((_, j) => j !== index))}
+                uploadingMaterials={uploadingMaterials}
+                errorText={imageInputError ?? attachError}
+                pendingLoading={pendingLoading}
+                pendingRecovery={pendingRecovery}
+                pendingStorageScope={pendingStorageScope}
+                onRefreshPending={() => setPendingRefresh((value) => value + 1)}
+                onRestorePendingRecovery={restorePendingRecovery}
+                onDiscardPendingRecovery={() => void discardPendingRecovery()}
+                settingsError={settingsError}
+                embedded={embedded}
                 projectId={projectId}
-                textareaRef={composerRef}
+                researchStudy={researchState.data?.study}
+                researchLoaded={Boolean(researchState.data)}
+                currentWorkMode={currentWorkMode}
+                onResearchModeChange={setResearchMode}
+                workflowDraftId={workflowDraftId}
+                onWorkflowDraftChange={setWorkflowDraftId}
+                conversationStatus={conversationStatus}
+                workflowBound={workflowBound}
+                onOpenWorkflow={onOpenWorkflow}
+                onOpenResearch={onOpenResearch}
+                stopping={stopping}
               />
-            </div>
-
-            <div className="composer-actions flex min-w-0 justify-end items-center gap-2 pt-1.5 px-2 pb-2">
-              {!embedded && !readOnly && !expertContext && !workflowBound && !workflowDraftId && <ChatWorkflowChooser disabled={busy} onChoose={request => { setDraft(current => request + current); setSkillMenuDismissed(false); composerRef.current?.focus(); }} />}
-              <div className="option-picker relative inline-flex shrink-0" ref={dataSources.ref}>
-                <IconButton
-                  type="button"
-                  className="composer-bare"
-                  title={m.chat_panel_data_sources()}
-                  aria-label={m.chat_panel_data_sources()}
-                  aria-haspopup="dialog"
-                  aria-expanded={dataSources.open}
-                  onClick={() => dataSources.setOpen((open) => !open)}
-                >
-                  <ToggleRight size={16} />
-                </IconButton>
-                {dataSources.open && (
-                  <div className="composer-sources-menu absolute bottom-[calc(100%_+_8px)] start-0 z-50 flex min-w-72 flex-col gap-1 rounded-md border border-border bg-background p-2 shadow-dropdown">
-                    <span className="px-1 text-sm font-medium text-muted">{m.chat_panel_data_sources()}</span>
-                    <LitSourcesList />
-                  </div>
-                )}
-              </div>
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                hidden
-                onChange={(e) => {
-                  addFiles(Array.from(e.target.files ?? []));
-                  e.target.value = ""; // let the same file be re-picked
-                }}
-              />
-              <IconButton
-                type="button"
-                className="composer-attach"
-                title="上传文件或 ZIP（支持多选）"
-                aria-label="上传文件或 ZIP（支持多选）"
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <FileUp size={16} />
-              </IconButton>
-              <input ref={element => { folderInputRef.current = element; element?.setAttribute("webkitdirectory", ""); }} type="file" multiple hidden onChange={event => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
-              <IconButton type="button" title="上传整个文件夹" aria-label="上传整个文件夹" onClick={() => folderInputRef.current?.click()}><FolderUp size={16} /></IconButton>
-              {sessionGoal && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  active
-                  className="group max-w-60"
-                  title={m.chat_panel_clear_goal({ goal: autoDir(sessionGoal) })}
-                  aria-label={m.chat_panel_clear_goal({ goal: autoDir(sessionGoal) })}
-                  onClick={() => void setGoal("clear")}
-                >
-                  <span className="relative size-4" aria-hidden="true">
-                    <Goal className="absolute inset-0 transition-opacity group-hover:opacity-0 group-focus-visible:opacity-0" size={16} strokeWidth={1.6} />
-                    <X className="absolute inset-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" size={16} strokeWidth={1.8} />
-                  </span>
-                  <span className="truncate">{m.chat_panel_goal()}</span>
-                </Button>
-              )}
-              {planActive && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  active
-                  className="group"
-                  title={m.chat_panel_exit_plan_mode()}
-                  aria-label={m.chat_panel_exit_plan_mode()}
-                  onClick={() => void exitPlanMode()}
-                >
-                  <span className="relative size-4" aria-hidden="true">
-                    <Lightbulb className="absolute inset-0 transition-opacity group-hover:opacity-0 group-focus-visible:opacity-0" size={16} strokeWidth={1.6} />
-                    <X className="absolute inset-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" size={16} strokeWidth={1.8} />
-                  </span>
-                  <span>{m.chat_panel_plan()}</span>
-                </Button>
-              )}
-              {bashActive && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  active
-                  className="group"
-                  title={m.chat_panel_exit_bash_mode()}
-                  aria-label={m.chat_panel_exit_bash_mode()}
-                  onClick={exitBashMode}
-                >
-                  <span className="relative size-4" aria-hidden="true">
-                    <SquareTerminal className="absolute inset-0 transition-opacity group-hover:opacity-0 group-focus-visible:opacity-0" size={16} strokeWidth={1.6} />
-                    <X className="absolute inset-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" size={16} strokeWidth={1.8} />
-                  </span>
-                  <span>{m.chat_panel_bash()}</span>
-                </Button>
-              )}
-              <div className="min-w-0 flex-1" />
-              {/* The model picker reflects the open session (harness locked once it
-                exists); the global default only applies before the first
-                message. */}
-              <div className="flex min-w-0 items-center">
-                <ModelPicker
-                  value={composerSelection}
-                  onSelect={selectModel}
-                  permissionChoices={activeHarness?.agentReady ? withAutoReviewer(opts?.permissionModes ?? [], activeHarness, uiStateQuery.data?.opencodeReviewModel, composerSelection?.model) : []}
-                  defaultPermissionId={opts?.defaultPermissionMode ?? null}
-                  onSelectPermission={setPermissionMode}
-                  reasoningChoices={activeHarness?.agentReady ? reasoning.choices : []}
-                  defaultReasoningId={reasoning.defaultId}
-                  onSelectReasoning={setReasoningLevel}
-                  autonomy={openSession?.autonomy ?? sideDraftAutonomy ?? preferredAutonomy}
-                  onSelectAutonomy={setAutonomy}
-                  lockHarness={!!openSession || !!sideParentSessionId}
-                  openRequest={modelPickerRequest}
-                />
-                <ContextMeter usage={openSession?.contextUsage} />
-              </div>
-              {!embedded && !isDemoProjectId(projectId) && !researchState.data?.study?.modelBlock && (researchState.data?.study?.status === "active" || researchState.data?.study?.status === "paused") && <ResearchPauseControl study={researchState.data.study} />}
-              {stopping || (busy && !pendingQuestion) ? (
-                // Stop whenever the turn is busy and typed text has nowhere to
-                // go — actively streaming, or held on a plan/permission card
-                // (their cards are the affordance; send() can't service them).
-                // Send stays only when it actually works: idle, or a held
-                // QUESTION card that owns typed text.
-                <IconButton className="send-btn" variant="stop" title={stopping ? m.common_stopping() : m.chat_panel_stop()} aria-label={stopping ? m.common_stopping() : m.chat_panel_stop()} aria-busy={stopping} disabled={stopping} onClick={stop}>
-                  {stopping ? <Spinner aria-hidden="true" /> : <Square size={14} fill="currentColor" aria-hidden="true" />}
-                </IconButton>
-              ) : (
-                <IconButton
-                  className={`send-btn ${demoHintVisible && activeHarness?.agentReady ? "ring-2 ring-primary ring-offset-2 ring-offset-background" : ""}`}
-                  variant="primary"
-                  title={bashActive ? m.chat_panel_run() : m.chat_panel_send()}
-                  aria-label={bashActive ? m.chat_panel_run() : m.chat_panel_send()}
-                  onClick={() => void (bashActive ? runShell() : send())}
-                  disabled={
-                    bashActive
-                      ? !shellCommand || (!activeId && !activeHarness?.agentReady)
-                      : !activeHarness?.agentReady ||
-                      uploadingMaterials || (!draft.trim() && attachments.length === 0 && annotations.length === 0)
+              <div className={`composer-input relative flex overflow-hidden [&_textarea]:flex-1 ${bashActive ? "[&_textarea]:font-mono [&_textarea]:text-sm" : ""}`}>
+                <textarea
+                  dir="auto"
+                  ref={composerRef}
+                  aria-describedby={demoHintVisible ? demoHintId : undefined}
+                  className="relative z-1 bg-transparent"
+                  value={draft}
+                  placeholder={
+                    pendingQuestion
+                      ? m.chat_type_custom_answer()
+                      : steering && activeHarness
+                        ? m.chat_steer_placeholder({ harness: "科研助手", shortcut: ltr(queueChord) })
+                        : composerSelection && !activeHarness?.agentReady
+                          ? m.chat_harness_unavailable({ harness: "模型服务" })
+                          : conversationStatus?.placeholder ?? (conversationStudy ? "向研究负责人补充要求或提问" : "请输入您的研究内容，输入/使用命令和技能")
                   }
-                >
-                  <CornerDownLeft size={16} />
-                </IconButton>
-              )}
+                  rows={2}
+                  onPaste={onComposerPaste}
+                  onDragOver={(e) => {
+                    if (e.dataTransfer.types.includes("Files")) e.preventDefault();
+                  }}
+                  onDrop={(e) => {
+                    if (e.dataTransfer.files.length === 0) return;
+                    e.preventDefault();
+                    const scope = composerScopeRef.current;
+                    void droppedMaterials(e.dataTransfer).then((entries) => {
+                      if (composerScopeRef.current.projectId === scope.projectId && composerScopeRef.current.activeId === scope.activeId) addMaterialEntries(entries);
+                      else setAttachError("会话已切换，请在目标会话重新选择材料。");
+                    }).catch((error) => setAttachError(String(error)));
+                  }}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    const cursor = e.target.selectionStart;
+                    setComposerCursor(cursor);
+                    const completedCommand =
+                      cursor > 0 && /\s/.test(v[cursor - 1]) && !pendingQuestion && !composingRef.current && bashCommand(v) === null
+                        ? slashCommandContext(v, cursor - 1)
+                        : null;
+                    const completedName = completedCommand && resolveComposerCommand(completedCommand.query);
+                    const restOfDraft = completedCommand
+                      ? (v.slice(0, completedCommand.start) + v.slice(completedCommand.end)).trim()
+                      : "";
+                    if (
+                      completedCommand && completedName
+                      && (completedName === "plan" || (!takesArgument(completedName) && !restOfDraft))
+                      && commands.some((command) => command.name === completedName)
+                    ) {
+                      activateComposerCommand(completedName, v, completedCommand);
+                      return;
+                    }
+                    setDraft(v);
+                    setSkillMenuDismissed(false);
+                  }}
+                  onSelect={(e) => setComposerCursor(e.currentTarget.selectionStart)}
+                  onCompositionStart={() => {
+                    composingRef.current = true;
+                  }}
+                  onCompositionEnd={() => {
+                    composingRef.current = false;
+                  }}
+                  onKeyDown={(e) => {
+                    if (composingRef.current || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
+                      e.stopPropagation();
+                      return;
+                    }
+                    if (skillMenuOpen) {
+                      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                        e.preventDefault();
+                        const delta = e.key === "ArrowDown" ? 1 : -1;
+                        setSkillIdx(
+                          (activeSkillIdx + delta + skillMatches.length) % skillMatches.length,
+                        );
+                        return;
+                      }
+                      if (e.key === "Tab" || e.key === "Enter") {
+                        e.preventDefault();
+                        pickSkill(skillMatches[activeSkillIdx]);
+                        return;
+                      }
+                      if (e.key === "Escape") {
+                        e.preventDefault();
+                        setSkillMenuDismissed(true);
+                        return;
+                      }
+                    }
+                    if (mentionMenuOpen) {
+                      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                        e.preventDefault();
+                        const delta = e.key === "ArrowDown" ? 1 : -1;
+                        setMentionIdx(
+                          (activeMentionIdx + delta + mentionMatches.length) % mentionMatches.length,
+                        );
+                        return;
+                      }
+                      if (
+                        e.key === "Tab"
+                        || (e.key === "Enter" && mentionQuery !== "" && !e.shiftKey && !e.metaKey && !e.ctrlKey)
+                      ) {
+                        e.preventDefault();
+                        pickFileMention(mentionMatches[activeMentionIdx]);
+                        return;
+                      }
+                      if (e.key === "Escape") {
+                        e.preventDefault();
+                        setSkillMenuDismissed(true);
+                        return;
+                      }
+                    }
+                    if (e.key === "Backspace" && deleteCommandBehindCaret(e.currentTarget)) {
+                      e.preventDefault();
+                      return;
+                    }
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      if (bashActive) {
+                        void runShell();
+                        return;
+                      }
+                      void send({ queue: e.metaKey || e.ctrlKey });
+                    }
+                  }}
+                />
+                <ComposerSkillChips
+                  text={draft}
+                  editingTokenEnd={slashContext?.end}
+                  isCommand={knownCommand}
+                  skills={commands}
+                  projectId={projectId}
+                  textareaRef={composerRef}
+                />
+              </div>
+
+              <ComposerActionBar
+                embedded={embedded}
+                readOnly={Boolean(readOnly)}
+                expertContext={Boolean(expertContext)}
+                workflowBound={workflowBound}
+                workflowDraftId={workflowDraftId}
+                busy={busy}
+                onChooseWorkflow={(request) => {
+                  setDraft((current) => request + current);
+                  setSkillMenuDismissed(false);
+                  composerRef.current?.focus();
+                }}
+                dataSources={dataSources}
+                fileInputRef={fileInputRef}
+                folderInputRef={folderInputRef}
+                onAddFiles={addFiles}
+                sessionGoal={sessionGoal}
+                onClearGoal={() => void setGoal("clear")}
+                planActive={planActive}
+                onExitPlanMode={() => void exitPlanMode()}
+                bashActive={bashActive}
+                onExitBashMode={exitBashMode}
+                composerSelection={composerSelection}
+                activeHarness={activeHarness}
+                opencodeReviewModel={uiStateQuery.data?.opencodeReviewModel}
+                opts={opts}
+                reasoningChoices={activeHarness?.agentReady ? reasoning.choices : []}
+                defaultReasoningId={reasoning.defaultId}
+                autonomy={openSession?.autonomy ?? sideDraftAutonomy ?? preferredAutonomy}
+                lockHarness={!!openSession || !!sideParentSessionId}
+                modelPickerRequest={modelPickerRequest}
+                onSelectModel={selectModel}
+                onSelectPermission={setPermissionMode}
+                onSelectReasoning={setReasoningLevel}
+                onSelectAutonomy={setAutonomy}
+                contextUsage={openSession?.contextUsage}
+                projectId={projectId}
+                researchStudy={researchState.data?.study}
+                stopping={stopping}
+                pendingQuestion={pendingQuestion}
+                onStop={stop}
+                demoHintVisible={demoHintVisible}
+                onSendOrRunShell={() => void (bashActive ? runShell() : send())}
+                sendDisabled={
+                  bashActive
+                    ? !shellCommand || (!activeId && !activeHarness?.agentReady)
+                    : !activeHarness?.agentReady ||
+                      uploadingMaterials || (!draft.trim() && attachments.length === 0 && annotations.length === 0)
+                }
+              />
             </div>
-          </div>
           </fieldset>
         </div>
       </section>
     </>
   );
 }
-
-const COMPOSER_HINT_CLASS =
-  "flex items-center gap-2.5 mb-2.5 py-2 ps-3.5 pe-2 rounded-lg border border-border bg-surface text-text text-sm leading-normal";
-const EMPTY_SKILLS: SkillInfo[] = [];
-
-const EMPTY_HARNESSES: Harness[] = [];

@@ -23,7 +23,7 @@ function loadProviderLogoModule() {
 }
 
 function loadApiModelHelpers() {
-  const src = readFileSync(new URL("../src/api.ts", import.meta.url), "utf8");
+  const src = readFileSync(new URL("../src/api/harnesses.ts", import.meta.url), "utf8");
   const sf = ts.createSourceFile("api.ts", src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const wanted = new Set([
     "MODEL_DISPLAY_ALIASES",
