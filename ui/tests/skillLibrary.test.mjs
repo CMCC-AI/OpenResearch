@@ -8,7 +8,6 @@ import {
   skillSummary,
   skillTitle,
   skillUsage,
-  skillUsageLabel,
 } from "../src/workflow/skillLibrary.ts";
 
 const builtin = { name: "orx-lit-review", description: "Explain concepts using original research evidence.", source: "builtin" };
@@ -37,15 +36,11 @@ test("搜索覆盖名称、展示名和用途；筛选区分我的与内置", ()
   assert.ok(skillMatchesFilter(builtin, "all"));
 });
 
-test("生效状态只有内置/全局/自动携带/按需四种", () => {
+test("生效状态只有内置/全局/已绑定/按需四种", () => {
   assert.deepEqual(skillUsage(builtin), { kind: "builtin" });
-  assert.equal(skillUsageLabel(skillUsage(builtin)), "内置");
   assert.deepEqual(skillUsage({ ...mine, legacyGlobal: true }), { kind: "legacy" });
-  assert.equal(skillUsageLabel(skillUsage({ ...mine, legacyGlobal: true })), "全局生效");
   assert.deepEqual(skillUsage({ ...mine, boundProjects: ["p1"], boundAgents: [] }), { kind: "bound", projects: 1, agents: 0 });
-  assert.equal(skillUsageLabel(skillUsage({ ...mine, boundProjects: ["p1"], boundAgents: ["a1"] })), "自动携带");
   assert.deepEqual(skillUsage(mine), { kind: "on-demand" });
-  assert.equal(skillUsageLabel(skillUsage(mine)), "按需使用");
   assert.match(skillScopeSummary("my-lab", skillUsage({ ...mine, boundProjects: ["p1"], boundAgents: ["a1"] })), /1 个项目、1 个专家/);
   assert.match(skillScopeSummary("my-lab", skillUsage(mine)), /\/my-lab/);
 });

@@ -30,7 +30,6 @@ import {
   skillSummary,
   skillTitle,
   skillUsage,
-  skillUsageLabel,
   type SkillSourceFilter,
 } from "./skillLibrary";
 
@@ -47,7 +46,7 @@ function accepted(name: string): boolean {
 
 /** 能力库的技能视图：列表 → 详情 → 编辑。
  *
- * 列表给出真实用途、来源、生效方式与包内文件数；详情能看到 SKILL.md 正文和
+ * 列表给出真实用途、来源与包内文件数；详情能看到 SKILL.md 正文和
  * 包里的每个文件，并支持在对话中使用、下载、页内编辑与删除。
  * 新技能靠上传 SKILL.md/zip 或在对话里让 AI 起草，不做空白表单新建。
  * 用户技能默认不生效：绑定到项目或专家的会话才自动携带，对话里 /名字 始终可用。
@@ -213,7 +212,6 @@ export function SkillsLibrary({ skills, agents, projects, projectId, sessionId =
   }
 
   function card(skill: WorkflowLibrarySkill) {
-    const usage = skillUsage(skill);
     const meta = skill.source === "builtin"
       ? "随产品发布 · 只读"
       : [
@@ -226,7 +224,6 @@ export function SkillsLibrary({ skills, agents, projects, projectId, sessionId =
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-2">
           <strong className="min-w-0 flex-1 truncate text-sm font-normal text-text">{skillTitle(skill)}</strong>
-          <Badge size="small" variant={usage.kind === "bound" ? "success" : usage.kind === "legacy" ? "warning" : "default"}>{skillUsageLabel(usage)}</Badge>
         </span>
         {skill.source === "builtin" && <span className="mt-0.5 block truncate font-mono text-xs text-muted">{skill.name}</span>}
         <span className="mt-1 line-clamp-2 block text-xs leading-relaxed text-subtext">{skillSummary(skill)}</span>
@@ -286,7 +283,6 @@ export function SkillsLibrary({ skills, agents, projects, projectId, sessionId =
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="m-0 text-lg font-normal">{skillTitle(skill)}</h2>
-              <Badge size="small" variant={usage.kind === "bound" ? "success" : usage.kind === "legacy" ? "warning" : "default"}>{skillUsageLabel(usage)}</Badge>
             </div>
             <p className="mb-0 mt-1 text-xs text-muted">{skill.source === "builtin" ? `${skill.name} · 内置技能，只读` : skill.origin ? `${skill.name} · 来自 ${skill.origin} 的镜像技能，请在其技能目录中修改` : "我的技能 · 可在页内修改用途与指令"}</p>
           </div>

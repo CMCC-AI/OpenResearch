@@ -101,11 +101,9 @@ test("SkillsLibrary groups builtin modules and user skills; uploads and deletes 
   // 内置技能卡片用中文展示名，技术标识 orx-* 保留为次要文字。
   assert.match(html, /文献证据/);
   assert.match(html, /orx-lit-review/);
-  assert.match(html, /data-badge="内置"/);
   // 用户技能直接展示自己的用途摘要；镜像技能从描述回退到来源说明。
   assert.match(html, /mirrored-skill/);
   assert.match(html, /来自 claude 的镜像技能/);
-  assert.match(html, /data-badge="按需使用"/);
   // 库说明讲清生效模型：默认不生效、按处绑定、/名字 唤起。
   assert.match(html, /默认不生效/);
   assert.match(html, /\/技能名/);
@@ -136,7 +134,7 @@ test("SkillsLibrary offers the in-conversation entry inside a project and hides 
   assert.doesNotMatch(nowhere, /在对话中创建/);
 });
 
-test("SkillsLibrary shows the effective scope with legacy badge, project checkboxes and bound experts", () => {
+test("SkillsLibrary shows the effective scope with project checkboxes and bound experts", () => {
   const { SkillsLibrary, SkillScopeSection } = loadComponent("../src/workflow/SkillsLibrary.tsx");
   const agents = [{ id: "agent-quant", name: "量化分析师", description: "", prompt: "", version: 1, builtIn: false, createdAt: 1, updatedAt: 1, mcpServers: [], userSkills: ["legacy-lab"] }];
   const skills = [
@@ -145,8 +143,8 @@ test("SkillsLibrary shows the effective scope with legacy badge, project checkbo
   ];
   const projects = [{ id: "proj-1", name: "电池材料综述", slug: "battery", githubOwner: "", githubRepo: "", baselineBranch: "main", repoPath: "", path: "", githubEnabled: false, artifactsDir: "", createdAt: 1, updatedAt: 1 }];
   const library = renderToStaticMarkup(React.createElement(SkillsLibrary, { skills, agents, projects, onChanged: async () => {} }));
-  // 列表行：legacy 技能带“全局生效”徽标；库说明讲清默认不生效。
-  assert.match(library, /data-badge="全局生效"/);
+  // 列表不再展示生效状态徽标；库说明讲清默认不生效。
+  assert.doesNotMatch(library, /data-badge/);
   assert.match(library, /默认不生效/);
   // 生效范围区块：legacy 有“改为按需绑定”入口并点出挂载的专家；新技能给项目勾选。
   const legacyScope = renderToStaticMarkup(React.createElement(SkillScopeSection, {

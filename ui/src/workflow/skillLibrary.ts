@@ -95,15 +95,6 @@ export function skillUsage(
   return { kind: "on-demand" };
 }
 
-export function skillUsageLabel(usage: SkillUsage): string {
-  switch (usage.kind) {
-    case "builtin": return "内置";
-    case "legacy": return "全局生效";
-    case "bound": return "自动携带";
-    default: return "按需使用";
-  }
-}
-
 /** 详情页的生效范围说明：把绑定数量摊开成一句话。 */
 export function skillScopeSummary(name: string, usage: SkillUsage): string {
   switch (usage.kind) {
