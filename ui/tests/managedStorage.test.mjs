@@ -7,8 +7,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 
 const require = createRequire(import.meta.url);
-const text = readFileSync(new URL("../src/components/SettingsPage.tsx", import.meta.url), "utf8");
-const source = ts.createSourceFile("SettingsPage.tsx", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+const text = readFileSync(new URL("../src/components/settings/StorageTab.tsx", import.meta.url), "utf8");
+const source = ts.createSourceFile("StorageTab.tsx", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const component = source.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === "ManagedStorageTab");
 const compiled = ts.transpileModule(`export ${component.getText(source)}`, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
