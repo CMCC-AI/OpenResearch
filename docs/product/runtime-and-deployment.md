@@ -1,8 +1,8 @@
 # 运行形态、入口与部署配置
 
-本文是当前运行形态和配置约定的统一入口，更新于 2026-11-12。具体安装步骤引用下方指南；历史团队设计不作为当前私人托管版的权限或部署依据。
+本文是当前运行形态和配置约定的统一入口，更新于 2026-12-02。具体安装步骤引用下方指南；历史团队设计不作为当前私人托管版的权限或部署依据。
 
-当前 MobileSci 生产版本为 `.7.1`：平台、provisioner、四个现用私人执行器及未来镜像／Compose 已统一，实际新用户首次供给及认证桥接验收通过，见[交付回执](release-v0.2.23-mobilesci.7-delivery.md)。当前分支 `feat/ai4s-product` 已锁定 `0.2.24-mobilesci.1` 候选版本并在研收尾，尚未发行与切换生产，见[版本发布](releases.md)与[下一阶段计划](next-cycle-plan.md)。下述补丁事件属于历史记录，不覆盖此版本状态。
+当前分支 `feat/ai4s-product` 的产品版本基线为 `0.2.30-mobilesci.1`（真实版本状态以仓库根目录 `product-upstream.json` 与 `Cargo.toml` 为准；选择性回移目标 `v0.2.30`），执行器默认 OpenCode 版本已升级至 `2.4.3`。下述历史发布与补丁事件属于历史记录，不覆盖此版本状态。
 
 ## 运行形态
 
@@ -50,7 +50,7 @@
 
 同样检查 `/home/node/.npm`：历史 HOME 卷可能保留 root 所有的 npm 缓存，导致 OpenCode 安装 `@opencode-ai/plugin` 时出现 `EACCES` 并阻塞初始化。`orx-prepare-executor` 同时规范 npm 缓存归属，`orx-check-executor-tools` 以 UID 1000 验证写入权限。镜像构建不能覆盖已有 HOME 卷；部署修复须先备份并核实空闲，再对存量卷执行同一准备步骤。只处理缓存，不递归更改整个 HOME 的权限。
 
-执行器镜像在 `/opt/opencode-npm-cache` 预热与 `OPENCODE_VERSION` 匹配的插件及依赖。入口以运行用户将公共 npm 缓存合入 HOME（或 `npm_config_cache`）并优先使用缓存，兼容已挂载的 HOME 卷，不复制认证文件或覆盖已有缓存。工作目录初始化允许最多 120 秒，返回有效配置后仍校验 title/compaction 模型，模型不匹配最多等待 30 秒；后端输出等待阶段及成功耗时，超时错误指向 `agent-opencode.log`。离线缓存不替代用户项目额外插件的网络依赖。上线需重新构建完整执行器镜像并同步现有及未来实例；仅替换 orx 或旧增量包不会补齐镜像缓存。
+执行器镜像在 `/opt/opencode-npm-cache` 预热与 `OPENCODE_VERSION`（当前默认 `2.4.3`）匹配的 `@opencode/cli` 与 `@opencode/plugin` 及依赖。OpenCode `2.4.x` 修复了 `keep.tokens` 上下文压缩保留与 config-only 模型列表暴露问题，并将图像工具名由 `experimental_image_generate` 调整为 `generate_image`（既有权限规则自动映射，首次命中可能需一次重新确认）。入口以运行用户将公共 npm 缓存合入 HOME（或 `npm_config_cache`）并优先使用缓存，兼容已挂载的 HOME 卷，不复制认证文件或覆盖已有缓存。工作目录初始化允许最多 120 秒，返回有效配置后仍校验 title/compaction 模型，模型不匹配最多等待 30 秒；后端输出等待阶段及成功耗时，超时错误指向 `agent-opencode.log`。离线缓存不替代用户项目额外插件的网络依赖。上线需重新构建完整执行器镜像并同步现有及未来实例；仅替换 orx 或旧增量包不会补齐镜像缓存。
 
 历史补丁：2026-11-11 曾上线 `9ddca788` 的设置页与缓存修复：平台静态资源、4 个现用私人执行器、provisioner 的未来镜像引用及持久化 Compose 已同步。备份及成功回执位于服务器 `/opt/mobilesci/backups/settings-cache-20261111t015948z/`，静态资源和 OpenCode 验收位于 `/opt/mobilesci/staging/settings-cache-9ddca788/`。原报错用户完成插件依赖安装后，独立进程约 3 秒就绪、有效 Agent 配置约 206 毫秒返回，title/compaction 均匹配 `moonshotai-cn/kimi-k2.6`；未发送模型请求，原有 4 笔待确认预占与已用量保持不变。切换前的失败尝试均已自动回滚；健康探针须携带配置的 Host，执行器启动须在平台与网关就绪之后，因为额度配置通过网关获取。
 

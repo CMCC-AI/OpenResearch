@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   credentialArchive,
+  dockerRequestOptions,
   reconcile,
   runtimeConfig,
   runtimeResources,
@@ -222,4 +223,46 @@ test("web-managed OpenCode mounts a read-only directory for atomic updates", () 
       MANAGED_OPENCODE_LIVE_CONFIG_DIR: "/srv/config:rw",
     }),
   );
+});
+
+test("dockerRequestOptions supports unix socket and DOCKER_HOST proxy while rejecting unsafe URLs", () => {
+  const unix = dockerRequestOptions(
+    "GET",
+    "/containers/json",
+    undefined,
+    false,
+    {},
+  );
+  assert.equal(unix.socketPath, "/var/run/docker.sock");
+  assert.equal(unix.path, "/v1.41/containers/json");
+
+  const httpProxy = dockerRequestOptions(
+    "POST",
+    "/containers/create",
+    Buffer.from("{}"),
+    false,
+    { DOCKER_HOST: "http://docker-proxy:2375" },
+  );
+  assert.equal(httpProxy.hostname, "docker-proxy");
+  assert.equal(httpProxy.port, 2375);
+  assert.equal(httpProxy.socketPath, undefined);
+  assert.equal(httpProxy.headers["content-type"], "application/json");
+
+  const tcpProxy = dockerRequestOptions("GET", "/info", undefined, false, {
+    DOCKER_HOST: "tcp://127.0.0.1:2375",
+  });
+  assert.equal(tcpProxy.hostname, "127.0.0.1");
+  assert.equal(tcpProxy.port, 2375);
+
+  for (const bad of [
+    "https://docker-proxy:2376",
+    "http://user:pass@docker-proxy:2375",
+    "unix:///var/run/docker.sock",
+  ]) {
+    assert.throws(() =>
+      dockerRequestOptions("GET", "/info", undefined, false, {
+        DOCKER_HOST: bad,
+      }),
+    );
+  }
 });

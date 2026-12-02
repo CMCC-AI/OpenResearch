@@ -5,6 +5,49 @@ import { hash, token, id } from "./security.mjs";
 import { scheduleRuntimes } from "./runtime-pool.mjs";
 
 // This process alone owns access to Docker. No user-defined images or paths.
+export function dockerRequestOptions(
+  method,
+  path,
+  payload,
+  binary = false,
+  env = process.env,
+) {
+  const headers = payload
+    ? {
+        "content-type": binary ? "application/x-tar" : "application/json",
+        "content-length": payload.length,
+      }
+    : {};
+  const rawHost = env.DOCKER_HOST?.trim();
+  if (rawHost) {
+    const normalized = rawHost.startsWith("tcp://")
+      ? `http://${rawHost.slice(6)}`
+      : rawHost;
+    const url = new URL(normalized);
+    if (
+      url.protocol !== "http:" ||
+      url.username ||
+      url.password ||
+      !url.hostname
+    ) {
+      throw new Error(`Invalid DOCKER_HOST: ${rawHost}`);
+    }
+    return {
+      hostname: url.hostname,
+      port: Number(url.port || 2375),
+      path: `/v1.41${path}`,
+      method,
+      headers,
+    };
+  }
+  return {
+    socketPath: env.DOCKER_SOCKET || "/var/run/docker.sock",
+    path: `/v1.41${path}`,
+    method,
+    headers,
+  };
+}
+
 export function docker(method, path, body, binary = false) {
   return new Promise((resolve, reject) => {
     const payload =
@@ -13,38 +56,32 @@ export function docker(method, path, body, binary = false) {
         : binary
           ? body
           : Buffer.from(JSON.stringify(body));
-    const req = http.request(
-      {
-        socketPath: process.env.DOCKER_SOCKET || "/var/run/docker.sock",
-        path: `/v1.41${path}`,
-        method,
-        headers: payload
-          ? {
-              "content-type": binary ? "application/x-tar" : "application/json",
-              "content-length": payload.length,
-            }
-          : {},
-      },
-      (res) => {
-        const chunks = [];
-        res.on("data", (chunk) => chunks.push(chunk));
-        res.on("error", reject);
-        res.on("end", () => {
-          const text = Buffer.concat(chunks).toString();
-          if (res.statusCode >= 400) {
-            const error = new Error(`Docker ${method} ${res.statusCode}`);
-            error.status = res.statusCode;
-            reject(error);
-            return;
-          }
-          try {
-            resolve(text ? JSON.parse(text) : null);
-          } catch {
-            reject(new Error("Invalid Docker response"));
-          }
-        });
-      },
-    );
+    let options;
+    try {
+      options = dockerRequestOptions(method, path, payload, binary);
+    } catch (error) {
+      reject(error);
+      return;
+    }
+    const req = http.request(options, (res) => {
+      const chunks = [];
+      res.on("data", (chunk) => chunks.push(chunk));
+      res.on("error", reject);
+      res.on("end", () => {
+        const text = Buffer.concat(chunks).toString();
+        if (res.statusCode >= 400) {
+          const error = new Error(`Docker ${method} ${res.statusCode}`);
+          error.status = res.statusCode;
+          reject(error);
+          return;
+        }
+        try {
+          resolve(text ? JSON.parse(text) : null);
+        } catch {
+          reject(new Error("Invalid Docker response"));
+        }
+      });
+    });
     req.setTimeout(20000, () => req.destroy(new Error("Docker timeout")));
     req.on("error", reject);
     req.end(payload);

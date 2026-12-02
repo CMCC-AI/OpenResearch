@@ -9,6 +9,7 @@ import { Toaster } from "./components/ui";
 import { WindowControls } from "./components/WindowControls";
 import { WINDOWS_TITLEBAR } from "./desktopTitlebar";
 import { getLocale } from "./paraglide/runtime.js";
+import "./chatWidth";
 import "./tailwind.css";
 import { CloudWorkspace } from "./product/CloudWorkspace";
 import { DeploymentUpdateNotice } from "./components/DeploymentUpdateNotice";

@@ -122,6 +122,7 @@ import { useOptionalAuthSession } from "../product/AuthSession";
 import { storageMode, type StoragePolicy } from "../storagePolicy";
 import { releaseNotesUrl, useRestartApp, useUpdateStatus } from "./UpdateBanner";
 import { useThemePreference, type ThemePreference } from "../theme";
+import { useChatWidth, type ChatWidth } from "../chatWidth";
 import { m } from "../paraglide/messages.js";
 import { ltr } from "../i18n";
 import { setLocale, useLocale } from "../locale";
@@ -2648,6 +2649,15 @@ const THEME_OPTIONS: {
     { value: "dark", label: m.settings_theme_dark, icon: Moon },
   ];
 
+const CHAT_WIDTH_OPTIONS: { value: ChatWidth; label: () => string }[] = [
+  { value: "balanced", label: m.settings_chat_width_balanced },
+  { value: "wide", label: m.settings_chat_width_wide },
+  { value: "full", label: m.settings_chat_width_full },
+];
+
+const SEGMENT_BUTTON_CLASS_NAME =
+  "theme-segment inline-flex items-center gap-1.5 py-[5px] px-2.5 rounded-sm text-subtext text-sm cursor-pointer transition-[background,color] duration-120 ease-standard [&:hover:not(.on)]:text-text [&:hover:not(.on)]:bg-highlight [&.on]:text-background [&.on]:bg-primary [&:focus-visible]:outline-2 [&:focus-visible]:outline-solid [&:focus-visible]:outline-text [&:focus-visible]:outline-offset-2";
+
 const LOCALE_CHOICES: { id: Locale; label: string }[] = [
   { id: "en", label: "English" },
   { id: "zh-CN", label: "简体中文" },
@@ -2663,6 +2673,7 @@ const LOCALE_CHOICES: { id: Locale; label: string }[] = [
 function AppearanceTab() {
   const locale = useLocale();
   const [preference, setPreference] = useThemePreference();
+  const [chatWidth, setChatWidth] = useChatWidth();
 
   // Arrow keys move selection relative to the focused radio, with focus
   // following the new choice (WAI-ARIA radio pattern).
@@ -2705,10 +2716,33 @@ function AppearanceTab() {
                 role="radio"
                 aria-checked={preference === value}
                 tabIndex={preference === value ? 0 : -1}
-                className={`theme-segment inline-flex items-center gap-1.5 py-[5px] px-2.5 rounded-sm text-subtext text-sm cursor-pointer transition-[background,color] duration-120 ease-standard [&:hover:not(.on)]:text-text [&:hover:not(.on)]:bg-highlight [&.on]:text-background [&.on]:bg-primary [&:focus-visible]:outline-2 [&:focus-visible]:outline-solid [&:focus-visible]:outline-text [&:focus-visible]:outline-offset-2 ${preference === value ? "on" : ""}`}
+                className={`${SEGMENT_BUTTON_CLASS_NAME} ${preference === value ? "on" : ""}`}
                 onClick={() => setPreference(value)}
               >
                 <Icon size={14} />
+                {label()}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className={`${PROJECT_DEFAULT_ROW_CLASS_NAME} flex-wrap gap-y-2 pb-3.5`}>
+          <div>
+            <div className="project-default-title text-base font-medium">{m.settings_chat_width_heading()}</div>
+            <p className="text-sm text-subtext">{m.settings_chat_width_description()}</p>
+          </div>
+          <div
+            className="theme-segmented inline-flex flex-none gap-0.5 p-0.5 border border-border rounded-md bg-surface"
+            role="group"
+            aria-label={m.settings_chat_width_heading()}
+          >
+            {CHAT_WIDTH_OPTIONS.map(({ value, label }) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={chatWidth === value}
+                className={`${SEGMENT_BUTTON_CLASS_NAME} ${chatWidth === value ? "on" : ""}`}
+                onClick={() => setChatWidth(value)}
+              >
                 {label()}
               </button>
             ))}

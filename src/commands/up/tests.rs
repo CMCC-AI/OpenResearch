@@ -1128,3 +1128,48 @@ fn unverified_says_why_it_could_not_check() {
     );
     assert!(s.contains("timed out"), "surfaces the cause: {s}");
 }
+
+#[test]
+fn hosted_mode_blocks_local_admin_paths_and_allows_research_apis() {
+    for blocked in [
+        "/api/internal",
+        "/api/internal/other",
+        "/api/remote",
+        "/api/remote/sessions",
+        "/api/update",
+        "/api/update/apply",
+        "/api/overleaf",
+        "/api/overleaf/token",
+        "/api/settings/data-dir",
+        "/api/settings/data-dir/move",
+        "/api/settings/ssh",
+        "/api/settings/ssh/hosts",
+        "/api/settings/commands/run",
+        "/api/settings/openresearch/login",
+        "/api/project-path/pick",
+        "/api/git/install",
+        "/api/harnesses/setup",
+        "/api/projects/p1/file/open",
+        "/api/projects/p1/file/reveal",
+    ] {
+        assert!(
+            is_hosted_mode_blocked_path(blocked),
+            "expected hosted mode to block {blocked}"
+        );
+    }
+
+    for allowed in [
+        "/api/internal/permissions",
+        "/api/health",
+        "/api/projects",
+        "/api/chats/c1/messages",
+        "/api/workflows",
+        "/api/papers/search",
+        "/api/settings/telemetry",
+    ] {
+        assert!(
+            !is_hosted_mode_blocked_path(allowed),
+            "expected hosted mode to allow {allowed}"
+        );
+    }
+}

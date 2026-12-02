@@ -880,6 +880,40 @@ fn unfinished_turns_reconcile_by_delivery_certainty() {
 }
 
 #[test]
+fn a_quit_leaves_its_turns_to_resume_and_a_crash_leaves_them_to_the_user() {
+    let dir = std::env::temp_dir().join(format!("orx-store-quit-{}", uuid::Uuid::new_v4()));
+    let store = Store::open_at(dir.clone()).unwrap();
+    for id in ["quit", "crashed"] {
+        store
+            .create_chat_session(&chat_session_fixture(id))
+            .unwrap();
+        let mut turn = chat_turn_fixture(id, &format!("client-{id}"));
+        turn.session_id = id.into();
+        turn.state = "running".into();
+        turn.delivery_state = "accepted".into();
+        store.admit_chat_turn(None, &turn).unwrap();
+    }
+
+    store.fail_chat_turn_for_quit("quit").unwrap();
+    store.reconcile_unfinished_chat_turns().unwrap();
+
+    let resumable = store.chat_turns_to_resume().unwrap();
+    assert_eq!(resumable.len(), 1);
+    assert_eq!(resumable[0].id, "quit");
+    assert_eq!(resumable[0].recovery_action.as_deref(), Some("continue"));
+    let crashed = store.get_chat_turn("crashed", "crashed").unwrap().unwrap();
+    assert_eq!(crashed.state, "failed");
+    assert_eq!(crashed.recovery_action.as_deref(), Some("continue"));
+
+    let mut later = chat_turn_fixture("later", "client-later");
+    later.session_id = "quit".into();
+    later.created_at = resumable[0].created_at + 1;
+    store.admit_chat_turn(None, &later).unwrap();
+    assert!(store.chat_turns_to_resume().unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn unfinished_turn_reconciliation_respects_live_leases() {
     let dir = std::env::temp_dir().join(format!("orx-store-live-turn-{}", uuid::Uuid::new_v4()));
     let store = Store::open_at(dir.clone()).unwrap();

@@ -12,6 +12,11 @@ class PersonalDeploymentTests(unittest.TestCase):
   self.assertIn('location = /_platform/runner {',result)
   self.assertIn('location /deepxiv/ { proxy_pass http://127.0.0.1:3005; }',result)
   self.assertIn('proxy_pass http://127.0.0.1:4791/;',result)
+  self.assertIn('location ^~ /mobilesci/assets/ {',result)
+  self.assertIn('Cache-Control "public, max-age=31536000, immutable"',result)
+  self.assertIn('X-Content-Type-Options "nosniff"',result)
+  self.assertIn('Referrer-Policy "same-origin"',result)
+  self.assertIn('overleaf(?:/|$)|settings/(data-dir|ssh|commands|openresearch)',result)
   self.assertEqual(module.gateway_config(result),result)
  def test_compose_persists_private_flags_and_provisioner_without_plaintext_credentials(self):
   text='name: mobilesci-remote\nservices:\n  platform:\n    image: platform:test\n    environment:\n      DATABASE_URL: postgres://${PASSWORD}@127.0.0.1/db\n  workbench:\n    image: workbench:test\nvolumes:\n  data:\n'

@@ -421,6 +421,13 @@ const CHAT_SPAWN_CLAIM_TTL_MS: i64 = 60 * 1000;
 
 /// Delete turn leases not renewed within the TTL, except `held`, the claim tokens of this
 /// process's running turns: a stall or sleep leaves them stale but their turns alive.
+/// The recovery a turn cut short offers: replay a prompt the agent never saw, otherwise
+/// ask it to carry on, since replaying could repeat work.
+const RECOVERY_ACTION_SQL: &str =
+    "CASE WHEN delivery_state IN ('not_sent', 'rejected') THEN 'retry' ELSE 'continue' END";
+
+const QUIT_ERROR_KIND: &str = "server_quit";
+
 fn expire_turn_leases(conn: &Connection, held: &[String]) -> Result<()> {
     conn.execute(
         "DELETE FROM chat_turn_leases
@@ -3080,6 +3087,20 @@ impl Store {
             .optional()?)
     }
 
+    pub fn latest_chat_turn(&self, session_id: &str) -> Result<Option<StoredChatTurn>> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!(
+                    "SELECT {CHAT_TURN_COLS} FROM chat_turns WHERE session_id = ?1
+                     ORDER BY created_at DESC, rowid DESC LIMIT 1"
+                ),
+                params![session_id],
+                row_to_chat_turn,
+            )
+            .optional()?)
+    }
+
     pub fn get_chat_turn_by_client_id(
         &self,
         session_id: &str,
@@ -3403,6 +3424,41 @@ impl Store {
         Ok(())
     }
 
+    /// Fail an in-flight turn because this server is quitting, so the next start resumes it;
+    /// a turn a crash cuts short waits for the user instead.
+    pub fn fail_chat_turn_for_quit(&self, turn_id: &str) -> Result<()> {
+        self.conn.execute(
+            &format!(
+                "UPDATE chat_turns
+                 SET state = 'failed', error_kind = '{QUIT_ERROR_KIND}',
+                     error_message = 'OpenResearch quit before this turn finished.',
+                     recovery_action = {RECOVERY_ACTION_SQL},
+                     next_retry_at = NULL, updated_at = ?1
+                 WHERE state IN ('preparing', 'retrying', 'running')
+                   AND id = ?2"
+            ),
+            params![now_ms(), turn_id],
+        )?;
+        Ok(())
+    }
+
+    /// Turns a quit cut short that are still their chat's latest and unrecovered, oldest first.
+    pub fn chat_turns_to_resume(&self) -> Result<Vec<StoredChatTurn>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {CHAT_TURN_COLS} FROM chat_turns
+             WHERE state = 'failed' AND error_kind = '{QUIT_ERROR_KIND}'
+               AND recovery_action IS NOT NULL AND recovered_by_turn_id IS NULL
+               AND NOT EXISTS (
+                 SELECT 1 FROM chat_turns later
+                 WHERE later.session_id = chat_turns.session_id
+                   AND (later.created_at, later.rowid) > (chat_turns.created_at, chat_turns.rowid)
+               )
+             ORDER BY created_at ASC"
+        ))?;
+        let rows = stmt.query_map([], row_to_chat_turn)?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
     /// On server startup no in-flight task survives. Convert unfinished rows
     /// into explicit, user-recoverable terminal states without replaying them.
     pub fn reconcile_unfinished_chat_turns(&self) -> Result<Vec<StoredChatTurn>> {
@@ -3442,19 +3498,18 @@ impl Store {
             rows.collect::<std::result::Result<std::collections::HashSet<_>, _>>()?
         };
         transaction.execute(
-            "UPDATE chat_turns
-             SET state = 'failed', error_kind = 'server_restarted',
-                 error_message = 'ORX restarted before this turn finished',
-                 recovery_action = CASE
-                   WHEN delivery_state IN ('not_sent', 'rejected') THEN 'retry'
-                   ELSE 'continue'
-                 END,
-                 next_retry_at = NULL, updated_at = ?1
-             WHERE state IN ('preparing', 'retrying', 'running')
-               AND NOT EXISTS (
-                 SELECT 1 FROM chat_turn_leases
-                 WHERE chat_turn_leases.chat_session_id = chat_turns.session_id
-               )",
+            &format!(
+                "UPDATE chat_turns
+                 SET state = 'failed', error_kind = 'server_restarted',
+                     error_message = 'OpenResearch restarted before this turn finished.',
+                     recovery_action = {RECOVERY_ACTION_SQL},
+                     next_retry_at = NULL, updated_at = ?1
+                 WHERE state IN ('preparing', 'retrying', 'running')
+                   AND NOT EXISTS (
+                     SELECT 1 FROM chat_turn_leases
+                     WHERE chat_turn_leases.chat_session_id = chat_turns.session_id
+                   )"
+            ),
             params![now],
         )?;
         transaction.commit()?;

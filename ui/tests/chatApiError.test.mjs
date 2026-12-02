@@ -8,6 +8,7 @@ import ts from "typescript";
 import * as bashCommand from "../src/bashCommand.ts";
 import * as chatRecovery from "../src/chatRecovery.ts";
 import * as chatRendering from "../src/chatRendering.ts";
+import * as chatState from "../src/queries/chatState.ts";
 import * as orxCommand from "../src/orxCommand.ts";
 
 const require = createRequire(import.meta.url);
@@ -23,6 +24,7 @@ const mocks = {
   "../bashCommand": bashCommand,
   "../chatRecovery": chatRecovery,
   "../chatRendering": chatRendering,
+  "../queries/chatState": chatState,
   "../orxCommand": orxCommand,
   "@tanstack/react-router": { useNavigate: () => () => {} },
   "./ui": new Proxy({}, {
@@ -67,17 +69,37 @@ test("a transport status stays visible outside a preceding collapsed tool group"
   assert.doesNotMatch(html, /text-accent-red/);
 });
 
-test("nontransport failures retain the generic recovery label", () => {
+test("a nontransport failure headlines its own error", () => {
   const generic = { ...apiError, tool: "error" };
   const html = renderMessage([bash, generic, recovery]);
-  assert.match(html, /chat_turn_incomplete/);
+  assert.doesNotMatch(html, /chat_turn_incomplete/);
+  assert.match(html, /Connection dropped \(ECONNRESET\)/);
   assert.match(html, /text-accent-red/);
   assert.doesNotMatch(html, /chat_panel_temporary_api_error/);
+});
+
+test("an empty failure falls back to the generic incomplete label", () => {
+  const emptyRecovery = { ...recovery, state: { ...recovery.state, error: "" } };
+  const html = renderMessage([emptyRecovery]);
+  assert.match(html, /chat_turn_incomplete/);
+  assert.match(html, /chat_continue/);
 });
 
 test("unrelated errors are not absorbed into recovery", () => {
   const html = renderMessage([apiError, { ...recovery, state: { ...recovery.state, error: "Other failure" } }]);
   assert.match(html, /chat_panel_temporary_api_error/);
-  assert.match(html, /chat_turn_incomplete/);
   assert.match(html, /Other failure/);
+});
+
+test("only real agent or user turns supersede earlier failed turns for recovery", () => {
+  assert.equal(exports.startsTurn({ id: "u1", role: "user", parts: [{ id: "t1", type: "text", text: "hi" }], createdAt: 0 }), true);
+  assert.equal(exports.startsTurn({ id: `${chatState.LOCAL_PREFIX}senderr-1`, role: "assistant", parts: [], createdAt: 0 }), false);
+  assert.equal(exports.startsTurn({ id: "s1", role: "user", parts: [{ id: "sh1", type: "tool", tool: chatState.SHELL_TOOL }], createdAt: 0 }), false);
+  assert.equal(exports.startsTurn({ id: "c1", role: "assistant", parts: [{ id: "cp1", type: "tool", tool: "compacted" }], createdAt: 0 }), false);
+  assert.equal(exports.startsTurn({
+    id: "p1",
+    role: "assistant",
+    parts: [{ id: "pm1", type: "prompt", prompt: { kind: "permission", id: "perm", title: "Run", options: [] } }],
+    createdAt: 0,
+  }), false);
 });

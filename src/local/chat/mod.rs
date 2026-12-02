@@ -1953,6 +1953,8 @@ pub struct ChatHost {
     turn_lease_gate: Arc<Mutex<()>>,
     /// Set once `orx up` commits to restarting into an update; no turn starts after.
     restarting: std::sync::atomic::AtomicBool,
+    /// Set while startup resumes the turns a quit stopped, whose slots no queue may take first.
+    resuming_quit_turns: std::sync::atomic::AtomicBool,
     deleting_sessions: Arc<std::sync::Mutex<HashSet<String>>>,
     /// Per-session serialization for `respond`. Answering a prompt reads the
     /// card, delivers the answer (a non-idempotent POST for inline harnesses),
@@ -3161,6 +3163,7 @@ impl ChatHost {
             durable_turns: std::sync::Mutex::new(HashMap::new()),
             turn_lease_gate: Arc::new(Mutex::new(())),
             restarting: std::sync::atomic::AtomicBool::new(false),
+            resuming_quit_turns: std::sync::atomic::AtomicBool::new(false),
             deleting_sessions: Arc::new(std::sync::Mutex::new(HashSet::new())),
             respond_locks: Mutex::new(HashMap::new()),
             msg_write: std::sync::Mutex::new(()),
@@ -3518,6 +3521,52 @@ impl ChatHost {
             .await;
     }
 
+    /// Stop every active turn for server shutdown without marking it cancelled,
+    /// leaving it for the next start to resume.
+    /// Stops run together so shutdown waits on the slowest agent, not the sum.
+    pub async fn stop_for_shutdown(self: &Arc<Self>) {
+        let sessions = self.busy_sessions().await;
+        let stops = sessions
+            .iter()
+            .map(|session_id| self.interrupt_with_mode(session_id, None, StopMode::Shutdown));
+        futures::future::join_all(stops).await;
+    }
+
+    /// Resume each turn the last quit stopped, then run the queues waiting behind them.
+    pub async fn resume_quit_turns(self: &Arc<Self>) {
+        self.resuming_quit_turns
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let turns = match Store::open().and_then(|store| store.chat_turns_to_resume()) {
+            Ok(turns) => turns,
+            Err(error) => {
+                eprintln!("orx up: could not read the turns the last quit stopped: {error:#}");
+                Vec::new()
+            }
+        };
+        for turn in turns {
+            let Some(action) = turn.recovery_action.as_deref() else {
+                continue;
+            };
+            if let Err(error) = self
+                .recover_turn(
+                    &turn.session_id,
+                    &turn.id,
+                    action,
+                    RecoveryOverrides::default(),
+                )
+                .await
+            {
+                eprintln!(
+                    "orx up: could not resume turn {} of chat {}: {error:#}",
+                    turn.id, turn.session_id
+                );
+            }
+        }
+        self.resuming_quit_turns
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        self.resume_persisted_queues();
+    }
+
     pub async fn is_busy(&self, session_id: &str) -> bool {
         self.turns.lock().await.contains_key(session_id)
     }
@@ -3607,6 +3656,12 @@ impl ChatHost {
             return true;
         };
         !self.queue_dispatch_in_flight.lock().unwrap().is_empty()
+    }
+
+    /// Stop admitting new turns once shutdown or restart begins.
+    pub fn stop_admitting(&self) {
+        self.restarting
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Stop admitting turns if none is running, queued, or awaiting an answer. Every
@@ -3946,6 +4001,12 @@ impl ChatHost {
     }
 
     pub fn resume_persisted_queues(self: &Arc<Self>) {
+        if self
+            .resuming_quit_turns
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return;
+        }
         let candidates = {
             let queued = self.queued.lock().unwrap();
             queued
@@ -6715,13 +6776,24 @@ impl ChatHost {
     /// stops generating. Returns whether a turn (or a reservation) was
     /// actually aborted — `false` means the session was already idle.
     pub async fn interrupt(self: &Arc<Self>, session_id: &str) -> Result<bool> {
-        self.interrupt_with_lease(session_id, None).await
+        self.interrupt_with_mode(session_id, None, StopMode::Cancel)
+            .await
     }
 
     async fn interrupt_with_lease(
         self: &Arc<Self>,
         session_id: &str,
         expected_token: Option<&str>,
+    ) -> Result<bool> {
+        self.interrupt_with_mode(session_id, expected_token, StopMode::Cancel)
+            .await
+    }
+
+    async fn interrupt_with_mode(
+        self: &Arc<Self>,
+        session_id: &str,
+        expected_token: Option<&str>,
+        mode: StopMode,
     ) -> Result<bool> {
         let (active, reserved_turn) = {
             // Fence admission immediately. Existing metadata workers may finish,
@@ -6767,8 +6839,14 @@ impl ChatHost {
             }
             host.cancel_pending_permissions(&session_id);
             let turn_id = active.as_ref().map(|a| a.turn_id.clone()).or(reserved_turn);
+            let cancel_turn_id = (mode == StopMode::Cancel)
+                .then(|| turn_id.clone())
+                .flatten();
             let message_id = active.as_ref().map(|a| a.message_id.clone());
             let native_shutdown = async {
+                if mode == StopMode::Shutdown {
+                    return None;
+                }
                 if let Some(active) = active.as_ref() {
                     let native_id = active.native.session.lock().unwrap().clone();
                     if active.native.harness == "opencode" {
@@ -6800,7 +6878,7 @@ impl ChatHost {
                 persist_interruption_with_store(
                     host.clone(),
                     &session_id,
-                    turn_id,
+                    cancel_turn_id,
                     message_id,
                     Store::open,
                 )
@@ -6816,7 +6894,27 @@ impl ChatHost {
             }
             if let Some(active) = active {
                 let _ = active.handle.await;
-                let _ = finalize_interrupted_usage_with_store(&active.turn_id, Store::open).await;
+                if mode == StopMode::Shutdown {
+                    if let Err(error) = Store::open()
+                        .and_then(|store| store.fail_chat_turn_for_quit(&active.turn_id))
+                    {
+                        eprintln!(
+                            "orx up: the next start will not resume turn {}: {error:#}",
+                            active.turn_id
+                        );
+                    }
+                }
+                let usage_outcome = if mode == StopMode::Shutdown {
+                    "failed"
+                } else {
+                    "cancelled"
+                };
+                let _ = finalize_interrupted_usage_with_outcome_and_store(
+                    &active.turn_id,
+                    usage_outcome,
+                    Store::open,
+                )
+                .await;
                 crate::telemetry::retry_outbox_async().await;
                 let mut message = reconcile_target_file(&session_id, &active.message_id);
                 if let Some(items) = interrupted_items.as_deref() {
@@ -6846,6 +6944,14 @@ impl ChatHost {
                 }
                 let _ = std::fs::remove_file(target_event_path(&session_id, &active.message_id));
                 remove_target_pointer_if_matches(&session_id, &active.message_id);
+            } else if mode == StopMode::Shutdown {
+                if let Some(tid) = turn_id {
+                    if let Err(error) =
+                        Store::open().and_then(|store| store.fail_chat_turn_for_quit(&tid))
+                    {
+                        eprintln!("orx up: the next start will not resume turn {tid}: {error:#}");
+                    }
+                }
             }
             host.finish_interruption(&session_id).await;
         });
@@ -8051,12 +8157,29 @@ async fn resolve_stopped_native_prompts_with_store(
 
 /// Called by the owned interruption task after the active handle has stopped,
 /// while its Cancelling slot and durable lease still exclude a replacement.
+async fn finalize_interrupted_usage_with_outcome_and_store(
+    turn_id: &str,
+    outcome: &'static str,
+    open: impl FnOnce() -> Result<Store> + Send + 'static,
+) -> Result<()> {
+    let turn_id = turn_id.to_string();
+    crate::local::blocking::run(move || open()?.finalize_turn_usage(&turn_id, outcome)).await?
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
 async fn finalize_interrupted_usage_with_store(
     turn_id: &str,
     open: impl FnOnce() -> Result<Store> + Send + 'static,
 ) -> Result<()> {
-    let turn_id = turn_id.to_string();
-    crate::local::blocking::run(move || open()?.finalize_turn_usage(&turn_id, "cancelled")).await?
+    finalize_interrupted_usage_with_outcome_and_store(turn_id, "cancelled", open).await
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StopMode {
+    Cancel,
+    /// Cut short by a quit, without waiting on the agent: shutdown kills it next and the
+    /// next start resumes the turn.
+    Shutdown,
 }
 
 enum TurnSettlement {

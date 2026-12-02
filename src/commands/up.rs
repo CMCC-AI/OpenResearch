@@ -142,7 +142,8 @@ pub async fn run(args: UpArgs) -> Result<()> {
     };
     // Plan-mode turns hand this port to the `orx mcp-gate` permission bridge.
     state.chat.set_up_port(actual_port);
-    state.chat.resume_persisted_queues();
+    // Before any queue, notice or lease sweep can take a quit turn's slot.
+    state.chat.resume_quit_turns().await;
     tokio::spawn(state.chat.clone().watch_turn_leases());
     {
         let chat = state.chat.clone();
@@ -277,8 +278,12 @@ pub async fn run(args: UpArgs) -> Result<()> {
     if persistent_host {
         stopping.store(true, std::sync::atomic::Ordering::SeqCst);
     }
+    // Before agents go down: a turn their shutdown ends must not start the next queued message.
+    state.chat.stop_admitting();
     if explicit_stop {
         state.chat.interrupt_all().await;
+    } else {
+        state.chat.stop_for_shutdown().await;
     }
     state.remote_sessions.shutdown().await;
     agent.shutdown().await;
@@ -937,10 +942,63 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
         .layer(middleware::from_fn(
             crate::commands::up_remote::loopback_guard,
         ));
+    let app = if hosted_mode_enabled() {
+        app.layer(middleware::from_fn(enforce_hosted_mode))
+    } else {
+        app
+    };
     match remote_auth {
         Some(auth) => app.layer(middleware::from_fn_with_state(auth, require_remote_auth)),
         None => app,
     }
+}
+
+fn hosted_mode_enabled() -> bool {
+    std::env::var("ORX_HOSTED_MODE").ok().is_some_and(|v| {
+        let trimmed = v.trim();
+        trimmed == "1" || trimmed.eq_ignore_ascii_case("true")
+    })
+}
+
+fn has_segment_prefix(path: &str, prefix: &str) -> bool {
+    path == prefix
+        || path
+            .strip_prefix(prefix)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+fn is_hosted_mode_blocked_path(path: &str) -> bool {
+    if path == "/api/internal/permissions" {
+        return false;
+    }
+    const PREFIXES: &[&str] = &[
+        "/api/internal",
+        "/api/remote",
+        "/api/update",
+        "/api/overleaf",
+        "/api/settings/data-dir",
+        "/api/settings/ssh",
+        "/api/settings/commands",
+        "/api/settings/openresearch",
+    ];
+    if PREFIXES
+        .iter()
+        .any(|prefix| has_segment_prefix(path, prefix))
+    {
+        return true;
+    }
+    matches!(
+        path,
+        "/api/project-path/pick" | "/api/git/install" | "/api/harnesses/setup"
+    ) || (path.starts_with("/api/")
+        && (path.ends_with("/file/open") || path.ends_with("/file/reveal")))
+}
+
+async fn enforce_hosted_mode(request: axum::extract::Request, next: Next) -> Response {
+    if is_hosted_mode_blocked_path(request.uri().path()) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    next.run(request).await
 }
 
 async fn require_remote_auth(
@@ -8957,6 +9015,15 @@ async fn recover_chat_turn(
 ) -> ApiResult {
     reject_if_stopping(&state)?;
     reject_if_moving(&state)?;
+    let latest = Store::open()
+        .and_then(|store| store.latest_chat_turn(&id))
+        .map_err(|error| ApiError(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    if latest.is_some_and(|turn| turn.id != turn_id) {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "A later message replaced this turn.".into(),
+        ));
+    }
     let result = state
         .chat
         .recover_turn(

@@ -193,8 +193,11 @@
   /* Tint the highlighted overlay without drawing the textarea glyphs twice.
      Literal rgb keeps selection working in macOS 11 WebKit. */
   --editor-selection: rgb(22 22 22 / 12%);
-  /* Shared reading width for chat, markdown, and plan surfaces. */
+  /* Shared reading width for chat, markdown, and plan surfaces; the setting may widen it or drop the cap. */
   --readable-col: 840px;
+  --readable-wide: 1100px;
+  /* The side gap `full` keeps instead of a cap. */
+  --readable-offset: 4rem;
   --border-strong: var(--border);
   --accent: var(--primary);
   --teal: var(--accent-teal);
@@ -211,6 +214,42 @@
   --syntax-cyan: #56b6c2;
   --syntax-purple: #a626a4;
   --syntax-blue: #4078f2;
+}
+
+/* `full` trades the cap for a fixed side offset, so a wide pane widens the text and not the margins. */
+:root[data-chat-width="wide"] {
+  --readable-col: var(--readable-wide);
+}
+
+:root[data-chat-width="full"] {
+  --readable-col: calc(100% - var(--readable-offset));
+}
+
+/* The header lives in a grid cell that reserves a rail gutter on each side, so it is measured against the row instead. */
+:root[data-chat-width="wide"] .chat-heading-row,
+:root[data-chat-width="full"] .chat-heading-row {
+  container-type: inline-size;
+}
+
+:root[data-chat-width="wide"] .chat-heading-row > .chat-header {
+  --chat-header-width: min(var(--readable-wide), 100cqi - var(--readable-offset));
+  width: var(--chat-header-width);
+  max-width: none;
+  margin-inline: calc((100% - var(--chat-header-width)) / 2);
+}
+
+:root[data-chat-width="full"] .chat-heading-row > .chat-header {
+  --chat-header-width: calc(100cqi - var(--readable-offset));
+  width: var(--chat-header-width);
+  max-width: none;
+  margin-inline: calc((100% - var(--chat-header-width)) / 2);
+}
+
+/* The header can reach into the rail toggle's gutter, so the toggle must paint above its z-4 background. */
+:root[data-chat-width="wide"] .chat-heading-row > .sidebar-toggle,
+:root[data-chat-width="full"] .chat-heading-row > .sidebar-toggle {
+  position: relative;
+  z-index: 5;
 }
 
 /* Outranks the bare `:root { color-scheme: light dark }` in PDF.js's stylesheet. */

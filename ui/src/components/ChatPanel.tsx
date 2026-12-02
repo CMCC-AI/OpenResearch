@@ -2367,12 +2367,15 @@ function TurnStatusRow({
   }
   const action = parseRecoveryAction(input?.recoveryAction);
   const turnId = input?.turnId;
+  const rawError = cleanToolError(part.state?.error || "");
+  const errorHeadline = rawError.split("\n", 1)[0].trim();
   const label = isModelAccessLimitPart(part)
     ? m.chat_model_unavailable()
     : usageLimited ? m.chat_session_limit_reached()
-    : temporaryApiError ? m.chat_panel_temporary_api_error() : m.chat_turn_incomplete();
+    : temporaryApiError ? m.chat_panel_temporary_api_error()
+    : errorHeadline || m.chat_turn_incomplete();
   const Icon = temporaryApiError ? WifiOff : usageLimited ? Gauge : TriangleAlert;
-  const errorMessage = cleanToolError(part.state?.error || m.chat_turn_incomplete());
+  const errorMessage = rawError || m.chat_turn_incomplete();
   return (
     <details className="turn-usage-limit group/limit text-base text-subtext">
       <summary className="flex w-fit max-w-full items-center gap-2 cursor-pointer list-none rounded-sm focus-visible:outline-2 focus-visible:outline-text [&::-webkit-details-marker]:hidden">
@@ -3318,6 +3321,17 @@ function SpeakerLabel({ name }: { name: string }) {
   );
 }
 
+const TURN_MARKER_TOOLS = new Set(["provider_switch", "compacted"]);
+
+/** Whether `message` belongs to a turn that takes an earlier failed turn's place: shell
+ * exchanges, local send errors, agent switches, compactions and standalone approvals start none. */
+export function startsTurn(message: ChatMessage) {
+  if (message.id.startsWith(LOCAL_PREFIX)) return false;
+  if (message.role === "user") return !shellExchangePart(message);
+  return !message.parts.every((part) => (part.tool && TURN_MARKER_TOOLS.has(part.tool))
+    || (part.type === "prompt" && part.prompt?.kind === "permission"));
+}
+
 function AssistantTurn({ message, parts, options }: {
   message: ChatMessage;
   parts: ChatPart[];
@@ -4035,6 +4049,9 @@ export const Transcript = memo(function Transcript({
     return () => document.removeEventListener("selectionchange", retainSelection);
   }, [scrollRef]);
   const activeMessage = visibleMessages.at(-1);
+  // A later agent turn takes a failed turn's place; shell exchanges and local send errors start none.
+  let latestTurnRow = visibleMessages.length - 1;
+  while (latestTurnRow > 0 && !startsTurn(visibleMessages[latestTurnRow])) latestTurnRow--;
   const transcriptAnnouncement = useTranscriptAnnouncement(messages);
   const pendingTailTool = busy ? streamTailTool(messages) : null;
   return (
@@ -4053,6 +4070,7 @@ export const Transcript = memo(function Transcript({
         // A session owns one turn slot, so one recovery disables every status
         // card until its durable admission resolves.
         const recoveryDisabled = turnStatus ? busy || recoveringTurnId !== null : false;
+        const latest = item.index === latestTurnRow;
         return (
           <div
             key={m.id}
@@ -4093,7 +4111,7 @@ export const Transcript = memo(function Transcript({
             onOpenSubagent={onOpenSubagent}
             busy={recoveryDisabled}
             recoveringTurnId={turnId === recoveringTurnId ? recoveringTurnId : null}
-            onRecover={onRecover}
+            onRecover={latest ? onRecover : undefined}
             skills={skills}
             predictTextTail={busy && m === activeMessage && m.role === "assistant"}
           />

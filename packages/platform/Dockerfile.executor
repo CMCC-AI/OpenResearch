@@ -32,6 +32,10 @@ RUN orx-check-executor-tools
 FROM rust:1.93-bookworm AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock build.rs ./
+# Pre-build third-party crates so source or UI changes reuse cached dependency artifacts.
+RUN mkdir -p src && printf 'fn main() {}\n' > src/main.rs && \
+    cargo build --release --locked && \
+    rm -rf src target/release/orx* target/release/deps/orx* target/release/deps/openresearch_cli* target/release/build/openresearch-cli-* target/release/.fingerprint/openresearch-cli-*
 COPY src ./src
 COPY linux ./linux
 COPY ui/dist ./ui/dist
@@ -61,6 +65,6 @@ RUN mkdir -p /home/node/research /home/node/.runner-state /home/node/.config/ope
 RUN orx-prepare-executor
 USER node
 RUN orx-check-executor-tools
-ENV ORX_DATA_DIR=/home/node/research/state RUNNER_STATE_DIR=/home/node/.runner-state RUNNER_ISOLATION_ACK=dedicated-workspace ORX_UPSTREAM=http://127.0.0.1:4791
+ENV ORX_DATA_DIR=/home/node/research/state RUNNER_STATE_DIR=/home/node/.runner-state RUNNER_ISOLATION_ACK=dedicated-workspace ORX_UPSTREAM=http://127.0.0.1:4791 ORX_HOSTED_MODE=1
 ENV HOME=/home/node XDG_CONFIG_HOME=/home/node/.config XDG_DATA_HOME=/home/node/.local/share XDG_STATE_HOME=/home/node/.local/state XDG_CACHE_HOME=/home/node/.cache OPENCODE_DISABLE_AUTOUPDATE=1
 CMD ["node", "src/executor-entry.mjs"]

@@ -1,0 +1,29 @@
+# Optional least-privilege Docker Socket Proxy override for compose.hosted.yaml.
+services:
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy:0.3
+    environment:
+      CONTAINERS: "1"
+      IMAGES: "1"
+      INFO: "1"
+      POST: "1"
+      ALLOW_START: "1"
+      ALLOW_STOP: "1"
+      ALLOW_RESTARTS: "1"
+      NETWORKS: "1"
+      VOLUMES: "1"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    read_only: true
+    tmpfs: ["/run", "/tmp"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+  provisioner:
+    user: node
+    environment:
+      DOCKER_HOST: http://docker-proxy:2375
+    volumes: !reset []
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      docker-proxy: { condition: service_started }

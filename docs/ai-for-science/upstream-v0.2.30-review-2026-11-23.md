@@ -3,7 +3,7 @@
 ## 一、固定来源与判断边界
 
 - **核查上游标签范围**：`v0.2.27`（`9a2949cf`）→ `v0.2.28`（`340ef6e4`，66 个提交）→ `v0.2.29`（`20007e31`，59 个提交）→ `v0.2.30`（`b7427582`，5 个提交），累计 **130 个上游提交**（`git diff --shortstat v0.2.27 v0.2.30`：601 文件，+138,650 / -11,877 行）。
-- **当前仓库基线**：`feat/ai4s-product`（基线 `4405f18e` + 本轮 7 项回移补丁）；真实 Git 共同祖先仍保持 `v0.2.19`（`1d8a2854`），`product-upstream.json` 保持 `productVersion = 0.2.24-mobilesci.1`、`backportTarget = v0.2.24`（`partial`）、`updateChannel = product-disabled`。
+- **当前仓库基线**：`feat/ai4s-product`；真实 Git 共同祖先仍保持 `v0.2.19`（`1d8a2854`），`product-upstream.json` 记录 `productVersion = 0.2.30-mobilesci.1`、`backportTarget = v0.2.30`（`partial`）、`updateChannel = product-disabled`。
 - **架构与红线边界**：
   - **OpenCode 主线与自研快速对话**：`2ce09321`、`59d17fdf`、`7a606290` 已先行落地 OpenCode 2.3.2 运行时升级与 Auto 权限评审（涵盖 `#1015`、`#1057`、`#1071`、`#1080`）；`6d394ae9` 已通过 `QUICK_CHAT_PROJECT_ID`（`quick-chats/repo` + 每会话独立 worktree）实现“快速对话”，替代上游 `#1086`/`#1145`/`#1168` 的 `scratch/<project>` 升级路径。
   - **阶段 C 红线排除**：不整批引入 `crates/orx-host` / `src/engine/` 新实验引擎体系及其实验实时监控可视化（`#1031` 等）、非 OpenCode 编码 Agent（Claude Code / Codex / ACP / Rapid-MLX / oh-my-pi / fx）专属改动、`alphaXiv` 登录/自更新/遥测上报、官方托管 Agent 安装向导（`#1050`/`#1052`/`#1065`/`#1076`~`#1083`）及 `No project` / `Inbox` / CodeMirror 输入器等前端大改。
@@ -35,13 +35,15 @@
 | **P2-1 编辑器对齐** | `bbc4e3d0` / `#1159` | `v0.2.29` | 修复 `ui/src/components/CodeEditor.tsx` 在 WebKit/Safari 下高亮遮罩层忽略 `[scrollbar-gutter:stable]` 导致自动折行后光标选区与复制行错位的问题，改为通过 `ResizeObserver` 实测 `ta.offsetWidth - ta.clientWidth` 动态设置 `insetInlineEnd` |
 | **P2-2 滚动防拉回** | `824006ed` / `#1020` | `v0.2.28` | 修复 `ui/src/components/ChatPanel.tsx` 在 60px 底部吸附带内触控板向上微滚时被流式输出/行高重测拽回底部的 Bug：增加 `programmaticScroll` 精确校验与 `lastTranscriptTop` 上滑检测，并在 `ui/tests/transcriptVirtualization.test.mjs` 补齐 AST 单测 |
 | **P2-3 工具行交互** | `fc794f00` / `#1105` | `v0.2.29` | 支持点击 `ToolRow` 错误行与 `ToolGroup` 摘要行任意位置展开/收起（通过 `toggleUnlessControl` 保留内部文件链接独立点击），同步调整 `ui/src/app.css` 图标悬停高亮过渡 |
+| **P0-续跑 重启续跑** | `22f85e90` / `#1108` | `v0.2.29` | 优雅退出（`stop_for_shutdown`）时将运行中回合记为 `server_quit`，下次启动 `resume_quit_turns` 优先自动续跑并避免排队抢占；仅最新失败回合展示恢复按钮、未知失败展示首行错误 |
+| **P2-4 阅读列宽** | `3000e68f` / `#1112` | `v0.2.29` | 在 `AppearanceTab`、`ui/src/chatWidth.ts` 与 `ui/src/theme.css` 增加聊天阅读列宽切换（适中 `840px` / 宽 `1100px` / 全宽），支持 9 套本地语言包 |
 
 ### 2. 已在先期提交覆盖的重合项（`.28` OpenCode 主线）
 
 | 官方提交 / PR | 摘要 | 本地对应落地提交 |
 | --- | --- | --- |
 | `22f8d80c` / `#1015` | `terminate opencode process groups and stop active turns on shutdown` | `2ce09321`（已适配整合） |
-| `3b912e54` / `#1057` | `run OpenCode 2 only, add Auto mode` | `2ce09321`、`59d17fdf`、`7a606290`（已适配 OpenCode 2.3.2 与后台配置） |
+| `3b912e54` / `#1057` | `run OpenCode 2 only, add Auto mode` | `2ce09321`、`59d17fdf`、`7a606290`（已适配 OpenCode 2.3.2+ 与后台配置） |
 | `64c88fc7` / `#1071` | `stream OpenCode from its event stream` | `2ce09321`（已适配整合） |
 | `48c35db6` / `#1080` | `end a declined OpenCode request cleanly` | `2ce09321`（已适配整合） |
 
@@ -50,9 +52,7 @@
 | 官方提交 / PR | 摘要 | 触发评估条件 |
 | --- | --- | --- |
 | `f8850d29` / `#1043` | `run queued messages after Stop`（停止当前回合后保留并继续执行排队消息） | 需先明确产品交互预期（Stop 是“清空当前及排队消息”还是“仅中止当前回合”），适配时跳过 `#1085` Claude steer 逻辑 |
-| `22f85e90` / `#1108` | `resume chat turns after a quit`（正常重启 `orx up` 自动恢复未完成回合） | 若服务端滚动升级或桌面启停频繁出现需手动点 Continue 的中断回合时，可按 OpenCode 恢复路径适配 |
-| `9eee033a` / `#1017` | `swap OpenCode copies only between turns`（无活跃回合时才切换托管 OpenCode 二进制） | 当前容器使用固定镜像版 `2.3.2`；若未来引入运行时在线热切换再按需引入 |
-| `3000e68f` / `#1112` | `add a chat width setting`（聊天阅读列宽 Balanced / Wide / Full 切换） | 若宽屏用户提出阅读列过窄诉求时可低成本引入 |
+| `9eee033a` / `#1017` | `swap OpenCode copies only between turns`（无活跃回合时才切换托管 OpenCode 二进制） | 当前容器使用固定镜像版 `2.4.3`；若未来引入运行时在线热切换再按需引入 |
 | `48f42c45` / `#1165` | 项目级默认设置覆盖（特别是项目/对话维度的文献源偏好、Slurm 参数默认项） | 当出现同机多项目需分别记忆不同 Slurm 分区/QoS 或文献源开关需求时，在 `LocalProject` 上做轻量扩展 |
 
 ### 4. 按主题排除项（`v0.2.28` ~ `v0.2.29` 其余提交）
