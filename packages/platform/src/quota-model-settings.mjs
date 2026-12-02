@@ -345,7 +345,10 @@ export function quotaModelSettings(file, { fetcher = fetch } = {}) {
       }
       return summary({ document: state.document, revision: revision(text) });
     });
-    pending = operation.catch(() => {});
+    pending = operation.then(
+      () => undefined,
+      () => undefined,
+    );
     return operation;
   }
   async function probeModels(data, audit = async () => {}) {
@@ -543,7 +546,10 @@ export function quotaModelSettings(file, { fetcher = fetch } = {}) {
       }
       return summary({ document: state.document, revision: revision(text) });
     });
-    pending = operation.catch(() => {});
+    pending = operation.then(
+      () => undefined,
+      () => undefined,
+    );
     return operation;
   }
   return {

@@ -38,6 +38,8 @@ test("private space gateway blocks machine administration and path confusion", (
       "/api/settings/data-dir",
       "/api/git/install",
       "/api/settings/ssh",
+      "/api/projects/p/file/open",
+      "/api/projects/p/file/reveal",
       "/api/projects/%2e%2e/settings/env",
       "//api/projects",
       "/api/projects\\foo",

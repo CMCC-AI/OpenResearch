@@ -13,8 +13,10 @@
     "runner": "node src/runner.mjs",
     "executor:local": "node src/local-executor.mjs",
     "test": "node --test test/*.test.mjs",
-    "format:check": "prettier --check 'src/*.mjs' 'test/*.mjs' 'public/*' package.json compose*.yaml",
-    "test:integration": "node --test test/integration.mjs test/accounts.integration.mjs test/cases.integration.mjs test/runtime-pool.integration.mjs test/token-quotas.integration.mjs"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "format:check": "prettier --check 'src/*.mjs' 'test/*.mjs' 'public/*' package.json compose*.yaml tsconfig.json",
+    "test:integration": "node --test test/integration.mjs test/accounts.integration.mjs test/cases.integration.mjs test/runtime-pool.integration.mjs test/token-quotas.integration.mjs",
+    "test:integration:docker": "docker compose -f compose.yaml run --rm platform npm run test:integration"
   },
   "dependencies": {
     "nodemailer": "10.1.1",

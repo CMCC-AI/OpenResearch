@@ -273,7 +273,10 @@ export function opencodeSettings(file, apiUrl = "") {
           }
         }
       });
-      pending = operation.catch(() => {});
+      pending = operation.then(
+        () => undefined,
+        () => undefined,
+      );
       return operation;
     },
     disconnect(data, audit = async () => {}) {
@@ -314,7 +317,10 @@ export function opencodeSettings(file, apiUrl = "") {
         await persist(next, audit);
         return summary(next);
       });
-      pending = operation.catch(() => {});
+      pending = operation.then(
+        () => undefined,
+        () => undefined,
+      );
       return operation;
     },
     save(data, audit = async () => {}) {
@@ -433,7 +439,10 @@ export function opencodeSettings(file, apiUrl = "") {
         await persist(next, audit);
         return summary(next);
       });
-      pending = operation.catch(() => {});
+      pending = operation.then(
+        () => undefined,
+        () => undefined,
+      );
       return operation;
     },
   };

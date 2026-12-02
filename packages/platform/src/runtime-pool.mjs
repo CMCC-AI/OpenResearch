@@ -4,9 +4,9 @@ import { id, check, HttpError } from "./security.mjs";
 import { transaction } from "./db.mjs";
 
 function pendingRuntime() {
-  const error = new HttpError(503, "请求暂未完成，请稍后重试");
-  error.runtimePending = true;
-  return error;
+  return Object.assign(new HttpError(503, "请求暂未完成，请稍后重试"), {
+    runtimePending: true,
+  });
 }
 
 // Called only after authorization, before reading/forwarding any request body.

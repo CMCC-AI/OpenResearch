@@ -70,8 +70,10 @@ export function docker(method, path, body, binary = false) {
       res.on("end", () => {
         const text = Buffer.concat(chunks).toString();
         if (res.statusCode >= 400) {
-          const error = new Error(`Docker ${method} ${res.statusCode}`);
-          error.status = res.statusCode;
+          const error = Object.assign(
+            new Error(`Docker ${method} ${res.statusCode}`),
+            { status: res.statusCode },
+          );
           reject(error);
           return;
         }

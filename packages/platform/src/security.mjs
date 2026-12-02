@@ -159,6 +159,12 @@ export function workspaceEntryOrigin(req, origin) {
     "请求来源不受信任",
   );
 }
+export const SECURITY_HEADERS = {
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "strict-origin-when-cross-origin",
+  "x-frame-options": "DENY",
+};
+
 // A private space is a trust boundary: only its creator can access research.
 // Never expose machine administration or internal callback endpoints through the gateway.
 export function permitted(method, path) {
@@ -171,7 +177,8 @@ export function permitted(method, path) {
     path === "/api/project-path/pick" ||
     path === "/api/git/install" ||
     path === "/api/harnesses/setup" ||
-    path.endsWith("/file/open")
+    path.endsWith("/file/open") ||
+    path.endsWith("/file/reveal")
   )
     return false;
   return true;
