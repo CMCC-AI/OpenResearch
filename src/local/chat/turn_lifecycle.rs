@@ -31,7 +31,12 @@ impl ChatHost {
             guard.release().await;
             return Ok(TurnSubmission::NotStarted);
         }
-        if self.deleting_sessions.lock().unwrap().contains(&sid) {
+        if self
+            .deleting_sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&sid)
+        {
             drop(turns);
             guard.release().await;
             return Ok(TurnSubmission::NotStarted);
@@ -211,11 +216,18 @@ impl ChatHost {
             let should_drain = gates.is_some();
             let gates = gates;
             before_write()?;
-            let mutation = host.queue_persistence.lock().unwrap();
+            let mutation = host
+                .queue_persistence
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             if host.queue_cancellation_pending(&session_id) {
                 return Err(anyhow!("session is stopping — send again once it is idle"));
             }
-            if host.deleting_sessions.lock().unwrap().contains(&session_id)
+            if host
+                .deleting_sessions
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains(&session_id)
                 || store.get_chat_session(&session_id)?.is_none()
             {
                 return Err(anyhow!("chat session not found"));
@@ -232,7 +244,7 @@ impl ChatHost {
                 &mut plans,
                 &mut permissions,
             )?;
-            let mut queued = host.queued.lock().unwrap();
+            let mut queued = host.queued.lock().unwrap_or_else(|e| e.into_inner());
             queued
                 .entry(session_id.clone())
                 .or_default()
@@ -252,7 +264,7 @@ impl ChatHost {
                         if drain_host
                             .deleting_sessions
                             .lock()
-                            .unwrap()
+                            .unwrap_or_else(|e| e.into_inner())
                             .contains(&drain_session)
                             || turns.contains_key(&drain_session)
                         {
@@ -313,14 +325,11 @@ impl ChatHost {
         guard.admitted_turn = Some(turn_id.clone());
         crate::local::blocking::run(move || {
             let _cleanup = cleanup;
-            if guard.store.is_none() {
-                guard.store = Some(Box::new(open()?));
-            }
-            guard.store.as_ref().unwrap().begin_usage_execution(
-                &execution_id,
-                &turn_id,
-                &harness,
-            )?;
+            let store = match guard.store.as_ref() {
+                Some(store) => store,
+                None => guard.store.insert(Box::new(open()?)),
+            };
+            store.begin_usage_execution(&execution_id, &turn_id, &harness)?;
             guard.unstarted_usage = Some(execution_id);
             Ok(Some(guard))
         })
@@ -418,7 +427,10 @@ impl ChatHost {
     }
 
     pub(super) fn submission_lock(&self, session_id: &str) -> Arc<Mutex<()>> {
-        let mut locks = self.submission_locks.lock().unwrap();
+        let mut locks = self
+            .submission_locks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         locks.retain(|_, lock| lock.strong_count() > 0);
         if let Some(lock) = locks.get(session_id).and_then(std::sync::Weak::upgrade) {
             return lock;
@@ -429,7 +441,7 @@ impl ChatHost {
     }
 
     pub(super) fn cleanup_lock(&self, session_id: &str) -> Arc<Mutex<()>> {
-        let mut locks = self.cleanup_locks.lock().unwrap();
+        let mut locks = self.cleanup_locks.lock().unwrap_or_else(|e| e.into_inner());
         locks.retain(|_, lock| lock.strong_count() > 0);
         if let Some(lock) = locks.get(session_id).and_then(std::sync::Weak::upgrade) {
             return lock;
@@ -517,12 +529,12 @@ impl ChatHost {
                 && !self
                     .queue_dispatch_suppressed
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(|e| e.into_inner())
                     .contains(session_id)
                 && self
                     .queued
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(|e| e.into_inner())
                     .get(session_id)
                     .is_some_and(|queue| !queue.is_empty());
             if reserved_queue {
@@ -591,7 +603,7 @@ impl ChatHost {
                 if self
                     .durable_turns
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(|e| e.into_inner())
                     .get(session_id)
                     .map(String::as_str)
                     != Some(token)
@@ -634,7 +646,12 @@ impl ChatHost {
                     return None;
                 }
                 if let Some(active) = active.as_ref() {
-                    let native_id = active.native.session.lock().unwrap().clone();
+                    let native_id = active
+                        .native
+                        .session
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone();
                     if active.native.harness == "opencode" {
                         let aborted = if let Some(nid) = native_id {
                             matches!(
@@ -1012,7 +1029,7 @@ pub(super) async fn persist_interruption_with_store(
     let session_id = session_id.to_string();
     crate::local::blocking::run(move || {
         let store = open()?;
-        let _message = host.msg_write.lock().unwrap();
+        let _message = host.msg_write.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(turn_id) = turn_id {
             let _ = store.interrupt_chat_turn(&turn_id);
         }
@@ -1048,7 +1065,7 @@ pub(super) async fn persist_partial_prompt_answer_with_store(
 ) -> Result<WireMessage> {
     crate::local::blocking::run(move || {
         let store = open()?;
-        let _guard = host.msg_write.lock().unwrap();
+        let _guard = host.msg_write.lock().unwrap_or_else(|e| e.into_inner());
         let stored = store
             .get_chat_message(&message_id)?
             .filter(|message| {
@@ -1085,7 +1102,7 @@ pub(super) async fn resolve_stopped_native_prompts_with_store(
     let message_id = message_id.to_string();
     crate::local::blocking::run(move || {
         let store = open()?;
-        let _guard = host.msg_write.lock().unwrap();
+        let _guard = host.msg_write.lock().unwrap_or_else(|e| e.into_inner());
         let Some(stored) = store
             .get_chat_message(&message_id)?
             .filter(|message| message.session_id == session_id && message.role == "assistant")

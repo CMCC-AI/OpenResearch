@@ -166,7 +166,7 @@ pub(super) async fn read_shell_stream<R: tokio::io::AsyncRead + Unpin>(
         if n == 0 {
             break;
         }
-        let mut kept = kept.lock().unwrap();
+        let mut kept = kept.lock().unwrap_or_else(|e| e.into_inner());
         let room = SHELL_STREAM_BYTES.saturating_sub(kept.len());
         kept.extend_from_slice(&chunk[..n.min(room)]);
     }
@@ -270,7 +270,7 @@ pub(super) async fn drained(
     {
         handle.abort();
     }
-    let kept = kept.lock().unwrap();
+    let kept = kept.lock().unwrap_or_else(|e| e.into_inner());
     String::from_utf8_lossy(&kept).into_owned()
 }
 
@@ -644,7 +644,10 @@ impl ChatHost {
         let session = store.get_chat_session(session_id)?;
         let (Some(session), false) = (
             session,
-            self.deleting_sessions.lock().unwrap().contains(session_id),
+            self.deleting_sessions
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains(session_id),
         ) else {
             return Err(anyhow!("chat session is gone"));
         };

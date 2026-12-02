@@ -1169,8 +1169,8 @@ pub(crate) fn write_settings(repo: &std::path::Path, plan: bool) -> Result<PathB
         std::fs::create_dir_all(parent)
             .map_err(|e| anyhow!("cannot create {}: {e}", parent.display()))?;
     }
-    std::fs::write(&path, serde_json::to_vec_pretty(&settings).unwrap())
-        .map_err(|e| anyhow!("cannot write {}: {e}", path.display()))?;
+    let body = serde_json::to_vec_pretty(&settings)?;
+    std::fs::write(&path, body).map_err(|e| anyhow!("cannot write {}: {e}", path.display()))?;
     Ok(path)
 }
 
@@ -1206,12 +1206,9 @@ pub(crate) fn write_mcp_config(
         std::fs::create_dir_all(parent)
             .map_err(|e| anyhow!("cannot create {}: {e}", parent.display()))?;
     }
-    crate::local::git::atomic_write_with_mode(
-        &path,
-        &serde_json::to_vec_pretty(&config).unwrap(),
-        Some(0o600),
-    )
-    .map_err(|e| anyhow!("cannot protect {}: {e}", path.display()))?;
+    let body = serde_json::to_vec_pretty(&config)?;
+    crate::local::git::atomic_write_with_mode(&path, &body, Some(0o600))
+        .map_err(|e| anyhow!("cannot protect {}: {e}", path.display()))?;
     Ok(path)
 }
 

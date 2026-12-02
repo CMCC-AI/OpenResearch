@@ -58,7 +58,11 @@ impl ChatHost {
         transaction.commit()?;
         // Checked after the insert: a parent delete that began earlier has
         // already listed its side chats and would miss this one.
-        if self.deleting_sessions.lock().unwrap().contains(&parent.id)
+        if self
+            .deleting_sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&parent.id)
             || store.get_chat_session(&parent.id)?.is_none()
         {
             store.delete_chat_session(&session.id)?;
@@ -121,7 +125,12 @@ impl ChatHost {
                     && (session.plan_mode || session.plan_reset_pending);
                 store.set_chat_session_plan_state(session_id, plan_mode, reset_pending)?;
                 changes.insert(session_id.to_string(), (revision, plan_mode));
-                if let Some(items) = host.queued.lock().unwrap().get_mut(session_id) {
+                if let Some(items) = host
+                    .queued
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get_mut(session_id)
+                {
                     for item in items {
                         if item
                             .overrides
@@ -175,7 +184,12 @@ impl ChatHost {
                     (revision, permission_mode.to_string()),
                 );
             }
-            if let Some(gate) = host.gate_tokens.lock().unwrap().get_mut(session_id) {
+            if let Some(gate) = host
+                .gate_tokens
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_mut(session_id)
+            {
                 gate.bypass = permission_mode == "bypass";
             }
             store.get_chat_session(session_id)
@@ -269,23 +283,23 @@ impl ChatHost {
         self.recovery_locks.lock().await.remove(session_id);
         self.queue_dispatch_cancelled
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .remove(session_id);
         self.queue_cancellation_held
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .remove(session_id);
         self.queue_dispatch_suppressed
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .remove(session_id);
         self.queue_dispatch_in_flight
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .remove(session_id);
         self.pending_client_turns
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .retain(|(queued_session_id, _), _| queued_session_id != session_id);
         let store = Store::open()?;
         let session = store.get_chat_session(session_id)?;

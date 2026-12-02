@@ -60,7 +60,10 @@ pub(crate) fn open_lifecycle_lock_in(config_dir: &Path) -> Result<fd_lock::RwLoc
     if !path.exists() {
         drop(open_lifecycle_lock_at(&legacy)?);
         // Keep the legacy lock if this filesystem cannot share its inode.
-        if std::fs::create_dir_all(path.parent().unwrap()).is_err() {
+        if path
+            .parent()
+            .is_some_and(|parent| std::fs::create_dir_all(parent).is_err())
+        {
             return open_lifecycle_lock_at(&legacy);
         }
         match std::fs::hard_link(&legacy, &path) {
@@ -393,6 +396,8 @@ impl Store {
             delay = (delay * 2).min(Duration::from_millis(50));
         }
         conn.busy_timeout(busy_timeout)?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.pragma_update(None, "temp_store", "MEMORY")?;
         phase("connection");
         let schema =
             rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;

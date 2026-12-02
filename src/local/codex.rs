@@ -248,7 +248,10 @@ impl CodexClient {
     ) -> Result<std::result::Result<Value, JsonRpcError>> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
-        self.pending.lock().unwrap().insert(id, tx);
+        self.pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id, tx);
         let _pending = PendingRequest { client: self, id };
         self.write_line(&json!({ "id": id, "method": method, "params": params }))
             .await?;
@@ -276,7 +279,7 @@ impl CodexClient {
         if self
             .unanswered
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .remove(&id.to_string())
             .is_none()
         {
@@ -299,7 +302,7 @@ impl CodexClient {
         if self
             .unanswered
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .remove(&id.to_string())
             .is_none()
         {
@@ -320,7 +323,12 @@ impl CodexClient {
     /// blanket `{decision:cancel}` was a latent bug: fired at a userInput id it
     /// left the request hanging.)
     pub async fn settle_pending_requests(&self) {
-        let ids: Vec<(String, ServerReqKind)> = self.unanswered.lock().unwrap().drain().collect();
+        let ids: Vec<(String, ServerReqKind)> = self
+            .unanswered
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain()
+            .collect();
         for (id, kind) in ids {
             let Ok(id) = serde_json::from_str::<Value>(&id) else {
                 continue;
@@ -393,7 +401,7 @@ impl CodexClient {
     /// Register the session's turn event sink. The returned guard deregisters
     /// on drop (including task abort mid-turn).
     pub fn register_turn(self: &Arc<Self>, tx: mpsc::UnboundedSender<TurnEvent>) -> TurnRoute {
-        *self.turn.lock().unwrap() = Some(tx.clone());
+        *self.turn.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx.clone());
         TurnRoute {
             client: self.clone(),
             tx,
@@ -401,32 +409,49 @@ impl CodexClient {
     }
 
     fn touch(&self) {
-        *self.last_active.lock().unwrap() = Instant::now();
+        *self.last_active.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
     }
 
     /// When this child was last used, or `None` while a turn or request is in flight.
     fn idle_since(&self) -> Option<Instant> {
         if self.terminated.load(Ordering::Acquire)
-            || self.turn.lock().unwrap().is_some()
-            || !self.pending.lock().unwrap().is_empty()
+            || self
+                .turn
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some()
+            || !self
+                .pending
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_empty()
         {
             return None;
         }
-        Some(*self.last_active.lock().unwrap())
+        Some(*self.last_active.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
     /// The thread this child has already started/resumed, if any.
     pub fn resumed_thread(&self) -> Option<String> {
-        self.resumed_thread.lock().unwrap().clone()
+        self.resumed_thread
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub fn set_resumed_thread(&self, thread_id: &str) {
-        *self.resumed_thread.lock().unwrap() = Some(thread_id.to_string());
+        *self
+            .resumed_thread
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(thread_id.to_string());
     }
 
     /// The effective model codex reported for this child's thread, if known.
     pub fn thread_model(&self) -> Option<String> {
-        self.thread_model.lock().unwrap().clone()
+        self.thread_model
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Record the effective model from a `thread/start` / `thread/resume`
@@ -434,18 +459,24 @@ impl CodexClient {
     /// response without one never clobbers a known model.
     pub fn set_thread_model(&self, model: Option<&str>) {
         if let Some(model) = model.filter(|m| !m.is_empty()) {
-            *self.thread_model.lock().unwrap() = Some(model.to_string());
+            *self.thread_model.lock().unwrap_or_else(|e| e.into_inner()) = Some(model.to_string());
         }
     }
 
     /// The collaboration-mode mask this child last sent (`"plan"` / `"default"`),
     /// if any — the in-memory belt-and-braces un-stick signal.
     pub fn last_collab_mode(&self) -> Option<&'static str> {
-        *self.last_collab_mode.lock().unwrap()
+        *self
+            .last_collab_mode
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn set_last_collab_mode(&self, mode: &'static str) {
-        *self.last_collab_mode.lock().unwrap() = Some(mode);
+        *self
+            .last_collab_mode
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(mode);
     }
 
     pub fn native_store(&self) -> NativeStore {
@@ -461,7 +492,7 @@ impl CodexClient {
     }
 
     pub fn set_active_turn(&self, turn_id: &str) {
-        *self.active_turn.lock().unwrap() = Some(turn_id.to_string());
+        *self.active_turn.lock().unwrap_or_else(|e| e.into_inner()) = Some(turn_id.to_string());
     }
 
     pub async fn read_turn_items(&self, thread_id: &str, turn_id: &str) -> Option<Vec<Value>> {
@@ -495,7 +526,11 @@ impl CodexClient {
         // request whose turn orx is abandoning.
         self.settle_pending_requests().await;
         let thread_id = self.resumed_thread();
-        let turn_id = self.active_turn.lock().unwrap().clone();
+        let turn_id = self
+            .active_turn
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         if let (Some(thread_id), Some(turn_id)) = (thread_id, turn_id) {
             let _ = tokio::time::timeout(
                 INTERRUPT_TIMEOUT,
@@ -518,7 +553,11 @@ struct PendingRequest<'a> {
 
 impl Drop for PendingRequest<'_> {
     fn drop(&mut self) {
-        self.client.pending.lock().unwrap().remove(&self.id);
+        self.client
+            .pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.id);
     }
 }
 
@@ -534,11 +573,15 @@ pub struct TurnRoute {
 
 impl Drop for TurnRoute {
     fn drop(&mut self) {
-        let mut turn = self.client.turn.lock().unwrap();
+        let mut turn = self.client.turn.lock().unwrap_or_else(|e| e.into_inner());
         if turn.as_ref().is_some_and(|t| t.same_channel(&self.tx)) {
             *turn = None;
             drop(turn);
-            *self.client.active_turn.lock().unwrap() = None;
+            *self
+                .client
+                .active_turn
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = None;
             self.client.touch();
         }
     }
@@ -552,7 +595,12 @@ async fn read_loop(client: Arc<CodexClient>, stdout: tokio::process::ChildStdout
         match classify_line(&line) {
             Line::Response { id, result } => {
                 client.touch();
-                if let Some(tx) = client.pending.lock().unwrap().remove(&id) {
+                if let Some(tx) = client
+                    .pending
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&id)
+                {
                     let _ = tx.send(result);
                 }
             }
@@ -562,10 +610,10 @@ async fn read_loop(client: Arc<CodexClient>, stdout: tokio::process::ChildStdout
                 client
                     .unanswered
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(|e| e.into_inner())
                     .insert(id.to_string(), kind);
                 let routed = {
-                    let turn = client.turn.lock().unwrap();
+                    let turn = client.turn.lock().unwrap_or_else(|e| e.into_inner());
                     turn.as_ref().is_some_and(|tx| {
                         tx.send(TurnEvent::Request {
                             id: id.clone(),
@@ -605,7 +653,7 @@ async fn read_loop(client: Arc<CodexClient>, stdout: tokio::process::ChildStdout
                         client
                             .unanswered
                             .lock()
-                            .unwrap()
+                            .unwrap_or_else(|e| e.into_inner())
                             .remove(&request_id.to_string());
                     }
                 }
@@ -616,7 +664,7 @@ async fn read_loop(client: Arc<CodexClient>, stdout: tokio::process::ChildStdout
                         &params,
                     );
                 }
-                let turn = client.turn.lock().unwrap();
+                let turn = client.turn.lock().unwrap_or_else(|e| e.into_inner());
                 // Raw event tracing for sub-agent lifecycle debugging; enable
                 // with ORX_CODEX_EVENT_LOG=1 on the backend (dev only). The
                 // flag is read once — this sits on the per-notification path.
@@ -663,9 +711,22 @@ async fn read_loop(client: Arc<CodexClient>, stdout: tokio::process::ChildStdout
     // senders so callers classify this as an ambiguous transport close rather
     // than a structured server rejection that would be safe to replay.
     client.terminate().await;
-    client.pending.lock().unwrap().clear();
-    client.unanswered.lock().unwrap().clear();
-    if let Some(tx) = client.turn.lock().unwrap().as_ref() {
+    client
+        .pending
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+    client
+        .unanswered
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+    if let Some(tx) = client
+        .turn
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+    {
         let _ = tx.send(TurnEvent::Closed);
     }
     crate::local::harness::codex::close_unowned(&client.session_id);
@@ -913,7 +974,11 @@ impl CodexHost {
     pub async fn interrupt_session(&self, session_id: &str) -> Option<Vec<Value>> {
         let client = self.client_for(session_id).await?;
         let thread_id = client.resumed_thread();
-        let turn_id = client.active_turn.lock().unwrap().clone();
+        let turn_id = client
+            .active_turn
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         client.interrupt_active_turn().await;
         let items = match (thread_id, turn_id) {
             (Some(thread_id), Some(turn_id)) => client.read_turn_items(&thread_id, &turn_id).await,

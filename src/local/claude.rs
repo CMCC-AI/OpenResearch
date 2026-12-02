@@ -249,7 +249,10 @@ pub struct ClaudeClient {
 impl ClaudeClient {
     /// The config this child is currently running under.
     pub fn config(&self) -> SpawnConfig {
-        self.config.lock().unwrap().clone()
+        self.config
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub fn auth_generation(&self) -> u64 {
@@ -273,7 +276,10 @@ impl ClaudeClient {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let request_id = format!("req_{id}");
         let (tx, rx) = oneshot::channel();
-        self.pending.lock().unwrap().insert(request_id.clone(), tx);
+        self.pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(request_id.clone(), tx);
         let sent = self
             .write_line(&json!({
                 "type": "control_request",
@@ -282,14 +288,20 @@ impl ClaudeClient {
             }))
             .await;
         if let Err(e) = sent {
-            self.pending.lock().unwrap().remove(&request_id);
+            self.pending
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&request_id);
             return Err(e);
         }
         match tokio::time::timeout(CONTROL_TIMEOUT, rx).await {
             Ok(Ok(result)) => Ok(result),
             Ok(Err(_)) => Err(anyhow!("claude closed during control request")),
             Err(_) => {
-                self.pending.lock().unwrap().remove(&request_id);
+                self.pending
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&request_id);
                 Err(anyhow!(
                     "claude did not answer the control request within {}s",
                     CONTROL_TIMEOUT.as_secs()
@@ -356,7 +368,8 @@ impl ClaudeClient {
             .await?
         {
             Ok(_) => {
-                self.config.lock().unwrap().model = Some(model.to_string());
+                self.config.lock().unwrap_or_else(|e| e.into_inner()).model =
+                    Some(model.to_string());
                 Ok(())
             }
             Err(msg) => Err(anyhow!("claude set_model failed: {msg}")),
@@ -383,7 +396,10 @@ impl ClaudeClient {
         tx: mpsc::UnboundedSender<TurnEvent>,
         reaper_notify: Arc<Notify>,
     ) -> TurnRoute {
-        self.turn.lock().unwrap().register(tx.clone());
+        self.turn
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .register(tx.clone());
         TurnRoute {
             client: self.clone(),
             tx,
@@ -394,12 +410,12 @@ impl ClaudeClient {
     fn stop_reason(&self, now: Instant, idle_timeout: Duration) -> Option<LifecycleStopReason> {
         self.turn
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .stop_reason(self.started_at, now, idle_timeout)
     }
 
     fn age_and_idle(&self, now: Instant) -> (Duration, Option<Duration>) {
-        let turn = self.turn.lock().unwrap();
+        let turn = self.turn.lock().unwrap_or_else(|e| e.into_inner());
         (
             now.duration_since(self.started_at),
             turn.sender
@@ -428,7 +444,7 @@ impl TurnRoute {
 
 impl Drop for TurnRoute {
     fn drop(&mut self) {
-        let mut turn = self.client.turn.lock().unwrap();
+        let mut turn = self.client.turn.lock().unwrap_or_else(|e| e.into_inner());
         if turn.release(&self.tx, Instant::now()) {
             drop(turn);
             self.reaper_notify.notify_one();
@@ -443,14 +459,19 @@ async fn read_loop(client: Arc<ClaudeClient>, stdout: tokio::process::ChildStdou
     while let Ok(Some(line)) = lines.next_line().await {
         match classify_line(&line) {
             ClaudeLine::ControlResponse { request_id, result } => {
-                if let Some(tx) = client.pending.lock().unwrap().remove(&request_id) {
+                if let Some(tx) = client
+                    .pending
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&request_id)
+                {
                     let _ = tx.send(result);
                 }
             }
             ClaudeLine::Event(value) => {
                 // Route to the live turn; dropped if none is listening (a
                 // between-turns line, or an aborted turn's tail) once its tool identities are recorded.
-                let turn = client.turn.lock().unwrap();
+                let turn = client.turn.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(tx) = turn.sender.as_ref() {
                     let _ = tx.send(TurnEvent::Line(value));
                 } else if value.get("type").and_then(Value::as_str) == Some("assistant") {
@@ -475,10 +496,21 @@ async fn read_loop(client: Arc<ClaudeClient>, stdout: tokio::process::ChildStdou
     // somehow still alive (a half-dead child left in the registry would fail
     // every turn until restart), then fail everything still waiting.
     terminate_client(&client).await;
-    for (_, tx) in client.pending.lock().unwrap().drain() {
+    for (_, tx) in client
+        .pending
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .drain()
+    {
         let _ = tx.send(Err("claude exited".into()));
     }
-    if let Some(tx) = client.turn.lock().unwrap().sender.as_ref() {
+    if let Some(tx) = client
+        .turn
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .sender
+        .as_ref()
+    {
         let _ = tx.send(TurnEvent::Closed);
     }
 }
@@ -812,7 +844,7 @@ impl ClaudeHost {
                 continue;
             }
             let exited = !matches!(client.child.lock().await.try_wait(), Ok(None));
-            let turn = client.turn.lock().unwrap();
+            let turn = client.turn.lock().unwrap_or_else(|e| e.into_inner());
             if turn.sender.is_some() {
                 continue;
             }
@@ -858,7 +890,7 @@ impl ClaudeHost {
                     .get(&session_id)
                     .is_some_and(|current| Arc::ptr_eq(current, &client))
                     && {
-                        let turn = client.turn.lock().unwrap();
+                        let turn = client.turn.lock().unwrap_or_else(|e| e.into_inner());
                         turn.sender.is_none() && turn.idle_since == idle_since
                     };
                 if !untouched {
@@ -873,7 +905,7 @@ impl ClaudeHost {
     }
 
     pub fn auth_snapshot(&self) -> AuthSnapshot {
-        self.auth.read().unwrap().clone()
+        self.auth.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn claim_auth_announcement(&self, generation: u64) -> bool {
@@ -894,7 +926,7 @@ impl ClaudeHost {
 
     /// Publish one live status result; worker generation is not probe order.
     pub fn observe_auth_probe(&self, probe: &crate::local::harness::claude::AuthProbe) -> bool {
-        let mut auth = self.auth.write().unwrap();
+        let mut auth = self.auth.write().unwrap_or_else(|e| e.into_inner());
         if probe.sequence <= auth.sequence || auth.runtime_rejected {
             return false;
         }
@@ -934,7 +966,7 @@ impl ClaudeHost {
     }
 
     pub fn reserve_auth_check(&self) {
-        let mut auth = self.auth.write().unwrap();
+        let mut auth = self.auth.write().unwrap_or_else(|e| e.into_inner());
         Self::auth_barrier(&mut auth);
     }
 
@@ -942,7 +974,7 @@ impl ClaudeHost {
     /// runtime rejection without initiating login; the following detector is
     /// still responsible for proving readiness.
     pub fn clear_runtime_rejection(&self) -> bool {
-        let mut auth = self.auth.write().unwrap();
+        let mut auth = self.auth.write().unwrap_or_else(|e| e.into_inner());
         if !auth.runtime_rejected {
             return false;
         }
@@ -956,7 +988,7 @@ impl ClaudeHost {
     }
 
     pub fn defer_auth_verification(&self, expected_generation: u64) -> bool {
-        let mut auth = self.auth.write().unwrap();
+        let mut auth = self.auth.write().unwrap_or_else(|e| e.into_inner());
         if auth.generation != expected_generation
             || auth.runtime_rejected
             || auth.state != HarnessAuthState::Ready
@@ -993,7 +1025,7 @@ impl ClaudeHost {
             return current.state;
         }
         let probe = crate::local::harness::claude::current_auth_state().await;
-        let mut auth = self.auth.write().unwrap();
+        let mut auth = self.auth.write().unwrap_or_else(|e| e.into_inner());
         if auth.generation != current.generation
             || auth.runtime_rejected
             || probe.sequence <= auth.sequence
@@ -1023,7 +1055,7 @@ impl ClaudeHost {
     ) -> HarnessAuthState {
         self.kill_session(session_id).await;
         let _recovering = self.auth_recovery_lock.lock().await;
-        let mut auth = self.auth.write().unwrap();
+        let mut auth = self.auth.write().unwrap_or_else(|e| e.into_inner());
         if auth.generation > failed_generation {
             return auth.state;
         }

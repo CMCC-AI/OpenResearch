@@ -18,7 +18,7 @@ impl ChatHost {
         if !text.trim().is_empty() && images.is_empty() && annotations.is_empty() {
             let submission = self.submission_lock(session_id).lock_owned().await;
             let sink = {
-                let steering = self.steering.lock().unwrap();
+                let steering = self.steering.lock().unwrap_or_else(|e| e.into_inner());
                 steering
                     .get(session_id)
                     .filter(|sink| sink.settings.accept(&overrides))
@@ -115,7 +115,11 @@ impl ChatHost {
     ) -> Result<Option<SendMessageResult>> {
         use crate::store::steering::SteerAdmission;
         if self.queue_cancellation_pending(session_id)
-            || self.deleting_sessions.lock().unwrap().contains(session_id)
+            || self
+                .deleting_sessions
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains(session_id)
         {
             return Err(anyhow!("session is stopping or being deleted"));
         }
@@ -912,14 +916,19 @@ impl ChatHost {
             TurnAdmission::QueueIfBusy => {
                 let cleanup = self.cleanup_lock(session_id).lock_owned().await;
                 let turns = self.turns.clone().lock_owned().await;
-                if self.deleting_sessions.lock().unwrap().contains(session_id) {
+                if self
+                    .deleting_sessions
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .contains(session_id)
+                {
                     return Err(anyhow!("chat session not found"));
                 }
                 let pending_key = (session_id.to_string(), client_turn_id.clone());
                 let pending = {
                     self.pending_client_turns
                         .lock()
-                        .unwrap()
+                        .unwrap_or_else(|e| e.into_inner())
                         .get(&pending_key)
                         .cloned()
                 };
@@ -938,17 +947,17 @@ impl ChatHost {
                         Err(anyhow!("the original submission failed before admission"))
                     };
                 }
-                if let Some(existing) =
-                    self.queued
-                        .lock()
-                        .unwrap()
-                        .get(session_id)
-                        .and_then(|items| {
-                            items
-                                .iter()
-                                .find(|item| item.client_turn_id == client_turn_id)
-                                .cloned()
-                        })
+                if let Some(existing) = self
+                    .queued
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(session_id)
+                    .and_then(|items| {
+                        items
+                            .iter()
+                            .find(|item| item.client_turn_id == client_turn_id)
+                            .cloned()
+                    })
                 {
                     return if existing.request_hash == request_hash {
                         Ok(TurnSubmission::QueuedExisting(existing.client_turn_id))
@@ -959,7 +968,7 @@ impl ChatHost {
                 let has_queued = self
                     .queued
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(|e| e.into_inner())
                     .get(session_id)
                     .is_some_and(|queue| !queue.is_empty());
                 if turns.contains_key(session_id) || has_queued {
@@ -1011,14 +1020,17 @@ impl ChatHost {
                     return Err(anyhow!("session is busy in another `orx up` process"));
                 };
                 let (outcome, receiver) = watch::channel(None);
-                self.pending_client_turns.lock().unwrap().insert(
-                    pending_key.clone(),
-                    PendingClientTurn {
-                        request_hash: request_hash.clone(),
-                        turn_id: candidate_turn_id.clone(),
-                        outcome: receiver,
-                    },
-                );
+                self.pending_client_turns
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(
+                        pending_key.clone(),
+                        PendingClientTurn {
+                            request_hash: request_hash.clone(),
+                            turn_id: candidate_turn_id.clone(),
+                            outcome: receiver,
+                        },
+                    );
                 let pending_guard = PendingClientTurnGuard {
                     host: self.clone(),
                     key: pending_key.clone(),

@@ -119,15 +119,24 @@ impl RemoteAuth {
     }
 
     pub(crate) fn register(&self, token: &str) {
-        self.attachments.write().unwrap().insert(digest(token));
+        self.attachments
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(digest(token));
     }
 
     pub(crate) fn unregister(&self, token: &str) {
-        self.attachments.write().unwrap().remove(&digest(token));
+        self.attachments
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&digest(token));
     }
 
     pub(crate) fn matches_attachment(&self, provided: &[u8]) -> bool {
-        self.attachments.read().unwrap().contains(provided)
+        self.attachments
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(provided)
     }
 
     pub(crate) fn matches_callback(&self, provided: &[u8]) -> bool {
@@ -135,7 +144,10 @@ impl RemoteAuth {
     }
 
     pub(crate) fn attachment_count(&self) -> usize {
-        self.attachments.read().unwrap().len()
+        self.attachments
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .len()
     }
 }
 

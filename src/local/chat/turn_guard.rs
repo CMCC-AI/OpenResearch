@@ -57,7 +57,10 @@ impl Drop for IdleSessionGuard {
 
 impl Drop for SessionDeletionLease {
     fn drop(&mut self) {
-        self.deleting.lock().unwrap().remove(&self.session_id);
+        self.deleting
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.session_id);
     }
 }
 
@@ -137,11 +140,20 @@ impl TurnGuard {
         session_id: &str,
         overrides: Option<&mut TurnOverrides>,
     ) -> Option<Self> {
-        if host.deleting_sessions.lock().unwrap().contains(session_id) {
+        if host
+            .deleting_sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(session_id)
+        {
             return None;
         }
         let turns = host.turns.clone().lock_owned().await;
-        if host.deleting_sessions.lock().unwrap().contains(session_id)
+        if host
+            .deleting_sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(session_id)
             || turns.contains_key(session_id)
         {
             return None;
@@ -168,16 +180,25 @@ impl TurnGuard {
 
     /// Reserve a wake-up turn only when no turn or queued user message exists.
     pub(super) async fn claim_hidden(host: &Arc<ChatHost>, session_id: &str) -> Option<Self> {
-        if host.deleting_sessions.lock().unwrap().contains(session_id) {
+        if host
+            .deleting_sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(session_id)
+        {
             return None;
         }
         let turns = host.turns.clone().lock_owned().await;
-        if host.deleting_sessions.lock().unwrap().contains(session_id)
+        if host
+            .deleting_sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(session_id)
             || turns.contains_key(session_id)
             || host
                 .queued
                 .lock()
-                .unwrap()
+                .unwrap_or_else(|e| e.into_inner())
                 .get(session_id)
                 .is_some_and(|messages| !messages.is_empty())
         {
@@ -248,13 +269,13 @@ impl TurnGuard {
                     && !host
                         .queue_dispatch_suppressed
                         .lock()
-                        .unwrap()
+                        .unwrap_or_else(|e| e.into_inner())
                         .contains(&session_id)
                     && !host.queue_cancellation_pending(&session_id)
                     && host
                         .queued
                         .lock()
-                        .unwrap()
+                        .unwrap_or_else(|e| e.into_inner())
                         .get(&session_id)
                         .is_some_and(|queue| !queue.is_empty());
                 if drain_queued {
@@ -304,7 +325,7 @@ pub(super) struct SteerRoute {
 
 impl Drop for SteerRoute {
     fn drop(&mut self) {
-        let mut steering = self.host.steering.lock().unwrap();
+        let mut steering = self.host.steering.lock().unwrap_or_else(|e| e.into_inner());
         if steering
             .get(&self.session_id)
             .is_some_and(|sink| sink.tx.same_channel(&self.tx))

@@ -100,7 +100,11 @@ fn token_notification<'a>(
     ) else {
         return None;
     };
-    let known = models.lock().unwrap().get(&key).cloned();
+    let known = models
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&key)
+        .cloned();
     let model = known.or_else(|| {
         let opened;
         let store = match store {
@@ -113,7 +117,10 @@ fn token_notification<'a>(
         let model = store
             .and_then(|store| rerouted_model(store, thread, turn))
             .or_else(|| rollout_turn_model(thread, turn))?;
-        models.lock().unwrap().insert(key, model.clone());
+        models
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key, model.clone());
         Some(model)
     });
     Some(TokenNotification {
@@ -141,7 +148,7 @@ pub(crate) fn capture_reroute(store: Option<&Store>, models: &TurnModels, params
     };
     models
         .lock()
-        .unwrap()
+        .unwrap_or_else(|e| e.into_inner())
         .insert((thread.to_string(), turn.to_string()), model.to_string());
     let identity = crate::store::InvocationIdentity {
         harness: "codex".into(),

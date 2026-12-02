@@ -96,7 +96,7 @@ impl Drop for PendingGuard {
         self.host
             .pending_permissions
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .remove(&self.prompt_id);
         if let Ok(Some(msg)) = mark_prompt_resolved(
             &self.host.msg_write,
@@ -122,21 +122,27 @@ impl ChatHost {
     /// expiry.
     pub fn mint_gate_token(&self, session_id: &str, plan_mode: bool, bypass: bool) -> String {
         let token = uuid::Uuid::new_v4().to_string();
-        self.gate_tokens.lock().unwrap().insert(
-            session_id.to_string(),
-            GateToken {
-                value: token.clone(),
-                plan_mode,
-                bypass,
-            },
-        );
+        self.gate_tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(
+                session_id.to_string(),
+                GateToken {
+                    value: token.clone(),
+                    plan_mode,
+                    bypass,
+                },
+            );
         token
     }
 
     /// Whether this session's running turn surfaced a bridge card — and clear
     /// the flag. Consulted by the synthesized-plan-card fallback at turn end.
     pub fn take_bridge_prompted(&self, session_id: &str) -> bool {
-        self.bridge_prompted.lock().unwrap().remove(session_id)
+        self.bridge_prompted
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(session_id)
     }
 
     /// Bridge entry point (`POST /api/internal/permissions`): decide one
@@ -154,7 +160,12 @@ impl ChatHost {
         // The endpoint grants tool permissions, so unlike the rest of the
         // localhost API it authenticates: the bridge must echo the token its
         // child was spawned with.
-        let (plan_mode, bypass) = match self.gate_tokens.lock().unwrap().get(session_id) {
+        let (plan_mode, bypass) = match self
+            .gate_tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(session_id)
+        {
             Some(gate) if gate.value == token => (gate.plan_mode, gate.bypass),
             _ => return Err(anyhow!("unknown or stale gate token")),
         };
@@ -207,7 +218,7 @@ impl ChatHost {
         let gate_is_current = self
             .gate_tokens
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .get(session_id)
             .is_some_and(|gate| gate.value == token);
         if !gate_is_current || !self.is_busy(session_id).await {
@@ -292,18 +303,21 @@ impl ChatHost {
         if !is_question {
             self.bridge_prompted
                 .lock()
-                .unwrap()
+                .unwrap_or_else(|e| e.into_inner())
                 .insert(session_id.to_string());
         }
 
         let (tx, rx) = tokio::sync::oneshot::channel();
-        self.pending_permissions.lock().unwrap().insert(
-            prompt_id.clone(),
-            PendingPermission {
-                session_id: session_id.to_string(),
-                tx,
-            },
-        );
+        self.pending_permissions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(
+                prompt_id.clone(),
+                PendingPermission {
+                    session_id: session_id.to_string(),
+                    tx,
+                },
+            );
         // Cleanup on every exit path — answered, timed out, or this handler
         // future dropped (HTTP connection died with the claude child): remove
         // the pending entry and resolve the card so it can't be answered into
@@ -330,7 +344,7 @@ impl ChatHost {
         let pending = self
             .pending_permissions
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .remove(prompt_id)
             .ok_or_else(|| anyhow!("this approval is no longer pending"))?;
         // A dropped receiver means the request handler already died; its guard
@@ -346,7 +360,7 @@ impl ChatHost {
     pub fn has_pending_permission(&self, session_id: &str) -> bool {
         self.pending_permissions
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .values()
             .any(|p| p.session_id == session_id)
     }
@@ -356,7 +370,10 @@ impl ChatHost {
     /// and a card left pending would strand its long-poll forever.
     pub(super) fn cancel_pending_permissions(&self, session_id: &str) {
         let drained: Vec<PendingPermission> = {
-            let mut map = self.pending_permissions.lock().unwrap();
+            let mut map = self
+                .pending_permissions
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             let ids: Vec<String> = map
                 .iter()
                 .filter(|(_, p)| p.session_id == session_id)
@@ -805,7 +822,7 @@ pub(super) fn mark_prompt_resolved(
     prompt_id: &str,
     answer: Option<&PromptAnswer>,
 ) -> Result<Option<WireMessage>> {
-    let _guard = msg_write.lock().unwrap();
+    let _guard = msg_write.lock().unwrap_or_else(|e| e.into_inner());
     let store = Store::open()?;
     for msg in store.list_chat_messages(session_id)?.iter().rev() {
         if msg.role != "assistant" {
@@ -859,7 +876,7 @@ pub(super) fn resolve_stale_prompts(
     session_id: &str,
     native_only: bool,
 ) -> Result<Vec<WireMessage>> {
-    let _guard = msg_write.lock().unwrap();
+    let _guard = msg_write.lock().unwrap_or_else(|e| e.into_inner());
     let store = Store::open()?;
     let mut updated = Vec::new();
     for msg in store.list_chat_messages(session_id)? {
