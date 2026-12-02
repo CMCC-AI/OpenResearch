@@ -344,6 +344,8 @@ export function ChatPanel({
   const currentWorkMode: WorkMode = activeId
     ? (workflowBound ? "workflow" : researchState.data?.study?.mode ?? "normal")
     : researchMode;
+  // 工作流入口按对话模式隔离：只在普通对话（或尚无会话）时出现，研究/工作流模式下隐藏。
+  const workflowChooserAllowed = (!activeId || Boolean(researchState.data)) && currentWorkMode === "normal";
 
   const settingsMutationTail = useRef<Promise<void>>(Promise.resolve());
   const settingsMutationSeq = useRef(0);
@@ -1863,6 +1865,7 @@ export function ChatPanel({
                 expertContext={Boolean(expertContext)}
                 workflowBound={workflowBound}
                 workflowDraftId={workflowDraftId}
+                workflowChooserAllowed={workflowChooserAllowed}
                 busy={busy}
                 onChooseWorkflow={(request) => {
                   setDraft((current) => request + current);

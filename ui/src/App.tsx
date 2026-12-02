@@ -8,6 +8,7 @@ import {
   setScopedQueryData,
   deletedSessionIds,
   isCurrentScope,
+  workspaceKey,
   workspaceScope,
   queryClient,
 } from "./queries/client";
@@ -27,7 +28,7 @@ import {
 
 import { listChatSessionsQuery, getChatMessagesQuery } from "./queries/chat";
 import { listProjectsQuery, getProjectQuery, getUiStateQuery, listRunsQuery, listExperimentsQuery } from "./queries/projects";
-import { QUICK_CHAT_PROJECT_ID, openSideChat, sendChatMessage, setExperimentArchived } from "./api";
+import { QUICK_CHAT_PROJECT_ID, getResearchStudy, openSideChat, sendChatMessage, setExperimentArchived } from "./api";
 import { getArtifactsQuery } from "./queries/files";
 import { Link, useBlocker, useRouter, useRouterState } from "@tanstack/react-router";
 import {
@@ -308,6 +309,8 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   }, [pane, consumedLine, location.href, lineJump]);
   const sessionsQuery = useQuery(listChatSessionsQuery(projectId));
   const researchSessionId = mainSessionId(activeSessionId, sessionsQuery.data ?? []);
+  const activeStudyQuery = useQuery({ queryKey: workspaceKey("researchStudy", researchSessionId), queryFn: ({ signal }) => getResearchStudy(researchSessionId!, signal), enabled: Boolean(researchSessionId) });
+  const workflowBoundSession = Boolean(activeStudyQuery.data?.study?.plans.at(-1)?.workflowSource);
   const sessions = useMemo(() => sessionsQuery.data?.map((session) => session.id) ?? null, [sessionsQuery.data]);
   const restoredFilesRef = useRef(new Set<string>());
   const intentionalFilesRef = useRef(new Set<string>());
@@ -643,6 +646,16 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       setPanelMax(false);
     }
   }, [setContentTabOrder, setPreviewTab, setRightTab, closePanel]);
+
+  // 工作流页签只属于工作流对话：普通/专家团对话里自动收起，避免工作流前端串模式。
+  // 工作流对话的计划生成期间（研究已建、计划未落地）先不关，等计划出来再按绑定状态判断。
+  useEffect(() => {
+    if (!workflowTabOpen || !researchSessionId || !activeStudyQuery.isSuccess || workflowBoundSession) return;
+    const study = activeStudyQuery.data.study;
+    if (study && study.plans.length === 0) return;
+    setWorkflowTabOpen(false);
+    forgetRightTab("workflow", rightTab === "workflow");
+  }, [workflowTabOpen, researchSessionId, activeStudyQuery.isSuccess, activeStudyQuery.data, workflowBoundSession, rightTab, forgetRightTab]);
 
   const selectMainView = setMainView;
 
