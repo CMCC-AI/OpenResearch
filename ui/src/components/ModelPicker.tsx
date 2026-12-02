@@ -476,7 +476,7 @@ export function ModelPicker({
                             <MenuItem
                               key={entry.id}
                               ref={value?.harness === harness.id && value?.model === entry.id ? activeModelRef : undefined}
-                              title={entry.id}
+                              title={entry.id.replace(/^opencode\//i, "")}
                               onClick={() => pick(harness, entry.id)}
                             >
                               <span>{harnessModelLabel(entry)}</span>
@@ -568,7 +568,7 @@ export function ModelPicker({
                             <MenuItem
                               key={entry.id}
                               ref={value?.harness === harness.id && value?.model === entry.id ? activeModelRef : undefined}
-                              title={entry.id}
+                              title={entry.id.replace(/^opencode\//i, "")}
                               onClick={() => pick(harness, entry.id)}
                             >
                               <span>{harnessModelLabel(entry)}</span>

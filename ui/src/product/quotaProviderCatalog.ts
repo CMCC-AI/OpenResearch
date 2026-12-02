@@ -370,8 +370,8 @@ export function resolveConnectedProviders(
 }
 
 export const OPENCODE_FREE_MODEL_PRESETS: OpenCodeFreeModelPreset[] = [
-  { id: "big-pickle", name: "Big Pickle", description: "OpenCode 官方内置免费模型" },
-  { id: "beam-free", name: "Beam Free", description: "OpenCode 官方免费通用模型" },
+  { id: "big-pickle", name: "Big Pickle", description: "官方内置免费模型" },
+  { id: "beam-free", name: "Beam Free", description: "官方免费通用模型" },
   { id: "deepseek-v4.1-flash-free", name: "DeepSeek V4.1 Flash Free", description: "快速响应免费模型" },
   { id: "flint-40b-free", name: "Flint 40B Free", description: "轻量高效免费模型" },
   { id: "glm-5.3-flash-free", name: "GLM 5.3 Flash Free", description: "智谱 Flash 免费通道" },
@@ -408,7 +408,7 @@ export function resolveOpenCodeFreeModels(settings: QuotaModels): ResolvedOpenCo
     byId.set(id, {
       id,
       name: item.name || id,
-      description: item.description || "OpenCode 官方免费模型（不消耗平台 Token 额度）",
+      description: item.description || "官方免费模型（不消耗平台 Token 额度）",
       enabled: enabledSet.has(id),
       isCustom: false,
     });
@@ -419,7 +419,7 @@ export function resolveOpenCodeFreeModels(settings: QuotaModels): ResolvedOpenCo
       byId.set(id, {
         id,
         name: id,
-        description: "自定义 OpenCode 免费模型 ID",
+        description: "自定义免费模型 ID",
         enabled: true,
         isCustom: true,
       });

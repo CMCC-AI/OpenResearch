@@ -320,7 +320,7 @@ export function AdminOpenCodePage() {
         <header className="flex flex-col gap-1">
           <h1 className="m-0 text-2xl font-semibold tracking-tight text-text">大模型接入</h1>
           <p className="m-0 text-sm text-subtext">
-            管理员统一配置平台网关模型与 OpenCode 官方免费模型，所有私人科研空间自动同步；文件、对话与运行环境保持独立。
+            管理员统一配置平台网关模型与免费模型，所有私人科研空间自动同步；文件、对话与运行环境保持独立。
           </p>
         </header>
 

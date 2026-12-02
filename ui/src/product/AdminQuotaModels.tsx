@@ -227,7 +227,7 @@ export function AdminQuotaModels({ settings, base }: { settings: QuotaModels; ba
       }
       setMessage(successMessage);
     } catch (cause) {
-      const msg = cause instanceof Error ? cause.message : "保存 OpenCode 免费模型配置失败";
+      const msg = cause instanceof Error ? cause.message : "保存免费模型配置失败";
       if (msg.includes("不支持的模型配置操作")) {
         setError("当前服务端尚未启用 setOpenCodeFreeModels 接口，请同步更新平台后端（admin/opencode 与 runner/model-config）后保存生效。");
       } else {
@@ -248,10 +248,10 @@ export function AdminQuotaModels({ settings, base }: { settings: QuotaModels; ba
       if (isQuotaModelsResponse(result)) {
         setSaved(result);
         const count = result.availableOpenCodeFreeModels?.length ?? resolveOpenCodeFreeModels(result).length;
-        setMessage(`已从 OpenCode 官方目录探测到 ${count} 个免费模型并更新缓存。`);
+        setMessage(`已刷新免费模型列表，共 ${count} 个免费模型并更新缓存。`);
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "探测 OpenCode 官方免费模型失败，请稍后重试。");
+      setError(cause instanceof Error ? cause.message : "刷新免费模型失败，请稍后重试。");
     } finally {
       setBusy(false);
     }
@@ -643,7 +643,7 @@ export function AdminQuotaModels({ settings, base }: { settings: QuotaModels; ba
 
         <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-background p-4 shadow-xs">
           <div className="min-w-0">
-            <span className="block text-xs font-medium text-subtext">OpenCode 免费模型</span>
+            <span className="block text-xs font-medium text-subtext">免费模型</span>
             <strong className="mt-1 block text-xl font-semibold tabular-nums text-text">
               {enabledFreeModels.length}
             </strong>
@@ -688,11 +688,11 @@ export function AdminQuotaModels({ settings, base }: { settings: QuotaModels; ba
                 ? "text-primary after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:bg-primary"
                 : "text-subtext hover:text-text"
             }`}
-          >OpenCode 免费模型</button>
+          >免费模型</button>
         </div>
 
         <p className="m-0 pb-2 text-xs text-subtext">
-          网关模型经过额度预占与结算；OpenCode 免费模型不设额度限制。
+          网关模型经过额度预占与结算；免费模型不设额度限制。
         </p>
       </div>
 
@@ -1151,9 +1151,9 @@ export function AdminQuotaModels({ settings, base }: { settings: QuotaModels; ba
                 <Gift size={16} />
               </span>
               <div className="min-w-0">
-                <h2 className="m-0 text-sm font-semibold text-text">OpenCode 官方免费模型（免额度）</h2>
+                <h2 className="m-0 text-sm font-semibold text-text">免费模型（免额度）</h2>
                 <p className="mb-0 mt-1 text-xs text-subtext">
-                  已启用的 OpenCode 免费模型（<code className="font-mono">opencode/*</code>）将直接出现在用户的模型选择器中，直连 OpenCode 官方免费通道，
+                  已启用的免费模型将直接出现在用户的模型选择器中，直连官方免费通道，
                   <strong className="font-medium text-text">不经过平台额度网关，不扣减用户的月度 Token 额度</strong>。未勾选的模型保持隐藏。
                 </p>
               </div>
@@ -1166,7 +1166,7 @@ export function AdminQuotaModels({ settings, base }: { settings: QuotaModels; ba
                 onClick={() => void probeOpenCodeFreeModels()}
               >
                 <RefreshCw size={13} className={busy ? "animate-spin" : undefined} />
-                探测最新官方免费模型
+                刷新免费模型
               </Button>
               <Button
                 type="button"
@@ -1175,7 +1175,7 @@ export function AdminQuotaModels({ settings, base }: { settings: QuotaModels; ba
                 onClick={() =>
                   void saveOpenCodeFreeModels(
                     freeModels.map((m) => m.id),
-                    `已启用全部 ${freeModels.length} 个 OpenCode 免费模型（不限额度）。`,
+                    `已启用全部 ${freeModels.length} 个免费模型（不限额度）。`,
                   )
                 }
               >
@@ -1186,7 +1186,7 @@ export function AdminQuotaModels({ settings, base }: { settings: QuotaModels; ba
                 size="small"
                 disabled={busy || enabledFreeModels.length === 0}
                 onClick={() =>
-                  void saveOpenCodeFreeModels([], "已隐藏所有 OpenCode 免费模型。")
+                  void saveOpenCodeFreeModels([], "已隐藏所有免费模型。")
                 }
               >
                 全部隐藏
@@ -1198,9 +1198,9 @@ export function AdminQuotaModels({ settings, base }: { settings: QuotaModels; ba
             <div className="relative min-w-60 flex-1">
               <Search size={15} className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-muted" />
               <Input
-                aria-label="搜索 OpenCode 免费模型"
+                aria-label="搜索免费模型"
                 className="h-9 ps-9"
-                placeholder="筛选 OpenCode 免费模型名称或 ID…"
+                placeholder="筛选免费模型名称或 ID…"
                 value={freeQuery}
                 onChange={(e) => setFreeQuery(e.target.value)}
               />
@@ -1214,11 +1214,11 @@ export function AdminQuotaModels({ settings, base }: { settings: QuotaModels; ba
                 if (!id) return;
                 const next = [...enabledFreeModels.map((m) => m.id), id];
                 setCustomFreeId("");
-                void saveOpenCodeFreeModels(next, `已添加并启用 OpenCode 免费模型「opencode/${id}」。`);
+                void saveOpenCodeFreeModels(next, `已添加并启用免费模型「${id}」。`);
               }}
             >
               <Input
-                aria-label="添加自定义 OpenCode 免费模型 ID"
+                aria-label="添加自定义免费模型 ID"
                 className="h-9 w-56 font-mono text-xs"
                 placeholder="自定义模型 ID（如 big-pickle）"
                 maxLength={120}
@@ -1245,14 +1245,14 @@ export function AdminQuotaModels({ settings, base }: { settings: QuotaModels; ba
                     {item.isCustom && <Badge size="small">自定义</Badge>}
                   </div>
                   <div className="flex flex-wrap items-center gap-2 text-xs text-subtext">
-                    <code className="font-mono text-text">opencode/{item.id}</code>
+                    <code className="font-mono text-text">{item.id}</code>
                     <span>· {item.description}</span>
                   </div>
                 </div>
                 <Switch
                   checked={item.enabled}
                   disabled={busy}
-                  aria-label={`${item.enabled ? "隐藏" : "开放"} OpenCode 免费模型 ${item.name}`}
+                  aria-label={`${item.enabled ? "隐藏" : "开放"}免费模型 ${item.name}`}
                   onClick={() => {
                     const current = enabledFreeModels.map((m) => m.id);
                     const next = item.enabled
@@ -1261,8 +1261,8 @@ export function AdminQuotaModels({ settings, base }: { settings: QuotaModels; ba
                     void saveOpenCodeFreeModels(
                       next,
                       item.enabled
-                        ? `已隐藏 OpenCode 免费模型「opencode/${item.id}」。`
-                        : `已开放 OpenCode 免费模型「opencode/${item.id}」（不限额度）。`,
+                        ? `已隐藏免费模型「${item.id}」。`
+                        : `已开放免费模型「${item.id}」（不限额度）。`,
                     );
                   }}
                 />
@@ -1270,7 +1270,7 @@ export function AdminQuotaModels({ settings, base }: { settings: QuotaModels; ba
             ))}
             {filteredFreeModels.length === 0 && (
               <div className="p-8 text-center text-sm text-subtext">
-                没有匹配的 OpenCode 免费模型。
+                没有匹配的免费模型。
               </div>
             )}
           </div>

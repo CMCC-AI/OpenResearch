@@ -1673,8 +1673,9 @@ export function ChatPanel({
               }}
             />
           )}
-          <fieldset disabled={Boolean(readOnly)} className="contents">
-            <div className={`composer-box relative flex flex-col border ${bashActive ? "border-accent-amber" : "border-border"} rounded-lg bg-background shadow-elevated`} data-onboarding="composer">
+          {!readOnly && (
+            <fieldset className="contents">
+              <div className={`composer-box relative flex flex-col border ${bashActive ? "border-accent-amber" : "border-border"} rounded-lg bg-background shadow-elevated`} data-onboarding="composer">
               <ComposerBoxBanners
                 activeHarness={activeHarness}
                 setupPath={setupPath}
@@ -1920,6 +1921,7 @@ export function ChatPanel({
               />
             </div>
           </fieldset>
+          )}
         </div>
       </section>
     </>

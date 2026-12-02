@@ -34,7 +34,7 @@ const PROVIDER_META: Record<ProviderKey, Omit<ProviderMeta, "groupId">> = {
   google: { key: "google", label: "Google Gemini" },
   openrouter: { key: "openrouter", label: "OpenRouter" },
   siliconflow: { key: "siliconflow", label: "硅基流动 SiliconFlow" },
-  opencode: { key: "opencode", label: "OpenCode" },
+  opencode: { key: "opencode", label: "免费模型" },
   local: { key: "local", label: "本地模型" },
   other: { key: "other", label: "其他模型" },
 };

@@ -10,6 +10,28 @@ import { tanstackRouter } from "@tanstack/router-plugin/vite";
 // Backend the dev server proxies to. Defaults to the standard `orx up` port;
 // override with ORX_BACKEND when running against a backend on another port.
 const backend = process.env.ORX_BACKEND ?? "http://127.0.0.1:4791";
+const platformProxy = process.env.ORX_PLATFORM_PROXY === "1";
+const backendOrigin = new URL(backend).origin;
+
+function proxyOptions(ws = false) {
+  if (!platformProxy) {
+    return ws ? { target: backend, ws: true } : { target: backend };
+  }
+  return {
+    target: backend,
+    ws,
+    changeOrigin: true,
+    configure(proxy: import("vite").HttpProxy.Server) {
+      const rewriteOrigin = (proxyReq: { getHeader(name: string): unknown; setHeader(name: string, val: string): void }) => {
+        if (proxyReq.getHeader("origin")) {
+          proxyReq.setHeader("origin", backendOrigin);
+        }
+      };
+      proxy.on("proxyReq", rewriteOrigin);
+      proxy.on("proxyReqWs", rewriteOrigin);
+    },
+  };
+}
 
 const outDir = fileURLToPath(new URL("./dist/", import.meta.url));
 const pdfjsDir = fileURLToPath(new URL("./node_modules/pdfjs-dist/", import.meta.url));
@@ -68,16 +90,16 @@ export default defineConfig({
   worker: { format: "es" },
   server: {
     proxy: {
-      "/api": { target: backend, ws: true },
-      "/_orx": { target: backend, ws: true },
-      "/opencode": backend,
-      ...(process.env.ORX_PLATFORM_PROXY === "1" ? {
-        "/_account": { target: backend, ws: true, changeOrigin: false },
-        "/platform.js": { target: backend, changeOrigin: false },
-        "/platform.css": { target: backend, changeOrigin: false },
-        "/brand.svg": { target: backend, changeOrigin: false },
-        "/workspace-enter.html": { target: backend, changeOrigin: false },
-        "/workspace-enter.js": { target: backend, changeOrigin: false },
+      "/api": proxyOptions(true),
+      "/_orx": proxyOptions(true),
+      "/opencode": proxyOptions(),
+      ...(platformProxy ? {
+        "/_account": proxyOptions(true),
+        "/platform.js": proxyOptions(),
+        "/platform.css": proxyOptions(),
+        "/brand.svg": proxyOptions(),
+        "/workspace-enter.html": proxyOptions(),
+        "/workspace-enter.js": proxyOptions(),
       } : {}),
     },
   },

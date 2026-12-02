@@ -42,14 +42,14 @@ export function AdminLayout() {
 
   return (
     <div className="flex h-full min-h-0 overflow-hidden bg-canvas max-md:flex-col">
-      <aside className="flex w-64 shrink-0 flex-col border-e border-border bg-background max-md:w-full max-md:border-b max-md:border-e-0">
-        <div className="flex h-15 shrink-0 items-center gap-3 border-b border-border-variant px-4">
+      <aside className="product-sidebar flex w-64 shrink-0 flex-col rounded-2xl md:my-2.5 md:ms-2.5 max-md:m-2 max-md:w-auto max-md:rounded-xl">
+        <div className="flex h-14 shrink-0 items-center gap-3 border-b border-border-variant/70 px-4">
           <Link
             to="/admin/users"
             className="flex min-w-0 items-center gap-2.5 text-text no-underline"
           >
-            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary-subtle text-primary">
-              <ShieldCheck size={18} />
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-primary-subtle text-primary">
+              <ShieldCheck size={17} />
             </span>
             <span className="min-w-0">
               <span className="block truncate text-sm font-semibold leading-tight">系统管理</span>
@@ -60,7 +60,7 @@ export function AdminLayout() {
 
         <nav
           aria-label="系统管理导航"
-          className="flex flex-1 flex-col gap-1 overflow-y-auto p-3 max-md:flex-row max-md:flex-wrap max-md:gap-1.5 max-md:p-2.5"
+          className="flex flex-1 flex-col gap-1 overflow-y-auto p-2.5 max-md:flex-row max-md:flex-wrap max-md:gap-1.5"
         >
           {NAV_ITEMS.map(({ to, label, Icon }) => {
             const active = pathname === to;
@@ -69,10 +69,10 @@ export function AdminLayout() {
                 key={to}
                 to={to}
                 aria-current={active ? "page" : undefined}
-                className={`group flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm no-underline transition-colors duration-150 ${
+                className={`product-nav-item group flex h-9 items-center gap-2.5 rounded-xl px-3 text-sm no-underline ${
                   active
-                    ? "bg-primary-subtle font-medium text-primary"
-                    : "text-subtext hover:bg-surface hover:text-text"
+                    ? "font-semibold text-primary"
+                    : "font-medium text-subtext hover:text-text"
                 }`}
               >
                 <Icon
@@ -85,26 +85,26 @@ export function AdminLayout() {
           })}
         </nav>
 
-        <div className="mt-auto flex flex-col gap-3 border-t border-border-variant p-3 max-md:hidden">
+        <div className="mt-auto flex flex-col gap-2.5 border-t border-border-variant/70 p-3 max-md:hidden">
           <Link
             to={canAccessResearch ? "/projects" : "/cases"}
-            className="flex items-center gap-2 rounded-lg border border-border-variant bg-surface/60 px-3 py-2 text-xs font-medium text-text no-underline transition-colors hover:bg-surface"
+            className="flex items-center gap-2 rounded-xl border border-border-variant/80 bg-background/70 px-3 py-2 text-xs font-medium text-text no-underline transition-colors hover:bg-background"
           >
             <ArrowLeft size={14} className="text-primary" />
             <span>{canAccessResearch ? "返回科研工作台" : "查看公共案例"}</span>
           </Link>
 
-          <div className="flex items-center gap-2.5 rounded-lg px-1 py-1">
+          <div className="flex items-center gap-2.5 rounded-xl px-1.5 py-1">
             <span
               aria-hidden="true"
-              className="flex size-8 shrink-0 items-center justify-center rounded-full bg-surface text-xs font-semibold text-text ring-1 ring-border"
+              className="flex size-8 shrink-0 items-center justify-center rounded-full bg-background text-xs font-semibold text-text ring-1 ring-border-variant"
             >
               {avatarInitial}
             </span>
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
                 <span className="truncate text-sm font-medium text-text">{user.name}</span>
-                <span className="inline-flex shrink-0 items-center rounded-full bg-surface px-1.5 py-px text-xs text-subtext">管理员</span>
+                <span className="inline-flex shrink-0 items-center rounded-full bg-surface px-1.5 py-px text-[11px] text-subtext">管理员</span>
               </div>
               <span className="block truncate text-xs text-subtext">{user.email}</span>
             </div>
@@ -113,7 +113,7 @@ export function AdminLayout() {
           <button
             type="button"
             onClick={() => void logout()}
-            className="flex items-center gap-2 rounded-lg px-3 py-1.5 text-start text-xs text-subtext transition-colors hover:bg-danger-hover hover:text-accent-red"
+            className="flex items-center gap-2 rounded-xl px-3 py-1.5 text-start text-xs text-subtext transition-colors hover:bg-danger-hover hover:text-accent-red"
           >
             <LogOut size={14} />
             <span>退出登录</span>
@@ -122,17 +122,17 @@ export function AdminLayout() {
       </aside>
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="flex h-15 shrink-0 items-center justify-between gap-4 border-b border-border bg-background px-6 max-md:px-4">
+        <header className="flex h-15 shrink-0 items-center justify-between gap-4 border-b border-border-variant/70 px-6 max-md:px-4">
           <div className="flex min-w-0 items-center gap-2 text-sm">
             <span className="text-muted">系统管理</span>
             <span aria-hidden="true" className="text-muted">/</span>
             <span className="truncate font-medium text-text">{currentNav.label}</span>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
             {canAccessResearch && (
               <Link
                 to="/projects"
-                className="hidden items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs font-medium text-text no-underline transition-colors hover:bg-surface max-md:inline-flex"
+                className="hidden items-center gap-1.5 rounded-lg border border-border-variant bg-background px-2.5 py-1.5 text-xs font-medium text-text no-underline shadow-xs transition-colors hover:bg-surface max-md:inline-flex"
               >
                 <ArrowLeft size={13} />
                 <span>工作台</span>
@@ -140,7 +140,7 @@ export function AdminLayout() {
             )}
             <Link
               to="/cases"
-              className="inline-flex items-center gap-1.5 rounded-md border border-border-variant bg-surface/60 px-3 py-1.5 text-xs font-medium text-text no-underline transition-colors hover:bg-surface"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border-variant bg-background px-3 py-1.5 text-xs font-medium text-text no-underline shadow-xs transition-colors hover:bg-surface"
             >
               <span>查看公共案例</span>
               <ExternalLink size={12} className="text-muted" />

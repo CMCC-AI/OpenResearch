@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { listProjectActivityQuery } from "../queries/projects";
 import { m } from "../paraglide/messages.js";
-import { ArrowRight, ChevronRight, Folder, Trash2 } from "lucide-react";
+import { ArrowRight, ChevronDown, ChevronRight, ChevronUp, Folder, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
   isQuickChatProject,
@@ -152,8 +152,14 @@ export function ProjectsHome({
   useEffect(() => { homeStashes.set(stashKey, { draft, attachments, annotations: [], workMode, workflowDraftId }); }, [homeStashes, stashKey, draft, attachments, workMode, workflowDraftId]);
   useEffect(() => { if (initialDialogOpen) setModalOpen(true); }, [initialDialogOpen]);
   const [projectPendingDelete, setProjectPendingDelete] = useState<Project | null>(null);
+  const [showAllProjects, setShowAllProjects] = useState(false);
   const activity = useQuery(listProjectActivityQuery());
   const activityByProject = Object.fromEntries((activity.data ?? []).map((summary) => [summary.projectId, summary]));
+  const sortedProjects = [...visibleProjects].sort(
+    (a, b) => (activityByProject[b.id]?.lastMessageAt ?? b.updatedAt) - (activityByProject[a.id]?.lastMessageAt ?? a.updatedAt),
+  );
+  const CONTINUE_RESEARCH_LIMIT = 5;
+  const displayedProjects = showAllProjects ? sortedProjects : sortedProjects.slice(0, CONTINUE_RESEARCH_LIMIT);
 
   return (
     <div className="home research-home flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable_both-edges] bg-canvas">
@@ -164,13 +170,33 @@ export function ProjectsHome({
           <section aria-labelledby="continue-research-title" className="min-w-0">
             <h2 id="continue-research-title" className="product-page-section-title mt-0 mb-5 flex items-center gap-2">继续研究<ChevronRight size={20} className="text-muted" /></h2>
             <div className="research-recent-list flex flex-col gap-1">
-              {projectsLoading ? <div aria-hidden="true" className="flex flex-col gap-2">{[0, 1, 2].map((index) => <div key={index} className="h-16 rounded-xl bg-background animate-pulse" />)}</div> : visibleProjects.length === 0 ? <p className="p-4 text-base text-muted">尚无研究项目，从上方创建第一个项目。</p> : [...visibleProjects].sort((a, b) => (activityByProject[b.id]?.lastMessageAt ?? b.updatedAt) - (activityByProject[a.id]?.lastMessageAt ?? a.updatedAt)).map((p) => <div key={p.id} className="research-recent-item group flex items-center gap-2 rounded-xl border border-transparent p-2.5">
+              {projectsLoading ? <div aria-hidden="true" className="flex flex-col gap-2">{[0, 1, 2].map((index) => <div key={index} className="h-16 rounded-xl bg-background animate-pulse" />)}</div> : sortedProjects.length === 0 ? <p className="p-4 text-base text-muted">尚无研究项目，从上方创建第一个项目。</p> : displayedProjects.map((p) => <div key={p.id} className="research-recent-item group flex items-center gap-2 rounded-xl border border-transparent p-2.5">
                 <span className="research-project-icon grid size-10 shrink-0 place-items-center rounded-lg"><Folder size={20} className="text-primary" /></span>
                 <button onClick={() => onOpen(p.id)} className="flex min-w-0 flex-1 flex-col gap-1 text-start"><span className="w-full truncate text-base font-normal">{p.name}</span><span className="text-sm text-muted">更新于 {timeAgo(activityByProject[p.id]?.lastMessageAt ?? p.updatedAt)} · {activityByProject[p.id]?.totalAgents ?? 0} 个研究会话</span></button>
                 {activityByProject[p.id]?.activeAgents > 0 && <LiveDot />}
                 <button onClick={() => onOpen(p.id)} aria-label={`继续研究 ${p.name}`} className="research-recent-action shrink-0 text-primary"><ArrowRight size={16} /></button>
                 <button onClick={() => { setProjectPendingDelete(p); }} aria-label={`删除项目 ${p.name}`} className="research-recent-action shrink-0 text-muted hover:text-accent-red"><Trash2 size={14} /></button>
               </div>)}
+              {!projectsLoading && sortedProjects.length > CONTINUE_RESEARCH_LIMIT && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllProjects((prev) => !prev)}
+                  aria-expanded={showAllProjects}
+                  className="mt-1 inline-flex items-center gap-1 self-start rounded-lg px-2.5 py-1.5 text-xs text-muted transition-colors hover:bg-surface hover:text-subtext"
+                >
+                  {showAllProjects ? (
+                    <>
+                      <span>收起</span>
+                      <ChevronUp size={13} aria-hidden="true" />
+                    </>
+                  ) : (
+                    <>
+                      <span>展开更多（{sortedProjects.length - CONTINUE_RESEARCH_LIMIT}）</span>
+                      <ChevronDown size={13} aria-hidden="true" />
+                    </>
+                  )}
+                </button>
+              )}
             </div>
           </section>
           <ResearchCases />

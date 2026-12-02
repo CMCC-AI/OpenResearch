@@ -117,7 +117,8 @@ test("AdminQuotaModels renders OpenCode-style provider/model tabs and switch tog
 
   assert.match(html, /role="tab"[^>]*>提供商</);
   assert.match(html, /role="tab"[^>]*>模型</);
-  assert.match(html, /role="tab"[^>]*>OpenCode 免费模型</);
+  assert.match(html, /role="tab"[^>]*>免费模型</);
+  assert.doesNotMatch(html, /OpenCode/);
   assert.match(html, /Kimi \/ Moonshot/);
   assert.match(html, /默认模型/);
   assert.match(html, /role="switch"/);

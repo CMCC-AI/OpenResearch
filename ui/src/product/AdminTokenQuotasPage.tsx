@@ -133,7 +133,7 @@ function QuotaEditor({
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border-variant bg-surface/60 px-3 py-2 text-xs text-subtext">
             <Sparkles size={14} className="shrink-0 text-primary" />
             <span>
-              配置同时作用于本月和以后月份；设为 0 将禁止发起新的平台付费模型请求。OpenCode 官方免费模型不消耗此额度。
+              配置同时作用于本月和以后月份；设为 0 将禁止发起新的平台付费模型请求。免费模型不消耗此额度。
             </span>
           </div>
 
