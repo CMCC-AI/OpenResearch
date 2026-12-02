@@ -1,18 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import type { Dispatch, SetStateAction, RefObject, KeyboardEvent, ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { ArrowRight, ArrowUpRight, ArrowDown, Play, Pause, X, Check, Copy, Users as UsersThree, GitBranch, ShieldCheck, RefreshCw as ArrowsClockwise, Layers as Stack, CircleCheck as CheckCircle } from "lucide-react";
+import { Search, Lightbulb, FlaskConical, Code2, ChartNoAxesCombined, ArrowRight, ArrowUpRight, ArrowDown, Play, Pause, X, Check, Copy, Users as UsersThree, GitBranch, ShieldCheck, RefreshCw as ArrowsClockwise, Layers as Stack, CircleCheck as CheckCircle } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { stages, mechanisms, trinity, prompts } from "./landingContent";
 import { ResearchDiagram } from "./LandingResearchDiagram";
-import { WorkflowFlowchartSvg } from "./WorkflowFlowchartSvg";
+import { WorkflowJourney } from "./WorkflowJourney";
 import { AnthropicInsightsSection } from "./AnthropicInsightsSection";
 import { BenchmarkComparison } from "./BenchmarkComparison";
 import { landingAsset } from "./landingAssets";
 import { useAuthSession } from "./AuthSession";
 import "./landing.css";
 
-type Modal = { type: "image"; image: string; title: string; } | { type: "prompt"; title: string; body: string; stage?: number; };
+type Modal = { type: "image"; image: string; title: string; asset?: boolean; } | { type: "prompt"; title: string; body: string; stage?: number; };
 type StateSetter<T> = Dispatch<SetStateAction<T>>;
 function handleTabKeys(event: KeyboardEvent<HTMLElement>) {
   const keys = [
@@ -192,17 +192,36 @@ function ProductVideo() {
     </div>
   );
 }
-function Workflow() {
+function Workflow({ onOpen }: { onOpen: () => void }) {
+  const steps = [
+    { icon: Search, capabilities: "论文发现、文献精读、文献综述" },
+    { icon: Lightbulb, capabilities: "Idea 澄清、新颖性检查、假设形成" },
+    { icon: FlaskConical, capabilities: "方法设计、实验设计、指标与基线" },
+    { icon: Code2, capabilities: "论文复现、实验执行、失败诊断" },
+    { icon: ChartNoAxesCombined, capabilities: "结果分析、科研绘图、论文写作" },
+  ];
+
   return (
-    <section id="workflow" className="section workflow doubao-skill-section">
-      <SectionHeading
-        eyebrow="THE RESEARCH JOURNEY"
-        title="科研全流程自动化接管"
-        description="覆盖发现与理解、构思与定义、方法与实验设计、实现与验证、分析与表达五大阶段，一图看清各环节推进脉络。"
-      />
-      <figure className="doubao-showcase-frame workflow-vector-frame">
-        <WorkflowFlowchartSvg />
-      </figure>
+    <section id="workflow" className="section workflow doubao-skill-section" aria-labelledby="workflow-title">
+      <div className="workflow-journey-layout">
+        <div className="workflow-journey-copy">
+          <h2 id="workflow-title">让研究，<br />一步步深入。</h2>
+          <p className="workflow-overview-description">从读懂已有研究，到检验自己的想法。五个阶段彼此衔接，让每一步都有清晰的方法与依据。</p>
+          <ol className="workflow-stage-list" aria-label="五大研究阶段与关键能力">
+            {steps.map((step, index) => {
+              const Icon = step.icon;
+              return <li key={stages[index].id}>
+                <Icon size={21} strokeWidth={1.5} aria-hidden="true" />
+                <div>
+                  <div className="workflow-stage-list-title"><h3>{stages[index].label}</h3><span>0{index + 1}</span></div>
+                  <p>{step.capabilities}</p>
+                </div>
+              </li>;
+            })}
+          </ol>
+        </div>
+        <WorkflowJourney onOpen={onOpen} />
+      </div>
     </section>
   );
 }
@@ -412,9 +431,11 @@ function DialogContent({ modal, setModal }: { modal: Modal | null; setModal: Sta
       {modal?.type === "image" ? (
         <>
           <h2>{modal.title}</h2>
-          <Media name={modal.image} alt={modal.title} />
+          {modal.asset ? <div className="workflow-detail-scroll" tabIndex={0} role="region" aria-label="科研全流程大图，可横向滚动">
+            <img className="workflow-detail-image" src={landingAsset(modal.image)} width="1440" height="1056" alt="五大科研阶段及代表环节：发现与理解、构思与定义、方法与实验设计、实现与验证、分析与表达。" />
+          </div> : <Media name={modal.image} alt={modal.title} />}
           <p className="dialog-caption">
-            MobileSci 产品设计界面 · 保持原始比例
+            {modal.asset ? "五大研究阶段 · 小屏幕可横向滑动查看" : "MobileSci 产品设计界面 · 保持原始比例"}
           </p>
         </>
       ) : modal?.type === "prompt" ? (
@@ -563,13 +584,13 @@ export function LandingPage() {
             </div>
             <div>
               <strong>
-                30<span>+</span>
+                50<span>+</span>
               </strong>
               <span>专业智能体</span>
             </div>
           </div>
         </section>
-        <Workflow />
+        <Workflow onOpen={() => setModal({ type: "image", image: "workflow-journey-1440.webp", title: "科研全流程", asset: true })} />
         <Mechanisms />
         <AnthropicInsightsSection />
         <Trinity />

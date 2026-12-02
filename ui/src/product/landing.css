@@ -2062,6 +2062,115 @@
 .product-landing .benchmark-selection p { margin: 7px 0 0; color: var(--landing-palette-128); font-size: 10px; line-height: 1.7; }
 
 /* Doubao-inspired box-free Workflow Showcase */
+.product-landing .workflow-journey-layout {
+  display: grid;
+  grid-template-columns: minmax(245px, 0.85fr) minmax(0, 2.15fr);
+  align-items: start;
+  gap: 48px;
+}
+.product-landing .workflow-journey-copy h2 {
+  margin: 0;
+  color: var(--landing-palette-1);
+  font-size: clamp(28px, 2.8vw, 36px);
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.6px;
+}
+.product-landing .workflow-overview-description {
+  margin: 19px 0 28px;
+  color: var(--landing-doubao-muted);
+  font-size: 15px;
+  line-height: 1.85;
+}
+.product-landing .workflow-stage-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--landing-doubao-border);
+}
+.product-landing .workflow-stage-list li {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+  padding: 17px 0;
+  border-bottom: 1px solid var(--landing-doubao-border);
+}
+.product-landing .workflow-stage-list li > svg {
+  margin-top: 2px;
+  color: var(--landing-palette-41);
+}
+.product-landing .workflow-stage-list-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.product-landing .workflow-stage-list h3 {
+  margin: 0;
+  color: var(--landing-doubao-ink);
+  font-size: 16px;
+  font-weight: 550;
+  line-height: 1.5;
+}
+.product-landing .workflow-stage-list-title > span {
+  color: var(--landing-doubao-muted);
+  font-size: 11px;
+  letter-spacing: 1px;
+}
+.product-landing .workflow-stage-list p {
+  margin: 7px 0 0;
+  color: var(--landing-doubao-muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+.product-landing .workflow-journey-art img {
+  aspect-ratio: 15 / 11;
+  object-fit: contain;
+}
+.product-landing .workflow-journey-zoom {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  background: transparent;
+  text-align: left;
+  cursor: zoom-in;
+}
+.product-landing .workflow-journey-zoom-label {
+  position: absolute;
+  right: 18px;
+  bottom: 14px;
+  color: var(--landing-doubao-muted);
+  font-size: 11px;
+}
+.product-landing .workflow-detail-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.product-landing .workflow-detail-scroll .workflow-detail-image {
+  width: 100%;
+  min-width: 900px;
+  max-width: none;
+}
+@media (max-width: 1000px) and (min-width: 761px) {
+  .product-landing .workflow-journey-layout {
+    grid-template-columns: minmax(210px, 0.9fr) minmax(0, 1.8fr);
+    gap: 24px;
+  }
+}
+@media (max-width: 760px) {
+  .product-landing .workflow-journey-layout {
+    grid-template-columns: 1fr;
+    gap: 28px;
+  }
+  .product-landing .workflow-journey-copy {
+    max-width: 440px;
+  }
+  .product-landing .workflow-journey-copy .section-description {
+    font-size: 15px;
+  }
+}
 .product-landing .doubao-skill-section .section-heading,
 .product-landing .doubao-delivery-section .section-heading,
 .product-landing .insights-section .section-heading {
@@ -2094,27 +2203,10 @@
     transform 0.45s cubic-bezier(0.22, 1, 0.36, 1),
     box-shadow 0.45s ease;
 }
-.product-landing .doubao-showcase-frame img,
-.product-landing .workflow-vector-svg {
+.product-landing .doubao-showcase-frame img {
   display: block;
   width: 100%;
   height: auto;
-}
-.product-landing .wf-flow-dash {
-  animation: wf-dash-flow 18s linear infinite;
-}
-.product-landing .wf-stage-group {
-  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
-}
-@media (hover: hover) {
-  .product-landing .wf-stage-group:hover {
-    transform: translateY(-4px);
-  }
-}
-@keyframes wf-dash-flow {
-  to {
-    stroke-dashoffset: -256;
-  }
 }
 @media (hover: hover) {
   .product-landing .doubao-showcase-frame:hover {
@@ -2427,17 +2519,12 @@
   .product-landing .doubao-showcase-frame,
   .product-landing .insights-artwork-frame,
   .product-landing .insights-vbar,
-  .product-landing .doubao-tab-line::after,
-  .product-landing .wf-stage-group {
+  .product-landing .doubao-tab-line::after {
     transition: none;
-  }
-  .product-landing .wf-flow-dash {
-    animation: none;
   }
   .product-landing .doubao-showcase-frame:hover,
   .product-landing .insights-artwork-frame:hover,
-  .product-landing .insights-vbar:hover,
-  .product-landing .wf-stage-group:hover {
+  .product-landing .insights-vbar:hover {
     transform: none;
   }
 }
