@@ -1,6 +1,6 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, Bot, CheckCircle2, Circle, CircleDot, Plus, Search, Sparkles, Trash2, X } from "lucide-react";
+import { ArrowLeft, Bot, Check, CheckCircle2, Circle, CircleDot, Plus, Search, Sparkles, Trash2, X } from "lucide-react";
 import { createWorkflowAgent, deleteWorkflowAgent, generateWorkflowAgentDraft, updateWorkflowAgent } from "../api";
 import { createClientTurnId } from "../clientTurnId";
 import { onAgentDraftProgress } from "../events";
@@ -192,6 +192,67 @@ export function AgentDetail({ agent, onClose }: { agent: WorkflowAgent; onClose:
   </div>;
 }
 
+/** 表单分区：标题 + 右侧计数，分区只靠留白；说明文字能省则省。 */
+function FormSection({ title, hint, count, children }: {
+  title: string;
+  hint?: string;
+  count?: string;
+  children: ReactNode;
+}) {
+  return <section className="flex flex-col gap-3">
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+      <h3 className="m-0 text-sm font-normal text-text">
+        {title}
+        {hint && <span className="ms-2 text-xs font-normal text-subtext">{hint}</span>}
+      </h3>
+      {count && <span className="text-xs tabular-nums text-muted">{count}</span>}
+    </div>
+    {children}
+  </section>;
+}
+
+/** 空库引导：虚线框提示先去对应页面登记，不渲染空勾选组。 */
+function EmptyHint({ children }: { children: ReactNode }) {
+  return <p className="m-0 rounded-lg border border-dashed border-border px-3 py-2.5 text-xs leading-relaxed text-subtext">{children}</p>;
+}
+
+/** 分区内的关键词过滤框：沿用 Agents 浏览区的搜索样式（内嵌图标 Input），输入即过滤配置项。 */
+function FilterInput({ value, onChange, placeholder, label }: {
+  value: string;
+  onChange: (value: string) => void;
+  placeholder: string;
+  label: string;
+}) {
+  return <label className="relative block">
+    <Search size={14} aria-hidden="true" className="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-subtext" />
+    <Input value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} aria-label={label} className="ps-8" />
+  </label>;
+}
+
+/** 可勾选的配置项卡片：名称 + 说明两行式，选中时主题色描边并亮出对勾；键盘焦点整卡可见。 */
+function ToggleCard({ checked, title, description, clamp, onChange }: {
+  checked: boolean;
+  title: string;
+  description?: string | null;
+  clamp?: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return <label className={[
+    "flex cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 text-sm transition-colors",
+    "peer-focus-visible:outline-2 peer-focus-visible:outline-solid peer-focus-visible:outline-text peer-focus-visible:outline-offset-2",
+    checked ? "border-primary bg-primary-subtle" : "border-border bg-background hover:bg-surface",
+  ].join(" ")}>
+    <input type="checkbox" className="peer sr-only" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+    <span aria-hidden="true" className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-sm border transition-colors ${checked ? "border-primary bg-primary text-background" : "border-border-strong text-transparent"}`}>
+      <Check size={11} strokeWidth={3} />
+    </span>
+    <span className="min-w-0">
+      <span className="block truncate font-normal text-text">{title}</span>
+      {description && <span title={description} className={`mt-0.5 block text-xs leading-relaxed text-subtext${clamp ? " line-clamp-3" : ""}`}>{description}</span>}
+    </span>
+  </label>;
+}
+
 /** 新建与编辑自定义专家的表单；typed 非空时字段显示打字机进度（AI 草稿填表）。 */
 export function AgentForm({ selected, form, typed, busy, mcpServers, userSkills, onFormChange, onBack, onSave, onDelete }: {
   selected: WorkflowAgent | null;
@@ -205,35 +266,87 @@ export function AgentForm({ selected, form, typed, busy, mcpServers, userSkills,
   onSave: () => void;
   onDelete: () => void;
 }) {
+  const fieldId = useId();
   const edit = (field: "name" | "description" | "prompt", value: string) => onFormChange({ ...form, [field]: value });
-  return <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
+  const nameValue = typed ? typed.name : form.name;
+  const descriptionValue = typed ? typed.description : form.description;
+  const promptValue = typed ? typed.prompt : form.prompt;
+  // 技能和服务靠关键词找：列表超过 4 条才出现过滤框，条目少时直接勾选更快。
+  const [mcpQuery, setMcpQuery] = useState("");
+  const [skillQuery, setSkillQuery] = useState("");
+  const mcpNeedle = mcpQuery.trim().toLowerCase();
+  const skillNeedle = skillQuery.trim().toLowerCase();
+  const matchesNeedle = (name: string, description?: string | null, needle = "") => !needle || name.toLowerCase().includes(needle) || (description ?? "").toLowerCase().includes(needle);
+  const visibleMcpServers = mcpServers.filter((server) => matchesNeedle(server.name, server.description, mcpNeedle));
+  const visibleUserSkills = userSkills.filter((skill) => matchesNeedle(skill.name, skill.description, skillNeedle));
+  return <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
     <Button variant="ghost" className="self-start" disabled={busy} onClick={onBack}><ArrowLeft size={14} />返回 Agents</Button>
-    <div><h2 className="m-0 text-lg font-normal">{selected ? `编辑 ${selected.name}` : "创建自定义 Agent"}</h2><p className="mb-0 mt-1 text-sm text-subtext">自定义 Agent 可与内置专家混合编排。保存即更新现有 Agent，只保留最新内容。</p></div>
-    <label className="flex flex-col gap-1.5 text-sm">名称<Input value={typed ? typed.name : form.name} maxLength={120} placeholder="例如：论文统计审查员" onChange={(event) => edit("name", event.target.value)} /></label>
-    <label className="flex flex-col gap-1.5 text-sm">能力说明<Input value={typed ? typed.description : form.description} maxLength={2048} placeholder="用于识别该 Agent 的职责和适用范围" onChange={(event) => edit("description", event.target.value)} /></label>
-    <label className="flex flex-col gap-1.5 text-sm">角色提示词<textarea className="min-h-64 resize-y rounded-md border border-border bg-background p-3 text-sm text-text outline-none focus:border-text" value={typed ? typed.prompt : form.prompt} maxLength={24000} placeholder="说明这个专家的职责、怎么使用证据、要输出什么、不能做什么" onChange={(event) => edit("prompt", event.target.value)} /></label>
-    <fieldset className="m-0 min-w-0 border-0 p-0 flex flex-col gap-1.5 text-sm">
-      <legend className="p-0">MCP 服务<span className="ms-2 text-xs font-normal text-subtext">该专家工作时可以调用这些服务</span></legend>
-      {mcpServers.length === 0 ? <p className="m-0 text-subtext">还没有登记 MCP 服务；可先到 MCP 页添加，或在对话里让 AI 提议。</p> : <div className="flex flex-col gap-1.5">
-        {mcpServers.map((server) => <label key={server.id} className="flex items-start gap-2">
-          <input type="checkbox" className="mt-1" checked={form.mcpServers.includes(server.id)} onChange={(event) => onFormChange({ ...form, mcpServers: event.target.checked ? [...form.mcpServers, server.id] : form.mcpServers.filter((id) => id !== server.id) })} />
-          <span className="min-w-0"><span className="text-text">{server.name}</span>{server.description && <span className="ms-2 text-xs text-subtext">{server.description}</span>}</span>
-        </label>)}
-      </div>}
-    </fieldset>
-    <fieldset className="m-0 min-w-0 border-0 p-0 flex flex-col gap-1.5 text-sm">
-      <legend className="p-0">使用的技能<span className="ms-2 text-xs font-normal text-subtext">该专家工作时自动携带这些技能；未勾选的技能不生效</span></legend>
-      {userSkills.length === 0 ? <p className="m-0 text-subtext">还没有上传技能；可先到 Skills 页上传，或在对话里让 AI 登记。</p> : <div className="flex flex-col gap-1.5">
-        {userSkills.map((skill) => <label key={skill.name} className="flex items-start gap-2">
-          <input type="checkbox" className="mt-1" checked={form.userSkills.includes(skill.name)} onChange={(event) => onFormChange({ ...form, userSkills: event.target.checked ? [...form.userSkills, skill.name] : form.userSkills.filter((name) => name !== skill.name) })} />
-          <span className="min-w-0"><span className="text-text">{skill.name}</span>{skill.description && <span className="ms-2 text-xs text-subtext">{skill.description}</span>}</span>
-        </label>)}
-      </div>}
-    </fieldset>
-    <div className="flex items-center justify-between gap-3">
-      <div>{selected && !selected.builtIn && <Button variant="danger" disabled={busy} onClick={onDelete}><Trash2 size={14} />删除</Button>}</div>
-      <Button variant="primary" disabled={busy || !form.name.trim() || !form.prompt.trim()} onClick={onSave}>{selected ? "保存" : "创建 Agent"}</Button>
+    <div>
+      <h2 className="m-0 text-lg font-normal">{selected ? `编辑 ${selected.name}` : "创建自定义 Agent"}</h2>
     </div>
+    <div className="flex min-w-0 flex-col gap-6">
+      <FormSection title="基本信息">
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-baseline justify-between gap-2 text-sm">
+              <label htmlFor={`${fieldId}-name`} className="text-text">名称</label>
+              <span className="text-xs tabular-nums text-muted">{nameValue.length}/120</span>
+            </div>
+            <Input id={`${fieldId}-name`} value={nameValue} maxLength={120} placeholder="例如：论文统计审查员" onChange={(event) => edit("name", event.target.value)} />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-baseline justify-between gap-2 text-sm">
+              <label htmlFor={`${fieldId}-description`} className="text-text">能力说明</label>
+              <span className="text-xs tabular-nums text-muted">{descriptionValue.length}/2048</span>
+            </div>
+            <Input id={`${fieldId}-description`} value={descriptionValue} maxLength={2048} placeholder="用于识别该 Agent 的职责和适用范围" onChange={(event) => edit("description", event.target.value)} />
+          </div>
+        </FormSection>
+        <FormSection title="角色提示词" count={`${promptValue.length}/24000`}>
+          <label htmlFor={`${fieldId}-prompt`} className="sr-only">角色提示词</label>
+          <textarea id={`${fieldId}-prompt`} className="min-h-64 resize-y rounded-md border border-border bg-background p-3 text-sm leading-relaxed text-text outline-none focus:border-text" value={promptValue} maxLength={24000} placeholder="说明这个专家的职责、怎么使用证据、要输出什么、不能做什么" onChange={(event) => edit("prompt", event.target.value)} />
+        </FormSection>
+        <FormSection title="MCP 服务" hint="该专家工作时可以调用这些服务" count={mcpServers.length > 0 ? `已选 ${form.mcpServers.length}/${mcpServers.length}` : undefined}>
+          {mcpServers.length === 0
+            ? <EmptyHint>还没有登记 MCP 服务；可先到 MCP 页添加，或在对话里让 AI 提议。</EmptyHint>
+            : <>
+              {mcpServers.length > 4 && <FilterInput value={mcpQuery} onChange={setMcpQuery} placeholder="搜索服务名称或说明" label="搜索 MCP 服务" />}
+              {visibleMcpServers.length === 0
+                ? <EmptyHint>没有匹配「{mcpQuery.trim()}」的 MCP 服务。</EmptyHint>
+                : <div className="grid gap-2 sm:grid-cols-2">
+                  {visibleMcpServers.map((server) => <ToggleCard
+                    key={server.id}
+                    checked={form.mcpServers.includes(server.id)}
+                    title={server.name}
+                    description={server.description}
+                    onChange={(checked) => onFormChange({ ...form, mcpServers: checked ? [...form.mcpServers, server.id] : form.mcpServers.filter((id) => id !== server.id) })}
+                  />)}
+                </div>}
+            </>}
+        </FormSection>
+        <FormSection title="使用的技能" hint="未勾选的技能不生效" count={userSkills.length > 0 ? `已选 ${form.userSkills.length}/${userSkills.length}` : undefined}>
+          {userSkills.length === 0
+            ? <EmptyHint>还没有上传技能；可先到 Skills 页上传，或在对话里让 AI 登记。</EmptyHint>
+            : <>
+              {userSkills.length > 4 && <FilterInput value={skillQuery} onChange={setSkillQuery} placeholder="搜索技能名称或说明" label="搜索技能" />}
+              {visibleUserSkills.length === 0
+                ? <EmptyHint>没有匹配「{skillQuery.trim()}」的技能。</EmptyHint>
+                : <div className="grid gap-2 sm:grid-cols-2">
+                  {visibleUserSkills.map((skill) => <ToggleCard
+                    key={skill.name}
+                    checked={form.userSkills.includes(skill.name)}
+                    title={skill.name}
+                    description={skill.description}
+                    clamp
+                    onChange={(checked) => onFormChange({ ...form, userSkills: checked ? [...form.userSkills, skill.name] : form.userSkills.filter((name) => name !== skill.name) })}
+                  />)}
+                </div>}
+            </>}
+        </FormSection>
+        <div className="flex items-center justify-between gap-3">
+          <div>{selected && !selected.builtIn && <Button variant="danger" disabled={busy} onClick={onDelete}><Trash2 size={14} />删除</Button>}</div>
+          <Button variant="primary" disabled={busy || !form.name.trim() || !form.prompt.trim()} onClick={onSave}>{selected ? "保存" : "创建 Agent"}</Button>
+        </div>
+      </div>
   </div>;
 }
 
