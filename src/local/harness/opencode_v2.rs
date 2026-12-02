@@ -1436,8 +1436,43 @@ pub(super) async fn detect(
     info
 }
 
+const PROVIDER_ACTIVATION_GRACE: Duration = Duration::from_secs(8);
+
+fn expected_configured_providers(config: &Value) -> Vec<String> {
+    let Some(providers) = config.get("provider").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    providers
+        .iter()
+        .filter(|(id, entry)| {
+            provider_enabled(config, id)
+                && entry
+                    .get("whitelist")
+                    .and_then(Value::as_array)
+                    .is_none_or(|items| !items.is_empty())
+        })
+        .map(|(id, _)| id.clone())
+        .collect()
+}
+
+fn all_expected_providers_present(models: &Value, expected_providers: &[String]) -> bool {
+    if expected_providers.is_empty() {
+        return true;
+    }
+    let Some(items) = models["data"].as_array() else {
+        return false;
+    };
+    expected_providers.iter().all(|expected| {
+        items
+            .iter()
+            .any(|model| model["providerID"].as_str() == Some(expected.as_str()))
+    })
+}
+
 async fn discover_models(endpoint: &AgentEndpoint) -> Result<(Value, Value)> {
-    discover_models_with_timeout(endpoint, Duration::from_secs(30)).await
+    let (config, _) = snapshot_config();
+    let expected = expected_configured_providers(&config);
+    discover_models_for_providers_with_timeout(endpoint, &expected, Duration::from_secs(30)).await
 }
 
 async fn catalog_get(endpoint: &AgentEndpoint, path: &str) -> Result<Option<Value>> {
@@ -1469,12 +1504,22 @@ async fn catalog_get(endpoint: &AgentEndpoint, path: &str) -> Result<Option<Valu
     Ok(Some(body))
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 async fn discover_models_with_timeout(
     endpoint: &AgentEndpoint,
     timeout: Duration,
 ) -> Result<(Value, Value)> {
+    discover_models_for_providers_with_timeout(endpoint, &[], timeout).await
+}
+
+async fn discover_models_for_providers_with_timeout(
+    endpoint: &AgentEndpoint,
+    expected_providers: &[String],
+    timeout: Duration,
+) -> Result<(Value, Value)> {
     let mut catalog = None;
     let mut plugins_pending = false;
+    let mut first_non_empty: Option<tokio::time::Instant> = None;
     let result = tokio::time::timeout(timeout, async {
         if endpoint.legacy_v2_api {
             post(endpoint, "/api/plugin/await-activation", &json!({})).await?;
@@ -1486,11 +1531,18 @@ async fn discover_models_with_timeout(
                 let integrations = catalog_get(endpoint, "/api/integration").await?;
                 plugins_pending = integrations.is_none();
                 if let Some(integrations) = integrations {
-                    let ready = models["data"]
+                    let has_models = models["data"]
                         .as_array()
                         .is_some_and(|models| !models.is_empty());
+                    let all_expected =
+                        has_models && all_expected_providers_present(&models, expected_providers);
+                    let grace_elapsed = has_models
+                        && first_non_empty
+                            .get_or_insert_with(tokio::time::Instant::now)
+                            .elapsed()
+                            >= PROVIDER_ACTIVATION_GRACE;
                     catalog = Some((models, integrations));
-                    if endpoint.legacy_v2_api || ready {
+                    if endpoint.legacy_v2_api || all_expected || grace_elapsed {
                         return Ok::<_, anyhow::Error>(());
                     }
                 }
@@ -2339,6 +2391,77 @@ mod tests {
             assert_eq!(integrations["data"][0]["id"], "complete");
             assert!(polls.load(Ordering::SeqCst) >= 2);
         }
+    }
+
+    #[tokio::test]
+    async fn discovery_waits_for_expected_configured_providers_after_builtin_models_arrive() {
+        use axum::{routing::get, Json, Router};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let polls = Arc::new(AtomicUsize::new(0));
+        let count = polls.clone();
+        let app = Router::new()
+            .route(
+                "/api/model",
+                get(move || {
+                    let count = count.clone();
+                    async move {
+                        let poll = count.fetch_add(1, Ordering::SeqCst);
+                        let data = if poll < 2 {
+                            json!([{"id": "hy4-flash-free", "providerID": "opencode", "enabled": true}])
+                        } else {
+                            json!([
+                                {"id": "hy4-flash-free", "providerID": "opencode", "enabled": true},
+                                {"id": "kimi-k3", "providerID": "moonshotai-cn", "enabled": true},
+                                {"id": "jt236b", "providerID": "jt236b", "enabled": true}
+                            ])
+                        };
+                        Json(json!({ "data": data }))
+                    }
+                }),
+            )
+            .route(
+                "/api/integration",
+                get(|| async { Json(json!({ "data": [] })) }),
+            );
+        let (endpoint, server) = catalog_server(app, false).await;
+        let expected = vec![
+            "opencode".to_string(),
+            "moonshotai-cn".to_string(),
+            "jt236b".to_string(),
+        ];
+        let (models, _) = discover_models_for_providers_with_timeout(
+            &endpoint,
+            &expected,
+            Duration::from_secs(3),
+        )
+        .await
+        .unwrap();
+        server.abort();
+        let providers: Vec<_> = models["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|m| m["providerID"].as_str())
+            .collect();
+        assert_eq!(providers, vec!["opencode", "moonshotai-cn", "jt236b"]);
+        assert!(polls.load(Ordering::SeqCst) >= 3);
+
+        let config = json!({
+            "enabled_providers": ["moonshotai-cn", "jt236b", "opencode"],
+            "disabled_providers": ["disabled-one"],
+            "provider": {
+                "moonshotai-cn": { "whitelist": ["kimi-k3"] },
+                "jt236b": { "whitelist": ["jt236b"] },
+                "opencode": { "whitelist": ["hy4-flash-free"] },
+                "empty-whitelist": { "whitelist": [] },
+                "disabled-one": { "whitelist": ["m1"] }
+            }
+        });
+        let mut parsed = expected_configured_providers(&config);
+        parsed.sort();
+        assert_eq!(parsed, vec!["jt236b", "moonshotai-cn", "opencode"]);
     }
 
     #[tokio::test]
