@@ -6,10 +6,10 @@
 // bioRxiv) stay visible in dark mode and every source reads uniformly. PubMed's
 // is a placeholder mark until the official one is added.
 
-import alphaxivSvg from "../assets/lit-sources/alphaxiv.svg?raw";
-import biorxivSvg from "../assets/lit-sources/biorxiv.svg?raw";
-import openalexSvg from "../assets/lit-sources/openalex.svg?raw";
-import pubmedSvg from "../assets/lit-sources/pubmed.svg?raw";
+import alphaxivSvg from "../assets/lit-sources/alphaxiv.svg";
+import biorxivSvg from "../assets/lit-sources/biorxiv.svg";
+import openalexSvg from "../assets/lit-sources/openalex.svg";
+import pubmedSvg from "../assets/lit-sources/pubmed.svg";
 import type { LitSource } from "../orxCommand";
 export { parseOrxLit, type LitSource, type OrxLitCall } from "../orxCommand";
 
@@ -42,12 +42,12 @@ export function LitSourceLogo({
 }) {
   return (
     <span
-      className={`lit-logo flex-none inline-flex items-center justify-center p-[1.5px] box-border bg-white rounded-[3px] shadow-logo [&_svg]:w-full [&_svg]:h-full [&_svg]:block ${className}`}
+      className={`lit-logo flex-none inline-flex items-center justify-center p-[1.5px] box-border bg-white rounded-[3px] shadow-logo [&_img]:w-full [&_img]:h-full [&_img]:block ${className}`}
       style={{ width: size, height: size }}
       {...(decorative ? { "aria-hidden": true } : { role: "img", "aria-label": LIT_SOURCE_NAME[source] })}
-      // Static, build-inlined brand SVGs — not user input.
-      dangerouslySetInnerHTML={{ __html: LIT_SOURCE_SVG[source] }}
-   />
+    >
+      <img src={LIT_SOURCE_SVG[source]} alt="" aria-hidden="true" className="w-full h-full block" />
+    </span>
   );
 }
 

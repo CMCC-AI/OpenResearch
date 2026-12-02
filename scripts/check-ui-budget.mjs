@@ -24,9 +24,19 @@ if (appChunk) {
   }
   appReport = { chunk: `assets/${appChunk}`, bytes: (await stat(appPath)).size, gzipBytes: appCompressed };
 }
+let imageBytes = 0;
+for (const name of assetFiles) {
+  if (/\.(png|webp|jpe?g|svg)$/i.test(name)) {
+    imageBytes += (await stat(resolve(root, "ui/dist/assets", name))).size;
+  }
+}
+if (imageBytes > 4_300_000) {
+  throw Error(`UI image asset budget exceeded: ${imageBytes} bytes`);
+}
 console.log(JSON.stringify({
   entry,
   bytes: (await stat(resolve(root, "ui/dist", entry))).size,
   gzipBytes: compressed,
   app: appReport,
+  imageBytes,
 }));

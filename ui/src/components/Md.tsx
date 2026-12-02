@@ -9,7 +9,7 @@ import { useLocale } from "../locale";
 // logs — so the agent can cite the code and the run behind a claim.
 
 import { Check, Copy, FileCode, ScrollText, X, Download, Minus, Plus } from "lucide-react";
-import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type ImgHTMLAttributes, type ReactNode } from "react";
+import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type ComponentType, type ImgHTMLAttributes, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Markdown as StreamingMarkdown } from "@clo/react-markdown";
 import rehypeKatex from "rehype-katex";
@@ -376,8 +376,21 @@ function isFileHref(href: string): boolean {
  * highlighted CodeBlocks with a copy button; inline code stays a plain
  * <code> chip. The <pre> wrapper is handled inside CodeBlock, so
  * react-markdown's is unwrapped. Reused by the Artifacts markdown renderer. */
-export const mdCodeComponents: Record<string, (props: any) => ReactNode> = {
-  code: ({ node: _node, className, children, ...rest }: any) => {
+type MdCodeProps = ComponentPropsWithoutRef<"code"> & { node?: unknown };
+type MdPreProps = ComponentPropsWithoutRef<"pre"> & { node?: unknown };
+type MdImgProps = ComponentPropsWithoutRef<"img"> & { node?: unknown };
+type MdAnchorProps = ComponentPropsWithoutRef<"a"> & {
+  node?: unknown;
+  "data-figure-src"?: string;
+  "data-cited-href"?: string;
+};
+type MdTableCellProps = ComponentPropsWithoutRef<"th"> & { node?: unknown };
+type MdTableDataProps = ComponentPropsWithoutRef<"td"> & { node?: unknown };
+type MdChildrenProps = { children?: ReactNode };
+type MdComponentMap = ComponentPropsWithoutRef<typeof StreamingMarkdown>["components"];
+
+export const mdCodeComponents: NonNullable<MdComponentMap> = {
+  code: (({ node: _node, className, children, ...rest }: MdCodeProps) => {
     const cls: string = className ?? "";
     const match = /language-(\w+)/.exec(cls);
     const raw = String(children ?? "").replace(/\n$/, "");
@@ -391,20 +404,20 @@ export const mdCodeComponents: Record<string, (props: any) => ReactNode> = {
     }
     const lang = match ? resolveSyntaxLanguage(match[1]) : null;
     return <CodeBlock code={raw} lang={lang} />;
-  },
-  pre: ({ children }: any) => <>{children}</>,
+  }) as ComponentType<Record<string, unknown>>,
+  pre: (({ children }: MdPreProps) => <>{children}</>) as ComponentType<Record<string, unknown>>,
 };
 
 function PaperFigure({ children }: { children: ReactNode }) {
   return <figure className="my-6 mx-auto max-w-full text-left [&_img]:mx-auto [&_img]:my-0 [&_img]:w-auto [&_img]:h-auto [&_img]:max-h-[min(480px,60vh)] [&_img]:object-contain [&_img]:border-0 [&_img]:rounded-none">{children}</figure>;
 }
 
-const stableComponents: Record<string, (props: any) => ReactNode> = {
-  "image-carousel": ({ children }) => <ImageCarousel>{children}</ImageCarousel>,
-  figure: ({ children }) => <PaperFigure>{children}</PaperFigure>,
-  figcaption: ({ children }) => <figcaption className="mt-3 text-sm italic leading-relaxed text-text">{children}</figcaption>,
-  th: ({ node: _node, ...rest }) => <th dir="auto" {...rest} />,
-  td: ({ node: _node, ...rest }) => <td dir="auto" {...rest} />,
+const stableComponents: NonNullable<MdComponentMap> = {
+  "image-carousel": (({ children }: MdChildrenProps) => <ImageCarousel>{children}</ImageCarousel>) as ComponentType<Record<string, unknown>>,
+  figure: (({ children }: MdChildrenProps) => <PaperFigure>{children}</PaperFigure>) as ComponentType<Record<string, unknown>>,
+  figcaption: (({ children }: MdChildrenProps) => <figcaption className="mt-3 text-sm italic leading-relaxed text-text">{children}</figcaption>) as ComponentType<Record<string, unknown>>,
+  th: (({ node: _node, ...rest }: MdTableCellProps) => <th dir="auto" {...rest} />) as ComponentType<Record<string, unknown>>,
+  td: (({ node: _node, ...rest }: MdTableDataProps) => <td dir="auto" {...rest} />) as ComponentType<Record<string, unknown>>,
 };
 
 /** Memoized: markdown + KaTeX parsing is the expensive part of a chat render,
@@ -441,7 +454,7 @@ export const Md = memo(function Md({
   const chatImageSrc = useContext(ImageResolverContext);
   const imageSrc = resolveImageSrc ?? chatImageSrc;
   // Callers pass fresh callbacks; a new `img` type would remount every image.
-  const img = useMemo(() => function MarkdownImg({ node: _node, src, alt, className, ...rest }: any) {
+  const img = useMemo(() => function MarkdownImg({ node: _node, src, alt, className, ...rest }: MdImgProps) {
     const sources = useMemo(() => typeof src === "string" && src ? imageSrc?.(src) ?? [{ url: src, resolveAsset: () => null }] : [], [src, imageSrc]);
     if (inert) return <span className="text-sm text-subtext">{alt || src}</span>;
     if (!src || typeof src !== "string") return null;
@@ -462,16 +475,16 @@ export const Md = memo(function Md({
      />
     );
   }, [imageSrc, inert]);
-  const components: Record<string, (props: any) => ReactNode> = useMemo(() => ({
-    "file-mention": (props) => {
-      const cited = splitLineSuffix(props.path);
+  const components: NonNullable<MdComponentMap> = useMemo(() => ({
+    "file-mention": ((props: { path?: string; lines?: string; exp?: string }) => {
+      const cited = splitLineSuffix(props.path ?? "");
       const line = (props.lines && firstCitedLine(props.lines)) || cited.line;
       return <FileChip path={cited.path} line={line} exp={props.exp} onOpenFile={inert ? undefined : onOpenFile} />;
-    },
-    "run-mention": (props) => (
-      <RunChip id={props.id} label={props.label} onOpenRun={inert ? undefined : onOpenRun} />
-    ),
-    a: ({ node: _node, href, children, "data-figure-src": figureSrc, "data-cited-href": citedHref, ...rest }) => {
+    }) as ComponentType<Record<string, unknown>>,
+    "run-mention": ((props: { id?: string; label?: string }) => (
+      <RunChip id={props.id ?? ""} label={props.label} onOpenRun={inert ? undefined : onOpenRun} />
+    )) as ComponentType<Record<string, unknown>>,
+    a: (({ node: _node, href, children, "data-figure-src": figureSrc, "data-cited-href": citedHref, ...rest }: MdAnchorProps) => {
       if (inert) return <span>{children}</span>;
       const figure = typeof figureSrc === "string" ? chatImageTarget(figureSrc) : null;
       if (figure && onOpenFile) {
@@ -495,9 +508,9 @@ export const Md = memo(function Md({
           {children}
         </a>
       );
-    },
+    }) as ComponentType<Record<string, unknown>>,
     ...stableComponents,
-    img,
+    img: img as ComponentType<Record<string, unknown>>,
     ...mdCodeComponents,
   }), [onOpenFile, onOpenRun, resolveFilePath, img, inert]);
 
