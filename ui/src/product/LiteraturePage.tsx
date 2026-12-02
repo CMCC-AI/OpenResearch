@@ -172,11 +172,11 @@ export function LiteraturePage() {
 
   return (
     <PlatformFrame title="论文精读">
-      <main ref={mainRef} className="min-h-0 flex-1 overflow-y-auto px-7 py-8 [@media((max-width:_960px))]:px-5 max-sm:px-4">
+      <main ref={mainRef} className="min-h-0 flex-1 overflow-y-auto px-7 py-10 [@media((max-width:_960px))]:px-5 max-sm:px-4">
         <div className="mx-auto max-w-240">
           <header className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-2.5">
-              <h1 className="m-0 text-2xl font-semibold tracking-tight text-text">论文精读</h1>
+              <h1 className="product-page-title m-0">论文精读</h1>
               <span
                 title={!connected && (status.isLoading || feed.isLoading) ? "正在检测连接" : connected ? "服务已连接" : "服务未连接"}
                 aria-label={!connected && (status.isLoading || feed.isLoading) ? "正在检测连接" : connected ? "服务已连接" : "服务未连接"}

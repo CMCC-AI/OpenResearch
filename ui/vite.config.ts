@@ -13,6 +13,40 @@ const backend = process.env.ORX_BACKEND ?? "http://127.0.0.1:4791";
 const platformProxy = process.env.ORX_PLATFORM_PROXY === "1";
 const backendOrigin = new URL(backend).origin;
 
+function platformRuntimeRewrite(): Plugin {
+  return {
+    name: "platform-runtime-rewrite",
+    configureServer(server) {
+      if (!platformProxy) return;
+      server.middlewares.use("/_orx/runtime", async (req, res, next) => {
+        if (req.method !== "GET") return next();
+        try {
+          const upstream = await fetch(`${backendOrigin}/_orx/runtime`, {
+            headers: {
+              ...(req.headers.cookie ? { cookie: req.headers.cookie } : {}),
+              host: new URL(backendOrigin).host,
+            },
+          });
+          const body = await upstream.text();
+          res.statusCode = upstream.status;
+          res.setHeader("Content-Type", upstream.headers.get("content-type") ?? "application/json");
+          try {
+            const parsed = JSON.parse(body) as { accountUrl?: string };
+            if (parsed.accountUrl === backendOrigin && req.headers.host) {
+              parsed.accountUrl = `http://${req.headers.host}`;
+            }
+            res.end(JSON.stringify(parsed));
+          } catch {
+            res.end(body);
+          }
+        } catch (err) {
+          next(err);
+        }
+      });
+    },
+  };
+}
+
 function proxyOptions(ws = false) {
   if (!platformProxy) {
     return ws ? { target: backend, ws: true } : { target: backend };
@@ -72,6 +106,7 @@ function pdfjsAssets(): Plugin {
 export default defineConfig({
   base: "./",
   plugins: [
+    platformRuntimeRewrite(),
     pdfjsAssets(),
     tanstackRouter({ target: "react", autoCodeSplitting: true }),
     paraglideVitePlugin({
