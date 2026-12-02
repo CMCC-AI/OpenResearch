@@ -2,7 +2,6 @@ import { appBasePath } from "../appBasePath";
 import { useOptionalAuthSession } from "../product/AuthSession";
 import { pendingJournal, pendingOwner, pendingScope, pendingKey, rescopePendingSignature, recoveredSettings, PendingConflictError, beginPendingFlight, hasPendingFlight, subscribePendingFlights, samePendingComposer, type PendingSubmission } from "../pendingSubmissions";
 import { reconcileSubmission } from "../chatSubmission";
-import { MaterialChip } from "./MaterialChip";
 import { isChatLayoutPending } from "../chatLayout";
 import { ChatLoadingShell } from "./ChatLoadingShell";
 import { pendingMaterials, droppedMaterials, prepareMaterialAttachments, validateMaterialFiles } from "../materialUploads";
@@ -66,14 +65,8 @@ import { autoDir, ltr } from "../i18n";
 import { useLocale } from "../locale";
 import {
   ArrowDown,
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  CircleHelp,
-  CircleX,
   Clock,
   CornerDownLeft,
-  Copy,
   FileText,
   FlaskConical,
   FolderPlus,
@@ -86,7 +79,6 @@ import {
   PanelLeft,
   FileUp,
   FolderUp,
-  Pencil,
   Square,
   SquareTerminal,
   ToggleRight,
@@ -96,10 +88,8 @@ import {
   X,
 } from "lucide-react";
 import {
-  createContext,
   memo,
   useCallback,
-  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -111,7 +101,6 @@ import {
 import {
   type SidebarChatCursor,
   cancelQueuedMessage,
-  chatAttachmentUrl,
   createChatSession,
   openSideChat,
   getChatSession,
@@ -127,7 +116,6 @@ import {
   QUICK_CHAT_PROJECT_NAME,
   isQuickChatProject,
   forkChatTurn,
-  fmtNumber,
   harnessModelLabel,
   interruptChat,
   reasoningFor,
@@ -140,7 +128,6 @@ import {
   selectChatBranch,
   compactChatSession,
   runShellCommand,
-  fmtDuration,
   sendChatMessage,
   getChatSubmission,
   HttpResponseError,
@@ -153,8 +140,6 @@ import {
   type FirstActionSurface,
   type ChatImageAttachment,
   type ChatMessage,
-  type ChatPart,
-  type ChatPrompt,
   type Autonomy,
   type ChatSession,
   type Harness,
@@ -167,29 +152,20 @@ import {
 import { getLocale } from "../paraglide/runtime.js";
 import { activePath, forkPositions } from "../transcriptTree";
 import {
-  splitTurnParts,
-  shellExchangePart,
   pendingPlanForTurn,
-  isUsageLimitPart,
   unreadAfterBusyChange,
   isTurnStatusPart,
-  withoutDuplicateTurnError,
-  partIsVisible,
   pendingQuestionId,
   promptPartsById,
-  partsTailToolId,
-  runningTailToolId,
   streamTailIsText,
   streamTailTool,
   lastResponseText,
-  responseText,
   transcriptFileName,
   transcriptMarkdown,
 } from "../chatRendering";
 import { onChatEvent } from "../events";
 import {
   queuedRetryLabel,
-  recoveryAction as parseRecoveryAction,
   recoveryTurnOptions,
 } from "../chatRecovery";
 import {
@@ -201,13 +177,13 @@ import {
   type ComposerAttachment,
 } from "../composerStash";
 import { LitSourcesList } from "./LitSourcesPicker";
-import { ChatImageScope, Md } from "./Md";
+import { ChatImageScope } from "./Md";
 import { PlanStrip } from "./PlanStrip";
 import { harnessSetupPath } from "../harnessSetupPath";
 import type { SettingsTab } from "./SettingsPage";
 import { SkillMenu } from "./SkillMenu";
 import { FileMentionMenu } from "./FileMentionMenu";
-import { ComposerSkillChips, MessageWithChips, skillMarginSpaces } from "./SkillChips";
+import { ComposerSkillChips, skillMarginSpaces } from "./SkillChips";
 import { WorkspaceConnection } from "./WorkspaceConnection";
 import {
   defaultSelection,
@@ -236,12 +212,11 @@ import {
 import { ResumeDialog } from "./ResumeDialog";
 import { bashCommand, withoutBashPrefix } from "../bashCommand";
 import { loadReadDemoSessions, markDemoSessionRead } from "../demoSessionState";
-import { tabOpenGestureHandlers, type TabOpenIntent } from "../tabPreview";
+import { type TabOpenIntent } from "../tabPreview";
 import { Button, dismissAlert, IconButton, LoadingRow, showAlert, Spinner, Tooltip } from "./ui";
 import { PaperTitle } from "./PaperTitle";
 
 import {
-  AnnotationsPopover,
   CHAT_ANNOTATION_HIGHLIGHT_NAME,
   ComposerAnnotations,
   SIDE_CHAT_ANNOTATION_HIGHLIGHT_NAME,
@@ -250,58 +225,30 @@ import {
   type SelectionAction,
 } from "./chat/annotations";
 import {
-  cleanToolError,
-  inputString,
-  toolActivity,
   type OpenSubagent,
   type OpenTranscriptFile,
   type OpenTranscriptTarget,
 } from "./chat/toolActivity";
 import {
-  activityInProgress,
-  permissionActivityLabel,
-  TOOL_OUTPUT_CLASS_NAME,
-  TOOL_LINE_CLASS_NAME,
-  ToolActivityIcon,
-  ToolGroup,
-  TurnStatusRow,
-  useDelayedToolShimmer,
-} from "./chat/ToolViews";
+  copyToClipboard,
+  downloadMarkdown,
+  firstPendingPermission,
+  Message,
+  messageHasVisibleContent,
+  renderParts,
+  startsTurn,
+  useTranscriptAnnouncement,
+} from "./chat/MessageParts";
+import { DockedPromptsContext, PromptCard } from "./chat/PromptCard";
 
-const PROMPT_COLLAPSED_CLASS_NAME = [
-  "prompt-collapsed text-muted text-base font-[375] my-3.5 mx-0 [&_summary]:flex",
-  "[&_summary]:items-center [&_summary]:gap-2 [&_summary]:cursor-pointer",
-  "[&_summary]:list-none [&_summary]:select-none [&_summary::-webkit-details-marker]:hidden",
-  "[&_summary::after]:content-['›'] [&_summary::after]:text-muted",
-  "[&_summary::after]:transition-transform [&_summary::after]:duration-80 [&_summary::after]:ease-standard [&[open]_summary::after]:rotate-90",
-].join(" ");
-
-const PROMPT_COLLAPSED_BODY_CLASS_NAME = [
-  "prompt-collapsed-body mt-1.5 ps-3 border-s-2 border-s-border",
-  "text-sm text-subtext",
-].join(" ");
-
-const PLAN_RESOLVED_CLASS_NAME = [
-  "prompt-collapsed plan-resolved text-subtext my-3.5 mx-0",
-  "[&_summary]:flex [&_summary]:items-center [&_summary]:gap-2 [&_summary]:w-fit [&_summary]:max-w-full",
-  "[&_summary]:py-[3px] [&_summary]:px-1 [&_summary]:cursor-pointer [&_summary]:rounded-sm",
-  "[&_summary]:list-none [&_summary]:select-none [&_summary:hover]:bg-surface",
-  "[&_summary::-webkit-details-marker]:hidden",
-  "[&_summary_.plan-chevron]:transition-transform [&_summary_.plan-chevron]:duration-120",
-  "[&_summary_.plan-chevron]:ease-standard [&[open]_summary_.plan-chevron]:rotate-90",
-].join(" ");
-
-const PROMPT_HEAD_CLASS_NAME = [
-  "prompt-head text-sm font-medium text-text",
-  "[&_code]:font-mono [&_code]:text-sm [&_code]:text-text",
-].join(" ");
-
-const PROMPT_ACTIONS_CLASS_NAME = "prompt-actions flex flex-wrap gap-2";
-
-/** Unresolved prompt parts whose actions a card docked above the composer
- * owns, by part id. The transcript copy then steps down to a one-line marker,
- * the way an inline plan card defers to the plan strip. */
-export const DockedPromptsContext = createContext<ReadonlySet<string>>(new Set());
+export { DockedPromptsContext, PromptCard } from "./chat/PromptCard";
+export {
+  findPartById,
+  Message,
+  spawnRowTitle,
+  startsTurn,
+  SubagentTranscript,
+} from "./chat/MessageParts";
 
 // --- chat state --------------------------------------------------------------
 
@@ -309,1190 +256,12 @@ const NO_MESSAGES: ChatMessage[] = [];
 const EMPTY_SESSIONS: ChatSession[] = [];
 const EMPTY_RECOVERY_OVERRIDES = {};
 
-// --- rendering ---------------------------------------------------------------
-
-/** Interactive card for a plan / permission / question prompt. Approving (or
- * answering) resumes the session. Once resolved, cards mirror Claude Code:
- * a permission leaves no trace, a plan collapses to an expandable
- * "Proposed plan" row, a question collapses to a compact record of the
- * chosen answer — all inline at the card's chronological position. */
-export function PromptCard({
-  part,
-  onRespond,
-  onOpenFile,
-  onOpenPlan,
-  docked = false,
-}: {
-  part: ChatPart;
-  onRespond?: (answer: PromptAnswer) => void;
-  onOpenFile?: OpenTranscriptFile;
-  onOpenPlan?: (plan: string, promptId: string, intent: TabOpenIntent) => void;
-  /** The copy docked above the composer: keeps the full card, while the
-   * transcript's copy of the same part steps down to a marker. */
-  docked?: boolean;
-}) {
-  const p = part.prompt as ChatPrompt;
-  const [picked, setPicked] = useState<string[]>([]);
-  // Read-only host (no onRespond): actions disabled or hidden, card visible.
-  const done = !onRespond;
-  const steppedDown = !docked && useContext(DockedPromptsContext).has(part.id);
-
-  const respond = (answer: Omit<PromptAnswer, "promptId">) =>
-    onRespond?.({ promptId: part.id, ...answer });
-
-  // Resolved rendering, keyed off `resolved` alone (`done` also covers
-  // read-only hosts, where an *unresolved* card must stay visible).
-  if (p.resolved) {
-    if (p.kind === "permission") return null;
-    if (p.kind === "plan") {
-      const outcome = p.approved === true
-        ? { label: m.chat_panel_plan_approved(), icon: Check, iconClass: "text-accent-green" }
-        : p.approved === false && p.note
-          ? { label: m.chat_panel_plan_revision_requested(), icon: Pencil, iconClass: "text-accent-amber" }
-          : p.approved === false
-            ? { label: m.chat_panel_plan_rejected(), icon: X, iconClass: "text-accent-red" }
-            : { label: m.chat_panel_plan_resolved(), icon: FileText, iconClass: "text-muted" };
-      const OutcomeIcon = outcome.icon;
-      return (
-        <details className={PLAN_RESOLVED_CLASS_NAME}>
-          <summary>
-            <span className="plan-resolved-label text-base font-[375] wrap-anywhere">
-              {p.synthesized ? m.chat_plan() : m.chat_proposed_plan()}
-            </span>
-            <OutcomeIcon size={17} strokeWidth={1.8} className={`shrink-0 ${outcome.iconClass}`} />
-            <span className="plan-resolved-label prompt-outcome text-base font-[375] wrap-anywhere">{outcome.label}</span>
-            <ChevronRight size={12} className="plan-chevron shrink-0 text-muted" />
-          </summary>
-          <div className={`${PROMPT_COLLAPSED_BODY_CLASS_NAME} ms-6`}>
-            <Md text={p.plan ?? ""} onOpenFile={onOpenFile} />
-            {p.note && <div className="prompt-collapsed-note mt-1.5 italic">{p.note}</div>}
-          </div>
-        </details>
-      );
-    }
-    // question — one line: header/question + what was chosen (or the typed
-    // custom answer). No echo at all (stale-resolved): neutral "Resolved",
-    // matching the plan row.
-    const skipped = !!p.skipScope && p.approved === false;
-    const chosen = skipped ? m.chat_question_skipped() : (p.answers ?? []).join(", ") || p.note || "";
-    const annotations: ComposerAnnotation[] = (p.annotations ?? []).map((annotation, index) => ({
-      id: `${part.id}-annotation-${index}`,
-      text: annotation.text,
-    }));
-    return (
-      <div className="flex flex-col items-end gap-1.5">
-        {annotations.length > 0 && <AnnotationsPopover annotations={annotations} variant="sent" />}
-        <details className={PROMPT_COLLAPSED_CLASS_NAME}>
-          <summary>
-            <span className="prompt-collapsed-title font-[375] wrap-anywhere">{p.header || p.question || m.chat_question()}</span>
-            <span className={`prompt-outcome font-[375] text-subtext wrap-anywhere [&.approved]:text-accent-green [&.chosen]:text-accent-green [&.approved::before]:content-['✓_'] [&.chosen::before]:content-['✓_'] [&.revised]:text-accent-amber [&.rejected]:text-accent-amber ${skipped ? "rejected" : chosen ? "chosen" : ""}`}>{chosen || m.chat_resolved()}</span>
-          </summary>
-          <div className={PROMPT_COLLAPSED_BODY_CLASS_NAME}>
-            {/* The summary title already shows the question when there's no header. */}
-            {p.header && p.question && <div className="prompt-q text-base font-semibold leading-normal text-text">{p.question}</div>}
-            {(p.options ?? []).length > 0 && (
-              <ul className="prompt-collapsed-options mt-1.5 mx-0 mb-0 ps-4.5 [&_.sel]:text-text [&_.sel]:font-medium">
-                {(p.options ?? []).map((o) => (
-                  <li key={o.label} className={!skipped && p.answers?.includes(o.label) ? "sel" : ""}>
-                    {o.label}
-                  </li>
-                ))}
-              </ul>
-            )}
-            {/* A note-only answer is already the summary outcome — don't echo it twice. */}
-            {!skipped && p.note && p.note !== chosen && <div className="prompt-collapsed-note mt-1.5 italic">{p.note}</div>}
-          </div>
-        </details>
-      </div>
-    );
-  }
-
-  if (p.kind === "plan") {
-    // With a plan-strip host (onOpenPlan), the docked strip owns the approval
-    // actions and the full plan lives in the right pane — the inline card is a
-    // compact, clamped in-transcript record. Without one, it keeps its own
-    // buttons (approving leaves plan mode; resumeMode values are
-    // harness-agnostic permission-mode wire ids).
-    const docked = !!onOpenPlan;
-    return (
-      <div className={`prompt-card my-2 mx-0 py-3 px-3.5 border border-border border-s-[3px] border-s-border rounded-sm bg-accent-blue-subtle flex flex-col gap-[9px] [&.plan]:border-s-accent-blue [&.permission]:border-s-accent-amber [&.question]:border-s-accent-purple [&.readonly]:opacity-60 plan ${done ? "readonly" : ""}`}>
-        <div className="prompt-head text-base font-semibold text-text">
-          {p.synthesized ? m.chat_plan_ready() : m.chat_proposed_plan()}
-        </div>
-        <div className={`prompt-plan text-base leading-[1.6] text-text max-h-85 overflow-y-auto [&.clamped]:max-h-[9.5em] [&.clamped]:overflow-hidden [&.clamped]:relative [&.clamped::after]:content-[''] [&.clamped::after]:absolute [&.clamped::after]:inset-x-0 [&.clamped::after]:bottom-0 [&.clamped::after]:top-auto [&.clamped::after]:h-8.5 [&.clamped::after]:bg-[linear-gradient(to_bottom,_transparent,_var(--accent-blue-subtle))] [&.clamped::after]:pointer-events-none ${docked ? "clamped" : ""}`}>
-          <Md text={p.plan ?? ""} onOpenFile={onOpenFile} />
-        </div>
-        {docked && (
-          <button
-            className="prompt-plan-open self-start border-0 bg-transparent text-accent-blue text-sm p-0 cursor-pointer [&:hover]:underline"
-            {...tabOpenGestureHandlers<HTMLButtonElement>((intent) =>
-              onOpenPlan(p.plan ?? "", part.id, intent),
-            )}
-          >
-            {m.chat_panel_view_full_plan()}
-          </button>
-        )}
-        {/* Strip-less fallback (unreachable in the main app — App always
-            provides onOpenPlan): same action semantics as the strip. */}
-        {!done && !docked && (
-          <div className={PROMPT_ACTIONS_CLASS_NAME}>
-            <Button size="small" variant="primary" onClick={() => respond({ approve: true, resumeMode: "auto" })}>
-              {m.chat_panel_accept_and_auto_mode()}
-            </Button>
-            <Button size="small" onClick={() => respond({ approve: true, resumeMode: "bypassPermissions" })}>
-              {m.chat_panel_accept_and_bypass_all()}
-            </Button>
-            <Button size="small" onClick={() => respond({ approve: false })}>
-              {m.chat_panel_reject()}
-            </Button>
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  // A docked card owns the actions; keep only the card's place in the thread.
-  if (steppedDown) {
-    return (
-      <div className={`prompt-card ${p.kind} my-2 mx-0 py-2 px-3.5 border border-border border-s-[3px] rounded-sm bg-background [&.question]:border-s-accent-purple [&.question]:bg-accent-purple-subtle [&.permission]:border-s-accent-amber flex items-center gap-2`}>
-        <span dir="auto" className="min-w-0 flex-1 truncate text-base font-[375] text-subtext">{p.kind === "permission" ? m.chat_panel_approval_required() : p.header || p.question || m.chat_question()}</span>
-        <span className="shrink-0 text-sm text-subtext">{p.kind === "permission" ? m.chat_panel_confirm_above_composer() : m.chat_panel_answer_above_composer()}</span>
-      </div>
-    );
-  }
-
-  if (p.kind === "permission") {
-    const toolInput = p.toolInput ?? {};
-    const summary =
-      inputString(toolInput, "command", "cmd", "filePath", "file_path", "path") ||
-      "";
-    // Codex approval cards ship a human-readable reason (and fileChange cards
-    // carry nothing else) — show it so the user knows what they're granting.
-    const reason =
-      (typeof p.toolInput?.reason === "string" && p.toolInput.reason) || "";
-    const description = inputString(toolInput, "description") || "";
-    const explanation = reason || description || permissionActivityLabel(p.tool, toolInput);
-    const headingId = `permission-heading-${part.id}`;
-    return (
-      <div
-        className={`prompt-card permission ${docked ? "my-0 max-w-none shadow-plan max-h-[min(24rem,50vh)]" : "my-3 max-w-2xl shadow-hairline"} w-full overflow-hidden rounded-md border border-border bg-background [&.readonly]:opacity-60 ${done ? "readonly" : ""}`}
-        role="group"
-        aria-labelledby={headingId}
-      >
-        <div className="flex items-center gap-2.5 px-3.5 pt-3 pb-0">
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-accent-amber-subtle text-accent-amber">
-            <TriangleAlert size={15} strokeWidth={1.8} aria-hidden="true" />
-          </span>
-          <span id={headingId} className="text-base font-semibold text-text">{m.chat_panel_approval_required()}</span>
-        </div>
-        <div className="flex flex-col gap-3 px-3.5 py-3">
-          <div className="prompt-sub text-base font-normal leading-normal text-text wrap-anywhere">{explanation}</div>
-          {summary && (
-            <code className="prompt-command block max-h-36 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-md border border-border-variant bg-surface px-3 py-2 font-mono text-sm leading-relaxed text-text">
-              {summary}
-            </code>
-          )}
-          {!done && (
-            // No resumeMode: the harness picks the right one for an approval.
-            // Claude resumes under `bypassPermissions` (the only mode that grants a
-            // blocked tool — acceptEdits would re-deny Bash); inline harnesses
-            // (opencode) reply once/reject keyed off `approve`. Deny denies either way.
-            <div className="prompt-actions flex items-center justify-end gap-2 pt-0.5">
-              <Button
-                size="small"
-                variant="ghost"
-                onClick={() => respond({ approve: false })}
-              >
-                {m.chat_panel_deny()}
-              </Button>
-              <Button
-                size="small"
-                variant="primary"
-                onClick={() => respond({ approve: true })}
-              >
-                {m.chat_panel_allow()}
-              </Button>
-            </div>
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  // question
-  const toggle = (label: string) =>
-    setPicked((cur) =>
-      p.multiSelect
-        ? cur.includes(label)
-          ? cur.filter((l) => l !== label)
-          : [...cur, label]
-        : [label],
-    );
-  return (
-    <div className={`prompt-card ${docked ? "my-0 rounded-md shadow-plan max-h-[min(24rem,50vh)] overflow-y-auto" : "my-2 rounded-sm"} mx-0 py-3 px-3.5 border border-border border-s-[3px] border-s-border bg-accent-purple-subtle flex flex-col gap-[9px] [&.plan]:border-s-accent-blue [&.permission]:border-s-accent-amber [&.question]:border-s-accent-purple [&.readonly]:opacity-60 question ${done ? "readonly" : ""}`}>
-      {docked && <div className="flex items-center gap-2">
-        <CircleHelp size={14} className="shrink-0 text-accent-purple" aria-hidden="true" />
-        <span className="text-sm font-semibold text-text">{m.chat_panel_research_lead_awaits()}</span>
-      </div>}
-      {p.header && <div className={PROMPT_HEAD_CLASS_NAME}>{p.header}</div>}
-      {p.question && <div className="prompt-q text-base font-semibold leading-normal text-text">{p.question}</div>}
-      <div className="prompt-options flex flex-col gap-1.5">
-        {(p.options ?? []).map((o) => {
-          const sel = picked.includes(o.label);
-          return (
-            <button
-              key={o.label}
-              className={`prompt-option flex flex-col items-start gap-0.5 w-full py-2 px-[11px] text-start border border-border rounded-sm bg-background text-text cursor-pointer transition-[border-color,background] duration-80 ease-standard [&:hover:not(:disabled)]:border-border-strong [&:hover:not(:disabled)]:bg-surface [&.sel]:border-primary [&.sel]:bg-primary-subtle [&:disabled]:cursor-default ${sel ? "sel" : ""}`}
-              disabled={done}
-              onClick={() => (done ? undefined : p.multiSelect ? toggle(o.label) : respond({ answers: [o.label] }))}
-            >
-              <span className="prompt-option-label block text-sm font-medium">{o.label}</span>
-              {o.description && <span className="prompt-option-desc block text-sm font-normal leading-[1.45] text-subtext">{o.description}</span>}
-            </button>
-          );
-        })}
-      </div>
-      {p.multiSelect && !done && (
-        <div className={PROMPT_ACTIONS_CLASS_NAME}>
-          <Button
-            size="small"
-            variant="primary"
-            disabled={picked.length === 0}
-            onClick={() => respond({ answers: picked })}
-          >
-            {m.chat_panel_submit()}
-          </Button>
-        </div>
-      )}
-      {p.skipScope && !done && (
-        <div className={PROMPT_ACTIONS_CLASS_NAME}>
-          <Button size="small" onClick={() => respond({ approve: false, answers: [] })}>
-            {p.skipScope === "form" ? m.chat_skip_questions() : m.chat_skip_question()}
-          </Button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** Whether a message renders anything once resolved-permission cards vanish —
- * a bridge permission card rides its own message, so resolving it leaves the
- * message empty and it must drop out of the transcript entirely. */
-function messageHasVisibleContent(m: ChatMessage, activePermissionId?: string | null): boolean {
-  if (m.role === "user") return true;
-  return m.parts.some((part) => partIsVisible(part, activePermissionId));
-}
-
-/** Memoized: streaming re-broadcasts the whole updated message up to ~13x/sec, and
- * `upsertMessage` preserves object identity for every untouched message — so
- * only the message actually being streamed re-renders (and re-parses its
- * markdown/KaTeX), not the entire transcript. Callback props must stay
- * referentially stable for this to hold (see the useCallback/useMemo wiring
- * in ChatPanel). `Transcript` below adds a second boundary for the other hot
- * path — composer keystrokes re-render ChatPanel itself, and the transcript
- * memo stops those from touching the rows at all. */
-/** Resolve an `image` (attachment) part into what the transcript renders: a
- * source URL, whether it's a PDF (file chip vs inline image), and a name. */
-function attachmentPartView(p: ChatPart): { src: string; isPdf: boolean; name: string } {
-  const raw = p.text ?? "";
-  const src = raw.startsWith("data:") ? raw : chatAttachmentUrl(raw);
-  // Server file names embed the original after a `__` marker; optimistic parts
-  // carry the real name on the part instead (no server file yet).
-  const derived = raw.startsWith("data:")
-    ? ""
-    : raw.includes("__")
-      ? raw.slice(raw.indexOf("__") + 2)
-      : raw;
-  const name = p.name || derived || "attachment";
-  const isPdf =
-    raw.startsWith("data:application/pdf") || /\.pdf$/i.test(name) || /\.pdf$/i.test(raw);
-  return { src, isPdf, name };
-}
-
-async function copyToClipboard(text: string) {
-  try {
-    if (!navigator.clipboard) throw new Error(m.file_tree_clipboard_unavailable());
-    await navigator.clipboard.writeText(text);
-    showAlert(m.common_copied(), "success");
-  } catch (error) {
-    showAlert(error instanceof Error ? error.message : String(error), "error");
-  }
-}
-
-function downloadMarkdown(fileName: string, markdown: string) {
-  const url = URL.createObjectURL(new Blob([markdown], { type: "text/markdown;charset=utf-8" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = fileName;
-  // Safari ignores a detached anchor and cancels a download whose blob is revoked too early.
-  document.body.append(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-/** The pager stays visible once a prompt has more than one version — hiding it
- * would leave no sign that the other versions exist. */
-function ForkControls({
-  text,
-  createdAt,
-  count,
-  index,
-  prevId,
-  nextId,
-  onSelect,
-  pagerDisabled,
-  onEdit,
-  editDisabled,
-}: {
-  text: string;
-  createdAt: number;
-  count: number;
-  index: number;
-  prevId?: string;
-  nextId?: string;
-  onSelect: (leafId: string) => void;
-  pagerDisabled: boolean;
-  onEdit: () => void;
-  editDisabled: boolean;
-}) {
-  const readOnly = useReadOnlyWorkspace();
-  const many = count > 1;
-  const sentAt = new Date(createdAt);
-  const copy = () => copyToClipboard(text);
-  return (
-    <div
-      className={`fork-controls flex items-center gap-0.5 transition-opacity duration-80 ease-standard ${
-        many ? "opacity-100" : "opacity-0 group-hover/turn:opacity-100 group-focus-within/turn:opacity-100"
-        }`}
-    >
-      {many && (
-        <>
-          <IconButton size="small"
-            title={m.chat_panel_previous_version()}
-            aria-label={m.chat_panel_previous_version()}
-            disabled={pagerDisabled || !prevId}
-            onClick={() => prevId && onSelect(prevId)}
-          >
-            <ChevronLeft size={14} />
-          </IconButton>
-          <span className="fork-count text-xs text-subtext tabular-nums select-none">
-            {index + 1}/{count}
-          </span>
-          <IconButton size="small"
-            title={m.chat_panel_next_version()}
-            aria-label={m.chat_panel_next_version()}
-            disabled={pagerDisabled || !nextId}
-            onClick={() => nextId && onSelect(nextId)}
-          >
-            <ChevronRight size={14} />
-          </IconButton>
-        </>
-      )}
-      <div className="flex items-center gap-0.5 opacity-0 group-hover/turn:opacity-100 group-focus-within/turn:opacity-100 transition-opacity duration-80 ease-standard">
-        <time dateTime={sentAt.toISOString()} className="text-xs text-subtext tabular-nums me-2">
-          {sentAt.toLocaleTimeString(getLocale(), { hour: "numeric", minute: "2-digit" })}
-        </time>
-        <IconButton size="small" aria-label={m.md_copy()} disabled={!text} onClick={copy}>
-          <Copy size={13} />
-        </IconButton>
-      </div>
-      {!readOnly && <IconButton size="small"
-        title={m.chat_panel_edit_and_re_send()}
-        aria-label={m.chat_panel_edit_and_re_send()}
-        disabled={editDisabled}
-        onClick={onEdit}
-      >
-        <Pencil size={13} />
-      </IconButton>}
-    </div>
-  );
-}
-
-export const Message = memo(function Message({
-  message,
-  speaker,
-  activePermissionId,
-  pendingTailToolId,
-  onOpenFile,
-  onOpenRun,
-  onOpenSpawnedSession,
-  runExperimentName,
-  onOpenExperiment,
-  experimentName,
-  onRespond,
-  onOpenPlan,
-  onOpenSubagent,
-  busy = false,
-  recoveringTurnId,
-  onRecover,
-  skills,
-  predictTextTail = false,
-  forkCount,
-  forkIndex = 0,
-  forkPrevId,
-  forkNextId,
-  forkDisabled,
-  branchDisabled,
-  onFork,
-  onSelectFork,
-}: {
-  message: ChatMessage;
-  /** 研究/工作流会话里这条回答的发言人（研究负责人或专家名）；普通对话为空。 */
-  speaker?: string | null;
-  activePermissionId: string | null;
-  pendingTailToolId?: string | null;
-  onOpenFile?: OpenTranscriptFile;
-  onOpenRun?: OpenTranscriptTarget;
-  onOpenSpawnedSession?: (sessionId: string) => void;
-  runExperimentName?: (runId: string) => string;
-  onOpenExperiment?: OpenTranscriptTarget;
-  experimentName?: (experimentId: string) => string;
-  onRespond?: (answer: PromptAnswer) => void;
-  /** Open a plan's full markdown in the right pane (plan cards/strip). */
-  onOpenPlan?: (plan: string, promptId: string, intent: TabOpenIntent) => void;
-  /** Open a sub-agent's transcript in the right pane (spawn-row "view"). */
-  onOpenSubagent?: OpenSubagent;
-  busy?: boolean;
-  recoveringTurnId?: string | null;
-  onRecover?: (turnId: string, action: "retry" | "continue") => void;
-  /** Known slash-skills, for rendering a `/name` token as a command chip. */
-  skills?: SkillInfo[];
-  predictTextTail?: boolean;
-  /** Set only on a user message, the one bearer of the fork controls. */
-  forkCount?: number;
-  forkIndex?: number;
-  forkPrevId?: string;
-  forkNextId?: string;
-  forkDisabled: boolean;
-  /** Paging between forks is a read-only pointer move, so it stays available
-   * when editing does not (an unavailable harness still has branches to read). */
-  branchDisabled: boolean;
-  onFork: (messageId: string, text: string) => void;
-  onSelectFork: (leafId: string) => void;
-}) {
-  useLocale();
-  const readOnly = useReadOnlyWorkspace();
-  // Editing re-asks as a new fork rather than rewriting history, so the original
-  // stays reachable through the pager.
-  const [editDraft, setEditDraft] = useState<string | null>(null);
-  const shell = shellExchangePart(message);
-  if (shell) return <ShellExchangeCard part={shell} />;
-  if (message.role === "user") {
-    const text = message.parts
-      .filter((p) => p.type === "text")
-      .map((p) => p.text ?? "")
-      .join("\n");
-    // Known `/command` tokens render as the chips the composer showed, where
-    // they were typed. Unknown commands (or skills removed since) stay plain text.
-    const isCommand = (name: string) => !!skills?.some((s) => s.name === canonicalSkillName(name));
-    // Optimistic parts carry a data URL; server parts carry a file name.
-    const attachments = (readOnly && !readOnly.native ? [] : message.parts)
-      .filter((p) => p.type === "image" && p.text)
-      .map(attachmentPartView);
-    const images = attachments.filter((a) => !a.isPdf);
-    const files = attachments.filter((a) => a.isPdf);
-    const annotations: ComposerAnnotation[] = message.parts
-      .filter((part) => part.type === "annotation" && part.text)
-      .map((part) => ({
-        id: part.id,
-        text: part.text ?? "",
-      }));
-    if (editDraft !== null) {
-      const submit = () => {
-        const next = editDraft.trim();
-        // Closing the editor on a send that cannot run would drop the edit with
-        // nothing to show for it.
-        if (!next || forkDisabled) return;
-        setEditDraft(null);
-        onFork(message.id, next);
-      };
-      return (
-        <div className="msg-user-group ms-auto self-end flex w-full max-w-[88%] flex-col items-end gap-1.5">
-          <div className="msg-user-edit w-full bg-panel rounded-[16px] py-2.5 px-[15px] flex flex-col gap-2">
-            <textarea
-              dir="auto"
-              className="w-full bg-transparent text-base text-text resize-none outline-none field-sizing-content min-h-16"
-              aria-label={m.chat_panel_edit_message()}
-              value={editDraft}
-              autoFocus
-              onChange={(e) => setEditDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
-                  e.stopPropagation();
-                  return;
-                }
-                if (e.key === "Escape") {
-                  e.preventDefault();
-                  setEditDraft(null);
-                } else if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  submit();
-                }
-              }}
-            />
-            <div className={`${PROMPT_ACTIONS_CLASS_NAME} justify-end`}>
-              <Button size="small" onClick={() => setEditDraft(null)}>
-                {m.chat_panel_cancel()}
-              </Button>
-              <Button
-                size="small"
-                variant="primary"
-                onClick={submit}
-                disabled={forkDisabled || !editDraft.trim()}
-              >
-                {m.chat_panel_send()}
-              </Button>
-            </div>
-          </div>
-        </div>
-      );
-    }
-    return (
-      <div className="msg-user-group group/turn ms-auto self-end flex max-w-[88%] flex-col items-end gap-1.5">
-        {annotations.length > 0 && (
-          <AnnotationsPopover annotations={annotations} variant="sent" />
-        )}
-        <div dir="auto" className="msg-user max-w-full bg-panel rounded-[16px] py-2.5 px-[15px] text-base whitespace-pre-wrap wrap-anywhere [&_.skill-chip]:align-baseline">
-          <MessageWithChips text={text} isCommand={isCommand} />
-          {readOnly && !readOnly.native && message.parts.filter((part) => part.type === "image").map((part) => <div key={part.id} className="mt-2 text-sm text-subtext">附件：{part.name || "原会话附件"}（请在已公开文件中查看）</div>)}
-          {images.length > 0 && (
-            <div className="msg-images flex flex-wrap gap-1.5 mt-2 [&_img]:max-w-55 [&_img]:max-h-40 [&_img]:border [&_img]:border-border-variant [&_img]:rounded-xs [&_img]:block">
-              {images.map((a, i) => (
-                <a key={i} href={a.src} target="_blank" rel="noreferrer">
-                  <img src={a.src} alt={m.chat_attachment_alt()} />
-                </a>
-              ))}
-            </div>
-          )}
-          {message.parts.filter(p => p.type === "pending-material").map(p => <span key={p.id} className="mt-2 text-xs text-subtext">{p.name} · 正在发送</span>)}
-          {message.parts.filter(p => p.type === "material" && p.text).map(p => <MaterialChip key={p.id} id={p.text!} />)}
-          {files.length > 0 && (
-            <div className="msg-files flex flex-wrap gap-1.5 mt-2">
-              {files.map((a, i) => (
-                <a key={i} className="msg-file inline-flex items-center gap-1.5 max-w-60 py-1.5 px-2.5 border border-border-variant rounded-sm text-text no-underline [&:hover]:border-text [&_span]:overflow-hidden [&_span]:text-ellipsis [&_span]:whitespace-nowrap" href={a.src} target="_blank" rel="noreferrer">
-                  <FileText size={15} />
-                  <span>{a.name}</span>
-                </a>
-              ))}
-            </div>
-          )}
-        </div>
-        {forkCount !== undefined && (
-          <ForkControls
-            text={text}
-            createdAt={message.createdAt}
-            count={forkCount}
-            index={forkIndex}
-            prevId={forkPrevId}
-            nextId={forkNextId}
-            onSelect={onSelectFork}
-            pagerDisabled={branchDisabled}
-            onEdit={() => setEditDraft(text)}
-            editDisabled={forkDisabled}
-          />
-        )}
-      </div>
-    );
-  }
-  const usageLimit = message.parts.find((part) => part.type === "tool" && isUsageLimitPart(part));
-  const turnStatus = message.parts.find(isTurnStatusPart) ?? usageLimit;
-  const turnParts = message.parts.filter((part) => part !== turnStatus && !(usageLimit && isUsageLimitPart(part)));
-  const regularParts = withoutDuplicateTurnError(turnParts, turnStatus);
-  const temporaryApiError = regularParts.length < turnParts.length && turnParts.at(-1)?.tool === "api_error";
-  const copyText = predictTextTail && !message.completedAt ? "" : responseText(message);
-  return (
-    <div className="msg-assistant group/turn text-base leading-[1.62] text-text min-w-0">
-      {speaker ? <SpeakerLabel name={speaker} /> : null}
-      <AssistantTurn message={message} parts={regularParts} options={{
-        activePermissionId,
-        pendingTailToolId,
-        onOpenFile,
-        onOpenRun,
-        onOpenSpawnedSession,
-        runExperimentName,
-        onOpenExperiment,
-        experimentName,
-        onRespond,
-        onOpenPlan,
-        onOpenSubagent,
-        predictTextTail,
-      }} />
-      {turnStatus && (
-        <TurnStatusRow
-          part={turnStatus}
-          usageLimited={Boolean(usageLimit)}
-          temporaryApiError={temporaryApiError}
-          busy={busy}
-          recovering={recoveringTurnId === turnStatus.state?.input?.turnId}
-          onRecover={onRecover}
-        />
-      )}
-      {copyText && (
-        <div className="flex opacity-0 transition-opacity duration-80 ease-standard group-hover/turn:opacity-100 group-focus-within/turn:opacity-100">
-          <IconButton
-            size="small"
-            title={m.chat_copy_response()}
-            aria-label={m.chat_copy_response()}
-            onClick={() => void copyToClipboard(copyText)}
-          >
-            <Copy size={13} />
-          </IconButton>
-        </div>
-      )}
-    </div>
-  );
-});
-
-/** 多专家对话里标明这条回答的发言人；普通一对一对话不传 speaker，保持匿名。 */
-function SpeakerLabel({ name }: { name: string }) {
-  return (
-    <div className="msg-speaker mb-2 flex items-center gap-1.5 text-sm font-medium text-subtext" data-speaker-name={name}>
-      <Users size={15} className="shrink-0" aria-hidden="true" />
-      <span className="min-w-0 truncate">{name}</span>
-    </div>
-  );
-}
-
-const TURN_MARKER_TOOLS = new Set(["provider_switch", "compacted"]);
-
-/** Whether `message` belongs to a turn that takes an earlier failed turn's place: shell
- * exchanges, local send errors, agent switches, compactions and standalone approvals start none. */
-export function startsTurn(message: ChatMessage) {
-  if (message.id.startsWith(LOCAL_PREFIX)) return false;
-  if (message.role === "user") return !shellExchangePart(message);
-  return !message.parts.every((part) => (part.tool && TURN_MARKER_TOOLS.has(part.tool))
-    || (part.type === "prompt" && part.prompt?.kind === "permission"));
-}
-
-function AssistantTurn({ message, parts, options }: {
-  message: ChatMessage;
-  parts: ChatPart[];
-  options: Parameters<typeof renderParts>[1];
-}) {
-  const streaming = options.predictTextTail ?? false;
-  const { work, answer } = splitTurnParts(parts, streaming);
-  const [expanded, setExpanded] = useState(false);
-  const [, tick] = useState(0);
-  useEffect(() => {
-    if (!streaming || message.completedAt != null || work.length === 0) return;
-    const timer = window.setInterval(() => tick((value) => value + 1), 1000);
-    return () => window.clearInterval(timer);
-  }, [streaming, message.completedAt, work.length]);
-  if (work.length === 0) return <>{renderParts(answer, options)}</>;
-  const end = message.completedAt ?? (streaming ? Date.now() : null);
-  const elapsed = end === null ? null : end - message.createdAt;
-  const duration = elapsed === null ? null : elapsed < 60_000 || elapsed >= 3_600_000
-    ? fmtDuration(elapsed)
-    : m.chat_work_duration({ minutes: fmtNumber(Math.floor(elapsed / 60_000)), seconds: fmtNumber(Math.floor(elapsed / 1000) % 60) });
-  return (
-    <>
-      <div className="turn-work mb-4">
-        <button
-          type="button"
-          className="flex w-full items-center gap-1.5 border-b border-border/50 pb-2 text-start text-base text-subtext cursor-pointer hover:text-text focus-visible:outline-2 focus-visible:outline-primary"
-          aria-expanded={expanded}
-          data-work-toggle
-          onClick={() => setExpanded((value) => !value)}
-        >
-          <span>{duration === null ? m.chat_work_details() : m.chat_worked_for({ duration })}</span>
-          <ChevronRight size={16} className={`shrink-0 text-muted transition-transform duration-200 ease-standard motion-reduce:transition-none ${expanded ? "rotate-90" : ""}`} />
-        </button>
-        <div className={`tool-group-disclosure ${expanded ? "open" : ""}`} aria-hidden={!expanded} inert={!expanded}>
-          <div className="tool-group-disclosure-inner">
-            <div className="turn-work-content pt-4">{renderParts(work, { ...options, predictTextTail: false, pendingTailToolId: null })}</div>
-          </div>
-        </div>
-      </div>
-      <div className="turn-answer">{renderParts(answer, options)}</div>
-    </>
-  );
-}
-
-/** A composer `!` command and what it printed: the user's own shell run, shown
- * where it happened on the branch. */
-function ShellExchangeCard({ part }: { part: ChatPart }) {
-  const state = part.state;
-  const command = inputString(state?.input ?? {}, "command") ?? "";
-  const running = state?.status === "running";
-  const failed = state?.status === "error";
-  const exitCode = typeof state?.input?.exitCode === "number" ? state.input.exitCode : null;
-  const output = [state?.output, state?.error].filter(Boolean).join("\n");
-  const footer = running
-    ? m.activity_running()
-    : failed && exitCode !== null
-      ? m.chat_bash_exit_code({ code: fmtNumber(exitCode) })
-      : null;
-  return (
-    <div className="msg-shell ms-auto self-end flex w-full max-w-[88%] flex-col items-stretch gap-1.5">
-      <div dir="ltr" className="max-w-full bg-panel rounded-[16px] py-2.5 px-[15px] text-base">
-        <div className="flex items-start gap-2 font-mono text-sm text-text whitespace-pre-wrap wrap-anywhere">
-          <span className="sr-only">{m.chat_panel_bash()} </span>
-          <SquareTerminal
-            size={16}
-            strokeWidth={1.6}
-            className={`mt-0.5 shrink-0 ${failed ? "text-accent-red" : "text-muted"}`}
-            aria-hidden="true"
-          />
-          <span>{command}</span>
-        </div>
-        {output && (
-          <div className={`${TOOL_OUTPUT_CLASS_NAME} mt-2`}>
-            {output.slice(0, 20000)}
-          </div>
-        )}
-        {footer && (
-          <div className={`mt-1.5 text-xs ${failed ? "text-accent-red" : "text-muted"}`}>{footer}</div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-/** Shared assistant-parts renderer, reused for a message body and (recursively)
- * for a sub-agent's nested transcript. Coalesces consecutive tool parts into one
- * collapsed group (Claude-desktop style); text / prompt parts break a run and
- * render inline, while reasoning parts are never rendered. A sub-agent spawn
- * part (tool `subagent`) also breaks the run and renders as its own nested
- * block. */
-function renderParts(
-  parts: ChatPart[],
-  opts: {
-    activePermissionId?: string | null;
-    pendingTailToolId?: string | null;
-    onOpenFile?: OpenTranscriptFile;
-    onOpenRun?: OpenTranscriptTarget;
-    onOpenSpawnedSession?: (sessionId: string) => void;
-    runExperimentName?: (runId: string) => string;
-    onOpenExperiment?: OpenTranscriptTarget;
-    experimentName?: (experimentId: string) => string;
-    onRespond?: (answer: PromptAnswer) => void;
-    onOpenPlan?: (plan: string, promptId: string, intent: TabOpenIntent) => void;
-    onOpenSubagent?: OpenSubagent;
-    predictTextTail?: boolean;
-  },
-): React.ReactNode[] {
-  const {
-    activePermissionId,
-    pendingTailToolId,
-    onOpenFile,
-    onOpenRun,
-    onOpenSpawnedSession,
-    runExperimentName,
-    onOpenExperiment,
-    experimentName,
-    onRespond,
-    onOpenPlan,
-    onOpenSubagent,
-    predictTextTail = false,
-  } = opts;
-  // A steer never becomes the tail — the streaming caret belongs on the
-  // assistant text it interrupted.
-  const visibleTail = parts
-    .filter((part) => part.type !== "steer" && partIsVisible(part, activePermissionId))
-    .at(-1);
-  const rendered: React.ReactNode[] = [];
-  let toolRun: ChatPart[] = [];
-  const flushTools = () => {
-    if (toolRun.length === 0) return;
-    rendered.push(
-      <ToolGroup
-        key={`tg-${toolRun[0].id}`}
-        parts={toolRun}
-        pendingTail={toolRun.some((part) => part.id === pendingTailToolId)}
-        liveTailId={runningTailToolId(toolRun, predictTextTail)}
-        onOpenFile={onOpenFile}
-        onOpenRun={onOpenRun}
-        onOpenSpawnedSession={onOpenSpawnedSession}
-        runExperimentName={runExperimentName}
-        onOpenExperiment={onOpenExperiment}
-        experimentName={experimentName}
-      />,
-    );
-    toolRun = [];
-  };
-  for (const part of parts) {
-    // A part that renders nothing must not break a tool run either — e.g. the
-    // empty reasoning parts encrypted-thinking models produced (stored
-    // transcripts predating the ingest-side skip still carry them), or a
-    // resolved permission card. Without this, each invisible part splits
-    // consecutive tools into single-row groups.
-    if (!partIsVisible(part, activePermissionId)) continue;
-    if (part.type === "tool" && part.tool === "api_error") {
-      flushTools();
-      rendered.push(<TurnStatusRow key={part.id} part={part} busy={false} recovering={false} temporaryApiError />);
-      continue;
-    }
-    // A sub-agent spawn part streams its own transcript in `children` — render
-    // it as a standalone nested block, not folded into a tool run. Codex tags
-    // its rows `subagent`; Claude's `Task`/`Agent` and OpenCode's `task` are
-    // spawn tools by name (a prose-only agent may have zero children yet still
-    // carry a final report); anything else with children streamed into it is a
-    // spawn too.
-    if (
-      part.type === "tool" &&
-      (isSpawnTool(part.tool) || (part.children?.length ?? 0) > 0)
-    ) {
-      flushTools();
-      rendered.push(
-        <SubagentBlock
-          key={part.id}
-          part={part}
-          // A spawn row runs in parallel with whatever streams after it, so its
-          // shimmer follows its own status while the turn is live — the shared
-          // tail-tool id only ever points at one row and would freeze the rest.
-          pendingTail={(predictTextTail && part.state?.status === "running") || part.id === pendingTailToolId}
-          onOpenSubagent={onOpenSubagent}
-        />,
-      );
-      continue;
-    }
-    if (part.type === "tool") {
-      toolRun.push(part);
-      continue;
-    }
-    flushTools();
-    // The visibility skip above guarantees text parts here are non-empty and
-    // that reasoning parts never reach this point.
-    if (part.type === "text")
-      rendered.push(
-        <Md
-          key={part.id}
-          text={part.text!}
-          onOpenFile={onOpenFile}
-          onOpenRun={onOpenRun}
-          predict={predictTextTail && part.id === visibleTail?.id}
-        />,
-      );
-    else if (part.type === "steer")
-      // A message the user sent into this turn while it ran — the same bubble a
-      // user message gets, sitting where the agent received it.
-      rendered.push(
-        <div
-          key={part.id}
-          dir="auto"
-          role="note"
-          aria-label={m.chat_panel_you_mid_task()}
-          className="msg-steer my-2 ms-auto w-fit max-w-[88%] bg-panel rounded-[16px] py-2.5 px-[15px] text-base whitespace-pre-wrap wrap-anywhere"
-        >
-          {part.text}
-        </div>,
-      );
-    else if (part.type === "prompt" && part.prompt)
-      rendered.push(
-        <PromptCard
-          key={part.id}
-          part={part}
-          onRespond={onRespond}
-          onOpenFile={onOpenFile}
-          onOpenPlan={onOpenPlan}
-        />,
-      );
-  }
-  flushTools();
-  return rendered;
-}
-
-/** A sub-agent spawn row's display title — what its tab is named. */
-export function spawnRowTitle(part: ChatPart): string {
-  return toolActivity(part).label;
-}
-
-/** Whether a tool name is a sub-agent spawn: codex tags rows `subagent`,
- * Claude spawns via `Task`/`Agent`, OpenCode via `task`. */
-function isSpawnTool(tool: string | undefined): boolean {
-  const name = (tool ?? "").toLowerCase();
-  return name === "subagent" || name === "task" || name === "agent";
-}
-
-/** The spawn tool result that stands in for a prose-less sub-agent transcript
- * (a sync Claude agent's final report is delivered as the tool output). The
- * async-launch acknowledgement is internal metadata, not a report — newly
- * stored parts omit it, and the prefix guard covers older transcripts. */
-function spawnFinalReport(part: ChatPart): string {
-  const output = part.state?.status === "completed" ? (part.state?.output ?? "") : "";
-  return output.startsWith("Async agent launched") ? "" : output;
-}
-
-/** Find a part by id anywhere in a parts tree (depth-first). Used by the
- * end-pane sub-agent tab to locate a spawn part across a session's messages. */
-export function findPartById(parts: ChatPart[], id: string): ChatPart | null {
-  for (const part of parts) {
-    if (part.id === id) return part;
-    const nested = part.children && findPartById(part.children, id);
-    if (nested) return nested;
-  }
-  return null;
-}
-
-/** The sub-agent's transcript, rendered standalone in the end-pane tab (the
- * only place the transcript is shown — the inline row just opens this). Reuses
- * `renderParts`, so nested sub-agents are themselves click-to-open rows. */
-export function SubagentTranscript({
-  spawn,
-  onOpenFile,
-  onOpenRun,
-  runExperimentName,
-  onOpenExperiment,
-  experimentName,
-  onOpenSubagent,
-}: {
-  spawn: ChatPart;
-  onOpenFile?: OpenTranscriptFile;
-  onOpenRun?: OpenTranscriptTarget;
-  runExperimentName?: (runId: string) => string;
-  onOpenExperiment?: OpenTranscriptTarget;
-  experimentName?: (experimentId: string) => string;
-  onOpenSubagent?: OpenSubagent;
-}) {
-  const parts = spawn.children ?? [];
-  const running = spawn.state?.status === "running";
-  const errored = spawn.state?.status === "error";
-  const errorMessage = errored
-    ? cleanToolError(spawn.state?.error || spawn.state?.output || "")
-    : "";
-  // Gate the empty state on what actually renders, not the raw part count — a
-  // stored transcript of nothing but invisible parts must still read as empty.
-  const rendered = renderParts(parts, {
-    onOpenFile,
-    onOpenRun,
-    runExperimentName,
-    onOpenExperiment,
-    experimentName,
-    onOpenSubagent,
-    predictTextTail: running,
-    // Same contract as the main transcript's streamTailTool: while the
-    // sub-agent runs, its tail tool (completed or not) keeps the group lit.
-    pendingTailToolId: running ? partsTailToolId(parts) : null,
-  });
-  // Claude Code forwards a sub-agent's tool activity but never its text/thinking
-  // blocks — the final report only exists as the spawn tool's result. When the
-  // streamed transcript carries no prose of its own, close it with that report.
-  const hasProseChild = parts.some((p) => p.type === "text" && !!p.text);
-  const finalReport = hasProseChild ? "" : spawnFinalReport(spawn);
-  return (
-    <div className="msg-assistant text-base leading-[1.62] text-text min-w-0">
-      {errored && <span className="sr-only">{m.chat_panel_failed()} </span>}
-      {errorMessage && (
-        <div className={TOOL_OUTPUT_CLASS_NAME}>
-          {errorMessage.slice(0, 20000)}
-        </div>
-      )}
-      {rendered.length === 0 && !finalReport && !errorMessage ? (
-        <div className="subagent-empty py-[3px] px-1 text-sm text-muted">{running ? m.chat_working() : m.chat_no_activity()}</div>
-      ) : (
-        <>
-          {rendered}
-          {finalReport && <Md text={finalReport} onOpenFile={onOpenFile} onOpenRun={onOpenRun} />}
-        </>
-      )}
-    </div>
-  );
-}
-
-/** A Codex/Claude/OpenCode sub-agent spawn row: a one-liner (icon + label)
- * whether the agent is running (shimmer) or done. Click-to-open — the
- * transcript shows in a right-side panel tab, never inline — when there is
- * anything to open (streamed children, a final report, or an error); a pure
- * interaction marker renders as an inert status line instead. */
-function SubagentBlock({
-  part,
-  pendingTail,
-  onOpenSubagent,
-}: {
-  part: ChatPart;
-  pendingTail?: boolean;
-  onOpenSubagent?: OpenSubagent;
-}) {
-  const errored = part.state?.status === "error";
-  const errorMessage = cleanToolError(part.state?.error || part.state?.output || "");
-  const activity = pendingTail && !errored
-    ? activityInProgress(toolActivity(part))
-    : toolActivity(part);
-  const shimmering = useDelayedToolShimmer(Boolean(pendingTail && !errored));
-  // Openable when there is anything to show in the tab: streamed children, a
-  // final report standing in for them, or an error. Only a pure interaction
-  // marker (codex's "reported back" rows) is inert.
-  const inert = (part.children?.length ?? 0) === 0 && !errored && !spawnFinalReport(part);
-  const line = (
-    <>
-      {errored && <span className="sr-only">{m.chat_panel_failed()} </span>}
-      {errored ? (
-        <span className="flex h-6 shrink-0 items-center text-accent-red">
-          <CircleX size={16} strokeWidth={1.75} className="subagent-icon" aria-hidden="true" />
-        </span>
-      ) : (
-        <ToolActivityIcon activity={activity} className={`subagent-icon ${shimmering ? "tool-running-shimmer-icon" : "text-muted"}`} />
-      )}
-      {/* Spawn rows read as activity, not prose — gray like the tool rows
-          around them. */}
-      <span className={`${TOOL_LINE_CLASS_NAME} ${shimmering ? "tool-running-shimmer" : errored ? "text-accent-red" : "text-subtext"}`}>{activity.label}</span>
-    </>
-  );
-  // Only a row that actually owns a transcript is click-to-open. Codex's
-  // interaction markers (and a spawn row before any activity arrived) have no
-  // children — offering a transcript there opens an empty pane.
-  if (inert) {
-    return (
-      <div className="subagent-row flex items-start gap-2 w-full my-3.5 mx-0 py-[3px] px-1 text-text text-base text-start rounded-sm">
-        {line}
-      </div>
-    );
-  }
-  return (
-    <button
-      className="subagent-row flex items-start gap-2 w-full my-3.5 mx-0 py-[3px] px-1 cursor-pointer text-text text-base text-start rounded-sm [&:hover:not(:disabled)]:bg-surface [&:disabled]:cursor-default"
-      title={errored && errorMessage ? errorMessage : m.chat_open_subagent_transcript()}
-      {...tabOpenGestureHandlers<HTMLButtonElement>((intent) =>
-        onOpenSubagent?.(part.id, activity.label, intent),
-      )}
-      disabled={!onOpenSubagent}
-    >
-      {line}
-      <span className="subagent-row-chevron flex h-6 shrink-0 items-center text-muted">
-        <ChevronRight size={12} />
-      </span>
-    </button>
-  );
-}
-
 /** Memoized transcript: composer keystrokes re-render ChatPanel (draft state
  * lives there), and this boundary keeps them from re-allocating N Message
  * elements and running N memo comparisons. Every prop passed here must stay
  * referentially stable across keystrokes (memoized/useCallback, never inline)
  * or the boundary silently breaks — with that held, typing costs one shallow
  * compare instead of O(messages) work. */
-interface AnnouncedToolState {
-  status: string;
-  part: ChatPart;
-}
-
-function latestToolStates(messages: ChatMessage[]): { messageId: string; states: Map<string, AnnouncedToolState> } {
-  const states = new Map<string, AnnouncedToolState>();
-  let message: ChatMessage | undefined;
-  for (let index = messages.length - 1; index >= 0; index--) {
-    if (messages[index].role !== "assistant") continue;
-    message = messages[index];
-    break;
-  }
-  if (!message) return { messageId: "", states };
-  const visit = (parts: ChatPart[], parent: string) => {
-    for (const part of parts) {
-      const path = `${parent}/${part.id}`;
-      if (part.type === "tool" && part.state?.status) {
-        states.set(path, { status: part.state.status, part });
-      }
-      if (part.children?.length) visit(part.children, path);
-    }
-  };
-  visit(message.parts, message.id);
-  return { messageId: message.id, states };
-}
-
-function firstPendingPermission(messages: ChatMessage[]): { id: string; path: string; label: string } | null {
-  const visit = (parts: ChatPart[], parent: string): { id: string; path: string; label: string } | null => {
-    for (const part of parts) {
-      const prompt = part.prompt;
-      if (part.type === "prompt" && prompt?.kind === "permission" && !prompt.resolved) {
-        const toolInput = prompt.toolInput ?? {};
-        const reason = inputString(toolInput, "reason", "description");
-        const label = reason || permissionActivityLabel(prompt.tool, toolInput);
-        return { id: part.id, path: `${parent}/${part.id}`, label };
-      }
-      if (part.children?.length) {
-        const nested = visit(part.children, `${parent}/${part.id}`);
-        if (nested) return nested;
-      }
-    }
-    return null;
-  };
-  for (const message of messages) {
-    if (message.role !== "assistant") continue;
-    const pending = visit(message.parts, message.id);
-    if (pending) return pending;
-  }
-  return null;
-}
-
-interface TranscriptAnnouncement {
-  text: string;
-  sequence: number;
-}
-
-function useTranscriptAnnouncement(messages: ChatMessage[]): TranscriptAnnouncement {
-  const [announcement, setAnnouncement] = useState<TranscriptAnnouncement>({ text: "", sequence: 0 });
-  const previous = useRef<{
-    transcript: string;
-    messageId: string;
-    states: Map<string, AnnouncedToolState>;
-    permissionPath: string | null;
-  } | null>(null);
-  useEffect(() => {
-    const transcript = messages[0]?.id ?? "";
-    const { messageId, states } = latestToolStates(messages);
-    const pendingPermission = firstPendingPermission(messages);
-    if (!previous.current || previous.current.transcript !== transcript) {
-      previous.current = { transcript, messageId, states, permissionPath: pendingPermission?.path ?? null };
-      setAnnouncement((current) => ({
-        text: pendingPermission ? m.announcement_approval_required({ label: autoDir(pendingPermission.label) }) : "",
-        sequence: current.sequence + 1,
-      }));
-      return;
-    }
-    const previousStates = previous.current.messageId === messageId ? previous.current.states : new Map<string, AnnouncedToolState>();
-    const previousPermissionPath = previous.current.permissionPath;
-    const changes = [...states].filter(([path, state]) => previousStates.get(path)?.status !== state.status);
-    previous.current = { transcript, messageId, states, permissionPath: pendingPermission?.path ?? null };
-    if (pendingPermission && pendingPermission.path !== previousPermissionPath) {
-      setAnnouncement((current) => ({
-        text: m.announcement_approval_required({ label: autoDir(pendingPermission.label) }),
-        sequence: current.sequence + 1,
-      }));
-      return;
-    }
-    const turnStatus = changes.find(([, state]) => isTurnStatusPart(state.part))?.[1].part;
-    if (turnStatus?.id === "turn-recovery") {
-      const action = parseRecoveryAction(turnStatus.state?.input?.recoveryAction);
-      setAnnouncement((current) => ({
-        text: `${m.announcement_turn_incomplete()}${action ? ` ${action === "retry" ? m.announcement_retry_available() : m.announcement_continue_available()}` : ""}`,
-        sequence: current.sequence + 1,
-      }));
-      return;
-    }
-    if (turnStatus?.id === "turn-retry") {
-      setAnnouncement((current) => ({
-        text: m.announcement_cli_retrying(),
-        sequence: current.sequence + 1,
-      }));
-      return;
-    }
-    const failures = changes.filter(([, state]) => state.status === "error");
-    if (failures.length > 0) {
-      const labels = failures.slice(0, 2).map(([, state]) => toolActivity(state.part).label).join(", ");
-      setAnnouncement((current) => ({
-        text: failures.length === 1
-          ? m.announcement_tool_failed({ labels })
-          : m.announcement_tools_failed({ count: fmtNumber(failures.length), labels }),
-        sequence: current.sequence + 1,
-      }));
-      return;
-    }
-    const running = changes.filter(([, state]) => state.status === "running");
-    if (running.length > 0) {
-      const part = running.at(-1)?.[1].part;
-      setAnnouncement((current) => ({
-        text: part ? activityInProgress(toolActivity(part)).label : m.announcement_running_tool(),
-        sequence: current.sequence + 1,
-      }));
-      return;
-    }
-    if (changes.some(([, state]) => state.status === "completed")) {
-      setAnnouncement((current) => ({ text: m.announcement_tool_completed(), sequence: current.sequence + 1 }));
-    }
-  }, [messages]);
-  return announcement;
-}
-
 // Only dimensions survive a chat remount, never message bodies or DOM nodes.
 const transcriptRowSizes = new Map<string, { size: number; width: number; scope: string; completedAt: ChatMessage["completedAt"] }>();
 const TRANSCRIPT_ROW_SIZES_LIMIT = 5_000;

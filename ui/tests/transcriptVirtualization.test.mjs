@@ -8,6 +8,7 @@ import { defaultRangeExtractor } from "@tanstack/react-virtual";
 
 const file = ts.createSourceFile("ChatPanel.tsx", readFileSync(new URL("../src/components/ChatPanel.tsx", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const toolActivityFile = ts.createSourceFile("toolActivity.ts", readFileSync(new URL("../src/components/chat/toolActivity.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+const messagePartsFile = ts.createSourceFile("MessageParts.tsx", readFileSync(new URL("../src/components/chat/MessageParts.tsx", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 function find(predicate, sourceFile = file) {
   let found;
   function visit(node) {
@@ -202,8 +203,8 @@ test("returning from an expert restores reading instead of forcing the main tran
 });
 
 test("research conversations state who is answering above each reply", () => {
-  const declaration = find(node => ts.isFunctionDeclaration(node) && node.name?.text === "SpeakerLabel");
-  const js = ts.transpileModule(declaration.getText(file), {
+  const declaration = find(node => ts.isFunctionDeclaration(node) && node.name?.text === "SpeakerLabel", messagePartsFile);
+  const js = ts.transpileModule(declaration.getText(messagePartsFile), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
   }).outputText;
   const SpeakerLabel = new Function("React", "Users", `${js}\nreturn SpeakerLabel;`)(React, props => React.createElement("svg", props));

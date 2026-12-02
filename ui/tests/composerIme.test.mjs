@@ -4,11 +4,14 @@ import test from "node:test";
 import ts from "typescript";
 
 const file = ts.createSourceFile("ChatPanel.tsx", readFileSync(new URL("../src/components/ChatPanel.tsx", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+const messagePartsFile = ts.createSourceFile("MessageParts.tsx", readFileSync(new URL("../src/components/chat/MessageParts.tsx", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 
 function textareaCallback(editor, name) {
   const source = editor === "plan"
     ? ts.createSourceFile("PlanStrip.tsx", readFileSync(new URL("../src/components/PlanStrip.tsx", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
-    : file;
+    : editor === true
+      ? messagePartsFile
+      : file;
   let callback;
   function visit(node) {
     if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(source) === "textarea") {

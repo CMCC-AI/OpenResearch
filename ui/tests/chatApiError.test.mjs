@@ -53,8 +53,20 @@ const loadChatModule = (relPath, extra = {}) => {
   return chatExports;
 };
 const toolActivityMod = loadChatModule("../src/components/chat/toolActivity.ts");
+const toolViewsMod = loadChatModule("../src/components/chat/ToolViews.tsx", { "./toolActivity": toolActivityMod });
+const promptCardMod = loadChatModule("../src/components/chat/PromptCard.tsx", {
+  "./toolActivity": toolActivityMod,
+  "./ToolViews": toolViewsMod,
+});
 mocks["./chat/toolActivity"] = toolActivityMod;
-mocks["./chat/ToolViews"] = loadChatModule("../src/components/chat/ToolViews.tsx", { "./toolActivity": toolActivityMod });
+mocks["./chat/ToolViews"] = toolViewsMod;
+mocks["./chat/PromptCard"] = promptCardMod;
+mocks["./chat/MessageParts"] = loadChatModule("../src/components/chat/MessageParts.tsx", {
+  "../../queries/chatState": chatState,
+  "./PromptCard": promptCardMod,
+  "./toolActivity": toolActivityMod,
+  "./ToolViews": toolViewsMod,
+});
 const exports = {};
 new Function("require", "exports", compiled)(
   (name) => mocks[name] ?? (name.startsWith(".") ? stub : require(name)),

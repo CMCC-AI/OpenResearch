@@ -29,6 +29,41 @@ const mocks = {
     get: (_, name) => (name === "Button" ? ({ children }) => React.createElement("button", null, children) : stub[name]),
   }),
 };
+const loadChatModule = (relPath, extra = {}) => {
+  const code = ts.transpileModule(readFileSync(new URL(relPath, import.meta.url), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  const chatExports = {};
+  const chatMocks = {
+    "../../paraglide/messages.js": mocks["../paraglide/messages.js"],
+    "../../paraglide/runtime.js": mocks["../paraglide/runtime.js"],
+    "../../i18n": mocks["../i18n"],
+    "../../orxCommand": orxCommand,
+    "../../chatRecovery": chatRecovery,
+    "../../chatRendering": chatRendering,
+    "../ui": mocks["./ui"],
+    ...extra,
+  };
+  new Function("require", "exports", code)(
+    (name) => chatMocks[name] ?? (name.startsWith(".") ? stub : require(name)),
+    chatExports,
+  );
+  return chatExports;
+};
+const toolActivityMod = loadChatModule("../src/components/chat/toolActivity.ts");
+const toolViewsMod = loadChatModule("../src/components/chat/ToolViews.tsx", { "./toolActivity": toolActivityMod });
+const promptCardMod = loadChatModule("../src/components/chat/PromptCard.tsx", {
+  "./toolActivity": toolActivityMod,
+  "./ToolViews": toolViewsMod,
+});
+mocks["./chat/toolActivity"] = toolActivityMod;
+mocks["./chat/ToolViews"] = toolViewsMod;
+mocks["./chat/PromptCard"] = promptCardMod;
+mocks["./chat/MessageParts"] = loadChatModule("../src/components/chat/MessageParts.tsx", {
+  "./PromptCard": promptCardMod,
+  "./toolActivity": toolActivityMod,
+  "./ToolViews": toolViewsMod,
+});
 const exports = {};
 new Function("require", "exports", compiled)(
   (name) => mocks[name] ?? (name.startsWith(".") ? stub : require(name)),
