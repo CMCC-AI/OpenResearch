@@ -11,17 +11,23 @@ import { sha256Hex } from "../src/product/sha256.ts";
 import * as security from "../../packages/platform/src/security.mjs";
 
 // Run the actual server validator without loading its database or HTTP dependencies.
-const validatorCode = ts.transpileModule(readFileSync(new URL("../../packages/platform/src/featured-cases.mjs", import.meta.url), "utf8"), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-}).outputText;
-const validator = {};
-new Function("require", "exports", validatorCode)((name) => {
-  if (name === "./security.mjs") return security;
-  if (name === "node:crypto") return { createHash };
-  if (name === "node:zlib") return { gzip };
-  if (name === "./db.mjs" || name === "./tunnel.mjs") return {};
-  throw new Error(`Unexpected validator import: ${name}`);
-}, validator);
+const loadPlatformValidator = (file) => {
+  const src = ts.transpileModule(readFileSync(new URL(file, import.meta.url), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const mod = {};
+  new Function("require", "exports", src)((name) => {
+    if (name === "./security.mjs") return security;
+    if (name === "node:crypto") return { createHash };
+    if (name === "node:zlib") return { gzip };
+    if (name === "./db.mjs" || name === "./tunnel.mjs") return {};
+    if (name === "./featured-cases-normalize.mjs") return normalizeValidator;
+    throw new Error(`Unexpected validator import: ${name}`);
+  }, mod);
+  return mod;
+};
+const normalizeValidator = loadPlatformValidator("../../packages/platform/src/featured-cases-normalize.mjs");
+const validator = loadPlatformValidator("../../packages/platform/src/featured-cases.mjs");
 
 const code = ts.transpileModule(readFileSync(new URL("../src/product/captureNativeProject.ts", import.meta.url), "utf8"), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
