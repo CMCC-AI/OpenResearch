@@ -1,4 +1,7 @@
 use super::*;
+use crate::local::autonomy::Autonomy;
+use crate::local::model::{LocalExperiment, LocalProject};
+use crate::workspace_state::{GlobalWorkspaceState, WorkspaceState};
 
 #[test]
 fn wal_setup_honors_the_lock_timeout() {
