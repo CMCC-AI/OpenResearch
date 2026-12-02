@@ -4,6 +4,7 @@ import { Plus, Trash2, Workflow } from "lucide-react";
 import { deleteWorkflow, listWorkflows, timeAgo } from "../api";
 import { queryClient, workspaceKey } from "../queries/client";
 import { Button, IconButton, showAlert, Spinner } from "../components/ui";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { CapabilityTile } from "./CapabilityTile";
 import { WorkflowSearchBox } from "./WorkflowSearch";
 import { searchWorkflows, type WorkflowDraft } from "./model";
@@ -14,6 +15,7 @@ export function WorkflowLibrary({ onEdit }: {
   const drafts = useQuery({ queryKey: workspaceKey("workflowList"), queryFn: ({ signal }) => listWorkflows(signal) });
   const [search, setSearch] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<WorkflowDraft | null>(null);
   // 库对全部项目共享：projectId 只记录创建来源，这里仅作展示，不限制查看与编辑。
   const all = drafts.data ?? [];
   const matched = searchWorkflows(all, search).map((draft) => ({ draft, source: draft.projectId === "" ? "全局工作流" : "项目工作流", experts: new Set(draft.tasks.map((task) => task.role)).size }));
@@ -23,7 +25,6 @@ export function WorkflowLibrary({ onEdit }: {
   }
 
   async function removeDraft(draft: WorkflowDraft) {
-    if (!window.confirm(`删除工作流「${draft.name}」？已登记的研究计划不受影响。`)) return;
     setBusyId(draft.id);
     try {
       await deleteWorkflow(draft.id);
@@ -57,17 +58,26 @@ export function WorkflowLibrary({ onEdit }: {
         {matched.length === 0 ? <p role="status" className="m-0 text-sm text-subtext">没有匹配「{search.trim()}」的工作流，换个关键词试试。</p> : <div className="grid grid-cols-3 gap-4 max-lg:grid-cols-2 max-sm:grid-cols-1">
           {matched.map(({ draft, source, experts }) => <article key={draft.id} className="capability-card relative flex min-w-0 flex-col rounded-xl border border-border-variant bg-background p-5">
             <button type="button" onClick={() => onEdit(draft.id)} className="m-0 flex min-w-0 flex-1 cursor-pointer flex-col border-0 bg-transparent p-0 text-start">
-              <CapabilityTile kind="workflow" name={draft.name} size="md" />
+              <CapabilityTile kind="workflow" name={draft.name} hint={source} size="md" />
               <strong className="product-page-card-title mt-4 break-words line-clamp-2">{draft.name}</strong>
               <span className="product-page-copy mt-2 break-words text-subtext">{source} · {draft.tasks.length} 个任务 · {experts} 位专家</span>
               <span className="mt-1 text-xs text-muted">更新于 {timeAgo(draft.updatedAt)}</span>
             </button>
             <div className="absolute end-4 top-4">
-              <IconButton size="small" aria-label={`删除 ${draft.name}`} title="删除" disabled={busyId === draft.id} onClick={() => void removeDraft(draft)}><Trash2 size={14} /></IconButton>
+              <IconButton size="small" aria-label={`删除 ${draft.name}`} title="删除" disabled={busyId === draft.id} onClick={() => setRemoving(draft)}><Trash2 size={14} /></IconButton>
             </div>
           </article>)}
         </div>}
       </>}
     </div>
+    {removing && <ConfirmDialog
+      title="删除工作流"
+      description={<>确定删除工作流「{removing.name}」？已登记的研究计划不受影响。</>}
+      confirmLabel="删除"
+      danger
+      pendingLabel="删除中…"
+      onConfirm={() => removeDraft(removing)}
+      onClose={() => setRemoving(null)}
+    />}
   </div>;
 }

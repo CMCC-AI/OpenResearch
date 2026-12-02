@@ -6,6 +6,7 @@ import { createWorkflow, deleteWorkflow, getWorkflow, listMcpServers, listWorkfl
 import { queryClient, workspaceKey } from "../queries/client";
 import { listProjectsQuery } from "../queries/projects";
 import { Button, showAlert, Spinner } from "../components/ui";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { AgentLibrary } from "./AgentLibrary";
 import { AgentPicker } from "./AgentPicker";
 import { AiWorkflowPrompt } from "./AiWorkflowPrompt";
@@ -86,6 +87,7 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
   const [hydrated, setHydrated] = useState(id === null);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const agents = agentsQuery.data ?? [];
@@ -226,7 +228,6 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
   }
 
   async function remove() {
-    if (!window.confirm(`删除工作流「${draft.name}」？已登记的研究计划不受影响。`)) return;
     // 先停掉防抖定时器：否则删除落库后自动保存会把这条草稿重新写回来。
     saverRef.current?.cancel();
     setBusy(true);
@@ -305,7 +306,7 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
         {tab === "workflow" && <>
           {!nameSlot && nameInput}
           <div className="ms-auto flex flex-wrap items-center gap-2">
-            {id && <Button variant="ghost" disabled={busy} onClick={() => void remove()}><Trash2 size={14} />删除</Button>}
+            {id && <Button variant="ghost" disabled={busy} onClick={() => setConfirmRemove(true)}><Trash2 size={14} />删除</Button>}
             <span role="status" className="text-xs text-subtext">{saveState === "saving" ? "保存中…" : saveState === "error" ? "保存失败" : saveState === "saved" ? "已自动保存" : ""}</span>
             {saveState === "error" && <Button variant="ghost" onClick={() => void saverRef.current?.flush()}>重试</Button>}
             <Button variant="primary" disabled={busy || agentsQuery.isPending} onClick={() => void submit()}>{busy ? <Spinner /> : <MessagesSquare size={14} />}在对话中使用</Button>
@@ -329,5 +330,14 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
       </div>}
       {nameSlot && createPortal(<><span aria-hidden="true" className="shrink-0">/</span>{nameInput}</>, nameSlot)}
     </div>
+    {confirmRemove && <ConfirmDialog
+      title="删除工作流"
+      description={<>确定删除工作流「{draft.name}」？已登记的研究计划不受影响。</>}
+      confirmLabel="删除"
+      danger
+      pendingLabel="删除中…"
+      onConfirm={remove}
+      onClose={() => setConfirmRemove(false)}
+    />}
   </>;
 }
