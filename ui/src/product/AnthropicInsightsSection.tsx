@@ -85,7 +85,7 @@ export function AnthropicInsightsSection() {
             sizes="(max-width: 960px) 92vw, 560px"
             width="1280"
             height="956"
-            alt="MobileSci 高频能力矩阵：100+ 科学数据算子（数据清洗、统计检验、科研绘图）与 30+ Agents（文献精读、证据写作、独立审稿）"
+            alt="MobileSci 高频能力矩阵：100+ 科学数据算子（数据清洗、统计检验、科研绘图）与 50+ Agents（文献精读、证据写作、独立审稿）"
             loading="lazy"
             decoding="async"
           />

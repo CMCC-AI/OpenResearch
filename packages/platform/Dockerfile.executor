@@ -43,7 +43,7 @@ RUN cargo build --release --locked
 
 FROM executor-runtime
 USER root
-ARG OPENCODE_VERSION=2.3.2
+ARG OPENCODE_VERSION=2.4.3
 ARG NPM_REGISTRY=https://registry.npmjs.org
 # Keep the plugin tarball and its dependencies outside HOME (persisted volumes
 # hide image HOME contents). The entrypoint merges this cache as the runtime user.
