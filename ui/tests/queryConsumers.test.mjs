@@ -401,7 +401,7 @@ test("local send failures retain the preceding model response and render as thei
   assert.equal(part.tool, "local_error");
   assert.equal(isUsageLimitPart(part), false);
   assert.equal(isTurnStatusPart(part), false);
-  const file = source("ChatPanel.tsx");
+  const file = source("chat/ToolViews.tsx");
   const component = file.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "ToolRow");
   const statements = component.body.statements;
   const end = statements.findIndex(node => ts.isIfStatement(node) && node.expression.getText(file) === 'part.tool === "local_error"');

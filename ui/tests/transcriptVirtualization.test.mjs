@@ -7,13 +7,14 @@ import ts from "typescript";
 import { defaultRangeExtractor } from "@tanstack/react-virtual";
 
 const file = ts.createSourceFile("ChatPanel.tsx", readFileSync(new URL("../src/components/ChatPanel.tsx", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-function find(predicate) {
+const toolActivityFile = ts.createSourceFile("toolActivity.ts", readFileSync(new URL("../src/components/chat/toolActivity.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+function find(predicate, sourceFile = file) {
   let found;
   function visit(node) {
     if (predicate(node)) found = node;
     ts.forEachChild(node, visit);
   }
-  visit(file);
+  visit(sourceFile);
   assert.ok(found);
   return found;
 }
@@ -38,9 +39,9 @@ test("virtual history retains interacted rows outside the viewport and drops abs
 });
 
 test("tool labels reuse immutable parts but refresh after stream replacement or locale change", () => {
-  const declaration = find(node => ts.isFunctionDeclaration(node) && node.name?.text === "toolActivity");
+  const declaration = find(node => ts.isFunctionDeclaration(node) && node.name?.text === "toolActivity", toolActivityFile);
   let locale = "en", calls = 0;
-  const activity = evaluate(`const toolActivities = new WeakMap(); ${declaration.getText(file)}; return toolActivity;`, {
+  const activity = evaluate(`const toolActivities = new WeakMap(); ${declaration.getText(toolActivityFile).replace(/^export\s+/, "")}; return toolActivity;`, {
     getLocale: () => locale,
     computeToolActivity: part => { calls++; return { label: `${locale}:${part.state.status}` }; },
   });
