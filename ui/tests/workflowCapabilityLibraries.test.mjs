@@ -215,6 +215,33 @@ test("Agent picker selects existing Agents without opening the creation form", (
   // 添加专家沿用 Agents 页的来源标签：内置和自定义分得开。
   assert.match(html, /aria-label="按来源筛选"/);
   assert.ok(html.includes(">内置<") && html.includes(">自定义<"), "来源标签不全");
+  // 全选只统计当前结果中未加入的专家；已加入的「量化分析师」不计入可添加数。
+  assert.match(html, /当前结果可添加 1 位/);
+  assert.match(html, />全选</);
+  assert.doesNotMatch(html, />取消全选</);
+  const allAdded = renderToStaticMarkup(React.createElement(AgentPicker, {
+    agents, existingAgentIds: agents.map((agent) => agent.id), onAdd() {}, onBack() {},
+  }));
+  assert.match(allAdded, /当前结果可添加 0 位/);
+  assert.match(allAdded, /disabled[^>]*>全选</);
+});
+
+test("Agent picker select-all toggles current results without dropping other filters' picks", () => {
+  const { toggleSelectAll } = loadComponent("../src/workflow/AgentPicker.tsx");
+  const visibleIds = ["a", "b", "c"];
+  // 筛选结果为空（例如全部已加入）时不改变已有选择。
+  assert.deepEqual([...toggleSelectAll(new Set(["x"]), [])], ["x"]);
+  // 全选：可见项全部加入，其他筛选条件下勾选的专家保留。
+  const all = toggleSelectAll(new Set(["x"]), visibleIds);
+  assert.deepEqual([...all].sort(), ["a", "b", "c", "x"]);
+  // 部分勾选时点击仍按全选处理。
+  const partial = toggleSelectAll(new Set(["a", "x"]), visibleIds);
+  assert.deepEqual([...partial].sort(), ["a", "b", "c", "x"]);
+  // 全部勾选时再点只取消当前结果，不影响其他筛选下的选择。
+  const cleared = toggleSelectAll(all, visibleIds);
+  assert.deepEqual([...cleared], ["x"]);
+  // 不修改传入的原集合。
+  assert.deepEqual([...all].sort(), ["a", "b", "c", "x"]);
 });
 
 test("Agents page lays experts out as avatar cards with their group and a plain-language duty line", () => {

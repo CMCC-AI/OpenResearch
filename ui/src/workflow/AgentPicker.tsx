@@ -5,6 +5,17 @@ import { agentAvatarSrc } from "./agentAvatar";
 import { AGENT_SOURCE_FILTERS, agentDisplay, agentFilters, agentMatchesFilter, agentMatchesQuery, agentMatchesSource, expertGroupRank, type AgentSourceFilter } from "./agentDisplay";
 import type { WorkflowAgent } from "./model";
 
+/** 全选/取消全选只作用于当前可见项；其他筛选条件下已勾选的专家保持原样。 */
+export function toggleSelectAll(selected: Set<string>, selectableIds: string[]): Set<string> {
+  const next = new Set(selected);
+  const allSelected = selectableIds.length > 0 && selectableIds.every((id) => next.has(id));
+  for (const id of selectableIds) {
+    if (allSelected) next.delete(id);
+    else next.add(id);
+  }
+  return next;
+}
+
 export function AgentPicker({ agents, existingAgentIds, onAdd, onBack }: {
   agents: WorkflowAgent[];
   existingAgentIds: string[];
@@ -28,6 +39,8 @@ export function AgentPicker({ agents, existingAgentIds, onAdd, onBack }: {
       && agentMatchesFilter(agent, source === "builtin" ? activeFilter : "all")
       && agentMatchesQuery(agent, query))
     .sort((left, right) => expertGroupRank(agentDisplay(left).group) - expertGroupRank(agentDisplay(right).group));
+  const selectable = visible.filter((agent) => !existing.has(agent.id));
+  const allSelected = selectable.length > 0 && selectable.every((agent) => selected.has(agent.id));
 
   function toggle(id: string, checked: boolean) {
     setSelected((current) => {
@@ -36,6 +49,10 @@ export function AgentPicker({ agents, existingAgentIds, onAdd, onBack }: {
       else next.delete(id);
       return next;
     });
+  }
+
+  function toggleAll() {
+    setSelected((current) => toggleSelectAll(current, selectable.map((agent) => agent.id)));
   }
 
   return <section className="min-h-0 flex-1 overflow-y-auto p-5" aria-label="添加专家">
@@ -69,6 +86,10 @@ export function AgentPicker({ agents, existingAgentIds, onAdd, onBack }: {
           <div role="group" aria-label="按专家组筛选" className="flex flex-wrap items-center gap-1">
             {filters.map((option) => <Button key={option.value} size="small" variant="ghost" active={activeFilter === option.value} aria-pressed={activeFilter === option.value} onClick={() => setFilter(option.value)}>{option.label}</Button>)}
           </div>
+        </div>}
+        {visible.length > 0 && <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs text-subtext">当前结果可添加 {selectable.length} 位{selected.size > 0 && ` · 已选 ${selected.size} 位`}</span>
+          <Button size="small" variant="ghost" disabled={selectable.length === 0} aria-pressed={allSelected} onClick={toggleAll}>{allSelected ? "取消全选" : "全选"}</Button>
         </div>}
       </header>
       {visible.length === 0 ? <p className="m-0 text-sm text-subtext">{source === "custom" ? "还没有自定义 Agent；先到 Agents 页新建，再回来加入工作流。" : "没有匹配的专家，换个关键词或切回「全部」。"}</p> : <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
