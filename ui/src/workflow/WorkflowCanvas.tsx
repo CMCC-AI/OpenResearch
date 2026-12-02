@@ -372,7 +372,10 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onAdd
         const height = change.dimensions?.height;
         if (width != null && height != null) next = updateWorkflowFrame(next, frameId, { width, height });
       } else if (change.type === "select") {
-        setSelected(change.selected ? change.id : null);
+        // React Flow 切换选中时按节点数组顺序批量发出变更：新节点可能排在旧节点前面。
+        // 逐个写回会让旧节点的 {selected:false} 覆盖刚写入的新 id，属性栏因此消失。
+        if (change.selected) setSelected(change.id);
+        else setSelected((current) => (current === change.id ? null : current));
       } else if (change.type === "remove") {
         if (change.id.startsWith(FRAME_PREFIX)) {
           next = removeWorkflowFrame(next, change.id.slice(FRAME_PREFIX.length));

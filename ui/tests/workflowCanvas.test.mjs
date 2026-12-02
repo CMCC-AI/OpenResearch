@@ -142,6 +142,27 @@ test("adding and cancelling a checkpoint only changes requiresApproval, while dr
   assert.equal(h.draft().tasks.length, before.length);
 });
 
+test("switching selection keeps the inspector when React Flow batches the old node's deselect last", () => {
+  const h = harness();
+  const inspector = () => h.render().some((node) => node.type === "aside" && node.props.className?.includes("p-4"));
+  const selected = () => h.flow().nodes.filter((node) => node.selected).map((node) => node.id);
+  // 先点靠后的任务：属性栏正常出现。
+  h.flow().onNodesChange([{ type: "select", id: "literature-discovery", selected: true }]);
+  assert.deepEqual(selected(), ["literature-discovery"]);
+  assert.equal(inspector(), true);
+  // 切换选中时 React Flow 按节点数组顺序发批次：新节点在前、旧节点在后。
+  h.flow().onNodesChange([
+    { type: "select", id: "search-strategy", selected: true },
+    { type: "select", id: "literature-discovery", selected: false },
+  ]);
+  assert.deepEqual(selected(), ["search-strategy"], "旧节点的取消选中不能覆盖新选中");
+  assert.equal(inspector(), true);
+  // 真正取消当前节点时属性栏照常关闭。
+  h.flow().onNodesChange([{ type: "select", id: "search-strategy", selected: false }]);
+  assert.deepEqual(selected(), []);
+  assert.equal(inspector(), false);
+});
+
 test("a drag writes the draft once on release, not on every pointer move", () => {
   const h = harness();
   const id = "literature-discovery";
