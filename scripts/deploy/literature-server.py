@@ -3,7 +3,7 @@
 import argparse, hashlib, json, os, pathlib, secrets, subprocess, time, urllib.request, urllib.error, fcntl, socket
 
 ROOT = pathlib.Path('/opt/mobilesci-literature')
-PUBLIC = 'http://61.136.101.179:20281'
+PUBLIC = os.environ.get('MOBILESCI_PUBLIC_URL', 'http://61.136.101.179:20281')
 
 def run(args, **kw):
     return subprocess.run(args, check=True, **kw)

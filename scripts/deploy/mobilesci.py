@@ -16,8 +16,10 @@ import urllib.request
 import urllib.error
 
 ROOT = Path(__file__).resolve().parents[2]
-TARGET = 'ubuntu@61.136.101.179'
-PORT = '20280'
+PUBLIC_HOST = os.environ.get('MOBILESCI_PUBLIC_HOST', '61.136.101.179')
+PUBLIC_PORT = os.environ.get('MOBILESCI_PUBLIC_PORT', '20281')
+TARGET = os.environ.get('MOBILESCI_DEPLOY_TARGET', f'ubuntu@{PUBLIC_HOST}')
+PORT = os.environ.get('MOBILESCI_SSH_PORT', '20280')
 
 
 def run(args, **kwargs):

@@ -39,6 +39,8 @@
 
 ## 开始使用
 
+AI for Science 产品扩展与 Deep Literature 集成见 [开发文档中心](docs/ai-for-science/README.md)；本地版、服务器私人托管版、规范入口和部署参数统一见 [运行与部署约定](docs/product/runtime-and-deployment.md)。
+
 **推荐使用 OpenResearch 桌面应用。** 下载适合你平台的版本：
 
 - [macOS](https://github.com/alphaXiv/OpenResearch/releases/latest/download/OpenResearch.dmg)

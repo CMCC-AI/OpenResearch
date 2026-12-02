@@ -18,9 +18,11 @@
 ## 二、平台与脚本参考
 
 - 平台与执行器 Compose：[packages/platform/README.md](../packages/platform/README.md)（可选最小权限 Docker Socket Proxy 覆写见 [compose.docker-proxy.yaml](../packages/platform/compose.docker-proxy.yaml)）。
+- 部署与运维脚本索引：[scripts/deploy/README.md](../scripts/deploy/README.md)。
 - 发行说明目录：[release-notes/README.md](../release-notes/README.md) 与当前版本 [v0.2.30-mobilesci.1](../release-notes/v0.2.30-mobilesci.1.md)。
 
 ## 三、历史归档边界（仅作参考，不作现行配置依据）
 
-- `docs/product/release-v0.2.23-*`、`docs/product/compatibility-audit-*`、`docs/ai-for-science/release-*`：历史版本演练、交付回执与兼容性审计快照。
+- `docs/archive/`：已归档的按日期点位交付回执、性能专项记录与早期运维修补纪要。
+- `docs/product/release-v0.2.23-*`、`docs/ai-for-science/upstream-v0.2.*`：历史版本演练、回移台账与兼容性审计快照。
 - `docs/ai-for-science/multi-user-platform.md` 与 `docs/ai-for-science/managed-workspaces.md`：早期团队协作与邀请原型设计，当前私人托管权限与部署请以[运行形态、入口与部署配置](product/runtime-and-deployment.md)及[私人空间权限说明](product/private-space-permissions.md)为准。
