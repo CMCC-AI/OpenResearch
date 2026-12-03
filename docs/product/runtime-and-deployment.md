@@ -93,3 +93,35 @@ OpenCode、Claude 和 Codex 共用闲置策略。有效内存不超过 8 GiB 时
 ## 注册用户 token 月额度
 
 平台模型的用户级月额度见[配置与实施边界](user-token-quotas.md)：默认每月 200 万、管理员逐用户设置、上海自然月重置。源码默认关闭；当前 MobileSci 私人托管实例已完成迁移并启用，平台默认每月 200 万。真实 Key 不挂入用户执行器，历史外部副本须确认范围后再评估轮换，不能擅自停用共享凭据。个人设置和额度由账户服务提供，查看这些页面不唤醒科研执行器。当前运行时升级与发行门禁见[`.7` 计划](release-v0.2.23-mobilesci.7-plan.md)。
+
+## 双机生产与预发布规划
+
+当前服务器资源为两台同规格 Ubuntu 26.04 云主机（4 vCPU / 7.5 GiB 内存 / 98 GiB 磁盘，同处 `172.21.0.0/20` 内网与 `10.7.0.x` WireGuard VPN）。为兼顾对外服务稳定性与内部开发测试，采用 **“一生产 + 一预发/内测”** 分工，本地日常开发继续使用 `scripts/dev-slot.mjs` 与 `hosted-local`，不在两台服务器上直接编码调试。
+
+### 服务器角色与网络清单
+
+| 角色 | VPN 入口（运维） | VPC 内网 | 公网 IP | 规格与现状 |
+| --- | --- | --- | --- | --- |
+| **生产环境（Server A）** | `ssh root@10.7.0.18` | `172.21.0.36` | `49.232.238.110` | 4 vCPU / 7.5 GiB RAM / 8.0 GiB Swap / 98 GiB 磁盘；已运行 `mobilesci-replica-*` 与 `cmcc-router-*` |
+| **预发布与内测环境（Server B）** | `ssh root@10.7.0.17` | `172.21.0.5` | `101.42.117.250` | 4 vCPU / 7.5 GiB RAM / 2.0 GiB Swap / 98 GiB 磁盘；干净基线主机，部署前需安装 Docker 并建议将 Swap 扩至 8 GiB |
+
+> 运维认证统一使用 SSH 密钥或安全凭据管理工具，禁止将服务器密码写入仓库文档或脚本。
+
+### 环境隔离约定
+
+1. **入口与 Origin 隔离**：生产与预发分别使用独立的 `OPENRESEARCH_APP_ORIGIN`、`PLATFORM_ORIGIN` 与 `DEEPLIT_ORIGIN`。预发环境建议仅通过 VPN（`10.7.0.17`）、内网或 Nginx IP 白名单/BasicAuth 访问，避免外部用户误入。
+2. **数据与状态隔离**：两台服务器各自维护独立的 PostgreSQL 数据库、`/opt/mobilesci/state`、用户 HOME 卷与 `/run/mobilesci/token-quotas` 账本；禁止将生产用户真实数据或生产模型凭据直接挂载到预发环境做日常测试。
+3. **模型凭据与额度隔离**：预发环境使用独立的供应商测试 Key（或独立预算上限）与较低的测试账号月额度，防止测试流量消耗生产配额。
+4. **资源与容量规划**：受限于单机 7.5 GiB 物理内存（单活跃执行器默认约 2.5 GiB 内存、4.5 GiB 内存+Swap 上限），生产与预发均建议将 `MANAGED_CAPACITY` 控制在 `2`（预发日常可设为 `1`–`2`），并保持 `MANAGED_IDLE_SECONDS=120` 自动回收闲置执行器。`10.7.0.17` 初始化时需将 Swap 由 2 GiB 扩至 8 GiB 以对齐 `10.7.0.18`。
+5. **构建与运行分离**：镜像构建（Rust/Node/Docker Buildx）在本地或 CI 完成，两台服务器只接收已验证的构建产物，不在服务器上执行源码编译。
+
+### 标准发布与回滚流程（Local → Staging → Production）
+
+1. **本地与 CI 验证**：完成 `fmt`、`clippy`、`cargo test --locked` 与 `ui/` 下 `pnpm build`，本地通过 `dev-slot` / `hosted-local` 确认基本功能。
+2. **预发部署与验收（`10.7.0.17`）**：
+   - 上传构建包并执行数据库迁移，同步更新平台、静态资源、`provisioner` 镜像引用与存量测试执行器。
+   - 运行 `docker exec --user 1000:1000 <容器名> orx-check-executor-tools` 验证容器工具链，完成登录/Origin、材料上传与 PDF 提取、执行器唤醒/休眠、模型验证及额度扣减全链路验收，并确认保留 HOME 卷升级后数据完整。
+3. **生产窗口发布（`10.7.0.18`）**：
+   - **先备份**：备份生产 PostgreSQL、`/opt/mobilesci/state`（Compose、`.env`、配额账本）并记录当前镜像 Tag。
+   - **空闲窗口切换**：确认无活跃运行中的科研任务后执行升级，同步平台、静态资源、`provisioner` 未来镜像引用及存量执行器（保留 HOME 卷）。
+   - **上线后核验**：检查页面 JS 哈希、`/api/platform/capabilities`、登录态与模型目录；若出现异常，立即使用备份的旧镜像 Tag 与数据库快照回滚。
