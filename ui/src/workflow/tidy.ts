@@ -173,7 +173,10 @@ function placeRows(nodes: TidyBox[], tasks: TidyInput["tasks"], edges: LayoutEdg
   const checkpoint = new Map(tasks.filter((task) => task.requiresApproval).map((task) => [task.id, approvalGateId(task.id)]));
   const incoming = new Map<string, Set<string>>();
   for (const edge of edges) {
-    const source = checkpoint.get(edge.source) ?? edge.source;
+    // 任务指向自己检查点的那条边不能重定向：否则检查点的入边来源变成它自己，
+    // 分层时它永远等不到自己，兜底逻辑会把整张图压平到第一层。
+    const redirected = checkpoint.get(edge.source);
+    const source = redirected !== undefined && redirected !== edge.target ? redirected : edge.source;
     if (!incoming.has(edge.target)) incoming.set(edge.target, new Set());
     incoming.get(edge.target)!.add(source);
   }

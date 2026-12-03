@@ -72,6 +72,16 @@ test("整理保留整张图原来的左上角", async () => {
   assert.ok(positions[DELIVERY_GATE_ID].y > 480);
 });
 
+test("带确认点的链路照常分层：检查点不与自己成环", async () => {
+  // 回归：任务→自己检查点的边曾被重定向成检查点指向自己，分层死锁后整图被压平成一行。
+  const { positions } = await tidyWorkflowLayout({ tasks: [task("a"), task("b", ["a"], true), task("c", ["b"]), task("d", ["c"])] });
+  const gate = approvalGateId("b");
+  assert.ok(positions.b.y > positions.a.y);
+  assert.ok(positions[gate].y > positions.b.y, "检查点排在它的任务下面");
+  assert.ok(positions.c.y > positions[gate].y, "下游排在检查点下面");
+  assert.ok(positions.d.y > positions.c.y);
+});
+
 test("分组框按框住的节点重新包边，空框原地不动", () => {
   const nodes = [{ id: "a", width: 256, height: 132 }, { id: "b", width: 256, height: 132 }, { id: "c", width: 256, height: 132 }];
   const before = { a: { x: 0, y: 0 }, b: { x: 0, y: 300 }, c: { x: 900, y: 900 } };
