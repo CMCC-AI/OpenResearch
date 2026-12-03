@@ -10,6 +10,10 @@ uv --version
 python3 -c 'import numpy, pandas, scipy, matplotlib, openpyxl, requests, bs4, lxml, PIL, docx, shapefile, shapely, PyPDF2'
 python3 /usr/local/libexec/orx/check-pdf.py
 mkdir -p /home/node/.npm
+if [ -n "$(find /home/node/.npm ! -uid 1000 -print -quit)" ]; then
+  echo '/home/node/.npm contains entries not owned by uid 1000' >&2
+  exit 1
+fi
 scratch=$(mktemp -d /tmp/opencode/runtime-check.XXXXXX)
 npm_scratch=$(mktemp -d /home/node/.npm/runtime-check.XXXXXX)
 trap 'rm -rf "$scratch" "$npm_scratch"' EXIT HUP INT TERM

@@ -51,13 +51,14 @@ ARG OPENCODE_VERSION=2.4.3
 ARG NPM_REGISTRY=https://registry.npmjs.org
 # Keep the plugin tarball and its dependencies outside HOME (persisted volumes
 # hide image HOME contents). The entrypoint merges this cache as the runtime user.
-RUN npm install --global --registry=${NPM_REGISTRY} @opencode/cli@${OPENCODE_VERSION} && opencode --version && \
+RUN npm install --global --cache /tmp/npm-build-cache --registry=${NPM_REGISTRY} @opencode/cli@${OPENCODE_VERSION} && opencode --version && \
     npm install --prefix /opt/opencode-plugin --cache /opt/opencode-npm-cache \
       --registry=${NPM_REGISTRY} --ignore-scripts --no-audit --no-fund @opencode/plugin@${OPENCODE_VERSION} && \
+    rm -rf /tmp/npm-build-cache && \
     chmod -R a+rX /opt/opencode-npm-cache
 WORKDIR /app/platform
 COPY packages/platform/package.json packages/platform/package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts --registry=${NPM_REGISTRY}
+RUN npm ci --omit=dev --ignore-scripts --cache /tmp/npm-build-cache --registry=${NPM_REGISTRY} && rm -rf /tmp/npm-build-cache
 COPY packages/platform/src ./src
 COPY --from=build /src/target/release/orx /usr/local/bin/orx
 COPY LICENSE /usr/share/doc/openresearch/LICENSE
