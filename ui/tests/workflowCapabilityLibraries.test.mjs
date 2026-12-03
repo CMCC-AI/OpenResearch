@@ -260,13 +260,12 @@ test("Agents page lays experts out as avatar cards with their group and a plain-
   };
   ascending(["科研资产审计专家", "论文证据分析专家"]);
   ascending(["自定义 Agent（1）", "量化分析师", "内置专家（2）"]);
-  // 内置专家卡片：专家团头像、角色名、昵称、一句话职责、专家组标签。
+  // 内置专家条目：专家团头像、角色名、昵称、一句话职责；专家组前置在职责行，不再做成徽章。
   assert.match(html, /src="\/research-experts\/as-asset-auditor\.png"/);
   assert.match(html, /科研资产审计专家/);
   assert.match(html, /阿简/);
-  assert.match(html, /盘点用户真实拥有的科研资产，建立可信的资产注册表/);
-  assert.match(html, /data-badge="规划专家组"/);
-  assert.match(html, /data-badge="文献专家组"/);
+  assert.match(html, /规划专家组 · 盘点用户真实拥有的科研资产，建立可信的资产注册表/);
+  assert.match(html, /文献专家组 · 深读论文并建立可追溯的证据声明/);
   // 卡片不再铺整段「你是…」设定和技术编号；这些只留在详情弹窗里。
   // 卡片不再铺整段「你是…」设定；技术编号只出现在头像图片地址里，不作为文字出现。
   assert.doesNotMatch(html, /你是 AI for Science/);
@@ -274,11 +273,11 @@ test("Agents page lays experts out as avatar cards with their group and a plain-
   // 没进弹窗：详情内容不随网格渲染。
   assert.doesNotMatch(html, /role="dialog" aria-modal/);
   assert.doesNotMatch(html, /不得自行批准 G1–G4/);
-  // 自定义 Agent 单独成组排在前面：按 id 从头像池分一张头像，标来源。
+  // 自定义 Agent 单独成组排在前面：按 id 从头像池分一张头像，来源由分组标题承担。
   assert.match(html, /内置专家（2）/);
   assert.match(html, /自定义 Agent（1）/);
-  assert.ok(html.includes(`src="${agentAvatarSrc("agent-quant")}"`), "自定义 Agent 卡片应有池内头像");
-  assert.match(html, /data-badge="自定义"/);
+  assert.ok(html.includes(`src="${agentAvatarSrc("agent-quant")}"`), "自定义 Agent 条目应有池内头像");
+  assert.doesNotMatch(html, /data-badge="自定义"/);
   assert.doesNotMatch(html, /data-badge="v\d+"/);
   // 顶部按来源分开：全部 / 内置 / 自定义，标签上带各边数量。
   assert.match(html, /aria-label="按来源筛选"/);

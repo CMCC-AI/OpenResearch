@@ -44,7 +44,7 @@ export function WorkflowLibrary({ onEdit }: {
           <h1 className="product-page-title m-0 flex items-center gap-3"><Workflow size={30} className="shrink-0 text-primary" />我的工作流</h1>
           <p className="product-page-description mb-0 mt-2">这里汇集可复用的研究方法：点击卡片查看或编辑，之后在聊天中让 AI 按流程执行。</p>
         </div>
-        <Button variant="primary" onClick={() => onEdit(null)}><Plus size={14} />新建工作流</Button>
+        <Button variant="primary" className="rounded-full border-text bg-text text-background [&:hover:not(:disabled)]:border-text [&:hover:not(:disabled)]:bg-text/90" onClick={() => onEdit(null)}><Plus size={14} />新建工作流</Button>
       </header>
       {drafts.isPending ? <p role="status" className="flex items-center gap-2 text-sm text-subtext"><Spinner />正在读取工作流库…</p> : drafts.error ? <div role="alert" className="flex flex-col items-start gap-3 text-sm text-accent-red">
         <p className="m-0">工作流读取失败：{drafts.error.message}</p>
@@ -72,25 +72,22 @@ export function WorkflowLibrary({ onEdit }: {
           <div className="wf-empty-step"><span className="wf-empty-step-num">1</span><span><b>编排画布</b><small>把专家和任务拖进画布，连成一条流程</small></span></div>
           <div className="wf-empty-step"><span className="wf-empty-step-num">2</span><span><b>在对话中执行</b><small>保存后即可在聊天中按流程自动推进</small></span></div>
         </div>
-        <Button variant="primary" onClick={() => onEdit(null)}><Plus size={14} />新建工作流<ArrowRight size={14} /></Button>
+        <Button variant="primary" className="rounded-full border-text bg-text text-background [&:hover:not(:disabled)]:border-text [&:hover:not(:disabled)]:bg-text/90" onClick={() => onEdit(null)}><Plus size={14} />新建工作流<ArrowRight size={14} /></Button>
       </section> : <>
         <WorkflowSearchBox value={search} onChange={setSearch} matched={matched.length} total={all.length} />
-        {matched.length === 0 ? <p role="status" className="m-0 text-sm text-subtext">没有匹配「{search.trim()}」的工作流，换个关键词试试。</p> : <div className="grid grid-cols-3 gap-4 max-lg:grid-cols-2 max-sm:grid-cols-1">
-          {matched.map(({ draft, source, experts }) => <article key={draft.id} className="capability-card relative flex min-w-0 flex-col rounded-xl border border-border-variant bg-background p-5">
+        {matched.length === 0 ? <p role="status" className="m-0 text-sm text-subtext">没有匹配「{search.trim()}」的工作流，换个关键词试试。</p> : <div className="grid grid-cols-3 gap-x-6 gap-y-3 max-lg:grid-cols-2 max-sm:grid-cols-1">
+          {matched.map(({ draft, source, experts }) => <article key={draft.id} className="capability-card group relative flex min-w-0 flex-col rounded-lg p-4">
             <button type="button" onClick={() => onEdit(draft.id)} className="m-0 flex min-w-0 flex-1 cursor-pointer flex-col border-0 bg-transparent p-0 text-start">
-              <CapabilityTile kind="workflow" name={draft.name} hint={source} size="md" />
-              <strong className="product-page-card-title mt-4 break-words line-clamp-2">{draft.name}</strong>
-              <span className="mt-2 flex flex-wrap items-center gap-1.5">
-                <span className="wf-metric"><span className="wf-metric-value">{draft.tasks.length}</span> 个任务</span>
-                <span className="wf-metric-dot" />
-                <span className="wf-metric"><span className="wf-metric-value">{experts}</span> 位专家</span>
-              </span>
-              <span className="mt-3 flex items-center justify-between gap-2 border-t border-border-variant pt-3 text-xs text-muted">
+              <span className="library-tile"><CapabilityTile kind="workflow" name={draft.name} hint={source} size="list" /></span>
+              <strong className="product-page-card-title mt-3 break-words line-clamp-1">{draft.name}</strong>
+              <span className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+                <span>{draft.tasks.length} 个任务</span>
+                <span>{experts} 位专家</span>
                 <span>{source}</span>
                 <span>{timeAgo(draft.updatedAt)}</span>
               </span>
             </button>
-            <div className="absolute end-4 top-4">
+            <div className="absolute end-3 top-3 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 max-sm:opacity-100">
               <IconButton size="small" aria-label={`删除 ${draft.name}`} title="删除" disabled={busyId === draft.id} onClick={() => setRemoving(draft)}><Trash2 size={14} /></IconButton>
             </div>
           </article>)}
