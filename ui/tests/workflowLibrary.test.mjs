@@ -35,6 +35,7 @@ function harness({ choices = library, error = null } = {}) {
     if (name === "@tanstack/react-query") return { useQuery: () => ({ data: choices, isPending: false, error, refetch() {} }) };
     if (name === "../queries/client") return { workspaceKey: (...parts) => parts.join(":"), queryClient: { invalidateQueries() {} } };
     if (name === "../components/ui") return { Button: "Button", IconButton: "IconButton", Spinner: "Spinner", showAlert: (...args) => calls.push(["alert", ...args]) };
+    if (name === "../components/ConfirmDialog") return { ConfirmDialog: "ConfirmDialog" };
     if (name === "../api") return {
       timeAgo: () => "刚刚",
       deleteWorkflow: async (id) => { calls.push(["delete", id]); return { ok: true }; },
@@ -74,17 +75,20 @@ test("search filters cards by name and task brief and can be cleared", () => {
 });
 
 test("delete acts on the library through the api after confirmation", async () => {
-  globalThis.window = { confirm: () => true };
   const h = harness();
   h.render().find(node => node.type === "IconButton" && node.props["aria-label"] === `删除 ${library[0].name}`).props.onClick();
+  // 删除先开确认弹窗，确认后才走 API。
+  const dialog = h.render().find(node => node.type === "ConfirmDialog");
+  assert.ok(dialog, "点删除应先弹确认框");
+  dialog.props.onConfirm();
   await settle();
   assert.deepEqual(h.calls, [["delete", "review"], ["alert", "工作流已删除", "success"]]);
 });
 
 test("declining the confirmation keeps the workflow untouched", async () => {
-  globalThis.window = { confirm: () => false };
   const h = harness();
   h.render().find(node => node.type === "IconButton" && node.props["aria-label"] === `删除 ${library[0].name}`).props.onClick();
+  h.render().find(node => node.type === "ConfirmDialog").props.onClose();
   await settle();
   assert.deepEqual(h.calls, []);
 });
@@ -92,7 +96,7 @@ test("declining the confirmation keeps the workflow untouched", async () => {
 test("empty and failed libraries show guidance without cards", () => {
   const empty = harness({ choices: [] }).render();
   assert.equal(cardButtons(empty).length, 0);
-  assert.ok(empty.some(node => JSON.stringify(node.props.children).includes("工作流库还是空的")));
+  assert.ok(empty.some(node => JSON.stringify(node.props.children ?? "").includes("编排成可复用的流程")));
   const failed = harness({ error: new Error("offline") }).render();
   assert.ok(failed.some(node => node.props.role === "alert"));
   assert.equal(failed.filter(node => node.type === "IconButton").length, 0);

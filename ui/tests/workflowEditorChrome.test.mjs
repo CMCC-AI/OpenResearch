@@ -44,6 +44,7 @@ function harness({ projectId, sessionId = null, nameSlot = null, savedDraft = nu
     if (name === "../queries/client") return { workspaceKey: (...parts) => parts, queryClient: { invalidateQueries() {} } };
     if (name === "../queries/projects") return { listProjectsQuery: () => ({ queryKey: ["projects"] }) };
     if (name === "../components/ui") return { Button: "Button", Spinner: "Spinner", showAlert: (...args) => calls.push(["alert", ...args]) };
+    if (name === "../components/ConfirmDialog") return { ConfirmDialog: "ConfirmDialog" };
     if (name === "./model") return model;
     // 落稿前会真的跑一次整理：用真实模块，顺带验证生成稿拿到的是分层坐标。
     if (name === "./tidy") return tidy;
