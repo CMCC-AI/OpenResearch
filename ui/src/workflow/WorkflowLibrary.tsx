@@ -52,12 +52,33 @@ export function WorkflowLibrary({ onEdit }: {
       </div> : all.length === 0 ? <section className="wf-empty">
         <div className="wf-empty-art" aria-hidden="true">
           <svg viewBox="0 0 240 132" fill="none" role="presentation">
+            <defs>
+              <linearGradient id="wf-glass-blue" x1="12" y1="24" x2="60" y2="56" gradientUnits="userSpaceOnUse">
+                <stop stopColor="#8CC6FF" />
+                <stop offset="0.52" stopColor="#3A8DFF" />
+                <stop offset="1" stopColor="#1856B8" />
+              </linearGradient>
+              <linearGradient id="wf-glass-teal" x1="12" y1="80" x2="60" y2="112" gradientUnits="userSpaceOnUse">
+                <stop stopColor="#7FE0D1" />
+                <stop offset="0.52" stopColor="#1DB8A6" />
+                <stop offset="1" stopColor="#0E786B" />
+              </linearGradient>
+              <linearGradient id="wf-glass-purple" x1="180" y1="24" x2="228" y2="56" gradientUnits="userSpaceOnUse">
+                <stop stopColor="#C4B8FF" />
+                <stop offset="0.52" stopColor="#8372F0" />
+                <stop offset="1" stopColor="#5342B0" />
+              </linearGradient>
+            </defs>
             <path d="M60 40 H120 C132 40 132 96 144 96 H180" className="wf-empty-line" strokeWidth="2" strokeDasharray="4 4" />
             <path d="M60 96 H120 C132 96 132 40 144 40 H180" className="wf-empty-line" strokeWidth="2" strokeDasharray="4 4" />
-            <rect x="12" y="24" width="48" height="32" rx="8" className="wf-empty-node-a" />
-            <rect x="12" y="80" width="48" height="32" rx="8" className="wf-empty-node-b" />
-            <rect x="180" y="24" width="48" height="32" rx="8" className="wf-empty-node-c" />
-            <rect x="180" y="80" width="48" height="32" rx="8" className="wf-empty-node-a" />
+            <rect x="12" y="24" width="48" height="32" rx="9" fill="url(#wf-glass-blue)" stroke="white" strokeOpacity="0.5" />
+            <rect x="12" y="80" width="48" height="32" rx="9" fill="url(#wf-glass-teal)" stroke="white" strokeOpacity="0.5" />
+            <rect x="180" y="24" width="48" height="32" rx="9" fill="url(#wf-glass-purple)" stroke="white" strokeOpacity="0.5" />
+            <rect x="180" y="80" width="48" height="32" rx="9" fill="url(#wf-glass-blue)" stroke="white" strokeOpacity="0.5" />
+            <path d="M21 31 h25" stroke="white" strokeOpacity="0.7" strokeWidth="2.5" strokeLinecap="round" />
+            <path d="M21 87 h25" stroke="white" strokeOpacity="0.7" strokeWidth="2.5" strokeLinecap="round" />
+            <path d="M189 31 h25" stroke="white" strokeOpacity="0.7" strokeWidth="2.5" strokeLinecap="round" />
+            <path d="M189 87 h25" stroke="white" strokeOpacity="0.7" strokeWidth="2.5" strokeLinecap="round" />
             <circle cx="120" cy="40" r="4" className="wf-empty-dot" />
             <circle cx="120" cy="96" r="4" className="wf-empty-dot" />
             <path d="M30 40 l3 3 6-7" className="wf-empty-check" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />

@@ -427,50 +427,98 @@
   }
 }
 
-/* 工作流画布：默认连接触点只有 6px，难点中；放大为 16px 并在静止时保持可见，圆点即“从这里连线”。 */
+/* 工作流画布：连接触点静止时缩为 10px 小圆点，可见但不抢眼；悬停节点/圆点或正在连线时
+   放大到 16px 保证好点中（另有 connectionRadius 30 的吸附兜底）。可连线的触点平时就带
+   connectionindicator 类，放大态要用 connectingfrom/connectingto/valid 判定连线进行中。 */
 .workflow-canvas .react-flow__handle {
-  width: 16px;
-  height: 16px;
+  width: 10px;
+  height: 10px;
   border: 2px solid var(--base);
   background: var(--primary);
   opacity: 0.75;
-  transition: opacity 150ms ease;
+  transition: opacity 150ms ease, width 150ms ease, height 150ms ease, top 150ms ease, bottom 150ms ease;
 }
 
 .workflow-canvas .react-flow__handle-top {
-  top: -8px;
+  top: -5px;
 }
 
 .workflow-canvas .react-flow__handle-bottom {
-  bottom: -8px;
+  bottom: -5px;
 }
 
-.workflow-canvas .react-flow__node:hover .react-flow__handle,
-.workflow-canvas .react-flow__handle:hover,
-.workflow-canvas .react-flow__handle.connectionindicator,
+.workflow-canvas .react-flow__node:hover .react-flow__handle.connectionindicator,
+.workflow-canvas .react-flow__handle.connectionindicator:hover,
+.workflow-canvas .react-flow__handle.connectingfrom,
+.workflow-canvas .react-flow__handle.connectingto,
 .workflow-canvas .react-flow__handle.valid {
+  width: 16px;
+  height: 16px;
   opacity: 1;
 }
 
-/* 系统环节（G1/G4/交付）的圆点只是自动约束线的锚点，不能拖：缩小并灰化，与专家任务的可拖圆点区分。 */
+.workflow-canvas .react-flow__node:hover .react-flow__handle-top.connectionindicator,
+.workflow-canvas .react-flow__handle-top.connectionindicator:hover,
+.workflow-canvas .react-flow__handle-top.connectingfrom,
+.workflow-canvas .react-flow__handle-top.connectingto,
+.workflow-canvas .react-flow__handle-top.valid {
+  top: -8px;
+}
+
+.workflow-canvas .react-flow__node:hover .react-flow__handle-bottom.connectionindicator,
+.workflow-canvas .react-flow__handle-bottom.connectionindicator:hover,
+.workflow-canvas .react-flow__handle-bottom.connectingfrom,
+.workflow-canvas .react-flow__handle-bottom.connectingto,
+.workflow-canvas .react-flow__handle-bottom.valid {
+  bottom: -8px;
+}
+
+/* 系统环节（G1/G4/交付）的圆点只是自动约束线的锚点，不能拖：灰化，与专家任务的可拖圆点区分。 */
 .workflow-canvas .react-flow__handle:not(.connectionindicator) {
-  width: 10px;
-  height: 10px;
   border-color: var(--border);
   background: var(--subtext);
   opacity: 0.5;
 }
 
-.workflow-canvas .react-flow__handle-top:not(.connectionindicator) {
-  top: -5px;
+/* 工作流连线（WorkflowEdge，n8n/Dify 工具风）：圆头实线、无箭头，线头收进目标节点圆点下方。
+   默认中性灰，悬停与选中变主题蓝；选中时沿线滚动的圆点见 .workflow-edge-dot。 */
+.workflow-canvas .workflow-edge-path {
+  fill: none;
+  stroke: var(--color-workflow-edge);
+  stroke-width: 2;
+  stroke-linecap: round;
+  transition: stroke 150ms ease, stroke-width 150ms ease;
 }
 
-.workflow-canvas .react-flow__handle-bottom:not(.connectionindicator) {
-  bottom: -5px;
+.workflow-canvas .react-flow__edge:hover .workflow-edge-path {
+  stroke: var(--primary);
 }
 
-/* 改接点（拖动已有连线端点换专家）：静止时隐形避免和节点圆点叠影，悬停连线或改接点时亮出。 */
+.workflow-canvas .react-flow__edge.selected .workflow-edge-path {
+  stroke: var(--primary);
+  stroke-width: 2.5;
+}
+
+/* 选中连线时沿路径滚动的圆点：SMIL animateMotion 驱动，关掉动效时直接隐藏。 */
+.workflow-canvas .workflow-edge-dot {
+  fill: var(--primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workflow-canvas .workflow-edge-dot {
+    display: none;
+  }
+}
+
+/* 中点「+」插入按钮：悬停连线时浮出（显隐由 data.hovered 控制），展开菜单时保持可见。 */
+.workflow-canvas .workflow-edge-add {
+  transition: color 120ms ease, border-color 120ms ease;
+}
+
+/* 改接点（拖动已有连线端点换专家）：静止时隐形避免和节点圆点叠影，悬停连线或改接点时亮出。
+   reconnectRadius={16} 让 xyflow 画出 r=16 的大圆，视觉尺寸在这里缩到 6px。 */
 .workflow-canvas .react-flow__edgeupdater {
+  r: 6px;
   fill: var(--primary);
   stroke: var(--base);
   stroke-width: 2;

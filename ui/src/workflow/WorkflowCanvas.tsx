@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
-import { Background, Controls, MarkerType, ReactFlow, type Connection, type Edge, type EdgeChange, type NodeChange, type ReactFlowInstance } from "@xyflow/react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { Background, Controls, ReactFlow, type Connection, type Edge, type EdgeChange, type NodeChange, type ReactFlowInstance } from "@xyflow/react";
 import { Bot, Check, FlaskConical, Frame, GitBranch, Info, LayoutGrid, Plus, ShieldCheck, Sparkles, Split, Trash2, UserRound, Users } from "lucide-react";
 import { Button, Spinner, Tooltip } from "../components/ui";
 import { SwitchIndicator } from "../components/ui/Switch";
@@ -14,9 +14,11 @@ import { agentAvatarSrc } from "./agentAvatar";
 import { agentDisplay } from "./agentDisplay";
 import type { AgentNode, ExperimentNode, FrameNode, HumanNode, RouteNode, WorkflowCanvasNode } from "./canvasNodes";
 import { workflowNodeTypes } from "./canvasNodeTypes";
+import { WorkflowEdge, type WorkflowInsertKind } from "./WorkflowEdge";
 
 const FRAME_PREFIX = "frame:";
 const nodeTypes = workflowNodeTypes;
+const edgeTypes = { workflow: WorkflowEdge };
 
 
 // 面板里的字段说明不铺开：标签保持一句话，细节挂到问号上，hover 或键盘聚焦时展开。
@@ -36,6 +38,8 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onAdd
   const [selected, setSelected] = useState<string | null>(null);
   // 连线选中态由受控组件自己保存：点选实线后按 Delete，React Flow 才知道要删哪些依赖线。
   const [selectedEdges, setSelectedEdges] = useState<Set<string>>(() => new Set());
+  // 悬停中的连线：中点「+」插入按钮渲染在边分组之外，:hover 够不到，由画布层跟踪后随 data 下发。
+  const [hoveredEdge, setHoveredEdge] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dropActive, setDropActive] = useState(false);
   // 右键连线的小菜单：记录边 id 与画布内坐标；实线给删除项，虚线只提示不可删。
@@ -263,10 +267,42 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onAdd
       return { ...node, ...(position ? { position } : {}), selected: isSelected };
     });
   }, [baseNodes, dragPositions, selected]);
+  // 中点插入可选的专家：只列当前工作流已配的专家，其余专家走左侧节点库拖入。
+  const insertAgents = useMemo(() => {
+    const ids = workflowExpertIds(draft);
+    return agents.filter((agent) => ids.includes(agent.id)).map((agent) => ({ id: agent.id, title: agentDisplay(agent).title }));
+  }, [draft, agents]);
+
+  // 在依赖线中点插入新节点：摘掉旧依赖，把新节点串成 源 → 新节点 → 目标。
+  const insertOnEdge = useCallback((edgeId: string, kind: WorkflowInsertKind, agentId: string | undefined, position: { x: number; y: number }) => {
+    if (preview) return;
+    const dependency = graph.edges.find((edge) => edge.id === edgeId)?.dependency;
+    if (!dependency) return;
+    let next = draft;
+    if (kind === "agent") {
+      const agent = agents.find((candidate) => candidate.id === agentId);
+      if (!agent) return;
+      next = addAgentTask(next, agent, position);
+    } else if (kind === "human") next = addHumanTask(next, position);
+    else if (kind === "experiment") next = addExperimentTask(next, position);
+    else next = addRouteTask(next, position);
+    const newId = next.tasks.at(-1)!.id;
+    next = { ...next, tasks: next.tasks.map((task) => task.id === dependency.target ? { ...task, dependsOn: task.dependsOn.filter((id) => id !== dependency.source) } : task) };
+    try {
+      next = connectWorkflowTasks(next, dependency.source, newId);
+      next = connectWorkflowTasks(next, newId, dependency.target);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+      return;
+    }
+    onChange(next);
+    setSelected(newId);
+  }, [preview, graph, draft, agents, onChange]);
+
   const edges = useMemo<Edge[]>(() => graph.edges.map((edge) => {
     const selected = selectedEdges.has(edge.id);
     // 所有连线统一实线：实虚不再区分依赖与手动线；分流选项就是连线本身，不再标注分支名。
-    const style = selected ? { stroke: "var(--primary)", strokeWidth: 2.5 } : undefined;
+    // 渲染统一走自定义 WorkflowEdge（n8n 风圆头曲线），悬停与选中配色由 CSS 接管。
     // 任务依赖线和系统环节的手动连线可以删、可以拖端点改接。
     const editable = !!edge.dependency || !!edge.systemLink;
     return {
@@ -274,12 +310,16 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onAdd
       selected,
       deletable: editable,
       reconnectable: editable,
-      type: "smoothstep",
+      type: "workflow",
       interactionWidth: 24,
-      markerEnd: { type: MarkerType.ArrowClosed, ...(selected ? { color: "var(--primary)" } : {}) },
-      style,
+      data: {
+        hovered: hoveredEdge === edge.id,
+        insertable: !preview && !!edge.dependency,
+        insertAgents,
+        onInsert: insertOnEdge,
+      },
     };
-  }), [graph, selectedEdges]);
+  }), [graph, selectedEdges, hoveredEdge, preview, insertAgents, insertOnEdge]);
   const selectedTask = draft.tasks.find((task) => task.id === selected) ?? null;
   const selectedFrame = selected?.startsWith(FRAME_PREFIX)
     ? (draft.frames ?? []).find((frame) => frame.id === selected.slice(FRAME_PREFIX.length)) ?? null
@@ -609,10 +649,13 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onAdd
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
+        edgeTypes={edgeTypes}
         onInit={(flow) => { flowRef.current = flow; }}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onEdgeContextMenu={onEdgeContextMenu}
+        onEdgeMouseEnter={(_, edge) => setHoveredEdge(edge.id)}
+        onEdgeMouseLeave={() => setHoveredEdge(null)}
         onConnect={connect}
         onReconnect={reconnect}
         reconnectRadius={16}

@@ -56,6 +56,7 @@
   --color-hover-strong: color-mix(in oklab, var(--text) 15%, transparent);
   --color-border-muted: color-mix(in oklab, var(--border) 50%, transparent);
   --color-border-hover-strong: color-mix(in oklab, var(--border) 55%, var(--text));
+  --color-workflow-edge: color-mix(in oklab, var(--subtext) 45%, var(--border));
   --color-danger-outline: color-mix(in oklab, var(--accent-red) 55%, transparent);
   --color-danger-notice-border: color-mix(in srgb, var(--accent-red) 35%, var(--border-variant));
   --color-primary-hover: color-mix(in oklab, var(--primary) 88%, var(--text));
@@ -1143,9 +1144,6 @@
 }
 .wf-empty-art svg { width: 100%; height: auto; display: block; }
 .wf-empty-line { stroke: color-mix(in srgb, var(--workbench-blue) 45%, transparent); }
-.wf-empty-node-a { fill: color-mix(in srgb, var(--workbench-blue) 14%, var(--base)); stroke: color-mix(in srgb, var(--workbench-blue) 35%, transparent); stroke-width: 1; }
-.wf-empty-node-b { fill: color-mix(in srgb, #14b8a6 14%, var(--base)); stroke: color-mix(in srgb, #14b8a6 35%, transparent); stroke-width: 1; }
-.wf-empty-node-c { fill: color-mix(in srgb, #7c6cf0 14%, var(--base)); stroke: color-mix(in srgb, #7c6cf0 35%, transparent); stroke-width: 1; }
 .wf-empty-dot { fill: var(--workbench-blue); }
 .wf-empty-check { stroke: var(--workbench-blue); }
 .wf-empty-text { display: flex; flex-direction: column; gap: 0.5rem; }

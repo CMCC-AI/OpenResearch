@@ -28,11 +28,11 @@ function harness(startDraft = model.createLiteratureDraft(), agents = [], extras
   const polish = { handler: async () => "", calls: [] };
   const state = initial => { const index = cursor++; if (!(index in slots)) slots[index] = typeof initial === "function" ? initial() : initial; return [slots[index], next => { slots[index] = typeof next === "function" ? next(slots[index]) : next; }]; };
   const mocks = {
-    react: { ...React, useState: state, useEffect() {}, useMemo: fn => fn(), useRef: value => state(() => ({ current: value }))[0] },
+    react: { ...React, useState: state, useEffect() {}, useMemo: fn => fn(), useCallback: fn => fn, useRef: value => state(() => ({ current: value }))[0] },
     "@xyflow/react": { ReactFlow: "Flow", Handle: "Handle", Controls: "Controls", Background: "Background", MarkerType: { ArrowClosed: "arrow" }, Position: { Top: "top", Bottom: "bottom" } },
     "./model": model, "./graph": graph, "./SystemNode": { SystemNodeCard: "SystemNode" }, "../research": research,
     "../components/ui": { Button: "Button", Spinner: "Spinner", Tooltip: "Tooltip" }, "../components/ui/Switch": { Switch: "Switch" },
-    "./canvasText": canvasText, "./tidy": tidy, "./canvasNodeTypes": { workflowNodeTypes: {} }, "./agentAvatar": agentAvatar, "./agentDisplay": agentDisplay,
+    "./canvasText": canvasText, "./tidy": tidy, "./canvasNodeTypes": { workflowNodeTypes: {} }, "./WorkflowEdge": { WorkflowEdge: "WorkflowEdge" }, "./agentAvatar": agentAvatar, "./agentDisplay": agentDisplay,
     "../locale": { useLocale: () => "zh-CN" },
     "../api": { polishRouteCriteria: (body, signal) => { polish.calls.push(body); return polish.handler(body, signal); } },
   };
@@ -98,13 +98,15 @@ test("clicking an edge thickens and colors it instead of adding a text label", (
   assert.equal(before.style?.stroke, undefined);
   h.flow().onEdgesChange([{ type: "select", id, selected: true }]);
   const selected = h.flow().edges.find(edge => edge.id === id);
-  // 只加粗变色，不铺文字说明。
+  // 选中只打 selected 标记：加粗变色由 WorkflowEdge 的 CSS 接管，不写内联样式，也不铺文字说明。
   assert.equal(selected.label, undefined);
-  assert.equal(selected.style?.stroke, "var(--primary)");
-  assert.ok(selected.style?.strokeWidth >= 2);
+  assert.equal(selected.type, "workflow");
+  assert.equal(selected.selected, true);
+  assert.equal(selected.style?.stroke, undefined);
   // 取消选中后恢复普通线条。
   h.flow().onEdgesChange([{ type: "select", id, selected: false }]);
   const restored = h.flow().edges.find(edge => edge.id === id);
+  assert.equal(restored.selected, false);
   assert.equal(restored.style?.stroke, undefined);
   assert.equal(restored.label, undefined);
 });
