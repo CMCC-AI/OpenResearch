@@ -1296,3 +1296,73 @@
 @media (prefers-reduced-motion: reduce) {
   .agent-drawer-backdrop, .agent-drawer-panel { animation: none; }
 }
+
+/* Agent 表单：技能 / MCP 勾选沿用能力库的「无边框列表行」——
+   不描边、不抬升、不套卡片框；图标降饱和，名称与说明单行截断，选中只由行尾圆形勾选表达。 */
+.agent-toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+  padding: 0.5rem 0.625rem;
+  border: 0;
+  border-radius: 0.75rem;
+  background: transparent;
+  cursor: pointer;
+}
+.agent-toggle-row:has(input:focus-visible) { outline: 2px solid var(--workbench-blue); outline-offset: 2px; }
+.agent-toggle-tile { display: inline-flex; flex: 0 0 auto; }
+.agent-toggle-title { display: block; overflow: hidden; font-size: 0.875rem; font-weight: 400; color: var(--text); text-overflow: ellipsis; white-space: nowrap; }
+.agent-toggle-desc { display: block; margin-top: 0.25rem; overflow: hidden; font-size: 0.75rem; line-height: 1.45; color: var(--subtext); text-overflow: ellipsis; white-space: nowrap; }
+.agent-toggle-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 0.9375rem;
+  height: 0.9375rem;
+  border: 1.25px solid var(--border-strong, var(--border));
+  border-radius: 999px;
+  color: transparent;
+  background: color-mix(in oklab, var(--text) 5%, transparent);
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+}
+.agent-toggle-row.is-checked .agent-toggle-check,
+.agent-toggle-check.is-checked {
+  border-color: var(--workbench-blue);
+  background: var(--workbench-blue);
+  color: var(--workbench-on-blue, #fff);
+}
+.agent-section-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  color: var(--text);
+}
+.agent-section-mark {
+  display: inline-block;
+  width: 0.25rem;
+  height: 1rem;
+  border-radius: 999px;
+  background: linear-gradient(180deg, var(--workbench-blue-bright, var(--workbench-blue)), var(--workbench-blue));
+}
+.agent-section-count {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.25rem;
+  padding: 0 0.5rem;
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  color: var(--workbench-blue);
+  background: color-mix(in srgb, var(--workbench-blue) 12%, transparent);
+}
+.agent-filter { position: relative; display: block; }
+.agent-filter input { border-radius: 999px; border-color: var(--border-variant); background: var(--background); }
+.agent-filter input:focus { border-color: var(--workbench-blue); }
+@media (prefers-reduced-motion: reduce) {
+  .agent-toggle-check { transition: none; }
+}

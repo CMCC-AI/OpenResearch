@@ -71,6 +71,9 @@ function loadComponent(file) {
   return exported;
 }
 
+// 专家浏览骨架（Agents 页与「添加专家」共用）单独加载：卡片、来源标签、分区、详情弹窗都从这里来。
+mocks["./agentBrowse"] = loadComponent("../src/workflow/agentBrowse.tsx");
+
 test("McpLibrary is paste-first: import saves directly, entries list with enable badges", () => {
   const { McpLibrary } = loadComponent("../src/workflow/McpLibrary.tsx");
   const html = renderToStaticMarkup(React.createElement(McpLibrary));
@@ -269,6 +272,13 @@ test("Agent picker selects existing Agents without opening the creation form", (
   // 添加专家沿用 Agents 页的来源标签：内置和自定义分得开。
   assert.match(html, /aria-label="按来源筛选"/);
   assert.ok(html.includes(">内置<") && html.includes(">自定义<"), "来源标签不全");
+  // 卡片与 Agents 页同一套：无边框 capability-card、专家组前置在职责行、行尾圆形勾选表达选中；
+  // 分区标题（自定义 Agent / 内置专家）也和 Agents 页一致。
+  assert.match(html, /capability-card/);
+  assert.match(html, /agent-toggle-check/);
+  assert.match(html, /规划专家组 · 盘点科研资产/);
+  assert.match(html, /自定义 Agent（1）/);
+  assert.match(html, /内置专家（1）/);
   // 全选只统计当前结果中未加入的专家；已加入的「量化分析师」不计入可添加数。
   assert.match(html, /当前结果可添加 1 位/);
   assert.match(html, />全选</);
@@ -299,7 +309,8 @@ test("Agent picker select-all toggles current results without dropping other fil
 });
 
 test("Agents page lays experts out as avatar cards with their group and a plain-language duty line", () => {
-  const { AgentLibrary, AgentDetail } = loadComponent("../src/workflow/AgentLibrary.tsx");
+  const { AgentLibrary } = loadComponent("../src/workflow/AgentLibrary.tsx");
+  const { AgentDetail } = loadComponent("../src/workflow/agentBrowse.tsx");
   const agents = [
     { id: "as-paper-evidence-analyst", name: "论文证据分析专家 - 阿读", description: "你是 AI for Science 科研专家团文献专家组的论文证据分析专家。负责深读论文并建立可追溯的证据声明。", builtIn: true, createdAt: 0, updatedAt: 0, mcpServers: [] },
     { id: "agent-quant", name: "量化分析师", description: "做因子回测。", prompt: "", builtIn: false, createdAt: 1, updatedAt: 1, mcpServers: [] },
