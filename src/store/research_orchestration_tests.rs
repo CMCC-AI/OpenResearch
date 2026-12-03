@@ -1813,6 +1813,7 @@ fn custom_agent_mcp_bindings_freeze_into_snapshots() {
             name: "量化分析师".into(),
             description: "负责技术指标计算与解读".into(),
             prompt: "你是量化分析专家。".into(),
+            icon: String::new(),
             mcp_servers: vec!["mcp-quant".into()],
             user_skills: Vec::new(),
         })
@@ -1846,6 +1847,7 @@ fn custom_agent_skill_bindings_freeze_into_snapshots() {
             name: "文献提炼师".into(),
             description: "按上传技能操作".into(),
             prompt: "你是文献专家。".into(),
+            icon: String::new(),
             mcp_servers: Vec::new(),
             user_skills: vec!["lab-protocol".into()],
         })

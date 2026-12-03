@@ -16,7 +16,8 @@ pub(super) fn migrate(conn: &rusqlite::Connection) -> Result<()> {
             description TEXT NOT NULL,
             prompt TEXT NOT NULL,
             created_at INTEGER NOT NULL,
-            updated_at INTEGER NOT NULL
+            updated_at INTEGER NOT NULL,
+            icon TEXT NOT NULL DEFAULT ''
         );
         CREATE TABLE IF NOT EXISTS workflow_agent_mcps (
             agent_id TEXT NOT NULL,
@@ -32,7 +33,22 @@ pub(super) fn migrate(conn: &rusqlite::Connection) -> Result<()> {
         );",
     )?;
     migrate_shared_workflow_drafts(conn)?;
-    migrate_drop_agent_version(conn)
+    migrate_drop_agent_version(conn)?;
+    migrate_agent_icon(conn)
+}
+
+/// 自定义 Agent 增加可选头像列：老库补列，存量行默认空串（按 id 自动分配头像）。
+/// 放在 drop-agent-version 之后跑：那次重建表不含 icon，这里统一补齐。
+fn migrate_agent_icon(conn: &rusqlite::Connection) -> Result<()> {
+    let has_icon: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('workflow_agents') WHERE name = 'icon')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_icon {
+        conn.execute_batch("ALTER TABLE workflow_agents ADD COLUMN icon TEXT NOT NULL DEFAULT ''")?;
+    }
+    Ok(())
 }
 
 /// 自定义 Agent 只保留最新内容：去掉递增的版本号列。旧库重建表丢弃该列；
@@ -124,10 +140,11 @@ fn agent_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentDefinition> 
         prompt: row.get(3)?,
         created_at: row.get(4)?,
         updated_at: row.get(5)?,
+        icon: row.get(6)?,
     })
 }
 
-const AGENT_COLUMNS: &str = "id,name,description,prompt,created_at,updated_at";
+const AGENT_COLUMNS: &str = "id,name,description,prompt,created_at,updated_at,icon";
 
 /// 重写一个 agent 的 MCP 挂载（在写事务内调用，agent 行与关联表保持原子）。
 /// 注册表存在性校验在 API/CLI 入口做；这里只负责持久化，重复项静默去重，
@@ -205,20 +222,22 @@ impl Store {
             prompt: input.prompt,
             created_at: now,
             updated_at: now,
+            icon: input.icon.trim().to_string(),
         };
         let tx = rusqlite::Transaction::new_unchecked(
             &self.conn,
             rusqlite::TransactionBehavior::Immediate,
         )?;
         tx.execute(
-            "INSERT INTO workflow_agents VALUES(?1,?2,?3,?4,?5,?6)",
+            "INSERT INTO workflow_agents(id,name,description,prompt,created_at,updated_at,icon) VALUES(?1,?2,?3,?4,?5,?6,?7)",
             params![
                 agent.id,
                 agent.name,
                 agent.description,
                 agent.prompt,
                 agent.created_at,
-                agent.updated_at
+                agent.updated_at,
+                agent.icon
             ],
         )?;
         set_agent_mcps(&tx, &agent.id, &input.mcp_servers)?;
@@ -239,19 +258,21 @@ impl Store {
             prompt: input.prompt,
             created_at: previous.created_at,
             updated_at: now_ms(),
+            icon: input.icon.trim().to_string(),
         };
         let tx = rusqlite::Transaction::new_unchecked(
             &self.conn,
             rusqlite::TransactionBehavior::Immediate,
         )?;
         tx.execute(
-            "UPDATE workflow_agents SET name=?2,description=?3,prompt=?4,updated_at=?5 WHERE id=?1",
+            "UPDATE workflow_agents SET name=?2,description=?3,prompt=?4,updated_at=?5,icon=?6 WHERE id=?1",
             params![
                 agent.id,
                 agent.name,
                 agent.description,
                 agent.prompt,
-                agent.updated_at
+                agent.updated_at,
+                agent.icon
             ],
         )?;
         set_agent_mcps(&tx, &agent.id, &input.mcp_servers)?;
@@ -403,6 +424,7 @@ mod tests {
             name: name.into(),
             description: "custom role".into(),
             prompt: "Review evidence and cite sources.".into(),
+            icon: String::new(),
             mcp_servers: Vec::new(),
             user_skills: Vec::new(),
         }
@@ -420,6 +442,71 @@ mod tests {
         assert_eq!(store.list_workflow_agents().unwrap(), vec![updated.clone()]);
         assert!(store.delete_workflow_agent(&created.id).unwrap());
         assert!(store.workflow_agent(&created.id).unwrap().is_none());
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn custom_agent_icon_round_trips_and_validates() {
+        let (root, store) = fixture();
+        // 选了头像池条目的 agent 原样存取；空串表示按 id 自动分配。
+        let mut picked = agent("Curator");
+        picked.icon = "custom-03".into();
+        let created = store.create_workflow_agent(picked).unwrap();
+        assert_eq!(created.icon, "custom-03");
+        assert_eq!(
+            store.workflow_agent(&created.id).unwrap().unwrap().icon,
+            "custom-03"
+        );
+        let cleared = store
+            .update_workflow_agent(&created.id, agent("Curator"))
+            .unwrap();
+        assert_eq!(cleared.icon, "");
+        // 路径字符与超长值在入口处被拒。
+        let mut bad = agent("Bad");
+        bad.icon = "../etc".into();
+        assert!(store.create_workflow_agent(bad).is_err());
+        let mut long = agent("Long");
+        long.icon = "a".repeat(33);
+        assert!(store.create_workflow_agent(long).is_err());
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn legacy_agents_table_gains_icon_column_with_empty_default() {
+        // 旧库的 workflow_agents 没有 icon 列：打开时补列，存量行读到空串（自动分配）。
+        let root =
+            std::env::temp_dir().join(format!("orx-agent-icon-migrate-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        {
+            let conn = rusqlite::Connection::open(root.join("orx.db")).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE workflow_agents (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    prompt TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                );
+                INSERT INTO workflow_agents VALUES('agent-old','Old','desc','prompt',1,1);",
+            )
+            .unwrap();
+        }
+        let store = Store::open_at(root.clone()).unwrap();
+        let restored = store.workflow_agent("agent-old").unwrap().unwrap();
+        assert_eq!(restored.icon, "");
+        let created = store
+            .create_workflow_agent(AgentInput {
+                icon: "custom-05".into(),
+                ..agent("Fresh")
+            })
+            .unwrap();
+        assert_eq!(
+            store.workflow_agent(&created.id).unwrap().unwrap().icon,
+            "custom-05"
+        );
         drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }

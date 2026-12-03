@@ -30,6 +30,7 @@ fn agent_json(
         "id": agent.id,
         "name": agent.name,
         "description": agent.description,
+        "icon": agent.icon,
         "prompt": agent.prompt,
         "mcpServers": mcp_ids,
         "userSkills": skill_names,
@@ -64,6 +65,7 @@ fn built_in_agents() -> Vec<Value> {
                 "id": id,
                 "name": name,
                 "description": description,
+                "icon": "",
                 "mcpServers": [],
                 "userSkills": [],
                 "toolPermissions": [
@@ -235,6 +237,7 @@ pub(super) async fn generate_agent_draft(
         "agent": {
             "name": agent.name,
             "description": agent.description,
+            "icon": agent.icon,
             "prompt": agent.prompt,
             "mcpServers": agent.mcp_servers,
             "userSkills": agent.user_skills,

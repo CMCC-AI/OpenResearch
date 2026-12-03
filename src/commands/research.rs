@@ -156,6 +156,7 @@ fn capability_command(
                             "id": agent.id,
                             "name": agent.name,
                             "description": agent.description,
+                            "icon": agent.icon,
                             "mcpServers": mcps,
                             "userSkills": skills,
                             "updatedAt": agent.updated_at,

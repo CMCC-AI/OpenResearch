@@ -390,6 +390,7 @@ fn custom_agents_are_snapshotted_and_duplicate_submissions_are_deduplicated() {
             name: "Evidence statistician".into(),
             description: "Check quantitative claims".into(),
             prompt: "Use only traceable quantitative evidence.".into(),
+            icon: String::new(),
             mcp_servers: Vec::new(),
             user_skills: Vec::new(),
         })
@@ -423,6 +424,7 @@ fn custom_agents_are_snapshotted_and_duplicate_submissions_are_deduplicated() {
                 name: "Evidence statistician".into(),
                 description: "Check quantitative claims".into(),
                 prompt: "Use only traceable quantitative evidence and report uncertainty.".into(),
+                icon: String::new(),
                 mcp_servers: Vec::new(),
                 user_skills: Vec::new(),
             },

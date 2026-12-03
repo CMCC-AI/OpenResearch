@@ -11,6 +11,9 @@ pub struct AgentDefinition {
     pub id: String,
     pub name: String,
     pub description: String,
+    /// 用户选定的头像池条目（如 custom-03）；空串表示按 id 自动分配。
+    #[serde(default)]
+    pub icon: String,
     pub prompt: String,
     pub created_at: i64,
     pub updated_at: i64,
@@ -58,6 +61,9 @@ pub struct AgentInput {
     pub name: String,
     #[serde(default)]
     pub description: String,
+    /// 头像池条目（如 custom-03）；缺省或空串表示按 id 自动分配。
+    #[serde(default)]
+    pub icon: String,
     pub prompt: String,
     /// 挂载的 MCP 服务 id 列表；内置专家不可挂载。
     #[serde(default)]
@@ -77,6 +83,16 @@ pub fn validate_agent(input: &AgentInput) -> Result<()> {
     }
     if input.prompt.trim().is_empty() || input.prompt.len() > 24000 {
         return Err(anyhow!("Agent 提示词需要为 1–24000 个字符"));
+    }
+    // 图标只是头像池条目的名字：空串（自动分配）或简短的小写字母/数字/连字符，
+    // 防止被拼进头像 URL 时带出路径字符。
+    let icon = input.icon.trim();
+    if icon.len() > 32
+        || !icon
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    {
+        return Err(anyhow!("Agent 图标无效"));
     }
     Ok(())
 }
