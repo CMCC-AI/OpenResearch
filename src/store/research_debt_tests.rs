@@ -136,9 +136,7 @@ fn blocked_dispatch_exposes_reason_and_does_not_starve_independent_task() {
     input
         .tasks
         .insert(2, spec("independent", "as-experiment-designer", &[]));
-    input.tasks[3]
-        .depends_on
-        .extend(["blocked".into(), "independent".into()]);
+    input.tasks[3].depends_on = vec!["blocked".into(), "independent".into()];
     store.research_set_plan(&study.id, input).unwrap();
     approve(&store, &study, "G1");
     bind(&store, &study, "design", "designer");

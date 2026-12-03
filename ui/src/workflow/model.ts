@@ -31,8 +31,8 @@ export interface WorkflowSkillDetail {
   bytes: number;
   files: { path: string; bytes: number }[];
   updatedAt?: number | null;
-  /** SKILL.md 去掉 frontmatter 后的 Markdown 正文。 */
-  body: string;
+  /** SKILL.md 去掉 frontmatter 后的 Markdown 正文；内置技能保密，恒为 null。 */
+  body: string | null;
   editable: boolean;
 }
 
@@ -642,8 +642,8 @@ export function removeWorkflowTask(draft: WorkflowDraftInput, id: string): Workf
 const isFixedGate = (id: string) => id === SCOPE_GATE_ID || id === DELIVERY_GATE_ID;
 
 /**
- * 系统环节与任务之间的手动连线：G1 只能连向任务，任务只能连向 G4；任务检查点（G5）双向手动连，
- * 只能从所属任务连进、再连向它的直接下游任务。这些线只表达画布上的先后，不进执行计划，默认都不带线。
+ * 系统环节与任务之间的手动连线：G1 只能连向任务，任务只能连向 G4。这些线只表达画布上的先后，
+ * 不进执行计划，默认都不带线。任务检查点（G5）已自动接在「任务 → 检查点 → 下游」的链路里，不再接受手动连线。
  */
 function connectSystemLine(draft: WorkflowDraftInput, source: string, target: string): WorkflowDraftInput {
   if (isFixedGate(source) || isFixedGate(target)) {
@@ -653,16 +653,10 @@ function connectSystemLine(draft: WorkflowDraftInput, source: string, target: st
     if (gate === DELIVERY_GATE_ID && forward) throw new Error("「研究结束」在流程最后面，只能从任务连向它");
     if (gate === SCOPE_GATE_ID && !forward) throw new Error("「研究开始」在流程最前面，只能从它连向任务");
     if (!draft.tasks.some((task) => task.id === (forward ? target : source))) throw new Error(forward ? "「研究开始」只能连到任务" : "只能从任务连向「研究结束」");
-  } else if (isApprovalGateId(target)) {
-    const owner = target.slice(APPROVAL_GATE_PREFIX.length);
-    if (source !== owner) throw new Error("只能从该任务自己连到它的确认点");
+  } else if (isApprovalGateId(source) || isApprovalGateId(target)) {
+    throw new Error("确认点已自动接在它的任务和下游任务之间，不用手动连线");
   } else {
-    // 检查点连出的线必须落在它所属任务的直接下游上，画布先后才和实际放行一致。
-    const owner = source.slice(APPROVAL_GATE_PREFIX.length);
-    if (!draft.tasks.some((task) => task.id === owner)) throw new Error("这个确认点所属的任务已不存在");
-    const downstream = draft.tasks.find((task) => task.id === target);
-    if (!downstream) throw new Error("确认点只能连向任务");
-    if (!downstream.dependsOn.includes(owner)) throw new Error("先从任务连到该任务建立依赖，确认点再连向它");
+    throw new Error("系统环节之间不能直接连线：从「研究开始」连向任务，或从任务连向「研究结束」");
   }
   if ((draft.systemLinks ?? []).some((link) => link.source === source && link.target === target)) return draft;
   return { ...draft, systemLinks: [...(draft.systemLinks ?? []), { source, target }] };
@@ -727,9 +721,8 @@ function taskLabel(agents: WorkflowAgent[], task: WorkflowTask): string {
   return `「${name?.trim() || task.role || task.id}」`;
 }
 
-/** 任务的全部上游产物（依赖的传递闭包）：输入与判断材料可来自任一上游，
- * 不再要求直接前置——连线只表达执行顺序，读谁的产物在节点上声明。 */
-export function upstreamTaskOutputs(draft: WorkflowDraftInput, taskId: string): string[] {
+/** 任务的全部上游 id（依赖的传递闭包）。 */
+export function upstreamTaskIds(draft: WorkflowDraftInput, taskId: string): Set<string> {
   const byId = new Map(draft.tasks.map((task) => [task.id, task]));
   const seen = new Set<string>();
   const stack = [...(byId.get(taskId)?.dependsOn ?? [])];
@@ -739,7 +732,14 @@ export function upstreamTaskOutputs(draft: WorkflowDraftInput, taskId: string): 
     seen.add(id);
     stack.push(...(byId.get(id)?.dependsOn ?? []));
   }
-  return [...new Set([...seen].flatMap((id) => byId.get(id)?.outputs ?? []))];
+  return seen;
+}
+
+/** 任务的全部上游产物（依赖的传递闭包）：输入与判断材料可来自任一上游，
+ * 不再要求直接前置——连线只表达执行顺序，读谁的产物在节点上声明。 */
+export function upstreamTaskOutputs(draft: WorkflowDraftInput, taskId: string): string[] {
+  const byId = new Map(draft.tasks.map((task) => [task.id, task]));
+  return [...new Set([...upstreamTaskIds(draft, taskId)].flatMap((id) => byId.get(id)?.outputs ?? []))];
 }
 
 export function validateWorkflowDraft(draft: WorkflowDraftInput, agents: WorkflowAgent[]): string[] {
@@ -804,6 +804,17 @@ export function validateWorkflowDraft(draft: WorkflowDraftInput, agents: Workflo
       outputs.add(output);
     }
     for (const dependency of task.dependsOn) if (!ids.has(dependency)) errors.push(`${label}连着一个已经不存在的任务（${dependency}）：重新连一条线，或删掉这条线。`);
+    // 传递冗余的依赖线只会在画布上画出平行的重复线：前置已经经由其他前置可达时，这条线多余。
+    // 「任一前置完成即继续」靠直接连线提前放行，分流节点的出线是选项声明，都不参与化简。
+    if (task.waitFor !== "any") {
+      for (const dependency of task.dependsOn) {
+        const source = draft.tasks.find((candidate) => candidate.id === dependency);
+        if (!source || source.kind === "route") continue;
+        if (task.dependsOn.some((other) => other !== dependency && upstreamTaskIds(draft, other).has(dependency))) {
+          errors.push(`${label}到「${taskLabel(agents, source)}」的连线是多余的：它已经经由其他前置在上游，删掉这条线。`);
+        }
+      }
+    }
     const waitFor = task.waitFor;
     if (waitFor && waitFor !== "all" && waitFor !== "any") errors.push(`${label}的汇合方式无效：在右侧「汇合方式」里重新选。`);
     if (waitFor === "any" && task.dependsOn.length < 2) errors.push(`${label}选了「任一前置完成即继续」，但只连了一个前置：再连一个，或改回「等全部前置完成」。`);

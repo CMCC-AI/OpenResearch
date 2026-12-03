@@ -5,7 +5,7 @@ import { Button, Spinner, Tooltip } from "../components/ui";
 import { SwitchIndicator } from "../components/ui/Switch";
 import { polishRouteCriteria } from "../api";
 import { useLocale } from "../locale";
-import { addAgentTask, addExperimentTask, addHumanTask, addRouteTask, addWorkflowFrame, connectWorkflowTasks, isAgentRoute, reconnectWorkflowTasks, removeWorkflowFrame, removeWorkflowTask, updateWorkflowFrame, upstreamTaskOutputs, workflowExpertIds, MAX_REWORK, type FlowPoint, type FlowViewport, type WorkflowAgent, type WorkflowDraftInput, type WorkflowFrame, type WorkflowTask } from "./model";
+import { addAgentTask, addExperimentTask, addHumanTask, addRouteTask, addWorkflowFrame, connectWorkflowTasks, isAgentRoute, isApprovalGateId, reconnectWorkflowTasks, removeWorkflowFrame, removeWorkflowTask, updateWorkflowFrame, upstreamTaskOutputs, workflowExpertIds, APPROVAL_GATE_PREFIX, MAX_REWORK, type FlowPoint, type FlowViewport, type WorkflowAgent, type WorkflowDraftInput, type WorkflowFrame, type WorkflowTask } from "./model";
 import { tidyWorkflowLayout } from "./tidy";
 import { approvalNodeId, buildWorkflowGraph, systemNodeIds } from "./graph";
 import type { SystemNode } from "./SystemNode";
@@ -248,9 +248,9 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onAdd
         },
       };
     }),
-    ...graph.systemNodes.map((node): SystemNode => ({ ...node, type: "system", // 系统环节不可删：确认点随任务配置生成，G1/G4 固定在画布首尾；它们的连线都靠手动拖。
+    ...graph.systemNodes.map((node): SystemNode => ({ ...node, type: "system", // 系统环节不可删：确认点随任务配置生成并自动接进链路，G1/G4 固定在画布首尾、连线靠手动拖。
       deletable: false, connectable: true, ariaLabel: node.data.title,
-      data: node.data.taskId ? { ...node.data, connect: "both" } : { ...node.data, connect: node.id === systemNodeIds.scope ? "out" : "in" } })),
+      data: node.data.taskId ? { ...node.data, connect: undefined } : { ...node.data, connect: node.id === systemNodeIds.scope ? "out" : "in" } })),
   ], [draft, graph, agentNames, onChange]);
   // 选中态与拖动坐标都只改受影响的节点对象：其余节点保持引用不变，
   // 点一下或拖动一下不会让整张画布（每条边、每张卡）重画一遍。
@@ -460,7 +460,11 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onAdd
     if (!connection.source || !connection.target) return;
     try {
       setError(null);
-      onChange(reconnectWorkflowTasks(draft, { source: oldEdge.source, target: oldEdge.target }, connection.source, connection.target));
+      // 开过确认的任务，依赖线的可见端点是检查点：改接要映射回真实的任务依赖。
+      const dependency = (oldEdge as { dependency?: { source: string; target: string } }).dependency;
+      const oldLink = dependency ?? { source: oldEdge.source, target: oldEdge.target };
+      const source = isApprovalGateId(connection.source) ? connection.source.slice(APPROVAL_GATE_PREFIX.length) : connection.source;
+      onChange(reconnectWorkflowTasks(draft, oldLink, source, connection.target));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     }

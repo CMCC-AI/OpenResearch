@@ -46,12 +46,21 @@ const customAgent = (id, name) => ({ id, name, description: "", prompt: "", vers
 /** 画布上的连线错误提示：画布容器里那个内容为字符串的 alert。 */
 const lineError = (h) => h.render().find((node) => node.props.role === "alert" && typeof node.props.children === "string")?.props.children;
 
-test("system nodes cannot be deleted; the editor draws no automatic checkpoint lines", () => {
+test("system nodes cannot be deleted; the editor wires checkpoints into the chain automatically", () => {
   const h = harness(), original = structuredClone(h.draft().tasks), flow = h.flow();
-  // 系统节点都不可删；G1/G4 和任务检查点都可以手动连线。
+  // 系统节点都不可删；G1/G4 和任务检查点都在画布上。
   assert.ok(flow.nodes.filter(node => node.type === "system").every(node => node.deletable === false && node.connectable === true));
-  // 编辑画布不自动画检查点的线：每条线都对应真实依赖，删线即改依赖。
-  assert.ok(flow.edges.length > 0 && flow.edges.every((edge) => edge.dependency));
+  const gateId = graph.approvalNodeId("search-strategy");
+  // 检查点自动接进链路：入线（任务→检查点）不可删、不对应依赖；出线记真实依赖，删线即改依赖。
+  const gateIn = flow.edges.find((edge) => edge.target === gateId);
+  assert.equal(gateIn.source, "search-strategy");
+  assert.ok(!gateIn.dependency && !gateIn.systemLink);
+  assert.equal(gateIn.deletable, false);
+  const gateOut = flow.edges.find((edge) => edge.source === gateId);
+  assert.deepEqual(gateOut.dependency, { source: "search-strategy", target: "literature-discovery" });
+  assert.equal(gateOut.deletable, true);
+  // 除检查点入线外，每条线都对应真实依赖或手动连线。
+  assert.ok(flow.edges.filter((edge) => edge !== gateIn).every((edge) => edge.dependency || edge.systemLink));
   flow.onNodesChange([{ type: "remove", id: graph.systemNodeIds.scope }]);
   assert.equal(h.writes.length, 0);
   flow.onEdgesChange([{ type: "remove", id: "search-strategy->literature-discovery" }]);
@@ -105,7 +114,7 @@ test("right-click opens an in-canvas menu offering deletion for every canvas lin
   // 手动连一条系统线：右键它和依赖线都应给出「删除连线」。
   h.flow().onConnect({ source: G1, target: "literature-discovery" });
   const dependencyEdge = h.flow().edges.find(edge => edge.dependency);
-  const systemEdge = h.flow().edges.find(edge => !edge.dependency);
+  const systemEdge = h.flow().edges.find(edge => edge.systemLink);
   const prevented = [];
   const fire = (edge) => h.flow().onEdgeContextMenu({ preventDefault: () => prevented.push(edge.id), clientX: 120, clientY: 90 }, edge);
   // 右键实线：拦截浏览器默认菜单，画布内出现「删除连线」。
@@ -366,31 +375,26 @@ test("lines to G1/G4 refuse the wrong direction and so do lines between checkpoi
   assert.equal(approval.draft().systemLinks, undefined);
 });
 
-test("checkpoint lines run owner in and its own downstream out, registering as manual links", () => {
+test("checkpoints are wired automatically; manual checkpoint lines are rejected", () => {
   const agent = customAgent("agent-solo", "Solo analyst");
   let draft = model.addAgentTask(model.createBlankDraft(), agent);
   draft = model.addAgentTask(draft, customAgent("agent-second", "Second"));
   draft = { ...draft, tasks: draft.tasks.map((task) => task.id === "task-1" ? { ...task, requiresApproval: true } : task) };
   const h = harness(draft, [agent]);
   const gateId = graph.approvalNodeId("task-1");
-  // 只能从所属任务连进：别的任务连过来给指引，不登记。
-  h.flow().onConnect({ source: "task-2", target: gateId });
-  assert.match(lineError(h), /只能从该任务自己连到它的确认点/);
-  assert.equal(h.draft().systemLinks, undefined);
-  // 连出只落直接下游：依赖还没建时给指引。
-  h.flow().onConnect({ source: gateId, target: "task-2" });
-  assert.match(lineError(h), /先从任务连到该任务建立依赖，确认点再连向它/);
-  assert.equal(h.draft().systemLinks, undefined);
-  // 建好依赖后两个方向都登记成手动连线，画布画出来、可删可改接，不进执行计划。
-  h.flow().onConnect({ source: "task-1", target: "task-2" });
+  // 手动连检查点两个方向都被拒绝：它已经自动接在任务和下游之间。
   h.flow().onConnect({ source: "task-1", target: gateId });
+  assert.match(lineError(h), /不用手动连线/);
   h.flow().onConnect({ source: gateId, target: "task-2" });
-  assert.deepEqual(h.draft().systemLinks, [{ source: "task-1", target: gateId }, { source: gateId, target: "task-2" }]);
-  const gateIn = h.flow().edges.find((edge) => edge.systemLink?.target === gateId);
-  const gateOut = h.flow().edges.find((edge) => edge.systemLink?.source === gateId);
-  assert.equal(gateIn.deletable, true);
-  assert.equal(gateOut.deletable, true);
-  assert.ok(h.flow().edges.some((edge) => edge.dependency && edge.source === "task-1" && edge.target === "task-2"));
+  assert.match(lineError(h), /不用手动连线/);
+  assert.equal(h.draft().systemLinks, undefined);
+  // 建好依赖后自动接线：任务→检查点（不可删）+ 检查点→下游（记真实依赖，可删），不重复画线。
+  h.flow().onConnect({ source: "task-1", target: "task-2" });
+  const gateIn = h.flow().edges.find((edge) => edge.target === gateId);
+  const gateOut = h.flow().edges.find((edge) => edge.source === gateId);
+  assert.equal(gateIn.deletable, false);
+  assert.deepEqual(gateOut.dependency, { source: "task-1", target: "task-2" });
+  assert.equal(h.flow().edges.length, 2);
   assert.equal(h.draft().tasks[1].dependsOn.length, 1);
 });
 
@@ -410,21 +414,19 @@ test("a hand-drawn system line can be deleted from the keyboard or the context m
   assert.equal(item.props.children.at(-1), "删除连线");
   item.props.onClick();
   assert.deepEqual(h.draft().systemLinks, []);
-  // 检查点的手动连线同样可删：从所属任务连进、连向它的直接下游。
+  // 检查点自动接进链路：入线随任务配置存在、不可删；出线记真实依赖，删掉即断开依赖。
   let gated = model.addAgentTask(base, customAgent("agent-second", "Second"));
   gated = { ...gated, tasks: gated.tasks.map((task) => task.id === "task-1" ? { ...task, requiresApproval: true } : task) };
   gated = model.connectWorkflowTasks(gated, "task-1", "task-2");
   const kept = harness(gated);
-  kept.flow().onConnect({ source: "task-1", target: graph.approvalNodeId("task-1") });
-  kept.flow().onConnect({ source: graph.approvalNodeId("task-1"), target: "task-2" });
   const gateId = graph.approvalNodeId("task-1");
-  const checkpointIn = kept.flow().edges.find((edge) => edge.systemLink?.target === gateId);
-  const checkpointOut = kept.flow().edges.find((edge) => edge.systemLink?.source === gateId);
-  assert.equal(checkpointIn.deletable, true);
+  const checkpointIn = kept.flow().edges.find((edge) => edge.target === gateId);
+  const checkpointOut = kept.flow().edges.find((edge) => edge.source === gateId);
+  assert.equal(checkpointIn.deletable, false);
   assert.equal(checkpointOut.deletable, true);
-  kept.flow().onEdgesChange([{ type: "remove", id: checkpointIn.id }]);
   kept.flow().onEdgesChange([{ type: "remove", id: checkpointOut.id }]);
-  assert.deepEqual(kept.draft().systemLinks, []);
+  assert.deepEqual(kept.draft().tasks[1].dependsOn, []);
+  assert.equal(kept.draft().systemLinks, undefined);
 });
 
 test("dragging a system line's endpoint re-registers it; removing a task clears its lines while the gates stay", () => {

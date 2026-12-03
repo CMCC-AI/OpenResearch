@@ -1,5 +1,5 @@
 import { currentDecisions, researchDeliveryConfirmed, type ResearchStudy, type WorkflowState } from "../research.ts";
-import { APPROVAL_GATE_PREFIX, approvalGateId, DELIVERY_GATE_ID, SCOPE_GATE_ID, type FlowPoint, type WorkflowSystemLink, type WorkflowTask } from "./model.ts";
+import { approvalGateId, DELIVERY_GATE_ID, SCOPE_GATE_ID, type FlowPoint, type WorkflowSystemLink, type WorkflowTask } from "./model.ts";
 
 // 冒号不属于合法任务 ID；展示节点沿用 positions 保存，不进入 tasks 或批准范围。
 export const systemNodeIds = { input: ":system:input", scope: SCOPE_GATE_ID, delivery: DELIVERY_GATE_ID, output: ":system:output" };
@@ -13,7 +13,7 @@ export interface SystemNodeData extends Record<string, unknown> {
   taskId?: string;
   label: string;
   state?: WorkflowState;
-  /** 手动连线的方向：固定在画布上的 G1 只能连出去，G4 只能连进来；任务检查点两个方向都能连。 */
+  /** 手动连线的方向：固定在画布上的 G1 只能连出去，G4 只能连进来；任务检查点自动接进链路，不带手动连接手柄。 */
   connect?: "out" | "in" | "both";
 }
 
@@ -41,7 +41,8 @@ export interface WorkflowGraphOptions {
   /** 固定链路渲染策略：G1、G4 在编辑画布与运行视图都固定渲染（首尾各一，不可删除）。
    *  "always"（默认，运行视图）额外渲染研究交付；G1/G4 只作首尾标记，不带自动连线——
    *  起点任务没有入线、终点任务没有出线，先后顺序已由任务间依赖线表达；
-   *  "never"（编辑画布）不画自动连线，画布上只画研究负责人手动连出的线，研究交付只在运行视图出现。 */
+   *  "never"（编辑画布）G1/G4 不带自动连线，只画研究负责人手动连出的线，研究交付只在运行视图出现。
+   *  两种模式下，开过确认的任务都自动接上 任务→检查点→下游 的线，检查点不悬空。 */
   fixedChain?: "always" | "never";
   /** 编辑画布上系统环节的手动连线；只在 fixedChain:"never" 时生效，运行视图始终画完整链路。 */
   systemLinks?: WorkflowSystemLink[];
@@ -94,17 +95,18 @@ export function buildWorkflowGraph(tasks: WorkflowTask[], positions: Record<stri
   // 连线只保留有真实语义的两种——任务间依赖（顺序）和检查点（人工确认后放行）。
   for (const task of tasks) {
     for (const source of task.dependsOn) {
-      // 运行视图把开过确认的任务的出线画在它的检查点上；编辑画布不自动画检查点的线。
-      const via = chainAlways && byId.get(source)?.requiresApproval ? approvalNodeId(source) : source;
+      // 开过确认的任务，出线画在它的检查点上（运行视图与编辑画布一致）：
+      // 检查点串在链路里，不是孤岛；编辑画布里这条线的 dependency 仍记真实任务依赖。
+      const via = byId.get(source)?.requiresApproval ? approvalNodeId(source) : source;
       edge(via, task.id, { source, target: task.id });
     }
-    if (chainAlways && task.requiresApproval) edge(task.id, approvalNodeId(task.id));
+    if (task.requiresApproval) edge(task.id, approvalNodeId(task.id));
   }
   if (outputRendered) edge(systemNodeIds.delivery, systemNodeIds.output);
-  // 手动连线两端都在画布上才画：任务被删后，残留的记录不凭空画出线来；固定环节始终算在，
-  // 检查点随任务配置生成，任务还在它就还在。
+  // 手动连线两端都在画布上才画：任务被删后，残留的记录不凭空画出线来；固定环节始终算在。
+  // 检查点已自动接进链路、不再接受手动连线，旧草稿里残留的检查点手动线不再渲染。
   if (!chainAlways) {
-    const onCanvas = (id: string) => byId.has(id) || id === systemNodeIds.scope || id === systemNodeIds.delivery || id.startsWith(APPROVAL_GATE_PREFIX);
+    const onCanvas = (id: string) => byId.has(id) || id === systemNodeIds.scope || id === systemNodeIds.delivery;
     for (const link of options.systemLinks ?? []) {
       if (onCanvas(link.source) && onCanvas(link.target)) edge(link.source, link.target, undefined, link);
     }

@@ -187,14 +187,18 @@ test("drafts allow arbitrary expert subsets as custom compositions", () => {
   assert.deepEqual(validateWorkflowDraft(trimmed, agentsFor(trimmed)), []);
 });
 
-test("input bindings and rework limits are validated against direct dependencies", () => {
+test("input bindings and rework limits are validated against upstream outputs", () => {
   const draft = createLiteratureDraft();
   const write = draft.tasks.find((task) => task.id === "review-writing");
   // review-writing 的直接前置是 review-outline，其产物 outline/outline.md 是合法输入。
   write.inputs = ["outline/outline.md"];
   assert.deepEqual(validateWorkflowDraft(draft, agentsFor(draft)), []);
+  // 间接上游（evidence-synthesis 经 review-outline 可达）的产物同样合法，不再要求直接前置。
   write.inputs = ["synthesis/themes.md"];
-  assert.ok(validateWorkflowDraft(draft, agentsFor(draft)).some((error) => error.includes("synthesis/themes.md 不是直接前置任务的产物")));
+  assert.deepEqual(validateWorkflowDraft(draft, agentsFor(draft)), []);
+  // 下游任务的产物不是上游：仍然拦下。
+  write.inputs = ["review/independent.md"];
+  assert.ok(validateWorkflowDraft(draft, agentsFor(draft)).some((error) => error.includes("review/independent.md 不是上游任务的产物")));
   write.inputs = [];
   const review = draft.tasks.find((task) => task.id === "independent-review");
   review.gateDownstream = false;
@@ -298,6 +302,18 @@ test("a new route node is judged by an agent and still needs a criteria and prer
   assert.ok(messages.some((message) => message.includes("还没有前置任务")), messages.join("\n"));
 });
 
+test("transitively redundant dependency lines are rejected with guidance", () => {
+  const draft = createLiteratureDraft();
+  // literature-discovery 已在 paper-evidence 上游：再直连 search-strategy 是多余的平行线。
+  const evidence = draft.tasks.find((task) => task.id === "paper-evidence");
+  evidence.dependsOn = [...evidence.dependsOn, "search-strategy"];
+  const messages = validateWorkflowDraft(draft, agentsFor(draft));
+  assert.ok(messages.some((message) => message.includes("连线是多余的")), messages.join("\n"));
+  // 「任一前置完成即继续」的汇合靠直接连线提前放行，不参与化简。
+  evidence.waitFor = "any";
+  assert.deepEqual(validateWorkflowDraft(draft, agentsFor(draft)), []);
+});
+
 test("agent-judged routes validate criteria, options, reading list and fallback", () => {
   const draft = judgedDraft();
   assert.deepEqual(validateWorkflowDraft(draft, agentsFor(draft)), []);
@@ -321,7 +337,7 @@ test("agent-judged routes validate criteria, options, reading list and fallback"
   some(rewrite((task) => ({ ...task, route: { ...task.route, defaultBranch: "gone" } })), "指向一个不存在或不直连的任务");
   some(rewrite((task) => ({ ...task, outputs: ["route.md"] })), "判断记录被改动了");
   some(rewrite((task) => ({ ...task, route: { ...task.route, criteria: "x", source: "papers.md" } })), "用不到结论来源");
-  some({ ...draft, tasks: draft.tasks.map((task) => task.kind === "route" ? { ...task, inputs: ["other.md"] } : task) }, "不是直接前置任务的产物");
+  some({ ...draft, tasks: draft.tasks.map((task) => task.kind === "route" ? { ...task, inputs: ["other.md"] } : task) }, "不是上游任务的产物");
 });
 
 test("connecting more tasks to a route grows its option list; removing shrinks it", () => {
