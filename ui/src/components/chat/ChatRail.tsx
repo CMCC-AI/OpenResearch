@@ -59,6 +59,7 @@ export function ChatRail({
   sessionFilter,
   onSessionFilterChange,
   onCollapseRail,
+  onShowRail,
   onNewProject,
   onActiveSessionChange,
   onRename,
@@ -82,6 +83,7 @@ export function ChatRail({
   sessionFilter: SessionFilter;
   onSessionFilterChange: (filter: SessionFilter) => void;
   onCollapseRail?: () => void;
+  onShowRail?: () => void;
   onNewProject?: () => void;
   onActiveSessionChange: (
     sessionId: string | null,
@@ -300,11 +302,11 @@ export function ChatRail({
   ]);
 
   if (readOnly) {
-    return <ProductSidebar onCollapse={onCollapseRail} width={railWidth} />;
+    return <ProductSidebar collapsed={!railOpen} onCollapse={railOpen ? onCollapseRail : onShowRail} width={railWidth} />;
   }
 
   return (
-    <ProductSidebar onCollapse={onCollapseRail} width={railWidth} connectionInfo={<WorkspaceConnection runtime={runtime} />} projectId={projectId}>
+    <ProductSidebar collapsed={!railOpen} onCollapse={railOpen ? onCollapseRail : onShowRail} width={railWidth} connectionInfo={<WorkspaceConnection runtime={runtime} />} projectId={projectId}>
       <div className={sidebarClasses.heading}>
         <div className={sidebarClasses.label}>
           {sidebarGrouping === "projects" ? m.projects_home_projects() : m.chat_all_sessions()}

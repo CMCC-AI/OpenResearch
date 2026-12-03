@@ -48,7 +48,7 @@ export function ProductSidebar({ children, connectionInfo, onCollapse, collapsed
   const { user, canAccessResearch } = useAuthSession();
   const [mobileOpen, setMobileOpen] = useState(false);
   // 桌面端收缩复用窄屏图标栏的那套隐藏规则；窄屏自身的媒体查询行为保持不变。
-  const collapsedClasses = "w-16 px-2 [&_.product-brand-text]:hidden [&_.research-nav-label]:hidden [&_.research-projects]:hidden";
+  const collapsedClasses = "w-16 px-2 [&_.product-brand-text]:hidden [&_.research-nav-label]:hidden [&_.research-projects]:hidden [&_.product-research-navigation>*]:hidden";
   // 拖拽宽度只在大屏生效：内联 width 会盖过窄屏的 w-16 图标栏规则，
   // 所以用 CSS 变量 + 媒体查询消费，窄屏仍保持自己的收缩行为。
   const railStyle = width !== undefined ? ({ "--product-sidebar-width": `${width}px` } as CSSProperties) : undefined;

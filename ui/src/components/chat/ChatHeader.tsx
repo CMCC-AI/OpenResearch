@@ -1,5 +1,4 @@
 import { HelpCircle, MessagesSquare, Trash2, Users } from "lucide-react";
-import { type ReactNode } from "react";
 import { type ChatSession } from "../../api";
 import { m } from "../../paraglide/messages.js";
 import { isSidebarSession } from "../../researchSessions";
@@ -9,9 +8,7 @@ import { PaperTitle } from "../PaperTitle";
 import { Button, IconButton, Spinner } from "../ui";
 
 export function ChatHeader({
-  railOpen,
   embedded,
-  railReopen,
   headerClass,
   expertContext,
   activeSession,
@@ -25,9 +22,7 @@ export function ChatHeader({
   onOpenDemoWelcome,
   onRemoveSession,
 }: {
-  railOpen: boolean;
   embedded: boolean;
-  railReopen: ReactNode;
   headerClass: string;
   expertContext: { name: string; task: string | null; mainSessionId: string } | null | undefined;
   activeSession: ChatSession | undefined;
@@ -45,14 +40,7 @@ export function ChatHeader({
   onRemoveSession: (session: ChatSession) => void;
 }) {
   return (
-    <div
-      className={
-        railOpen || embedded
-          ? "contents"
-          : "grid shrink-0 grid-cols-[2rem_minmax(0,1fr)_2rem] mac-titlebar:grid-cols-[6rem_minmax(0,1fr)_6rem] items-center"
-      }
-    >
-      {railReopen}
+    <div className="contents">
       <div className={headerClass}>
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {expertContext ? (

@@ -10,7 +10,7 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
 } from "react";
-import { ArrowDown, MessageSquareQuote, MoreHorizontal, PanelLeft } from "lucide-react";
+import { ArrowDown, MessageSquareQuote, MoreHorizontal } from "lucide-react";
 import { appBasePath } from "../appBasePath";
 import {
   captureUiEvent,
@@ -1430,6 +1430,7 @@ export function ChatPanel({
       sessionFilter={sessionFilter}
       onSessionFilterChange={setSessionFilter}
       onCollapseRail={onCollapseRail}
+      onShowRail={onShowRail}
       onNewProject={onNewProject}
       onActiveSessionChange={onActiveSessionChange}
       onRename={rename}
@@ -1439,23 +1440,12 @@ export function ChatPanel({
   );
 
   const headerClass = `chat-header flex items-center gap-2 py-0 px-4 bg-background shrink-0 ${expertContext ? "min-h-12" : "h-12"} relative z-4 w-full max-w-readable my-0 mx-auto [&::after]:content-[''] [&::after]:absolute [&::after]:top-full [&::after]:start-0 [&::after]:end-0 [&::after]:h-6 [&::after]:bg-[linear-gradient(to_bottom,_var(--base),_transparent)] [&::after]:pointer-events-none`;
-  const railReopen = !railOpen && !embedded && (
-    <IconButton
-      title={m.chat_panel_show_sidebar()}
-      aria-label={m.chat_panel_show_sidebar()}
-      onClick={onShowRail}
-      className="mac-titlebar:ms-16"
-    >
-      <PanelLeft size={20} />
-    </IconButton>
-  );
 
   if (mainView !== "chat") {
     return (
       <>
-        {railOpen && rail}
+        {!embedded && rail}
         <section className="chat-pane flex-1 min-w-0 flex flex-col bg-background min-h-0">
-          {!railOpen && <div className="flex h-12 shrink-0 items-center">{railReopen}</div>}
           <div key={mainView} className="settings-view-scroll flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
             {contentError ? (
               <div role="alert" className="p-6 text-subtext">{contentError}<Button onClick={onRetryContent}>{m.app_retry()}</Button></div>
@@ -1471,17 +1461,15 @@ export function ChatPanel({
   }
 
   if ((layoutPending || (homeSubmissionPending && !threadMounted)) && !contentError && !historyError) {
-    return <>{railOpen && rail}<ChatLoadingShell label={m.chat_panel_loading_conversation()} /></>;
+    return <>{!embedded && rail}<ChatLoadingShell label={m.chat_panel_loading_conversation()} /></>;
   }
 
   return (
     <>
-      {railOpen && rail}
+      {!embedded && rail}
       <section data-side-chat={embedded || undefined} className={`chat-pane flex-1 min-w-0 flex flex-col bg-background min-h-0 ${embedded ? "" : "mt-5"}`}>
         <ChatHeader
-          railOpen={railOpen}
           embedded={embedded}
-          railReopen={railReopen}
           headerClass={headerClass}
           expertContext={expertContext}
           activeSession={activeSession}
