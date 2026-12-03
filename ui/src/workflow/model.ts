@@ -40,6 +40,8 @@ export interface WorkflowAgent {
   id: string;
   name: string;
   description: string;
+  /** 用户选定的头像池条目（如 custom-03）；空或缺省表示按 id 自动分配。 */
+  icon?: string;
   /** 角色提示词；内置专家的提示词由核心调优维护，后端不下发。 */
   prompt?: string;
   /** 挂载的 MCP 服务 id；内置专家为空数组。 */
@@ -56,6 +58,8 @@ export interface WorkflowAgent {
 export interface WorkflowAgentInput {
   name: string;
   description: string;
+  /** 头像池条目；空串表示按 id 自动分配。 */
+  icon: string;
   prompt: string;
   mcpServers: string[];
   userSkills: string[];
@@ -723,6 +727,21 @@ function taskLabel(agents: WorkflowAgent[], task: WorkflowTask): string {
   return `「${name?.trim() || task.role || task.id}」`;
 }
 
+/** 任务的全部上游产物（依赖的传递闭包）：输入与判断材料可来自任一上游，
+ * 不再要求直接前置——连线只表达执行顺序，读谁的产物在节点上声明。 */
+export function upstreamTaskOutputs(draft: WorkflowDraftInput, taskId: string): string[] {
+  const byId = new Map(draft.tasks.map((task) => [task.id, task]));
+  const seen = new Set<string>();
+  const stack = [...(byId.get(taskId)?.dependsOn ?? [])];
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    stack.push(...(byId.get(id)?.dependsOn ?? []));
+  }
+  return [...new Set([...seen].flatMap((id) => byId.get(id)?.outputs ?? []))];
+}
+
 export function validateWorkflowDraft(draft: WorkflowDraftInput, agents: WorkflowAgent[]): string[] {
   const errors: string[] = [];
   const labelOf = (task: WorkflowTask) => taskLabel(agents, task);
@@ -788,10 +807,10 @@ export function validateWorkflowDraft(draft: WorkflowDraftInput, agents: Workflo
     const waitFor = task.waitFor;
     if (waitFor && waitFor !== "all" && waitFor !== "any") errors.push(`${label}的汇合方式无效：在右侧「汇合方式」里重新选。`);
     if (waitFor === "any" && task.dependsOn.length < 2) errors.push(`${label}选了「任一前置完成即继续」，但只连了一个前置：再连一个，或改回「等全部前置完成」。`);
-    const depOutputs = new Set(task.dependsOn.flatMap((dependency) => draft.tasks.find((t) => t.id === dependency)?.outputs ?? []));
+    const ancestorOutputs = new Set(upstreamTaskOutputs(draft, task.id));
     const seenInputs = new Set<string>();
     for (const input of task.inputs ?? []) {
-      if (!depOutputs.has(input)) errors.push(`${label}的输入 ${input} 不是直接前置任务的产物：先把它连到产出这个文件的任务，再回来勾选。`);
+      if (!ancestorOutputs.has(input)) errors.push(`${label}的输入 ${input} 不是上游任务的产物：把产出这个文件的任务连到它的上游，或取消勾选。`);
       if (seenInputs.has(input)) errors.push(`${label}重复勾了同一个输入：${input}。`);
       seenInputs.add(input);
     }

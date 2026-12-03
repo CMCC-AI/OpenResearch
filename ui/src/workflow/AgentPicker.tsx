@@ -95,7 +95,7 @@ export function AgentPicker({ agents, existingAgentIds, onAdd, onBack }: {
       {visible.length === 0 ? <p className="m-0 text-sm text-subtext">{source === "custom" ? "还没有自定义 Agent；先到 Agents 页新建，再回来加入工作流。" : "没有匹配的专家，换个关键词或切回「全部」。"}</p> : <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {visible.map((agent) => {
           const info = agentDisplay(agent);
-          const avatar = agentAvatarSrc(agent.id);
+          const avatar = agentAvatarSrc(agent.id, agent.icon);
           const added = existing.has(agent.id);
           const checked = added || selected.has(agent.id);
           return <label key={agent.id} className={`flex min-w-0 items-start gap-3 rounded-lg border p-3 text-sm transition-colors ${checked ? "border-primary bg-primary/5" : "border-border bg-background hover:border-subtext"} ${added ? "cursor-default opacity-65" : "cursor-pointer"}`}>

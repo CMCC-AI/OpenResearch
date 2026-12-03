@@ -218,7 +218,7 @@ test("a blank draft keeps the pipeline library visible while the canvas pins the
   // 逐项处理与事件等待已下线：节点库只剩条件分流、实验节点和人工任务三种非专家条目。
   assert.ok(!text.includes("逐项处理") && !text.includes("事件等待"));
   assert.ok(text.includes("条件分流") && text.includes("实验节点") && text.includes("等你完成的一项"));
-  // 画布不再压空态提示：左侧专家库自己写着「拖到画布加入当前流程」。
+  // 画布与左侧专家库都不再压空态提示或重复的拖拽说明。
   assert.ok(!text.includes("从左侧把专家拖到画布上"));
   assert.ok(text.includes("专家"));
   // 已下线的画布连线提示不再出现。
@@ -258,7 +258,7 @@ test("expert panel starts empty and lists only selected agents with local remove
   const opened = [], removed = [];
   const empty = harness(model.createBlankDraft(), [custom, builtin]);
   assert.equal(empty.render().filter(node => node.props.role === "listitem").length, 0);
-  assert.ok(empty.render().some(node => node.props.children === "还没有专家，从 Agents 中选择。"));
+  assert.ok(!empty.render().some(node => typeof node.props.children === "string" && node.props.children.includes("从 Agents 中选择")), "专家区不再显示引导说明");
 
   const draft = { ...model.createBlankDraft(), expertIds: [custom.id, builtin.id] };
   const h = harness(draft, [custom, builtin], {

@@ -5,7 +5,7 @@ import { Button, Spinner, Tooltip } from "../components/ui";
 import { SwitchIndicator } from "../components/ui/Switch";
 import { polishRouteCriteria } from "../api";
 import { useLocale } from "../locale";
-import { addAgentTask, addExperimentTask, addHumanTask, addRouteTask, addWorkflowFrame, connectWorkflowTasks, isAgentRoute, reconnectWorkflowTasks, removeWorkflowFrame, removeWorkflowTask, updateWorkflowFrame, workflowExpertIds, MAX_REWORK, type FlowPoint, type FlowViewport, type WorkflowAgent, type WorkflowDraftInput, type WorkflowFrame, type WorkflowTask } from "./model";
+import { addAgentTask, addExperimentTask, addHumanTask, addRouteTask, addWorkflowFrame, connectWorkflowTasks, isAgentRoute, reconnectWorkflowTasks, removeWorkflowFrame, removeWorkflowTask, updateWorkflowFrame, upstreamTaskOutputs, workflowExpertIds, MAX_REWORK, type FlowPoint, type FlowViewport, type WorkflowAgent, type WorkflowDraftInput, type WorkflowFrame, type WorkflowTask } from "./model";
 import { tidyWorkflowLayout } from "./tidy";
 import { approvalNodeId, buildWorkflowGraph, systemNodeIds } from "./graph";
 import type { SystemNode } from "./SystemNode";
@@ -290,9 +290,7 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onAdd
   // G1/G4 固定在画布上，选中后属性面板直接读渲染中的系统节点。
   const selectedSystem = graph.systemNodes.find((node) => node.id === selected) ?? null;
   const approvalTask = draft.tasks.find((task) => task.id === selectedSystem?.data.taskId);
-  const depOutputs = useMemo(() => (selectedTask
-    ? [...new Set(selectedTask.dependsOn.flatMap((dependency) => draft.tasks.find((task) => task.id === dependency)?.outputs ?? []))]
-    : []), [selectedTask, draft.tasks]);
+  const depOutputs = useMemo(() => (selectedTask ? upstreamTaskOutputs(draft, selectedTask.id) : []), [selectedTask, draft]);
 
   function updateTask(id: string, update: Partial<WorkflowTask>) {
     onChange({ ...draft, tasks: draft.tasks.map((task) => task.id === id ? { ...task, ...update } : task) });
@@ -551,7 +549,6 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onAdd
     <aside className="wf-palette m-2 max-h-80 min-w-0 overflow-y-auto rounded-xl border border-border-variant p-3 shadow-elevated xl:max-h-none xl:min-h-0">
       <div className="wf-palette-head">
         <h2 className="m-0 text-base font-normal">节点库</h2>
-        <p className="m-0 text-xs leading-5 text-subtext">从 Agents 选专家，再拖进画布组合任务。</p>
       </div>
       <section aria-label="阶段分组" className="wf-palette-group">
         <h3 className="wf-palette-label"><Frame size={13} aria-hidden="true" />阶段分组</h3>
@@ -590,10 +587,9 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onAdd
           <h3 className="wf-palette-label !mb-0"><Users size={13} aria-hidden="true" />专家 <span className="text-xs">（{panelAgents.length}）</span></h3>
           {onAddAgents && <Button size="small" variant="ghost" disabled={preview} onClick={onAddAgents}><Plus size={14} />添加</Button>}
         </div>
-        <p className="mb-2 mt-0 text-xs leading-5 text-subtext">{panelAgents.length ? "拖到画布加入当前流程。" : "还没有专家，从 Agents 中选择。"}</p>
         <div role="list" className="flex flex-col gap-1">
           {panelAgents.map((agent) => {
-            const avatar = agentAvatarSrc(agent.id);
+            const avatar = agentAvatarSrc(agent.id, agent.icon);
             const info = agentDisplay(agent);
             return <div key={agent.id} role="listitem" draggable={!preview} title={`${agent.name}\n${info.summary || info.brief}`} onDragStart={(event) => { event.dataTransfer.setData(AGENT_MIME, agent.id); event.dataTransfer.effectAllowed = "copy"; }} className={`wf-palette-item !min-h-10 ${preview ? "" : "cursor-grab active:cursor-grabbing"}`}>
               {avatar ? <img src={avatar} alt="" className="size-6 shrink-0 rounded-full object-cover" /> : <span className="wf-palette-item-icon"><Bot size={15} /></span>}
@@ -709,7 +705,7 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onAdd
               {depOutputs.length ? depOutputs.map((output) => <label key={output} className="flex min-h-8 items-center gap-2 rounded-md px-1 text-subtext hover:bg-surface">
                 <input type="checkbox" className="accent-primary" checked={selectedInputs.includes(output)} onChange={(event) => updateTask(selectedTask.id, { inputs: event.target.checked ? [...selectedInputs, output] : selectedInputs.filter((path) => path !== output) })} />
                 <span title={output} className="min-w-0 truncate font-mono text-xs">{output}</span>
-              </label>) : <span className="text-subtext">还没有直接前置任务：先连线，智能体才有材料可看。</span>}
+              </label>) : <span className="text-subtext">还没有上游任务：先连线，智能体才有材料可看。</span>}
             </div>
             <label className="flex flex-col gap-1.5 text-sm">判断不了时怎么办<select title="智能体明确表示判断不了、或判断对话失败时怎么办：不选就停在这里等你，选了就直接继续所选任务。" className="h-8 rounded-md border border-border bg-background px-2 text-sm text-text" value={selectedTask.route?.defaultBranch ?? ""} onChange={(event) => updateTask(selectedTask.id, { route: { ...selectedTask.route!, defaultBranch: event.target.value || undefined } })}>
               <option value="">停下来等我处理</option>
@@ -742,7 +738,7 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onAdd
               }} />
               <span title={output} className="min-w-0 truncate font-mono text-xs">{output}</span>
             </label>)}
-          </div> : <span className="text-subtext">还没有直接前置任务：先连线，再从这里勾选要读取的上游产物。</span>}
+          </div> : <span className="text-subtext">还没有上游任务：先连线，再从这里勾选要读取的上游产物。</span>}
         </div>
         {selectedTask.dependsOn.length >= 2 && <label className="flex items-center justify-between gap-2 text-sm text-subtext">
           汇合方式

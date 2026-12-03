@@ -1275,3 +1275,24 @@
 .skill-card:hover .skill-card-tile { transform: translateY(-1px); }
 .skill-card-tile { display: inline-flex; transition: transform 150ms ease; }
 @media (prefers-reduced-motion: reduce) { .skill-card-tile { transition: none; } }
+
+/* Agents 新建/编辑抽屉：面板叠在内容区右侧，卡片列表留在左侧；遮罩只盖内容区。 */
+.agent-drawer-backdrop {
+  background: color-mix(in srgb, var(--text) 16%, transparent);
+  animation: agent-drawer-fade 180ms ease-out;
+}
+.agent-drawer-panel { animation: agent-drawer-in 220ms cubic-bezier(0.22, 1, 0.36, 1); }
+@keyframes agent-drawer-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes agent-drawer-in {
+  from { transform: translateX(2rem); opacity: 0.65; }
+  to { transform: translateX(0); opacity: 1; }
+}
+/* RTL 下面板贴左边，滑入方向跟着翻转。 */
+[dir="rtl"] .agent-drawer-panel { animation-name: agent-drawer-in-rtl; }
+@keyframes agent-drawer-in-rtl {
+  from { transform: translateX(-2rem); opacity: 0.65; }
+  to { transform: translateX(0); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-drawer-backdrop, .agent-drawer-panel { animation: none; }
+}

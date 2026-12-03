@@ -22,7 +22,7 @@ const mocks = {
     createWorkflowAgent: async (input) => { calls.push(["createWorkflowAgent", input]); return { id: "agent-new", version: 1, builtIn: false, ...input }; },
     updateWorkflowAgent: async (id, input) => { calls.push(["updateWorkflowAgent", id, input]); return { id, version: 2, builtIn: false, ...input }; },
     deleteWorkflowAgent: async () => ({ ok: true }),
-    generateWorkflowAgentDraft: async (body) => { calls.push(["generateWorkflowAgentDraft", body]); return { name: "文献计量分析专家", description: "跑文献计量分析。", prompt: "你是文献计量专家。", mcpServers: [], userSkills: [] }; },
+    generateWorkflowAgentDraft: async (body) => { calls.push(["generateWorkflowAgentDraft", body]); return { name: "文献计量分析专家", description: "跑文献计量分析。", prompt: "你是文献计量专家。", icon: "", mcpServers: [], userSkills: [] }; },
     listMcpServers: async () => servers,
     importMcpConfig: async (text) => { calls.push(["importMcpConfig", text]); return { created: 1, updated: 1, names: ["codegraph", "papers"], errors: [] }; },
     updateMcpServer: async (id, input) => { calls.push(["updateMcpServer", id, input]); return { id, ...input }; },
@@ -61,7 +61,7 @@ const mocks = {
   "../queries/client": { workspaceKey: (...parts) => parts, queryClient: { invalidateQueries() {} }, getWorkspaceGeneration: () => 1 },
   "lucide-react": new Proxy({}, { get: (_, name) => (props) => React.createElement("i", { "data-icon": String(name), ...props }) }),
   "./CapabilityTile": { CapabilityTile: (props) => React.createElement("i", { "data-tile": `${props.kind}:${props.size ?? "sm"}` }) },
-  "./agentAvatar": { agentAvatarSrc },
+  "./agentAvatar": { agentAvatarSrc, customAvatarPool: ["avatar-a", "avatar-b"], customAvatarSrc: (name) => `/research-experts/${name}.png` },
   "./agentDisplay": agentDisplay,
 };
 function loadComponent(file) {
@@ -167,19 +167,21 @@ test("SkillsLibrary shows the effective scope with project checkboxes and bound 
   assert.match(freshScope, /还没有专家挂载这个技能/);
 });
 
-test("custom agents attach MCP servers; the create form lists every server as a checkbox", () => {
+test("Agent form keeps MCP/skill checkboxes but leaves chrome to the drawer", () => {
   const { AgentForm } = loadComponent("../src/workflow/AgentLibrary.tsx");
-  const quant = { id: "agent-quant", name: "量化分析师", description: "", prompt: "", builtIn: false, createdAt: 1, updatedAt: 1, mcpServers: ["mcp-rsi"] };
-  const blankForm = { name: "", description: "", prompt: "", mcpServers: [], userSkills: [] };
-  const base = { selected: null, form: blankForm, typed: null, busy: false, userSkills: [], onFormChange() {}, onBack() {}, onSave() {}, onDelete() {} };
-  // 新建表单带“MCP 服务”复选框组，列出全部已登记服务，顶部可以返回卡片网格。
+  const blankForm = { name: "", description: "", prompt: "", icon: "", mcpServers: [], userSkills: [] };
+  const base = { form: blankForm, typed: null, userSkills: [], onFormChange() {} };
+  // 表单只装字段：标题、关闭、保存/删除交给右侧抽屉外壳，不再自带「返回 Agents」。
   const blank = renderToStaticMarkup(React.createElement(AgentForm, { ...base, mcpServers: servers }));
-  assert.match(blank, /创建自定义 Agent/);
-  assert.match(blank, /返回 Agents/);
+  assert.match(blank, /名称/);
+  assert.match(blank, /能力说明/);
+  assert.match(blank, /角色提示词/);
+  assert.match(blank, /data-initial-focus/);
   assert.match(blank, /MCP 服务/);
   assert.match(blank, /codegraph/);
   assert.match(blank, /papers/);
   assert.match(blank, /该专家工作时可以调用这些服务/);
+  assert.doesNotMatch(blank, /返回 Agents|创建自定义 Agent|创建 Agent|删除/);
   // 空服务库时引导去 MCP 页，而不是渲染空复选框组。
   const noServers = renderToStaticMarkup(React.createElement(AgentForm, { ...base, mcpServers: [] }));
   assert.match(noServers, /还没有登记 MCP 服务/);
@@ -190,12 +192,64 @@ test("custom agents attach MCP servers; the create form lists every server as a 
   assert.match(withSkills, /未勾选的技能不生效/);
   const noSkills = renderToStaticMarkup(React.createElement(AgentForm, { ...base, mcpServers: servers, userSkills: [] }));
   assert.match(noSkills, /还没有上传技能/);
-  // 编辑已有自定义专家：标题点明是谁、按钮变成保存，删除只在编辑时出现。
-  const editing = renderToStaticMarkup(React.createElement(AgentForm, { ...base, selected: quant, form: { ...blankForm, name: "量化分析师" }, mcpServers: servers }));
+});
+
+test("creating or editing an Agent happens in a right-side drawer", () => {
+  const { AgentFormDrawer } = loadComponent("../src/workflow/AgentLibrary.tsx");
+  const quant = { id: "agent-quant", name: "量化分析师", description: "", prompt: "", builtIn: false, createdAt: 1, updatedAt: 1, mcpServers: ["mcp-rsi"] };
+  const base = {
+    form: { name: "", description: "", prompt: "", icon: "", mcpServers: [], userSkills: [] },
+    typed: null, busy: false, drafting: false, draftStage: "inventory", draftStartedAt: 0, now: 0,
+    mcpServers: servers, userSkills: [],
+    onFormChange() {}, onClose() {}, onSave() {}, onDelete() {},
+  };
+  const created = renderToStaticMarkup(React.createElement(AgentFormDrawer, { ...base, selected: null }));
+  assert.match(created, /role="dialog"/);
+  assert.match(created, /aria-modal="true"/);
+  assert.match(created, /class="agent-drawer-backdrop absolute inset-0/);
+  assert.match(created, /class="agent-drawer-panel absolute inset-y-0 end-0/);
+  assert.match(created, /创建自定义 Agent/);
+  assert.match(created, /填写名称与角色设定/);
+  assert.match(created, /aria-label="关闭"/);
+  assert.match(created, />取消</);
+  assert.match(created, />创建 Agent</);
+  assert.match(created, /角色提示词/);
+  assert.doesNotMatch(created, /返回 Agents/);
+  assert.doesNotMatch(created, /删除/);
+  // 编辑态：标题点明是谁、按钮变保存、删除只在编辑时出现。
+  const editing = renderToStaticMarkup(React.createElement(AgentFormDrawer, { ...base, selected: quant }));
   assert.match(editing, /编辑 量化分析师/);
   assert.match(editing, />保存</);
   assert.match(editing, /删除/);
-  assert.doesNotMatch(blank, /删除/);
+  assert.doesNotMatch(editing, />创建 Agent</);
+  // AI 生成期间：阶段清单进抽屉，操作栏收起，避免生成中保存空表单。
+  const drafting = renderToStaticMarkup(React.createElement(AgentFormDrawer, { ...base, drafting: true }));
+  assert.match(drafting, /正在创建这个专家/);
+  assert.match(drafting, /整理可用的专家、工具和技能/);
+  assert.doesNotMatch(drafting, />创建 Agent</);
+  assert.doesNotMatch(drafting, />取消</);
+});
+
+test("Agents library stays on screen when the create drawer is open", () => {
+  const { AgentLibrary } = loadComponent("../src/workflow/AgentLibrary.tsx");
+  const agents = [
+    { id: "agent-quant", name: "量化分析师", description: "做因子回测。", prompt: "", builtIn: false, createdAt: 1, updatedAt: 1, mcpServers: [] },
+  ];
+  const props = { agents, mcpServers: servers, onChanged: async () => {} };
+  const open = renderToStaticMarkup(React.createElement(AgentLibrary, { ...props, initialFormOpen: true }));
+  // 抽屉与列表同屏：筛选、搜索、卡片、新建入口都还在，不是换成一张表单页。
+  assert.match(open, /aria-label="Agents"/);
+  assert.match(open, /按来源筛选/);
+  assert.match(open, /aria-label="搜索 Agent"/);
+  assert.match(open, /自定义 Agent（1）/);
+  assert.match(open, /量化分析师/);
+  assert.match(open, /新建 Agent/);
+  assert.match(open, /创建自定义 Agent/);
+  assert.match(open, /角色提示词/);
+  // 默认收起：表单不随列表常驻渲染。
+  const closed = renderToStaticMarkup(React.createElement(AgentLibrary, props));
+  assert.match(closed, /量化分析师/);
+  assert.doesNotMatch(closed, /创建自定义 Agent|角色提示词/);
 });
 
 test("Agent picker selects existing Agents without opening the creation form", () => {
@@ -338,7 +392,7 @@ test("AgentDraftProgress walks real backend stages and times the writing step", 
 
 test("agent draft typing reveal walks name → description → prompt by characters", () => {
   const { agentDraftTypingValue, agentDraftTypingTotal } = loadComponent("../src/workflow/AgentLibrary.tsx");
-  const target = { name: "文献员", description: "跑计量", prompt: "你是文献计量专家。", mcpServers: [], userSkills: [] };
+  const target = { name: "文献员", description: "跑计量", prompt: "你是文献计量专家。", icon: "", mcpServers: [], userSkills: [] };
   assert.equal(agentDraftTypingTotal(target), 15);
   // 依次接力：名称展示完才轮到能力说明，最后是提示词。
   assert.equal(agentDraftTypingValue(target, "name", 1), "文");
@@ -352,7 +406,7 @@ test("agent draft typing reveal walks name → description → prompt by charact
   // 超出总量不会多吐字。
   assert.equal(agentDraftTypingValue(target, "prompt", 99), "你是文献计量专家。");
   // 代理对不被拆散：表情字符要么不出现，要么完整出现。
-  const emoji = { name: "📊员", description: "", prompt: "", mcpServers: [], userSkills: [] };
+  const emoji = { name: "📊员", description: "", prompt: "", icon: "", mcpServers: [], userSkills: [] };
   const half = agentDraftTypingValue(emoji, "name", 1);
   assert.ok(half === "" || half === "📊");
 });
