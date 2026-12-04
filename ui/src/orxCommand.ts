@@ -1,11 +1,34 @@
-export type LitSource = "alphaxiv" | "openalex" | "biorxiv" | "pubmed";
+export type LitSource =
+  | "alphaxiv"
+  | "openalex"
+  | "biorxiv"
+  | "pubmed"
+  | "semanticscholar"
+  | "huggingface"
+  | "europepmc"
+  | "dblp"
+  | "crossref"
+  | "core"
+  | "unpaywall";
 
 export type OrxLitCall =
   | { kind: "paper"; source: LitSource; id?: string }
   | {
       kind: "discover";
       source: LitSource;
-      strategy: "keyword" | "embedding" | "openalex" | "biorxiv" | "pubmed";
+      strategy:
+        | "keyword"
+        | "embedding"
+        | "openalex"
+        | "biorxiv"
+        | "pubmed"
+        | "semanticscholar"
+        | "huggingface"
+        | "europepmc"
+        | "dblp"
+        | "crossref"
+        | "core"
+        | "unpaywall";
       query?: string;
     };
 
@@ -14,7 +37,17 @@ export function containsShellGlob(value: string): boolean {
 }
 
 function asSource(value: string | undefined): LitSource | undefined {
-  return value === "alphaxiv" || value === "openalex" || value === "biorxiv" || value === "pubmed"
+  return value === "alphaxiv" ||
+    value === "openalex" ||
+    value === "biorxiv" ||
+    value === "pubmed" ||
+    value === "semanticscholar" ||
+    value === "huggingface" ||
+    value === "europepmc" ||
+    value === "dblp" ||
+    value === "crossref" ||
+    value === "core" ||
+    value === "unpaywall"
     ? value
     : undefined;
 }
@@ -22,6 +55,12 @@ function asSource(value: string | undefined): LitSource | undefined {
 function detectPaperSource(id: string): LitSource {
   const value = id.trim();
   const lower = value.toLowerCase();
+  if (lower.includes("huggingface.co/papers")) return "huggingface";
+  if (lower.includes("semanticscholar.org")) return "semanticscholar";
+  if (lower.includes("europepmc.org")) return "europepmc";
+  if (lower.includes("dblp.org")) return "dblp";
+  if (lower.includes("core.ac.uk")) return "core";
+  if (lower.includes("unpaywall.org")) return "unpaywall";
   if (lower.includes("biorxiv.org")) return "biorxiv";
   if (lower.includes("openalex.org")) return "openalex";
   if (
@@ -198,11 +237,28 @@ export function parseOrxLit(command: string | readonly string[]): OrxLitCall | n
     strategy !== "embedding" &&
     strategy !== "openalex" &&
     strategy !== "biorxiv" &&
-    strategy !== "pubmed"
+    strategy !== "pubmed" &&
+    strategy !== "semanticscholar" &&
+    strategy !== "huggingface" &&
+    strategy !== "europepmc" &&
+    strategy !== "dblp" &&
+    strategy !== "crossref" &&
+    strategy !== "core" &&
+    strategy !== "unpaywall"
   ) return null;
-  const discoverSource = strategy === "openalex" || strategy === "biorxiv" || strategy === "pubmed"
-    ? strategy
-    : "alphaxiv";
+  const discoverSource =
+    strategy === "openalex" ||
+    strategy === "biorxiv" ||
+    strategy === "pubmed" ||
+    strategy === "semanticscholar" ||
+    strategy === "huggingface" ||
+    strategy === "europepmc" ||
+    strategy === "dblp" ||
+    strategy === "crossref" ||
+    strategy === "core" ||
+    strategy === "unpaywall"
+      ? strategy
+      : "alphaxiv";
   return { kind, source: discoverSource, strategy, query: positionals[1] || undefined };
 }
 

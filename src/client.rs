@@ -230,7 +230,7 @@ fn transport_error(base: &str, err: reqwest::Error) -> crate::error::Error {
     anyhow!("Could not reach alphaXiv at {}: {}", base, detail)
 }
 
-fn http() -> &'static Client {
+pub(crate) fn http() -> &'static Client {
     static CLIENT: OnceLock<Client> = OnceLock::new();
     CLIENT.get_or_init(|| crate::net::remote_client().build().expect("http client"))
 }
@@ -926,28 +926,62 @@ pub const BIORXIV_SOURCE_ID: &str = "S4306402567";
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LitHit {
-    /// `"alphaxiv" | "openalex" | "biorxiv" | "pubmed"` — set by the search fn.
+    /// `"alphaxiv" | "openalex" | "biorxiv" | "pubmed" | "semanticscholar" | "huggingface" | "europepmc" | "dblp" | "crossref" | "core" | "unpaywall"` — set by the search fn.
     pub source: String,
-    /// Self-routing id for `orx paper`: an arXiv id, a DOI, an OpenAlex `W…` id, or a PMID.
+    /// Self-routing id for `orx paper`.
     pub id: String,
     pub title: String,
     #[serde(rename = "abstract", default)]
     pub abstract_: String,
     #[serde(default)]
     pub publication_date: Option<String>,
-    /// alphaXiv community votes; `None` for other sources.
+    /// alphaXiv or HF community votes; `None` for other sources.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub votes: Option<i64>,
-    /// Citation count (OpenAlex); `None` for alphaXiv.
+    /// Citation count (OpenAlex / Semantic Scholar / Europe PMC / Crossref / CORE); `None` when unavailable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub citations: Option<i64>,
     /// Matched full-text snippets; alphaXiv only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub snippets: Vec<PaperSnippet>,
+    /// Bare DOI (`10.…`) when known; used for cross-source deduplication and linking.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doi: Option<String>,
+    /// Versionless arXiv id (`2401.12345`) when known; used for cross-source deduplication.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arxiv_id: Option<String>,
+    /// Short AI summary (Semantic Scholar `tldr` or HF Papers `ai_summary`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tldr: Option<String>,
+    /// Linked GitHub repository URL (e.g. from HF Papers).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github_repo: Option<String>,
+    /// Open-access full-text or PDF URL (OpenAlex / Europe PMC / CORE / Unpaywall / Crossref / DBLP).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oa_url: Option<String>,
+    /// Lead authors (up to 6) for display and author-sharing graph edges.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub authors: Vec<String>,
+    /// Journal, conference, or repository display name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub venue: Option<String>,
+    /// Normalized topic / field-of-study / keyword labels (up to 4).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub topics: Vec<String>,
+    /// Bare OpenAlex work id (`W…`) when known; used for citation graph edges & Snowballing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub openalex_id: Option<String>,
+    /// Bare OpenAlex work ids referenced by this paper (capped at 60) for citation/co-citation graphs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub references: Vec<String>,
+    /// Additional sources where the same paper was also found after deduplication.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also_in: Vec<String>,
 }
 
 impl From<PaperHit> for LitHit {
     fn from(h: PaperHit) -> Self {
+        let arxiv_id = (!h.paper_id.is_empty()).then(|| versionless_id(&h.paper_id).to_string());
         LitHit {
             source: "alphaxiv".to_string(),
             id: h.paper_id,
@@ -957,6 +991,17 @@ impl From<PaperHit> for LitHit {
             votes: Some(h.votes),
             citations: None,
             snippets: h.snippets,
+            doi: None,
+            arxiv_id,
+            tldr: None,
+            github_repo: None,
+            oa_url: None,
+            authors: Vec::new(),
+            venue: None,
+            topics: Vec::new(),
+            openalex_id: None,
+            references: Vec::new(),
+            also_in: Vec::new(),
         }
     }
 }
@@ -1019,6 +1064,24 @@ struct OaLocation {
     landing_page_url: Option<String>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+struct OaSourceRef {
+    #[serde(default)]
+    display_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct OaPrimaryLocation {
+    #[serde(default)]
+    source: Option<OaSourceRef>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct OaTopic {
+    #[serde(default)]
+    display_name: Option<String>,
+}
+
 /// One OpenAlex work — used both for `/works` search rows (populated per the
 /// `select` list) and for a single-work fetch (all fields present). Unselected
 /// fields simply default.
@@ -1042,6 +1105,16 @@ pub struct OpenAlexWork {
     authorships: Vec<OaAuthorship>,
     #[serde(default)]
     best_oa_location: Option<OaLocation>,
+    #[serde(default)]
+    primary_location: Option<OaPrimaryLocation>,
+    #[serde(default)]
+    topics: Vec<OaTopic>,
+    #[serde(default)]
+    concepts: Vec<OaTopic>,
+    #[serde(default)]
+    referenced_works: Vec<String>,
+    #[serde(default)]
+    related_works: Vec<String>,
 }
 
 impl OpenAlexWork {
@@ -1055,6 +1128,67 @@ impl OpenAlexWork {
         self.authorships
             .iter()
             .filter_map(|a| a.author.as_ref()?.display_name.clone())
+            .collect()
+    }
+
+    /// Primary publication venue / source name when present.
+    pub fn venue_name(&self) -> Option<String> {
+        self.primary_location
+            .as_ref()
+            .and_then(|l| l.source.as_ref())
+            .and_then(|s| s.display_name.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    }
+
+    /// Up to 4 normalized topic names (falling back to concepts for older works).
+    pub fn topic_names(&self) -> Vec<String> {
+        let iter = if !self.topics.is_empty() {
+            self.topics.iter()
+        } else {
+            self.concepts.iter()
+        };
+        let mut seen = Vec::new();
+        for t in iter {
+            let Some(name) = t
+                .display_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            if !seen
+                .iter()
+                .any(|existing: &String| existing.eq_ignore_ascii_case(name))
+            {
+                seen.push(name.to_string());
+                if seen.len() >= 4 {
+                    break;
+                }
+            }
+        }
+        seen
+    }
+
+    /// Bare `W…` OpenAlex IDs referenced by this work.
+    pub fn reference_ids(&self) -> Vec<String> {
+        self.referenced_works
+            .iter()
+            .map(|r| strip_openalex_prefix(r).to_string())
+            .filter(|id| !id.is_empty())
+            .take(60)
+            .collect()
+    }
+
+    /// Bare `W…` OpenAlex IDs of related works.
+    pub fn related_ids(&self) -> Vec<String> {
+        self.related_works
+            .iter()
+            .map(|r| strip_openalex_prefix(r).to_string())
+            .filter(|id| !id.is_empty())
+            .take(25)
             .collect()
     }
 
@@ -1091,6 +1225,13 @@ impl OpenAlexWork {
     }
 
     fn into_lit_hit(self, biorxiv: bool) -> LitHit {
+        let doi = self.doi_bare();
+        let oa_url = self.oa_url();
+        let openalex_id = self.work_id();
+        let authors: Vec<String> = self.author_names().into_iter().take(6).collect();
+        let venue = self.venue_name();
+        let topics = self.topic_names();
+        let references = self.reference_ids();
         let id = self.routing_id(biorxiv);
         let abstract_ = self.abstract_text();
         LitHit {
@@ -1102,13 +1243,24 @@ impl OpenAlexWork {
             votes: None,
             citations: self.cited_by_count,
             snippets: Vec::new(),
+            doi,
+            arxiv_id: None,
+            tldr: None,
+            github_repo: None,
+            oa_url,
+            authors,
+            venue,
+            topics,
+            openalex_id,
+            references,
+            also_in: Vec::new(),
         }
     }
 }
 
-/// Fields to request from OpenAlex `/works` search — keeps the payload small.
+/// Fields to request from OpenAlex `/works` search — includes graph & clustering metadata.
 const OPENALEX_SELECT: &str =
-    "id,doi,title,publication_date,cited_by_count,abstract_inverted_index";
+    "id,doi,title,publication_date,cited_by_count,abstract_inverted_index,authorships,best_oa_location,primary_location,topics,referenced_works,related_works";
 
 fn openalex_discovery_url(
     base: &str,
@@ -1257,6 +1409,239 @@ pub async fn fetch_openalex_work(id_or_doi: &str) -> Result<Option<OpenAlexWork>
     Ok(Some(res.json::<OpenAlexWork>().await?))
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnowballResult {
+    pub work_id: Option<String>,
+    pub citations: Vec<LitHit>,
+    pub references: Vec<LitHit>,
+    pub related: Vec<LitHit>,
+}
+
+fn openalex_batch_url(
+    base: &str,
+    work_ids: &[String],
+    mailto: Option<&str>,
+) -> Result<reqwest::Url> {
+    let filter_ids: Vec<&str> = work_ids
+        .iter()
+        .map(|id| strip_openalex_prefix(id.trim()))
+        .filter(|id| !id.is_empty())
+        .take(25)
+        .collect();
+    let mut url = reqwest::Url::parse(&format!("{base}/works"))?;
+    {
+        let mut params = url.query_pairs_mut();
+        params.append_pair("filter", &format!("openalex:{}", filter_ids.join("|")));
+        params.append_pair("per_page", &filter_ids.len().clamp(1, 25).to_string());
+        if let Some(mailto) = mailto {
+            params.append_pair("mailto", mailto);
+        }
+        params.append_pair("select", OPENALEX_SELECT);
+    }
+    Ok(url)
+}
+
+fn openalex_citations_url(
+    base: &str,
+    work_id: &str,
+    limit: u32,
+    mailto: Option<&str>,
+) -> Result<reqwest::Url> {
+    let bare = strip_openalex_prefix(work_id.trim());
+    let mut url = reqwest::Url::parse(&format!("{base}/works"))?;
+    {
+        let mut params = url.query_pairs_mut();
+        params.append_pair("filter", &format!("cites:{bare}"));
+        params.append_pair("sort", "cited_by_count:desc");
+        params.append_pair("per_page", &limit.clamp(1, 25).to_string());
+        if let Some(mailto) = mailto {
+            params.append_pair("mailto", mailto);
+        }
+        params.append_pair("select", OPENALEX_SELECT);
+    }
+    Ok(url)
+}
+
+pub async fn fetch_openalex_works_by_ids(work_ids: &[String]) -> Result<Vec<LitHit>> {
+    if work_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let base = crate::config::openalex_api_url();
+    let mailto = crate::config::openalex_mailto();
+    let url = openalex_batch_url(&base, work_ids, mailto.as_deref())?;
+    let res = public_get(
+        || openalex_request(url.as_str()),
+        "OpenAlex",
+        |e| anyhow!("Could not reach OpenAlex at {}: {}", base, e),
+    )
+    .await?;
+    if !res.status().is_success() {
+        return Ok(Vec::new());
+    }
+    #[derive(Deserialize)]
+    struct WorksResponse {
+        #[serde(default)]
+        results: Vec<OpenAlexWork>,
+    }
+    let body = res.json::<WorksResponse>().await?;
+    Ok(body
+        .results
+        .into_iter()
+        .map(|w| w.into_lit_hit(false))
+        .collect())
+}
+
+pub async fn fetch_openalex_citations(work_id: &str, limit: u32) -> Result<Vec<LitHit>> {
+    let base = crate::config::openalex_api_url();
+    let mailto = crate::config::openalex_mailto();
+    let url = openalex_citations_url(&base, work_id, limit, mailto.as_deref())?;
+    let res = public_get(
+        || openalex_request(url.as_str()),
+        "OpenAlex",
+        |e| anyhow!("Could not reach OpenAlex at {}: {}", base, e),
+    )
+    .await?;
+    if !res.status().is_success() {
+        return Ok(Vec::new());
+    }
+    #[derive(Deserialize)]
+    struct WorksResponse {
+        #[serde(default)]
+        results: Vec<OpenAlexWork>,
+    }
+    let body = res.json::<WorksResponse>().await?;
+    Ok(body
+        .results
+        .into_iter()
+        .map(|w| w.into_lit_hit(false))
+        .collect())
+}
+
+async fn resolve_openalex_work_for_snowball(
+    id: Option<&str>,
+    doi: Option<&str>,
+    arxiv_id: Option<&str>,
+    title: Option<&str>,
+) -> Result<Option<OpenAlexWork>> {
+    if let Some(raw_id) = id.map(str::trim).filter(|s| !s.is_empty()) {
+        let bare = strip_openalex_prefix(raw_id);
+        if bare.starts_with('W') && bare[1..].chars().all(|c| c.is_ascii_digit()) {
+            if let Ok(Some(w)) = fetch_openalex_work(bare).await {
+                return Ok(Some(w));
+            }
+        }
+    }
+    if let Some(d) = doi
+        .map(strip_doi_prefix)
+        .map(str::trim)
+        .filter(|s| s.starts_with("10."))
+    {
+        if let Ok(Some(w)) = fetch_openalex_work(d).await {
+            return Ok(Some(w));
+        }
+    }
+    if let Some(ax) = arxiv_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let arxiv_doi = format!("10.48550/arXiv.{}", versionless_id(ax));
+        if let Ok(Some(w)) = fetch_openalex_work(&arxiv_doi).await {
+            return Ok(Some(w));
+        }
+    }
+    if let Some(t) = title.map(str::trim).filter(|s| s.chars().count() >= 6) {
+        let base = crate::config::openalex_api_url();
+        let mailto = crate::config::openalex_mailto();
+        let url = openalex_discovery_url(
+            &base,
+            t,
+            mailto.as_deref(),
+            OpenAlexDiscoveryOptions {
+                limit: 1,
+                published_after: None,
+                published_before: None,
+                prioritize: "default",
+                source_filter: None,
+            },
+        )?;
+        if let Ok(res) = public_get(
+            || openalex_request(url.as_str()),
+            "OpenAlex",
+            |e| anyhow!("Could not reach OpenAlex at {}: {}", base, e),
+        )
+        .await
+        {
+            if res.status().is_success() {
+                #[derive(Deserialize)]
+                struct WorksResponse {
+                    #[serde(default)]
+                    results: Vec<OpenAlexWork>,
+                }
+                if let Ok(body) = res.json::<WorksResponse>().await {
+                    if let Some(first) = body.results.into_iter().next() {
+                        return Ok(Some(first));
+                    }
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
+pub async fn fetch_paper_snowball(
+    id: Option<&str>,
+    doi: Option<&str>,
+    arxiv_id: Option<&str>,
+    title: Option<&str>,
+    limit: u32,
+) -> Result<SnowballResult> {
+    let limit = limit.clamp(1, 15);
+    let Some(seed) = resolve_openalex_work_for_snowball(id, doi, arxiv_id, title).await? else {
+        return Ok(SnowballResult {
+            work_id: None,
+            citations: Vec::new(),
+            references: Vec::new(),
+            related: Vec::new(),
+        });
+    };
+    let work_id = seed.work_id();
+    let ref_ids: Vec<String> = seed
+        .reference_ids()
+        .into_iter()
+        .take(limit as usize)
+        .collect();
+    let rel_ids: Vec<String> = seed
+        .related_ids()
+        .into_iter()
+        .take(limit as usize)
+        .collect();
+
+    let cites_fut = async {
+        match work_id.as_deref() {
+            Some(wid) => fetch_openalex_citations(wid, limit)
+                .await
+                .unwrap_or_default(),
+            None => Vec::new(),
+        }
+    };
+    let refs_fut = async {
+        fetch_openalex_works_by_ids(&ref_ids)
+            .await
+            .unwrap_or_default()
+    };
+    let rels_fut = async {
+        fetch_openalex_works_by_ids(&rel_ids)
+            .await
+            .unwrap_or_default()
+    };
+
+    let (citations, references, related) = tokio::join!(cites_fut, refs_fut, rels_fut);
+    Ok(SnowballResult {
+        work_id,
+        citations,
+        references,
+        related,
+    })
+}
+
 /// One version row from the bioRxiv details API. `authors` is a single
 /// semicolon-delimited string; `published` is the peer-reviewed DOI or the
 /// literal string `"NA"`.
@@ -1344,6 +1729,14 @@ pub struct PubmedArticle {
 
 impl PubmedArticle {
     fn into_lit_hit(self) -> LitHit {
+        let doi = self
+            .doi
+            .as_deref()
+            .map(strip_doi_prefix)
+            .map(|d| d.trim().to_string())
+            .filter(|d| !d.is_empty());
+        let venue = (!self.journal.trim().is_empty()).then(|| self.journal.clone());
+        let authors = self.authors.into_iter().take(6).collect();
         LitHit {
             source: "pubmed".to_string(),
             id: self.pmid,
@@ -1353,6 +1746,17 @@ impl PubmedArticle {
             votes: None,
             citations: None,
             snippets: Vec::new(),
+            doi,
+            arxiv_id: None,
+            tldr: None,
+            github_repo: None,
+            oa_url: None,
+            authors,
+            venue,
+            topics: Vec::new(),
+            openalex_id: None,
+            references: Vec::new(),
+            also_in: Vec::new(),
         }
     }
 }
@@ -1716,6 +2120,2086 @@ fn parse_pubmed_articles(xml: &str) -> Result<Vec<PubmedArticle>> {
             _ => None,
         })
         .collect())
+}
+
+// ---------------------------------------------------------------------------
+// Semantic Scholar (Graph API v1) + Hugging Face Papers
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy)]
+pub struct SemanticScholarDiscoveryOptions<'a> {
+    pub limit: u32,
+    pub published_after: Option<&'a str>,
+    pub published_before: Option<&'a str>,
+    pub prioritize: &'a str,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct S2Tldr {
+    #[serde(default)]
+    text: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct S2ExternalIds {
+    #[serde(rename = "DOI", default)]
+    doi: Option<String>,
+    #[serde(rename = "ArXiv", default)]
+    arxiv: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct S2SearchPaper {
+    #[serde(default)]
+    paper_id: String,
+    #[serde(default)]
+    title: String,
+    #[serde(rename = "abstract", default)]
+    abstract_text: Option<String>,
+    #[serde(default)]
+    publication_date: Option<String>,
+    #[serde(default)]
+    year: Option<i32>,
+    #[serde(default)]
+    citation_count: Option<i64>,
+    #[serde(default)]
+    authors: Vec<S2Author>,
+    #[serde(default)]
+    venue: Option<String>,
+    #[serde(default)]
+    fields_of_study: Vec<String>,
+    #[serde(default)]
+    external_ids: Option<S2ExternalIds>,
+    #[serde(default)]
+    tldr: Option<S2Tldr>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct S2Author {
+    #[serde(default)]
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct S2OpenAccessPdf {
+    #[serde(default)]
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SemanticScholarPaperDetail {
+    #[serde(default)]
+    pub paper_id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(rename = "abstract", default)]
+    pub abstract_text: Option<String>,
+    #[serde(default)]
+    pub publication_date: Option<String>,
+    #[serde(default)]
+    pub year: Option<i32>,
+    #[serde(default)]
+    pub citation_count: Option<i64>,
+    #[serde(default)]
+    pub authors: Vec<S2Author>,
+    #[serde(default)]
+    external_ids: Option<S2ExternalIds>,
+    #[serde(default)]
+    tldr: Option<S2Tldr>,
+    #[serde(default)]
+    pub open_access_pdf: Option<S2OpenAccessPdf>,
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+impl SemanticScholarPaperDetail {
+    pub fn doi(&self) -> Option<&str> {
+        self.external_ids
+            .as_ref()
+            .and_then(|e| e.doi.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
+    pub fn arxiv_id(&self) -> Option<&str> {
+        self.external_ids
+            .as_ref()
+            .and_then(|e| e.arxiv.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
+    pub fn tldr_text(&self) -> Option<&str> {
+        self.tldr
+            .as_ref()
+            .map(|t| t.text.trim())
+            .filter(|s| !s.is_empty())
+    }
+}
+
+const S2_SEARCH_FIELDS: &str =
+    "paperId,title,abstract,publicationDate,year,citationCount,authors,venue,fieldsOfStudy,externalIds,tldr";
+const S2_DETAIL_FIELDS: &str =
+    "paperId,title,abstract,publicationDate,year,citationCount,authors,externalIds,tldr,openAccessPdf,url";
+
+fn extract_year_prefix(date: &str) -> Option<&str> {
+    let trimmed = date.trim();
+    let prefix = trimmed.get(..4)?;
+    prefix.bytes().all(|b| b.is_ascii_digit()).then_some(prefix)
+}
+
+fn s2_year_range(published_after: Option<&str>, published_before: Option<&str>) -> Option<String> {
+    let start = published_after.and_then(extract_year_prefix);
+    let end = published_before.and_then(extract_year_prefix);
+    match (start, end) {
+        (Some(s), Some(e)) => Some(format!("{s}-{e}")),
+        (Some(s), None) => Some(format!("{s}-")),
+        (None, Some(e)) => Some(format!("-{e}")),
+        (None, None) => None,
+    }
+}
+
+fn semanticscholar_discovery_url(
+    base: &str,
+    query: &str,
+    options: SemanticScholarDiscoveryOptions<'_>,
+) -> Result<reqwest::Url> {
+    let fetch_limit = if options.prioritize == "default" {
+        options.limit
+    } else {
+        options.limit.saturating_mul(4).max(50)
+    };
+    let mut url = reqwest::Url::parse(&format!("{base}/paper/search"))?;
+    {
+        let mut params = url.query_pairs_mut();
+        params.append_pair("query", query);
+        params.append_pair("fields", S2_SEARCH_FIELDS);
+        params.append_pair("limit", &fetch_limit.clamp(1, 100).to_string());
+        if let Some(year) = s2_year_range(options.published_after, options.published_before) {
+            params.append_pair("year", &year);
+        }
+    }
+    Ok(url)
+}
+
+fn semanticscholar_request(url: &str) -> reqwest::RequestBuilder {
+    let request = http()
+        .get(url)
+        .header("user-agent", ALPHAXIV_UA)
+        .timeout(std::time::Duration::from_secs(20));
+    match crate::config::semanticscholar_api_key() {
+        Some(key) => request.header("x-api-key", key),
+        None => request,
+    }
+}
+
+fn matches_date_bounds(
+    date: Option<&str>,
+    published_after: Option<&str>,
+    published_before: Option<&str>,
+) -> bool {
+    let Some(date) = date.map(str::trim).filter(|d| !d.is_empty()) else {
+        return published_after.is_none() && published_before.is_none();
+    };
+    if let Some(after) = published_after {
+        if date < after {
+            return false;
+        }
+    }
+    if let Some(before) = published_before {
+        // Year-only strings (e.g. "2024") stay comparable against YYYY-MM-DD bounds by prefix.
+        if date.len() >= 10 && date > before {
+            return false;
+        }
+        if date.len() < 10 {
+            if let Some(before_year) = extract_year_prefix(before) {
+                if date > before_year {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+fn rerank_s2_papers(papers: &mut [S2SearchPaper], prioritize: &str) {
+    let effective_date = |p: &S2SearchPaper| {
+        p.publication_date
+            .clone()
+            .or_else(|| p.year.map(|y| format!("{y:04}")))
+    };
+    match prioritize {
+        "recency" => {
+            papers.sort_by(|a, b| compare_dates(&effective_date(a), &effective_date(b), true))
+        }
+        "historical" => {
+            papers.sort_by(|a, b| compare_dates(&effective_date(a), &effective_date(b), false))
+        }
+        "popular" => papers.sort_by(|a, b| {
+            b.citation_count
+                .unwrap_or_default()
+                .cmp(&a.citation_count.unwrap_or_default())
+        }),
+        _ => {}
+    }
+}
+
+impl S2SearchPaper {
+    fn into_lit_hit(self) -> LitHit {
+        let doi = self
+            .external_ids
+            .as_ref()
+            .and_then(|e| e.doi.as_deref())
+            .map(strip_doi_prefix)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let arxiv_id = self
+            .external_ids
+            .as_ref()
+            .and_then(|e| e.arxiv.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|id| versionless_id(id).to_string());
+        let id = arxiv_id
+            .clone()
+            .or_else(|| doi.clone())
+            .unwrap_or(self.paper_id);
+        let publication_date = self
+            .publication_date
+            .filter(|d| !d.trim().is_empty())
+            .or_else(|| self.year.map(|y| y.to_string()));
+        let tldr = self
+            .tldr
+            .map(|t| t.text.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let authors: Vec<String> = self
+            .authors
+            .into_iter()
+            .map(|a| a.name.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .take(6)
+            .collect();
+        let venue = self
+            .venue
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
+        let topics: Vec<String> = self
+            .fields_of_study
+            .into_iter()
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .take(4)
+            .collect();
+        LitHit {
+            source: "semanticscholar".to_string(),
+            id,
+            title: clean_markup_text(&self.title),
+            abstract_: self
+                .abstract_text
+                .as_deref()
+                .map(clean_markup_text)
+                .unwrap_or_default(),
+            publication_date,
+            votes: None,
+            citations: self.citation_count,
+            snippets: Vec::new(),
+            doi,
+            arxiv_id,
+            tldr,
+            github_repo: None,
+            oa_url: None,
+            authors,
+            venue,
+            topics,
+            openalex_id: None,
+            references: Vec::new(),
+            also_in: Vec::new(),
+        }
+    }
+}
+
+pub async fn discover_semanticscholar(
+    query: &str,
+    options: SemanticScholarDiscoveryOptions<'_>,
+) -> Result<Vec<LitHit>> {
+    let base = crate::config::semanticscholar_api_url();
+    let url = semanticscholar_discovery_url(&base, query, options)?;
+    let res = public_get(
+        || semanticscholar_request(url.as_str()),
+        "Semantic Scholar",
+        |e| anyhow!("Could not reach Semantic Scholar at {}: {}", base, e),
+    )
+    .await?;
+    let status = res.status();
+    if !status.is_success() {
+        let reason = status.canonical_reason().unwrap_or("");
+        return Err(anyhow!(
+            "Semantic Scholar search failed ({} {})",
+            status.as_u16(),
+            reason
+        ));
+    }
+
+    #[derive(Deserialize)]
+    struct SearchResponse {
+        #[serde(default)]
+        data: Vec<S2SearchPaper>,
+    }
+    let body = res.json::<SearchResponse>().await?;
+    Ok(finalize_s2_papers(body.data, options))
+}
+
+fn finalize_s2_papers(
+    papers: Vec<S2SearchPaper>,
+    options: SemanticScholarDiscoveryOptions<'_>,
+) -> Vec<LitHit> {
+    let mut filtered: Vec<S2SearchPaper> = papers
+        .into_iter()
+        .filter(|p| {
+            let date = p
+                .publication_date
+                .as_deref()
+                .map(str::to_string)
+                .or_else(|| p.year.map(|y| format!("{y:04}")));
+            matches_date_bounds(
+                date.as_deref(),
+                options.published_after,
+                options.published_before,
+            )
+        })
+        .collect();
+    rerank_s2_papers(&mut filtered, options.prioritize);
+    filtered
+        .into_iter()
+        .take(options.limit as usize)
+        .map(S2SearchPaper::into_lit_hit)
+        .collect()
+}
+
+fn semanticscholar_selector(input: &str) -> String {
+    let trimmed = input.trim();
+    let bare_doi = strip_doi_prefix(trimmed);
+    if bare_doi.starts_with("10.") && bare_doi.contains('/') {
+        return format!("DOI:{bare_doi}");
+    }
+    let lowered = trimmed.to_ascii_lowercase();
+    if lowered.starts_with("arxiv:")
+        || lowered.starts_with("doi:")
+        || lowered.starts_with("pmid:")
+        || lowered.starts_with("corpusid:")
+    {
+        return trimmed.to_string();
+    }
+    if trimmed.contains('.') && !trimmed.contains('/') {
+        return format!("ARXIV:{}", versionless_id(trimmed));
+    }
+    trimmed.rsplit('/').next().unwrap_or(trimmed).to_string()
+}
+
+pub async fn fetch_semanticscholar_paper(id: &str) -> Result<Option<SemanticScholarPaperDetail>> {
+    let base = crate::config::semanticscholar_api_url();
+    let selector = semanticscholar_selector(id);
+    let mut url = reqwest::Url::parse(&format!("{base}/paper/{}", urlencoding::encode(&selector)))?;
+    url.query_pairs_mut()
+        .append_pair("fields", S2_DETAIL_FIELDS);
+    let res = public_get(
+        || semanticscholar_request(url.as_str()),
+        "Semantic Scholar",
+        |e| anyhow!("Could not reach Semantic Scholar at {}: {}", base, e),
+    )
+    .await?;
+    let status = res.status();
+    if status.as_u16() == 404 {
+        return Ok(None);
+    }
+    if !status.is_success() {
+        let reason = status.canonical_reason().unwrap_or("");
+        return Err(anyhow!(
+            "Semantic Scholar lookup failed ({} {})",
+            status.as_u16(),
+            reason
+        ));
+    }
+    Ok(Some(res.json::<SemanticScholarPaperDetail>().await?))
+}
+
+#[derive(Clone, Copy)]
+pub struct HuggingFaceDiscoveryOptions<'a> {
+    pub limit: u32,
+    pub published_after: Option<&'a str>,
+    pub published_before: Option<&'a str>,
+    pub prioritize: &'a str,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct HfPaperAuthor {
+    #[serde(default)]
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HfPaper {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub published_at: Option<String>,
+    #[serde(default)]
+    pub upvotes: Option<i64>,
+    #[serde(default, alias = "ai_summary")]
+    pub ai_summary: Option<String>,
+    #[serde(default, alias = "github_repo")]
+    pub github_repo: Option<String>,
+    #[serde(default, alias = "ai_keywords")]
+    pub ai_keywords: Vec<String>,
+    #[serde(default)]
+    pub authors: Vec<HfPaperAuthor>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HfPaperSearchItem {
+    paper: HfPaper,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    summary: Option<String>,
+    #[serde(default)]
+    published_at: Option<String>,
+}
+
+fn huggingface_discovery_url(base: &str, query: &str) -> Result<reqwest::Url> {
+    let mut url = reqwest::Url::parse(&format!("{base}/api/papers/search"))?;
+    url.query_pairs_mut().append_pair("q", query);
+    Ok(url)
+}
+
+fn huggingface_request(url: &str) -> reqwest::RequestBuilder {
+    let request = http()
+        .get(url)
+        .header("user-agent", ALPHAXIV_UA)
+        .timeout(std::time::Duration::from_secs(20));
+    match crate::config::huggingface_token() {
+        Some(token) => request.bearer_auth(token),
+        None => request,
+    }
+}
+
+fn normalize_github_repo(raw: Option<String>) -> Option<String> {
+    let repo = raw?.trim().to_string();
+    if repo.is_empty() {
+        return None;
+    }
+    if repo.starts_with("http://") || repo.starts_with("https://") {
+        Some(repo)
+    } else {
+        Some(format!(
+            "https://github.com/{}",
+            repo.trim_start_matches('/')
+        ))
+    }
+}
+
+fn normalize_hf_date(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(trimmed.get(..10).unwrap_or(trimmed).to_string())
+}
+
+fn rerank_hf_papers(papers: &mut [HfPaper], prioritize: &str) {
+    match prioritize {
+        "recency" => papers.sort_by(|a, b| {
+            compare_dates(
+                &normalize_hf_date(a.published_at.as_deref()),
+                &normalize_hf_date(b.published_at.as_deref()),
+                true,
+            )
+        }),
+        "historical" => papers.sort_by(|a, b| {
+            compare_dates(
+                &normalize_hf_date(a.published_at.as_deref()),
+                &normalize_hf_date(b.published_at.as_deref()),
+                false,
+            )
+        }),
+        "popular" => papers.sort_by(|a, b| {
+            b.upvotes
+                .unwrap_or_default()
+                .cmp(&a.upvotes.unwrap_or_default())
+        }),
+        _ => {}
+    }
+}
+
+impl HfPaper {
+    fn into_lit_hit(self) -> LitHit {
+        let publication_date = normalize_hf_date(self.published_at.as_deref());
+        let arxiv_id =
+            (!self.id.trim().is_empty()).then(|| versionless_id(self.id.trim()).to_string());
+        let tldr = self
+            .ai_summary
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let github_repo = normalize_github_repo(self.github_repo);
+        let authors: Vec<String> = self
+            .authors
+            .into_iter()
+            .map(|a| a.name.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .take(6)
+            .collect();
+        let topics: Vec<String> = self
+            .ai_keywords
+            .into_iter()
+            .map(|k| k.trim().to_string())
+            .filter(|k| !k.is_empty())
+            .take(4)
+            .collect();
+        LitHit {
+            source: "huggingface".to_string(),
+            id: self.id,
+            title: clean_markup_text(&self.title),
+            abstract_: clean_markup_text(&self.summary),
+            publication_date,
+            votes: self.upvotes,
+            citations: None,
+            snippets: Vec::new(),
+            doi: None,
+            arxiv_id,
+            tldr,
+            github_repo,
+            oa_url: None,
+            authors,
+            venue: Some("arXiv / HF Papers".to_string()),
+            topics,
+            openalex_id: None,
+            references: Vec::new(),
+            also_in: Vec::new(),
+        }
+    }
+}
+
+fn finalize_hf_items(
+    items: Vec<HfPaperSearchItem>,
+    options: HuggingFaceDiscoveryOptions<'_>,
+) -> Vec<LitHit> {
+    let mut papers: Vec<HfPaper> = items
+        .into_iter()
+        .map(|item| {
+            let mut paper = item.paper;
+            if paper.title.trim().is_empty() {
+                if let Some(title) = item.title {
+                    paper.title = title;
+                }
+            }
+            if paper.summary.trim().is_empty() {
+                if let Some(summary) = item.summary {
+                    paper.summary = summary;
+                }
+            }
+            if paper.published_at.is_none() {
+                paper.published_at = item.published_at;
+            }
+            paper
+        })
+        .filter(|p| {
+            let date = normalize_hf_date(p.published_at.as_deref());
+            matches_date_bounds(
+                date.as_deref(),
+                options.published_after,
+                options.published_before,
+            )
+        })
+        .collect();
+    rerank_hf_papers(&mut papers, options.prioritize);
+    papers
+        .into_iter()
+        .take(options.limit as usize)
+        .map(HfPaper::into_lit_hit)
+        .collect()
+}
+
+pub async fn discover_huggingface(
+    query: &str,
+    options: HuggingFaceDiscoveryOptions<'_>,
+) -> Result<Vec<LitHit>> {
+    let base = crate::config::huggingface_api_url();
+    let url = huggingface_discovery_url(&base, query)?;
+    let res = public_get(
+        || huggingface_request(url.as_str()),
+        "Hugging Face Papers",
+        |e| anyhow!("Could not reach Hugging Face Papers at {}: {}", base, e),
+    )
+    .await?;
+    let status = res.status();
+    if !status.is_success() {
+        let reason = status.canonical_reason().unwrap_or("");
+        return Err(anyhow!(
+            "Hugging Face Papers search failed ({} {})",
+            status.as_u16(),
+            reason
+        ));
+    }
+    let items = res.json::<Vec<HfPaperSearchItem>>().await?;
+    Ok(finalize_hf_items(items, options))
+}
+
+pub async fn fetch_huggingface_paper(id: &str) -> Result<Option<HfPaper>> {
+    let base = crate::config::huggingface_api_url();
+    let arxiv_id = versionless_id(id.trim());
+    let url = format!("{base}/api/papers/{}", urlencoding::encode(arxiv_id));
+    let res = public_get(
+        || huggingface_request(&url),
+        "Hugging Face Papers",
+        |e| anyhow!("Could not reach Hugging Face Papers at {}: {}", base, e),
+    )
+    .await?;
+    let status = res.status();
+    if status.as_u16() == 404 {
+        return Ok(None);
+    }
+    if !status.is_success() {
+        let reason = status.canonical_reason().unwrap_or("");
+        return Err(anyhow!(
+            "Hugging Face Papers lookup failed ({} {})",
+            status.as_u16(),
+            reason
+        ));
+    }
+    Ok(Some(res.json::<HfPaper>().await?))
+}
+
+// ---------------------------------------------------------------------------
+// Shared options + Europe PMC, DBLP, Crossref, CORE, Unpaywall
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy)]
+pub struct LitDiscoveryOptions<'a> {
+    pub limit: u32,
+    pub published_after: Option<&'a str>,
+    pub published_before: Option<&'a str>,
+    pub prioritize: &'a str,
+}
+
+fn decode_html_entities(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        let after = &rest[amp..];
+        if let Some(semi) = after[1..].find(';').filter(|&len| len <= 12) {
+            let entity = &after[1..1 + semi];
+            let decoded = match entity {
+                "amp" => Some('&'),
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "quot" => Some('"'),
+                "apos" => Some('\''),
+                "nbsp" => Some(' '),
+                _ if entity.starts_with("#x") || entity.starts_with("#X") => {
+                    u32::from_str_radix(&entity[2..], 16)
+                        .ok()
+                        .and_then(char::from_u32)
+                }
+                _ if entity.starts_with('#') => {
+                    entity[1..].parse::<u32>().ok().and_then(char::from_u32)
+                }
+                _ => None,
+            };
+            if let Some(ch) = decoded {
+                out.push(ch);
+                rest = &after[2 + semi..];
+                continue;
+            }
+        }
+        out.push('&');
+        rest = &after[1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Strip HTML/XML/JATS tags (without touching math comparisons like `x < y`),
+/// decode common HTML entities, and collapse excessive whitespace.
+fn clean_markup_text(input: &str) -> String {
+    let mut stripped = String::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'<' {
+            let next = bytes.get(i + 1).copied();
+            let looks_like_tag = next
+                .is_some_and(|b| b.is_ascii_alphabetic() || b == b'/' || b == b'!' || b == b'?');
+            if looks_like_tag {
+                if let Some(rel_end) = input[i + 1..].find('>') {
+                    let candidate = &input[i + 1..i + 1 + rel_end];
+                    if rel_end <= 240 && !candidate.contains('<') && !candidate.contains('$') {
+                        if !stripped.ends_with(' ') && !stripped.is_empty() {
+                            stripped.push(' ');
+                        }
+                        i = i + 1 + rel_end + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        let ch = input[i..].chars().next().unwrap();
+        stripped.push(ch);
+        i += ch.len_utf8();
+    }
+    let decoded = decode_html_entities(&stripped);
+    decoded.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn strip_markup_tags(input: &str) -> String {
+    clean_markup_text(input)
+}
+
+fn clean_bare_doi(raw: Option<&str>) -> Option<String> {
+    raw.map(strip_doi_prefix)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn rerank_lit_hits(hits: &mut [LitHit], prioritize: &str) {
+    match prioritize {
+        "recency" => {
+            hits.sort_by(|a, b| compare_dates(&a.publication_date, &b.publication_date, true))
+        }
+        "historical" => {
+            hits.sort_by(|a, b| compare_dates(&a.publication_date, &b.publication_date, false))
+        }
+        "popular" => hits.sort_by(|a, b| {
+            b.citations
+                .or(b.votes)
+                .unwrap_or_default()
+                .cmp(&a.citations.or(a.votes).unwrap_or_default())
+        }),
+        _ => {}
+    }
+}
+
+// --- Europe PMC -------------------------------------------------------------
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EpmcFullTextUrl {
+    #[serde(default)]
+    availability_code: Option<String>,
+    #[serde(default)]
+    document_style: Option<String>,
+    #[serde(default)]
+    url: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EpmcFullTextUrlList {
+    #[serde(default)]
+    full_text_url: Vec<EpmcFullTextUrl>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EuropePmcPaper {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub pmid: Option<String>,
+    #[serde(default)]
+    pub pmcid: Option<String>,
+    #[serde(default)]
+    pub doi: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub abstract_text: Option<String>,
+    #[serde(default)]
+    pub author_string: Option<String>,
+    #[serde(default)]
+    pub journal_title: Option<String>,
+    #[serde(default)]
+    pub first_publication_date: Option<String>,
+    #[serde(default)]
+    pub pub_year: Option<String>,
+    #[serde(default)]
+    pub cited_by_count: Option<i64>,
+    #[serde(default)]
+    full_text_url_list: Option<EpmcFullTextUrlList>,
+}
+
+impl EuropePmcPaper {
+    pub fn oa_url(&self) -> Option<String> {
+        if let Some(list) = &self.full_text_url_list {
+            let pdf = list.full_text_url.iter().find(|u| {
+                u.availability_code.as_deref() == Some("OA")
+                    && u.document_style.as_deref() == Some("pdf")
+                    && u.url.as_deref().is_some_and(|s| !s.trim().is_empty())
+            });
+            if let Some(u) = pdf.and_then(|u| u.url.clone()) {
+                return Some(u);
+            }
+            let any_oa = list.full_text_url.iter().find(|u| {
+                u.availability_code.as_deref() == Some("OA")
+                    && u.url.as_deref().is_some_and(|s| !s.trim().is_empty())
+            });
+            if let Some(u) = any_oa.and_then(|u| u.url.clone()) {
+                return Some(u);
+            }
+        }
+        self.pmcid
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|pmc| format!("https://europepmc.org/articles/{pmc}"))
+    }
+
+    fn into_lit_hit(self) -> LitHit {
+        let oa_url = self.oa_url();
+        let doi = clean_bare_doi(self.doi.as_deref());
+        let id = self
+            .pmcid
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| doi.clone())
+            .or_else(|| {
+                self.pmid
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            })
+            .unwrap_or(self.id);
+        let publication_date = self
+            .first_publication_date
+            .filter(|d| !d.trim().is_empty())
+            .or_else(|| self.pub_year.filter(|y| !y.trim().is_empty()));
+        let authors: Vec<String> = self
+            .author_string
+            .as_deref()
+            .map(|s| {
+                s.split(',')
+                    .map(|a| a.trim().to_string())
+                    .filter(|a| !a.is_empty())
+                    .take(6)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let venue = self
+            .journal_title
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        LitHit {
+            source: "europepmc".to_string(),
+            id,
+            title: self
+                .title
+                .as_deref()
+                .map(strip_markup_tags)
+                .unwrap_or_default(),
+            abstract_: self
+                .abstract_text
+                .as_deref()
+                .map(strip_markup_tags)
+                .unwrap_or_default(),
+            publication_date,
+            votes: None,
+            citations: self.cited_by_count,
+            snippets: Vec::new(),
+            doi,
+            arxiv_id: None,
+            tldr: None,
+            github_repo: None,
+            oa_url,
+            authors,
+            venue,
+            topics: Vec::new(),
+            openalex_id: None,
+            references: Vec::new(),
+            also_in: Vec::new(),
+        }
+    }
+}
+
+fn europepmc_discovery_url(
+    base: &str,
+    query: &str,
+    options: LitDiscoveryOptions<'_>,
+) -> Result<reqwest::Url> {
+    let fetch_limit = if options.prioritize == "default" {
+        options.limit
+    } else {
+        options.limit.saturating_mul(4).max(40)
+    };
+    let effective_query = if options.published_after.is_some() || options.published_before.is_some()
+    {
+        let after = options.published_after.unwrap_or("1000-01-01");
+        let before = options.published_before.unwrap_or("3000-12-31");
+        format!("({query}) AND (FIRST_PDATE:[{after} TO {before}])")
+    } else {
+        query.to_string()
+    };
+    let mut url = reqwest::Url::parse(&format!("{base}/search"))?;
+    url.query_pairs_mut()
+        .append_pair("query", &effective_query)
+        .append_pair("format", "json")
+        .append_pair("resultType", "core")
+        .append_pair("pageSize", &fetch_limit.clamp(1, 100).to_string());
+    Ok(url)
+}
+
+pub async fn discover_europepmc(
+    query: &str,
+    options: LitDiscoveryOptions<'_>,
+) -> Result<Vec<LitHit>> {
+    let base = crate::config::europepmc_api_url();
+    let url = europepmc_discovery_url(&base, query, options)?;
+    let res = public_get(
+        || {
+            http()
+                .get(url.as_str())
+                .timeout(std::time::Duration::from_secs(20))
+        },
+        "Europe PMC",
+        |e| anyhow!("Could not reach Europe PMC at {}: {}", base, e),
+    )
+    .await?;
+    let status = res.status();
+    if !status.is_success() {
+        let reason = status.canonical_reason().unwrap_or("");
+        return Err(anyhow!(
+            "Europe PMC search failed ({} {})",
+            status.as_u16(),
+            reason
+        ));
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct ResultList {
+        #[serde(default)]
+        result: Vec<EuropePmcPaper>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct SearchResponse {
+        #[serde(default)]
+        result_list: Option<ResultList>,
+    }
+    let body = res.json::<SearchResponse>().await?;
+    let records = body.result_list.map(|r| r.result).unwrap_or_default();
+    let mut hits: Vec<LitHit> = records
+        .into_iter()
+        .map(EuropePmcPaper::into_lit_hit)
+        .collect();
+    rerank_lit_hits(&mut hits, options.prioritize);
+    hits.truncate(options.limit as usize);
+    Ok(hits)
+}
+
+pub async fn fetch_europepmc_paper(id: &str) -> Result<Option<EuropePmcPaper>> {
+    let trimmed = id.trim();
+    let query = if let Some(doi) = clean_bare_doi(Some(trimmed)).filter(|d| d.starts_with("10.")) {
+        format!("DOI:\"{doi}\"")
+    } else if trimmed.to_ascii_uppercase().starts_with("PMC") {
+        format!("PMCID:{}", trimmed.to_ascii_uppercase())
+    } else if trimmed.chars().all(|c| c.is_ascii_digit()) {
+        format!("EXT_ID:{trimmed}")
+    } else {
+        trimmed.to_string()
+    };
+    let base = crate::config::europepmc_api_url();
+    let url = europepmc_discovery_url(
+        &base,
+        &query,
+        LitDiscoveryOptions {
+            limit: 1,
+            published_after: None,
+            published_before: None,
+            prioritize: "default",
+        },
+    )?;
+    let res = public_get(
+        || {
+            http()
+                .get(url.as_str())
+                .timeout(std::time::Duration::from_secs(20))
+        },
+        "Europe PMC",
+        |e| anyhow!("Could not reach Europe PMC at {}: {}", base, e),
+    )
+    .await?;
+    if !res.status().is_success() {
+        return Ok(None);
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct ResultList {
+        #[serde(default)]
+        result: Vec<EuropePmcPaper>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct SearchResponse {
+        #[serde(default)]
+        result_list: Option<ResultList>,
+    }
+    let body = res.json::<SearchResponse>().await?;
+    Ok(body.result_list.and_then(|r| r.result.into_iter().next()))
+}
+
+// --- DBLP -------------------------------------------------------------------
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+enum OneOrMany<T> {
+    One(T),
+    Many(Vec<T>),
+}
+
+impl<T> OneOrMany<T> {
+    fn into_vec(self) -> Vec<T> {
+        match self {
+            OneOrMany::One(v) => vec![v],
+            OneOrMany::Many(vs) => vs,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct DblpAuthorEntry {
+    #[serde(default)]
+    text: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct DblpAuthors {
+    #[serde(default)]
+    author: Option<OneOrMany<DblpAuthorEntry>>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct DblpInfo {
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    venue: Option<OneOrMany<String>>,
+    #[serde(rename = "type", default)]
+    pub pub_type: Option<String>,
+    #[serde(default)]
+    pub year: Option<String>,
+    #[serde(default)]
+    pub doi: Option<String>,
+    #[serde(default)]
+    ee: Option<OneOrMany<String>>,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    authors: Option<DblpAuthors>,
+}
+
+impl DblpInfo {
+    pub fn author_names(&self) -> Vec<String> {
+        self.authors
+            .as_ref()
+            .and_then(|a| a.author.clone())
+            .map(OneOrMany::into_vec)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|a| a.text.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    }
+
+    pub fn venue_text(&self) -> Option<String> {
+        let venues = self
+            .venue
+            .clone()
+            .map(OneOrMany::into_vec)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .collect::<Vec<_>>();
+        (!venues.is_empty()).then(|| venues.join(", "))
+    }
+
+    pub fn ee_url(&self) -> Option<String> {
+        self.ee
+            .clone()
+            .map(OneOrMany::into_vec)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|u| u.trim().to_string())
+            .find(|u| !u.is_empty())
+    }
+
+    fn into_lit_hit(self) -> LitHit {
+        let oa_url = self.ee_url();
+        let venue = self.venue_text();
+        let doi = clean_bare_doi(self.doi.as_deref());
+        let title = strip_markup_tags(self.title.trim().trim_end_matches('.'));
+        let id = doi
+            .clone()
+            .or_else(|| self.url.clone())
+            .unwrap_or_else(|| title.clone());
+        let abstract_ = [venue.as_deref(), self.pub_type.as_deref()]
+            .into_iter()
+            .flatten()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let authors: Vec<String> = self.author_names().into_iter().take(6).collect();
+        let publication_date = self.year.filter(|y| !y.trim().is_empty());
+        LitHit {
+            source: "dblp".to_string(),
+            id,
+            title,
+            abstract_,
+            publication_date,
+            votes: None,
+            citations: None,
+            snippets: Vec::new(),
+            doi,
+            arxiv_id: None,
+            tldr: None,
+            github_repo: None,
+            oa_url,
+            authors,
+            venue,
+            topics: Vec::new(),
+            openalex_id: None,
+            references: Vec::new(),
+            also_in: Vec::new(),
+        }
+    }
+}
+
+fn dblp_discovery_url(
+    base: &str,
+    query: &str,
+    options: LitDiscoveryOptions<'_>,
+) -> Result<reqwest::Url> {
+    let fetch_limit = if options.prioritize == "default" {
+        options.limit
+    } else {
+        options.limit.saturating_mul(4).max(40)
+    };
+    let mut url = reqwest::Url::parse(&format!("{base}/search/publ/api"))?;
+    url.query_pairs_mut()
+        .append_pair("q", query)
+        .append_pair("format", "json")
+        .append_pair("h", &fetch_limit.clamp(1, 100).to_string());
+    Ok(url)
+}
+
+fn parse_dblp_hits(raw: &str, options: LitDiscoveryOptions<'_>) -> Result<Vec<LitHit>> {
+    #[derive(Deserialize)]
+    struct HitItem {
+        info: DblpInfo,
+    }
+    #[derive(Deserialize)]
+    struct Hits {
+        #[serde(default)]
+        hit: Vec<HitItem>,
+    }
+    #[derive(Deserialize)]
+    struct ResultBody {
+        #[serde(default)]
+        hits: Option<Hits>,
+    }
+    #[derive(Deserialize)]
+    struct Resp {
+        result: ResultBody,
+    }
+    let body: Resp = serde_json::from_str(raw)?;
+    let items = body.result.hits.map(|h| h.hit).unwrap_or_default();
+    let mut hits: Vec<LitHit> = items
+        .into_iter()
+        .map(|item| item.info.into_lit_hit())
+        .filter(|h| {
+            matches_date_bounds(
+                h.publication_date.as_deref(),
+                options.published_after,
+                options.published_before,
+            )
+        })
+        .collect();
+    rerank_lit_hits(&mut hits, options.prioritize);
+    hits.truncate(options.limit as usize);
+    Ok(hits)
+}
+
+pub async fn discover_dblp(query: &str, options: LitDiscoveryOptions<'_>) -> Result<Vec<LitHit>> {
+    let base = crate::config::dblp_api_url();
+    let url = dblp_discovery_url(&base, query, options)?;
+    let res = public_get(
+        || {
+            http()
+                .get(url.as_str())
+                .timeout(std::time::Duration::from_secs(20))
+        },
+        "DBLP",
+        |e| anyhow!("Could not reach DBLP at {}: {}", base, e),
+    )
+    .await?;
+    let status = res.status();
+    if status.as_u16() == 202 {
+        return Err(anyhow!(
+            "DBLP API returned an anti-bot challenge (HTTP 202); try again later or configure DBLP_API_URL"
+        ));
+    }
+    if !status.is_success() {
+        let reason = status.canonical_reason().unwrap_or("");
+        return Err(anyhow!(
+            "DBLP search failed ({} {})",
+            status.as_u16(),
+            reason
+        ));
+    }
+    let is_html = res
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.contains("text/html"));
+    if is_html {
+        return Err(anyhow!(
+            "DBLP API returned an HTML anti-bot page; try again later or configure DBLP_API_URL"
+        ));
+    }
+    let text = res.text().await?;
+    parse_dblp_hits(&text, options)
+}
+
+pub async fn fetch_dblp_paper(id: &str) -> Result<Option<DblpInfo>> {
+    let base = crate::config::dblp_api_url();
+    let trimmed = id.trim();
+    let query = clean_bare_doi(Some(trimmed))
+        .filter(|d| d.starts_with("10."))
+        .unwrap_or_else(|| trimmed.to_string());
+    let url = dblp_discovery_url(
+        &base,
+        &query,
+        LitDiscoveryOptions {
+            limit: 1,
+            published_after: None,
+            published_before: None,
+            prioritize: "default",
+        },
+    )?;
+    let res = public_get(
+        || {
+            http()
+                .get(url.as_str())
+                .timeout(std::time::Duration::from_secs(20))
+        },
+        "DBLP",
+        |e| anyhow!("Could not reach DBLP at {}: {}", base, e),
+    )
+    .await?;
+    if res.status().as_u16() != 200 {
+        return Err(anyhow!(
+            "DBLP lookup unavailable ({})",
+            res.status().as_u16()
+        ));
+    }
+    #[derive(Deserialize)]
+    struct HitItem {
+        info: DblpInfo,
+    }
+    #[derive(Deserialize)]
+    struct Hits {
+        #[serde(default)]
+        hit: Vec<HitItem>,
+    }
+    #[derive(Deserialize)]
+    struct ResultBody {
+        #[serde(default)]
+        hits: Option<Hits>,
+    }
+    #[derive(Deserialize)]
+    struct Resp {
+        result: ResultBody,
+    }
+    let body = res.json::<Resp>().await?;
+    Ok(body
+        .result
+        .hits
+        .and_then(|h| h.hit.into_iter().next())
+        .map(|h| h.info))
+}
+
+// --- Crossref ---------------------------------------------------------------
+
+#[derive(Debug, Clone, Deserialize)]
+struct CrossrefDateParts {
+    #[serde(rename = "date-parts", default)]
+    date_parts: Vec<Vec<i32>>,
+}
+
+impl CrossrefDateParts {
+    fn formatted(&self) -> Option<String> {
+        let parts = self.date_parts.first()?;
+        match parts.as_slice() {
+            [y, m, d, ..] => Some(format!("{y:04}-{m:02}-{d:02}")),
+            [y, m] => Some(format!("{y:04}-{m:02}")),
+            [y] => Some(format!("{y:04}")),
+            [] => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct CrossrefLink {
+    #[serde(rename = "URL", default)]
+    url: String,
+    #[serde(rename = "content-type", default)]
+    content_type: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct CrossrefAuthor {
+    #[serde(default)]
+    given: Option<String>,
+    #[serde(default)]
+    family: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CrossrefWork {
+    #[serde(rename = "DOI", default)]
+    pub doi: String,
+    #[serde(default)]
+    pub title: Vec<String>,
+    #[serde(rename = "abstract", default)]
+    pub abstract_text: Option<String>,
+    #[serde(rename = "is-referenced-by-count", default)]
+    pub cited_by_count: Option<i64>,
+    #[serde(default)]
+    published: Option<CrossrefDateParts>,
+    #[serde(rename = "published-online", default)]
+    published_online: Option<CrossrefDateParts>,
+    #[serde(rename = "published-print", default)]
+    published_print: Option<CrossrefDateParts>,
+    #[serde(default)]
+    issued: Option<CrossrefDateParts>,
+    #[serde(rename = "URL", default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    link: Vec<CrossrefLink>,
+    #[serde(default)]
+    author: Vec<CrossrefAuthor>,
+}
+
+impl CrossrefWork {
+    pub fn title_text(&self) -> String {
+        self.title
+            .first()
+            .map(|t| strip_markup_tags(t))
+            .unwrap_or_default()
+    }
+
+    pub fn publication_date(&self) -> Option<String> {
+        self.published
+            .as_ref()
+            .and_then(CrossrefDateParts::formatted)
+            .or_else(|| {
+                self.published_online
+                    .as_ref()
+                    .and_then(CrossrefDateParts::formatted)
+            })
+            .or_else(|| {
+                self.published_print
+                    .as_ref()
+                    .and_then(CrossrefDateParts::formatted)
+            })
+            .or_else(|| self.issued.as_ref().and_then(CrossrefDateParts::formatted))
+    }
+
+    pub fn pdf_url(&self) -> Option<String> {
+        self.link
+            .iter()
+            .find(|l| {
+                l.content_type
+                    .as_deref()
+                    .is_some_and(|ct| ct.eq_ignore_ascii_case("application/pdf"))
+                    && !l.url.trim().is_empty()
+            })
+            .map(|l| l.url.trim().to_string())
+    }
+
+    pub fn author_names(&self) -> Vec<String> {
+        self.author
+            .iter()
+            .filter_map(|a| {
+                if let Some(name) = a.name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    return Some(name.to_string());
+                }
+                match (a.given.as_deref(), a.family.as_deref()) {
+                    (Some(g), Some(f)) => Some(format!("{} {}", g.trim(), f.trim())),
+                    (None, Some(f)) => Some(f.trim().to_string()),
+                    (Some(g), None) => Some(g.trim().to_string()),
+                    (None, None) => None,
+                }
+            })
+            .collect()
+    }
+
+    fn into_lit_hit(self) -> LitHit {
+        let oa_url = self.pdf_url();
+        let publication_date = self.publication_date();
+        let title = self.title_text();
+        let abstract_ = self
+            .abstract_text
+            .as_deref()
+            .map(strip_markup_tags)
+            .unwrap_or_default();
+        let authors: Vec<String> = self.author_names().into_iter().take(6).collect();
+        let doi = clean_bare_doi(Some(&self.doi));
+        let id = doi.clone().unwrap_or(self.doi);
+        LitHit {
+            source: "crossref".to_string(),
+            id,
+            title,
+            abstract_,
+            publication_date,
+            votes: None,
+            citations: self.cited_by_count,
+            snippets: Vec::new(),
+            doi,
+            arxiv_id: None,
+            tldr: None,
+            github_repo: None,
+            oa_url,
+            authors,
+            venue: None,
+            topics: Vec::new(),
+            openalex_id: None,
+            references: Vec::new(),
+            also_in: Vec::new(),
+        }
+    }
+}
+
+fn crossref_discovery_url(
+    base: &str,
+    query: &str,
+    mailto: Option<&str>,
+    options: LitDiscoveryOptions<'_>,
+) -> Result<reqwest::Url> {
+    let fetch_limit = if options.prioritize == "default" {
+        options.limit
+    } else {
+        options.limit.saturating_mul(4).max(40)
+    };
+    let mut url = reqwest::Url::parse(&format!("{base}/works"))?;
+    {
+        let mut params = url.query_pairs_mut();
+        params.append_pair("query", query);
+        params.append_pair("rows", &fetch_limit.clamp(1, 100).to_string());
+        if let Some(mailto) = mailto {
+            params.append_pair("mailto", mailto);
+        }
+        let mut filters = Vec::new();
+        if let Some(after) = options.published_after {
+            filters.push(format!("from-pub-date:{after}"));
+        }
+        if let Some(before) = options.published_before {
+            filters.push(format!("until-pub-date:{before}"));
+        }
+        if !filters.is_empty() {
+            params.append_pair("filter", &filters.join(","));
+        }
+    }
+    Ok(url)
+}
+
+pub async fn discover_crossref(
+    query: &str,
+    options: LitDiscoveryOptions<'_>,
+) -> Result<Vec<LitHit>> {
+    let base = crate::config::crossref_api_url();
+    let mailto = crate::config::crossref_mailto();
+    let url = crossref_discovery_url(&base, query, mailto.as_deref(), options)?;
+    let res = public_get(
+        || {
+            http()
+                .get(url.as_str())
+                .timeout(std::time::Duration::from_secs(20))
+        },
+        "Crossref",
+        |e| anyhow!("Could not reach Crossref at {}: {}", base, e),
+    )
+    .await?;
+    let status = res.status();
+    if !status.is_success() {
+        let reason = status.canonical_reason().unwrap_or("");
+        return Err(anyhow!(
+            "Crossref search failed ({} {})",
+            status.as_u16(),
+            reason
+        ));
+    }
+
+    #[derive(Deserialize)]
+    struct Message {
+        #[serde(default)]
+        items: Vec<CrossrefWork>,
+    }
+    #[derive(Deserialize)]
+    struct Resp {
+        message: Message,
+    }
+    let body = res.json::<Resp>().await?;
+    let mut hits: Vec<LitHit> = body
+        .message
+        .items
+        .into_iter()
+        .map(CrossrefWork::into_lit_hit)
+        .collect();
+    rerank_lit_hits(&mut hits, options.prioritize);
+    hits.truncate(options.limit as usize);
+    Ok(hits)
+}
+
+pub async fn fetch_crossref_work(doi_or_id: &str) -> Result<Option<CrossrefWork>> {
+    let base = crate::config::crossref_api_url();
+    let bare = strip_doi_prefix(doi_or_id.trim());
+    let mut url = reqwest::Url::parse(&format!("{base}/works/{}", urlencoding::encode(bare)))?;
+    if let Some(mailto) = crate::config::crossref_mailto() {
+        url.query_pairs_mut().append_pair("mailto", &mailto);
+    }
+    let res = public_get(
+        || {
+            http()
+                .get(url.as_str())
+                .timeout(std::time::Duration::from_secs(20))
+        },
+        "Crossref",
+        |e| anyhow!("Could not reach Crossref at {}: {}", base, e),
+    )
+    .await?;
+    let status = res.status();
+    if status.as_u16() == 404 {
+        return Ok(None);
+    }
+    if !status.is_success() {
+        let reason = status.canonical_reason().unwrap_or("");
+        return Err(anyhow!(
+            "Crossref lookup failed ({} {})",
+            status.as_u16(),
+            reason
+        ));
+    }
+    #[derive(Deserialize)]
+    struct Resp {
+        message: CrossrefWork,
+    }
+    Ok(Some(res.json::<Resp>().await?.message))
+}
+
+// --- CORE -------------------------------------------------------------------
+
+#[derive(Debug, Clone, Deserialize)]
+struct CoreAuthor {
+    #[serde(default)]
+    name: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoreWork {
+    #[serde(default)]
+    pub id: serde_json::Value,
+    #[serde(default)]
+    pub doi: Option<String>,
+    #[serde(default)]
+    pub arxiv_id: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(rename = "abstract", default)]
+    pub abstract_text: Option<String>,
+    #[serde(default)]
+    pub published_date: Option<String>,
+    #[serde(default)]
+    pub year_published: Option<i32>,
+    #[serde(default)]
+    pub citation_count: Option<i64>,
+    #[serde(default)]
+    pub download_url: Option<String>,
+    #[serde(default)]
+    pub source_fulltext_urls: Vec<String>,
+    #[serde(default)]
+    pub document_type: Option<String>,
+    #[serde(default)]
+    authors: Vec<CoreAuthor>,
+}
+
+impl CoreWork {
+    pub fn id_string(&self) -> String {
+        match &self.id {
+            serde_json::Value::Number(n) => n.to_string(),
+            serde_json::Value::String(s) => s.trim().to_string(),
+            _ => String::new(),
+        }
+    }
+
+    pub fn author_names(&self) -> Vec<String> {
+        self.authors
+            .iter()
+            .filter_map(|a| a.name.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect()
+    }
+
+    pub fn oa_url(&self) -> Option<String> {
+        self.download_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                self.source_fulltext_urls
+                    .iter()
+                    .map(|u| u.trim())
+                    .find(|u| !u.is_empty())
+                    .map(str::to_string)
+            })
+    }
+
+    fn into_lit_hit(self) -> LitHit {
+        let authors: Vec<String> = self.author_names().into_iter().take(6).collect();
+        let oa_url = self.oa_url();
+        let core_id = self.id_string();
+        let doi = clean_bare_doi(self.doi.as_deref());
+        let arxiv_id = self
+            .arxiv_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|id| versionless_id(id).to_string());
+        let id = doi.clone().or_else(|| arxiv_id.clone()).unwrap_or(core_id);
+        let publication_date = normalize_hf_date(self.published_date.as_deref())
+            .or_else(|| self.year_published.map(|y| format!("{y:04}")));
+        LitHit {
+            source: "core".to_string(),
+            id,
+            title: clean_markup_text(&self.title.unwrap_or_default()),
+            abstract_: clean_markup_text(&self.abstract_text.unwrap_or_default()),
+            publication_date,
+            votes: None,
+            citations: self.citation_count,
+            snippets: Vec::new(),
+            doi,
+            arxiv_id,
+            tldr: None,
+            github_repo: None,
+            oa_url,
+            authors,
+            venue: None,
+            topics: Vec::new(),
+            openalex_id: None,
+            references: Vec::new(),
+            also_in: Vec::new(),
+        }
+    }
+}
+
+fn core_discovery_url(
+    base: &str,
+    query: &str,
+    options: LitDiscoveryOptions<'_>,
+) -> Result<reqwest::Url> {
+    let fetch_limit = if options.prioritize == "default" {
+        options.limit
+    } else {
+        options.limit.saturating_mul(4).max(40)
+    };
+    let mut url = reqwest::Url::parse(&format!("{base}/search/works"))?;
+    url.query_pairs_mut()
+        .append_pair("q", query)
+        .append_pair("limit", &fetch_limit.clamp(1, 100).to_string());
+    Ok(url)
+}
+
+fn core_request(url: &str) -> reqwest::RequestBuilder {
+    let request = http()
+        .get(url)
+        .header("user-agent", ALPHAXIV_UA)
+        .timeout(std::time::Duration::from_secs(20));
+    match crate::config::core_api_key() {
+        Some(key) => request.bearer_auth(key),
+        None => request,
+    }
+}
+
+fn is_non_paper_core_work(work: &CoreWork) -> bool {
+    if let Some(doc_type) = work.document_type.as_deref() {
+        let lower = doc_type.trim().to_ascii_lowercase();
+        if matches!(
+            lower.as_str(),
+            "audio"
+                | "podcast"
+                | "video"
+                | "sound"
+                | "image"
+                | "movingimage"
+                | "stillimage"
+                | "dataset"
+                | "interactive resource"
+                | "physicalobject"
+        ) {
+            return true;
+        }
+    }
+    let has_scholarly_id = work.doi.as_deref().is_some_and(|d| !d.trim().is_empty())
+        || work
+            .arxiv_id
+            .as_deref()
+            .is_some_and(|a| !a.trim().is_empty());
+    let empty_type = work
+        .document_type
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("")
+        .is_empty();
+    if !has_scholarly_id && empty_type {
+        let combined = format!(
+            "{} {}",
+            work.title.as_deref().unwrap_or(""),
+            work.abstract_text.as_deref().unwrap_or("")
+        )
+        .to_ascii_lowercase();
+        if [
+            "podcast episode",
+            "listen to this episode",
+            "in this podcast",
+            "audio recording",
+        ]
+        .iter()
+        .any(|marker| combined.contains(marker))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn finalize_core_works(works: Vec<CoreWork>, options: LitDiscoveryOptions<'_>) -> Vec<LitHit> {
+    let mut hits: Vec<LitHit> = works
+        .into_iter()
+        .filter(|w| !is_non_paper_core_work(w))
+        .map(CoreWork::into_lit_hit)
+        .filter(|h| {
+            matches_date_bounds(
+                h.publication_date.as_deref(),
+                options.published_after,
+                options.published_before,
+            )
+        })
+        .collect();
+    rerank_lit_hits(&mut hits, options.prioritize);
+    hits.truncate(options.limit as usize);
+    hits
+}
+
+pub async fn discover_core(query: &str, options: LitDiscoveryOptions<'_>) -> Result<Vec<LitHit>> {
+    let base = crate::config::core_api_url();
+    let url = core_discovery_url(&base, query, options)?;
+    let res = public_get(
+        || core_request(url.as_str()),
+        "CORE",
+        |e| anyhow!("Could not reach CORE at {}: {}", base, e),
+    )
+    .await?;
+    let status = res.status();
+    if !status.is_success() {
+        let reason = status.canonical_reason().unwrap_or("");
+        return Err(anyhow!(
+            "CORE search failed ({} {})",
+            status.as_u16(),
+            reason
+        ));
+    }
+    #[derive(Deserialize)]
+    struct Resp {
+        #[serde(default)]
+        results: Vec<CoreWork>,
+    }
+    let body = res.json::<Resp>().await?;
+    Ok(finalize_core_works(body.results, options))
+}
+
+pub async fn fetch_core_work(id: &str) -> Result<Option<CoreWork>> {
+    let base = crate::config::core_api_url();
+    let trimmed = id.trim().trim_end_matches('/');
+    let work_id = trimmed.rsplit('/').next().unwrap_or(trimmed);
+    let url = format!("{base}/works/{}", urlencoding::encode(work_id));
+    let res = public_get(
+        || core_request(&url),
+        "CORE",
+        |e| anyhow!("Could not reach CORE at {}: {}", base, e),
+    )
+    .await?;
+    let status = res.status();
+    if status.as_u16() == 404 {
+        return Ok(None);
+    }
+    if !status.is_success() {
+        let reason = status.canonical_reason().unwrap_or("");
+        return Err(anyhow!(
+            "CORE lookup failed ({} {})",
+            status.as_u16(),
+            reason
+        ));
+    }
+    Ok(Some(res.json::<CoreWork>().await?))
+}
+
+// --- Unpaywall --------------------------------------------------------------
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct UnpaywallLocation {
+    #[serde(default)]
+    pub url_for_pdf: Option<String>,
+    #[serde(default)]
+    pub url_for_landing_page: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+impl UnpaywallLocation {
+    pub fn best_url(&self) -> Option<String> {
+        self.url_for_pdf
+            .as_deref()
+            .or(self.url.as_deref())
+            .or(self.url_for_landing_page.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct UnpaywallAuthor {
+    #[serde(default)]
+    given: Option<String>,
+    #[serde(default)]
+    family: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct UnpaywallWork {
+    #[serde(default)]
+    pub doi: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub published_date: Option<String>,
+    #[serde(default)]
+    pub year: Option<i32>,
+    #[serde(default)]
+    pub is_oa: bool,
+    #[serde(default)]
+    pub journal_name: Option<String>,
+    #[serde(default)]
+    pub best_oa_location: Option<UnpaywallLocation>,
+    #[serde(default)]
+    z_authors: Vec<UnpaywallAuthor>,
+}
+
+impl UnpaywallWork {
+    pub fn author_names(&self) -> Vec<String> {
+        self.z_authors
+            .iter()
+            .filter_map(|a| match (a.given.as_deref(), a.family.as_deref()) {
+                (Some(g), Some(f)) => Some(format!("{} {}", g.trim(), f.trim())),
+                (None, Some(f)) => Some(f.trim().to_string()),
+                (Some(g), None) => Some(g.trim().to_string()),
+                (None, None) => None,
+            })
+            .collect()
+    }
+
+    pub fn oa_url(&self) -> Option<String> {
+        self.best_oa_location
+            .as_ref()
+            .and_then(UnpaywallLocation::best_url)
+    }
+
+    fn into_lit_hit(self) -> LitHit {
+        let oa_url = self.oa_url();
+        let authors: Vec<String> = self.author_names().into_iter().take(6).collect();
+        let doi = clean_bare_doi(Some(&self.doi));
+        let id = doi.clone().unwrap_or(self.doi);
+        let publication_date = self
+            .published_date
+            .filter(|d| !d.trim().is_empty())
+            .or_else(|| self.year.map(|y| format!("{y:04}")));
+        let venue = self
+            .journal_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let abstract_ = venue
+            .as_deref()
+            .map(|j| {
+                if self.is_oa {
+                    format!("{j} · Open Access")
+                } else {
+                    j.to_string()
+                }
+            })
+            .unwrap_or_default();
+        LitHit {
+            source: "unpaywall".to_string(),
+            id,
+            title: self.title.unwrap_or_default().trim().to_string(),
+            abstract_,
+            publication_date,
+            votes: None,
+            citations: None,
+            snippets: Vec::new(),
+            doi,
+            arxiv_id: None,
+            tldr: None,
+            github_repo: None,
+            oa_url,
+            authors,
+            venue,
+            topics: Vec::new(),
+            openalex_id: None,
+            references: Vec::new(),
+            also_in: Vec::new(),
+        }
+    }
+}
+
+fn unpaywall_lookup_url(base: &str, doi: &str, email: &str) -> Result<reqwest::Url> {
+    let bare = strip_doi_prefix(doi.trim());
+    let mut url = reqwest::Url::parse(&format!("{base}/{}", urlencoding::encode(bare)))?;
+    url.query_pairs_mut().append_pair("email", email);
+    Ok(url)
+}
+
+pub async fn fetch_unpaywall_work(doi: &str) -> Result<Option<UnpaywallWork>> {
+    let base = crate::config::unpaywall_api_url();
+    let email = crate::config::unpaywall_email();
+    let url = unpaywall_lookup_url(&base, doi, &email)?;
+    let res = public_get(
+        || {
+            http()
+                .get(url.as_str())
+                .timeout(std::time::Duration::from_secs(20))
+        },
+        "Unpaywall",
+        |e| anyhow!("Could not reach Unpaywall at {}: {}", base, e),
+    )
+    .await?;
+    let status = res.status();
+    if status.as_u16() == 404 {
+        return Ok(None);
+    }
+    if !status.is_success() {
+        let reason = status.canonical_reason().unwrap_or("");
+        return Err(anyhow!(
+            "Unpaywall lookup failed ({} {})",
+            status.as_u16(),
+            reason
+        ));
+    }
+    Ok(Some(res.json::<UnpaywallWork>().await?))
+}
+
+fn extract_inline_doi(query: &str) -> Option<String> {
+    let trimmed = query.trim();
+    let bare = strip_doi_prefix(trimmed);
+    let idx = bare.find("10.")?;
+    let candidate = bare[idx..]
+        .split([' ', '?', '#'])
+        .next()
+        .unwrap_or(&bare[idx..])
+        .trim_end_matches([',', '.', ')']);
+    (candidate.contains('/') && candidate.len() > 5).then(|| candidate.to_string())
+}
+
+/// Unpaywall retired `/v2/search` (410 Gone); for keyword queries we resolve candidate
+/// DOIs via Crossref and enrich open-access locations concurrently via Unpaywall.
+pub async fn discover_unpaywall(
+    query: &str,
+    options: LitDiscoveryOptions<'_>,
+) -> Result<Vec<LitHit>> {
+    if let Some(doi) = extract_inline_doi(query) {
+        return Ok(fetch_unpaywall_work(&doi)
+            .await?
+            .into_iter()
+            .map(UnpaywallWork::into_lit_hit)
+            .collect());
+    }
+    let candidate_limit = options.limit.clamp(1, 8);
+    let crossref_hits = discover_crossref(
+        query,
+        LitDiscoveryOptions {
+            limit: candidate_limit,
+            published_after: options.published_after,
+            published_before: options.published_before,
+            prioritize: options.prioritize,
+        },
+    )
+    .await?;
+
+    let mut set = tokio::task::JoinSet::new();
+    for hit in crossref_hits {
+        let Some(doi) = hit.doi.clone() else {
+            continue;
+        };
+        set.spawn(async move {
+            let work = fetch_unpaywall_work(&doi).await.ok().flatten()?;
+            (work.is_oa || work.oa_url().is_some()).then(|| {
+                let mut unpaywall_hit = work.into_lit_hit();
+                if !hit.abstract_.is_empty() {
+                    unpaywall_hit.abstract_ = hit.abstract_;
+                }
+                if unpaywall_hit.citations.is_none() {
+                    unpaywall_hit.citations = hit.citations;
+                }
+                unpaywall_hit
+            })
+        });
+    }
+
+    let mut hits = Vec::new();
+    while let Some(res) = set.join_next().await {
+        if let Ok(Some(hit)) = res {
+            hits.push(hit);
+        }
+    }
+    rerank_lit_hits(&mut hits, options.prioritize);
+    hits.truncate(options.limit as usize);
+    Ok(hits)
 }
 
 #[cfg(test)]
@@ -2440,6 +4924,17 @@ mod tests {
             votes: None,
             citations: Some(5),
             snippets: Vec::new(),
+            doi: None,
+            arxiv_id: None,
+            tldr: None,
+            github_repo: None,
+            oa_url: None,
+            authors: Vec::new(),
+            venue: None,
+            topics: Vec::new(),
+            openalex_id: None,
+            references: Vec::new(),
+            also_in: Vec::new(),
         };
         let value = serde_json::to_value(&openalex).unwrap();
         assert_eq!(value.get("citations"), Some(&json!(5)));
@@ -2736,5 +5231,401 @@ mod tests {
                 "PubMed phrases ignored: the"
             ]
         );
+    }
+
+    #[test]
+    fn semanticscholar_url_encodes_fields_year_range_and_rerank_limit() {
+        let url = super::semanticscholar_discovery_url(
+            "https://api.semanticscholar.org/graph/v1",
+            "diffusion policy",
+            super::SemanticScholarDiscoveryOptions {
+                limit: 8,
+                published_after: Some("2023-01-01"),
+                published_before: Some("2025-12-31"),
+                prioritize: "popular",
+            },
+        )
+        .expect("valid S2 URL");
+        let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(url.path(), "/graph/v1/paper/search");
+        assert_eq!(params["query"], "diffusion policy");
+        assert_eq!(params["limit"], "50");
+        assert_eq!(params["year"], "2023-2025");
+        assert!(params["fields"].contains("tldr"));
+        assert!(params["fields"].contains("externalIds"));
+    }
+
+    #[test]
+    fn semanticscholar_deserializes_filters_and_reranks() {
+        let raw = json!({
+            "data": [
+                {
+                    "paperId": "s2-1",
+                    "title": "Older Classic",
+                    "abstract": "Abs 1",
+                    "publicationDate": "2021-05-01",
+                    "year": 2021,
+                    "citationCount": 200,
+                    "externalIds": { "DOI": "10.1000/old" },
+                    "tldr": { "text": "Classic summary" }
+                },
+                {
+                    "paperId": "s2-2",
+                    "title": "Newer Hit",
+                    "abstract": "Abs 2",
+                    "publicationDate": "2024-06-15",
+                    "year": 2024,
+                    "citationCount": 42,
+                    "externalIds": { "ArXiv": "2406.00001v2", "DOI": "https://doi.org/10.48550/arXiv.2406.00001" },
+                    "tldr": { "text": "Newer summary" }
+                },
+                {
+                    "paperId": "s2-3",
+                    "title": "Latest Low Cites",
+                    "abstract": "Abs 3",
+                    "publicationDate": "2024-09-01",
+                    "year": 2024,
+                    "citationCount": 5,
+                    "externalIds": null,
+                    "tldr": null
+                }
+            ]
+        });
+        #[derive(serde::Deserialize)]
+        struct Resp {
+            data: Vec<super::S2SearchPaper>,
+        }
+        let parsed: Resp = serde_json::from_value(raw).unwrap();
+        let hits = super::finalize_s2_papers(
+            parsed.data,
+            super::SemanticScholarDiscoveryOptions {
+                limit: 5,
+                published_after: Some("2024-01-01"),
+                published_before: None,
+                prioritize: "popular",
+            },
+        );
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].source, "semanticscholar");
+        assert_eq!(hits[0].id, "2406.00001");
+        assert_eq!(hits[0].arxiv_id.as_deref(), Some("2406.00001"));
+        assert_eq!(hits[0].doi.as_deref(), Some("10.48550/arXiv.2406.00001"));
+        assert_eq!(hits[0].tldr.as_deref(), Some("Newer summary"));
+        assert_eq!(hits[0].citations, Some(42));
+        assert_eq!(hits[1].id, "s2-3");
+    }
+
+    #[test]
+    fn huggingface_deserializes_normalizes_github_and_reranks() {
+        let url = super::huggingface_discovery_url("https://huggingface.co", "longformer")
+            .expect("valid HF URL");
+        assert_eq!(url.path(), "/api/papers/search");
+        assert_eq!(
+            url.query_pairs().collect::<Vec<_>>(),
+            vec![("q".into(), "longformer".into())]
+        );
+
+        let raw = json!([
+            {
+                "paper": {
+                    "id": "2004.05150",
+                    "title": "",
+                    "summary": "",
+                    "publishedAt": "2020-04-10T17:54:09.000Z",
+                    "upvotes": 4,
+                    "ai_summary": "Linear attention for long documents.",
+                    "githubRepo": "allenai/longformer"
+                },
+                "title": "Longformer",
+                "summary": "Transformer-based models..."
+            },
+            {
+                "paper": {
+                    "id": "2405.12345v1",
+                    "title": "FlashAttention-3",
+                    "summary": "Fast attention on Hopper GPUs.",
+                    "publishedAt": "2024-07-11T00:00:00.000Z",
+                    "upvotes": 120,
+                    "ai_summary": "Faster attention.",
+                    "githubRepo": "https://github.com/Dao-AILab/flash-attention"
+                }
+            }
+        ]);
+        let items: Vec<super::HfPaperSearchItem> = serde_json::from_value(raw).unwrap();
+        let hits = super::finalize_hf_items(
+            items,
+            super::HuggingFaceDiscoveryOptions {
+                limit: 10,
+                published_after: None,
+                published_before: None,
+                prioritize: "popular",
+            },
+        );
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].source, "huggingface");
+        assert_eq!(hits[0].id, "2405.12345v1");
+        assert_eq!(hits[0].arxiv_id.as_deref(), Some("2405.12345"));
+        assert_eq!(hits[0].votes, Some(120));
+        assert_eq!(hits[0].publication_date.as_deref(), Some("2024-07-11"));
+        assert_eq!(
+            hits[0].github_repo.as_deref(),
+            Some("https://github.com/Dao-AILab/flash-attention")
+        );
+
+        assert_eq!(hits[1].title, "Longformer");
+        assert_eq!(hits[1].abstract_, "Transformer-based models...");
+        assert_eq!(
+            hits[1].github_repo.as_deref(),
+            Some("https://github.com/allenai/longformer")
+        );
+        assert_eq!(
+            hits[1].tldr.as_deref(),
+            Some("Linear attention for long documents.")
+        );
+    }
+
+    #[test]
+    fn europepmc_url_and_oa_mapping() {
+        let url = super::europepmc_discovery_url(
+            "https://www.ebi.ac.uk/europepmc/webservices/rest",
+            "crispr",
+            super::LitDiscoveryOptions {
+                limit: 8,
+                published_after: Some("2024-01-01"),
+                published_before: None,
+                prioritize: "popular",
+            },
+        )
+        .unwrap();
+        let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(params["format"], "json");
+        assert_eq!(params["resultType"], "core");
+        assert_eq!(params["pageSize"], "40");
+        assert!(params["query"].contains("FIRST_PDATE:[2024-01-01 TO 3000-12-31]"));
+
+        let paper: super::EuropePmcPaper = serde_json::from_value(json!({
+            "id": "38901234",
+            "pmid": "38901234",
+            "pmcid": "PMC10123456",
+            "doi": "10.1016/j.cell.2024.01.001",
+            "title": "A <i>novel</i> approach",
+            "abstractText": "<p>Abstract text.</p>",
+            "firstPublicationDate": "2024-01-15",
+            "citedByCount": 42,
+            "fullTextUrlList": {
+                "fullTextUrl": [
+                    { "availabilityCode": "OA", "documentStyle": "pdf", "url": "https://europepmc.org/articles/PMC10123456?pdf=render" }
+                ]
+            }
+        }))
+        .unwrap();
+        let hit = paper.into_lit_hit();
+        assert_eq!(hit.source, "europepmc");
+        assert_eq!(hit.id, "PMC10123456");
+        assert_eq!(hit.title, "A novel approach");
+        assert_eq!(hit.abstract_, "Abstract text.");
+        assert_eq!(hit.citations, Some(42));
+        assert_eq!(
+            hit.oa_url.as_deref(),
+            Some("https://europepmc.org/articles/PMC10123456?pdf=render")
+        );
+    }
+
+    #[test]
+    fn dblp_parses_single_or_array_fields_and_filters_dates() {
+        let raw = json!({
+            "result": {
+                "hits": {
+                    "hit": [
+                        {
+                            "info": {
+                                "title": "Attention Is All You Need.",
+                                "venue": "NIPS",
+                                "type": "Conference and Workshop Papers",
+                                "year": "2017",
+                                "doi": "10.5555/3295222.3295349",
+                                "ee": "https://proceedings.neurips.cc/paper/2017/hash/3f5ee243.html",
+                                "url": "https://dblp.org/rec/conf/nips/VaswaniSPUJGKP17",
+                                "authors": { "author": { "text": "Ashish Vaswani" } }
+                            }
+                        },
+                        {
+                            "info": {
+                                "title": "Newer Transformer Work.",
+                                "venue": ["ICLR", "Workshop"],
+                                "type": "Conference and Workshop Papers",
+                                "year": "2024",
+                                "ee": ["https://openreview.net/pdf?id=abc"],
+                                "url": "https://dblp.org/rec/conf/iclr/New24",
+                                "authors": { "author": [{ "text": "Alice" }, { "text": "Bob" }] }
+                            }
+                        }
+                    ]
+                }
+            }
+        })
+        .to_string();
+
+        let hits = super::parse_dblp_hits(
+            &raw,
+            super::LitDiscoveryOptions {
+                limit: 10,
+                published_after: Some("2020-01-01"),
+                published_before: None,
+                prioritize: "recency",
+            },
+        )
+        .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].source, "dblp");
+        assert_eq!(hits[0].title, "Newer Transformer Work");
+        assert_eq!(hits[0].publication_date.as_deref(), Some("2024"));
+        assert_eq!(
+            hits[0].oa_url.as_deref(),
+            Some("https://openreview.net/pdf?id=abc")
+        );
+        assert!(hits[0].abstract_.contains("ICLR, Workshop"));
+    }
+
+    #[test]
+    fn crossref_core_and_unpaywall_map_fields_correctly() {
+        let cr_url = super::crossref_discovery_url(
+            "https://api.crossref.org",
+            "transformer",
+            Some("orx@example.com"),
+            super::LitDiscoveryOptions {
+                limit: 5,
+                published_after: Some("2023-01-01"),
+                published_before: None,
+                prioritize: "default",
+            },
+        )
+        .unwrap();
+        let cr_params: std::collections::HashMap<_, _> =
+            cr_url.query_pairs().into_owned().collect();
+        assert_eq!(cr_params["mailto"], "orx@example.com");
+        assert_eq!(cr_params["filter"], "from-pub-date:2023-01-01");
+
+        let cr: super::CrossrefWork = serde_json::from_value(json!({
+            "DOI": "10.1000/xyz",
+            "title": ["Crossref Paper"],
+            "abstract": "<jats:p>JATS abstract.</jats:p>",
+            "is-referenced-by-count": 19,
+            "published": { "date-parts": [[2024, 3, 5]] },
+            "link": [{ "URL": "https://example.org/paper.pdf", "content-type": "application/pdf" }]
+        }))
+        .unwrap();
+        let cr_hit = cr.into_lit_hit();
+        assert_eq!(cr_hit.source, "crossref");
+        assert_eq!(cr_hit.abstract_, "JATS abstract.");
+        assert_eq!(cr_hit.publication_date.as_deref(), Some("2024-03-05"));
+        assert_eq!(
+            cr_hit.oa_url.as_deref(),
+            Some("https://example.org/paper.pdf")
+        );
+
+        let core_works: Vec<super::CoreWork> = serde_json::from_value(json!([
+            {
+                "id": 452574,
+                "doi": "https://doi.org/10.1049/cp:20080212",
+                "title": "CORE &amp; Paper $x < y$",
+                "abstract": "<p>CORE &#39;abstract&#39; &amp; more</p>",
+                "publishedDate": "2024-04-07T01:00:00+01:00",
+                "citationCount": 7,
+                "documentType": "research",
+                "downloadUrl": "https://core.ac.uk/download/pdf/452574.pdf"
+            },
+            {
+                "id": 999001,
+                "title": "All About The Vanderbilt Sitter Service",
+                "abstract": "Listen to this podcast episode with host Jane Harness.",
+                "documentType": "audio"
+            },
+            {
+                "id": 999002,
+                "title": "Weekly Podcast Show",
+                "abstract": "In this podcast episode we discuss things."
+            }
+        ]))
+        .unwrap();
+        let core_hits = super::finalize_core_works(
+            core_works,
+            super::LitDiscoveryOptions {
+                limit: 5,
+                published_after: None,
+                published_before: None,
+                prioritize: "default",
+            },
+        );
+        assert_eq!(core_hits.len(), 1);
+        assert_eq!(core_hits[0].source, "core");
+        assert_eq!(core_hits[0].id, "10.1049/cp:20080212");
+        assert_eq!(core_hits[0].title, "CORE & Paper $x < y$");
+        assert_eq!(core_hits[0].abstract_, "CORE 'abstract' & more");
+        assert_eq!(
+            core_hits[0].oa_url.as_deref(),
+            Some("https://core.ac.uk/download/pdf/452574.pdf")
+        );
+
+        let upw: super::UnpaywallWork = serde_json::from_value(json!({
+            "doi": "10.1038/nature12373",
+            "title": "Unpaywall OA Paper",
+            "published_date": "2013-07-31",
+            "is_oa": true,
+            "journal_name": "Nature",
+            "best_oa_location": {
+                "url_for_pdf": "https://pmc.ncbi.nlm.nih.gov/articles/PMC4221854/pdf",
+                "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC4221854/"
+            }
+        }))
+        .unwrap();
+        let upw_hit = upw.into_lit_hit();
+        assert_eq!(upw_hit.source, "unpaywall");
+        assert_eq!(
+            upw_hit.oa_url.as_deref(),
+            Some("https://pmc.ncbi.nlm.nih.gov/articles/PMC4221854/pdf")
+        );
+    }
+
+    #[test]
+    fn openalex_extended_fields_and_snowball_urls_work() {
+        let work: OpenAlexWork = serde_json::from_value(json!({
+            "id": "https://openalex.org/W2919115771",
+            "doi": "https://doi.org/10.1000/test",
+            "title": "Agent Harness",
+            "publication_date": "2025-02-01",
+            "cited_by_count": 42,
+            "authorships": [{ "author": { "display_name": "Alice Smith" } }],
+            "primary_location": { "source": { "display_name": "ICLR" } },
+            "topics": [{ "display_name": "Autonomous Agents" }],
+            "referenced_works": ["https://openalex.org/W100", "https://openalex.org/W200"],
+            "related_works": ["https://openalex.org/W300"]
+        }))
+        .unwrap();
+        assert_eq!(work.related_ids(), vec!["W300"]);
+        let hit = work.into_lit_hit(false);
+        assert_eq!(hit.openalex_id.as_deref(), Some("W2919115771"));
+        assert_eq!(hit.authors, vec!["Alice Smith"]);
+        assert_eq!(hit.venue.as_deref(), Some("ICLR"));
+        assert_eq!(hit.topics, vec!["Autonomous Agents"]);
+        assert_eq!(hit.references, vec!["W100", "W200"]);
+
+        let batch = super::openalex_batch_url(
+            "https://api.openalex.org",
+            &["W1".into(), "https://openalex.org/W2".into()],
+            Some("orx@example.com"),
+        )
+        .unwrap();
+        let params: std::collections::HashMap<_, _> = batch.query_pairs().into_owned().collect();
+        assert_eq!(params["filter"], "openalex:W1|W2");
+        assert!(params["select"].contains("referenced_works"));
+
+        let cites =
+            super::openalex_citations_url("https://api.openalex.org", "W2919115771", 10, None)
+                .unwrap();
+        let cite_params: std::collections::HashMap<_, _> =
+            cites.query_pairs().into_owned().collect();
+        assert_eq!(cite_params["filter"], "cites:W2919115771");
+        assert_eq!(cite_params["sort"], "cited_by_count:desc");
     }
 }

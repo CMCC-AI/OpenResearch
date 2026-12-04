@@ -841,6 +841,20 @@ pub enum LitSource {
     Biorxiv,
     /// PubMed biomedical literature (NCBI E-utilities).
     Pubmed,
+    /// Semantic Scholar (cross-disciplinary scholarly graph with TL;DRs).
+    Semanticscholar,
+    /// Hugging Face Papers (AI/ML papers with community upvotes and GitHub links).
+    Huggingface,
+    /// Europe PMC biomedical and life-science open-access repository.
+    Europepmc,
+    /// DBLP computer-science bibliography.
+    Dblp,
+    /// Crossref DOI metadata registry.
+    Crossref,
+    /// CORE global aggregator of open-access research papers.
+    Core,
+    /// Unpaywall open-access availability & PDF locator.
+    Unpaywall,
 }
 
 impl LitSource {
@@ -853,6 +867,13 @@ impl LitSource {
             LitSource::Openalex => "openalex",
             LitSource::Biorxiv => "biorxiv",
             LitSource::Pubmed => "pubmed",
+            LitSource::Semanticscholar => "semanticscholar",
+            LitSource::Huggingface => "huggingface",
+            LitSource::Europepmc => "europepmc",
+            LitSource::Dblp => "dblp",
+            LitSource::Crossref => "crossref",
+            LitSource::Core => "core",
+            LitSource::Unpaywall => "unpaywall",
         }
     }
 
@@ -863,6 +884,13 @@ impl LitSource {
             LitSource::Openalex => "OpenAlex",
             LitSource::Biorxiv => "bioRxiv",
             LitSource::Pubmed => "PubMed",
+            LitSource::Semanticscholar => "Semantic Scholar",
+            LitSource::Huggingface => "HF Papers",
+            LitSource::Europepmc => "Europe PMC",
+            LitSource::Dblp => "DBLP",
+            LitSource::Crossref => "Crossref",
+            LitSource::Core => "CORE",
+            LitSource::Unpaywall => "Unpaywall",
         }
     }
 }
@@ -885,6 +913,20 @@ pub enum DiscoverCommand {
     Biorxiv(DiscoverySearchArgs),
     /// PubMed biomedical literature search through NCBI E-utilities.
     Pubmed(DiscoverySearchArgs),
+    /// Semantic Scholar search with citation counts and AI TL;DR summaries.
+    Semanticscholar(DiscoverySearchArgs),
+    /// Hugging Face Papers search for AI/ML papers, upvotes, and GitHub links.
+    Huggingface(DiscoverySearchArgs),
+    /// Europe PMC biomedical & open-access full-text search.
+    Europepmc(DiscoverySearchArgs),
+    /// DBLP computer-science conference & journal bibliography search.
+    Dblp(DiscoverySearchArgs),
+    /// Crossref DOI & scholarly metadata search.
+    Crossref(DiscoverySearchArgs),
+    /// CORE open-access research repository search.
+    Core(DiscoverySearchArgs),
+    /// Unpaywall open-access PDF/full-text discovery (resolves DOIs).
+    Unpaywall(DiscoverySearchArgs),
 }
 
 #[derive(Args, Debug)]
@@ -1506,6 +1548,13 @@ mod cli_tests {
             ("openalex", LitSource::Openalex),
             ("biorxiv", LitSource::Biorxiv),
             ("pubmed", LitSource::Pubmed),
+            ("semanticscholar", LitSource::Semanticscholar),
+            ("huggingface", LitSource::Huggingface),
+            ("europepmc", LitSource::Europepmc),
+            ("dblp", LitSource::Dblp),
+            ("crossref", LitSource::Crossref),
+            ("core", LitSource::Core),
+            ("unpaywall", LitSource::Unpaywall),
         ] {
             let cli = Cli::try_parse_from(["orx", "discover", source, "protein folding"])
                 .expect("source discovery should parse");
@@ -1516,6 +1565,13 @@ mod cli_tests {
                 DiscoverCommand::Openalex(_) => LitSource::Openalex,
                 DiscoverCommand::Biorxiv(_) => LitSource::Biorxiv,
                 DiscoverCommand::Pubmed(_) => LitSource::Pubmed,
+                DiscoverCommand::Semanticscholar(_) => LitSource::Semanticscholar,
+                DiscoverCommand::Huggingface(_) => LitSource::Huggingface,
+                DiscoverCommand::Europepmc(_) => LitSource::Europepmc,
+                DiscoverCommand::Dblp(_) => LitSource::Dblp,
+                DiscoverCommand::Crossref(_) => LitSource::Crossref,
+                DiscoverCommand::Core(_) => LitSource::Core,
+                DiscoverCommand::Unpaywall(_) => LitSource::Unpaywall,
                 _ => panic!("expected non-alphaXiv discovery source"),
             };
             assert_eq!(actual, expected);

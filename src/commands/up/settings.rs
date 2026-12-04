@@ -380,6 +380,13 @@ fn lit_sources_json() -> Value {
         "openalex": enabled(crate::LitSource::Openalex.as_str()),
         "biorxiv": enabled(crate::LitSource::Biorxiv.as_str()),
         "pubmed": enabled(crate::LitSource::Pubmed.as_str()),
+        "semanticscholar": enabled(crate::LitSource::Semanticscholar.as_str()),
+        "huggingface": enabled(crate::LitSource::Huggingface.as_str()),
+        "europepmc": enabled(crate::LitSource::Europepmc.as_str()),
+        "dblp": enabled(crate::LitSource::Dblp.as_str()),
+        "crossref": enabled(crate::LitSource::Crossref.as_str()),
+        "core": enabled(crate::LitSource::Core.as_str()),
+        "unpaywall": enabled(crate::LitSource::Unpaywall.as_str()),
     })
 }
 
@@ -389,12 +396,30 @@ pub(super) async fn lit_sources_settings() -> ApiResult {
         .map_err(|e| ApiError::from(anyhow!("lit-sources task failed: {e}")))?
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Deserialize)]
 pub(super) struct SetLitSourcesReq {
     alphaxiv: bool,
     openalex: bool,
     biorxiv: bool,
     pubmed: bool,
+    #[serde(default = "default_true")]
+    semanticscholar: bool,
+    #[serde(default = "default_true")]
+    huggingface: bool,
+    #[serde(default = "default_true")]
+    europepmc: bool,
+    #[serde(default = "default_true")]
+    dblp: bool,
+    #[serde(default = "default_true")]
+    crossref: bool,
+    #[serde(default = "default_true")]
+    core: bool,
+    #[serde(default = "default_true")]
+    unpaywall: bool,
 }
 
 pub(super) async fn set_lit_sources_settings(Json(req): Json<SetLitSourcesReq>) -> ApiResult {
@@ -405,6 +430,13 @@ pub(super) async fn set_lit_sources_settings(Json(req): Json<SetLitSourcesReq>) 
             (req.openalex, crate::LitSource::Openalex),
             (req.biorxiv, crate::LitSource::Biorxiv),
             (req.pubmed, crate::LitSource::Pubmed),
+            (req.semanticscholar, crate::LitSource::Semanticscholar),
+            (req.huggingface, crate::LitSource::Huggingface),
+            (req.europepmc, crate::LitSource::Europepmc),
+            (req.dblp, crate::LitSource::Dblp),
+            (req.crossref, crate::LitSource::Crossref),
+            (req.core, crate::LitSource::Core),
+            (req.unpaywall, crate::LitSource::Unpaywall),
         ] {
             if !enabled {
                 disabled.push(source.as_str().to_string());

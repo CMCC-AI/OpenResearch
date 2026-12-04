@@ -1,0 +1,977 @@
+import {
+  Background,
+  Controls,
+  Handle,
+  MarkerType,
+  Position,
+  ReactFlow,
+  useEdgesState,
+  useNodesState,
+  type Edge,
+  type Node,
+  type NodeProps,
+} from "@xyflow/react";
+import {
+  BookOpen,
+  Calendar,
+  Code2,
+  Cpu,
+  ExternalLink,
+  FlaskConical,
+  GitBranch,
+  Layers,
+  Maximize2,
+  Minimize2,
+  Network,
+  Quote,
+  Sparkles,
+  Users,
+  X,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "@tanstack/react-router";
+import {
+  enrichPaperGraph,
+  fetchPaperSnowball,
+  type GraphEdge,
+  type GraphNode,
+  type LiteratureHit,
+  type PaperGraph,
+} from "../api";
+import { LIT_SOURCE_NAME, LitSourceLogo, paperUrl } from "./LitSourceLogo";
+import { MathText } from "./MathText";
+
+type EntityKind = GraphNode["kind"];
+type GraphLayoutMode = "cluster" | "timeline";
+
+type FlowNodeData = {
+  item: GraphNode;
+  highlighted: boolean;
+  dimmed: boolean;
+  expanded: boolean;
+  expanding: boolean;
+};
+
+type GraphFlowNode = Node<FlowNodeData, EntityKind>;
+
+const CLUSTER_TONES = [
+  "border-primary bg-primary-subtle",
+  "border-accent-blue bg-accent-blue-subtle",
+  "border-accent-green bg-accent-green-subtle",
+  "border-accent-amber bg-accent-amber-subtle",
+  "border-accent-purple bg-accent-purple-subtle",
+] as const;
+
+const LAYER_OPTIONS: { kind: EntityKind; label: string }[] = [
+  { kind: "topic", label: "主题方向" },
+  { kind: "paper", label: "检索论文" },
+  { kind: "anchor", label: "奠基锚点" },
+  { kind: "artifact", label: "开源与基准" },
+  { kind: "author", label: "核心作者" },
+];
+
+function clusterToneClass(
+  clusterId: string,
+  clusterIds: string[],
+  kind: EntityKind,
+): string {
+  if (kind === "anchor") return "border-dashed border-primary bg-surface";
+  if (kind === "artifact") return "border-accent-amber bg-accent-amber-subtle";
+  if (kind === "author") return "border-accent-purple bg-accent-purple-subtle";
+  if (clusterId === "other") return "border-border-variant bg-surface";
+  const idx = clusterIds.indexOf(clusterId);
+  if (idx === -1) return "border-primary bg-primary-subtle";
+  return CLUSTER_TONES[idx % CLUSTER_TONES.length];
+}
+
+function TopicGraphNodeCard({ data, selected }: NodeProps<GraphFlowNode>) {
+  const { item, dimmed, highlighted } = data;
+  const isRoot = item.key === "query:root";
+  return (
+    <div
+      className={`w-52 rounded-xl border px-3 py-2 shadow-hairline transition-opacity ${
+        isRoot
+          ? "border-primary bg-primary-subtle text-primary"
+          : "border-accent-blue bg-accent-blue-subtle text-text"
+      } ${selected || highlighted ? "ring-2 ring-primary" : ""} ${dimmed ? "opacity-40" : "opacity-100"}`}
+    >
+      <Handle type="target" position={Position.Left} className="opacity-0" />
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className="inline-flex items-center gap-1 font-medium text-primary">
+          <Layers size={12} />
+          {isRoot ? "核心检索主题" : "研究子方向"}
+        </span>
+        {item.count !== undefined && (
+          <span className="rounded-full bg-background px-1.5 py-0.5 text-xs text-subtext">
+            {item.count} 篇
+          </span>
+        )}
+      </div>
+      <div className="mt-1 line-clamp-2 text-xs font-semibold leading-snug text-text">
+        <MathText text={item.title} />
+      </div>
+      <Handle type="source" position={Position.Right} className="opacity-0" />
+    </div>
+  );
+}
+
+function PaperOrAnchorNodeCard({ data, selected }: NodeProps<GraphFlowNode>) {
+  const { item, dimmed, highlighted, expanded, expanding } = data;
+  const isAnchor = item.kind === "anchor";
+  return (
+    <div
+      className={`w-60 rounded-xl border px-3 py-2.5 shadow-hairline transition-opacity ${
+        isAnchor ? "border-dashed border-primary bg-surface" : "border-border bg-background"
+      } ${selected || highlighted ? "ring-2 ring-primary" : ""} ${dimmed ? "opacity-40" : "opacity-100"}`}
+      title="双击节点可在图谱中展开其上下游引文"
+    >
+      <Handle type="target" position={Position.Left} className="opacity-0" />
+      <div className="mb-1 flex items-center justify-between gap-2 text-xs text-subtext">
+        <span className="inline-flex min-w-0 items-center gap-1 truncate">
+          {item.paperIndex !== undefined ? (
+            <span className="rounded bg-primary-subtle px-1.5 py-0.5 font-medium text-primary">
+              [{item.paperIndex + 1}]
+            </span>
+          ) : (
+            <span className="rounded bg-primary-subtle px-1.5 py-0.5 font-medium text-primary">
+              奠基锚点
+            </span>
+          )}
+          <LitSourceLogo source={item.source} size={12} decorative />
+          <span className="truncate">{item.clusterLabel}</span>
+        </span>
+        {item.year && <span className="shrink-0 text-muted">{item.year}</span>}
+      </div>
+      <div className="line-clamp-2 text-xs font-medium leading-snug text-text">
+        <MathText text={item.title} />
+      </div>
+      <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted">
+        {item.citations !== undefined && <span>{item.citations} 引用</span>}
+        {item.hasCode && <span className="text-primary">有源码</span>}
+        {item.hasOa && <span className="text-accent-green">OA</span>}
+        {expanding && <span className="text-primary">扩展引文中…</span>}
+        {!expanding && expanded && <span className="text-accent-blue">已展开引文</span>}
+      </div>
+      <Handle type="source" position={Position.Right} className="opacity-0" />
+    </div>
+  );
+}
+
+function ArtifactGraphNodeCard({ data, selected }: NodeProps<GraphFlowNode>) {
+  const { item, dimmed, highlighted } = data;
+  const typeLabel =
+    item.artifactType === "benchmark"
+      ? "评测基准"
+      : item.artifactType === "method"
+        ? "核心方法"
+        : "开源仓库";
+  const Icon =
+    item.artifactType === "benchmark"
+      ? FlaskConical
+      : item.artifactType === "method"
+        ? Cpu
+        : Code2;
+  return (
+    <div
+      className={`w-48 rounded-xl border border-accent-amber bg-accent-amber-subtle px-3 py-2 shadow-hairline transition-opacity ${
+        selected || highlighted ? "ring-2 ring-primary" : ""
+      } ${dimmed ? "opacity-40" : "opacity-100"}`}
+    >
+      <Handle type="target" position={Position.Left} className="opacity-0" />
+      <div className="flex items-center justify-between gap-1.5 text-xs text-accent-amber">
+        <span className="inline-flex items-center gap-1 font-medium">
+          <Icon size={12} />
+          {typeLabel}
+        </span>
+        {item.count !== undefined && item.count > 0 && (
+          <span className="rounded bg-background px-1.5 py-0.5 text-xs text-subtext">
+            {item.count} 篇
+          </span>
+        )}
+      </div>
+      <div className="mt-1 truncate text-xs font-semibold text-text">{item.title}</div>
+      <Handle type="source" position={Position.Right} className="opacity-0" />
+    </div>
+  );
+}
+
+function AuthorGraphNodeCard({ data, selected }: NodeProps<GraphFlowNode>) {
+  const { item, dimmed, highlighted } = data;
+  return (
+    <div
+      className={`w-44 rounded-full border border-accent-purple bg-accent-purple-subtle px-3 py-2 shadow-hairline transition-opacity ${
+        selected || highlighted ? "ring-2 ring-primary" : ""
+      } ${dimmed ? "opacity-40" : "opacity-100"}`}
+    >
+      <Handle type="target" position={Position.Left} className="opacity-0" />
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-text">
+          <Users size={12} className="shrink-0 text-accent-purple" />
+          <span className="truncate">{item.title}</span>
+        </span>
+        {item.count !== undefined && (
+          <span className="shrink-0 rounded-full bg-background px-1.5 py-0.5 text-xs text-subtext">
+            {item.count} 篇
+          </span>
+        )}
+      </div>
+      <Handle type="source" position={Position.Right} className="opacity-0" />
+    </div>
+  );
+}
+
+const nodeTypes = {
+  topic: TopicGraphNodeCard,
+  paper: PaperOrAnchorNodeCard,
+  anchor: PaperOrAnchorNodeCard,
+  artifact: ArtifactGraphNodeCard,
+  author: AuthorGraphNodeCard,
+};
+
+function nodeDimensions(kind: EntityKind): { width: number; height: number } {
+  switch (kind) {
+    case "topic":
+      return { width: 212, height: 68 };
+    case "artifact":
+      return { width: 196, height: 62 };
+    case "author":
+      return { width: 180, height: 42 };
+    default:
+      return { width: 244, height: 96 };
+  }
+}
+
+async function computePositions(
+  nodes: GraphNode[],
+  edges: GraphEdge[],
+  mode: GraphLayoutMode,
+): Promise<Record<string, { x: number; y: number }>> {
+  const positions: Record<string, { x: number; y: number }> = {};
+  if (nodes.length === 0) return positions;
+
+  if (mode === "timeline") {
+    const byColumn = new Map<string, GraphNode[]>();
+    for (const n of nodes) {
+      const colKey =
+        n.kind === "topic"
+          ? "__topics__"
+          : n.kind === "artifact" || n.kind === "author"
+            ? "__entities__"
+            : n.year ?? "未知年份";
+      const list = byColumn.get(colKey) ?? [];
+      list.push(n);
+      byColumn.set(colKey, list);
+    }
+    const columns = [...byColumn.keys()].sort((a, b) => {
+      if (a === "__topics__") return -1;
+      if (b === "__topics__") return 1;
+      if (a === "__entities__") return 1;
+      if (b === "__entities__") return -1;
+      if (a === "未知年份") return 1;
+      if (b === "未知年份") return -1;
+      return a.localeCompare(b);
+    });
+    columns.forEach((colKey, colIdx) => {
+      const col = (byColumn.get(colKey) ?? []).sort(
+        (a, b) => (b.citations ?? 0) - (a.citations ?? 0) || (b.count ?? 0) - (a.count ?? 0),
+      );
+      col.forEach((node, rowIdx) => {
+        positions[node.key] = { x: colIdx * 285, y: rowIdx * 124 };
+      });
+    });
+    return positions;
+  }
+
+  try {
+    const { default: ELK } = await import("elkjs/lib/elk.bundled.js");
+    const elk = new ELK();
+    const visibleKeys = new Set(nodes.map((n) => n.key));
+    const elkGraph = {
+      id: "paper-kg",
+      layoutOptions: {
+        "org.eclipse.elk.algorithm": "org.eclipse.elk.layered",
+        "org.eclipse.elk.direction": "RIGHT",
+        "org.eclipse.elk.spacing.nodeNode": "28",
+        "org.eclipse.elk.layered.spacing.nodeNodeBetweenLayers": "76",
+      },
+      children: nodes.map((n) => ({ id: n.key, ...nodeDimensions(n.kind) })),
+      edges: edges
+        .filter((e) => e.source !== e.target && visibleKeys.has(e.source) && visibleKeys.has(e.target))
+        .map((e) => ({ id: e.id, sources: [e.source], targets: [e.target] })),
+    };
+    const laidOut = await elk.layout(elkGraph);
+    for (const child of laidOut.children ?? []) {
+      positions[child.id] = { x: child.x ?? 0, y: child.y ?? 0 };
+    }
+    return positions;
+  } catch {
+    nodes.forEach((n, idx) => {
+      positions[n.key] = { x: (idx % 4) * 270, y: Math.floor(idx / 4) * 120 };
+    });
+    return positions;
+  }
+}
+
+function edgeAppearance(kind: GraphEdge["kind"]) {
+  switch (kind) {
+    case "cites":
+      return { stroke: "var(--primary)", width: 2, arrow: true, dash: undefined };
+    case "co_cited":
+      return { stroke: "var(--accent-blue)", width: 1.5, arrow: false, dash: undefined };
+    case "improves":
+    case "extends":
+      return { stroke: "var(--accent-green)", width: 2, arrow: true, dash: undefined };
+    case "compares":
+    case "contrasts":
+      return { stroke: "var(--accent-purple)", width: 1.8, arrow: false, dash: "5 4" };
+    case "implements":
+    case "evaluates_on":
+      return { stroke: "var(--accent-amber)", width: 1.5, arrow: true, dash: undefined };
+    case "authored":
+    case "shared_author":
+      return { stroke: "var(--accent-amber)", width: 1.3, arrow: false, dash: "4 4" };
+    default:
+      return { stroke: "var(--border-strong)", width: 1.2, arrow: false, dash: undefined };
+  }
+}
+
+function snowballHitToNode(hit: LiteratureHit, fallbackClusterLabel: string): GraphNode {
+  const key = hit.openalexId
+    ? `oa:${hit.openalexId.split("/").pop() ?? hit.openalexId}`
+    : `${hit.source}:${hit.id}`;
+  return {
+    key,
+    source: hit.source,
+    id: hit.id,
+    title: hit.title,
+    year: hit.publicationDate ? hit.publicationDate.slice(0, 4) : undefined,
+    citations: hit.citations,
+    votes: hit.votes,
+    clusterId: "other",
+    clusterLabel: fallbackClusterLabel,
+    kind: "anchor",
+    hasCode: Boolean(hit.githubRepo),
+    hasOa: Boolean(hit.oaUrl),
+    authors: hit.authors,
+    venue: hit.venue,
+    oaUrl: hit.oaUrl,
+    githubRepo: hit.githubRepo,
+    tldr: hit.tldr,
+    abstractText: hit.abstract,
+  };
+}
+
+export function PaperGraphView({
+  graph,
+  query = "",
+  papers = [],
+  onSelectPaperIndex,
+}: {
+  graph: PaperGraph;
+  query?: string;
+  papers?: LiteratureHit[];
+  onSelectPaperIndex?: (index: number) => void;
+}) {
+  const [layoutMode, setLayoutMode] = useState<GraphLayoutMode>("cluster");
+  const [fullscreen, setFullscreen] = useState(false);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [visibleLayers, setVisibleLayers] = useState<Record<EntityKind, boolean>>({
+    topic: true,
+    paper: true,
+    anchor: true,
+    artifact: true,
+    author: false,
+  });
+
+  const [extraNodes, setExtraNodes] = useState<GraphNode[]>([]);
+  const [extraEdges, setExtraEdges] = useState<GraphEdge[]>([]);
+  const [expandedKeys, setExpandedKeys] = useState<string[]>([]);
+  const [expandingKey, setExpandingKey] = useState<string | null>(null);
+  const [enrichLoading, setEnrichLoading] = useState(false);
+  const [aiStatus, setAiStatus] = useState<{ text: string; needsSetup?: boolean } | null>(null);
+  const [positions, setPositions] = useState<Record<string, { x: number; y: number }>>({});
+
+  useEffect(() => {
+    setExtraNodes([]);
+    setExtraEdges([]);
+    setExpandedKeys([]);
+    setExpandingKey(null);
+    setAiStatus(null);
+    setSelectedKey(null);
+  }, [graph]);
+
+  useEffect(() => {
+    if (!fullscreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFullscreen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [fullscreen]);
+
+  const mergedNodes = useMemo(() => {
+    const map = new Map<string, GraphNode>();
+    for (const n of graph.nodes) map.set(n.key, n);
+    for (const n of extraNodes) {
+      if (!map.has(n.key)) map.set(n.key, n);
+    }
+    return [...map.values()];
+  }, [graph.nodes, extraNodes]);
+
+  const mergedEdges = useMemo(() => {
+    const map = new Map<string, GraphEdge>();
+    for (const e of graph.edges) map.set(e.id, e);
+    for (const e of extraEdges) {
+      if (!map.has(e.id)) map.set(e.id, e);
+    }
+    return [...map.values()];
+  }, [graph.edges, extraEdges]);
+
+  const kindCounts = useMemo(() => {
+    const counts: Record<EntityKind, number> = {
+      topic: 0,
+      paper: 0,
+      anchor: 0,
+      artifact: 0,
+      author: 0,
+    };
+    for (const n of mergedNodes) {
+      counts[n.kind] += 1;
+    }
+    return counts;
+  }, [mergedNodes]);
+
+  const visibleNodes = useMemo(
+    () => mergedNodes.filter((n) => visibleLayers[n.kind]),
+    [mergedNodes, visibleLayers],
+  );
+
+  const visibleEdges = useMemo(() => {
+    const keys = new Set(visibleNodes.map((n) => n.key));
+    return mergedEdges.filter((e) => keys.has(e.source) && keys.has(e.target));
+  }, [mergedEdges, visibleNodes]);
+
+  useEffect(() => {
+    let cancelled = false;
+    computePositions(visibleNodes, visibleEdges, layoutMode).then((pos) => {
+      if (!cancelled) setPositions(pos);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [visibleNodes, visibleEdges, layoutMode]);
+
+  const neighborKeys = useMemo(() => {
+    const set = new Set<string>();
+    if (!selectedKey) return set;
+    set.add(selectedKey);
+    for (const e of visibleEdges) {
+      if (e.source === selectedKey) set.add(e.target);
+      if (e.target === selectedKey) set.add(e.source);
+    }
+    return set;
+  }, [visibleEdges, selectedKey]);
+
+  const clusterIds = useMemo(
+    () => graph.clusters.map((c) => c.id).filter((id) => id !== "other"),
+    [graph.clusters],
+  );
+
+  const expandedSet = useMemo(() => new Set(expandedKeys), [expandedKeys]);
+
+  const flowNodes: GraphFlowNode[] = useMemo(
+    () =>
+      visibleNodes.map((item) => ({
+        id: item.key,
+        type: item.kind,
+        position: positions[item.key] ?? { x: 0, y: 0 },
+        selected: selectedKey === item.key,
+        data: {
+          item,
+          highlighted: selectedKey !== null && neighborKeys.has(item.key),
+          dimmed: selectedKey !== null && !neighborKeys.has(item.key),
+          expanded: expandedSet.has(item.key),
+          expanding: expandingKey === item.key,
+        },
+      })),
+    [visibleNodes, positions, selectedKey, neighborKeys, expandedSet, expandingKey],
+  );
+
+  const flowEdges: Edge[] = useMemo(
+    () =>
+      visibleEdges.map((e) => {
+        const isConnected =
+          selectedKey === null || e.source === selectedKey || e.target === selectedKey;
+        const style = edgeAppearance(e.kind);
+        return {
+          id: e.id,
+          source: e.source,
+          target: e.target,
+          label: e.label,
+          animated:
+            (e.kind === "cites" || e.kind === "improves" || e.kind === "extends") &&
+            isConnected &&
+            selectedKey !== null,
+          markerEnd: style.arrow
+            ? { type: MarkerType.ArrowClosed, color: style.stroke }
+            : undefined,
+          style: {
+            stroke: style.stroke,
+            strokeWidth: style.width,
+            strokeDasharray: style.dash,
+            opacity: isConnected ? 0.9 : 0.16,
+          },
+          labelStyle: { fontSize: 10, fill: "var(--subtext)" },
+        };
+      }),
+    [visibleEdges, selectedKey],
+  );
+
+  const [nodes, setNodes, onNodesChange] = useNodesState<GraphFlowNode>(flowNodes);
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(flowEdges);
+
+  useEffect(() => {
+    setNodes(flowNodes);
+  }, [flowNodes, setNodes]);
+
+  useEffect(() => {
+    setEdges(flowEdges);
+  }, [flowEdges, setEdges]);
+
+  const selectedNode = useMemo(
+    () => mergedNodes.find((n) => n.key === selectedKey) ?? null,
+    [mergedNodes, selectedKey],
+  );
+
+  const relatedPaperNodes = useMemo(() => {
+    if (!selectedNode) return [];
+    const linkedKeys = new Set<string>();
+    for (const e of mergedEdges) {
+      if (e.source === selectedNode.key) linkedKeys.add(e.target);
+      if (e.target === selectedNode.key) linkedKeys.add(e.source);
+    }
+    return mergedNodes.filter((n) => linkedKeys.has(n.key) && n.key !== selectedNode.key);
+  }, [mergedEdges, mergedNodes, selectedNode]);
+
+  const handleExpandNode = useCallback(
+    async (item: GraphNode) => {
+      if (item.kind !== "paper" && item.kind !== "anchor") return;
+      if (expandingKey === item.key || expandedSet.has(item.key)) return;
+      setExpandingKey(item.key);
+      try {
+        const hit = item.paperIndex !== undefined ? papers[item.paperIndex] : undefined;
+        const res = await fetchPaperSnowball({
+          id: hit?.openalexId || (item.source === "openalex" ? item.id : undefined),
+          doi: hit?.doi,
+          arxivId: hit?.arxivId,
+          title: item.title,
+          limit: 6,
+        });
+
+        const newNodes: GraphNode[] = [];
+        const newEdges: GraphEdge[] = [];
+        const existingTitleMap = new Map(
+          mergedNodes.map((n) => [n.title.toLowerCase().trim(), n.key]),
+        );
+
+        for (const cit of res.citations.slice(0, 5)) {
+          const existingKey = existingTitleMap.get(cit.title.toLowerCase().trim());
+          const node = snowballHitToNode(cit, "施引文献");
+          const targetKey = existingKey ?? node.key;
+          if (!existingKey) newNodes.push(node);
+          newEdges.push({
+            id: `sb-cit:${targetKey}->${item.key}`,
+            source: targetKey,
+            target: item.key,
+            kind: "cites",
+            weight: 1,
+            label: "施引",
+          });
+        }
+        for (const ref of res.references.slice(0, 5)) {
+          const existingKey = existingTitleMap.get(ref.title.toLowerCase().trim());
+          const node = snowballHitToNode(ref, "参考文献");
+          const targetKey = existingKey ?? node.key;
+          if (!existingKey) newNodes.push(node);
+          newEdges.push({
+            id: `sb-ref:${item.key}->${targetKey}`,
+            source: item.key,
+            target: targetKey,
+            kind: "cites",
+            weight: 1,
+            label: "参考",
+          });
+        }
+
+        if (newNodes.length > 0 || newEdges.length > 0) {
+          setExtraNodes((prev) => [...prev, ...newNodes]);
+          setExtraEdges((prev) => [...prev, ...newEdges]);
+          setVisibleLayers((prev) => ({ ...prev, anchor: true }));
+          setAiStatus({
+            text: `已为《${item.title.slice(0, 24)}${item.title.length > 24 ? "…" : ""}》扩展 ${res.citations.length} 篇施引与 ${res.references.length} 篇参考文献`,
+          });
+        } else {
+          setAiStatus({ text: "OpenAlex 暂无更多可展开的上下游引文" });
+        }
+        setExpandedKeys((prev) => [...prev, item.key]);
+      } catch (err: unknown) {
+        setAiStatus({
+          text: err instanceof Error ? `引文扩展失败：${err.message}` : "引文扩展失败",
+        });
+      } finally {
+        setExpandingKey(null);
+      }
+    },
+    [expandingKey, expandedSet, papers, mergedNodes],
+  );
+
+  const handleAiEnrich = useCallback(async () => {
+    if (enrichLoading || papers.length === 0) return;
+    setEnrichLoading(true);
+    setAiStatus(null);
+    try {
+      const res = await enrichPaperGraph(query, papers);
+      if (!res.configured) {
+        setAiStatus({
+          text: res.message || "尚未配置论文发现模型，请前往系统管理员完成大模型接入。",
+          needsSetup: true,
+        });
+        return;
+      }
+      if (res.nodes.length > 0 || res.edges.length > 0) {
+        setExtraNodes((prev) => [...prev, ...res.nodes]);
+        setExtraEdges((prev) => [...prev, ...res.edges]);
+        setVisibleLayers((prev) => ({ ...prev, artifact: true, topic: true }));
+      }
+      setAiStatus({
+        text: `已通过 ${res.model || "AI"} 提炼 ${res.nodes.length} 个方法/基准实体与 ${res.edges.length} 条语义演化关系`,
+      });
+    } catch (err: unknown) {
+      setAiStatus({
+        text: err instanceof Error ? err.message : "AI 语义增强请求失败",
+      });
+    } finally {
+      setEnrichLoading(false);
+    }
+  }, [enrichLoading, papers, query]);
+
+  const toggleLayer = (kind: EntityKind) => {
+    setVisibleLayers((prev) => ({ ...prev, [kind]: !prev[kind] }));
+  };
+
+  return (
+    <div
+      className={
+        fullscreen
+          ? "fixed inset-4 z-50 flex flex-col rounded-2xl border border-border bg-background shadow-panel-max"
+          : "rounded-xl border border-border-variant bg-background shadow-hairline"
+      }
+    >
+      {/* Top toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border-variant px-4 py-2.5 text-xs">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="inline-flex items-center gap-1.5 font-medium text-text">
+            <Network size={14} className="text-primary" />
+            多实体知识图谱（{visibleNodes.length} 节点 · {visibleEdges.length} 关系）
+          </span>
+          <div className="flex flex-wrap items-center gap-1">
+            {LAYER_OPTIONS.map(({ kind, label }) => {
+              const active = visibleLayers[kind];
+              const count = kindCounts[kind];
+              return (
+                <button
+                  key={kind}
+                  type="button"
+                  onClick={() => toggleLayer(kind)}
+                  className={`rounded-full border px-2 py-0.5 text-xs transition-colors ${
+                    active
+                      ? "border-primary bg-primary-subtle font-medium text-primary"
+                      : "border-border-variant bg-surface text-muted"
+                  }`}
+                >
+                  {label} ({count})
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {papers.length > 0 && (
+            <button
+              type="button"
+              disabled={enrichLoading}
+              onClick={handleAiEnrich}
+              className="inline-flex items-center gap-1 rounded-md border border-primary bg-primary-subtle px-2.5 py-1 font-medium text-primary disabled:opacity-50"
+            >
+              <Sparkles size={12} />
+              {enrichLoading ? "AI 解析关系中…" : "AI 语义增强"}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setLayoutMode("cluster")}
+            className={`rounded-md border px-2.5 py-1 ${
+              layoutMode === "cluster"
+                ? "border-primary bg-primary-subtle font-medium text-primary"
+                : "border-border-variant bg-surface text-subtext"
+            }`}
+          >
+            概念星图
+          </button>
+          <button
+            type="button"
+            onClick={() => setLayoutMode("timeline")}
+            className={`rounded-md border px-2.5 py-1 ${
+              layoutMode === "timeline"
+                ? "border-primary bg-primary-subtle font-medium text-primary"
+                : "border-border-variant bg-surface text-subtext"
+            }`}
+          >
+            年份演进时间轴
+          </button>
+          <button
+            type="button"
+            onClick={() => setFullscreen((v) => !v)}
+            className="inline-flex items-center gap-1 rounded-md border border-border-variant bg-surface px-2 py-1 text-subtext hover:text-text"
+            title={fullscreen ? "退出全屏 (Esc)" : "全屏工作台"}
+          >
+            {fullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+            <span>{fullscreen ? "退出全屏" : "全屏"}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Edge Legend & Status Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-variant bg-surface px-4 py-1.5 text-xs text-subtext">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2 w-3 rounded-full bg-primary" /> 引用
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2 w-3 rounded-full bg-accent-blue" /> 共引耦合
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2 w-3 rounded-full bg-accent-green" /> 改进 / 扩展
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2 w-3 rounded-full bg-accent-purple" /> 对比 / 分歧
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2 w-3 rounded-full bg-accent-amber" /> 开源 / 基准 / 作者
+          </span>
+          <span className="text-muted">· 双击论文或锚点节点可继续向外生长引文</span>
+        </div>
+
+        {aiStatus && (
+          <div className="flex items-center gap-2 text-xs text-text">
+            <span>{aiStatus.text}</span>
+            {aiStatus.needsSetup && (
+              <Link
+                to="/admin/opencode"
+                className="font-medium text-primary no-underline hover:underline"
+              >
+                去配置模型 →
+              </Link>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Canvas */}
+      <div className={fullscreen ? "relative min-h-0 flex-1 w-full" : "relative h-140 w-full"}>
+        <ReactFlow
+          nodes={nodes}
+          edges={edges}
+          onNodesChange={onNodesChange}
+          onEdgesChange={onEdgesChange}
+          nodeTypes={nodeTypes}
+          fitView
+          fitViewOptions={{ padding: 0.14, minZoom: 0.2, maxZoom: 1.2 }}
+          minZoom={0.2}
+          maxZoom={1.6}
+          onNodeClick={(_, node) => setSelectedKey(node.id)}
+          onNodeDoubleClick={(_, node) => {
+            const target = mergedNodes.find((n) => n.key === node.id);
+            if (target) void handleExpandNode(target);
+          }}
+          onPaneClick={() => setSelectedKey(null)}
+          proOptions={{ hideAttribution: true }}
+        >
+          <Background />
+          <Controls showInteractive={false} />
+        </ReactFlow>
+
+        {selectedNode && (
+          <aside className="absolute right-3 top-3 z-10 max-h-[calc(100%-1.5rem)] w-80 max-w-full overflow-y-auto rounded-xl border border-border bg-background p-4 shadow-elevated">
+            <div className="mb-2 flex items-start justify-between gap-2">
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs ${clusterToneClass(
+                  selectedNode.clusterId,
+                  clusterIds,
+                  selectedNode.kind,
+                )}`}
+              >
+                {(selectedNode.kind === "paper" || selectedNode.kind === "anchor") && (
+                  <LitSourceLogo source={selectedNode.source} size={12} decorative />
+                )}
+                {selectedNode.kind === "topic"
+                  ? selectedNode.key === "query:root"
+                    ? "检索核心主题"
+                    : "研究子方向"
+                  : selectedNode.kind === "anchor"
+                    ? "共引奠基锚点"
+                    : selectedNode.kind === "artifact"
+                      ? selectedNode.artifactType === "benchmark"
+                        ? "评测基准"
+                        : selectedNode.artifactType === "method"
+                          ? "核心方法"
+                          : "开源项目"
+                      : selectedNode.kind === "author"
+                        ? "高产核心作者"
+                        : LIT_SOURCE_NAME[selectedNode.source]}
+              </span>
+              <button
+                type="button"
+                aria-label="关闭节点详情"
+                onClick={() => setSelectedKey(null)}
+                className="rounded p-0.5 text-muted hover:bg-surface hover:text-text"
+              >
+                <X size={14} />
+              </button>
+            </div>
+
+            <h4 className="m-0 text-sm font-semibold leading-snug text-text">
+              <MathText text={selectedNode.title} />
+            </h4>
+
+            {selectedNode.authors && selectedNode.authors.length > 0 && (
+              <p className="mt-1.5 mb-0 text-xs text-subtext">
+                {selectedNode.authors.join(", ")}
+              </p>
+            )}
+
+            <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-muted">
+              {selectedNode.year && (
+                <span className="inline-flex items-center gap-1">
+                  <Calendar size={12} />
+                  {selectedNode.year}
+                </span>
+              )}
+              {selectedNode.citations !== undefined && (
+                <span className="inline-flex items-center gap-1">
+                  <Quote size={12} />
+                  {selectedNode.citations} 引用
+                </span>
+              )}
+              {selectedNode.count !== undefined && (
+                <span>关联 {selectedNode.count} 篇论文</span>
+              )}
+              {selectedNode.venue && <span>{selectedNode.venue}</span>}
+            </div>
+
+            {(selectedNode.tldr || selectedNode.abstractText) && (
+              <p className="mt-2.5 mb-0 line-clamp-5 text-xs leading-relaxed text-subtext">
+                <MathText text={selectedNode.tldr || selectedNode.abstractText || ""} />
+              </p>
+            )}
+
+            {(selectedNode.kind === "paper" || selectedNode.kind === "anchor") && (
+              <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border-variant pt-2.5 text-xs">
+                <a
+                  href={paperUrl(selectedNode.source, selectedNode.id)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-primary no-underline hover:underline"
+                >
+                  打开原文<ExternalLink size={11} />
+                </a>
+                {selectedNode.oaUrl && (
+                  <a
+                    href={selectedNode.oaUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-primary no-underline hover:underline"
+                  >
+                    <BookOpen size={11} />开放全文
+                  </a>
+                )}
+                {selectedNode.githubRepo && (
+                  <a
+                    href={selectedNode.githubRepo}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-primary no-underline hover:underline"
+                  >
+                    <Code2 size={11} />源码
+                  </a>
+                )}
+                <button
+                  type="button"
+                  disabled={
+                    expandingKey === selectedNode.key || expandedSet.has(selectedNode.key)
+                  }
+                  onClick={() => void handleExpandNode(selectedNode)}
+                  className="inline-flex items-center gap-1 rounded border border-border-variant bg-surface px-2 py-0.5 text-text disabled:opacity-50"
+                >
+                  <GitBranch size={11} />
+                  {expandingKey === selectedNode.key
+                    ? "扩展中…"
+                    : expandedSet.has(selectedNode.key)
+                      ? "已展开引文"
+                      : "展开引文"}
+                </button>
+                {selectedNode.paperIndex !== undefined && onSelectPaperIndex && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectPaperIndex(selectedNode.paperIndex!)}
+                    className="ml-auto rounded bg-primary-subtle px-2 py-0.5 font-medium text-primary"
+                  >
+                    定位卡片 [{selectedNode.paperIndex + 1}]
+                  </button>
+                )}
+              </div>
+            )}
+
+            {selectedNode.url &&
+              selectedNode.kind === "artifact" && (
+                <div className="mt-3 border-t border-border-variant pt-2.5 text-xs">
+                  <a
+                    href={selectedNode.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-primary no-underline hover:underline"
+                  >
+                    访问开源仓库<ExternalLink size={11} />
+                  </a>
+                </div>
+              )}
+
+            {relatedPaperNodes.length > 0 && (
+              <div className="mt-3 border-t border-border-variant pt-2.5">
+                <div className="mb-1.5 text-xs font-medium text-muted">
+                  直接关联节点 ({relatedPaperNodes.length})
+                </div>
+                <div className="flex max-h-36 flex-col gap-1 overflow-y-auto">
+                  {relatedPaperNodes.slice(0, 8).map((rel) => (
+                    <button
+                      key={rel.key}
+                      type="button"
+                      onClick={() => setSelectedKey(rel.key)}
+                      className="rounded border border-border-variant bg-surface px-2 py-1 text-left text-xs text-text hover:border-primary"
+                    >
+                      <span className="line-clamp-1">
+                        {rel.paperIndex !== undefined ? `[${rel.paperIndex + 1}] ` : ""}
+                        {rel.title}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </aside>
+        )}
+      </div>
+    </div>
+  );
+}

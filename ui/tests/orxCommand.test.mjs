@@ -158,6 +158,26 @@ test("paper discovery commands expose their strategy and query", () => {
     strategy: "pubmed",
     query: "sepsis biomarkers",
   });
+  assert.deepEqual(parseOrxLit('orx discover semanticscholar "diffusion policy" --limit 10'), {
+    kind: "discover",
+    source: "semanticscholar",
+    strategy: "semanticscholar",
+    query: "diffusion policy",
+  });
+  assert.deepEqual(parseOrxLit('orx discover huggingface "longformer"'), {
+    kind: "discover",
+    source: "huggingface",
+    strategy: "huggingface",
+    query: "longformer",
+  });
+  for (const s of ["europepmc", "dblp", "crossref", "core", "unpaywall"]) {
+    assert.deepEqual(parseOrxLit(`orx discover ${s} "transformer"`), {
+      kind: "discover",
+      source: s,
+      strategy: s,
+      query: "transformer",
+    });
+  }
 });
 
 test("discovery labels omit shell expansions but preserve literal queries", () => {

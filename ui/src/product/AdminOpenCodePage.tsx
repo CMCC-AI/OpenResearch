@@ -1,6 +1,13 @@
 import { AdminQuotaModels, type QuotaModels } from "./AdminQuotaModels";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import {
+  getDiscoverLlmSettings,
+  saveDiscoverLlmSettings,
+  testDiscoverLlmSettings,
+  type DiscoverLlmSettings,
+  type DiscoverLlmTestResult,
+} from "../api";
 import { Button, Input } from "../components/ui";
 import { useCasesBase } from "./FeaturedCases";
 import { caseRequest, caseWrite } from "./featuredCasesApi";
@@ -306,6 +313,204 @@ function ModelForm({ settings, base }: { settings: Settings; base: string }) {
   );
 }
 
+const ORIGIN_LABELS: Record<string, string> = {
+  dedicated: "专用配置",
+  opencode: "自动复用平台模型 (OpenCode)",
+  "local-models": "自动复用本地推理模型",
+  env: "环境变量回退",
+};
+
+function DiscoverLlmCard() {
+  const settingsQuery = useQuery({
+    queryKey: ["discover-llm-settings"],
+    queryFn: ({ signal }) => getDiscoverLlmSettings(signal),
+    retry: false,
+  });
+
+  const [baseUrl, setBaseUrl] = useState("");
+  const [model, setModel] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const [initialized, setInitialized] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [testResult, setTestResult] = useState<DiscoverLlmTestResult | null>(null);
+  const [overrideData, setOverrideData] = useState<DiscoverLlmSettings | null>(null);
+
+  const data = overrideData ?? settingsQuery.data;
+
+  useEffect(() => {
+    if (data && !initialized) {
+      setBaseUrl(data.dedicated.baseUrl || "");
+      setModel(data.dedicated.model || "");
+      setInitialized(true);
+    }
+  }, [data, initialized]);
+
+  async function save(clearAll = false) {
+    setBusy(true);
+    setError("");
+    setMessage("");
+    setTestResult(null);
+    try {
+      const next = await saveDiscoverLlmSettings(
+        clearAll
+          ? { baseUrl: "", model: "", clearAll: true }
+          : { baseUrl, model, apiKey: apiKey.trim() || undefined },
+      );
+      setOverrideData(next);
+      setApiKey("");
+      if (clearAll) {
+        setBaseUrl("");
+        setModel("");
+        setMessage("已清除论文发现专用模型配置，将自动尝试复用平台已接入的模型。");
+      } else {
+        setMessage("论文发现专用模型已保存并立即生效，可用于研究简报、单篇中文速读与图谱语义增强。");
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "保存失败，请重试");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function testConnection() {
+    setBusy(true);
+    setError("");
+    setMessage("");
+    setTestResult(null);
+    try {
+      const res = await testDiscoverLlmSettings({
+        baseUrl: baseUrl.trim() || undefined,
+        model: model.trim() || undefined,
+        apiKey: apiKey.trim() || undefined,
+      });
+      setTestResult(res);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "连通性测试失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section
+      aria-label="论文发现专用模型配置"
+      className="flex max-w-3xl flex-col gap-4 rounded-xl border border-border bg-background p-6 shadow-xs"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="m-0 text-lg font-semibold text-text">论文发现专用大模型</h2>
+          <p className="mt-1 mb-0 text-xs text-subtext">
+            为「论文发现」的研究简报、单篇中文速读与知识图谱语义关系抽取配置独立的 OpenAI 兼容模型（推荐速度快、成本低的模型）；留空时将自动复用平台已配置模型。
+          </p>
+        </div>
+        {data && (
+          <span
+            className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-1 text-xs font-medium ${
+              data.effective.configured
+                ? "border-accent-green/40 bg-accent-green-subtle/60 text-text"
+                : "border-border-variant bg-surface text-subtext"
+            }`}
+          >
+            {data.effective.configured
+              ? `当前生效：${ORIGIN_LABELS[data.effective.origin || ""] || data.effective.origin} · ${data.effective.model}`
+              : "当前未检测到可用模型"}
+          </span>
+        )}
+      </div>
+
+      <form
+        className="flex flex-col gap-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save(false);
+        }}
+      >
+        <fieldset disabled={busy} className="flex flex-col gap-4 border-0 p-0">
+          <div className="grid grid-cols-2 gap-4 max-md:grid-cols-1">
+            <label className="flex flex-col gap-1.5 text-sm font-medium text-text">
+              接口地址（Base URL）
+              <Input
+                type="url"
+                required
+                maxLength={2048}
+                placeholder="https://api.deepseek.com/v1 或 http://127.0.0.1:11434/v1"
+                value={baseUrl}
+                onChange={(event) => setBaseUrl(event.target.value)}
+              />
+            </label>
+
+            <label className="flex flex-col gap-1.5 text-sm font-medium text-text">
+              模型 ID（Model）
+              <Input
+                required
+                maxLength={256}
+                placeholder="例如 deepseek-chat / qwen-plus / gpt-4o-mini"
+                value={model}
+                onChange={(event) => setModel(event.target.value)}
+              />
+            </label>
+          </div>
+
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-text">
+            API Key
+            <Input
+              type="password"
+              autoComplete="new-password"
+              maxLength={8192}
+              placeholder={
+                data?.dedicated.hasApiKey
+                  ? `已配置（${data.dedicated.maskedApiKey}），留空保留原密钥`
+                  : "填写 OpenAI 兼容 API Key；内网免密网关可留空"
+              }
+              value={apiKey}
+              onChange={(event) => setApiKey(event.target.value)}
+            />
+          </label>
+        </fieldset>
+
+        {error && (
+          <p role="alert" className="m-0 rounded-lg border border-danger-notice-border bg-accent-red-subtle px-3 py-2 text-sm text-accent-red">
+            {error}
+          </p>
+        )}
+        {message && (
+          <p role="status" className="m-0 rounded-lg border border-accent-green/40 bg-accent-green-subtle/60 px-3 py-2 text-sm text-text">
+            {message}
+          </p>
+        )}
+        {testResult && (
+          <p
+            role={testResult.ok ? "status" : "alert"}
+            className={`m-0 rounded-lg border px-3 py-2 text-sm ${
+              testResult.ok
+                ? "border-accent-green/40 bg-accent-green-subtle/60 text-text"
+                : "border-danger-notice-border bg-accent-red-subtle text-accent-red"
+            }`}
+          >
+            {testResult.message} · {testResult.model} · {(testResult.durationMs / 1000).toFixed(1)} 秒
+          </p>
+        )}
+
+        <div className="flex flex-wrap gap-2.5 border-t border-border-variant pt-4">
+          <Button type="submit" variant="primary" disabled={busy}>
+            {busy ? "正在处理…" : "保存论文发现模型"}
+          </Button>
+          <Button type="button" disabled={busy} onClick={() => void testConnection()}>
+            测试连通性
+          </Button>
+          {data?.dedicated.configured && (
+            <Button type="button" variant="danger" disabled={busy} onClick={() => void save(true)}>
+              清除专用配置
+            </Button>
+          )}
+        </div>
+      </form>
+    </section>
+  );
+}
+
 export function AdminOpenCodePage() {
   const base = useCasesBase();
   const query = useQuery({
@@ -341,6 +546,8 @@ export function AdminOpenCodePage() {
         ) : (
           <ModelForm settings={query.data as Settings} base={base} />
         )}
+
+        <DiscoverLlmCard />
       </div>
     </main>
   );

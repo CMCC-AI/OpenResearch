@@ -17,8 +17,11 @@
 //! just points you at the PDF or full-text link.
 
 use crate::client::{
-    fetch_biorxiv, fetch_openalex_work, fetch_paper_github, fetch_paper_markdown, fetch_pubmed,
-    versionless_id, BiorxivDetail, OpenAlexWork, PubmedArticle,
+    fetch_biorxiv, fetch_core_work, fetch_crossref_work, fetch_dblp_paper, fetch_europepmc_paper,
+    fetch_huggingface_paper, fetch_openalex_work, fetch_paper_github, fetch_paper_markdown,
+    fetch_pubmed, fetch_semanticscholar_paper, fetch_unpaywall_work, versionless_id, BiorxivDetail,
+    CoreWork, CrossrefWork, DblpInfo, EuropePmcPaper, HfPaper, OpenAlexWork, PubmedArticle,
+    SemanticScholarPaperDetail, UnpaywallWork,
 };
 use crate::error::{anyhow, Result};
 use crate::LitSource;
@@ -31,6 +34,13 @@ pub async fn run(args: crate::PaperArgs) -> Result<()> {
         LitSource::Openalex => run_openalex(&args.id, args.full).await,
         LitSource::Biorxiv => run_biorxiv(&args.id, args.full).await,
         LitSource::Pubmed => run_pubmed(&args.id, args.full).await,
+        LitSource::Semanticscholar => run_semanticscholar(&args.id, args.full).await,
+        LitSource::Huggingface => run_huggingface(&args.id, args.full).await,
+        LitSource::Europepmc => run_europepmc(&args.id, args.full).await,
+        LitSource::Dblp => run_dblp(&args.id, args.full).await,
+        LitSource::Crossref => run_crossref(&args.id, args.full).await,
+        LitSource::Core => run_core(&args.id, args.full).await,
+        LitSource::Unpaywall => run_unpaywall(&args.id, args.full).await,
     }
 }
 
@@ -122,6 +132,93 @@ async fn run_pubmed(raw: &str, full: bool) -> Result<()> {
         }
         None => Err(anyhow!(
             "No PubMed record found for PMID {pmid}. Check the id, or search with `orx discover pubmed <query>`."
+        )),
+    }
+}
+
+async fn run_semanticscholar(raw: &str, full: bool) -> Result<()> {
+    match fetch_semanticscholar_paper(raw).await? {
+        Some(p) => {
+            print_semanticscholar(&p, full);
+            Ok(())
+        }
+        None => Err(anyhow!(
+            "No Semantic Scholar paper found for {raw:?}. Check the id/DOI/arXiv id, or search with `orx discover semanticscholar <query>`."
+        )),
+    }
+}
+
+async fn run_huggingface(raw: &str, full: bool) -> Result<()> {
+    let id = parse_paper_id(raw);
+    match fetch_huggingface_paper(&id).await? {
+        Some(p) => {
+            print_huggingface(&p, full);
+            Ok(())
+        }
+        None => Err(anyhow!(
+            "No Hugging Face paper found for {raw:?}. Check the arXiv id, or search with `orx discover huggingface <query>`."
+        )),
+    }
+}
+
+async fn run_europepmc(raw: &str, full: bool) -> Result<()> {
+    match fetch_europepmc_paper(raw).await? {
+        Some(p) => {
+            print_europepmc(&p, full);
+            Ok(())
+        }
+        None => Err(anyhow!(
+            "No Europe PMC record found for {raw:?}. Check the PMCID/PMID/DOI, or search with `orx discover europepmc <query>`."
+        )),
+    }
+}
+
+async fn run_dblp(raw: &str, full: bool) -> Result<()> {
+    match fetch_dblp_paper(raw).await? {
+        Some(p) => {
+            print_dblp(&p, full);
+            Ok(())
+        }
+        None => Err(anyhow!(
+            "No DBLP record found for {raw:?}. Check the title/DOI, or search with `orx discover dblp <query>`."
+        )),
+    }
+}
+
+async fn run_crossref(raw: &str, full: bool) -> Result<()> {
+    let doi = extract_doi(raw).unwrap_or_else(|| raw.trim().to_string());
+    match fetch_crossref_work(&doi).await? {
+        Some(w) => {
+            print_crossref(&w, full);
+            Ok(())
+        }
+        None => Err(anyhow!(
+            "No Crossref work found for {raw:?}. Check the DOI, or search with `orx discover crossref <query>`."
+        )),
+    }
+}
+
+async fn run_core(raw: &str, full: bool) -> Result<()> {
+    match fetch_core_work(raw).await? {
+        Some(w) => {
+            print_core(&w, full);
+            Ok(())
+        }
+        None => Err(anyhow!(
+            "No CORE work found for {raw:?}. Check the CORE id, or search with `orx discover core <query>`."
+        )),
+    }
+}
+
+async fn run_unpaywall(raw: &str, full: bool) -> Result<()> {
+    let doi = extract_doi(raw).unwrap_or_else(|| raw.trim().to_string());
+    match fetch_unpaywall_work(&doi).await? {
+        Some(w) => {
+            print_unpaywall(&w, full);
+            Ok(())
+        }
+        None => Err(anyhow!(
+            "No Unpaywall record found for {raw:?}. Pass a DOI (10.…), or search with `orx discover unpaywall <query>`."
         )),
     }
 }
@@ -239,6 +336,353 @@ fn print_pubmed(a: &PubmedArticle, full: bool) {
     }
 }
 
+fn print_semanticscholar(p: &SemanticScholarPaperDetail, full: bool) {
+    if !p.title.is_empty() {
+        println!("# {}", p.title);
+    }
+    let authors: Vec<String> = p
+        .authors
+        .iter()
+        .map(|a| a.name.clone())
+        .filter(|n| !n.is_empty())
+        .collect();
+    if !authors.is_empty() {
+        println!("{}", format_authors(&authors));
+    }
+    let mut meta = Vec::new();
+    if let Some(d) = p
+        .publication_date
+        .clone()
+        .or_else(|| p.year.map(|y| y.to_string()))
+    {
+        meta.push(d);
+    }
+    if let Some(c) = p.citation_count {
+        meta.push(format!("{c} citations"));
+    }
+    if !meta.is_empty() {
+        println!("{}", meta.join(" · "));
+    }
+    if let Some(url) = &p.url {
+        println!("Semantic Scholar: {url}");
+    } else if !p.paper_id.is_empty() {
+        println!(
+            "Semantic Scholar: https://www.semanticscholar.org/paper/{}",
+            p.paper_id
+        );
+    }
+    if let Some(doi) = p.doi() {
+        println!("DOI: https://doi.org/{doi}");
+    }
+    if let Some(arxiv) = p.arxiv_id() {
+        println!("arXiv: https://arxiv.org/abs/{arxiv}");
+    }
+    if let Some(pdf) = p
+        .open_access_pdf
+        .as_ref()
+        .map(|o| o.url.as_str())
+        .filter(|u| !u.is_empty())
+    {
+        println!("PDF: {pdf}");
+    }
+    if let Some(tldr) = p.tldr_text() {
+        println!();
+        println!("TL;DR: {tldr}");
+    }
+    println!();
+    match p
+        .abstract_text
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(abs) => println!("{abs}"),
+        None => println!("(No abstract available from Semantic Scholar.)"),
+    }
+    if full {
+        eprintln!("Semantic Scholar has metadata + abstract only — open the PDF/arXiv/DOI link above for full text.");
+    }
+}
+
+fn print_huggingface(p: &HfPaper, full: bool) {
+    if !p.title.is_empty() {
+        println!("# {}", p.title);
+    }
+    let authors: Vec<String> = p
+        .authors
+        .iter()
+        .map(|a| a.name.clone())
+        .filter(|n| !n.is_empty())
+        .collect();
+    if !authors.is_empty() {
+        println!("{}", format_authors(&authors));
+    }
+    let mut meta = Vec::new();
+    if let Some(date) = p
+        .published_at
+        .as_deref()
+        .and_then(|d| d.get(..10).or(Some(d)))
+    {
+        if !date.is_empty() {
+            meta.push(date.to_string());
+        }
+    }
+    if let Some(upvotes) = p.upvotes {
+        meta.push(format!("{upvotes} upvotes"));
+    }
+    if !meta.is_empty() {
+        println!("{}", meta.join(" · "));
+    }
+    if !p.id.is_empty() {
+        println!(
+            "HF Papers: https://huggingface.co/papers/{}",
+            versionless_id(&p.id)
+        );
+    }
+    if let Some(repo) = p
+        .github_repo
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+    {
+        let url = if repo.starts_with("http://") || repo.starts_with("https://") {
+            repo.to_string()
+        } else {
+            format!("https://github.com/{}", repo.trim_start_matches('/'))
+        };
+        println!("GitHub: {url}");
+    }
+    if let Some(tldr) = p
+        .ai_summary
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        println!();
+        println!("TL;DR: {tldr}");
+    }
+    println!();
+    if p.summary.trim().is_empty() {
+        println!("(No abstract available from Hugging Face Papers.)");
+    } else {
+        println!("{}", p.summary.trim());
+    }
+    if full {
+        eprintln!("HF Papers has metadata + abstract only — pass the arXiv id without `--source` for alphaXiv extracted text.");
+    }
+}
+
+fn print_europepmc(p: &EuropePmcPaper, full: bool) {
+    if let Some(t) = p.title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        println!("# {t}");
+    }
+    if let Some(authors) = p
+        .author_string
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        println!("{authors}");
+    }
+    let mut meta = Vec::new();
+    if let Some(d) = p
+        .first_publication_date
+        .as_deref()
+        .or(p.pub_year.as_deref())
+        .filter(|s| !s.trim().is_empty())
+    {
+        meta.push(d.to_string());
+    }
+    if let Some(j) = p.journal_title.as_deref().filter(|s| !s.trim().is_empty()) {
+        meta.push(j.to_string());
+    }
+    if let Some(c) = p.cited_by_count {
+        meta.push(format!("{c} citations"));
+    }
+    if !meta.is_empty() {
+        println!("{}", meta.join(" · "));
+    }
+    if let Some(pmcid) = p.pmcid.as_deref().filter(|s| !s.trim().is_empty()) {
+        println!("Europe PMC: https://europepmc.org/articles/{pmcid}");
+    }
+    if let Some(doi) = p.doi.as_deref().filter(|s| !s.trim().is_empty()) {
+        println!("DOI: https://doi.org/{doi}");
+    }
+    if let Some(oa) = p.oa_url() {
+        println!("Full text: {oa}");
+    }
+    println!();
+    match p
+        .abstract_text
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(abs) => println!("{abs}"),
+        None => println!("(No abstract available from Europe PMC.)"),
+    }
+    if full {
+        eprintln!("Europe PMC metadata + abstract — open the Full text link above for OA PDF/XML.");
+    }
+}
+
+fn print_dblp(p: &DblpInfo, full: bool) {
+    println!("# {}", p.title.trim().trim_end_matches('.'));
+    let authors = p.author_names();
+    if !authors.is_empty() {
+        println!("{}", format_authors(&authors));
+    }
+    let meta: Vec<String> = [p.year.clone(), p.venue_text(), p.pub_type.clone()]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.trim().is_empty())
+        .collect();
+    if !meta.is_empty() {
+        println!("{}", meta.join(" · "));
+    }
+    if let Some(url) = &p.url {
+        println!("DBLP: {url}");
+    }
+    if let Some(doi) = &p.doi {
+        println!("DOI: https://doi.org/{doi}");
+    }
+    if let Some(ee) = p.ee_url() {
+        println!("Edition: {ee}");
+    }
+    if full {
+        eprintln!("DBLP provides bibliographic metadata only — open the Edition/DOI link above for full text.");
+    }
+}
+
+fn print_crossref(w: &CrossrefWork, full: bool) {
+    let title = w.title_text();
+    if !title.is_empty() {
+        println!("# {title}");
+    }
+    let authors = w.author_names();
+    if !authors.is_empty() {
+        println!("{}", format_authors(&authors));
+    }
+    let mut meta = Vec::new();
+    if let Some(d) = w.publication_date() {
+        meta.push(d);
+    }
+    if let Some(c) = w.cited_by_count {
+        meta.push(format!("{c} citations"));
+    }
+    if !meta.is_empty() {
+        println!("{}", meta.join(" · "));
+    }
+    if !w.doi.is_empty() {
+        println!("DOI: https://doi.org/{}", w.doi);
+    }
+    if let Some(pdf) = w.pdf_url() {
+        println!("PDF: {pdf}");
+    }
+    println!();
+    match w
+        .abstract_text
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(abs) => println!("{abs}"),
+        None => println!("(No abstract available from Crossref.)"),
+    }
+    if full {
+        eprintln!(
+            "Crossref has metadata + abstract only — open the PDF/DOI link above for full text."
+        );
+    }
+}
+
+fn print_core(w: &CoreWork, full: bool) {
+    if let Some(t) = w.title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        println!("# {t}");
+    }
+    let authors = w.author_names();
+    if !authors.is_empty() {
+        println!("{}", format_authors(&authors));
+    }
+    let mut meta = Vec::new();
+    if let Some(d) = w
+        .published_date
+        .as_deref()
+        .and_then(|s| s.get(..10).or(Some(s)))
+        .map(str::to_string)
+        .or_else(|| w.year_published.map(|y| y.to_string()))
+    {
+        if !d.is_empty() {
+            meta.push(d);
+        }
+    }
+    if let Some(c) = w.citation_count {
+        meta.push(format!("{c} citations"));
+    }
+    if !meta.is_empty() {
+        println!("{}", meta.join(" · "));
+    }
+    let core_id = w.id_string();
+    if !core_id.is_empty() {
+        println!("CORE: https://core.ac.uk/works/{core_id}");
+    }
+    if let Some(doi) = w.doi.as_deref().filter(|s| !s.trim().is_empty()) {
+        println!("DOI: https://doi.org/{doi}");
+    }
+    if let Some(oa) = w.oa_url() {
+        println!("PDF: {oa}");
+    }
+    println!();
+    match w
+        .abstract_text
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(abs) => println!("{abs}"),
+        None => println!("(No abstract available from CORE.)"),
+    }
+    if full {
+        eprintln!("CORE has metadata + abstract — open the PDF link above for full text.");
+    }
+}
+
+fn print_unpaywall(w: &UnpaywallWork, full: bool) {
+    if let Some(t) = w.title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        println!("# {t}");
+    }
+    let authors = w.author_names();
+    if !authors.is_empty() {
+        println!("{}", format_authors(&authors));
+    }
+    let mut meta = Vec::new();
+    if let Some(d) = w
+        .published_date
+        .clone()
+        .or_else(|| w.year.map(|y| y.to_string()))
+    {
+        meta.push(d);
+    }
+    if let Some(j) = w.journal_name.as_deref().filter(|s| !s.trim().is_empty()) {
+        meta.push(j.to_string());
+    }
+    meta.push(if w.is_oa {
+        "Open Access".to_string()
+    } else {
+        "Closed".to_string()
+    });
+    println!("{}", meta.join(" · "));
+    if !w.doi.is_empty() {
+        println!("DOI: https://doi.org/{}", w.doi);
+    }
+    if let Some(oa) = w.oa_url() {
+        println!("OA Full text: {oa}");
+    }
+    if full {
+        eprintln!("Unpaywall resolves OA locations only — open the OA Full text link above for the paper.");
+    }
+}
+
 fn pubmed_url(pmid: &str) -> String {
     format!("https://pubmed.ncbi.nlm.nih.gov/{pmid}/")
 }
@@ -264,6 +708,24 @@ fn format_authors(names: &[String]) -> String {
 /// (arXiv ids and URLs), preserving prior behavior.
 fn detect_source(input: &str) -> LitSource {
     let lower = input.trim().to_ascii_lowercase();
+    if lower.contains("huggingface.co/papers") {
+        return LitSource::Huggingface;
+    }
+    if lower.contains("semanticscholar.org") {
+        return LitSource::Semanticscholar;
+    }
+    if lower.contains("europepmc.org") {
+        return LitSource::Europepmc;
+    }
+    if lower.contains("dblp.org") {
+        return LitSource::Dblp;
+    }
+    if lower.contains("core.ac.uk") {
+        return LitSource::Core;
+    }
+    if lower.contains("unpaywall.org") {
+        return LitSource::Unpaywall;
+    }
     if lower.contains("biorxiv.org") {
         return LitSource::Biorxiv;
     }

@@ -6,6 +6,7 @@ import { m } from "./paraglide/messages.js";
 import { getLocale } from "./paraglide/runtime.js";
 import { isCurrentScope, workspaceScope } from "./queries/client";
 import { removeProject } from "./queries/invalidation";
+import { projectRequest } from "./readOnlyApi";
 import { withoutResearchLocation, withoutResearchWorkspace, type GlobalWorkspace, type ProjectWorkspace } from "./workspaceState";
 import {
   get,
@@ -259,6 +260,17 @@ export interface LiteratureHit {
   publicationDate?: string | null;
   votes?: number;
   citations?: number;
+  doi?: string;
+  arxivId?: string;
+  tldr?: string;
+  githubRepo?: string;
+  oaUrl?: string;
+  authors?: string[];
+  venue?: string;
+  topics?: string[];
+  openalexId?: string;
+  references?: string[];
+  alsoIn?: LiteratureSource[];
 }
 
 export interface LiteratureDiscovery {
@@ -266,15 +278,376 @@ export interface LiteratureDiscovery {
   sourceErrors: { source: LiteratureSource; error: string }[];
 }
 
+export type DiscoveryScope = "all" | "ai" | "biomed" | "engineering";
+
+export interface DiscoverOptions {
+  scope?: DiscoveryScope;
+  nocache?: boolean;
+  limit?: number;
+}
+
 export const discoverPapers = (
   q: string,
   source: LiteratureSource | "all" = "all",
   signal?: AbortSignal,
-) =>
-  get<LiteratureDiscovery>(
-    `/api/papers/discover?${new URLSearchParams({ q, source, limit: "8" })}`,
+  options?: DiscoverOptions,
+) => {
+  const params = new URLSearchParams({
+    q,
+    source,
+    limit: String(options?.limit ?? 8),
+  });
+  if (options?.scope) params.set("scope", options.scope);
+  if (options?.nocache) params.set("nocache", "1");
+  return get<LiteratureDiscovery>(`/api/papers/discover?${params}`, signal);
+};
+
+export interface DiscoverStreamInitEvent {
+  query: string;
+  source: LiteratureSource | "all";
+  scope: DiscoveryScope;
+  sources: LiteratureSource[];
+  disabledSources: LiteratureSource[];
+}
+
+export interface DiscoverStreamSourceEvent {
+  source: LiteratureSource;
+  status: "ok" | "error";
+  count: number;
+  cached: boolean;
+  error?: string;
+  papers?: LiteratureHit[];
+}
+
+export interface DiscoverStreamEnrichmentEvent {
+  source: LiteratureSource;
+  status: "ok";
+  count: number;
+  papers: LiteratureHit[];
+}
+
+export interface DiscoverStreamHandlers {
+  q: string;
+  source?: LiteratureSource | "all";
+  scope?: DiscoveryScope;
+  limit?: number;
+  nocache?: boolean;
+  signal?: AbortSignal;
+  onInit?: (event: DiscoverStreamInitEvent) => void;
+  onSource?: (event: DiscoverStreamSourceEvent) => void;
+  onEnrichment?: (event: DiscoverStreamEnrichmentEvent) => void;
+  onDone?: (event: { total: number }) => void;
+}
+
+export async function streamDiscoverPapers({
+  q,
+  source = "all",
+  scope = "all",
+  limit = 8,
+  nocache = false,
+  signal,
+  onInit,
+  onSource,
+  onEnrichment,
+  onDone,
+}: DiscoverStreamHandlers): Promise<void> {
+  const params = new URLSearchParams({ q, source, scope, limit: String(limit) });
+  if (nocache) params.set("nocache", "1");
+  const response = await projectRequest(`/api/papers/discover/stream?${params}`, {
     signal,
-  );
+    headers: { accept: "text/event-stream" },
+  });
+  if (!response.ok || !response.body) {
+    const fallback = await json<{ error?: string }>(response).catch(() => null);
+    throw new Error(fallback?.error || `HTTP ${response.status}`);
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  const dispatchBlock = (block: string) => {
+    let eventName = "message";
+    const dataLines: string[] = [];
+    for (const line of block.split("\n")) {
+      if (!line || line.startsWith(":")) continue;
+      if (line.startsWith("event:")) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith("data:")) {
+        dataLines.push(line.slice(5).trimStart());
+      }
+    }
+    if (dataLines.length === 0) return;
+    const parsed = JSON.parse(dataLines.join("\n"));
+    if (eventName === "init") onInit?.(parsed as DiscoverStreamInitEvent);
+    else if (eventName === "source") onSource?.(parsed as DiscoverStreamSourceEvent);
+    else if (eventName === "enrichment") onEnrichment?.(parsed as DiscoverStreamEnrichmentEvent);
+    else if (eventName === "done") onDone?.(parsed as { total: number });
+  };
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (value) {
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+      let boundary = buffer.indexOf("\n\n");
+      while (boundary !== -1) {
+        const block = buffer.slice(0, boundary).trim();
+        buffer = buffer.slice(boundary + 2);
+        if (block) dispatchBlock(block);
+        boundary = buffer.indexOf("\n\n");
+      }
+    }
+    if (done) {
+      const rest = buffer.trim();
+      if (rest) dispatchBlock(rest);
+      break;
+    }
+  }
+}
+
+export interface GraphNode {
+  key: string;
+  paperIndex?: number;
+  source: LiteratureSource;
+  id: string;
+  title: string;
+  year?: string;
+  citations?: number;
+  votes?: number;
+  clusterId: string;
+  clusterLabel: string;
+  kind: "topic" | "paper" | "anchor" | "artifact" | "author";
+  hasCode: boolean;
+  hasOa: boolean;
+  artifactType?: "repo" | "benchmark" | "method";
+  count?: number;
+  url?: string;
+  authors?: string[];
+  venue?: string;
+  oaUrl?: string;
+  githubRepo?: string;
+  tldr?: string;
+  abstractText?: string;
+}
+
+export interface GraphEdge {
+  id: string;
+  source: string;
+  target: string;
+  kind:
+    | "belongs_to"
+    | "cites"
+    | "co_cited"
+    | "shared_author"
+    | "shared_topic"
+    | "implements"
+    | "evaluates_on"
+    | "authored"
+    | "improves"
+    | "compares"
+    | "extends"
+    | "contrasts";
+  weight: number;
+  label?: string;
+}
+
+export interface TopicCluster {
+  id: string;
+  label: string;
+  count: number;
+  representativeKeys: string[];
+}
+
+export interface BriefHighlight {
+  paperIndex: number;
+  title: string;
+  citations?: number;
+  year?: string;
+}
+
+export interface DeterministicBrief {
+  totalPapers: number;
+  openSourceCount: number;
+  openAccessCount: number;
+  anchorCount: number;
+  topCited?: BriefHighlight;
+  newest?: BriefHighlight;
+  clusters: TopicCluster[];
+}
+
+export interface PaperGraph {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  clusters: TopicCluster[];
+}
+
+export interface BuildGraphResponse {
+  graph: PaperGraph;
+  summary: DeterministicBrief;
+}
+
+export const buildPaperGraph = (papers: LiteratureHit[], query?: string, signal?: AbortSignal) =>
+  post<BuildGraphResponse>("/api/papers/graph", { papers, query, resolveAnchors: true }, false, false, signal);
+
+export interface EnrichGraphResponse {
+  configured: boolean;
+  model?: string;
+  message?: string;
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+}
+
+export const enrichPaperGraph = (query: string, papers: LiteratureHit[], signal?: AbortSignal) =>
+  post<EnrichGraphResponse>("/api/papers/graph/enrich", { query, papers }, false, false, signal);
+
+export interface SnowballResponse {
+  workId: string | null;
+  citations: LiteratureHit[];
+  references: LiteratureHit[];
+  related: LiteratureHit[];
+}
+
+export const fetchPaperSnowball = (
+  params: { id?: string; doi?: string; arxivId?: string; title?: string; limit?: number },
+  signal?: AbortSignal,
+) => {
+  const qs = new URLSearchParams();
+  if (params.id) qs.set("id", params.id);
+  if (params.doi) qs.set("doi", params.doi);
+  if (params.arxivId) qs.set("arxivId", params.arxivId);
+  if (params.title) qs.set("title", params.title);
+  if (params.limit) qs.set("limit", String(params.limit));
+  return get<SnowballResponse>(`/api/papers/snowball?${qs}`, signal);
+};
+
+export interface BriefMetaEvent {
+  configured: boolean;
+  origin?: string;
+  provider?: string;
+  model?: string;
+  summary: DeterministicBrief;
+  citedPapers: { index: number; source: LiteratureSource; id: string; title: string }[];
+}
+
+export async function streamDiscoverBrief({
+  query,
+  papers,
+  signal,
+  onMeta,
+  onDelta,
+  onDone,
+}: {
+  query: string;
+  papers: LiteratureHit[];
+  signal?: AbortSignal;
+  onMeta?: (meta: BriefMetaEvent) => void;
+  onDelta?: (text: string) => void;
+  onDone?: (mode: string) => void;
+}): Promise<void> {
+  const response = await projectRequest("/api/papers/discover/brief", {
+    method: "POST",
+    signal,
+    headers: { "content-type": "application/json", accept: "text/event-stream" },
+    body: JSON.stringify({ query, papers }),
+  });
+  if (!response.ok || !response.body) {
+    const fallback = await json<{ error?: string }>(response).catch(() => null);
+    throw new Error(fallback?.error || `HTTP ${response.status}`);
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  const dispatchBlock = (block: string) => {
+    let eventName = "message";
+    const dataLines: string[] = [];
+    for (const line of block.split("\n")) {
+      if (!line || line.startsWith(":")) continue;
+      if (line.startsWith("event:")) eventName = line.slice(6).trim();
+      else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
+    }
+    if (dataLines.length === 0) return;
+    const parsed = JSON.parse(dataLines.join("\n"));
+    if (eventName === "meta") onMeta?.(parsed as BriefMetaEvent);
+    else if (eventName === "delta" && typeof parsed.text === "string") onDelta?.(parsed.text);
+    else if (eventName === "done") onDone?.(String(parsed.mode || "done"));
+  };
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (value) {
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+      let boundary = buffer.indexOf("\n\n");
+      while (boundary !== -1) {
+        const block = buffer.slice(0, boundary).trim();
+        buffer = buffer.slice(boundary + 2);
+        if (block) dispatchBlock(block);
+        boundary = buffer.indexOf("\n\n");
+      }
+    }
+    if (done) {
+      const rest = buffer.trim();
+      if (rest) dispatchBlock(rest);
+      break;
+    }
+  }
+}
+
+export interface QuickSummaryResponse {
+  configured: boolean;
+  zhTldr?: string;
+  zhAbstract?: string;
+  tags?: string[];
+  message?: string;
+}
+
+export const fetchPaperQuickSummary = (
+  body: { title: string; abstractText: string; tldr?: string },
+  signal?: AbortSignal,
+) => post<QuickSummaryResponse>("/api/papers/quick-summary", body, false, false, signal);
+
+export interface DiscoverLlmSettings {
+  dedicated: {
+    configured: boolean;
+    baseUrl: string;
+    model: string;
+    hasApiKey: boolean;
+    maskedApiKey?: string | null;
+  };
+  effective: {
+    configured: boolean;
+    origin: "dedicated" | "opencode" | "local-models" | "env" | null;
+    provider: string | null;
+    baseUrl: string | null;
+    model: string | null;
+  };
+}
+
+export interface DiscoverLlmTestResult {
+  ok: boolean;
+  message: string;
+  durationMs: number;
+  model: string;
+  baseUrl: string;
+}
+
+export const getDiscoverLlmSettings = (signal?: AbortSignal) =>
+  get<DiscoverLlmSettings>("/api/settings/discover-llm", signal);
+
+export const saveDiscoverLlmSettings = (body: {
+  baseUrl: string;
+  model: string;
+  apiKey?: string;
+  clearApiKey?: boolean;
+  clearAll?: boolean;
+}) => post<DiscoverLlmSettings>("/api/settings/discover-llm", body);
+
+export const testDiscoverLlmSettings = (body?: {
+  baseUrl?: string;
+  model?: string;
+  apiKey?: string;
+}) => post<DiscoverLlmTestResult>("/api/settings/discover-llm/test", body ?? {});
 
 export interface DeepLiteratureStatus {
   connected: boolean;
@@ -456,6 +829,13 @@ export interface LitSourcesSettings {
   openalex: boolean;
   biorxiv: boolean;
   pubmed: boolean;
+  semanticscholar: boolean;
+  huggingface: boolean;
+  europepmc: boolean;
+  dblp: boolean;
+  crossref: boolean;
+  core: boolean;
+  unpaywall: boolean;
 }
 
 export const getLitSources = (signal?: AbortSignal) =>

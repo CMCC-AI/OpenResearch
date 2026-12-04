@@ -8,8 +8,15 @@
 
 import alphaxivSvg from "../assets/lit-sources/alphaxiv.svg";
 import biorxivSvg from "../assets/lit-sources/biorxiv.svg";
+import coreSvg from "../assets/lit-sources/core.svg";
+import crossrefSvg from "../assets/lit-sources/crossref.svg";
+import dblpSvg from "../assets/lit-sources/dblp.svg";
+import europepmcSvg from "../assets/lit-sources/europepmc.svg";
+import huggingfaceSvg from "../assets/lit-sources/huggingface.svg";
 import openalexSvg from "../assets/lit-sources/openalex.svg";
 import pubmedSvg from "../assets/lit-sources/pubmed.svg";
+import semanticscholarSvg from "../assets/lit-sources/semanticscholar.svg";
+import unpaywallSvg from "../assets/lit-sources/unpaywall.svg";
 import type { LitSource } from "../orxCommand";
 export { parseOrxLit, type LitSource, type OrxLitCall } from "../orxCommand";
 
@@ -18,6 +25,13 @@ export const LIT_SOURCE_NAME: Record<LitSource, string> = {
   openalex: "OpenAlex",
   biorxiv: "bioRxiv",
   pubmed: "PubMed",
+  semanticscholar: "Semantic Scholar",
+  huggingface: "HF Papers",
+  europepmc: "Europe PMC",
+  dblp: "DBLP",
+  crossref: "Crossref",
+  core: "CORE",
+  unpaywall: "Unpaywall",
 };
 
 const LIT_SOURCE_SVG: Record<LitSource, string> = {
@@ -25,6 +39,13 @@ const LIT_SOURCE_SVG: Record<LitSource, string> = {
   openalex: openalexSvg,
   biorxiv: biorxivSvg,
   pubmed: pubmedSvg,
+  semanticscholar: semanticscholarSvg,
+  huggingface: huggingfaceSvg,
+  europepmc: europepmcSvg,
+  dblp: dblpSvg,
+  crossref: crossrefSvg,
+  core: coreSvg,
+  unpaywall: unpaywallSvg,
 };
 
 /** `decorative` when the source name is already shown as adjacent text (Settings
@@ -70,6 +91,44 @@ export function paperUrl(source: LitSource, id: string): string {
     const last = s.split(/[?#]/)[0].split("/").pop() || s;
     const arxivId = last.replace(/\.(pdf|md)$/i, "");
     return `https://www.alphaxiv.org/abs/${encodeURIComponent(arxivId)}`;
+  }
+  if (source === "huggingface") {
+    const last = s.split(/[?#]/)[0].split("/").pop() || s;
+    const arxivId = last.replace(/v\d+$/i, "");
+    return `https://huggingface.co/papers/${encodeURIComponent(arxivId)}`;
+  }
+  if (source === "semanticscholar") {
+    const doi = doiFrom(s);
+    if (doi) return `https://doi.org/${doi}`;
+    if (/^\d{4}\.\d{4,5}(v\d+)?$/i.test(s)) {
+      return `https://arxiv.org/abs/${encodeURIComponent(s.replace(/v\d+$/i, ""))}`;
+    }
+    return `https://www.semanticscholar.org/paper/${encodeURIComponent(s)}`;
+  }
+  if (source === "europepmc") {
+    const doi = doiFrom(s);
+    if (/^PMC\d+$/i.test(s)) return `https://europepmc.org/articles/${encodeURIComponent(s.toUpperCase())}`;
+    if (doi) return `https://doi.org/${doi}`;
+    if (/^\d{1,9}$/.test(s)) return `https://europepmc.org/article/MED/${s}`;
+    return `https://europepmc.org/search?query=${encodeURIComponent(s)}`;
+  }
+  if (source === "dblp") {
+    if (/^https?:\/\//i.test(s)) return s;
+    const doi = doiFrom(s);
+    if (doi) return `https://doi.org/${doi}`;
+    return `https://dblp.org/search?q=${encodeURIComponent(s)}`;
+  }
+  if (source === "core") {
+    const doi = doiFrom(s);
+    if (doi) return `https://doi.org/${doi}`;
+    if (/^\d{4}\.\d{4,5}(v\d+)?$/i.test(s)) {
+      return `https://arxiv.org/abs/${encodeURIComponent(s.replace(/v\d+$/i, ""))}`;
+    }
+    return `https://core.ac.uk/works/${encodeURIComponent(s)}`;
+  }
+  if (source === "crossref" || source === "unpaywall") {
+    const doi = doiFrom(s);
+    if (doi) return `https://doi.org/${doi}`;
   }
   if (source === "pubmed") {
     const path = s.split(/[?#]/)[0];

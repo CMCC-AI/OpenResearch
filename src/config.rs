@@ -94,6 +94,104 @@ pub fn openalex_api_key() -> Option<String> {
         .filter(|v| !v.trim().is_empty())
 }
 
+/// Base URL for Semantic Scholar Graph API v1. Override with `SEMANTIC_SCHOLAR_API_URL`.
+pub fn semanticscholar_api_url() -> String {
+    std::env::var("SEMANTIC_SCHOLAR_API_URL")
+        .unwrap_or_else(|_| "https://api.semanticscholar.org/graph/v1".to_string())
+        .trim_end_matches('/')
+        .to_string()
+}
+
+/// Optional Semantic Scholar API key (`x-api-key`) for dedicated rate limits.
+pub fn semanticscholar_api_key() -> Option<String> {
+    std::env::var("SEMANTIC_SCHOLAR_API_KEY")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .map(|v| v.trim().to_string())
+}
+
+/// Base URL for Hugging Face Papers API. Override with `HUGGINGFACE_API_URL`.
+pub fn huggingface_api_url() -> String {
+    std::env::var("HUGGINGFACE_API_URL")
+        .unwrap_or_else(|_| "https://huggingface.co".to_string())
+        .trim_end_matches('/')
+        .to_string()
+}
+
+/// Optional Hugging Face token (`HF_TOKEN`) for higher rate limits.
+pub fn huggingface_token() -> Option<String> {
+    std::env::var("HF_TOKEN")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .map(|v| v.trim().to_string())
+}
+
+/// Base URL for Europe PMC REST API. Override with `EUROPEPMC_API_URL`.
+pub fn europepmc_api_url() -> String {
+    std::env::var("EUROPEPMC_API_URL")
+        .unwrap_or_else(|_| "https://www.ebi.ac.uk/europepmc/webservices/rest".to_string())
+        .trim_end_matches('/')
+        .to_string()
+}
+
+/// Base URL for DBLP search API. Override with `DBLP_API_URL`.
+pub fn dblp_api_url() -> String {
+    std::env::var("DBLP_API_URL")
+        .unwrap_or_else(|_| "https://dblp.org".to_string())
+        .trim_end_matches('/')
+        .to_string()
+}
+
+/// Base URL for Crossref REST API. Override with `CROSSREF_API_URL`.
+pub fn crossref_api_url() -> String {
+    std::env::var("CROSSREF_API_URL")
+        .unwrap_or_else(|_| "https://api.crossref.org".to_string())
+        .trim_end_matches('/')
+        .to_string()
+}
+
+/// Optional `mailto` sent to Crossref polite pool (`CROSSREF_MAILTO`, falling back to `OPENALEX_MAILTO`).
+pub fn crossref_mailto() -> Option<String> {
+    std::env::var("CROSSREF_MAILTO")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .map(|v| v.trim().to_string())
+        .or_else(openalex_mailto)
+}
+
+/// Base URL for CORE v3 API. Override with `CORE_API_URL`.
+pub fn core_api_url() -> String {
+    std::env::var("CORE_API_URL")
+        .unwrap_or_else(|_| "https://api.core.ac.uk/v3".to_string())
+        .trim_end_matches('/')
+        .to_string()
+}
+
+/// Optional CORE API key (`Authorization: Bearer <key>`).
+pub fn core_api_key() -> Option<String> {
+    std::env::var("CORE_API_KEY")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .map(|v| v.trim().to_string())
+}
+
+/// Base URL for Unpaywall v2 API. Override with `UNPAYWALL_API_URL`.
+pub fn unpaywall_api_url() -> String {
+    std::env::var("UNPAYWALL_API_URL")
+        .unwrap_or_else(|_| "https://api.unpaywall.org/v2".to_string())
+        .trim_end_matches('/')
+        .to_string()
+}
+
+/// Contact email required by Unpaywall (`UNPAYWALL_EMAIL`, falling back to `NCBI_EMAIL`).
+pub fn unpaywall_email() -> String {
+    std::env::var("UNPAYWALL_EMAIL")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .map(|v| v.trim().to_string())
+        .unwrap_or_else(ncbi_email)
+}
+
 /// Stored credentials: the API base URL and the bearer token.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Credentials {

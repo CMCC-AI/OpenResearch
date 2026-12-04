@@ -762,6 +762,13 @@ function computeToolActivity(part: ChatPart): ToolActivity {
             openalex: m.activity_searched_openalex(),
             biorxiv: m.activity_searched_biorxiv(),
             pubmed: m.activity_searched_pubmed(),
+            semanticscholar: m.activity_searched_semanticscholar(),
+            huggingface: m.activity_searched_huggingface(),
+            europepmc: m.activity_searched_europepmc(),
+            dblp: m.activity_searched_dblp(),
+            crossref: m.activity_searched_crossref(),
+            core: m.activity_searched_core(),
+            unpaywall: m.activity_searched_unpaywall(),
           }[litCall.strategy]
           : null;
         const label = litCall.kind === "discover"

@@ -64,6 +64,7 @@ mod mcp;
 mod message_delta;
 mod onboarding;
 mod overleaf;
+mod paper_intel;
 mod papers;
 mod projects;
 mod runs;
@@ -730,6 +731,24 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
         .route("/api/projects/{id}/runs", get(runs::list_project_runs))
         .route("/api/papers/search", get(papers::search_papers_api))
         .route("/api/papers/discover", get(papers::discover_papers_api))
+        .route(
+            "/api/papers/discover/stream",
+            get(papers::discover_papers_stream_api),
+        )
+        .route("/api/papers/graph", post(paper_intel::build_graph_api))
+        .route(
+            "/api/papers/graph/enrich",
+            post(paper_intel::enrich_graph_api),
+        )
+        .route("/api/papers/snowball", get(paper_intel::snowball_api))
+        .route(
+            "/api/papers/discover/brief",
+            post(paper_intel::discover_brief_stream_api),
+        )
+        .route(
+            "/api/papers/quick-summary",
+            post(paper_intel::quick_summary_api),
+        )
         .route("/api/papers/resolve", get(papers::resolve_paper_api))
         .route(
             "/api/deep-literature/status",
@@ -970,6 +989,14 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
         .route(
             "/api/settings/lit-sources",
             get(settings::lit_sources_settings).post(settings::set_lit_sources_settings),
+        )
+        .route(
+            "/api/settings/discover-llm",
+            get(paper_intel::discover_llm_settings).post(paper_intel::set_discover_llm_settings),
+        )
+        .route(
+            "/api/settings/discover-llm/test",
+            post(paper_intel::test_discover_llm_settings),
         )
         .route("/api/harnesses", get(harnesses::list_harnesses))
         .route(
