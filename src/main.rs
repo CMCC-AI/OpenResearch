@@ -90,6 +90,8 @@ enum Command {
     Research(commands::research::ResearchArgs),
     /// Read uploaded research materials in any work mode.
     Materials(commands::materials::MaterialsArgs),
+    /// Delegate visual inspection of an image file to an available vision model.
+    Vision(commands::vision::VisionArgs),
     /// Observe local storage and review operator-only archive reclamation.
     Storage(commands::storage::StorageArgs),
 
@@ -1310,6 +1312,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Agent(_) => "agent",
         Command::Research(_) => "research",
         Command::Materials(_) => "materials",
+        Command::Vision(_) => "vision",
         Command::Storage(_) => "storage",
         Command::Runs(_) => "runs",
         Command::Metrics(_) => "metrics",
@@ -1365,6 +1368,7 @@ async fn dispatch(command: Command) -> error::Result<()> {
         Command::Agent(args) => commands::agent::run(args).await,
         Command::Research(args) => commands::research::run(args).await,
         Command::Materials(args) => commands::materials::run(args).await,
+        Command::Vision(args) => commands::vision::run(args).await,
         Command::Storage(args) => commands::storage::run(args).await,
         Command::Runs(args) => commands::runs::run(args).await,
         Command::Metrics(args) => commands::metrics::run(args).await,

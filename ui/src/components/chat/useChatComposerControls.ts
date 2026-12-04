@@ -246,7 +246,13 @@ export function useChatComposerControls({
 
   const reasoning = reasoningFor(activeHarness, composerSelection?.model);
   const selectedModel = activeHarness?.models.find((model) => model.id === composerSelection?.model);
-  const noImageInputError = selectedModel?.imageInput === false
+  const visionFallbackModel = selectedModel?.imageInput === false
+    ? (activeHarness?.models.find((model) => {
+        const provider = selectedModel.id.includes("/") ? selectedModel.id.split("/")[0] : null;
+        return model.imageInput === true && (!provider || model.id.startsWith(`${provider}/`));
+      }) ?? activeHarness?.models.find((model) => model.imageInput === true))
+    : undefined;
+  const noImageInputError = selectedModel?.imageInput === false && !visionFallbackModel
     ? m.chat_model_no_image_input({ model: ltr(harnessModelLabel(selectedModel)) })
     : null;
   const imageInputBlocked =

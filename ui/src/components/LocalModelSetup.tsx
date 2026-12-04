@@ -26,6 +26,7 @@ type ProviderDraft = {
   models: string[];
   model: string | null;
   contextWindow: string;
+  imageInput: boolean;
   error: string | null;
 };
 
@@ -45,9 +46,9 @@ export function LocalModelSetup({ installed, onConnected, dialogOnly = false, on
   const [drafts, setDrafts] = useState<Record<string, ProviderDraft>>({});
   const draft = drafts[server.id] ?? {
     baseUrl: server.url, apiKey: "", models: [], model: null,
-    contextWindow: "32768", error: null,
+    contextWindow: "32768", imageInput: false, error: null,
   };
-  const { baseUrl, models, model, contextWindow, error } = draft;
+  const { baseUrl, models, model, contextWindow, imageInput, error } = draft;
   const apiKey = server.id === "ollama" ? "" : draft.apiKey;
   const updateDraft = (changes: Partial<ProviderDraft>) => {
     setDrafts((current) => ({ ...current, [server.id]: { ...(current[server.id] ?? draft), ...changes } }));
@@ -78,7 +79,7 @@ export function LocalModelSetup({ installed, onConnected, dialogOnly = false, on
     if (!model) return;
     updateDraft({ error: null });
     try {
-      const result = await save.mutateAsync({ name: server.label, baseUrl: baseUrl.trim(), apiKey, model, contextWindow: context });
+      const result = await save.mutateAsync({ name: server.label, baseUrl: baseUrl.trim(), apiKey, model, contextWindow: context, imageInput });
       close();
       onConnected?.(result.model);
     } catch (e) { updateDraft({ error: e instanceof Error ? e.message : String(e) }); }
@@ -148,6 +149,10 @@ export function LocalModelSetup({ installed, onConnected, dialogOnly = false, on
                 <Input type="number" min={4096} step={1024} value={contextWindow} disabled={busy} onChange={(e) => { updateDraft({ contextWindow: e.target.value }); }} />
               </label>
               <p className="text-sm text-subtext">{m.local_models_context_hint()}</p>
+              <label className="flex items-center gap-2 text-sm text-text cursor-pointer select-none">
+                <input type="checkbox" checked={imageInput} disabled={busy} onChange={(e) => { updateDraft({ imageInput: e.target.checked }); }} className="size-4 accent-primary rounded border-border" />
+                <span>支持图片输入（多模态识图）</span>
+              </label>
 
             </>}
             {error && <p className="text-sm text-accent-red" role="alert">{error}</p>}

@@ -56,3 +56,4 @@ pub mod up;
 pub mod up_remote;
 pub mod update;
 pub mod version;
+pub mod vision;

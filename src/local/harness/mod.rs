@@ -410,6 +410,15 @@ pub trait Harness: Send + Sync {
         self.one_shot(request).await
     }
 
+    /// Inspect an image file on a throwaway read-only session using a
+    /// vision-capable model.
+    async fn inspect_image(&self, _request: ImageInspect<'_>) -> Result<String> {
+        Err(anyhow!(
+            "{} does not support delegated image inspection",
+            self.name()
+        ))
+    }
+
     /// Whether `one_shot` runs on `OneShot::model`; callers caching by model
     /// should not vary the key for a harness that ignores it.
     fn one_shot_honours_model(&self) -> bool {
@@ -610,6 +619,15 @@ pub struct OneShot<'a> {
     pub timeout: Duration,
 }
 
+/// Request for [`Harness::inspect_image`].
+#[derive(Debug, Clone, Copy)]
+pub struct ImageInspect<'a> {
+    pub image_path: &'a std::path::Path,
+    pub prompt: &'a str,
+    pub model: &'a str,
+    pub timeout: Duration,
+}
+
 /// A one-shot progress callback: receives the text accumulated so far.
 pub type OneShotTextFn = Arc<dyn Fn(&str) + Send + Sync>;
 
@@ -705,10 +723,102 @@ pub fn chat_harness(id: &str) -> Option<Box<dyn Harness>> {
 static MODEL_TIERS: std::sync::OnceLock<std::sync::Mutex<HarnessTiers>> =
     std::sync::OnceLock::new();
 
+/// 最近一次完整引擎探测记下的「引擎 → 有序模型列表 (id, image_input)」。
+static MODEL_IMAGE_CAPS: std::sync::OnceLock<
+    std::sync::Mutex<HashMap<String, Vec<(String, Option<bool>)>>>,
+> = std::sync::OnceLock::new();
+
 /// 一个模型的推理档位，由低到高，`default` 领头。
 type ReasoningTiers = Vec<String>;
 /// 引擎 → 模型 → 推理档位。
 type HarnessTiers = HashMap<String, HashMap<String, ReasoningTiers>>;
+
+fn remember_model_capabilities(info: &HarnessInfo) {
+    if info.catalog_pending || info.models.is_empty() {
+        return;
+    }
+    let caps: Vec<(String, Option<bool>)> = info
+        .models
+        .iter()
+        .map(|model| (model.id.clone(), model.image_input))
+        .collect();
+    let cache = MODEL_IMAGE_CAPS.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(info.id.to_string(), caps);
+}
+
+fn select_vision_model(
+    models: &[(String, Option<bool>)],
+    preferred: Option<&str>,
+) -> Option<String> {
+    if let Some(pref) = preferred {
+        if models
+            .iter()
+            .any(|(id, image_input)| id == pref && *image_input == Some(true))
+        {
+            return Some(pref.to_string());
+        }
+        if let Some((provider, _)) = pref.split_once('/') {
+            let prefix = format!("{provider}/");
+            if let Some((id, _)) = models
+                .iter()
+                .find(|(id, image_input)| *image_input == Some(true) && id.starts_with(&prefix))
+            {
+                return Some(id.clone());
+            }
+        }
+    }
+    models
+        .iter()
+        .find(|(_, image_input)| *image_input == Some(true))
+        .map(|(id, _)| id.clone())
+}
+
+pub fn cached_model_supports_image_input(harness: &str, model: &str) -> Option<bool> {
+    MODEL_IMAGE_CAPS
+        .get()
+        .and_then(|cache| cache.lock().ok())
+        .and_then(|cache| {
+            cache
+                .get(harness)?
+                .iter()
+                .find(|(id, _)| id == model)
+                .and_then(|(_, cap)| *cap)
+        })
+}
+
+pub fn cached_resolve_vision_model(harness: &str, preferred: Option<&str>) -> Option<String> {
+    MODEL_IMAGE_CAPS
+        .get()
+        .and_then(|cache| cache.lock().ok())
+        .and_then(|cache| select_vision_model(cache.get(harness)?, preferred))
+}
+
+async fn ensure_model_capabilities_probed(harness: &str) {
+    let known = MODEL_IMAGE_CAPS
+        .get()
+        .and_then(|cache| cache.lock().ok())
+        .is_some_and(|cache| cache.contains_key(harness));
+    if !known {
+        detect_harness(harness).await;
+    }
+}
+
+pub async fn model_supports_image_input_probed(harness: &str, model: &str) -> Option<bool> {
+    ensure_model_capabilities_probed(harness).await;
+    cached_model_supports_image_input(harness, model)
+}
+
+pub async fn resolve_vision_model_probed(harness: &str, preferred: Option<&str>) -> Option<String> {
+    ensure_model_capabilities_probed(harness).await;
+    cached_resolve_vision_model(harness, preferred)
+}
+
+pub async fn has_vision_model_probed(harness: &str) -> bool {
+    resolve_vision_model_probed(harness, None).await.is_some()
+}
 
 fn remember_model_tiers(info: &HarnessInfo) {
     let tiers: HashMap<String, ReasoningTiers> = info
@@ -831,6 +941,7 @@ async fn detect_one(harness: &dyn Harness, snapshot: bool) -> Option<HarnessInfo
         }
         info.options = harness.options();
         remember_model_tiers(&info);
+        remember_model_capabilities(&info);
         // The trait is the ceiling: a `detect` narrows it for an installation
         // whose run path can't steer. A steering harness whose `detect` forgets
         // to set it reports false and silently queues every send.
@@ -1355,5 +1466,28 @@ mod tests {
                 "{kind}: {message} must not pause the study"
             );
         }
+    }
+
+    #[test]
+    fn select_vision_model_prefers_same_provider_then_any_vision_model() {
+        let models = vec![
+            ("openai/o3-mini".to_string(), Some(false)),
+            ("anthropic/claude-sonnet-4".to_string(), Some(true)),
+            ("openai/gpt-4o".to_string(), Some(true)),
+        ];
+        assert_eq!(
+            select_vision_model(&models, Some("openai/o3-mini")).as_deref(),
+            Some("openai/gpt-4o")
+        );
+        assert_eq!(
+            select_vision_model(&models, Some("deepseek/deepseek-r1")).as_deref(),
+            Some("anthropic/claude-sonnet-4")
+        );
+        assert_eq!(
+            select_vision_model(&models, Some("anthropic/claude-sonnet-4")).as_deref(),
+            Some("anthropic/claude-sonnet-4")
+        );
+        let text_only = vec![("deepseek/deepseek-r1".to_string(), Some(false))];
+        assert!(select_vision_model(&text_only, Some("deepseek/deepseek-r1")).is_none());
     }
 }

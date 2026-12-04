@@ -1054,6 +1054,33 @@ impl ChatHost {
             }
         };
         let mut guard = guard;
+        // Persistent vision migration: when the turn carries images (or
+        // needs-vision materials) and the active model does not support image
+        // input, automatically switch the session to an available vision model
+        // before persisting TurnOverrides.
+        if images.has_image_inputs(&session.project_id) {
+            let active_model = if overrides.clear_model {
+                None
+            } else {
+                overrides.model.as_deref().or(session.model.as_deref())
+            };
+            if let Some(model) = active_model.filter(|m| !m.trim().is_empty()) {
+                if crate::local::harness::model_supports_image_input_probed(&session.harness, model)
+                    .await
+                    == Some(false)
+                {
+                    if let Some(vision_model) = crate::local::harness::resolve_vision_model_probed(
+                        &session.harness,
+                        Some(model),
+                    )
+                    .await
+                    {
+                        overrides.model = Some(vision_model);
+                        overrides.clear_model = false;
+                    }
+                }
+            }
+        }
         guard.store = Some(Box::new(store));
         let settings_host = self.clone();
         let settings_session_id = session_id.to_string();

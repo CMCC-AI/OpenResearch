@@ -735,6 +735,28 @@ impl TurnAttachments {
             Self::Replayed(saved) => Ok(saved),
         }
     }
+
+    fn has_image_inputs(&self, project: &str) -> bool {
+        let package_has_images = |id: &str| -> bool {
+            crate::local::materials::get(id, project)
+                .map(|pkg| {
+                    pkg.files
+                        .iter()
+                        .any(|f| f.format == "image" || f.status == "needs-vision")
+                })
+                .unwrap_or(false)
+        };
+        match self {
+            Self::Uploaded(images) => images.iter().any(|img| {
+                img.media_type.starts_with("image/")
+                    || img.material_id.as_deref().is_some_and(package_has_images)
+            }),
+            Self::Replayed(saved) => saved.iter().any(|att| {
+                (!att.is_pdf && att.material_id.is_none())
+                    || att.material_id.as_deref().is_some_and(package_has_images)
+            }),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

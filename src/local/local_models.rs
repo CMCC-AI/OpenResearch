@@ -19,6 +19,8 @@ pub struct Connection {
     #[serde(default)]
     pub api_key: String,
     pub models: BTreeMap<String, usize>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub image_inputs: BTreeMap<String, bool>,
 }
 
 #[derive(Deserialize)]
@@ -37,6 +39,8 @@ pub struct Connect {
     pub probe: Probe,
     pub model: String,
     pub context_window: usize,
+    #[serde(default)]
+    pub image_input: Option<bool>,
 }
 
 fn path() -> PathBuf {
@@ -56,7 +60,8 @@ pub fn list() -> Result<Value> {
         .into_iter()
         .map(|(id, c)| json!({
             "id": id, "name": c.name, "baseUrl": c.base_url,
-            "models": c.models, "hasApiKey": !c.api_key.is_empty()
+            "models": c.models, "imageInputs": c.image_inputs,
+            "hasApiKey": !c.api_key.is_empty()
         }))
         .collect::<Vec<_>>()))
 }
@@ -152,12 +157,18 @@ pub async fn connect(req: Connect) -> Result<String> {
         base_url: base,
         api_key: req.probe.api_key.clone(),
         models: BTreeMap::new(),
+        image_inputs: BTreeMap::new(),
     });
     connection.name = req.name;
     connection.api_key = req.probe.api_key;
     connection
         .models
         .insert(req.model.clone(), req.context_window);
+    if let Some(image_input) = req.image_input {
+        connection
+            .image_inputs
+            .insert(req.model.clone(), image_input);
+    }
     save(&connections)?;
     Ok(format!("{id}/{}", req.model))
 }
@@ -295,13 +306,22 @@ pub(crate) fn merge_config(
             .models
             .iter()
             .map(|(model, context)| {
-                (
-                    model.clone(),
-                    json!({
-                        "name": format!("{} · {} (local)", model, c.name),
-                        "limit": {"context": context, "output": 4096}
-                    }),
-                )
+                let mut entry = json!({
+                    "name": format!("{} · {} (local)", model, c.name),
+                    "limit": {"context": context, "output": 4096}
+                });
+                if let Some(&supports_image) = c.image_inputs.get(model) {
+                    let input = if supports_image {
+                        json!(["text", "image"])
+                    } else {
+                        json!(["text"])
+                    };
+                    entry["modalities"] = json!({
+                        "input": input,
+                        "output": ["text"]
+                    });
+                }
+                (model.clone(), entry)
             })
             .collect();
         providers.insert(
@@ -429,6 +449,7 @@ mod tests {
                 base_url: base.clone(),
                 api_key: String::new(),
                 models: BTreeMap::from([("mlx-community/qwen".into(), 32768)]),
+                image_inputs: BTreeMap::from([("mlx-community/qwen".into(), true)]),
             },
         )]);
         let mut config = json!({"provider":{"anthropic":{"options":{"apiKey":"unchanged"}}},"model":"anthropic/claude","small_model":"anthropic/haiku","permission":{"bash":"ask"}});
@@ -449,6 +470,11 @@ mod tests {
             config["provider"]["orx-local-test"]["models"]["mlx-community/qwen"]["limit"]
                 ["context"],
             32768
+        );
+        assert_eq!(
+            config["provider"]["orx-local-test"]["models"]["mlx-community/qwen"]["modalities"]
+                ["input"],
+            json!(["text", "image"])
         );
         server.abort();
         let _ = server.await;

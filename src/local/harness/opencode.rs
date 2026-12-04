@@ -33,8 +33,8 @@ use super::options::{
     HarnessOptions, OptionChoice, PermissionMode, PlanActivation, REASONING_DEFAULT_ID,
 };
 use super::{
-    CompactCtx, CompactOutcome, Harness, OneShot, OneShotSink, ResumeAction, TurnFailure,
-    TurnOutcome, TurnResult, ORX_MAX_ATTEMPTS,
+    CompactCtx, CompactOutcome, Harness, ImageInspect, OneShot, OneShotSink, ResumeAction,
+    TurnFailure, TurnOutcome, TurnResult, ORX_MAX_ATTEMPTS,
 };
 use crate::error::{anyhow, Result};
 use crate::local::chat::{
@@ -199,6 +199,18 @@ impl Harness for OpenCode {
     /// verified way to carry one, so `one_shot` keeps the model default.
     fn one_shot_honours_reasoning(&self) -> bool {
         true
+    }
+
+    async fn inspect_image(&self, request: ImageInspect<'_>) -> Result<String> {
+        let binary = crate::local::opencode::resolve_binary().await?;
+        v2::inspect_image(
+            binary,
+            request.model,
+            request.image_path,
+            request.prompt,
+            request.timeout,
+        )
+        .await
     }
 
     async fn detect(&self) -> Option<HarnessInfo> {

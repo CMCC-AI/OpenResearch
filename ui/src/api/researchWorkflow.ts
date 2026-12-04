@@ -7,11 +7,12 @@ export interface LocalModelConnection {
   baseUrl: string;
   hasApiKey: boolean;
   models: Record<string, number>;
+  imageInputs?: Record<string, boolean>;
 }
 export const getLocalModels = (signal?: AbortSignal) => get<LocalModelConnection[]>("/api/local-models", signal);
 export const discoverLocalModels = (request: { baseUrl: string; apiKey: string }) =>
   post<{ models: string[] }>("/api/local-models/discover", request);
-export const connectLocalModel = (request: { name: string; baseUrl: string; apiKey: string; model: string; contextWindow: number }) =>
+export const connectLocalModel = (request: { name: string; baseUrl: string; apiKey: string; model: string; contextWindow: number; imageInput?: boolean }) =>
   post<{ model: string }>("/api/local-models", request);
 export const checkLocalModel = (id: string) =>
   post<{ models: string[] }>(`/api/local-models/${encodeURIComponent(id)}/check`, {});
