@@ -298,10 +298,10 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
           {onBack && <Button variant="ghost" disabled={busy} onClick={() => void back()}><ArrowLeft size={15} />返回工作流库</Button>}
           {/* 入口只属于编排页，排在资源标签页之前；切到其他标签页时不占位。 */}
           {tab === "workflow" && <AiWorkflowPrompt disabled={!hydrated} onGenerate={startGeneration} />}
+          <Button variant="ghost" active={tab === "workflow"} aria-pressed={tab === "workflow"} onClick={() => setTab("workflow")}><Workflow size={15} />工作流</Button>
           <Button variant="ghost" active={tab === "agents"} aria-pressed={tab === "agents"} onClick={() => setTab("agents")}><Users size={15} />Agents <span className="text-xs text-subtext">{agents.length}</span></Button>
           <Button variant="ghost" active={tab === "skills"} aria-pressed={tab === "skills"} onClick={() => setTab("skills")}><Blocks size={15} />Skills <span className="text-xs text-subtext">{skills.length}</span></Button>
           <Button variant="ghost" active={tab === "tools"} aria-pressed={tab === "tools"} onClick={() => setTab("tools")}><Plug size={15} />MCP <span className="text-xs text-subtext">{tools.length}</span></Button>
-          <Button variant="ghost" active={tab === "workflow"} aria-pressed={tab === "workflow"} onClick={() => setTab("workflow")}><Workflow size={15} />工作流</Button>
         </div>
         {tab === "workflow" && <>
           {!nameSlot && nameInput}

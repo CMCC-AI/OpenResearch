@@ -259,12 +259,12 @@ test("a failed generation reports the reason without touching the canvas", () =>
 
 test("the AI prompt sits before the resource tabs and only on the canvas page", () => {
   const { render } = harness().openEditor(null);
-  // 入口紧跟「返回工作流库」，排在资源标签页之前。
-  assert.deepEqual(headerLabels(render).slice(0, 6), ["返回工作流库", "AI 排流程", "Agents", "Skills", "MCP", "工作流"]);
-  // 切到资源标签页后入口不占位，页头只剩返回和标签页。
+  // 入口紧跟「返回工作流库」，画布标签页在入口之后、资源标签页之前。
+  assert.deepEqual(headerLabels(render).slice(0, 6), ["返回工作流库", "AI 排流程", "工作流", "Agents", "Skills", "MCP"]);
+  // 切到资源标签页后入口不占位，页头只剩返回、画布和资源标签页。
   render().find(node => node.type === "Button" && JSON.stringify(node.props.children).includes("Agents")).props.onClick();
   assert.equal(promptOf(render), undefined);
-  assert.deepEqual(headerLabels(render), ["返回工作流库", "Agents", "Skills", "MCP", "工作流"]);
+  assert.deepEqual(headerLabels(render), ["返回工作流库", "工作流", "Agents", "Skills", "MCP"]);
 });
 
 // ---- Agents 标签沿用专家团图标；打开已保存流程时的迁移 ----
