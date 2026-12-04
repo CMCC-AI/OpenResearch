@@ -16,7 +16,7 @@ import {
 import type { Project } from "../api";
 import { Md } from "../components/Md";
 import { fileToBase64 } from "../components/SkillsTab";
-import { Badge, Button, ButtonLink, Input, showAlert, Spinner } from "../components/ui";
+import { Button, ButtonLink, Input, showAlert, Spinner } from "../components/ui";
 import { stageComposerDraft } from "../composerStash";
 import { getWorkspaceGeneration, workspaceKey } from "../queries/client";
 import { skillConversationRequest, stageComposerHandoff } from "./conversation";
@@ -121,7 +121,7 @@ export function SkillsLibrary({ skills, agents, projects, projectId, sessionId =
       await onChanged();
       setMode("browse");
       setSelectedName(saved.name);
-      showAlert("技能已上传。默认不随会话生效：绑定到项目或专家后才会自动携带；对话里输入 /技能名 也可以直接使用。", "success");
+      showAlert("技能已上传。默认不生效，绑定项目或专家后才可用；对话里输入 /技能名 也可以直接使用。", "success");
     } catch (error) {
       showAlert(errorMessage(error), "error");
     } finally {
@@ -130,7 +130,7 @@ export function SkillsLibrary({ skills, agents, projects, projectId, sessionId =
   }
 
   async function remove(skill: WorkflowLibrarySkill) {
-    if (!window.confirm(`删除技能“${skill.name}”？绑定了它的项目和专家将不再携带该技能。`)) return;
+    if (!window.confirm(`删除技能“${skill.name}”？绑定了它的项目和专家将不再能用它。`)) return;
     setBusy(true);
     try {
       await deleteUserSkill(skill.name);
@@ -365,7 +365,7 @@ export function SkillsLibrary({ skills, agents, projects, projectId, sessionId =
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
               <h2 className="m-0 text-lg font-normal">技能库</h2>
-              <p className="mb-0 mt-1 text-sm leading-relaxed text-subtext">内置技能随产品发布；我的技能默认不生效，绑定项目或专家后自动带上，也可以在对话里用 /技能名 调用。{canOpenConversation ? "不知道怎么写，可以点「在对话中创建」让 AI 起草。" : "也可以回对话让 AI 帮你创建。"}</p>
+              <p className="mb-0 mt-1 text-sm leading-relaxed text-subtext">内置技能随产品发布；我的技能默认不生效，绑定项目或专家后才可用，也可以在对话里用 /技能名 调用。{canOpenConversation ? "不知道怎么写，可以点「在对话中创建」让 AI 起草。" : "也可以回对话让 AI 帮你创建。"}</p>
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2">
               <Button variant="primary" className="rounded-full border-text bg-text text-background [&:hover:not(:disabled)]:border-text [&:hover:not(:disabled)]:bg-text/90" disabled={busy} onClick={() => inputRef.current?.click()}>{busy ? <Spinner /> : <Upload size={15} />}上传</Button>
@@ -418,18 +418,17 @@ export function SkillScopeSection({ skill, projects, busy, scopeSummary, boundAg
     <p className="m-0 leading-relaxed text-text">{scopeSummary}</p>
     {skill.legacyGlobal && !skill.origin && <div><Button size="small" variant="ghost" disabled={busy} onClick={onDemote}>改为按需绑定</Button></div>}
     <div className="mt-1 flex flex-col gap-0.5">
-      <p className="m-0 text-xs text-subtext">在哪些项目自动携带</p>
+      <p className="m-0 text-xs text-subtext">在哪些项目生效</p>
       {projects.length === 0 ? <p className="m-0 text-xs text-subtext">还没有研究项目。</p> : projects.map((project) => {
         const bound = (skill.boundProjects ?? []).includes(project.id);
         return <label key={project.id} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm text-text hover:bg-surface">
           <input type="checkbox" className="accent-primary" checked={bound} disabled={busy} onChange={() => onToggleProject(project.id, bound)} />
           <span className="min-w-0 flex-1 truncate">{project.name}</span>
-          {bound && <Badge size="small">自动携带</Badge>}
         </label>;
       })}
     </div>
     <div className="mt-2 flex flex-col gap-1">
-      <p className="m-0 text-xs text-subtext">哪些专家自动携带</p>
+      <p className="m-0 text-xs text-subtext">哪些专家会用到</p>
       {boundAgentNames.length === 0 ? <p className="m-0 text-xs text-subtext">还没有专家挂载这个技能；在 Agents 页编辑自定义专家时勾选。</p> : <ul className="m-0 flex list-disc flex-col gap-1 ps-8 leading-relaxed text-text">{boundAgentNames.map((name) => <li key={name}>{name}</li>)}</ul>}
     </div>
   </section>;

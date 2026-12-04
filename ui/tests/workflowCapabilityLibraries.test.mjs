@@ -152,7 +152,7 @@ test("SkillsLibrary shows the effective scope with project checkboxes and bound 
   // 生效范围区块：legacy 有“改为按需绑定”入口并点出挂载的专家；新技能给项目勾选。
   const legacyScope = renderToStaticMarkup(React.createElement(SkillScopeSection, {
     skill: skills[0], projects, busy: false,
-    scopeSummary: "历史上传，保留全局生效：所有会话自动携带。",
+    scopeSummary: "历史上传，保留全局生效：所有会话都能用。",
     boundAgentNames: ["量化分析师"],
     onToggleProject: () => {}, onDemote: () => {},
   }));
@@ -162,11 +162,11 @@ test("SkillsLibrary shows the effective scope with project checkboxes and bound 
   assert.match(legacyScope, /量化分析师/);
   const freshScope = renderToStaticMarkup(React.createElement(SkillScopeSection, {
     skill: skills[1], projects, busy: false,
-    scopeSummary: "未绑定：不随任何会话自动携带；对话里输入 /技能名 仍可直接使用。",
+    scopeSummary: "未绑定：不在任何会话里生效；对话里输入 /技能名 仍可直接使用。",
     boundAgentNames: [],
     onToggleProject: () => {}, onDemote: () => {},
   }));
-  assert.match(freshScope, /在哪些项目自动携带/);
+  assert.match(freshScope, /在哪些项目生效/);
   assert.match(freshScope, /还没有专家挂载这个技能/);
 });
 

@@ -99,17 +99,17 @@ export function skillUsage(
 export function skillScopeSummary(name: string, usage: SkillUsage): string {
   switch (usage.kind) {
     case "builtin":
-      return "内置技能随产品发布，所有会话都会带上。";
+      return "内置技能随产品发布，所有会话都能用。";
     case "legacy":
-      return "历史上传，保留全局生效：所有会话都会自动带上它。";
+      return "历史上传，保留全局生效：所有会话都能用。";
     case "bound": {
       const parts = [
         usage.projects > 0 ? `${usage.projects} 个项目` : null,
         usage.agents > 0 ? `${usage.agents} 个专家` : null,
       ].filter((part): part is string => part !== null);
-      return `已绑定 ${parts.join("、")}：这些会话会自动带上它。`;
+      return `已绑定 ${parts.join("、")}：这些会话里能用。`;
     }
     default:
-      return `未绑定：不随任何会话自动携带；在对话里输入 /${name} 仍可直接使用。`;
+      return `未绑定：不在任何会话里生效；在对话里输入 /${name} 仍可直接使用。`;
   }
 }
