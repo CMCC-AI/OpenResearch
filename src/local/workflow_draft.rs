@@ -510,7 +510,10 @@ fn parse_draft(raw: &str, agents: &[Pick]) -> Result<(String, Vec<TaskSpec>)> {
     // 补边会成环的按既有破环策略丢弃，该文件的绑定随之跳过。
     for (index, owners) in read_owners.iter().enumerate() {
         for &owner in owners {
-            if owner == index || reaches(&downstream, owner, index) || reaches(&downstream, index, owner) {
+            if owner == index
+                || reaches(&downstream, owner, index)
+                || reaches(&downstream, index, owner)
+            {
                 continue;
             }
             downstream[owner].insert(index);

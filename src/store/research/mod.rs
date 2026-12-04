@@ -89,7 +89,7 @@ pub struct RouteSpec {
     /// "verdict" 读取上游结论文件；"failure" 在任一直接前置执行失败时成立；
     /// "agent" 由流程管控智能体判断。
     pub on: String,
-    /// verdict 谓词的来源产物路径（须为直接前置任务的产物，其旁存在 .verdict.json）。
+    /// verdict 谓词的来源产物路径（须为上游任务的产物，其旁存在 .verdict.json）。
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub source: String,
     /// verdict 谓词的成立值："pass" 或 "blocked"。
@@ -540,7 +540,15 @@ impl Study {
         }
         Ok(())
     }
+    /// G1（研究范围）与 G4（成果交付）是逻辑节点：登记即开跑、验收即交付，不再人工确认。
+    /// 决策记录仍保留（批准人标记为 system-auto）作审计轨迹；提案模式的交付门是 G3，不在此列。
+    pub fn gate_is_logical(gate: &str) -> bool {
+        matches!(gate, "G1" | "G4")
+    }
     pub fn require_gate(&self, gate: &str, scope: &str) -> Result<()> {
+        if Self::gate_is_logical(gate) {
+            return Ok(());
+        }
         let version = self.plan()?.version;
         let hash = digest(scope.as_bytes());
         if !self.decisions.iter().any(|d| {
@@ -574,19 +582,37 @@ impl Study {
         }) {
             return Ok(());
         }
+        let logical = Self::gate_is_logical(gate);
         self.decisions.push(HumanDecision {
             id: uuid::Uuid::new_v4().to_string(),
             gate: gate.into(),
             scope,
             scope_hash: hash,
             version,
-            status: "pending".into(),
+            status: if logical { "approved" } else { "pending" }.into(),
             reason: None,
-            approver: None,
+            approver: if logical {
+                Some("system-auto".into())
+            } else {
+                None
+            },
             requested_at: now_ms(),
-            decided_at: None,
+            decided_at: if logical { Some(now_ms()) } else { None },
         });
         Ok(())
+    }
+    /// 旧数据里可能还留着待确认的 G1/G4：逻辑节点不再等待人工，统一补记为系统批准。
+    pub fn auto_approve_logical_gates(&mut self) -> bool {
+        let mut changed = false;
+        for d in &mut self.decisions {
+            if d.status == "pending" && Self::gate_is_logical(&d.gate) {
+                d.status = "approved".into();
+                d.approver = Some("system-auto".into());
+                d.decided_at = Some(now_ms());
+                changed = true;
+            }
+        }
+        changed
     }
     pub fn supersede_gate(&mut self, gate: &str) -> Result<()> {
         let version = self.plan()?.version;
@@ -641,7 +667,6 @@ impl Study {
                 task.agent.as_ref().map(|agent| {
                     serde_json::json!({
                         "role": task.spec.role,
-                        "version": agent.version,
                         "promptSha256": digest(agent.prompt.as_bytes()),
                     })
                 })

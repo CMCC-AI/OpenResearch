@@ -56,12 +56,12 @@ function PaperRow({ paper, webUrl, ssoLogin }: { paper: DeepLiteraturePaper; web
     <article className="group flex flex-col gap-2 px-5 py-4 transition-colors hover:bg-surface/50">
       <div className="flex flex-wrap items-center gap-1.5">
         {paper.hasBlog && (
-          <span className="rounded-md bg-primary-subtle px-2 py-0.5 text-[11px] font-medium text-primary">
+          <span className="rounded-md bg-primary-subtle px-2 py-0.5 text-xs font-medium text-primary">
             深度解读
           </span>
         )}
         {paper.categories.slice(0, 3).map((category) => (
-          <span key={category} className="rounded-md bg-surface px-2 py-0.5 text-[11px] text-subtext">
+          <span key={category} className="rounded-md bg-surface px-2 py-0.5 text-xs text-subtext">
             {category}
           </span>
         ))}

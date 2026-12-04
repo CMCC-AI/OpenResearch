@@ -10,6 +10,29 @@ pub fn validate_plan(input: &PlanInput, mode: &str) -> Result<()> {
     })
 }
 
+/// 任务的全部上游（依赖的传递闭包）。输入产物与分流条件来源只要求是上游任务的产物，
+/// 不再要求直接前置：连线只表达执行顺序，读谁的产物由节点上的 inputs 声明。
+/// 闭包迭代对成环数据同样终止，可在循环校验之前使用。
+fn ancestor_ids<'a>(tasks: &'a [TaskSpec], id: &str) -> HashSet<&'a str> {
+    let mut ancestors: HashSet<&str> = tasks
+        .iter()
+        .find(|task| task.id == id)
+        .map(|task| task.depends_on.iter().map(String::as_str).collect())
+        .unwrap_or_default();
+    loop {
+        let before = ancestors.len();
+        for candidate in tasks {
+            if ancestors.contains(candidate.id.as_str()) {
+                ancestors.extend(candidate.depends_on.iter().map(String::as_str));
+            }
+        }
+        if ancestors.len() == before {
+            break;
+        }
+    }
+    ancestors
+}
+
 pub(crate) fn validate_plan_with_roles(
     input: &PlanInput,
     mode: &str,
@@ -92,14 +115,18 @@ pub(crate) fn validate_plan_with_roles(
         if task.inputs.iter().collect::<HashSet<_>>().len() != task.inputs.len() {
             return Err(anyhow!("任务 {} 的输入存在重复路径", task.id));
         }
-        let dep_outputs = task
-            .depends_on
+        let upstream = ancestor_ids(&input.tasks, &task.id);
+        let upstream_outputs = upstream
             .iter()
-            .flat_map(|dep| outputs_by_id[dep.as_str()].iter())
+            .flat_map(|dep| outputs_by_id[*dep].iter())
             .collect::<HashSet<_>>();
-        if let Some(missing) = task.inputs.iter().find(|path| !dep_outputs.contains(path)) {
+        if let Some(missing) = task
+            .inputs
+            .iter()
+            .find(|path| !upstream_outputs.contains(path))
+        {
             return Err(anyhow!(
-                "任务 {} 的输入必须来自直接前置任务的产物: {missing}",
+                "任务 {} 的输入必须来自上游任务的产物: {missing}",
                 task.id
             ));
         }
@@ -135,6 +162,34 @@ pub(crate) fn validate_plan_with_roles(
         }
         if before == visited.len() {
             return Err(anyhow!("任务依赖存在循环"));
+        }
+    }
+    // 传递冗余的依赖线只会把画布画乱：前置已经经由其他前置可达时，直接连线是多余的。
+    // 两种例外：「任一完成即继续」的汇合任务靠直接连线提前放行，语义不同；
+    // 分流节点的出线是选项声明，不参与化简。
+    let kind_of: HashMap<&str, &str> = input
+        .tasks
+        .iter()
+        .map(|task| (task.id.as_str(), task.kind.as_str()))
+        .collect();
+    for task in &input.tasks {
+        if task.wait_for == "any" {
+            continue;
+        }
+        for dep in &task.depends_on {
+            if kind_of.get(dep.as_str()) == Some(&ROUTE_KIND) {
+                continue;
+            }
+            let redundant = task.depends_on.iter().any(|other| {
+                other != dep && ancestor_ids(&input.tasks, other).contains(dep.as_str())
+            });
+            if redundant {
+                return Err(anyhow!(
+                    "任务 {} 重复依赖 {}：它已经经由其他前置在该任务上游，这条连线可以删掉",
+                    task.id,
+                    dep
+                ));
+            }
         }
     }
     for task in &input.tasks {
@@ -356,9 +411,9 @@ pub fn validate_route_rules(tasks: &[TaskSpec]) -> Result<()> {
                                     route.source
                                 ));
                             };
-                            if !task.depends_on.contains(&owner.id) {
+                            if !ancestor_ids(tasks, &task.id).contains(owner.id.as_str()) {
                                 return Err(anyhow!(
-                                    "分流节点 {} 的条件来源必须来自直接前置任务的产物",
+                                    "分流节点 {} 的条件来源必须来自上游任务的产物",
                                     task.id
                                 ));
                             }

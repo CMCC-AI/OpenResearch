@@ -104,7 +104,7 @@ export function AdminLayout() {
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
                 <span className="truncate text-sm font-medium text-text">{user.name}</span>
-                <span className="inline-flex shrink-0 items-center rounded-full bg-surface px-1.5 py-px text-[11px] text-subtext">管理员</span>
+                <span className="inline-flex shrink-0 items-center rounded-full bg-surface px-1.5 py-px text-xs text-subtext">管理员</span>
               </div>
               <span className="block truncate text-xs text-subtext">{user.email}</span>
             </div>
