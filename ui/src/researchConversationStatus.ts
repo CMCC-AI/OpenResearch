@@ -1,4 +1,4 @@
-import { currentDecisions, researchDeliveryConfirmed, type ResearchStudy } from "./research.ts";
+import { currentDecisions, isLogicalGate, researchDeliveryConfirmed, type ResearchStudy } from "./research.ts";
 
 export type ResearchConversationStatus = {
   kind: "working" | "experts" | "confirmation" | "attention" | "complete" | "paused" | "idle";
@@ -27,7 +27,7 @@ export function researchConversationStatus(study: ResearchStudy, {
   const activeRuns = runs.filter((run) => !["done", "failed", "cancelled"].includes(run.status));
   const activeTasks = tasks.filter((task) => task.state === "running"
     || Boolean(task.sessionId && task.sessionId !== study.sessionId && busySessions.has(task.sessionId)));
-  const pending = decisions.filter((decision) => decision.status === "pending");
+  const pending = decisions.filter((decision) => decision.status === "pending" && !isLogicalGate(decision.gate));
   if (pending.length || waitingForInput) return {
     kind: "confirmation",
     label: `${pending.length ? `待你确认 · ${pending.length} 项` : "等你回复"}${activeTasks.length ? ` · ${activeTasks.length} 项专家任务处理中` : ""}`,
@@ -48,14 +48,14 @@ export function researchConversationStatus(study: ResearchStudy, {
   }
   const awaitingHuman = tasks.find((task) => task.state === "awaiting");
   if (awaitingHuman) {
-    return { kind: "confirmation", label: `等你完成一项 · 在研究清单提交${activeTasks.length ? ` · ${activeTasks.length} 项专家任务处理中` : ""}` };
+    return { kind: "confirmation", label: `等你完成一项 · 填写后自动继续${activeTasks.length ? ` · ${activeTasks.length} 项专家任务处理中` : ""}` };
   }
   if (tasks.length && tasks.every((task) => task.state === "completed" || task.state === "skipped")) {
-    if (study.evidenceReviewRequired) return { kind: "attention", label: "结论已修改 · 等待重新审查与交付确认" };
+    if (study.evidenceReviewRequired) return { kind: "attention", label: "结论已修改 · 等待重新审查" };
     if (tasks.some(task => task.verdict?.status === "blocked")) return { kind: "attention", label: "专家结论有问题 · 等待处理" };
     return researchDeliveryConfirmed(study)
-      ? { kind: "complete", label: `本轮研究已完成 · 查看成果${study.deliveryNotice ? " · 工作文件有改动" : ""}` }
-      : { kind: "attention", label: study.deliveryError ? `交付确认受阻 · ${study.deliveryError}` : "本轮任务已验收 · 交付确认尚未生成" };
+      ? { kind: "complete", label: "本轮研究已完成" }
+      : { kind: "attention", label: study.deliveryError ? `交付受阻 · ${study.deliveryError}` : "本轮任务已验收 · 正在生成交付" };
   }
   return { kind: "idle", label: tasks.length ? "研究流程未完成 · 等待下一步处理" : "研究已就绪 · 等待明确计划" };
 }

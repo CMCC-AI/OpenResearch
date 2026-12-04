@@ -35,6 +35,51 @@ export function activePath<T extends TreeNode>(
   return path.reverse();
 }
 
+/** 另一个会话插进本时间线的发言；`at` 是毫秒时间戳，决定它落在哪两条消息之间。 */
+export interface TranscriptGuest {
+  id: string;
+  at: number;
+}
+
+export type TranscriptRow<T extends TreeNode, G extends TranscriptGuest> =
+  | { kind: "message"; id: string; message: T }
+  | { kind: "guest"; id: string; guest: G };
+
+/** 没有可信时间的条目排在最后：本地消息按客户端时钟打点，专家会话按服务端时钟。 */
+const UNSORTED_AT = Number.MAX_SAFE_INTEGER;
+
+/** Merge guest speech into a transcript by time. Messages keep their order among
+ * themselves; a guest tied with a message lands after it, so the reply that
+ * dispatched an expert stays above that expert. Local ids and guests without a
+ * usable time sort last. */
+export function interleaveTranscriptRows<T extends TreeNode & { createdAt?: number }, G extends TranscriptGuest>(
+  messages: T[],
+  guests: G[],
+  isLocal: (id: string) => boolean,
+): TranscriptRow<T, G>[] {
+  // 没有来宾发言时保持纯映射：流式输出每次增量都会重算，不必多排一次序。
+  if (!guests.length) {
+    return messages.map((message) => ({ kind: "message" as const, id: message.id, message }));
+  }
+  const entries: { at: number; rank: number; order: number; row: TranscriptRow<T, G> }[] = [
+    ...messages.map((message, order) => ({
+      at: isLocal(message.id) ? UNSORTED_AT : message.createdAt ?? UNSORTED_AT,
+      rank: 0,
+      order,
+      row: { kind: "message" as const, id: message.id, message },
+    })),
+    ...guests.map((guest, order) => ({
+      at: typeof guest.at === "number" && Number.isFinite(guest.at) ? guest.at : UNSORTED_AT,
+      rank: 1,
+      order,
+      row: { kind: "guest" as const, id: guest.id, guest },
+    })),
+  ];
+  return entries
+    .sort((a, b) => a.at - b.at || a.rank - b.rank || a.order - b.order)
+    .map((entry) => entry.row);
+}
+
 /** Same role throughout, so a pager never steps onto the other side of a turn. */
 function turnForks<T extends TreeNode>(
   message: T,

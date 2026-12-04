@@ -593,8 +593,9 @@ impl Store {
         Ok((file.into_file()?, snapshot))
     }
 
-    /// 读取已确认交付归档中的单个产物；成果页与下载都从封存 ZIP 取字节，
-    /// 工作区后续改动不会改变已确认版本看到的内容。
+    /// 读取已确认交付归档中的单个产物；字节来自封存 ZIP，不读工作区。
+    /// 界面不再提供封存下载，此方法只留给测试回读校验封存完整性。
+    #[cfg(test)]
     pub fn read_delivery_member(&self, id: &str, path: &str) -> Result<Vec<u8>> {
         if !safe_relative(path) {
             return Err(anyhow!("产物路径无效"));

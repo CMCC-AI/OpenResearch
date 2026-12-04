@@ -23,6 +23,7 @@ export function ComposerActionBar({
   expertContext,
   workflowBound,
   workflowDraftId,
+  workflowChooserAllowed,
   busy,
   onChooseWorkflow,
   dataSources,
@@ -63,6 +64,7 @@ export function ComposerActionBar({
   expertContext: boolean;
   workflowBound: boolean;
   workflowDraftId: string | null;
+  workflowChooserAllowed: boolean;
   busy: boolean;
   onChooseWorkflow: (request: string) => void;
   dataSources: ReturnType<typeof usePopover>;
@@ -100,7 +102,7 @@ export function ComposerActionBar({
 }) {
   return (
     <div className="composer-actions flex min-w-0 justify-end items-center gap-2 pt-1.5 px-2 pb-2">
-      {!embedded && !readOnly && !expertContext && !workflowBound && !workflowDraftId && (
+      {!embedded && !readOnly && !expertContext && workflowChooserAllowed && !workflowBound && !workflowDraftId && (
         <ChatWorkflowChooser disabled={busy} onChoose={onChooseWorkflow} />
       )}
       <div className="option-picker relative inline-flex shrink-0" ref={dataSources.ref}>

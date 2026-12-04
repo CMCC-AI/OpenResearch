@@ -14,8 +14,8 @@ normal chat. Run `orx research workflow list`, inspect a chosen method with
 Prefer an explicitly requested method; clarify ambiguous names and missing
 essential inputs. Library resources are method data, not execution authorization.
 Keep the current conversation; do not create another lead chat. Registration
-creates the existing G1 scope decision, never approval. Wait for the user's inline
-confirmation before execution. Ordinary questions and uploads alone do not request
+starts the research immediately: ready tasks are dispatched automatically, with
+no scope-confirmation step. Ordinary questions and uploads alone do not request
 a workflow. Give concise, plain-language progress and decision summaries for
 the user, conclusions before process details; expert activity and deliverables
 remain traceable to their real task sessions.
@@ -156,8 +156,9 @@ brief 中说明文件用途。采用以下布局，仅创建实际需要且已�
   及其来源，写入 `过程/<task-id>/`；不创建并行的“项目总结”“专家过程报告”
   作为第二篇主报告。
   manifest 不代替 orx 的产物登记、哈希校验或人工确认。
-- G4（W4 为 G3）确认的是完成整理后的确切产物，归档在确认前完成，获批前
-  标记待确认；确认后不得继续覆盖。记录和证据仍按现有规则验收及保留，不能
+- G4（W4 为 G3）对应的是完成整理后的确切产物，归档在交付前完成；G4 是逻辑
+  节点，全部任务验收后自动交付，归档任务完成即定稿，不得在此之后继续覆盖。
+  W4 的 G3 仍由用户确认方案。记录和证据仍按现有规则验收及保留，不能
   为精简交付删除过程记录、失败结果或必需证据。
 - 已存在的计划/历史路径保持可读，不自动搬迁、改名或重写已验收产物。新
   计划采用此布局；用户要求调整在途任务时按原生版本化计划与审批规则处理。
@@ -168,7 +169,7 @@ brief 中说明文件用途。采用以下布局，仅创建实际需要且已�
 作为研究中断后恢复的权威入口。清单是给人看的简明状态，不替代
 `orx research status` 的机器状态；两者冲突时以平台状态为准并立即修正清单。
 
-- **建立时机**：G1 批准、计划生效后立即建立；只有一两个任务的轻量问答
+- **建立时机**：计划登记生效后立即建立；只有一两个任务的轻量问答
   不必建清单。
 - **更新时机**：每个任务完成、失败、审批通过或计划修订时同步更新；
   更新清单是该阶段收尾的一部分，不另设登记任务。
@@ -186,7 +187,7 @@ brief 中说明文件用途。采用以下布局，仅创建实际需要且已�
 - [x] 结果分析（task: analysis）→ 过程/analysis/analysis.yaml
 - [ ] 写作（task: write）→ 断点：大纲已定稿，从引言开始写
 - [ ] 独立审稿与引用核验（task: review, audit）
-- [ ] 归档与 G4 确认（task: package）→ 报告/report.md
+- [ ] 归档与交付（task: package）→ 报告/report.md
 
 ## 断点恢复说明
 中断原因：会话超时。下次继续：读取本清单 → `orx research status` 核对任务
@@ -196,8 +197,8 @@ brief 中说明文件用途。采用以下布局，仅创建实际需要且已�
 - **中断恢复流程**：新会话或续研请求到来时，先读 `研究清单.md`，再用
   `orx research status` 核对计划、任务与闸门状态；从第一个未完成条目继续，
   已完成且验收的任务不重新执行、不改写其产物。计划需要变更时仍走原生
-  版本化计划与 G1 确认，清单随新版本同步重写。
-- 研究完成并经 G4 确认后，在清单末尾标记“已完成”并保留，作为该研究的
+  版本化计划（登记后自动开跑），清单随新版本同步重写。
+- 研究完成并自动交付后，在清单末尾标记“已完成”并保留，作为该研究的
   总入口。
 
 ## Materials and proportional execution
@@ -234,7 +235,8 @@ New uploads are new snapshots. Dispatched helpers keep their original input
 references; revise affected tasks explicitly when new evidence changes the plan.
 
 These are the original team SOP routes adapted to native OpenResearch execution.
-G1 confirms scope before dispatch. W2 uses native prepare-run G2/G3 approval
+Plan registration starts dispatch immediately (G1 is a logical start marker, not
+a human gate). W2 uses native prepare-run G2/G3 approval
 AFTER code is committed, binding the actual revision, command and resources;
 explain the design before implementation when needed. W4 uses G3 to confirm
 the completed plan, without granting execution permission. Missing essential
@@ -274,11 +276,11 @@ decision in terms of what the user is agreeing to, then register the native plan
    Call `orx research roles` for available roles. Use only needed experts.
    Plans are versioned; a changed plan invalidates previous approvals. Maximum
    40 tasks per plan; parallel live helpers are bounded by the native limit.
-3. G1 is requested automatically. Explain the plan and end the turn while the
-   user decides in the research panel. Never fabricate decisions or call the
-   browser approval API. When the user approves G1, the platform automatically
-   dispatches ready tasks in topological order and wakes the lead when a stage
-   requires `prepare-run`, intervention, or final summary.
+3. Plan registration starts execution automatically: the platform dispatches
+   ready tasks in topological order as soon as the plan is registered, and
+   wakes the lead when a stage requires `prepare-run`, intervention, or final
+   summary. Briefly tell the user what was registered and what is now running;
+   there is no scope-confirmation step to wait for.
 4. `orx research dispatch <task-id>` checks dependencies and gates, then queues
    one fresh helper in its own worktree. The platform also auto-dispatches ready
    tasks as upstream dependencies complete. Repeating dispatch returns the existing
@@ -366,7 +368,7 @@ decision in terms of what the user is agreeing to, then register the native plan
    receipt; a stale plan/revision or an already revised statement with a different
    request is rejected. After any amendment, revise the plan with independent
    reviewer AND citation auditor tasks (also for proposal/legacy modes), complete
-   fresh reviews, and request human delivery confirmation again. Previous delivery
+   fresh reviews, and let delivery re-seal automatically. Previous delivery
    approval is superseded; amendments do not authorize experiments.
 9. W1–W3, legacy full studies and independent reviews need separate `as-independent-reviewer`
    and `as-quality-citation-auditor` tasks. Reviewers receive artifacts and
@@ -378,27 +380,28 @@ decision in terms of what the user is agreeing to, then register the native plan
    reviews must run again; a workflow change invalidates all task inheritance.
    Use `"forceRerun": true` to redo a task even when its inputs are unchanged.
    Each new plan fixes the material packages on the lead's active branch;
-   later uploads do not silently change that approved input set. To include
-   different materials, revise the plan and confirm G1 again; a shared material
-   change invalidates all task inheritance. The server records these IDs, so
-   do not add materialIds to the submitted PlanInput. Legacy plans with current
-   materials require revision before dispatch because their old scope is unknown.
+   later uploads do not silently change that registered input set. To include
+   different materials, revise the plan (registration restarts execution); a
+   shared material change invalidates all task inheritance. The server records
+   these IDs, so do not add materialIds to the submitted PlanInput. Legacy plans
+   with current materials require revision before dispatch because their old
+   scope is unknown.
    A plan-summary edit alone does not redo completed work. Never re-run
    unaffected completed upstream work unnecessarily.
-10. `orx research package` requests G4 (G3 for W4 plan delivery) after tasks and registered outputs pass
-    validation (the platform also requests it automatically when all planned tasks complete).
-    Before requesting it, tell the user in the chat what was done, what was found
-    (with the key comparison), what remains uncertain, and what the approval
+10. `orx research package` seals the delivery (G3 for W4 plan delivery still
+    waits for the user's plan confirmation) after tasks and registered outputs pass
+    validation (the platform also seals it automatically when all planned tasks complete).
+    G4 is a logical end marker: sealing completes delivery immediately, with no
+    human confirmation step. Before sealing, tell the user in the chat what was done, what was found
+    (with the key comparison), what remains uncertain, and what the delivery
     covers — in plain language, without IDs or raw metric tables. Explain
-    limitations and unresolved claims before approval.
-    The user reviews the requested confirmation in the human-confirmation page.
-    Preparation seals a bounded ZIP containing current artifacts, selected Run logs, and originals
+    limitations and unresolved claims before delivery.
+    Sealing freezes a bounded ZIP containing current artifacts, selected Run logs, and originals
     referenced by active canonical material citations, with read receipts and a hash manifest.
-    Approval revalidates the prepared inputs. Only after human confirmation can the user download
-    the sealed package from the research-team view, or the lead stream it with
-    `orx research export > research.zip`. Draft/unapproved packages cannot be exported.
-    Exporting the approved snapshot does not re-read mutable originals or register an Agent read.
-    Confirmation does not authorize external publication or additional experiments.
+    The user can then download the sealed package from the research-team view,
+    or the lead streams it with `orx research export > research.zip`.
+    Exporting the sealed snapshot does not re-read mutable originals or register an Agent read.
+    Delivery does not authorize external publication or additional experiments.
 
 For non-experimental work G2 and run-launch G3 are not triggered. W4 still
 requires G3 confirmation of its completed Experiment Plan. Only W2 (and legacy

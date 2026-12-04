@@ -1,14 +1,14 @@
 // 工作流侧栏的紧凑总览：把当前工作流画成一列自上而下的节点，连线长度随可用高度伸缩。
 // 编辑画布负责编排；这里只回答"有哪些节点、大概做什么、走到哪一步"。
 import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
-import { Bot, Diamond, FlaskConical, PackageCheck, ShieldCheck, UserRound } from "lucide-react";
+import { Bot, Diamond, Flag, FlaskConical, PackageCheck, Play, ShieldCheck, UserRound } from "lucide-react";
 import type { WorkflowState } from "../research";
 import { layoutOverview, overviewDisplayLinks, routeOverview, type OverviewItem, type OverviewLink, type OverviewRoute } from "./overview";
 import { layoutOverviewElk, type OverviewElkResult } from "./overviewElk";
 import "./WorkflowOverview.css";
 
 export interface WorkflowOverviewNode extends OverviewItem {
-  kind: "agent" | "route" | "human" | "experiment" | "approval" | "output";
+  kind: "agent" | "route" | "human" | "experiment" | "approval" | "output" | "start" | "end";
   title: string;
   /** 第二行的一句话说明。 */
   hint?: string;
@@ -31,7 +31,7 @@ export interface WorkflowOverviewHandle {
   locate: () => void;
 }
 
-const ICON = { agent: Bot, route: Diamond, human: UserRound, experiment: FlaskConical, approval: ShieldCheck, output: PackageCheck } as const;
+const ICON = { agent: Bot, route: Diamond, human: UserRound, experiment: FlaskConical, approval: ShieldCheck, output: PackageCheck, start: Play, end: Flag } as const;
 const ICON_TONE = { agent: "text-primary", route: "text-primary", human: "text-accent-amber", experiment: "text-accent-green" } as const;
 // 状态只占一个小圆点的面积，节点本体保持中性。
 const DOT: Record<WorkflowState, string> = {

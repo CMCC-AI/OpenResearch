@@ -55,7 +55,7 @@ import {
   slashCommandContext,
   takesArgument,
 } from "../composerCommands";
-import { activePath } from "../transcriptTree";
+import { activePath, type TranscriptGuest } from "../transcriptTree";
 import {
   composerStashContent,
   EMPTY_COMPOSER_STASH,
@@ -99,6 +99,7 @@ import { getUiStateQuery } from "../queries/projects";
 import { researchModes } from "../research";
 import { researchConversationStatus } from "../researchConversationStatus";
 import { expertSessionContext, mainSessionId } from "../researchSessions";
+import { expertTimelineEntries, researchTimelineActive, type ExpertTimelineEntry } from "../researchTimeline";
 import { composerDraftEvent, takeComposerHandoff } from "../workflow/conversation";
 import { takePendingWorkflowUse } from "../workflow/pendingUse";
 import { ChatLoadingShell } from "./ChatLoadingShell";
@@ -109,7 +110,7 @@ import { ModelQuotaCard } from "./ModelQuotaCard";
 import { type SessionFilter } from "./NativeSidebarRows";
 import { PlanStrip } from "./PlanStrip";
 import { useReadOnlyWorkspace } from "./ReadOnlyWorkspace";
-import { ResearchConversation } from "./ResearchConversation";
+import { ExpertSpeechRow, ResearchConversation } from "./ResearchConversation";
 import { ComposerSkillChips } from "./SkillChips";
 import { Button, IconButton, LoadingRow, showAlert, Spinner } from "./ui";
 import { type WorkMode } from "./WorkModeSwitch";
@@ -145,6 +146,7 @@ export type { ChatPanelProps } from "./chat/types";
 
 const NO_MESSAGES: ChatMessage[] = [];
 const EMPTY_SESSIONS: ChatSession[] = [];
+const EMPTY_GUESTS: TranscriptGuest[] = [];
 const EMPTY_RECOVERY_OVERRIDES = {};
 const EMPTY_HARNESSES: Harness[] = [];
 
@@ -344,6 +346,8 @@ export function ChatPanel({
   const currentWorkMode: WorkMode = activeId
     ? (workflowBound ? "workflow" : researchState.data?.study?.mode ?? "normal")
     : researchMode;
+  // 工作流入口按对话模式隔离：只在普通对话（或尚无会话）时出现，研究/工作流模式下隐藏。
+  const workflowChooserAllowed = (!activeId || Boolean(researchState.data)) && currentWorkMode === "normal";
 
   const settingsMutationTail = useRef<Promise<void>>(Promise.resolve());
   const settingsMutationSeq = useRef(0);
@@ -907,6 +911,37 @@ export function ChatPanel({
     })
     : null;
   const researchBound = Boolean(conversationStudy);
+  // 群聊时间线：已绑定工作流的对话把专家发言按时间插进主对话；只读案例页、专家团对话和普通对话保持原样。
+  const timelineStudy = !readOnly && researchTimelineActive(conversationStudy) ? conversationStudy : null;
+  // 专家消息的渲染选项每次都取最新闭包，对外保持同一个函数引用：时间线按引用判断要不要重渲染，打字不该惊动它。
+  const renderExpertMessageRef = useRef<(message: ChatMessage, sessionId: string, running: boolean) => ReturnType<typeof renderParts>>(() => []);
+  renderExpertMessageRef.current = (message, sessionId, running) => renderParts(message.parts, {
+    activePermissionId: firstPendingPermission([message])?.id ?? null,
+    onOpenFile: onOpenFile ? (path, line, exp, ref, intent) => onOpenFile(path, sessionId, line, exp, ref, intent) : undefined,
+    onOpenRun,
+    onOpenExperiment,
+    runExperimentName,
+    experimentName,
+    onRespond: readOnly ? undefined : (answer) => {
+      void respondChat(sessionId, answer)
+        .finally(() => { void queryClient.invalidateQueries({ queryKey: getChatMessagesQuery(sessionId).queryKey }); })
+        .catch((error) => showAlert(`专家请求回复失败：${error instanceof Error ? error.message : String(error)}`, "error"));
+    },
+    predictTextTail: running,
+  });
+  const renderExpertMessage = useCallback((message: ChatMessage, sessionId: string, running: boolean) => renderExpertMessageRef.current(message, sessionId, running), []);
+  const timelineTasks = useMemo(() => new Map((timelineStudy?.plans.at(-1)?.tasks ?? []).map((task) => [task.id, task])), [timelineStudy]);
+  const timelineGuests = useMemo<TranscriptGuest[]>(() => (timelineStudy ? expertTimelineEntries(timelineStudy, sessions) : EMPTY_GUESTS), [timelineStudy, sessions]);
+  const openExpertSessionRef = useRef(openSpawnedSession);
+  openExpertSessionRef.current = openSpawnedSession;
+  const openExpertSession = useCallback((id: string) => { void openExpertSessionRef.current(id); }, []);
+  const renderTimelineGuest = useCallback((guest: TranscriptGuest) => {
+    const entry = guest as ExpertTimelineEntry;
+    const task = timelineTasks.get(entry.taskId);
+    // 任务重试换了会话或计划换了版本后，这一行会随发言列表更新；这里只兜底，不渲染旧会话。
+    if (!timelineStudy || !task || task.sessionId !== entry.sessionId) return null;
+    return <ExpertSpeechRow projectId={projectId} study={timelineStudy} task={task} renderMessage={renderExpertMessage} onOpenSession={openExpertSession} />;
+  }, [projectId, timelineStudy, timelineTasks, renderExpertMessage, openExpertSession]);
   const dockedPromptIds = useMemo(() => {
     const ids = new Set<string>();
     if (researchBound) {
@@ -1514,6 +1549,8 @@ export function ChatPanel({
                     key={activeId}
                     sessionKey={activeId ?? undefined}
                     speaker={conversationStudy ? "研究负责人" : null}
+                    guests={timelineGuests}
+                    renderGuest={renderTimelineGuest}
                     scrollRef={threadRef}
                     scrollToEndRef={scrollToEndRef}
                     stickToBottom={stickToBottom}
@@ -1544,23 +1581,9 @@ export function ChatPanel({
                     key={conversationStudy.id}
                     projectId={projectId}
                     study={conversationStudy}
-                    metrics={researchState.data?.metrics}
                     onInspect={() => { stickToBottom.current = false; setTranscriptAtBottom(false); }}
                     onOpenArtifactFile={onOpenFile ? (path, intent) => onOpenFile(path, conversationStudy.sessionId, undefined, undefined, undefined, intent) : undefined}
-                    renderMessage={(message, sessionId, running) => renderParts(message.parts, {
-                      activePermissionId: firstPendingPermission([message])?.id ?? null,
-                      onOpenFile: onOpenFile ? (path, line, exp, ref, intent) => onOpenFile(path, sessionId, line, exp, ref, intent) : undefined,
-                      onOpenRun,
-                      onOpenExperiment,
-                      runExperimentName,
-                      experimentName,
-                      onRespond: readOnly ? undefined : (answer) => {
-                        void respondChat(sessionId, answer)
-                          .finally(() => { void queryClient.invalidateQueries({ queryKey: getChatMessagesQuery(sessionId).queryKey }); })
-                          .catch((error) => showAlert(`专家请求回复失败：${error instanceof Error ? error.message : String(error)}`, "error"));
-                      },
-                      predictTextTail: running,
-                    })}
+                    renderMessage={renderExpertMessage}
                   />
                 )}
               </ChatImageScope>
@@ -1863,6 +1886,7 @@ export function ChatPanel({
                 expertContext={Boolean(expertContext)}
                 workflowBound={workflowBound}
                 workflowDraftId={workflowDraftId}
+                workflowChooserAllowed={workflowChooserAllowed}
                 busy={busy}
                 onChooseWorkflow={(request) => {
                   setDraft((current) => request + current);

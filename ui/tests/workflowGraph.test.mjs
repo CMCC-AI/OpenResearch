@@ -12,7 +12,8 @@ test("system graph preserves the executable DAG, input bindings and saved positi
   assert.ok(!graph.systemNodes.some(node => node.id === systemNodeIds.input));
   assert.deepEqual(graph.edges.flatMap(edge => edge.dependency ? [edge.dependency] : []), draft.tasks.flatMap(task => task.dependsOn.map(source => ({ source, target: task.id }))));
   assert.ok(graph.edges.some(edge => edge.source === approvalNodeId("search-strategy") && edge.target === "literature-discovery"));
-  assert.ok(graph.edges.some(edge => edge.source === systemNodeIds.scope && edge.target === "search-strategy"));
+  // 首尾逻辑节点不带自动连线：起点没有入线、终点没有出线，先后由任务间依赖表达。
+  assert.ok(!graph.edges.some(edge => edge.source === systemNodeIds.scope || edge.target === systemNodeIds.delivery));
   for (const node of graph.systemNodes) assert.ok(!draft.tasks.some(task => task.id === node.id));
   assert.deepEqual(graph.taskPositions, draft.tasks.map(task => draft.positions[task.id]));
   draft.positions[systemNodeIds.scope] = { x: -900, y: -500 };
@@ -23,13 +24,14 @@ test("parallel roots and leaves retain system boundaries without inventing a lea
   const tasks = ["a", "b"].map(id => ({ id, role: "expert", brief: "task", outputs: [`${id}.md`], dependsOn: [], requiresApproval: true }));
   const graph = buildWorkflowGraph(tasks, {});
   for (const task of tasks) {
-    assert.ok(graph.edges.some(edge => edge.source === systemNodeIds.scope && edge.target === task.id));
-    assert.ok(graph.edges.some(edge => edge.source === task.id && edge.target === systemNodeIds.delivery));
+    // 首尾逻辑节点不带自动连线；检查点只挂在所属任务上，不额外成为交付的前置。
+    assert.ok(!graph.edges.some(edge => edge.source === systemNodeIds.scope || edge.target === systemNodeIds.delivery));
+    assert.ok(graph.edges.some(edge => edge.source === task.id && edge.target === approvalNodeId(task.id)));
     assert.ok(!graph.edges.some(edge => edge.source === approvalNodeId(task.id) && edge.target === systemNodeIds.delivery));
   }
   const empty = buildWorkflowGraph([], {});
   assert.equal(empty.systemNodes.length, 3);
-  assert.equal(empty.edges.length, 2);
+  assert.equal(empty.edges.length, 1);
 });
 
 test("removing a task removes its checkpoint layout but preserves other system coordinates", () => {
@@ -110,6 +112,6 @@ test("legacy approved G4 with scopeHash and no deliverySnapshot marks output and
   );
   assert.deepEqual(
     { state: systemNodeForStudy(gate, study).state, label: systemNodeForStudy(gate, study).label },
-    { state: "completed", label: "已批准当前版本" },
+    { state: "completed", label: "研究已交付" },
   );
 });

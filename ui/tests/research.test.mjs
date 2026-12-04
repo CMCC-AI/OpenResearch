@@ -34,8 +34,12 @@ test("overview exposes the full path before tasks exist without inventing task p
 test("current phase distinguishes independent review, blocking gates, and stopped work", () => {
   const value = study([task("review", "as-independent-reviewer", [], "running")], [gate("G1", "approved"), gate("G4", "pending")]);
   assert.equal(researchWorkflow(value).find((stage) => stage.id === "review").state, "running");
+  // G4 已改为逻辑节点：残留的待确认记录不再阻塞交付阶段，也不再有可操作的确认。
+  assert.notEqual(researchWorkflow(value).find((stage) => stage.id === "delivery").state, "blocked");
+  assert.doesNotMatch(researchAttention(value), /成果交付/);
+  value.evidenceReviewRequired = true;
   assert.equal(researchWorkflow(value).find((stage) => stage.id === "delivery").state, "blocked");
-  assert.match(researchAttention(value), /成果交付/);
+  value.evidenceReviewRequired = false;
   value.status = "paused";
   assert.equal(researchAttention(value), "研究已暂停 · 可继续");
   assert.equal(researchTaskStatus(value, task("review", "as-independent-reviewer", [], "running")).state, "stopped");
@@ -71,7 +75,8 @@ test("plan revision and non-experimental consultations do not inherit obsolete p
   value.mode = "design";
   assert.equal(researchWorkflow(value).find((stage) => stage.id === "approval").state, "optional");
   assert.equal(researchWorkflow(value).find((stage) => stage.id === "delivery").state, "waiting");
-  assert.match(researchAttention(value), /研究范围与目标/);
+  // G1 待确认记录是旧数据残留：逻辑节点不再阻塞，注意力落在流程推进上。
+  assert.match(researchAttention(value), /等待推进就绪任务/);
 });
 
 test("verdict gating, task approval, and bounded rework surface as task states", async () => {
@@ -165,42 +170,7 @@ test("CMCC capability panorama includes all 20 experts without inventing executi
   assert.ok(researchTeamEdges.every(([source, target]) => layout.get(source) < layout.get(target)));
 });
 
-const { researchArtifactLabel, researchDisplayContent, researchOutcome, researchProcessSummary, researchReviewSummary } = await import("../src/research.ts");
-test("outcome leads with the research conclusion instead of the gate report", () => {
-  const file = (path, bytes = 500) => ({ path, sha256: "x", bytes });
-  const draft = { ...task("draft", "as-experiment-designer"), state: "completed", summary: "写了一句结论", artifacts: [file("draft/one-liner.md", 1200)] };
-  const review = { ...task("review", "as-independent-reviewer", ["draft"]), state: "completed", reworkCount: 1, verdict: { status: "pass", reasons: [], path: "review/verdict.md.verdict.json", sha256: "x" }, artifacts: [file("review/verdict.md", 300)] };
-  const route = { ...task("route", "", ["review"], "completed"), kind: "route" };
-  const pass = { ...task("pass", "as-research-synthesizer", ["route"]), state: "completed", summary: "通过报告", artifacts: [file("pass/result.md", 508)] };
-  const fallback = { ...task("fallback", "as-research-synthesizer", ["route"], "skipped"), artifacts: [] };
-  const value = study([draft, review, route, pass, fallback]);
-  const outcome = researchOutcome(value);
-  // 验收关的报告是过程记录，不能顶替研究结论。
-  assert.equal(outcome.conclusion.artifact.path, "draft/one-liner.md");
-  assert.equal(researchArtifactLabel("draft/one-liner.md"), "一句话结论");
-  assert.equal(researchArtifactLabel("review/verdict.md"), "复核意见");
-  assert.equal(researchArtifactLabel("writing/review.md"), "研究正文");
-  assert.deepEqual(outcome.reviews.map((item) => item.artifact.path).sort(), ["pass/result.md", "review/verdict.md"]);
-  assert.equal(outcome.counts.reworkRounds, 1);
-  assert.equal(outcome.counts.verdict, "pass");
-  assert.equal(outcome.counts.skipped, 1);
-  assert.equal(researchProcessSummary(value), "实验设计专家 → 独立审稿专家 → 条件分流 → 研究综合专家；另有 1 步未走");
-  assert.equal(researchReviewSummary(value), "已通过独立复核；期间退回修订 1 轮。");
-});
-test("review-only flows keep their review records as the deliverable", () => {
-  const review = { ...task("audit", "as-quality-citation-auditor"), state: "completed", artifacts: [{ path: "audit/citations.md", sha256: "x", bytes: 900 }] };
-  const outcome = researchOutcome(study([review]));
-  assert.equal(outcome.conclusion.artifact.path, "audit/citations.md");
-  assert.equal(outcome.reviews.length, 0);
-  assert.equal(outcome.deliverables.length, 1);
-});
-test("the written report outranks the package index for the conclusion slot", () => {
-  const writer = { ...task("writing", "as-evidence-writer", ["synthesis"]), state: "completed", artifacts: [{ path: "writing/review.md", sha256: "x", bytes: 20000 }] };
-  const curator = { ...task("package", "as-research-package-curator", ["writing"]), state: "completed", artifacts: [{ path: "package/manifest.md", sha256: "x", bytes: 800 }] };
-  const outcome = researchOutcome(study([writer, curator]));
-  assert.equal(outcome.conclusion.artifact.path, "writing/review.md");
-  assert.equal(outcome.conclusion.label, "研究正文");
-});
+const { researchArtifactLabel, researchDisplayContent } = await import("../src/research.ts");
 test("artifact previews drop handover frontmatter but keep the document", () => {
   const raw = "---\n文稿类型: 组会汇报幻灯片\n章节完成度:\n  开场: 完成\n---\n\n# 标题\n\n正文\n";
   assert.equal(researchDisplayContent(raw), "\n# 标题\n\n正文\n");
@@ -208,18 +178,13 @@ test("artifact previews drop handover frontmatter but keep the document", () => 
   assert.equal(researchDisplayContent("---\n---\n正文"), "---\n---\n正文");
 });
 test("workflow artifacts are labelled by what they are for", () => {
+  assert.equal(researchArtifactLabel("draft/one-liner.md"), "一句话结论");
+  assert.equal(researchArtifactLabel("review/verdict.md"), "复核意见");
+  assert.equal(researchArtifactLabel("writing/review.md"), "研究正文");
   assert.equal(researchArtifactLabel("genealogy-scan/landmark-papers.md"), "领域论文清单");
   assert.equal(researchArtifactLabel("paper-deepread/evidence-cards.md"), "论文证据卡");
   assert.equal(researchArtifactLabel("groupmeeting-report/slides.md"), "幻灯片内容");
   assert.equal(researchArtifactLabel("package-archive/research-package.md"), "研究包归档");
-});
-test("workflow notes and the package archive do not outrank the reader-facing report", () => {
-  const evidence = { ...task("deepread", "as-paper-evidence-analyst", ["scan"]), state: "completed", artifacts: [{ path: "paper-deepread/evidence-cards.md", sha256: "x", bytes: 78876 }] };
-  const slides = { ...task("slides", "as-evidence-writer", ["deepread"]), state: "completed", artifacts: [{ path: "groupmeeting-report/slides.md", sha256: "x", bytes: 33646 }] };
-  const archive = { ...task("archive", "as-research-package-curator", ["slides"]), state: "completed", artifacts: [{ path: "package-archive/research-package.md", sha256: "x", bytes: 64561 }] };
-  const outcome = researchOutcome(study([evidence, slides, archive]));
-  assert.equal(outcome.conclusion.artifact.path, "groupmeeting-report/slides.md");
-  assert.equal(outcome.conclusion.label, "幻灯片内容");
 });
 test("panorama overlays current plan and does not hide repeated role tasks or failures", () => {
   const done = task("main", "as-experiment-operator", [], "completed");
@@ -257,7 +222,7 @@ test("original preset profiles cover W1–W4 and share execution and delivery ru
   assert.ok(!researchPresets.proposal.requiredRoles.includes("as-independent-reviewer"));
 });
 test("W4 G3 means completed plan delivery, not experiment authorization or G4 publication", () => {
-  const value = { ...study([task("plan", "as-experiment-designer", [], "completed")], [gate("G1", "approved"), gate("G3", "pending")]), mode: "proposal" };
+  const value = { ...study([task("plan", "as-experiment-designer", [], "completed")], [gate("G1", "approved"), { ...gate("G3", "pending"), scopeHash: "g3hash" }]), mode: "proposal" };
   assert.equal(researchWorkflow(value).find((s) => s.id === "approval").state, "optional");
   assert.equal(researchWorkflow(value).find((s) => s.id === "delivery").state, "blocked");
   value.decisions[1].status = "approved";
@@ -268,7 +233,7 @@ test("W4 G3 means completed plan delivery, not experiment authorization or G4 pu
 });
 
 test("automatic routing reads the current versioned workflow without changing the team category", () => {
-  const value = study([task("design", "as-experiment-designer", [], "completed")], [gate("G1", "approved"), gate("G3", "approved")]);
+  const value = study([task("design", "as-experiment-designer", [], "completed")], [gate("G1", "approved"), { ...gate("G3", "approved"), scopeHash: "g3hash" }]);
   value.plans[0].workflow = "proposal";
   assert.equal(value.mode, "team");
   assert.match(researchAttention(value), /方案已确认.*未授权/);

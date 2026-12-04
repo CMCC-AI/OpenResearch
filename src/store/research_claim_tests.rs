@@ -171,6 +171,7 @@ fn claim_amendments_withdraw_preserves_history_and_requires_new_independent_revi
     );
     assert_eq!(store.research_runs(&reviewed).unwrap().len(), 1);
     crate::commands::research_dispatch::reconcile_active_studies(&store).unwrap();
+    // 自动交付：对账后交付门登记即系统批准。
     assert_eq!(
         store
             .research_study(&study.id)
@@ -179,7 +180,7 @@ fn claim_amendments_withdraw_preserves_history_and_requires_new_independent_revi
             .last()
             .unwrap()
             .status,
-        "pending"
+        "approved"
     );
     approve(&store, &study, "G4");
     store
@@ -415,11 +416,12 @@ fn claim_amendments_proposal_cannot_skip_review_or_reuse_approved_g3() {
         .research_set_plan(&study.id, preset_plan("proposal"))
         .is_err());
     let mut revised = preset_plan("proposal");
-    let deps: Vec<_> = revised.tasks.iter().map(|t| t.id.clone()).collect();
-    let refs: Vec<_> = deps.iter().map(String::as_str).collect();
+    // 线性预设链的最后一个任务覆盖全部上游：审稿经传递闭包审查所有材料，
+    // 逐一直连会被「传递冗余依赖」校验拦下。
+    let last = revised.tasks.last().unwrap().id.clone();
     revised
         .tasks
-        .push(spec("new-review", "as-independent-reviewer", &refs));
+        .push(spec("new-review", "as-independent-reviewer", &[last.as_str()]));
     revised.tasks.push(spec(
         "new-audit",
         "as-quality-citation-auditor",

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
-import { agentDisplay, agentFilters, agentGroups, agentMatchesFilter, agentMatchesQuery } from "../src/workflow/agentDisplay.ts";
+import { AGENT_SOURCE_FILTERS, agentDisplay, agentFilters, agentGroups, agentMatchesFilter, agentMatchesQuery, agentMatchesSource } from "../src/workflow/agentDisplay.ts";
 import { agentAvatarSrc } from "../src/workflow/agentAvatar.ts";
 
 const references = new URL("../../agent-skills/orx-research-team/references/", import.meta.url);
@@ -36,25 +36,42 @@ test("every built-in expert yields a nickname, a research group, a duty line and
 });
 
 test("custom agents pass their own name and description through and get a stable pooled avatar", () => {
-  const custom = { id: "agent-quant", name: " 量化分析师 - 回测 ", description: " 做因子回测。 ", prompt: "", version: 2, builtIn: false, createdAt: 1, updatedAt: 1, mcpServers: [] };
+  const custom = { id: "agent-quant", name: " 量化分析师 - 回测 ", description: " 做因子回测。 ", prompt: "", builtIn: false, createdAt: 1, updatedAt: 1, mcpServers: [] };
   assert.deepEqual(agentDisplay(custom), { title: "量化分析师 - 回测", nickname: null, group: null, summary: "做因子回测。", brief: "做因子回测。" });
-  // 自定义专家从头像池里按 id 稳定挑一张：两次调用结果一致，且图片真实存在。
+  // 自定义专家从专属头像池里按 id 稳定挑一张：两次调用结果一致，且图片真实存在。
   const src = agentAvatarSrc(custom.id);
   assert.ok(src && src.startsWith("/research-experts/"), `自定义专家应有池内头像：${src}`);
   assert.equal(agentAvatarSrc(custom.id), src);
   assert.ok(existsSync(new URL(`${src.split("/").pop()}`, avatars)), `${src} 缺头像图`);
+  // 自定义头像与内置同为 3D 卡通风格，但用独立的一套人物和配色（custom-*.png），不能撞脸。
+  assert.match(src, /\/research-experts\/custom-\d{2}\.png$/, `自定义专家应使用专属卡通头像：${src}`);
+  const builtinSrcs = new Set(builtinAgents().map((agent) => agentAvatarSrc(agent.id)));
+  assert.ok(!builtinSrcs.has(src), `${src} 与内置专家头像撞脸`);
+  // 6 张自定义头像都要真实存在，否则按哈希分到的那张可能加载失败。
+  for (let n = 1; n <= 6; n += 1) {
+    assert.ok(existsSync(new URL(`custom-${String(n).padStart(2, "0")}.png`, avatars)), `缺自定义头像 custom-${n}`);
+  }
 });
 
 test("groups follow the research flow and filters only list what exists", () => {
   const agents = builtinAgents();
   assert.deepEqual(agentGroups(agents), ["规划专家组", "文献专家组", "方法专家组", "实验专家组", "写作专家组", "审查专家组"]);
-  // 没有自定义专家时不出现「自定义」筛选项。
+  // 专家组筛选只列内置专家组；自定义 Agent 由来源标签分流，不再混进这排按钮。
   assert.deepEqual(agentFilters(agents).map((option) => option.label), ["全部", "规划", "文献", "方法", "实验", "写作", "审查"]);
   const custom = { id: "agent-quant", name: "量化分析师", description: "做因子回测。", prompt: "", version: 1, builtIn: false, createdAt: 1, updatedAt: 1, mcpServers: [] };
-  assert.equal(agentFilters([...agents, custom]).at(-1).value, "custom");
+  assert.deepEqual(agentFilters([...agents, custom]).map((option) => option.label), ["全部", "规划", "文献", "方法", "实验", "写作", "审查"]);
   // 没列进固定顺序的新组排在后面，而不是被丢掉。
   const newcomer = { ...agents[0], description: agents[0].description.replace("规划专家组", "计算专家组") };
   assert.equal(agentGroups([agents[0], newcomer]).at(-1), "计算专家组");
+});
+
+test("source labels split built-in experts from newly created agents", () => {
+  const agents = builtinAgents();
+  const custom = { id: "agent-quant", name: "量化分析师", description: "做因子回测。", prompt: "", version: 1, builtIn: false, createdAt: 1, updatedAt: 1, mcpServers: [] };
+  assert.deepEqual(AGENT_SOURCE_FILTERS.map((option) => option.label), ["全部", "内置", "自定义"]);
+  assert.ok(agents.every((agent) => agentMatchesSource(agent, "all")) && agentMatchesSource(custom, "all"));
+  assert.ok(agents.every((agent) => agentMatchesSource(agent, "builtin")) && !agentMatchesSource(custom, "builtin"));
+  assert.ok(!agents.some((agent) => agentMatchesSource(agent, "custom")) && agentMatchesSource(custom, "custom"));
 });
 
 test("filter and search narrow the grid by group and by plain-language fields", () => {
@@ -63,7 +80,9 @@ test("filter and search narrow the grid by group and by plain-language fields", 
   const agents = [auditor, engineer, custom];
   assert.ok(agents.filter((agent) => agentMatchesFilter(agent, "all")).length === 3);
   assert.deepEqual(agents.filter((agent) => agentMatchesFilter(agent, "规划专家组")), [auditor]);
-  assert.deepEqual(agents.filter((agent) => agentMatchesFilter(agent, "custom")), [custom]);
+  // 专家组筛选只命中内置专家；自定义 Agent 走来源标签。
+  assert.equal(agents.filter((agent) => agentMatchesFilter(agent, "custom")).length, 0);
+  assert.deepEqual(agents.filter((agent) => agentMatchesSource(agent, "custom")), [custom]);
   // 空搜索放行全部；昵称、专家组、职责句都能搜到，大小写不敏感。
   assert.ok(agents.every((agent) => agentMatchesQuery(agent, "   ")));
   assert.deepEqual(agents.filter((agent) => agentMatchesQuery(agent, "阿简")), [auditor]);

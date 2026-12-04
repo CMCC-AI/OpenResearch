@@ -26,19 +26,21 @@ test("an idle lead with dispatched experts keeps the research visibly in progres
 });
 
 test("pending confirmation stays visible even while another expert is working", () => {
-  const current = status(study([task()], [decision("pending")]));
+  const current = status(study([task()], [decision("pending", 1, "G5:task")]));
   assert.equal(current.kind, "confirmation");
   assert.match(current.label, /待你确认 · 1 项/);
   assert.match(current.label, /1 项专家任务处理中/);
+  // 逻辑门（G1/G4）的残留待确认记录不再显示为待办。
+  assert.equal(status(study([task()], [decision("pending")])).kind, "experts");
   assert.equal(status(study(), { busy: true, waitingForInput: true }).kind, "confirmation");
 });
 
 test("completion requires accepted tasks and the current plan's result confirmation", () => {
   const value = study([task("completed")]);
   assert.equal(status(value).kind, "attention");
-  assert.match(status(value).label, /交付确认尚未生成/);
+  assert.match(status(value).label, /正在生成交付/);
   value.deliveryError = "证据日志已变化，需要重新审查";
-  assert.match(status(value).label, /交付确认受阻.*证据日志已变化/);
+  assert.match(status(value).label, /交付受阻.*证据日志已变化/);
   value.deliveryError = null;
   value.decisions = [decision("approved", 0)];
   assert.notEqual(status(value).kind, "complete");
@@ -77,7 +79,8 @@ test("legacy approved studies without deliverySnapshot display as completed unle
   const legacy = study([task("completed")], [{ ...decision("approved", 1, "G4"), scopeHash: "legacy-scope" }]);
   const result = status(legacy);
   assert.equal(result.kind, "complete");
-  assert.match(result.label, /本轮研究已完成 · 查看成果/);
+  assert.match(result.label, /本轮研究已完成/);
+  assert.doesNotMatch(result.label, /查看成果/);
 
   legacy.deliverySnapshot = { scopeHash: "other" };
   assert.equal(status(legacy).kind, "attention");
@@ -117,4 +120,13 @@ test("the status is announced and offers progress navigation without a stop cont
   assert.doesNotMatch(html, /停止/);
   const nonInteractive = renderToStaticMarkup(React.createElement(exported.ResearchConversationStatus, { status: props.status }));
   assert.doesNotMatch(nonInteractive, /<button/);
+});
+
+test("an awaiting human task points at the form instead of a checklist that may live in the sidebar", () => {
+  // 工作流对话的主对话不再有任务清单：提交框停靠在输入框上方，提示不再指向「研究清单」。
+  const value = study([{ ...task("completed"), id: "done" }, { id: "pick", role: "", kind: "human", state: "awaiting", sessionId: null, brief: "挑一张图", dependsOn: ["done"], outputs: ["pick.md"], artifacts: [], runIds: [] }]);
+  const current = status(value);
+  assert.equal(current.kind, "confirmation");
+  assert.match(current.label, /等你完成一项/);
+  assert.doesNotMatch(current.label, /研究清单/);
 });

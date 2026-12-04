@@ -30,10 +30,10 @@ fn agent_json(
         "id": agent.id,
         "name": agent.name,
         "description": agent.description,
+        "icon": agent.icon,
         "prompt": agent.prompt,
         "mcpServers": mcp_ids,
         "userSkills": skill_names,
-        "version": agent.version,
         "builtIn": built_in,
         "createdAt": agent.created_at,
         "updatedAt": agent.updated_at,
@@ -65,6 +65,7 @@ fn built_in_agents() -> Vec<Value> {
                 "id": id,
                 "name": name,
                 "description": description,
+                "icon": "",
                 "mcpServers": [],
                 "userSkills": [],
                 "toolPermissions": [
@@ -236,6 +237,7 @@ pub(super) async fn generate_agent_draft(
         "agent": {
             "name": agent.name,
             "description": agent.description,
+            "icon": agent.icon,
             "prompt": agent.prompt,
             "mcpServers": agent.mcp_servers,
             "userSkills": agent.user_skills,
@@ -439,8 +441,8 @@ pub(super) async fn skills() -> ApiResult {
     .await
 }
 
-/// 单个技能的详情：内置技能读二进制里内嵌的 SKILL.md 与附件，用户技能读磁盘上的
-/// 技能目录。详情页的“技能内容 / 文件 / 编辑”都靠这份数据，列表接口只带摘要。
+/// 单个技能的详情：用户技能读磁盘上的技能目录，返回正文供查看与页内编辑。
+/// 内置技能内容保密，只下发文件清单、大小等元数据，不下发 SKILL.md 正文。
 pub(super) async fn skill_detail(Path(name): Path<String>) -> ApiResult {
     blocking_api(move || {
         if let Some(skill) = crate::local::agent_skills::find(
@@ -454,9 +456,6 @@ pub(super) async fn skill_detail(Path(name): Path<String>) -> ApiResult {
                 files.push(json!({"path": resource.path, "bytes": resource.content.len()}));
                 bytes += resource.content.len() as u64;
             }
-            let body = crate::local::user_skills::skill_body(skill.content)
-                .unwrap_or(skill.content)
-                .to_string();
             return Ok(Json(json!({"skill": {
                 "name": skill.name,
                 "description": skill.description,
@@ -465,7 +464,7 @@ pub(super) async fn skill_detail(Path(name): Path<String>) -> ApiResult {
                 "bytes": bytes,
                 "files": files,
                 "updatedAt": Value::Null,
-                "body": body,
+                "body": Value::Null,
                 "editable": false,
             }})));
         }

@@ -43,20 +43,20 @@ export function WorkspaceTools({ placement = "floating", expanded, experiments, 
   const experimentRows = activeWorkspaceRuns(experiments, runs, sessionId);
   const moreTrigger = useRef<HTMLButtonElement>(null);
   const more = usePopover(moreTrigger);
-  // 绑定保存工作流的对话里，研究面板那一行已变成「工作流」入口并带进度副标题；
-  // 通用菜单项让位，避免侧栏出现两条同名入口。
   const studyQuery = useQuery({ queryKey: workspaceKey("researchStudy", sessionId), queryFn: ({ signal }) => getResearchStudy(sessionId!, signal), enabled: Boolean(sessionId), refetchInterval: (query) => ["active", "paused"].includes(query.state.data?.study?.status ?? "") ? 2500 : false });
   const study = studyQuery.data?.study;
   const workflowBound = Boolean(study?.plans.at(-1)?.workflowSource);
+  // 通用「工作流」入口只留给还没开始对话的新会话：已有对话里工作流前端跟随绑定
+  // 状态由研究面板那一行承担（见 ResearchPanel），普通/专家团对话不再出现，保持模式解耦。
   const items = [
-    ...(readOnly ? [] : [
+    ...(readOnly || sessionId ? [] : [
       { id: "workflow", label: "工作流", Icon: WorkflowIcon, onClick: onWorkflow },
     ]),
     { id: "materials", label: "研究材料", Icon: FolderOpen, onClick: onMaterials },
     { id: "files", label: m.app_files(), Icon: FolderOpen, onClick: onFiles },
     { id: "artifacts", label: m.app_artifacts(), Icon: Package, onClick: onArtifacts },
     { id: "experiments", label: m.app_experiments(), Icon: FlaskConical, onClick: onExperiments },
-  ].filter((item) => !(workflowBound && item.id === "workflow"));
+  ];
   return (
     <div className={placement === "header" ? "workspace-tools relative" : `workspace-tools absolute end-3.5 top-23 z-30 ${rightOffset === undefined ? "win-titlebar:top-26" : ""}`} style={placement === "header" ? undefined : { insetInlineEnd: rightOffset }}>
       {!expanded ? (

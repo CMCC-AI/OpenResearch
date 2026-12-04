@@ -5,6 +5,7 @@ import test from "node:test";
 import React from "react";
 import ts from "typescript";
 import * as model from "../src/workflow/model.ts";
+import * as tidy from "../src/workflow/tidy.ts";
 const require = createRequire(import.meta.url);
 const code = ts.transpileModule(readFileSync(new URL("../src/workflow/WorkflowStudio.tsx", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
 const agents = [{ id: "as-experiment-designer", name: "实验设计" }];
@@ -43,13 +44,17 @@ function harness({ projectId, sessionId = null, nameSlot = null, savedDraft = nu
     if (name === "../queries/client") return { workspaceKey: (...parts) => parts, queryClient: { invalidateQueries() {} } };
     if (name === "../queries/projects") return { listProjectsQuery: () => ({ queryKey: ["projects"] }) };
     if (name === "../components/ui") return { Button: "Button", Spinner: "Spinner", showAlert: (...args) => calls.push(["alert", ...args]) };
+    if (name === "../components/ConfirmDialog") return { ConfirmDialog: "ConfirmDialog" };
     if (name === "./model") return model;
+    // 落稿前会真的跑一次整理：用真实模块，顺带验证生成稿拿到的是分层坐标。
+    if (name === "./tidy") return tidy;
     if (name === "./AgentLibrary") return { AgentLibrary: "AgentLibrary" };
     if (name === "./AgentPicker") return { AgentPicker: "AgentPicker" };
     if (name === "./AiWorkflowPrompt") return { AiWorkflowPrompt: "AiWorkflowPrompt" };
     if (name === "./SkillsLibrary") return { SkillsLibrary: "SkillsLibrary" };
     if (name === "./McpLibrary") return { McpLibrary: "McpLibrary" };
     if (name === "./WorkflowCanvas") return { WorkflowCanvas: "WorkflowCanvas" };
+    if (name === "./WorkflowIssueDialog") return { WorkflowIssueDialog: "WorkflowIssueDialog" };
     if (name === "./WorkflowLibrary") return { WorkflowLibrary: "WorkflowLibrary" };
     if (name === "./nameSlot") return { WorkflowNameSlot: {} };
     if (name === "./autosave") return { createAutosave: () => ({
@@ -184,6 +189,11 @@ test("invalid drafts block submission with the error list instead of saving", as
   await settle();
   assert.deepEqual(h.calls, []);
   assert.ok(render().some(node => node.props.role === "alert" && JSON.stringify(node.props.children).includes("画布上还没有任务")));
+  // 校验不过同时弹统一弹窗，问题清单跟着弹窗走。
+  const dialog = render().find(node => node.type === "WorkflowIssueDialog");
+  assert.ok(dialog, "校验不过应弹出问题清单弹窗");
+  assert.equal(dialog.props.title, "还不能在对话中使用");
+  assert.ok(dialog.props.issues.some((issue) => issue.message.includes("画布上还没有任务")));
 });
 
 // ---- AI 排流程：入口在编排页，确认在开始前，生成稿由编排 hook 交回落盘 ----
@@ -200,7 +210,7 @@ const headerLabels = (render) => nodes(render().find(node => node.type === "head
   return node.type === "Button" ? [React.Children.toArray(node.props.children).find((child) => typeof child === "string")?.trim()].filter(Boolean) : [];
 });
 
-test("the canvas page hosts the AI prompt and lands a generated flow on the blank canvas", () => {
+test("the canvas page hosts the AI prompt and lands a generated flow on the blank canvas", async () => {
   const h = harness();
   const { render } = h.openEditor(null);
   assert.ok(promptOf(render), "编排页缺少 AI 排流程入口");
@@ -210,13 +220,18 @@ test("the canvas page hosts the AI prompt and lands a generated flow on the blan
   assert.deepEqual(h.calls, [["start", "先检索再精读最后成稿"]]);
   // 生成完成：算一次编辑，草稿整份换成生成稿。
   render();
-  h.hook().onGenerated(generated);
+  await h.hook().onGenerated(generated);
   assert.deepEqual(h.calls, [["start", "先检索再精读最后成稿"], ["schedule"]]);
   assert.equal(canvasDraft(render).name, "综述流水线");
   assert.deepEqual(canvasDraft(render).tasks.map(task => task.id), ["search", "read", "write"]);
+  // 生成稿直接是整理后的坐标：G1 在链首、三层自上而下，不用用户再点一次「整理布局」。
+  const positions = canvasDraft(render).positions;
+  assert.ok(positions[":system:G1"].y < positions.search.y);
+  assert.ok(positions.search.y < positions.read.y && positions.read.y < positions.write.y);
+  assert.equal(positions.search.x, positions.read.x);
 });
 
-test("generating over an existing flow asks before starting and keeps the workflow's own name", () => {
+test("generating over an existing flow asks before starting and keeps the workflow's own name", async () => {
   globalThis.window = { confirm: () => false };
   const h = harness();
   const { render } = h.openEditor(null);
@@ -231,7 +246,7 @@ test("generating over an existing flow asks before starting and keeps the workfl
   assert.deepEqual(h.calls, [["schedule"], ["start", "换一版"]]);
   // 已确认过替换：落稿时不再问第二遍，且工作流已有的名字不被顺手改掉。
   render();
-  h.hook().onGenerated(generated);
+  await h.hook().onGenerated(generated);
   assert.deepEqual(h.calls, [["schedule"], ["start", "换一版"], ["schedule"]]);
   assert.equal(canvasDraft(render).name, "我的流程");
   assert.deepEqual(canvasDraft(render).tasks.map(task => task.id), ["search", "read", "write"]);
@@ -244,18 +259,27 @@ test("a failed generation reports the reason without touching the canvas", () =>
   promptOf(render).props.onGenerate("来一条流程");
   render();
   h.hook().onError("没有可用的对话引擎");
-  assert.deepEqual(h.calls, [["start", "来一条流程"], ["alert", "没有可用的对话引擎", "error"]]);
+  assert.deepEqual(h.calls, [["start", "来一条流程"]]);
+  // 失败走统一弹窗：一句话原因加「重试」，画布保持原样。
+  const dialog = render().find(node => node.type === "WorkflowIssueDialog");
+  assert.ok(dialog, "失败后应弹出错误弹窗");
+  assert.equal(dialog.props.title, "AI 排流程没有成功");
+  assert.equal(dialog.props.message, "没有可用的对话引擎");
+  assert.equal(dialog.props.retryLabel, "重试");
   assert.deepEqual(canvasDraft(render).tasks, []);
+  // 重试按同一句话重新发起生成。
+  dialog.props.onRetry();
+  assert.deepEqual(h.calls, [["start", "来一条流程"], ["start", "来一条流程"]]);
 });
 
 test("the AI prompt sits before the resource tabs and only on the canvas page", () => {
   const { render } = harness().openEditor(null);
-  // 入口紧跟「返回工作流库」，排在资源标签页之前。
-  assert.deepEqual(headerLabels(render).slice(0, 6), ["返回工作流库", "AI 排流程", "Agents", "Skills", "MCP", "工作流"]);
-  // 切到资源标签页后入口不占位，页头只剩返回和标签页。
+  // 入口紧跟「返回工作流库」，画布标签页在入口之后、资源标签页之前。
+  assert.deepEqual(headerLabels(render).slice(0, 6), ["返回工作流库", "AI 排流程", "工作流", "Agents", "Skills", "MCP"]);
+  // 切到资源标签页后入口不占位，页头只剩返回、画布和资源标签页。
   render().find(node => node.type === "Button" && JSON.stringify(node.props.children).includes("Agents")).props.onClick();
   assert.equal(promptOf(render), undefined);
-  assert.deepEqual(headerLabels(render), ["返回工作流库", "Agents", "Skills", "MCP", "工作流"]);
+  assert.deepEqual(headerLabels(render), ["返回工作流库", "工作流", "Agents", "Skills", "MCP"]);
 });
 
 // ---- Agents 标签沿用专家团图标；打开已保存流程时的迁移 ----

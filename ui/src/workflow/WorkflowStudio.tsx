@@ -6,18 +6,21 @@ import { createWorkflow, deleteWorkflow, getWorkflow, listMcpServers, listWorkfl
 import { queryClient, workspaceKey } from "../queries/client";
 import { listProjectsQuery } from "../queries/projects";
 import { Button, showAlert, Spinner } from "../components/ui";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { AgentLibrary } from "./AgentLibrary";
 import { AgentPicker } from "./AgentPicker";
 import { AiWorkflowPrompt } from "./AiWorkflowPrompt";
 import { SkillsLibrary } from "./SkillsLibrary";
 import { McpLibrary } from "./McpLibrary";
 import { WorkflowCanvas } from "./WorkflowCanvas";
+import { WorkflowIssueDialog } from "./WorkflowIssueDialog";
 import { WorkflowLibrary } from "./WorkflowLibrary";
 import { WorkflowNameSlot } from "./nameSlot";
 import { createAutosave } from "./autosave";
 import { stagePendingWorkflowUse } from "./pendingUse";
-import { createBlankDraft, DEFAULT_WORKFLOW_NAME, generatedToDraftInput, migrateDraftLayout, migrateFixedRoutes, removeWorkflowTask, validateWorkflowDraft, workflowDraftWarnings, workflowExpertIds, type WorkflowAgent, type WorkflowDraft, type WorkflowDraftInput } from "./model";
+import { createBlankDraft, DEFAULT_WORKFLOW_NAME, generatedToDraftInput, migrateDraftLayout, migrateFixedRoutes, removeWorkflowTask, validateWorkflowDraft, workflowDraftWarnings, workflowExpertIds, type WorkflowAgent, type WorkflowDraft, type WorkflowDraftInput, type WorkflowDraftIssue } from "./model";
 import { stageWorkflowConversation } from "./conversation";
+import { preloadWorkflowLayout, tidyWorkflowLayout } from "./tidy";
 import { useWorkflowDraftGeneration, WORKFLOW_DRAFT_STAGES } from "./useWorkflowDraftGeneration";
 
 function draftInput(draft: WorkflowDraft): WorkflowDraftInput {
@@ -85,7 +88,14 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
   const [hydrated, setHydrated] = useState(id === null);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [errors, setErrors] = useState<string[]>([]);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  // 设计校验问题随编辑实时重算：红标与横幅跟着改动消长，而不是攒到提交才出现。
+  const [issues, setIssues] = useState<WorkflowDraftIssue[]>([]);
+  // 设计失败弹窗：AI 排流程失败 / 校验不过 / 保存失败三类共用。
+  const [failure, setFailure] = useState<null | { kind: "generate" | "validation" | "save"; message?: string; issues?: WorkflowDraftIssue[] }>(null);
+  // 弹窗「定位」请求：带 token 传给画布，同一节点可重复定位。
+  const [focusNode, setFocusNode] = useState<{ id: string; token: number } | null>(null);
+  const lastIntentRef = useRef("");
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const agents = agentsQuery.data ?? [];
   const tools = toolsQuery.data ?? [];
@@ -100,7 +110,7 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
   // 不写回 canonical 草稿，也不触发自动保存。
   const generation = useWorkflowDraftGeneration({
     onGenerated: (generated) => applyGenerated(generated, true),
-    onError: (message) => showAlert(message, "error"),
+    onError: (message) => setFailure({ kind: "generate", message }),
   });
   const previewDraft = useMemo(
     () => (generation.previewTasks.length > 0 ? generatedToDraftInput({ name: "", tasks: generation.previewTasks }) : null),
@@ -138,23 +148,36 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
   function change(next: WorkflowDraftInput) {
     setDraft(next);
     setDirty(true);
-    setErrors([]);
+    setIssues(validateWorkflowDraft(next, agents));
     ensureSaver().schedule();
   }
 
   // 生成会整份替换画布：已有内容先让用户确认，名字只在空白画布或默认名下才跟随生成稿。
   // 流式模式在开始生成前就确认过（旧节点要先退场），落稿时不再问第二遍。
-  function applyGenerated(generated: WorkflowDraftInput, confirmed = false): boolean {
+  // 落稿前先按同一套规则整理一次：生成稿打开就是分好层的，不用再点一次「整理布局」。
+  // 这时节点还没上屏、量不到真实高度，按默认卡片尺寸排；之后随时可以再整理。
+  async function applyGenerated(generated: WorkflowDraftInput, confirmed = false): Promise<boolean> {
     if (!confirmed && draft.tasks.length > 0 && !window.confirm("生成后会替换画布上现有内容，继续？")) return false;
     const keepName = draft.tasks.length > 0 && Boolean(draft.name.trim()) && draft.name !== DEFAULT_WORKFLOW_NAME;
+    const layout = await tidyWorkflowLayout({ tasks: generated.tasks }).catch((cause: unknown) => {
+      console.error("生成稿整理布局失败，退回分层网格", cause);
+      return null;
+    });
     setCanvasVersion((version) => version + 1);
-    change(keepName ? { ...generated, name: draft.name } : generated);
+    const next = keepName ? { ...generated, name: draft.name } : generated;
+    change(layout ? { ...next, positions: { ...next.positions, ...layout.positions } } : next);
     return true;
   }
 
   /** AI 排流程开始：确认替换放在生成之前，随后的节点逐个落到预览画布上。 */
   function startGeneration(intent: string): boolean {
     if (draft.tasks.length > 0 && !window.confirm("生成会替换画布上现有内容，继续？")) return false;
+    lastIntentRef.current = intent;
+    // 生成期间画布切到流式预览：上一轮的校验红标和失败弹窗都不再适用，先清掉。
+    setFailure(null);
+    setIssues([]);
+    // 生成要跑好几秒，趁这段时间把排布引擎预载好，落稿时排版是瞬时的。
+    preloadWorkflowLayout();
     generation.start(intent);
     return true;
   }
@@ -180,8 +203,10 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
         try {
           await persistRef.current?.();
           setSaveState("saved");
-        } catch {
+        } catch (cause) {
           setSaveState("error");
+          // 自动保存失败不再吞掉原因：弹窗给出后端的一句话解释，页头的状态与重试保持原样。
+          setFailure({ kind: "save", message: cause instanceof Error ? cause.message : String(cause) });
         }
       });
     }
@@ -216,7 +241,6 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
   }
 
   async function remove() {
-    if (!window.confirm(`删除工作流「${draft.name}」？已登记的研究计划不受影响。`)) return;
     // 先停掉防抖定时器：否则删除落库后自动保存会把这条草稿重新写回来。
     saverRef.current?.cancel();
     setBusy(true);
@@ -249,14 +273,14 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
   async function submit() {
     const validation = validateWorkflowDraft(draft, agents);
     if (validation.length) {
-      setErrors(validation);
+      setIssues(validation);
+      setFailure({ kind: "validation", issues: validation });
       return;
     }
     // 孤岛任务不拦提交（多起点并行是合法用法），但要让研究负责人知情确认。
     const warnings = workflowDraftWarnings(draft, agents);
     if (warnings.length && !window.confirm(`${warnings.join("\n")}\n\n仍要在对话中使用吗？`)) return;
     setBusy(true);
-    setErrors([]);
     try {
       saverRef.current?.cancel();
       const saved = await persist();
@@ -274,10 +298,18 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
         onOpenChats?.();
       }
     } catch (error) {
-      showAlert(error instanceof Error ? error.message : String(error), "error");
+      // 提交阶段的保存失败（后端校验、网络）也走统一弹窗，而不是一闪而过的 toast。
+      setFailure({ kind: "save", message: error instanceof Error ? error.message : String(error) });
     } finally {
       setBusy(false);
     }
+  }
+
+  /** 弹窗「定位」：问题能落到任务上时，选中并取景到画布对应节点。 */
+  function locateIssue(issue: WorkflowDraftIssue) {
+    const taskId = issue.taskIds?.[0];
+    if (!taskId) return;
+    setFocusNode({ id: taskId, token: (focusNode?.token ?? 0) + 1 });
   }
 
   return <>
@@ -287,15 +319,15 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
           {onBack && <Button variant="ghost" disabled={busy} onClick={() => void back()}><ArrowLeft size={15} />返回工作流库</Button>}
           {/* 入口只属于编排页，排在资源标签页之前；切到其他标签页时不占位。 */}
           {tab === "workflow" && <AiWorkflowPrompt disabled={!hydrated} onGenerate={startGeneration} />}
+          <Button variant="ghost" active={tab === "workflow"} aria-pressed={tab === "workflow"} onClick={() => setTab("workflow")}><Workflow size={15} />工作流</Button>
           <Button variant="ghost" active={tab === "agents"} aria-pressed={tab === "agents"} onClick={() => setTab("agents")}><Users size={15} />Agents <span className="text-xs text-subtext">{agents.length}</span></Button>
           <Button variant="ghost" active={tab === "skills"} aria-pressed={tab === "skills"} onClick={() => setTab("skills")}><Blocks size={15} />Skills <span className="text-xs text-subtext">{skills.length}</span></Button>
           <Button variant="ghost" active={tab === "tools"} aria-pressed={tab === "tools"} onClick={() => setTab("tools")}><Plug size={15} />MCP <span className="text-xs text-subtext">{tools.length}</span></Button>
-          <Button variant="ghost" active={tab === "workflow"} aria-pressed={tab === "workflow"} onClick={() => setTab("workflow")}><Workflow size={15} />工作流</Button>
         </div>
         {tab === "workflow" && <>
           {!nameSlot && nameInput}
           <div className="ms-auto flex flex-wrap items-center gap-2">
-            {id && <Button variant="ghost" disabled={busy} onClick={() => void remove()}><Trash2 size={14} />删除</Button>}
+            {id && <Button variant="ghost" disabled={busy} onClick={() => setConfirmRemove(true)}><Trash2 size={14} />删除</Button>}
             <span role="status" className="text-xs text-subtext">{saveState === "saving" ? "保存中…" : saveState === "error" ? "保存失败" : saveState === "saved" ? "已自动保存" : ""}</span>
             {saveState === "error" && <Button variant="ghost" onClick={() => void saverRef.current?.flush()}>重试</Button>}
             <Button variant="primary" disabled={busy || agentsQuery.isPending} onClick={() => void submit()}>{busy ? <Spinner /> : <MessagesSquare size={14} />}在对话中使用</Button>
@@ -303,8 +335,8 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
         </>}
       </header>
       {agentsQuery.isPending || toolsQuery.isPending || skillsQuery.isPending || !hydrated ? <div role="status" className="flex flex-1 items-center justify-center gap-2 text-sm text-subtext"><Spinner />正在加载工作流资源…</div> : agentsQuery.error || toolsQuery.error || skillsQuery.error || draftQuery.error ? <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-sm text-accent-red"><p>{(agentsQuery.error ?? toolsQuery.error ?? skillsQuery.error ?? draftQuery.error) instanceof Error ? String((agentsQuery.error ?? toolsQuery.error ?? skillsQuery.error ?? draftQuery.error) as Error) : "资源读取失败"}</p><Button onClick={() => { void agentsQuery.refetch(); void toolsQuery.refetch(); void skillsQuery.refetch(); void draftQuery.refetch(); void libraryQuery.refetch(); }}>重试</Button></div> : tab === "addAgents" ? <AgentPicker agents={agents} existingAgentIds={workflowExpertIds(draft)} onAdd={addAgents} onBack={() => setTab("workflow")} /> : tab === "agents" ? <AgentLibrary agents={agents} mcpServers={tools} userSkills={skills.filter((skill) => skill.source === "user")} onChanged={() => agentsQuery.refetch()} /> : tab === "skills" ? <SkillsLibrary skills={skills} agents={agents} projects={projects} projectId={projectId} sessionId={sessionId} onOpenSession={onOpenSession} onOpenChats={onOpenChats} onChanged={() => skillsQuery.refetch()} /> : tab === "tools" ? <McpLibrary /> : <div className="relative flex min-h-0 flex-1 flex-col">
-        {errors.length > 0 && <div role="alert" className="shrink-0 border-b border-accent-red bg-background px-4 py-2 text-sm text-accent-red"><strong>还不能使用，先改这几处：</strong><ul className="mb-0 mt-1 max-h-40 overflow-y-auto ps-5">{errors.slice(0, 8).map((error, index) => <li key={`${index}-${error}`}>{error}</li>)}</ul>{errors.length > 8 && <p className="mb-0 mt-1">还有 {errors.length - 8} 处没列出。</p>}</div>}
-        <WorkflowCanvas key={canvasVersion} draft={previewDraft ?? draft} agents={agents} onChange={previewDraft ? () => {} : change} preview={Boolean(previewDraft)} onAddAgents={() => setTab("addAgents")} onRemoveAgent={removeAgent} />
+        {issues.length > 0 && <div role="alert" className="shrink-0 border-b border-accent-red bg-background px-4 py-2 text-sm text-accent-red"><strong>还不能使用，先改这几处：</strong><ul className="mb-0 mt-1 max-h-40 overflow-y-auto ps-5">{issues.slice(0, 8).map((issue, index) => <li key={`${index}-${issue.message}`}>{issue.message}</li>)}</ul>{issues.length > 8 && <p className="mb-0 mt-1">还有 {issues.length - 8} 处没列出。</p>}</div>}
+        <WorkflowCanvas key={canvasVersion} draft={previewDraft ?? draft} agents={agents} onChange={previewDraft ? () => {} : change} preview={Boolean(previewDraft)} issues={previewDraft ? [] : issues} focusNode={focusNode} onAddAgents={() => setTab("addAgents")} onRemoveAgent={removeAgent} />
         {generation.running && <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex flex-col items-center gap-1 px-4">
           <div role="status" aria-label="正在编排流程" className="pointer-events-auto flex flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-full border border-border bg-background px-4 py-2 text-sm shadow-dropdown">
             <span className="flex items-center gap-2"><Spinner />{generationStage.label}</span>
@@ -319,5 +351,26 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
       </div>}
       {nameSlot && createPortal(<><span aria-hidden="true" className="shrink-0">/</span>{nameInput}</>, nameSlot)}
     </div>
+    {confirmRemove && <ConfirmDialog
+      title="删除工作流"
+      description={<>确定删除工作流「{draft.name}」？已登记的研究计划不受影响。</>}
+      confirmLabel="删除"
+      danger
+      pendingLabel="删除中…"
+      onConfirm={remove}
+      onClose={() => setConfirmRemove(false)}
+    />}
+    {failure && <WorkflowIssueDialog
+      title={failure.kind === "generate" ? "AI 排流程没有成功" : failure.kind === "validation" ? "还不能在对话中使用" : "保存失败"}
+      message={failure.message}
+      issues={failure.issues}
+      closeLabel={failure.kind === "validation" ? "去修改" : "关闭"}
+      retryLabel={failure.kind === "validation" ? undefined : "重试"}
+      onRetry={failure.kind === "generate"
+        ? () => { setFailure(null); startGeneration(lastIntentRef.current); }
+        : failure.kind === "save" ? () => { setFailure(null); void saverRef.current?.flush(); } : undefined}
+      onLocate={failure.kind === "validation" ? locateIssue : undefined}
+      onClose={() => setFailure(null)}
+    />}
   </>;
 }

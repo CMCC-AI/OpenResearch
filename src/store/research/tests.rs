@@ -127,7 +127,8 @@ fn workflow_attaches_to_normal_chat_with_history_and_keeps_versioned_approval() 
         draft.id
     );
     let task_id = &study.plan().unwrap().tasks[0].spec.id;
-    assert!(study.ready(task_id).is_err());
+    // 逻辑节点：绑定工作流登记计划后即就绪，无需等待范围确认。
+    assert!(study.ready(task_id).is_ok());
     assert_eq!(store.count_live_chat_spawns("normal").unwrap(), 0);
     assert_eq!(
         store
@@ -147,7 +148,7 @@ fn workflow_attaches_to_normal_chat_with_history_and_keeps_versioned_approval() 
     );
     let changed = store.research_study(&id).unwrap();
     assert_eq!(changed.objective, "A different goal");
-    assert!(changed.ready(task_id).is_err());
+    assert!(changed.ready(task_id).is_ok());
     assert!(store
         .research_decide(&id, &old.id, &old.scope_hash, true, String::new())
         .is_err());
@@ -292,10 +293,9 @@ fn workflow_binding_joins_an_outer_transaction() {
             .as_deref(),
         Some("Saved evidence review")
     );
-    assert!(study
-        .decisions
-        .iter()
-        .any(|d| d.gate == "G1" && d.status == "pending"));
+    assert!(study.decisions.iter().any(|d| d.gate == "G1"
+        && d.status == "approved"
+        && d.approver.as_deref() == Some("system-auto")));
 }
 
 #[test]
@@ -464,15 +464,17 @@ fn preset_plan(mode: &str) -> PlanInput {
     PlanInput {
         workflow: None,
         summary: format!("{}: actual scope and evidence", profile.title),
+        // 线性链即可满足预设的全部角色顺序约束：每个任务只连前一个角色，
+        // 全连接会撞上「传递冗余依赖」校验（连线只表达顺序）。
         tasks: profile
             .required_roles
             .iter()
             .enumerate()
             .map(|(index, role)| {
-                let dependencies: Vec<&str> = profile.required_roles[..index]
-                    .iter()
-                    .map(String::as_str)
-                    .collect();
+                let dependencies: Vec<&str> = index
+                    .checked_sub(1)
+                    .map(|previous| vec![profile.required_roles[previous].as_str()])
+                    .unwrap_or_default();
                 spec(role, role, &dependencies)
             })
             .collect(),
@@ -566,14 +568,14 @@ fn original_presets_enforce_roles_dependencies_and_execution_boundaries() {
     ));
     assert!(validate_plan(&parallel, "literature").is_err());
     for task in &mut parallel.tasks {
-        if matches!(
-            task.role.as_str(),
-            "as-research-synthesizer" | "as-independent-reviewer"
-        ) {
+        // 只需挂在综合任务上：审稿等下游经传递闭包即可覆盖 second-paper，
+        // 再显式直连会被「传递冗余依赖」校验拦下。
+        if task.role == "as-research-synthesizer" {
             task.depends_on.push("second-paper".into());
         }
     }
-    assert!(validate_plan(&parallel, "literature").is_ok());
+    let outcome = validate_plan(&parallel, "literature");
+    assert!(outcome.is_ok(), "{outcome:?}");
     let mut literature = preset_plan("literature");
     literature
         .tasks
@@ -664,11 +666,12 @@ fn plan_rejects_cycles_unknown_experts_and_early_review() {
 fn decisions_survive_reopen_and_stale_plan_approval_is_rejected() {
     let (dir, store, study) = setup();
     store.research_set_plan(&study.id, plan()).unwrap();
+    // 逻辑节点：登记计划后即就绪，无需等待范围确认。
     assert!(store
         .research_study(&study.id)
         .unwrap()
         .ready("design")
-        .is_err());
+        .is_ok());
     approve(&store, &study, "G1");
     assert!(store
         .research_study(&study.id)
@@ -687,7 +690,7 @@ fn decisions_survive_reopen_and_stale_plan_approval_is_rejected() {
         .research_study(&study.id)
         .unwrap()
         .ready("design")
-        .is_err());
+        .is_ok());
 }
 #[test]
 fn artifacts_dependencies_and_confirmation_are_verified() {
@@ -711,7 +714,8 @@ fn artifacts_dependencies_and_confirmation_are_verified() {
     finish(&store, &study, "audit");
     let study = store.research_study(&study.id).unwrap();
     let scope = store.research_package_scope(&study).unwrap();
-    assert!(study.require_gate("G4", &scope).is_err());
+    // G4 是逻辑节点：不再阻塞；登记即系统批准。
+    assert!(study.require_gate("G4", &scope).is_ok());
     store
         .research_update(&study.id, |s| s.request_gate("G4", scope.clone()))
         .unwrap();
@@ -760,7 +764,7 @@ fn run_gates_bind_revision_resources_identity_and_single_submission() {
     let mut p = plan();
     p.tasks
         .insert(1, spec("execute", "as-experiment-operator", &["design"]));
-    p.tasks[2].depends_on.push("execute".into());
+    p.tasks[2].depends_on = vec!["execute".into()];
     store.research_set_plan(&study.id, p).unwrap();
     approve(&store, &study, "G1");
     bind(&store, &study, "design", "designer");
@@ -1281,7 +1285,7 @@ fn task_retry_and_in_place_prepare_run_preserve_plan_version() {
     let mut p = plan();
     p.tasks
         .insert(1, spec("execute", "as-experiment-operator", &["design"]));
-    p.tasks[2].depends_on.push("execute".into());
+    p.tasks[2].depends_on = vec!["execute".into()];
     store.research_set_plan(&study.id, p).unwrap();
     approve(&store, &study, "G1");
     bind(&store, &study, "design", "designer-1");
@@ -1398,7 +1402,7 @@ fn auto_dispatch_and_reconcile_advance_dag_waves_automatically() {
     assert_eq!(saved.task("audit").unwrap().state, "running");
     let audit_session = saved.task("audit").unwrap().session_id.clone().unwrap();
 
-    // Wave 3: `audit` finishes -> all tasks completed -> G4 is requested automatically and lead is woken!
+    // Wave 3: `audit` finishes -> all tasks completed -> delivery seals automatically and lead is woken!
     std::fs::write(root.join("audit.md"), "# audit\nverified").unwrap();
     let action = crate::commands::research_dispatch::on_research_spawn_finished(
         &store,
@@ -1411,13 +1415,12 @@ fn auto_dispatch_and_reconcile_advance_dag_waves_automatically() {
     assert!(matches!(
         action,
         Some(crate::commands::research_dispatch::ResearchWakeAction::WakeLead(text))
-            if text.contains("全部任务均已完成或跳过") && text.contains("G4")
+            if text.contains("全部任务均已完成或跳过") && text.contains("自动完成交付封存")
     ));
     let saved = store.research_study(&study.id).unwrap();
-    assert!(saved
-        .decisions
-        .iter()
-        .any(|d| d.gate == "G4" && d.status == "pending"));
+    assert!(saved.decisions.iter().any(|d| d.gate == "G4"
+        && d.status == "approved"
+        && d.approver.as_deref() == Some("system-auto")));
 }
 #[test]
 fn experiment_retry_requires_fresh_approval_for_identical_contract_and_recovers_from_rejection() {
@@ -1425,7 +1428,7 @@ fn experiment_retry_requires_fresh_approval_for_identical_contract_and_recovers_
     let mut p = plan();
     p.tasks
         .insert(1, spec("execute", "as-experiment-operator", &["design"]));
-    p.tasks[2].depends_on.push("execute".into());
+    p.tasks[2].depends_on = vec!["execute".into()];
     store.research_set_plan(&study.id, p).unwrap();
     approve(&store, &study, "G1");
     bind(&store, &study, "design", "designer");
@@ -1554,7 +1557,7 @@ fn experiment_retry_requires_fresh_approval_for_identical_contract_and_recovers_
     two_exp_plan
         .tasks
         .insert(2, spec("execute-b", "as-experiment-operator", &["design"]));
-    two_exp_plan.tasks[3].depends_on = vec!["design".into(), "execute".into(), "execute-b".into()];
+    two_exp_plan.tasks[3].depends_on = vec!["execute".into(), "execute-b".into()];
     store.research_set_plan(&study.id, two_exp_plan).unwrap();
     approve(&store, &study, "G1");
     store
@@ -1848,7 +1851,7 @@ fn stale_session_cannot_finish_or_fail_rebound_task_and_active_session_blocks_re
     );
 }
 #[test]
-fn delivery_package_validation_failure_reports_error_instead_of_claiming_gate_requested() {
+fn delivery_seals_automatically_and_post_delivery_drift_stays_a_notice() {
     let (_dir, store, study) = setup();
     store.research_set_plan(&study.id, plan()).unwrap();
     approve(&store, &study, "G1");
@@ -1894,7 +1897,7 @@ fn delivery_package_validation_failure_reports_error_instead_of_claiming_gate_re
         .unwrap();
     std::fs::write(root.join("audit.md"), "# audit\nv1").unwrap();
 
-    // First let `audit` finish cleanly so a valid pending G4 decision is created.
+    // First let `audit` finish cleanly so delivery seals automatically.
     let clean_action = crate::commands::research_dispatch::on_research_spawn_finished(
         &store,
         &audit_session,
@@ -1906,16 +1909,17 @@ fn delivery_package_validation_failure_reports_error_instead_of_claiming_gate_re
     assert!(matches!(
         clean_action,
         Some(crate::commands::research_dispatch::ResearchWakeAction::WakeLead(ref text))
-            if text.contains("系统已自动发起 G4 交付确认申请")
+            if text.contains("系统已自动完成交付封存")
     ));
     assert!(store
         .research_study(&study.id)
         .unwrap()
         .decisions
         .iter()
-        .any(|d| d.gate == "G4" && d.status == "pending"));
+        .any(|d| d.gate == "G4" && d.status == "approved"));
 
-    // Now tamper with `design.md` AFTER the pending G4 decision already exists!
+    // Now tamper with `design.md` AFTER the delivery sealed: the sealed package stays
+    // frozen and the drift surfaces as a notice instead of revoking the delivery.
     std::fs::write(root.join("design.md"), "# design\ntampered after G4").unwrap();
 
     let action = crate::commands::research_dispatch::on_research_spawn_finished(
@@ -1928,22 +1932,17 @@ fn delivery_package_validation_failure_reports_error_instead_of_claiming_gate_re
     .unwrap();
     match action {
         Some(crate::commands::research_dispatch::ResearchWakeAction::WakeLead(text)) => {
-            assert!(text.contains("最终交付校验未通过"));
-            assert!(text.contains("产物变化，需要重新审查: design.md"));
-            assert!(text.contains("forceRerun"));
-            assert!(!text.contains("系统已自动发起 G4 交付确认申请"));
+            assert!(text.contains("工作区文件在交付后有改动"));
+            assert!(!text.contains("最终交付校验未通过"));
         }
-        other => panic!("expected WakeLead with validation error, got {other:?}"),
+        other => panic!("expected WakeLead with delivery drift notice, got {other:?}"),
     }
     let saved = store.research_study(&study.id).unwrap();
-    assert!(!saved
-        .decisions
-        .iter()
-        .any(|d| d.gate == "G4" && matches!(d.status.as_str(), "pending" | "approved")));
     assert!(saved
         .decisions
         .iter()
-        .any(|d| d.gate == "G4" && d.status == "superseded"));
+        .any(|d| d.gate == "G4" && d.status == "approved"));
+    assert!(saved.delivery_notice.is_some());
 }
 
 include!("../research_debt_tests.rs");

@@ -224,6 +224,8 @@ fn parse_draft(raw: &str, mcp: &[Pick], skills: &[Pick]) -> Option<AgentInput> {
         name,
         description: clip(draft.description.trim(), DESCRIPTION_CHARS),
         prompt,
+        // AI 草稿不挑头像：留空由用户在建表时选，或按 id 自动分配。
+        icon: String::new(),
         mcp_servers: keep_known(draft.mcp_servers, mcp),
         user_skills: keep_known(draft.user_skills, skills),
     })

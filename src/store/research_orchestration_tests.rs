@@ -24,12 +24,33 @@ fn finish_with_verdict(store: &Store, study: &Study, task: &str, verdict: &str, 
 }
 
 #[test]
-fn plan_inputs_must_reference_direct_dependency_outputs() {
+fn plan_rejects_transitively_redundant_dependencies() {
+    // audit 经 review 已在 design 下游：再直连 design 是画布上的平行重复线，校验拦下。
     let mut input = plan();
+    input.tasks[2].depends_on = vec!["review".into(), "design".into()];
+    let error = validate_plan(&input, "team").unwrap_err().to_string();
+    assert!(error.contains("重复依赖"), "{error}");
+    // 「任一完成即继续」的汇合靠直接连线提前放行，语义不同，不参与化简。
+    input.tasks[2].wait_for = "any".into();
+    assert!(validate_plan(&input, "team").is_ok());
+    // 分流选项再直连分流的上游同样算冗余（分流出线本身豁免，指向它的入线不豁免）。
+    let mut routed = judged_plan("");
+    routed.tasks[3].depends_on = vec!["fork".into(), "papers".into()];
+    assert!(validate_plan(&routed, "team").is_err());
+}
+
+#[test]
+fn plan_inputs_must_reference_upstream_outputs() {
+    let mut input = plan();
+    // 间接上游（design 经 review 可达）的产物可以直接绑定，不再要求直接前置。
     input.tasks[2].inputs = vec!["design.md".into()];
-    assert!(validate_plan(&input, "team").is_err());
+    assert!(validate_plan(&input, "team").is_ok());
     input.tasks[2].inputs = vec!["review.md".into()];
     assert!(validate_plan(&input, "team").is_ok());
+    // 下游任务的产物不是上游：仍然拒绝。
+    let mut downstream_input = plan();
+    downstream_input.tasks[1].inputs = vec!["audit.md".into()];
+    assert!(validate_plan(&downstream_input, "team").is_err());
     input.tasks[2].inputs = vec!["review.md".into(), "review.md".into()];
     assert!(validate_plan(&input, "team").is_err());
 }
@@ -441,10 +462,18 @@ fn route_plans_fail_validation_without_two_branches_or_valid_source() {
     let mut no_deps = input.clone();
     no_deps.tasks[2].depends_on = vec![];
     assert!(validate_plan(&no_deps, "team").is_err());
-    // 条件来源必须来自直接前置任务的产物。
+    // 条件来源必须来自上游任务的产物：下游任务的产物仍然拒绝。
     let mut foreign_source = input.clone();
     foreign_source.tasks[2].route.as_mut().unwrap().source = "review.md".into();
     assert!(validate_plan(&foreign_source, "team").is_err());
+    // 间接上游的产物现在可以作为条件来源，不再要求直接前置：
+    // 给 strategy 补一个前置以满足「把关需要前置」，它的产物经 design 可达 brancher。
+    let mut ancestor_source = input.clone();
+    ancestor_source.tasks.insert(0, spec("collect", "as-literature-strategist", &[]));
+    ancestor_source.tasks[1].depends_on = vec!["collect".into()];
+    ancestor_source.tasks[1].gate_downstream = true;
+    ancestor_source.tasks[3].route.as_mut().unwrap().source = "strategy.md".into();
+    assert!(validate_plan(&ancestor_source, "team").is_ok());
     // 「成立」与「不成立」两条分支都必须存在（不成立即默认出口）。
     let mut missing_else = input.clone();
     missing_else.tasks[4].route_branch = "then".into();
@@ -1227,8 +1256,12 @@ fn agent_route_plans_fail_validation_on_bad_shapes() {
     legacy_fallback.tasks[4].route_branch = "more".into();
     assert!(validate_plan(&legacy_fallback, "team").is_ok());
 
+    // 间接上游（strategy 经 papers 可达）的产物可以绑定；下游任务的产物仍然拒绝。
+    let mut ancestor_input = judged_plan("");
+    ancestor_input.tasks[2].inputs = vec!["strategy.md".into()];
+    assert!(validate_plan(&ancestor_input, "team").is_ok());
     let mut foreign_input = judged_plan("");
-    foreign_input.tasks[2].inputs = vec!["strategy.md".into()];
+    foreign_input.tasks[2].inputs = vec!["deep.md".into()];
     assert!(validate_plan(&foreign_input, "team").is_err());
 
     // 固定规则只有「成立 / 不成立」两条，不能带判断标准或分支列表。
@@ -1813,6 +1846,7 @@ fn custom_agent_mcp_bindings_freeze_into_snapshots() {
             name: "量化分析师".into(),
             description: "负责技术指标计算与解读".into(),
             prompt: "你是量化分析专家。".into(),
+            icon: String::new(),
             mcp_servers: vec!["mcp-quant".into()],
             user_skills: Vec::new(),
         })
@@ -1846,6 +1880,7 @@ fn custom_agent_skill_bindings_freeze_into_snapshots() {
             name: "文献提炼师".into(),
             description: "按上传技能操作".into(),
             prompt: "你是文献专家。".into(),
+            icon: String::new(),
             mcp_servers: Vec::new(),
             user_skills: vec!["lab-protocol".into()],
         })

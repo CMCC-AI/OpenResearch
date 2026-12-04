@@ -56,18 +56,32 @@ export function agentGroups(agents: DisplaySource[]): string[] {
   return [...groups].sort((left, right) => expertGroupRank(left) - expertGroupRank(right) || left.localeCompare(right, "zh-CN"));
 }
 
-/** 筛选项：全部、各组专家、自定义（只在有自定义专家时出现）。 */
+/** 来源标签：内置专家随产品发布，自定义 Agent 由用户新建。
+ *
+ * 专家团有几十位内置专家，和自建的混在一屏里很难找；来源单独做成标签页，
+ * 内置页里再按专家组细分，自定义页只放自己的，两边都不用翻别人的。 */
+export type AgentSourceFilter = "all" | "builtin" | "custom";
+
+export const AGENT_SOURCE_FILTERS: { value: AgentSourceFilter; label: string }[] = [
+  { value: "all", label: "全部" },
+  { value: "builtin", label: "内置" },
+  { value: "custom", label: "自定义" },
+];
+
+export function agentMatchesSource(agent: Pick<WorkflowAgent, "builtIn">, source: AgentSourceFilter): boolean {
+  return source === "all" || agent.builtIn === (source === "builtin");
+}
+
+/** 专家组筛选项：只列内置专家的组；自定义 Agent 由来源标签分流。 */
 export function agentFilters(agents: WorkflowAgent[]): { value: string; label: string }[] {
   return [
     { value: "all", label: "全部" },
     ...agentGroups(agents).map((group) => ({ value: group, label: group.replace(/专家组$/, "") })),
-    ...(agents.some((agent) => !agent.builtIn) ? [{ value: "custom", label: "自定义" }] : []),
   ];
 }
 
 export function agentMatchesFilter(agent: WorkflowAgent, filter: string): boolean {
   if (filter === "all") return true;
-  if (filter === "custom") return !agent.builtIn;
   return agent.builtIn && agentDisplay(agent).group === filter;
 }
 

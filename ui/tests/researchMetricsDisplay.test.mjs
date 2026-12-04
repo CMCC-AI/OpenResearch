@@ -93,7 +93,8 @@ test("the W1 task view renders existing plan and task approvals as read-only gra
   assert.equal(rendered.nodes.length, 13);
   assert.equal(rendered.deleteKeyCode, null);
   assert.equal(rendered.nodesConnectable, false);
-  assert.equal(rendered.nodes.find(node => node.id === workflowGraph.systemNodeIds.scope).data.state, "blocked");
+  // 研究开始是逻辑节点：不读确认状态，研究已登记即为已开跑。
+  assert.equal(rendered.nodes.find(node => node.id === workflowGraph.systemNodeIds.scope).data.state, "completed");
   current.decisions[0].status = "approved";
   current.decisions.push({ gate: `G5:${tasks[0].id}`, version: 1, status: "approved", scope: JSON.stringify({ taskId: tasks[0].id, summary: null, artifacts: [] }) });
   render();

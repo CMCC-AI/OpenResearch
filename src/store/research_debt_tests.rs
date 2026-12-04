@@ -136,9 +136,7 @@ fn blocked_dispatch_exposes_reason_and_does_not_starve_independent_task() {
     input
         .tasks
         .insert(2, spec("independent", "as-experiment-designer", &[]));
-    input.tasks[3]
-        .depends_on
-        .extend(["blocked".into(), "independent".into()]);
+    input.tasks[3].depends_on = vec!["blocked".into(), "independent".into()];
     store.research_set_plan(&study.id, input).unwrap();
     approve(&store, &study, "G1");
     bind(&store, &study, "design", "designer");
@@ -163,7 +161,7 @@ fn blocked_dispatch_exposes_reason_and_does_not_starve_independent_task() {
 }
 
 #[test]
-fn delivery_checks_are_throttled_but_decisions_always_validate_current_files() {
+fn delivery_checks_are_throttled_and_sealed_delivery_stays_frozen() {
     use crate::commands::research_dispatch::{reconcile_active_studies_with_checks, PackageChecks};
     let (_dir, store, study) = setup();
     store.research_set_plan(&study.id, plan()).unwrap();
@@ -176,12 +174,15 @@ fn delivery_checks_are_throttled_but_decisions_always_validate_current_files() {
     reconcile_active_studies_with_checks(&store, &mut checks).unwrap();
     let before = store.research_study(&study.id).unwrap();
     let decision = before.decisions.iter().find(|d| d.gate == "G4").unwrap();
+    // 自动交付：G4 登记即系统批准，交付快照随之封存。
+    assert_eq!(decision.status, "approved");
     std::fs::write(
         store.research_root(&study).unwrap().join("design.md"),
         "changed",
     )
     .unwrap();
     reconcile_active_studies_with_checks(&store, &mut checks).unwrap();
+    // 节流窗口内不复查：交付保持已批准。
     assert_eq!(
         store
             .research_study(&study.id)
@@ -190,7 +191,7 @@ fn delivery_checks_are_throttled_but_decisions_always_validate_current_files() {
             .last()
             .unwrap()
             .status,
-        "pending"
+        "approved"
     );
     assert!(store
         .research_decide(
@@ -204,12 +205,14 @@ fn delivery_checks_are_throttled_but_decisions_always_validate_current_files() {
     checks.get_mut(&study.id).unwrap().1 =
         std::time::Instant::now() - std::time::Duration::from_secs(61);
     reconcile_active_studies_with_checks(&store, &mut checks).unwrap();
-    assert!(store
-        .research_study(&study.id)
-        .unwrap()
+    let saved = store.research_study(&study.id).unwrap();
+    // 已交付版本冻结：工作区变化只提示，不撤销交付。
+    assert!(saved
         .decisions
         .iter()
-        .any(|d| d.gate == "G4" && d.status == "superseded"));
+        .any(|d| d.gate == "G4" && d.status == "approved"));
+    assert!(saved.delivery_notice.is_some());
+    assert!(saved.delivery_error.is_none());
 }
 
 #[test]
@@ -293,8 +296,8 @@ fn plan_inheritance_invalidates_changed_brief_and_transitive_reviews_only() {
             );
         }
         assert!(
-            revised.ready(changed_id).is_err(),
-            "new G1 must be required"
+            revised.ready(changed_id).is_ok(),
+            "logical G1 no longer blocks a revised plan"
         );
         approve(&store, &study, "G1");
         let approved = store.research_study(&study.id).unwrap();
@@ -332,7 +335,8 @@ fn plan_inheritance_preserves_all_completed_tasks_for_summary_only_changes() {
         .tasks
         .iter()
         .all(|t| t.state == "completed"));
-    assert!(saved.ready("design").is_err());
+    // 逻辑节点不再阻塞：摘要级修订登记后即可推进（已完成任务本就不会重跑）。
+    assert!(saved.ready("design").is_ok());
     approve(&store, &study, "G1");
     assert!(store
         .research_package_scope(&store.research_study(&study.id).unwrap())
@@ -429,7 +433,7 @@ fn frozen_package_check_keeps_approval_when_scope_drifts() {
         .delivery_notice
         .as_deref()
         .unwrap_or_default()
-        .contains("与确认版本不一致"));
+        .contains("与交付版本不一致"));
     assert_eq!(saved.delivery_notice_source.as_deref(), Some("package"));
 }
 

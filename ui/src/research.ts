@@ -14,6 +14,8 @@ export const researchStates: Record<string, string> = {
   pending: "待执行", running: "执行中 / 待验收", completed: "产物已验收", failed: "未通过", cancelled: "已取消",
 };
 export const gateNames: Record<string, string> = { G1: "研究范围与目标", G2: "资源与权限", G3: "实验方案与执行", G4: "成果交付" };
+/** G1/G4 是逻辑节点：登记即开跑、验收即交付，不再作为待确认事项展示；旧数据里残留的待确认记录同样忽略。 */
+export const isLogicalGate = (gate: string) => gate === "G1" || gate === "G4";
 /** G5:{任务id} 是任务确认门：任务完成后需研究负责人批准才放行下游。 */
 export function gateDisplayName(gate: string): string {
   if (gate.startsWith("G5:")) return `任务确认 · ${gate.slice(3)}`;
@@ -73,9 +75,9 @@ export interface ResearchStudy {
   plans: { version: number; workflow?: PresetWorkflowMode | null; workflowSource?: { id: string; name: string; updatedAt: number } | null; summary: string; tasks: ResearchTask[] }[];
   decisions: ResearchDecision[];
   deliveryError?: string | null;
-  /** 交付已确认、但工作区文件在确认后被改动；不是阻断错误。 */
+  /** 交付已确认、但工作区文件在确认后被改动；不是阻断错误。界面不展示，仅后端对账记录。 */
   deliveryNotice?: string | null;
-  /** deliveryNotice 的来源："human"（人工产物对账）或 "package"（交付包校验）；界面暂不消费。 */
+  /** deliveryNotice 的来源："human"（人工产物对账）或 "package"（交付包校验）；界面不消费。 */
   deliveryNoticeSource?: string | null;
   deliverySnapshot?: { scopeHash: string; identityHash: string; archive?: { formatVersion: number; sha256: string; bytes: number; manifestSha256: string } };
   /** 模型额度耗尽后的研究级阻断；由负责人对话上的换模型卡片清除。 */
@@ -133,6 +135,16 @@ export function currentDecisions(study: ResearchStudy): ResearchDecision[] {
   const version = study.plans.at(-1)?.version;
   return study.decisions.filter((decision) => decision.version === version && decision.status !== "superseded");
 }
+/** 主对话里要出现的确认内容：待确认卡、交付受阻提示、已结束提示；`records` 为真时连同已决定的确认记录。 */
+export function researchConversationNotices(study: ResearchStudy, records: boolean): boolean {
+  const decisions = currentDecisions(study);
+  const relevant = (decision: ResearchDecision) => !isLogicalGate(decision.gate) && (records || decision.status === "pending");
+  return decisions.some(relevant) || Boolean(study.deliveryError) || study.status === "stopped";
+}
+/** 可回看的确认记录与历史计划；主对话不收它们时，由右侧栏「工作流」页签承载。 */
+export function researchHasRecords(study: ResearchStudy): boolean {
+  return currentDecisions(study).some((decision) => decision.status !== "pending" && !isLogicalGate(decision.gate)) || study.plans.length > 1;
+}
 export function researchProgress(study: ResearchStudy) {
   const tasks = study.plans.at(-1)?.tasks ?? [];
   // 进度按「已完成 + 已跳过」计：被分流跳过的任务对流程而言已经尘埃落定。
@@ -162,32 +174,6 @@ export const expertRoles: Record<string, string> = {
   "as-result-analyst": "结果分析专家",
 };
 
-/** 成果文件按内容角色分类：正文优先，审计、复核类文件归入过程记录。 */
-const reviewArtifactPath = /(^|\/)(review|verdict|audit|check|gate|pass|fallback|rework)(\/|\.|$)/i;
-const contentDirPath = /(^|\/)(writing|draft|synthesis|evidence|discovery|outline|strategy|package)\//i;
-const reportArtifactPath = /(report|final|summary|conclusion|abstract|one[-_ ]?liner|result|deliverable|slides?|speech|deck|talk|报告|结论|摘要|幻灯片|演讲稿)/i;
-const indexArtifactPath = /(^|\/)(manifest|index|inventory|archive|package-archive|research[-_ ]?package)(\.[^.]+$|\/)/i;
-/** 工作底稿不是结论：原始证据、扫描清单、规格和运行日志只降低权重，仍可从文件列表打开。 */
-const workingNotePath = /(^|\/)(evidence|evidence-cards|landmark-papers|domain-evolution|reproduction-spec|run-log|run-guide|genealogy-scan|paper-deepread|repro-code|repro-run|spec|scan)\b/i;
-/** 真正写给读者看的正文位置。 */
-const readerFacingPath = /(^|\/)(writing|slides?|speech|deck|talk)(\/|\.|$)/i;
-const reviewRoles = new Set(["as-independent-reviewer", "as-quality-citation-auditor"]);
-/** 写作、汇总、归档类角色更可能产出最终交付；复核类角色产出过程记录。 */
-const deliverableRoleWeight: Record<string, number> = {
-  "as-research-package-curator": 40,
-  "as-evidence-writer": 45,
-  "as-research-synthesizer": 40,
-  "as-result-analyst": 38,
-  "as-outline-architect": 30,
-  "as-literature-researcher": 25,
-  "as-paper-evidence-analyst": 20,
-  "as-experiment-operator": 18,
-  "as-experiment-designer": 15,
-  "as-code-data-engineer": 12,
-  "as-figure-citation-editor": 10,
-  "as-independent-reviewer": -20,
-  "as-quality-citation-auditor": -15,
-};
 const artifactLabels: [RegExp, string][] = [
   [/(^|\/)landmark-papers\.[^.]+$/i, "领域论文清单"],
   [/(^|\/)domain-evolution\.[^.]+$/i, "领域演进图谱"],
@@ -246,86 +232,6 @@ export function researchFileSize(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
-export interface ResearchOutcomeFile {
-  task: ResearchTask;
-  artifact: ResearchTask["artifacts"][number];
-  label: string;
-  deliverable: boolean;
-  score: number;
-}
-export interface ResearchOutcome {
-  tasks: ResearchTask[];
-  files: ResearchOutcomeFile[];
-  conclusion: ResearchOutcomeFile | null;
-  deliverables: ResearchOutcomeFile[];
-  reviews: ResearchOutcomeFile[];
-  counts: {
-    steps: number; completed: number; skipped: number; experts: number; files: number;
-    reworkRounds: number; transcripts: number;
-    verdict: "pass" | "blocked" | "recorded" | null;
-  };
-}
-/** 交付阅读顺序：先结论正文，再过程记录；复核报告不抢研究结论的位置。 */
-export function researchOutcome(study: ResearchStudy): ResearchOutcome {
-  const tasks = study.plans.at(-1)?.tasks ?? [];
-  const reviewMode = researchWorkflowMode(study) === "review";
-  const raw = tasks.flatMap((task) => task.artifacts.map((artifact) => {
-    const process = !reviewMode && (reviewRoles.has(task.role) || (reviewArtifactPath.test(artifact.path) && !contentDirPath.test(artifact.path)));
-    const leaf = !tasks.some((candidate) => candidate.dependsOn.includes(task.id));
-    const score = (deliverableRoleWeight[task.role] ?? 0)
-      + (reportArtifactPath.test(artifact.path) ? 20 : 0)
-      + (readerFacingPath.test(artifact.path) ? 15 : 0)
-      - (indexArtifactPath.test(artifact.path) ? 25 : 0)
-      - (workingNotePath.test(artifact.path) ? 35 : 0)
-      - (process ? 60 : 0)
-      + (leaf ? 15 : 0)
-      + Math.min(10, Math.floor(artifact.bytes / 2048));
-    return { task, artifact, label: researchArtifactLabel(artifact.path), deliverable: !process, score };
-  }));
-  // 审稿、核验类流程没有正文，复核记录本身就是交付，不能全部降级为过程。
-  const allProcess = raw.length > 0 && raw.every((file) => !file.deliverable);
-  const files = raw.map((file) => allProcess ? { ...file, deliverable: true } : file);
-  const reviewTasks = tasks.filter((task) => task.verdict || reviewRoles.has(task.role));
-  const verdict: ResearchOutcome["counts"]["verdict"] = reviewTasks.some((task) => task.verdict?.status === "blocked") ? "blocked"
-    : reviewTasks.some((task) => task.verdict?.status === "pass") ? "pass"
-      : reviewTasks.length ? "recorded" : null;
-  return {
-    tasks, files,
-    conclusion: [...files].sort((a, b) => b.score - a.score)[0] ?? null,
-    deliverables: files.filter((file) => file.deliverable),
-    reviews: files.filter((file) => !file.deliverable),
-    counts: {
-      steps: tasks.length,
-      completed: tasks.filter((task) => task.state === "completed").length,
-      skipped: tasks.filter((task) => task.state === "skipped").length,
-      experts: new Set(tasks.filter((task) => task.role && (task.sessionId || task.state !== "pending")).map((task) => task.role)).size,
-      files: files.length,
-      reworkRounds: tasks.reduce((sum, task) => sum + Math.max(0, task.reworkCount ?? 0), 0),
-      transcripts: tasks.filter((task) => task.sessionId).length,
-      verdict,
-    },
-  };
-}
-/** 过程一句话：用户扫一眼就知道研究像人一样走了哪些环节，哪些没走。 */
-export function researchProcessSummary(study: ResearchStudy): string {
-  const tasks = study.plans.at(-1)?.tasks ?? [];
-  const walked = tasks.filter((task) => task.state !== "skipped");
-  if (!walked.length) return "";
-  const names = walked.slice(0, 8).map((task) => task.kind === "route" ? "条件分流"
-    : task.kind === "human" ? "人工确认"
-      : task.kind === "experiment" ? "实验执行"
-        : task.agent?.name ?? expertRoles[task.role] ?? task.id);
-  const skipped = tasks.length - walked.length;
-  return `${names.join(" → ")}${walked.length > 8 ? " → …" : ""}${skipped ? `；另有 ${skipped} 步未走` : ""}`;
-}
-/** 可信度一句话：独立复核是否通过、退回修订过几轮。 */
-export function researchReviewSummary(study: ResearchStudy): string {
-  const { counts } = researchOutcome(study);
-  if (!counts.verdict) return "";
-  const rework = counts.reworkRounds ? `；期间退回修订 ${counts.reworkRounds} 轮` : "";
-  if (counts.verdict === "blocked") return `独立复核发现了需要处理的问题${rework}。`;
-  return `${counts.verdict === "pass" ? "已通过独立复核" : "已完成独立复核"}${rework}。`;
-}
 
 /** 结论的证据支撑类型：界面只说人话，不暴露 support 编码。 */
 export function claimSupportLabel(support: string): string {
@@ -359,7 +265,7 @@ export function researchScopeOutline(tasks: ResearchScopeTask[]): ResearchScopeO
     outputs: [...new Set(artifacts.length ? artifacts : declared)],
   };
 }
-/** 范围确认时说明接下来做什么；交付确认不比步骤数，由结论和产物说话。 */
+/** 开跑时说明接下来做什么；交付不比步骤数，由结论和产物说话。 */
 export function researchScopeSentence(tasks: ResearchScopeTask[]): string {
   const outline = researchScopeOutline(tasks);
   if (!outline.steps) return "";
@@ -403,12 +309,12 @@ export const workflowTone: Record<WorkflowState, string> = {
 };
 export const researchStages = [
   { id: "intake", title: "目标与材料", description: "澄清目标，盘点已有论文、代码和数据", gates: [], roles: ["as-intent-router", "as-asset-auditor", "as-research-planner"] },
-  { id: "scope", title: "范围确认", description: "确认研究边界、交付物和停止条件", gates: ["G1"], roles: [] },
+  { id: "scope", title: "研究开始", description: "计划登记后自动开跑，无需人工确认", gates: [], roles: [] },
   { id: "design", title: "文献与方案", description: "检索证据，设计方法、基线与评价方案", gates: [], roles: ["as-literature-researcher", "as-literature-strategist", "as-paper-evidence-analyst", "as-feasibility-advisor", "as-methodology-designer", "as-experiment-designer", "as-code-data-engineer", "as-outline-architect"] },
   { id: "approval", title: "实验授权", description: "确认算力资源、代码版本和运行方案", gates: ["G2", "G3"], roles: [] },
   { id: "execution", title: "实验与论证", description: "运行实验，分析结果并形成有证据的结论", gates: [], roles: ["as-experiment-operator", "as-experiment-diagnostician", "as-result-analyst", "as-research-synthesizer", "as-evidence-writer", "as-figure-citation-editor"] },
   { id: "review", title: "独立审查", description: "独立审稿与引用核验，提出需要处理的问题", gates: [], roles: ["as-independent-reviewer", "as-quality-citation-auditor"] },
-  { id: "delivery", title: "研究交付", description: "归档产物和证据，确认成果交付", gates: ["G4"], roles: ["as-research-package-curator"] },
+  { id: "delivery", title: "研究交付", description: "归档产物和证据，验收后自动交付", gates: [], roles: ["as-research-package-curator"] },
 ] as const;
 
 /** Derived from persisted facts; the overview is a guide, not a second scheduler. */
@@ -427,9 +333,11 @@ export function researchWorkflow(study: ResearchStudy) {
     else if (members.some((task) => task.state === "failed" || task.state === "cancelled") || gates.some((gate) => gate.status === "rejected")) state = "blocked";
     else if (gates.some((gate) => gate.status === "pending")) state = "blocked";
     else if (members.some((task) => task.state === "running")) state = "running";
-    else if ((members.length > 0 || gates.length > 0) && members.every((task) => task.state === "completed" || task.state === "skipped") && gates.every((gate) => gate.status === "approved") && (stage.id !== "delivery" || gates.some((gate) => gate.gate === deliveryGate(researchWorkflowMode(study))))) state = "completed";
+    else if ((members.length > 0 || gates.length > 0) && members.every((task) => task.state === "completed" || task.state === "skipped") && gates.every((gate) => gate.status === "approved") && (stage.id !== "delivery" || researchDeliveryConfirmed(study))) state = "completed";
     else if (stage.id === "intake" && tasks.length === 0) state = "running";
     else if (stage.id === "intake" && members.length === 0 && study.plans.length > 0) state = "completed";
+    else if (stage.id === "scope" && study.plans.length > 0) state = "completed";
+    else if (stage.id === "delivery" && study.plans.length > 0) state = "waiting";
     else if (members.length === 0 && stage.gates.length === 0 && study.plans.length > 0) state = "optional";
     if (study.evidenceReviewRequired && ["review", "delivery"].includes(stage.id)) state = "blocked";
     if (study.status === "stopped" && state !== "completed" && state !== "optional") state = "stopped";
@@ -449,21 +357,21 @@ export function researchAttention(study: ResearchStudy) {
   if (study.status === "stopped") return "研究已停止";
   if (study.status === "paused") return "研究已暂停 · 可继续";
   const decisions = currentDecisions(study);
-  const rejected = decisions.filter((decision) => decision.status === "rejected");
+  const rejected = decisions.filter((decision) => decision.status === "rejected" && !isLogicalGate(decision.gate));
   if (rejected.length) return `${[...new Set(rejected.map((decision) => attentionGateName(study, decision.gate)))].join(" / ")} 已拒绝 · 等待调整计划`;
-  const pending = decisions.filter((decision) => decision.status === "pending");
+  const pending = decisions.filter((decision) => decision.status === "pending" && !isLogicalGate(decision.gate));
   if (pending.length) return `等待你确认 ${[...new Set(pending.map((decision) => attentionGateName(study, decision.gate)))].join(" / ")}`;
-  if (study.evidenceReviewRequired) return "结论已修改 · 等待重新审查与交付确认";
+  if (study.evidenceReviewRequired) return "结论已修改 · 等待重新审查";
   const tasks = study.plans.at(-1)?.tasks ?? [];
   const failed = tasks.filter((task) => ["failed", "cancelled"].includes(task.state));
   if (failed.length) return `${failed.length} 个任务需处理`;
   const active = tasks.filter((task) => task.state === "running");
   if (active.length) return `${active.length} 位专家执行中 / 待验收`;
-  if (decisions.some((decision) => decision.gate === deliveryGate(researchWorkflowMode(study)) && decision.status === "approved")) return `${researchWorkflowMode(study) === "proposal" ? "实验方案已确认 · 未授权运行实验" : "成果已确认"}${study.deliveryNotice ? " · 工作文件有改动" : ""}`;
+  if (decisions.some((decision) => decision.gate === deliveryGate(researchWorkflowMode(study)) && decision.status === "approved")) return researchWorkflowMode(study) === "proposal" ? "实验方案已确认 · 未授权运行实验" : "成果已确认";
   if (!tasks.length) return "研究负责人正在梳理目标与材料";
   const awaitingHuman = tasks.find((task) => task.state === "awaiting");
   if (awaitingHuman) return `等你完成一项 · ${awaitingHuman.brief.slice(0, 40)}`;
-  if (tasks.every((task) => task.state === "completed" || task.state === "skipped")) return study.deliveryError ? `交付确认受阻 · ${study.deliveryError}` : "任务已验收 · 交付确认尚未生成";
+  if (tasks.every((task) => task.state === "completed" || task.state === "skipped")) return study.deliveryError ? `交付受阻 · ${study.deliveryError}` : "任务已验收 · 正在生成交付";
   return "计划已登记 · 等待推进就绪任务";
 }
 
@@ -500,7 +408,6 @@ export function researchTaskStatus(study: ResearchStudy, task: ResearchTask): Re
   if (["failed", "cancelled"].includes(task.state)) return { state: "blocked", label: researchStates[task.state] };
   if (task.state === "pending" && (task.reworkCount ?? 0) > 0) return { state: "running", label: `返工修订中 · 第 ${task.reworkCount} 轮（上限 ${task.maxRework ?? 0} 轮）` };
   const decisions = currentDecisions(study);
-  if (!decisions.some((decision) => decision.gate === "G1" && decision.status === "approved")) return { state: "blocked", label: "等待你确认研究范围" };
   const tasks = study.plans.at(-1)?.tasks ?? [];
   const depTasks = task.dependsOn.map((id) => tasks.find((entry) => entry.id === id));
   // 被分流跳过的前置按「无需执行」处理：默认汇合下不阻塞派发。
@@ -686,15 +593,8 @@ export function researchTeamGraph(study: ResearchStudy | null, actual = false) {
   };
 }
 
-/** Only the current confirmed scope may expose its prepared archive. */
-export function researchPackageUrl(study: ResearchStudy): string | null {
-  const snapshot = study.deliverySnapshot;
-  if (!snapshot || !currentDecisions(study).some(decision => decision.gate === deliveryGate(researchWorkflowMode(study)) && decision.status === "approved" && decision.scopeHash === snapshot.scopeHash)) return null;
-  return `/api/research/studies/${encodeURIComponent(study.id)}/package`;
-}
-
 /**
- * 当前计划的交付确认是否已生效：
+ * 当前计划的交付是否已生效：
  * - 新版研究带 `deliverySnapshot` 时，要求已批准交付门的 `scopeHash` 与封存快照一致；
  * - 历史研究或旧版导出案例无 `deliverySnapshot` 时，兼容按当前计划已批准且带 `scopeHash` 的交付门判定。
  */
@@ -707,9 +607,4 @@ export function researchDeliveryConfirmed(study: ResearchStudy): boolean {
     && decision.status === "approved"
     && (snapshot ? decision.scopeHash === snapshot.scopeHash : Boolean(decision.scopeHash)),
   );
-}
-
-/** 已确认交付的归档哈希；成果页与下载只从这个归档读字节。 */
-export function researchDeliveryArchive(study: ResearchStudy): string | null {
-  return researchPackageUrl(study) ? study.deliverySnapshot?.archive?.sha256 ?? null : null;
 }

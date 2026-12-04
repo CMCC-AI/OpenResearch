@@ -56,6 +56,7 @@
   --color-hover-strong: color-mix(in oklab, var(--text) 15%, transparent);
   --color-border-muted: color-mix(in oklab, var(--border) 50%, transparent);
   --color-border-hover-strong: color-mix(in oklab, var(--border) 55%, var(--text));
+  --color-workflow-edge: color-mix(in oklab, var(--subtext) 45%, var(--border));
   --color-danger-outline: color-mix(in oklab, var(--accent-red) 55%, transparent);
   --color-danger-notice-border: color-mix(in srgb, var(--accent-red) 35%, var(--border-variant));
   --color-primary-hover: color-mix(in oklab, var(--primary) 88%, var(--text));
@@ -144,6 +145,8 @@
   --accent-amber: #da9100;
   --accent-green: #5eb64c;
   --accent-purple: #9c5cff;
+  /* 工作流分流节点专属色，图标块、类型小字与连接触点共用；深色值在 data-theme="dark" 覆盖。 */
+  --wf-node-route: #7c6cf0;
 
   --accent-green-subtle: #e7f4e5;
   --accent-amber-subtle: #fff8cc;
@@ -278,6 +281,7 @@
   --border-variant: #263e54;
 
   --accent-amber: #e67e22;
+  --wf-node-route: #9a8cff;
 
   --accent-green-subtle: #1c2b18;
   --accent-amber-subtle: #302a0d;
@@ -517,14 +521,18 @@
   filter: brightness(0.9);
 }
 .research-cases-empty { border-color: var(--workbench-border); }
-/* 能力库卡片（工作流区域）：悬浮轻抬升，按下落回原位，与 research-case-card 同一套动效约定。 */
-.capability-card { transition: transform 150ms ease, border-color 150ms ease, box-shadow 150ms ease; }
+/* 能力库条目（Agents / Skills / 工作流）：不描边、不抬升，靠一致栅格与留白建立秩序；悬浮只透出浅底。 */
+.capability-card { border-radius: 0.75rem; transition: background-color 150ms ease; }
 .capability-card:hover,
-.capability-card:focus-visible { transform: translateY(-2px); border-color: var(--border-strong); box-shadow: var(--workbench-shadow); }
-.capability-card:active { transform: none; }
+.capability-card:focus-visible,
+.capability-card:focus-within { background: color-mix(in oklab, var(--text) 4%, transparent); }
+.capability-card:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) {
-  .capability-card, .capability-card:hover, .capability-card:focus-visible, .capability-card:active { transition: none; transform: none; }
+  .capability-card { transition: none; }
 }
+/* 列表里的磁贴降饱和：保留图标形状，颜色让位给文本内容；详情/画布里的彩色磁贴不受影响。 */
+.library-tile > span,
+.skill-card-tile > span { color: var(--subtext); background: color-mix(in oklab, var(--text) 7%, transparent); }
 @keyframes case-fade-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes progress-indeterminate { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
 .case-content-enter { animation: case-fade-in 180ms ease-out; }
@@ -1114,4 +1122,269 @@
   .discipline-card:hover .discipline-card-img {
     transform: none;
   }
+}
+
+/* Workflow library: guided empty state and card metrics. */
+.wf-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.25rem;
+  max-width: 34rem;
+  margin: 3rem auto 0;
+  padding: 2.5rem 2rem;
+  text-align: center;
+  border: 1px solid var(--workbench-border);
+  border-radius: 1rem;
+  background:
+    radial-gradient(120% 120% at 50% 0%, color-mix(in srgb, var(--workbench-blue) 7%, transparent), transparent 60%),
+    var(--background);
+}
+.wf-empty-art {
+  width: 15rem;
+  max-width: 100%;
+  padding: 0.5rem 0.75rem;
+}
+.wf-empty-art svg { width: 100%; height: auto; display: block; }
+.wf-empty-line { stroke: color-mix(in srgb, var(--workbench-blue) 45%, transparent); }
+.wf-empty-dot { fill: var(--workbench-blue); }
+.wf-empty-check { stroke: var(--workbench-blue); }
+.wf-empty-text { display: flex; flex-direction: column; gap: 0.5rem; }
+.wf-empty-title { margin: 0; font-size: 1.375rem; font-weight: 500; letter-spacing: -0.02em; line-height: 1.35; color: var(--text); }
+.wf-empty-desc { margin: 0; font-size: 0.9375rem; line-height: 1.6; color: var(--subtext); }
+.wf-empty-steps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; width: 100%; }
+.wf-empty-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+  padding: 0.75rem;
+  text-align: start;
+  border: 1px solid var(--border-variant);
+  border-radius: 0.625rem;
+  background: color-mix(in srgb, var(--base) 70%, transparent);
+}
+.wf-empty-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 1.375rem;
+  height: 1.375rem;
+  border-radius: 50%;
+  font-size: 0.75rem;
+  color: var(--workbench-on-blue);
+  background: linear-gradient(135deg, var(--workbench-blue-bright), var(--workbench-blue));
+}
+.wf-empty-step > span:last-child { display: flex; flex-direction: column; gap: 0.15rem; min-width: 0; }
+.wf-empty-step b { font-size: 0.8125rem; font-weight: 500; color: var(--text); }
+.wf-empty-step small { font-size: 0.75rem; line-height: 1.5; color: var(--muted); }
+.wf-metric { color: var(--subtext); font-size: 0.8125rem; }
+.wf-metric-value { color: var(--text); font-weight: 500; }
+.wf-metric-dot { width: 3px; height: 3px; border-radius: 50%; background: var(--border); }
+@media (max-width: 520px) {
+  .wf-empty { padding: 1.75rem 1.25rem; margin-top: 2rem; }
+  .wf-empty-steps { grid-template-columns: 1fr; }
+}
+
+/* Workflow editor: palette toolbox and canvas node polish. */
+.wf-palette {
+  background: linear-gradient(180deg, var(--background), color-mix(in srgb, var(--workbench-blue) 3%, var(--background)));
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 28%, transparent) transparent;
+}
+/* 滚动条是卡片自己，细条圆头；轨道顶端退到表头分隔线之下，底端离圆角留缝。 */
+.wf-palette::-webkit-scrollbar { width: 6px; }
+.wf-palette::-webkit-scrollbar-track { margin: 3.5rem 0 0.875rem; background: transparent; }
+.wf-palette::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted) 28%, transparent);
+  border-radius: 999px;
+}
+.wf-palette::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--muted) 50%, transparent); }
+.wf-palette-head {
+  /* 钉在卡片顶部：标题和分隔线不动，内容从线下滚过，滑块永不进入表头区。 */
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-top: 0.75rem;
+  /* --background 是幽灵变量（全项目未定义），页面底色实际是 --base。 */
+  background: var(--base);
+  padding-bottom: 0.75rem;
+  margin-bottom: 0.25rem;
+  border-bottom: 1px solid var(--border-variant);
+}
+.wf-palette-group { margin-bottom: 0.875rem; }
+.wf-palette-label {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin: 0 0 0.375rem;
+  color: var(--subtext);
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+.wf-palette-label svg { color: color-mix(in srgb, var(--workbench-blue) 70%, var(--subtext)); }
+.wf-palette-item {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-height: 2.5rem;
+  width: 100%;
+  padding: 0.25rem 0.375rem;
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+  text-align: start;
+  font-size: 0.875rem;
+  color: var(--text);
+  cursor: grab;
+  transition: background 130ms ease, border-color 130ms ease;
+}
+.wf-palette-item:hover { background: var(--surface); border-color: var(--border-variant); }
+.wf-palette-item:active { cursor: grabbing; }
+.wf-palette-item:disabled { opacity: 0.5; cursor: not-allowed; }
+.wf-palette-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 0.4rem;
+  color: var(--workbench-blue);
+  background: color-mix(in srgb, var(--workbench-blue) 10%, transparent);
+}
+.wf-node-card { border-radius: 0.625rem; }
+.wf-node-card:hover { border-color: var(--border-strong); }
+.wf-node-icon { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--base) 40%, transparent); }
+/* 节点类型专属色：卡片根元素上设 --wf-hue，图标块、类型小字与连接触点（app.css 的 .wf-handle-hue）共用。 */
+.wf-node-hue-tile { color: var(--wf-hue); background: color-mix(in srgb, var(--wf-hue) 13%, transparent); }
+.wf-node-type { font-size: 0.6875rem; font-weight: 500; letter-spacing: 0.02em; color: var(--wf-hue); }
+.wf-node-hue-text { color: var(--wf-hue); }
+.wf-system-start { color: #0f9e75; background: color-mix(in srgb, #14b8a6 14%, transparent); }
+.wf-system-end { color: #7c6cf0; background: color-mix(in srgb, #7c6cf0 14%, transparent); }
+.wf-system-check { color: var(--workbench-blue); background: color-mix(in srgb, var(--workbench-blue) 12%, transparent); }
+:root[data-theme="dark"] .wf-system-start { color: #5eead4; }
+:root[data-theme="dark"] .wf-system-end { color: #a99bff; }
+@media (prefers-reduced-motion: reduce) { .wf-palette-item { transition: none; } }
+
+/* Workflow skill library: grouped sections and card polish. */
+.skill-group { margin-top: 0.25rem; }
+.skill-group-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 0.5rem;
+  color: var(--subtext);
+  font-size: 0.8125rem;
+  font-weight: 400;
+}
+.skill-group-title > svg { color: var(--subtext); }
+.skill-group-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  color: var(--workbench-blue);
+  background: color-mix(in srgb, var(--workbench-blue) 12%, transparent);
+}
+.skill-card { align-items: flex-start; }
+.skill-card-tile > span { display: inline-flex; }
+.skill-card:hover .skill-card-tile { transform: translateY(-1px); }
+.skill-card-tile { display: inline-flex; transition: transform 150ms ease; }
+@media (prefers-reduced-motion: reduce) { .skill-card-tile { transition: none; } }
+
+/* Agents 新建/编辑抽屉：面板叠在内容区右侧，卡片列表留在左侧；遮罩只盖内容区。 */
+.agent-drawer-backdrop {
+  background: color-mix(in srgb, var(--text) 16%, transparent);
+  animation: agent-drawer-fade 180ms ease-out;
+}
+.agent-drawer-panel { animation: agent-drawer-in 220ms cubic-bezier(0.22, 1, 0.36, 1); }
+@keyframes agent-drawer-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes agent-drawer-in {
+  from { transform: translateX(2rem); opacity: 0.65; }
+  to { transform: translateX(0); opacity: 1; }
+}
+/* RTL 下面板贴左边，滑入方向跟着翻转。 */
+[dir="rtl"] .agent-drawer-panel { animation-name: agent-drawer-in-rtl; }
+@keyframes agent-drawer-in-rtl {
+  from { transform: translateX(-2rem); opacity: 0.65; }
+  to { transform: translateX(0); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-drawer-backdrop, .agent-drawer-panel { animation: none; }
+}
+
+/* Agent 表单：技能 / MCP 勾选沿用能力库的「无边框列表行」——
+   不描边、不抬升、不套卡片框；图标降饱和，名称与说明单行截断，选中只由行尾圆形勾选表达。 */
+.agent-toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+  padding: 0.5rem 0.625rem;
+  border: 0;
+  border-radius: 0.75rem;
+  background: transparent;
+  cursor: pointer;
+}
+.agent-toggle-row:has(input:focus-visible) { outline: 2px solid var(--workbench-blue); outline-offset: 2px; }
+.agent-toggle-tile { display: inline-flex; flex: 0 0 auto; }
+.agent-toggle-title { display: block; overflow: hidden; font-size: 0.875rem; font-weight: 400; color: var(--text); text-overflow: ellipsis; white-space: nowrap; }
+.agent-toggle-desc { display: block; margin-top: 0.25rem; overflow: hidden; font-size: 0.75rem; line-height: 1.45; color: var(--subtext); text-overflow: ellipsis; white-space: nowrap; }
+.agent-toggle-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 0.9375rem;
+  height: 0.9375rem;
+  border: 1.25px solid var(--border-strong, var(--border));
+  border-radius: 999px;
+  color: transparent;
+  background: color-mix(in oklab, var(--text) 5%, transparent);
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+}
+.agent-toggle-row.is-checked .agent-toggle-check,
+.agent-toggle-check.is-checked {
+  border-color: var(--workbench-blue);
+  background: var(--workbench-blue);
+  color: var(--workbench-on-blue, #fff);
+}
+.agent-section-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  color: var(--text);
+}
+.agent-section-mark {
+  display: inline-block;
+  width: 0.25rem;
+  height: 1rem;
+  border-radius: 999px;
+  background: linear-gradient(180deg, var(--workbench-blue-bright, var(--workbench-blue)), var(--workbench-blue));
+}
+.agent-section-count {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.25rem;
+  padding: 0 0.5rem;
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  color: var(--workbench-blue);
+  background: color-mix(in srgb, var(--workbench-blue) 12%, transparent);
+}
+.agent-filter { position: relative; display: block; }
+.agent-filter input { border-radius: 999px; border-color: var(--border-variant); background: var(--background); }
+.agent-filter input:focus { border-color: var(--workbench-blue); }
+@media (prefers-reduced-motion: reduce) {
+  .agent-toggle-check { transition: none; }
 }

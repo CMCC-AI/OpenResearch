@@ -58,7 +58,7 @@ fn plan_inheritance_hashing_allows_an_independent_writer() {
         other.research_session_task("designer").unwrap(),
         Some(("design".into(), 2))
     );
-    assert!(saved.ready("design").is_err()); // New G1 still needs approval.
+    assert!(saved.ready("design").is_ok()); // Logical G1: a revised plan starts immediately.
 }
 
 #[test]
@@ -383,13 +383,14 @@ fn plan_inheritance_accepts_full_output_budget_with_low_descriptor_limit() {
 }
 
 #[test]
-fn custom_agents_are_snapshotted_and_duplicate_submissions_share_a_version() {
+fn custom_agents_are_snapshotted_and_duplicate_submissions_are_deduplicated() {
     let (_dir, store, study) = setup();
     let agent = store
         .create_workflow_agent(crate::workflow::AgentInput {
             name: "Evidence statistician".into(),
             description: "Check quantitative claims".into(),
             prompt: "Use only traceable quantitative evidence.".into(),
+            icon: String::new(),
             mcp_servers: Vec::new(),
             user_skills: Vec::new(),
         })
@@ -406,8 +407,8 @@ fn custom_agents_are_snapshotted_and_duplicate_submissions_share_a_version() {
             .agent
             .as_ref()
             .unwrap()
-            .version,
-        1
+            .prompt,
+        "Use only traceable quantitative evidence."
     );
     assert!(saved.plan_scope().unwrap().contains("agentDefinitions"));
     let (same_version, duplicate) = store
@@ -423,6 +424,7 @@ fn custom_agents_are_snapshotted_and_duplicate_submissions_share_a_version() {
                 name: "Evidence statistician".into(),
                 description: "Check quantitative claims".into(),
                 prompt: "Use only traceable quantitative evidence and report uncertainty.".into(),
+                icon: String::new(),
                 mcp_servers: Vec::new(),
                 user_skills: Vec::new(),
             },
@@ -442,8 +444,8 @@ fn custom_agents_are_snapshotted_and_duplicate_submissions_share_a_version() {
             .agent
             .as_ref()
             .unwrap()
-            .version,
-        2
+            .prompt,
+        "Use only traceable quantitative evidence and report uncertainty."
     );
     assert!(store.delete_workflow_agent(&agent.id).unwrap());
     let saved = store.research_study(&study.id).unwrap();

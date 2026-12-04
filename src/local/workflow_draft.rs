@@ -175,12 +175,14 @@ fn generation_prompt(intent: &str, locale: &str, agents: &[Pick]) -> String {
          start.\n\
          - \"reads\": the exact upstream output paths this step directly reads, copied from the \
          producing task's \"outputs\" (for example \"task-1/papers.md\"); [] when it reads no \
-         upstream file. List every file the brief names, even when the producer is already an \
-         ancestor — only direct prerequisites can be bound as inputs. The runtime adds each \
-         producer to \"dependsOn\" automatically.\n\
+         upstream file. List every file the brief names, even when the producer is only an \
+         indirect ancestor — the runtime binds each listed file as an input as long as its \
+         producer is upstream, and only adds a \"dependsOn\" edge when no upstream path \
+         exists yet. Never add \"dependsOn\" edges just to make a file readable.\n\
          - \"outputs\": one or two relative file paths starting with the task id, like \
          \"{{id}}/result.md\"; unique across the whole workflow; no leading \"/\", no \"..\".\n\
-         - Do NOT write \"inputs\": they are derived from \"reads\" and the direct prerequisites.\n\
+         - Do NOT write \"inputs\": they are derived automatically from \"reads\" and the \
+         tasks before this step.\n\
          - Ordering: discovery and analysis steps come first; synthesis, writing, review, \
          audit, and packaging steps come last.\n\
          - Review chain: \"as-independent-reviewer\" needs at least one prerequisite outside \
@@ -241,7 +243,7 @@ struct RawTask {
     brief: String,
     depends_on: Vec<String>,
     /// 这一步直接读取的上游产物路径（从上游任务的 outputs 原样复制）。
-    /// 产出它的任务会被自动补成直接前置：只有直接前置的产物才能绑定为任务输入。
+    /// 产出它的任务只需是本任务的上游：已是祖先就不补边，连线只表达执行顺序。
     reads: Vec<String>,
     outputs: Vec<String>,
     /// 空或 "agent" 为专家任务；"human" / "route" 为控制节点。
@@ -417,8 +419,8 @@ fn parse_draft(raw: &str, agents: &[Pick]) -> Result<(String, Vec<TaskSpec>)> {
         tasks.push(spec);
     }
 
-    // 专家任务的 reads：说明里点名要读的文件，产出它的任务必须是直接前置，
-    // 否则运行时不会把文件绑定成输入（间接祖先只保证顺序，不转交文件）。
+    // 专家任务的 reads：说明里点名要读的文件，产出它的任务必须是本任务的上游，
+    // 运行时才会把文件绑定成输入；已经是祖先的不再补直接前置，画布连线只表达顺序。
     let owner_of_output: HashMap<String, usize> = tasks
         .iter()
         .enumerate()
@@ -492,12 +494,6 @@ fn parse_draft(raw: &str, agents: &[Pick]) -> Result<(String, Vec<TaskSpec>)> {
                 deps[index].push(target);
             }
         }
-        // 直接读取的产物，其生产者必须进前置，否则输入绑定不到。
-        for &owner in &read_owners[index] {
-            if owner != index && !deps[index].contains(&owner) {
-                deps[index].push(owner);
-            }
-        }
     }
     // 增量破环：按数组顺序接受依赖边，会成环的边直接丢弃，保证产出可校验的 DAG。
     let mut downstream: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); tasks.len()];
@@ -509,6 +505,51 @@ fn parse_draft(raw: &str, agents: &[Pick]) -> Result<(String, Vec<TaskSpec>)> {
             downstream[target].insert(index);
             tasks[index].depends_on.push(ids[target].clone());
         }
+    }
+    // 直接读取的产物：生产者只需成为上游。已经是祖先（经由其他前置可达）就不补边；
+    // 补边会成环的按既有破环策略丢弃，该文件的绑定随之跳过。
+    for (index, owners) in read_owners.iter().enumerate() {
+        for &owner in owners {
+            if owner == index
+                || reaches(&downstream, owner, index)
+                || reaches(&downstream, index, owner)
+            {
+                continue;
+            }
+            downstream[owner].insert(index);
+            tasks[index].depends_on.push(ids[owner].clone());
+        }
+    }
+    // 模型写出的传递冗余依赖（前置已经由其他前置可达）会在画布上画出平行的重复线：
+    // 落稿前统一剔除，生成稿天生就是化简过的。分流节点的出线是选项声明，不动。
+    let index_of: HashMap<String, usize> = tasks
+        .iter()
+        .enumerate()
+        .map(|(index, task)| (task.id.clone(), index))
+        .collect();
+    for index in 0..tasks.len() {
+        let direct: Vec<usize> = tasks[index]
+            .depends_on
+            .iter()
+            .filter_map(|dep| index_of.get(dep.as_str()).copied())
+            .collect();
+        let kept: Vec<String> = tasks[index]
+            .depends_on
+            .iter()
+            .filter(|dep| {
+                let owner = index_of[dep.as_str()];
+                let redundant = tasks[owner].kind != "route"
+                    && direct
+                        .iter()
+                        .any(|&other| other != owner && reaches(&downstream, owner, other));
+                if redundant {
+                    downstream[owner].remove(&index);
+                }
+                !redundant
+            })
+            .cloned()
+            .collect();
+        tasks[index].depends_on = kept;
     }
 
     // 选项数量：每个分流节点的直连下游任务就是它的选项（2–4 个），
@@ -531,36 +572,9 @@ fn parse_draft(raw: &str, agents: &[Pick]) -> Result<(String, Vec<TaskSpec>)> {
         }
     }
 
-    // 选项任务还要直接连回分流节点的前置：选项里要读的运行结果/证据只有作为
-    // 直接前置才能绑定输入，否则只剩一个不产出文件的分流节点可连。
-    for index in 0..tasks.len() {
-        if tasks[index].kind == "route"
-            || !tasks[index].depends_on.iter().any(|dep| {
-                tasks
-                    .iter()
-                    .any(|task| &task.id == dep && task.kind == "route")
-            })
-        {
-            continue;
-        }
-        let route_deps: Vec<String> = tasks[index]
-            .depends_on
-            .iter()
-            .filter_map(|dep| {
-                tasks
-                    .iter()
-                    .find(|task| &task.id == dep && task.kind == "route")
-            })
-            .flat_map(|route| route.depends_on.clone())
-            .collect();
-        for dep in route_deps {
-            if dep != tasks[index].id && !tasks[index].depends_on.contains(&dep) {
-                tasks[index].depends_on.push(dep);
-            }
-        }
-    }
-
-    // 输入绑定由系统补齐：直接前置产出的文件全部登记，派发时注入并核对哈希。
+    // 输入绑定由系统补齐，不再依赖直接连线：直接前置产出的文件、说明里点名要读的
+    // 上游产物（reads 的生产者已是祖先）、以及智能体分流的前置产物（选项任务经由分流
+    // 与它们相连，天然是祖先）都登记为输入，派发时注入并核对哈希。
     // 智能体判断的分流同样绑定：流程管控智能体按这些材料在下游任务里选。
     let dep_outputs: HashMap<String, Vec<String>> = tasks
         .iter()
@@ -580,7 +594,19 @@ fn parse_draft(raw: &str, agents: &[Pick]) -> Result<(String, Vec<TaskSpec>)> {
             )
         })
         .collect();
-    for task in &mut tasks {
+    // 智能体判断的分流 → 它自己的前置：选项任务的材料来自这些祖先任务。
+    let route_upstream: HashMap<String, Vec<String>> = tasks
+        .iter()
+        .filter(|task| {
+            task.kind == "route"
+                && task
+                    .route
+                    .as_ref()
+                    .is_some_and(|route| route.is_agent_judged())
+        })
+        .map(|task| (task.id.clone(), task.depends_on.clone()))
+        .collect();
+    for (index, task) in tasks.iter_mut().enumerate() {
         let judged_route = task.kind == "route"
             && task
                 .route
@@ -589,9 +615,24 @@ fn parse_draft(raw: &str, agents: &[Pick]) -> Result<(String, Vec<TaskSpec>)> {
         if !matches!(task.kind.as_str(), "" | "agent") && !judged_route {
             continue;
         }
+        let mut sources: Vec<String> = task.depends_on.clone();
+        // 点名要读的文件：生产者可能只经由其他前置可达，产物照样绑定。
+        for &owner in &read_owners[index] {
+            if reaches(&downstream, owner, index) && !sources.contains(&ids[owner]) {
+                sources.push(ids[owner].clone());
+            }
+        }
+        // 分流选项：分流节点自己不产出文件，它前置的产物就是选项任务要读的材料。
+        for dep in task.depends_on.clone() {
+            for upstream in route_upstream.get(&dep).into_iter().flatten() {
+                if !sources.contains(upstream) {
+                    sources.push(upstream.clone());
+                }
+            }
+        }
         let mut inputs: Vec<String> = Vec::new();
-        for dep in &task.depends_on {
-            for output in dep_outputs.get(dep).into_iter().flatten() {
+        for source in &sources {
+            for output in dep_outputs.get(source).into_iter().flatten() {
                 if !inputs.iter().any(|existing| existing == output) {
                     inputs.push(output.clone());
                 }
@@ -817,9 +858,9 @@ mod tests {
     }
 
     #[test]
-    fn reads_add_the_producing_task_as_a_direct_prerequisite() {
-        // 说明里点名要读某个祖先的产物时，只连顺序前置是不够的：
-        // 运行时只把直接前置的产物绑定成输入，所以生产者必须补成直接前置。
+    fn reads_bind_ancestor_outputs_without_extra_edges() {
+        // 说明里点名要读的产物，生产者已经是上游（经由其他前置可达）时不再补边：
+        // 输入按祖先绑定，连线只表达执行顺序。
         let raw = r#"{"name":"n","tasks":[
             {"id":"scan","role":"as-literature-researcher","brief":"检索","outputs":["scan/papers.md"]},
             {"id":"read","role":"as-research-synthesizer","brief":"深读","dependsOn":["scan"],"outputs":["read/cards.md"]},
@@ -828,11 +869,37 @@ mod tests {
              "reads":["read/cards.md","run/log.md"],"outputs":["write/slides.md"]}]}"#;
         let (_, tasks) = parse_draft(raw, &agents()).unwrap();
         let write = tasks.iter().find(|task| task.id == "write").unwrap();
-        assert!(write.depends_on.contains(&"read".to_string()));
-        assert!(write.depends_on.contains(&"run".to_string()));
-        // 输入由直接前置的产物补齐：证据卡和运行日志都能绑定。
+        assert_eq!(write.depends_on, vec!["run"]);
+        // 输入按上游绑定：证据卡（间接祖先的产物）和运行日志都能绑定。
         assert!(write.inputs.contains(&"read/cards.md".to_string()));
         assert!(write.inputs.contains(&"run/log.md".to_string()));
+    }
+
+    #[test]
+    fn generated_drafts_drop_transitively_redundant_dependencies() {
+        // 模型多写了 a→c：a 已经由 b 在 c 上游，落稿前剔除，画布不出现平行重复线。
+        let raw = r#"{"name":"n","tasks":[
+            {"id":"a","role":"as-literature-researcher","brief":"b","outputs":["a/o.md"]},
+            {"id":"b","role":"as-research-synthesizer","brief":"b","dependsOn":["a"],"outputs":["b/o.md"]},
+            {"id":"c","role":"as-research-synthesizer","brief":"b","dependsOn":["b","a"],"outputs":["c/o.md"]}]}"#;
+        let (_, tasks) = parse_draft(raw, &agents()).unwrap();
+        let c = tasks.iter().find(|task| task.id == "c").unwrap();
+        assert_eq!(c.depends_on, vec!["b"]);
+        assert!(validate_route_rules(&tasks).is_ok());
+    }
+
+    #[test]
+    fn reads_add_the_producer_when_it_is_not_an_ancestor() {
+        // 生产者与任务之间没有任何路径时仍要补边：先保证顺序，输入才存在。
+        let raw = r#"{"name":"n","tasks":[
+            {"id":"scan","role":"as-literature-researcher","brief":"检索","outputs":["scan/papers.md"]},
+            {"id":"read","role":"as-research-synthesizer","brief":"深读","outputs":["read/cards.md"]},
+            {"id":"write","role":"as-research-synthesizer","brief":"写作","dependsOn":["scan"],
+             "reads":["read/cards.md"],"outputs":["write/slides.md"]}]}"#;
+        let (_, tasks) = parse_draft(raw, &agents()).unwrap();
+        let write = tasks.iter().find(|task| task.id == "write").unwrap();
+        assert!(write.depends_on.contains(&"read".to_string()));
+        assert!(write.inputs.contains(&"read/cards.md".to_string()));
     }
 
     #[test]
@@ -1041,19 +1108,20 @@ mod tests {
         assert_eq!(fork.outputs, vec!["routes/fork.decision.json"]);
         assert!(!task("run").gate_downstream);
 
-        // 选项任务不带分支标记，直接连回分流的前置，才读得到运行结果。
+        // 选项任务不带分支标记，也不再回连分流的前置：运行结果是它们的祖先产物，
+        // 经由分流即可绑定为输入，连线只表达顺序。
         assert!(task("ok").route_branch.is_empty());
         assert!(task("fail").route_branch.is_empty());
         assert!(task("note").route_branch.is_empty());
-        assert_eq!(task("ok").depends_on, vec!["fork", "run"]);
-        assert_eq!(task("fail").depends_on, vec!["fork", "run"]);
+        assert_eq!(task("ok").depends_on, vec!["fork"]);
+        assert_eq!(task("fail").depends_on, vec!["fork"]);
 
         // 审查链控制与内置文献综述模板一致。
         assert!(task("review").gate_downstream);
         assert_eq!(task("review").max_rework, 2);
         assert!(task("audit").gate_downstream);
 
-        // 输入绑定：专家任务与智能体判断的分流都绑定直接前置产物；
+        // 输入绑定：专家任务绑定直接前置与分流前置（祖先）的产物；
         // 判断记录只给流程看，不进下游专家的必读输入。
         assert!(task("scan").inputs.is_empty());
         assert!(pick.inputs.is_empty());

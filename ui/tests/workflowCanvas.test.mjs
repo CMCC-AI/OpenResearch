@@ -8,12 +8,21 @@ import * as model from "../src/workflow/model.ts";
 import * as graph from "../src/workflow/graph.ts";
 import * as research from "../src/research.ts";
 import * as canvasText from "../src/workflow/canvasText.ts";
+import * as tidy from "../src/workflow/tidy.ts";
 import * as agentAvatar from "../src/workflow/agentAvatar.ts";
 import * as agentDisplay from "../src/workflow/agentDisplay.ts";
 const require = createRequire(import.meta.url);
 const source = readFileSync(new URL("../src/workflow/WorkflowCanvas.tsx", import.meta.url), "utf8");
 const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
-function elements(tree) { return React.isValidElement(tree) ? [tree, ...React.Children.toArray(tree.props.children).flatMap(elements)] : []; }
+// 面板分区零件（FormSection/EmptyHint）已抽成共享模块：加载真实现，分区头按真实 DOM 渲染。
+const formParts = {};
+new Function("require", "exports", ts.transpileModule(readFileSync(new URL("../src/workflow/formParts.tsx", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText)(id => require(id), formParts);
+function elements(tree) {
+  if (!React.isValidElement(tree)) return [];
+  // children 之外，元素值的 prop（如 FormSection 的 action 标题行动作）也走一遍，贴近真实渲染。
+  const extra = Object.entries(tree.props ?? {}).filter(([key, value]) => key !== "children" && React.isValidElement(value)).map(([, value]) => value);
+  return [tree, ...React.Children.toArray(tree.props.children).flatMap(elements), ...extra.flatMap(elements)];
+}
 /** 元素里的全部文字，含 Fragment 里的（<Button><图标/>文字</Button> 这种写法 children 是一个 Fragment）。 */
 function textOf(tree) {
   const out = [];
@@ -27,11 +36,11 @@ function harness(startDraft = model.createLiteratureDraft(), agents = [], extras
   const polish = { handler: async () => "", calls: [] };
   const state = initial => { const index = cursor++; if (!(index in slots)) slots[index] = typeof initial === "function" ? initial() : initial; return [slots[index], next => { slots[index] = typeof next === "function" ? next(slots[index]) : next; }]; };
   const mocks = {
-    react: { ...React, useState: state, useEffect() {}, useMemo: fn => fn(), useRef: value => state(() => ({ current: value }))[0] },
+    react: { ...React, useState: state, useEffect() {}, useMemo: fn => fn(), useCallback: fn => fn, useRef: value => state(() => ({ current: value }))[0] },
     "@xyflow/react": { ReactFlow: "Flow", Handle: "Handle", Controls: "Controls", Background: "Background", MarkerType: { ArrowClosed: "arrow" }, Position: { Top: "top", Bottom: "bottom" } },
     "./model": model, "./graph": graph, "./SystemNode": { SystemNodeCard: "SystemNode" }, "../research": research,
     "../components/ui": { Button: "Button", Spinner: "Spinner", Tooltip: "Tooltip" }, "../components/ui/Switch": { Switch: "Switch" },
-    "./canvasText": canvasText, "./canvasNodeTypes": { workflowNodeTypes: {} }, "./agentAvatar": agentAvatar, "./agentDisplay": agentDisplay,
+    "./canvasText": canvasText, "./tidy": tidy, "./canvasNodeTypes": { workflowNodeTypes: {} }, "./formParts": formParts, "./WorkflowEdge": { WorkflowEdge: "WorkflowEdge" }, "./agentAvatar": agentAvatar, "./agentDisplay": agentDisplay,
     "../locale": { useLocale: () => "zh-CN" },
     "../api": { polishRouteCriteria: (body, signal) => { polish.calls.push(body); return polish.handler(body, signal); } },
   };
@@ -45,12 +54,21 @@ const customAgent = (id, name) => ({ id, name, description: "", prompt: "", vers
 /** 画布上的连线错误提示：画布容器里那个内容为字符串的 alert。 */
 const lineError = (h) => h.render().find((node) => node.props.role === "alert" && typeof node.props.children === "string")?.props.children;
 
-test("system nodes cannot be deleted; the editor draws no automatic checkpoint lines", () => {
+test("system nodes cannot be deleted; the editor wires checkpoints into the chain automatically", () => {
   const h = harness(), original = structuredClone(h.draft().tasks), flow = h.flow();
-  // 系统节点都不可删；G1/G4 和任务检查点都可以手动连线。
+  // 系统节点都不可删；G1/G4 和任务检查点都在画布上。
   assert.ok(flow.nodes.filter(node => node.type === "system").every(node => node.deletable === false && node.connectable === true));
-  // 编辑画布不自动画检查点的线：每条线都对应真实依赖，删线即改依赖。
-  assert.ok(flow.edges.length > 0 && flow.edges.every((edge) => edge.dependency));
+  const gateId = graph.approvalNodeId("search-strategy");
+  // 检查点自动接进链路：入线（任务→检查点）不可删、不对应依赖；出线记真实依赖，删线即改依赖。
+  const gateIn = flow.edges.find((edge) => edge.target === gateId);
+  assert.equal(gateIn.source, "search-strategy");
+  assert.ok(!gateIn.dependency && !gateIn.systemLink);
+  assert.equal(gateIn.deletable, false);
+  const gateOut = flow.edges.find((edge) => edge.source === gateId);
+  assert.deepEqual(gateOut.dependency, { source: "search-strategy", target: "literature-discovery" });
+  assert.equal(gateOut.deletable, true);
+  // 除检查点入线外，每条线都对应真实依赖或手动连线。
+  assert.ok(flow.edges.filter((edge) => edge !== gateIn).every((edge) => edge.dependency || edge.systemLink));
   flow.onNodesChange([{ type: "remove", id: graph.systemNodeIds.scope }]);
   assert.equal(h.writes.length, 0);
   flow.onEdgesChange([{ type: "remove", id: "search-strategy->literature-discovery" }]);
@@ -88,13 +106,15 @@ test("clicking an edge thickens and colors it instead of adding a text label", (
   assert.equal(before.style?.stroke, undefined);
   h.flow().onEdgesChange([{ type: "select", id, selected: true }]);
   const selected = h.flow().edges.find(edge => edge.id === id);
-  // 只加粗变色，不铺文字说明。
+  // 选中只打 selected 标记：加粗变色由 WorkflowEdge 的 CSS 接管，不写内联样式，也不铺文字说明。
   assert.equal(selected.label, undefined);
-  assert.equal(selected.style?.stroke, "var(--primary)");
-  assert.ok(selected.style?.strokeWidth >= 2);
+  assert.equal(selected.type, "workflow");
+  assert.equal(selected.selected, true);
+  assert.equal(selected.style?.stroke, undefined);
   // 取消选中后恢复普通线条。
   h.flow().onEdgesChange([{ type: "select", id, selected: false }]);
   const restored = h.flow().edges.find(edge => edge.id === id);
+  assert.equal(restored.selected, false);
   assert.equal(restored.style?.stroke, undefined);
   assert.equal(restored.label, undefined);
 });
@@ -104,7 +124,7 @@ test("right-click opens an in-canvas menu offering deletion for every canvas lin
   // 手动连一条系统线：右键它和依赖线都应给出「删除连线」。
   h.flow().onConnect({ source: G1, target: "literature-discovery" });
   const dependencyEdge = h.flow().edges.find(edge => edge.dependency);
-  const systemEdge = h.flow().edges.find(edge => !edge.dependency);
+  const systemEdge = h.flow().edges.find(edge => edge.systemLink);
   const prevented = [];
   const fire = (edge) => h.flow().onEdgeContextMenu({ preventDefault: () => prevented.push(edge.id), clientX: 120, clientY: 90 }, edge);
   // 右键实线：拦截浏览器默认菜单，画布内出现「删除连线」。
@@ -139,6 +159,27 @@ test("adding and cancelling a checkpoint only changes requiresApproval, while dr
   assert.deepEqual(h.draft().tasks[1], { ...before[1], requiresApproval: false });
   assert.equal(h.draft().objective, "");
   assert.equal(h.draft().tasks.length, before.length);
+});
+
+test("switching selection keeps the inspector when React Flow batches the old node's deselect last", () => {
+  const h = harness();
+  const inspector = () => h.render().some((node) => node.type === "aside" && node.props.className?.includes("p-4"));
+  const selected = () => h.flow().nodes.filter((node) => node.selected).map((node) => node.id);
+  // 先点靠后的任务：属性栏正常出现。
+  h.flow().onNodesChange([{ type: "select", id: "literature-discovery", selected: true }]);
+  assert.deepEqual(selected(), ["literature-discovery"]);
+  assert.equal(inspector(), true);
+  // 切换选中时 React Flow 按节点数组顺序发批次：新节点在前、旧节点在后。
+  h.flow().onNodesChange([
+    { type: "select", id: "search-strategy", selected: true },
+    { type: "select", id: "literature-discovery", selected: false },
+  ]);
+  assert.deepEqual(selected(), ["search-strategy"], "旧节点的取消选中不能覆盖新选中");
+  assert.equal(inspector(), true);
+  // 真正取消当前节点时属性栏照常关闭。
+  h.flow().onNodesChange([{ type: "select", id: "search-strategy", selected: false }]);
+  assert.deepEqual(selected(), []);
+  assert.equal(inspector(), false);
 });
 
 test("a drag writes the draft once on release, not on every pointer move", () => {
@@ -187,8 +228,8 @@ test("a blank draft keeps the pipeline library visible while the canvas pins the
   assert.deepEqual(flow.edges, []);
   const labels = () => h.render().map(node => JSON.stringify(node.props.children ?? "")).join("\n");
   let text = labels();
-  assert.ok(text.includes("阶段分组") && text.includes("研究范围确认") && text.includes("交付确认"));
-  // 节点库不再提供 G1/G4 条目，也不用一段说明复述首尾两个确认点；名称只来自画布节点本身。
+  assert.ok(text.includes("阶段分组") && text.includes("研究开始") && text.includes("研究结束"));
+  // 节点库不再提供 G1/G4 条目，也不用一段说明复述首尾两个逻辑节点；名称只来自画布节点本身。
   assert.ok(!text.includes("从画布移除"));
   assert.ok(!text.includes("已固定在画布首尾"));
   // 研究交付是运行时结果出口，不出现在编辑画布。
@@ -196,17 +237,17 @@ test("a blank draft keeps the pipeline library visible while the canvas pins the
   // 逐项处理与事件等待已下线：节点库只剩条件分流、实验节点和人工任务三种非专家条目。
   assert.ok(!text.includes("逐项处理") && !text.includes("事件等待"));
   assert.ok(text.includes("条件分流") && text.includes("实验节点") && text.includes("等你完成的一项"));
-  // 画布不再压空态提示：左侧专家库自己写着「拖到画布加入当前流程」。
+  // 画布与左侧专家库都不再压空态提示或重复的拖拽说明。
   assert.ok(!text.includes("从左侧把专家拖到画布上"));
   assert.ok(text.includes("专家"));
   // 已下线的画布连线提示不再出现。
   assert.ok(!text.includes("点选实线按 Delete 删除"));
   assert.ok(!text.includes("约束线自动生成"));
-  // 选中画布上的固定系统节点：属性面板给出静态说明。
+  // 选中画布上的逻辑节点：属性面板给出静态说明。
   h.flow().onNodesChange([{ type: "select", id: G1, selected: true }]);
   text = labels();
-  assert.ok(text.includes("系统环节 · 运行时执行"));
-  assert.ok(text.includes("研究负责人批准当前计划后启动专家任务"));
+  assert.ok(text.includes("逻辑节点 · 仅作展示"));
+  assert.ok(text.includes("计划登记后自动开跑，无需人工确认"));
 });
 
 test("selected agent entries are drag sources; dropping on the canvas adds the dragged agent", () => {
@@ -236,7 +277,7 @@ test("expert panel starts empty and lists only selected agents with local remove
   const opened = [], removed = [];
   const empty = harness(model.createBlankDraft(), [custom, builtin]);
   assert.equal(empty.render().filter(node => node.props.role === "listitem").length, 0);
-  assert.ok(empty.render().some(node => node.props.children === "还没有专家，从 Agents 中选择。"));
+  assert.ok(!empty.render().some(node => typeof node.props.children === "string" && node.props.children.includes("从 Agents 中选择")), "专家区不再显示引导说明");
 
   const draft = { ...model.createBlankDraft(), expertIds: [custom.id, builtin.id] };
   const h = harness(draft, [custom, builtin], {
@@ -246,10 +287,10 @@ test("expert panel starts empty and lists only selected agents with local remove
   // 左侧沿用简洁的纵向列表，只展示已选择的两项，不泄露整个 Agents 库。
   const rows = h.render().filter(node => node.props.role === "listitem");
   assert.equal(rows.length, 2);
-  assert.ok(rows.every(row => row.props.className.includes("hover:bg-surface")));
+  assert.ok(rows.every(row => row.props.className.includes("wf-palette-item")));
   assert.ok(!h.render().some(node => node.props["aria-label"] === "添加专家 Solo analyst 到画布"));
   assert.equal(h.draft().tasks.length, 0, "选择候选专家不直接创建画布任务");
-  h.render().find(node => node.type === "Button" && JSON.stringify(node.props.children).includes("添加专家")).props.onClick();
+  h.render().find(node => node.type === "Button" && JSON.stringify(node.props.children).includes("添加")).props.onClick();
   assert.deepEqual(opened, ["add"]);
   // 内置和自定义专家都可从当前工作流移除；不会调用全局 Agent 删除 API。
   h.render().find(node => node.props["aria-label"] === "移除专家 Built-in reviewer").props.onClick();
@@ -297,9 +338,9 @@ test("the pinned gates start without lines in the editor; only hand-drawn links 
   const unplaced = graph.buildWorkflowGraph(withTask.tasks, withTask.positions, { ...editor, systemLinks: links });
   assert.deepEqual(unplaced.edges.map(edge => [edge.source, edge.target]), [[G1, "task-1"], ["task-1", G4]]);
   assert.ok(!linked.systemNodes.some(node => node.id === graph.systemNodeIds.output));
-  // 运行视图不受手动连线影响：始终是完整的 G1 → 起始任务、末尾任务 → G4。
+  // 运行视图不受手动连线影响：首尾逻辑节点不带自动连线，只剩研究结束 → 研究交付。
   const run = graph.buildWorkflowGraph(withTask.tasks, placed, { systemLinks: links });
-  assert.deepEqual(run.edges.map(edge => [edge.source, edge.target]), [[G1, "task-1"], ["task-1", G4], [G4, graph.systemNodeIds.output]]);
+  assert.deepEqual(run.edges.map(edge => [edge.source, edge.target]), [[G4, graph.systemNodeIds.output]]);
   assert.ok(run.edges.every(edge => edge.systemLink === undefined));
 });
 
@@ -330,45 +371,40 @@ test("lines to G1/G4 refuse the wrong direction and so do lines between checkpoi
   const base = model.addAgentTask(model.createBlankDraft(), agent);
   const h = harness(base, [agent]);
   h.flow().onConnect({ source: "task-1", target: G1 });
-  assert.match(lineError(h), /「研究范围确认」在流程最前面，只能从它连向任务/);
+  assert.match(lineError(h), /「研究开始」在流程最前面，只能从它连向任务/);
   h.flow().onConnect({ source: G4, target: "task-1" });
-  assert.match(lineError(h), /「交付确认」在流程最后面，只能从任务连向它/);
+  assert.match(lineError(h), /「研究结束」在流程最后面，只能从任务连向它/);
   h.flow().onConnect({ source: G1, target: G4 });
-  assert.match(lineError(h), /「研究范围确认」和「交付确认」之间要先放任务/);
+  assert.match(lineError(h), /「研究开始」和「研究结束」之间要先放任务/);
   assert.equal(h.draft().systemLinks, undefined, "方向不对的线不登记");
-  // 检查点不直接连 G4：从它连向 G4 会被当成「任务 → 交付确认」拒绝。
+  // 检查点不直接连 G4：从它连向 G4 会被当成「任务 → 研究结束」拒绝。
   const gated = { ...base, tasks: base.tasks.map((task) => ({ ...task, requiresApproval: true })) };
   const approval = harness(gated, [agent]);
   approval.flow().onConnect({ source: graph.approvalNodeId("task-1"), target: G4 });
-  assert.match(lineError(approval), /只能从任务连向「交付确认」/);
+  assert.match(lineError(approval), /只能从任务连向「研究结束」/);
   assert.equal(approval.draft().systemLinks, undefined);
 });
 
-test("checkpoint lines run owner in and its own downstream out, registering as manual links", () => {
+test("checkpoints are wired automatically; manual checkpoint lines are rejected", () => {
   const agent = customAgent("agent-solo", "Solo analyst");
   let draft = model.addAgentTask(model.createBlankDraft(), agent);
   draft = model.addAgentTask(draft, customAgent("agent-second", "Second"));
   draft = { ...draft, tasks: draft.tasks.map((task) => task.id === "task-1" ? { ...task, requiresApproval: true } : task) };
   const h = harness(draft, [agent]);
   const gateId = graph.approvalNodeId("task-1");
-  // 只能从所属任务连进：别的任务连过来给指引，不登记。
-  h.flow().onConnect({ source: "task-2", target: gateId });
-  assert.match(lineError(h), /只能从该任务自己连到它的确认点/);
-  assert.equal(h.draft().systemLinks, undefined);
-  // 连出只落直接下游：依赖还没建时给指引。
-  h.flow().onConnect({ source: gateId, target: "task-2" });
-  assert.match(lineError(h), /先从任务连到该任务建立依赖，确认点再连向它/);
-  assert.equal(h.draft().systemLinks, undefined);
-  // 建好依赖后两个方向都登记成手动连线，画布画出来、可删可改接，不进执行计划。
-  h.flow().onConnect({ source: "task-1", target: "task-2" });
+  // 手动连检查点两个方向都被拒绝：它已经自动接在任务和下游之间。
   h.flow().onConnect({ source: "task-1", target: gateId });
+  assert.match(lineError(h), /不用手动连线/);
   h.flow().onConnect({ source: gateId, target: "task-2" });
-  assert.deepEqual(h.draft().systemLinks, [{ source: "task-1", target: gateId }, { source: gateId, target: "task-2" }]);
-  const gateIn = h.flow().edges.find((edge) => edge.systemLink?.target === gateId);
-  const gateOut = h.flow().edges.find((edge) => edge.systemLink?.source === gateId);
-  assert.equal(gateIn.deletable, true);
-  assert.equal(gateOut.deletable, true);
-  assert.ok(h.flow().edges.some((edge) => edge.dependency && edge.source === "task-1" && edge.target === "task-2"));
+  assert.match(lineError(h), /不用手动连线/);
+  assert.equal(h.draft().systemLinks, undefined);
+  // 建好依赖后自动接线：任务→检查点（不可删）+ 检查点→下游（记真实依赖，可删），不重复画线。
+  h.flow().onConnect({ source: "task-1", target: "task-2" });
+  const gateIn = h.flow().edges.find((edge) => edge.target === gateId);
+  const gateOut = h.flow().edges.find((edge) => edge.source === gateId);
+  assert.equal(gateIn.deletable, false);
+  assert.deepEqual(gateOut.dependency, { source: "task-1", target: "task-2" });
+  assert.equal(h.flow().edges.length, 2);
   assert.equal(h.draft().tasks[1].dependsOn.length, 1);
 });
 
@@ -388,21 +424,19 @@ test("a hand-drawn system line can be deleted from the keyboard or the context m
   assert.equal(item.props.children.at(-1), "删除连线");
   item.props.onClick();
   assert.deepEqual(h.draft().systemLinks, []);
-  // 检查点的手动连线同样可删：从所属任务连进、连向它的直接下游。
+  // 检查点自动接进链路：入线随任务配置存在、不可删；出线记真实依赖，删掉即断开依赖。
   let gated = model.addAgentTask(base, customAgent("agent-second", "Second"));
   gated = { ...gated, tasks: gated.tasks.map((task) => task.id === "task-1" ? { ...task, requiresApproval: true } : task) };
   gated = model.connectWorkflowTasks(gated, "task-1", "task-2");
   const kept = harness(gated);
-  kept.flow().onConnect({ source: "task-1", target: graph.approvalNodeId("task-1") });
-  kept.flow().onConnect({ source: graph.approvalNodeId("task-1"), target: "task-2" });
   const gateId = graph.approvalNodeId("task-1");
-  const checkpointIn = kept.flow().edges.find((edge) => edge.systemLink?.target === gateId);
-  const checkpointOut = kept.flow().edges.find((edge) => edge.systemLink?.source === gateId);
-  assert.equal(checkpointIn.deletable, true);
+  const checkpointIn = kept.flow().edges.find((edge) => edge.target === gateId);
+  const checkpointOut = kept.flow().edges.find((edge) => edge.source === gateId);
+  assert.equal(checkpointIn.deletable, false);
   assert.equal(checkpointOut.deletable, true);
-  kept.flow().onEdgesChange([{ type: "remove", id: checkpointIn.id }]);
   kept.flow().onEdgesChange([{ type: "remove", id: checkpointOut.id }]);
-  assert.deepEqual(kept.draft().systemLinks, []);
+  assert.deepEqual(kept.draft().tasks[1].dependsOn, []);
+  assert.equal(kept.draft().systemLinks, undefined);
 });
 
 test("dragging a system line's endpoint re-registers it; removing a task clears its lines while the gates stay", () => {
@@ -514,11 +548,13 @@ test("the agent-judged route inspector edits criteria, reading list and fallback
 
 test("the judge's reading list defaults to every prerequisite output and can be trimmed", () => {
   const { h, route } = judgedHarness();
-  const checkbox = h.render().find((node) => node.type === "input" && node.props.type === "checkbox");
-  assert.equal(checkbox.props.checked, true);
-  checkbox.props.onChange({ target: { checked: false } });
+  // 产物勾选行收在 OutputCheckRow 组件里：断言行组件的选中态与切换回调。
+  const row = () => h.render().find((node) => typeof node.type === "function" && node.type.name === "OutputCheckRow");
+  assert.ok(row(), "应渲染产物勾选行");
+  assert.equal(row().props.checked, true);
+  row().props.onToggle(false);
   assert.deepEqual(route().inputs, []);
-  h.render().find((node) => node.type === "input" && node.props.type === "checkbox").props.onChange({ target: { checked: true } });
+  h.render().find((node) => typeof node.type === "function" && node.type.name === "OutputCheckRow").props.onToggle(true);
   assert.deepEqual(route().inputs, ["papers.md"]);
 });
 
@@ -636,4 +672,26 @@ test("a fresh canvas fits the whole flow into view but never shrinks nodes below
   const resumed = saved.flow();
   assert.equal(resumed.fitView, false);
   assert.deepEqual(resumed.defaultViewport, { x: 40, y: -60, zoom: 0.9 });
+});
+
+test("validation issues light up the offending node card and edge with counts and reasons", () => {
+  // 冗余连线：search-strategy → paper-evidence 多余（已经由 literature-discovery 可达）。
+  const draft = model.createLiteratureDraft();
+  const evidence = draft.tasks.find((task) => task.id === "paper-evidence");
+  evidence.dependsOn = [...evidence.dependsOn, "search-strategy"];
+  // 专家名册配齐，避免「专家已经不在了」盖住要验证的连线问题。
+  const agents = draft.tasks.map((task) => customAgent(task.role, task.role));
+  const issues = model.validateWorkflowDraft(draft, agents);
+  const h = harness(draft, agents, { issues });
+  const flow = h.flow();
+  // 持线任务标上问题数与原因；无问题的任务不挂 errors。
+  const marked = flow.nodes.find((node) => node.id === "paper-evidence");
+  assert.equal(marked.data.errors.count, 1);
+  assert.match(marked.data.errors.messages[0], /连线是多余的/);
+  assert.equal(flow.nodes.find((node) => node.id === "search-strategy").data.errors, undefined);
+  // 冗余那条线标上问题数；其他依赖线不受影响。
+  const edge = flow.edges.find((candidate) => candidate.dependency?.source === "search-strategy" && candidate.dependency?.target === "paper-evidence");
+  assert.equal(edge.data.errors.count, 1);
+  const clean = flow.edges.find((candidate) => candidate.dependency?.source === "search-strategy" && candidate.dependency?.target === "literature-discovery");
+  assert.equal(clean.data.errors, undefined);
 });

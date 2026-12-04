@@ -2,14 +2,17 @@
 // 数据与专家团面板同源：study 提供计划任务、确认与交付状态，工作流草稿提供节点定义与画布上的先后顺序。
 // 窄侧栏放不下编辑画布的大卡片，这里每个节点是一张固定的紧凑卡片（名称加一句说明），按执行先后自上而下排列，
 // 连线长度随可用高度伸缩；点击节点在下方看详情，进度与图例和专家团面板保持同一套。
+// 主对话按群聊时间线展示后，确认记录、历史计划和「停止该专家」也收在这个页签里。
 import { useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowDown, Diamond, Workflow as WorkflowIcon } from "lucide-react";
+import { ArrowDown, CircleStop, Diamond, Workflow as WorkflowIcon } from "lucide-react";
 import { appHref } from "../appBasePath";
-import { getResearchStudy, getWorkflow, listWorkflowAgents } from "../api";
+import { getResearchStudy, getWorkflow, interruptChat, listWorkflowAgents } from "../api";
 import { workspaceKey } from "../queries/client";
-import { researchDeliveryConfirmed, researchProgress, researchTaskStatus, type ResearchTask, type WorkflowState } from "../research";
+import { researchHasRecords, researchProgress, researchTaskStatus, type ResearchTask, type WorkflowState } from "../research";
 import { Button } from "../components/ui";
+import { ResearchPanel } from "../components/ResearchPanel";
+import { useReadOnlyWorkspace } from "../components/ReadOnlyWorkspace";
 import { TaskDetails } from "../components/ResearchWorkflow";
 import { buildWorkflowGraph, systemNodeForStudy, systemNodeIds } from "./graph";
 import { routeConditionText } from "./canvasText";
@@ -18,6 +21,19 @@ import "../components/ResearchTeamDag.css";
 
 function EmptyHint({ text }: { text: string }) {
   return <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center"><WorkflowIcon size={20} className="shrink-0 text-subtext" /><p className="m-0 max-w-64 text-sm leading-5 text-subtext">{text}</p></div>;
+}
+
+/** 主对话不再放任务行后，「停止该专家」由节点详情承载。 */
+function StopExpert({ sessionId, onDone }: { sessionId: string; onDone: () => void }) {
+  const [stopping, setStopping] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return <div className="mt-3 flex flex-col gap-2">
+    <Button size="small" variant="ghost" className="self-start" disabled={stopping} onClick={() => {
+      setStopping(true); setError(null);
+      void interruptChat(sessionId).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause))).finally(() => { setStopping(false); onDone(); });
+    }}><CircleStop size={13} aria-hidden="true" />{stopping ? "正在停止…" : "停止该专家"}</Button>
+    {error && <p role="alert" className="m-0 text-xs text-accent-red">停止失败：{error}</p>}
+  </div>;
 }
 
 export function WorkflowPane({ sessionId, onOpenSession, onOpenStudio }: {
@@ -37,7 +53,10 @@ export function WorkflowPane({ sessionId, onOpenSession, onOpenStudio }: {
   const draft = draftQuery.data ?? null;
   const draftMissing = Boolean(source?.id) && draftQuery.isSuccess && !draft;
   const name = draft?.name ?? source?.name ?? null;
+  const readOnly = useReadOnlyWorkspace();
   const [selected, setSelected] = useState<string | null>(null);
+  // 确认记录和节点详情共用下方区域：展开记录时收起节点详情，反过来也一样，不把总览挤没。
+  const [recordsOpen, setRecordsOpen] = useState(false);
   const overview = useRef<WorkflowOverviewHandle>(null);
 
   const agentNames = useMemo(() => new Map((agentsQuery.data ?? []).map((agent) => [agent.id, agent.name])), [agentsQuery.data]);
@@ -45,7 +64,7 @@ export function WorkflowPane({ sessionId, onOpenSession, onOpenStudio }: {
   const definitions = useMemo(() => new Map((draft?.tasks ?? []).map((task) => [task.id, task])), [draft]);
   const definitionOf = (task: ResearchTask) => definitions.get(task.id) ?? task;
 
-  // 连线与系统节点（研究范围确认、任务后人工确认、交付确认、研究交付）和编辑画布取自同一份图结构。
+  // 连线与系统节点（研究开始、任务后人工确认、研究结束、研究交付）和编辑画布取自同一份图结构。
   const graph = useMemo(() => (study && tasks.length ? buildWorkflowGraph(tasks, draft?.positions ?? {}, { fixedChain: "always" }) : null), [study, tasks, draft?.positions]);
 
   // 同一层的节点沿用画布上的左右顺序；没有保存坐标的按计划顺序排在后面。
@@ -64,7 +83,7 @@ export function WorkflowPane({ sessionId, onOpenSession, onOpenStudio }: {
         node: {
           id: node.id,
           pill: checkpoint,
-          kind: node.data.kind === "output" ? "output" : "approval",
+          kind: node.data.kind === "output" ? "output" : node.data.kind === "start" ? "start" : node.data.kind === "end" ? "end" : "approval",
           title: checkpoint ? "人工确认" : node.data.title,
           hint: data.label,
           state: data.state ?? "waiting",
@@ -136,8 +155,7 @@ export function WorkflowPane({ sessionId, onOpenSession, onOpenStudio }: {
   const selectedSystem = graph?.systemNodes.find((node) => node.id === selected) ?? null;
   const systemSelection = selectedSystem && study ? systemNodeForStudy(selectedSystem.data, study) : null;
   const progress = study ? researchProgress(study) : { completed: 0, total: 0 };
-  // 交付确认已批准且与验收快照一致时，成果就绪，可在主对话查看。
-  const delivered = Boolean(study && researchDeliveryConfirmed(study));
+  const hasRecords = Boolean(study && researchHasRecords(study));
   // 已绑定是正常状态，不需要一行说明；只有异常情况才提示。
   const statusLine = !study ? "尚未开始研究" : draftMissing ? "原工作流已被删除 · 这里显示当前执行计划" : source ? "" : "未绑定工作流 · 显示当前执行计划";
 
@@ -149,7 +167,7 @@ export function WorkflowPane({ sessionId, onOpenSession, onOpenStudio }: {
     </header>
     {!sessionId ? <EmptyHint text="开始对话后，这里会显示绑定的工作流。" /> : studyQuery.isPending ? <p className="p-4 text-sm text-subtext">正在读取工作流状态…</p> : studyQuery.error ? <div role="alert" className="p-4 text-sm text-accent-red">工作流状态读取失败：{studyQuery.error.message}<Button size="small" className="ms-2" onClick={() => void studyQuery.refetch()}>重试</Button></div> : !graph ? <EmptyHint text="这个对话还没有工作流。在输入框切换到「工作流模式」后，流程会显示在这里。" /> : <>
       <div className="relative min-h-32 flex-1 border-b border-border">
-        <WorkflowOverview key={`${study?.id ?? "preview"}-${plan?.version ?? 0}`} ref={overview} nodes={overviewNodes} edges={overviewEdges} selected={selected} currentIds={currentIds} onSelect={setSelected} freezeHeight={Boolean(selected)} />
+        <WorkflowOverview key={`${study?.id ?? "preview"}-${plan?.version ?? 0}`} ref={overview} nodes={overviewNodes} edges={overviewEdges} selected={selected} currentIds={currentIds} onSelect={(id) => { setRecordsOpen(false); setSelected(id); }} freezeHeight={Boolean(selected) || recordsOpen} />
       </div>
       <div className="research-team-progress @container flex shrink-0 flex-wrap items-center gap-3 border-t border-border">
         {/* 窄侧栏里进度与定位占满第一行，图例整体换到第二行，不把进度文字挤住。 */}
@@ -162,9 +180,10 @@ export function WorkflowPane({ sessionId, onOpenSession, onOpenStudio }: {
           <span className="flex items-center gap-1.5"><span aria-hidden="true" className="h-0 w-4 border-t-2 border-accent-amber" />循环返回</span>
         </div>
       </div>
-      <section hidden={!selected} className="max-h-60 shrink-0 overflow-y-auto border-t border-border p-3" aria-label="节点详情">
-        {systemSelection ? <div className="flex flex-col items-start gap-2 text-sm"><strong>{systemSelection.title} · {systemSelection.label}</strong><p className="m-0 text-subtext">{systemSelection.description}</p>{selectedSystem?.id === systemNodeIds.output && delivered && study && onOpenSession && <Button size="small" onClick={() => onOpenSession(study.sessionId)}>查看研究成果</Button>}</div>
-          : selectedTask && study ? <TaskDetails study={study} task={selectedTask} runs={studyQuery.data?.runs ?? []} onOpenSession={onOpenSession} /> : null}
+      <section hidden={!selected && !hasRecords} className="max-h-72 shrink-0 overflow-y-auto border-t border-border" aria-label="节点详情">
+        {selected && !recordsOpen && (systemSelection ? <div className="flex flex-col items-start gap-2 p-3 text-sm"><strong>{systemSelection.title} · {systemSelection.label}</strong><p className="m-0 text-subtext">{systemSelection.description}</p></div>
+          : selectedTask && study ? <div className="p-3"><TaskDetails study={study} task={selectedTask} runs={studyQuery.data?.runs ?? []} onOpenSession={onOpenSession} />{selectedTask.state === "running" && selectedTask.sessionId && !readOnly && <StopExpert sessionId={selectedTask.sessionId} onDone={() => void studyQuery.refetch()} />}</div> : null)}
+        <ResearchPanel placement="records" sessionId={sessionId} disabled={false} recordsOpen={recordsOpen} onRecordsToggle={setRecordsOpen} />
       </section>
     </>}
   </div>;

@@ -4,7 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 import { createPortal } from "react-dom";
 import { Background, Controls, Handle, MarkerType, Position, ReactFlow, useNodesState, useReactFlow, type Edge, type Node, type NodeProps } from "@xyflow/react";
 import { CircleDot, X } from "lucide-react";
-import { currentDecisions, expertRoles, researchAttention, researchProgress, researchTeamGraph, researchDuration, type ResearchMetrics, type ResearchStudy, type ResearchTask, type WorkflowState } from "../research";
+import { currentDecisions, expertRoles, isLogicalGate, researchAttention, researchProgress, researchTeamGraph, researchDuration, type ResearchMetrics, type ResearchStudy, type ResearchTask, type WorkflowState } from "../research";
 import { ResearchEvidence } from "./ResearchEvidence";
 import { TaskDetails, workflowTone } from "./ResearchWorkflow";
 import { Button, IconButton } from "./ui";
@@ -85,7 +85,7 @@ export function ResearchTeamDagDialog({ study, runs, metrics, onClose, confirmat
   const progress = study ? researchProgress(study) : { completed: 0, total: 0 };
   const selection = graph.nodes.find((node) => node.id === selected);
   const systemSelection = systemNodes.find((node) => node.id === selected);
-  const pending = study ? currentDecisions(study).filter((decision) => decision.status === "pending") : [];
+  const pending = study ? currentDecisions(study).filter((decision) => decision.status === "pending" && !isLogicalGate(decision.gate)) : [];
   const artifacts = new Set(tasks.flatMap((task) => task.artifacts.map((artifact) => artifact.path))).size;
   const content = <div ref={embedded ? undefined : ref} role={embedded ? "region" : "dialog"} aria-modal={embedded ? undefined : true} aria-labelledby={titleId} tabIndex={-1} className={`research-team flex h-full min-h-0 w-full flex-col overflow-x-hidden overflow-y-auto bg-background text-text ${embedded ? "" : "max-h-full max-w-6xl rounded-xl border border-border shadow-elevated"}`} onClick={(event) => event.stopPropagation()}>
       <header className="research-team-header flex shrink-0 flex-wrap items-center gap-x-6 gap-y-3 border-b border-border">
