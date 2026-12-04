@@ -54,6 +54,7 @@ function harness({ projectId, sessionId = null, nameSlot = null, savedDraft = nu
     if (name === "./SkillsLibrary") return { SkillsLibrary: "SkillsLibrary" };
     if (name === "./McpLibrary") return { McpLibrary: "McpLibrary" };
     if (name === "./WorkflowCanvas") return { WorkflowCanvas: "WorkflowCanvas" };
+    if (name === "./WorkflowIssueDialog") return { WorkflowIssueDialog: "WorkflowIssueDialog" };
     if (name === "./WorkflowLibrary") return { WorkflowLibrary: "WorkflowLibrary" };
     if (name === "./nameSlot") return { WorkflowNameSlot: {} };
     if (name === "./autosave") return { createAutosave: () => ({
@@ -188,6 +189,11 @@ test("invalid drafts block submission with the error list instead of saving", as
   await settle();
   assert.deepEqual(h.calls, []);
   assert.ok(render().some(node => node.props.role === "alert" && JSON.stringify(node.props.children).includes("画布上还没有任务")));
+  // 校验不过同时弹统一弹窗，问题清单跟着弹窗走。
+  const dialog = render().find(node => node.type === "WorkflowIssueDialog");
+  assert.ok(dialog, "校验不过应弹出问题清单弹窗");
+  assert.equal(dialog.props.title, "还不能在对话中使用");
+  assert.ok(dialog.props.issues.some((issue) => issue.message.includes("画布上还没有任务")));
 });
 
 // ---- AI 排流程：入口在编排页，确认在开始前，生成稿由编排 hook 交回落盘 ----
@@ -253,8 +259,17 @@ test("a failed generation reports the reason without touching the canvas", () =>
   promptOf(render).props.onGenerate("来一条流程");
   render();
   h.hook().onError("没有可用的对话引擎");
-  assert.deepEqual(h.calls, [["start", "来一条流程"], ["alert", "没有可用的对话引擎", "error"]]);
+  assert.deepEqual(h.calls, [["start", "来一条流程"]]);
+  // 失败走统一弹窗：一句话原因加「重试」，画布保持原样。
+  const dialog = render().find(node => node.type === "WorkflowIssueDialog");
+  assert.ok(dialog, "失败后应弹出错误弹窗");
+  assert.equal(dialog.props.title, "AI 排流程没有成功");
+  assert.equal(dialog.props.message, "没有可用的对话引擎");
+  assert.equal(dialog.props.retryLabel, "重试");
   assert.deepEqual(canvasDraft(render).tasks, []);
+  // 重试按同一句话重新发起生成。
+  dialog.props.onRetry();
+  assert.deepEqual(h.calls, [["start", "来一条流程"], ["start", "来一条流程"]]);
 });
 
 test("the AI prompt sits before the resource tabs and only on the canvas page", () => {

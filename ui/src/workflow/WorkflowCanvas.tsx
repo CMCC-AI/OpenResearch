@@ -5,7 +5,7 @@ import { Button, Spinner, Tooltip } from "../components/ui";
 import { SwitchIndicator } from "../components/ui/Switch";
 import { polishRouteCriteria } from "../api";
 import { useLocale } from "../locale";
-import { addAgentTask, addExperimentTask, addHumanTask, addRouteTask, addWorkflowFrame, connectWorkflowTasks, isAgentRoute, isApprovalGateId, reconnectWorkflowTasks, removeWorkflowFrame, removeWorkflowTask, updateWorkflowFrame, upstreamTaskOutputs, workflowExpertIds, APPROVAL_GATE_PREFIX, MAX_REWORK, type FlowPoint, type FlowViewport, type WorkflowAgent, type WorkflowDraftInput, type WorkflowFrame, type WorkflowTask } from "./model";
+import { addAgentTask, addExperimentTask, addHumanTask, addRouteTask, addWorkflowFrame, connectWorkflowTasks, isAgentRoute, isApprovalGateId, reconnectWorkflowTasks, removeWorkflowFrame, removeWorkflowTask, updateWorkflowFrame, upstreamTaskOutputs, workflowExpertIds, APPROVAL_GATE_PREFIX, MAX_REWORK, type FlowPoint, type FlowViewport, type WorkflowAgent, type WorkflowDraftInput, type WorkflowDraftIssue, type WorkflowFrame, type WorkflowIssueBadge, type WorkflowTask } from "./model";
 import { tidyWorkflowLayout } from "./tidy";
 import { approvalNodeId, buildWorkflowGraph, systemNodeIds } from "./graph";
 import type { SystemNode } from "./SystemNode";
@@ -61,12 +61,30 @@ function OutputCheckRow({ output, checked, onToggle }: { output: string; checked
   </label>;
 }
 
-export function WorkflowCanvas({ draft, agents, onChange, preview = false, onAddAgents, onRemoveAgent }: {
+// 画布默认无校验问题：共享同一空数组引用，避免 useMemo 依赖抖动。
+const NO_ISSUES: WorkflowDraftIssue[] = [];
+
+// 校验问题按任务/连线归堆：同键多条问题累加计数，原因逐条留作悬浮文案。
+function accumulateIssue(map: Map<string, WorkflowIssueBadge>, key: string, message: string) {
+  const entry = map.get(key);
+  if (entry) {
+    entry.count += 1;
+    entry.messages.push(message);
+  } else {
+    map.set(key, { count: 1, messages: [message] });
+  }
+}
+
+export function WorkflowCanvas({ draft, agents, onChange, preview = false, issues = NO_ISSUES, focusNode = null, onAddAgents, onRemoveAgent }: {
   draft: WorkflowDraftInput;
   agents: WorkflowAgent[];
   onChange: (draft: WorkflowDraftInput) => void;
   /** 生成中的只读预览：禁止拖拽/连线/删除，也不写回草稿。 */
   preview?: boolean;
+  /** 设计校验问题：能定位到任务/连线的，在画布上红标出来。 */
+  issues?: WorkflowDraftIssue[];
+  /** 弹窗「定位」请求：选中问题节点并取景；token 变化让同一节点可重复定位。 */
+  focusNode?: { id: string; token: number } | null;
   onAddAgents?: () => void;
   onRemoveAgent?: (agent: WorkflowAgent) => void;
 }) {
@@ -113,10 +131,28 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onAdd
     if (!preview || draft.tasks.length === 0) return;
     void flowRef.current?.fitView({ padding: 0.1, duration: 200 });
   }, [preview, draft.tasks.length]);
+  // 弹窗「定位」：选中问题节点并把它取景到画布中央；rAF 等一帧让选中先落，取景量到真实高度。
+  useEffect(() => {
+    if (!focusNode) return;
+    setSelected(focusNode.id);
+    const frame = window.requestAnimationFrame(() => { void flowRef.current?.fitView({ nodes: [{ id: focusNode.id }], padding: 0.25, duration: 300, maxZoom: 1 }); });
+    return () => window.cancelAnimationFrame(frame);
+  }, [focusNode]);
   // 固定确认环节（G1/G4）始终铺在画布首尾，不可删除；研究交付只在运行视图出现。
   // 画布上的系统环节默认都不带线，只画研究负责人手动连出的线。
   const graph = useMemo(() => buildWorkflowGraph(draft.tasks, draft.positions, { fixedChain: "never", systemLinks: draft.systemLinks }), [draft.tasks, draft.positions, draft.systemLinks]);
   const agentNames = useMemo(() => new Map(agents.map((agent) => [agent.id, agent.name])), [agents]);
+  // 校验问题按任务/连线归堆：注入节点与边的 data，红标角标与悬浮原因都从这里来。
+  const issuesByTask = useMemo(() => {
+    const map = new Map<string, WorkflowIssueBadge>();
+    for (const issue of issues) for (const taskId of issue.taskIds ?? []) accumulateIssue(map, taskId, issue.message);
+    return map;
+  }, [issues]);
+  const issuesByEdge = useMemo(() => {
+    const map = new Map<string, WorkflowIssueBadge>();
+    for (const issue of issues) if (issue.edge) accumulateIssue(map, `${issue.edge.source}->${issue.edge.target}`, issue.message);
+    return map;
+  }, [issues]);
   const panelAgents = useMemo(() => {
     const selectedIds = new Set(workflowExpertIds(draft));
     return agents.filter((agent) => selectedIds.has(agent.id));
@@ -221,6 +257,7 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onAdd
             brief: task.brief,
             condition: routeConditionText(task),
             agent: isAgentRoute(task),
+            errors: issuesByTask.get(task.id),
             onDelete: () => {
               onChange(removeWorkflowTask(draft, task.id));
               setSelected(null);
@@ -239,6 +276,7 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onAdd
             brief: task.brief,
             outputCount: task.outputs.length,
             dependencyCount: task.dependsOn.length,
+            errors: issuesByTask.get(task.id),
             onDelete: () => {
               onChange(removeWorkflowTask(draft, task.id));
               setSelected(null);
@@ -257,6 +295,7 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onAdd
             brief: task.brief,
             output: task.outputs[0] ?? "产物",
             dependencyCount: task.dependsOn.length,
+            errors: issuesByTask.get(task.id),
             onDelete: () => {
               onChange(removeWorkflowTask(draft, task.id));
               setSelected(null);
@@ -280,6 +319,7 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onAdd
           requiresApproval: !!task.requiresApproval,
           gateDownstream: !!task.gateDownstream,
           maxRework: task.maxRework ?? 0,
+          errors: issuesByTask.get(task.id),
           onDelete: () => {
             onChange(removeWorkflowTask(draft, task.id));
             setSelected(null);
@@ -290,7 +330,7 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onAdd
     ...graph.systemNodes.map((node): SystemNode => ({ ...node, type: "system", // 系统环节不可删：确认点随任务配置生成并自动接进链路，G1/G4 固定在画布首尾、连线靠手动拖。
       deletable: false, connectable: true, ariaLabel: node.data.title,
       data: node.data.taskId ? { ...node.data, connect: undefined } : { ...node.data, connect: node.id === systemNodeIds.scope ? "out" : "in" } })),
-  ], [draft, graph, agentNames, onChange]);
+  ], [draft, graph, agentNames, issuesByTask, onChange]);
   // 选中态与拖动坐标都只改受影响的节点对象：其余节点保持引用不变，
   // 点一下或拖动一下不会让整张画布（每条边、每张卡）重画一遍。
   const nodes = useMemo<WorkflowCanvasNode[]>(() => {
@@ -340,6 +380,8 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onAdd
     // 渲染统一走自定义 WorkflowEdge（n8n 风圆头曲线），悬停与选中配色由 CSS 接管。
     // 任务依赖线和系统环节的手动连线可以删、可以拖端点改接。
     const editable = !!edge.dependency || !!edge.systemLink;
+    // 冗余连线这类校验问题带 edge 定位：按两端 id 查到红标数据随 data 下发。
+    const errors = edge.dependency ? issuesByEdge.get(`${edge.dependency.source}->${edge.dependency.target}`) : undefined;
     return {
       ...edge,
       selected,
@@ -351,10 +393,11 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onAdd
         hovered: hoveredEdge === edge.id,
         insertable: !preview && !!edge.dependency,
         insertAgents,
+        errors,
         onInsert: insertOnEdge,
       },
     };
-  }), [graph, selectedEdges, hoveredEdge, preview, insertAgents, insertOnEdge]);
+  }), [graph, selectedEdges, hoveredEdge, preview, insertAgents, issuesByEdge, insertOnEdge]);
   const selectedTask = draft.tasks.find((task) => task.id === selected) ?? null;
   const selectedFrame = selected?.startsWith(FRAME_PREFIX)
     ? (draft.frames ?? []).find((frame) => frame.id === selected.slice(FRAME_PREFIX.length)) ?? null

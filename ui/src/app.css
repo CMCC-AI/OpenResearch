@@ -504,6 +504,13 @@
   stroke-width: 2.5;
 }
 
+/* 设计校验有问题的连线（WorkflowEdge data.errors）：整线标红，悬停与选中不再抢回主题蓝。 */
+.workflow-canvas .react-flow__edge .workflow-edge-path-error,
+.workflow-canvas .react-flow__edge:hover .workflow-edge-path-error,
+.workflow-canvas .react-flow__edge.selected .workflow-edge-path-error {
+  stroke: var(--accent-red);
+}
+
 /* 选中连线时沿路径滚动的圆点：SMIL animateMotion 驱动，关掉动效时直接隐藏。 */
 .workflow-canvas .workflow-edge-dot {
   fill: var(--primary);

@@ -1,5 +1,5 @@
 import { useVirtualizer, defaultRangeExtractor, elementScroll, measureElement as measureVirtualElement, type Range as VirtualRange } from "@tanstack/react-virtual";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { type ChatMessage, type PromptAnswer, type SkillInfo } from "../../api";
 import { isTurnStatusPart, streamTailTool } from "../../chatRendering";
 import { useLocale } from "../../locale";
@@ -9,7 +9,7 @@ import { LOCAL_PREFIX } from "../../queries/chatState";
 import { workspaceKey } from "../../queries/client";
 import { type TabOpenIntent } from "../../tabPreview";
 import { readTranscriptScroll, rememberTranscriptScroll } from "../../transcriptScrollMemory";
-import { forkPositions } from "../../transcriptTree";
+import { forkPositions, interleaveTranscriptRows, type TranscriptGuest, type TranscriptRow } from "../../transcriptTree";
 import {
   firstPendingPermission,
   Message,
@@ -32,10 +32,13 @@ import {
 // Only dimensions survive a chat remount, never message bodies or DOM nodes.
 const transcriptRowSizes = new Map<string, { size: number; width: number; scope: string; completedAt: ChatMessage["completedAt"] }>();
 const TRANSCRIPT_ROW_SIZES_LIMIT = 5_000;
+const NO_GUESTS: TranscriptGuest[] = [];
 
 export const Transcript = memo(function Transcript({
   messages,
   speaker,
+  guests = NO_GUESTS,
+  renderGuest,
   sessionKey,
   scrollRef,
   scrollToEndRef,
@@ -64,6 +67,10 @@ export const Transcript = memo(function Transcript({
   messages: ChatMessage[];
   /** 研究/工作流会话里助手回复的发言人；为空时保持普通匿名对话。 */
   speaker?: string | null;
+  /** 其他会话插进本时间线的发言（如研究专家），按 `at` 落在消息之间。必须保持引用稳定。 */
+  guests?: TranscriptGuest[];
+  /** 渲染一条来宾发言；必须保持引用稳定，否则打字会重渲染整个时间线。 */
+  renderGuest?: (guest: TranscriptGuest) => ReactNode;
   sessionKey?: string;
   scrollRef: React.RefObject<HTMLDivElement | null>;
   scrollToEndRef: React.RefObject<(() => void) | null>;
@@ -97,6 +104,12 @@ export const Transcript = memo(function Transcript({
     () => messages.filter((message) => messageHasVisibleContent(message, activePermissionId)),
     [messages, activePermissionId],
   );
+  // 来宾发言按时间插进消息之间；分支、提示与输出尾巴仍只看本会话的 visibleMessages。
+  const visibleRows = useMemo(
+    () => interleaveTranscriptRows(visibleMessages, guests, (id) => id.startsWith(LOCAL_PREFIX)),
+    [visibleMessages, guests],
+  );
+  const rowIndexOf = useMemo(() => new Map(visibleRows.map((row, index) => [row.id, index])), [visibleRows]);
   // forkPositions indexes only non-local ids, so a local bearer would page as 0/1.
   const positions = useMemo(() => {
     const bearers = visibleMessages.filter(
@@ -112,26 +125,27 @@ export const Transcript = memo(function Transcript({
   const scrollMemoryKey = sessionKey ? JSON.stringify([measurementScope, sessionKey]) : null;
   const [rememberedScroll] = useState(() => scrollMemoryKey ? readTranscriptScroll(scrollMemoryKey) : undefined);
   const [fullHistory, setFullHistory] = useState(false);
-  const getItemKey = useCallback((index: number) => visibleMessages[index].id, [visibleMessages]);
+  const getItemKey = useCallback((index: number) => visibleRows[index].id, [visibleRows]);
   const rangeExtractor = useCallback((range: VirtualRange) => {
-    if (fullHistory) return visibleMessages.map((_, index) => index);
+    if (fullHistory) return visibleRows.map((_, index) => index);
     const indexes = new Set(defaultRangeExtractor(range));
-    visibleMessages.forEach((message, index) => {
-      if (retainedRows.current.has(message.id)) indexes.add(index);
+    visibleRows.forEach((row, index) => {
+      if (retainedRows.current.has(row.id)) indexes.add(index);
     });
     return [...indexes].sort((a, b) => a - b);
-  }, [visibleMessages, fullHistory]);
+  }, [visibleRows, fullHistory]);
   // Real measurements also seed anchoring; estimates alone do not mark rows measured.
-  const [initialMeasurementsCache] = useState(() => visibleMessages.flatMap((message, index) => {
+  const [initialMeasurementsCache] = useState(() => visibleMessages.flatMap((message, fallback) => {
     const remembered = transcriptRowSizes.get(message.id);
     if (!remembered || remembered.scope !== measurementScope || remembered.width !== (scrollRef.current?.offsetWidth ?? rememberedScroll?.width)
       || remembered.completedAt !== message.completedAt || (message.role === "assistant" && message.completedAt == null)) return [];
     const { size } = remembered;
-    return [{ key: message.id, index, start: 0, end: size, size, lane: 0 }];
+    // 记住的行高对应消息在合并后时间线里的位置。
+    return [{ key: message.id, index: rowIndexOf.get(message.id) ?? fallback, start: 0, end: size, size, lane: 0 }];
   }));
   const measuredWidths = useRef(new Map<string, number>());
   const virtualizer = useVirtualizer({
-    count: visibleMessages.length,
+    count: visibleRows.length,
     getScrollElement: () => scrollRef.current,
     getItemKey,
     estimateSize: () => 400,
@@ -147,7 +161,7 @@ export const Transcript = memo(function Transcript({
     initialOffset: () => {
       if (rememberedScroll && !rememberedScroll.atBottom) return rememberedScroll.offset;
       const measured = initialMeasurementsCache.reduce((sum, item) => sum + item.size, 0);
-      return Math.max(0, measured + (visibleMessages.length - initialMeasurementsCache.length) * 400 - (scrollRef.current?.clientHeight ?? 0));
+      return Math.max(0, measured + (visibleRows.length - initialMeasurementsCache.length) * 400 - (scrollRef.current?.clientHeight ?? 0));
     },
     anchorTo: stickToBottom.current ? "end" : "start",
     followOnAppend: true,
@@ -221,6 +235,7 @@ export const Transcript = memo(function Transcript({
   // A later agent turn takes a failed turn's place; shell exchanges and local send errors start none.
   let latestTurnRow = visibleMessages.length - 1;
   while (latestTurnRow > 0 && !startsTurn(visibleMessages[latestTurnRow])) latestTurnRow--;
+  const latestTurnId = visibleMessages[latestTurnRow]?.id;
   const transcriptAnnouncement = useTranscriptAnnouncement(messages);
   const pendingTailTool = busy ? streamTailTool(messages) : null;
   return (
@@ -233,13 +248,40 @@ export const Transcript = memo(function Transcript({
       </button>
       <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
       {virtualizer.getVirtualItems().map((item) => {
-        const m = visibleMessages[item.index];
+        const row: TranscriptRow<ChatMessage, TranscriptGuest> | undefined = visibleRows[item.index];
+        if (!row) return null;
+        const rowEvents = {
+          onClickCapture: (event: React.MouseEvent) => {
+            if (!(event.target instanceof Element) || !event.target.closest("[data-work-toggle]")) return;
+            stickToBottom.current = false;
+            virtualizer.setOptions({ ...virtualizer.options, anchorTo: "start" });
+          },
+          onPointerDownCapture: () => retainedRows.current.add(row.id),
+          onFocusCapture: () => retainedRows.current.add(row.id),
+        };
+        // 来宾发言（其他会话）没有分支与行高记忆，只参与定位、保留和测量。
+        if (row.kind === "guest") {
+          return (
+            <div
+              key={row.id}
+              data-index={item.index}
+              data-transcript-guest={row.id}
+              ref={virtualizer.measureElement}
+              className="absolute left-0 w-full pb-4"
+              style={{ top: item.start }}
+              {...rowEvents}
+            >
+              {renderGuest ? renderGuest(row.guest) : null}
+            </div>
+          );
+        }
+        const m = row.message;
         const turnStatus = m.parts.find(isTurnStatusPart);
         const turnId = turnStatus?.state?.input?.turnId;
         // A session owns one turn slot, so one recovery disables every status
         // card until its durable admission resolves.
         const recoveryDisabled = turnStatus ? busy || recoveringTurnId !== null : false;
-        const latest = item.index === latestTurnRow;
+        const latest = row.id === latestTurnId;
         return (
           <div
             key={m.id}
@@ -248,13 +290,7 @@ export const Transcript = memo(function Transcript({
             ref={virtualizer.measureElement}
             className="absolute left-0 w-full pb-4"
             style={{ top: item.start }}
-            onClickCapture={(event) => {
-              if (!(event.target instanceof Element) || !event.target.closest("[data-work-toggle]")) return;
-              stickToBottom.current = false;
-              virtualizer.setOptions({ ...virtualizer.options, anchorTo: "start" });
-            }}
-            onPointerDownCapture={() => retainedRows.current.add(m.id)}
-            onFocusCapture={() => retainedRows.current.add(m.id)}
+            {...rowEvents}
           >
           <Message
             message={m}

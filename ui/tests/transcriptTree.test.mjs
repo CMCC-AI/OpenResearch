@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { activePath, forkPositions } from "../src/transcriptTree.ts";
+import { activePath, forkPositions, interleaveTranscriptRows } from "../src/transcriptTree.ts";
 
 /** u1 → a1, with a re-sampled a2 beside it; the conversation carries on under a1. */
 const forked = [
@@ -131,4 +131,34 @@ test("an optimistic bubble is not counted as a fork of the turn it sits beside",
   const path = activePath(sending, "u2");
   const isLocal = (id) => id.startsWith("local-");
   assert.equal(forkPositions(sending, path, [at(sending, "u2")], isLocal).get("u2").count, 1);
+});
+
+test("guest speech lands between messages by time, after the reply that dispatched it", () => {
+  const messages = [
+    { id: "u1", role: "user", parentId: null, createdAt: 100 },
+    { id: "a1", role: "assistant", parentId: "u1", createdAt: 110 },
+    { id: "u2", role: "user", parentId: "a1", createdAt: 500 },
+    { id: "a2", role: "assistant", parentId: "u2", createdAt: 510 },
+  ];
+  const guests = [{ id: "expert:a", at: 120 }, { id: "expert:b", at: 130 }, { id: "expert:c", at: 520 }];
+  const rows = interleaveTranscriptRows(messages, guests, never);
+  assert.deepEqual(rows.map((row) => row.id), ["u1", "a1", "expert:a", "expert:b", "u2", "a2", "expert:c"]);
+  assert.deepEqual(rows.map((row) => row.kind), ["message", "message", "guest", "guest", "message", "message", "guest"]);
+  // 消息和发言对象原样透传，渲染层拿到的是同一份数据。
+  assert.equal(rows[1].message, messages[1]);
+  assert.equal(rows[3].guest, guests[1]);
+});
+
+test("ties keep the message first and guests in input order; unsorted entries go last", () => {
+  const messages = [{ id: "u1", role: "user", parentId: null, createdAt: 300 }, { id: "local-1", role: "user", parentId: null, createdAt: 5 }];
+  const guests = [{ id: "expert:b", at: 300 }, { id: "expert:a", at: 300 }, { id: "expert:x", at: Number.NaN }];
+  const rows = interleaveTranscriptRows(messages, guests, (id) => id.startsWith("local-"));
+  // 同一毫秒先消息后来宾，来宾之间保持输入顺序；本地消息和没有时间的发言排在最后。
+  assert.deepEqual(rows.map((row) => row.id), ["u1", "expert:b", "expert:a", "local-1", "expert:x"]);
+});
+
+test("a transcript without guest speech is a plain mapping that keeps message order", () => {
+  const rows = interleaveTranscriptRows(forked, [], never);
+  assert.deepEqual(ids(rows), ids(forked));
+  assert.ok(rows.every((row) => row.kind === "message"));
 });

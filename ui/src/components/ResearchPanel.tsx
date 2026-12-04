@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { getResearchStudy, decideResearchGate } from "../api";
 import { requestComposerDraft } from "../workflow/conversation";
 import { workspaceKey } from "../queries/client";
-import { claimSupportLabel, currentDecisions, deliveryGate, expertRoles, isLogicalGate, isTemplatePlanSummary, researchFileSize, researchProgress, researchModes, presetWorkflowModes, researchWorkflowMode, researchAttention, researchWorkflow, gateNames, type ResearchDecision, type ResearchMode, type ResearchScopeTask } from "../research";
+import { claimSupportLabel, currentDecisions, deliveryGate, expertRoles, isLogicalGate, isTemplatePlanSummary, researchConversationNotices, researchDeliveryConfirmed, researchFileSize, researchHasRecords, researchProgress, researchModes, presetWorkflowModes, researchWorkflowMode, researchAttention, researchWorkflow, gateNames, type ResearchDecision, type ResearchMode, type ResearchScopeTask, type ResearchTask } from "../research";
 import { Button } from "./ui/Button";
 import { IconButton, MenuItem } from "./ui";
 import { ResearchStateErrorDialog } from "./ResearchOverviewDialog";
@@ -13,8 +13,13 @@ import { ResearchModulePreview } from "./ResearchModulePreview";
 import { ResearchTeamDagDialog } from "./ResearchTeamDag";
 import { EndResearchControl } from "./EndResearchControl";
 
-export function ResearchPanel({ sessionId, onStartWorkflow, disabled, onOpenSession, placement = "composer", expanded = false, onOpenResearch, active = false, onOpenWorkflow, workflowActive = false }: {
-  sessionId: string | null; onStartWorkflow?: (mode: ResearchMode) => Promise<void>; disabled: boolean; onOpenSession?: (sessionId: string) => void; placement?: "composer" | "workspace" | "pane" | "conversation"; expanded?: boolean; onOpenResearch?: () => void; active?: boolean; onOpenWorkflow?: () => void; workflowActive?: boolean;
+export function ResearchPanel({ sessionId, onStartWorkflow, disabled, onOpenSession, placement = "composer", expanded = false, onOpenResearch, active = false, onOpenWorkflow, workflowActive = false, records = true, recordsOpen, onRecordsToggle }: {
+  sessionId: string | null; onStartWorkflow?: (mode: ResearchMode) => Promise<void>; disabled: boolean; onOpenSession?: (sessionId: string) => void; placement?: "composer" | "workspace" | "pane" | "conversation" | "records"; expanded?: boolean; onOpenResearch?: () => void; active?: boolean; onOpenWorkflow?: () => void; workflowActive?: boolean;
+  /** 对话里是否收着已决定的确认记录；群聊时间线的对话把它挪到右侧栏。 */
+  records?: boolean;
+  /** `records` 放置下由宿主控制「确认记录」的展开，方便与节点详情互斥。 */
+  recordsOpen?: boolean;
+  onRecordsToggle?: (open: boolean) => void;
 }) {
   const readOnly = useReadOnlyWorkspace();
   const query = useQuery({ queryKey: workspaceKey("researchStudy", sessionId), queryFn: ({ signal }) => getResearchStudy(sessionId!, signal), enabled: Boolean(sessionId), refetchInterval: (query) => ["active", "paused"].includes(query.state.data?.study?.status ?? "") ? 2500 : false });
@@ -67,17 +72,16 @@ export function ResearchPanel({ sessionId, onStartWorkflow, disabled, onOpenSess
       {staleReviewerNames.length > 0 && <p className="m-0 text-xs text-subtext">
         {staleReviewerNames.join("、")}签「没问题」时看的是修改前的结论{claimChangeNote}。现在的结论还没有被重新审查，直接交付会把没审过的内容当成审过的。
       </p>}
-      <p className="m-0 text-xs text-subtext">人工任务可在任务卡上点「修改这一步」；其余任务由研究负责人重做。点「填入重做请求」，检查后发送即可。</p>
+      <p className="m-0 text-xs text-subtext">人工任务可点开它的任务详情，点「修改这一步」；其余任务由研究负责人重做。点「填入重做请求」，检查后发送即可。</p>
       {study.status === "active" && !readOnly && <Button size="small" variant="ghost" className="self-start" onClick={() => {
         requestComposerDraft(study.projectId, study.sessionId, "请重做受影响的任务并重新审查，完成后会自动重新交付。");
         onOpenSession?.(study.sessionId);
         setDagOpen(false);
       }}>填入重做请求</Button>}
     </div>}
-    {study?.deliveryNotice && <p role="status" className="text-sm text-accent-amber">{study.deliveryNotice}</p>}
     {study?.status === "stopped" && <p role="status" className="text-sm text-subtext">本轮研究已结束，历史记录继续保留。</p>}
     {pendingDecisions.length > 0 ? pendingDecisions.map(renderDecision) : placement !== "conversation" ? <p className="text-sm text-subtext">{study?.status === "active" && plan?.tasks.length && plan.tasks.every((task) => task.state === "completed") && !decisions.some((decision) => decision.status === "approved" && decision.gate === deliveryGate(researchWorkflowMode(study))) ? "交付尚未生成，请先处理交付校验问题；无需重复修订全部任务。" : "暂无待确认事项"}</p> : null}
-    {decided.length > 0 && <details><summary className="cursor-pointer text-xs text-subtext">确认记录（{decided.length}）</summary><div className="mt-2 flex flex-col gap-2">{decided.map(renderDecision)}</div></details>}
+    {records && decided.length > 0 && <details><summary className="cursor-pointer text-xs text-subtext">确认记录（{decided.length}）</summary><div className="mt-2 flex flex-col gap-2">{decided.map(renderDecision)}</div></details>}
     {error && <p role="alert" className="text-sm text-accent-red">{error}</p>}
   </>;
   const dagDialog = dagOpen && (sessionId && (queryError || pending) ? <ResearchStateErrorDialog loading={pending} error={queryError?.message ?? ""} onRetry={() => void query.refetch()} onClose={() => setDagOpen(false)} /> : <ResearchTeamDagDialog metrics={data?.metrics} study={study ?? null} runs={data?.runs ?? []} onClose={() => setDagOpen(false)} confirmationContent={<>{decisionCards}{endResearchBlock}</>} onOpenSession={onOpenSession} />);
@@ -85,8 +89,22 @@ export function ResearchPanel({ sessionId, onStartWorkflow, disabled, onOpenSess
   if (placement === "conversation") {
     // 对话里这块只在有确认要处理或有记录可回看时出现；没有待办就不占一行。
     if (queryError) return <section aria-label="研究确认" className="flex flex-col gap-3"><div role="alert" className="text-sm text-accent-red">确认状态读取失败<Button size="small" onClick={() => void query.refetch()}>重试</Button></div></section>;
-    const hasContent = Boolean(study && (pendingDecisions.length > 0 || decided.length > 0 || study.deliveryError || study.deliveryNotice || study.status === "stopped"));
+    const hasContent = Boolean(study && researchConversationNotices(study, records));
     return hasContent ? <section aria-label="研究确认" className="flex flex-col gap-3">{decisionCards}</section> : null;
+  }
+  if (placement === "records") {
+    // 右侧栏「工作流」页签用：群聊时间线的对话不再把确认记录和历史计划放在主对话，折叠收在这里。
+    const previousPlans = study?.plans.slice(0, -1) ?? [];
+    // 已交付或已结束的研究，旧版计划只剩排查用途，界面不再留入口。
+    const historyEnded = Boolean(study && (study.status === "stopped" || researchDeliveryConfirmed(study)));
+    const nameOf = (task: ResearchTask) => task.agent?.name ?? expertRoles[task.role] ?? (task.kind === "human" ? "人工任务" : task.kind === "route" ? "条件分流" : task.kind === "experiment" ? "实验节点" : task.brief || task.id);
+    const pastLabel = (task: ResearchTask) => task.state === "completed" ? "已验收" : task.state === "running" ? "执行记录" : "未完成";
+    if (!study || !researchHasRecords(study)) return null;
+    return <div className="flex flex-col gap-3 p-3">
+      {decided.length > 0 && <details open={recordsOpen} onToggle={event => onRecordsToggle?.(event.currentTarget.open)}><summary className="cursor-pointer text-xs text-subtext">确认记录（{decided.length}）</summary><div className="mt-2 flex flex-col gap-2">{decided.map(renderDecision)}</div></details>}
+      {previousPlans.length > 0 && !historyEnded && <details><summary className="cursor-pointer text-xs text-subtext">历史计划（{previousPlans.length}）</summary><div className="mt-2 flex flex-col gap-3">{previousPlans.map(previous => <details key={previous.version}><summary className="cursor-pointer text-xs text-subtext">计划 v{previous.version}</summary><ol className="m-0 mt-2 flex list-none flex-col divide-y divide-border-variant p-0">{previous.tasks.map(task => <li key={task.id} className="flex items-baseline gap-2 py-1.5 text-xs"><span className="min-w-0 flex-1 truncate text-text">{nameOf(task)}</span><span className="shrink-0 text-subtext">{pastLabel(task)}</span></li>)}</ol></details>)}</div></details>}
+      {error && <p role="alert" className="m-0 text-sm text-accent-red">{error}</p>}
+    </div>;
   }
   if (readOnly && !study && placement === "composer") return null;
   if (placement === "pane") return <div className="flex h-full min-h-0 flex-col">{pending && sessionId ? <p className="p-4 text-sm text-subtext">正在读取专家团状态…</p> : queryError ? <div role="alert" className="p-4 text-sm text-accent-red">研究状态读取失败：{queryError.message}<Button onClick={() => void query.refetch()}>重试</Button></div> : <ResearchTeamDagDialog embedded metrics={data?.metrics} study={study ?? null} runs={data?.runs ?? []} onClose={() => {}} confirmationContent={<>{decisionCards}{endResearchBlock}</>} onOpenSession={onOpenSession} />}</div>;

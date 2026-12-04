@@ -673,3 +673,25 @@ test("a fresh canvas fits the whole flow into view but never shrinks nodes below
   assert.equal(resumed.fitView, false);
   assert.deepEqual(resumed.defaultViewport, { x: 40, y: -60, zoom: 0.9 });
 });
+
+test("validation issues light up the offending node card and edge with counts and reasons", () => {
+  // 冗余连线：search-strategy → paper-evidence 多余（已经由 literature-discovery 可达）。
+  const draft = model.createLiteratureDraft();
+  const evidence = draft.tasks.find((task) => task.id === "paper-evidence");
+  evidence.dependsOn = [...evidence.dependsOn, "search-strategy"];
+  // 专家名册配齐，避免「专家已经不在了」盖住要验证的连线问题。
+  const agents = draft.tasks.map((task) => customAgent(task.role, task.role));
+  const issues = model.validateWorkflowDraft(draft, agents);
+  const h = harness(draft, agents, { issues });
+  const flow = h.flow();
+  // 持线任务标上问题数与原因；无问题的任务不挂 errors。
+  const marked = flow.nodes.find((node) => node.id === "paper-evidence");
+  assert.equal(marked.data.errors.count, 1);
+  assert.match(marked.data.errors.messages[0], /连线是多余的/);
+  assert.equal(flow.nodes.find((node) => node.id === "search-strategy").data.errors, undefined);
+  // 冗余那条线标上问题数；其他依赖线不受影响。
+  const edge = flow.edges.find((candidate) => candidate.dependency?.source === "search-strategy" && candidate.dependency?.target === "paper-evidence");
+  assert.equal(edge.data.errors.count, 1);
+  const clean = flow.edges.find((candidate) => candidate.dependency?.source === "search-strategy" && candidate.dependency?.target === "literature-discovery");
+  assert.equal(clean.data.errors, undefined);
+});

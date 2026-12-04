@@ -120,7 +120,7 @@ test("opening a draft turns legacy fixed-rule routes into agent-judged ones and 
   assert.deepEqual(route.outputs, [routeDecisionPath(routeId)]);
   assert.ok(converted.tasks.every((task) => !("routeBranch" in task)));
   // 转换后提交会被提醒先写标准，而不是带着空标准直接跑。
-  assert.ok(validateWorkflowDraft(converted, agentsFor(converted)).some((error) => error.includes("还没写判断标准")));
+  assert.ok(validateWorkflowDraft(converted, agentsFor(converted)).some((issue) => issue.message.includes("还没写判断标准")));
   // 其余任务原样；再次打开不再产生改动（幂等）。
   assert.deepEqual(converted.tasks.filter((task) => task.id !== routeId).map((task) => task.brief), archived.tasks.filter((task) => task.id !== routeId).map((task) => task.brief));
   assert.equal(migrateFixedRoutes(converted), converted);
@@ -198,14 +198,14 @@ test("input bindings and rework limits are validated against upstream outputs", 
   assert.deepEqual(validateWorkflowDraft(draft, agentsFor(draft)), []);
   // 下游任务的产物不是上游：仍然拦下。
   write.inputs = ["review/independent.md"];
-  assert.ok(validateWorkflowDraft(draft, agentsFor(draft)).some((error) => error.includes("review/independent.md 不是上游任务的产物")));
+  assert.ok(validateWorkflowDraft(draft, agentsFor(draft)).some((issue) => issue.message.includes("review/independent.md 不是上游任务的产物")));
   write.inputs = [];
   const review = draft.tasks.find((task) => task.id === "independent-review");
   review.gateDownstream = false;
-  assert.ok(validateWorkflowDraft(draft, agentsFor(draft)).some((error) => error.includes("设了自动返工") && error.includes("结论把关")));
+  assert.ok(validateWorkflowDraft(draft, agentsFor(draft)).some((issue) => issue.message.includes("设了自动返工") && issue.message.includes("结论把关")));
   review.gateDownstream = true;
   review.maxRework = 4;
-  assert.ok(validateWorkflowDraft(draft, agentsFor(draft)).some((error) => error.includes("返工上限要在 0–3 之间")));
+  assert.ok(validateWorkflowDraft(draft, agentsFor(draft)).some((issue) => issue.message.includes("返工上限要在 0–3 之间")));
 });
 
 // —— 条件分流、汇合与阶段分组（批次一）——
@@ -245,13 +245,13 @@ test("route drafts refuse to save without two options or with a tampered record 
   const draft = routedDraft();
   // 只剩一个选项：分流没有意义。
   const single = removeWorkflowTask(draft, "task-4");
-  assert.ok(validateWorkflowDraft(single, agentsFor(single)).some((message) => message.includes("要有 2–6 个直连下游任务作为选项")));
+  assert.ok(validateWorkflowDraft(single, agentsFor(single)).some((issue) => issue.message.includes("要有 2–6 个直连下游任务作为选项")));
   // 判断记录路径被改动。
   const withOutputs = { ...draft, tasks: draft.tasks.map((task) => task.kind === "route" ? { ...task, outputs: ["route.md"] } : task) };
-  assert.ok(validateWorkflowDraft(withOutputs, agentsFor(withOutputs)).some((message) => message.includes("判断记录被改动了")));
+  assert.ok(validateWorkflowDraft(withOutputs, agentsFor(withOutputs)).some((issue) => issue.message.includes("判断记录被改动了")));
   // 旧的固定规则分流已不支持。
   const legacy = { ...draft, tasks: draft.tasks.map((task) => task.kind === "route" ? { ...task, route: { on: "verdict", source: "design.md", verdictIs: "pass" } } : task) };
-  assert.ok(validateWorkflowDraft(legacy, agentsFor(legacy)).some((message) => message.includes("旧的固定规则分流，已不支持")));
+  assert.ok(validateWorkflowDraft(legacy, agentsFor(legacy)).some((issue) => issue.message.includes("旧的固定规则分流，已不支持")));
 });
 
 test("removing a route node clears the lines into it without touching other tasks", () => {
@@ -267,7 +267,7 @@ test("route fallback must point at a direct child task", () => {
   const withChild = rewrite("task-5");
   assert.deepEqual(validateWorkflowDraft(withChild, agentsFor(withChild)), []);
   const invalid = rewrite("both");
-  assert.ok(validateWorkflowDraft(invalid, agentsFor(invalid)).some((message) => message.includes("指向一个不存在或不直连的任务")));
+  assert.ok(validateWorkflowDraft(invalid, agentsFor(invalid)).some((issue) => issue.message.includes("指向一个不存在或不直连的任务")));
 });
 
 // —— 智能体判断的分流：流程管控智能体 ——
@@ -298,8 +298,8 @@ test("a new route node is judged by an agent and still needs a criteria and prer
   // 判断记录由界面维护，作为唯一产物声明；判断标准要先写，前置要先连。
   assert.deepEqual(route.outputs, [routeDecisionPath(route.id)]);
   const messages = validateWorkflowDraft(draft, agentsFor(draft));
-  assert.ok(messages.some((message) => message.includes("还没写判断标准")), messages.join("\n"));
-  assert.ok(messages.some((message) => message.includes("还没有前置任务")), messages.join("\n"));
+  assert.ok(messages.some((issue) => issue.message.includes("还没写判断标准")), messages.map((issue) => issue.message).join("\n"));
+  assert.ok(messages.some((issue) => issue.message.includes("还没有前置任务")), messages.map((issue) => issue.message).join("\n"));
 });
 
 test("transitively redundant dependency lines are rejected with guidance", () => {
@@ -308,10 +308,27 @@ test("transitively redundant dependency lines are rejected with guidance", () =>
   const evidence = draft.tasks.find((task) => task.id === "paper-evidence");
   evidence.dependsOn = [...evidence.dependsOn, "search-strategy"];
   const messages = validateWorkflowDraft(draft, agentsFor(draft));
-  assert.ok(messages.some((message) => message.includes("连线是多余的")), messages.join("\n"));
+  assert.ok(messages.some((issue) => issue.message.includes("连线是多余的")), messages.map((issue) => issue.message).join("\n"));
   // 「任一前置完成即继续」的汇合靠直接连线提前放行，不参与化简。
   evidence.waitFor = "any";
   assert.deepEqual(validateWorkflowDraft(draft, agentsFor(draft)), []);
+});
+
+test("validation issues carry locations: a redundant line points at its edge, a cycle lists its tasks", () => {
+  // 冗余连线：问题标到这条线（edge 两端），也带上持线任务，画布标红、弹窗可定位。
+  const draft = createLiteratureDraft();
+  const evidence = draft.tasks.find((task) => task.id === "paper-evidence");
+  evidence.dependsOn = [...evidence.dependsOn, "search-strategy"];
+  const redundant = validateWorkflowDraft(draft, agentsFor(draft)).find((issue) => issue.edge);
+  assert.ok(redundant, "冗余连线问题应带 edge 定位");
+  assert.deepEqual(redundant.edge, { source: "search-strategy", target: "paper-evidence" });
+  assert.deepEqual(redundant.taskIds, ["paper-evidence"]);
+  // 环检测：直接写入旧数据里的圈（连线函数本就拦截成环），环上的任务全部进 taskIds。
+  const [a, b] = createLiteratureDraft().tasks.slice(0, 2).map((task) => ({ ...task, dependsOn: [] }));
+  const cyclic = { ...createBlankDraft(), tasks: [{ ...a, dependsOn: [b.id] }, { ...b, dependsOn: [a.id] }] };
+  const cycle = validateWorkflowDraft(cyclic, agentsFor(cyclic)).find((issue) => issue.message.includes("绕成了圈"));
+  assert.ok(cycle, "成环问题应带任务定位");
+  assert.deepEqual([...cycle.taskIds].sort(), [a.id, b.id].sort());
 });
 
 test("agent-judged routes validate criteria, options, reading list and fallback", () => {
@@ -320,7 +337,7 @@ test("agent-judged routes validate criteria, options, reading list and fallback"
   const rewrite = (edit) => ({ ...draft, tasks: draft.tasks.map((task) => task.kind === "route" ? edit({ ...task, route: { ...task.route } }) : task) });
   const some = (next, needle) => {
     const messages = validateWorkflowDraft(next, agentsFor(next));
-    assert.ok(messages.some((message) => message.includes(needle)), messages.join("\n"));
+    assert.ok(messages.some((issue) => issue.message.includes(needle)), messages.map((issue) => issue.message).join("\n"));
   };
   some(rewrite((task) => ({ ...task, route: { ...task.route, criteria: "  " } })), "还没写判断标准");
   // 选项少于两个。
@@ -350,7 +367,7 @@ test("connecting more tasks to a route grows its option list; removing shrinks i
   draft = addAgentTask(draft, { ...reader, id: "agent-a", name: "A" });
   draft = connectWorkflowTasks(draft, routeId, draft.tasks.at(-1).id);
   assert.deepEqual(options(), ["task-3"]);
-  assert.ok(validateWorkflowDraft(draft, agentsFor(draft)).some((message) => message.includes("要有 2–6 个直连下游任务作为选项")));
+  assert.ok(validateWorkflowDraft(draft, agentsFor(draft)).some((issue) => issue.message.includes("要有 2–6 个直连下游任务作为选项")));
   // 补上第二个选项即可提交。
   draft = addAgentTask(draft, { ...reader, id: "agent-b", name: "B" });
   draft = connectWorkflowTasks(draft, routeId, draft.tasks.at(-1).id);
@@ -370,7 +387,7 @@ test("the fallback option disappears with its task", () => {
   draft.tasks[0].route.defaultBranch = draft.tasks.at(-1).id;
   // 删掉兜底任务：兜底设置失效，校验指出来重选。
   const removed = removeWorkflowTask(draft, draft.tasks.at(-1).id);
-  assert.ok(validateWorkflowDraft(removed, agentsFor(removed)).some((message) => message.includes("指向一个不存在或不直连的任务")));
+  assert.ok(validateWorkflowDraft(removed, agentsFor(removed)).some((issue) => issue.message.includes("指向一个不存在或不直连的任务")));
 });
 
 test("join-any strategy needs at least two incoming connections", () => {
@@ -378,7 +395,7 @@ test("join-any strategy needs at least two incoming connections", () => {
   draft = addAgentTask(draft, gateAgent);
   draft = addAgentTask(draft, fixAgent);
   draft = { ...draft, tasks: draft.tasks.map((task) => task.id === "task-2" ? { ...task, dependsOn: ["task-1"], waitFor: "any" } : task) };
-  assert.ok(validateWorkflowDraft(draft, agentsFor(draft)).some((message) => message.includes("只连了一个前置")));
+  assert.ok(validateWorkflowDraft(draft, agentsFor(draft)).some((issue) => issue.message.includes("只连了一个前置")));
   draft = { ...draft, tasks: draft.tasks.map((task) => task.id === "task-2" ? { ...task, dependsOn: ["task-1"], waitFor: undefined } : task) };
   assert.deepEqual(validateWorkflowDraft(draft, agentsFor(draft)), []);
 });
@@ -393,7 +410,7 @@ test("stage frames save, rename and enforce the cap", () => {
   for (let index = 2; index <= 13; index += 1) {
     draft = addWorkflowFrame(draft, { id: `stage-${index}`, title: `阶段 ${index}`, x: 0, y: 0, width: 480, height: 360 });
   }
-  assert.ok(validateWorkflowDraft(draft, agentsFor(draft)).some((message) => message.includes("阶段分组最多 12 个")));
+  assert.ok(validateWorkflowDraft(draft, agentsFor(draft)).some((issue) => issue.message.includes("阶段分组最多 12 个")));
   draft = removeWorkflowFrame(draft, "stage-13");
   assert.deepEqual(validateWorkflowDraft(draft, agentsFor(draft)), []);
   draft = removeWorkflowFrame(draft, "stage-12");
@@ -409,9 +426,9 @@ test("human nodes require exactly one output and refuse approval overlays", () =
   assert.equal(human.outputs.length, 1);
   assert.deepEqual(validateWorkflowDraft(draft, agentsFor(draft)), []);
   const twoOutputs = { ...draft, tasks: draft.tasks.map((task) => task.kind === "human" ? { ...task, outputs: ["a.md", "b.md"] } : task) };
-  assert.ok(validateWorkflowDraft(twoOutputs, agentsFor(twoOutputs)).some((message) => message.includes("只能填一个路径")));
+  assert.ok(validateWorkflowDraft(twoOutputs, agentsFor(twoOutputs)).some((issue) => issue.message.includes("只能填一个路径")));
   const withApproval = { ...draft, tasks: draft.tasks.map((task) => task.kind === "human" ? { ...task, requiresApproval: true } : task) };
-  assert.ok(validateWorkflowDraft(withApproval, agentsFor(withApproval)).some((message) => message.includes("提交就算完成")));
+  assert.ok(validateWorkflowDraft(withApproval, agentsFor(withApproval)).some((issue) => issue.message.includes("提交就算完成")));
 });
 
 // —— 实验节点 experiment（批次三）——
@@ -423,9 +440,9 @@ test("experiment nodes declare outputs and refuse approval overlays", () => {
   assert.equal(exp.outputs.length, 1);
   assert.deepEqual(validateWorkflowDraft(draft, agentsFor(draft)), []);
   const noOutputs = { ...draft, tasks: draft.tasks.map((task) => task.kind === "experiment" ? { ...task, outputs: [] } : task) };
-  assert.ok(validateWorkflowDraft(noOutputs, agentsFor(noOutputs)).some((message) => message.includes("1–30 个产物路径")));
+  assert.ok(validateWorkflowDraft(noOutputs, agentsFor(noOutputs)).some((issue) => issue.message.includes("1–30 个产物路径")));
   const withApproval = { ...draft, tasks: draft.tasks.map((task) => task.kind === "experiment" ? { ...task, requiresApproval: true } : task) };
-  assert.ok(validateWorkflowDraft(withApproval, agentsFor(withApproval)).some((message) => message.includes("开跑前你已经确认过一次")));
+  assert.ok(validateWorkflowDraft(withApproval, agentsFor(withApproval)).some((issue) => issue.message.includes("开跑前你已经确认过一次")));
 });
 
 // —— 已下线的节点：逐项处理 foreach 与事件等待 wait ——
@@ -440,9 +457,9 @@ test("retired nodes left in old drafts ask to be removed instead of blaming a mi
   ];
   draft = { ...draft, tasks: [...draft.tasks, ...legacy] };
   const messages = validateWorkflowDraft(draft, agentsFor(draft));
-  assert.ok(messages.includes("「逐项处理」是已经下线的节点：把它删掉，需要的话换成专家任务。"), messages.join("\n"));
-  assert.ok(messages.includes("「等待结果文件」是已经下线的节点：把它删掉，需要的话换成专家任务。"), messages.join("\n"));
-  assert.ok(!messages.some((message) => message.includes("专家已经不在了")), messages.join("\n"));
+  assert.ok(messages.some((issue) => issue.message.includes("「逐项处理」是已经下线的节点")), messages.map((issue) => issue.message).join("\n"));
+  assert.ok(messages.some((issue) => issue.message.includes("「等待结果文件」是已经下线的节点")), messages.map((issue) => issue.message).join("\n"));
+  assert.ok(!messages.some((issue) => issue.message.includes("专家已经不在了")), messages.map((issue) => issue.message).join("\n"));
   // 删掉残留节点后草稿恢复可用。
   draft = removeWorkflowTask(removeWorkflowTask(draft, "loop-1"), "await-1");
   assert.deepEqual(validateWorkflowDraft(draft, agentsFor(draft)), []);

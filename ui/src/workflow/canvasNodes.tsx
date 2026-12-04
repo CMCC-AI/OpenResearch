@@ -2,11 +2,13 @@ import type { CSSProperties, ReactNode } from "react";
 import { Handle, NodeResizeControl, Position, type Node, type NodeProps } from "@xyflow/react";
 import { Bot, FlaskConical, RefreshCw, ShieldCheck, Split, Trash2, UserRound } from "lucide-react";
 import { workflowStateNames, type WorkflowState } from "../research";
+import type { WorkflowIssueBadge } from "./model";
 import type { SystemNode } from "./SystemNode";
 
 // 编辑画布与运行视图（工作流侧栏）共用的节点卡片：同一卡片既画草稿也画执行状态。
 // 节点 data 的回调均可选：编辑画布传入删除/改派回调；运行视图（工作流侧栏）只读，不带回调也不渲染删除按钮。
 // state 由运行视图传入，卡片按执行状态着色；编辑画布不传，保持草稿外观。
+// errors 由编辑画布传入设计校验红标；运行视图不传。
 export type AgentNodeData = {
   taskId: string;
   roleName: string;
@@ -19,6 +21,7 @@ export type AgentNodeData = {
   gateDownstream: boolean;
   maxRework: number;
   state?: WorkflowState;
+  errors?: WorkflowIssueBadge;
   onDelete?: () => void;
 };
 export type AgentNode = Node<AgentNodeData, "agent">;
@@ -39,8 +42,9 @@ const stateRingTone: Partial<Record<WorkflowState, string>> = {
 
 // 任务节点统一外壳：四类卡片共用同一套边框、宽度、选中态与头部/页脚解剖，
 // 节点身份由类型专属色（图标块、类型小字、连接触点共用卡片上的 --wf-hue）区分，
-// 正文与页脚内容由各类节点填入。
-function TaskNodeCard({ selected, icon, hue, typeLabel, title, taskId, onDelete, state, children, footer }: {
+// 正文与页脚内容由各类节点填入。设计校验有错时整卡红描边，左上角红色角标报数，
+// 悬浮角标按行列出全部原因（原生 title，与卡片上其他提示同一套做法）。
+function TaskNodeCard({ selected, icon, hue, typeLabel, title, taskId, onDelete, state, errors, children, footer }: {
   selected: boolean;
   icon: ReactNode;
   /** 类型专属色 CSS 变量，如 var(--primary)。 */
@@ -50,16 +54,22 @@ function TaskNodeCard({ selected, icon, hue, typeLabel, title, taskId, onDelete,
   taskId: string;
   onDelete?: () => void;
   state?: WorkflowState;
+  errors?: WorkflowIssueBadge;
   children?: ReactNode;
   footer?: ReactNode;
 }) {
   const pillTone = state ? statePillTone[state] : "";
-  const ringTone = state && !selected ? stateRingTone[state] : "";
+  const ringTone = errors && !selected ? "ring-2 ring-accent-red" : state && !selected ? stateRingTone[state] : "";
   return <div
     className={`wf-node-card group relative w-64 rounded-lg border border-border bg-background shadow-sm transition-shadow hover:border-border-strong hover:shadow-control-subtle ${selected ? "border-primary ring-2 ring-primary/20" : ""} ${ringTone}`}
     style={{ "--wf-hue": hue } as CSSProperties}
   >
     <Handle type="target" position={Position.Top} className="wf-handle-hue" />
+    {errors && <span
+      className="absolute -start-1.5 -top-1.5 z-10 flex h-5 w-5 items-center justify-center rounded-full bg-accent-red text-[11px] font-medium leading-none tabular-nums text-white"
+      aria-label={`此节点有 ${errors.count} 个问题`}
+      title={errors.messages.join("\n")}
+    >{errors.count}</span>}
     <div className="flex items-start gap-2.5 px-3 pb-2 pt-2.5">
       <span className="wf-node-icon wf-node-hue-tile flex h-7 w-7 shrink-0 items-center justify-center rounded-md" aria-hidden="true">{icon}</span>
       <div className="min-w-0 flex-1">
@@ -115,6 +125,7 @@ export type RouteNodeData = {
   /** 由流程管控智能体判断时点明身份。 */
   agent?: boolean;
   state?: WorkflowState;
+  errors?: WorkflowIssueBadge;
   onDelete?: () => void;
 };
 export type RouteNode = Node<RouteNodeData, "route">;
@@ -129,6 +140,7 @@ export function RouteNodeCard({ data, selected }: NodeProps<RouteNode>) {
     taskId={data.taskId}
     onDelete={data.onDelete}
     state={data.state}
+    errors={data.errors}
   >
     {data.agent && <p className="wf-node-hue-text mb-1 px-3 text-xs leading-4">由流程管控智能体判断</p>}
     <p className="mb-2 line-clamp-3 px-3 text-xs leading-4 text-subtext">{data.condition}</p>
@@ -162,6 +174,7 @@ export type HumanNodeData = {
   output: string;
   dependencyCount: number;
   state?: WorkflowState;
+  errors?: WorkflowIssueBadge;
   onDelete?: () => void;
 };
 export type HumanNode = Node<HumanNodeData, "human">;
@@ -176,6 +189,7 @@ export function HumanNodeCard({ data, selected }: NodeProps<HumanNode>) {
     taskId={data.taskId}
     onDelete={data.onDelete}
     state={data.state}
+    errors={data.errors}
     footer={<TaskNodeMeta output={<span className="font-mono">{data.output}</span>} dependencyCount={data.dependencyCount} />}
   >
     <p className="mb-2 line-clamp-2 px-3 text-xs leading-4 text-subtext">研究负责人亲自完成：提交后流程继续</p>
@@ -189,6 +203,7 @@ export type ExperimentNodeData = {
   outputCount: number;
   dependencyCount: number;
   state?: WorkflowState;
+  errors?: WorkflowIssueBadge;
   onDelete?: () => void;
 };
 export type ExperimentNode = Node<ExperimentNodeData, "experiment">;
@@ -203,6 +218,7 @@ export function ExperimentNodeCard({ data, selected }: NodeProps<ExperimentNode>
     taskId={data.taskId}
     onDelete={data.onDelete}
     state={data.state}
+    errors={data.errors}
     footer={<TaskNodeMeta output={<>{data.outputCount} 个产物</>} dependencyCount={data.dependencyCount} />}
   >
     <p className="mb-2 line-clamp-2 px-3 text-xs leading-4 text-subtext">你确认后系统自动开跑，跑完检查产物文件</p>

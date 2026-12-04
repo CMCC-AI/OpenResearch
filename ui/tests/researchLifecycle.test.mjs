@@ -16,10 +16,10 @@ const endFile = ts.createSourceFile("EndResearchControl.tsx", readFileSync(new U
 const endDeclarations = endFile.statements.filter(ts.isFunctionDeclaration).map(node => node.getText(endFile).replace(/^export /, "")).join("\n");
 const endCode = ts.transpileModule(`${endDeclarations}\nexports.EndResearchControl = EndResearchControl;`, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
 
-function setup({ status = "active", readOnly = false, failure = null, disabled = false, decisions = [], tasks = [], placement = "pane", deliveryError = null, staleReviewTaskIds = [], claimChanges = [], workflow = null } = {}) {
+function setup({ status = "active", readOnly = false, failure = null, disabled = false, decisions = [], tasks = [], placement = "pane", records, deliveryError = null, staleReviewTaskIds = [], claimChanges = [], workflow = null, previousPlans = [] } = {}) {
   const buttons = [], calls = [], errors = [], drafts = [];
   let refetches = 0;
-  const study = { id: "study", projectId: "proj", sessionId: "lead", mode: "team", status, plans: [{ version: 7, tasks, summary: "scope", workflow }], decisions, claims: [], deliveryError, staleReviewTaskIds, claimChanges };
+  const study = { id: "study", projectId: "proj", sessionId: "lead", mode: "team", status, plans: [...previousPlans, { version: 7, tasks, summary: "scope", workflow }], decisions, claims: [], deliveryError, staleReviewTaskIds, claimChanges };
   const bindings = {
     ...research, require,
     useState: initial => [initial, value => { if (typeof value === "string") errors.push(value); }],
@@ -38,7 +38,7 @@ function setup({ status = "active", readOnly = false, failure = null, disabled =
   bindings.EndResearchControl = endExports.EndResearchControl;
   const exports = {};
   new Function(...Object.keys(bindings), "exports", code)(...Object.values(bindings), exports);
-  const html = renderToStaticMarkup(React.createElement(exports.Panel, { sessionId: "lead", placement, disabled }));
+  const html = renderToStaticMarkup(React.createElement(exports.Panel, { sessionId: "lead", placement, disabled, records }));
   return { html, buttons, calls, errors, drafts, get refetches() { return refetches; } };
 }
 
@@ -87,7 +87,7 @@ test("blocked delivery names the stale reviewers and explains why it blocks", ()
 
 test("blocked delivery stages the revision request in the composer", () => {
   const app = setup({ deliveryError: "审查之后结论发生了变化，请重做受影响的任务并重新审查" });
-  assert.match(app.html, /人工任务可在任务卡上点「修改这一步」/);
+  assert.match(app.html, /人工任务可点开它的任务详情，点「修改这一步」/);
   assert.doesNotMatch(app.html, /forceRerun/);
   app.buttons.find(button => button.children === "填入重做请求").onClick();
   assert.deepEqual(app.drafts, [["proj", "lead", "请重做受影响的任务并重新审查，完成后会自动重新交付。"]]);
@@ -135,6 +135,30 @@ test("the conversation card stays out of the way when nothing needs a decision",
     decisions: [{ id: "g5", gate: "G5:collect", version: 7, status: "pending", scope: JSON.stringify({ taskId: "collect" }), scopeHash: "g5", reason: null }],
   });
   assert.match(pending.html, /任务确认/);
+});
+
+test("workflow conversations hand decided records and plan history to the sidebar", () => {
+  const approved = { id: "g5", gate: "G5:collect", version: 7, status: "approved", scope: JSON.stringify({ taskId: "collect" }), scopeHash: "g5", reason: "可以" };
+  // 对话里不收确认记录时，已决定的确认不再占一行；待确认卡照常停靠在对话里。
+  assert.equal(setup({ placement: "conversation", records: false, decisions: [approved] }).html, "");
+  assert.match(setup({ placement: "conversation", records: false, decisions: [{ ...approved, status: "pending" }] }).html, /任务确认/);
+  // 专家团对话保持原样：确认记录仍收在对话里。
+  assert.match(setup({ placement: "conversation", decisions: [approved] }).html, /确认记录（1）/);
+  // 右侧栏的记录区收下确认记录和历史计划，不带结束按钮；两者都没有时不渲染。
+  const retired = { id: "old", role: "as-literature-researcher", brief: "检索", dependsOn: [], outputs: [], state: "completed", sessionId: null, summary: null, artifacts: [], runIds: [] };
+  const sidebar = setup({ placement: "records", decisions: [approved], previousPlans: [{ version: 6, summary: "旧计划", tasks: [retired] }] });
+  assert.match(sidebar.html, /确认记录（1）/);
+  assert.match(sidebar.html, /历史计划（1）/);
+  assert.match(sidebar.html, /计划 v6/);
+  assert.match(sidebar.html, /论文发现专家/);
+  assert.match(sidebar.html, /已验收/);
+  assert.doesNotMatch(sidebar.html, /暂无待确认事项|结束本轮研究/);
+  // 已交付或已结束的研究不再收历史计划：旧版计划只剩排查用途，确认记录照旧。
+  const delivery = { id: "g4", gate: "G4", version: 7, status: "approved", scope: JSON.stringify({ objective: "看结论" }), scopeHash: "g4", reason: "交付" };
+  assert.doesNotMatch(setup({ placement: "records", decisions: [approved, delivery], previousPlans: [{ version: 6, summary: "旧计划", tasks: [retired] }] }).html, /历史计划/);
+  assert.doesNotMatch(setup({ placement: "records", status: "stopped", decisions: [approved], previousPlans: [{ version: 6, summary: "旧计划", tasks: [retired] }] }).html, /历史计划/);
+  assert.match(setup({ placement: "records", decisions: [approved], previousPlans: [{ version: 6, summary: "旧计划", tasks: [retired] }] }).html, /确认记录（1）/);
+  assert.equal(setup({ placement: "records" }).html, "");
 });
 
 test("proposal plan delivery shows registered conclusions and the actual files, not the task schedule", () => {

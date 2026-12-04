@@ -656,10 +656,6 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
         )
         .route("/api/research/studies/{id}/package", get(research::package))
         .route(
-            "/api/research/studies/{id}/delivery/file",
-            get(research::delivery_file),
-        )
-        .route(
             "/api/research/studies/{id}/decisions/{decision}",
             post(research::decide),
         )

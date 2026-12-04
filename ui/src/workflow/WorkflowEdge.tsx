@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { BaseEdge, EdgeLabelRenderer, getBezierPath, type Edge, type EdgeProps } from "@xyflow/react";
 import { FlaskConical, Plus, Split, UserRound } from "lucide-react";
+import type { WorkflowIssueBadge } from "./model";
 
 export type WorkflowInsertKind = "experiment" | "human" | "route" | "agent";
 
@@ -10,6 +11,8 @@ export type WorkflowEdgeData = {
   /** 只有任务间依赖线支持中点插入；系统手动线两端语义固定，不提供。 */
   insertable?: boolean;
   insertAgents?: { id: string; title: string }[];
+  /** 设计校验红标：整线变红，中点上方常显角标报数，悬浮列出原因。 */
+  errors?: WorkflowIssueBadge;
   onInsert?: (edgeId: string, kind: WorkflowInsertKind, agentId: string | undefined, position: { x: number; y: number }) => void;
 };
 
@@ -62,8 +65,18 @@ export function WorkflowEdge({ id, sourceX, sourceY, targetX, targetY, sourcePos
   const showTools = !!data?.insertable && (hoverTools || menuOpen);
 
   return <>
-    <BaseEdge id={id} path={path} interactionWidth={interactionWidth} className="workflow-edge-path" style={style} />
+    <BaseEdge id={id} path={path} interactionWidth={interactionWidth} className={`workflow-edge-path${data?.errors ? " workflow-edge-path-error" : ""}`} style={style} />
     {selected && <circle className="workflow-edge-dot" r={3.5} aria-hidden="true"><animateMotion dur="1.6s" repeatCount="indefinite" path={path} /></circle>}
+    {data?.errors && <EdgeLabelRenderer>
+      {/* 红色角标常显在中点上方，和悬停才出现的「+」错开；悬浮按行列出全部原因。 */}
+      <div className="nodrag nopan absolute z-40 pointer-events-auto" style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY - 14}px)` }}>
+        <span
+          className="flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-accent-red text-[10px] font-medium leading-none tabular-nums text-white"
+          aria-label={`这条连线有 ${data.errors.count} 个问题`}
+          title={data.errors.messages.join("\n")}
+        >{data.errors.count}</span>
+      </div>
+    </EdgeLabelRenderer>}
     {showTools && <EdgeLabelRenderer>
       <div data-edge-insert className="nodrag nopan absolute z-50 pointer-events-auto" onMouseEnter={() => setHoverTools(true)} onMouseLeave={() => setHoverTools(false)} style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}>
         <button type="button" aria-label="在两步之间插入节点" title="在两步之间插入节点" className="workflow-edge-add flex size-5 items-center justify-center rounded-full border border-border bg-background text-subtext shadow-control-subtle hover:border-primary hover:text-primary" onClick={(event) => { event.stopPropagation(); setMenuOpen((open) => !open); }}>

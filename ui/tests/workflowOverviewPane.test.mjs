@@ -99,12 +99,14 @@ test("the pane hands the overview the plan's nodes and links with runtime state,
   const data = { researchStudy: { study, runs: [] }, workflowDraft: draft, workflowAgents: agents };
   const { WorkflowPane } = load("../src/workflow/WorkflowPane.tsx", {
     "@tanstack/react-query": { useQuery: (options) => ({ data: data[options.queryKey[0]], isSuccess: true, isPending: false }) },
-    "../api": { getResearchStudy() {}, getWorkflow() {}, listWorkflowAgents() {} },
+    "../api": { getResearchStudy() {}, getWorkflow() {}, listWorkflowAgents() {}, interruptChat() {} },
     "../queries/client": { workspaceKey: (...parts) => parts },
     "../appBasePath": { appHref: (path) => path },
     "../research": research, "./graph": graph, "./canvasText": canvasText,
     "../components/ui": { Button: ({ variant: _variant, size: _size, active: _active, ...props }) => React.createElement("button", { type: "button", ...props }) },
     "../components/ResearchWorkflow": { TaskDetails: () => null },
+    "../components/ReadOnlyWorkspace": { useReadOnlyWorkspace: () => null },
+    "../components/ResearchPanel": { ResearchPanel: ({ placement }) => React.createElement("div", { "data-pane-records": placement }) },
     "./WorkflowOverview": { WorkflowOverview: (props) => { seen.push(props); return null; } },
     "../components/ResearchTeamDag.css": {},
   });
@@ -143,6 +145,9 @@ test("the pane hands the overview the plan's nodes and links with runtime state,
   assert.match(markup, /定位当前/, "定位当前的入口保留在进度行");
   assert.match(markup, /工作流 · 数据流程/);
   assert.match(markup, /aria-label="连线图例"[\s\S]*执行方向[\s\S]*条件分支[\s\S]*循环返回/);
+  // 主对话按群聊时间线展示后，确认记录和历史计划收在页签底部：没选节点时也露出来。
+  assert.match(markup, /data-pane-records="records"/);
+  assert.match(markup, /<section class="[^"]*" aria-label="节点详情">/, "有确认记录时底部区域不收起");
 });
 
 test("without a saved draft the pane still lists the plan's nodes in plan order and says the workflow is gone", () => {
@@ -150,10 +155,12 @@ test("without a saved draft the pane still lists the plan's nodes in plan order 
   const seen = [];
   const { WorkflowPane } = load("../src/workflow/WorkflowPane.tsx", {
     "@tanstack/react-query": { useQuery: (options) => ({ data: options.queryKey[0] === "researchStudy" ? { study, runs: [] } : options.queryKey[0] === "workflowAgents" ? agents : undefined, isSuccess: true, isPending: false }) },
-    "../api": {}, "../queries/client": { workspaceKey: (...parts) => parts }, "../appBasePath": { appHref: (path) => path },
+    "../api": { interruptChat() {} }, "../queries/client": { workspaceKey: (...parts) => parts }, "../appBasePath": { appHref: (path) => path },
     "../research": research, "./graph": graph, "./canvasText": canvasText,
     "../components/ui": { Button: ({ variant: _variant, size: _size, active: _active, ...props }) => React.createElement("button", { type: "button", ...props }) },
     "../components/ResearchWorkflow": { TaskDetails: () => null },
+    "../components/ReadOnlyWorkspace": { useReadOnlyWorkspace: () => null },
+    "../components/ResearchPanel": { ResearchPanel: ({ placement }) => React.createElement("div", { "data-pane-records": placement }) },
     "./WorkflowOverview": { WorkflowOverview: (props) => { seen.push(props); return null; } },
     "../components/ResearchTeamDag.css": {},
   });

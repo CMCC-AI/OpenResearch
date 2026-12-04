@@ -30,7 +30,7 @@ test("virtual history retains interacted rows outside the viewport and drops abs
   const retainedRows = { current: new Set(["a", "deleted"]) };
   const extract = evaluate(`return ${expression.getText(transcriptFile)}`, {
     useCallback: callback => callback,
-    visibleMessages: ["a", "b", "c", "d", "e"].map(id => ({ id })),
+    visibleRows: ["a", "b", "c", "d", "e"].map(id => ({ id })),
     retainedRows,
     fullHistory: false,
     defaultRangeExtractor,
@@ -60,7 +60,7 @@ test("accessible full history includes every message", () => {
   const expression = find(node => ts.isVariableDeclaration(node) && node.name.getText(transcriptFile) === "rangeExtractor", transcriptFile).initializer;
   const extract = evaluate(`return ${expression.getText(transcriptFile)}`, {
     useCallback: callback => callback,
-    visibleMessages: ["a", "b", "c"].map(id => ({ id })),
+    visibleRows: ["a", "b", "c"].map(id => ({ id })),
     retainedRows: { current: new Set() }, fullHistory: true, defaultRangeExtractor,
   });
   assert.deepEqual(extract({ startIndex: 2, endIndex: 2, overscan: 0, count: 3 }), [0, 1, 2]);
@@ -118,7 +118,7 @@ test("mounting a different conversation resets both bottom-pin representations",
   assert.equal(scrollToEndRef.current, null);
 });
 
-function measurementLifecycle({ messages, sizes, widths, retained = [], cache = new Map(), scope = "workspace-a" }) {
+function measurementLifecycle({ messages, sizes, widths, retained = [], cache = new Map(), scope = "workspace-a", rows = messages.map(row => row.id) }) {
   const effect = find(node => ts.isCallExpression(node) && node.expression.getText(transcriptFile) === "useLayoutEffect"
     && node.getText(transcriptFile).includes("transcriptRowSizes.set"), transcriptFile).arguments[0];
   const mount = evaluate(`return ${effect.getText(transcriptFile)}`, {
@@ -128,9 +128,11 @@ function measurementLifecycle({ messages, sizes, widths, retained = [], cache = 
   });
   mount()();
   const declaration = find(node => ts.isVariableDeclaration(node) && node.name.getText(transcriptFile) === "[initialMeasurementsCache]", transcriptFile);
+  // 来宾发言插入后，记住的行高要落在消息合并后的位置上。
+  const rowIndexOf = new Map(rows.map((id, index) => [id, index]));
   const seed = (width = 840, measurementScope = scope, visibleMessages = messages) => evaluate(
     `return (${declaration.initializer.arguments[0].getText(transcriptFile)})();`, {
-      visibleMessages, transcriptRowSizes: cache, measurementScope, scrollRef: { current: { offsetWidth: width } },
+      visibleMessages, rowIndexOf, transcriptRowSizes: cache, measurementScope, scrollRef: { current: { offsetWidth: width } },
     });
   return { cache, seed };
 }
@@ -149,6 +151,16 @@ test("chat remount reuses stable measured rows but rejects expanded, streaming a
   assert.deepEqual(seed(420), [], "a narrow panel must remeasure");
   assert.deepEqual(seed(840, "workspace-b"), [], "other workspaces cannot reuse heights");
   assert.deepEqual(seed(840, "workspace-a", [{ ...messages[1], completedAt: 20 }]), [], "changed completion invalidates old height");
+});
+
+test("remembered row heights follow their message past inserted expert speech", () => {
+  const messages = [{ id: "user", role: "user", completedAt: 10 }, { id: "answer", role: "assistant", completedAt: 10 }];
+  const sizes = new Map([["user", 120], ["answer", 780]]);
+  const widths = new Map(messages.map(message => [message.id, 840]));
+  // 时间线里用户消息和专家发言交替：行高缓存的键不变，位置按合并后的行算。
+  const { cache, seed } = measurementLifecycle({ messages, sizes, widths, rows: ["user", "expert:a", "expert:b", "answer"] });
+  assert.deepEqual(seed().map(row => [row.key, row.index, row.size]), [["user", 0, 120], ["answer", 3, 780]]);
+  assert.deepEqual([...cache.keys()], ["user", "answer"], "专家发言没有行高记忆");
 });
 
 test("measurement cache evicts oldest dimensions at its fixed limit", () => {

@@ -79,7 +79,8 @@ test("legacy approved studies without deliverySnapshot display as completed unle
   const legacy = study([task("completed")], [{ ...decision("approved", 1, "G4"), scopeHash: "legacy-scope" }]);
   const result = status(legacy);
   assert.equal(result.kind, "complete");
-  assert.match(result.label, /本轮研究已完成 · 查看成果/);
+  assert.match(result.label, /本轮研究已完成/);
+  assert.doesNotMatch(result.label, /查看成果/);
 
   legacy.deliverySnapshot = { scopeHash: "other" };
   assert.equal(status(legacy).kind, "attention");
@@ -119,4 +120,13 @@ test("the status is announced and offers progress navigation without a stop cont
   assert.doesNotMatch(html, /停止/);
   const nonInteractive = renderToStaticMarkup(React.createElement(exported.ResearchConversationStatus, { status: props.status }));
   assert.doesNotMatch(nonInteractive, /<button/);
+});
+
+test("an awaiting human task points at the form instead of a checklist that may live in the sidebar", () => {
+  // 工作流对话的主对话不再有任务清单：提交框停靠在输入框上方，提示不再指向「研究清单」。
+  const value = study([{ ...task("completed"), id: "done" }, { id: "pick", role: "", kind: "human", state: "awaiting", sessionId: null, brief: "挑一张图", dependsOn: ["done"], outputs: ["pick.md"], artifacts: [], runIds: [] }]);
+  const current = status(value);
+  assert.equal(current.kind, "confirmation");
+  assert.match(current.label, /等你完成一项/);
+  assert.doesNotMatch(current.label, /研究清单/);
 });

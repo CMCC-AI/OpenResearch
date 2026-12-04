@@ -285,17 +285,6 @@ export const getArtifactFileText = (
   signal?: AbortSignal,
 ): Promise<FileTextBody | null> => readTextBody(artifactUrl(projectId, path), signal);
 
-/** 已确认交付的归档文件；URL 带归档哈希，切换交付版本时不会命中旧缓存。 */
-export const deliveryArtifactUrl = (studyId: string, path: string, archive: string) =>
-  projectAssetUrl(`/api/research/studies/${encodeURIComponent(studyId)}/delivery/file?path=${encodeURIComponent(path)}&archive=${encodeURIComponent(archive)}`);
-
-export const getDeliveryArtifactFileText = (
-  studyId: string,
-  path: string,
-  archive: string,
-  signal?: AbortSignal,
-): Promise<FileTextBody | null> => readTextBody(deliveryArtifactUrl(studyId, path, archive), signal);
-
 const isFilePresentation = (value: string | null): value is FilePresentation =>
   value === "image" || value === "audio" || value === "video" || value === "pdf" ||
   value === "text" || value === "unknown" || value === "download";

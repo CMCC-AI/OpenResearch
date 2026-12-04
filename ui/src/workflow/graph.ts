@@ -33,7 +33,7 @@ function fixedChainCatalog(): { id: string; data: SystemNodeData }[] {
   return [
     { id: systemNodeIds.scope, data: { kind: "start", title: "研究开始", description: "逻辑起点：计划登记后自动开跑，无需人工确认", label: "流程起点" } },
     { id: systemNodeIds.delivery, data: { kind: "end", title: "研究结束", description: "逻辑终点：全部任务验收后自动交付", label: "流程终点" } },
-    { id: systemNodeIds.output, data: { kind: "output", title: "研究交付", description: "交付后在当前对话查看研究成果", label: "运行时生成" } },
+    { id: systemNodeIds.output, data: { kind: "output", title: "研究交付", description: "交付后由研究负责人在当前对话总结成果", label: "运行时生成" } },
   ];
 }
 
@@ -134,7 +134,7 @@ export function systemNodeForStudy(data: SystemNodeData, study: ResearchStudy): 
     const delivered = researchDeliveryConfirmed(study);
     if (delivered) {
       state = "completed";
-      label = data.kind === "output" ? `成果已确认${study.deliveryNotice ? " · 工作文件有改动" : ""}` : `研究已交付${study.deliveryNotice ? " · 工作文件有改动" : ""}`;
+      label = data.kind === "output" ? "成果已确认" : "研究已交付";
     } else if (data.kind === "end") {
       state = "waiting";
       label = "等待全部任务验收";
