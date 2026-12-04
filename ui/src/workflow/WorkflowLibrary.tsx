@@ -1,17 +1,23 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Plus, Trash2, Workflow } from "lucide-react";
+import { FlaskConical, Plus, Trash2, Workflow } from "lucide-react";
 import { deleteWorkflow, listWorkflows, timeAgo } from "../api";
 import { queryClient, workspaceKey } from "../queries/client";
 import { Button, IconButton, showAlert, Spinner } from "../components/ui";
 import { CapabilityTile } from "./CapabilityTile";
 import { WorkflowSearchBox } from "./WorkflowSearch";
 import { searchWorkflows, type WorkflowDraft } from "./model";
+import { ScientificOperatorLibrary } from "./ScientificOperatorLibrary";
+import { listScientificOperators, type ScientificOperator } from "./scientificOperators";
 
-export function WorkflowLibrary({ onEdit }: {
+export function WorkflowLibrary({ onEdit, onCreateAgentFromOperators }: {
   onEdit: (draftId: string | null) => void;
+  onCreateAgentFromOperators?: (ops: ScientificOperator[], intent: string) => void;
 }) {
+  const [section, setSection] = useState<"workflows" | "operators">("workflows");
   const drafts = useQuery({ queryKey: workspaceKey("workflowList"), queryFn: ({ signal }) => listWorkflows(signal) });
+  const operatorsQuery = useQuery({ queryKey: ["scientificOperatorsCatalog"], queryFn: ({ signal }) => listScientificOperators(signal) });
+  const operatorCount = operatorsQuery.data?.operators.length ?? 0;
   const [search, setSearch] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
   // 库对全部项目共享：projectId 只记录创建来源，这里仅作展示，不限制查看与编辑。
@@ -36,7 +42,20 @@ export function WorkflowLibrary({ onEdit }: {
     }
   }
 
-  return <div className="h-full min-h-0 overflow-y-auto bg-background px-7 py-10 [@media((max-width:_960px))]:px-5 max-sm:px-4">
+  return <div className="flex h-full min-h-0 flex-col bg-background">
+    <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border px-6 py-2" role="tablist" aria-label="我的工作流导航">
+      <Button variant="ghost" active={section === "workflows"} aria-pressed={section === "workflows"} onClick={() => setSection("workflows")}><Workflow size={15} />我的工作流 <span className="text-xs text-subtext">{all.length}</span></Button>
+      <Button variant="ghost" active={section === "operators"} aria-pressed={section === "operators"} onClick={() => setSection("operators")}><FlaskConical size={15} />科学工具算子库 <span className="text-xs text-subtext">{operatorCount}</span></Button>
+      <div className="ms-auto">
+        <Button variant="primary" size="small" onClick={() => onEdit(null)}><Plus size={14} />新建工作流</Button>
+      </div>
+    </div>
+    {section === "operators" ? (
+      <ScientificOperatorLibrary
+        onSkillCreated={() => queryClient.invalidateQueries({ queryKey: workspaceKey("workflowSkills") })}
+        onCreateAgentWithOperators={onCreateAgentFromOperators}
+      />
+    ) : <div className="min-h-0 flex-1 overflow-y-auto px-7 py-10 [@media((max-width:_960px))]:px-5 max-sm:px-4">
     <div className="mx-auto flex w-full max-w-280 flex-col gap-6">
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
@@ -69,5 +88,6 @@ export function WorkflowLibrary({ onEdit }: {
         </div>}
       </>}
     </div>
+  </div>}
   </div>;
 }
