@@ -480,6 +480,11 @@
   opacity: 0.5;
 }
 
+/* 任务节点的连接触点跟随节点类型色（卡片根元素上的 --wf-hue）；系统环节的灰点规则在上面，不受影响。 */
+.workflow-canvas .react-flow__handle.wf-handle-hue {
+  background: var(--wf-hue);
+}
+
 /* 工作流连线（WorkflowEdge，n8n/Dify 工具风）：圆头实线、无箭头，线头收进目标节点圆点下方。
    默认中性灰，悬停与选中变主题蓝；选中时沿线滚动的圆点见 .workflow-edge-dot。 */
 .workflow-canvas .workflow-edge-path {
