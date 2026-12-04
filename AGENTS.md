@@ -47,7 +47,7 @@ When changing authentication, organization, sandbox, or managed-compute APIs, in
 
 - 保持共享分支（如 `main`、`feat/ai4s-product`）提交历史线性，避免产生无意义的 merge commit 或主干向个人分支的回并提交。
 - 日常同步上游统一使用 rebase（推荐配置 `git config --global pull.rebase true` 与 `git config --global rebase.autoStash true`）；个人分支落后主干时执行 `git fetch origin && git rebase origin/<target>`，如需更新已推送的个人分支，使用 `git push --force-with-lease`。
-- 小改动（单 commit、样式微调或简单修复）在同步上游后直接推送，或从个人分支 rebase 后通过 `git merge --ff-only` 合入；较大改动或需 Review 的功能开短生命周期个人分支提 PR，合并方式默认选 **Squash and merge**（需保留清晰独立步骤时选 **Rebase and merge**），不使用普通 Merge commit，合入后及时删除个人分支。
+- 小改动（单 commit、样式微调或简单修复）在同步上游后直接推送，或从个人分支 rebase 后通过 `git merge --ff-only` 合入；较大改动或需 Review 的功能开短生命周期个人分支提 PR，合并方式默认选 **Squash and merge**（需保留清晰独立步骤时选 **Rebase and merge**），不使用普通 Merge commit；合并他人 PR 后**默认不删除对方的远程分支**，仅在自己分支且确认不再需要时清理。
 - 严禁对多人共享分支（如 `main`、`feat/ai4s-product`）已推送的提交执行 rebase 或 force push。
 
 ## CI and release gates

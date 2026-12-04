@@ -103,7 +103,7 @@ OpenCode、Claude 和 Codex 共用闲置策略。有效内存不超过 8 GiB 时
 | 角色 | VPN 入口（运维） | VPC 内网 | 公网 IP | 规格与现状 |
 | --- | --- | --- | --- | --- |
 | **生产环境（Server A）** | `ssh root@10.7.0.18` | `172.21.0.36` | `49.232.238.110` | 4 vCPU / 7.5 GiB RAM / 8.0 GiB Swap / 98 GiB 磁盘；已运行 `mobilesci-replica-*` 与 `cmcc-router-*` |
-| **预发布与内测环境（Server B）** | `ssh root@10.7.0.17` | `172.21.0.5` | `101.42.117.250` | 4 vCPU / 7.5 GiB RAM / 2.0 GiB Swap / 98 GiB 磁盘；干净基线主机，部署前需安装 Docker 并建议将 Swap 扩至 8 GiB |
+| **预发布与内测环境（Server B）** | `ssh root@10.7.0.17` | `172.21.0.5` | `101.42.117.250` | 4 vCPU / 7.5 GiB RAM / 8.0 GiB Swap / 98 GiB 磁盘；已完成免密 SSH、8 GiB Swap、腾讯云 apt 源与 Docker 29.1.3 初始化 |
 
 > 运维认证统一使用 SSH 密钥或安全凭据管理工具，禁止将服务器密码写入仓库文档或脚本。
 
