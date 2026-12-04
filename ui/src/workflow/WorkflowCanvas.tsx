@@ -590,7 +590,8 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, onAdd
   const hasInspector = Boolean(selectedFrame || selectedSystem || selectedTask);
   // 窄于 xl 时各栏纵向堆叠并整页滚动；xl 起恢复多栏各自滚动，避免两栏被画布挤成细条。
   return <div className={`grid min-h-0 flex-1 auto-rows-max grid-cols-1 overflow-y-auto xl:auto-rows-auto xl:overflow-hidden ${hasInspector ? "xl:grid-cols-[240px_minmax(0,1fr)_300px]" : "xl:grid-cols-[240px_minmax(0,1fr)]"}`}>
-    <aside className="wf-palette m-2 max-h-80 min-w-0 overflow-y-auto rounded-xl border border-border-variant p-3 shadow-elevated xl:max-h-none xl:min-h-0">
+    {/* 顶部留白交给表头自己的 padding：表头要钉在卡片顶上，滑块全程在分隔线下方。 */}
+    <aside className="wf-palette m-2 max-h-80 min-w-0 overflow-y-auto rounded-xl border border-border-variant px-3 pb-3 shadow-elevated xl:max-h-none xl:min-h-0">
       <div className="wf-palette-head">
         <h2 className="m-0 text-base font-normal">节点库</h2>
       </div>

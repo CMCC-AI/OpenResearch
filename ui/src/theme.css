@@ -145,6 +145,8 @@
   --accent-amber: #da9100;
   --accent-green: #5eb64c;
   --accent-purple: #9c5cff;
+  /* 工作流分流节点专属色，图标块、类型小字与连接触点共用；深色值在 data-theme="dark" 覆盖。 */
+  --wf-node-route: #7c6cf0;
 
   --accent-green-subtle: #e7f4e5;
   --accent-amber-subtle: #fff8cc;
@@ -279,6 +281,7 @@
   --border-variant: #263e54;
 
   --accent-amber: #e67e22;
+  --wf-node-route: #9a8cff;
 
   --accent-green-subtle: #1c2b18;
   --accent-amber-subtle: #302a0d;
@@ -1186,8 +1189,25 @@
 /* Workflow editor: palette toolbox and canvas node polish. */
 .wf-palette {
   background: linear-gradient(180deg, var(--background), color-mix(in srgb, var(--workbench-blue) 3%, var(--background)));
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 28%, transparent) transparent;
 }
+/* 滚动条是卡片自己，细条圆头；轨道顶端退到表头分隔线之下，底端离圆角留缝。 */
+.wf-palette::-webkit-scrollbar { width: 6px; }
+.wf-palette::-webkit-scrollbar-track { margin: 3.5rem 0 0.875rem; background: transparent; }
+.wf-palette::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted) 28%, transparent);
+  border-radius: 999px;
+}
+.wf-palette::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--muted) 50%, transparent); }
 .wf-palette-head {
+  /* 钉在卡片顶部：标题和分隔线不动，内容从线下滚过，滑块永不进入表头区。 */
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-top: 0.75rem;
+  /* --background 是幽灵变量（全项目未定义），页面底色实际是 --base。 */
+  background: var(--base);
   padding-bottom: 0.75rem;
   margin-bottom: 0.25rem;
   border-bottom: 1px solid var(--border-variant);
@@ -1236,6 +1256,10 @@
 .wf-node-card { border-radius: 0.625rem; }
 .wf-node-card:hover { border-color: var(--border-strong); }
 .wf-node-icon { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--base) 40%, transparent); }
+/* 节点类型专属色：卡片根元素上设 --wf-hue，图标块、类型小字与连接触点（app.css 的 .wf-handle-hue）共用。 */
+.wf-node-hue-tile { color: var(--wf-hue); background: color-mix(in srgb, var(--wf-hue) 13%, transparent); }
+.wf-node-type { font-size: 0.6875rem; font-weight: 500; letter-spacing: 0.02em; color: var(--wf-hue); }
+.wf-node-hue-text { color: var(--wf-hue); }
 .wf-system-start { color: #0f9e75; background: color-mix(in srgb, #14b8a6 14%, transparent); }
 .wf-system-end { color: #7c6cf0; background: color-mix(in srgb, #7c6cf0 14%, transparent); }
 .wf-system-check { color: var(--workbench-blue); background: color-mix(in srgb, var(--workbench-blue) 12%, transparent); }
