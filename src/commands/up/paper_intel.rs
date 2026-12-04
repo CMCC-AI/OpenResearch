@@ -68,11 +68,33 @@ pub(super) struct TopicCluster {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub(super) struct AnchorHighlight {
+    pub id: String,
+    pub source: String,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub year: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub citations: Option<i64>,
+    pub cited_by_count: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub authors: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oa_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub venue: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct DeterministicBrief {
     pub total_papers: usize,
     pub open_source_count: usize,
     pub open_access_count: usize,
     pub anchor_count: usize,
+    pub cluster_mode: String,
+    #[serde(default)]
+    pub anchors: Vec<AnchorHighlight>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub top_cited: Option<BriefHighlight>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -591,6 +613,8 @@ pub(crate) fn build_paper_graph_with_query(
         open_source_count: papers.iter().filter(|p| p.github_repo.is_some()).count(),
         open_access_count: papers.iter().filter(|p| p.oa_url.is_some()).count(),
         anchor_count: anchors.len(),
+        cluster_mode: "deterministic".to_string(),
+        anchors: Vec::new(),
         top_cited,
         newest,
         clusters: clusters.clone(),
@@ -877,68 +901,356 @@ pub(super) struct BuildGraphReq {
     resolve_anchors: Option<bool>,
 }
 
+fn strip_json_fence(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    let no_open = trimmed
+        .strip_prefix("```json")
+        .or_else(|| trimmed.strip_prefix("```"))
+        .unwrap_or(trimmed)
+        .trim();
+    no_open.strip_suffix("```").unwrap_or(no_open).trim()
+}
+
+pub(super) fn parse_llm_cluster_assignments(
+    raw: &str,
+    paper_count: usize,
+) -> Option<Vec<(String, Vec<usize>)>> {
+    if paper_count == 0 {
+        return None;
+    }
+    let parsed: Value = serde_json::from_str(strip_json_fence(raw)).ok()?;
+    let clusters_arr = parsed["clusters"].as_array()?;
+    let mut assigned = vec![false; paper_count];
+    let mut result: Vec<(String, Vec<usize>)> = Vec::new();
+
+    for item in clusters_arr.iter().take(6) {
+        let label = item["label"].as_str().map(str::trim).unwrap_or("");
+        if label.is_empty() {
+            continue;
+        }
+        let mut indices = Vec::new();
+        if let Some(nums) = item["papers"].as_array() {
+            for v in nums {
+                let one_based = v.as_u64().unwrap_or(0) as usize;
+                if one_based >= 1 && one_based <= paper_count {
+                    let idx = one_based - 1;
+                    if !assigned[idx] {
+                        assigned[idx] = true;
+                        indices.push(idx);
+                    }
+                }
+            }
+        }
+        if !indices.is_empty() {
+            result.push((label.chars().take(18).collect(), indices));
+        }
+    }
+
+    if result.is_empty() {
+        return None;
+    }
+    let remaining: Vec<usize> = assigned
+        .into_iter()
+        .enumerate()
+        .filter_map(|(idx, used)| (!used).then_some(idx))
+        .collect();
+    if !remaining.is_empty() {
+        result.push(("其他方向".to_string(), remaining));
+    }
+    Some(result)
+}
+
+async fn cluster_papers_with_llm(
+    cfg: &BriefLlmConfig,
+    query: Option<&str>,
+    papers: &[crate::client::LitHit],
+) -> Option<Vec<(String, Vec<usize>)>> {
+    if papers.len() < 3 {
+        return None;
+    }
+    let count = papers.len().min(40);
+    let mut listing = Vec::with_capacity(count);
+    for (idx, p) in papers.iter().take(count).enumerate() {
+        let abs: String = p.abstract_.chars().take(140).collect();
+        listing.push(format!("[{}] {} — {}", idx + 1, p.title, abs));
+    }
+    let topic_hint = query
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("学术检索");
+    let prompt = format!(
+        "针对检索主题「{topic_hint}」，请将以下 [1]..[{count}] 篇论文按研究问题与方法聚类为 3–5 个中文子方向。\n\
+        要求：\n\
+        - label 使用简练统一的中文方向名（≤12字），尽量覆盖绝大多数相关论文，减少「其他方向」；\n\
+        - papers 为归属于该方向的 1-based 编号数组，每篇论文只归入最贴切的一个方向；\n\
+        - 严格输出 JSON（不要代码块）：{{\"clusters\": [{{\"label\": \"...\", \"papers\": [1, 2]}}]}}\n\n{}",
+        listing.join("\n")
+    );
+
+    let endpoint = format!("{}/chat/completions", cfg.base_url);
+    let payload = build_chat_completions_payload(
+        &cfg.model,
+        json!([
+            { "role": "system", "content": "你是学术文献主题聚类助手，只返回合法 JSON。" },
+            { "role": "user", "content": prompt }
+        ]),
+        false,
+        None,
+        cfg.supports_temperature.then_some(0.1),
+    );
+    let res = apply_optional_bearer(crate::client::http().post(&endpoint), &cfg.api_key)
+        .timeout(Duration::from_secs(6))
+        .json(&payload)
+        .send()
+        .await
+        .ok()?;
+    if !res.status().is_success() {
+        return None;
+    }
+    let body: Value = res.json().await.ok()?;
+    let content = body["choices"][0]["message"]["content"].as_str()?;
+    parse_llm_cluster_assignments(content, papers.len())
+}
+
+fn apply_semantic_clusters(
+    graph: &mut PaperGraph,
+    summary: &mut DeterministicBrief,
+    query: Option<&str>,
+    paper_count: usize,
+    assignments: Vec<(String, Vec<usize>)>,
+) {
+    // Strip deterministic topic hubs & belongs_to edges.
+    graph.nodes.retain(|n| n.kind != "topic");
+    graph.edges.retain(|e| e.kind != "belongs_to");
+
+    let mut topic_clusters: Vec<TopicCluster> = Vec::with_capacity(assignments.len());
+    let mut new_topic_nodes: Vec<GraphNode> = Vec::new();
+    let mut new_edges: Vec<GraphEdge> = Vec::new();
+    let mut non_other_ids: Vec<String> = Vec::new();
+
+    for (cluster_idx, (label, indices)) in assignments.into_iter().enumerate() {
+        let cluster_id = if label == "其他方向" {
+            "other".to_string()
+        } else {
+            format!("llm-{}-{}", cluster_idx, slugify_cluster(&label))
+        };
+        if cluster_id != "other" {
+            non_other_ids.push(cluster_id.clone());
+        }
+        let mut rep_keys = Vec::new();
+        for &idx in &indices {
+            if let Some(node) = graph.nodes.get_mut(idx) {
+                node.cluster_id = cluster_id.clone();
+                node.cluster_label = label.clone();
+                if rep_keys.len() < 3 {
+                    rep_keys.push(node.key.clone());
+                }
+            }
+        }
+        let topic_key = format!("topic:{cluster_id}");
+        new_topic_nodes.push(GraphNode {
+            key: topic_key.clone(),
+            paper_index: None,
+            source: "openalex".to_string(),
+            id: cluster_id.clone(),
+            title: label.clone(),
+            year: None,
+            citations: None,
+            votes: None,
+            cluster_id: cluster_id.clone(),
+            cluster_label: label.clone(),
+            kind: "topic".to_string(),
+            has_code: false,
+            has_oa: false,
+            artifact_type: None,
+            count: Some(indices.len()),
+            url: None,
+            authors: Vec::new(),
+            venue: None,
+            oa_url: None,
+            github_repo: None,
+            tldr: None,
+            abstract_text: String::new(),
+        });
+        for &idx in &indices {
+            if let Some(paper_node) = graph.nodes.get(idx) {
+                new_edges.push(GraphEdge {
+                    id: format!("topic-paper-{cluster_id}-{idx}"),
+                    source: topic_key.clone(),
+                    target: paper_node.key.clone(),
+                    kind: "belongs_to".to_string(),
+                    weight: 1,
+                    label: None,
+                });
+            }
+        }
+        topic_clusters.push(TopicCluster {
+            id: cluster_id,
+            label,
+            count: indices.len(),
+            representative_keys: rep_keys,
+        });
+    }
+
+    if let Some(q_label) = query.map(str::trim).filter(|s| !s.is_empty()) {
+        if non_other_ids.len() >= 2 {
+            new_topic_nodes.insert(
+                0,
+                GraphNode {
+                    key: "query:root".to_string(),
+                    paper_index: None,
+                    source: "openalex".to_string(),
+                    id: q_label.to_string(),
+                    title: q_label.to_string(),
+                    year: None,
+                    citations: None,
+                    votes: None,
+                    cluster_id: "root".to_string(),
+                    cluster_label: "检索主题".to_string(),
+                    kind: "topic".to_string(),
+                    has_code: false,
+                    has_oa: false,
+                    artifact_type: None,
+                    count: Some(paper_count),
+                    url: None,
+                    authors: Vec::new(),
+                    venue: None,
+                    oa_url: None,
+                    github_repo: None,
+                    tldr: None,
+                    abstract_text: String::new(),
+                },
+            );
+            for cid in non_other_ids {
+                new_edges.push(GraphEdge {
+                    id: format!("root-topic-{cid}"),
+                    source: "query:root".to_string(),
+                    target: format!("topic:{cid}"),
+                    kind: "belongs_to".to_string(),
+                    weight: 2,
+                    label: Some("子方向".to_string()),
+                });
+            }
+        }
+    }
+
+    graph.nodes.extend(new_topic_nodes);
+    graph.edges.extend(new_edges);
+    graph.clusters = topic_clusters.clone();
+    summary.clusters = topic_clusters;
+    summary.cluster_mode = "llm".to_string();
+}
+
 pub(super) async fn build_graph_api(Json(req): Json<BuildGraphReq>) -> ApiResult {
     let (mut graph, mut summary, anchors) =
         build_paper_graph_with_query(&req.papers, req.query.as_deref());
     let should_resolve = req.resolve_anchors.unwrap_or(true);
-    if should_resolve && !anchors.is_empty() {
-        let anchor_ids: Vec<String> = anchors.iter().map(|(id, _)| id.clone()).collect();
-        if let Ok(Ok(resolved)) = tokio::time::timeout(
-            Duration::from_secs(4),
-            crate::client::fetch_openalex_works_by_ids(&anchor_ids),
-        )
-        .await
-        {
-            let resolved_by_id: HashMap<String, crate::client::LitHit> = resolved
-                .into_iter()
-                .filter_map(|hit| hit.openalex_id.clone().map(|id| (id, hit)))
-                .collect();
-            let mut added_anchors = 0;
-            for (anchor_id, citer_indices) in anchors {
-                let Some(anchor_hit) = resolved_by_id.get(&anchor_id) else {
-                    continue;
-                };
-                let anchor_key = format!("anchor:{anchor_id}");
-                graph.nodes.push(GraphNode {
-                    key: anchor_key.clone(),
-                    paper_index: None,
-                    source: "openalex".to_string(),
-                    id: anchor_hit.id.clone(),
-                    title: anchor_hit.title.clone(),
-                    year: extract_year(anchor_hit.publication_date.as_deref()),
-                    citations: anchor_hit.citations,
-                    votes: None,
-                    cluster_id: "anchor".to_string(),
-                    cluster_label: "共引奠基锚点".to_string(),
-                    kind: "anchor".to_string(),
-                    has_code: false,
-                    has_oa: anchor_hit.oa_url.is_some(),
-                    artifact_type: None,
-                    count: None,
-                    url: None,
-                    authors: anchor_hit.authors.iter().take(4).cloned().collect(),
-                    venue: anchor_hit.venue.clone(),
-                    oa_url: anchor_hit.oa_url.clone(),
-                    github_repo: None,
-                    tldr: None,
-                    abstract_text: anchor_hit.abstract_.clone(),
-                });
-                for citer_idx in citer_indices {
-                    if let Some(citer_node) = graph.nodes.get(citer_idx) {
-                        graph.edges.push(GraphEdge {
-                            id: format!("anchor-cite-{citer_idx}-{anchor_id}"),
-                            source: citer_node.key.clone(),
-                            target: anchor_key.clone(),
-                            kind: "cites".to_string(),
-                            weight: 2,
-                            label: Some("奠基引用".to_string()),
-                        });
-                    }
-                }
-                added_anchors += 1;
+    let llm_cfg = resolve_brief_llm_config();
+
+    let (resolved_res, llm_clusters) = tokio::join!(
+        async {
+            if should_resolve && !anchors.is_empty() {
+                let anchor_ids: Vec<String> = anchors.iter().map(|(id, _)| id.clone()).collect();
+                tokio::time::timeout(
+                    Duration::from_secs(4),
+                    crate::client::fetch_openalex_works_by_ids(&anchor_ids),
+                )
+                .await
+                .ok()
+                .and_then(|r| r.ok())
+            } else {
+                None
             }
-            summary.anchor_count = added_anchors;
+        },
+        async {
+            if let Some(ref cfg) = llm_cfg {
+                cluster_papers_with_llm(cfg, req.query.as_deref(), &req.papers).await
+            } else {
+                None
+            }
         }
+    );
+
+    if let Some(assignments) = llm_clusters {
+        apply_semantic_clusters(
+            &mut graph,
+            &mut summary,
+            req.query.as_deref(),
+            req.papers.len(),
+            assignments,
+        );
+    }
+
+    if let Some(resolved) = resolved_res {
+        let resolved_by_id: HashMap<String, crate::client::LitHit> = resolved
+            .into_iter()
+            .filter_map(|hit| hit.openalex_id.clone().map(|id| (id, hit)))
+            .collect();
+        let mut added_anchors = 0;
+        let mut anchor_highlights = Vec::new();
+        for (anchor_id, citer_indices) in anchors {
+            let Some(anchor_hit) = resolved_by_id.get(&anchor_id) else {
+                continue;
+            };
+            let anchor_key = format!("anchor:{anchor_id}");
+            let year = extract_year(anchor_hit.publication_date.as_deref());
+            let authors: Vec<String> = anchor_hit.authors.iter().take(4).cloned().collect();
+            anchor_highlights.push(AnchorHighlight {
+                id: anchor_hit.id.clone(),
+                source: "openalex".to_string(),
+                title: anchor_hit.title.clone(),
+                year: year.clone(),
+                citations: anchor_hit.citations,
+                cited_by_count: citer_indices.len(),
+                authors: authors.clone(),
+                oa_url: anchor_hit.oa_url.clone(),
+                venue: anchor_hit.venue.clone(),
+            });
+            graph.nodes.push(GraphNode {
+                key: anchor_key.clone(),
+                paper_index: None,
+                source: "openalex".to_string(),
+                id: anchor_hit.id.clone(),
+                title: anchor_hit.title.clone(),
+                year,
+                citations: anchor_hit.citations,
+                votes: None,
+                cluster_id: "anchor".to_string(),
+                cluster_label: "共引奠基锚点".to_string(),
+                kind: "anchor".to_string(),
+                has_code: false,
+                has_oa: anchor_hit.oa_url.is_some(),
+                artifact_type: None,
+                count: None,
+                url: None,
+                authors,
+                venue: anchor_hit.venue.clone(),
+                oa_url: anchor_hit.oa_url.clone(),
+                github_repo: None,
+                tldr: None,
+                abstract_text: anchor_hit.abstract_.clone(),
+            });
+            for citer_idx in citer_indices {
+                if let Some(citer_node) = graph.nodes.get(citer_idx) {
+                    graph.edges.push(GraphEdge {
+                        id: format!("anchor-cite-{citer_idx}-{anchor_id}"),
+                        source: citer_node.key.clone(),
+                        target: anchor_key.clone(),
+                        kind: "cites".to_string(),
+                        weight: 2,
+                        label: Some("奠基引用".to_string()),
+                    });
+                }
+            }
+            added_anchors += 1;
+        }
+        anchor_highlights.sort_by(|a, b| {
+            b.cited_by_count
+                .cmp(&a.cited_by_count)
+                .then_with(|| b.citations.unwrap_or(0).cmp(&a.citations.unwrap_or(0)))
+        });
+        summary.anchor_count = added_anchors;
+        summary.anchors = anchor_highlights;
     }
     Ok(Json(json!({ "graph": graph, "summary": summary })))
 }
@@ -973,6 +1285,29 @@ struct BriefLlmConfig {
     base_url: String,
     api_key: String,
     model: String,
+    supports_temperature: bool,
+}
+
+fn build_chat_completions_payload(
+    model: &str,
+    messages: Value,
+    stream: bool,
+    max_tokens: Option<u32>,
+    temperature: Option<f64>,
+) -> Value {
+    let mut map = serde_json::Map::new();
+    map.insert("model".to_string(), json!(model));
+    map.insert("messages".to_string(), messages);
+    if stream {
+        map.insert("stream".to_string(), json!(true));
+    }
+    if let Some(limit) = max_tokens {
+        map.insert("max_tokens".to_string(), json!(limit));
+    }
+    if let Some(temp) = temperature {
+        map.insert("temperature".to_string(), json!(temp));
+    }
+    Value::Object(map)
 }
 
 fn env_or_synced(key: &str) -> Option<String> {
@@ -1024,12 +1359,19 @@ fn parse_opencode_llm_config(config: &Value) -> Option<BriefLlmConfig> {
                         .and_then(Value::as_object)
                         .and_then(|m| m.keys().next().cloned())
                 })?;
+            let supports_temperature = pval
+                .get("models")
+                .and_then(|m| m.get(&model))
+                .and_then(|m| m.get("temperature"))
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
             Some(BriefLlmConfig {
                 origin: "opencode",
                 provider: pid.to_string(),
                 base_url,
                 api_key,
                 model,
+                supports_temperature,
             })
         };
 
@@ -1100,6 +1442,7 @@ fn read_local_models_llm_config() -> Option<BriefLlmConfig> {
             base_url,
             api_key: conn.api_key.trim().to_string(),
             model,
+            supports_temperature: true,
         });
     }
     None
@@ -1118,6 +1461,7 @@ fn resolve_brief_llm_config() -> Option<BriefLlmConfig> {
             base_url: base.trim_end_matches('/').to_string(),
             api_key: custom_key.unwrap_or_default(),
             model: model.clone(),
+            supports_temperature: true,
         });
     }
     if let Some(key) = custom_key {
@@ -1131,6 +1475,7 @@ fn resolve_brief_llm_config() -> Option<BriefLlmConfig> {
                 .to_string(),
             api_key: key,
             model: custom_model.unwrap_or_else(|| "gpt-4o-mini".to_string()),
+            supports_temperature: true,
         });
     }
 
@@ -1155,6 +1500,7 @@ fn resolve_brief_llm_config() -> Option<BriefLlmConfig> {
                 .to_string(),
             api_key: key,
             model: custom_model.unwrap_or_else(|| "gpt-4o-mini".to_string()),
+            supports_temperature: true,
         });
     }
     if let Some(key) = env_or_synced("OPENROUTER_API_KEY") {
@@ -1164,6 +1510,7 @@ fn resolve_brief_llm_config() -> Option<BriefLlmConfig> {
             base_url: "https://openrouter.ai/api/v1".to_string(),
             api_key: key,
             model: custom_model.unwrap_or_else(|| "openai/gpt-4o-mini".to_string()),
+            supports_temperature: true,
         });
     }
     if let Some(key) = env_or_synced("DEEPSEEK_API_KEY") {
@@ -1173,6 +1520,7 @@ fn resolve_brief_llm_config() -> Option<BriefLlmConfig> {
             base_url: "https://api.deepseek.com/v1".to_string(),
             api_key: key,
             model: custom_model.unwrap_or_else(|| "deepseek-chat".to_string()),
+            supports_temperature: true,
         });
     }
     if let Some(key) = env_or_synced("DASHSCOPE_API_KEY") {
@@ -1182,6 +1530,7 @@ fn resolve_brief_llm_config() -> Option<BriefLlmConfig> {
             base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1".to_string(),
             api_key: key,
             model: custom_model.unwrap_or_else(|| "qwen-plus".to_string()),
+            supports_temperature: true,
         });
     }
     None
@@ -1331,16 +1680,24 @@ pub(super) async fn test_discover_llm_settings(Json(req): Json<TestDiscoverLlmRe
         .or_else(|| fallback.as_ref().map(|c| c.api_key.clone()))
         .unwrap_or_default();
 
+    let supports_temperature = fallback
+        .as_ref()
+        .filter(|c| c.model == model)
+        .map(|c| c.supports_temperature)
+        .unwrap_or(true);
+
     let endpoint = format!("{base_url}/chat/completions");
     let started = std::time::Instant::now();
+    let payload = build_chat_completions_payload(
+        &model,
+        json!([{ "role": "user", "content": "Reply OK" }]),
+        false,
+        Some(16),
+        supports_temperature.then_some(0.0),
+    );
     let req_builder = apply_optional_bearer(crate::client::http().post(&endpoint), &api_key)
         .timeout(Duration::from_secs(20))
-        .json(&json!({
-            "model": model,
-            "max_tokens": 16,
-            "temperature": 0,
-            "messages": [{ "role": "user", "content": "Reply OK" }]
-        }));
+        .json(&payload);
 
     match req_builder.send().await {
         Ok(res) if res.status().is_success() => {
@@ -1567,17 +1924,19 @@ pub(super) async fn discover_brief_stream_api(
 
         let client = crate::client::http();
         let endpoint = format!("{}/chat/completions", cfg.base_url);
+        let payload = build_chat_completions_payload(
+            &cfg.model,
+            json!([
+                { "role": "system", "content": "你是一位严谨的科研文献分析专家，擅长从多篇论文摘要中提炼研究脉络与结论，并严格标注 [n] 引用。" },
+                { "role": "user", "content": prompt }
+            ]),
+            true,
+            None,
+            cfg.supports_temperature.then_some(0.2),
+        );
         let req_res = apply_optional_bearer(client.post(&endpoint), &cfg.api_key)
             .timeout(Duration::from_secs(45))
-            .json(&json!({
-                "model": cfg.model,
-                "stream": true,
-                "temperature": 0.2,
-                "messages": [
-                    { "role": "system", "content": "你是一位严谨的科研文献分析专家，擅长从多篇论文摘要中提炼研究脉络与结论，并严格标注 [n] 引用。" },
-                    { "role": "user", "content": prompt }
-                ]
-            }))
+            .json(&payload)
             .send()
             .await;
 
@@ -1723,16 +2082,19 @@ pub(super) async fn quick_summary_api(Json(req): Json<QuickSummaryReq>) -> ApiRe
         req.abstract_text.chars().take(2000).collect::<String>()
     );
 
+    let payload = build_chat_completions_payload(
+        &cfg.model,
+        json!([
+            { "role": "system", "content": "你是严谨的学术论文速读助手，只返回合法 JSON。" },
+            { "role": "user", "content": user_content }
+        ]),
+        false,
+        None,
+        cfg.supports_temperature.then_some(0.1),
+    );
     let res = apply_optional_bearer(client.post(&endpoint), &cfg.api_key)
         .timeout(Duration::from_secs(25))
-        .json(&json!({
-            "model": cfg.model,
-            "temperature": 0.1,
-            "messages": [
-                { "role": "system", "content": "你是严谨的学术论文速读助手，只返回合法 JSON。" },
-                { "role": "user", "content": user_content }
-            ]
-        }))
+        .json(&payload)
         .send()
         .await
         .map_err(|e| bad_request(format!("模型请求失败: {e}")))?;
@@ -1821,16 +2183,19 @@ pub(super) async fn enrich_graph_api(Json(req): Json<EnrichGraphReq>) -> ApiResu
     );
 
     let endpoint = format!("{}/chat/completions", cfg.base_url);
+    let payload = build_chat_completions_payload(
+        &cfg.model,
+        json!([
+            { "role": "system", "content": "你是严谨的科研知识图谱抽取助手，只返回合法 JSON。" },
+            { "role": "user", "content": prompt }
+        ]),
+        false,
+        None,
+        cfg.supports_temperature.then_some(0.1),
+    );
     let res = apply_optional_bearer(crate::client::http().post(&endpoint), &cfg.api_key)
         .timeout(Duration::from_secs(35))
-        .json(&json!({
-            "model": cfg.model,
-            "temperature": 0.1,
-            "messages": [
-                { "role": "system", "content": "你是严谨的科研知识图谱抽取助手，只返回合法 JSON。" },
-                { "role": "user", "content": prompt }
-            ]
-        }))
+        .json(&payload)
         .send()
         .await
         .map_err(|e| bad_request(format!("AI 图谱增强请求失败: {e}")))?;
@@ -1986,6 +2351,249 @@ pub(super) async fn enrich_graph_api(Json(req): Json<EnrichGraphReq>) -> ApiResu
     })))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ComparePapersReq {
+    #[serde(default)]
+    query: Option<String>,
+    papers: Vec<crate::client::LitHit>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct CompareRow {
+    pub paper_index: usize,
+    pub title: String,
+    pub core_problem: String,
+    pub architecture: String,
+    pub benchmarks: String,
+    pub gains: String,
+    pub limitations: String,
+}
+
+fn escape_md_cell(s: &str) -> String {
+    s.replace('|', "\\|").replace('\n', " ").trim().to_string()
+}
+
+pub(super) fn build_compare_markdown(rows: &[CompareRow], synthesis: &str) -> String {
+    let mut lines = vec![
+        "| # | 论文 | 核心问题 | 架构与方法 | 评测基准 | 效果与成本增益 | 局限性 |".to_string(),
+        "| --- | --- | --- | --- | --- | --- | --- |".to_string(),
+    ];
+    for r in rows {
+        lines.push(format!(
+            "| [{}] | {} | {} | {} | {} | {} | {} |",
+            r.paper_index + 1,
+            escape_md_cell(&r.title),
+            escape_md_cell(&r.core_problem),
+            escape_md_cell(&r.architecture),
+            escape_md_cell(&r.benchmarks),
+            escape_md_cell(&r.gains),
+            escape_md_cell(&r.limitations),
+        ));
+    }
+    if !synthesis.trim().is_empty() {
+        lines.push(String::new());
+        lines.push("### 综合结论与选型建议".to_string());
+        lines.push(synthesis.trim().to_string());
+    }
+    lines.join("\n")
+}
+
+fn deterministic_compare_rows(papers: &[crate::client::LitHit]) -> Vec<CompareRow> {
+    papers
+        .iter()
+        .enumerate()
+        .map(|(idx, p)| {
+            let benches = extract_benchmarks_for_paper(&p.title, &p.abstract_);
+            let snippet: String = p
+                .tldr
+                .as_deref()
+                .unwrap_or(&p.abstract_)
+                .chars()
+                .take(110)
+                .collect();
+            CompareRow {
+                paper_index: idx,
+                title: p.title.clone(),
+                core_problem: if snippet.is_empty() {
+                    "暂无摘要".to_string()
+                } else {
+                    format!("{snippet}…")
+                },
+                architecture: p
+                    .topics
+                    .iter()
+                    .take(2)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(" / "),
+                benchmarks: if benches.is_empty() {
+                    "未显式提及".to_string()
+                } else {
+                    benches.join(", ")
+                },
+                gains: match (p.citations, p.github_repo.is_some()) {
+                    (Some(c), true) => format!("引用 {c} · 开源实现"),
+                    (Some(c), false) => format!("引用 {c}"),
+                    (None, true) => "提供开源实现".to_string(),
+                    (None, false) => "预印本/待补充".to_string(),
+                },
+                limitations: "需进一步精读全文核实实验细节".to_string(),
+            }
+        })
+        .collect()
+}
+
+pub(super) async fn compare_papers_api(Json(req): Json<ComparePapersReq>) -> ApiResult {
+    let papers: Vec<crate::client::LitHit> = req.papers.into_iter().take(6).collect();
+    if papers.is_empty() {
+        return Err(bad_request("请至少选择 1 篇论文进行对比"));
+    }
+
+    let fallback_rows = deterministic_compare_rows(&papers);
+    let Some(cfg) = resolve_brief_llm_config() else {
+        let md = build_compare_markdown(
+            &fallback_rows,
+            "尚未接入大模型，当前展示基于论文元数据的基础对照表。",
+        );
+        return Ok(Json(json!({
+            "configured": false,
+            "message": "尚未配置论文发现大模型，请前往「系统管理员 → 大模型接入」配置后获取 AI 深度横向对比分析。",
+            "rows": fallback_rows,
+            "synthesis": "",
+            "markdown": md,
+        })));
+    };
+
+    let mut listing = Vec::with_capacity(papers.len());
+    for (idx, p) in papers.iter().enumerate() {
+        let abs: String = p
+            .tldr
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&p.abstract_)
+            .chars()
+            .take(500)
+            .collect();
+        listing.push(format!(
+            "[{}] 《{}》 ({}, source={}, code={}, oa={})\n摘要：{}",
+            idx + 1,
+            p.title,
+            p.publication_date.as_deref().unwrap_or("未知日期"),
+            p.source,
+            p.github_repo.as_deref().unwrap_or("无"),
+            p.oa_url.as_deref().unwrap_or("无"),
+            abs
+        ));
+    }
+    let query_hint = req
+        .query
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("多篇候选文献");
+
+    let prompt = format!(
+        "围绕研究方向「{query_hint}」，请对以下 [1]..[{}] 篇论文进行横向对比，严格输出 JSON（不要代码块）：\n\
+        {{\n\
+          \"rows\": [\n\
+            {{\n\
+              \"paperIndex\": 0,\n\
+              \"title\": \"简短论文标题\",\n\
+              \"coreProblem\": \"核心痛点/问题（≤35字）\",\n\
+              \"architecture\": \"核心架构与方法设计（≤45字）\",\n\
+              \"benchmarks\": \"评测基准/数据集（≤30字）\",\n\
+              \"gains\": \"效果与成本增益（≤35字）\",\n\
+              \"limitations\": \"主要局限或适用边界（≤35字）\"\n\
+            }}\n\
+          ],\n\
+          \"synthesis\": \"100字以内中文综合对比结论与优先精读建议（引用 [1] 等编号）\"\n\
+        }}\n\
+        注意 paperIndex 为 0-based 整数且覆盖全部候选论文。\n\n{}",
+        papers.len(),
+        listing.join("\n\n")
+    );
+
+    let endpoint = format!("{}/chat/completions", cfg.base_url);
+    let payload = build_chat_completions_payload(
+        &cfg.model,
+        json!([
+            { "role": "system", "content": "你是严谨的科研文献横向评测助手，只输出合法 JSON。" },
+            { "role": "user", "content": prompt }
+        ]),
+        false,
+        None,
+        cfg.supports_temperature.then_some(0.15),
+    );
+
+    let res = apply_optional_bearer(crate::client::http().post(&endpoint), &cfg.api_key)
+        .timeout(Duration::from_secs(35))
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| bad_request(format!("AI 横向对比请求失败: {e}")))?;
+
+    if !res.status().is_success() {
+        return Err(bad_request(format!(
+            "AI 横向对比接口返回错误 ({})",
+            res.status().as_u16()
+        )));
+    }
+    let body: Value = res
+        .json()
+        .await
+        .map_err(|e| bad_request(format!("解析对比响应失败: {e}")))?;
+    let content = body["choices"][0]["message"]["content"]
+        .as_str()
+        .unwrap_or("");
+    let parsed: Value =
+        serde_json::from_str(strip_json_fence(content)).unwrap_or_else(|_| json!({}));
+
+    let mut rows = Vec::new();
+    if let Some(arr) = parsed["rows"].as_array() {
+        for (pos, item) in arr.iter().take(papers.len()).enumerate() {
+            let idx = item["paperIndex"]
+                .as_u64()
+                .map(|n| n as usize)
+                .filter(|&n| n < papers.len())
+                .unwrap_or(pos);
+            let paper = &papers[idx];
+            rows.push(CompareRow {
+                paper_index: idx,
+                title: item["title"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&paper.title)
+                    .to_string(),
+                core_problem: item["coreProblem"].as_str().unwrap_or("—").to_string(),
+                architecture: item["architecture"].as_str().unwrap_or("—").to_string(),
+                benchmarks: item["benchmarks"].as_str().unwrap_or("—").to_string(),
+                gains: item["gains"].as_str().unwrap_or("—").to_string(),
+                limitations: item["limitations"].as_str().unwrap_or("—").to_string(),
+            });
+        }
+    }
+    if rows.is_empty() {
+        rows = fallback_rows;
+    }
+    let synthesis = parsed["synthesis"]
+        .as_str()
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let markdown = build_compare_markdown(&rows, &synthesis);
+
+    Ok(Json(json!({
+        "configured": true,
+        "model": cfg.model,
+        "rows": rows,
+        "synthesis": synthesis,
+        "markdown": markdown,
+    })))
+}
+
 #[cfg(test)]
 mod tests {
     use super::build_paper_graph;
@@ -2012,6 +2620,7 @@ mod tests {
             openalex_id: None,
             references: Vec::new(),
             also_in: Vec::new(),
+            project_url: None,
         }
     }
 
@@ -2101,6 +2710,41 @@ mod tests {
         assert_eq!(resolved.base_url, "https://api.deepseek.com/v1");
         assert_eq!(resolved.api_key, "sk-ds");
         assert_eq!(resolved.model, "deepseek-chat");
+        assert!(resolved.supports_temperature);
+    }
+
+    #[test]
+    fn parses_opencode_llm_config_disables_temperature_when_model_forbids_it() {
+        let cfg = serde_json::json!({
+            "model": "moonshotai-cn/kimi-k3",
+            "provider": {
+                "moonshotai-cn": {
+                    "npm": "@ai-sdk/openai-compatible",
+                    "options": {
+                        "baseURL": "http://host.docker.internal:20281/api/platform/model-gateway/v1",
+                        "apiKey": "tok-123"
+                    },
+                    "models": {
+                        "kimi-k3": {
+                            "temperature": false
+                        }
+                    }
+                }
+            }
+        });
+        let resolved = super::parse_opencode_llm_config(&cfg).expect("should resolve");
+        assert_eq!(resolved.model, "kimi-k3");
+        assert!(!resolved.supports_temperature);
+
+        let payload = super::build_chat_completions_payload(
+            &resolved.model,
+            serde_json::json!([{ "role": "user", "content": "hi" }]),
+            true,
+            None,
+            resolved.supports_temperature.then_some(0.2),
+        );
+        assert!(payload.get("temperature").is_none());
+        assert_eq!(payload.get("stream"), Some(&serde_json::json!(true)));
     }
 
     #[test]
@@ -2123,5 +2767,35 @@ mod tests {
             .clusters
             .iter()
             .any(|c| c.label == "Embodied" || c.label == "Robotics"));
+    }
+
+    #[test]
+    fn parses_llm_cluster_assignments_and_builds_compare_markdown() {
+        let raw = r#"```json
+        {"clusters": [
+          {"label": "编码评测与成本", "papers": [1, 3]},
+          {"label": "自进化架构", "papers": [2]}
+        ]}
+        ```"#;
+        let parsed = super::parse_llm_cluster_assignments(raw, 4).expect("should parse");
+        assert_eq!(parsed.len(), 3);
+        assert_eq!(parsed[0], ("编码评测与成本".to_string(), vec![0, 2]));
+        assert_eq!(parsed[1], ("自进化架构".to_string(), vec![1]));
+        assert_eq!(parsed[2], ("其他方向".to_string(), vec![3]));
+
+        let md = super::build_compare_markdown(
+            &[super::CompareRow {
+                paper_index: 0,
+                title: "HarnessTax".into(),
+                core_problem: "Token 成本高".into(),
+                architecture: "预算裁剪".into(),
+                benchmarks: "SWE-bench".into(),
+                gains: "-35% tokens".into(),
+                limitations: "仅测 Python".into(),
+            }],
+            "建议优先精读 [1]。",
+        );
+        assert!(md.contains("| [1] | HarnessTax |"));
+        assert!(md.contains("建议优先精读 [1]。"));
     }
 }

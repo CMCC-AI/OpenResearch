@@ -264,6 +264,7 @@ export interface LiteratureHit {
   arxivId?: string;
   tldr?: string;
   githubRepo?: string;
+  projectUrl?: string;
   oaUrl?: string;
   authors?: string[];
   venue?: string;
@@ -465,11 +466,25 @@ export interface BriefHighlight {
   year?: string;
 }
 
+export interface AnchorHighlight {
+  id: string;
+  source: LiteratureSource;
+  title: string;
+  year?: string;
+  citations?: number;
+  citedByCount: number;
+  authors?: string[];
+  oaUrl?: string;
+  venue?: string;
+}
+
 export interface DeterministicBrief {
   totalPapers: number;
   openSourceCount: number;
   openAccessCount: number;
   anchorCount: number;
+  clusterMode?: "llm" | "deterministic";
+  anchors?: AnchorHighlight[];
   topCited?: BriefHighlight;
   newest?: BriefHighlight;
   clusters: TopicCluster[];
@@ -606,6 +621,31 @@ export const fetchPaperQuickSummary = (
   body: { title: string; abstractText: string; tldr?: string },
   signal?: AbortSignal,
 ) => post<QuickSummaryResponse>("/api/papers/quick-summary", body, false, false, signal);
+
+export interface ComparePaperRow {
+  paperIndex: number;
+  title: string;
+  coreProblem: string;
+  architecture: string;
+  benchmarks: string;
+  gains: string;
+  limitations: string;
+}
+
+export interface ComparePapersResponse {
+  configured: boolean;
+  model?: string;
+  message?: string;
+  rows: ComparePaperRow[];
+  synthesis: string;
+  markdown: string;
+}
+
+export const comparePapers = (
+  query: string,
+  papers: LiteratureHit[],
+  signal?: AbortSignal,
+) => post<ComparePapersResponse>("/api/papers/compare", { query, papers }, false, false, signal);
 
 export interface DiscoverLlmSettings {
   dedicated: {

@@ -7,12 +7,31 @@ export interface MathSegment {
 const LATEX_OPERATOR_RE = /[\\^_{}=<>]/;
 const CURRENCY_LIKE_RE = /^\d[\d,.]*(?:[kKmMbBtT%])?$/;
 
-function unescapeProseLatex(text: string): string {
-  return text
+export function cleanAcademicProse(text: string): string {
+  let out = text
+    .replace(/\\href\{[^{}]*\}\{([^{}]*)\}/g, "$1")
+    .replace(/\\url\{([^{}]*)\}/g, "$1");
+
+  const macroRe =
+    /\\(?:emph|textbf|textit|texttt|textsc|textrm|text|mathrm|mathsf|mathit|mbox)\{([^{}]*)\}/g;
+  for (let pass = 0; pass < 3; pass += 1) {
+    const next = out.replace(macroRe, "$1");
+    if (next === out) break;
+    out = next;
+  }
+
+  return out
     .replace(/\\%/g, "%")
     .replace(/\\&/g, "&")
     .replace(/\\\$/g, "$")
-    .replace(/\\_/g, "_");
+    .replace(/\\_/g, "_")
+    .replace(/\\#/g, "#")
+    .replace(/\\[,;:!]/g, " ")
+    .replace(/~/g, " ")
+    .replace(/``/g, '"')
+    .replace(/''/g, '"')
+    .replace(/--/g, "–")
+    .replace(/[{}]/g, "");
 }
 
 function isLikelyMathBody(body: string): boolean {
@@ -36,7 +55,7 @@ export function parseMathSegments(input: string): MathSegment[] {
 
   const flushText = () => {
     if (textBuf) {
-      segments.push({ type: "text", value: unescapeProseLatex(textBuf) });
+      segments.push({ type: "text", value: cleanAcademicProse(textBuf) });
       textBuf = "";
     }
   };

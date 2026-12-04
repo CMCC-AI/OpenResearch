@@ -1,5 +1,15 @@
-import { Fragment, useEffect, useRef, useState } from "react";
-import { Sparkles, Layers } from "lucide-react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import {
+  BookOpen,
+  ChevronDown,
+  Compass,
+  Download,
+  ExternalLink,
+  FolderPlus,
+  Layers,
+  MessageSquarePlus,
+  Sparkles,
+} from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import {
   streamDiscoverBrief,
@@ -8,6 +18,8 @@ import {
   type DiscoverLlmSettings,
   type LiteratureHit,
 } from "../api";
+import { classifyPaperType } from "../product/discoverWorkflows";
+import { MathText } from "./MathText";
 
 function renderInlineWithCitations(
   text: string,
@@ -84,23 +96,47 @@ export function DiscoverBriefPanel({
   summary,
   llmStatus,
   activeClusterId,
+  savingBrief = false,
   onSelectCluster,
   onJumpToPaper,
+  onFollowUpBrief,
+  onSaveBriefToProject,
 }: {
   query: string;
   papers: LiteratureHit[];
   summary: DeterministicBrief | null;
   llmStatus?: DiscoverLlmSettings["effective"] | null;
   activeClusterId: string | null;
+  savingBrief?: boolean;
   onSelectCluster: (clusterId: string | null) => void;
   onJumpToPaper: (paperIndex: number) => void;
+  onFollowUpBrief?: (query: string, briefText: string) => void;
+  onSaveBriefToProject?: (query: string, briefText: string) => void;
 }) {
   const [briefText, setBriefText] = useState("");
   const [briefMeta, setBriefMeta] = useState<BriefMetaEvent | null>(null);
   const [briefLoading, setBriefLoading] = useState(false);
   const [briefError, setBriefError] = useState<string | null>(null);
   const [briefMode, setBriefMode] = useState<string | null>(null);
+  const [anchorsOpen, setAnchorsOpen] = useState(false);
   const controllerRef = useRef<AbortController | null>(null);
+
+  const starterReadings = useMemo(() => {
+    const scored = papers
+      .map((paper, idx) => ({
+        paper,
+        idx,
+        isSurvey: classifyPaperType(paper) === "survey",
+        score:
+          (classifyPaperType(paper) === "survey" ? 500 : 0) +
+          (paper.citations ?? 0) +
+          (paper.votes ?? 0) * 5,
+      }))
+      .filter((item) => item.isSurvey || (item.paper.citations ?? 0) >= 10)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 3);
+    return scored;
+  }, [papers]);
 
   useEffect(() => {
     controllerRef.current?.abort();
@@ -140,23 +176,53 @@ export function DiscoverBriefPanel({
     });
   };
 
+  const exportBriefMarkdown = () => {
+    if (!briefText) return;
+    const blob = new Blob([`# 研究简报：${query}\n\n${briefText}\n`], {
+      type: "text/markdown;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${(query || "research-brief").replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]+/g, "-")}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   if (!summary || papers.length === 0) return null;
+
+  const anchorItems = summary.anchors ?? [];
 
   return (
     <section
       aria-label="主题聚类与研究简报"
-      className="mt-5 rounded-xl border border-border-variant bg-background p-4 shadow-hairline"
+      className="mt-4 rounded-xl border border-border-variant bg-background p-3.5 shadow-hairline"
     >
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3 text-xs text-subtext">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5 text-xs text-subtext">
           <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-text">
             <Layers size={15} className="text-primary" />
             主题聚类与研究速览
           </span>
-          <span>共 {summary.totalPapers} 篇去重文献</span>
+          {summary.clusterMode === "llm" && (
+            <span className="rounded bg-primary-subtle px-1.5 py-0.5 font-medium text-primary">
+              AI 语义聚类
+            </span>
+          )}
+          <span>{summary.totalPapers} 篇去重</span>
           <span>· 开放全文 {summary.openAccessCount} 篇</span>
           <span>· 开源代码 {summary.openSourceCount} 篇</span>
-          {summary.anchorCount > 0 && <span>· 共引奠基锚点 {summary.anchorCount} 篇</span>}
+          {(anchorItems.length > 0 || starterReadings.length > 0) && (
+            <button
+              type="button"
+              onClick={() => setAnchorsOpen((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-full border border-primary bg-primary-subtle px-2.5 py-0.5 font-medium text-primary"
+            >
+              <Compass size={12} />
+              新手必读路线 ({anchorItems.length + starterReadings.length})
+              <ChevronDown size={12} className={anchorsOpen ? "rotate-180" : ""} />
+            </button>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {llmStatus && (
@@ -224,6 +290,105 @@ export function DiscoverBriefPanel({
         </p>
       )}
 
+      {anchorsOpen && (anchorItems.length > 0 || starterReadings.length > 0) && (
+        <div className="mt-3 rounded-lg border border-border-variant bg-surface p-3 text-xs">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="font-semibold text-text">
+              核心脉络与新手必读路线（共引奠基锚点 + 综述 / 高引精选）
+            </span>
+            <span className="text-muted">帮助 1 分钟摸清领域主干</span>
+          </div>
+          <div className="grid gap-2 md:grid-cols-2">
+            {anchorItems.slice(0, 4).map((anchor) => (
+              <div
+                key={anchor.id}
+                className="flex flex-col justify-between rounded-lg border border-border-variant bg-background p-2.5"
+              >
+                <div>
+                  <div className="mb-1 flex items-center gap-1.5 text-xs">
+                    <span className="rounded bg-accent-blue-subtle px-1.5 py-0.5 font-medium text-accent-blue">
+                      共引奠基 · 被 {anchor.citedByCount} 篇引用
+                    </span>
+                    {anchor.year && <span className="text-muted">{anchor.year}</span>}
+                    {anchor.citations !== undefined && (
+                      <span className="text-muted">{anchor.citations} 总引用</span>
+                    )}
+                  </div>
+                  <div className="font-medium text-text">
+                    <MathText text={anchor.title} />
+                  </div>
+                  {anchor.authors && anchor.authors.length > 0 && (
+                    <div className="mt-1 truncate text-muted">{anchor.authors.join(", ")}</div>
+                  )}
+                </div>
+                <div className="mt-2 flex items-center gap-3">
+                  <a
+                    href={`https://openalex.org/${anchor.id}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-primary no-underline hover:underline"
+                  >
+                    OpenAlex 详情 <ExternalLink size={11} />
+                  </a>
+                  {anchor.oaUrl && (
+                    <a
+                      href={anchor.oaUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-primary no-underline hover:underline"
+                    >
+                      <BookOpen size={11} /> 开放全文
+                    </a>
+                  )}
+                </div>
+              </div>
+            ))}
+            {starterReadings.map(({ paper, idx, isSurvey }) => (
+              <div
+                key={`${paper.source}:${paper.id}`}
+                className="flex flex-col justify-between rounded-lg border border-border-variant bg-background p-2.5"
+              >
+                <div>
+                  <div className="mb-1 flex items-center gap-1.5 text-xs">
+                    <span className="rounded bg-primary-subtle px-1.5 py-0.5 font-medium text-primary">
+                      {isSurvey ? "领域综述" : "高引代表作"} · [{idx + 1}]
+                    </span>
+                    {paper.publicationDate && (
+                      <span className="text-muted">{paper.publicationDate}</span>
+                    )}
+                    {paper.citations !== undefined && (
+                      <span className="text-muted">{paper.citations} 引用</span>
+                    )}
+                  </div>
+                  <div className="font-medium text-text">
+                    <MathText text={paper.title} />
+                  </div>
+                </div>
+                <div className="mt-2 flex items-center justify-between">
+                  <button
+                    type="button"
+                    onClick={() => onJumpToPaper(idx)}
+                    className="font-medium text-primary hover:underline"
+                  >
+                    定位论文卡片 [{idx + 1}]
+                  </button>
+                  {paper.oaUrl && (
+                    <a
+                      href={paper.oaUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-primary no-underline hover:underline"
+                    >
+                      <BookOpen size={11} /> 开放全文
+                    </a>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {(briefText || briefLoading) && (
         <div className="mt-3 border-t border-border-variant pt-3">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
@@ -234,7 +399,40 @@ export function DiscoverBriefPanel({
             </span>
           </div>
           {briefText ? (
-            <BriefMarkdown content={briefText} onJumpToPaper={onJumpToPaper} />
+            <>
+              <BriefMarkdown content={briefText} onJumpToPaper={onJumpToPaper} />
+              <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border-variant pt-2.5 text-xs">
+                {onFollowUpBrief && (
+                  <button
+                    type="button"
+                    onClick={() => onFollowUpBrief(query, briefText)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 font-medium text-background"
+                  >
+                    <MessageSquarePlus size={12} />
+                    基于此简报发起追问
+                  </button>
+                )}
+                {onSaveBriefToProject && (
+                  <button
+                    type="button"
+                    disabled={savingBrief}
+                    onClick={() => onSaveBriefToProject(query, briefText)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-border-variant bg-surface px-2.5 py-1 text-text hover:border-primary disabled:opacity-50"
+                  >
+                    <FolderPlus size={12} />
+                    {savingBrief ? "保存中…" : "保存简报至项目"}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={exportBriefMarkdown}
+                  className="inline-flex items-center gap-1 rounded-lg border border-border-variant bg-surface px-2.5 py-1 text-subtext hover:border-primary hover:text-primary"
+                >
+                  <Download size={12} />
+                  导出 Markdown
+                </button>
+              </div>
+            </>
           ) : (
             <p className="m-0 text-xs text-subtext">正在分析 Top 文献并归纳核心结论…</p>
           )}

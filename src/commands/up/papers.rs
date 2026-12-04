@@ -187,22 +187,41 @@ async fn fetch_single_source(
     };
 
     match source {
-        "alphaxiv" => discover_papers_by_keyword(
-            query,
-            PaperDiscoveryOptions {
-                published_after: None,
-                published_before: None,
-                prioritize: "recency",
-            },
-        )
-        .await
-        .map(|papers| {
-            papers
-                .into_iter()
-                .take(limit as usize)
-                .map(LitHit::from)
-                .collect()
-        }),
+        "alphaxiv" => {
+            let mut hits: Vec<LitHit> = discover_papers_by_keyword(
+                query,
+                PaperDiscoveryOptions {
+                    published_after: None,
+                    published_before: None,
+                    prioritize: "recency",
+                },
+            )
+            .await?
+            .into_iter()
+            .take(limit as usize)
+            .map(LitHit::from)
+            .collect();
+            let missing_ids: Vec<String> = hits
+                .iter()
+                .filter(|h| h.authors.is_empty())
+                .filter_map(|h| h.arxiv_id.clone())
+                .collect();
+            if !missing_ids.is_empty() {
+                if let Ok(author_map) = crate::client::fetch_arxiv_authors_batch(&missing_ids).await
+                {
+                    for hit in &mut hits {
+                        if hit.authors.is_empty() {
+                            if let Some(aid) = hit.arxiv_id.as_deref() {
+                                if let Some(authors) = author_map.get(&aid.to_ascii_lowercase()) {
+                                    hit.authors = authors.clone();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(hits)
+        }
         "openalex" => {
             discover_openalex(
                 query,
@@ -338,14 +357,274 @@ async fn enrich_missing_oa_with_unpaywall(papers: &mut [crate::client::LitHit]) 
     enriched
 }
 
-fn sorted_snapshot(merged: &[crate::client::LitHit]) -> Vec<crate::client::LitHit> {
-    let mut snapshot = merged.to_vec();
-    snapshot.sort_by(|a, b| {
-        b.publication_date
-            .cmp(&a.publication_date)
+fn clean_extracted_url(raw: &str) -> String {
+    let trimmed = raw.trim_end_matches(|c: char| {
+        matches!(
+            c,
+            '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '}' | '"' | '\'' | '>'
+        )
+    });
+    let no_git = trimmed.strip_suffix(".git").unwrap_or(trimmed);
+    if no_git.starts_with("http://") || no_git.starts_with("https://") {
+        no_git.replacen("http://", "https://", 1)
+    } else {
+        format!("https://{no_git}")
+    }
+}
+
+fn valid_repo_url(url: &str, host: &str) -> bool {
+    let Some(rest) = url.strip_prefix(&format!("https://{host}/")) else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
+    if parts.len() < 2 {
+        return false;
+    }
+    !matches!(
+        parts[0].to_ascii_lowercase().as_str(),
+        "topics" | "explore" | "features" | "about" | "pricing" | "orgs" | "issues" | "pulls"
+    )
+}
+
+pub(crate) fn extract_code_and_project_urls(text: &str) -> (Option<String>, Option<String>) {
+    let mut code_url: Option<String> = None;
+    let mut project_url: Option<String> = None;
+
+    for token in text.split_whitespace() {
+        let token = token.trim_start_matches(['(', '[', '{', '"', '\'', '<']);
+        let lower = token.to_ascii_lowercase();
+        if let Some(pos) = lower
+            .find("github.com/")
+            .or_else(|| lower.find("gitlab.com/"))
+            .or_else(|| lower.find("huggingface.co/"))
+        {
+            let slice = if lower.starts_with("http://") || lower.starts_with("https://") {
+                token
+            } else {
+                &token[pos..]
+            };
+            let cleaned = clean_extracted_url(slice);
+            let host = if lower[pos..].starts_with("github.com/") {
+                "github.com"
+            } else if lower[pos..].starts_with("gitlab.com/") {
+                "gitlab.com"
+            } else {
+                "huggingface.co"
+            };
+            if code_url.is_none() && valid_repo_url(&cleaned, host) {
+                code_url = Some(cleaned);
+            }
+            continue;
+        }
+        if project_url.is_none() && lower.contains(".github.io") {
+            let cleaned = clean_extracted_url(token);
+            if cleaned.starts_with("https://") && cleaned.len() > "https://a.github.io".len() - 1 {
+                project_url = Some(cleaned);
+            }
+        }
+    }
+
+    (code_url, project_url)
+}
+
+pub(crate) fn normalize_lit_hit(hit: &mut crate::client::LitHit) {
+    hit.publication_date = crate::client::normalize_pub_date(hit.publication_date.take());
+    if hit.oa_url.is_none() {
+        if let Some(aid) = hit
+            .arxiv_id
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| (hit.source == "alphaxiv").then_some(hit.id.as_str()))
+        {
+            let base = crate::client::versionless_id(aid.trim());
+            if !base.is_empty() {
+                hit.oa_url = Some(format!("https://arxiv.org/pdf/{base}.pdf"));
+            }
+        }
+    }
+    if hit.github_repo.is_none() || hit.project_url.is_none() {
+        let mut combined = String::with_capacity(hit.abstract_.len() + 256);
+        combined.push_str(&hit.abstract_);
+        if let Some(tldr) = hit.tldr.as_deref() {
+            combined.push(' ');
+            combined.push_str(tldr);
+        }
+        for s in &hit.snippets {
+            combined.push(' ');
+            combined.push_str(&s.snippet);
+        }
+        let (code, proj) = extract_code_and_project_urls(&combined);
+        if hit.github_repo.is_none() {
+            hit.github_repo = code;
+        }
+        if hit.project_url.is_none() {
+            hit.project_url = proj;
+        }
+    }
+}
+
+fn contains_word_ci(haystack_lower: &str, token: &str) -> bool {
+    let bytes = haystack_lower.as_bytes();
+    let tbytes = token.as_bytes();
+    if tbytes.is_empty() || bytes.len() < tbytes.len() {
+        return false;
+    }
+    let mut start = 0;
+    while let Some(pos) = haystack_lower[start..].find(token) {
+        let abs = start + pos;
+        let left_ok = abs == 0 || !bytes[abs - 1].is_ascii_alphanumeric();
+        let right_idx = abs + tbytes.len();
+        let right_ok = right_idx >= bytes.len() || !bytes[right_idx].is_ascii_alphanumeric();
+        if left_ok && right_ok {
+            return true;
+        }
+        start = abs + 1;
+    }
+    false
+}
+
+fn score_hit_relevance(hit: &crate::client::LitHit, query: &str, scope: &str) -> i64 {
+    let q_lower = query.trim().to_ascii_lowercase();
+    let title_lower = hit.title.to_ascii_lowercase();
+    let abs_lower = hit.abstract_.to_ascii_lowercase();
+    let topics_lower = hit.topics.join(" ").to_ascii_lowercase();
+    let tokens: Vec<&str> = q_lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| {
+            t.len() >= 2
+                && !matches!(
+                    *t,
+                    "the" | "and" | "for" | "with" | "from" | "how" | "to" | "of" | "in"
+                )
+        })
+        .collect();
+
+    let mut score: i64 = 0;
+    if q_lower.len() >= 3 && title_lower.contains(&q_lower) {
+        score += 90;
+    }
+
+    let mut title_hits = 0i64;
+    let mut abs_hits = 0i64;
+    for tok in &tokens {
+        if contains_word_ci(&title_lower, tok) {
+            score += 45;
+            title_hits += 1;
+        } else if title_lower.contains(tok) {
+            score += 22;
+            title_hits += 1;
+        }
+        if contains_word_ci(&topics_lower, tok) {
+            score += 18;
+        }
+        if contains_word_ci(&abs_lower, tok) {
+            score += 12;
+            abs_hits += 1;
+        } else if abs_lower.contains(tok) {
+            score += 5;
+            abs_hits += 1;
+        }
+    }
+
+    // Demote generic verb-only abstract hits (e.g. "harnessing the immune system" when searching "harness").
+    if title_hits == 0 && abs_hits > 0 {
+        const VERB_PHRASES: [&str; 5] = [
+            "harnessing ",
+            "to harness ",
+            "harness the ",
+            "harnesses the ",
+            "harnessed ",
+        ];
+        if VERB_PHRASES.iter().any(|p| abs_lower.contains(p)) {
+            score -= 45;
+        } else {
+            score -= 12;
+        }
+    }
+
+    // Mild domain-coherence adjustment when searching in all/ai vs biomed/engineering.
+    let combined = format!("{title_lower} {abs_lower} {topics_lower}");
+    let ai_signal = [
+        "agent",
+        "llm",
+        "language model",
+        "coding",
+        "benchmark",
+        "evaluation",
+        "software",
+        "reinforcement",
+        "reasoning",
+        "robotics",
+    ]
+    .iter()
+    .any(|kw| combined.contains(kw));
+    let non_ai_noise = [
+        "wire harness",
+        "wiring harness",
+        "automotive",
+        "patient",
+        "clinical",
+        "tumor",
+        "cancer",
+        "immune",
+        "cardiac",
+        "therapy",
+    ]
+    .iter()
+    .any(|kw| combined.contains(kw));
+
+    if matches!(scope, "all" | "ai") && ai_signal {
+        score += 16;
+    } else if scope == "all" && non_ai_noise && !ai_signal && title_hits == 0 {
+        score -= 22;
+    }
+
+    // Metadata richness & authority bonus.
+    if hit.github_repo.is_some() {
+        score += 6;
+    }
+    if hit.oa_url.is_some() {
+        score += 3;
+    }
+    if !hit.authors.is_empty() {
+        score += 3;
+    }
+    if let Some(cit) = hit.citations {
+        score += (((cit.max(0) as f64) + 1.0).ln() * 2.5) as i64;
+    }
+    if let Some(votes) = hit.votes {
+        score += votes.clamp(0, 50) / 5;
+    }
+
+    // Mild recency bonus (scaled down so relevance leads over unrelated brand-new papers).
+    if let Some(year) = hit
+        .publication_date
+        .as_deref()
+        .and_then(|d| d.get(..4))
+        .and_then(|y| y.parse::<i64>().ok())
+    {
+        score += (year.clamp(2000, 2030) - 2018).max(0) * 2;
+    }
+
+    score
+}
+
+pub(crate) fn rank_and_sort_hits(
+    merged: &[crate::client::LitHit],
+    query: &str,
+    scope: &str,
+) -> Vec<crate::client::LitHit> {
+    let mut scored: Vec<(i64, crate::client::LitHit)> = merged
+        .iter()
+        .cloned()
+        .map(|h| (score_hit_relevance(&h, query, scope), h))
+        .collect();
+    scored.sort_by(|(sa, a), (sb, b)| {
+        sb.cmp(sa)
+            .then_with(|| b.publication_date.cmp(&a.publication_date))
             .then_with(|| b.citations.unwrap_or(0).cmp(&a.citations.unwrap_or(0)))
     });
-    snapshot
+    scored.into_iter().map(|(_, h)| h).collect()
 }
 
 pub(super) async fn discover_papers_api(Query(q): Query<PaperDiscoverQ>) -> ApiResult {
@@ -413,7 +692,7 @@ pub(super) async fn discover_papers_api(Query(q): Query<PaperDiscoverQ>) -> ApiR
     if run_unpaywall_enrichment {
         enrich_missing_oa_with_unpaywall(&mut papers).await;
     }
-    let papers = sorted_snapshot(&papers);
+    let papers = rank_and_sort_hits(&papers, query, scope);
     Ok(Json(
         json!({ "papers": papers, "sourceErrors": source_errors }),
     ))
@@ -501,7 +780,7 @@ pub(super) async fn discover_papers_stream_api(
                     let count = hits.len();
                     raw_hits.extend(hits);
                     let merged = dedupe_and_merge_hits(raw_hits.clone());
-                    let snapshot = sorted_snapshot(&merged);
+                    let snapshot = rank_and_sort_hits(&merged, &query_owned, &scope_owned);
                     json!({
                         "source": name,
                         "status": "ok",
@@ -530,7 +809,7 @@ pub(super) async fn discover_papers_stream_api(
         let mut merged = dedupe_and_merge_hits(raw_hits);
         if run_unpaywall_enrichment {
             let enriched_count = enrich_missing_oa_with_unpaywall(&mut merged).await;
-            let snapshot = sorted_snapshot(&merged);
+            let snapshot = rank_and_sort_hits(&merged, &query_owned, &scope_owned);
             let payload = json!({
                 "source": "unpaywall",
                 "status": "ok",
@@ -681,13 +960,22 @@ fn merge_lit_hit(primary: &mut crate::client::LitHit, incoming: crate::client::L
     if primary.github_repo.is_none() {
         primary.github_repo = incoming.github_repo;
     }
+    if primary.project_url.is_none() {
+        primary.project_url = incoming.project_url;
+    }
     if primary.oa_url.is_none() {
         primary.oa_url = incoming.oa_url;
     }
     if primary.authors.is_empty() && !incoming.authors.is_empty() {
         primary.authors = incoming.authors;
     }
-    if primary.venue.is_none() {
+    if primary.venue.is_none()
+        || (primary.venue.as_deref() == Some("arXiv")
+            && incoming
+                .venue
+                .as_deref()
+                .is_some_and(|v| !v.is_empty() && v != "arXiv"))
+    {
         primary.venue = incoming.venue;
     }
     for topic in incoming.topics {
@@ -723,7 +1011,8 @@ pub(crate) fn dedupe_and_merge_hits(
     let mut arxiv_index: HashMap<String, usize> = HashMap::new();
     let mut title_index: HashMap<String, usize> = HashMap::new();
 
-    for hit in hits {
+    for mut hit in hits {
+        normalize_lit_hit(&mut hit);
         let doi = normalized_doi(&hit);
         let arxiv = normalized_arxiv_id(&hit);
         let title = normalized_title(&hit.title);
@@ -1031,6 +1320,7 @@ mod tests {
             openalex_id: None,
             references: Vec::new(),
             also_in: Vec::new(),
+            project_url: None,
         }
     }
 
@@ -1175,5 +1465,44 @@ mod tests {
         let got = super::cache_get("alphaxiv", "scope cache test", 8).unwrap();
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].id, "2401.00001");
+    }
+
+    #[test]
+    fn extracts_code_and_project_urls_from_abstract_and_demotes_verb_noise() {
+        let (code, proj) = super::extract_code_and_project_urls(
+            "Code available at github.com/HJSang/git-harness. Project page: https://eval-harness.github.io/site.",
+        );
+        assert_eq!(
+            code.as_deref(),
+            Some("https://github.com/HJSang/git-harness")
+        );
+        assert_eq!(proj.as_deref(), Some("https://eval-harness.github.io/site"));
+
+        let mut relevant = hit(
+            "alphaxiv",
+            "2611.40368",
+            "git-harness: Benchmark for Coding Agents",
+        );
+        relevant.publication_date = Some("2026-12-03T13:15:15.000Z".into());
+        relevant.abstract_ = "See https://github.com/torchgeo/geo-eval-harness.".into();
+
+        let mut verb_noise = hit("pubmed", "40363347", "Novel Immunotherapy Protocol");
+        verb_noise.publication_date = Some("2026-12-04".into());
+        verb_noise.abstract_ =
+            "By harnessing the patient immune response we improve clinical therapy.".into();
+
+        let merged = dedupe_and_merge_hits(vec![verb_noise, relevant]);
+        assert_eq!(merged[1].publication_date.as_deref(), Some("2026-12-03"));
+        assert_eq!(
+            merged[1].oa_url.as_deref(),
+            Some("https://arxiv.org/pdf/2611.40368.pdf")
+        );
+        assert_eq!(
+            merged[1].github_repo.as_deref(),
+            Some("https://github.com/torchgeo/geo-eval-harness")
+        );
+
+        let ranked = super::rank_and_sort_hits(&merged, "harness", "all");
+        assert_eq!(ranked[0].id, "2611.40368");
     }
 }

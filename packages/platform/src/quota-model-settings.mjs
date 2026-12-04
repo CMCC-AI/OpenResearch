@@ -4,6 +4,145 @@ import { check, HttpError } from "./security.mjs";
 import { validateQuotaModels } from "./model-gateway.mjs";
 
 const revision = (text) => createHash("sha256").update(text).digest("hex");
+const MODELS_DEV_URL = "https://models.dev/api.json";
+const MODELS_DEV_CACHE_TTL_MS = 60 * 60 * 1000;
+const MODELS_DEV_PROVIDER_ALIASES = {
+  qwen: ["alibaba", "alibaba-cn"],
+  zhipu: ["zhipuai", "zai"],
+  zhipuai: ["zai"],
+  google: ["google-vertex"],
+  moonshot: ["moonshotai-cn", "moonshotai"],
+  "moonshotai-cn": ["moonshotai"],
+};
+const CANONICAL_MODELS_DEV_PROVIDERS = [
+  "deepseek",
+  "openai",
+  "anthropic",
+  "google",
+  "moonshotai-cn",
+  "moonshotai",
+  "alibaba",
+  "alibaba-cn",
+  "zhipuai",
+  "zai",
+  "xai",
+  "mistral",
+  "minimax",
+  "opencode",
+];
+const pickPositiveInt = (...values) =>
+  values.find((v) => Number.isSafeInteger(v) && v > 0);
+const normalizeModelKey = (id) => {
+  const trimmed = String(id || "").trim().toLowerCase();
+  const slash = trimmed.lastIndexOf("/");
+  return slash >= 0 ? trimmed.slice(slash + 1) : trimmed;
+};
+function findModelInProviderMap(modelsMap, modelId) {
+  if (!modelsMap || typeof modelsMap !== "object" || Array.isArray(modelsMap))
+    return null;
+  if (
+    Object.hasOwn(modelsMap, modelId) &&
+    modelsMap[modelId] &&
+    typeof modelsMap[modelId] === "object"
+  ) {
+    return modelsMap[modelId];
+  }
+  const target = normalizeModelKey(modelId);
+  if (!target) return null;
+  let fallback = null;
+  for (const [key, entry] of Object.entries(modelsMap)) {
+    if (!entry || typeof entry !== "object") continue;
+    const matches =
+      normalizeModelKey(key) === target ||
+      normalizeModelKey(entry.id) === target ||
+      normalizeModelKey(entry.canonical_model_id) === target;
+    if (!matches) continue;
+    if (entry.status !== "deprecated") return entry;
+    fallback ??= entry;
+  }
+  return fallback;
+}
+function lookupModelsDevEntry(catalog, providerId, modelId) {
+  if (!catalog || typeof catalog !== "object" || Array.isArray(catalog))
+    return null;
+  const providerCandidates = [
+    providerId,
+    ...(MODELS_DEV_PROVIDER_ALIASES[providerId] || []),
+  ];
+  for (const pid of providerCandidates) {
+    const entry = findModelInProviderMap(catalog[pid]?.models, modelId);
+    if (entry) return entry;
+  }
+  for (const pid of CANONICAL_MODELS_DEV_PROVIDERS) {
+    if (providerCandidates.includes(pid)) continue;
+    const entry = findModelInProviderMap(catalog[pid]?.models, modelId);
+    if (entry) return entry;
+  }
+  for (const [pid, provider] of Object.entries(catalog)) {
+    if (
+      providerCandidates.includes(pid) ||
+      CANONICAL_MODELS_DEV_PROVIDERS.includes(pid)
+    )
+      continue;
+    const entry = findModelInProviderMap(provider?.models, modelId);
+    if (entry) return entry;
+  }
+  return null;
+}
+function mergeModelsDevEntry(meta, entry) {
+  const next = { ...meta };
+  if (!next.name && typeof entry.name === "string" && entry.name.trim()) {
+    next.name = entry.name.trim().slice(0, 200);
+  }
+  const limitContext = pickPositiveInt(entry.limit?.context);
+  if (!next.contextTokens && limitContext) {
+    next.contextTokens = limitContext;
+  }
+  const limitOutput = pickPositiveInt(entry.limit?.output);
+  if (!next.maxOutputTokens && limitOutput) {
+    next.maxOutputTokens = limitOutput;
+  }
+  const opencode = { ...(next.opencode || {}) };
+  if (opencode.reasoning === undefined && typeof entry.reasoning === "boolean") {
+    opencode.reasoning = entry.reasoning;
+  }
+  if (opencode.tool_call === undefined && typeof entry.tool_call === "boolean") {
+    opencode.tool_call = entry.tool_call;
+  }
+  if (
+    opencode.attachment === undefined &&
+    typeof entry.attachment === "boolean"
+  ) {
+    opencode.attachment = entry.attachment;
+  }
+  if (
+    !opencode.modalities &&
+    entry.modalities &&
+    typeof entry.modalities === "object"
+  ) {
+    const input = Array.isArray(entry.modalities.input)
+      ? entry.modalities.input.filter((x) => typeof x === "string")
+      : [];
+    const output = Array.isArray(entry.modalities.output)
+      ? entry.modalities.output.filter((x) => typeof x === "string")
+      : [];
+    if (input.length || output.length) {
+      opencode.modalities = {
+        input: input.length ? input : ["text"],
+        output: output.length ? output : ["text"],
+      };
+    }
+  }
+  if (
+    !opencode.interleaved &&
+    entry.interleaved &&
+    typeof entry.interleaved === "object"
+  ) {
+    opencode.interleaved = entry.interleaved;
+  }
+  if (Object.keys(opencode).length) next.opencode = opencode;
+  return next;
+}
 const fields = [
   "id",
   "name",
@@ -74,6 +213,32 @@ function validateBaseUrl(baseUrl) {
 }
 export function quotaModelSettings(file, { fetcher = fetch } = {}) {
   let pending = Promise.resolve();
+  let modelsDevCache = null;
+  async function loadModelsDevCatalog() {
+    if (
+      modelsDevCache &&
+      Date.now() - modelsDevCache.fetchedAt < MODELS_DEV_CACHE_TTL_MS
+    ) {
+      return modelsDevCache.catalog;
+    }
+    try {
+      const response = await fetcher(MODELS_DEV_URL, {
+        method: "GET",
+        headers: { accept: "application/json" },
+        redirect: "error",
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!response?.ok) return modelsDevCache?.catalog || null;
+      const catalog = await response.json();
+      if (!catalog || typeof catalog !== "object" || Array.isArray(catalog)) {
+        return modelsDevCache?.catalog || null;
+      }
+      modelsDevCache = { catalog, fetchedAt: Date.now() };
+      return catalog;
+    } catch {
+      return modelsDevCache?.catalog || null;
+    }
+  }
   async function load() {
     try {
       const text = await readFile(file, "utf8");
@@ -417,13 +582,20 @@ export function quotaModelSettings(file, { fetcher = fetch } = {}) {
       const meta = {};
       if (typeof item.name === "string" && item.name.trim())
         meta.name = item.name.trim();
-      if (Number.isSafeInteger(item.context_length) && item.context_length > 0)
-        meta.contextTokens = item.context_length;
-      if (
-        Number.isSafeInteger(item.max_output_tokens) &&
-        item.max_output_tokens > 0
-      )
-        meta.maxOutputTokens = item.max_output_tokens;
+      const contextTokens = pickPositiveInt(
+        item.context_length,
+        item.context_window,
+        item.max_model_len,
+        item.top_provider?.context_length,
+      );
+      if (contextTokens) meta.contextTokens = contextTokens;
+      const maxOutputTokens = pickPositiveInt(
+        item.max_output_tokens,
+        item.max_completion_tokens,
+        item.top_provider?.max_completion_tokens,
+        item.max_tokens,
+      );
+      if (maxOutputTokens) meta.maxOutputTokens = maxOutputTokens;
       const opencode = {};
       const inputMods = Array.isArray(item.architecture?.input_modalities)
         ? item.architecture.input_modalities.filter(
@@ -468,6 +640,20 @@ export function quotaModelSettings(file, { fetcher = fetch } = {}) {
           ),
       ),
     ].slice(0, 200);
+    const modelsNeedingMeta = models.filter(
+      (id) => !modelMeta[id]?.contextTokens || !modelMeta[id]?.maxOutputTokens,
+    );
+    if (modelsNeedingMeta.length > 0) {
+      const catalog = await loadModelsDevCatalog();
+      if (catalog) {
+        for (const id of modelsNeedingMeta) {
+          const entry = lookupModelsDevEntry(catalog, providerId, id);
+          if (!entry) continue;
+          const merged = mergeModelsDevEntry(modelMeta[id] || {}, entry);
+          if (Object.keys(merged).length) modelMeta[id] = merged;
+        }
+      }
+    }
     return { models, modelMeta };
   }
   async function probeOpenCodeFreeModels(_data, audit = async () => {}) {

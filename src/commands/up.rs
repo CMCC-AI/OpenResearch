@@ -749,6 +749,7 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
             "/api/papers/quick-summary",
             post(paper_intel::quick_summary_api),
         )
+        .route("/api/papers/compare", post(paper_intel::compare_papers_api))
         .route("/api/papers/resolve", get(papers::resolve_paper_api))
         .route(
             "/api/deep-literature/status",

@@ -330,14 +330,19 @@ export function resolveConnectedProviders(
       if (!trimmed || seenModelIds.has(trimmed)) continue;
       seenModelIds.add(trimmed);
       const meta = session?.discoveredMeta?.[trimmed];
+      const contextTokens = meta?.contextTokens || DEFAULT_CONTEXT_TOKENS;
+      const maxOutputTokens = Math.min(
+        meta?.maxOutputTokens || DEFAULT_MAX_OUTPUT_TOKENS,
+        contextTokens,
+      );
       models.push({
         key: `${id}::${trimmed}`,
         providerId: id,
         model: trimmed,
         name: meta?.name || trimmed,
         baseUrl,
-        contextTokens: meta?.contextTokens || DEFAULT_CONTEXT_TOKENS,
-        maxOutputTokens: meta?.maxOutputTokens || DEFAULT_MAX_OUTPUT_TOKENS,
+        contextTokens,
+        maxOutputTokens,
         outputParameter: "max_tokens",
         opencode: meta?.opencode || { tool_call: true },
         enabled: false,

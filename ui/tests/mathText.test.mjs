@@ -21,3 +21,14 @@ test("parseMathSegments supports \\(...\\) and ignores currency values", () => {
     { type: "text", value: " holds." },
   ]);
 });
+
+test("parseMathSegments cleans \\emph, \\textbf, \\href, and stray braces in prose while keeping math intact", () => {
+  const segs = parseMathSegments(
+    "\\emph{Raven} introduces \\textbf{geo-eval-harness} with \\href{https://example.com}{Repo}} and $O(n^{2})$ complexity.",
+  );
+  assert.deepEqual(segs, [
+    { type: "text", value: "Raven introduces geo-eval-harness with Repo and " },
+    { type: "math", value: "O(n^{2})", display: false },
+    { type: "text", value: " complexity." },
+  ]);
+});

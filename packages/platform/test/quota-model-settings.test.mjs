@@ -239,6 +239,38 @@ test("quota provider connection, sibling key inheritance, model probing and prov
     const settings = quotaModelSettings(file, {
       async fetcher(url, init) {
         calls.push({ url, headers: init.headers });
+        if (url === "https://models.dev/api.json") {
+          return {
+            ok: true,
+            async json() {
+              return {
+                deepseek: {
+                  models: {
+                    "deepseek-flash": {
+                      id: "deepseek-flash",
+                      name: "DeepSeek V4.1 Flash",
+                      attachment: true,
+                      reasoning: true,
+                      tool_call: true,
+                      modalities: { input: ["text", "image"], output: ["text"] },
+                      limit: { context: 1048576, output: 393216 },
+                    },
+                  },
+                },
+              };
+            },
+          };
+        }
+        if (url === "https://deepseek.example/v1/models") {
+          return {
+            ok: true,
+            async json() {
+              return {
+                data: [{ id: "deepseek-flash", max_output_tokens: 393216 }],
+              };
+            },
+          };
+        }
         return {
           ok: true,
           async json() {
@@ -280,9 +312,31 @@ test("quota provider connection, sibling key inheritance, model probing and prov
       apiKey: "",
     });
     assert.deepEqual(probed.models, ["kimi-k2.6", "kimi-k3"]);
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0].url, "https://example.invalid/v1/models");
-    assert.equal(calls[0].headers.authorization, `Bearer ${model.apiKey}`);
+    const providerCalls = calls.filter(
+      (c) => c.url !== "https://models.dev/api.json",
+    );
+    assert.equal(providerCalls.length, 1);
+    assert.equal(providerCalls[0].url, "https://example.invalid/v1/models");
+    assert.equal(providerCalls[0].headers.authorization, `Bearer ${model.apiKey}`);
+
+    // Probe models enriches missing contextTokens/capabilities from models.dev
+    const enriched = await settings.probeModels({
+      providerId: "deepseek",
+      baseUrl: "https://deepseek.example/v1",
+      apiKey: "sk-deepseek-test",
+    });
+    assert.deepEqual(enriched.models, ["deepseek-flash"]);
+    assert.deepEqual(enriched.modelMeta["deepseek-flash"], {
+      name: "DeepSeek V4.1 Flash",
+      contextTokens: 1048576,
+      maxOutputTokens: 393216,
+      opencode: {
+        reasoning: true,
+        tool_call: true,
+        attachment: true,
+        modalities: { input: ["text", "image"], output: ["text"] },
+      },
+    });
 
     // Reject disconnecting the only remaining provider
     await assert.rejects(

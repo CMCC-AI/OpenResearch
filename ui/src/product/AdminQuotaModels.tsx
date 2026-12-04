@@ -361,9 +361,18 @@ export function AdminQuotaModels({ settings, base }: { settings: QuotaModels; ba
           discoveredMeta: Object.keys(meta).length > 0 ? meta : (prev[provider.id]?.discoveredMeta || {}),
         },
       }));
+      const autoMatchedCount = list.filter((id) => Boolean(meta[id]?.contextTokens)).length;
       setExpandedProviders((prev) => ({ ...prev, [provider.id]: true }));
       setTab("models");
-      setMessage(list.length > 0 ? `已从 ${provider.name} 探测到 ${list.length} 个模型。` : `${provider.name} 未返回额外模型，可直接添加自定义模型 ID。`);
+      setMessage(
+        list.length > 0
+          ? autoMatchedCount === list.length
+            ? `已从 ${provider.name} 探测到 ${list.length} 个模型，参数已自动匹配，可直接点击开关一键启用。`
+            : autoMatchedCount > 0
+              ? `已从 ${provider.name} 探测到 ${list.length} 个模型（${autoMatchedCount} 个已自动匹配参数，可直接一键启用；其余需确认上下文上限）。`
+              : `已从 ${provider.name} 探测到 ${list.length} 个模型，启用前请确认上下文上限。`
+          : `${provider.name} 未返回额外模型，可直接添加自定义模型 ID。`,
+      );
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : `从 ${provider.name} 探测模型失败，请检查服务地址与 API Key。`);
     } finally {
@@ -984,7 +993,11 @@ export function AdminQuotaModels({ settings, base }: { settings: QuotaModels; ba
                                       {item.isDefault && <Badge size="small" variant="success">默认模型</Badge>}
                                       {!item.enabled && item.source === "catalog" && <Badge size="small">内置目录</Badge>}
                                       {!item.enabled && item.source === "discovered" && (
-                                        <Badge size="small" variant="warning">需确认上下文上限</Badge>
+                                        item.needsLimitConfirmation ? (
+                                          <Badge size="small" variant="warning">需确认上下文上限</Badge>
+                                        ) : (
+                                          <Badge size="small" variant="success">已自动识别</Badge>
+                                        )
                                       )}
                                     </div>
                                     <div className="flex flex-wrap items-center gap-2 text-xs text-subtext">

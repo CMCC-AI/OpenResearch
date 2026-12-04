@@ -3,7 +3,13 @@ import test from "node:test";
 import {
   DISCIPLINE_RADAR_PRESETS,
   buildComparePrompt,
+  buildTopicRadarWorkflow,
+  classifyPaperType,
   deriveProjectRadarQuery,
+  detectDisambiguationOptions,
+  detectTopVenueBadge,
+  formatBibtex,
+  formatGbt7714,
   paperSelectionKey,
   paperToMarkdownContent,
 } from "../src/product/discoverWorkflows.ts";
@@ -61,4 +67,32 @@ test("DISCIPLINE_RADAR_PRESETS covers all discipline directions", () => {
   assert.ok(DISCIPLINE_RADAR_PRESETS.length >= 7);
   assert.ok(DISCIPLINE_RADAR_PRESETS.some((p) => p.label === "具身智能"));
   assert.ok(DISCIPLINE_RADAR_PRESETS.some((p) => p.label === "精准健康"));
+});
+
+test("classifyPaperType, detectTopVenueBadge, citation formats, disambiguation, and radar workflow work cleanly", () => {
+  assert.equal(classifyPaperType({ title: "A Survey on LLM Agent Harnesses", abstract: "", topics: [] }), "survey");
+  assert.equal(classifyPaperType({ title: "geo-eval-harness: Geospatial Benchmark", abstract: "", topics: [] }), "benchmark");
+  assert.equal(classifyPaperType(samplePaperA), "method");
+
+  assert.equal(detectTopVenueBadge("Advances in Neural Information Processing Systems (NeurIPS)"), "NeurIPS (CCF-A)");
+  assert.equal(detectTopVenueBadge("arXiv"), null);
+
+  const bib = formatBibtex(samplePaperA);
+  assert.match(bib, /^@article\{zhang2026selfharness,/);
+  assert.match(bib, /eprint = \{2606\.09498\}/);
+
+  const gbt = formatGbt7714(samplePaperA);
+  assert.match(gbt, /Alice Zhang, Bob Li\. Self-Harness.*\[EB\/OL\]/);
+
+  const wf = buildTopicRadarWorkflow("agent harness", "ai");
+  assert.equal(wf.tasks.length, 3);
+  assert.ok(wf.name.includes("agent harness"));
+
+  const disambig = detectDisambiguationOptions("harness", [
+    samplePaperA,
+    samplePaperB,
+    { source: "pubmed", id: "1", title: "Harnessing immune therapy", abstract: "clinical patient tumor" },
+    { source: "europepmc", id: "2", title: "Bio harness", abstract: "protein cell therapy" },
+  ]);
+  assert.ok(disambig.length >= 2);
 });

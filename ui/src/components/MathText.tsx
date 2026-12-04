@@ -11,6 +11,7 @@ export function MathText({ text, className }: { text: string; className?: string
           return <span key={index}>{seg.value}</span>;
         }
         const html = katex.renderToString(seg.value, {
+          output: "html",
           throwOnError: false,
           strict: false,
           displayMode: Boolean(seg.display),

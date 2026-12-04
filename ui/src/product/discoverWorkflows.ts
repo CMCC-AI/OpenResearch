@@ -1,4 +1,5 @@
 import type { DiscoveryScope, LiteratureHit, LiteratureSource } from "../api";
+import type { WorkflowDraftInput, WorkflowTask } from "../workflow/model";
 import type { DisciplineCategory } from "./disciplinesData";
 
 const SOURCE_LABELS: Record<LiteratureSource, string> = {
@@ -204,4 +205,215 @@ export function deriveProjectRadarQuery(projectName?: string | null): string {
   if (!trimmed || trimmed.length < 2) return "agent harness LLM";
   if (GENERIC_PROJECT_NAMES.has(trimmed.toLowerCase())) return "agent harness LLM";
   return trimmed;
+}
+
+export type PaperCategoryKind = "survey" | "benchmark" | "method";
+
+export function classifyPaperType(paper: Pick<LiteratureHit, "title" | "abstract" | "topics">): PaperCategoryKind {
+  const titleLower = paper.title.toLowerCase();
+  const absLower = paper.abstract.toLowerCase();
+  const combined = `${titleLower} ${absLower} ${(paper.topics ?? []).join(" ").toLowerCase()}`;
+  if (
+    /\b(survey|review|taxonomy|overview|roadmap|state of the art|systematic review)\b/.test(titleLower)
+    || /\b(a comprehensive survey|systematic literature review)\b/.test(combined)
+  ) {
+    return "survey";
+  }
+  if (
+    /\b(benchmark|dataset|eval|evaluation|leaderboard|suite|corpus)\b/.test(titleLower)
+    || /\b(we introduce a benchmark|evaluation benchmark|evaluation suite|evaluation harness)\b/.test(combined)
+  ) {
+    return "benchmark";
+  }
+  return "method";
+}
+
+const TOP_VENUES: { pattern: RegExp; badge: string }[] = [
+  { pattern: /\bnature\b/i, badge: "Nature 系列" },
+  { pattern: /\bscience\b/i, badge: "Science 系列" },
+  { pattern: /\bcell\b/i, badge: "Cell 系列" },
+  { pattern: /\blancet\b|\bnew england journal of medicine\b|\bnejm\b/i, badge: "医学顶刊" },
+  { pattern: /\bneurips\b|\badvances in neural information processing systems\b/i, badge: "NeurIPS (CCF-A)" },
+  { pattern: /\bicml\b|\binternational conference on machine learning\b/i, badge: "ICML (CCF-A)" },
+  { pattern: /\biclr\b|\binternational conference on learning representations\b/i, badge: "ICLR" },
+  { pattern: /\bcvpr\b|\biccv\b|\beccv\b/i, badge: "CVPR/ICCV" },
+  { pattern: /\bacl\b|\bemnlp\b|\bnaacl\b/i, badge: "ACL/EMNLP" },
+  { pattern: /\baaai\b|\bijcai\b/i, badge: "AAAI/IJCAI (CCF-A)" },
+  { pattern: /\bkdd\b|\bwww\b|\bsigir\b|\bsigmod\b|\bvldb\b/i, badge: "KDD/WWW/DB (CCF-A)" },
+  { pattern: /\bsosp\b|\bosdi\b|\bnsdi\b|\bsigcomm\b|\bicse\b|\bfse\b|\base\b/i, badge: "OSDI/ICSE (CCF-A)" },
+  { pattern: /\btpami\b|\bpami\b|\bjmlr\b|\bieee transactions\b/i, badge: "IEEE Trans / JMLR" },
+];
+
+export function detectTopVenueBadge(venue?: string | null): string | null {
+  if (!venue?.trim()) return null;
+  const trimmed = venue.trim();
+  for (const entry of TOP_VENUES) {
+    if (entry.pattern.test(trimmed)) return entry.badge;
+  }
+  return null;
+}
+
+function makeCiteKey(paper: LiteratureHit): string {
+  const firstAuthor = (paper.authors?.[0] ?? "author").split(/\s+/).pop()?.toLowerCase().replace(/[^a-z0-9]/g, "") || "author";
+  const year = paper.publicationDate?.slice(0, 4) || "2026";
+  const firstWord = paper.title
+    .split(/\s+/)
+    .find((w) => w.length >= 3 && /^[a-z0-9]/i.test(w))
+    ?.toLowerCase()
+    .replace(/[^a-z0-9]/g, "") || "paper";
+  return `${firstAuthor}${year}${firstWord}`;
+}
+
+export function formatBibtex(paper: LiteratureHit): string {
+  const key = makeCiteKey(paper);
+  const year = paper.publicationDate?.slice(0, 4) || "2026";
+  const authors = paper.authors && paper.authors.length > 0 ? paper.authors.join(" and ") : "Unknown Author";
+  const venue = paper.venue || SOURCE_LABELS[paper.source] || paper.source;
+  const fields: string[] = [
+    `  title = {${paper.title}}`,
+    `  author = {${authors}}`,
+    `  year = {${year}}`,
+    paper.venue && paper.venue !== "arXiv" ? `  booktitle = {${venue}}` : `  journal = {arXiv preprint}`,
+    paper.arxivId ? `  eprint = {${paper.arxivId}}` : "",
+    paper.doi ? `  doi = {${paper.doi}}` : "",
+    `  url = {${paperDirectUrl(paper.source, paper.id)}}`,
+  ].filter(Boolean);
+  return `@article{${key},\n${fields.join(",\n")}\n}`;
+}
+
+export function formatGbt7714(paper: LiteratureHit): string {
+  const authors =
+    paper.authors && paper.authors.length > 0
+      ? paper.authors.slice(0, 3).join(", ") + (paper.authors.length > 3 ? ", 等" : "")
+      : "佚名";
+  const year = paper.publicationDate?.slice(0, 4) || "2026";
+  const venue = paper.venue || SOURCE_LABELS[paper.source] || paper.source;
+  const tag = paper.arxivId ? "[EB/OL]" : "[J/OL]";
+  const url = paperDirectUrl(paper.source, paper.id);
+  const doiPart = paper.doi ? ` DOI:${paper.doi}.` : "";
+  return `${authors}. ${paper.title}${tag}. ${venue}, ${year}.${doiPart} ${url}`;
+}
+
+export function buildDeepReadPrompt(paper: LiteratureHit): string {
+  const links = [
+    `原文：${paperDirectUrl(paper.source, paper.id)}`,
+    paper.oaUrl ? `PDF/OA：${paper.oaUrl}` : null,
+    paper.githubRepo ? `源码：${paper.githubRepo}` : null,
+  ]
+    .filter(Boolean)
+    .join(" | ");
+  return [
+    `请对论文《${paper.title}》进行深度精读与拆解：`,
+    `- 作者：${paper.authors?.join(", ") || "未知"}`,
+    `- 发表信息：${paper.publicationDate || "未知日期"} | ${paper.venue || SOURCE_LABELS[paper.source]}`,
+    `- 链接：${links}`,
+    paper.abstract ? `\n摘要参考：\n${paper.abstract.slice(0, 800)}` : "",
+    "\n请围绕研究动机、核心方法/数学建模、实验设置与消融结果、关键局限性与可复现切入点输出结构化精读笔记。",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+export function buildBriefFollowUpPrompt(query: string, briefText: string): string {
+  return [
+    `基于此前「${query || "学术主题"}」的研究简报结论，请继续深入分析：`,
+    "",
+    briefText.slice(0, 2000),
+    "",
+    "请补充关键方法之间的定量对比细节，并给出下一步可落地验证的研究假设与实验方案。",
+  ].join("\n");
+}
+
+export function briefToMarkdownFile(query: string, briefText: string): File {
+  const slug = sanitizeSlug(query || "research-brief");
+  const content = `# 研究简报：${query || "文献综述"}\n\n${briefText}\n`;
+  return new File([content], `briefs/${slug}-brief.md`, { type: "text/markdown" });
+}
+
+export function buildTopicRadarWorkflow(query: string, scope: DiscoveryScope): WorkflowDraftInput {
+  const cleanQuery = query.trim();
+  const scopeLabel =
+    scope === "ai" ? "AI / 计算机" : scope === "biomed" ? "生物医学" : scope === "engineering" ? "工程与系统" : "全学科";
+  const tasks: WorkflowTask[] = [
+    {
+      id: "radar-fetch",
+      role: "as-asset-auditor",
+      brief: `检索主题「${cleanQuery}」（学科范围：${scopeLabel}）在 arXiv 与 OpenAlex 的最新增量论文，核验开放全文、开源仓库与核心作者元信息。`,
+      dependsOn: [],
+      outputs: ["radar/new_papers.md"],
+    },
+    {
+      id: "radar-analyze",
+      role: "as-result-analyst",
+      brief: `对比「${cleanQuery}」近期新工作与已有奠基工作的差异、评测基准变化与性能/成本增益，筛选值得精读的高价值文献。`,
+      dependsOn: ["radar-fetch"],
+      outputs: ["radar/trend_delta.md"],
+    },
+    {
+      id: "radar-brief",
+      role: "as-evidence-writer",
+      brief: `汇总「${cleanQuery}」本期增量速读简报（带可追溯编号、开源代码链接与精读建议），生成可归档简报文档。`,
+      dependsOn: ["radar-analyze"],
+      outputs: ["radar/weekly_digest.md"],
+      gateDownstream: true,
+    },
+  ];
+  return {
+    name: `主题追踪：${cleanQuery.slice(0, 24)}`,
+    objective: `持续追踪「${cleanQuery}」（${scopeLabel}）最新学术进展并产出增量速读简报`,
+    summary: `围绕「${cleanQuery}」建立自动化文献追踪、差异分析与简报归档流水线。`,
+    workflow: "custom",
+    tasks,
+    positions: {
+      "radar-fetch": { x: 0, y: 0 },
+      "radar-analyze": { x: 280, y: 0 },
+      "radar-brief": { x: 560, y: 0 },
+    },
+    viewport: null,
+    frames: [],
+  };
+}
+
+export interface DisambiguationOption {
+  scope: DiscoveryScope;
+  label: string;
+  count: number;
+}
+
+export function detectDisambiguationOptions(
+  query: string,
+  papers: LiteratureHit[],
+): DisambiguationOption[] {
+  if (!query.trim() || papers.length < 4) return [];
+  let aiCount = 0;
+  let biomedCount = 0;
+  let engCount = 0;
+
+  for (const p of papers) {
+    const text = `${p.title} ${p.abstract} ${(p.topics ?? []).join(" ")}`.toLowerCase();
+    if (
+      p.source === "huggingface"
+      || p.source === "dblp"
+      || /\b(llm|agent|language model|coding|software|benchmark|neural|transformer|robotics)\b/.test(text)
+    ) {
+      aiCount += 1;
+    } else if (
+      p.source === "pubmed"
+      || p.source === "europepmc"
+      || p.source === "biorxiv"
+      || /\b(patient|clinical|tumor|cancer|immune|protein|cell|gene|therapy|medical)\b/.test(text)
+    ) {
+      biomedCount += 1;
+    } else if (
+      /\b(wire harness|wiring harness|automotive|power grid|manufacturing|circuit|mechanical|satellite)\b/.test(text)
+    ) {
+      engCount += 1;
+    }
+  }
+
+  const options: DisambiguationOption[] = [];
+  if (aiCount > 0) options.push({ scope: "ai", label: "仅看 AI / Agent 计算机", count: aiCount });
+  if (biomedCount > 0) options.push({ scope: "biomed", label: "包含生物医学研究", count: biomedCount });
+  if (engCount > 0) options.push({ scope: "engineering", label: "工业工程与硬件线束", count: engCount });
+  return options.length >= 2 ? options : [];
 }

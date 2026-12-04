@@ -953,9 +953,12 @@ pub struct LitHit {
     /// Short AI summary (Semantic Scholar `tldr` or HF Papers `ai_summary`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tldr: Option<String>,
-    /// Linked GitHub repository URL (e.g. from HF Papers).
+    /// Linked GitHub / GitLab / Hugging Face repository URL.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub github_repo: Option<String>,
+    /// Linked project homepage URL (e.g. `*.github.io` extracted from abstract).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_url: Option<String>,
     /// Open-access full-text or PDF URL (OpenAlex / Europe PMC / CORE / Unpaywall / Crossref / DBLP).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oa_url: Option<String>,
@@ -979,15 +982,137 @@ pub struct LitHit {
     pub also_in: Vec<String>,
 }
 
+/// Normalize ISO timestamps (`2026-12-03T13:15:15.000Z`) or slash dates into `YYYY-MM-DD` (or `YYYY-MM` / `YYYY`).
+pub(crate) fn normalize_pub_date(raw: Option<String>) -> Option<String> {
+    let s = raw?.trim().to_string();
+    if s.is_empty() {
+        return None;
+    }
+    let normalized = s.replace('/', "-");
+    let date_part = normalized
+        .split(['T', ' '])
+        .next()
+        .unwrap_or(&normalized)
+        .trim();
+    if date_part.len() >= 10 {
+        let head = &date_part[..10];
+        let b = head.as_bytes();
+        if b[0..4].iter().all(u8::is_ascii_digit)
+            && b[4] == b'-'
+            && b[5..7].iter().all(u8::is_ascii_digit)
+            && b[7] == b'-'
+            && b[8..10].iter().all(u8::is_ascii_digit)
+        {
+            return Some(head.to_string());
+        }
+    }
+    if date_part.len() >= 7 {
+        let head = &date_part[..7];
+        let b = head.as_bytes();
+        if b[0..4].iter().all(u8::is_ascii_digit)
+            && b[4] == b'-'
+            && b[5..7].iter().all(u8::is_ascii_digit)
+        {
+            return Some(head.to_string());
+        }
+    }
+    if date_part.len() >= 4 && date_part.as_bytes()[0..4].iter().all(u8::is_ascii_digit) {
+        return Some(date_part[..4].to_string());
+    }
+    Some(date_part.to_string())
+}
+
+/// Extract versionless arXiv id -> author names map from an arXiv Atom feed (`export.arxiv.org/api/query`).
+pub(crate) fn parse_arxiv_atom_authors(
+    xml: &str,
+) -> std::collections::HashMap<String, Vec<String>> {
+    let mut out = std::collections::HashMap::new();
+    for entry in xml.split("<entry>").skip(1) {
+        let entry = entry.split("</entry>").next().unwrap_or(entry);
+        let Some(id_start) = entry.find("<id>") else {
+            continue;
+        };
+        let rest = &entry[id_start + 4..];
+        let Some(id_end) = rest.find("</id>") else {
+            continue;
+        };
+        let raw_id = rest[..id_end].trim();
+        let tail = raw_id
+            .rsplit("/abs/")
+            .next()
+            .unwrap_or(raw_id)
+            .trim_end_matches('/');
+        let arxiv_id = versionless_id(tail).to_ascii_lowercase();
+        if arxiv_id.is_empty() {
+            continue;
+        }
+        let mut authors = Vec::new();
+        for author_block in entry.split("<author>").skip(1) {
+            let block = author_block
+                .split("</author>")
+                .next()
+                .unwrap_or(author_block);
+            if let Some(ns) = block.find("<name>") {
+                let nrest = &block[ns + 6..];
+                if let Some(ne) = nrest.find("</name>") {
+                    let name = nrest[..ne].trim();
+                    if !name.is_empty() && authors.len() < 6 {
+                        authors.push(name.to_string());
+                    }
+                }
+            }
+        }
+        if !authors.is_empty() {
+            out.insert(arxiv_id, authors);
+        }
+    }
+    out
+}
+
+/// Batch-fetch lead authors for arXiv papers that lack author metadata (single HTTP GET, 4s timeout).
+pub async fn fetch_arxiv_authors_batch(
+    arxiv_ids: &[String],
+) -> Result<std::collections::HashMap<String, Vec<String>>> {
+    let ids: Vec<String> = arxiv_ids
+        .iter()
+        .map(|id| versionless_id(id.trim()).to_string())
+        .filter(|id| !id.is_empty())
+        .take(25)
+        .collect();
+    if ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let url = format!(
+        "https://export.arxiv.org/api/query?id_list={}&max_results={}",
+        urlencoding::encode(&ids.join(",")),
+        ids.len()
+    );
+    let res = http()
+        .get(&url)
+        .header("user-agent", ALPHAXIV_UA)
+        .timeout(std::time::Duration::from_secs(4))
+        .send()
+        .await
+        .map_err(|e| transport_error("https://export.arxiv.org", e))?;
+    if !res.status().is_success() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let body = res.text().await.unwrap_or_default();
+    Ok(parse_arxiv_atom_authors(&body))
+}
+
 impl From<PaperHit> for LitHit {
     fn from(h: PaperHit) -> Self {
         let arxiv_id = (!h.paper_id.is_empty()).then(|| versionless_id(&h.paper_id).to_string());
+        let oa_url = arxiv_id
+            .as_ref()
+            .map(|id| format!("https://arxiv.org/pdf/{id}.pdf"));
         LitHit {
             source: "alphaxiv".to_string(),
             id: h.paper_id,
             title: h.title,
             abstract_: h.abstract_,
-            publication_date: h.publication_date,
+            publication_date: normalize_pub_date(h.publication_date),
             votes: Some(h.votes),
             citations: None,
             snippets: h.snippets,
@@ -995,13 +1120,14 @@ impl From<PaperHit> for LitHit {
             arxiv_id,
             tldr: None,
             github_repo: None,
-            oa_url: None,
+            oa_url,
             authors: Vec::new(),
-            venue: None,
+            venue: Some("arXiv".to_string()),
             topics: Vec::new(),
             openalex_id: None,
             references: Vec::new(),
             also_in: Vec::new(),
+            project_url: None,
         }
     }
 }
@@ -1254,6 +1380,7 @@ impl OpenAlexWork {
             openalex_id,
             references,
             also_in: Vec::new(),
+            project_url: None,
         }
     }
 }
@@ -1757,6 +1884,7 @@ impl PubmedArticle {
             openalex_id: None,
             references: Vec::new(),
             also_in: Vec::new(),
+            project_url: None,
         }
     }
 }
@@ -2420,6 +2548,7 @@ impl S2SearchPaper {
             openalex_id: None,
             references: Vec::new(),
             also_in: Vec::new(),
+            project_url: None,
         }
     }
 }
@@ -2687,6 +2816,7 @@ impl HfPaper {
             openalex_id: None,
             references: Vec::new(),
             also_in: Vec::new(),
+            project_url: None,
         }
     }
 }
@@ -3034,6 +3164,7 @@ impl EuropePmcPaper {
             openalex_id: None,
             references: Vec::new(),
             also_in: Vec::new(),
+            project_url: None,
         }
     }
 }
@@ -3289,6 +3420,7 @@ impl DblpInfo {
             openalex_id: None,
             references: Vec::new(),
             also_in: Vec::new(),
+            project_url: None,
         }
     }
 }
@@ -3611,6 +3743,7 @@ impl CrossrefWork {
             openalex_id: None,
             references: Vec::new(),
             also_in: Vec::new(),
+            project_url: None,
         }
     }
 }
@@ -3869,6 +4002,7 @@ impl CoreWork {
             openalex_id: None,
             references: Vec::new(),
             also_in: Vec::new(),
+            project_url: None,
         }
     }
 }
@@ -4140,6 +4274,7 @@ impl UnpaywallWork {
             openalex_id: None,
             references: Vec::new(),
             also_in: Vec::new(),
+            project_url: None,
         }
     }
 }
@@ -4981,11 +5116,34 @@ mod tests {
             openalex_id: None,
             references: Vec::new(),
             also_in: Vec::new(),
+            project_url: None,
         };
         let value = serde_json::to_value(&openalex).unwrap();
         assert_eq!(value.get("citations"), Some(&json!(5)));
         assert!(value.get("votes").is_none());
         assert!(value.get("snippets").is_none());
+    }
+
+    #[test]
+    fn normalizes_pub_dates_and_parses_arxiv_atom_authors() {
+        assert_eq!(
+            super::normalize_pub_date(Some("2026-12-03T13:15:15.000Z".into())),
+            Some("2026-12-03".into())
+        );
+        assert_eq!(
+            super::normalize_pub_date(Some("2026/05/09".into())),
+            Some("2026-05-09".into())
+        );
+        assert_eq!(
+            super::normalize_pub_date(Some("2025".into())),
+            Some("2025".into())
+        );
+        let xml = r#"<feed><entry><id>http://arxiv.org/abs/2611.40368v1</id><author><name>Alice Zhang</name></author><author><name>Bob Li</name></author></entry></feed>"#;
+        let map = super::parse_arxiv_atom_authors(xml);
+        assert_eq!(
+            map.get("2611.40368").cloned(),
+            Some(vec!["Alice Zhang".to_string(), "Bob Li".to_string()])
+        );
     }
 
     /// The bioRxiv details API wraps versions in a `collection`; we take the last
