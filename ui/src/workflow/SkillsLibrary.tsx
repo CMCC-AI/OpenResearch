@@ -46,8 +46,9 @@ function accepted(name: string): boolean {
 
 /** 能力库的技能视图：列表 → 详情 → 编辑。
  *
- * 列表给出真实用途、来源与包内文件数；详情能看到 SKILL.md 正文和
- * 包里的每个文件，并支持在对话中使用、下载、页内编辑与删除。
+ * 列表给出真实用途、来源与包内文件数；用户技能详情能看到 SKILL.md 正文和
+ * 包里的每个文件，并支持在对话中使用、下载、页内编辑与删除；内置技能内容
+ * 保密，详情只展示用途、文件清单与元数据。
  * 新技能靠上传 SKILL.md/zip 或在对话里让 AI 起草，不做空白表单新建。
  * 用户技能默认不生效：绑定到项目或专家的会话才自动携带，对话里 /名字 始终可用。
  * 内置技能只读；镜像技能归原生 coding agent 所有，也只读。 */
@@ -298,10 +299,10 @@ export function SkillsLibrary({ skills, agents, projects, projectId, sessionId =
           <p className="mb-0 mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed text-text">{skillSummary(skill)}</p>
           {skill.source === "builtin" && <details className="mt-2 text-xs text-subtext"><summary className="cursor-pointer select-none">模型看到的原始说明</summary><p className="mb-0 mt-1 leading-relaxed">{skill.description}</p></details>}
         </section>
-        <section className="border-t border-border p-4" aria-label="技能内容">
+        {skill.source !== "builtin" && <section className="border-t border-border p-4" aria-label="技能内容">
           <div className="flex items-center justify-between gap-2">
             <h3 className="m-0 text-xs font-normal text-subtext">技能内容（SKILL.md）</h3>
-            {detail && <span className="text-xs text-muted">{body.split("\n").length} 行</span>}
+            {detail && <span className="text-xs text-muted">{(detail.body ?? "").split("\n").length} 行</span>}
           </div>
           {detailQuery.isPending ? <p role="status" className="mb-0 mt-2 flex items-center gap-2 text-sm text-subtext"><Spinner />正在读取技能内容…</p>
             : detailQuery.error ? <p role="alert" className="mb-0 mt-2 text-sm text-accent-red">读取失败：{errorMessage(detailQuery.error)}</p>
@@ -312,7 +313,7 @@ export function SkillsLibrary({ skills, agents, projects, projectId, sessionId =
                 </div>
                 {longContent && <Button size="small" variant="ghost" className="mt-1" onClick={() => setContentExpanded((value) => !value)}>{contentExpanded ? "收起" : "展开全部"}</Button>}
               </> : null}
-        </section>
+        </section>}
         <section className="border-t border-border p-4" aria-label="包内文件">
           <h3 className="m-0 text-xs font-normal text-subtext">文件{detail ? `（${files.length}）` : ""}</h3>
           {files.length === 0 ? <p className="mb-0 mt-1 text-xs text-subtext">{detailQuery.isPending ? "读取中…" : "没有可列出的文件。"}</p> : <>
