@@ -73,6 +73,8 @@ function loadComponent(file) {
 
 // 专家浏览骨架（Agents 页与「添加专家」共用）单独加载：卡片、来源标签、分区、详情弹窗都从这里来。
 mocks["./agentBrowse"] = loadComponent("../src/workflow/agentBrowse.tsx");
+// 表单分区零件（Agents 抽屉与画布属性面板共用）：加载真实现，分区头按真实 DOM 渲染。
+mocks["./formParts"] = loadComponent("../src/workflow/formParts.tsx");
 
 test("McpLibrary is paste-first: import saves directly, entries list with enable badges", () => {
   const { McpLibrary } = loadComponent("../src/workflow/McpLibrary.tsx");

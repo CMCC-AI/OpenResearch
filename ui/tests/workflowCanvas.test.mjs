@@ -14,7 +14,15 @@ import * as agentDisplay from "../src/workflow/agentDisplay.ts";
 const require = createRequire(import.meta.url);
 const source = readFileSync(new URL("../src/workflow/WorkflowCanvas.tsx", import.meta.url), "utf8");
 const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
-function elements(tree) { return React.isValidElement(tree) ? [tree, ...React.Children.toArray(tree.props.children).flatMap(elements)] : []; }
+// 面板分区零件（FormSection/EmptyHint）已抽成共享模块：加载真实现，分区头按真实 DOM 渲染。
+const formParts = {};
+new Function("require", "exports", ts.transpileModule(readFileSync(new URL("../src/workflow/formParts.tsx", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText)(id => require(id), formParts);
+function elements(tree) {
+  if (!React.isValidElement(tree)) return [];
+  // children 之外，元素值的 prop（如 FormSection 的 action 标题行动作）也走一遍，贴近真实渲染。
+  const extra = Object.entries(tree.props ?? {}).filter(([key, value]) => key !== "children" && React.isValidElement(value)).map(([, value]) => value);
+  return [tree, ...React.Children.toArray(tree.props.children).flatMap(elements), ...extra.flatMap(elements)];
+}
 /** 元素里的全部文字，含 Fragment 里的（<Button><图标/>文字</Button> 这种写法 children 是一个 Fragment）。 */
 function textOf(tree) {
   const out = [];
@@ -32,7 +40,7 @@ function harness(startDraft = model.createLiteratureDraft(), agents = [], extras
     "@xyflow/react": { ReactFlow: "Flow", Handle: "Handle", Controls: "Controls", Background: "Background", MarkerType: { ArrowClosed: "arrow" }, Position: { Top: "top", Bottom: "bottom" } },
     "./model": model, "./graph": graph, "./SystemNode": { SystemNodeCard: "SystemNode" }, "../research": research,
     "../components/ui": { Button: "Button", Spinner: "Spinner", Tooltip: "Tooltip" }, "../components/ui/Switch": { Switch: "Switch" },
-    "./canvasText": canvasText, "./tidy": tidy, "./canvasNodeTypes": { workflowNodeTypes: {} }, "./WorkflowEdge": { WorkflowEdge: "WorkflowEdge" }, "./agentAvatar": agentAvatar, "./agentDisplay": agentDisplay,
+    "./canvasText": canvasText, "./tidy": tidy, "./canvasNodeTypes": { workflowNodeTypes: {} }, "./formParts": formParts, "./WorkflowEdge": { WorkflowEdge: "WorkflowEdge" }, "./agentAvatar": agentAvatar, "./agentDisplay": agentDisplay,
     "../locale": { useLocale: () => "zh-CN" },
     "../api": { polishRouteCriteria: (body, signal) => { polish.calls.push(body); return polish.handler(body, signal); } },
   };
@@ -540,11 +548,13 @@ test("the agent-judged route inspector edits criteria, reading list and fallback
 
 test("the judge's reading list defaults to every prerequisite output and can be trimmed", () => {
   const { h, route } = judgedHarness();
-  const checkbox = h.render().find((node) => node.type === "input" && node.props.type === "checkbox");
-  assert.equal(checkbox.props.checked, true);
-  checkbox.props.onChange({ target: { checked: false } });
+  // 产物勾选行收在 OutputCheckRow 组件里：断言行组件的选中态与切换回调。
+  const row = () => h.render().find((node) => typeof node.type === "function" && node.type.name === "OutputCheckRow");
+  assert.ok(row(), "应渲染产物勾选行");
+  assert.equal(row().props.checked, true);
+  row().props.onToggle(false);
   assert.deepEqual(route().inputs, []);
-  h.render().find((node) => node.type === "input" && node.props.type === "checkbox").props.onChange({ target: { checked: true } });
+  h.render().find((node) => typeof node.type === "function" && node.type.name === "OutputCheckRow").props.onToggle(true);
   assert.deepEqual(route().inputs, ["papers.md"]);
 });
 

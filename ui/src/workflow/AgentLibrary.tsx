@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Bot, Check, CheckCircle2, Circle, CircleDot, Plus, Search, Sparkles, Trash2, X } from "lucide-react";
 import { createWorkflowAgent, deleteWorkflowAgent, generateWorkflowAgentDraft, updateWorkflowAgent } from "../api";
@@ -11,6 +11,7 @@ import { customAvatarPool, customAvatarSrc } from "./agentAvatar";
 import { AgentCard, AgentDetail, AgentGroupTabs, AgentSearchField, AgentSections, AgentSourceTabs, agentSourceCounts } from "./agentBrowse";
 import { CapabilityTile } from "./CapabilityTile";
 import { agentDisplay, agentFilters, agentMatchesFilter, agentMatchesQuery, agentMatchesSource, type AgentSourceFilter } from "./agentDisplay";
+import { EmptyHint, FormSection } from "./formParts";
 import type { WorkflowAgent, WorkflowAgentInput, WorkflowLibrarySkill, McpServer } from "./model";
 
 const emptyAgent: WorkflowAgentInput = { name: "", description: "", prompt: "", icon: "", mcpServers: [], userSkills: [] };
@@ -60,31 +61,6 @@ export function agentDraftTypingValue(target: WorkflowAgentInput, field: "name" 
     : field === "description" ? Array.from(target.name).length
     : Array.from(target.name).length + Array.from(target.description).length;
   return chars.slice(0, Math.max(0, Math.min(chars.length, shown - before))).join("");
-}
-
-/** 表单分区：标题 + 装饰标记 + 右侧计数徽章，分区只靠留白；说明文字能省则省。 */
-function FormSection({ title, hint, count, children }: {
-  title: string;
-  hint?: string;
-  count?: string;
-  children: ReactNode;
-}) {
-  return <section className="flex flex-col gap-3">
-    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-      <h3 className="agent-section-title">
-        <span className="agent-section-mark" aria-hidden="true" />
-        {title}
-        {hint && <span className="ms-2 text-xs font-normal text-subtext">{hint}</span>}
-      </h3>
-      {count && <span className="agent-section-count">{count}</span>}
-    </div>
-    {children}
-  </section>;
-}
-
-/** 空库引导：浅底文字提示先去对应页面登记，不渲染空勾选组、也不再套虚线框。 */
-function EmptyHint({ children }: { children: ReactNode }) {
-  return <p className="m-0 rounded-lg bg-canvas px-3 py-2.5 text-xs leading-relaxed text-subtext">{children}</p>;
 }
 
 /** 分区内的关键词过滤框：胶囊圆角 + 内嵌图标，输入即过滤配置项。 */
