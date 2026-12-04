@@ -370,6 +370,9 @@ pub(super) async fn discover_papers_api(Query(q): Query<PaperDiscoverQ>) -> ApiR
                 .push(json!({ "source": name, "error": "source is disabled in settings" }));
             continue;
         }
+        if source == "all" && name == "dblp" && crate::config::dblp_api_url_override().is_none() {
+            continue;
+        }
         if source == "all" && name == "unpaywall" {
             run_unpaywall_enrichment = true;
             continue;
@@ -439,7 +442,11 @@ pub(super) async fn discover_papers_stream_api(
         if source_owned == "all" && !source_matches_scope(name, &scope_owned) {
             continue;
         }
-        if !enabled(name) {
+        if !enabled(name)
+            || (source_owned == "all"
+                && name == "dblp"
+                && crate::config::dblp_api_url_override().is_none())
+        {
             disabled_sources.push(name);
             continue;
         }

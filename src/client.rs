@@ -3449,16 +3449,30 @@ pub async fn fetch_dblp_paper(id: &str) -> Result<Option<DblpInfo>> {
 
 // --- Crossref ---------------------------------------------------------------
 
+fn deserialize_null_default<'de, D, T>(deserializer: D) -> std::result::Result<T, D::Error>
+where
+    T: Default + Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    let opt = Option::deserialize(deserializer)?;
+    Ok(opt.unwrap_or_default())
+}
+
 #[derive(Debug, Clone, Deserialize)]
 struct CrossrefDateParts {
-    #[serde(rename = "date-parts", default)]
-    date_parts: Vec<Vec<i32>>,
+    #[serde(
+        rename = "date-parts",
+        default,
+        deserialize_with = "deserialize_null_default"
+    )]
+    date_parts: Vec<Vec<Option<i32>>>,
 }
 
 impl CrossrefDateParts {
     fn formatted(&self) -> Option<String> {
         let parts = self.date_parts.first()?;
-        match parts.as_slice() {
+        let nums: Vec<i32> = parts.iter().filter_map(|v| *v).collect();
+        match nums.as_slice() {
             [y, m, d, ..] => Some(format!("{y:04}-{m:02}-{d:02}")),
             [y, m] => Some(format!("{y:04}-{m:02}")),
             [y] => Some(format!("{y:04}")),
@@ -3469,7 +3483,7 @@ impl CrossrefDateParts {
 
 #[derive(Debug, Clone, Deserialize)]
 struct CrossrefLink {
-    #[serde(rename = "URL", default)]
+    #[serde(rename = "URL", default, deserialize_with = "deserialize_null_default")]
     url: String,
     #[serde(rename = "content-type", default)]
     content_type: Option<String>,
@@ -3487,9 +3501,9 @@ struct CrossrefAuthor {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct CrossrefWork {
-    #[serde(rename = "DOI", default)]
+    #[serde(rename = "DOI", default, deserialize_with = "deserialize_null_default")]
     pub doi: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub title: Vec<String>,
     #[serde(rename = "abstract", default)]
     pub abstract_text: Option<String>,
@@ -3505,9 +3519,9 @@ pub struct CrossrefWork {
     issued: Option<CrossrefDateParts>,
     #[serde(rename = "URL", default)]
     pub url: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     link: Vec<CrossrefLink>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     author: Vec<CrossrefAuthor>,
 }
 
@@ -3634,17 +3648,30 @@ fn crossref_discovery_url(
     Ok(url)
 }
 
+fn crossref_user_agent(mailto: Option<&str>) -> String {
+    match mailto {
+        Some(m) if !m.trim().is_empty() => format!(
+            "openresearch-cli/{} (mailto:{})",
+            env!("CARGO_PKG_VERSION"),
+            m.trim()
+        ),
+        _ => format!("openresearch-cli/{}", env!("CARGO_PKG_VERSION")),
+    }
+}
+
 pub async fn discover_crossref(
     query: &str,
     options: LitDiscoveryOptions<'_>,
 ) -> Result<Vec<LitHit>> {
     let base = crate::config::crossref_api_url();
     let mailto = crate::config::crossref_mailto();
+    let ua = crossref_user_agent(mailto.as_deref());
     let url = crossref_discovery_url(&base, query, mailto.as_deref(), options)?;
     let res = public_get(
         || {
             http()
                 .get(url.as_str())
+                .header(reqwest::header::USER_AGENT, ua.as_str())
                 .timeout(std::time::Duration::from_secs(20))
         },
         "Crossref",
@@ -3663,18 +3690,26 @@ pub async fn discover_crossref(
 
     #[derive(Deserialize)]
     struct Message {
-        #[serde(default)]
-        items: Vec<CrossrefWork>,
+        #[serde(default, deserialize_with = "deserialize_null_default")]
+        items: Vec<serde_json::Value>,
     }
     #[derive(Deserialize)]
     struct Resp {
         message: Message,
     }
-    let body = res.json::<Resp>().await?;
+    let raw = res
+        .text()
+        .await
+        .map_err(|e| anyhow!("reading Crossref search response body: {e}"))?;
+    let body: Resp = serde_json::from_str(&raw).map_err(|e| {
+        let preview: String = raw.chars().take(160).collect();
+        anyhow!("Crossref response decode failed: {e} (body: {preview:?})")
+    })?;
     let mut hits: Vec<LitHit> = body
         .message
         .items
         .into_iter()
+        .filter_map(|item| serde_json::from_value::<CrossrefWork>(item).ok())
         .map(CrossrefWork::into_lit_hit)
         .collect();
     rerank_lit_hits(&mut hits, options.prioritize);
@@ -3686,13 +3721,16 @@ pub async fn fetch_crossref_work(doi_or_id: &str) -> Result<Option<CrossrefWork>
     let base = crate::config::crossref_api_url();
     let bare = strip_doi_prefix(doi_or_id.trim());
     let mut url = reqwest::Url::parse(&format!("{base}/works/{}", urlencoding::encode(bare)))?;
-    if let Some(mailto) = crate::config::crossref_mailto() {
+    let mailto = crate::config::crossref_mailto();
+    let ua = crossref_user_agent(mailto.as_deref());
+    if let Some(mailto) = mailto {
         url.query_pairs_mut().append_pair("mailto", &mailto);
     }
     let res = public_get(
         || {
             http()
                 .get(url.as_str())
+                .header(reqwest::header::USER_AGENT, ua.as_str())
                 .timeout(std::time::Duration::from_secs(20))
         },
         "Crossref",
@@ -3715,7 +3753,15 @@ pub async fn fetch_crossref_work(doi_or_id: &str) -> Result<Option<CrossrefWork>
     struct Resp {
         message: CrossrefWork,
     }
-    Ok(Some(res.json::<Resp>().await?.message))
+    let raw = res
+        .text()
+        .await
+        .map_err(|e| anyhow!("reading Crossref work response body: {e}"))?;
+    let body: Resp = serde_json::from_str(&raw).map_err(|e| {
+        let preview: String = raw.chars().take(160).collect();
+        anyhow!("Crossref work decode failed: {e} (body: {preview:?})")
+    })?;
+    Ok(Some(body.message))
 }
 
 // --- CORE -------------------------------------------------------------------
@@ -5523,6 +5569,16 @@ mod tests {
             cr_hit.oa_url.as_deref(),
             Some("https://example.org/paper.pdf")
         );
+
+        let cr_sparse: super::CrossrefWork = serde_json::from_value(json!({
+            "DOI": "10.1000/sparse",
+            "title": null,
+            "published": { "date-parts": [[2025, null]] },
+            "link": null,
+            "author": null
+        }))
+        .unwrap();
+        assert_eq!(cr_sparse.publication_date().as_deref(), Some("2025"));
 
         let core_works: Vec<super::CoreWork> = serde_json::from_value(json!([
             {

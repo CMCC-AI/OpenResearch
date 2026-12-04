@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  DISCIPLINE_RADAR_PRESETS,
+  buildComparePrompt,
+  deriveProjectRadarQuery,
+  paperSelectionKey,
+  paperToMarkdownContent,
+} from "../src/product/discoverWorkflows.ts";
+const samplePaperA = {
+  source: "alphaxiv",
+  id: "2606.09498",
+  title: "Self-Harness: Recursive Self-Improvement for Coding Agents",
+  abstract: "We propose Self-Harness for autonomous coding agent verification and repair.",
+  publicationDate: "2026-06-12",
+  citations: 168,
+  authors: ["Alice Zhang", "Bob Li"],
+  arxivId: "2606.09498",
+  githubRepo: "https://github.com/example/self-harness",
+  oaUrl: "https://arxiv.org/pdf/2606.09498",
+};
+
+const samplePaperB = {
+  source: "huggingface",
+  id: "2612.05657",
+  title: "HarnessTax: Measuring Token Overhead in Agentic Loops",
+  abstract: "An empirical study of token cost across coding agent harnesses.",
+  publicationDate: "2026-12-01",
+  votes: 42,
+};
+
+test("paperSelectionKey builds stable composite key", () => {
+  assert.equal(paperSelectionKey(samplePaperA), "alphaxiv:2606.09498");
+  assert.equal(paperSelectionKey(samplePaperB), "huggingface:2612.05657");
+});
+
+test("buildComparePrompt includes all selected papers and comparison instructions", () => {
+  const prompt = buildComparePrompt([samplePaperA, samplePaperB], "agent harness");
+  assert.match(prompt, /agent harness/);
+  assert.match(prompt, /\[1\] Self-Harness/);
+  assert.match(prompt, /\[2\] HarnessTax/);
+  assert.match(prompt, /Markdown 横向对比表/);
+  assert.match(prompt, /https:\/\/github\.com\/example\/self-harness/);
+});
+
+test("paperToMarkdownContent preserves metadata, links, and abstract", () => {
+  const md = paperToMarkdownContent(samplePaperA);
+  assert.match(md, /^# Self-Harness/);
+  assert.match(md, /\*\*来源\*\*: arXiv \(2606\.09498\)/);
+  assert.match(md, /\*\*开源仓库\*\*: https:\/\/github\.com\/example\/self-harness/);
+  assert.match(md, /## 摘要 \(Abstract\)/);
+});
+
+test("deriveProjectRadarQuery falls back for generic names and preserves meaningful names", () => {
+  assert.equal(deriveProjectRadarQuery("default"), "agent harness LLM");
+  assert.equal(deriveProjectRadarQuery("测试"), "agent harness LLM");
+  assert.equal(deriveProjectRadarQuery("Agent Harness 研究"), "Agent Harness 研究");
+});
+
+test("DISCIPLINE_RADAR_PRESETS covers all discipline directions", () => {
+  assert.ok(DISCIPLINE_RADAR_PRESETS.length >= 7);
+  assert.ok(DISCIPLINE_RADAR_PRESETS.some((p) => p.label === "具身智能"));
+  assert.ok(DISCIPLINE_RADAR_PRESETS.some((p) => p.label === "精准健康"));
+});

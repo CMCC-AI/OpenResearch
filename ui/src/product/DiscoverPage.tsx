@@ -1,17 +1,23 @@
 import { useQuery } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   BookOpen,
+  BookmarkPlus,
   Calendar,
+  Check,
   ChevronDown,
   Code2,
   Database,
   ExternalLink,
   Filter,
+  FolderPlus,
   GitBranch,
   Languages,
   List,
+  MessageSquarePlus,
   Network,
+  Plus,
   Quote,
   RefreshCw,
   Search,
@@ -22,6 +28,8 @@ import {
   discoverPapers,
   fetchPaperQuickSummary,
   getDiscoverLlmSettings,
+  isQuickChatProject,
+  listProjects,
   streamDiscoverPapers,
   type BuildGraphResponse,
   type DiscoveryScope,
@@ -30,12 +38,21 @@ import {
   type QuickSummaryResponse,
 } from "../api";
 import { DiscoverBriefPanel } from "../components/DiscoverBriefPanel";
+import { DiscoverEmptyRadar } from "../components/DiscoverEmptyRadar";
 import { LitSourceLogo, LIT_SOURCE_NAME, paperUrl } from "../components/LitSourceLogo";
 import { MathText } from "../components/MathText";
 import { PaperGraphView } from "../components/PaperGraphView";
 import { PaperSnowballPanel } from "../components/PaperSnowballPanel";
+import { stageComposerDraft } from "../composerStash";
 import { literatureSources, externalLiteratureSources } from "../literatureSources";
+import { pendingMaterials, prepareMaterialAttachments } from "../materialUploads";
+import { getWorkspaceGeneration } from "../queries/client";
 import { PlatformFrame } from "./ProductNav";
+import {
+  buildComparePrompt,
+  paperSelectionKey,
+  paperToMarkdownFile,
+} from "./discoverWorkflows";
 
 const sources: { id: LiteratureSource | "all"; label: string }[] = [
   { id: "all", label: "全部渠道" },
@@ -148,10 +165,18 @@ function PaperCard({
   paper,
   paperIndex,
   highlighted,
+  selected = false,
+  savingToProject = false,
+  onToggleSelect,
+  onSaveToProject,
 }: {
   paper: LiteratureHit;
   paperIndex: number;
   highlighted: boolean;
+  selected?: boolean;
+  savingToProject?: boolean;
+  onToggleSelect?: () => void;
+  onSaveToProject?: () => void;
 }) {
   const [abstractExpanded, setAbstractExpanded] = useState(false);
   const [snowballOpen, setSnowballOpen] = useState(false);
@@ -342,6 +367,31 @@ function PaperCard({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onToggleSelect && (
+            <button
+              type="button"
+              onClick={onToggleSelect}
+              className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs ${
+                selected
+                  ? "border-primary bg-primary-subtle font-medium text-primary"
+                  : "border-border-variant bg-surface text-subtext hover:border-primary hover:text-primary"
+              }`}
+            >
+              {selected ? <Check size={13} /> : <Plus size={13} />}
+              {selected ? "已选对比" : "加入对比"}
+            </button>
+          )}
+          {onSaveToProject && (
+            <button
+              type="button"
+              disabled={savingToProject}
+              onClick={onSaveToProject}
+              className="inline-flex items-center gap-1 rounded-md border border-border-variant bg-surface px-2.5 py-1 text-xs text-subtext hover:border-primary hover:text-primary disabled:opacity-60"
+            >
+              <BookmarkPlus size={13} />
+              {savingToProject ? "收藏中…" : "收藏入库"}
+            </button>
+          )}
           <button
             type="button"
             disabled={summaryLoading}
@@ -400,11 +450,117 @@ export function DiscoverPage() {
   const [timeWindow, setTimeWindow] = useState<TimeWindow>("all");
 
   const retryControllers = useRef<Partial<Record<LiteratureSource, AbortController>>>({});
+  const navigate = useNavigate();
   const llmSettingsQuery = useQuery({
     queryKey: ["discover-llm-settings"],
     queryFn: ({ signal }) => getDiscoverLlmSettings(signal),
     retry: false,
   });
+  const projectsQuery = useQuery({
+    queryKey: ["projects"],
+    queryFn: ({ signal }) => listProjects(signal),
+    retry: false,
+  });
+
+  const userProjects = useMemo(
+    () =>
+      (projectsQuery.data ?? [])
+        .filter((project) => !isQuickChatProject(project))
+        .sort((a, b) => b.updatedAt - a.updatedAt),
+    [projectsQuery.data],
+  );
+
+  const [selectedPapersMap, setSelectedPapersMap] = useState<Record<string, LiteratureHit>>({});
+  const [targetProjectId, setTargetProjectId] = useState<string>("");
+  const [savingKey, setSavingKey] = useState<string | null>(null);
+  const [batchSaving, setBatchSaving] = useState(false);
+  const [workflowNotice, setWorkflowNotice] = useState<{
+    kind: "ok" | "error";
+    text: string;
+    projectId?: string;
+  } | null>(null);
+
+  const resolvedProjectId =
+    targetProjectId && userProjects.some((p) => p.id === targetProjectId)
+      ? targetProjectId
+      : userProjects[0]?.id ?? "";
+
+  const selectedPapers = useMemo(() => Object.values(selectedPapersMap), [selectedPapersMap]);
+  const selectedKeys = useMemo(() => new Set(Object.keys(selectedPapersMap)), [selectedPapersMap]);
+
+  const toggleSelectPaper = (paper: LiteratureHit) => {
+    const key = paperSelectionKey(paper);
+    setSelectedPapersMap((prev) => {
+      if (prev[key]) {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      }
+      return { ...prev, [key]: paper };
+    });
+  };
+
+  const runSearchWithQuery = (nextQuery: string, nextScope?: DiscoveryScope) => {
+    const trimmed = nextQuery.trim();
+    if (trimmed.length < 2) return;
+    setInput(trimmed);
+    setQuery(trimmed);
+    if (nextScope) setScope(nextScope);
+    setFilterSource(null);
+    setActiveClusterId(null);
+    setSearchNonce((n) => n + 1);
+  };
+
+  const handleSavePapersToProject = async (
+    targetPapers: LiteratureHit[],
+    singleKey?: string,
+  ) => {
+    if (targetPapers.length === 0) return;
+    if (!resolvedProjectId) {
+      setWorkflowNotice({
+        kind: "error",
+        text: "当前暂无可用研究项目，请先前往「科研项目」创建一个项目后再收藏文献。",
+      });
+      return;
+    }
+    const targetProject = userProjects.find((p) => p.id === resolvedProjectId);
+    if (singleKey) setSavingKey(singleKey);
+    else setBatchSaving(true);
+    setWorkflowNotice(null);
+    try {
+      const files = targetPapers.map((paper) => paperToMarkdownFile(paper));
+      await prepareMaterialAttachments(resolvedProjectId, pendingMaterials(files));
+      setWorkflowNotice({
+        kind: "ok",
+        text: `已将 ${targetPapers.length} 篇论文摘要与链接收藏至项目「${targetProject?.name ?? resolvedProjectId}」材料知识库。`,
+        projectId: resolvedProjectId,
+      });
+    } catch (err: unknown) {
+      setWorkflowNotice({
+        kind: "error",
+        text: err instanceof Error ? err.message : "收藏到项目知识库失败",
+      });
+    } finally {
+      setSavingKey(null);
+      setBatchSaving(false);
+    }
+  };
+
+  const handleStartCompareChat = () => {
+    if (selectedPapers.length === 0) return;
+    const prompt = buildComparePrompt(selectedPapers, query);
+    const generation = getWorkspaceGeneration();
+    if (resolvedProjectId) {
+      stageComposerDraft(generation, `${resolvedProjectId}:new`, prompt);
+      void navigate({
+        to: "/projects/$projectId",
+        params: { projectId: resolvedProjectId },
+      });
+    } else {
+      stageComposerDraft(generation, "research-home", prompt);
+      void navigate({ to: "/projects" });
+    }
+  };
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -775,7 +931,51 @@ export function DiscoverPage() {
             </section>
           )}
 
+          {!hasActiveSearch && (
+            <DiscoverEmptyRadar
+              recentProjects={userProjects}
+              selectedKeys={selectedKeys}
+              savingKey={savingKey}
+              onToggleSelect={toggleSelectPaper}
+              onBookmarkPaper={(paper) =>
+                void handleSavePapersToProject([paper], paperSelectionKey(paper))
+              }
+              onRunSearch={runSearchWithQuery}
+            />
+          )}
+
           {(!hasActiveSearch || showDatabases) && <DatabaseIntroductions />}
+
+          {workflowNotice && (
+            <div
+              role="status"
+              className={`mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs ${
+                workflowNotice.kind === "ok"
+                  ? "border-primary bg-primary-subtle text-text"
+                  : "border-accent-red bg-accent-red-subtle text-accent-red"
+              }`}
+            >
+              <span>{workflowNotice.text}</span>
+              <div className="flex items-center gap-3">
+                {workflowNotice.projectId && (
+                  <Link
+                    to="/projects/$projectId"
+                    params={{ projectId: workflowNotice.projectId }}
+                    className="font-medium text-primary no-underline hover:underline"
+                  >
+                    前往项目查看 →
+                  </Link>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setWorkflowNotice(null)}
+                  className="text-muted hover:text-text"
+                >
+                  关闭
+                </button>
+              </div>
+            </div>
+          )}
 
           {streamError && (
             <div role="alert" className="mt-6 rounded-lg border border-accent-red bg-accent-red-subtle p-4 text-sm text-accent-red">
@@ -914,14 +1114,21 @@ export function DiscoverPage() {
                 />
               ) : (
                 <div className="grid gap-3">
-                  {indexedFilteredPapers.map(({ paper, originalIndex }) => (
-                    <PaperCard
-                      key={`${paper.source}-${paper.id}`}
-                      paper={paper}
-                      paperIndex={originalIndex}
-                      highlighted={highlightedPaperIndex === originalIndex}
-                    />
-                  ))}
+                  {indexedFilteredPapers.map(({ paper, originalIndex }) => {
+                    const key = paperSelectionKey(paper);
+                    return (
+                      <PaperCard
+                        key={key}
+                        paper={paper}
+                        paperIndex={originalIndex}
+                        highlighted={highlightedPaperIndex === originalIndex}
+                        selected={selectedKeys.has(key)}
+                        savingToProject={savingKey === key}
+                        onToggleSelect={() => toggleSelectPaper(paper)}
+                        onSaveToProject={() => void handleSavePapersToProject([paper], key)}
+                      />
+                    );
+                  })}
                 </div>
               )}
 
@@ -934,6 +1141,59 @@ export function DiscoverPage() {
                 </div>
               )}
             </section>
+          )}
+          {selectedPapers.length > 0 && (
+            <aside
+              aria-label="多选论文工作流操作栏"
+              className="sticky bottom-4 z-30 mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary bg-background px-4 py-3 shadow-elevated"
+            >
+              <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                <span className="rounded-full bg-primary-subtle px-2.5 py-1 font-semibold text-primary">
+                  已选 {selectedPapers.length} 篇论文
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedPapersMap({})}
+                  className="text-muted hover:text-text"
+                >
+                  清空选择
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                {userProjects.length > 0 && (
+                  <select
+                    aria-label="选择目标研究项目"
+                    value={resolvedProjectId}
+                    onChange={(e) => setTargetProjectId(e.target.value)}
+                    className="rounded-md border border-border-variant bg-surface px-2.5 py-1.5 text-xs text-text"
+                  >
+                    {userProjects.map((project) => (
+                      <option key={project.id} value={project.id}>
+                        项目：{project.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <button
+                  type="button"
+                  disabled={batchSaving || userProjects.length === 0}
+                  onClick={() => void handleSavePapersToProject(selectedPapers)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-border-variant bg-surface px-3 py-1.5 font-medium text-text hover:border-primary disabled:opacity-50"
+                >
+                  <FolderPlus size={13} />
+                  {batchSaving ? "入库中…" : "收藏到项目知识库"}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleStartCompareChat}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 font-medium text-background"
+                >
+                  <MessageSquarePlus size={13} />
+                  {selectedPapers.length >= 2 ? "发起对比对话" : "带入新对话研读"}
+                </button>
+              </div>
+            </aside>
           )}
         </div>
       </main>

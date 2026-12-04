@@ -134,12 +134,17 @@ pub fn europepmc_api_url() -> String {
         .to_string()
 }
 
+/// Optional custom DBLP search API base URL (`DBLP_API_URL`).
+pub fn dblp_api_url_override() -> Option<String> {
+    std::env::var("DBLP_API_URL")
+        .ok()
+        .map(|v| v.trim().trim_end_matches('/').to_string())
+        .filter(|v| !v.is_empty())
+}
+
 /// Base URL for DBLP search API. Override with `DBLP_API_URL`.
 pub fn dblp_api_url() -> String {
-    std::env::var("DBLP_API_URL")
-        .unwrap_or_else(|_| "https://dblp.org".to_string())
-        .trim_end_matches('/')
-        .to_string()
+    dblp_api_url_override().unwrap_or_else(|| "https://dblp.org".to_string())
 }
 
 /// Base URL for Crossref REST API. Override with `CROSSREF_API_URL`.
@@ -150,13 +155,15 @@ pub fn crossref_api_url() -> String {
         .to_string()
 }
 
-/// Optional `mailto` sent to Crossref polite pool (`CROSSREF_MAILTO`, falling back to `OPENALEX_MAILTO`).
+/// Contact `mailto` sent to Crossref polite pool (`CROSSREF_MAILTO`, falling
+/// back to `OPENALEX_MAILTO`, `NCBI_EMAIL`, or a default `orx` contact address).
 pub fn crossref_mailto() -> Option<String> {
     std::env::var("CROSSREF_MAILTO")
         .ok()
         .filter(|v| !v.trim().is_empty())
         .map(|v| v.trim().to_string())
         .or_else(openalex_mailto)
+        .or_else(|| Some(ncbi_email()))
 }
 
 /// Base URL for CORE v3 API. Override with `CORE_API_URL`.
@@ -401,11 +408,18 @@ pub fn set_compute_default(backend: Option<String>, flavor: Option<String>) -> R
     Ok(())
 }
 
-/// Literature sources the user disabled in Settings (their `LitSource::as_str()`
-/// names). Lives in the telemetry-owned `settings.json`; enforced by discovery,
-/// `orx discover`, and `orx paper`. Empty = all enabled.
+/// Literature sources disabled in Settings (`settings.json`) or via
+/// `ORX_DISABLED_LIT_SOURCES` (comma-separated `LitSource::as_str()` names).
 pub fn disabled_lit_sources() -> Vec<String> {
-    crate::telemetry::disabled_lit_sources()
+    let mut disabled = crate::telemetry::disabled_lit_sources();
+    if let Ok(raw) = std::env::var("ORX_DISABLED_LIT_SOURCES") {
+        for item in raw.split(',').map(|s| s.trim().to_ascii_lowercase()) {
+            if !item.is_empty() && !disabled.iter().any(|existing| existing == &item) {
+                disabled.push(item);
+            }
+        }
+    }
+    disabled
 }
 
 pub fn github_for_new_projects() -> bool {
