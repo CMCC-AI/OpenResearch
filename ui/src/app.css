@@ -545,11 +545,28 @@
   opacity: 1;
 }
 
+/* 所有 ReactFlow 画布控件与背景跟随应用主题，避免深色模式下出现默认白底缩放按钮。 */
+.react-flow {
+  --xy-background-color: transparent;
+  --xy-background-pattern-dots-color: var(--dots-strong);
+  --xy-controls-button-background-color: var(--base);
+  --xy-controls-button-background-color-hover: var(--surface);
+  --xy-controls-button-color: var(--text);
+  --xy-controls-button-color-hover: var(--text);
+  --xy-controls-button-border-color: var(--border);
+  --xy-controls-box-shadow: var(--shadow-control-subtle);
+  --xy-edge-label-background-color: var(--base);
+  --xy-edge-label-color: var(--text);
+  --xy-minimap-background-color: var(--base);
+  --xy-node-background-color: var(--base);
+  --xy-node-color: var(--text);
+}
+
 /* 缩放控件跟随主题：ReactFlow 默认白底控件在深色画布上突兀。 */
 .workflow-canvas .react-flow__controls-button {
   border: 0;
   border-bottom: 1px solid var(--border);
-  background: var(--background);
+  background: var(--base);
   color: var(--text);
 }
 

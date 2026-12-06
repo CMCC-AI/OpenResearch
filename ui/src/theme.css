@@ -577,8 +577,8 @@
 :root[data-theme="dark"] .capabilities-subtitle { color: var(--subtext); }
 :root[data-theme="dark"] .capabilities-card { background: var(--surface-bright); }
 :root[data-theme="dark"] .capabilities-flow-strip { display: none; }
-:root[data-theme="dark"] .capabilities-chevron { filter: brightness(0.9); }
-:root[data-theme="dark"] .capabilities-arrow { filter: invert(1); }
+:root[data-theme="dark"] .capabilities-chevron { filter: invert(0.88) hue-rotate(180deg); }
+:root[data-theme="dark"] .capabilities-arrow { filter: brightness(1.45); }
 :root[data-theme="dark"] .capabilities-chip { background: color-mix(in srgb, var(--text) 4%, transparent); color: var(--text); }
 :root[data-theme="dark"] .capabilities-chip:hover {
   background:
@@ -650,6 +650,7 @@
   font-size: 12px;
 }
 :root[data-theme="dark"] .research-home-composer .composer-box { border-color: var(--border-variant); background: var(--base); }
+:root[data-theme="dark"] .research-home-project-picker > div > button { background: var(--surface); }
 @media (max-width: 640px) {
   .research-home-composer .composer-actions { flex-wrap: wrap; }
   .research-home-project-picker > div { max-width: 120px; }
@@ -1138,7 +1139,7 @@
   border-radius: 1rem;
   background:
     radial-gradient(120% 120% at 50% 0%, color-mix(in srgb, var(--workbench-blue) 7%, transparent), transparent 60%),
-    var(--background);
+    var(--base);
 }
 .wf-empty-art {
   width: 15rem;
@@ -1188,7 +1189,7 @@
 
 /* Workflow editor: palette toolbox and canvas node polish. */
 .wf-palette {
-  background: linear-gradient(180deg, var(--background), color-mix(in srgb, var(--workbench-blue) 3%, var(--background)));
+  background: linear-gradient(180deg, var(--base), color-mix(in srgb, var(--workbench-blue) 3%, var(--base)));
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--muted) 28%, transparent) transparent;
 }
@@ -1383,7 +1384,7 @@
   background: color-mix(in srgb, var(--workbench-blue) 12%, transparent);
 }
 .agent-filter { position: relative; display: block; }
-.agent-filter input { border-radius: 999px; border-color: var(--border-variant); background: var(--background); }
+.agent-filter input { border-radius: 999px; border-color: var(--border-variant); background: var(--base); }
 .agent-filter input:focus { border-color: var(--workbench-blue); }
 @media (prefers-reduced-motion: reduce) {
   .agent-toggle-check { transition: none; }

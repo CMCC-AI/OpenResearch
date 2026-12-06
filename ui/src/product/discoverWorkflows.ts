@@ -33,6 +33,42 @@ export function paperSelectionKey(paper: Pick<LiteratureHit, "source" | "id">): 
   return `${paper.source}:${paper.id}`;
 }
 
+export function pickDiverseSources(papers: LiteratureHit[], limit = 4): LiteratureHit[] {
+  const deduped: LiteratureHit[] = [];
+  const seenKeys = new Set<string>();
+  for (const paper of papers) {
+    const key = paperSelectionKey(paper);
+    if (!seenKeys.has(key)) {
+      seenKeys.add(key);
+      deduped.push(paper);
+    }
+  }
+
+  const picked: LiteratureHit[] = [];
+  const pickedKeys = new Set<string>();
+  const seenSources = new Set<string>();
+
+  for (const paper of deduped) {
+    if (picked.length >= limit) break;
+    if (!seenSources.has(paper.source)) {
+      seenSources.add(paper.source);
+      picked.push(paper);
+      pickedKeys.add(paperSelectionKey(paper));
+    }
+  }
+
+  for (const paper of deduped) {
+    if (picked.length >= limit) break;
+    const key = paperSelectionKey(paper);
+    if (!pickedKeys.has(key)) {
+      picked.push(paper);
+      pickedKeys.add(key);
+    }
+  }
+
+  return picked;
+}
+
 export function buildComparePrompt(papers: LiteratureHit[], query?: string): string {
   const header = query?.trim()
     ? `请围绕研究主题「${query.trim()}」，对以下 ${papers.length} 篇选定论文进行横向对比与综合研判：`

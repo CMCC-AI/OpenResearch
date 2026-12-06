@@ -12,6 +12,7 @@ import {
   formatGbt7714,
   paperSelectionKey,
   paperToMarkdownContent,
+  pickDiverseSources,
 } from "../src/product/discoverWorkflows.ts";
 const samplePaperA = {
   source: "alphaxiv",
@@ -95,4 +96,17 @@ test("classifyPaperType, detectTopVenueBadge, citation formats, disambiguation, 
     { source: "europepmc", id: "2", title: "Bio harness", abstract: "protein cell therapy" },
   ]);
   assert.ok(disambig.length >= 2);
+
+  const diverse = pickDiverseSources(
+    [
+      samplePaperA,
+      { ...samplePaperA, id: "2606.09499", title: "Another arXiv" },
+      samplePaperB,
+      { source: "openalex", id: "W123", title: "OpenAlex Paper", abstract: "" },
+      { source: "semanticscholar", id: "S456", title: "S2 Paper", abstract: "" },
+    ],
+    4,
+  );
+  assert.equal(diverse.length, 4);
+  assert.equal(new Set(diverse.map((p) => p.source)).size, 4);
 });

@@ -24,6 +24,7 @@ import {
   DISCIPLINE_RADAR_PRESETS,
   deriveProjectRadarQuery,
   paperSelectionKey,
+  pickDiverseSources,
 } from "../product/discoverWorkflows";
 import { LIT_SOURCE_NAME, LitSourceLogo, paperUrl } from "./LitSourceLogo";
 import { MathText } from "./MathText";
@@ -163,24 +164,11 @@ export function DiscoverEmptyRadar({
   const projectRadarQuery = useQuery({
     queryKey: ["discover-project-radar", radarQuery],
     queryFn: async ({ signal }) => {
-      const hf = await discoverPapers(radarQuery, "huggingface", signal, {
-        scope: "ai",
-        limit: 4,
-      }).catch(() => ({ papers: [] as LiteratureHit[] }));
-      if (hf.papers.length >= 2) return hf.papers.slice(0, 4);
-      const ax = await discoverPapers(radarQuery, "alphaxiv", signal, {
+      const res = await discoverPapers(radarQuery, "all", signal, {
         scope: "all",
-        limit: 4,
-      }).catch(() => ({ papers: [] as LiteratureHit[] }));
-      const seen = new Set<string>();
-      return [...hf.papers, ...ax.papers]
-        .filter((p) => {
-          const key = paperSelectionKey(p);
-          if (seen.has(key)) return false;
-          seen.add(key);
-          return true;
-        })
-        .slice(0, 4);
+        limit: 3,
+      });
+      return pickDiverseSources(res.papers, 4);
     },
     staleTime: 5 * 60_000,
     retry: false,
@@ -189,11 +177,11 @@ export function DiscoverEmptyRadar({
   const disciplineRadarQuery = useQuery({
     queryKey: ["discover-discipline-radar", activePreset.id],
     queryFn: async ({ signal }) => {
-      const res = await discoverPapers(activePreset.query, "alphaxiv", signal, {
+      const res = await discoverPapers(activePreset.query, "all", signal, {
         scope: activePreset.scope,
-        limit: 4,
+        limit: 3,
       });
-      return res.papers.slice(0, 4);
+      return pickDiverseSources(res.papers, 4);
     },
     staleTime: 5 * 60_000,
     retry: false,
