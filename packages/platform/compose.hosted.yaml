@@ -10,7 +10,7 @@ services:
       opencode-admin: { condition: service_started }
   opencode-admin:
     image: ${MANAGED_EXECUTOR_IMAGE:-openresearch-managed-executor:hosted}
-    command: [opencode, serve, --pure, --hostname, 0.0.0.0, --port, "4970"]
+    command: [opencode, serve, --hostname, 0.0.0.0, --port, "4970"]
     environment:
       HOME: /tmp/opencode-admin
       XDG_CONFIG_HOME: /run/orx-config
