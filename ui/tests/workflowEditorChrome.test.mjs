@@ -39,6 +39,7 @@ function harness({ projectId, sessionId = null, nameSlot = null, savedDraft = nu
       const key = options.queryKey.join(":");
       if (key.startsWith("workflowAgents")) return query(agents);
       if (key.startsWith("workflowDraft")) return query(savedDraft);
+      if (key.startsWith("scientificOperatorsCatalog")) return query({ runtime: { baseUrl: "" }, domains: [], operators: [] });
       return query();
     } };
     if (name === "../queries/client") return { workspaceKey: (...parts) => parts, queryClient: { invalidateQueries() {} } };
@@ -56,6 +57,11 @@ function harness({ projectId, sessionId = null, nameSlot = null, savedDraft = nu
     if (name === "./WorkflowCanvas") return { WorkflowCanvas: "WorkflowCanvas" };
     if (name === "./WorkflowIssueDialog") return { WorkflowIssueDialog: "WorkflowIssueDialog" };
     if (name === "./WorkflowLibrary") return { WorkflowLibrary: "WorkflowLibrary" };
+    if (name === "./ScientificOperatorLibrary") return { ScientificOperatorLibrary: "ScientificOperatorLibrary" };
+    if (name === "./scientificOperators") return {
+      listScientificOperators: async () => ({ runtime: { baseUrl: "" }, domains: [], operators: [] }),
+      resolveOperatorBaseUrl: () => "/scientific-operators",
+    };
     if (name === "./nameSlot") return { WorkflowNameSlot: {} };
     if (name === "./autosave") return { createAutosave: () => ({
       schedule: () => calls.push(["schedule"]),
@@ -279,7 +285,7 @@ test("the AI prompt sits before the resource tabs and only on the canvas page", 
   // 切到资源标签页后入口不占位，页头只剩返回、画布和资源标签页。
   render().find(node => node.type === "Button" && JSON.stringify(node.props.children).includes("Agents")).props.onClick();
   assert.equal(promptOf(render), undefined);
-  assert.deepEqual(headerLabels(render), ["返回工作流库", "工作流", "Agents", "Skills", "MCP"]);
+  assert.deepEqual(headerLabels(render), ["返回工作流库", "工作流", "Agents", "Skills", "MCP", "科学工具算子库"]);
 });
 
 // ---- Agents 标签沿用专家团图标；打开已保存流程时的迁移 ----

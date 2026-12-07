@@ -433,6 +433,14 @@ fn research_cli_exports_only_the_confirmed_zip_and_denies_non_lead_sessions() {
         [study.to_string()],
     )
     .unwrap();
+    let denied = sandbox
+        .command()
+        .env("ORX_CHAT_SESSION_ID", "reader")
+        .args(["research", "export"])
+        .output()
+        .unwrap();
+    assert!(!denied.status.success());
+    assert!(denied.stdout.is_empty());
     let package = sandbox
         .command()
         .env("ORX_CHAT_SESSION_ID", "reader")
@@ -444,15 +452,6 @@ fn research_cli_exports_only_the_confirmed_zip_and_denies_non_lead_sessions() {
         "{}",
         String::from_utf8_lossy(&package.stderr)
     );
-    let denied = sandbox
-        .command()
-        .env("ORX_CHAT_SESSION_ID", "reader")
-        .args(["research", "export"])
-        .output()
-        .unwrap();
-    assert!(!denied.status.success());
-    assert!(denied.stdout.is_empty());
-    db.execute("UPDATE research_studies SET document=json_set(document,'$.decisions[#-1].status','approved','$.decisions[#-1].approver','isolated-test-user') WHERE id='export-study'",[]).unwrap();
     let export = sandbox
         .command()
         .env("ORX_CHAT_SESSION_ID", "reader")

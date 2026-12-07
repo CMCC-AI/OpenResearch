@@ -724,9 +724,9 @@ static MODEL_TIERS: std::sync::OnceLock<std::sync::Mutex<HarnessTiers>> =
     std::sync::OnceLock::new();
 
 /// 最近一次完整引擎探测记下的「引擎 → 有序模型列表 (id, image_input)」。
-static MODEL_IMAGE_CAPS: std::sync::OnceLock<
-    std::sync::Mutex<HashMap<String, Vec<(String, Option<bool>)>>>,
-> = std::sync::OnceLock::new();
+type HarnessImageCaps = HashMap<String, Vec<(String, Option<bool>)>>;
+static MODEL_IMAGE_CAPS: std::sync::OnceLock<std::sync::Mutex<HarnessImageCaps>> =
+    std::sync::OnceLock::new();
 
 /// 一个模型的推理档位，由低到高，`default` 领头。
 type ReasoningTiers = Vec<String>;

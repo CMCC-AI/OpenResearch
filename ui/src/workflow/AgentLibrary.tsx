@@ -12,6 +12,7 @@ import { AgentCard, AgentDetail, AgentGroupTabs, AgentSearchField, AgentSections
 import { CapabilityTile } from "./CapabilityTile";
 import { agentDisplay, agentFilters, agentMatchesFilter, agentMatchesQuery, agentMatchesSource, type AgentSourceFilter } from "./agentDisplay";
 import { EmptyHint, FormSection } from "./formParts";
+import { buildAgentPromptSnippetForOperators, type ScientificOperator } from "./scientificOperators";
 import type { WorkflowAgent, WorkflowAgentInput, WorkflowLibrarySkill, McpServer } from "./model";
 
 const emptyAgent: WorkflowAgentInput = { name: "", description: "", prompt: "", icon: "", mcpServers: [], userSkills: [] };
@@ -122,15 +123,27 @@ function AgentIconPicker({ value, onChange }: { value: string; onChange: (icon: 
 }
 
 /** 表单字段本体：由右侧抽屉装载，标题与底部操作栏交给抽屉外壳；typed 非空时字段显示打字机进度（AI 草稿填表）。 */
-export function AgentForm({ form, typed, mcpServers, userSkills, onFormChange }: {
+export function AgentForm({ form, typed, mcpServers, userSkills, operators = [], operatorBaseUrl, onFormChange }: {
   form: WorkflowAgentInput;
   typed: { name: string; description: string; prompt: string } | null;
   mcpServers: McpServer[];
   userSkills: WorkflowLibrarySkill[];
+  operators?: ScientificOperator[];
+  operatorBaseUrl?: string;
   onFormChange: (next: WorkflowAgentInput) => void;
 }) {
   const fieldId = useId();
   const edit = (field: "name" | "description" | "prompt", value: string) => onFormChange({ ...form, [field]: value });
+  function insertOperator(op: ScientificOperator) {
+    const snippet = buildAgentPromptSnippetForOperators([op], operatorBaseUrl);
+    const current = (typed ? typed.prompt : form.prompt).trim();
+    if (current.includes(op.scriptPath)) {
+      showAlert(`提示词中已包含算子「${op.name}」的调用说明`, "info");
+      return;
+    }
+    edit("prompt", current ? `${current}\n\n${snippet}` : snippet);
+    showAlert(`已将算子「${op.name}」调用规范写入角色提示词`, "success");
+  }
   const nameValue = typed ? typed.name : form.name;
   const descriptionValue = typed ? typed.description : form.description;
   const promptValue = typed ? typed.prompt : form.prompt;
@@ -202,13 +215,20 @@ export function AgentForm({ form, typed, mcpServers, userSkills, onFormChange }:
                 </div>}
             </>}
         </FormSection>
+        {operators.length > 0 && <FormSection title="挂载科学工具算子" hint="点击算子即可把对应的拉取与运行规范插入角色提示词">
+          <div className="flex flex-wrap gap-1.5">
+            {operators.map((op) => (
+              <Button key={op.id} size="small" variant="ghost" onClick={() => insertOperator(op)}>+ {op.name}</Button>
+            ))}
+          </div>
+        </FormSection>}
       </div>
   </div>;
 }
 
 /** 右侧抽屉外壳：Agents 列表留在左侧照常可看，新建/编辑与 AI 生成过程都在这块面板里完成，
  * 不再把整个内容区换成一张表单页。 */
-export function AgentFormDrawer({ selected, form, typed, busy, drafting, draftStage, draftStartedAt, now, mcpServers, userSkills, onFormChange, onClose, onSave, onDelete }: {
+export function AgentFormDrawer({ selected, form, typed, busy, drafting, draftStage, draftStartedAt, now, mcpServers, userSkills, operators = [], operatorBaseUrl, onFormChange, onClose, onSave, onDelete }: {
   selected: WorkflowAgent | null;
   form: WorkflowAgentInput;
   typed: { name: string; description: string; prompt: string } | null;
@@ -219,6 +239,8 @@ export function AgentFormDrawer({ selected, form, typed, busy, drafting, draftSt
   now: number;
   mcpServers: McpServer[];
   userSkills: WorkflowLibrarySkill[];
+  operators?: ScientificOperator[];
+  operatorBaseUrl?: string;
   onFormChange: (next: WorkflowAgentInput) => void;
   onClose: () => void;
   onSave: () => void;
@@ -252,7 +274,7 @@ export function AgentFormDrawer({ selected, form, typed, busy, drafting, draftSt
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
         {drafting
           ? <AgentDraftProgress stage={draftStage} startedAt={draftStartedAt} now={now} />
-          : <AgentForm form={form} typed={typed} mcpServers={mcpServers} userSkills={userSkills} onFormChange={onFormChange} />}
+          : <AgentForm form={form} typed={typed} mcpServers={mcpServers} userSkills={userSkills} operators={operators} operatorBaseUrl={operatorBaseUrl} onFormChange={onFormChange} />}
       </div>
       {!drafting && <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border px-5 py-3">
         <div>{selected && !selected.builtIn && <Button variant="danger" disabled={busy} onClick={onDelete}><Trash2 size={14} />删除</Button>}</div>
@@ -272,7 +294,17 @@ export function AgentFormDrawer({ selected, form, typed, busy, drafting, draftSt
  * 内置专家点开看说明弹窗，自定义 Agent 点开从右侧抽屉里编辑；新建与「AI 帮我建」
  * 也都在抽屉里完成，卡片列表始终留在左侧，不另开一张表单页。
  * initialFormOpen 供深链接直接展开新建抽屉。 */
-export function AgentLibrary({ agents, mcpServers = [], userSkills = [], initialFormOpen = false, onChanged }: { agents: WorkflowAgent[]; mcpServers?: McpServer[]; userSkills?: WorkflowLibrarySkill[]; initialFormOpen?: boolean; onChanged: () => Promise<unknown> }) {
+export function AgentLibrary({ agents, mcpServers = [], userSkills = [], operators = [], operatorBaseUrl, pendingOperatorDraft = null, onConsumePendingOperatorDraft, initialFormOpen = false, onChanged }: {
+  agents: WorkflowAgent[];
+  mcpServers?: McpServer[];
+  userSkills?: WorkflowLibrarySkill[];
+  operators?: ScientificOperator[];
+  operatorBaseUrl?: string;
+  pendingOperatorDraft?: { intent: string; operatorIds: string[] } | null;
+  onConsumePendingOperatorDraft?: () => void;
+  initialFormOpen?: boolean;
+  onChanged: () => Promise<unknown>;
+}) {
   // 抽屉是否展开；卡片网格一直渲染，抽屉只是叠在内容区右侧。
   const [formOpen, setFormOpen] = useState(initialFormOpen);
   // 表单正在编辑的自定义专家；为空表示新建。
@@ -290,6 +322,7 @@ export function AgentLibrary({ agents, mcpServers = [], userSkills = [], initial
   const [draft, setDraft] = useState<WorkflowAgentInput | null>(null);
   const [draftOpen, setDraftOpen] = useState(false);
   const [draftIntent, setDraftIntent] = useState("");
+  const [draftOperatorIds, setDraftOperatorIds] = useState<string[]>([]);
   const [draftBusy, setDraftBusy] = useState(false);
   // 生成过程的过程视图：requestId 匹配本页请求，stage 推进清单，startedAt 用于撰写计时。
   const [draftRequestId, setDraftRequestId] = useState<string | null>(null);
@@ -302,6 +335,14 @@ export function AgentLibrary({ agents, mcpServers = [], userSkills = [], initial
   useEffect(() => {
     setForm(draft ?? (selected ? { name: selected.name, description: selected.description, prompt: selected.prompt ?? "", icon: selected.icon ?? "", mcpServers: selected.mcpServers ?? [], userSkills: selected.userSkills ?? [] } : emptyAgent));
   }, [selectedId, draft]);
+
+  useEffect(() => {
+    if (!pendingOperatorDraft) return;
+    setDraftIntent(pendingOperatorDraft.intent);
+    setDraftOperatorIds(pendingOperatorDraft.operatorIds);
+    setDraftOpen(true);
+    onConsumePendingOperatorDraft?.();
+  }, [pendingOperatorDraft]);
 
   // 只推进本页发起的生成；SSE 断线时清单停在当前阶段，请求返回仍会正常收尾。
   useEffect(() => {
@@ -370,8 +411,12 @@ export function AgentLibrary({ agents, mcpServers = [], userSkills = [], initial
   }
 
   async function generateDraft() {
-    const intent = draftIntent.trim();
-    if (!intent || draftBusy) return;
+    const rawIntent = draftIntent.trim();
+    if (!rawIntent || draftBusy) return;
+    const pickedOps = operators.filter((op) => draftOperatorIds.includes(op.id) && !rawIntent.includes(op.scriptPath));
+    const intent = pickedOps.length > 0
+      ? `${rawIntent}\n\n${buildAgentPromptSnippetForOperators(pickedOps, operatorBaseUrl)}`
+      : rawIntent;
     // 生成过程也放进抽屉：收起一句话输入的小弹层，进度清单在抽屉里推进。
     const wasOpen = formOpen;
     // 服务器托管的 HTTP 部署没有 crypto.randomUUID，沿用对话轮次那套带兜底的生成器。
@@ -387,6 +432,7 @@ export function AgentLibrary({ agents, mcpServers = [], userSkills = [], initial
       const agent = await generateWorkflowAgentDraft({ intent, locale, requestId });
       setDraft(agent);
       setDraftIntent("");
+      setDraftOperatorIds([]);
       setTyping({ target: agent, shown: 0 });
     } catch (error) {
       // 生成失败时不要把用户卡在空白抽屉里：原本在列表就退回列表，原本在表单就回到表单。
@@ -449,10 +495,25 @@ export function AgentLibrary({ agents, mcpServers = [], userSkills = [], initial
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           <div className="relative" onKeyDown={(event) => { if (event.key === "Escape" && draftOpen) { event.stopPropagation(); setDraftOpen(false); } }}>
             <Button variant="ghost" className="rounded-full" aria-expanded={draftOpen} aria-haspopup="dialog" onClick={() => setDraftOpen((value) => !value)}><Sparkles size={15} />AI 帮我建</Button>
-            {draftOpen && <div role="dialog" aria-label="AI 建专家" className="absolute top-full end-0 z-50 mt-2 flex w-80 flex-col gap-2 rounded-md border border-border bg-background p-3 shadow-dropdown">
+            {draftOpen && <div role="dialog" aria-label="AI 建专家" className="absolute top-full end-0 z-50 mt-2 flex w-96 max-w-[90vw] flex-col gap-2 rounded-md border border-border bg-background p-3 shadow-dropdown">
               <strong className="text-sm font-normal">用一句话描述这个专家</strong>
-              <p className="m-0 text-xs text-subtext">比如：帮我建一个专门做文献计量分析的专家。生成后会填进表单，确认或修改后再保存。</p>
-              <textarea className="min-h-20 resize-y rounded-md border border-border bg-background p-2.5 text-sm text-text outline-none focus:border-text" value={draftIntent} placeholder="这个专家要负责什么？" onChange={(event) => setDraftIntent(event.target.value)} />
+              <p className="m-0 text-xs text-subtext">比如：帮我建一个专门做质谱寻峰与代谢组学分析的专家。可勾选下方科学工具算子，AI 润色时会自动绑定真实调用脚本。</p>
+              <textarea className="min-h-24 resize-y rounded-md border border-border bg-background p-2.5 text-sm text-text outline-none focus:border-text" value={draftIntent} placeholder="这个专家要负责什么？" onChange={(event) => setDraftIntent(event.target.value)} />
+              {operators.length > 0 && <div className="flex flex-col gap-1">
+                <span className="text-xs text-subtext">关联科学工具算子（已选 {draftOperatorIds.length} 个）</span>
+                <div className="flex max-h-32 flex-col gap-1 overflow-y-auto rounded border border-border p-1.5">
+                  {operators.map((op) => (
+                    <label key={op.id} className="flex cursor-pointer items-center gap-2 text-xs text-text">
+                      <input
+                        type="checkbox"
+                        checked={draftOperatorIds.includes(op.id)}
+                        onChange={(event) => setDraftOperatorIds((prev) => event.target.checked ? [...prev, op.id] : prev.filter((id) => id !== op.id))}
+                      />
+                      <span className="truncate">{op.name}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>}
               <div className="flex items-center justify-between gap-2">
                 <Button size="small" variant="ghost" onClick={() => setDraftOpen(false)}>关闭</Button>
                 <Button size="small" variant="primary" disabled={!draftIntent.trim() || draftBusy} onClick={() => void generateDraft()}>
@@ -502,6 +563,8 @@ export function AgentLibrary({ agents, mcpServers = [], userSkills = [], initial
       now={nowTick}
       mcpServers={mcpServers}
       userSkills={userSkills}
+      operators={operators}
+      operatorBaseUrl={operatorBaseUrl}
       onFormChange={(next) => { setTyping(null); setForm(next); }}
       onClose={requestClose}
       onSave={() => void save()}

@@ -1,0 +1,281 @@
+{
+  "version": "1.0.0",
+  "updatedAt": "2026-12-04",
+  "runtime": {
+    "runner": "uv run",
+    "fallbackRunner": "python3",
+    "baseUrl": "",
+    "hostDir": "ui/public/scientific-operators",
+    "notes": "所有算子均为 PEP 723 单文件脚本，无需预装全局环境。执行器可通过 curl 拉取脚本到本地工作区后使用 uv run（或 python3）直接运行，并固定产出 manifest.json。"
+  },
+  "domains": [
+    {
+      "id": "bio_med",
+      "name": "生物信息与医学",
+      "shortName": "生信与医学",
+      "description": "临床统计三线表、智能参数/非参数组间差异检验、生存分析及转录组/蛋白组差异表达与可视化"
+    },
+    {
+      "id": "chem_ms",
+      "name": "化学与质谱数据解析",
+      "shortName": "化学与质谱",
+      "description": "质谱原始格式 TIC/EIC 提取、基线校正与寻峰积分、精确质量数分子式推算、小分子描述符与 QSAR 建模"
+    },
+    {
+      "id": "image_ml",
+      "name": "数字图像处理（机器学习/深度学习）",
+      "shortName": "数字图像处理",
+      "description": "科学图像预处理与质检、阈值/分水岭分割与形态学定量、传统纹理特征 ML 分类及深度学习视觉特征/迁移学习脚手架"
+    }
+  ],
+  "operators": [
+    {
+      "id": "bio_smart_group_test",
+      "name": "智能组间差异统计检验",
+      "domain": "bio_med",
+      "scriptPath": "scripts/bio_med/smart_group_test.py",
+      "version": "1.0.0",
+      "compute": "cpu_light",
+      "summary": "自动先做 Shapiro-Wilk 正态性与 Levene 方差齐性检验，自动路由 t-test / Welch / Mann-Whitney U / ANOVA / Kruskal-Wallis，输出 p 值、效应量及出版级箱线图。",
+      "inputs": ["CSV/TSV 表格（含分组列与数值列）"],
+      "outputs": ["manifest.json", "stats_summary.csv", "group_compare.png", "group_compare.svg"],
+      "dependencies": ["pandas", "scipy", "pingouin", "seaborn", "matplotlib"],
+      "tags": ["统计学", "正态性检验", "t检验", "ANOVA", "非参数检验", "箱线图"],
+      "parameters": [
+        { "flag": "--input", "required": true, "description": "输入 CSV/TSV 数据路径" },
+        { "flag": "--group-col", "required": true, "description": "分组列名" },
+        { "flag": "--value-col", "required": true, "description": "待比较的数值列名" },
+        { "flag": "--out-dir", "required": true, "description": "结果产物输出目录" }
+      ],
+      "cliExample": "uv run smart_group_test.py --input data.csv --group-col group --value-col expression --out-dir outputs/group_test"
+    },
+    {
+      "id": "bio_clinical_table1",
+      "name": "临床基线特征三线表（Table 1）",
+      "domain": "bio_med",
+      "scriptPath": "scripts/bio_med/clinical_table1.py",
+      "version": "1.0.0",
+      "compute": "cpu_light",
+      "summary": "按分组自动统计连续变量（均值±SD / 中位数IQR）与分类变量（频数与百分比），自动执行组间检验并输出论文可用的 Markdown 三线表与 CSV。",
+      "inputs": ["临床队列 CSV/TSV 表格"],
+      "outputs": ["manifest.json", "table1.csv", "table1.md"],
+      "dependencies": ["pandas", "numpy", "scipy"],
+      "tags": ["临床医学", "三线表", "Table 1", "基线特征", "卡方检验"],
+      "parameters": [
+        { "flag": "--input", "required": true, "description": "输入临床数据 CSV 路径" },
+        { "flag": "--group-col", "required": true, "description": "分组列名（如 treatment / cohort）" },
+        { "flag": "--continuous", "required": false, "description": "逗号分隔的连续变量列名（留空则自动推断）" },
+        { "flag": "--categorical", "required": false, "description": "逗号分隔的分类变量列名（留空则自动推断）" },
+        { "flag": "--out-dir", "required": true, "description": "结果产物输出目录" }
+      ],
+      "cliExample": "uv run clinical_table1.py --input cohort.csv --group-col arm --out-dir outputs/table1"
+    },
+    {
+      "id": "bio_survival_analysis",
+      "name": "生存分析套件（KM / Cox）",
+      "domain": "bio_med",
+      "scriptPath": "scripts/bio_med/survival_analysis.py",
+      "version": "1.0.0",
+      "compute": "cpu_light",
+      "summary": "执行 Kaplan-Meier 生存曲线估计、多组 Log-rank 检验，以及可选协变量的 Cox 比例风险回归，输出风险比（HR、95% CI）和出版级生存曲线图。",
+      "inputs": ["含生存时间列、事件状态列（0/1）及分组列的 CSV"],
+      "outputs": ["manifest.json", "km_summary.csv", "cox_summary.csv", "km_curve.png", "km_curve.svg"],
+      "dependencies": ["pandas", "lifelines", "matplotlib"],
+      "tags": ["生存分析", "Kaplan-Meier", "Log-rank", "Cox回归", "临床预后"],
+      "parameters": [
+        { "flag": "--input", "required": true, "description": "输入生存数据 CSV 路径" },
+        { "flag": "--time-col", "required": true, "description": "随访时间列名" },
+        { "flag": "--event-col", "required": true, "description": "终点事件列名（1=事件发生，0=删失）" },
+        { "flag": "--group-col", "required": true, "description": "分组列名" },
+        { "flag": "--covariates", "required": false, "description": "逗号分隔的 Cox 回归协变量列名" },
+        { "flag": "--out-dir", "required": true, "description": "结果产物输出目录" }
+      ],
+      "cliExample": "uv run survival_analysis.py --input survival.csv --time-col os_months --event-col os_event --group-col risk_group --out-dir outputs/survival"
+    },
+    {
+      "id": "bio_diff_expression",
+      "name": "组学差异表达分析与火山图",
+      "domain": "bio_med",
+      "scriptPath": "scripts/bio_med/diff_expression_volcano.py",
+      "version": "1.0.0",
+      "compute": "cpu_light",
+      "summary": "针对转录组/蛋白组表达矩阵计算两组间 log2FC、Welch t-test/Mann-Whitney 检验与 BH-FDR 校正，自动生成出版级火山图（Volcano Plot）及 Top 差异基因热图。",
+      "inputs": ["表达矩阵 CSV（行为基因/蛋白，列为样本）", "样本分组元数据 CSV"],
+      "outputs": ["manifest.json", "deg_results.csv", "volcano.png", "volcano.svg", "top_heatmap.png"],
+      "dependencies": ["pandas", "numpy", "scipy", "statsmodels", "seaborn", "matplotlib"],
+      "tags": ["转录组", "蛋白组", "差异表达", "FDR", "火山图", "热图"],
+      "parameters": [
+        { "flag": "--matrix", "required": true, "description": "表达矩阵 CSV（第一列为基因/蛋白 ID）" },
+        { "flag": "--meta", "required": true, "description": "样本分组表 CSV（含 sample 与 group 列）" },
+        { "flag": "--case-group", "required": true, "description": "实验组名称" },
+        { "flag": "--control-group", "required": true, "description": "对照组名称" },
+        { "flag": "--fc-thresh", "required": false, "description": "显著 |log2FC| 阈值（默认 1.0）" },
+        { "flag": "--fdr-thresh", "required": false, "description": "显著 FDR 阈值（默认 0.05）" },
+        { "flag": "--out-dir", "required": true, "description": "结果产物输出目录" }
+      ],
+      "cliExample": "uv run diff_expression_volcano.py --matrix expr.csv --meta meta.csv --case-group tumor --control-group normal --out-dir outputs/deg"
+    },
+    {
+      "id": "chem_ms_tic_eic",
+      "name": "质谱 TIC / EIC 色谱图提取",
+      "domain": "chem_ms",
+      "scriptPath": "scripts/chem_ms/ms_tic_eic_extract.py",
+      "version": "1.0.0",
+      "compute": "cpu_light",
+      "summary": "解析开放质谱格式（.mzML / .mzXML）或长表 CSV，提取总离子流图（TIC）与指定 m/z 窗口的提取离子流图（EIC），导出色谱数据表与出版级图谱。",
+      "inputs": [".mzML / .mzXML 质谱文件或含 rt,mz,intensity 的 CSV"],
+      "outputs": ["manifest.json", "tic.csv", "eic.csv", "chromatogram.png", "chromatogram.svg"],
+      "dependencies": ["pyteomics", "lxml", "pandas", "numpy", "matplotlib"],
+      "tags": ["质谱", "mzML", "TIC", "EIC", "色谱提取"],
+      "parameters": [
+        { "flag": "--input", "required": true, "description": "输入 .mzML / .mzXML / .csv 文件路径" },
+        { "flag": "--target-mz", "required": false, "description": "可选：提取 EIC 的目标 m/z 数值" },
+        { "flag": "--ppm", "required": false, "description": "EIC 质量误差窗口（ppm，默认 20）" },
+        { "flag": "--out-dir", "required": true, "description": "结果产物输出目录" }
+      ],
+      "cliExample": "uv run ms_tic_eic_extract.py --input sample.mzML --target-mz 301.141 --ppm 20 --out-dir outputs/ms_eic"
+    },
+    {
+      "id": "chem_ms_peak_integrate",
+      "name": "色谱/质谱基线校正与寻峰积分",
+      "domain": "chem_ms",
+      "scriptPath": "scripts/chem_ms/ms_peak_detect_integrate.py",
+      "version": "1.0.0",
+      "compute": "cpu_light",
+      "summary": "对色谱图或一维光谱执行 Savitzky-Golay 平滑、非对称最小二乘（ALS）基线校正、自动寻峰、峰面积梯形积分与信噪比估算。",
+      "inputs": ["两列 CSV（如 rt/mz 与 intensity）"],
+      "outputs": ["manifest.json", "peaks.csv", "corrected_signal.csv", "peaks_plot.png", "peaks_plot.svg"],
+      "dependencies": ["pandas", "numpy", "scipy", "pybaselines", "matplotlib"],
+      "tags": ["基线校正", "寻峰", "峰面积积分", "Savitzky-Golay", "光谱/色谱"],
+      "parameters": [
+        { "flag": "--input", "required": true, "description": "输入色谱/光谱 CSV 文件" },
+        { "flag": "--x-col", "required": false, "description": "横坐标列名（默认 rt）" },
+        { "flag": "--y-col", "required": false, "description": "信号强度列名（默认 intensity）" },
+        { "flag": "--prominence", "required": false, "description": "寻峰相对突出度阈值（0-1，默认 0.05）" },
+        { "flag": "--out-dir", "required": true, "description": "结果产物输出目录" }
+      ],
+      "cliExample": "uv run ms_peak_detect_integrate.py --input tic.csv --x-col rt --y-col intensity --out-dir outputs/peaks"
+    },
+    {
+      "id": "chem_ms_formula_isotope",
+      "name": "精确质量数分子式推算与同位素模拟",
+      "domain": "chem_ms",
+      "scriptPath": "scripts/chem_ms/ms_formula_isotope.py",
+      "version": "1.0.0",
+      "compute": "cpu_light",
+      "summary": "根据实验测得精确质量数（m/z）、电离加合形式（[M+H]+、[M+Na]+、[M-H]- 等）与 ppm 容差推算候选分子式，并模拟主候选物的理论同位素峰分布。",
+      "inputs": ["目标精确质量数 m/z 与加合离子类型"],
+      "outputs": ["manifest.json", "candidate_formulas.csv", "isotope_pattern.png", "isotope_pattern.svg"],
+      "dependencies": ["molmass", "pandas", "matplotlib"],
+      "tags": ["精确质量", "分子式推算", "同位素分布", "高分辨质谱", "HRMS"],
+      "parameters": [
+        { "flag": "--mz", "required": true, "description": "实测精确质量数 m/z" },
+        { "flag": "--adduct", "required": false, "description": "加合离子类型（[M+H]+ / [M+Na]+ / [M-H]- / [M]，默认 [M+H]+）" },
+        { "flag": "--ppm", "required": false, "description": "质量误差窗口（ppm，默认 10）" },
+        { "flag": "--out-dir", "required": true, "description": "结果产物输出目录" }
+      ],
+      "cliExample": "uv run ms_formula_isotope.py --mz 195.0877 --adduct \"[M+H]+\" --ppm 10 --out-dir outputs/formula"
+    },
+    {
+      "id": "chem_mol_descriptors_qsar",
+      "name": "小分子描述符计算与 QSAR 基线建模",
+      "domain": "chem_ms",
+      "scriptPath": "scripts/chem_ms/chem_mol_descriptors_qsar.py",
+      "version": "1.0.0",
+      "compute": "cpu_light",
+      "summary": "批量解析 SMILES，计算分子量、LogP、TPSA、氢键供受体（Lipinski 五规则）与 Morgan 指纹；若提供活性目标列则自动运行 5 折交叉验证 Random Forest QSAR 基线模型。",
+      "inputs": ["含 smiles 列（及可选活性目标列）的 CSV"],
+      "outputs": ["manifest.json", "descriptors.csv", "qsar_metrics.json", "qsar_parity.png"],
+      "dependencies": ["rdkit", "pandas", "numpy", "scikit-learn", "matplotlib"],
+      "tags": ["RDKit", "SMILES", "分子描述符", "Lipinski", "QSAR", "指纹"],
+      "parameters": [
+        { "flag": "--input", "required": true, "description": "输入分子 CSV 路径" },
+        { "flag": "--smiles-col", "required": false, "description": "SMILES 列名（默认 smiles）" },
+        { "flag": "--target-col", "required": false, "description": "可选：活性/性质目标列名（提供时自动跑 QSAR 回归）" },
+        { "flag": "--out-dir", "required": true, "description": "结果产物输出目录" }
+      ],
+      "cliExample": "uv run chem_mol_descriptors_qsar.py --input molecules.csv --smiles-col smiles --target-col pIC50 --out-dir outputs/qsar"
+    },
+    {
+      "id": "img_preprocess_qc",
+      "name": "科学图像批量预处理与质量评估",
+      "domain": "image_ml",
+      "scriptPath": "scripts/image_ml/img_preprocess_qc.py",
+      "version": "1.0.0",
+      "compute": "cpu_light",
+      "summary": "对单张或整文件夹实验图像执行 CLAHE 对比度增强、双边/高斯去噪与亮度归一化，并批量计算清晰度（Laplacian 方差）、对比度与动态范围质检表。",
+      "inputs": ["单张图像文件或图像文件夹（PNG/JPG/TIF）"],
+      "outputs": ["manifest.json", "qc_metrics.csv", "processed/*.png", "comparison.png"],
+      "dependencies": ["opencv-python-headless", "scikit-image", "pandas", "numpy", "matplotlib"],
+      "tags": ["图像预处理", "CLAHE", "去噪", "图像质检", "OpenCV"],
+      "parameters": [
+        { "flag": "--input", "required": true, "description": "输入图像文件或目录路径" },
+        { "flag": "--denoise", "required": false, "description": "去噪方式：none / gaussian / bilateral（默认 bilateral）" },
+        { "flag": "--clahe", "required": false, "description": "是否启用 CLAHE 增强（true/false，默认 true）" },
+        { "flag": "--out-dir", "required": true, "description": "结果产物输出目录" }
+      ],
+      "cliExample": "uv run img_preprocess_qc.py --input raw_images/ --denoise bilateral --clahe true --out-dir outputs/img_qc"
+    },
+    {
+      "id": "img_seg_morphology",
+      "name": "阈值/分水岭分割与形态学定量",
+      "domain": "image_ml",
+      "scriptPath": "scripts/image_ml/img_seg_morphology.py",
+      "version": "1.0.0",
+      "compute": "cpu_light",
+      "summary": "使用 Otsu / 自适应阈值结合距离变换分水岭（Watershed）分割细胞、颗粒或显微目标，自动统计计数、面积、周长、等效直径、圆度与平均灰度，输出掩码叠加图。",
+      "inputs": ["单张显微/材料图像（PNG/JPG/TIF）"],
+      "outputs": ["manifest.json", "objects_morphology.csv", "segmentation_overlay.png", "area_hist.png"],
+      "dependencies": ["scikit-image", "opencv-python-headless", "scipy", "pandas", "numpy", "matplotlib"],
+      "tags": ["图像分割", "分水岭", "细胞计数", "颗粒统计", "形态学定量"],
+      "parameters": [
+        { "flag": "--input", "required": true, "description": "输入图像路径" },
+        { "flag": "--min-area", "required": false, "description": "最小有效目标像素面积（默认 30）" },
+        { "flag": "--invert", "required": false, "description": "目标暗于背景时设为 true（默认 false）" },
+        { "flag": "--out-dir", "required": true, "description": "结果产物输出目录" }
+      ],
+      "cliExample": "uv run img_seg_morphology.py --input cells.tif --min-area 50 --out-dir outputs/seg"
+    },
+    {
+      "id": "img_trad_ml_classify",
+      "name": "图像纹理特征提取与机器学习分类",
+      "domain": "image_ml",
+      "scriptPath": "scripts/image_ml/img_trad_ml_classify.py",
+      "version": "1.0.0",
+      "compute": "cpu_light",
+      "summary": "从按类别分文件夹存放的图像数据集中提取 GLCM 纹理、LBP 与灰度统计特征，执行分层交叉验证 Random Forest / SVM 分类，输出分类报告与混淆矩阵图。",
+      "inputs": ["按类别子目录组织的图像根目录（root/<class>/*.png）"],
+      "outputs": ["manifest.json", "features.csv", "classification_report.csv", "confusion_matrix.png"],
+      "dependencies": ["scikit-image", "scikit-learn", "opencv-python-headless", "pandas", "numpy", "matplotlib", "seaborn"],
+      "tags": ["图像分类", "GLCM", "LBP", "随机森林", "SVM", "混淆矩阵"],
+      "parameters": [
+        { "flag": "--data-dir", "required": true, "description": "按类别子目录组织的图像根目录" },
+        { "flag": "--model", "required": false, "description": "分类器：rf / svm（默认 rf）" },
+        { "flag": "--cv", "required": false, "description": "交叉验证折数（默认 5）" },
+        { "flag": "--out-dir", "required": true, "description": "结果产物输出目录" }
+      ],
+      "cliExample": "uv run img_trad_ml_classify.py --data-dir dataset/ --model rf --cv 5 --out-dir outputs/img_ml"
+    },
+    {
+      "id": "img_dl_vision_embed",
+      "name": "深度学习视觉特征提取与聚类/微调脚手架",
+      "domain": "image_ml",
+      "scriptPath": "scripts/image_ml/dl_vision_embed_finetune.py",
+      "version": "1.0.0",
+      "compute": "gpu_recommended",
+      "summary": "基于 timm 预训练视觉骨干（默认 resnet18 / mobilenetv3）批量提取图像深度学习 Embedding 并进行 PCA/UMAP 聚类可视化；支持自动检测 GPU 或切换轻量微调模式。",
+      "inputs": ["图像目录（无标签目录或按类别子目录组织）"],
+      "outputs": ["manifest.json", "embeddings.csv", "embedding_scatter.png"],
+      "dependencies": ["torch", "timm", "pillow", "scikit-learn", "pandas", "numpy", "matplotlib"],
+      "tags": ["深度学习", "timm", "视觉特征", "聚类", "迁移学习", "PyTorch"],
+      "parameters": [
+        { "flag": "--data-dir", "required": true, "description": "输入图像目录路径" },
+        { "flag": "--backbone", "required": false, "description": "timm 模型名称（默认 resnet18）" },
+        { "flag": "--mode", "required": false, "description": "运行模式：embed（特征提取聚类）/ finetune（轻量分类微调），默认 embed" },
+        { "flag": "--epochs", "required": false, "description": "微调轮数（仅 finetune 模式，默认 5）" },
+        { "flag": "--out-dir", "required": true, "description": "结果产物输出目录" }
+      ],
+      "cliExample": "uv run dl_vision_embed_finetune.py --data-dir images/ --backbone resnet18 --mode embed --out-dir outputs/dl_embed"
+    }
+  ]
+}

@@ -63,6 +63,7 @@ const mocks = {
   "./CapabilityTile": { CapabilityTile: (props) => React.createElement("i", { "data-tile": `${props.kind}:${props.size ?? "sm"}` }) },
   "./agentAvatar": { agentAvatarSrc, customAvatarPool: ["avatar-a", "avatar-b"], customAvatarSrc: (name) => `/research-experts/${name}.png` },
   "./agentDisplay": agentDisplay,
+  "./scientificOperators": { buildAgentPromptSnippetForOperators: () => "## snippet" },
 };
 function loadComponent(file) {
   const code = ts.transpileModule(readFileSync(new URL(file, import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;

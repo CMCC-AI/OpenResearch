@@ -71,7 +71,7 @@ export function WorkflowEdge({ id, sourceX, sourceY, targetX, targetY, sourcePos
       {/* 红色角标常显在中点上方，和悬停才出现的「+」错开；悬浮按行列出全部原因。 */}
       <div className="nodrag nopan absolute z-40 pointer-events-auto" style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY - 14}px)` }}>
         <span
-          className="flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-accent-red text-[10px] font-medium leading-none tabular-nums text-white"
+          className="flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-accent-red text-xs font-medium leading-none tabular-nums text-white"
           aria-label={`这条连线有 ${data.errors.count} 个问题`}
           title={data.errors.messages.join("\n")}
         >{data.errors.count}</span>

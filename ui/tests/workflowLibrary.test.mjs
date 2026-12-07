@@ -32,7 +32,15 @@ function harness({ choices = library, error = null } = {}) {
     if (name === "./CapabilityTile") return { CapabilityTile: "CapabilityTile" };
     if (name === "./WorkflowSearch") return searchBoxExports;
     if (name === "./model") return { searchWorkflows };
-    if (name === "@tanstack/react-query") return { useQuery: () => ({ data: choices, isPending: false, error, refetch() {} }) };
+    if (name === "@tanstack/react-query") return {
+      useQuery: (options) => (
+        options?.queryKey?.[0] === "scientificOperatorsCatalog"
+          ? { data: { operators: [] }, isPending: false, error: null, refetch() {} }
+          : { data: choices, isPending: false, error, refetch() {} }
+      ),
+    };
+    if (name === "./ScientificOperatorLibrary") return { ScientificOperatorLibrary: "ScientificOperatorLibrary" };
+    if (name === "./scientificOperators") return { listScientificOperators: async () => ({ runtime: { baseUrl: "" }, domains: [], operators: [] }) };
     if (name === "../queries/client") return { workspaceKey: (...parts) => parts.join(":"), queryClient: { invalidateQueries() {} } };
     if (name === "../components/ui") return { Button: "Button", IconButton: "IconButton", Spinner: "Spinner", showAlert: (...args) => calls.push(["alert", ...args]) };
     if (name === "../components/ConfirmDialog") return { ConfirmDialog: "ConfirmDialog" };

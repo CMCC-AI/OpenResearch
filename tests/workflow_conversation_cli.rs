@@ -69,13 +69,28 @@ fn saved_workflow_runs_in_existing_chat_without_spawning_or_approving() {
     assert_eq!(duplicate["deduplicated"], true);
     let study = parse(run(&["research", "status"], Some("chat")));
     assert_eq!(study["plans"][0]["workflowSource"]["name"], "证据综述方法");
+    let root_count = study["plans"][0]["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|task| task["dependsOn"].as_array().unwrap().is_empty())
+        .count() as u64;
+    assert!(root_count >= 1);
+    assert_eq!(first["dispatched"].as_u64(), Some(root_count));
     assert!(study["plans"][0]["tasks"]
         .as_array()
         .unwrap()
         .iter()
-        .all(|task| task["state"] == "pending" && task["sessionId"].is_null()));
+        .all(|task| {
+            if task["dependsOn"].as_array().unwrap().is_empty() {
+                task["state"] == "running" && task["sessionId"].is_string()
+            } else {
+                task["state"] == "pending" && task["sessionId"].is_null()
+            }
+        }));
     assert_eq!(study["decisions"][0]["gate"], "G1");
-    assert_eq!(study["decisions"][0]["status"], "pending");
+    assert_eq!(study["decisions"][0]["status"], "approved");
+    assert_eq!(study["decisions"][0]["approver"], "system-auto");
     let scope: Value =
         serde_json::from_str(study["decisions"][0]["scope"].as_str().unwrap()).unwrap();
     assert_eq!(scope["workflowSource"]["updatedAt"], 2);
@@ -95,6 +110,42 @@ fn saved_workflow_runs_in_existing_chat_without_spawning_or_approving() {
         )
         .unwrap();
     assert_eq!(messages, 1);
+    assert!(!run(
+        &[
+            "research",
+            "workflow",
+            "use",
+            "saved",
+            "--objective",
+            "Compare a new question",
+        ],
+        Some("chat"),
+    )
+    .status
+    .success());
+    db.execute(
+        "UPDATE chat_spawns SET state='done' WHERE parent_session_id='chat'",
+        [],
+    )
+    .unwrap();
+    let doc_raw: String = db
+        .query_row(
+            "SELECT document FROM research_studies WHERE id=?1",
+            params![first["studyId"].as_str().unwrap()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let mut doc_val: Value = serde_json::from_str(&doc_raw).unwrap();
+    for task in doc_val["plans"][0]["tasks"].as_array_mut().unwrap() {
+        if task["state"] == "running" {
+            task["state"] = "stopped".into();
+        }
+    }
+    db.execute(
+        "UPDATE research_studies SET document=?1 WHERE id=?2",
+        params![doc_val.to_string(), first["studyId"].as_str().unwrap()],
+    )
+    .unwrap();
     let updated = parse(run(
         &[
             "research",

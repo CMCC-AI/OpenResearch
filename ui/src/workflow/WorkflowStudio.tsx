@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Blocks, MessagesSquare, Plug, Trash2, Users, Workflow } from "lucide-react";
+import { ArrowLeft, Blocks, FlaskConical, MessagesSquare, Plug, Trash2, Users, Workflow } from "lucide-react";
 import { createWorkflow, deleteWorkflow, getWorkflow, listMcpServers, listWorkflowAgents, listWorkflowSkills, listWorkflows, saveWorkflow } from "../api";
 import { queryClient, workspaceKey } from "../queries/client";
 import { listProjectsQuery } from "../queries/projects";
@@ -12,6 +12,8 @@ import { AgentPicker } from "./AgentPicker";
 import { AiWorkflowPrompt } from "./AiWorkflowPrompt";
 import { SkillsLibrary } from "./SkillsLibrary";
 import { McpLibrary } from "./McpLibrary";
+import { ScientificOperatorLibrary } from "./ScientificOperatorLibrary";
+import { listScientificOperators, resolveOperatorBaseUrl, type ScientificOperator } from "./scientificOperators";
 import { WorkflowCanvas } from "./WorkflowCanvas";
 import { WorkflowIssueDialog } from "./WorkflowIssueDialog";
 import { WorkflowLibrary } from "./WorkflowLibrary";
@@ -53,26 +55,66 @@ export function WorkflowStudio({ projectId, sessionId = null, initialDraftId, on
 }) {
   // undefined=工作流库总览，null=新建，字符串=编辑库里这条；项目与全局共用同一个库。
   const [draftId, setDraftId] = useState<string | null | undefined>(initialDraftId ?? undefined);
+  const [initialEditorTab, setInitialEditorTab] = useState<"workflow" | "agents" | "operators">("workflow");
+  const [pendingOperatorDraft, setPendingOperatorDraft] = useState<{ intent: string; operatorIds: string[] } | null>(null);
   useEffect(() => {
     setDraftId(initialDraftId ?? undefined);
   }, [initialDraftId]);
-  if (draftId === undefined) return <WorkflowLibrary onEdit={(id) => setDraftId(id)} />;
-  return <WorkflowEditor key={draftId ?? "new"} projectId={projectId} sessionId={sessionId} draftId={draftId} onOpenSession={onOpenSession} onOpenChats={onOpenChats} onBack={() => { setDraftId(undefined); onBackToLibrary?.(); }} />;
+  if (draftId === undefined) {
+    return (
+      <WorkflowLibrary
+        onEdit={(id) => {
+          setInitialEditorTab("workflow");
+          setPendingOperatorDraft(null);
+          setDraftId(id);
+        }}
+        onCreateAgentFromOperators={(ops, intent) => {
+          setInitialEditorTab("agents");
+          setPendingOperatorDraft({ intent, operatorIds: ops.map((op) => op.id) });
+          setDraftId(null);
+        }}
+      />
+    );
+  }
+  return (
+    <WorkflowEditor
+      key={draftId ?? "new"}
+      projectId={projectId}
+      sessionId={sessionId}
+      draftId={draftId}
+      initialTab={initialEditorTab}
+      initialOperatorDraft={pendingOperatorDraft}
+      onConsumeInitialOperatorDraft={() => setPendingOperatorDraft(null)}
+      onOpenSession={onOpenSession}
+      onOpenChats={onOpenChats}
+      onBack={() => {
+        setInitialEditorTab("workflow");
+        setPendingOperatorDraft(null);
+        setDraftId(undefined);
+        onBackToLibrary?.();
+      }}
+    />
+  );
 }
 
-function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, onOpenSession, onOpenChats, onBack }: {
+function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, initialTab = "workflow", initialOperatorDraft = null, onConsumeInitialOperatorDraft, onOpenSession, onOpenChats, onBack }: {
   projectId?: string;
   sessionId?: string | null;
   draftId: string | null;
+  initialTab?: "workflow" | "agents" | "operators";
+  initialOperatorDraft?: { intent: string; operatorIds: string[] } | null;
+  onConsumeInitialOperatorDraft?: () => void;
   onOpenSession: (sessionId: string, projectId: string) => void;
   onOpenChats?: () => void;
   onBack?: () => void;
 }) {
-  const [tab, setTab] = useState<"workflow" | "addAgents" | "agents" | "skills" | "tools">("workflow");
+  const [tab, setTab] = useState<"workflow" | "addAgents" | "agents" | "skills" | "tools" | "operators">(initialTab);
+  const [operatorDraft, setOperatorDraft] = useState<{ intent: string; operatorIds: string[] } | null>(initialOperatorDraft);
   const [id, setId] = useState<string | null>(initialDraftId);
   const agentsQuery = useQuery({ queryKey: workspaceKey("workflowAgents"), queryFn: ({ signal }) => listWorkflowAgents(signal) });
   const toolsQuery = useQuery({ queryKey: workspaceKey("mcpServers"), queryFn: ({ signal }) => listMcpServers(signal) });
   const skillsQuery = useQuery({ queryKey: workspaceKey("workflowSkills"), queryFn: ({ signal }) => listWorkflowSkills(signal) });
+  const operatorsQuery = useQuery({ queryKey: ["scientificOperatorsCatalog"], queryFn: ({ signal }) => listScientificOperators(signal) });
   const draftQuery = useQuery({
     queryKey: workspaceKey("workflowDraft", id ?? "new"),
     queryFn: ({ signal }) => getWorkflow(id as string, signal),
@@ -100,6 +142,8 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
   const agents = agentsQuery.data ?? [];
   const tools = toolsQuery.data ?? [];
   const skills = skillsQuery.data ?? [];
+  const operators: ScientificOperator[] = operatorsQuery.data?.operators ?? [];
+  const operatorBaseUrl = resolveOperatorBaseUrl(operatorsQuery.data?.runtime.baseUrl);
   const projects = projectsQuery.data ?? [];
   // 改名输入框放在全局页头的「科研首页 / 工作流」后面：受控状态仍归编辑器，
   // 槽位由 App 提供；单独渲染编辑器（槽位不存在）时留在工具栏里。
@@ -323,6 +367,7 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
           <Button variant="ghost" active={tab === "agents"} aria-pressed={tab === "agents"} onClick={() => setTab("agents")}><Users size={15} />Agents <span className="text-xs text-subtext">{agents.length}</span></Button>
           <Button variant="ghost" active={tab === "skills"} aria-pressed={tab === "skills"} onClick={() => setTab("skills")}><Blocks size={15} />Skills <span className="text-xs text-subtext">{skills.length}</span></Button>
           <Button variant="ghost" active={tab === "tools"} aria-pressed={tab === "tools"} onClick={() => setTab("tools")}><Plug size={15} />MCP <span className="text-xs text-subtext">{tools.length}</span></Button>
+          <Button variant="ghost" active={tab === "operators"} aria-pressed={tab === "operators"} onClick={() => setTab("operators")}><FlaskConical size={15} />科学工具算子库 <span className="text-xs text-subtext">{operators.length}</span></Button>
         </div>
         {tab === "workflow" && <>
           {!nameSlot && nameInput}
@@ -334,7 +379,7 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
           </div>
         </>}
       </header>
-      {agentsQuery.isPending || toolsQuery.isPending || skillsQuery.isPending || !hydrated ? <div role="status" className="flex flex-1 items-center justify-center gap-2 text-sm text-subtext"><Spinner />正在加载工作流资源…</div> : agentsQuery.error || toolsQuery.error || skillsQuery.error || draftQuery.error ? <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-sm text-accent-red"><p>{(agentsQuery.error ?? toolsQuery.error ?? skillsQuery.error ?? draftQuery.error) instanceof Error ? String((agentsQuery.error ?? toolsQuery.error ?? skillsQuery.error ?? draftQuery.error) as Error) : "资源读取失败"}</p><Button onClick={() => { void agentsQuery.refetch(); void toolsQuery.refetch(); void skillsQuery.refetch(); void draftQuery.refetch(); void libraryQuery.refetch(); }}>重试</Button></div> : tab === "addAgents" ? <AgentPicker agents={agents} existingAgentIds={workflowExpertIds(draft)} onAdd={addAgents} onBack={() => setTab("workflow")} /> : tab === "agents" ? <AgentLibrary agents={agents} mcpServers={tools} userSkills={skills.filter((skill) => skill.source === "user")} onChanged={() => agentsQuery.refetch()} /> : tab === "skills" ? <SkillsLibrary skills={skills} agents={agents} projects={projects} projectId={projectId} sessionId={sessionId} onOpenSession={onOpenSession} onOpenChats={onOpenChats} onChanged={() => skillsQuery.refetch()} /> : tab === "tools" ? <McpLibrary /> : <div className="relative flex min-h-0 flex-1 flex-col">
+      {agentsQuery.isPending || toolsQuery.isPending || skillsQuery.isPending || !hydrated ? <div role="status" className="flex flex-1 items-center justify-center gap-2 text-sm text-subtext"><Spinner />正在加载工作流资源…</div> : agentsQuery.error || toolsQuery.error || skillsQuery.error || draftQuery.error ? <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-sm text-accent-red"><p>{(agentsQuery.error ?? toolsQuery.error ?? skillsQuery.error ?? draftQuery.error) instanceof Error ? String((agentsQuery.error ?? toolsQuery.error ?? skillsQuery.error ?? draftQuery.error) as Error) : "资源读取失败"}</p><Button onClick={() => { void agentsQuery.refetch(); void toolsQuery.refetch(); void skillsQuery.refetch(); void draftQuery.refetch(); void libraryQuery.refetch(); }}>重试</Button></div> : tab === "addAgents" ? <AgentPicker agents={agents} existingAgentIds={workflowExpertIds(draft)} onAdd={addAgents} onBack={() => setTab("workflow")} /> : tab === "agents" ? <AgentLibrary agents={agents} mcpServers={tools} userSkills={skills.filter((skill) => skill.source === "user")} operators={operators} operatorBaseUrl={operatorBaseUrl} pendingOperatorDraft={operatorDraft} onConsumePendingOperatorDraft={() => { setOperatorDraft(null); onConsumeInitialOperatorDraft?.(); }} onChanged={() => agentsQuery.refetch()} /> : tab === "skills" ? <SkillsLibrary skills={skills} agents={agents} projects={projects} projectId={projectId} sessionId={sessionId} onOpenSession={onOpenSession} onOpenChats={onOpenChats} onChanged={() => skillsQuery.refetch()} /> : tab === "tools" ? <McpLibrary /> : tab === "operators" ? <ScientificOperatorLibrary onSkillCreated={() => skillsQuery.refetch()} onCreateAgentWithOperators={(ops, intent) => { setOperatorDraft({ intent, operatorIds: ops.map((op) => op.id) }); setTab("agents"); }} /> : <div className="relative flex min-h-0 flex-1 flex-col">
         {issues.length > 0 && <div role="alert" className="shrink-0 border-b border-accent-red bg-background px-4 py-2 text-sm text-accent-red"><strong>还不能使用，先改这几处：</strong><ul className="mb-0 mt-1 max-h-40 overflow-y-auto ps-5">{issues.slice(0, 8).map((issue, index) => <li key={`${index}-${issue.message}`}>{issue.message}</li>)}</ul>{issues.length > 8 && <p className="mb-0 mt-1">还有 {issues.length - 8} 处没列出。</p>}</div>}
         <WorkflowCanvas key={canvasVersion} draft={previewDraft ?? draft} agents={agents} onChange={previewDraft ? () => {} : change} preview={Boolean(previewDraft)} issues={previewDraft ? [] : issues} focusNode={focusNode} onAddAgents={() => setTab("addAgents")} onRemoveAgent={removeAgent} />
         {generation.running && <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex flex-col items-center gap-1 px-4">

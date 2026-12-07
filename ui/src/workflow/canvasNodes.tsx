@@ -66,7 +66,7 @@ function TaskNodeCard({ selected, icon, hue, typeLabel, title, taskId, onDelete,
   >
     <Handle type="target" position={Position.Top} className="wf-handle-hue" />
     {errors && <span
-      className="absolute -start-1.5 -top-1.5 z-10 flex h-5 w-5 items-center justify-center rounded-full bg-accent-red text-[11px] font-medium leading-none tabular-nums text-white"
+      className="absolute -start-1.5 -top-1.5 z-10 flex h-5 w-5 items-center justify-center rounded-full bg-accent-red text-xs font-medium leading-none tabular-nums text-white"
       aria-label={`此节点有 ${errors.count} 个问题`}
       title={errors.messages.join("\n")}
     >{errors.count}</span>}
