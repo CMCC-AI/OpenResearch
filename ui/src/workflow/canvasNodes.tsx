@@ -1,7 +1,8 @@
 import type { CSSProperties, ReactNode } from "react";
 import { Handle, NodeResizeControl, Position, type Node, type NodeProps } from "@xyflow/react";
-import { Bot, FlaskConical, RefreshCw, ShieldCheck, Split, Trash2, UserRound } from "lucide-react";
+import { Bot, FlaskConical, RefreshCw, ShieldCheck, Split, Trash2 } from "lucide-react";
 import { workflowStateNames, type WorkflowState } from "../research";
+import { researchLeadAvatarSrc } from "./agentAvatar.ts";
 import type { WorkflowIssueBadge } from "./model";
 import type { SystemNode } from "./SystemNode";
 
@@ -182,7 +183,7 @@ export type HumanNode = Node<HumanNodeData, "human">;
 export function HumanNodeCard({ data, selected }: NodeProps<HumanNode>) {
   return <TaskNodeCard
     selected={selected}
-    icon={<UserRound size={15} />}
+    icon={<img src={researchLeadAvatarSrc()} alt="" className="size-full rounded-md object-cover" />}
     hue="var(--accent-amber)"
     typeLabel="人工"
     title={data.brief || "人工任务"}

@@ -131,12 +131,21 @@ export function WorkflowPane({ sessionId, onOpenSession, onOpenStudio }: {
     if (!graph || !study) return [];
     const states = new Map<string, WorkflowState | undefined>(tasks.map((task) => [task.id, researchTaskStatus(study, task).state]));
     for (const node of graph.systemNodes) states.set(node.id, systemNodeForStudy(node.data, study).state);
-    return graph.edges.map((edge) => {
-      const source = states.get(edge.source);
-      const target = states.get(edge.target);
+    // G1/G4 是纯展示的逻辑节点，不参与执行；但缩略图需要它们和任务 DAG 连成一条完整链，
+    // 否则 ELK 会把它们当成不连通分量横向分家，出现「孤岛节点」并把右侧任务挤出可视区。
+    // 补的连线只用于布局与展示：不写回 graph.edges，也不改任务的 dependsOn 或批准范围。
+    const dependedOn = new Set(tasks.flatMap((task) => task.dependsOn));
+    const links: { source: string; target: string }[] = [
+      ...graph.edges.map(({ source, target }) => ({ source, target })),
+      ...tasks.filter((task) => !task.dependsOn.length).map((task) => ({ source: systemNodeIds.scope, target: task.id })),
+      ...tasks.filter((task) => !dependedOn.has(task.id)).map((task) => ({ source: task.id, target: systemNodeIds.delivery })),
+    ];
+    return links.map((link) => {
+      const source = states.get(link.source);
+      const target = states.get(link.target);
       return {
-        source: edge.source,
-        target: edge.target,
+        source: link.source,
+        target: link.target,
         active: target === "running" || target === "blocked" || (source === "completed" && target === "completed"),
         animated: target === "running",
       };

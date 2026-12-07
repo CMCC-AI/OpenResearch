@@ -28,6 +28,11 @@ export function customAvatarSrc(name: string): string {
   return appHref(`/research-experts/${name}.png`);
 }
 
+/** 研究负责人（用户本人）的头像：与专家团同一套 3D 卡通风格，紫色底区别于内置专家。 */
+export function researchLeadAvatarSrc(): string {
+  return appHref("/research-experts/research-lead.png");
+}
+
 /** 内置专家沿用科研专家团面板里的卡通头像（as-*.png）；自定义专家优先用用户选定的
  * 头像池条目（icon），没选的从专属卡通头像池（custom-*.png）按 id 稳定挑一张。
  * 两类头像前缀不同，人物和配色也不重复，不会撞脸；加载失败由调用方回退到通用图标。 */

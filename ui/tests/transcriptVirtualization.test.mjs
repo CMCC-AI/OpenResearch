@@ -220,10 +220,14 @@ test("research conversations state who is answering above each reply", () => {
   const js = ts.transpileModule(declaration.getText(messagePartsFile), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
   }).outputText;
-  const SpeakerLabel = new Function("React", "Users", `${js}\nreturn SpeakerLabel;`)(React, props => React.createElement("svg", props));
+  const SpeakerLabel = new Function("React", "Users", "researchLeadAvatarSrc", `${js}\nreturn SpeakerLabel;`)(React, props => React.createElement("svg", props), () => "/research-experts/research-lead.png");
   const html = renderToStaticMarkup(React.createElement(SpeakerLabel, { name: "研究负责人" }));
   assert.match(html, /data-speaker-name="研究负责人"/);
   assert.match(html, />研究负责人</);
+  // 研究负责人有专属头像，和专家团同一套 3D 卡通风格；其他发言人仍用通用图标。
+  assert.match(html, /<img[^>]+src="\/research-experts\/research-lead\.png"/);
+  const expertHtml = renderToStaticMarkup(React.createElement(SpeakerLabel, { name: "文献专家" }));
+  assert.doesNotMatch(expertHtml, /<img/);
   // 主线程按研究状态署名，逐条消息把 speaker 传给助手回复；普通对话不传，保持匿名。
   find(node => ts.isJsxAttribute(node) && node.name.getText(file) === "speaker" && node.initializer?.getText(file).includes("conversationStudy"));
   find(node => ts.isJsxAttribute(node) && node.name.getText(transcriptFile) === "speaker" && node.initializer?.getText(transcriptFile) === "{speaker}", transcriptFile);
