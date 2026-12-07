@@ -94,7 +94,7 @@ function routeCount(items, links) {
 }
 
 test("the pane hands the overview the plan's nodes and links with runtime state, and no longer shrinks an editing canvas into the sidebar", () => {
-  const { study, draft, agents } = fixture();
+  const { study, draft, agents, tasks } = fixture();
   const seen = [];
   const data = { researchStudy: { study, runs: [] }, workflowDraft: draft, workflowAgents: agents };
   const { WorkflowPane } = load("../src/workflow/WorkflowPane.tsx", {
@@ -130,8 +130,14 @@ test("the pane hands the overview the plan's nodes and links with runtime state,
   assert.equal(node("yes").state, "running");
   assert.equal(node(output).kind, "output");
   assert.ok(props.nodes.every((entry) => typeof entry.title === "string" && entry.title.length > 0), "每个节点都有标题");
-  // 5 条任务依赖（search 的出线经过确认点），加上任务 → 确认点、研究结束 → 研究交付；首尾逻辑节点不带自动连线。
-  assert.equal(props.edges.length, 7);
+  // 5 条任务依赖（search 的出线经过确认点），加上任务 → 确认点、研究结束 → 研究交付；
+  // 首尾逻辑节点不进底层图，但缩略图另补 G1 → 起点任务、叶子任务 → G4（fixture 有 2 个叶子）。
+  assert.equal(props.edges.length, 10);
+  assert.ok(edge(scope, "search"), "缩略图把研究开始接到起点任务");
+  assert.ok(edge("no", delivery) && edge("exp", delivery), "缩略图把每个叶子任务接到研究结束");
+  const runGraph = graph.buildWorkflowGraph(tasks, draft.positions, { fixedChain: "always" });
+  assert.equal(runGraph.edges.length, 7, "首尾连线只用于缩略图，不改变底层图结构");
+  assert.ok(!runGraph.edges.some((entry) => entry.source === scope || entry.target === delivery), "底层图仍不把 G1/G4 接进任务链");
   assert.ok(props.edges.every((entry) => !("dashed" in entry)), "缩略图不再给系统环节附加虚线语义");
   assert.deepEqual(edge("route", "yes"), { source: "route", target: "yes", active: true, animated: true });
   assert.equal(edge("route", "no").active, false, "没选中的任务不点亮");

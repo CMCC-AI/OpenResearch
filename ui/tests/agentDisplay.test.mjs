@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import { AGENT_SOURCE_FILTERS, agentDisplay, agentFilters, agentGroups, agentMatchesFilter, agentMatchesQuery, agentMatchesSource } from "../src/workflow/agentDisplay.ts";
-import { agentAvatarSrc } from "../src/workflow/agentAvatar.ts";
+import { agentAvatarSrc, researchLeadAvatarSrc } from "../src/workflow/agentAvatar.ts";
 
 const references = new URL("../../agent-skills/orx-research-team/references/", import.meta.url);
 const avatars = new URL("../public/research-experts/", import.meta.url);
@@ -33,6 +33,16 @@ test("every built-in expert yields a nickname, a research group, a duty line and
     assert.ok(existsSync(new URL(`${agent.id}.png`, avatars)), `${agent.id} 缺头像图`);
     assert.equal(agentAvatarSrc(agent.id), `/research-experts/${agent.id}.png`);
   }
+});
+
+test("research lead has a dedicated avatar matching the expert team portraits", () => {
+  assert.equal(researchLeadAvatarSrc(), "/research-experts/research-lead.png");
+  const leadAvatar = new URL("research-lead.png", avatars);
+  assert.ok(existsSync(leadAvatar), "研究负责人缺头像图");
+  // 与内置专家保持同一规格：96×96 PNG，页面按圆形裁切。
+  const header = readFileSync(leadAvatar).subarray(0, 24);
+  assert.equal(header.readUInt32BE(16), 96);
+  assert.equal(header.readUInt32BE(20), 96);
 });
 
 test("custom agents pass their own name and description through and get a stable pooled avatar", () => {

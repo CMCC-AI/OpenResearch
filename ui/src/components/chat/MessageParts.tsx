@@ -38,6 +38,7 @@ import { m } from "../../paraglide/messages.js";
 import { getLocale } from "../../paraglide/runtime.js";
 import { LOCAL_PREFIX } from "../../queries/chatState";
 import { tabOpenGestureHandlers, type TabOpenIntent } from "../../tabPreview";
+import { researchLeadAvatarSrc } from "../../workflow/agentAvatar.ts";
 import { MaterialChip } from "../MaterialChip";
 import { Md } from "../Md";
 import { useReadOnlyWorkspace } from "../ReadOnlyWorkspace";
@@ -433,11 +434,14 @@ export const Message = memo(function Message({
   );
 });
 
-/** 多专家对话里标明这条回答的发言人；普通一对一对话不传 speaker，保持匿名。 */
+/** 多专家对话里标明这条回答的发言人；普通一对一对话不传 speaker，保持匿名。
+ * 研究负责人用专属头像，其他发言人保持通用图标，避免把自定义专家误认成内置专家。 */
 function SpeakerLabel({ name }: { name: string }) {
   return (
     <div className="msg-speaker mb-2 flex items-center gap-1.5 text-sm font-medium text-subtext" data-speaker-name={name}>
-      <Users size={15} className="shrink-0" aria-hidden="true" />
+      {name === "研究负责人"
+        ? <img src={researchLeadAvatarSrc()} alt="" className="size-4 shrink-0 rounded-full border border-border bg-background object-cover" />
+        : <Users size={15} className="shrink-0" aria-hidden="true" />}
       <span className="min-w-0 truncate">{name}</span>
     </div>
   );
