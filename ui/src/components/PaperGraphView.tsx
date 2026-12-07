@@ -17,8 +17,10 @@ import {
   BookmarkPlus,
   Calendar,
   Check,
+  ChevronDown,
   Code2,
   Cpu,
+  Download,
   ExternalLink,
   FlaskConical,
   GitBranch,
@@ -37,11 +39,28 @@ import { Link } from "@tanstack/react-router";
 import {
   enrichPaperGraph,
   fetchPaperSnowball,
+  type DeterministicBrief,
+  type DiscoveryScope,
   type GraphEdge,
   type GraphNode,
   type LiteratureHit,
   type PaperGraph,
 } from "../api";
+import {
+  buildGraphMermaid,
+  buildGraphSvg,
+  buildInteractiveDiscoverHtml,
+  buildResearchBundleMarkdown,
+  downloadBlobFile,
+  downloadTextFile,
+  renderSvgToPngBlob,
+  resolveExportPalette,
+  sanitizeExportFilename,
+} from "../product/discoverExport";
+import {
+  EMPTY_GRAPH_EXTRAS,
+  type DiscoverGraphExtrasSnapshot,
+} from "../product/discoverHistoryStore";
 import { paperSelectionKey } from "../product/discoverWorkflows";
 import { LIT_SOURCE_NAME, LitSourceLogo, paperUrl } from "./LitSourceLogo";
 import { MathText } from "./MathText";
@@ -373,6 +392,12 @@ export function PaperGraphView({
   focusPaperIndex = null,
   compact = false,
   selectedKeys,
+  graphExtras,
+  summary = null,
+  briefText = "",
+  batchTldrMap = {},
+  scope = "all",
+  onGraphExtrasChange,
   onSelectPaperIndex,
   onDeepRead,
   onSaveToProject,
@@ -384,6 +409,16 @@ export function PaperGraphView({
   focusPaperIndex?: number | null;
   compact?: boolean;
   selectedKeys?: Set<string>;
+  graphExtras?: DiscoverGraphExtrasSnapshot;
+  summary?: DeterministicBrief | null;
+  briefText?: string;
+  batchTldrMap?: Record<string, string>;
+  scope?: DiscoveryScope;
+  onGraphExtrasChange?: (
+    updater:
+      | DiscoverGraphExtrasSnapshot
+      | ((prev: DiscoverGraphExtrasSnapshot) => DiscoverGraphExtrasSnapshot),
+  ) => void;
   onSelectPaperIndex?: (index: number) => void;
   onDeepRead?: (paper: LiteratureHit) => void;
   onSaveToProject?: (paper: LiteratureHit) => void;
@@ -392,6 +427,9 @@ export function PaperGraphView({
   const [layoutMode, setLayoutMode] = useState<GraphLayoutMode>("cluster");
   const [fullscreen, setFullscreen] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
   const flowInstanceRef = useRef<ReactFlowInstance<GraphFlowNode, Edge> | null>(null);
   const [visibleLayers, setVisibleLayers] = useState<Record<EntityKind, boolean>>({
     topic: true,
@@ -401,22 +439,40 @@ export function PaperGraphView({
     author: false,
   });
 
-  const [extraNodes, setExtraNodes] = useState<GraphNode[]>([]);
-  const [extraEdges, setExtraEdges] = useState<GraphEdge[]>([]);
-  const [expandedKeys, setExpandedKeys] = useState<string[]>([]);
+  const [internalExtras, setInternalExtras] =
+    useState<DiscoverGraphExtrasSnapshot>(EMPTY_GRAPH_EXTRAS);
+  const effectiveExtras = graphExtras ?? internalExtras;
+  const extraNodes = effectiveExtras.extraNodes;
+  const extraEdges = effectiveExtras.extraEdges;
+  const expandedKeys = effectiveExtras.expandedKeys;
   const [expandingKey, setExpandingKey] = useState<string | null>(null);
   const [enrichLoading, setEnrichLoading] = useState(false);
   const [aiStatus, setAiStatus] = useState<{ text: string; needsSetup?: boolean } | null>(null);
   const [positions, setPositions] = useState<Record<string, { x: number; y: number }>>({});
 
+  const updateExtras = useCallback(
+    (
+      updater:
+        | DiscoverGraphExtrasSnapshot
+        | ((prev: DiscoverGraphExtrasSnapshot) => DiscoverGraphExtrasSnapshot),
+    ) => {
+      if (onGraphExtrasChange) {
+        onGraphExtrasChange(updater);
+      } else {
+        setInternalExtras(updater);
+      }
+    },
+    [onGraphExtrasChange],
+  );
+
   useEffect(() => {
-    setExtraNodes([]);
-    setExtraEdges([]);
-    setExpandedKeys([]);
+    if (!onGraphExtrasChange) {
+      setInternalExtras(EMPTY_GRAPH_EXTRAS);
+    }
     setExpandingKey(null);
     setAiStatus(null);
     setSelectedKey(null);
-  }, [graph]);
+  }, [graph, onGraphExtrasChange]);
 
   useEffect(() => {
     if (focusPaperIndex === null || focusPaperIndex === undefined) return;
@@ -674,16 +730,25 @@ export function PaperGraphView({
         }
 
         if (newNodes.length > 0 || newEdges.length > 0) {
-          setExtraNodes((prev) => [...prev, ...newNodes]);
-          setExtraEdges((prev) => [...prev, ...newEdges]);
+          updateExtras((prev) => ({
+            extraNodes: [...prev.extraNodes, ...newNodes],
+            extraEdges: [...prev.extraEdges, ...newEdges],
+            expandedKeys: prev.expandedKeys.includes(item.key)
+              ? prev.expandedKeys
+              : [...prev.expandedKeys, item.key],
+          }));
           setVisibleLayers((prev) => ({ ...prev, anchor: true }));
           setAiStatus({
             text: `已为《${item.title.slice(0, 24)}${item.title.length > 24 ? "…" : ""}》扩展 ${res.citations.length} 篇施引与 ${res.references.length} 篇参考文献`,
           });
         } else {
+          updateExtras((prev) =>
+            prev.expandedKeys.includes(item.key)
+              ? prev
+              : { ...prev, expandedKeys: [...prev.expandedKeys, item.key] },
+          );
           setAiStatus({ text: "OpenAlex 暂无更多可展开的上下游引文" });
         }
-        setExpandedKeys((prev) => [...prev, item.key]);
       } catch (err: unknown) {
         setAiStatus({
           text: err instanceof Error ? `引文扩展失败：${err.message}` : "引文扩展失败",
@@ -692,7 +757,7 @@ export function PaperGraphView({
         setExpandingKey(null);
       }
     },
-    [expandingKey, expandedSet, papers, mergedNodes],
+    [expandingKey, expandedSet, papers, mergedNodes, updateExtras],
   );
 
   const handleAiEnrich = useCallback(async () => {
@@ -709,8 +774,11 @@ export function PaperGraphView({
         return;
       }
       if (res.nodes.length > 0 || res.edges.length > 0) {
-        setExtraNodes((prev) => [...prev, ...res.nodes]);
-        setExtraEdges((prev) => [...prev, ...res.edges]);
+        updateExtras((prev) => ({
+          ...prev,
+          extraNodes: [...prev.extraNodes, ...res.nodes],
+          extraEdges: [...prev.extraEdges, ...res.edges],
+        }));
         setVisibleLayers((prev) => ({ ...prev, artifact: true, topic: true }));
       }
       setAiStatus({
@@ -723,10 +791,101 @@ export function PaperGraphView({
     } finally {
       setEnrichLoading(false);
     }
-  }, [enrichLoading, papers, query]);
+  }, [enrichLoading, papers, query, updateExtras]);
+
+  useEffect(() => {
+    if (!exportOpen) return;
+    const onPointerDown = (ev: PointerEvent) => {
+      if (
+        exportMenuRef.current
+        && ev.target instanceof globalThis.Node
+        && !exportMenuRef.current.contains(ev.target)
+      ) {
+        setExportOpen(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setExportOpen(false);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [exportOpen]);
 
   const toggleLayer = (kind: EntityKind) => {
     setVisibleLayers((prev) => ({ ...prev, [kind]: !prev[kind] }));
+  };
+
+  const handleGraphExport = async (
+    format: "html" | "svg" | "png" | "mermaid" | "bundle",
+  ) => {
+    if (exportBusy) return;
+    setExportOpen(false);
+    const baseName = sanitizeExportFilename(query || "knowledge-graph", "knowledge-graph");
+    const palette = resolveExportPalette();
+    try {
+      setExportBusy(true);
+      if (format === "html") {
+        const html = buildInteractiveDiscoverHtml({
+          query,
+          scope,
+          papers,
+          graph: { ...graph, nodes: mergedNodes, edges: mergedEdges },
+          positions,
+          summary,
+          briefText,
+          batchTldrMap,
+          palette,
+        });
+        downloadTextFile(html, `${baseName}-interactive.html`, "text/html;charset=utf-8");
+      } else if (format === "svg") {
+        const svg = buildGraphSvg({
+          nodes: visibleNodes,
+          edges: visibleEdges,
+          positions,
+          query,
+          palette,
+        });
+        downloadTextFile(svg, `${baseName}-graph.svg`, "image/svg+xml;charset=utf-8");
+      } else if (format === "png") {
+        const svg = buildGraphSvg({
+          nodes: visibleNodes,
+          edges: visibleEdges,
+          positions,
+          query,
+          palette,
+        });
+        const blob = await renderSvgToPngBlob(svg, palette.background, 2);
+        downloadBlobFile(blob, `${baseName}-graph.png`);
+      } else if (format === "mermaid") {
+        const mmd = buildGraphMermaid({
+          nodes: visibleNodes,
+          edges: visibleEdges,
+          query,
+        });
+        downloadTextFile(mmd, `${baseName}-graph.mmd`, "text/plain;charset=utf-8");
+      } else {
+        const md = buildResearchBundleMarkdown({
+          query,
+          scope,
+          papers,
+          graph: { ...graph, nodes: mergedNodes, edges: mergedEdges },
+          summary,
+          briefText,
+          batchTldrMap,
+        });
+        downloadTextFile(md, `${baseName}-bundle.md`, "text/markdown;charset=utf-8");
+      }
+    } catch (err: unknown) {
+      setAiStatus({
+        text: err instanceof Error ? `导出失败：${err.message}` : "图谱导出失败",
+      });
+    } finally {
+      setExportBusy(false);
+    }
   };
 
   return (
@@ -800,6 +959,68 @@ export function PaperGraphView({
           >
             年份演进时间轴
           </button>
+          <div ref={exportMenuRef} className="relative inline-flex items-center">
+            <button
+              type="button"
+              disabled={exportBusy || visibleNodes.length === 0}
+              aria-expanded={exportOpen}
+              onClick={() => setExportOpen((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-md border border-border-variant bg-surface px-2.5 py-1 text-subtext hover:border-primary hover:text-primary disabled:opacity-50"
+              title="导出交互式 HTML、可点击 SVG、高清 PNG、Mermaid 或完整研究包"
+            >
+              <Download size={12} />
+              <span>{exportBusy ? "导出中…" : "一键导出"}</span>
+              <ChevronDown size={11} className={exportOpen ? "rotate-180" : ""} />
+            </button>
+            {exportOpen && (
+              <div
+                role="menu"
+                aria-label="导出图谱与研究结果"
+                className="absolute top-full right-0 z-30 mt-1.5 flex w-60 flex-col gap-0.5 rounded-xl border border-border bg-background p-1.5 text-xs shadow-elevated"
+              >
+                <button
+                  type="button"
+                  onClick={() => void handleGraphExport("html")}
+                  className="flex flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-surface"
+                >
+                  <span className="font-medium text-text">交互式单文件 HTML</span>
+                  <span className="text-muted">保留节点点击卡片、外链与简报</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleGraphExport("svg")}
+                  className="flex flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-surface"
+                >
+                  <span className="font-medium text-text">可点击矢量图 SVG</span>
+                  <span className="text-muted">无损放大，节点可直接点击跳原文</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleGraphExport("png")}
+                  className="flex flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-surface"
+                >
+                  <span className="font-medium text-text">高清图片 PNG（2x）</span>
+                  <span className="text-muted">适合论文配图与汇报 PPT</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleGraphExport("mermaid")}
+                  className="flex flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-surface"
+                >
+                  <span className="font-medium text-text">Mermaid 关系图 (.mmd)</span>
+                  <span className="text-muted">贴入飞书 / Notion / Obsidian</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleGraphExport("bundle")}
+                  className="flex flex-col rounded-lg border-t border-border-variant px-2.5 pt-2 pb-1.5 text-left hover:bg-surface"
+                >
+                  <span className="font-medium text-primary">完整研究包 Markdown</span>
+                  <span className="text-muted">简报 + Mermaid + 清单 + BibTeX</span>
+                </button>
+              </div>
+            )}
+          </div>
           <button
             type="button"
             onClick={() => setFullscreen((v) => !v)}

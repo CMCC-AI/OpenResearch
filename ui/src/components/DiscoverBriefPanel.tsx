@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   BookOpen,
   ChevronDown,
@@ -14,33 +14,87 @@ import { Link } from "@tanstack/react-router";
 import {
   streamDiscoverBrief,
   type AnchorHighlight,
-  type BriefMetaEvent,
   type DeterministicBrief,
   type DiscoverLlmSettings,
   type LiteratureHit,
 } from "../api";
+import {
+  EMPTY_BRIEF_SNAPSHOT,
+  type DiscoverBriefSnapshot,
+} from "../product/discoverHistoryStore";
+import {
+  parseBriefBlocks,
+  parseBriefInline,
+  type BriefInlineToken,
+} from "./briefMarkdownParser";
 import { classifyPaperType } from "../product/discoverWorkflows";
 import { MathText } from "./MathText";
 
-function renderInlineWithCitations(
-  text: string,
+function renderBriefInlineTokens(
+  tokens: BriefInlineToken[],
   onJumpToPaper: (paperIndex: number) => void,
-) {
-  const parts = text.split(/(\[\d+\])/g);
-  return parts.map((part, idx) => {
-    const match = /^\[(\d+)\]$/.exec(part);
-    if (!match) return <Fragment key={idx}>{part}</Fragment>;
-    const num = Number.parseInt(match[1], 10);
-    return (
-      <button
-        key={idx}
-        type="button"
-        onClick={() => onJumpToPaper(num - 1)}
-        className="mx-0.5 inline-flex items-center rounded bg-primary-subtle px-1.5 py-0 text-xs font-medium text-primary hover:underline"
-      >
-        [{num}]
-      </button>
-    );
+  keyPrefix = "",
+): ReactNode {
+  return tokens.map((token, idx) => {
+    const key = `${keyPrefix}-${idx}`;
+    switch (token.kind) {
+      case "text":
+        return <MathText key={key} text={token.text} disableLinks />;
+      case "bold":
+        return (
+          <strong key={key} className="font-semibold text-text">
+            {renderBriefInlineTokens(token.children, onJumpToPaper, key)}
+          </strong>
+        );
+      case "italic":
+        return (
+          <em key={key} className="italic">
+            {renderBriefInlineTokens(token.children, onJumpToPaper, key)}
+          </em>
+        );
+      case "strike":
+        return (
+          <del key={key} className="line-through">
+            {renderBriefInlineTokens(token.children, onJumpToPaper, key)}
+          </del>
+        );
+      case "code":
+        return (
+          <code
+            key={key}
+            className="rounded bg-surface px-1 py-0.5 font-mono text-xs text-text"
+          >
+            {token.text}
+          </code>
+        );
+      case "link":
+        return (
+          <a
+            key={key}
+            href={token.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-primary underline-offset-2 hover:underline"
+          >
+            {token.label}
+          </a>
+        );
+      case "citations":
+        return (
+          <Fragment key={key}>
+            {token.numbers.map((num, nIdx) => (
+              <button
+                key={`${key}-c-${nIdx}`}
+                type="button"
+                onClick={() => onJumpToPaper(num - 1)}
+                className="mx-0.5 inline-flex items-center rounded bg-primary-subtle px-1.5 py-0 text-xs font-medium text-primary hover:underline"
+              >
+                [{num}]
+              </button>
+            ))}
+          </Fragment>
+        );
+    }
   });
 }
 
@@ -51,41 +105,140 @@ function BriefMarkdown({
   content: string;
   onJumpToPaper: (paperIndex: number) => void;
 }) {
-  const lines = content.split("\n");
+  const blocks = useMemo(() => parseBriefBlocks(content), [content]);
   return (
-    <div className="space-y-1.5 text-sm leading-relaxed text-text">
-      {lines.map((raw, idx) => {
-        const line = raw.trim();
-        if (!line) return <div key={idx} className="h-1" />;
-        if (line.startsWith("### ") || line.startsWith("## ")) {
-          const title = line.replace(/^#{2,3}\s+/, "");
-          return (
-            <h4 key={idx} className="mt-3 mb-1 text-sm font-semibold text-text">
-              {title}
-            </h4>
-          );
+    <div className="space-y-2 text-sm leading-relaxed text-text">
+      {blocks.map((block, idx) => {
+        switch (block.kind) {
+          case "heading": {
+            const inline = renderBriefInlineTokens(
+              parseBriefInline(block.text),
+              onJumpToPaper,
+              `h-${idx}`,
+            );
+            if (block.level <= 2) {
+              return (
+                <h3
+                  key={idx}
+                  className="mt-3 mb-1 border-b border-border-variant pb-1 text-sm font-semibold text-text first:mt-0"
+                >
+                  {inline}
+                </h3>
+              );
+            }
+            return (
+              <h4
+                key={idx}
+                className="mt-2.5 mb-0.5 text-xs font-semibold text-text first:mt-0"
+              >
+                {inline}
+              </h4>
+            );
+          }
+          case "hr":
+            return <hr key={idx} className="my-2 border-border-variant" />;
+          case "code":
+            return (
+              <pre
+                key={idx}
+                className="my-1.5 overflow-x-auto rounded-lg border border-border-variant bg-surface p-3 font-mono text-xs leading-relaxed text-text"
+              >
+                <code>{block.code}</code>
+              </pre>
+            );
+          case "blockquote":
+            return (
+              <blockquote
+                key={idx}
+                className="my-1.5 space-y-1 rounded-lg border-l-2 border-primary bg-surface px-3 py-2 text-xs text-subtext"
+              >
+                {block.lines.map((line, lineIdx) => (
+                  <p key={lineIdx} className="m-0">
+                    {renderBriefInlineTokens(
+                      parseBriefInline(line),
+                      onJumpToPaper,
+                      `bq-${idx}-${lineIdx}`,
+                    )}
+                  </p>
+                ))}
+              </blockquote>
+            );
+          case "table":
+            return (
+              <div
+                key={idx}
+                className="my-2 overflow-x-auto rounded-lg border border-border-variant"
+              >
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead className="bg-surface text-text">
+                    <tr>
+                      {block.headers.map((head, hIdx) => (
+                        <th
+                          key={hIdx}
+                          className="border-b border-border-variant px-3 py-2 font-semibold"
+                        >
+                          {renderBriefInlineTokens(
+                            parseBriefInline(head),
+                            onJumpToPaper,
+                            `th-${idx}-${hIdx}`,
+                          )}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border-variant text-subtext">
+                    {block.rows.map((row, rIdx) => (
+                      <tr key={rIdx}>
+                        {block.headers.map((_, cIdx) => (
+                          <td key={cIdx} className="px-3 py-2 align-top">
+                            {renderBriefInlineTokens(
+                              parseBriefInline(row[cIdx] ?? ""),
+                              onJumpToPaper,
+                              `td-${idx}-${rIdx}-${cIdx}`,
+                            )}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+          case "list": {
+            const ListTag = block.ordered ? "ol" : "ul";
+            return (
+              <ListTag
+                key={idx}
+                className={`my-1 space-y-1 pl-5 text-subtext ${
+                  block.ordered ? "list-decimal" : "list-disc"
+                }`}
+              >
+                {block.items.map((item, itemIdx) => (
+                  <li
+                    key={itemIdx}
+                    className={item.indent > 0 ? "ml-4" : undefined}
+                  >
+                    {renderBriefInlineTokens(
+                      parseBriefInline(item.text),
+                      onJumpToPaper,
+                      `li-${idx}-${itemIdx}`,
+                    )}
+                  </li>
+                ))}
+              </ListTag>
+            );
+          }
+          case "paragraph":
+            return (
+              <p key={idx} className="my-0.5 text-subtext">
+                {renderBriefInlineTokens(
+                  parseBriefInline(block.text),
+                  onJumpToPaper,
+                  `p-${idx}`,
+                )}
+              </p>
+            );
         }
-        if (line.startsWith("- ") || line.startsWith("* ")) {
-          const body = line.slice(2);
-          return (
-            <p key={idx} className="my-0.5 pl-3 text-subtext">
-              <span className="mr-1.5 text-primary">•</span>
-              {renderInlineWithCitations(body, onJumpToPaper)}
-            </p>
-          );
-        }
-        if (line.startsWith("> ")) {
-          return (
-            <p key={idx} className="mt-2 mb-0 rounded-lg bg-surface px-3 py-2 text-xs text-subtext">
-              {renderInlineWithCitations(line.slice(2), onJumpToPaper)}
-            </p>
-          );
-        }
-        return (
-          <p key={idx} className="my-0.5 text-subtext">
-            {renderInlineWithCitations(line, onJumpToPaper)}
-          </p>
-        );
       })}
     </div>
   );
@@ -99,6 +252,8 @@ export function DiscoverBriefPanel({
   clusteringLoading = false,
   activeClusterId,
   savingBrief = false,
+  briefState,
+  onBriefStateChange,
   onSelectCluster,
   onJumpToPaper,
   onFollowUpBrief,
@@ -112,6 +267,10 @@ export function DiscoverBriefPanel({
   clusteringLoading?: boolean;
   activeClusterId: string | null;
   savingBrief?: boolean;
+  briefState?: DiscoverBriefSnapshot;
+  onBriefStateChange?: (
+    updater: DiscoverBriefSnapshot | ((prev: DiscoverBriefSnapshot) => DiscoverBriefSnapshot),
+  ) => void;
   onSelectCluster: (clusterId: string | null) => void;
   onJumpToPaper: (paperIndex: number) => void;
   onFollowUpBrief?: (query: string, briefText: string) => void;
@@ -122,13 +281,30 @@ export function DiscoverBriefPanel({
     anchors: AnchorHighlight[];
   }) => void;
 }) {
-  const [briefText, setBriefText] = useState("");
-  const [briefMeta, setBriefMeta] = useState<BriefMetaEvent | null>(null);
+  const [internalBrief, setInternalBrief] = useState<DiscoverBriefSnapshot>(EMPTY_BRIEF_SNAPSHOT);
   const [briefLoading, setBriefLoading] = useState(false);
   const [briefError, setBriefError] = useState<string | null>(null);
-  const [briefMode, setBriefMode] = useState<string | null>(null);
   const [anchorsOpen, setAnchorsOpen] = useState(false);
   const controllerRef = useRef<AbortController | null>(null);
+  const prevQueryRef = useRef(query);
+
+  const effectiveBrief = briefState ?? internalBrief;
+  const briefText = effectiveBrief.briefText;
+  const briefMeta = effectiveBrief.briefMeta;
+  const briefMode = effectiveBrief.briefMode;
+
+  const updateBrief = useCallback(
+    (
+      updater: DiscoverBriefSnapshot | ((prev: DiscoverBriefSnapshot) => DiscoverBriefSnapshot),
+    ) => {
+      if (onBriefStateChange) {
+        onBriefStateChange(updater);
+      } else {
+        setInternalBrief(updater);
+      }
+    },
+    [onBriefStateChange],
+  );
 
   const starterReadings = useMemo(() => {
     const scored = papers
@@ -148,13 +324,20 @@ export function DiscoverBriefPanel({
   }, [papers]);
 
   useEffect(() => {
-    controllerRef.current?.abort();
-    setBriefText("");
-    setBriefMeta(null);
-    setBriefLoading(false);
-    setBriefError(null);
-    setBriefMode(null);
-  }, [query, papers.length]);
+    const queryChanged = prevQueryRef.current !== query;
+    prevQueryRef.current = query;
+    if (queryChanged) {
+      controllerRef.current?.abort();
+      setBriefLoading(false);
+      setBriefError(null);
+      if (!onBriefStateChange) {
+        setInternalBrief(EMPTY_BRIEF_SNAPSHOT);
+      }
+    }
+    return () => {
+      controllerRef.current?.abort();
+    };
+  }, [query, onBriefStateChange]);
 
   const generateBrief = () => {
     if (!query || papers.length === 0) return;
@@ -162,20 +345,19 @@ export function DiscoverBriefPanel({
     const controller = new AbortController();
     controllerRef.current = controller;
 
-    setBriefText("");
-    setBriefMeta(null);
+    updateBrief(EMPTY_BRIEF_SNAPSHOT);
     setBriefError(null);
     setBriefLoading(true);
-    setBriefMode(null);
 
     streamDiscoverBrief({
       query,
       papers,
       signal: controller.signal,
-      onMeta: (meta) => setBriefMeta(meta),
-      onDelta: (delta) => setBriefText((prev) => prev + delta),
+      onMeta: (meta) => updateBrief((prev) => ({ ...prev, briefMeta: meta })),
+      onDelta: (delta) =>
+        updateBrief((prev) => ({ ...prev, briefText: prev.briefText + delta })),
       onDone: (mode) => {
-        setBriefMode(mode);
+        updateBrief((prev) => ({ ...prev, briefMode: mode }));
         setBriefLoading(false);
       },
     }).catch((err: unknown) => {

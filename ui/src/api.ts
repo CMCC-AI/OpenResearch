@@ -7,8 +7,13 @@ import { getLocale } from "./paraglide/runtime.js";
 import { isCurrentScope, workspaceScope } from "./queries/client";
 import { removeProject } from "./queries/invalidation";
 import { projectRequest } from "./readOnlyApi";
+import type {
+  DiscoverHistoryMeta,
+  DiscoverSessionSnapshot,
+} from "./product/discoverHistoryStore";
 import { withoutResearchLocation, withoutResearchWorkspace, type GlobalWorkspace, type ProjectWorkspace } from "./workspaceState";
 import {
+  HttpResponseError,
   get,
   json,
   patch,
@@ -697,6 +702,76 @@ export const comparePapers = (
   papers: LiteratureHit[],
   signal?: AbortSignal,
 ) => post<ComparePapersResponse>("/api/papers/compare", { query, papers }, false, false, signal);
+
+export const fetchServerDiscoverHistory = (
+  ownerKey: string,
+  signal?: AbortSignal,
+): Promise<DiscoverHistoryMeta[]> =>
+  get<{ items: DiscoverHistoryMeta[] }>(
+    `/api/papers/history?owner=${encodeURIComponent(ownerKey)}`,
+    signal,
+  ).then((r) => (Array.isArray(r.items) ? r.items : []));
+
+export const fetchServerDiscoverHistorySnapshot = async (
+  ownerKey: string,
+  id: string,
+  signal?: AbortSignal,
+): Promise<DiscoverSessionSnapshot | null> => {
+  try {
+    const qs = new URLSearchParams({ owner: ownerKey, id }).toString();
+    const res = await get<{ snapshot?: DiscoverSessionSnapshot }>(
+      `/api/papers/history/item?${qs}`,
+      signal,
+    );
+    return res?.snapshot ?? null;
+  } catch (err) {
+    if (err instanceof HttpResponseError && err.status === 404) {
+      return null;
+    }
+    throw err;
+  }
+};
+
+export const saveServerDiscoverHistory = (
+  ownerKey: string,
+  meta: DiscoverHistoryMeta,
+  snapshot: DiscoverSessionSnapshot,
+): Promise<DiscoverHistoryMeta[]> =>
+  post<{ items: DiscoverHistoryMeta[] }>(
+    "/api/papers/history",
+    { ownerKey, meta, snapshot },
+    false,
+    false,
+  ).then((r) => (Array.isArray(r.items) ? r.items : []));
+
+export const deleteServerDiscoverHistory = async (
+  ownerKey: string,
+  id: string,
+): Promise<DiscoverHistoryMeta[]> => {
+  const qs = new URLSearchParams({ owner: ownerKey, id }).toString();
+  const res = await writeResponse(
+    `/api/papers/history/item?${qs}`,
+    { method: "DELETE" },
+    false,
+  );
+  if (!res.ok) {
+    throw new Error(`delete discover history failed (${res.status})`);
+  }
+  const data = (await res.json()) as { items?: DiscoverHistoryMeta[] };
+  return Array.isArray(data.items) ? data.items : [];
+};
+
+export const clearServerDiscoverHistory = async (ownerKey: string): Promise<void> => {
+  const qs = new URLSearchParams({ owner: ownerKey }).toString();
+  const res = await writeResponse(
+    `/api/papers/history?${qs}`,
+    { method: "DELETE" },
+    false,
+  );
+  if (!res.ok) {
+    throw new Error(`clear discover history failed (${res.status})`);
+  }
+};
 
 export interface DiscoverLlmSettings {
   dedicated: {

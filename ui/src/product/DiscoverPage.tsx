@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import {
+  ArrowLeft,
   ArrowUp,
   BellPlus,
   BookOpen,
@@ -17,6 +18,7 @@ import {
   FolderPlus,
   GitBranch,
   Globe,
+  History,
   Languages,
   List,
   MessageSquarePlus,
@@ -33,18 +35,23 @@ import {
 } from "lucide-react";
 import {
   buildPaperGraph,
+  clearServerDiscoverHistory,
   createProject,
   createWorkflow,
+  deleteServerDiscoverHistory,
   discoverPapers,
   fetchBatchPaperTldr,
   fetchPaperQuickSummary,
   fetchSemanticClusters,
+  fetchServerDiscoverHistory,
+  fetchServerDiscoverHistorySnapshot,
   getDeepLiteratureStatus,
   getDiscoverLlmSettings,
   getProjectPathStatus,
   isQuickChatProject,
   listProjects,
   rewriteDiscoverQuery,
+  saveServerDiscoverHistory,
   streamDiscoverPapers,
   type AnchorHighlight,
   type BuildGraphResponse,
@@ -68,6 +75,43 @@ import { getWorkspaceGeneration } from "../queries/client";
 import { useOptionalAuthSession } from "./AuthSession";
 import { deepLiteratureUrl } from "./LiteraturePage";
 import { PlatformFrame } from "./ProductNav";
+import {
+  buildGraphSvg,
+  buildInteractiveDiscoverHtml,
+  buildResearchBundleMarkdown,
+  downloadBlobFile,
+  downloadTextFile,
+  renderSvgToPngBlob,
+  resolveExportPalette,
+  sanitizeExportFilename,
+} from "./discoverExport";
+import {
+  EMPTY_BRIEF_SNAPSHOT,
+  EMPTY_GRAPH_EXTRAS,
+  buildDiscoverHistoryId,
+  buildDiscoverHistoryMeta,
+  cacheDiscoverHistorySnapshotLocally,
+  clearActiveDiscoverSession,
+  clearDiscoverHistory,
+  deleteDiscoverHistoryEntry,
+  formatRelativeTimeZh,
+  listDiscoverHistory,
+  loadActiveDiscoverSession,
+  loadDiscoverHistorySnapshot,
+  normalizeOwnerKey,
+  saveActiveDiscoverSession,
+  saveDiscoverHistorySnapshot,
+  syncDiscoverHistoryFromServer,
+  updateActiveDiscoverScrollTop,
+  type DiscoverBriefSnapshot,
+  type DiscoverGraphExtrasSnapshot,
+  type DiscoverHistoryMeta,
+  type DiscoverSessionSnapshot,
+  type DiscoverSortMode,
+  type DiscoverSourceRuntimeState,
+  type DiscoverTimeWindow,
+  type DiscoverViewMode,
+} from "./discoverHistoryStore";
 import {
   applySemanticClustersToGraph,
   briefToMarkdownFile,
@@ -99,15 +143,42 @@ const scopes: { id: DiscoveryScope; label: string }[] = [
   { id: "engineering", label: "工程与系统" },
 ];
 
-type SortMode = "relevance" | "recency" | "citations" | "votes";
-type TimeWindow = "all" | "1y" | "3y";
-type ViewMode = "list" | "graph";
+type SortMode = DiscoverSortMode;
+type TimeWindow = DiscoverTimeWindow;
+type ViewMode = DiscoverViewMode;
+type SourceRuntimeState = DiscoverSourceRuntimeState;
 
-interface SourceRuntimeState {
-  status: "loading" | "ok" | "error" | "disabled";
-  count: number;
-  cached?: boolean;
-  error?: string;
+const SCOPE_SHORT_LABEL: Record<DiscoveryScope, string> = {
+  all: "全学科",
+  ai: "AI / 计算机",
+  biomed: "生物医学",
+  engineering: "工程与系统",
+};
+
+function countCorePapers(list: LiteratureHit[]): number {
+  const nonLow = list.filter((p) => !p.lowRelevance).length;
+  return nonLow > 0 ? nonLow : list.length;
+}
+
+function firstCorePaperId(list: LiteratureHit[]): string {
+  return (list.find((p) => !p.lowRelevance) ?? list[0])?.id ?? "";
+}
+
+function makeSearchSig(
+  q: string,
+  src: LiteratureSource | "all",
+  sc: DiscoveryScope,
+  nonce: number,
+): string {
+  return `${q}::${src}::${sc}::${nonce}`;
+}
+
+function makeRewriteSig(q: string, sc: DiscoveryScope, nonce: number): string {
+  return `${q}::${sc}::${nonce}`;
+}
+
+function makeGraphSig(q: string, coreCount: number, firstId: string): string {
+  return `${q}::${coreCount}::${firstId}`;
 }
 
 function mergeRetryPapers(
@@ -243,6 +314,8 @@ function PaperCard({
   showBatchTldr = false,
   batchTldrText,
   batchTldrLoading = false,
+  cachedSummary = null,
+  onSummaryLoaded,
   onToggleSelect,
   onSaveToProject,
   onDeepRead,
@@ -256,13 +329,15 @@ function PaperCard({
   showBatchTldr?: boolean;
   batchTldrText?: string;
   batchTldrLoading?: boolean;
+  cachedSummary?: QuickSummaryResponse | null;
+  onSummaryLoaded?: (res: QuickSummaryResponse) => void;
   onToggleSelect?: () => void;
   onSaveToProject?: () => void;
   onDeepRead?: () => void;
   onOpenContext?: () => void;
 }) {
   const [abstractExpanded, setAbstractExpanded] = useState(false);
-  const [summaryData, setSummaryData] = useState<QuickSummaryResponse | null>(null);
+  const [summaryData, setSummaryData] = useState<QuickSummaryResponse | null>(cachedSummary);
   const [summaryLoading, setSummaryLoading] = useState(false);
   const [summaryError, setSummaryError] = useState<string | null>(null);
   const [showZhAbstract, setShowZhAbstract] = useState(true);
@@ -277,6 +352,10 @@ function PaperCard({
   const safeGithubUrl = isSafeExternalUrl(paper.githubRepo) ? paper.githubRepo : null;
   const safeProjectUrl = isSafeExternalUrl(paper.projectUrl) ? paper.projectUrl : null;
   const safeOaUrl = isSafeExternalUrl(paper.oaUrl) ? paper.oaUrl : null;
+
+  useEffect(() => {
+    setSummaryData(cachedSummary);
+  }, [cachedSummary]);
 
   useEffect(() => {
     if (!citeOpen) return;
@@ -320,6 +399,7 @@ function PaperCard({
       });
       setSummaryData(res);
       setShowZhAbstract(true);
+      onSummaryLoaded?.(res);
     } catch (err: unknown) {
       setSummaryError(err instanceof Error ? err.message : "中文速读生成失败");
     } finally {
@@ -616,50 +696,109 @@ function PaperCard({
 }
 
 export function DiscoverPage() {
-  const [input, setInput] = useState("");
-  const [query, setQuery] = useState("");
-  const [source, setSource] = useState<LiteratureSource | "all">("all");
-  const [scope, setScope] = useState<DiscoveryScope>("all");
+  const auth = useOptionalAuthSession();
+  const ownerKey = normalizeOwnerKey(auth?.user?.id);
+  const initialSessionRef = useRef<DiscoverSessionSnapshot | null | undefined>(undefined);
+  if (initialSessionRef.current === undefined) {
+    initialSessionRef.current = loadActiveDiscoverSession(ownerKey);
+  }
+  const initialSession = initialSessionRef.current;
+
+  const [input, setInput] = useState(() => initialSession?.input ?? "");
+  const [query, setQuery] = useState(() => initialSession?.query ?? "");
+  const [source, setSource] = useState<LiteratureSource | "all">(
+    () => initialSession?.source ?? "all",
+  );
+  const [scope, setScope] = useState<DiscoveryScope>(() => initialSession?.scope ?? "all");
   const [searchNonce, setSearchNonce] = useState(0);
   const [showDatabases, setShowDatabases] = useState(false);
 
-  const [papers, setPapers] = useState<LiteratureHit[]>([]);
-  const [sourceStates, setSourceStates] = useState<Partial<Record<LiteratureSource, SourceRuntimeState>>>({});
-  const [activeSourcesOrder, setActiveSourcesOrder] = useState<LiteratureSource[]>([]);
+  const [papers, setPapers] = useState<LiteratureHit[]>(() => initialSession?.papers ?? []);
+  const [sourceStates, setSourceStates] = useState<
+    Partial<Record<LiteratureSource, SourceRuntimeState>>
+  >(() => initialSession?.sourceStates ?? {});
+  const [activeSourcesOrder, setActiveSourcesOrder] = useState<LiteratureSource[]>(
+    () => initialSession?.activeSourcesOrder ?? [],
+  );
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
-  const [hasCompleted, setHasCompleted] = useState(false);
+  const [hasCompleted, setHasCompleted] = useState(() => initialSession?.hasCompleted ?? false);
 
-  const [graphData, setGraphData] = useState<BuildGraphResponse | null>(null);
+  const [graphData, setGraphData] = useState<BuildGraphResponse | null>(
+    () => initialSession?.graphData ?? null,
+  );
+  const [graphExtras, setGraphExtras] = useState<DiscoverGraphExtrasSnapshot>(
+    () => initialSession?.graphExtras ?? EMPTY_GRAPH_EXTRAS,
+  );
+  const [briefState, setBriefState] = useState<DiscoverBriefSnapshot>(
+    () => initialSession?.brief ?? EMPTY_BRIEF_SNAPSHOT,
+  );
   const [graphLoading, setGraphLoading] = useState(false);
   const [clusteringLoading, setClusteringLoading] = useState(false);
-  const [viewMode, setViewMode] = useState<ViewMode>("list");
-  const [activeClusterId, setActiveClusterId] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<ViewMode>(() => initialSession?.viewMode ?? "list");
+  const [activeClusterId, setActiveClusterId] = useState<string | null>(
+    () => initialSession?.activeClusterId ?? null,
+  );
   const [highlightedPaperIndex, setHighlightedPaperIndex] = useState<number | null>(null);
 
-  const [filterSource, setFilterSource] = useState<LiteratureSource | null>(null);
-  const [sortMode, setSortMode] = useState<SortMode>("relevance");
-  const [onlyWithCode, setOnlyWithCode] = useState(false);
-  const [onlyOpenAccess, setOnlyOpenAccess] = useState(false);
-  const [onlyTopVenue, setOnlyTopVenue] = useState(false);
-  const [paperTypeFilter, setPaperTypeFilter] = useState<"all" | PaperCategoryKind>("all");
-  const [minCitations, setMinCitations] = useState<number>(0);
-  const [timeWindow, setTimeWindow] = useState<TimeWindow>("all");
+  const [filterSource, setFilterSource] = useState<LiteratureSource | null>(
+    () => initialSession?.filterSource ?? null,
+  );
+  const [sortMode, setSortMode] = useState<SortMode>(() => initialSession?.sortMode ?? "relevance");
+  const [onlyWithCode, setOnlyWithCode] = useState(() => initialSession?.onlyWithCode ?? false);
+  const [onlyOpenAccess, setOnlyOpenAccess] = useState(
+    () => initialSession?.onlyOpenAccess ?? false,
+  );
+  const [onlyTopVenue, setOnlyTopVenue] = useState(() => initialSession?.onlyTopVenue ?? false);
+  const [paperTypeFilter, setPaperTypeFilter] = useState<"all" | PaperCategoryKind>(
+    () => initialSession?.paperTypeFilter ?? "all",
+  );
+  const [minCitations, setMinCitations] = useState<number>(
+    () => initialSession?.minCitations ?? 0,
+  );
+  const [timeWindow, setTimeWindow] = useState<TimeWindow>(
+    () => initialSession?.timeWindow ?? "all",
+  );
   const [sourcesDetailExpanded, setSourcesDetailExpanded] = useState(false);
-  const [foldedExpanded, setFoldedExpanded] = useState(false);
+  const [foldedExpanded, setFoldedExpanded] = useState(
+    () => initialSession?.foldedExpanded ?? false,
+  );
 
-  const [isScrolled, setIsScrolled] = useState(false);
+  const [isScrolled, setIsScrolled] = useState(() => (initialSession?.scrollTop ?? 0) > 180);
   const mainScrollRef = useRef<HTMLElement | null>(null);
+  const pendingScrollTopRef = useRef<number | null>(
+    initialSession && initialSession.scrollTop > 0 ? initialSession.scrollTop : null,
+  );
 
-  const [showBatchTldr, setShowBatchTldr] = useState(false);
-  const [batchTldrMap, setBatchTldrMap] = useState<Record<string, string>>({});
+  const [showBatchTldr, setShowBatchTldr] = useState(
+    () => initialSession?.showBatchTldr ?? false,
+  );
+  const [batchTldrMap, setBatchTldrMap] = useState<Record<string, string>>(
+    () => initialSession?.batchTldrMap ?? {},
+  );
   const [batchTldrLoadingKeys, setBatchTldrLoadingKeys] = useState<Record<string, boolean>>({});
   const [batchTldrNotice, setBatchTldrNotice] = useState<string | null>(null);
+  const [quickSummaryMap, setQuickSummaryMap] = useState<Record<string, QuickSummaryResponse>>(
+    () => initialSession?.quickSummaryMap ?? {},
+  );
 
-  const [rewriteSuggestion, setRewriteSuggestion] = useState<RewriteQueryResponse | null>(null);
-  const [rewriteEditedText, setRewriteEditedText] = useState("");
+  const [rewriteSuggestion, setRewriteSuggestion] = useState<RewriteQueryResponse | null>(
+    () => initialSession?.rewriteSuggestion ?? null,
+  );
+  const [rewriteEditedText, setRewriteEditedText] = useState(
+    () => initialSession?.rewriteEditedText ?? "",
+  );
   const [rewriteLoading, setRewriteLoading] = useState(false);
-  const [rewriteDismissed, setRewriteDismissed] = useState(false);
+  const [rewriteDismissed, setRewriteDismissed] = useState(
+    () => initialSession?.rewriteDismissed ?? false,
+  );
+
+  const [historyList, setHistoryList] = useState<DiscoverHistoryMeta[]>(() =>
+    listDiscoverHistory(ownerKey),
+  );
+  const [historyPopoverOpen, setHistoryPopoverOpen] = useState(false);
+  const [historyExpandedAll, setHistoryExpandedAll] = useState(false);
+  const [restoringHistoryId, setRestoringHistoryId] = useState<string | null>(null);
 
   const [drawerPaperIndex, setDrawerPaperIndex] = useState<number | null>(null);
   const [drawerTab, setDrawerTab] = useState<"graph" | "snowball">("graph");
@@ -675,13 +814,39 @@ export function DiscoverPage() {
 
   const [batchCopiedBibtex, setBatchCopiedBibtex] = useState(false);
   const [searchOptionsOpen, setSearchOptionsOpen] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
 
   const searchOptionsRef = useRef<HTMLDivElement | null>(null);
   const sourcesPopoverRef = useRef<HTMLDivElement | null>(null);
+  const historyPopoverRef = useRef<HTMLDivElement | null>(null);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
   const retryControllers = useRef<Partial<Record<LiteratureSource, AbortController>>>({});
+
+  const restoredSearchSigRef = useRef<string | null>(
+    initialSession
+      && initialSession.query.length >= 2
+      && (initialSession.papers.length > 0 || initialSession.hasCompleted)
+      ? makeSearchSig(initialSession.query, initialSession.source, initialSession.scope, 0)
+      : null,
+  );
+  const restoredRewriteSigRef = useRef<string | null>(
+    initialSession && initialSession.query.length >= 2
+      ? makeRewriteSig(initialSession.query, initialSession.scope, 0)
+      : null,
+  );
+  const restoredGraphSigRef = useRef<string | null>(
+    initialSession?.graphData && initialSession.query.length >= 2
+      ? makeGraphSig(
+          initialSession.query,
+          countCorePapers(initialSession.papers),
+          firstCorePaperId(initialSession.papers),
+        )
+      : null,
+  );
+  const prevOwnerKeyRef = useRef(ownerKey);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const auth = useOptionalAuthSession();
   const deepLitStatusQuery = useQuery({
     queryKey: ["deep-literature", "status"],
     queryFn: ({ signal }) => getDeepLiteratureStatus(signal),
@@ -708,7 +873,9 @@ export function DiscoverPage() {
     [projectsQuery.data],
   );
 
-  const [selectedPapersMap, setSelectedPapersMap] = useState<Record<string, LiteratureHit>>({});
+  const [selectedPapersMap, setSelectedPapersMap] = useState<Record<string, LiteratureHit>>(
+    () => initialSession?.selectedPapersMap ?? {},
+  );
   const [targetProjectId, setTargetProjectId] = useState<string>("");
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [batchSaving, setBatchSaving] = useState(false);
@@ -742,15 +909,170 @@ export function DiscoverPage() {
     });
   };
 
-  const runSearchWithQuery = (nextQuery: string, nextScope?: DiscoveryScope) => {
+  const clearRestoredGuards = useCallback(() => {
+    restoredSearchSigRef.current = null;
+    restoredRewriteSigRef.current = null;
+    restoredGraphSigRef.current = null;
+  }, []);
+
+  const runSearchWithQuery = (
+    nextQuery: string,
+    nextScope?: DiscoveryScope,
+    nextSource?: LiteratureSource | "all",
+  ) => {
     const trimmed = nextQuery.trim();
     if (trimmed.length < 2) return;
+    clearRestoredGuards();
+    pendingScrollTopRef.current = 0;
+    setHistoryPopoverOpen(false);
     setInput(trimmed);
     setQuery(trimmed);
     if (nextScope) setScope(nextScope);
+    if (nextSource) setSource(nextSource);
     setFilterSource(null);
     setActiveClusterId(null);
     setSearchNonce((n) => n + 1);
+  };
+
+  const changeActiveScope = (nextScope: DiscoveryScope) => {
+    if (nextScope === scope) return;
+    clearRestoredGuards();
+    pendingScrollTopRef.current = 0;
+    setScope(nextScope);
+  };
+
+  const applySessionSnapshot = useCallback(
+    (snap: DiscoverSessionSnapshot) => {
+      const nextNonce = searchNonce + 1;
+      const coreCount = countCorePapers(snap.papers);
+      const firstId = firstCorePaperId(snap.papers);
+      restoredSearchSigRef.current =
+        snap.query.length >= 2 && (snap.papers.length > 0 || snap.hasCompleted)
+          ? makeSearchSig(snap.query, snap.source, snap.scope, nextNonce)
+          : null;
+      restoredRewriteSigRef.current =
+        snap.query.length >= 2
+          ? makeRewriteSig(snap.query, snap.scope, nextNonce)
+          : null;
+      restoredGraphSigRef.current =
+        snap.graphData && snap.query.length >= 2
+          ? makeGraphSig(snap.query, coreCount, firstId)
+          : null;
+      pendingScrollTopRef.current = snap.scrollTop ?? 0;
+
+      setInput(snap.input);
+      setQuery(snap.query);
+      setSource(snap.source);
+      setScope(snap.scope);
+      setSearchNonce(nextNonce);
+      setPapers(snap.papers);
+      setSourceStates(snap.sourceStates);
+      setActiveSourcesOrder(snap.activeSourcesOrder);
+      setIsStreaming(false);
+      setStreamError(null);
+      setHasCompleted(snap.hasCompleted);
+      setGraphData(snap.graphData);
+      setGraphExtras(snap.graphExtras ?? EMPTY_GRAPH_EXTRAS);
+      setBriefState(snap.brief ?? EMPTY_BRIEF_SNAPSHOT);
+      setGraphLoading(false);
+      setClusteringLoading(false);
+      setViewMode(snap.viewMode ?? "list");
+      setActiveClusterId(snap.activeClusterId ?? null);
+      setHighlightedPaperIndex(null);
+      setFilterSource(snap.filterSource ?? null);
+      setSortMode(snap.sortMode ?? "relevance");
+      setOnlyWithCode(Boolean(snap.onlyWithCode));
+      setOnlyOpenAccess(Boolean(snap.onlyOpenAccess));
+      setOnlyTopVenue(Boolean(snap.onlyTopVenue));
+      setPaperTypeFilter(snap.paperTypeFilter ?? "all");
+      setMinCitations(snap.minCitations ?? 0);
+      setTimeWindow(snap.timeWindow ?? "all");
+      setFoldedExpanded(Boolean(snap.foldedExpanded));
+      setBatchTldrMap(snap.batchTldrMap ?? {});
+      setShowBatchTldr(Boolean(snap.showBatchTldr));
+      setQuickSummaryMap(snap.quickSummaryMap ?? {});
+      setRewriteSuggestion(snap.rewriteSuggestion ?? null);
+      setRewriteEditedText(snap.rewriteEditedText ?? "");
+      setRewriteDismissed(Boolean(snap.rewriteDismissed));
+      setSelectedPapersMap(snap.selectedPapersMap ?? {});
+      setDrawerPaperIndex(null);
+      setIsScrolled((snap.scrollTop ?? 0) > 180);
+      saveActiveDiscoverSession(ownerKey, snap);
+    },
+    [ownerKey, searchNonce],
+  );
+
+  const returnToDiscoverHome = useCallback(() => {
+    clearRestoredGuards();
+    clearActiveDiscoverSession(ownerKey);
+    pendingScrollTopRef.current = null;
+    setHistoryPopoverOpen(false);
+    setShowDatabases(false);
+    setInput("");
+    setQuery("");
+    setFilterSource(null);
+    setActiveClusterId(null);
+    setOnlyWithCode(false);
+    setOnlyOpenAccess(false);
+    setOnlyTopVenue(false);
+    setPaperTypeFilter("all");
+    setMinCitations(0);
+    setTimeWindow("all");
+    setFoldedExpanded(false);
+    setViewMode("list");
+    setBriefState(EMPTY_BRIEF_SNAPSHOT);
+    setGraphExtras(EMPTY_GRAPH_EXTRAS);
+    setBatchTldrMap({});
+    setQuickSummaryMap({});
+    setShowBatchTldr(false);
+    setIsScrolled(false);
+    if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTop = 0;
+    }
+  }, [clearRestoredGuards, ownerKey]);
+
+  const handleRestoreHistory = async (meta: DiscoverHistoryMeta) => {
+    setRestoringHistoryId(meta.id);
+    try {
+      let snap = await loadDiscoverHistorySnapshot(ownerKey, meta.id);
+      if (!snap) {
+        snap = await fetchServerDiscoverHistorySnapshot(ownerKey, meta.id).catch(
+          () => null,
+        );
+        if (snap) {
+          await cacheDiscoverHistorySnapshotLocally(ownerKey, snap);
+        }
+      }
+      if (snap) {
+        applySessionSnapshot(snap);
+        setHistoryPopoverOpen(false);
+      } else {
+        runSearchWithQuery(meta.query, meta.scope, meta.source);
+      }
+    } finally {
+      setRestoringHistoryId(null);
+    }
+  };
+
+  const handleRefreshHistory = (meta: DiscoverHistoryMeta) => {
+    runSearchWithQuery(meta.query, meta.scope, meta.source);
+  };
+
+  const handleDeleteHistory = async (id: string) => {
+    const next = await deleteDiscoverHistoryEntry(ownerKey, id);
+    setHistoryList(next);
+    void deleteServerDiscoverHistory(ownerKey, id)
+      .then((remoteItems) => {
+        setHistoryList(syncDiscoverHistoryFromServer(ownerKey, remoteItems));
+      })
+      .catch(() => undefined);
+  };
+
+  const handleClearHistory = async () => {
+    await clearDiscoverHistory(ownerKey);
+    setHistoryList([]);
+    setHistoryPopoverOpen(false);
+    void clearServerDiscoverHistory(ownerKey).catch(() => undefined);
   };
 
   const handleSavePapersToProject = async (
@@ -891,6 +1213,11 @@ export function DiscoverPage() {
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const trimmed = input.trim();
+    clearRestoredGuards();
+    pendingScrollTopRef.current = 0;
+    if (trimmed.length < 2) {
+      clearActiveDiscoverSession(ownerKey);
+    }
     setQuery(trimmed);
     setFilterSource(null);
     setActiveClusterId(null);
@@ -916,9 +1243,17 @@ export function DiscoverPage() {
       setStreamError(null);
       setHasCompleted(false);
       setGraphData(null);
+      setGraphExtras(EMPTY_GRAPH_EXTRAS);
+      setBriefState(EMPTY_BRIEF_SNAPSHOT);
       setClusteringLoading(false);
       setRewriteSuggestion(null);
       setDrawerPaperIndex(null);
+      return;
+    }
+
+    if (
+      restoredSearchSigRef.current === makeSearchSig(query, source, scope, searchNonce)
+    ) {
       return;
     }
 
@@ -930,6 +1265,8 @@ export function DiscoverPage() {
     setStreamError(null);
     setHasCompleted(false);
     setGraphData(null);
+    setGraphExtras(EMPTY_GRAPH_EXTRAS);
+    setBriefState(EMPTY_BRIEF_SNAPSHOT);
     setClusteringLoading(false);
     setFilterSource(null);
     setActiveClusterId(null);
@@ -937,7 +1274,9 @@ export function DiscoverPage() {
     setFoldedExpanded(false);
     setDrawerPaperIndex(null);
     setShowBatchTldr(false);
+    setBatchTldrMap({});
     setBatchTldrNotice(null);
+    setQuickSummaryMap({});
 
     streamDiscoverPapers({
       q: query,
@@ -1001,6 +1340,9 @@ export function DiscoverPage() {
 
   useEffect(() => {
     if (query.length < 2) return;
+    if (restoredRewriteSigRef.current === makeRewriteSig(query, scope, searchNonce)) {
+      return;
+    }
     const hasNonAscii = /[^\x20-\x7E]/.test(query);
     const words = query.trim().split(/\s+/).filter(Boolean);
     const shouldAutoRewrite = hasNonAscii || words.length === 1 || words.length > 5;
@@ -1026,6 +1368,14 @@ export function DiscoverPage() {
 
   useEffect(() => {
     if (!hasCompleted || isStreaming || corePapers.length === 0) return;
+    const currentGraphSig = makeGraphSig(
+      query,
+      corePapers.length,
+      corePapers[0]?.id ?? "",
+    );
+    if (graphData && restoredGraphSigRef.current === currentGraphSig) {
+      return;
+    }
     const controller = new AbortController();
     setGraphLoading(true);
     setClusteringLoading(true);
@@ -1140,6 +1490,7 @@ export function DiscoverPage() {
         nocache: true,
         limit: 8,
       });
+      restoredGraphSigRef.current = null;
       setPapers((prev) => mergeRetryPapers(prev, res.papers, target));
       setSourceStates((prev) => ({
         ...prev,
@@ -1270,7 +1621,9 @@ export function DiscoverPage() {
   );
 
   useEffect(() => {
-    if (!sourcesDetailExpanded && !searchOptionsOpen) return;
+    if (!sourcesDetailExpanded && !searchOptionsOpen && !historyPopoverOpen && !exportMenuOpen) {
+      return;
+    }
     const onPointerDown = (ev: PointerEvent) => {
       if (
         sourcesDetailExpanded
@@ -1286,11 +1639,27 @@ export function DiscoverPage() {
       ) {
         setSearchOptionsOpen(false);
       }
+      if (
+        historyPopoverOpen
+        && historyPopoverRef.current
+        && !historyPopoverRef.current.contains(ev.target as Node)
+      ) {
+        setHistoryPopoverOpen(false);
+      }
+      if (
+        exportMenuOpen
+        && exportMenuRef.current
+        && !exportMenuRef.current.contains(ev.target as Node)
+      ) {
+        setExportMenuOpen(false);
+      }
     };
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") {
         setSourcesDetailExpanded(false);
         setSearchOptionsOpen(false);
+        setHistoryPopoverOpen(false);
+        setExportMenuOpen(false);
       }
     };
     window.addEventListener("pointerdown", onPointerDown);
@@ -1299,7 +1668,144 @@ export function DiscoverPage() {
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [sourcesDetailExpanded, searchOptionsOpen]);
+  }, [sourcesDetailExpanded, searchOptionsOpen, historyPopoverOpen, exportMenuOpen]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchServerDiscoverHistory(ownerKey, controller.signal)
+      .then((remoteItems) => {
+        if (remoteItems.length > 0) {
+          setHistoryList(syncDiscoverHistoryFromServer(ownerKey, remoteItems));
+        }
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [ownerKey]);
+
+  useEffect(() => {
+    if (prevOwnerKeyRef.current === ownerKey) return;
+    prevOwnerKeyRef.current = ownerKey;
+    setHistoryList(listDiscoverHistory(ownerKey));
+    if (isStreaming) return;
+    const nextSnap = loadActiveDiscoverSession(ownerKey);
+    if (nextSnap) {
+      applySessionSnapshot(nextSnap);
+    } else {
+      returnToDiscoverHome();
+    }
+  }, [ownerKey, isStreaming, applySessionSnapshot, returnToDiscoverHome]);
+
+  const buildSnapshotPayload = useCallback(
+    (scrollTop: number): DiscoverSessionSnapshot => ({
+      version: 1,
+      savedAt: Date.now(),
+      historyId: buildDiscoverHistoryId(query, scope, source),
+      input,
+      query,
+      source,
+      scope,
+      papers,
+      sourceStates,
+      activeSourcesOrder,
+      hasCompleted,
+      graphData,
+      graphExtras,
+      brief: briefState,
+      batchTldrMap,
+      showBatchTldr,
+      quickSummaryMap,
+      rewriteSuggestion,
+      rewriteEditedText,
+      rewriteDismissed,
+      viewMode,
+      activeClusterId,
+      filterSource,
+      sortMode,
+      onlyWithCode,
+      onlyOpenAccess,
+      onlyTopVenue,
+      paperTypeFilter,
+      minCitations,
+      timeWindow,
+      foldedExpanded,
+      selectedPapersMap,
+      scrollTop,
+    }),
+    [
+      input,
+      query,
+      source,
+      scope,
+      papers,
+      sourceStates,
+      activeSourcesOrder,
+      hasCompleted,
+      graphData,
+      graphExtras,
+      briefState,
+      batchTldrMap,
+      showBatchTldr,
+      quickSummaryMap,
+      rewriteSuggestion,
+      rewriteEditedText,
+      rewriteDismissed,
+      viewMode,
+      activeClusterId,
+      filterSource,
+      sortMode,
+      onlyWithCode,
+      onlyOpenAccess,
+      onlyTopVenue,
+      paperTypeFilter,
+      minCitations,
+      timeWindow,
+      foldedExpanded,
+      selectedPapersMap,
+    ],
+  );
+
+  useEffect(() => {
+    if (!hasActiveSearch) return;
+    const scrollTop =
+      mainScrollRef.current?.scrollTop ?? pendingScrollTopRef.current ?? 0;
+    saveActiveDiscoverSession(ownerKey, buildSnapshotPayload(scrollTop));
+  }, [ownerKey, hasActiveSearch, buildSnapshotPayload]);
+
+  useEffect(() => {
+    if (!hasActiveSearch || isStreaming || (papers.length === 0 && !hasCompleted)) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const scrollTop = mainScrollRef.current?.scrollTop ?? 0;
+      const snap = buildSnapshotPayload(scrollTop);
+      void saveDiscoverHistorySnapshot(ownerKey, snap).then((updated) => {
+        setHistoryList(updated);
+      });
+      const meta = buildDiscoverHistoryMeta(snap);
+      void saveServerDiscoverHistory(ownerKey, meta, snap)
+        .then((remoteItems) => {
+          if (remoteItems.length > 0) {
+            setHistoryList(syncDiscoverHistoryFromServer(ownerKey, remoteItems));
+          }
+        })
+        .catch(() => undefined);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [ownerKey, hasActiveSearch, isStreaming, hasCompleted, papers.length, buildSnapshotPayload]);
+
+  useEffect(() => {
+    if (!hasActiveSearch || papers.length === 0) return;
+    const target = pendingScrollTopRef.current;
+    if (target === null) return;
+    pendingScrollTopRef.current = null;
+    const raf = window.requestAnimationFrame(() => {
+      if (mainScrollRef.current) {
+        mainScrollRef.current.scrollTop = target;
+        setIsScrolled(target > 180);
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [hasActiveSearch, papers.length]);
 
   const activeClusterLabel = useMemo(() => {
     if (!activeClusterId) return null;
@@ -1398,6 +1904,90 @@ export function DiscoverPage() {
     a.download = `${slugifyProjectFolder(query || "papers")}.bib`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleTopExport = async (
+    format: "html" | "bundle" | "svg" | "png" | "bibtex",
+  ) => {
+    if (exportBusy || corePapers.length === 0) return;
+    setExportMenuOpen(false);
+    const baseName = sanitizeExportFilename(query || "paper-discover", "paper-discover");
+    const palette = resolveExportPalette();
+    try {
+      setExportBusy(true);
+      if (format === "html") {
+        const html = buildInteractiveDiscoverHtml({
+          query,
+          scope,
+          papers: corePapers,
+          graph: graphData?.graph ?? null,
+          graphExtras,
+          summary: graphData?.summary ?? null,
+          briefText: briefState.briefText,
+          batchTldrMap,
+          palette,
+        });
+        downloadTextFile(html, `${baseName}-interactive.html`, "text/html;charset=utf-8");
+      } else if (format === "bundle") {
+        const md = buildResearchBundleMarkdown({
+          query,
+          scope,
+          papers: corePapers,
+          graph: graphData?.graph ?? null,
+          graphExtras,
+          summary: graphData?.summary ?? null,
+          briefText: briefState.briefText,
+          batchTldrMap,
+        });
+        downloadTextFile(md, `${baseName}-bundle.md`, "text/markdown;charset=utf-8");
+      } else if (format === "svg" && graphData) {
+        const nodeMap = new Map(graphData.graph.nodes.map((n) => [n.key, n]));
+        for (const n of graphExtras.extraNodes) {
+          if (!nodeMap.has(n.key)) nodeMap.set(n.key, n);
+        }
+        const edgeMap = new Map(graphData.graph.edges.map((e) => [e.id, e]));
+        for (const e of graphExtras.extraEdges) {
+          if (!edgeMap.has(e.id)) edgeMap.set(e.id, e);
+        }
+        const svg = buildGraphSvg({
+          nodes: [...nodeMap.values()],
+          edges: [...edgeMap.values()],
+          query,
+          palette,
+        });
+        downloadTextFile(svg, `${baseName}-graph.svg`, "image/svg+xml;charset=utf-8");
+      } else if (format === "png" && graphData) {
+        const nodeMap = new Map(graphData.graph.nodes.map((n) => [n.key, n]));
+        for (const n of graphExtras.extraNodes) {
+          if (!nodeMap.has(n.key)) nodeMap.set(n.key, n);
+        }
+        const edgeMap = new Map(graphData.graph.edges.map((e) => [e.id, e]));
+        for (const e of graphExtras.extraEdges) {
+          if (!edgeMap.has(e.id)) edgeMap.set(e.id, e);
+        }
+        const svg = buildGraphSvg({
+          nodes: [...nodeMap.values()],
+          edges: [...edgeMap.values()],
+          query,
+          palette,
+        });
+        const blob = await renderSvgToPngBlob(svg, palette.background, 2);
+        downloadBlobFile(blob, `${baseName}-graph.png`);
+      } else if (format === "bibtex") {
+        downloadTextFile(
+          formatBatchBibtex(corePapers),
+          `${baseName}.bib`,
+          "application/x-bibtex;charset=utf-8",
+        );
+      }
+    } catch (err: unknown) {
+      setWorkflowNotice({
+        kind: "error",
+        text: err instanceof Error ? `导出失败：${err.message}` : "导出失败",
+      });
+    } finally {
+      setExportBusy(false);
+    }
   };
 
   const openCreateProjectModal = (seed: {
@@ -1499,8 +2089,12 @@ export function DiscoverPage() {
       <main
         ref={mainScrollRef}
         onScroll={(ev) => {
-          const nextScrolled = ev.currentTarget.scrollTop > 180;
+          const nextTop = ev.currentTarget.scrollTop;
+          const nextScrolled = nextTop > 180;
           if (nextScrolled !== isScrolled) setIsScrolled(nextScrolled);
+          if (hasActiveSearch) {
+            updateActiveDiscoverScrollTop(ownerKey, nextTop);
+          }
         }}
         className={`min-h-0 flex-1 overflow-y-auto px-7 ${
           hasActiveSearch ? "pt-0 pb-6 scroll-pt-36" : "py-10"
@@ -1531,6 +2125,17 @@ export function DiscoverPage() {
               }
             >
               <div className="flex flex-wrap items-center gap-2.5">
+                {hasActiveSearch && (
+                  <button
+                    type="button"
+                    onClick={returnToDiscoverHome}
+                    title="返回发现首页"
+                    aria-label="返回发现首页"
+                    className="inline-flex size-7 shrink-0 items-center justify-center rounded-md border border-border-variant bg-surface text-subtext hover:border-primary hover:text-primary"
+                  >
+                    <ArrowLeft size={14} />
+                  </button>
+                )}
                 <Search className="shrink-0 text-muted" size={hasActiveSearch ? 18 : 20} />
                 <input
                   autoFocus
@@ -1634,7 +2239,7 @@ export function DiscoverPage() {
                       <button
                         key={item.id}
                         type="button"
-                        onClick={() => setScope(item.id)}
+                        onClick={() => changeActiveScope(item.id)}
                         className={`rounded-md border px-2 py-1 text-xs ${
                           scope === item.id
                             ? "border-primary bg-primary-subtle font-medium text-primary"
@@ -1664,6 +2269,178 @@ export function DiscoverPage() {
                       <BellPlus size={12} />
                       {subscribingRadar ? "保存中…" : "订阅追踪"}
                     </button>
+                    {historyList.length > 0 && (
+                      <div ref={historyPopoverRef} className="relative inline-flex items-center">
+                        <button
+                          type="button"
+                          aria-expanded={historyPopoverOpen}
+                          onClick={() => setHistoryPopoverOpen((v) => !v)}
+                          title="最近探索记录与快照切换"
+                          className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs transition-colors ${
+                            historyPopoverOpen
+                              ? "border-primary bg-primary-subtle font-medium text-primary"
+                              : "border-border-variant bg-surface text-subtext hover:border-primary hover:text-primary"
+                          }`}
+                        >
+                          <History size={12} />
+                          <span>最近探索</span>
+                        </button>
+                        {historyPopoverOpen && (
+                          <div
+                            role="region"
+                            aria-label="最近探索历史"
+                            className="absolute top-full right-0 z-30 mt-2 w-88 max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-background p-2.5 text-xs shadow-elevated"
+                          >
+                            <div className="mb-2 flex items-center justify-between px-1">
+                              <span className="font-medium text-text">
+                                最近探索 ({historyList.length})
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => void handleClearHistory()}
+                                className="text-muted hover:text-text"
+                              >
+                                清空
+                              </button>
+                            </div>
+                            <div className="max-h-80 space-y-1 overflow-y-auto">
+                              {historyList.map((item) => {
+                                const isCurrent =
+                                  buildDiscoverHistoryId(query, scope, source) === item.id;
+                                return (
+                                  <div
+                                    key={item.id}
+                                    className={`group flex items-start justify-between gap-2 rounded-lg border px-2.5 py-2 transition-colors ${
+                                      isCurrent
+                                        ? "border-primary bg-primary-subtle"
+                                        : "border-border-variant bg-surface hover:border-primary"
+                                    }`}
+                                  >
+                                    <button
+                                      type="button"
+                                      disabled={restoringHistoryId === item.id}
+                                      onClick={() => void handleRestoreHistory(item)}
+                                      className="min-w-0 flex-1 bg-transparent p-0 text-left disabled:opacity-60"
+                                    >
+                                      <div className="truncate font-medium text-text">
+                                        {item.query}
+                                      </div>
+                                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted">
+                                        <span>{item.corePaperCount} 篇</span>
+                                        {item.scope !== "all" && (
+                                          <span>· {SCOPE_SHORT_LABEL[item.scope]}</span>
+                                        )}
+                                        {item.hasGraph && (
+                                          <span className="rounded bg-background px-1.5 py-0.5 text-subtext">
+                                            图谱
+                                          </span>
+                                        )}
+                                        {item.hasBrief && (
+                                          <span className="rounded bg-primary-subtle px-1.5 py-0.5 text-primary">
+                                            简报
+                                          </span>
+                                        )}
+                                        <span>{formatRelativeTimeZh(item.updatedAt)}</span>
+                                      </div>
+                                    </button>
+                                    <div className="flex shrink-0 items-center gap-0.5 pt-0.5">
+                                      <button
+                                        type="button"
+                                        title="重新联网检索"
+                                        aria-label={`重新检索 ${item.query}`}
+                                        onClick={() => handleRefreshHistory(item)}
+                                        className="rounded p-1 text-muted hover:bg-background hover:text-primary"
+                                      >
+                                        <RefreshCw size={12} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        title="删除此记录"
+                                        aria-label={`删除 ${item.query}`}
+                                        onClick={() => void handleDeleteHistory(item.id)}
+                                        className="rounded p-1 text-muted hover:bg-background hover:text-accent-red"
+                                      >
+                                        <X size={12} />
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {papers.length > 0 && !isStreaming && (
+                      <div ref={exportMenuRef} className="relative inline-flex items-center">
+                        <button
+                          type="button"
+                          disabled={exportBusy}
+                          aria-expanded={exportMenuOpen}
+                          onClick={() => setExportMenuOpen((v) => !v)}
+                          title="导出交互式 HTML、完整研究包、可点击 SVG/PNG 图谱或 BibTeX"
+                          className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs transition-colors disabled:opacity-50 ${
+                            exportMenuOpen
+                              ? "border-primary bg-primary-subtle font-medium text-primary"
+                              : "border-border-variant bg-surface text-subtext hover:border-primary hover:text-primary"
+                          }`}
+                        >
+                          <Download size={12} />
+                          <span>{exportBusy ? "导出中…" : "一键导出"}</span>
+                          <ChevronDown size={11} className={exportMenuOpen ? "rotate-180" : ""} />
+                        </button>
+                        {exportMenuOpen && (
+                          <div
+                            role="menu"
+                            aria-label="导出当前论文发现成果"
+                            className="absolute top-full right-0 z-30 mt-2 flex w-64 flex-col gap-0.5 rounded-xl border border-border bg-background p-1.5 text-xs shadow-elevated"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => void handleTopExport("html")}
+                              className="flex flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-surface"
+                            >
+                              <span className="font-medium text-text">交互式单文件 HTML</span>
+                              <span className="text-muted">离线保留图谱点击卡片、外链与简报</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleTopExport("bundle")}
+                              className="flex flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-surface"
+                            >
+                              <span className="font-medium text-text">完整研究包 Markdown</span>
+                              <span className="text-muted">简报 + Mermaid 图谱 + 论文 + BibTeX</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!graphData}
+                              onClick={() => void handleTopExport("svg")}
+                              className="flex flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-surface disabled:opacity-45"
+                            >
+                              <span className="font-medium text-text">知识图谱 SVG（可点击）</span>
+                              <span className="text-muted">矢量清晰，点击论文节点跳原文</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!graphData}
+                              onClick={() => void handleTopExport("png")}
+                              className="flex flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-surface disabled:opacity-45"
+                            >
+                              <span className="font-medium text-text">知识图谱 PNG（2x 高清）</span>
+                              <span className="text-muted">直接插入 PPT 或学术报告</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleTopExport("bibtex")}
+                              className="flex flex-col rounded-lg border-t border-border-variant px-2.5 pt-2 pb-1.5 text-left hover:bg-surface"
+                            >
+                              <span className="font-medium text-primary">核心文献 BibTeX (.bib)</span>
+                              <span className="text-muted">导出当前 {corePapers.length} 篇文献引用</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
                     {activeSourcesOrder.length > 0 && (
                       <div ref={sourcesPopoverRef} className="relative inline-flex items-center">
                         <button
@@ -1977,13 +2754,103 @@ export function DiscoverPage() {
                 <button
                   key={opt.scope}
                   type="button"
-                  onClick={() => setScope(opt.scope)}
+                  onClick={() => changeActiveScope(opt.scope)}
                   className="inline-flex items-center gap-1 rounded-full border border-border-variant bg-surface px-2.5 py-0.5 text-subtext hover:border-primary hover:text-primary"
                 >
                   {opt.label} ({opt.count})
                 </button>
               ))}
             </div>
+          )}
+
+          {!hasActiveSearch && historyList.length > 0 && (
+            <section aria-label="最近探索" className="mt-5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <History size={14} className="text-primary" />
+                  <h2 className="product-page-section-title m-0">最近探索</h2>
+                  <span className="text-xs text-muted">{historyList.length}</span>
+                </div>
+                <div className="flex items-center gap-3 text-xs">
+                  {historyList.length > 6 && (
+                    <button
+                      type="button"
+                      onClick={() => setHistoryExpandedAll((v) => !v)}
+                      className="text-primary hover:underline"
+                    >
+                      {historyExpandedAll ? "收起" : `展开全部 (${historyList.length})`}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void handleClearHistory()}
+                    className="text-muted hover:text-text"
+                  >
+                    清空
+                  </button>
+                </div>
+              </div>
+              <div className="mt-2.5 grid grid-cols-3 gap-2 max-lg:grid-cols-2 max-sm:grid-cols-1">
+                {(historyExpandedAll ? historyList : historyList.slice(0, 6)).map((item) => (
+                  <div
+                    key={item.id}
+                    className="group flex items-start justify-between gap-2 rounded-xl border border-border-variant bg-background px-3 py-2.5 transition-colors hover:border-primary"
+                  >
+                    <button
+                      type="button"
+                      disabled={restoringHistoryId === item.id}
+                      title="点击恢复历史检索快照"
+                      onClick={() => void handleRestoreHistory(item)}
+                      className="min-w-0 flex-1 bg-transparent p-0 text-left disabled:opacity-60"
+                    >
+                      <div className="truncate text-xs font-medium text-text">
+                        {item.query}
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted">
+                        <span>{item.corePaperCount} 篇</span>
+                        {item.scope !== "all" && (
+                          <span>· {SCOPE_SHORT_LABEL[item.scope]}</span>
+                        )}
+                        {item.source !== "all" && (
+                          <span>· {LIT_SOURCE_NAME[item.source]}</span>
+                        )}
+                        {item.hasGraph && (
+                          <span className="rounded bg-surface px-1.5 py-0.5 text-subtext">
+                            图谱
+                          </span>
+                        )}
+                        {item.hasBrief && (
+                          <span className="rounded bg-primary-subtle px-1.5 py-0.5 text-primary">
+                            简报
+                          </span>
+                        )}
+                        <span>{formatRelativeTimeZh(item.updatedAt)}</span>
+                      </div>
+                    </button>
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <button
+                        type="button"
+                        title="重新联网检索"
+                        aria-label={`重新检索 ${item.query}`}
+                        onClick={() => handleRefreshHistory(item)}
+                        className="rounded p-1 text-muted hover:bg-surface hover:text-primary"
+                      >
+                        <RefreshCw size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        title="删除此记录"
+                        aria-label={`删除 ${item.query}`}
+                        onClick={() => void handleDeleteHistory(item.id)}
+                        className="rounded p-1 text-muted hover:bg-surface hover:text-accent-red"
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
           )}
 
           {(!hasActiveSearch || showDatabases) && <DatabaseIntroductions />}
@@ -2055,6 +2922,8 @@ export function DiscoverPage() {
               clusteringLoading={clusteringLoading}
               activeClusterId={activeClusterId}
               savingBrief={savingBrief}
+              briefState={briefState}
+              onBriefStateChange={setBriefState}
               onSelectCluster={setActiveClusterId}
               onJumpToPaper={jumpToPaper}
               onFollowUpBrief={handleFollowUpBrief}
@@ -2100,11 +2969,11 @@ export function DiscoverPage() {
               <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <h2 className="product-page-section-title m-0">检索结果</h2>
-                  <span className="text-sm text-muted">
-                    {indexedFilteredPapers.length === corePapers.length
-                      ? `${corePapers.length} 篇核心文献`
-                      : `已筛出 ${indexedFilteredPapers.length} / ${corePapers.length} 篇`}
-                  </span>
+                  {indexedFilteredPapers.length !== corePapers.length && (
+                    <span className="text-sm text-muted">
+                      已筛出 {indexedFilteredPapers.length} / {corePapers.length} 篇
+                    </span>
+                  )}
                   {isStreaming && (
                     <span className="inline-flex items-center gap-1.5 text-xs text-primary">
                       <span className="h-3 w-3 animate-spin rounded-full border-2 border-border border-t-primary" />
@@ -2219,6 +3088,12 @@ export function DiscoverPage() {
                   query={query}
                   papers={corePapers}
                   selectedKeys={selectedKeys}
+                  graphExtras={graphExtras}
+                  summary={graphData.summary}
+                  briefText={briefState.briefText}
+                  batchTldrMap={batchTldrMap}
+                  scope={scope}
+                  onGraphExtrasChange={setGraphExtras}
                   onSelectPaperIndex={jumpToPaper}
                   onDeepRead={handleDeepRead}
                   onSaveToProject={(paper) =>
@@ -2242,6 +3117,10 @@ export function DiscoverPage() {
                           showBatchTldr={showBatchTldr}
                           batchTldrText={batchTldrMap[key]}
                           batchTldrLoading={Boolean(batchTldrLoadingKeys[key])}
+                          cachedSummary={quickSummaryMap[key] ?? null}
+                          onSummaryLoaded={(res) =>
+                            setQuickSummaryMap((prev) => ({ ...prev, [key]: res }))
+                          }
                           onToggleSelect={() => toggleSelectPaper(paper)}
                           onSaveToProject={() => void handleSavePapersToProject([paper], key)}
                           onDeepRead={() => handleDeepRead(paper)}
@@ -2282,6 +3161,10 @@ export function DiscoverPage() {
                                 highlighted={highlightedPaperIndex === originalIndex}
                                 selected={selectedKeys.has(key)}
                                 savingToProject={savingKey === key}
+                                cachedSummary={quickSummaryMap[key] ?? null}
+                                onSummaryLoaded={(res) =>
+                                  setQuickSummaryMap((prev) => ({ ...prev, [key]: res }))
+                                }
                                 onToggleSelect={() => toggleSelectPaper(paper)}
                                 onSaveToProject={() => void handleSavePapersToProject([paper], key)}
                                 onDeepRead={() => handleDeepRead(paper)}
@@ -2487,6 +3370,12 @@ export function DiscoverPage() {
                       compact
                       focusPaperIndex={drawerPaperIndex}
                       selectedKeys={selectedKeys}
+                      graphExtras={graphExtras}
+                      summary={graphData.summary}
+                      briefText={briefState.briefText}
+                      batchTldrMap={batchTldrMap}
+                      scope={scope}
+                      onGraphExtrasChange={setGraphExtras}
                       onSelectPaperIndex={jumpToPaper}
                       onDeepRead={handleDeepRead}
                       onSaveToProject={(paper) =>

@@ -2901,6 +2901,117 @@ pub(super) async fn compare_papers_api(Json(req): Json<ComparePapersReq>) -> Api
     })))
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct DiscoverHistoryOwnerQuery {
+    pub owner: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct DiscoverHistoryItemQuery {
+    pub owner: Option<String>,
+    pub id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SaveDiscoverHistoryBody {
+    pub owner_key: Option<String>,
+    pub meta: crate::store::discover_history::DiscoverHistoryMeta,
+    pub snapshot: Value,
+}
+
+pub(super) async fn list_discover_history_api(
+    Query(q): Query<DiscoverHistoryOwnerQuery>,
+) -> ApiResult {
+    let items = tokio::task::spawn_blocking(move || {
+        let store = Store::open()?;
+        let owner = crate::store::discover_history::normalize_owner_key(q.owner.as_deref());
+        store.list_discover_history(&owner)
+    })
+    .await
+    .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+    Ok(Json(json!({ "items": items })))
+}
+
+pub(super) async fn save_discover_history_api(
+    Json(body): Json<SaveDiscoverHistoryBody>,
+) -> ApiResult {
+    let items = tokio::task::spawn_blocking(move || {
+        let snapshot_json = serde_json::to_string(&body.snapshot)?;
+        let owner_key =
+            crate::store::discover_history::normalize_owner_key(body.owner_key.as_deref());
+        let input = crate::store::discover_history::UpsertDiscoverHistoryInput {
+            owner_key,
+            id: body.meta.id,
+            query: body.meta.query,
+            scope: body.meta.scope,
+            source: body.meta.source,
+            updated_at: body.meta.updated_at,
+            paper_count: body.meta.paper_count,
+            core_paper_count: body.meta.core_paper_count,
+            has_graph: body.meta.has_graph,
+            has_brief: body.meta.has_brief,
+            cluster_labels: body.meta.cluster_labels,
+            snapshot_json,
+        };
+        let store = Store::open()?;
+        store.upsert_discover_history(&input)
+    })
+    .await
+    .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+    Ok(Json(json!({ "items": items })))
+}
+
+pub(super) async fn get_discover_history_item_api(
+    Query(q): Query<DiscoverHistoryItemQuery>,
+) -> ApiResult {
+    let raw_snapshot = tokio::task::spawn_blocking(move || {
+        let store = Store::open()?;
+        let owner = crate::store::discover_history::normalize_owner_key(q.owner.as_deref());
+        store.get_discover_history_snapshot(&owner, &q.id)
+    })
+    .await
+    .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+    let Some(raw) = raw_snapshot else {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "Discover history snapshot not found".into(),
+        ));
+    };
+    let snapshot: Value = serde_json::from_str(&raw)
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(json!({ "snapshot": snapshot })))
+}
+
+pub(super) async fn delete_discover_history_item_api(
+    Query(q): Query<DiscoverHistoryItemQuery>,
+) -> ApiResult {
+    let items = tokio::task::spawn_blocking(move || {
+        let store = Store::open()?;
+        let owner = crate::store::discover_history::normalize_owner_key(q.owner.as_deref());
+        store.delete_discover_history(&owner, &q.id)?;
+        store.list_discover_history(&owner)
+    })
+    .await
+    .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+    Ok(Json(json!({ "items": items })))
+}
+
+pub(super) async fn clear_discover_history_api(
+    Query(q): Query<DiscoverHistoryOwnerQuery>,
+) -> ApiResult {
+    tokio::task::spawn_blocking(move || {
+        let store = Store::open()?;
+        let owner = crate::store::discover_history::normalize_owner_key(q.owner.as_deref());
+        store.clear_discover_history(&owner)
+    })
+    .await
+    .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+    Ok(Json(json!({ "ok": true })))
+}
+
 #[cfg(test)]
 mod tests {
     use super::build_paper_graph;

@@ -761,6 +761,18 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
         .route("/api/papers/compare", post(paper_intel::compare_papers_api))
         .route("/api/papers/resolve", get(papers::resolve_paper_api))
         .route(
+            "/api/papers/history",
+            get(paper_intel::list_discover_history_api)
+                .post(paper_intel::save_discover_history_api)
+                .delete(paper_intel::clear_discover_history_api)
+                .layer(DefaultBodyLimit::max(4 * 1024 * 1024)),
+        )
+        .route(
+            "/api/papers/history/item",
+            get(paper_intel::get_discover_history_item_api)
+                .delete(paper_intel::delete_discover_history_item_api),
+        )
+        .route(
             "/api/deep-literature/status",
             get(papers::deep_literature_status),
         )

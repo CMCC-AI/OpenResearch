@@ -8,6 +8,7 @@
 //! Data dir: `$ORX_DATA_DIR`, else `$XDG_DATA_HOME/openresearch`, else
 //! `~/.local/share/openresearch`.
 
+pub(crate) mod discover_history;
 pub(crate) mod input_sets;
 pub(crate) mod material_reads;
 pub(crate) mod mcp;
@@ -785,6 +786,7 @@ impl Store {
         workflow::migrate(&conn)?;
         mcp::migrate(&conn)?;
         skills::migrate(&conn)?;
+        discover_history::migrate(&conn)?;
         migrate_chat_spawns(&conn)?;
         phase("research-and-spawns");
         Ok(Self {
