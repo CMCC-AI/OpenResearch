@@ -552,7 +552,8 @@ export function DiscoverPage() {
   const llmSettingsQuery = useQuery({
     queryKey: ["discover-llm-settings"],
     queryFn: ({ signal }) => getDiscoverLlmSettings(signal),
-    retry: false,
+    retry: 2,
+    retryDelay: 2000,
   });
   const projectsQuery = useQuery({
     queryKey: ["projects"],

@@ -171,7 +171,8 @@ export function DiscoverEmptyRadar({
       return pickDiverseSources(res.papers, 4);
     },
     staleTime: 5 * 60_000,
-    retry: false,
+    retry: 2,
+    retryDelay: 2000,
   });
 
   const disciplineRadarQuery = useQuery({
@@ -184,7 +185,8 @@ export function DiscoverEmptyRadar({
       return pickDiverseSources(res.papers, 4);
     },
     staleTime: 5 * 60_000,
-    retry: false,
+    retry: 2,
+    retryDelay: 2000,
   });
 
   return (
