@@ -272,6 +272,8 @@ export interface LiteratureHit {
   openalexId?: string;
   references?: string[];
   alsoIn?: LiteratureSource[];
+  relevanceScore?: number;
+  lowRelevance?: boolean;
 }
 
 export interface LiteratureDiscovery {
@@ -621,6 +623,55 @@ export const fetchPaperQuickSummary = (
   body: { title: string; abstractText: string; tldr?: string },
   signal?: AbortSignal,
 ) => post<QuickSummaryResponse>("/api/papers/quick-summary", body, false, false, signal);
+
+export interface SemanticClusterItem {
+  id: string;
+  label: string;
+  count: number;
+  paperIndices: number[];
+}
+
+export interface SemanticClustersResponse {
+  configured: boolean;
+  model?: string;
+  clusters: SemanticClusterItem[];
+}
+
+export const fetchSemanticClusters = (
+  papers: LiteratureHit[],
+  query?: string,
+  signal?: AbortSignal,
+) => post<SemanticClustersResponse>("/api/papers/clusters", { papers, query }, false, false, signal);
+
+export interface BatchTldrResponse {
+  configured: boolean;
+  model?: string;
+  items: Record<string, string>;
+  message?: string;
+}
+
+export const fetchBatchPaperTldr = (
+  papers: { key: string; title: string; abstractText: string; tldr?: string }[],
+  query?: string,
+  signal?: AbortSignal,
+) => post<BatchTldrResponse>("/api/papers/batch-tldr", { papers, query }, false, false, signal);
+
+export interface RewriteQueryResponse {
+  configured: boolean;
+  model?: string;
+  needsRewrite: boolean;
+  reason?: string;
+  englishQuery: string;
+  booleanQuery: string;
+  suggestedScope?: DiscoveryScope;
+  keywords: string[];
+}
+
+export const rewriteDiscoverQuery = (
+  query: string,
+  scope?: DiscoveryScope,
+  signal?: AbortSignal,
+) => post<RewriteQueryResponse>("/api/papers/rewrite-query", { query, scope }, false, false, signal);
 
 export interface ComparePaperRow {
   paperIndex: number;

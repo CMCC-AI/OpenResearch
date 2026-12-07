@@ -1,7 +1,8 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import {
+  ArrowUp,
   BellPlus,
   BookOpen,
   BookmarkPlus,
@@ -11,8 +12,8 @@ import {
   Code2,
   Copy,
   Database,
+  Download,
   ExternalLink,
-  Filter,
   FolderPlus,
   GitBranch,
   Globe,
@@ -24,24 +25,34 @@ import {
   Quote,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Table2,
+  Wand2,
+  X,
 } from "lucide-react";
 import {
   buildPaperGraph,
+  createProject,
   createWorkflow,
   discoverPapers,
+  fetchBatchPaperTldr,
   fetchPaperQuickSummary,
+  fetchSemanticClusters,
   getDeepLiteratureStatus,
   getDiscoverLlmSettings,
+  getProjectPathStatus,
   isQuickChatProject,
   listProjects,
+  rewriteDiscoverQuery,
   streamDiscoverPapers,
+  type AnchorHighlight,
   type BuildGraphResponse,
   type DiscoveryScope,
   type LiteratureHit,
   type LiteratureSource,
   type QuickSummaryResponse,
+  type RewriteQueryResponse,
 } from "../api";
 import { DiscoverBriefPanel } from "../components/DiscoverBriefPanel";
 import { DiscoverEmptyRadar } from "../components/DiscoverEmptyRadar";
@@ -58,6 +69,7 @@ import { useOptionalAuthSession } from "./AuthSession";
 import { deepLiteratureUrl } from "./LiteraturePage";
 import { PlatformFrame } from "./ProductNav";
 import {
+  applySemanticClustersToGraph,
   briefToMarkdownFile,
   buildBriefFollowUpPrompt,
   buildComparePrompt,
@@ -66,10 +78,12 @@ import {
   classifyPaperType,
   detectDisambiguationOptions,
   detectTopVenueBadge,
+  formatBatchBibtex,
   formatBibtex,
   formatGbt7714,
   paperSelectionKey,
   paperToMarkdownFile,
+  starterRoadmapToMarkdownFile,
   type PaperCategoryKind,
 } from "./discoverWorkflows";
 
@@ -152,32 +166,72 @@ function mergeRetryPapers(
 
 function DatabaseIntroductions() {
   return (
-    <section aria-labelledby="database-introduction-title" className="mt-8">
+    <section aria-labelledby="database-introduction-title" className="mt-7">
       <h2 id="database-introduction-title" className="product-page-section-title m-0">学术数据源</h2>
-      <div className="mt-4 grid grid-cols-3 gap-4 max-lg:grid-cols-2 max-sm:grid-cols-1">
+      <div className="mt-3 grid grid-cols-4 gap-2.5 max-xl:grid-cols-3 max-md:grid-cols-2 max-sm:grid-cols-1">
         {literatureSources.map(({ id, name, description, url }) => (
-          <article key={id} aria-label={`${name} 数据源介绍`} className="min-w-0 rounded-xl border border-border-variant bg-background p-5">
-            <LitSourceLogo source={id} size={28} />
-            <h3 className="product-page-card-title mt-4 mb-2">{name}</h3>
-            <p className="product-page-copy m-0 text-subtext">{description}</p>
-            <a href={url} target="_blank" rel="noopener noreferrer" className="mt-4 inline-flex items-center gap-1 text-sm text-primary no-underline">
-              访问官网<ExternalLink size={13} />
-            </a>
+          <article key={id} aria-label={`${name} 数据源介绍`} className="min-w-0 rounded-xl border border-border-variant bg-background p-3">
+            <div className="flex items-center gap-2.5">
+              <a
+                href={url}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={`访问 ${name} 官网`}
+                aria-label={`访问 ${name} 官网`}
+                className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-border-variant bg-surface transition-colors hover:border-primary hover:bg-primary-subtle"
+              >
+                <LitSourceLogo source={id} size={18} decorative />
+              </a>
+              <h3 className="m-0 truncate text-sm font-semibold text-text">{name}</h3>
+            </div>
+            <p className="mt-1.5 mb-0 line-clamp-2 text-xs leading-relaxed text-subtext">{description}</p>
           </article>
         ))}
         {externalLiteratureSources.map(({ id, name, description, url }) => (
-          <article key={id} aria-label={`${name} 数据源介绍`} className="min-w-0 rounded-xl border border-border-variant bg-background p-5">
-            <Database size={28} className="text-primary" aria-hidden="true" />
-            <h3 className="product-page-card-title mt-4 mb-2">{name}</h3>
-            <p className="product-page-copy m-0 text-subtext">{description}</p>
-            <a href={url} target="_blank" rel="noopener noreferrer" className="mt-4 inline-flex items-center gap-1 text-sm text-primary no-underline">
-              官网检索<ExternalLink size={13} />
-            </a>
+          <article key={id} aria-label={`${name} 数据源介绍`} className="min-w-0 rounded-xl border border-border-variant bg-background p-3">
+            <div className="flex items-center gap-2.5">
+              <a
+                href={url}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={`访问 ${name} 官网`}
+                aria-label={`访问 ${name} 官网`}
+                className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-border-variant bg-surface transition-colors hover:border-primary hover:bg-primary-subtle"
+              >
+                <Database size={17} className="text-primary" aria-hidden="true" />
+              </a>
+              <h3 className="m-0 truncate text-sm font-semibold text-text">{name}</h3>
+            </div>
+            <p className="mt-1.5 mb-0 line-clamp-2 text-xs leading-relaxed text-subtext">{description}</p>
           </article>
         ))}
       </div>
     </section>
   );
+}
+
+function isSafeExternalUrl(raw?: string | null): raw is string {
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw);
+    return (parsed.protocol === "https:" || parsed.protocol === "http:") && !raw.includes("]");
+  } catch {
+    return false;
+  }
+}
+
+function slugifyProjectFolder(raw: string): string {
+  const ascii = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 36);
+  if (ascii) return ascii;
+  let hash = 0;
+  for (const ch of raw) {
+    hash = (Math.imul(hash, 31) + ch.codePointAt(0)!) >>> 0;
+  }
+  return `research-${hash.toString(36)}`;
 }
 
 function PaperCard({
@@ -186,35 +240,66 @@ function PaperCard({
   highlighted,
   selected = false,
   savingToProject = false,
+  showBatchTldr = false,
+  batchTldrText,
+  batchTldrLoading = false,
   onToggleSelect,
   onSaveToProject,
   onDeepRead,
+  onOpenContext,
 }: {
   paper: LiteratureHit;
   paperIndex: number;
   highlighted: boolean;
   selected?: boolean;
   savingToProject?: boolean;
+  showBatchTldr?: boolean;
+  batchTldrText?: string;
+  batchTldrLoading?: boolean;
   onToggleSelect?: () => void;
   onSaveToProject?: () => void;
   onDeepRead?: () => void;
+  onOpenContext?: () => void;
 }) {
   const [abstractExpanded, setAbstractExpanded] = useState(false);
-  const [snowballOpen, setSnowballOpen] = useState(false);
   const [summaryData, setSummaryData] = useState<QuickSummaryResponse | null>(null);
   const [summaryLoading, setSummaryLoading] = useState(false);
   const [summaryError, setSummaryError] = useState<string | null>(null);
   const [showZhAbstract, setShowZhAbstract] = useState(true);
   const [citeOpen, setCiteOpen] = useState(false);
   const [copiedCite, setCopiedCite] = useState<"bib" | "gbt" | null>(null);
+  const citeContainerRef = useRef<HTMLDivElement | null>(null);
   const abstractId = useId();
+  const citePopoverId = useId();
   const href = paperUrl(paper.source, paper.id);
   const topVenue = detectTopVenueBadge(paper.venue);
   const paperKind = classifyPaperType(paper);
+  const safeGithubUrl = isSafeExternalUrl(paper.githubRepo) ? paper.githubRepo : null;
+  const safeProjectUrl = isSafeExternalUrl(paper.projectUrl) ? paper.projectUrl : null;
+  const safeOaUrl = isSafeExternalUrl(paper.oaUrl) ? paper.oaUrl : null;
+
+  useEffect(() => {
+    if (!citeOpen) return;
+    const onPointerDown = (ev: PointerEvent) => {
+      if (citeContainerRef.current && !citeContainerRef.current.contains(ev.target as Node)) {
+        setCiteOpen(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setCiteOpen(false);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [citeOpen]);
 
   const copyCitation = async (mode: "bib" | "gbt") => {
     const text = mode === "bib" ? formatBibtex(paper) : formatGbt7714(paper);
     await navigator.clipboard.writeText(text).catch(() => undefined);
+    setCiteOpen(false);
     setCopiedCite(mode);
     window.setTimeout(() => setCopiedCite(null), 1800);
   };
@@ -289,7 +374,7 @@ function PaperCard({
 
       <h3 className="product-page-card-title m-0">
         <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex items-start gap-1.5 text-text no-underline hover:text-primary hover:underline">
-          <MathText text={paper.title} />
+          <MathText text={paper.title} disableLinks />
           <ExternalLink size={14} className="mt-1 shrink-0 text-muted" aria-hidden="true" />
         </a>
       </h3>
@@ -335,6 +420,19 @@ function PaperCard({
         <p className="mt-3 mb-0 rounded-lg bg-accent-red-subtle px-3 py-2 text-xs text-accent-red">
           {summaryError}
         </p>
+      )}
+
+      {showBatchTldr && (batchTldrText || batchTldrLoading) && (
+        <div className="mt-3 flex items-start gap-2 rounded-lg border border-primary/30 bg-primary-subtle px-3 py-2 text-xs">
+          <span className="shrink-0 rounded bg-background px-1.5 py-0.5 font-semibold text-primary">
+            中文结论
+          </span>
+          {batchTldrText ? (
+            <span className="text-text">{batchTldrText}</span>
+          ) : (
+            <span className="text-muted">正在提炼核心方法与关键指标…</span>
+          )}
+        </div>
       )}
 
       {paper.tldr && (
@@ -392,22 +490,22 @@ function PaperCard({
             </span>
           )}
           {paper.votes !== undefined && <span>{paper.votes} 社区评价</span>}
-          {paper.githubRepo && (
-            <a href={paper.githubRepo} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary no-underline hover:underline">
+          {safeGithubUrl && (
+            <a href={safeGithubUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary no-underline hover:underline">
               <Code2 size={13} />
               GitHub 源码
               <ExternalLink size={11} />
             </a>
           )}
-          {paper.projectUrl && (
-            <a href={paper.projectUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary no-underline hover:underline">
+          {safeProjectUrl && (
+            <a href={safeProjectUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary no-underline hover:underline">
               <Globe size={13} />
               项目主页
               <ExternalLink size={11} />
             </a>
           )}
-          {paper.oaUrl && (
-            <a href={paper.oaUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary no-underline hover:underline">
+          {safeOaUrl && (
+            <a href={safeOaUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary no-underline hover:underline">
               <BookOpen size={13} />
               开放全文
               <ExternalLink size={11} />
@@ -415,7 +513,7 @@ function PaperCard({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           {onDeepRead && (
             <button
               type="button"
@@ -426,6 +524,15 @@ function PaperCard({
               一键精读
             </button>
           )}
+          <button
+            type="button"
+            disabled={summaryLoading}
+            onClick={() => void toggleQuickSummary()}
+            className="inline-flex items-center gap-1 rounded-md border border-border-variant bg-surface px-2.5 py-1 text-xs text-subtext hover:border-primary hover:text-primary disabled:opacity-60"
+          >
+            <Languages size={13} />
+            {summaryLoading ? "速读中…" : hasZhAbstract ? (showZhAbstract ? "原文摘要" : "中文摘要") : "中文速读"}
+          </button>
           {onToggleSelect && (
             <button
               type="button"
@@ -437,7 +544,7 @@ function PaperCard({
               }`}
             >
               {selected ? <Check size={13} /> : <Plus size={13} />}
-              {selected ? "已选对比" : "加入对比"}
+              {selected ? "已选" : "对比"}
             </button>
           )}
           {onSaveToProject && (
@@ -445,66 +552,65 @@ function PaperCard({
               type="button"
               disabled={savingToProject}
               onClick={onSaveToProject}
-              className="inline-flex items-center gap-1 rounded-md border border-border-variant bg-surface px-2.5 py-1 text-xs text-subtext hover:border-primary hover:text-primary disabled:opacity-60"
+              title="收入项目知识库"
+              aria-label="收入项目知识库"
+              className="inline-flex items-center justify-center rounded-md border border-border-variant bg-surface p-1.5 text-subtext hover:border-primary hover:text-primary disabled:opacity-60"
             >
-              <BookmarkPlus size={13} />
-              {savingToProject ? "收藏中…" : "收入项目"}
+              <BookmarkPlus size={14} />
             </button>
           )}
-          <div className="relative inline-flex items-center gap-1">
+          {onOpenContext && (
             <button
               type="button"
-              onClick={() => setCiteOpen((v) => !v)}
-              className="inline-flex items-center gap-1 rounded-md border border-border-variant bg-surface px-2.5 py-1 text-xs text-subtext hover:border-primary hover:text-primary"
+              onClick={onOpenContext}
+              title="在知识图谱与引文脉络中查看"
+              aria-label="引文脉络"
+              className="inline-flex items-center justify-center rounded-md border border-border-variant bg-surface p-1.5 text-subtext hover:border-primary hover:text-primary"
             >
-              <Copy size={12} />
-              {copiedCite ? (copiedCite === "bib" ? "已复制 BibTeX" : "已复制 GB/T") : "导出引用"}
+              <GitBranch size={14} />
+            </button>
+          )}
+          <div ref={citeContainerRef} className="relative inline-flex items-center">
+            <button
+              type="button"
+              aria-expanded={citeOpen}
+              aria-controls={citePopoverId}
+              onClick={() => setCiteOpen((v) => !v)}
+              title={copiedCite ? (copiedCite === "bib" ? "已复制 BibTeX" : "已复制 GB/T 7714") : "导出引用格式"}
+              aria-label="导出引用"
+              className={`inline-flex items-center gap-1 rounded-md border p-1.5 text-xs ${
+                copiedCite
+                  ? "border-accent-green bg-accent-green-subtle text-accent-green"
+                  : "border-border-variant bg-surface text-subtext hover:border-primary hover:text-primary"
+              }`}
+            >
+              {copiedCite ? <Check size={14} /> : <Copy size={14} />}
+              {copiedCite && <span>{copiedCite === "bib" ? "BibTeX" : "GB/T"}</span>}
             </button>
             {citeOpen && (
-              <div className="inline-flex items-center gap-1 rounded-md border border-border-variant bg-background px-1.5 py-0.5 text-xs shadow-hairline">
+              <div
+                id={citePopoverId}
+                className="absolute right-0 bottom-full z-30 mb-1.5 flex w-36 flex-col gap-1 rounded-lg border border-border bg-background p-1.5 text-xs shadow-elevated"
+              >
                 <button
                   type="button"
                   onClick={() => void copyCitation("bib")}
-                  className="rounded px-1.5 py-0.5 text-primary hover:bg-surface"
+                  className="rounded-md px-2.5 py-1.5 text-left text-text hover:bg-surface hover:text-primary"
                 >
-                  BibTeX
+                  复制 BibTeX
                 </button>
                 <button
                   type="button"
                   onClick={() => void copyCitation("gbt")}
-                  className="rounded px-1.5 py-0.5 text-primary hover:bg-surface"
+                  className="rounded-md px-2.5 py-1.5 text-left text-text hover:bg-surface hover:text-primary"
                 >
-                  GB/T 7714
+                  复制 GB/T 7714
                 </button>
               </div>
             )}
           </div>
-          <button
-            type="button"
-            disabled={summaryLoading}
-            onClick={() => void toggleQuickSummary()}
-            className="inline-flex items-center gap-1 rounded-md border border-border-variant bg-surface px-2.5 py-1 text-xs text-subtext hover:border-primary hover:text-primary disabled:opacity-60"
-          >
-            <Languages size={13} />
-            {summaryLoading ? "速读中…" : hasZhAbstract ? (showZhAbstract ? "原文摘要" : "中文摘要") : "中文速读"}
-          </button>
-          <button
-            type="button"
-            aria-expanded={snowballOpen}
-            onClick={() => setSnowballOpen((open) => !open)}
-            className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs ${
-              snowballOpen
-                ? "border-primary bg-primary-subtle font-medium text-primary"
-                : "border-border-variant bg-surface text-subtext hover:border-primary hover:text-primary"
-            }`}
-          >
-            <GitBranch size={13} />
-            引文脉络
-          </button>
         </div>
       </footer>
-
-      {snowballOpen && <PaperSnowballPanel paper={paper} />}
     </article>
   );
 }
@@ -526,6 +632,7 @@ export function DiscoverPage() {
 
   const [graphData, setGraphData] = useState<BuildGraphResponse | null>(null);
   const [graphLoading, setGraphLoading] = useState(false);
+  const [clusteringLoading, setClusteringLoading] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [activeClusterId, setActiveClusterId] = useState<string | null>(null);
   const [highlightedPaperIndex, setHighlightedPaperIndex] = useState<number | null>(null);
@@ -539,9 +646,41 @@ export function DiscoverPage() {
   const [minCitations, setMinCitations] = useState<number>(0);
   const [timeWindow, setTimeWindow] = useState<TimeWindow>("all");
   const [sourcesDetailExpanded, setSourcesDetailExpanded] = useState(false);
+  const [foldedExpanded, setFoldedExpanded] = useState(false);
 
+  const [isScrolled, setIsScrolled] = useState(false);
+  const mainScrollRef = useRef<HTMLElement | null>(null);
+
+  const [showBatchTldr, setShowBatchTldr] = useState(false);
+  const [batchTldrMap, setBatchTldrMap] = useState<Record<string, string>>({});
+  const [batchTldrLoadingKeys, setBatchTldrLoadingKeys] = useState<Record<string, boolean>>({});
+  const [batchTldrNotice, setBatchTldrNotice] = useState<string | null>(null);
+
+  const [rewriteSuggestion, setRewriteSuggestion] = useState<RewriteQueryResponse | null>(null);
+  const [rewriteEditedText, setRewriteEditedText] = useState("");
+  const [rewriteLoading, setRewriteLoading] = useState(false);
+  const [rewriteDismissed, setRewriteDismissed] = useState(false);
+
+  const [drawerPaperIndex, setDrawerPaperIndex] = useState<number | null>(null);
+  const [drawerTab, setDrawerTab] = useState<"graph" | "snowball">("graph");
+
+  const [createProjectSeed, setCreateProjectSeed] = useState<{
+    briefText?: string;
+    starterPapers: LiteratureHit[];
+    anchors: AnchorHighlight[];
+  } | null>(null);
+  const [newProjectName, setNewProjectName] = useState("");
+  const [creatingProject, setCreatingProject] = useState(false);
+  const [createProjectError, setCreateProjectError] = useState<string | null>(null);
+
+  const [batchCopiedBibtex, setBatchCopiedBibtex] = useState(false);
+  const [searchOptionsOpen, setSearchOptionsOpen] = useState(false);
+
+  const searchOptionsRef = useRef<HTMLDivElement | null>(null);
+  const sourcesPopoverRef = useRef<HTMLDivElement | null>(null);
   const retryControllers = useRef<Partial<Record<LiteratureSource, AbortController>>>({});
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const auth = useOptionalAuthSession();
   const deepLitStatusQuery = useQuery({
     queryKey: ["deep-literature", "status"],
@@ -758,6 +897,16 @@ export function DiscoverPage() {
     setSearchNonce((n) => n + 1);
   };
 
+  const corePapers = useMemo(() => {
+    const nonLow = papers.filter((p) => !p.lowRelevance);
+    return nonLow.length > 0 ? nonLow : papers;
+  }, [papers]);
+
+  const foldedPapers = useMemo(
+    () => (corePapers.length < papers.length ? papers.filter((p) => Boolean(p.lowRelevance)) : []),
+    [corePapers.length, papers],
+  );
+
   useEffect(() => {
     if (query.length < 2) {
       setPapers([]);
@@ -767,6 +916,9 @@ export function DiscoverPage() {
       setStreamError(null);
       setHasCompleted(false);
       setGraphData(null);
+      setClusteringLoading(false);
+      setRewriteSuggestion(null);
+      setDrawerPaperIndex(null);
       return;
     }
 
@@ -778,9 +930,14 @@ export function DiscoverPage() {
     setStreamError(null);
     setHasCompleted(false);
     setGraphData(null);
+    setClusteringLoading(false);
     setFilterSource(null);
     setActiveClusterId(null);
     setHighlightedPaperIndex(null);
+    setFoldedExpanded(false);
+    setDrawerPaperIndex(null);
+    setShowBatchTldr(false);
+    setBatchTldrNotice(null);
 
     streamDiscoverPapers({
       q: query,
@@ -843,20 +1000,128 @@ export function DiscoverPage() {
   }, [query, source, scope, searchNonce]);
 
   useEffect(() => {
-    if (!hasCompleted || isStreaming || papers.length === 0) return;
+    if (query.length < 2) return;
+    const hasNonAscii = /[^\x20-\x7E]/.test(query);
+    const words = query.trim().split(/\s+/).filter(Boolean);
+    const shouldAutoRewrite = hasNonAscii || words.length === 1 || words.length > 5;
+    if (!shouldAutoRewrite) {
+      setRewriteSuggestion(null);
+      return;
+    }
+    const controller = new AbortController();
+    setRewriteDismissed(false);
+    setRewriteLoading(true);
+    rewriteDiscoverQuery(query, scope, controller.signal)
+      .then((res) => {
+        setRewriteSuggestion(res);
+        setRewriteEditedText(res.booleanQuery || res.englishQuery || query);
+        setRewriteLoading(false);
+      })
+      .catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setRewriteLoading(false);
+      });
+    return () => controller.abort();
+  }, [query, scope, searchNonce]);
+
+  useEffect(() => {
+    if (!hasCompleted || isStreaming || corePapers.length === 0) return;
     const controller = new AbortController();
     setGraphLoading(true);
-    buildPaperGraph(papers, query, controller.signal)
+    setClusteringLoading(true);
+
+    buildPaperGraph(corePapers, query, controller.signal)
       .then((res) => {
         setGraphData(res);
         setGraphLoading(false);
+
+        if (corePapers.length >= 3) {
+          fetchSemanticClusters(corePapers, query, controller.signal)
+            .then((clusterRes) => {
+              if (clusterRes.configured && clusterRes.clusters.length > 0) {
+                setGraphData((prev) =>
+                  prev ? applySemanticClustersToGraph(prev, clusterRes.clusters, query) : prev,
+                );
+              }
+              setClusteringLoading(false);
+            })
+            .catch((err: unknown) => {
+              if (err instanceof DOMException && err.name === "AbortError") return;
+              setClusteringLoading(false);
+            });
+        } else {
+          setClusteringLoading(false);
+        }
       })
       .catch((err: unknown) => {
         if (err instanceof DOMException && err.name === "AbortError") return;
         setGraphLoading(false);
+        setClusteringLoading(false);
       });
     return () => controller.abort();
-  }, [hasCompleted, isStreaming, papers, query]);
+  }, [hasCompleted, isStreaming, corePapers, query]);
+
+  useEffect(() => {
+    if (!showBatchTldr || corePapers.length === 0) return;
+    const missing = corePapers
+      .slice(0, 24)
+      .filter((p) => {
+        const key = paperSelectionKey(p);
+        return !batchTldrMap[key] && !batchTldrLoadingKeys[key];
+      });
+    if (missing.length === 0) return;
+
+    const chunk = missing.slice(0, 6);
+    const chunkKeys = chunk.map((p) => paperSelectionKey(p));
+    setBatchTldrLoadingKeys((prev) => {
+      const next = { ...prev };
+      for (const k of chunkKeys) next[k] = true;
+      return next;
+    });
+    setBatchTldrNotice(null);
+
+    const controller = new AbortController();
+    fetchBatchPaperTldr(
+      chunk.map((p) => ({
+        key: paperSelectionKey(p),
+        title: p.title,
+        abstractText: p.abstract,
+        tldr: p.tldr,
+      })),
+      query,
+      controller.signal,
+    )
+      .then((res) => {
+        if (!res.configured) {
+          setBatchTldrNotice(res.message || "未接入论文发现大模型，请前往「大模型接入」配置。");
+          setShowBatchTldr(false);
+          return;
+        }
+        setBatchTldrMap((prev) => ({ ...prev, ...res.items }));
+      })
+      .catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setBatchTldrNotice(err instanceof Error ? err.message : "批量中文结论生成失败");
+      })
+      .finally(() => {
+        setBatchTldrLoadingKeys((prev) => {
+          const next = { ...prev };
+          for (const k of chunkKeys) delete next[k];
+          return next;
+        });
+      });
+
+    return () => controller.abort();
+  }, [showBatchTldr, corePapers, batchTldrMap, batchTldrLoadingKeys, query]);
+
+  useEffect(() => {
+    if (drawerPaperIndex === null) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setDrawerPaperIndex(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [drawerPaperIndex]);
 
   const retrySource = async (target: LiteratureSource) => {
     if (query.length < 2) return;
@@ -908,7 +1173,7 @@ export function DiscoverPage() {
     const minYear =
       timeWindow === "1y" ? currentYear - 1 : timeWindow === "3y" ? currentYear - 3 : null;
 
-    const list = papers
+    const list = corePapers
       .map((paper, originalIndex) => ({ paper, originalIndex }))
       .filter(({ paper, originalIndex }) => {
         if (filterSource) {
@@ -946,7 +1211,7 @@ export function DiscoverPage() {
       return (b.paper.votes ?? -1) - (a.paper.votes ?? -1);
     });
   }, [
-    papers,
+    corePapers,
     filterSource,
     activeClusterId,
     paperClusterMap,
@@ -961,7 +1226,11 @@ export function DiscoverPage() {
 
   const jumpToPaper = (paperIndex: number) => {
     if (paperIndex < 0 || paperIndex >= papers.length) return;
+    if (papers[paperIndex]?.lowRelevance) {
+      setFoldedExpanded(true);
+    }
     setViewMode("list");
+    setDrawerPaperIndex(null);
     setActiveClusterId(null);
     setFilterSource(null);
     setOnlyWithCode(false);
@@ -983,13 +1252,89 @@ export function DiscoverPage() {
   };
 
   const hasActiveSearch = query.length >= 2;
+  const hitSources = activeSourcesOrder.filter(
+    (s) => sourceStates[s]?.status === "ok" && (sourceStates[s]?.count ?? 0) > 0,
+  );
+  const emptySources = activeSourcesOrder.filter(
+    (s) => sourceStates[s]?.status === "ok" && (sourceStates[s]?.count ?? 0) === 0,
+  );
   const errorSources = activeSourcesOrder.filter((s) => sourceStates[s]?.status === "error");
-  const okSources = activeSourcesOrder.filter((s) => sourceStates[s]?.status === "ok");
+  const disabledSources = activeSourcesOrder.filter((s) => sourceStates[s]?.status === "disabled");
+  const doneSourcesCount =
+    hitSources.length + emptySources.length + errorSources.length + disabledSources.length;
   const errorCount = errorSources.length;
+
   const disambiguationOptions = useMemo(
     () => (hasActiveSearch && scope === "all" ? detectDisambiguationOptions(query, papers) : []),
     [hasActiveSearch, scope, query, papers],
   );
+
+  useEffect(() => {
+    if (!sourcesDetailExpanded && !searchOptionsOpen) return;
+    const onPointerDown = (ev: PointerEvent) => {
+      if (
+        sourcesDetailExpanded
+        && sourcesPopoverRef.current
+        && !sourcesPopoverRef.current.contains(ev.target as Node)
+      ) {
+        setSourcesDetailExpanded(false);
+      }
+      if (
+        searchOptionsOpen
+        && searchOptionsRef.current
+        && !searchOptionsRef.current.contains(ev.target as Node)
+      ) {
+        setSearchOptionsOpen(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        setSourcesDetailExpanded(false);
+        setSearchOptionsOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [sourcesDetailExpanded, searchOptionsOpen]);
+
+  const activeClusterLabel = useMemo(() => {
+    if (!activeClusterId) return null;
+    return graphData?.summary.clusters.find((c) => c.id === activeClusterId)?.label ?? activeClusterId;
+  }, [activeClusterId, graphData]);
+
+  const hasAnyFilter =
+    Boolean(filterSource)
+    || Boolean(activeClusterId)
+    || onlyWithCode
+    || onlyOpenAccess
+    || onlyTopVenue
+    || paperTypeFilter !== "all"
+    || minCitations > 0
+    || timeWindow !== "all";
+
+  const sortModeLabel =
+    sortMode === "recency"
+      ? "发表时间"
+      : sortMode === "citations"
+        ? "引用数"
+        : sortMode === "votes"
+          ? "社区热度"
+          : "综合相关";
+
+  const clearAllFilters = () => {
+    setFilterSource(null);
+    setActiveClusterId(null);
+    setOnlyWithCode(false);
+    setOnlyOpenAccess(false);
+    setOnlyTopVenue(false);
+    setPaperTypeFilter("all");
+    setMinCitations(0);
+    setTimeWindow("all");
+  };
 
   const retryAllFailed = () => {
     for (const s of errorSources) {
@@ -997,189 +1342,643 @@ export function DiscoverPage() {
     }
   };
 
+  const triggerManualRewrite = () => {
+    const qText = input.trim() || query;
+    if (qText.length < 2 || rewriteLoading) return;
+    setRewriteDismissed(false);
+    setRewriteLoading(true);
+    rewriteDiscoverQuery(qText, scope)
+      .then((res) => {
+        setRewriteSuggestion({ ...res, needsRewrite: true });
+        setRewriteEditedText(res.booleanQuery || res.englishQuery || qText);
+        setRewriteLoading(false);
+      })
+      .catch(() => setRewriteLoading(false));
+  };
+
+  const applyRewriteSearch = () => {
+    const candidate = rewriteEditedText
+      .replace(/[()"]/g, " ")
+      .replace(/\b(?:AND|OR|NOT)\b/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    const nextQ = candidate.length >= 2 ? candidate : rewriteSuggestion?.englishQuery || query;
+    const nextScope =
+      rewriteSuggestion?.suggestedScope && rewriteSuggestion.suggestedScope !== "all"
+        ? rewriteSuggestion.suggestedScope
+        : undefined;
+    setRewriteDismissed(true);
+    runSearchWithQuery(nextQ, nextScope);
+  };
+
+  const toggleKeywordInRewrite = (kw: string) => {
+    setRewriteEditedText((prev) => {
+      if (prev.toLowerCase().includes(kw.toLowerCase())) {
+        return prev;
+      }
+      return prev.trim() ? `${prev.trim()} OR "${kw}"` : `"${kw}"`;
+    });
+  };
+
+  const handleCopyBatchBibtex = async () => {
+    if (selectedPapers.length === 0) return;
+    await navigator.clipboard.writeText(formatBatchBibtex(selectedPapers)).catch(() => undefined);
+    setBatchCopiedBibtex(true);
+    window.setTimeout(() => setBatchCopiedBibtex(false), 1800);
+  };
+
+  const handleDownloadBatchBibtex = () => {
+    if (selectedPapers.length === 0) return;
+    const blob = new Blob([formatBatchBibtex(selectedPapers)], {
+      type: "application/x-bibtex;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${slugifyProjectFolder(query || "papers")}.bib`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const openCreateProjectModal = (seed: {
+    briefText?: string;
+    starterPapers: LiteratureHit[];
+    anchors: AnchorHighlight[];
+  }) => {
+    setCreateProjectSeed(seed);
+    setNewProjectName(`研究：${(query || "前沿探索").trim().slice(0, 24)}`);
+    setCreateProjectError(null);
+  };
+
+  const handleConfirmCreateProject = async (ev: FormEvent) => {
+    ev.preventDefault();
+    if (!createProjectSeed || creatingProject) return;
+    const trimmedName = newProjectName.trim();
+    if (!trimmedName) {
+      setCreateProjectError("请输入项目名称");
+      return;
+    }
+    setCreatingProject(true);
+    setCreateProjectError(null);
+    try {
+      const baseSlug = slugifyProjectFolder(trimmedName);
+      let finalPath = `~/MobileSci/${baseSlug}`;
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const candidate =
+          attempt === 0 ? finalPath : `~/MobileSci/${baseSlug}-${attempt + 1}`;
+        const status = await getProjectPathStatus(candidate).catch(() => null);
+        if (!status || !status.exists) {
+          finalPath = candidate;
+          break;
+        }
+        if (attempt === 4) {
+          finalPath = `~/MobileSci/${baseSlug}-${Date.now().toString(36).slice(-4)}`;
+        }
+      }
+
+      const created = await createProject({
+        name: trimmedName,
+        path: finalPath,
+        creationMode: "blank",
+        createFolder: true,
+        requireNewFolder: true,
+        initializeGit: true,
+        githubSyncEnabled: false,
+        locale: "zh",
+      });
+      await queryClient.invalidateQueries({ queryKey: ["projects"] });
+
+      const files: File[] = [];
+      if (createProjectSeed.briefText) {
+        files.push(briefToMarkdownFile(query, createProjectSeed.briefText));
+      }
+      if (
+        createProjectSeed.anchors.length > 0
+        || createProjectSeed.starterPapers.length > 0
+      ) {
+        files.push(
+          starterRoadmapToMarkdownFile(
+            query,
+            createProjectSeed.anchors,
+            createProjectSeed.starterPapers,
+          ),
+        );
+      }
+      const papersToSeed = (
+        createProjectSeed.starterPapers.length > 0
+          ? createProjectSeed.starterPapers
+          : corePapers.slice(0, 5)
+      ).slice(0, 6);
+      for (const p of papersToSeed) {
+        files.push(paperToMarkdownFile(p));
+      }
+      if (files.length > 0) {
+        await prepareMaterialAttachments(created.project.id, pendingMaterials(files));
+      }
+
+      const generation = getWorkspaceGeneration();
+      stageComposerDraft(
+        generation,
+        `${created.project.id}:new`,
+        `我刚基于「${query}」的研究简报与必读路线创建了本项目，已导入 ${papersToSeed.length} 篇核心文献资料。请帮我梳理已导入文献的核心方法差异，并规划下一步可验证的实验与代码实现路线。`,
+      );
+      setCreateProjectSeed(null);
+      void navigate({
+        to: "/projects/$projectId",
+        params: { projectId: created.project.id },
+      });
+    } catch (err: unknown) {
+      setCreateProjectError(err instanceof Error ? err.message : "创建研究项目失败");
+    } finally {
+      setCreatingProject(false);
+    }
+  };
+
   return (
     <PlatformFrame title="论文发现">
-      <main className={`min-h-0 flex-1 overflow-y-auto px-7 ${hasActiveSearch ? "py-4" : "py-10"} [@media((max-width:_960px))]:px-5 max-sm:px-4`}>
+      <main
+        ref={mainScrollRef}
+        onScroll={(ev) => {
+          const nextScrolled = ev.currentTarget.scrollTop > 180;
+          if (nextScrolled !== isScrolled) setIsScrolled(nextScrolled);
+        }}
+        className={`min-h-0 flex-1 overflow-y-auto px-7 ${
+          hasActiveSearch ? "pt-0 pb-6 scroll-pt-36" : "py-10"
+        } [@media((max-width:_960px))]:px-5 max-sm:px-4`}
+      >
         <div className="mx-auto max-w-280">
           {!hasActiveSearch && (
-            <header className="mb-8">
-              <span className="inline-flex items-center gap-2 text-sm font-medium text-primary">
-                <Sparkles size={15} />
-                多来源学术发现
-              </span>
-              <h1 className="product-page-title mt-3 mb-2">寻找下一项研究的起点</h1>
-              <p className="product-page-description m-0">
-                流式聚合 11 个学术数据库与开源文献源，自动构建引文知识图谱、主题聚类与研究简报。
-              </p>
+            <header className="mb-5">
+              <h1 className="product-page-title m-0">寻找下一项研究的起点</h1>
             </header>
           )}
 
-          <form
-            onSubmit={submit}
+          <div
             className={
               hasActiveSearch
-                ? "sticky top-0 z-20 rounded-xl border border-border bg-background/95 px-4 py-2.5 shadow-hairline backdrop-blur-xs"
-                : "rounded-2xl border border-border bg-background p-4 shadow-hairline"
+                ? "discover-sticky-shell sticky top-0 z-20 -mx-7 bg-background/95 px-7 pt-3 pb-2 backdrop-blur-md [@media((max-width:_960px))]:-mx-5 [@media((max-width:_960px))]:px-5 max-sm:-mx-4 max-sm:px-4"
+                : ""
             }
           >
-            <div className="flex flex-wrap items-center gap-2.5">
-              <Search className="shrink-0 text-muted" size={hasActiveSearch ? 18 : 22} />
-              <input
-                autoFocus
-                value={input}
-                onChange={(event) => setInput(event.target.value)}
-                className={`min-w-0 flex-1 border-0 bg-transparent px-0 focus:border-0 ${
-                  hasActiveSearch ? "py-1.5 text-sm" : "py-3 text-lg"
-                }`}
-                placeholder="输入研究问题、主题、方法或论文标题…"
-              />
-              {hasActiveSearch && (
-                <div className="flex items-center gap-1">
-                  {scopes.map((item) => (
+            <form
+              onSubmit={submit}
+              className={
+                hasActiveSearch
+                  ? `discover-sticky-card rounded-xl border border-border bg-background px-4 py-2.5 backdrop-blur-xs ${
+                      isScrolled ? "shadow-card" : "shadow-hairline"
+                    }`
+                  : "rounded-xl border border-border bg-background p-2 ps-4 shadow-hairline transition-shadow focus-within:border-primary"
+              }
+            >
+              <div className="flex flex-wrap items-center gap-2.5">
+                <Search className="shrink-0 text-muted" size={hasActiveSearch ? 18 : 20} />
+                <input
+                  autoFocus
+                  value={input}
+                  onChange={(event) => setInput(event.target.value)}
+                  className={`min-w-0 flex-1 border-0 bg-transparent px-0 focus:border-0 ${
+                    hasActiveSearch ? "py-1.5 text-sm" : "py-2 text-base"
+                  }`}
+                  placeholder="输入研究问题、主题、方法或论文标题…"
+                />
+                {!hasActiveSearch && (
+                  <div ref={searchOptionsRef} className="relative inline-flex items-center">
                     <button
-                      key={item.id}
                       type="button"
-                      onClick={() => setScope(item.id)}
-                      className={`rounded-md border px-2 py-1 text-xs ${
-                        scope === item.id
+                      aria-expanded={searchOptionsOpen}
+                      aria-label="数据源与学科范围"
+                      title="数据源与学科范围"
+                      onClick={() => setSearchOptionsOpen((v) => !v)}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
+                        source !== "all" || scope !== "all" || searchOptionsOpen
                           ? "border-primary bg-primary-subtle font-medium text-primary"
-                          : "border-border-variant bg-surface text-subtext"
+                          : "border-border-variant bg-surface text-subtext hover:border-primary hover:text-primary"
                       }`}
                     >
-                      {item.label}
+                      <SlidersHorizontal size={14} />
+                      {(source !== "all" || scope !== "all") && (
+                        <span>
+                          {[
+                            source !== "all" ? sources.find((s) => s.id === source)?.label : null,
+                            scope !== "all" ? scopes.find((s) => s.id === scope)?.label : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </span>
+                      )}
                     </button>
-                  ))}
-                  <button
-                    type="button"
-                    disabled={subscribingRadar}
-                    onClick={() => void handleSubscribeTopicRadar()}
-                    className="inline-flex items-center gap-1 rounded-md border border-border-variant bg-surface px-2.5 py-1 text-xs text-subtext hover:border-primary hover:text-primary disabled:opacity-50"
-                    title="保存当前研究主题为周期追踪工作流"
-                  >
-                    <BellPlus size={12} />
-                    {subscribingRadar ? "保存中…" : "订阅追踪"}
-                  </button>
-                </div>
-              )}
-              <button
-                className={`rounded-lg bg-primary font-medium text-background ${
-                  hasActiveSearch ? "px-3.5 py-1.5 text-xs" : "px-5 py-2.5 text-sm"
-                }`}
-                type="submit"
-              >
-                搜索论文
-              </button>
-            </div>
-
-            {!hasActiveSearch && (
-              <>
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-border-variant pt-3">
-                  <div className="flex flex-wrap gap-2">
-                    {sources.map((item) => (
+                    {searchOptionsOpen && (
+                      <div
+                        role="region"
+                        aria-label="检索范围与渠道"
+                        className="absolute top-full right-0 z-30 mt-2 w-104 max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-background p-3.5 text-xs shadow-elevated"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium text-text">学科范围</span>
+                          {(source !== "all" || scope !== "all") && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSource("all");
+                                setScope("all");
+                              }}
+                              className="text-primary hover:underline"
+                            >
+                              恢复默认
+                            </button>
+                          )}
+                        </div>
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {scopes.map((item) => (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => setScope(item.id)}
+                              className={`rounded-md border px-2.5 py-1 ${
+                                scope === item.id
+                                  ? "border-primary bg-primary-subtle font-medium text-primary"
+                                  : "border-border-variant bg-surface text-subtext hover:border-primary"
+                              }`}
+                            >
+                              {item.label}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="mt-3 border-t border-border-variant pt-3">
+                          <span className="font-medium text-text">学术数据源</span>
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            {sources.map((item) => (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() => setSource(item.id)}
+                                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 ${
+                                  source === item.id
+                                    ? "border-primary bg-primary-subtle font-medium text-primary"
+                                    : "border-border-variant bg-surface text-subtext hover:border-primary"
+                                }`}
+                              >
+                                {item.id !== "all" && <LitSourceLogo source={item.id} size={13} decorative />}
+                                {item.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+                {hasActiveSearch && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    {scopes.map((item) => (
                       <button
                         key={item.id}
                         type="button"
-                        onClick={() => setSource(item.id)}
-                        className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs ${
-                          source === item.id
-                            ? "border-primary bg-primary-subtle text-primary"
-                            : "border-border text-subtext"
+                        onClick={() => setScope(item.id)}
+                        className={`rounded-md border px-2 py-1 text-xs ${
+                          scope === item.id
+                            ? "border-primary bg-primary-subtle font-medium text-primary"
+                            : "border-border-variant bg-surface text-subtext"
                         }`}
                       >
-                        {item.id !== "all" && <LitSourceLogo source={item.id} size={14} decorative />}
                         {item.label}
                       </button>
                     ))}
+                    <button
+                      type="button"
+                      disabled={rewriteLoading}
+                      onClick={triggerManualRewrite}
+                      className="inline-flex items-center gap-1 rounded-md border border-border-variant bg-surface px-2 py-1 text-xs text-subtext hover:border-primary hover:text-primary disabled:opacity-50"
+                      title="生成并编辑中英双语布尔扩展检索式"
+                    >
+                      <Wand2 size={12} />
+                      {rewriteLoading ? "改写中…" : "检索式改写"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={subscribingRadar}
+                      onClick={() => void handleSubscribeTopicRadar()}
+                      className="inline-flex items-center gap-1 rounded-md border border-border-variant bg-surface px-2.5 py-1 text-xs text-subtext hover:border-primary hover:text-primary disabled:opacity-50"
+                      title="保存当前研究主题为周期追踪工作流"
+                    >
+                      <BellPlus size={12} />
+                      {subscribingRadar ? "保存中…" : "订阅追踪"}
+                    </button>
+                    {activeSourcesOrder.length > 0 && (
+                      <div ref={sourcesPopoverRef} className="relative inline-flex items-center">
+                        <button
+                          type="button"
+                          aria-expanded={sourcesDetailExpanded}
+                          onClick={() => setSourcesDetailExpanded((v) => !v)}
+                          title={[
+                            `${hitSources.length} 命中`,
+                            emptySources.length > 0 ? `${emptySources.length} 无命中` : null,
+                            errorCount > 0 ? `${errorCount} 异常` : null,
+                            disabledSources.length > 0 ? `${disabledSources.length} 未启用` : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" / ")}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-border-variant bg-surface px-2.5 py-1 text-xs text-subtext hover:border-primary hover:text-primary"
+                        >
+                          <span
+                            className={`h-2 w-2 rounded-full ${
+                              isStreaming
+                                ? "animate-pulse bg-accent-blue"
+                                : errorCount > 0
+                                  ? "bg-accent-amber"
+                                  : "bg-accent-green"
+                            }`}
+                          />
+                          <span>
+                            {isStreaming
+                              ? `${doneSourcesCount}/${activeSourcesOrder.length} 源`
+                              : `${hitSources.length}/${activeSourcesOrder.length} 源命中`}
+                          </span>
+                          <ChevronDown size={12} className={sourcesDetailExpanded ? "rotate-180" : ""} />
+                        </button>
+                        {sourcesDetailExpanded && (
+                          <div
+                            role="region"
+                            aria-label="各渠道检索状态"
+                            className="absolute top-full right-0 z-30 mt-2 w-96 max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-background p-3 text-xs shadow-elevated"
+                          >
+                            <div className="mb-2 flex items-center justify-between gap-2">
+                              <span className="text-subtext">
+                                {[
+                                  `${hitSources.length} 命中`,
+                                  emptySources.length > 0 ? `${emptySources.length} 无命中` : null,
+                                  errorCount > 0 ? `${errorCount} 异常` : null,
+                                  disabledSources.length > 0 ? `${disabledSources.length} 未启用` : null,
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </span>
+                              {errorCount > 0 && !isStreaming && (
+                                <button
+                                  type="button"
+                                  onClick={retryAllFailed}
+                                  className="inline-flex items-center gap-1 rounded border border-border-variant bg-surface px-2 py-0.5 text-primary hover:border-primary"
+                                >
+                                  <RefreshCw size={11} />
+                                  重试失败源
+                                </button>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {activeSourcesOrder.map((src) => {
+                                const state = sourceStates[src] ?? { status: "loading", count: 0 };
+                                const isFiltered = filterSource === src;
+                                const dotClass =
+                                  state.status === "loading"
+                                    ? "bg-accent-blue animate-pulse"
+                                    : state.status === "ok"
+                                      ? "bg-accent-green"
+                                      : state.status === "error"
+                                        ? "bg-accent-red"
+                                        : "bg-muted";
+                                return (
+                                  <div
+                                    key={src}
+                                    title={state.error}
+                                    className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs ${
+                                      isFiltered
+                                        ? "border-primary bg-primary-subtle text-primary"
+                                        : state.status === "error"
+                                          ? "border-border-variant bg-accent-red-subtle text-accent-red"
+                                          : "border-border-variant bg-surface text-subtext"
+                                    }`}
+                                  >
+                                    <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} aria-hidden="true" />
+                                    <button
+                                      type="button"
+                                      disabled={state.status !== "ok" || state.count === 0}
+                                      onClick={() => setFilterSource((cur) => (cur === src ? null : src))}
+                                      className="inline-flex items-center gap-1 bg-transparent p-0 text-xs text-inherit disabled:cursor-default"
+                                    >
+                                      <LitSourceLogo source={src} size={12} decorative />
+                                      <span>{LIT_SOURCE_NAME[src]}</span>
+                                      {state.status === "ok" && (
+                                        <span className="font-medium text-text">{state.count}</span>
+                                      )}
+                                      {state.status === "error" && <span>异常</span>}
+                                    </button>
+                                    {state.status === "error" && (
+                                      <button
+                                        type="button"
+                                        onClick={() => void retrySource(src)}
+                                        aria-label={`重试 ${LIT_SOURCE_NAME[src]}`}
+                                        className="ml-0.5 inline-flex items-center rounded-sm p-0.5 text-accent-red hover:bg-background"
+                                      >
+                                        <RefreshCw size={11} />
+                                      </button>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                            <div className="mt-2.5 flex items-center justify-end border-t border-border-variant pt-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowDatabases((open) => !open);
+                                  setSourcesDetailExpanded(false);
+                                }}
+                                className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
+                              >
+                                {showDatabases ? "收起数据源介绍" : "数据源介绍"}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+                <button
+                  className={`rounded-lg bg-primary font-medium text-background ${
+                    hasActiveSearch ? "px-3.5 py-1.5 text-xs" : "px-4 py-2 text-sm"
+                  }`}
+                  type="submit"
+                >
+                  搜索论文
+                </button>
+              </div>
+
+              {hasActiveSearch && (isScrolled || hasAnyFilter || sortMode !== "relevance") && (
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border-variant pt-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="rounded bg-surface px-2 py-0.5 text-subtext">
+                      排序：{sortModeLabel}
+                    </span>
+                    {filterSource && (
+                      <button
+                        type="button"
+                        onClick={() => setFilterSource(null)}
+                        className="rounded-full bg-primary-subtle px-2 py-0.5 font-medium text-primary"
+                      >
+                        仅看 {LIT_SOURCE_NAME[filterSource]} ✕
+                      </button>
+                    )}
+                    {activeClusterLabel && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveClusterId(null)}
+                        className="rounded-full bg-primary-subtle px-2 py-0.5 font-medium text-primary"
+                      >
+                        方向：{activeClusterLabel} ✕
+                      </button>
+                    )}
+                    {onlyWithCode && (
+                      <button
+                        type="button"
+                        onClick={() => setOnlyWithCode(false)}
+                        className="rounded-full bg-primary-subtle px-2 py-0.5 text-primary"
+                      >
+                        有源码 ✕
+                      </button>
+                    )}
+                    {onlyOpenAccess && (
+                      <button
+                        type="button"
+                        onClick={() => setOnlyOpenAccess(false)}
+                        className="rounded-full bg-primary-subtle px-2 py-0.5 text-primary"
+                      >
+                        开放全文 ✕
+                      </button>
+                    )}
+                    {onlyTopVenue && (
+                      <button
+                        type="button"
+                        onClick={() => setOnlyTopVenue(false)}
+                        className="rounded-full bg-primary-subtle px-2 py-0.5 text-primary"
+                      >
+                        顶会/顶刊 ✕
+                      </button>
+                    )}
+                    {paperTypeFilter !== "all" && (
+                      <button
+                        type="button"
+                        onClick={() => setPaperTypeFilter("all")}
+                        className="rounded-full bg-primary-subtle px-2 py-0.5 text-primary"
+                      >
+                        类型：{paperTypeFilter} ✕
+                      </button>
+                    )}
+                    {minCitations > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setMinCitations(0)}
+                        className="rounded-full bg-primary-subtle px-2 py-0.5 text-primary"
+                      >
+                        引用 ≥ {minCitations} ✕
+                      </button>
+                    )}
+                    {timeWindow !== "all" && (
+                      <button
+                        type="button"
+                        onClick={() => setTimeWindow("all")}
+                        className="rounded-full bg-primary-subtle px-2 py-0.5 text-primary"
+                      >
+                        {timeWindow === "1y" ? "近一年" : "近三年"} ✕
+                      </button>
+                    )}
+                    {hasAnyFilter && (
+                      <button
+                        type="button"
+                        onClick={clearAllFilters}
+                        className="text-muted hover:text-primary"
+                      >
+                        重置筛选
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={!graphData}
+                      onClick={() => setViewMode((v) => (v === "list" ? "graph" : "list"))}
+                      className="inline-flex items-center gap-1 rounded border border-border-variant bg-surface px-2 py-0.5 text-subtext hover:border-primary hover:text-primary disabled:opacity-50"
+                    >
+                      <Network size={12} />
+                      {viewMode === "list" ? "切换知识图谱" : "切回论文列表"}
+                    </button>
+                    {isScrolled && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          mainScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" })
+                        }
+                        className="inline-flex items-center gap-1 rounded border border-border-variant bg-surface px-2 py-0.5 text-subtext hover:border-primary hover:text-primary"
+                      >
+                        <ArrowUp size={12} />
+                        回到顶部
+                      </button>
+                    )}
                   </div>
                 </div>
+              )}
+            </form>
+          </div>
 
-                <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-border-variant pt-2.5">
-                  <span className="text-xs font-medium text-muted">学科范围：</span>
-                  {scopes.map((item) => (
+          {hasActiveSearch && rewriteSuggestion?.needsRewrite && !rewriteDismissed && (
+            <section
+              aria-label="AI 改写"
+              className="mt-2 rounded-lg border border-primary/30 bg-primary-subtle px-3 py-2 text-xs"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex shrink-0 items-center gap-1 font-medium text-primary">
+                  <Wand2 size={12} />
+                  AI 改写
+                </span>
+                <input
+                  aria-label="编辑中英双语布尔扩展检索式"
+                  value={rewriteEditedText}
+                  onChange={(e) => setRewriteEditedText(e.target.value)}
+                  className="min-w-60 flex-1 rounded-md border border-border bg-background px-2.5 py-1 font-mono text-xs text-text"
+                />
+                <button
+                  type="button"
+                  onClick={applyRewriteSearch}
+                  className="rounded-md bg-primary px-2.5 py-1 font-medium text-background hover:opacity-90"
+                >
+                  重检
+                </button>
+                <button
+                  type="button"
+                  title="保持原词"
+                  aria-label="保持原词"
+                  onClick={() => setRewriteDismissed(true)}
+                  className="rounded p-1 text-muted hover:bg-background hover:text-text"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+              {rewriteSuggestion.keywords.length > 0 && (
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                  {rewriteSuggestion.keywords.map((kw) => (
                     <button
-                      key={item.id}
+                      key={kw}
                       type="button"
-                      onClick={() => setScope(item.id)}
-                      className={`rounded-md border px-2.5 py-1 text-xs ${
-                        scope === item.id
-                          ? "border-primary bg-primary-subtle font-medium text-primary"
-                          : "border-border-variant bg-surface text-subtext"
-                      }`}
+                      onClick={() => toggleKeywordInRewrite(kw)}
+                      className="rounded-full border border-border-variant bg-background px-2 py-0.5 text-subtext hover:border-primary hover:text-primary"
                     >
-                      {item.label}
+                      + {kw}
                     </button>
                   ))}
                 </div>
-              </>
-            )}
-
-            {hasActiveSearch && activeSourcesOrder.length > 0 && (
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border-variant pt-2 text-xs">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-subtext">
-                    <span
-                      className={`h-2 w-2 rounded-full ${
-                        isStreaming
-                          ? "animate-pulse bg-accent-blue"
-                          : errorCount > 0
-                            ? "bg-accent-amber"
-                            : "bg-accent-green"
-                      }`}
-                    />
-                    {isStreaming
-                      ? `流式聚合中（已完成 ${okSources.length}/${activeSourcesOrder.length} 源）`
-                      : `已聚合 ${okSources.length}/${activeSourcesOrder.length} 源${
-                          errorCount > 0 ? ` · ${errorCount} 源限流或不可用` : ""
-                        }`}
-                  </span>
-                  {errorCount > 0 && !isStreaming && (
-                    <button
-                      type="button"
-                      onClick={retryAllFailed}
-                      className="inline-flex items-center gap-1 rounded border border-border-variant bg-surface px-2 py-0.5 text-primary hover:border-primary"
-                    >
-                      <RefreshCw size={11} />
-                      重试失败源
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setSourcesDetailExpanded((v) => !v)}
-                    className="inline-flex items-center gap-1 text-muted hover:text-primary"
-                  >
-                    {sourcesDetailExpanded ? "收起渠道明细" : "渠道明细"}
-                    <ChevronDown size={12} className={sourcesDetailExpanded ? "rotate-180" : ""} />
-                  </button>
-                  {filterSource && (
-                    <button
-                      type="button"
-                      onClick={() => setFilterSource(null)}
-                      className="rounded-full bg-primary-subtle px-2 py-0.5 font-medium text-primary"
-                    >
-                      仅看 {LIT_SOURCE_NAME[filterSource]} ✕
-                    </button>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowDatabases((open) => !open)}
-                  className="inline-flex items-center gap-1 text-xs text-muted hover:text-primary"
-                >
-                  {showDatabases ? "收起数据源介绍" : "数据源介绍"}
-                </button>
-              </div>
-            )}
-          </form>
+              )}
+            </section>
+          )}
 
           {disambiguationOptions.length >= 2 && (
-            <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
-              <span className="text-muted">检测到「{query}」跨学科歧义，快速消歧：</span>
+            <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="text-muted">范围</span>
               {disambiguationOptions.map((opt) => (
                 <button
                   key={opt.scope}
                   type="button"
                   onClick={() => setScope(opt.scope)}
-                  className="inline-flex items-center gap-1 rounded-full border border-border-variant bg-surface px-3 py-1 text-subtext hover:border-primary hover:text-primary"
+                  className="inline-flex items-center gap-1 rounded-full border border-border-variant bg-surface px-2.5 py-0.5 text-subtext hover:border-primary hover:text-primary"
                 >
                   {opt.label} ({opt.count})
                 </button>
@@ -1187,80 +1986,7 @@ export function DiscoverPage() {
             </div>
           )}
 
-          {hasActiveSearch && activeSourcesOrder.length > 0 && sourcesDetailExpanded && (
-            <section aria-label="各渠道检索状态" className="mt-3 rounded-xl border border-border-variant bg-surface px-4 py-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-medium text-subtext">
-                    {isStreaming ? "正在流式召回：" : "渠道明细（点击有结果的渠道可过滤）："}
-                  </span>
-                  {activeSourcesOrder.map((src) => {
-                    const state = sourceStates[src] ?? { status: "loading", count: 0 };
-                    const isFiltered = filterSource === src;
-                    const dotClass =
-                      state.status === "loading"
-                        ? "bg-accent-blue animate-pulse"
-                        : state.status === "ok"
-                          ? "bg-accent-green"
-                          : state.status === "error"
-                            ? "bg-accent-red"
-                            : "bg-muted";
-                    return (
-                      <div
-                        key={src}
-                        title={state.error}
-                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs ${
-                          isFiltered
-                            ? "border-primary bg-primary-subtle text-primary"
-                            : state.status === "error"
-                              ? "border-border-variant bg-accent-red-subtle text-accent-red"
-                              : "border-border-variant bg-background text-subtext"
-                        }`}
-                      >
-                        <span className={`h-2 w-2 rounded-full ${dotClass}`} aria-hidden="true" />
-                        <button
-                          type="button"
-                          disabled={state.status !== "ok" || state.count === 0}
-                          onClick={() => setFilterSource((cur) => (cur === src ? null : src))}
-                          className="inline-flex items-center gap-1.5 bg-transparent p-0 text-xs text-inherit disabled:cursor-default"
-                        >
-                          <LitSourceLogo source={src} size={13} decorative />
-                          <span>{LIT_SOURCE_NAME[src]}</span>
-                          {state.status === "ok" && (
-                            <span className="font-medium text-text">{state.count}</span>
-                          )}
-                          {state.status === "error" && <span>异常</span>}
-                        </button>
-                        {state.status === "error" && (
-                          <button
-                            type="button"
-                            onClick={() => void retrySource(src)}
-                            aria-label={`重试 ${LIT_SOURCE_NAME[src]}`}
-                            className="ml-0.5 inline-flex items-center rounded-sm p-0.5 text-accent-red hover:bg-background"
-                          >
-                            <RefreshCw size={12} />
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowDatabases((open) => !open)}
-                  className="inline-flex items-center gap-1 text-xs text-primary"
-                >
-                  {showDatabases ? "收起数据源介绍" : "展开数据源介绍"}
-                  <ChevronDown size={13} className={showDatabases ? "rotate-180" : ""} />
-                </button>
-              </div>
-              {errorCount > 0 && (
-                <p className="mt-2 mb-0 text-xs text-subtext">
-                  提示：{errorCount} 个渠道暂未响应或受限流影响（鼠标悬停可查看原因，点击刷新图标可单独重试）。
-                </p>
-              )}
-            </section>
-          )}
+          {(!hasActiveSearch || showDatabases) && <DatabaseIntroductions />}
 
           {!hasActiveSearch && (
             <DiscoverEmptyRadar
@@ -1274,8 +2000,6 @@ export function DiscoverPage() {
               onRunSearch={runSearchWithQuery}
             />
           )}
-
-          {(!hasActiveSearch || showDatabases) && <DatabaseIntroductions />}
 
           {workflowNotice && (
             <div
@@ -1325,21 +2049,23 @@ export function DiscoverPage() {
           {hasActiveSearch && (
             <DiscoverBriefPanel
               query={query}
-              papers={papers}
+              papers={corePapers}
               summary={graphData?.summary ?? null}
               llmStatus={llmSettingsQuery.data?.effective ?? null}
+              clusteringLoading={clusteringLoading}
               activeClusterId={activeClusterId}
               savingBrief={savingBrief}
               onSelectCluster={setActiveClusterId}
               onJumpToPaper={jumpToPaper}
               onFollowUpBrief={handleFollowUpBrief}
               onSaveBriefToProject={(q, text) => void handleSaveBriefToProject(q, text)}
+              onCreateProjectFromDiscover={openCreateProjectModal}
             />
           )}
 
           {hasActiveSearch && (papers.length > 0 || hasCompleted || isStreaming) && (
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-variant bg-surface px-3 py-2">
-              <div className="inline-flex rounded-lg border border-border-variant bg-background p-0.5 text-xs">
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex rounded-lg border border-border-variant bg-surface p-0.5 text-xs">
                 <button
                   type="button"
                   onClick={() => setViewMode("list")}
@@ -1350,7 +2076,7 @@ export function DiscoverPage() {
                   }`}
                 >
                   <List size={14} />
-                  论文列表 ({papers.length})
+                  论文列表 ({corePapers.length})
                 </button>
                 <button
                   type="button"
@@ -1363,28 +2089,21 @@ export function DiscoverPage() {
                   }`}
                 >
                   <Network size={14} />
-                  {graphLoading
-                    ? "构建知识图谱中…"
-                    : graphData
-                      ? `知识图谱（${graphData.graph.nodes.length} 节点 · ${graphData.graph.edges.length} 关系）`
-                      : "知识图谱"}
+                  {graphLoading ? "构建图谱中…" : "知识图谱"}
                 </button>
               </div>
-              <span className="text-xs text-muted">
-                支持概念星图、年份时间轴、双击引文生长与 AI 语义增强
-              </span>
             </div>
           )}
 
           {hasActiveSearch && (papers.length > 0 || hasCompleted || isStreaming) && (
-            <section className="mt-6">
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <section className="mt-4">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <h2 className="product-page-section-title m-0">检索结果</h2>
                   <span className="text-sm text-muted">
-                    {indexedFilteredPapers.length === papers.length
-                      ? `${papers.length} 篇去重论文`
-                      : `已筛出 ${indexedFilteredPapers.length} / ${papers.length} 篇`}
+                    {indexedFilteredPapers.length === corePapers.length
+                      ? `${corePapers.length} 篇核心文献`
+                      : `已筛出 ${indexedFilteredPapers.length} / ${corePapers.length} 篇`}
                   </span>
                   {isStreaming && (
                     <span className="inline-flex items-center gap-1.5 text-xs text-primary">
@@ -1396,10 +2115,18 @@ export function DiscoverPage() {
 
                 {viewMode === "list" && (
                   <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <span className="inline-flex items-center gap-1 text-muted">
-                      <Filter size={13} />
-                      筛选：
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowBatchTldr((v) => !v)}
+                      className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 font-medium ${
+                        showBatchTldr
+                          ? "border-primary bg-primary-subtle text-primary"
+                          : "border-border-variant bg-background text-subtext hover:border-primary hover:text-primary"
+                      }`}
+                    >
+                      <Sparkles size={13} />
+                      中文核心结论
+                    </button>
                     <button
                       type="button"
                       onClick={() => setOnlyWithCode((v) => !v)}
@@ -1480,32 +2207,96 @@ export function DiscoverPage() {
                 )}
               </div>
 
+              {batchTldrNotice && (
+                <div className="mb-3 rounded-lg border border-accent-amber bg-accent-amber-subtle px-3 py-2 text-xs text-accent-amber">
+                  {batchTldrNotice}
+                </div>
+              )}
+
               {viewMode === "graph" && graphData ? (
                 <PaperGraphView
                   graph={graphData.graph}
                   query={query}
-                  papers={papers}
+                  papers={corePapers}
+                  selectedKeys={selectedKeys}
                   onSelectPaperIndex={jumpToPaper}
+                  onDeepRead={handleDeepRead}
+                  onSaveToProject={(paper) =>
+                    void handleSavePapersToProject([paper], paperSelectionKey(paper))
+                  }
+                  onToggleSelect={toggleSelectPaper}
                 />
               ) : (
-                <div className="grid gap-3">
-                  {indexedFilteredPapers.map(({ paper, originalIndex }) => {
-                    const key = paperSelectionKey(paper);
-                    return (
-                      <PaperCard
-                        key={key}
-                        paper={paper}
-                        paperIndex={originalIndex}
-                        highlighted={highlightedPaperIndex === originalIndex}
-                        selected={selectedKeys.has(key)}
-                        savingToProject={savingKey === key}
-                        onToggleSelect={() => toggleSelectPaper(paper)}
-                        onSaveToProject={() => void handleSavePapersToProject([paper], key)}
-                        onDeepRead={() => handleDeepRead(paper)}
-                      />
-                    );
-                  })}
-                </div>
+                <>
+                  <div className="grid gap-3">
+                    {indexedFilteredPapers.map(({ paper, originalIndex }) => {
+                      const key = paperSelectionKey(paper);
+                      return (
+                        <PaperCard
+                          key={key}
+                          paper={paper}
+                          paperIndex={originalIndex}
+                          highlighted={highlightedPaperIndex === originalIndex}
+                          selected={selectedKeys.has(key)}
+                          savingToProject={savingKey === key}
+                          showBatchTldr={showBatchTldr}
+                          batchTldrText={batchTldrMap[key]}
+                          batchTldrLoading={Boolean(batchTldrLoadingKeys[key])}
+                          onToggleSelect={() => toggleSelectPaper(paper)}
+                          onSaveToProject={() => void handleSavePapersToProject([paper], key)}
+                          onDeepRead={() => handleDeepRead(paper)}
+                          onOpenContext={() => {
+                            setDrawerPaperIndex(originalIndex);
+                            setDrawerTab(graphData ? "graph" : "snowball");
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
+
+                  {foldedPapers.length > 0 && (
+                    <div className="mt-4 rounded-xl border border-border-variant bg-surface px-4 py-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="text-subtext">
+                          已折叠 <strong className="text-text">{foldedPapers.length}</strong> 篇低相关文献
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setFoldedExpanded((v) => !v)}
+                          className="inline-flex items-center gap-1 rounded-md border border-border-variant bg-background px-2.5 py-1 font-medium text-primary hover:border-primary"
+                        >
+                          {foldedExpanded ? "收起" : "展开查看"}
+                          <ChevronDown size={13} className={foldedExpanded ? "rotate-180" : ""} />
+                        </button>
+                      </div>
+                      {foldedExpanded && (
+                        <div className="mt-3 grid gap-3">
+                          {foldedPapers.map((paper, idx) => {
+                            const originalIndex = corePapers.length + idx;
+                            const key = paperSelectionKey(paper);
+                            return (
+                              <PaperCard
+                                key={key}
+                                paper={paper}
+                                paperIndex={originalIndex}
+                                highlighted={highlightedPaperIndex === originalIndex}
+                                selected={selectedKeys.has(key)}
+                                savingToProject={savingKey === key}
+                                onToggleSelect={() => toggleSelectPaper(paper)}
+                                onSaveToProject={() => void handleSavePapersToProject([paper], key)}
+                                onDeepRead={() => handleDeepRead(paper)}
+                                onOpenContext={() => {
+                                  setDrawerPaperIndex(originalIndex);
+                                  setDrawerTab("snowball");
+                                }}
+                              />
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
               )}
 
               {hasCompleted && !isStreaming && indexedFilteredPapers.length === 0 && viewMode === "list" && (
@@ -1558,8 +2349,27 @@ export function DiscoverPage() {
                   className="inline-flex items-center gap-1.5 rounded-lg border border-border-variant bg-surface px-3 py-1.5 font-medium text-text hover:border-primary disabled:opacity-50"
                 >
                   <FolderPlus size={13} />
-                  {batchSaving ? "入库中…" : "收藏到项目知识库"}
+                  {batchSaving ? "入库中…" : "批量收入项目"}
                 </button>
+                <div className="inline-flex items-center overflow-hidden rounded-lg border border-border-variant bg-surface">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyBatchBibtex()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 font-medium text-text hover:text-primary"
+                  >
+                    {batchCopiedBibtex ? <Check size={13} className="text-accent-green" /> : <Copy size={13} />}
+                    {batchCopiedBibtex ? `已复制 ${selectedPapers.length} 条 BibTeX` : "批量导出 BibTeX"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadBatchBibtex}
+                    title="下载 .bib 文件"
+                    aria-label="下载 .bib 文件"
+                    className="border-l border-border-variant px-2 py-1.5 text-subtext hover:text-primary"
+                  >
+                    <Download size={13} />
+                  </button>
+                </div>
                 {selectedPapers.length >= 2 && (
                   <button
                     type="button"
@@ -1567,7 +2377,7 @@ export function DiscoverPage() {
                     className="inline-flex items-center gap-1.5 rounded-lg border border-primary bg-primary-subtle px-3 py-1.5 font-medium text-primary hover:opacity-90"
                   >
                     <Table2 size={13} />
-                    AI 横向对比矩阵
+                    AI 横向对比
                   </button>
                 )}
                 <button
@@ -1580,6 +2390,200 @@ export function DiscoverPage() {
                 </button>
               </div>
             </aside>
+          )}
+
+          {drawerPaperIndex !== null && papers[drawerPaperIndex] && (
+            <div
+              className="fixed inset-0 z-40 flex justify-end bg-text/20 backdrop-blur-xs"
+              onClick={() => setDrawerPaperIndex(null)}
+            >
+              <aside
+                aria-label="引文脉络与图谱联动抽屉"
+                onClick={(ev) => ev.stopPropagation()}
+                className="flex h-full w-full max-w-2xl flex-col border-l border-border bg-background shadow-elevated"
+              >
+                <div className="flex items-start justify-between gap-3 border-b border-border-variant px-5 py-4">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+                      <span className="rounded bg-primary-subtle px-1.5 py-0.5 font-medium text-primary">
+                        [{drawerPaperIndex + 1}]
+                      </span>
+                      <span>{LIT_SOURCE_NAME[papers[drawerPaperIndex].source]}</span>
+                      {papers[drawerPaperIndex].publicationDate && (
+                        <span>· {papers[drawerPaperIndex].publicationDate}</span>
+                      )}
+                    </div>
+                    <h3 className="mt-1 mb-0 line-clamp-2 text-sm font-semibold text-text">
+                      <MathText text={papers[drawerPaperIndex].title} disableLinks />
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="关闭引文脉络抽屉"
+                    onClick={() => setDrawerPaperIndex(null)}
+                    className="rounded-md p-1 text-muted hover:bg-surface hover:text-text"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-variant bg-surface px-5 py-2 text-xs">
+                  <div className="inline-flex rounded-lg border border-border-variant bg-background p-0.5">
+                    {graphData && !papers[drawerPaperIndex].lowRelevance && (
+                      <button
+                        type="button"
+                        onClick={() => setDrawerTab("graph")}
+                        className={`rounded-md px-3 py-1 ${
+                          drawerTab === "graph"
+                            ? "bg-primary font-medium text-background"
+                            : "text-subtext hover:text-text"
+                        }`}
+                      >
+                        知识图谱定位
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setDrawerTab("snowball")}
+                      className={`rounded-md px-3 py-1 ${
+                        drawerTab === "snowball" || !graphData || papers[drawerPaperIndex].lowRelevance
+                          ? "bg-primary font-medium text-background"
+                          : "text-subtext hover:text-text"
+                      }`}
+                    >
+                      上下游引文明细
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleDeepRead(papers[drawerPaperIndex])}
+                      className="inline-flex items-center gap-1 rounded-md border border-primary bg-primary-subtle px-2.5 py-1 font-medium text-primary"
+                    >
+                      <BookOpen size={12} />
+                      一键精读
+                    </button>
+                    {graphData && !papers[drawerPaperIndex].lowRelevance && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDrawerPaperIndex(null);
+                          setViewMode("graph");
+                        }}
+                        className="rounded-md border border-border-variant bg-background px-2.5 py-1 text-subtext hover:text-primary"
+                      >
+                        切至全屏图谱
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="min-h-0 flex-1 overflow-y-auto p-5">
+                  {drawerTab === "graph" && graphData && !papers[drawerPaperIndex].lowRelevance ? (
+                    <PaperGraphView
+                      graph={graphData.graph}
+                      query={query}
+                      papers={corePapers}
+                      compact
+                      focusPaperIndex={drawerPaperIndex}
+                      selectedKeys={selectedKeys}
+                      onSelectPaperIndex={jumpToPaper}
+                      onDeepRead={handleDeepRead}
+                      onSaveToProject={(paper) =>
+                        void handleSavePapersToProject([paper], paperSelectionKey(paper))
+                      }
+                      onToggleSelect={toggleSelectPaper}
+                    />
+                  ) : (
+                    <PaperSnowballPanel paper={papers[drawerPaperIndex]} />
+                  )}
+                </div>
+              </aside>
+            </div>
+          )}
+
+          {createProjectSeed && (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-text/25 p-4 backdrop-blur-xs"
+              onClick={() => !creatingProject && setCreateProjectSeed(null)}
+            >
+              <form
+                onSubmit={(ev) => void handleConfirmCreateProject(ev)}
+                onClick={(ev) => ev.stopPropagation()}
+                className="w-full max-w-lg rounded-2xl border border-border bg-background p-5 shadow-elevated"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="m-0 text-base font-semibold text-text">
+                    一键基于发现成果创建研究项目
+                  </h3>
+                  <button
+                    type="button"
+                    disabled={creatingProject}
+                    onClick={() => setCreateProjectSeed(null)}
+                    className="rounded p-1 text-muted hover:bg-surface hover:text-text"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+                <p className="mt-1.5 mb-0 text-xs text-subtext">
+                  自动新建本地科研工作区，并把当前研究简报、必读路线与核心论文资料打包导入项目材料知识库。
+                </p>
+
+                <label className="mt-4 flex flex-col gap-1.5 text-xs font-medium text-text">
+                  项目名称
+                  <input
+                    autoFocus
+                    value={newProjectName}
+                    onChange={(e) => setNewProjectName(e.target.value)}
+                    className="rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text"
+                    placeholder="输入研究项目名称…"
+                  />
+                </label>
+
+                <div className="mt-3 rounded-lg border border-border-variant bg-surface p-3 text-xs text-subtext">
+                  <div className="font-medium text-text">将自动导入以下材料：</div>
+                  <ul className="mt-1.5 mb-0 list-disc space-y-1 pl-4">
+                    {createProjectSeed.briefText && <li>研究简报 Markdown 文档</li>}
+                    {(createProjectSeed.anchors.length > 0 || createProjectSeed.starterPapers.length > 0) && (
+                      <li>
+                        新手必读路线（{createProjectSeed.anchors.length} 篇共引奠基 + {createProjectSeed.starterPapers.length} 篇推荐精读）
+                      </li>
+                    )}
+                    <li>
+                      {(createProjectSeed.starterPapers.length > 0
+                        ? createProjectSeed.starterPapers
+                        : corePapers.slice(0, 5)
+                      ).slice(0, 6).length} 篇核心论文摘要与源码/全文链接
+                    </li>
+                  </ul>
+                </div>
+
+                {createProjectError && (
+                  <p className="mt-3 mb-0 rounded-lg bg-accent-red-subtle px-3 py-2 text-xs text-accent-red">
+                    {createProjectError}
+                  </p>
+                )}
+
+                <div className="mt-4 flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={creatingProject}
+                    onClick={() => setCreateProjectSeed(null)}
+                    className="rounded-lg border border-border-variant bg-surface px-3.5 py-2 text-xs text-subtext hover:text-text"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={creatingProject}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-medium text-background disabled:opacity-60"
+                  >
+                    <FolderPlus size={14} />
+                    {creatingProject ? "正在创建并导入…" : "立即创建并进入项目"}
+                  </button>
+                </div>
+              </form>
+            </div>
           )}
 
           <PaperCompareModal

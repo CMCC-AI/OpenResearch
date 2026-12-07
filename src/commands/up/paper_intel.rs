@@ -201,22 +201,51 @@ fn capitalize_word(w: &str) -> String {
     }
 }
 
-fn infer_fallback_topics(papers: &[crate::client::LitHit]) -> Vec<String> {
+fn normalize_topic_token(word: &str) -> String {
+    let lower = word.to_ascii_lowercase();
+    match lower.as_str() {
+        "agents" => "agent".to_string(),
+        "models" => "model".to_string(),
+        "harnesses" => "harness".to_string(),
+        "benchmarks" => "benchmark".to_string(),
+        "systems" => "system".to_string(),
+        "workflows" => "workflow".to_string(),
+        "methods" => "method".to_string(),
+        "tasks" => "task".to_string(),
+        "tools" => "tool".to_string(),
+        "datasets" => "dataset".to_string(),
+        "frameworks" => "framework".to_string(),
+        "architectures" => "architecture".to_string(),
+        "pipelines" => "pipeline".to_string(),
+        "evaluations" => "evaluation".to_string(),
+        "environments" => "environment".to_string(),
+        _ => lower,
+    }
+}
+
+fn infer_fallback_topics(papers: &[crate::client::LitHit], query: Option<&str>) -> Vec<String> {
     let mut df: HashMap<String, usize> = HashMap::new();
     let mut per_paper_tokens: Vec<Vec<String>> = Vec::with_capacity(papers.len());
+    let query_tokens: HashSet<String> = query
+        .unwrap_or("")
+        .split(|c: char| !c.is_alphanumeric())
+        .map(normalize_topic_token)
+        .filter(|t| t.len() >= 3)
+        .collect();
 
     for paper in papers {
         let mut seen = HashSet::new();
         let mut tokens = Vec::new();
         for raw in paper.title.split(|c: char| !c.is_alphanumeric()) {
-            let lower = raw.to_ascii_lowercase();
-            if lower.len() >= 4
-                && !lower.chars().all(|c| c.is_ascii_digit())
-                && !is_stopword(&lower)
-                && seen.insert(lower.clone())
+            let norm = normalize_topic_token(raw);
+            if norm.len() >= 4
+                && !norm.chars().all(|c| c.is_ascii_digit())
+                && !is_stopword(&norm)
+                && !query_tokens.contains(&norm)
+                && seen.insert(norm.clone())
             {
-                *df.entry(lower.clone()).or_insert(0) += 1;
-                tokens.push(lower);
+                *df.entry(norm.clone()).or_insert(0) += 1;
+                tokens.push(norm);
             }
         }
         per_paper_tokens.push(tokens);
@@ -343,7 +372,7 @@ pub(crate) fn build_paper_graph_with_query(
     papers: &[crate::client::LitHit],
     query: Option<&str>,
 ) -> (PaperGraph, DeterministicBrief, Vec<(String, Vec<usize>)>) {
-    let fallback_topics = infer_fallback_topics(papers);
+    let fallback_topics = infer_fallback_topics(papers, query);
     let raw_labels: Vec<String> = papers
         .iter()
         .enumerate()
@@ -911,6 +940,19 @@ fn strip_json_fence(raw: &str) -> &str {
     no_open.strip_suffix("```").unwrap_or(no_open).trim()
 }
 
+pub(super) fn extract_json_object(raw: &str) -> &str {
+    let stripped = strip_json_fence(raw);
+    if stripped.starts_with('{') && stripped.ends_with('}') {
+        return stripped;
+    }
+    if let (Some(start), Some(end)) = (stripped.find('{'), stripped.rfind('}')) {
+        if start <= end {
+            return &stripped[start..=end];
+        }
+    }
+    stripped
+}
+
 pub(super) fn parse_llm_cluster_assignments(
     raw: &str,
     paper_count: usize,
@@ -918,7 +960,7 @@ pub(super) fn parse_llm_cluster_assignments(
     if paper_count == 0 {
         return None;
     }
-    let parsed: Value = serde_json::from_str(strip_json_fence(raw)).ok()?;
+    let parsed: Value = serde_json::from_str(extract_json_object(raw)).ok()?;
     let clusters_arr = parsed["clusters"].as_array()?;
     let mut assigned = vec![false; paper_count];
     let mut result: Vec<(String, Vec<usize>)> = Vec::new();
@@ -968,22 +1010,27 @@ async fn cluster_papers_with_llm(
     if papers.len() < 3 {
         return None;
     }
-    let count = papers.len().min(40);
+    let count = papers.len().min(50);
     let mut listing = Vec::with_capacity(count);
     for (idx, p) in papers.iter().take(count).enumerate() {
-        let abs: String = p.abstract_.chars().take(140).collect();
-        listing.push(format!("[{}] {} — {}", idx + 1, p.title, abs));
+        if p.title.chars().count() < 40 && !p.abstract_.is_empty() {
+            let abs: String = p.abstract_.chars().take(60).collect();
+            listing.push(format!("[{}] {} — {}", idx + 1, p.title, abs));
+        } else {
+            listing.push(format!("[{}] {}", idx + 1, p.title));
+        }
     }
     let topic_hint = query
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("学术检索");
     let prompt = format!(
-        "针对检索主题「{topic_hint}」，请将以下 [1]..[{count}] 篇论文按研究问题与方法聚类为 3–5 个中文子方向。\n\
+        "针对检索主题「{topic_hint}」，请将以下 [1]..[{count}] 篇论文按研究问题与方法聚类为 4–5 个中文研究子方向。\n\
         要求：\n\
-        - label 使用简练统一的中文方向名（≤12字），尽量覆盖绝大多数相关论文，减少「其他方向」；\n\
-        - papers 为归属于该方向的 1-based 编号数组，每篇论文只归入最贴切的一个方向；\n\
-        - 严格输出 JSON（不要代码块）：{{\"clusters\": [{{\"label\": \"...\", \"papers\": [1, 2]}}]}}\n\n{}",
+        - label 使用简练统一的中文方向名（≤14字，例如「Coding Agent 架构与框架」「评测基准与成本分析」「自进化与协同优化」「具身与领域应用」）；\n\
+        - 请将全部 [1]..[{count}] 篇论文逐一归入最贴切的一个方向，尽量不要遗漏（仅将完全不相关的极少数例外留空）；\n\
+        - papers 为归属于该方向的 1-based 编号数组；\n\
+        - 严格输出 JSON（不要代码块或多余文字）：{{\"clusters\": [{{\"label\": \"...\", \"papers\": [1, 2]}}]}}\n\n{}",
         listing.join("\n")
     );
 
@@ -999,7 +1046,7 @@ async fn cluster_papers_with_llm(
         cfg.supports_temperature.then_some(0.1),
     );
     let res = apply_optional_bearer(crate::client::http().post(&endpoint), &cfg.api_key)
-        .timeout(Duration::from_secs(6))
+        .timeout(Duration::from_secs(25))
         .json(&payload)
         .send()
         .await
@@ -1012,6 +1059,7 @@ async fn cluster_papers_with_llm(
     parse_llm_cluster_assignments(content, papers.len())
 }
 
+#[allow(dead_code)]
 fn apply_semantic_clusters(
     graph: &mut PaperGraph,
     summary: &mut DeterministicBrief,
@@ -1145,41 +1193,19 @@ pub(super) async fn build_graph_api(Json(req): Json<BuildGraphReq>) -> ApiResult
     let (mut graph, mut summary, anchors) =
         build_paper_graph_with_query(&req.papers, req.query.as_deref());
     let should_resolve = req.resolve_anchors.unwrap_or(true);
-    let llm_cfg = resolve_brief_llm_config();
 
-    let (resolved_res, llm_clusters) = tokio::join!(
-        async {
-            if should_resolve && !anchors.is_empty() {
-                let anchor_ids: Vec<String> = anchors.iter().map(|(id, _)| id.clone()).collect();
-                tokio::time::timeout(
-                    Duration::from_secs(4),
-                    crate::client::fetch_openalex_works_by_ids(&anchor_ids),
-                )
-                .await
-                .ok()
-                .and_then(|r| r.ok())
-            } else {
-                None
-            }
-        },
-        async {
-            if let Some(ref cfg) = llm_cfg {
-                cluster_papers_with_llm(cfg, req.query.as_deref(), &req.papers).await
-            } else {
-                None
-            }
-        }
-    );
-
-    if let Some(assignments) = llm_clusters {
-        apply_semantic_clusters(
-            &mut graph,
-            &mut summary,
-            req.query.as_deref(),
-            req.papers.len(),
-            assignments,
-        );
-    }
+    let resolved_res = if should_resolve && !anchors.is_empty() {
+        let anchor_ids: Vec<String> = anchors.iter().map(|(id, _)| id.clone()).collect();
+        tokio::time::timeout(
+            Duration::from_secs(4),
+            crate::client::fetch_openalex_works_by_ids(&anchor_ids),
+        )
+        .await
+        .ok()
+        .and_then(|r| r.ok())
+    } else {
+        None
+    };
 
     if let Some(resolved) = resolved_res {
         let resolved_by_id: HashMap<String, crate::client::LitHit> = resolved
@@ -1253,6 +1279,287 @@ pub(super) async fn build_graph_api(Json(req): Json<BuildGraphReq>) -> ApiResult
         summary.anchors = anchor_highlights;
     }
     Ok(Json(json!({ "graph": graph, "summary": summary })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ClusterPapersReq {
+    papers: Vec<crate::client::LitHit>,
+    #[serde(default)]
+    query: Option<String>,
+}
+
+pub(super) async fn cluster_papers_api(Json(req): Json<ClusterPapersReq>) -> ApiResult {
+    let Some(cfg) = resolve_brief_llm_config() else {
+        return Ok(Json(json!({
+            "configured": false,
+            "clusters": [],
+        })));
+    };
+    let Some(assignments) = cluster_papers_with_llm(&cfg, req.query.as_deref(), &req.papers).await
+    else {
+        return Ok(Json(json!({
+            "configured": true,
+            "model": cfg.model,
+            "clusters": [],
+        })));
+    };
+    let clusters: Vec<Value> = assignments
+        .into_iter()
+        .enumerate()
+        .map(|(cluster_idx, (label, paper_indices))| {
+            let id = if label == "其他方向" {
+                "other".to_string()
+            } else {
+                format!("llm-{}-{}", cluster_idx, slugify_cluster(&label))
+            };
+            json!({
+                "id": id,
+                "label": label,
+                "count": paper_indices.len(),
+                "paperIndices": paper_indices,
+            })
+        })
+        .collect();
+    Ok(Json(json!({
+        "configured": true,
+        "model": cfg.model,
+        "clusters": clusters,
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct BatchTldrItem {
+    key: String,
+    title: String,
+    #[serde(default)]
+    abstract_text: String,
+    #[serde(default)]
+    tldr: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct BatchTldrReq {
+    #[serde(default)]
+    query: Option<String>,
+    papers: Vec<BatchTldrItem>,
+}
+
+pub(super) async fn batch_tldr_api(Json(req): Json<BatchTldrReq>) -> ApiResult {
+    if req.papers.is_empty() {
+        return Ok(Json(json!({ "configured": true, "items": {} })));
+    }
+    let Some(cfg) = resolve_brief_llm_config() else {
+        return Ok(Json(json!({
+            "configured": false,
+            "items": {},
+            "message": "尚未配置论文发现大模型，请前往「系统管理员 → 大模型接入」配置后使用。",
+        })));
+    };
+    let batch: Vec<&BatchTldrItem> = req.papers.iter().take(10).collect();
+    let mut listing = Vec::with_capacity(batch.len());
+    for (i, item) in batch.iter().enumerate() {
+        let abs: String = item.abstract_text.chars().take(420).collect();
+        let tldr_note = item
+            .tldr
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(|t| format!(" | TLDR: {t}"))
+            .unwrap_or_default();
+        listing.push(format!(
+            "[{}] {}{}\n摘要：{}",
+            i + 1,
+            item.title.trim(),
+            tldr_note,
+            abs
+        ));
+    }
+    let topic = req
+        .query
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("科研检索");
+    let prompt = format!(
+        "针对主题「{topic}」，请为以下 {} 篇论文各提炼 1 条高密度中文核心结论（≤55字），格式尽量包含「研究目标/方法 + 核心结论或指标」。\n\
+        严格返回 JSON（不要代码块）：{{\"items\": [{{\"index\": 1, \"tldr\": \"...\"}}]}}\n\n{}",
+        batch.len(),
+        listing.join("\n\n")
+    );
+    let endpoint = format!("{}/chat/completions", cfg.base_url);
+    let payload = build_chat_completions_payload(
+        &cfg.model,
+        json!([
+            { "role": "system", "content": "你是学术文献结构化摘要助手，只返回合法 JSON。" },
+            { "role": "user", "content": prompt }
+        ]),
+        false,
+        None,
+        cfg.supports_temperature.then_some(0.1),
+    );
+    let res = apply_optional_bearer(crate::client::http().post(&endpoint), &cfg.api_key)
+        .timeout(Duration::from_secs(25))
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| bad_request(format!("批量 TL;DR 请求失败: {e}")))?;
+    if !res.status().is_success() {
+        return Err(bad_request(format!(
+            "模型接口返回错误 ({})",
+            res.status().as_u16()
+        )));
+    }
+    let body: Value = res
+        .json()
+        .await
+        .map_err(|e| bad_request(format!("解析批量 TL;DR 响应失败: {e}")))?;
+    let content = body["choices"][0]["message"]["content"]
+        .as_str()
+        .unwrap_or("");
+    let parsed = serde_json::from_str::<Value>(extract_json_object(content)).unwrap_or(Value::Null);
+    let mut items_map = serde_json::Map::new();
+    if let Some(arr) = parsed["items"].as_array() {
+        for entry in arr {
+            let idx = entry["index"].as_u64().unwrap_or(0) as usize;
+            let tldr = entry["tldr"].as_str().map(str::trim).unwrap_or("");
+            if idx >= 1 && idx <= batch.len() && !tldr.is_empty() {
+                items_map.insert(batch[idx - 1].key.clone(), Value::String(tldr.to_string()));
+            }
+        }
+    }
+    Ok(Json(json!({
+        "configured": true,
+        "model": cfg.model,
+        "items": Value::Object(items_map),
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct RewriteQueryReq {
+    query: String,
+    #[serde(default)]
+    scope: Option<String>,
+}
+
+fn deterministic_query_rewrite(query: &str) -> Value {
+    let trimmed = query.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower == "harness" {
+        return json!({
+            "configured": false,
+            "needsRewrite": true,
+            "reason": "单英文词「harness」在宠物用品、汽车线束、生物医学和 AI 智能体间存在强歧义",
+            "englishQuery": "agent harness LLM coding evaluation",
+            "booleanQuery": "(\"agent harness\" OR \"coding agent scaffold\") AND (\"evaluation\" OR \"benchmark\")",
+            "suggestedScope": "ai",
+            "keywords": ["agent harness", "coding agent", "evaluation", "scaffold"]
+        });
+    }
+    json!({
+        "configured": false,
+        "needsRewrite": false,
+        "reason": "",
+        "englishQuery": trimmed,
+        "booleanQuery": trimmed,
+        "suggestedScope": "all",
+        "keywords": []
+    })
+}
+
+pub(super) async fn rewrite_query_api(Json(req): Json<RewriteQueryReq>) -> ApiResult {
+    let trimmed = req.query.trim();
+    if trimmed.is_empty() {
+        return Err(bad_request("query is required"));
+    }
+    let Some(cfg) = resolve_brief_llm_config() else {
+        return Ok(Json(deterministic_query_rewrite(trimmed)));
+    };
+    let scope_hint = req.scope.as_deref().unwrap_or("all");
+    let prompt = format!(
+        "用户正在学术论文搜索引擎中检索：「{trimmed}」（当前学科范围：{scope_hint}）。\n\
+        请判断该检索词是否属于：1) 中文自然语言研究问题（需翻译并扩展为英文学术检索词），2) 单薄易歧义词（如 harness / agent / scale），或 3) 过长口语描述。\n\
+        若是，请给出高质量中英双语布尔扩展式与建议学科；若原本已经是清晰的英文学术短语，则将 needsRewrite 设为 false。\n\
+        严格输出 JSON（不要代码块）：\n\
+        {{\n\
+          \"needsRewrite\": true,\n\
+          \"reason\": \"一句话解释为何建议改写（≤30字）\",\n\
+          \"englishQuery\": \"适合多数据库直接检索的 3-6 个英文关键词\",\n\
+          \"booleanQuery\": \"(\\\"term1\\\" OR \\\"term2\\\") AND (\\\"term3\\\" OR \\\"term4\\\")\",\n\
+          \"suggestedScope\": \"ai | biomed | engineering | all\",\n\
+          \"keywords\": [\"关键词1\", \"关键词2\", \"关键词3\", \"关键词4\"]\n\
+        }}"
+    );
+    let endpoint = format!("{}/chat/completions", cfg.base_url);
+    let payload = build_chat_completions_payload(
+        &cfg.model,
+        json!([
+            { "role": "system", "content": "你是学术检索式优化专家，只返回合法 JSON。" },
+            { "role": "user", "content": prompt }
+        ]),
+        false,
+        None,
+        cfg.supports_temperature.then_some(0.1),
+    );
+    let res = apply_optional_bearer(crate::client::http().post(&endpoint), &cfg.api_key)
+        .timeout(Duration::from_secs(10))
+        .json(&payload)
+        .send()
+        .await;
+    let Ok(res) = res else {
+        return Ok(Json(deterministic_query_rewrite(trimmed)));
+    };
+    if !res.status().is_success() {
+        return Ok(Json(deterministic_query_rewrite(trimmed)));
+    }
+    let Ok(body) = res.json::<Value>().await else {
+        return Ok(Json(deterministic_query_rewrite(trimmed)));
+    };
+    let content = body["choices"][0]["message"]["content"]
+        .as_str()
+        .unwrap_or("");
+    let Ok(parsed) = serde_json::from_str::<Value>(extract_json_object(content)) else {
+        return Ok(Json(deterministic_query_rewrite(trimmed)));
+    };
+    let needs_rewrite = parsed["needsRewrite"].as_bool().unwrap_or(false);
+    let english_query = parsed["englishQuery"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(trimmed);
+    let boolean_query = parsed["booleanQuery"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(english_query);
+    let suggested_scope = match parsed["suggestedScope"].as_str().unwrap_or("all") {
+        "ai" => "ai",
+        "biomed" => "biomed",
+        "engineering" => "engineering",
+        _ => "all",
+    };
+    let keywords: Vec<String> = parsed["keywords"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()))
+                .map(str::to_string)
+                .take(6)
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(Json(json!({
+        "configured": true,
+        "model": cfg.model,
+        "needsRewrite": needs_rewrite,
+        "reason": parsed["reason"].as_str().unwrap_or("").trim(),
+        "englishQuery": english_query,
+        "booleanQuery": boolean_query,
+        "suggestedScope": suggested_scope,
+        "keywords": keywords,
+    })))
 }
 
 #[derive(Deserialize)]
@@ -2122,7 +2429,7 @@ pub(super) async fn quick_summary_api(Json(req): Json<QuickSummaryReq>) -> ApiRe
         .unwrap_or(content)
         .trim();
 
-    if let Ok(parsed) = serde_json::from_str::<Value>(cleaned) {
+    if let Ok(parsed) = serde_json::from_str::<Value>(extract_json_object(cleaned)) {
         return Ok(Json(json!({
             "configured": true,
             "zhTldr": parsed["zhTldr"].as_str().unwrap_or(""),
@@ -2621,6 +2928,8 @@ mod tests {
             references: Vec::new(),
             also_in: Vec::new(),
             project_url: None,
+            relevance_score: None,
+            low_relevance: None,
         }
     }
 
@@ -2797,5 +3106,20 @@ mod tests {
         );
         assert!(md.contains("| [1] | HarnessTax |"));
         assert!(md.contains("建议优先精读 [1]。"));
+    }
+
+    #[test]
+    fn extracts_prose_wrapped_json_and_normalizes_plural_topics() {
+        let wrapped = "下面是聚类结果：\n```json\n{\"clusters\": [{\"label\": \"Agent 架构\", \"papers\": [1, 2]}]}\n```\n请查收。";
+        let parsed = super::parse_llm_cluster_assignments(wrapped, 2).expect("should parse");
+        assert_eq!(parsed, vec![("Agent 架构".to_string(), vec![0, 1])]);
+
+        let p1 = sample_hit("alphaxiv", "1", "Self-Improving Agents for Coding");
+        let p2 = sample_hit("huggingface", "2", "Multi-Step Agent Memory");
+        let p3 = sample_hit("core", "3", "Unrelated Hardware Study");
+        let (_, summary, _) = super::build_paper_graph_with_query(&[p1, p2, p3], Some("harness"));
+        let labels: Vec<&str> = summary.clusters.iter().map(|c| c.label.as_str()).collect();
+        assert!(labels.contains(&"Agent"));
+        assert!(!labels.contains(&"Agents"));
     }
 }

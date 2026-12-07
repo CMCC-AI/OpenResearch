@@ -13,6 +13,7 @@ import {
 import { Link } from "@tanstack/react-router";
 import {
   streamDiscoverBrief,
+  type AnchorHighlight,
   type BriefMetaEvent,
   type DeterministicBrief,
   type DiscoverLlmSettings,
@@ -95,23 +96,31 @@ export function DiscoverBriefPanel({
   papers,
   summary,
   llmStatus,
+  clusteringLoading = false,
   activeClusterId,
   savingBrief = false,
   onSelectCluster,
   onJumpToPaper,
   onFollowUpBrief,
   onSaveBriefToProject,
+  onCreateProjectFromDiscover,
 }: {
   query: string;
   papers: LiteratureHit[];
   summary: DeterministicBrief | null;
   llmStatus?: DiscoverLlmSettings["effective"] | null;
+  clusteringLoading?: boolean;
   activeClusterId: string | null;
   savingBrief?: boolean;
   onSelectCluster: (clusterId: string | null) => void;
   onJumpToPaper: (paperIndex: number) => void;
   onFollowUpBrief?: (query: string, briefText: string) => void;
   onSaveBriefToProject?: (query: string, briefText: string) => void;
+  onCreateProjectFromDiscover?: (payload: {
+    briefText?: string;
+    starterPapers: LiteratureHit[];
+    anchors: AnchorHighlight[];
+  }) => void;
 }) {
   const [briefText, setBriefText] = useState("");
   const [briefMeta, setBriefMeta] = useState<BriefMetaEvent | null>(null);
@@ -196,22 +205,25 @@ export function DiscoverBriefPanel({
   return (
     <section
       aria-label="主题聚类与研究简报"
-      className="mt-4 rounded-xl border border-border-variant bg-background p-3.5 shadow-hairline"
+      className="mt-2.5 rounded-xl border border-border-variant bg-background p-3 shadow-hairline"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2.5 text-xs text-subtext">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-subtext">
           <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-text">
             <Layers size={15} className="text-primary" />
             主题聚类与研究速览
           </span>
-          {summary.clusterMode === "llm" && (
+          {summary.clusterMode === "llm" ? (
             <span className="rounded bg-primary-subtle px-1.5 py-0.5 font-medium text-primary">
               AI 语义聚类
             </span>
-          )}
-          <span>{summary.totalPapers} 篇去重</span>
-          <span>· 开放全文 {summary.openAccessCount} 篇</span>
-          <span>· 开源代码 {summary.openSourceCount} 篇</span>
+          ) : clusteringLoading ? (
+            <span className="inline-flex items-center gap-1 rounded bg-surface px-1.5 py-0.5 text-muted">
+              <span className="h-2.5 w-2.5 animate-spin rounded-full border-2 border-border border-t-primary" />
+              聚类中…
+            </span>
+          ) : null}
+          <span>开放全文 {summary.openAccessCount} · 开源 {summary.openSourceCount}</span>
           {(anchorItems.length > 0 || starterReadings.length > 0) && (
             <button
               type="button"
@@ -225,24 +237,23 @@ export function DiscoverBriefPanel({
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {llmStatus && (
-            llmStatus.configured ? (
-              <span className="rounded-full border border-border-variant bg-surface px-2.5 py-1 text-xs text-subtext">
-                模型已就绪 · {llmStatus.model || llmStatus.provider}
-              </span>
-            ) : (
-              <Link
-                to="/admin/opencode"
-                className="rounded-full border border-accent-amber bg-accent-amber-subtle px-2.5 py-1 text-xs font-medium text-accent-amber no-underline hover:underline"
-              >
-                未接入大模型 · 前往「大模型接入」配置
-              </Link>
-            )
+          {llmStatus && !llmStatus.configured && (
+            <Link
+              to="/admin/opencode"
+              className="rounded-full border border-accent-amber bg-accent-amber-subtle px-2.5 py-0.5 text-xs font-medium text-accent-amber no-underline hover:underline"
+            >
+              未配置模型
+            </Link>
           )}
           <button
             type="button"
             disabled={briefLoading}
             onClick={generateBrief}
+            title={
+              llmStatus?.configured
+                ? `模型：${llmStatus.model || llmStatus.provider}`
+                : "生成研究简报"
+            }
             className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-background disabled:opacity-60"
           >
             <Sparkles size={13} />
@@ -252,8 +263,7 @@ export function DiscoverBriefPanel({
       </div>
 
       {summary.clusters.length > 0 && (
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <span className="text-xs text-muted">自动聚类：</span>
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => onSelectCluster(null)}
@@ -291,12 +301,27 @@ export function DiscoverBriefPanel({
       )}
 
       {anchorsOpen && (anchorItems.length > 0 || starterReadings.length > 0) && (
-        <div className="mt-3 rounded-lg border border-border-variant bg-surface p-3 text-xs">
-          <div className="mb-2 flex items-center justify-between">
+        <div className="mt-2.5 rounded-lg border border-border-variant bg-surface p-3 text-xs">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <span className="font-semibold text-text">
               核心脉络与新手必读路线（共引奠基锚点 + 综述 / 高引精选）
             </span>
-            <span className="text-muted">帮助 1 分钟摸清领域主干</span>
+            {onCreateProjectFromDiscover && (
+              <button
+                type="button"
+                onClick={() =>
+                  onCreateProjectFromDiscover({
+                    briefText: briefText || undefined,
+                    starterPapers: starterReadings.map((s) => s.paper),
+                    anchors: anchorItems.slice(0, 4),
+                  })
+                }
+                className="inline-flex items-center gap-1 rounded-md border border-primary bg-primary-subtle px-2 py-0.5 font-medium text-primary hover:opacity-90"
+              >
+                <FolderPlus size={12} />
+                一键基于此创建研究项目
+              </button>
+            )}
           </div>
           <div className="grid gap-2 md:grid-cols-2">
             {anchorItems.slice(0, 4).map((anchor) => (
@@ -421,6 +446,22 @@ export function DiscoverBriefPanel({
                   >
                     <FolderPlus size={12} />
                     {savingBrief ? "保存中…" : "保存简报至项目"}
+                  </button>
+                )}
+                {onCreateProjectFromDiscover && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onCreateProjectFromDiscover({
+                        briefText,
+                        starterPapers: starterReadings.map((s) => s.paper),
+                        anchors: anchorItems.slice(0, 4),
+                      })
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg border border-primary bg-primary-subtle px-2.5 py-1 font-medium text-primary hover:opacity-90"
+                  >
+                    <FolderPlus size={12} />
+                    一键基于此创建研究项目
                   </button>
                 )}
                 <button

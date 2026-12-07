@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   DISCIPLINE_RADAR_PRESETS,
+  applySemanticClustersToGraph,
   buildComparePrompt,
   buildTopicRadarWorkflow,
   classifyPaperType,
   deriveProjectRadarQuery,
   detectDisambiguationOptions,
   detectTopVenueBadge,
+  formatBatchBibtex,
   formatBibtex,
   formatGbt7714,
   paperSelectionKey,
@@ -109,4 +111,106 @@ test("classifyPaperType, detectTopVenueBadge, citation formats, disambiguation, 
   );
   assert.equal(diverse.length, 4);
   assert.equal(new Set(diverse.map((p) => p.source)).size, 4);
+});
+
+test("classifyPaperType accurately catches Harness-Bench and survey self-claims without false positives", () => {
+  assert.equal(
+    classifyPaperType({
+      title: "Harness-Bench: Evaluating Coding Agents",
+      abstract: "We evaluate models.",
+      topics: [],
+    }),
+    "benchmark",
+  );
+  assert.equal(
+    classifyPaperType({
+      title: "Code as Agent Harness",
+      abstract: "In recent years coding agents evolved rapidly. This survey summarizes key designs.",
+      topics: [],
+    }),
+    "survey",
+  );
+  assert.equal(
+    classifyPaperType({
+      title: "What makes a harness a harness",
+      abstract: "We conceptualize what an evaluation harness is and mention SWE-bench as an example.",
+      topics: [],
+    }),
+    "method",
+  );
+  assert.equal(
+    classifyPaperType({
+      title: "RadPaws LED Harness Review",
+      abstract: "A buying guide for dog harness lighting.",
+      topics: [],
+    }),
+    "method",
+  );
+});
+
+test("detectDisambiguationOptions counts sum exactly to papers length and semantic clusters update graph", () => {
+  const mixed = [
+    samplePaperA,
+    samplePaperB,
+    { source: "pubmed", id: "1", title: "Clinical therapy", abstract: "patient immune" },
+    { source: "crossref", id: "2", title: "Automotive wiring", abstract: "cable assembly" },
+    { source: "core", id: "3", title: "Random note", abstract: "general topic" },
+  ];
+  const opts = detectDisambiguationOptions("harness", mixed);
+  const totalCount = opts.reduce((acc, o) => acc + o.count, 0);
+  assert.equal(totalCount, mixed.length);
+
+  const batchBib = formatBatchBibtex([samplePaperA, samplePaperB]);
+  assert.match(batchBib, /zhang2026selfharness/);
+  assert.match(batchBib, /author2026harnesstax/);
+
+  const graphResp = {
+    graph: {
+      nodes: [
+        {
+          key: "p0",
+          paperIndex: 0,
+          source: "alphaxiv",
+          id: "1",
+          title: "P0",
+          clusterId: "other",
+          clusterLabel: "其他方向",
+          kind: "paper",
+          hasCode: false,
+          hasOa: false,
+        },
+        {
+          key: "topic:other",
+          source: "openalex",
+          id: "other",
+          title: "其他方向",
+          clusterId: "other",
+          clusterLabel: "其他方向",
+          kind: "topic",
+          hasCode: false,
+          hasOa: false,
+          count: 1,
+        },
+      ],
+      edges: [
+        { id: "e0", source: "topic:other", target: "p0", kind: "belongs_to", weight: 1 },
+      ],
+      clusters: [{ id: "other", label: "其他方向", count: 1, representativeKeys: ["p0"] }],
+    },
+    summary: {
+      totalPapers: 1,
+      openSourceCount: 0,
+      openAccessCount: 0,
+      anchorCount: 0,
+      clusters: [{ id: "other", label: "其他方向", count: 1, representativeKeys: ["p0"] }],
+    },
+  };
+  const upgraded = applySemanticClustersToGraph(
+    graphResp,
+    [{ id: "llm-0-agent", label: "Agent 架构", count: 1, paperIndices: [0] }],
+    "harness",
+  );
+  assert.equal(upgraded.summary.clusterMode, "llm");
+  assert.equal(upgraded.summary.clusters[0].label, "Agent 架构");
+  assert.equal(upgraded.graph.nodes.find((n) => n.key === "p0")?.clusterLabel, "Agent 架构");
 });

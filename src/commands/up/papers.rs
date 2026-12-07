@@ -220,6 +220,54 @@ async fn fetch_single_source(
                     }
                 }
             }
+            let still_missing: Vec<String> = hits
+                .iter()
+                .filter(|h| h.authors.is_empty())
+                .filter_map(|h| h.arxiv_id.clone())
+                .collect();
+            if !still_missing.is_empty() {
+                if let Ok(oa_map) =
+                    crate::client::fetch_arxiv_authors_via_openalex(&still_missing).await
+                {
+                    for hit in &mut hits {
+                        if hit.authors.is_empty() {
+                            if let Some(aid) = hit.arxiv_id.as_deref() {
+                                if let Some(authors) = oa_map.get(&aid.to_ascii_lowercase()) {
+                                    hit.authors = authors.clone();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let tail_missing: Vec<(usize, String)> = hits
+                .iter()
+                .enumerate()
+                .filter(|(_, h)| h.authors.is_empty())
+                .filter_map(|(i, h)| h.arxiv_id.clone().map(|id| (i, id)))
+                .take(8)
+                .collect();
+            if !tail_missing.is_empty() {
+                let mut set = tokio::task::JoinSet::new();
+                for (idx, aid) in tail_missing {
+                    set.spawn(async move {
+                        let authors = crate::client::fetch_alphaxiv_paper_authors(&aid).await?;
+                        Some((idx, authors))
+                    });
+                }
+                let _ = tokio::time::timeout(Duration::from_secs(5), async {
+                    while let Some(res) = set.join_next().await {
+                        if let Ok(Some((idx, authors))) = res {
+                            if let Some(hit) = hits.get_mut(idx) {
+                                if hit.authors.is_empty() {
+                                    hit.authors = authors;
+                                }
+                            }
+                        }
+                    }
+                })
+                .await;
+            }
             Ok(hits)
         }
         "openalex" => {
@@ -357,19 +405,34 @@ async fn enrich_missing_oa_with_unpaywall(papers: &mut [crate::client::LitHit]) 
     enriched
 }
 
-fn clean_extracted_url(raw: &str) -> String {
-    let trimmed = raw.trim_end_matches(|c: char| {
-        matches!(
-            c,
-            '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '}' | '"' | '\'' | '>'
-        )
-    });
+fn clean_extracted_url(raw: &str) -> Option<String> {
+    let trimmed = raw
+        .trim()
+        .trim_start_matches(['(', '[', '{', '"', '\'', '<'])
+        .trim_end_matches(|c: char| {
+            matches!(
+                c,
+                '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '}' | '"' | '\'' | '>'
+            )
+        });
+    if trimmed.is_empty()
+        || trimmed.contains('[')
+        || trimmed.contains(']')
+        || trimmed.chars().any(char::is_whitespace)
+    {
+        return None;
+    }
     let no_git = trimmed.strip_suffix(".git").unwrap_or(trimmed);
-    if no_git.starts_with("http://") || no_git.starts_with("https://") {
+    let candidate = if no_git.starts_with("http://") || no_git.starts_with("https://") {
         no_git.replacen("http://", "https://", 1)
     } else {
         format!("https://{no_git}")
+    };
+    let parsed = reqwest::Url::parse(&candidate).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+        return None;
     }
+    Some(candidate)
 }
 
 fn valid_repo_url(url: &str, host: &str) -> bool {
@@ -386,40 +449,108 @@ fn valid_repo_url(url: &str, host: &str) -> bool {
     )
 }
 
+fn is_valid_http_url(url: &str) -> bool {
+    reqwest::Url::parse(url)
+        .ok()
+        .is_some_and(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some())
+        && !url.contains(']')
+        && !url.contains('[')
+}
+
+fn classify_extracted_url(
+    cleaned: &str,
+    label_hint: Option<&str>,
+    code_url: &mut Option<String>,
+    project_url: &mut Option<String>,
+) {
+    let lower = cleaned.to_ascii_lowercase();
+    for host in ["github.com", "gitlab.com", "huggingface.co"] {
+        if lower.starts_with(&format!("https://{host}/")) && valid_repo_url(cleaned, host) {
+            if code_url.is_none() {
+                *code_url = Some(cleaned.to_string());
+            }
+            return;
+        }
+    }
+    if project_url.is_none() {
+        let is_github_io = reqwest::Url::parse(cleaned)
+            .ok()
+            .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
+            .is_some_and(|h| h.ends_with(".github.io") && h.len() > ".github.io".len());
+        let label_lower = label_hint.unwrap_or("").to_ascii_lowercase();
+        let label_looks_like_project = [
+            "project",
+            "homepage",
+            "home page",
+            "website",
+            "webpage",
+            "project page",
+            "demo",
+            "site",
+            "主页",
+        ]
+        .iter()
+        .any(|kw| label_lower.contains(kw))
+            && !lower.contains("arxiv.org/")
+            && !lower.contains("doi.org/")
+            && !lower.contains("github.com/");
+        if is_github_io || label_looks_like_project {
+            *project_url = Some(cleaned.to_string());
+        }
+    }
+}
+
 pub(crate) fn extract_code_and_project_urls(text: &str) -> (Option<String>, Option<String>) {
     let mut code_url: Option<String> = None;
     let mut project_url: Option<String> = None;
 
-    for token in text.split_whitespace() {
-        let token = token.trim_start_matches(['(', '[', '{', '"', '\'', '<']);
+    // Pass 1: Extract Markdown links `[label](url)` cleanly before token scanning.
+    let mut rest = text;
+    while let Some(open_bracket) = rest.find('[') {
+        let after_bracket = &rest[open_bracket + 1..];
+        let Some(close_bracket) = after_bracket.find("](") else {
+            rest = after_bracket;
+            continue;
+        };
+        let label = &after_bracket[..close_bracket];
+        let after_paren = &after_bracket[close_bracket + 2..];
+        let Some(close_paren) = after_paren.find(')') else {
+            rest = after_paren;
+            continue;
+        };
+        let raw_url = after_paren[..close_paren].trim();
+        if !label.contains('\n') && !raw_url.contains('\n') {
+            if let Some(cleaned) = clean_extracted_url(raw_url) {
+                classify_extracted_url(&cleaned, Some(label), &mut code_url, &mut project_url);
+            }
+        }
+        rest = &after_paren[close_paren + 1..];
+    }
+
+    // Pass 2: Scan whitespace tokens for bare URLs or domain-prefixed links.
+    for raw_token in text.split_whitespace() {
+        // If token contains `](`, strip up through `](` so `[Page](https://...)` never leaks `Page](`.
+        let token = raw_token
+            .rsplit("](")
+            .next()
+            .unwrap_or(raw_token)
+            .trim_start_matches(['(', '[', '{', '"', '\'', '<']);
         let lower = token.to_ascii_lowercase();
         if let Some(pos) = lower
-            .find("github.com/")
+            .find("https://")
+            .or_else(|| lower.find("http://"))
+            .or_else(|| lower.find("github.com/"))
             .or_else(|| lower.find("gitlab.com/"))
             .or_else(|| lower.find("huggingface.co/"))
         {
-            let slice = if lower.starts_with("http://") || lower.starts_with("https://") {
-                token
-            } else {
-                &token[pos..]
-            };
-            let cleaned = clean_extracted_url(slice);
-            let host = if lower[pos..].starts_with("github.com/") {
-                "github.com"
-            } else if lower[pos..].starts_with("gitlab.com/") {
-                "gitlab.com"
-            } else {
-                "huggingface.co"
-            };
-            if code_url.is_none() && valid_repo_url(&cleaned, host) {
-                code_url = Some(cleaned);
+            if let Some(cleaned) = clean_extracted_url(&token[pos..]) {
+                classify_extracted_url(&cleaned, None, &mut code_url, &mut project_url);
             }
             continue;
         }
         if project_url.is_none() && lower.contains(".github.io") {
-            let cleaned = clean_extracted_url(token);
-            if cleaned.starts_with("https://") && cleaned.len() > "https://a.github.io".len() - 1 {
-                project_url = Some(cleaned);
+            if let Some(cleaned) = clean_extracted_url(token) {
+                classify_extracted_url(&cleaned, None, &mut code_url, &mut project_url);
             }
         }
     }
@@ -429,6 +560,18 @@ pub(crate) fn extract_code_and_project_urls(text: &str) -> (Option<String>, Opti
 
 pub(crate) fn normalize_lit_hit(hit: &mut crate::client::LitHit) {
     hit.publication_date = crate::client::normalize_pub_date(hit.publication_date.take());
+    hit.title = crate::client::clean_markup_text(&hit.title);
+    hit.abstract_ = crate::client::clean_markup_text(&hit.abstract_);
+    if let Some(ref url) = hit.project_url {
+        if !is_valid_http_url(url) {
+            hit.project_url = None;
+        }
+    }
+    if let Some(ref url) = hit.github_repo {
+        if !is_valid_http_url(url) {
+            hit.github_repo = None;
+        }
+    }
     if hit.oa_url.is_none() {
         if let Some(aid) = hit
             .arxiv_id
@@ -483,7 +626,20 @@ fn contains_word_ci(haystack_lower: &str, token: &str) -> bool {
     false
 }
 
-fn score_hit_relevance(hit: &crate::client::LitHit, query: &str, scope: &str) -> i64 {
+struct RelevanceAssessment {
+    score: i64,
+    title_hits: i64,
+    ai_signal: bool,
+    biomed_signal: bool,
+    eng_signal: bool,
+    consumer_noise: bool,
+}
+
+fn assess_hit_relevance(
+    hit: &crate::client::LitHit,
+    query: &str,
+    scope: &str,
+) -> RelevanceAssessment {
     let q_lower = query.trim().to_ascii_lowercase();
     let title_lower = hit.title.to_ascii_lowercase();
     let abs_lower = hit.abstract_.to_ascii_lowercase();
@@ -544,38 +700,68 @@ fn score_hit_relevance(hit: &crate::client::LitHit, query: &str, scope: &str) ->
 
     // Mild domain-coherence adjustment when searching in all/ai vs biomed/engineering.
     let combined = format!("{title_lower} {abs_lower} {topics_lower}");
-    let ai_signal = [
-        "agent",
-        "llm",
-        "language model",
-        "coding",
-        "benchmark",
-        "evaluation",
-        "software",
-        "reinforcement",
-        "reasoning",
-        "robotics",
-    ]
-    .iter()
-    .any(|kw| combined.contains(kw));
-    let non_ai_noise = [
+    let ai_signal = hit.source == "huggingface"
+        || hit.source == "dblp"
+        || [
+            "agent",
+            "llm",
+            "language model",
+            "coding",
+            "benchmark",
+            "evaluation",
+            "software",
+            "reinforcement",
+            "reasoning",
+            "robotics",
+            "neural",
+            "transformer",
+        ]
+        .iter()
+        .any(|kw| combined.contains(kw));
+    let biomed_signal = matches!(hit.source.as_str(), "pubmed" | "europepmc" | "biorxiv")
+        || [
+            "patient",
+            "clinical",
+            "tumor",
+            "cancer",
+            "immune",
+            "cardiac",
+            "therapy",
+            "protein",
+            "gene",
+            "medical",
+            "rehabilitation",
+        ]
+        .iter()
+        .any(|kw| combined.contains(kw));
+    let eng_signal = [
         "wire harness",
         "wiring harness",
         "automotive",
-        "patient",
-        "clinical",
-        "tumor",
-        "cancer",
-        "immune",
-        "cardiac",
-        "therapy",
+        "cable harness",
+        "power grid",
+        "satellite",
+        "extraterrestrial",
+    ]
+    .iter()
+    .any(|kw| combined.contains(kw));
+    let consumer_noise = [
+        "dog harness",
+        "led harness",
+        "no pull",
+        "radpaws",
+        "pet collar",
+        "dog leash",
+        "oxford english dictionary",
     ]
     .iter()
     .any(|kw| combined.contains(kw));
 
-    if matches!(scope, "all" | "ai") && ai_signal {
+    if consumer_noise {
+        score -= 120;
+    } else if matches!(scope, "all" | "ai") && ai_signal {
         score += 16;
-    } else if scope == "all" && non_ai_noise && !ai_signal && title_hits == 0 {
+    } else if scope == "all" && (biomed_signal || eng_signal) && !ai_signal && title_hits == 0 {
         score -= 22;
     }
 
@@ -606,7 +792,14 @@ fn score_hit_relevance(hit: &crate::client::LitHit, query: &str, scope: &str) ->
         score += (year.clamp(2000, 2030) - 2018).max(0) * 2;
     }
 
-    score
+    RelevanceAssessment {
+        score,
+        title_hits,
+        ai_signal,
+        biomed_signal,
+        eng_signal,
+        consumer_noise,
+    }
 }
 
 pub(crate) fn rank_and_sort_hits(
@@ -614,17 +807,82 @@ pub(crate) fn rank_and_sort_hits(
     query: &str,
     scope: &str,
 ) -> Vec<crate::client::LitHit> {
-    let mut scored: Vec<(i64, crate::client::LitHit)> = merged
+    let mut assessed: Vec<(RelevanceAssessment, crate::client::LitHit)> = merged
         .iter()
         .cloned()
-        .map(|h| (score_hit_relevance(&h, query, scope), h))
+        .map(|mut h| {
+            let a = assess_hit_relevance(&h, query, scope);
+            h.relevance_score = Some(a.score);
+            h.low_relevance = None;
+            (a, h)
+        })
         .collect();
-    scored.sort_by(|(sa, a), (sb, b)| {
-        sb.cmp(sa)
+    assessed.sort_by(|(aa, a), (ab, b)| {
+        ab.score
+            .cmp(&aa.score)
             .then_with(|| b.publication_date.cmp(&a.publication_date))
             .then_with(|| b.citations.unwrap_or(0).cmp(&a.citations.unwrap_or(0)))
     });
-    scored.into_iter().map(|(_, h)| h).collect()
+
+    if scope == "all" && assessed.len() >= 8 {
+        let top_window = assessed.len().min(10);
+        let strong_top = assessed[..top_window]
+            .iter()
+            .filter(|(a, _)| a.score >= 55)
+            .count();
+        let top_ai = assessed[..top_window]
+            .iter()
+            .filter(|(a, _)| a.ai_signal)
+            .count();
+        let top_biomed = assessed[..top_window]
+            .iter()
+            .filter(|(a, _)| a.biomed_signal)
+            .count();
+        let ai_dominant = strong_top >= 5 && top_ai * 2 >= top_window;
+        let biomed_dominant = strong_top >= 5 && top_biomed * 2 >= top_window;
+        let top_median = assessed[top_window / 2].0.score;
+
+        if ai_dominant || biomed_dominant {
+            let mut flagged = vec![false; assessed.len()];
+            for (idx, (a, _)) in assessed.iter().enumerate() {
+                if a.consumer_noise {
+                    flagged[idx] = true;
+                    continue;
+                }
+                if idx < 5 {
+                    continue;
+                }
+                let matches_dominant =
+                    (ai_dominant && a.ai_signal) || (biomed_dominant && a.biomed_signal);
+                let opposite_domain =
+                    (ai_dominant && (a.biomed_signal || a.eng_signal) && !a.ai_signal)
+                        || (biomed_dominant && (a.ai_signal || a.eng_signal) && !a.biomed_signal);
+                if (!matches_dominant && a.title_hits == 0 && a.score < (top_median - 35).max(15))
+                    || (opposite_domain && a.score < top_median - 25)
+                {
+                    flagged[idx] = true;
+                }
+            }
+            let flagged_count = flagged.iter().filter(|&&f| f).count();
+            if flagged_count >= 2 && flagged_count < assessed.len() {
+                let mut core = Vec::with_capacity(assessed.len() - flagged_count);
+                let mut folded = Vec::with_capacity(flagged_count);
+                for (is_low, (_, mut hit)) in flagged.into_iter().zip(assessed) {
+                    if is_low {
+                        hit.low_relevance = Some(true);
+                        folded.push(hit);
+                    } else {
+                        hit.low_relevance = None;
+                        core.push(hit);
+                    }
+                }
+                core.extend(folded);
+                return core;
+            }
+        }
+    }
+
+    assessed.into_iter().map(|(_, h)| h).collect()
 }
 
 pub(super) async fn discover_papers_api(Query(q): Query<PaperDiscoverQ>) -> ApiResult {
@@ -1321,6 +1579,8 @@ mod tests {
             references: Vec::new(),
             also_in: Vec::new(),
             project_url: None,
+            relevance_score: None,
+            low_relevance: None,
         }
     }
 
@@ -1504,5 +1764,40 @@ mod tests {
 
         let ranked = super::rank_and_sort_hits(&merged, "harness", "all");
         assert_eq!(ranked[0].id, "2611.40368");
+
+        let (code_md, proj_md) = super::extract_code_and_project_urls(
+            "See [Project Page](https://spatialdarwin.github.io/) and [Code](https://github.com/org/spatialdarwin) for details.",
+        );
+        assert_eq!(
+            code_md.as_deref(),
+            Some("https://github.com/org/spatialdarwin")
+        );
+        assert_eq!(proj_md.as_deref(), Some("https://spatialdarwin.github.io/"));
+    }
+
+    #[test]
+    fn folds_cross_discipline_outliers_contiguously_when_ai_dominant() {
+        let mut items = Vec::new();
+        for i in 0..7 {
+            let mut p = hit(
+                "alphaxiv",
+                &format!("2611.0000{i}"),
+                &format!("Coding Agent Harness Method {i}"),
+            );
+            p.publication_date = Some("2026-11-01".into());
+            p.abstract_ = "LLM coding agent harness evaluation benchmark.".into();
+            items.push(p);
+        }
+        let mut bio1 = hit("pubmed", "9001", "Cardiac Immunotherapy Study");
+        bio1.abstract_ = "Harnessing the immune system in clinical patient therapy.".into();
+        let mut bio2 = hit("europepmc", "9002", "Wire Harness Manufacturing");
+        bio2.abstract_ = "Automotive wiring harness assembly for cars.".into();
+        items.push(bio1);
+        items.push(bio2);
+
+        let ranked = super::rank_and_sort_hits(&items, "harness", "all");
+        assert_eq!(ranked.len(), 9);
+        assert!(ranked[..7].iter().all(|h| h.low_relevance != Some(true)));
+        assert!(ranked[7..].iter().all(|h| h.low_relevance == Some(true)));
     }
 }

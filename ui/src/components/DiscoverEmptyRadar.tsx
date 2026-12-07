@@ -2,16 +2,22 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   ArrowRight,
+  ArrowUpRight,
+  BookOpen,
   BookmarkPlus,
-  Calendar,
+  Bot,
   Check,
+  Cog,
   Compass,
+  Cpu,
   FolderKanban,
-  Flame,
+  HeartPulse,
+  Microscope,
   Plus,
-  Quote,
   Search,
+  ShieldCheck,
   Sparkles,
+  Zap,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import {
@@ -29,94 +35,164 @@ import {
 import { LIT_SOURCE_NAME, LitSourceLogo, paperUrl } from "./LitSourceLogo";
 import { MathText } from "./MathText";
 
-function CompactRadarCard({
-  paper,
+interface FeedEntry {
+  paper: LiteratureHit;
+  badgeLabel: string;
+  presetId: string;
+  scope: DiscoveryScope;
+  searchQuery: string;
+}
+
+function FeedTopicIcon({ presetId }: { presetId: string }) {
+  const iconClass = "shrink-0";
+  switch (presetId) {
+    case "project":
+      return <FolderKanban size={17} className={`${iconClass} text-primary`} aria-hidden="true" />;
+    case "ai-agent":
+      return <Cpu size={17} className={`${iconClass} text-primary`} aria-hidden="true" />;
+    case "embodied":
+      return <Bot size={17} className={`${iconClass} text-accent-blue`} aria-hidden="true" />;
+    case "compute-grid":
+      return <Zap size={17} className={`${iconClass} text-accent-amber`} aria-hidden="true" />;
+    case "industrial":
+      return <Cog size={17} className={`${iconClass} text-subtext`} aria-hidden="true" />;
+    case "safety":
+      return <ShieldCheck size={17} className={`${iconClass} text-accent-red`} aria-hidden="true" />;
+    case "trustworthy":
+      return <Microscope size={17} className={`${iconClass} text-accent-purple`} aria-hidden="true" />;
+    case "precision-health":
+      return <HeartPulse size={17} className={`${iconClass} text-accent-green`} aria-hidden="true" />;
+    default:
+      return <BookOpen size={17} className={`${iconClass} text-primary`} aria-hidden="true" />;
+  }
+}
+
+function TabIcon({ presetId }: { presetId: string }) {
+  switch (presetId) {
+    case "all":
+      return <Sparkles size={12} aria-hidden="true" />;
+    case "ai-agent":
+      return <Cpu size={12} aria-hidden="true" />;
+    case "embodied":
+      return <Bot size={12} aria-hidden="true" />;
+    case "compute-grid":
+      return <Zap size={12} aria-hidden="true" />;
+    case "industrial":
+      return <Cog size={12} aria-hidden="true" />;
+    case "safety":
+      return <ShieldCheck size={12} aria-hidden="true" />;
+    case "trustworthy":
+      return <Microscope size={12} aria-hidden="true" />;
+    case "precision-health":
+      return <HeartPulse size={12} aria-hidden="true" />;
+    default:
+      return <FolderKanban size={12} aria-hidden="true" />;
+  }
+}
+
+function TimelinePaperRow({
+  entry,
+  showBadge,
   selected,
   saving,
   onToggleSelect,
   onBookmark,
   onSearchSimilar,
 }: {
-  paper: LiteratureHit;
+  entry: FeedEntry;
+  showBadge: boolean;
   selected: boolean;
   saving: boolean;
   onToggleSelect: (paper: LiteratureHit) => void;
   onBookmark: (paper: LiteratureHit) => void;
-  onSearchSimilar: (query: string) => void;
+  onSearchSimilar: (query: string, scope: DiscoveryScope) => void;
 }) {
+  const { paper } = entry;
+  const href = paperUrl(paper.source, paper.id);
+  const metricLabel =
+    paper.citations && paper.citations > 0
+      ? `${paper.citations} 引用`
+      : paper.votes && paper.votes > 0
+        ? `${paper.votes} 热度`
+        : null;
+
   return (
-    <article className="flex flex-col justify-between rounded-xl border border-border-variant bg-background p-4 shadow-hairline transition-shadow hover:shadow-card">
-      <div>
-        <div className="mb-2 flex items-center justify-between gap-2 text-xs text-subtext">
-          <span className="inline-flex items-center gap-1.5 font-medium">
-            <LitSourceLogo source={paper.source} size={13} decorative />
-            {LIT_SOURCE_NAME[paper.source]}
-          </span>
-          <div className="flex items-center gap-2 text-muted">
-            {paper.publicationDate && (
-              <span className="inline-flex items-center gap-1">
-                <Calendar size={11} />
-                {paper.publicationDate}
+    <article className="group flex items-start gap-3.5 rounded-lg px-2 py-4 transition-colors hover:bg-surface/40">
+      <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl border border-border-variant bg-surface">
+        <FeedTopicIcon presetId={entry.presetId} />
+      </div>
+
+      <div className="min-w-0 flex-1">
+        <div className="flex items-start justify-between gap-4">
+          <h3 className="m-0 text-base font-semibold leading-snug text-text">
+            <a
+              href={href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-start gap-1.5 text-inherit no-underline transition-colors group-hover:text-primary"
+            >
+              <MathText text={paper.title} disableLinks />
+              <ArrowUpRight
+                size={15}
+                className="mt-1 shrink-0 text-muted opacity-45 transition-all group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-primary group-hover:opacity-100"
+                aria-hidden="true"
+              />
+            </a>
+          </h3>
+          <div className="flex shrink-0 items-center gap-2 pt-0.5 text-xs tabular-nums text-muted">
+            {showBadge && (
+              <span className="rounded-md bg-surface px-2 py-0.5 text-subtext">
+                {entry.badgeLabel}
               </span>
             )}
-            {paper.citations !== undefined && (
-              <span className="inline-flex items-center gap-1">
-                <Quote size={11} />
-                {paper.citations}
-              </span>
-            )}
-            {paper.votes !== undefined && <span>{paper.votes} 热度</span>}
+            {paper.publicationDate && <span>{paper.publicationDate}</span>}
           </div>
         </div>
 
-        <h4 className="m-0 text-sm font-semibold leading-snug text-text">
-          <a
-            href={paperUrl(paper.source, paper.id)}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-text no-underline hover:text-primary hover:underline"
-          >
-            <MathText text={paper.title} />
-          </a>
-        </h4>
-
         {(paper.tldr || paper.abstract) && (
-          <p className="mt-2 mb-0 line-clamp-2 text-xs leading-relaxed text-subtext">
+          <p className="mt-1.5 mb-0 line-clamp-2 text-sm leading-relaxed text-subtext">
             <MathText text={paper.tldr || paper.abstract} />
           </p>
         )}
-      </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-border-variant pt-2.5 text-xs">
-        <button
-          type="button"
-          onClick={() => onToggleSelect(paper)}
-          className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 ${
-            selected
-              ? "border-primary bg-primary-subtle font-medium text-primary"
-              : "border-border-variant bg-surface text-subtext hover:border-primary hover:text-primary"
-          }`}
-        >
-          {selected ? <Check size={12} /> : <Plus size={12} />}
-          {selected ? "已选对比" : "加入对比"}
-        </button>
-        <button
-          type="button"
-          disabled={saving}
-          onClick={() => onBookmark(paper)}
-          className="inline-flex items-center gap-1 rounded-md border border-border-variant bg-surface px-2 py-1 text-subtext hover:border-primary hover:text-primary disabled:opacity-50"
-        >
-          <BookmarkPlus size={12} />
-          收藏入库
-        </button>
-        <button
-          type="button"
-          onClick={() => onSearchSimilar(paper.topics?.[0] || paper.title)}
-          className="ml-auto inline-flex items-center gap-1 text-primary hover:underline"
-        >
-          <Search size={11} />
-          同主题深搜
-        </button>
+        <div className="mt-2.5 flex flex-wrap items-center gap-4 text-xs text-muted">
+          <span className="inline-flex items-center gap-1.5 text-subtext">
+            <LitSourceLogo source={paper.source} size={12} decorative />
+            {LIT_SOURCE_NAME[paper.source]}
+          </span>
+          {metricLabel && <span className="tabular-nums">{metricLabel}</span>}
+          <button
+            type="button"
+            onClick={() => onToggleSelect(paper)}
+            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors ${
+              selected
+                ? "bg-primary-subtle font-medium text-primary"
+                : "text-muted hover:bg-surface hover:text-primary"
+            }`}
+          >
+            {selected ? <Check size={12} /> : <Plus size={12} />}
+            {selected ? "已选" : "对比"}
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => onBookmark(paper)}
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted transition-colors hover:bg-surface hover:text-primary disabled:opacity-50"
+          >
+            <BookmarkPlus size={12} />
+            收藏
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              onSearchSimilar(paper.topics?.[0] || entry.searchQuery || paper.title, entry.scope)
+            }
+            className="ml-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted transition-colors hover:bg-surface hover:text-primary"
+          >
+            <Search size={11} />
+            同主题
+          </button>
+        </div>
       </div>
     </article>
   );
@@ -137,32 +213,32 @@ export function DiscoverEmptyRadar({
   onBookmarkPaper: (paper: LiteratureHit) => void;
   onRunSearch: (query: string, scope?: DiscoveryScope) => void;
 }) {
-  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
-  const [selectedPresetId, setSelectedPresetId] = useState<string>(DISCIPLINE_RADAR_PRESETS[0].id);
+  const [activeTab, setActiveTab] = useState<string>("all");
 
-  const activeProject = useMemo(() => {
-    if (recentProjects.length === 0) return null;
-    if (selectedProjectId) {
-      const found = recentProjects.find((p) => p.id === selectedProjectId);
-      if (found) return found;
-    }
-    return recentProjects[0];
-  }, [recentProjects, selectedProjectId]);
+  const selectedProject = useMemo(() => {
+    if (!activeTab.startsWith("project:")) return recentProjects[0] ?? null;
+    const pid = activeTab.slice("project:".length);
+    return recentProjects.find((p) => p.id === pid) ?? recentProjects[0] ?? null;
+  }, [activeTab, recentProjects]);
 
   const radarQuery = useMemo(
-    () => deriveProjectRadarQuery(activeProject?.name),
-    [activeProject?.name],
+    () => deriveProjectRadarQuery(selectedProject?.name),
+    [selectedProject?.name],
   );
 
-  const activePreset = useMemo(
-    () =>
-      DISCIPLINE_RADAR_PRESETS.find((p) => p.id === selectedPresetId) ??
-      DISCIPLINE_RADAR_PRESETS[0],
-    [selectedPresetId],
-  );
+  const activePreset = useMemo(() => {
+    if (activeTab === "all" || activeTab.startsWith("project:")) {
+      return DISCIPLINE_RADAR_PRESETS[0];
+    }
+    return (
+      DISCIPLINE_RADAR_PRESETS.find((p) => p.id === activeTab) ??
+      DISCIPLINE_RADAR_PRESETS[0]
+    );
+  }, [activeTab]);
 
   const projectRadarQuery = useQuery({
     queryKey: ["discover-project-radar", radarQuery],
+    enabled: Boolean(selectedProject) && (activeTab === "all" || activeTab.startsWith("project:")),
     queryFn: async ({ signal }) => {
       const res = await discoverPapers(radarQuery, "all", signal, {
         scope: "all",
@@ -177,180 +253,212 @@ export function DiscoverEmptyRadar({
 
   const disciplineRadarQuery = useQuery({
     queryKey: ["discover-discipline-radar", activePreset.id],
+    enabled: !activeTab.startsWith("project:"),
     queryFn: async ({ signal }) => {
       const res = await discoverPapers(activePreset.query, "all", signal, {
         scope: activePreset.scope,
-        limit: 3,
+        limit: 4,
       });
-      return pickDiverseSources(res.papers, 4);
+      return pickDiverseSources(res.papers, 6);
     },
     staleTime: 5 * 60_000,
     retry: 2,
     retryDelay: 2000,
   });
 
+  const feedEntries = useMemo<FeedEntry[]>(() => {
+    const out: FeedEntry[] = [];
+    const seen = new Set<string>();
+
+    const pushPaper = (entry: FeedEntry) => {
+      const key = paperSelectionKey(entry.paper);
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push(entry);
+    };
+
+    if (activeTab === "all") {
+      if (selectedProject && projectRadarQuery.data) {
+        for (const paper of projectRadarQuery.data.slice(0, 3)) {
+          pushPaper({
+            paper,
+            badgeLabel: selectedProject.name,
+            presetId: "project",
+            scope: "all",
+            searchQuery: radarQuery,
+          });
+        }
+      }
+      if (disciplineRadarQuery.data) {
+        for (const paper of disciplineRadarQuery.data) {
+          pushPaper({
+            paper,
+            badgeLabel: activePreset.label,
+            presetId: activePreset.id,
+            scope: activePreset.scope,
+            searchQuery: activePreset.query,
+          });
+        }
+      }
+      return out.sort((a, b) =>
+        (b.paper.publicationDate ?? "").localeCompare(a.paper.publicationDate ?? ""),
+      );
+    }
+
+    if (activeTab.startsWith("project:")) {
+      for (const paper of projectRadarQuery.data ?? []) {
+        pushPaper({
+          paper,
+          badgeLabel: selectedProject?.name ?? "项目",
+          presetId: "project",
+          scope: "all",
+          searchQuery: radarQuery,
+        });
+      }
+      return out;
+    }
+
+    for (const paper of disciplineRadarQuery.data ?? []) {
+      pushPaper({
+        paper,
+        badgeLabel: activePreset.label,
+        presetId: activePreset.id,
+        scope: activePreset.scope,
+        searchQuery: activePreset.query,
+      });
+    }
+    return out;
+  }, [
+    activeTab,
+    selectedProject,
+    projectRadarQuery.data,
+    disciplineRadarQuery.data,
+    radarQuery,
+    activePreset,
+  ]);
+
+  const isLoading =
+    activeTab.startsWith("project:")
+      ? projectRadarQuery.isLoading
+      : activeTab === "all"
+        ? disciplineRadarQuery.isLoading && (!selectedProject || projectRadarQuery.isLoading)
+        : disciplineRadarQuery.isLoading;
+
+  const currentSearchTarget = activeTab.startsWith("project:")
+    ? { query: radarQuery, scope: "all" as DiscoveryScope }
+    : { query: activePreset.query, scope: activePreset.scope };
+
   return (
-    <div className="mt-8 space-y-8">
-      {/* 1. 个性化研究雷达（基于近期项目上下文） */}
-      <section aria-label="个性化研究雷达">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <Sparkles size={16} className="text-primary" />
-            <h2 className="product-page-section-title m-0">个性化研究雷达</h2>
-            <span className="text-xs text-muted">
-              {activeProject
-                ? `基于近期项目「${activeProject.name}」上下文自动推荐`
-                : "结合社区热门研究主题为你主动推荐"}
-            </span>
-          </div>
+    <section aria-label="研究动态" className="mt-7">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <h2 className="product-page-section-title m-0">研究动态</h2>
+        <div className="flex items-center gap-3 text-xs">
           <button
             type="button"
-            onClick={() => onRunSearch(radarQuery, "all")}
-            className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+            onClick={() => onRunSearch(currentSearchTarget.query, currentSearchTarget.scope)}
+            className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
           >
-            全源检索「{radarQuery}」
+            全源检索
             <ArrowRight size={12} />
           </button>
+          <Link
+            to="/disciplines"
+            className="inline-flex items-center gap-1 text-subtext no-underline hover:text-primary hover:underline"
+          >
+            <Compass size={12} />
+            学科广场
+          </Link>
         </div>
+      </div>
 
-        {recentProjects.length > 0 && (
-          <div className="mb-3 flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="inline-flex items-center gap-1 text-muted">
-              <FolderKanban size={13} />
-              切换项目上下文：
-            </span>
-            {recentProjects.slice(0, 4).map((project) => {
-              const isCurrent = activeProject?.id === project.id;
-              return (
-                <button
-                  key={project.id}
-                  type="button"
-                  onClick={() => setSelectedProjectId(project.id)}
-                  className={`rounded-full border px-2.5 py-0.5 ${
-                    isCurrent
-                      ? "border-primary bg-primary-subtle font-medium text-primary"
-                      : "border-border-variant bg-surface text-subtext hover:border-primary"
-                  }`}
-                >
-                  {project.name}
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {projectRadarQuery.isLoading ? (
-          <div className="grid gap-3 md:grid-cols-2">
-            {[0, 1].map((idx) => (
-              <div
-                key={idx}
-                className="h-32 animate-pulse rounded-xl border border-border-variant bg-surface p-4"
-              />
-            ))}
-          </div>
-        ) : projectRadarQuery.data && projectRadarQuery.data.length > 0 ? (
-          <div className="grid gap-3 md:grid-cols-2">
-            {projectRadarQuery.data.map((paper) => {
-              const key = paperSelectionKey(paper);
-              return (
-                <CompactRadarCard
-                  key={key}
-                  paper={paper}
-                  selected={selectedKeys.has(key)}
-                  saving={savingKey === key}
-                  onToggleSelect={onToggleSelect}
-                  onBookmark={onBookmarkPaper}
-                  onSearchSimilar={(q) => onRunSearch(q, "all")}
-                />
-              );
-            })}
-          </div>
-        ) : (
-          <div className="rounded-xl border border-border-variant bg-surface px-4 py-5 text-xs text-subtext">
-            暂无匹配的即时推荐论文，可直接点击右上角「全源检索」探索更多学术源。
-          </div>
-        )}
-      </section>
-
-      {/* 2. 学科广场前沿风向标 */}
-      <section aria-label="学科广场前沿风向标">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <Flame size={16} className="text-accent-amber" />
-            <h2 className="product-page-section-title m-0">学科广场 · 前沿风向标</h2>
-            <span className="text-xs text-muted">{activePreset.description}</span>
-          </div>
-          <div className="flex items-center gap-3 text-xs">
+      <div className="mb-2 flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => setActiveTab("all")}
+          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors ${
+            activeTab === "all"
+              ? "border-primary bg-primary-subtle font-medium text-primary"
+              : "border-border-variant bg-surface text-subtext hover:border-primary"
+          }`}
+        >
+          <TabIcon presetId="all" />
+          全部动态
+        </button>
+        {recentProjects.slice(0, 2).map((project) => {
+          const tabId = `project:${project.id}`;
+          const active = activeTab === tabId;
+          return (
             <button
+              key={project.id}
               type="button"
-              onClick={() => onRunSearch(activePreset.query, activePreset.scope)}
-              className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+              onClick={() => setActiveTab(tabId)}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors ${
+                active
+                  ? "border-primary bg-primary-subtle font-medium text-primary"
+                  : "border-border-variant bg-surface text-subtext hover:border-primary"
+              }`}
             >
-              全源深搜该方向
-              <ArrowRight size={12} />
+              <TabIcon presetId={tabId} />
+              {project.name}
             </button>
-            <Link
-              to="/disciplines"
-              className="inline-flex items-center gap-1 text-subtext no-underline hover:text-primary hover:underline"
+          );
+        })}
+        {DISCIPLINE_RADAR_PRESETS.map((preset) => {
+          const active = activeTab === preset.id;
+          return (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => setActiveTab(preset.id)}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors ${
+                active
+                  ? "border-primary bg-primary-subtle font-medium text-primary"
+                  : "border-border-variant bg-surface text-subtext hover:border-primary"
+              }`}
             >
-              <Compass size={12} />
-              进入学科广场
-            </Link>
-          </div>
-        </div>
+              <TabIcon presetId={preset.id} />
+              {preset.label}
+            </button>
+          );
+        })}
+      </div>
 
-        <div className="mb-3 flex flex-wrap gap-1.5">
-          {DISCIPLINE_RADAR_PRESETS.map((preset) => {
-            const active = preset.id === activePreset.id;
+      {isLoading ? (
+        <div className="divide-y divide-border-variant">
+          {[0, 1, 2, 3].map((idx) => (
+            <div key={idx} className="flex items-start gap-3.5 py-4 animate-pulse">
+              <div className="size-9 shrink-0 rounded-xl bg-surface" />
+              <div className="min-w-0 flex-1 space-y-2">
+                <div className="h-4 w-3/4 rounded bg-surface" />
+                <div className="h-3.5 w-full rounded bg-surface" />
+                <div className="h-3 w-1/3 rounded bg-surface" />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : feedEntries.length > 0 ? (
+        <div className="divide-y divide-border-variant">
+          {feedEntries.map((entry) => {
+            const key = paperSelectionKey(entry.paper);
             return (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => setSelectedPresetId(preset.id)}
-                className={`rounded-full border px-3 py-1 text-xs ${
-                  active
-                    ? "border-primary bg-primary-subtle font-medium text-primary"
-                    : "border-border-variant bg-surface text-subtext hover:border-primary"
-                }`}
-              >
-                {preset.label}
-              </button>
+              <TimelinePaperRow
+                key={key}
+                entry={entry}
+                showBadge={activeTab === "all"}
+                selected={selectedKeys.has(key)}
+                saving={savingKey === key}
+                onToggleSelect={onToggleSelect}
+                onBookmark={onBookmarkPaper}
+                onSearchSimilar={(q, sc) => onRunSearch(q, sc)}
+              />
             );
           })}
         </div>
-
-        {disciplineRadarQuery.isLoading ? (
-          <div className="grid gap-3 md:grid-cols-2">
-            {[0, 1].map((idx) => (
-              <div
-                key={idx}
-                className="h-32 animate-pulse rounded-xl border border-border-variant bg-surface p-4"
-              />
-            ))}
-          </div>
-        ) : disciplineRadarQuery.data && disciplineRadarQuery.data.length > 0 ? (
-          <div className="grid gap-3 md:grid-cols-2">
-            {disciplineRadarQuery.data.map((paper) => {
-              const key = paperSelectionKey(paper);
-              return (
-                <CompactRadarCard
-                  key={key}
-                  paper={paper}
-                  selected={selectedKeys.has(key)}
-                  saving={savingKey === key}
-                  onToggleSelect={onToggleSelect}
-                  onBookmark={onBookmarkPaper}
-                  onSearchSimilar={(q) => onRunSearch(q, activePreset.scope)}
-                />
-              );
-            })}
-          </div>
-        ) : (
-          <div className="rounded-xl border border-border-variant bg-surface px-4 py-5 text-xs text-subtext">
-            当前方向暂未拉取到最新预印本，可点击「全源深搜该方向」检索全部学术库。
-          </div>
-        )}
-      </section>
-    </div>
+      ) : (
+        <div className="rounded-xl border border-border-variant bg-surface px-4 py-6 text-center text-xs text-subtext">
+          暂无匹配动态
+        </div>
+      )}
+    </section>
   );
 }

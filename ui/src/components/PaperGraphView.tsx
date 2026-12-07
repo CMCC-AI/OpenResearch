@@ -10,10 +10,13 @@ import {
   type Edge,
   type Node,
   type NodeProps,
+  type ReactFlowInstance,
 } from "@xyflow/react";
 import {
   BookOpen,
+  BookmarkPlus,
   Calendar,
+  Check,
   Code2,
   Cpu,
   ExternalLink,
@@ -23,12 +26,13 @@ import {
   Maximize2,
   Minimize2,
   Network,
+  Plus,
   Quote,
   Sparkles,
   Users,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   enrichPaperGraph,
@@ -38,6 +42,7 @@ import {
   type LiteratureHit,
   type PaperGraph,
 } from "../api";
+import { paperSelectionKey } from "../product/discoverWorkflows";
 import { LIT_SOURCE_NAME, LitSourceLogo, paperUrl } from "./LitSourceLogo";
 import { MathText } from "./MathText";
 
@@ -365,16 +370,29 @@ export function PaperGraphView({
   graph,
   query = "",
   papers = [],
+  focusPaperIndex = null,
+  compact = false,
+  selectedKeys,
   onSelectPaperIndex,
+  onDeepRead,
+  onSaveToProject,
+  onToggleSelect,
 }: {
   graph: PaperGraph;
   query?: string;
   papers?: LiteratureHit[];
+  focusPaperIndex?: number | null;
+  compact?: boolean;
+  selectedKeys?: Set<string>;
   onSelectPaperIndex?: (index: number) => void;
+  onDeepRead?: (paper: LiteratureHit) => void;
+  onSaveToProject?: (paper: LiteratureHit) => void;
+  onToggleSelect?: (paper: LiteratureHit) => void;
 }) {
   const [layoutMode, setLayoutMode] = useState<GraphLayoutMode>("cluster");
   const [fullscreen, setFullscreen] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const flowInstanceRef = useRef<ReactFlowInstance<GraphFlowNode, Edge> | null>(null);
   const [visibleLayers, setVisibleLayers] = useState<Record<EntityKind, boolean>>({
     topic: true,
     paper: true,
@@ -399,6 +417,34 @@ export function PaperGraphView({
     setAiStatus(null);
     setSelectedKey(null);
   }, [graph]);
+
+  useEffect(() => {
+    if (focusPaperIndex === null || focusPaperIndex === undefined) return;
+    const target = graph.nodes.find((n) => n.paperIndex === focusPaperIndex);
+    if (!target) return;
+    setSelectedKey(target.key);
+    setVisibleLayers((prev) => ({ ...prev, paper: true }));
+    if (flowInstanceRef.current && positions[target.key]) {
+      const neighborIds = new Set<string>([target.key]);
+      for (const e of graph.edges) {
+        if (e.source === target.key) neighborIds.add(e.target);
+        if (e.target === target.key) neighborIds.add(e.source);
+      }
+      const focusNodes = [...neighborIds]
+        .filter((id) => positions[id])
+        .slice(0, 8)
+        .map((id) => ({ id }));
+      if (focusNodes.length > 0) {
+        window.setTimeout(() => {
+          void flowInstanceRef.current?.fitView({
+            nodes: focusNodes,
+            padding: 0.35,
+            duration: 280,
+          });
+        }, 40);
+      }
+    }
+  }, [focusPaperIndex, graph, positions]);
 
   useEffect(() => {
     if (!fullscreen) return;
@@ -542,6 +588,30 @@ export function PaperGraphView({
     () => mergedNodes.find((n) => n.key === selectedKey) ?? null,
     [mergedNodes, selectedKey],
   );
+
+  const selectedBackingPaper = useMemo<LiteratureHit | null>(() => {
+    if (!selectedNode) return null;
+    if (selectedNode.paperIndex !== undefined && papers[selectedNode.paperIndex]) {
+      return papers[selectedNode.paperIndex];
+    }
+    if (selectedNode.kind === "paper" || selectedNode.kind === "anchor") {
+      return {
+        source: selectedNode.source,
+        id: selectedNode.id,
+        title: selectedNode.title,
+        abstract: selectedNode.abstractText || "",
+        publicationDate: selectedNode.year ?? null,
+        citations: selectedNode.citations,
+        votes: selectedNode.votes,
+        authors: selectedNode.authors,
+        venue: selectedNode.venue,
+        oaUrl: selectedNode.oaUrl,
+        githubRepo: selectedNode.githubRepo,
+        tldr: selectedNode.tldr,
+      };
+    }
+    return null;
+  }, [selectedNode, papers]);
 
   const relatedPaperNodes = useMemo(() => {
     if (!selectedNode) return [];
@@ -779,10 +849,13 @@ export function PaperGraphView({
       </div>
 
       {/* Canvas */}
-      <div className={fullscreen ? "relative min-h-0 flex-1 w-full" : "relative h-140 w-full"}>
+      <div className={fullscreen ? "relative min-h-0 flex-1 w-full" : compact ? "relative h-112 w-full" : "relative h-140 w-full"}>
         <ReactFlow
           nodes={nodes}
           edges={edges}
+          onInit={(instance) => {
+            flowInstanceRef.current = instance;
+          }}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           nodeTypes={nodeTypes}
@@ -877,59 +950,99 @@ export function PaperGraphView({
             )}
 
             {(selectedNode.kind === "paper" || selectedNode.kind === "anchor") && (
-              <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border-variant pt-2.5 text-xs">
-                <a
-                  href={paperUrl(selectedNode.source, selectedNode.id)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-primary no-underline hover:underline"
-                >
-                  打开原文<ExternalLink size={11} />
-                </a>
-                {selectedNode.oaUrl && (
+              <div className="mt-3 flex flex-col gap-2 border-t border-border-variant pt-2.5 text-xs">
+                {selectedBackingPaper && (onDeepRead || onSaveToProject || onToggleSelect) && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {onDeepRead && (
+                      <button
+                        type="button"
+                        onClick={() => onDeepRead(selectedBackingPaper)}
+                        className="inline-flex items-center gap-1 rounded-md border border-primary bg-primary-subtle px-2 py-1 font-medium text-primary hover:opacity-90"
+                      >
+                        <BookOpen size={11} />
+                        一键精读
+                      </button>
+                    )}
+                    {onSaveToProject && (
+                      <button
+                        type="button"
+                        onClick={() => onSaveToProject(selectedBackingPaper)}
+                        className="inline-flex items-center gap-1 rounded-md border border-border-variant bg-surface px-2 py-1 text-text hover:border-primary"
+                      >
+                        <BookmarkPlus size={11} />
+                        收入项目
+                      </button>
+                    )}
+                    {onToggleSelect && (
+                      <button
+                        type="button"
+                        onClick={() => onToggleSelect(selectedBackingPaper)}
+                        className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 ${
+                          selectedKeys?.has(paperSelectionKey(selectedBackingPaper))
+                            ? "border-primary bg-primary-subtle font-medium text-primary"
+                            : "border-border-variant bg-surface text-subtext hover:border-primary"
+                        }`}
+                      >
+                        {selectedKeys?.has(paperSelectionKey(selectedBackingPaper)) ? <Check size={11} /> : <Plus size={11} />}
+                        {selectedKeys?.has(paperSelectionKey(selectedBackingPaper)) ? "已选对比" : "加入对比"}
+                      </button>
+                    )}
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center gap-2">
                   <a
-                    href={selectedNode.oaUrl}
+                    href={paperUrl(selectedNode.source, selectedNode.id)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 text-primary no-underline hover:underline"
                   >
-                    <BookOpen size={11} />开放全文
+                    打开原文<ExternalLink size={11} />
                   </a>
-                )}
-                {selectedNode.githubRepo && (
-                  <a
-                    href={selectedNode.githubRepo}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-primary no-underline hover:underline"
-                  >
-                    <Code2 size={11} />源码
-                  </a>
-                )}
-                <button
-                  type="button"
-                  disabled={
-                    expandingKey === selectedNode.key || expandedSet.has(selectedNode.key)
-                  }
-                  onClick={() => void handleExpandNode(selectedNode)}
-                  className="inline-flex items-center gap-1 rounded border border-border-variant bg-surface px-2 py-0.5 text-text disabled:opacity-50"
-                >
-                  <GitBranch size={11} />
-                  {expandingKey === selectedNode.key
-                    ? "扩展中…"
-                    : expandedSet.has(selectedNode.key)
-                      ? "已展开引文"
-                      : "展开引文"}
-                </button>
-                {selectedNode.paperIndex !== undefined && onSelectPaperIndex && (
+                  {selectedNode.oaUrl && (
+                    <a
+                      href={selectedNode.oaUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-primary no-underline hover:underline"
+                    >
+                      <BookOpen size={11} />开放全文
+                    </a>
+                  )}
+                  {selectedNode.githubRepo && (
+                    <a
+                      href={selectedNode.githubRepo}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-primary no-underline hover:underline"
+                    >
+                      <Code2 size={11} />源码
+                    </a>
+                  )}
                   <button
                     type="button"
-                    onClick={() => onSelectPaperIndex(selectedNode.paperIndex!)}
-                    className="ml-auto rounded bg-primary-subtle px-2 py-0.5 font-medium text-primary"
+                    disabled={
+                      expandingKey === selectedNode.key || expandedSet.has(selectedNode.key)
+                    }
+                    onClick={() => void handleExpandNode(selectedNode)}
+                    className="inline-flex items-center gap-1 rounded border border-border-variant bg-surface px-2 py-0.5 text-text disabled:opacity-50"
                   >
-                    定位卡片 [{selectedNode.paperIndex + 1}]
+                    <GitBranch size={11} />
+                    {expandingKey === selectedNode.key
+                      ? "扩展中…"
+                      : expandedSet.has(selectedNode.key)
+                        ? "已展开引文"
+                        : "展开引文"}
                   </button>
-                )}
+                  {selectedNode.paperIndex !== undefined && onSelectPaperIndex && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectPaperIndex(selectedNode.paperIndex!)}
+                      className="ml-auto rounded bg-primary-subtle px-2 py-0.5 font-medium text-primary"
+                    >
+                      定位卡片 [{selectedNode.paperIndex + 1}]
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 

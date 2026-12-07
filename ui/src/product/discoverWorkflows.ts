@@ -1,4 +1,13 @@
-import type { DiscoveryScope, LiteratureHit, LiteratureSource } from "../api";
+import type {
+  AnchorHighlight,
+  BuildGraphResponse,
+  DiscoveryScope,
+  GraphEdge,
+  GraphNode,
+  LiteratureHit,
+  LiteratureSource,
+  SemanticClusterItem,
+} from "../api";
 import type { WorkflowDraftInput, WorkflowTask } from "../workflow/model";
 import type { DisciplineCategory } from "./disciplinesData";
 
@@ -245,20 +254,72 @@ export function deriveProjectRadarQuery(projectName?: string | null): string {
 
 export type PaperCategoryKind = "survey" | "benchmark" | "method";
 
-export function classifyPaperType(paper: Pick<LiteratureHit, "title" | "abstract" | "topics">): PaperCategoryKind {
+function extractAbstractEdgeSentences(abstractText: string): string {
+  const sentences = abstractText
+    .replace(/\s+/g, " ")
+    .trim()
+    .split(/(?<=[.!?])\s+/)
+    .filter(Boolean);
+  if (sentences.length <= 3) return sentences.join(" ").toLowerCase();
+  return [...sentences.slice(0, 2), sentences[sentences.length - 1]].join(" ").toLowerCase();
+}
+
+export function classifyPaperType(
+  paper: Pick<LiteratureHit, "title" | "abstract" | "topics" | "venue">,
+): PaperCategoryKind {
   const titleLower = paper.title.toLowerCase();
-  const absLower = paper.abstract.toLowerCase();
-  const combined = `${titleLower} ${absLower} ${(paper.topics ?? []).join(" ").toLowerCase()}`;
-  if (
-    /\b(survey|review|taxonomy|overview|roadmap|state of the art|systematic review)\b/.test(titleLower)
-    || /\b(a comprehensive survey|systematic literature review)\b/.test(combined)
-  ) {
+  const venueLower = (paper.venue ?? "").toLowerCase();
+  const edgeLower = extractAbstractEdgeSentences(paper.abstract);
+
+  const isConsumerReview = /\b(dog harness|led harness|no pull|radpaws|pet|buying guide|product review)\b/.test(
+    `${titleLower} ${edgeLower}`,
+  );
+  if (isConsumerReview) {
+    return "method";
+  }
+
+  const hasSurveyVenue =
+    /\b(annual review|computing surveys|communications surveys|nature reviews|trends in )\b/.test(venueLower);
+  const hasExplicitSurveyTitle =
+    /\b(survey|taxonomy|roadmap|state[- ]of[- ]the[- ]art|systematic review|scoping review|literature review|meta-analysis|narrative review|critical review|umbrella review|mini-?review)\b/.test(
+      titleLower,
+    )
+    || /\b(?:a|an|the|annual|comprehensive|systematic|scoping|narrative|critical)\s+review\b|\breview\s+(?:of|on)\b|:\s*a\s+review\b/.test(
+      titleLower,
+    );
+  const hasSurveySelfClaim =
+    /\b(this|our|the present)\s+(?:paper\s+(?:presents|provides)\s+a\s+)?(?:comprehensive\s+|systematic\s+|scoping\s+|narrative\s+|critical\s+)?(survey|literature review|systematic review|scoping review|taxonomy|meta-analysis)\b/.test(
+      edgeLower,
+    )
+    || /\bwe\s+(present|provide|conduct|offer|compile)\s+a\s+(?:comprehensive\s+|systematic\s+|first\s+|unified\s+)?(survey|review|taxonomy|overview)\b/.test(
+      edgeLower,
+    )
+    || /\bin\s+this\s+(survey|review)\b/.test(edgeLower)
+    || /\bwe\s+survey\s+(?:recent|existing|the|current)\b/.test(edgeLower)
+    || /\bthis\s+survey\b/.test(edgeLower);
+
+  if (hasSurveyVenue || hasExplicitSurveyTitle || hasSurveySelfClaim) {
     return "survey";
   }
-  if (
-    /\b(benchmark|dataset|eval|evaluation|leaderboard|suite|corpus)\b/.test(titleLower)
-    || /\b(we introduce a benchmark|evaluation benchmark|evaluation suite|evaluation harness)\b/.test(combined)
-  ) {
+
+  const hasBenchTitle =
+    /\b(benchmark|benchmarks|leaderboard|testbed|evaluation\s+(?:suite|benchmark|framework|dataset)|challenge\s+dataset)\b/.test(
+      titleLower,
+    )
+    || (/(?:^|[\s:\-/])bench(?:$|[\s:\-/])/.test(titleLower)
+      && !/\b(workbench|bench-to-bedside|lab bench)\b/.test(titleLower))
+    || (/\b(dataset|corpus)\b/.test(titleLower) && !/\bon\s+the\s+[a-z0-9_-]+\s+dataset\b/.test(titleLower));
+
+  const hasBenchmarkSelfIntro =
+    /\bwe\s+(introduce|present|propose|release|construct|build|create|curate|design|develop)\s+(?:[a-z0-9_-]+\s+){0,3}(benchmark|evaluation\s+suite|benchmark\s+suite|dataset|leaderboard|testbed)\b/.test(
+      edgeLower,
+    )
+    || /\b(this\s+paper|we)\s+(introduces?|presents?|proposes?)\s+[a-z0-9_-]*-?bench\b/.test(edgeLower)
+    || /\bis\s+a\s+(?:new\s+|novel\s+|first\s+|large-scale\s+|comprehensive\s+|open\s+)?(benchmark|evaluation\s+suite|dataset|leaderboard)\b/.test(
+      edgeLower,
+    );
+
+  if (hasBenchTitle || hasBenchmarkSelfIntro) {
     return "benchmark";
   }
   return "method";
@@ -423,13 +484,14 @@ export function detectDisambiguationOptions(
   if (!query.trim() || papers.length < 4) return [];
   let aiCount = 0;
   let biomedCount = 0;
-  let engCount = 0;
+  let otherCount = 0;
 
   for (const p of papers) {
     const text = `${p.title} ${p.abstract} ${(p.topics ?? []).join(" ")}`.toLowerCase();
     if (
       p.source === "huggingface"
       || p.source === "dblp"
+      || p.source === "alphaxiv"
       || /\b(llm|agent|language model|coding|software|benchmark|neural|transformer|robotics)\b/.test(text)
     ) {
       aiCount += 1;
@@ -437,19 +499,156 @@ export function detectDisambiguationOptions(
       p.source === "pubmed"
       || p.source === "europepmc"
       || p.source === "biorxiv"
-      || /\b(patient|clinical|tumor|cancer|immune|protein|cell|gene|therapy|medical)\b/.test(text)
+      || /\b(patient|clinical|tumor|cancer|immune|protein|cell|gene|therapy|medical|rehabilitation)\b/.test(text)
     ) {
       biomedCount += 1;
-    } else if (
-      /\b(wire harness|wiring harness|automotive|power grid|manufacturing|circuit|mechanical|satellite)\b/.test(text)
-    ) {
-      engCount += 1;
+    } else {
+      otherCount += 1;
     }
   }
 
   const options: DisambiguationOption[] = [];
-  if (aiCount > 0) options.push({ scope: "ai", label: "仅看 AI / Agent 计算机", count: aiCount });
-  if (biomedCount > 0) options.push({ scope: "biomed", label: "包含生物医学研究", count: biomedCount });
-  if (engCount > 0) options.push({ scope: "engineering", label: "工业工程与硬件线束", count: engCount });
+  if (aiCount > 0) options.push({ scope: "ai", label: "仅看 AI / Agent", count: aiCount });
+  if (biomedCount > 0) options.push({ scope: "biomed", label: "生物医学", count: biomedCount });
+  if (otherCount > 0) options.push({ scope: "engineering", label: "工程与其他", count: otherCount });
   return options.length >= 2 ? options : [];
+}
+
+export function formatBatchBibtex(papers: LiteratureHit[]): string {
+  return papers.map((paper) => formatBibtex(paper)).join("\n\n");
+}
+
+export function starterRoadmapToMarkdownFile(
+  query: string,
+  anchors: AnchorHighlight[],
+  starterPapers: LiteratureHit[],
+): File {
+  const slug = sanitizeSlug(query || "reading-roadmap");
+  const lines: string[] = [
+    `# 新手必读路线：${query || "文献探索"}`,
+    "",
+  ];
+  if (anchors.length > 0) {
+    lines.push("## 共引奠基锚点", "");
+    for (const anchor of anchors) {
+      lines.push(
+        `- **${anchor.title}** (${anchor.year ?? "年份未知"}, 被本批 ${anchor.citedByCount} 篇引用) — https://openalex.org/${anchor.id}`,
+      );
+    }
+    lines.push("");
+  }
+  if (starterPapers.length > 0) {
+    lines.push("## 领域综述与高引代表作", "");
+    for (const paper of starterPapers) {
+      lines.push(
+        `- **${paper.title}** (${paper.publicationDate ?? "日期未知"}) — ${paperDirectUrl(paper.source, paper.id)}`,
+      );
+    }
+    lines.push("");
+  }
+  return new File([lines.join("\n")], `roadmap/${slug}-roadmap.md`, { type: "text/markdown" });
+}
+
+export function applySemanticClustersToGraph(
+  graphData: BuildGraphResponse,
+  semanticClusters: SemanticClusterItem[],
+  query?: string,
+): BuildGraphResponse {
+  if (semanticClusters.length === 0) return graphData;
+
+  const baseNodes = graphData.graph.nodes.filter((n) => n.kind !== "topic");
+  const baseEdges = graphData.graph.edges.filter((e) => e.kind !== "belongs_to");
+  const paperNodesByIndex = new Map<number, GraphNode>();
+  const updatedNodes = baseNodes.map((node) => {
+    const copy = { ...node };
+    if (copy.paperIndex !== undefined) {
+      paperNodesByIndex.set(copy.paperIndex, copy);
+    }
+    return copy;
+  });
+
+  const newTopicNodes: GraphNode[] = [];
+  const newEdges: GraphEdge[] = [];
+  const clusters = semanticClusters.map((cluster) => {
+    const repKeys: string[] = [];
+    for (const idx of cluster.paperIndices) {
+      const node = updatedNodes.find((n) => n.paperIndex === idx);
+      if (node) {
+        node.clusterId = cluster.id;
+        node.clusterLabel = cluster.label;
+        if (repKeys.length < 3) repKeys.push(node.key);
+      }
+    }
+    const topicKey = `topic:${cluster.id}`;
+    newTopicNodes.push({
+      key: topicKey,
+      source: "openalex",
+      id: cluster.id,
+      title: cluster.label,
+      clusterId: cluster.id,
+      clusterLabel: cluster.label,
+      kind: "topic",
+      hasCode: false,
+      hasOa: false,
+      count: cluster.count,
+    });
+    for (const idx of cluster.paperIndices) {
+      const targetNode = paperNodesByIndex.get(idx);
+      if (targetNode) {
+        newEdges.push({
+          id: `topic-paper-${cluster.id}-${idx}`,
+          source: topicKey,
+          target: targetNode.key,
+          kind: "belongs_to",
+          weight: 1,
+        });
+      }
+    }
+    return {
+      id: cluster.id,
+      label: cluster.label,
+      count: cluster.count,
+      representativeKeys: repKeys,
+    };
+  });
+
+  const qLabel = query?.trim();
+  const nonOther = clusters.filter((c) => c.id !== "other");
+  if (qLabel && nonOther.length >= 2) {
+    newTopicNodes.unshift({
+      key: "query:root",
+      source: "openalex",
+      id: qLabel,
+      title: qLabel,
+      clusterId: "root",
+      clusterLabel: "检索主题",
+      kind: "topic",
+      hasCode: false,
+      hasOa: false,
+      count: graphData.summary.totalPapers,
+    });
+    for (const c of nonOther) {
+      newEdges.push({
+        id: `root-topic-${c.id}`,
+        source: "query:root",
+        target: `topic:${c.id}`,
+        kind: "belongs_to",
+        weight: 2,
+        label: "子方向",
+      });
+    }
+  }
+
+  return {
+    graph: {
+      nodes: [...updatedNodes, ...newTopicNodes],
+      edges: [...baseEdges, ...newEdges],
+      clusters,
+    },
+    summary: {
+      ...graphData.summary,
+      clusters,
+      clusterMode: "llm",
+    },
+  };
 }

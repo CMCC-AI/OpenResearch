@@ -740,6 +740,10 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
             "/api/papers/graph/enrich",
             post(paper_intel::enrich_graph_api),
         )
+        .route(
+            "/api/papers/clusters",
+            post(paper_intel::cluster_papers_api),
+        )
         .route("/api/papers/snowball", get(paper_intel::snowball_api))
         .route(
             "/api/papers/discover/brief",
@@ -748,6 +752,11 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
         .route(
             "/api/papers/quick-summary",
             post(paper_intel::quick_summary_api),
+        )
+        .route("/api/papers/batch-tldr", post(paper_intel::batch_tldr_api))
+        .route(
+            "/api/papers/rewrite-query",
+            post(paper_intel::rewrite_query_api),
         )
         .route("/api/papers/compare", post(paper_intel::compare_papers_api))
         .route("/api/papers/resolve", get(papers::resolve_paper_api))

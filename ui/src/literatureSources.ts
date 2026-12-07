@@ -1,21 +1,21 @@
 import type { LitSource } from "./orxCommand";
 
 export const literatureSources: { id: LitSource; name: string; description: string; url: string }[] = [
-  { id: "alphaxiv", name: "arXiv", description: "发现 arXiv 论文、社区评价与全文相关片段。", url: "https://www.alphaxiv.org/" },
-  { id: "openalex", name: "OpenAlex", description: "覆盖跨学科论文、作者、机构与引用关系。", url: "https://openalex.org/" },
-  { id: "biorxiv", name: "bioRxiv", description: "聚焦生命科学预印本，通过 OpenAlex 检索相关文献。", url: "https://www.biorxiv.org/" },
-  { id: "pubmed", name: "PubMed", description: "通过 NCBI 检索生物医学与生命科学文献、摘要及原文链接。", url: "https://pubmed.ncbi.nlm.nih.gov/" },
-  { id: "semanticscholar", name: "Semantic Scholar", description: "覆盖 2 亿+ 跨学科学术论文，提供引用统计与 AI 一句话总结（TL;DR）。", url: "https://www.semanticscholar.org/" },
-  { id: "huggingface", name: "HF Papers", description: "聚焦 AI 与开源前沿论文，聚合社区点赞热度、AI 摘要与 GitHub 开源仓库。", url: "https://huggingface.co/papers" },
-  { id: "europepmc", name: "Europe PMC", description: "检索欧洲生物医学与生命科学文献，提供大量 Open Access 全文链接。", url: "https://europepmc.org/" },
-  { id: "dblp", name: "DBLP", description: "计算机科学权威书目数据库，覆盖顶会、期刊与作者索引。", url: "https://dblp.org/" },
-  { id: "crossref", name: "Crossref", description: "全球权威 DOI 注册元数据机构，提供跨出版商题录与引用统计。", url: "https://www.crossref.org/" },
-  { id: "core", name: "CORE", description: "聚合全球开源仓储与高校机构库中的开放获取（OA）论文及 PDF。", url: "https://core.ac.uk/" },
-  { id: "unpaywall", name: "Unpaywall", description: "定位合法开放获取论文版本与 OA PDF 直链，快速打通全文阅读。", url: "https://unpaywall.org/" },
+  { id: "alphaxiv", name: "arXiv", description: "物理、数学、计算机等领域学术预印本库。", url: "https://www.alphaxiv.org/" },
+  { id: "openalex", name: "OpenAlex", description: "开放跨学科学术实体库，涵盖论文、作者、机构与引文。", url: "https://openalex.org/" },
+  { id: "biorxiv", name: "bioRxiv", description: "冷泉港实验室主办的生物学预印本平台。", url: "https://www.biorxiv.org/" },
+  { id: "pubmed", name: "PubMed", description: "美国国家医学图书馆（NCBI）生物医学文献检索库。", url: "https://pubmed.ncbi.nlm.nih.gov/" },
+  { id: "semanticscholar", name: "Semantic Scholar", description: "艾伦人工智能研究所（AI2）学术文献与引文检索库。", url: "https://www.semanticscholar.org/" },
+  { id: "huggingface", name: "HF Papers", description: "Hugging Face 社区机器学习与开源研究论文索引。", url: "https://huggingface.co/papers" },
+  { id: "europepmc", name: "Europe PMC", description: "欧洲生物信息研究所主办的生命科学开放文献库。", url: "https://europepmc.org/" },
+  { id: "dblp", name: "DBLP", description: "计算机科学书目数据库，收录主流会议与期刊题录。", url: "https://dblp.org/" },
+  { id: "crossref", name: "Crossref", description: "国际 DOI 注册机构，提供跨出版商题录与引文元数据。", url: "https://www.crossref.org/" },
+  { id: "core", name: "CORE", description: "全球开放获取仓储与高校机构知识库文献聚合平台。", url: "https://core.ac.uk/" },
+  { id: "unpaywall", name: "Unpaywall", description: "开放获取全文定位服务，提供合规 OA 版本链接。", url: "https://unpaywall.org/" },
 ];
 
 // These entries open the publisher's search; they are not API search adapters.
 export const externalLiteratureSources = [
-  { id: "ieee", name: "IEEE Xplore", description: "面向电子、电气、通信与计算机等领域，提供期刊论文、会议论文及技术标准。", url: "https://ieeexplore.ieee.org/" },
-  { id: "cnki", name: "中国知网（CNKI）", description: "中文学术文献平台，覆盖期刊论文、学位论文和会议论文等资源。", url: "https://www.cnki.net/" },
+  { id: "ieee", name: "IEEE Xplore", description: "IEEE 电子电气、通信与计算机期刊、会议及标准库。", url: "https://ieeexplore.ieee.org/" },
+  { id: "cnki", name: "中国知网（CNKI）", description: "中文学术文献总库，收录期刊、博硕士学位及会议论文。", url: "https://www.cnki.net/" },
 ] as const;

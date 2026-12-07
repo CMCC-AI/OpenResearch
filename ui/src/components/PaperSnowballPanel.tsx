@@ -119,7 +119,7 @@ export function PaperSnowballPanel({ paper }: { paper: LiteratureHit }) {
                   rel="noopener noreferrer"
                   className="font-medium text-text no-underline hover:text-primary hover:underline"
                 >
-                  <MathText text={item.title} />
+                  <MathText text={item.title} disableLinks />
                 </a>
                 <div className="mt-1 flex flex-wrap items-center gap-3 text-muted">
                   {item.publicationDate && (

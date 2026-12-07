@@ -581,3 +581,16 @@
 .workflow-canvas .react-flow__controls-button:disabled {
   opacity: 0.45;
 }
+
+/* Discover sticky search bar: scroll-state container query progressive enhancement */
+.discover-sticky-shell {
+  container-type: scroll-state;
+  container-name: discover-sticky-bar;
+}
+
+@container discover-sticky-bar scroll-state(stuck: top) {
+  .discover-sticky-card {
+    box-shadow: var(--shadow-card);
+    border-color: var(--border-strong);
+  }
+}

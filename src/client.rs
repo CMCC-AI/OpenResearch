@@ -491,6 +491,18 @@ async fn public_get(
 
 /// One alphaXiv full-text or discovery search hit. Serialize is derived so the
 /// CLI can emit endpoint results verbatim.
+fn deserialize_paper_hit_authors<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let val = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(val
+        .map(|v| extract_author_names_from_json(&v))
+        .unwrap_or_default())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PaperHit {
@@ -504,6 +516,8 @@ pub struct PaperHit {
     pub votes: i64,
     #[serde(default)]
     pub snippets: Vec<PaperSnippet>,
+    #[serde(default, deserialize_with = "deserialize_paper_hit_authors")]
+    pub authors: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -980,9 +994,85 @@ pub struct LitHit {
     /// Additional sources where the same paper was also found after deduplication.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also_in: Vec<String>,
+    /// Computed relevance score from `rank_and_sort_hits`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relevance_score: Option<i64>,
+    /// True when the paper is an interdisciplinary / low-relevance tail hit that can be folded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub low_relevance: Option<bool>,
+}
+
+/// Convert Unix epoch days (1970-01-01 = 0) into proleptic Gregorian (year, month, day).
+fn civil_from_days(z: i64) -> (i32, u32, u32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + if m <= 2 { 1 } else { 0 };
+    (year as i32, m as u32, d as u32)
+}
+
+/// Convert proleptic Gregorian (year, month, day) into days since 1970-01-01.
+fn days_from_civil(y: i32, m: u32, d: u32) -> i64 {
+    let y = y as i64 - if m <= 2 { 1 } else { 0 };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as u64;
+    let m = m as u64;
+    let d = d as u64;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe as i64 - 719_468
+}
+
+fn today_epoch_days_utc() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| (d.as_secs() / 86_400) as i64)
+        .unwrap_or(20_800)
+}
+
+/// Return true if a normalized `YYYY`, `YYYY-MM`, or `YYYY-MM-DD` date is clearly in the future
+/// (more than 14 days ahead of current UTC date, e.g. `2027-01-01` issue cover dates).
+pub(crate) fn is_future_date(ymd: &str) -> bool {
+    let today_days = today_epoch_days_utc();
+    let (today_y, _, _) = civil_from_days(today_days);
+    let parts: Vec<&str> = ymd.split('-').collect();
+    let Ok(year) = parts.first().copied().unwrap_or("").parse::<i32>() else {
+        return false;
+    };
+    if year > today_y + 1 {
+        return true;
+    }
+    match parts.as_slice() {
+        [_, m, d] => {
+            let (Ok(month), Ok(day)) = (m.parse::<u32>(), d.parse::<u32>()) else {
+                return false;
+            };
+            if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+                return false;
+            }
+            days_from_civil(year, month, day) > today_days + 14
+        }
+        [_, m] => {
+            let Ok(month) = m.parse::<u32>() else {
+                return false;
+            };
+            if !(1..=12).contains(&month) {
+                return false;
+            }
+            days_from_civil(year, month, 1) > today_days + 14
+        }
+        _ => year > today_y,
+    }
 }
 
 /// Normalize ISO timestamps (`2026-12-03T13:15:15.000Z`) or slash dates into `YYYY-MM-DD` (or `YYYY-MM` / `YYYY`).
+/// Drops bogus future dates (e.g. `2027-01-01` cover dates).
 pub(crate) fn normalize_pub_date(raw: Option<String>) -> Option<String> {
     let s = raw?.trim().to_string();
     if s.is_empty() {
@@ -994,7 +1084,7 @@ pub(crate) fn normalize_pub_date(raw: Option<String>) -> Option<String> {
         .next()
         .unwrap_or(&normalized)
         .trim();
-    if date_part.len() >= 10 {
+    let formatted = if date_part.len() >= 10 {
         let head = &date_part[..10];
         let b = head.as_bytes();
         if b[0..4].iter().all(u8::is_ascii_digit)
@@ -1003,23 +1093,55 @@ pub(crate) fn normalize_pub_date(raw: Option<String>) -> Option<String> {
             && b[7] == b'-'
             && b[8..10].iter().all(u8::is_ascii_digit)
         {
-            return Some(head.to_string());
+            head.to_string()
+        } else {
+            date_part.to_string()
         }
-    }
-    if date_part.len() >= 7 {
+    } else if date_part.len() >= 7 {
         let head = &date_part[..7];
         let b = head.as_bytes();
         if b[0..4].iter().all(u8::is_ascii_digit)
             && b[4] == b'-'
             && b[5..7].iter().all(u8::is_ascii_digit)
         {
-            return Some(head.to_string());
+            head.to_string()
+        } else {
+            date_part.to_string()
         }
+    } else if date_part.len() >= 4 && date_part.as_bytes()[0..4].iter().all(u8::is_ascii_digit) {
+        date_part[..4].to_string()
+    } else {
+        date_part.to_string()
+    };
+    if is_future_date(&formatted) {
+        return None;
     }
-    if date_part.len() >= 4 && date_part.as_bytes()[0..4].iter().all(u8::is_ascii_digit) {
-        return Some(date_part[..4].to_string());
-    }
-    Some(date_part.to_string())
+    Some(formatted)
+}
+
+fn extract_author_names_from_json(val: &serde_json::Value) -> Vec<String> {
+    let Some(arr) = val.as_array() else {
+        return Vec::new();
+    };
+    arr.iter()
+        .filter_map(|item| {
+            if let Some(s) = item.as_str() {
+                let t = s.trim();
+                (!t.is_empty()).then(|| t.to_string())
+            } else if let Some(obj) = item.as_object() {
+                obj.get("full_name")
+                    .or_else(|| obj.get("fullName"))
+                    .or_else(|| obj.get("name"))
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            } else {
+                None
+            }
+        })
+        .take(6)
+        .collect()
 }
 
 /// Extract versionless arXiv id -> author names map from an arXiv Atom feed (`export.arxiv.org/api/query`).
@@ -1027,7 +1149,56 @@ pub(crate) fn parse_arxiv_atom_authors(
     xml: &str,
 ) -> std::collections::HashMap<String, Vec<String>> {
     let mut out = std::collections::HashMap::new();
-    for entry in xml.split("<entry>").skip(1) {
+    if let Ok(doc) = roxmltree::Document::parse(xml) {
+        for entry in doc
+            .descendants()
+            .filter(|n| n.is_element() && n.tag_name().name() == "entry")
+        {
+            let Some(raw_id) = entry
+                .children()
+                .find(|n| n.is_element() && n.tag_name().name() == "id")
+                .and_then(|n| n.text())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            let tail = raw_id
+                .rsplit("/abs/")
+                .next()
+                .unwrap_or(raw_id)
+                .trim_end_matches('/');
+            let arxiv_id = versionless_id(tail).to_ascii_lowercase();
+            if arxiv_id.is_empty() {
+                continue;
+            }
+            let authors: Vec<String> = entry
+                .children()
+                .filter(|n| n.is_element() && n.tag_name().name() == "author")
+                .filter_map(|author| {
+                    author
+                        .children()
+                        .find(|n| n.is_element() && n.tag_name().name() == "name")
+                        .and_then(|n| n.text())
+                        .map(|t| decode_html_entities(t.trim()))
+                        .filter(|t| !t.is_empty())
+                })
+                .take(6)
+                .collect();
+            if !authors.is_empty() {
+                out.insert(arxiv_id, authors);
+            }
+        }
+        if !out.is_empty() {
+            return out;
+        }
+    }
+
+    for entry in xml.split("<entry").skip(1) {
+        let Some(tag_end) = entry.find('>') else {
+            continue;
+        };
+        let entry = &entry[tag_end + 1..];
         let entry = entry.split("</entry>").next().unwrap_or(entry);
         let Some(id_start) = entry.find("<id>") else {
             continue;
@@ -1047,17 +1218,18 @@ pub(crate) fn parse_arxiv_atom_authors(
             continue;
         }
         let mut authors = Vec::new();
-        for author_block in entry.split("<author>").skip(1) {
-            let block = author_block
-                .split("</author>")
-                .next()
-                .unwrap_or(author_block);
+        for author_block in entry.split("<author").skip(1) {
+            let Some(atag_end) = author_block.find('>') else {
+                continue;
+            };
+            let block = &author_block[atag_end + 1..];
+            let block = block.split("</author>").next().unwrap_or(block);
             if let Some(ns) = block.find("<name>") {
                 let nrest = &block[ns + 6..];
                 if let Some(ne) = nrest.find("</name>") {
-                    let name = nrest[..ne].trim();
+                    let name = decode_html_entities(nrest[..ne].trim());
                     if !name.is_empty() && authors.len() < 6 {
-                        authors.push(name.to_string());
+                        authors.push(name);
                     }
                 }
             }
@@ -1069,14 +1241,19 @@ pub(crate) fn parse_arxiv_atom_authors(
     out
 }
 
-/// Batch-fetch lead authors for arXiv papers that lack author metadata (single HTTP GET, 4s timeout).
+/// Batch-fetch lead authors for arXiv papers that lack author metadata (single HTTP GET, 8s timeout).
 pub async fn fetch_arxiv_authors_batch(
     arxiv_ids: &[String],
 ) -> Result<std::collections::HashMap<String, Vec<String>>> {
     let ids: Vec<String> = arxiv_ids
         .iter()
         .map(|id| versionless_id(id.trim()).to_string())
-        .filter(|id| !id.is_empty())
+        .filter(|id| {
+            !id.is_empty()
+                && id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '/' | '-'))
+        })
         .take(25)
         .collect();
     if ids.is_empty() {
@@ -1087,18 +1264,121 @@ pub async fn fetch_arxiv_authors_batch(
         urlencoding::encode(&ids.join(",")),
         ids.len()
     );
+    let res = public_get(
+        || {
+            http()
+                .get(&url)
+                .header("user-agent", ALPHAXIV_UA)
+                .timeout(std::time::Duration::from_secs(8))
+        },
+        "arXiv",
+        |e| transport_error("https://export.arxiv.org", e),
+    )
+    .await?;
+    if !res.status().is_success() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let body = res.text().await.unwrap_or_default();
+    Ok(parse_arxiv_atom_authors(&body))
+}
+
+/// Fallback batch author lookup via OpenAlex DOI (`10.48550/arxiv.<id>`).
+pub async fn fetch_arxiv_authors_via_openalex(
+    arxiv_ids: &[String],
+) -> Result<std::collections::HashMap<String, Vec<String>>> {
+    let ids: Vec<String> = arxiv_ids
+        .iter()
+        .map(|id| versionless_id(id.trim()).to_ascii_lowercase())
+        .filter(|id| !id.is_empty() && !id.contains('/'))
+        .take(25)
+        .collect();
+    if ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let doi_filter = ids
+        .iter()
+        .map(|id| format!("10.48550/arxiv.{id}"))
+        .collect::<Vec<_>>()
+        .join("|");
+    let base = crate::config::openalex_api_url();
+    let mut url = reqwest::Url::parse(&format!("{base}/works"))?;
+    {
+        let mut params = url.query_pairs_mut();
+        params.append_pair("filter", &format!("ids.doi:{doi_filter}"));
+        params.append_pair("per_page", &ids.len().clamp(1, 25).to_string());
+        params.append_pair("select", "doi,authorships");
+        if let Some(mailto) = crate::config::openalex_mailto() {
+            params.append_pair("mailto", &mailto);
+        }
+    }
+    let res = openalex_request(url.as_str())
+        .timeout(std::time::Duration::from_secs(5))
+        .send()
+        .await
+        .map_err(|e| transport_error(&base, e))?;
+    if !res.status().is_success() {
+        return Ok(std::collections::HashMap::new());
+    }
+    #[derive(Deserialize)]
+    struct Item {
+        doi: Option<String>,
+        #[serde(default)]
+        authorships: Vec<OaAuthorship>,
+    }
+    #[derive(Deserialize)]
+    struct Resp {
+        #[serde(default)]
+        results: Vec<Item>,
+    }
+    let body: Resp = res.json().await.unwrap_or(Resp {
+        results: Vec::new(),
+    });
+    let mut out = std::collections::HashMap::new();
+    for item in body.results {
+        let Some(doi) = item.doi else {
+            continue;
+        };
+        let bare = strip_doi_prefix(&doi).to_ascii_lowercase();
+        let Some(aid) = bare.strip_prefix("10.48550/arxiv.") else {
+            continue;
+        };
+        let aid = versionless_id(aid).to_string();
+        let authors: Vec<String> = item
+            .authorships
+            .into_iter()
+            .filter_map(|a| a.author.and_then(|au| au.display_name))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .take(6)
+            .collect();
+        if !authors.is_empty() {
+            out.insert(aid, authors);
+        }
+    }
+    Ok(out)
+}
+
+/// Fallback single-paper author lookup from alphaXiv `/papers/v3/{id}` when arXiv Atom & OpenAlex miss.
+pub async fn fetch_alphaxiv_paper_authors(arxiv_id: &str) -> Option<Vec<String>> {
+    let id = versionless_id(arxiv_id.trim());
+    if id.is_empty() {
+        return None;
+    }
+    let base = crate::config::alphaxiv_api_url();
+    let url = format!("{}/papers/v3/{}", base, urlencoding::encode(id));
     let res = http()
         .get(&url)
         .header("user-agent", ALPHAXIV_UA)
         .timeout(std::time::Duration::from_secs(4))
         .send()
         .await
-        .map_err(|e| transport_error("https://export.arxiv.org", e))?;
+        .ok()?;
     if !res.status().is_success() {
-        return Ok(std::collections::HashMap::new());
+        return None;
     }
-    let body = res.text().await.unwrap_or_default();
-    Ok(parse_arxiv_atom_authors(&body))
+    let val: serde_json::Value = res.json().await.ok()?;
+    let authors = extract_author_names_from_json(&val["authors"]);
+    (!authors.is_empty()).then_some(authors)
 }
 
 impl From<PaperHit> for LitHit {
@@ -1121,13 +1401,15 @@ impl From<PaperHit> for LitHit {
             tldr: None,
             github_repo: None,
             oa_url,
-            authors: Vec::new(),
+            authors: h.authors,
             venue: Some("arXiv".to_string()),
             topics: Vec::new(),
             openalex_id: None,
             references: Vec::new(),
             also_in: Vec::new(),
             project_url: None,
+            relevance_score: None,
+            low_relevance: None,
         }
     }
 }
@@ -1381,6 +1663,8 @@ impl OpenAlexWork {
             references,
             also_in: Vec::new(),
             project_url: None,
+            relevance_score: None,
+            low_relevance: None,
         }
     }
 }
@@ -1885,6 +2169,8 @@ impl PubmedArticle {
             references: Vec::new(),
             also_in: Vec::new(),
             project_url: None,
+            relevance_score: None,
+            low_relevance: None,
         }
     }
 }
@@ -2549,6 +2835,8 @@ impl S2SearchPaper {
             references: Vec::new(),
             also_in: Vec::new(),
             project_url: None,
+            relevance_score: None,
+            low_relevance: None,
         }
     }
 }
@@ -2817,6 +3105,8 @@ impl HfPaper {
             references: Vec::new(),
             also_in: Vec::new(),
             project_url: None,
+            relevance_score: None,
+            low_relevance: None,
         }
     }
 }
@@ -2932,23 +3222,48 @@ fn decode_html_entities(input: &str) -> String {
         if let Some(semi) = after[1..].find(';').filter(|&len| len <= 12) {
             let entity = &after[1..1 + semi];
             let decoded = match entity {
-                "amp" => Some('&'),
-                "lt" => Some('<'),
-                "gt" => Some('>'),
-                "quot" => Some('"'),
-                "apos" => Some('\''),
-                "nbsp" => Some(' '),
-                _ if entity.starts_with("#x") || entity.starts_with("#X") => {
-                    u32::from_str_radix(&entity[2..], 16)
-                        .ok()
-                        .and_then(char::from_u32)
-                }
-                _ if entity.starts_with('#') => {
-                    entity[1..].parse::<u32>().ok().and_then(char::from_u32)
-                }
+                "amp" => Some("&"),
+                "lt" => Some("<"),
+                "gt" => Some(">"),
+                "quot" => Some("\""),
+                "apos" => Some("'"),
+                "nbsp" => Some(" "),
+                "mdash" => Some("—"),
+                "ndash" => Some("–"),
+                "lsquo" => Some("‘"),
+                "rsquo" => Some("’"),
+                "ldquo" => Some("“"),
+                "rdquo" => Some("”"),
+                "hellip" => Some("…"),
+                "times" => Some("×"),
+                "minus" => Some("−"),
+                "plusmn" => Some("±"),
+                "le" => Some("≤"),
+                "ge" => Some("≥"),
+                "alpha" => Some("α"),
+                "beta" => Some("β"),
+                "gamma" => Some("γ"),
+                "delta" => Some("δ"),
+                "mu" => Some("μ"),
+                "sigma" => Some("σ"),
                 _ => None,
             };
-            if let Some(ch) = decoded {
+            if let Some(s) = decoded {
+                out.push_str(s);
+                rest = &after[2 + semi..];
+                continue;
+            }
+            let decoded_char = if let Some(hex) = entity
+                .strip_prefix("#x")
+                .or_else(|| entity.strip_prefix("#X"))
+            {
+                u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)
+            } else if let Some(dec) = entity.strip_prefix('#') {
+                dec.parse::<u32>().ok().and_then(char::from_u32)
+            } else {
+                None
+            };
+            if let Some(ch) = decoded_char {
                 out.push(ch);
                 rest = &after[2 + semi..];
                 continue;
@@ -2961,11 +3276,400 @@ fn decode_html_entities(input: &str) -> String {
     out
 }
 
-/// Strip HTML/XML/JATS tags (without touching math comparisons like `x < y`),
-/// decode common HTML entities, and collapse excessive whitespace.
-fn clean_markup_text(input: &str) -> String {
-    let mut stripped = String::with_capacity(input.len());
-    let bytes = input.as_bytes();
+fn preserve_case_replace(word: &str, replacement_lower: &str) -> String {
+    let mut chars = word.chars();
+    let Some(first) = chars.next() else {
+        return replacement_lower.to_string();
+    };
+    if first.is_uppercase() && word.chars().all(|c| !c.is_lowercase()) {
+        return replacement_lower.to_ascii_uppercase();
+    }
+    if first.is_uppercase() {
+        let mut r = replacement_lower.chars();
+        if let Some(r0) = r.next() {
+            return format!("{}{}", r0.to_ascii_uppercase(), r.as_str());
+        }
+    }
+    replacement_lower.to_string()
+}
+
+fn split_glued_word_token(alpha: &str) -> Option<String> {
+    if alpha.len() < 5 || !alpha.is_ascii() {
+        return None;
+    }
+    let lower = alpha.to_ascii_lowercase();
+    const EXACT_PAIRS: &[(&str, &str)] = &[
+        ("ofthe", "of the"),
+        ("inthe", "in the"),
+        ("tothe", "to the"),
+        ("forthe", "for the"),
+        ("onthe", "on the"),
+        ("bythe", "by the"),
+        ("andthe", "and the"),
+        ("fromthe", "from the"),
+        ("withthe", "with the"),
+        ("thatthe", "that the"),
+        ("asthe", "as the"),
+        ("isthe", "is the"),
+        ("atthe", "at the"),
+        ("ona", "on a"),
+        ("asan", "as an"),
+        ("inan", "in an"),
+        ("toan", "to an"),
+        ("wepropose", "we propose"),
+        ("wepresent", "we present"),
+        ("weintroduce", "we introduce"),
+        ("wedemonstrate", "we demonstrate"),
+        ("weshow", "we show"),
+        ("thispaper", "this paper"),
+    ];
+    for &(glued, fixed) in EXACT_PAIRS {
+        if lower == glued {
+            return Some(preserve_case_replace(alpha, fixed));
+        }
+    }
+
+    const PREFIXES: &[&str] = &[
+        "as", "in", "of", "to", "on", "by", "is", "or", "an", "we", "it",
+    ];
+    const ACADEMIC_ROOTS: &[&str] = &[
+        "reasoning",
+        "agent",
+        "agents",
+        "model",
+        "models",
+        "system",
+        "systems",
+        "framework",
+        "frameworks",
+        "benchmark",
+        "benchmarks",
+        "harness",
+        "harnesses",
+        "security",
+        "testing",
+        "execution",
+        "evaluation",
+        "learning",
+        "language",
+        "context",
+        "memory",
+        "planning",
+        "tooling",
+        "software",
+        "coding",
+        "prompting",
+        "workflow",
+        "workflows",
+        "pipeline",
+        "pipelines",
+        "architecture",
+        "architectures",
+        "subsystem",
+        "subsystems",
+        "component",
+        "components",
+        "capabilities",
+        "mechanism",
+        "mechanisms",
+        "strategies",
+        "environment",
+        "environments",
+        "deployment",
+        "deployments",
+        "verification",
+        "orchestration",
+    ];
+    for p in PREFIXES {
+        if let Some(rest) = lower.strip_prefix(p) {
+            if ACADEMIC_ROOTS.contains(&rest) {
+                return Some(preserve_case_replace(alpha, &format!("{p} {rest}")));
+            }
+        }
+    }
+
+    const SUFFIXES: &[&str] = &[
+        "from", "with", "into", "that", "this", "which", "through", "across", "between", "within",
+        "without", "toward", "under", "where", "when", "while", "over", "and", "for", "the", "are",
+        "has", "can", "may", "not", "but", "via", "per",
+    ];
+    const SUFFIX_STEMS: &[&str] = &[
+        "bottleneck",
+        "framework",
+        "harness",
+        "system",
+        "model",
+        "agent",
+        "context",
+        "memory",
+        "workflow",
+        "pipeline",
+        "benchmark",
+        "security",
+        "execution",
+        "evaluation",
+        "architecture",
+        "performance",
+        "capability",
+        "mechanism",
+        "environment",
+        "deployment",
+        "language",
+        "software",
+        "reasoning",
+        "planning",
+        "verification",
+        "orchestration",
+        "coordination",
+        "alignment",
+        "reliability",
+        "scalability",
+        "observability",
+        "governance",
+        "engineering",
+        "subsystem",
+        "subsystems",
+    ];
+    for stem in SUFFIX_STEMS {
+        if let Some(rest) = lower.strip_prefix(stem) {
+            if SUFFIXES.contains(&rest) {
+                return Some(preserve_case_replace(alpha, &format!("{stem} {rest}")));
+            }
+        }
+    }
+
+    const MODIFIERS: &[&str] = &[
+        "core", "main", "key", "base", "high", "low", "deep", "wide", "fast", "full", "real",
+        "true", "open", "safe", "new", "raw",
+    ];
+    const MOD_NOUNS: &[&str] = &[
+        "subsystem",
+        "subsystems",
+        "system",
+        "systems",
+        "component",
+        "components",
+        "module",
+        "modules",
+        "layer",
+        "layers",
+        "model",
+        "models",
+        "agent",
+        "agents",
+        "framework",
+        "frameworks",
+        "harness",
+        "harnesses",
+        "benchmark",
+        "benchmarks",
+        "metric",
+        "metrics",
+        "task",
+        "tasks",
+        "workflow",
+        "workflows",
+        "pipeline",
+        "pipelines",
+        "mechanism",
+        "mechanisms",
+        "capabilities",
+        "architecture",
+        "architectures",
+        "challenge",
+        "challenges",
+        "limitation",
+        "limitations",
+        "requirement",
+        "requirements",
+        "principle",
+        "principles",
+        "property",
+        "properties",
+        "feature",
+        "features",
+    ];
+    for m in MODIFIERS {
+        if let Some(rest) = lower.strip_prefix(m) {
+            if MOD_NOUNS.contains(&rest) {
+                return Some(preserve_case_replace(alpha, &format!("{m} {rest}")));
+            }
+        }
+    }
+
+    None
+}
+
+fn repair_broken_hyphen_token(token: &str) -> Option<String> {
+    if !token.contains('-') || token.contains("://") {
+        return None;
+    }
+    let lower = token.to_ascii_lowercase();
+    const BROKEN_HYPHENS: &[(&str, &str)] = &[
+        ("lan-guage", "language"),
+        ("eval-uation", "evaluation"),
+        ("evalu-ation", "evaluation"),
+        ("architec-ture", "architecture"),
+        ("perfor-mance", "performance"),
+        ("frame-work", "framework"),
+        ("algo-rithm", "algorithm"),
+        ("mechan-ism", "mechanism"),
+        ("pro-cessing", "processing"),
+        ("gen-eration", "generation"),
+        ("opti-mization", "optimization"),
+        ("imple-mentation", "implementation"),
+        ("experi-mental", "experimental"),
+        ("cyberse-curity", "cybersecurity"),
+        ("vulnera-bility", "vulnerability"),
+        ("infra-structure", "infrastructure"),
+        ("deploy-ment", "deployment"),
+        ("manage-ment", "management"),
+        ("environ-ment", "environment"),
+        ("represen-tation", "representation"),
+        ("communi-cation", "communication"),
+        ("collabo-ration", "collaboration"),
+        ("execu-tion", "execution"),
+        ("interac-tion", "interaction"),
+        ("autono-mous", "autonomous"),
+        ("capabil-ities", "capabilities"),
+        ("reliabil-ity", "reliability"),
+    ];
+    let lead_len = token.len()
+        - token
+            .trim_start_matches(|c: char| !c.is_alphanumeric())
+            .len();
+    let trimmed_start = &token[lead_len..];
+    let body_len = trimmed_start
+        .trim_end_matches(|c: char| !c.is_alphanumeric())
+        .len();
+    let lead = &token[..lead_len];
+    let body = &trimmed_start[..body_len];
+    let trail = &trimmed_start[body_len..];
+    let body_lower = body.to_ascii_lowercase();
+    let _ = lower;
+    for &(broken, fixed) in BROKEN_HYPHENS {
+        if body_lower == broken {
+            return Some(format!(
+                "{lead}{}{trail}",
+                preserve_case_replace(body, fixed)
+            ));
+        }
+    }
+    None
+}
+
+/// Clean PDF extraction artifacts such as soft hyphens, broken mid-word hyphens (`lan-guage`),
+/// hyphenated line wraps (`word- next`), and glued tokens (`asreasoning`, `bottleneckfrom`).
+pub(crate) fn clean_pdf_extraction_artifacts(input: &str) -> String {
+    let no_soft = input.replace('\u{00AD}', "");
+    let raw_tokens: Vec<&str> = no_soft.split_whitespace().collect();
+    if raw_tokens.is_empty() {
+        return String::new();
+    }
+
+    const REAL_HYPHEN_PREFIXES: &[&str] = &[
+        "self", "multi", "pre", "post", "non", "co", "re", "sub", "inter", "cross", "open", "real",
+        "end", "high", "low", "fine", "zero", "few", "long", "short", "full", "auto", "meta", "ai",
+        "llm", "git", "agent", "harness", "code", "tool", "task", "state", "time", "data", "model",
+        "test", "bench", "cyber",
+    ];
+
+    // Step 1: Join line-break hyphens like `architec- ture` when prefix is not a real compound prefix.
+    let mut joined: Vec<String> = Vec::with_capacity(raw_tokens.len());
+    let mut idx = 0;
+    while idx < raw_tokens.len() {
+        let cur = raw_tokens[idx];
+        if cur.len() >= 3
+            && cur.ends_with('-')
+            && !cur.ends_with("--")
+            && cur[..cur.len() - 1]
+                .chars()
+                .all(|c| c.is_ascii_alphabetic())
+        {
+            if let Some(next) = raw_tokens.get(idx + 1) {
+                let prefix_lower = cur[..cur.len() - 1].to_ascii_lowercase();
+                if next.starts_with(|c: char| c.is_ascii_lowercase())
+                    && !REAL_HYPHEN_PREFIXES.contains(&prefix_lower.as_str())
+                {
+                    joined.push(format!("{}{}", &cur[..cur.len() - 1], next));
+                    idx += 2;
+                    continue;
+                }
+            }
+        }
+        joined.push(cur.to_string());
+        idx += 1;
+    }
+
+    // Step 2: Repair known broken hyphens, glued tokens, and missing spaces after commas/periods.
+    let mut out_tokens: Vec<String> = Vec::with_capacity(joined.len());
+    for tok in joined {
+        let lower = tok.to_ascii_lowercase();
+        if lower.contains("http://")
+            || lower.contains("https://")
+            || lower.contains("github.com")
+            || lower.contains("doi.org")
+            || lower.contains('@')
+        {
+            out_tokens.push(tok);
+            continue;
+        }
+        if let Some(fixed) = repair_broken_hyphen_token(&tok) {
+            out_tokens.push(fixed);
+            continue;
+        }
+        // Repair comma glued lowercase words (`foo,bar` -> `foo, bar`) or period-capital (`end.Start` -> `end. Start`).
+        let mut space_fixed = String::with_capacity(tok.len() + 4);
+        let chars: Vec<char> = tok.chars().collect();
+        for (ci, &ch) in chars.iter().enumerate() {
+            space_fixed.push(ch);
+            if let Some(&next_ch) = chars.get(ci + 1) {
+                let prev_lower = ci > 0 && chars[ci - 1].is_ascii_lowercase();
+                if prev_lower
+                    && ((ch == ',' && next_ch.is_ascii_alphabetic())
+                        || (matches!(ch, '.' | ';' | ':') && next_ch.is_ascii_uppercase()))
+                {
+                    space_fixed.push(' ');
+                }
+            }
+        }
+        for sub in space_fixed.split_whitespace() {
+            let lead_len = sub.len()
+                - sub
+                    .trim_start_matches(|c: char| !c.is_ascii_alphabetic())
+                    .len();
+            let after_lead = &sub[lead_len..];
+            let body_len = after_lead
+                .trim_end_matches(|c: char| !c.is_ascii_alphabetic())
+                .len();
+            let lead = &sub[..lead_len];
+            let body = &after_lead[..body_len];
+            let trail = &after_lead[body_len..];
+            if !body.is_empty() && body.len() == after_lead.len() - trail.len() {
+                if let Some(split) = split_glued_word_token(body) {
+                    out_tokens.push(format!("{lead}{split}{trail}"));
+                    continue;
+                }
+            }
+            out_tokens.push(sub.to_string());
+        }
+    }
+
+    out_tokens.join(" ")
+}
+
+/// Strip HTML/XML/JATS tags (including entity-encoded `<div...>` / `<br>` leaks),
+/// decode common HTML entities, repair PDF extraction gluing, and collapse whitespace.
+pub(crate) fn clean_markup_text(input: &str) -> String {
+    // Decode entities first (up to 2 passes) so entity-encoded `&lt;div&gt;` / `&amp;lt;br&amp;gt;`
+    // become real tags before stripping.
+    let mut pre = decode_html_entities(input);
+    if pre.contains("&lt;") || pre.contains("&gt;") || pre.contains("&#") {
+        pre = decode_html_entities(&pre);
+    }
+
+    let mut stripped = String::with_capacity(pre.len());
+    let bytes = pre.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'<' {
@@ -2973,9 +3677,9 @@ fn clean_markup_text(input: &str) -> String {
             let looks_like_tag = next
                 .is_some_and(|b| b.is_ascii_alphabetic() || b == b'/' || b == b'!' || b == b'?');
             if looks_like_tag {
-                if let Some(rel_end) = input[i + 1..].find('>') {
-                    let candidate = &input[i + 1..i + 1 + rel_end];
-                    if rel_end <= 240 && !candidate.contains('<') && !candidate.contains('$') {
+                if let Some(rel_end) = pre[i + 1..].find('>') {
+                    let candidate = &pre[i + 1..i + 1 + rel_end];
+                    if rel_end <= 320 && !candidate.contains('<') && !candidate.contains('$') {
                         if !stripped.ends_with(' ') && !stripped.is_empty() {
                             stripped.push(' ');
                         }
@@ -2985,12 +3689,12 @@ fn clean_markup_text(input: &str) -> String {
                 }
             }
         }
-        let ch = input[i..].chars().next().unwrap();
+        let ch = pre[i..].chars().next().unwrap();
         stripped.push(ch);
         i += ch.len_utf8();
     }
     let decoded = decode_html_entities(&stripped);
-    decoded.split_whitespace().collect::<Vec<_>>().join(" ")
+    clean_pdf_extraction_artifacts(&decoded)
 }
 
 fn strip_markup_tags(input: &str) -> String {
@@ -3165,6 +3869,8 @@ impl EuropePmcPaper {
             references: Vec::new(),
             also_in: Vec::new(),
             project_url: None,
+            relevance_score: None,
+            low_relevance: None,
         }
     }
 }
@@ -3421,6 +4127,8 @@ impl DblpInfo {
             references: Vec::new(),
             also_in: Vec::new(),
             project_url: None,
+            relevance_score: None,
+            low_relevance: None,
         }
     }
 }
@@ -3635,10 +4343,20 @@ struct CrossrefAuthor {
 pub struct CrossrefWork {
     #[serde(rename = "DOI", default, deserialize_with = "deserialize_null_default")]
     pub doi: String,
+    #[serde(rename = "type", default)]
+    pub work_type: Option<String>,
     #[serde(default, deserialize_with = "deserialize_null_default")]
     pub title: Vec<String>,
     #[serde(rename = "abstract", default)]
     pub abstract_text: Option<String>,
+    #[serde(
+        rename = "container-title",
+        default,
+        deserialize_with = "deserialize_null_default"
+    )]
+    pub container_title: Vec<String>,
+    #[serde(default)]
+    pub publisher: Option<String>,
     #[serde(rename = "is-referenced-by-count", default)]
     pub cited_by_count: Option<i64>,
     #[serde(default)]
@@ -3665,21 +4383,31 @@ impl CrossrefWork {
             .unwrap_or_default()
     }
 
+    pub fn venue_text(&self) -> Option<String> {
+        self.container_title
+            .first()
+            .map(|v| strip_markup_tags(v))
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    }
+
     pub fn publication_date(&self) -> Option<String> {
-        self.published
-            .as_ref()
-            .and_then(CrossrefDateParts::formatted)
-            .or_else(|| {
-                self.published_online
-                    .as_ref()
-                    .and_then(CrossrefDateParts::formatted)
-            })
-            .or_else(|| {
-                self.published_print
-                    .as_ref()
-                    .and_then(CrossrefDateParts::formatted)
-            })
-            .or_else(|| self.issued.as_ref().and_then(CrossrefDateParts::formatted))
+        let candidates = [
+            self.published_online
+                .as_ref()
+                .and_then(CrossrefDateParts::formatted),
+            self.issued.as_ref().and_then(CrossrefDateParts::formatted),
+            self.published
+                .as_ref()
+                .and_then(CrossrefDateParts::formatted),
+            self.published_print
+                .as_ref()
+                .and_then(CrossrefDateParts::formatted),
+        ];
+        candidates
+            .into_iter()
+            .flatten()
+            .find(|cand| !is_future_date(cand))
     }
 
     pub fn pdf_url(&self) -> Option<String> {
@@ -3715,6 +4443,7 @@ impl CrossrefWork {
         let oa_url = self.pdf_url();
         let publication_date = self.publication_date();
         let title = self.title_text();
+        let venue = self.venue_text();
         let abstract_ = self
             .abstract_text
             .as_deref()
@@ -3738,14 +4467,121 @@ impl CrossrefWork {
             github_repo: None,
             oa_url,
             authors,
-            venue: None,
+            venue,
             topics: Vec::new(),
             openalex_id: None,
             references: Vec::new(),
             also_in: Vec::new(),
             project_url: None,
+            relevance_score: None,
+            low_relevance: None,
         }
     }
+}
+
+pub(crate) fn is_acceptable_crossref_work(work: &CrossrefWork, query: &str) -> bool {
+    if let Some(kind) = work.work_type.as_deref().map(str::trim) {
+        if !kind.is_empty()
+            && !matches!(
+                kind,
+                "journal-article" | "proceedings-article" | "posted-content"
+            )
+        {
+            return false;
+        }
+    }
+
+    let doi_lower = clean_bare_doi(Some(&work.doi))
+        .unwrap_or_else(|| work.doi.trim().to_string())
+        .to_ascii_lowercase();
+    const NON_ACADEMIC_PREFIXES: &[&str] = &[
+        "10.1093/oed/",
+        "10.1093/ww/",
+        "10.1093/odnb/",
+        "10.1093/acref/",
+    ];
+    if NON_ACADEMIC_PREFIXES
+        .iter()
+        .any(|prefix| doi_lower.starts_with(prefix))
+    {
+        return false;
+    }
+
+    let title = work.title_text();
+    let title_trimmed = title.trim();
+    if title_trimmed.len() < 4 {
+        return false;
+    }
+    let title_lower = title_trimmed.to_ascii_lowercase();
+    if title_lower.ends_with(", n.")
+        || title_lower.ends_with(", v.")
+        || title_lower.ends_with(", adj.")
+        || title_lower.ends_with(", adv.")
+    {
+        return false;
+    }
+
+    let abs = work
+        .abstract_text
+        .as_deref()
+        .map(strip_markup_tags)
+        .unwrap_or_default();
+    let abs_lower = abs.to_ascii_lowercase();
+    let authors = work.author_names();
+    let cites = work.cited_by_count.unwrap_or(0);
+
+    // Filter out unverified marketing/blog posts on ResearchHub and consumer pet-gear promos.
+    const CONSUMER_NOISE_TERMS: &[&str] = &[
+        "dog harness",
+        "led harness",
+        "no pull",
+        "radpaws",
+        "pet collar",
+        "dog leash",
+    ];
+    if CONSUMER_NOISE_TERMS
+        .iter()
+        .any(|kw| title_lower.contains(kw) || abs_lower.contains(kw))
+    {
+        return false;
+    }
+    if doi_lower.starts_with("10.55277/researchhub.")
+        && (authors.is_empty() || abs.chars().count() < 120 || cites < 1)
+    {
+        return false;
+    }
+
+    // Filter orphan entries with missing abstract + missing authors or zero citations (non-proceedings).
+    if abs.trim().is_empty()
+        && (authors.is_empty()
+            || (cites == 0 && work.work_type.as_deref() != Some("proceedings-article")))
+    {
+        return false;
+    }
+
+    // Require at least one lexical query token match across title / abstract / venue
+    // when the query has meaningful ASCII terms, preventing completely off-topic Crossref hits.
+    let q_tokens: Vec<String> = query
+        .split(|c: char| !c.is_alphanumeric())
+        .map(|t| t.to_ascii_lowercase())
+        .filter(|t| {
+            t.len() >= 3
+                && t.is_ascii()
+                && !matches!(
+                    t.as_str(),
+                    "the" | "and" | "for" | "with" | "from" | "how" | "into" | "using"
+                )
+        })
+        .collect();
+    if !q_tokens.is_empty() {
+        let venue_lower = work.venue_text().unwrap_or_default().to_ascii_lowercase();
+        let hay = format!("{title_lower} {abs_lower} {venue_lower}");
+        if !q_tokens.iter().any(|tok| hay.contains(tok)) {
+            return false;
+        }
+    }
+
+    true
 }
 
 fn crossref_discovery_url(
@@ -3767,16 +4603,18 @@ fn crossref_discovery_url(
         if let Some(mailto) = mailto {
             params.append_pair("mailto", mailto);
         }
-        let mut filters = Vec::new();
+        let mut filters = vec![
+            "type:journal-article".to_string(),
+            "type:proceedings-article".to_string(),
+            "type:posted-content".to_string(),
+        ];
         if let Some(after) = options.published_after {
             filters.push(format!("from-pub-date:{after}"));
         }
         if let Some(before) = options.published_before {
             filters.push(format!("until-pub-date:{before}"));
         }
-        if !filters.is_empty() {
-            params.append_pair("filter", &filters.join(","));
-        }
+        params.append_pair("filter", &filters.join(","));
     }
     Ok(url)
 }
@@ -3843,6 +4681,7 @@ pub async fn discover_crossref(
         .items
         .into_iter()
         .filter_map(|item| serde_json::from_value::<CrossrefWork>(item).ok())
+        .filter(|work| is_acceptable_crossref_work(work, query))
         .map(CrossrefWork::into_lit_hit)
         .collect();
     rerank_lit_hits(&mut hits, options.prioritize);
@@ -4003,6 +4842,8 @@ impl CoreWork {
             references: Vec::new(),
             also_in: Vec::new(),
             project_url: None,
+            relevance_score: None,
+            low_relevance: None,
         }
     }
 }
@@ -4275,6 +5116,8 @@ impl UnpaywallWork {
             references: Vec::new(),
             also_in: Vec::new(),
             project_url: None,
+            relevance_score: None,
+            low_relevance: None,
         }
     }
 }
@@ -5117,6 +5960,8 @@ mod tests {
             references: Vec::new(),
             also_in: Vec::new(),
             project_url: None,
+            relevance_score: None,
+            low_relevance: None,
         };
         let value = serde_json::to_value(&openalex).unwrap();
         assert_eq!(value.get("citations"), Some(&json!(5)));
@@ -5138,11 +5983,12 @@ mod tests {
             super::normalize_pub_date(Some("2025".into())),
             Some("2025".into())
         );
-        let xml = r#"<feed><entry><id>http://arxiv.org/abs/2611.40368v1</id><author><name>Alice Zhang</name></author><author><name>Bob Li</name></author></entry></feed>"#;
+        assert_eq!(super::normalize_pub_date(Some("2027-01-01".into())), None);
+        let xml = r#"<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>http://arxiv.org/abs/2611.40368v1</id><author><name>Alice Zhang</name></author><author><name>Bob &amp; Carol</name></author></entry></feed>"#;
         let map = super::parse_arxiv_atom_authors(xml);
         assert_eq!(
             map.get("2611.40368").cloned(),
-            Some(vec!["Alice Zhang".to_string(), "Bob Li".to_string()])
+            Some(vec!["Alice Zhang".to_string(), "Bob & Carol".to_string()])
         );
     }
 
@@ -5708,25 +6554,90 @@ mod tests {
         let cr_params: std::collections::HashMap<_, _> =
             cr_url.query_pairs().into_owned().collect();
         assert_eq!(cr_params["mailto"], "orx@example.com");
-        assert_eq!(cr_params["filter"], "from-pub-date:2023-01-01");
+        assert!(cr_params["filter"].contains("type:journal-article"));
+        assert!(cr_params["filter"].contains("type:proceedings-article"));
+        assert!(cr_params["filter"].contains("type:posted-content"));
+        assert!(cr_params["filter"].contains("from-pub-date:2023-01-01"));
 
         let cr: super::CrossrefWork = serde_json::from_value(json!({
             "DOI": "10.1000/xyz",
+            "type": "journal-article",
             "title": ["Crossref Paper"],
             "abstract": "<jats:p>JATS abstract.</jats:p>",
+            "container-title": ["Journal of Testing"],
             "is-referenced-by-count": 19,
             "published": { "date-parts": [[2024, 3, 5]] },
             "link": [{ "URL": "https://example.org/paper.pdf", "content-type": "application/pdf" }]
         }))
         .unwrap();
+        assert!(super::is_acceptable_crossref_work(&cr, "crossref"));
         let cr_hit = cr.into_lit_hit();
         assert_eq!(cr_hit.source, "crossref");
         assert_eq!(cr_hit.abstract_, "JATS abstract.");
+        assert_eq!(cr_hit.venue.as_deref(), Some("Journal of Testing"));
         assert_eq!(cr_hit.publication_date.as_deref(), Some("2024-03-05"));
         assert_eq!(
             cr_hit.oa_url.as_deref(),
             Some("https://example.org/paper.pdf")
         );
+
+        let cr_encoded_html: super::CrossrefWork = serde_json::from_value(json!({
+            "DOI": "10.2139/ssrn.6892740",
+            "type": "posted-content",
+            "title": ["Harness Alignment and Harness Drift"],
+            "abstract": "&lt;div class=\"abs\"&gt;We study agent harness alignment.&lt;br/&gt;Second sentence.&lt;/div&gt;",
+            "author": [{ "given": "Jane", "family": "Doe" }],
+            "published": { "date-parts": [[2026, 8, 10]] }
+        }))
+        .unwrap();
+        assert!(super::is_acceptable_crossref_work(
+            &cr_encoded_html,
+            "harness"
+        ));
+        let ssrn_hit = cr_encoded_html.into_lit_hit();
+        assert_eq!(
+            ssrn_hit.abstract_,
+            "We study agent harness alignment. Second sentence."
+        );
+
+        let cr_glued = super::clean_markup_text(
+            "This limits asreasoning bottleneckfrom lan-guage models and coresubsystems.",
+        );
+        assert_eq!(
+            cr_glued,
+            "This limits as reasoning bottleneck from language models and core subsystems."
+        );
+
+        let cr_oed: super::CrossrefWork = serde_json::from_value(json!({
+            "DOI": "10.1093/oed/1283341848",
+            "type": "reference-entry",
+            "title": ["harness-cask, n."]
+        }))
+        .unwrap();
+        assert!(!super::is_acceptable_crossref_work(&cr_oed, "harness"));
+
+        let cr_dog: super::CrossrefWork = serde_json::from_value(json!({
+            "DOI": "10.55277/researchhub.x9ukvx48",
+            "type": "posted-content",
+            "title": ["Dog Harness with No Pull Dog Harness Design"],
+            "abstract": "Buy our reflective LED dog harness for walks."
+        }))
+        .unwrap();
+        assert!(!super::is_acceptable_crossref_work(&cr_dog, "harness"));
+
+        let cr_unrelated: super::CrossrefWork = serde_json::from_value(json!({
+            "DOI": "10.1111/nicc.70813",
+            "type": "journal-article",
+            "title": ["From Moral Injury to Moral Repair"],
+            "abstract": "A clinical nursing commentary with future date.",
+            "published": { "date-parts": [[2027, 1, 1]] }
+        }))
+        .unwrap();
+        assert!(!super::is_acceptable_crossref_work(
+            &cr_unrelated,
+            "harness"
+        ));
+        assert_eq!(cr_unrelated.publication_date(), None);
 
         let cr_sparse: super::CrossrefWork = serde_json::from_value(json!({
             "DOI": "10.1000/sparse",
