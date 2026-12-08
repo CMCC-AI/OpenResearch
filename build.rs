@@ -65,10 +65,19 @@ fn fingerprint_store_schema() {
     ];
     for path in paths {
         println!("cargo:rerun-if-changed={path}");
-        let bytes = std::fs::read(path).unwrap_or_else(|error| panic!("read {path}: {error}"));
-        for byte in path.as_bytes().iter().chain(&[0]).chain(&bytes).chain(&[0]) {
-            hash ^= u64::from(*byte);
-            hash = hash.wrapping_mul(FNV_PRIME);
+        match std::fs::read(path) {
+            Ok(bytes) => {
+                for byte in path.as_bytes().iter().chain(&[0]).chain(&bytes).chain(&[0]) {
+                    hash ^= u64::from(*byte);
+                    hash = hash.wrapping_mul(FNV_PRIME);
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                // Docker dependency pre-build runs `build.rs` before `COPY src ./src`.
+                hash ^= 0xff;
+                hash = hash.wrapping_mul(FNV_PRIME);
+            }
+            Err(error) => panic!("read {path}: {error}"),
         }
     }
     let fingerprint = hash as i64;
