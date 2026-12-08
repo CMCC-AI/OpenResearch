@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 use tokio::process::Command;
 use tokio::sync::Mutex;
 
-use crate::error::{anyhow, Result};
+use crate::error::{anyhow, Context, Result};
 use crate::local::agent_lifecycle::{IdlePolicy, REAPER_INTERVAL};
 use crate::local::git;
 use crate::local::harness::PermissionMode;
@@ -62,6 +62,11 @@ pub(crate) fn opencode_candidates() -> Vec<PathBuf> {
             .map(|path| crate::paths::canonicalize(&path).unwrap_or(path))
             .collect(),
     )
+}
+
+/// The OpenCode inbox id a steer goes in as, so a stop or a reconnect can find it in the transcript.
+pub(crate) fn steer_inbox_id(steer_id: &str) -> String {
+    format!("msg_{}", steer_id.trim_start_matches("q_").replace('-', ""))
 }
 
 pub(crate) fn not_found() -> crate::error::Error {
@@ -352,7 +357,7 @@ pub fn ensure_playbook(
     session_id: &str,
     session_skills_dir: Option<&str>,
 ) -> Result<(PathBuf, PathBuf)> {
-    let workdir = git::ensure_session_worktree(project, session_id)?;
+    let workdir = git::ensure_session_worktree(&crate::store::Store::open()?, project, session_id)?;
     let playbook = workdir.join(PLAYBOOK_REL);
     if let Some(parent) = playbook.parent() {
         std::fs::create_dir_all(parent)
@@ -889,6 +894,40 @@ impl AgentHost {
         guard.values().map(AgentChild::status).collect()
     }
 
+    #[cfg(all(test, unix))]
+    pub(crate) async fn serve_for_test(&self, session_id: &str, port: u16, root: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        let bin_path = root.join("opencode");
+        std::fs::write(&bin_path, "#!/bin/sh\necho 2.4.3\n").unwrap();
+        std::fs::set_permissions(&bin_path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let binary = resolve_binary_at(bin_path).await.unwrap();
+        let mut cmd = Command::new("sleep");
+        cmd.arg("60").kill_on_drop(true);
+        let child = cmd.spawn().unwrap();
+        let database =
+            native_store::opencode_database::DatabaseLease::acquire(&root.join("session.db"), 2)
+                .unwrap();
+        self.inner.lock().await.insert(
+            session_id.to_string(),
+            AgentChild {
+                child: ServerChild::new(child),
+                port,
+                project_id: "project".into(),
+                session_id: session_id.to_string(),
+                model: None,
+                config: None,
+                native_store: NativeStore::Isolated,
+                binary,
+                endpoint: AgentEndpoint {
+                    base_url: format!("http://127.0.0.1:{port}"),
+                    client: crate::net::loopback_client().build().unwrap(),
+                    legacy_v2_api: false,
+                },
+                database,
+            },
+        );
+    }
+
     pub(crate) async fn endpoint_for(&self, session_id: &str) -> Option<AgentEndpoint> {
         let mut guard = self.inner.lock().await;
         let agent = guard.get_mut(session_id)?;
@@ -913,22 +952,104 @@ impl AgentHost {
             .cloned()
     }
 
-    pub(crate) async fn interrupt(&self, session_id: &str, native_id: &str) -> Result<()> {
+    /// Stops the session's execution and cancels what waits in its inbox, a steer the
+    /// execution never read included: orx's own queue holds what runs next. Returns the
+    /// `steers` OpenCode had already delivered.
+    pub(crate) async fn interrupt(
+        &self,
+        session_id: &str,
+        native_id: &str,
+        steers: &[String],
+    ) -> Result<Vec<String>> {
         let Some(endpoint) = self.endpoint_for(session_id).await else {
-            return Ok(());
+            return Ok(Vec::new());
         };
-        endpoint
+        let stop = async {
+            endpoint
+                .client
+                .post(format!(
+                    "{}/api/session/{native_id}/interrupt",
+                    endpoint.base_url
+                ))
+                .timeout(Duration::from_secs(2))
+                .json(&json!({}))
+                .send()
+                .await?
+                .error_for_status()?;
+            Ok::<_, crate::error::Error>(())
+        }
+        .await;
+        if steers.is_empty() {
+            return stop.map(|()| Vec::new());
+        }
+        let inbox = format!("{}/api/session/{native_id}/inbox", endpoint.base_url);
+        let cancel = async {
+            let waiting: Value = endpoint
+                .client
+                .get(&inbox)
+                .timeout(Duration::from_secs(2))
+                .send()
+                .await?
+                .error_for_status()?
+                .json()
+                .await
+                .with_context(|| {
+                    format!("Could not read OpenCode's inbox for chat {session_id}")
+                })?;
+            for id in waiting["data"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|item| item["id"].as_str())
+            {
+                endpoint
+                    .client
+                    .delete(format!("{inbox}/{id}"))
+                    .timeout(Duration::from_secs(2))
+                    .send()
+                    .await?
+                    .error_for_status()
+                    .with_context(|| {
+                        format!("Could not cancel OpenCode prompt {id} in chat {session_id}")
+                    })?;
+            }
+            Ok::<_, crate::error::Error>(())
+        }
+        .await;
+        // Which steers OpenCode read is still worth knowing when either step failed.
+        for error in [stop.err(), cancel.err()].into_iter().flatten() {
+            eprintln!("orx up: stopping OpenCode in chat {session_id}: {error:#}");
+        }
+        let export: Value = endpoint
             .client
-            .post(format!(
-                "{}/api/session/{native_id}/interrupt",
-                endpoint.base_url
+            .get(format!(
+                "{}{}",
+                endpoint.base_url,
+                endpoint.v2_export_path(native_id)
             ))
             .timeout(Duration::from_secs(2))
-            .json(&json!({}))
             .send()
             .await?
-            .error_for_status()?;
-        Ok(())
+            .error_for_status()?
+            .json()
+            .await
+            .with_context(|| {
+                format!("Could not read OpenCode's transcript for chat {session_id}")
+            })?;
+        let exported = export["data"]["messages"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        Ok(steers
+            .iter()
+            .filter(|steer| {
+                let inbox_id = steer_inbox_id(steer);
+                exported
+                    .iter()
+                    .any(|message| message["id"].as_str() == Some(inbox_id.as_str()))
+            })
+            .cloned()
+            .collect())
     }
 
     /// Reuse or restore the saved session, never replace its native history

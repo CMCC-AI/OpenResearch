@@ -26,17 +26,23 @@ impl ChatHost {
             };
             if let Some(sink) = sink {
                 let sid = session_id.to_string();
-                let (session, project) = crate::local::blocking::run(move || {
+                let (session, project, worktree) = crate::local::blocking::run(move || {
                     let store = Store::open()?;
                     let session = store
                         .get_chat_session(&sid)?
                         .ok_or_else(|| anyhow!("chat session not found"))?;
                     let project = store.get_local_project(&session.project_id)?;
-                    Ok::<_, crate::error::Error>((session, project))
+                    let worktree = project
+                        .as_ref()
+                        .map(|project| {
+                            crate::local::git::existing_session_worktree_path(&store, project, &sid)
+                        })
+                        .transpose()?;
+                    Ok::<_, crate::error::Error>((session, project, worktree))
                 })
                 .await??;
-                if let Some(project) = &project {
-                    prepare_project_slash_worktree(project, &text, session_id).await;
+                if let (Some(project), Some(worktree)) = (&project, &worktree) {
+                    prepare_project_slash_worktree(project, &text, session_id, worktree).await;
                 }
                 let messages = vec![AnnotatedText {
                     text: text.clone(),
@@ -75,7 +81,7 @@ impl ChatHost {
                                 &project,
                                 &text,
                                 Some(&session.harness),
-                                Some(session_id),
+                                worktree.as_deref(),
                             )
                         })
                         .unwrap_or_else(|| text.clone()),
@@ -1329,9 +1335,11 @@ impl ChatHost {
         let saved_images = context_images;
         if prepared_input.is_none() {
             for message in &messages {
-                prepare_project_slash_worktree_sync(&project, &message.text, &session.id);
+                prepare_project_slash_worktree_sync(store, &project, &message.text, &session.id);
             }
         }
+        let worktree =
+            crate::local::git::existing_session_worktree_path(store, &project, &session.id).ok();
         let shell_context = shell_context(&pending_shell_exchanges(
             store, session.active_leaf_id.as_deref(),
         )?);
@@ -1342,7 +1350,7 @@ impl ChatHost {
         };
         let mut turn_text = prepared_input.unwrap_or_else(|| {
             let expanded = contextualize_messages(messages, |text| {
-                expand_slash_skills(&project, text, Some(&session.harness), Some(&session.id))
+                expand_slash_skills(&project, text, Some(&session.harness), worktree.as_deref())
             });
             with_turn_context(
                 session.native_session_id.as_deref(),

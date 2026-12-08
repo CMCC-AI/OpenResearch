@@ -34,6 +34,45 @@ fn main() {
     }
 
     embed_windows_icon();
+    fingerprint_store_schema();
+}
+
+/// Sets `ORX_STORE_SCHEMA` to a deterministic digest of the sources that define or migrate
+/// the store's schema, so a build opening a store it already set up can skip setup.
+fn fingerprint_store_schema() {
+    const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV_PRIME: u64 = 0x0100_0000_01b3;
+    let mut hash = FNV_OFFSET;
+    let paths = [
+        "src/store/mod.rs",
+        "src/store/schema.rs",
+        "src/store/migrations.rs",
+        "src/store/research/mod.rs",
+        "src/store/research/archive_retention.rs",
+        "src/store/research/claims.rs",
+        "src/store/research/delivery.rs",
+        "src/store/research/material_citations.rs",
+        "src/store/research/metric_citations.rs",
+        "src/store/research/validation.rs",
+        "src/store/material_reads.rs",
+        "src/store/metric_evidence.rs",
+        "src/store/input_sets.rs",
+        "src/store/workflow.rs",
+        "src/store/mcp.rs",
+        "src/store/skills.rs",
+        "src/store/discover_history.rs",
+        "src/store/steering.rs",
+    ];
+    for path in paths {
+        println!("cargo:rerun-if-changed={path}");
+        let bytes = std::fs::read(path).unwrap_or_else(|error| panic!("read {path}: {error}"));
+        for byte in path.as_bytes().iter().chain(&[0]).chain(&bytes).chain(&[0]) {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(FNV_PRIME);
+        }
+    }
+    let fingerprint = hash as i64;
+    println!("cargo:rustc-env=ORX_STORE_SCHEMA={fingerprint}");
 }
 
 /// Resource 1 is the icon Explorer shows for orx.exe and the app window loads.

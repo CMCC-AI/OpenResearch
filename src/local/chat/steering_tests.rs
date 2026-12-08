@@ -73,6 +73,11 @@ fn the_settings_a_turn_is_running_under_are_accepted() {
         model: Some(String::new()),
         ..TurnOverrides::default()
     }));
+    // A turn that pinned no level runs on the agent's default, which the composer names.
+    assert!(running_settings().accept(&TurnOverrides {
+        reasoning_level: Some(crate::local::harness::REASONING_DEFAULT_ID.into()),
+        ..TurnOverrides::default()
+    }));
 }
 
 #[test]
@@ -253,6 +258,48 @@ async fn a_closed_sink_sends_the_message_back_to_the_queue() {
     assert!(host.steering.lock().unwrap().get("owner").is_none());
     assert!(tx.send(steer("too late")).is_err());
     assert_eq!(host.queued_items("owner")[0]["text"], "still here");
+    drop(store);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_steer_read_just_before_a_stop_stays_in_the_stopped_reply() {
+    let host = test_host();
+    let (store, dir) = test_store("stopped-steer");
+    store
+        .upsert_chat_message_on_branch(&StoredChatMessage {
+            id: "answer".into(),
+            session_id: "owner".into(),
+            role: "assistant".into(),
+            parts_json: serde_json::to_string(&[WirePart::text("a", "Running the sweep.")])
+                .unwrap(),
+            created_at: now_ms(),
+            completed_at: Some(now_ms()),
+            parent_id: None,
+            base_native_session_id: None,
+            result_native_session_id: None,
+        })
+        .unwrap();
+
+    host.record_read_steers_with_store(
+        "owner",
+        "answer",
+        &[steer("use the smaller model")],
+        &store,
+    );
+
+    let parts = stored_to_wire(&store.get_chat_message("answer").unwrap().unwrap()).parts;
+    let shown: Vec<_> = parts
+        .iter()
+        .map(|part| (part.kind.as_str(), part.text.as_deref().unwrap_or_default()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("text", "Running the sweep."),
+            ("steer", "use the smaller model")
+        ]
+    );
     drop(store);
     let _ = std::fs::remove_dir_all(dir);
 }

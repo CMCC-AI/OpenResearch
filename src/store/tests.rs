@@ -3,6 +3,15 @@ use crate::local::autonomy::Autonomy;
 use crate::local::model::{LocalExperiment, LocalProject};
 use crate::workspace_state::{GlobalWorkspaceState, WorkspaceState};
 
+/// Makes the store look set up by another build, as every store an older orx wrote does,
+/// so the next open sets it up again.
+pub(crate) fn set_up_by_another_build(data_dir: &Path) {
+    Connection::open(data_dir.join("orx.db"))
+        .unwrap()
+        .execute("DELETE FROM store_metadata WHERE key = 'schema'", [])
+        .unwrap();
+}
+
 #[test]
 fn wal_setup_honors_the_lock_timeout() {
     let dir = std::env::temp_dir().join(format!("orx-wal-timeout-{}", uuid::Uuid::new_v4()));
@@ -370,6 +379,7 @@ fn ui_state_singleton_seeds_existing_projects_and_latest_session() {
     session.updated_at = 2;
     store.create_chat_session(&session).unwrap();
     store.conn.execute("DELETE FROM ui_state", []).unwrap();
+    set_up_by_another_build(&dir);
     drop(store);
 
     let migrated = Store::open_at(dir.clone()).unwrap().ui_state().unwrap();
@@ -533,6 +543,7 @@ fn warm_open_rechecks_new_legacy_permissions_and_preserves_null_preferences() {
             [],
         )
         .unwrap();
+    set_up_by_another_build(&dir);
     drop(store);
     let store = Store::open_at(dir.clone()).unwrap();
     let imported = store.get_chat_session("imported").unwrap().unwrap();
@@ -579,6 +590,7 @@ fn permission_and_plan_migration_preserves_each_harness_native_contract() {
             session.permission_mode = Some(mode.into());
             store.create_chat_session(&session).unwrap();
         }
+        set_up_by_another_build(&dir);
     }
     let store = Store::open_at(dir.clone()).unwrap();
     let state = |id: &str| {
@@ -1030,6 +1042,7 @@ fn migration_chains_a_legacy_transcript_into_one_branch() {
     // Rewind the marker so reopening replays the backfill against rows that
     // look exactly like a pre-fork database: every parent NULL.
     store.conn.pragma_update(None, "user_version", 0).unwrap();
+    set_up_by_another_build(&dir);
     store
         .conn
         .execute(
@@ -1460,6 +1473,7 @@ fn legacy_spawns_migrate_only_unadmitted_opening_messages() {
             .unwrap();
     store.conn.execute("INSERT INTO chat_messages (id, session_id, role, parts_json, created_at) VALUES ('brief-user', 'brief', 'user', ?1, 1)", params![parts]).unwrap();
     store.conn.execute("INSERT INTO chat_turns (id, session_id, assistant_message_id, client_turn_id, request_hash, prepared_input, settings_json, state, delivery_state, created_at, updated_at) VALUES ('turn', 'admitted', 'assistant', 'ct', 'hash', 'task', '{}', 'interrupted', 'accepted', 1, 1)", []).unwrap();
+    set_up_by_another_build(&dir);
     drop(store);
     let store = Store::open_at(dir.clone()).unwrap();
     let queued = store.list_queued_chat_messages().unwrap();
@@ -1531,6 +1545,7 @@ fn independent_chat_upgrade_preserves_expert_dispatch_and_is_idempotent() {
             .collect::<std::result::Result<Vec<_>,_>>().unwrap()
     };
     let before = snapshot(&store);
+    set_up_by_another_build(&dir);
     drop(store);
     for _ in 0..2 {
         let store = Store::open_at(dir.clone()).unwrap();
@@ -1908,6 +1923,7 @@ fn spawn_claim_origin_migrates_old_rows_without_guessing_their_source() {
     store.conn.execute_batch("ALTER TABLE chat_spawns DROP COLUMN claim_from_state;
         DELETE FROM product_schema_migrations WHERE name='spawn-claim-origin-v1';
         UPDATE chat_spawns SET state='waking', claim_token='legacy-token', claimed_at=0, attempts=3;").unwrap();
+    set_up_by_another_build(&dir);
     drop(store);
     for _ in 0..2 {
         let store = Store::open_at(dir.clone()).unwrap();
@@ -3157,4 +3173,103 @@ fn a_read_only_store_counts_runs_while_a_writer_holds_the_lock() {
     let reader = Store::open_read_only(dir.path().to_path_buf()).unwrap();
     assert_eq!(reader.count_active_runs().unwrap(), 0);
     assert!(started.elapsed() < BUSY_TIMEOUT);
+}
+
+#[test]
+fn only_a_store_this_build_set_up_opens_without_the_write_lock() {
+    let dir = crate::local::git::TemporaryDirectory::new("orx-schema-set-up").unwrap();
+    let open_unwaiting = || {
+        Store::open_at_with_move_lock(
+            dir.path().to_path_buf(),
+            dir.path().join(".orx-data-dir-move.lock"),
+            Duration::ZERO,
+        )
+    };
+    let writer = Connection::open(dir.path().join("orx.db")).unwrap();
+    drop(Store::open_at(dir.path().to_path_buf()).unwrap());
+
+    for other_build in [
+        "DELETE FROM store_metadata WHERE key = 'schema'",
+        "UPDATE store_metadata SET value = value + 1 WHERE key = 'schema'",
+    ] {
+        writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+        open_unwaiting().unwrap();
+        writer.execute(other_build, []).unwrap();
+        writer.execute_batch("COMMIT; BEGIN IMMEDIATE").unwrap();
+        let error = open_unwaiting()
+            .err()
+            .expect("setting up waits for the lock");
+        assert_eq!(
+            error
+                .downcast_ref::<rusqlite::Error>()
+                .unwrap()
+                .sqlite_error_code(),
+            Some(rusqlite::ErrorCode::DatabaseBusy)
+        );
+        writer.execute_batch("ROLLBACK").unwrap();
+        drop(Store::open_at(dir.path().to_path_buf()).unwrap());
+    }
+}
+
+#[test]
+fn begin_waits_for_concurrent_writer_instead_of_failing_on_upgrade() {
+    let dir = crate::local::git::TemporaryDirectory::new("orx-begin-immediate").unwrap();
+    let store = Store::open_at(dir.path().to_path_buf()).unwrap();
+    store
+        .create_chat_session(&chat_session_fixture("chat"))
+        .unwrap();
+    let exec = "exec-1";
+    store
+        .begin_usage_execution(exec, "turn-1", "claude-code")
+        .unwrap();
+
+    let holder = Store::open_at(dir.path().to_path_buf()).unwrap();
+    let tx = holder.begin().unwrap();
+    tx.execute(
+        "UPDATE chat_sessions SET updated_at = updated_at + 1 WHERE id = 'chat'",
+        [],
+    )
+    .unwrap();
+
+    static GATE: std::sync::Mutex<
+        Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
+    > = std::sync::Mutex::new(None);
+    let (busy_tx, busy_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    *GATE.lock().unwrap() = Some((busy_tx, release_rx));
+    fn on_busy(_: i32) -> bool {
+        let Some((busy_tx, release_rx)) = GATE.lock().unwrap().take() else {
+            return false;
+        };
+        let _ = busy_tx.send(());
+        release_rx.recv_timeout(BUSY_TIMEOUT).is_ok()
+    }
+
+    let dir_path = dir.path().to_path_buf();
+    let waiter = std::thread::spawn(move || {
+        let mut s = Store::open_at(dir_path).unwrap();
+        s.conn.busy_handler(Some(on_busy)).unwrap();
+        s.replace_native_usage_aggregate(
+            exec,
+            "native:",
+            "claude-code",
+            "scope",
+            &[(
+                "opus".into(),
+                None,
+                telemetry::TokenUsage {
+                    input_tokens: Some(100),
+                    output_tokens: Some(50),
+                    ..Default::default()
+                },
+            )],
+        )
+    });
+
+    busy_rx
+        .recv_timeout(BUSY_TIMEOUT)
+        .expect("BEGIN IMMEDIATE must hit SQLite's busy handler while holder owns the write lock");
+    tx.commit().unwrap();
+    let _ = release_tx.send(());
+    waiter.join().unwrap().unwrap();
 }

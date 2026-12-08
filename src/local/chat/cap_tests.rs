@@ -861,3 +861,32 @@ fn later_marker_replaces_heuristic_targets() {
         true
     );
 }
+
+#[test]
+fn tool_upsert_accepts_string_input_after_targets() {
+    let part = |input: Value| WirePart {
+        id: "status".into(),
+        kind: "tool".into(),
+        text: None,
+        tool: Some("shell".into()),
+        state: Some(WireToolState {
+            status: "running".into(),
+            input: Some(input),
+            output: None,
+            error: None,
+            title: None,
+        }),
+        prompt: None,
+        phase: None,
+        children: Vec::new(),
+    };
+    let mut parts = vec![part(json!({
+        "command": "orx exp status $id",
+        "experimentTargetIds": ["11111111-1111-1111-1111-111111111111"]
+    }))];
+
+    upsert_preserving_children(&mut parts, part(json!("{\"command\":\"orx exp")));
+
+    let input = parts[0].state.as_ref().unwrap().input.as_ref().unwrap();
+    assert_eq!(input, &json!("{\"command\":\"orx exp"));
+}

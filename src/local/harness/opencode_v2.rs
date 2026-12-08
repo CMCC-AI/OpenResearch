@@ -9,7 +9,8 @@ use super::*;
 use tokio_util::sync::CancellationToken;
 
 use crate::error::Context;
-use crate::local::opencode::AgentEndpoint;
+use crate::local::chat::SteerMessage;
+use crate::local::opencode::{steer_inbox_id, AgentEndpoint};
 
 async fn get(endpoint: &AgentEndpoint, path: &str) -> Result<Value> {
     Ok(endpoint
@@ -30,6 +31,19 @@ async fn post(endpoint: &AgentEndpoint, path: &str, body: &Value) -> Result<()> 
         .send()
         .await?
         .error_for_status()?;
+    Ok(())
+}
+
+/// Deletes what `path` names; one already gone counts as deleted.
+async fn delete(endpoint: &AgentEndpoint, path: &str) -> Result<()> {
+    let response = endpoint
+        .client
+        .delete(format!("{}{path}", endpoint.base_url))
+        .send()
+        .await?;
+    if response.status() != reqwest::StatusCode::NOT_FOUND {
+        response.error_for_status()?;
+    }
     Ok(())
 }
 
@@ -109,8 +123,11 @@ pub(super) async fn run_turn(
         get(&endpoint, &format!("/api/session/{id}")).await?;
         id.clone()
     } else {
-        let directory =
-            crate::local::git::existing_session_worktree_path(&ctx.project, &ctx.session_id);
+        let directory = crate::local::git::existing_session_worktree_path(
+            &crate::store::Store::open()?,
+            &ctx.project,
+            &ctx.session_id,
+        )?;
         let mut body =
             json!({"agent":opencode_agent(ctx.plan_mode),"location":{"directory":directory}});
         if let Some(model) = &model {
@@ -143,7 +160,7 @@ pub(super) async fn run_turn(
     if let Some(model) = model {
         post(&endpoint, &format!("{path}/model"), &json!({"model":model})).await?;
     }
-    let mut events = subscribe(&endpoint).await?;
+    let events = subscribe(&endpoint).await?;
     let before = get(&endpoint, &endpoint.v2_export_path(&native_id)).await?;
     let previous: HashSet<String> = messages(&before)?
         .iter()
@@ -175,13 +192,33 @@ pub(super) async fn run_turn(
     if admission.is_ok() {
         ctx.persist_delivery(DeliveryState::Accepted)?;
     }
+    let result = drive_turn(
+        ctx, &endpoint, &native_id, &path, &prompt_id, admission, &previous, events,
+    )
+    .await;
+    ctx.host.clear_opencode_steers(&ctx.session_id);
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn drive_turn(
+    ctx: &mut TurnCtx,
+    endpoint: &AgentEndpoint,
+    native_id: &str,
+    path: &str,
+    prompt_id: &str,
+    admission: Result<()>,
+    previous: &HashSet<String>,
+    mut events: futures::stream::Peekable<BoxStream<'static, Result<Value>>>,
+) -> Result<()> {
     let mut turn = Turn {
-        endpoint: &endpoint,
-        native_id: &native_id,
-        path: &path,
-        prompt_id: &prompt_id,
+        endpoint,
+        native_id,
+        path,
+        prompt_id,
         delivered: false,
-        previous: &previous,
+        steers: Vec::new(),
+        previous,
         steps: Vec::new(),
         recorded: HashSet::new(),
         surfaced: HashSet::new(),
@@ -195,13 +232,22 @@ pub(super) async fn run_turn(
     let mut stale = false;
     let mut checkpoint = TurnCtx::checkpoint_timer();
     while !ended {
-        let event = tokio::select! {
-            event = events.next() => event,
-            _ = checkpoint.tick() => {
+        let waited = {
+            let steering = &mut ctx.steering;
+            tokio::select! {
+                event = events.next() => Waited::Event(event),
+                _ = checkpoint.tick() => Waited::Checkpoint,
+                answer = answered.recv() => Waited::Answer(answer),
+                steer = crate::local::harness::next_steer(steering) => Waited::Steer(steer),
+            }
+        };
+        let event = match waited {
+            Waited::Event(event) => event,
+            Waited::Checkpoint => {
                 ctx.flush_active_async().await?;
                 continue;
             }
-            answer = answered.recv() => {
+            Waited::Answer(answer) => {
                 // A local answer can activate a conditional form field; the card is resolved
                 // only after the harness replies, so adopt it before looking again.
                 if !matches!(&answer, Ok(session) if *session != ctx.session_id) {
@@ -210,32 +256,46 @@ pub(super) async fn run_turn(
                 }
                 continue;
             }
+            Waited::Steer(steer) => {
+                turn.steer(ctx, steer).await;
+                continue;
+            }
         };
         let Some(Ok(event)) = event else {
-            events = subscribe(&endpoint).await.map_err(|error| {
+            events = subscribe(endpoint).await.map_err(|error| {
                 anyhow!("OpenCode stopped streaming this chat's events: {error}")
             })?;
             let (projection, _) = turn.reconcile(ctx).await?;
             turn.delivered |= turn.holds_prompt(&projection)?;
-            ended = turn.idle().await?;
+            ended = turn.idle().await? && !turn.settle_steers(ctx).await?;
             continue;
         };
         let kind = event["type"].as_str().unwrap_or_default();
         let data = &event["data"];
-        match fold(&mut turn.steps, &native_id, &event) {
+        match fold(&mut turn.steps, native_id, &event) {
             Some(Folded::Text { part, delta }) => ctx.append_part_text(&part, delta),
             Some(Folded::Step(index)) => {
                 for (part, _) in projected_parts(&turn.steps[index]) {
                     ctx.upsert_part(part);
                 }
             }
-            None if kind == "session.inbox.delivered"
-                && data["inboxID"].as_str() == Some(prompt_id.as_str()) =>
-            {
-                turn.delivered = true;
-                stale = true;
+            None if kind == "session.inbox.delivered" => {
+                let inbox = data["inboxID"].as_str();
+                if inbox == Some(prompt_id) {
+                    turn.delivered = true;
+                    stale = true;
+                } else if let Some(index) = turn
+                    .steers
+                    .iter()
+                    .position(|steer| inbox == Some(steer_inbox_id(&steer.id()).as_str()))
+                {
+                    let steer = turn.steers.remove(index);
+                    ctx.host.take_opencode_steer(&ctx.session_id, &steer.id());
+                    ctx.record_steer(&steer, true).await;
+                    stale = true;
+                }
             }
-            None if data["sessionID"].as_str() == Some(native_id.as_str())
+            None if data["sessionID"].as_str() == Some(native_id)
                 && matches!(
                     kind,
                     "session.execution.succeeded"
@@ -243,7 +303,7 @@ pub(super) async fn run_turn(
                         | "session.execution.interrupted"
                 ) =>
             {
-                ended = turn.finished(ctx).await?;
+                ended = turn.finished(ctx).await? && !turn.settle_steers(ctx).await?;
                 if ended {
                     failure = data.get("error").map(error_text);
                     stopped = kind == "session.execution.interrupted";
@@ -273,7 +333,7 @@ pub(super) async fn run_turn(
         let (projection, answered) = turn.reconcile(ctx).await?;
         let delivered = messages(&projection)?
             .iter()
-            .any(|m| m["id"].as_str() == Some(&prompt_id));
+            .any(|m| m["id"].as_str() == Some(prompt_id));
         let outcome = projection
             .pointer("/data/info/outcome")
             .and_then(Value::as_str);
@@ -342,6 +402,13 @@ async fn subscribe(
 enum Folded<'a> {
     Text { part: String, delta: &'a str },
     Step(usize),
+}
+
+enum Waited {
+    Event(Option<Result<Value>>),
+    Checkpoint,
+    Answer(std::result::Result<String, tokio::sync::broadcast::error::RecvError>),
+    Steer(SteerMessage),
 }
 
 /// Folds this session's step events into the export's assistant message shape, so the step in
@@ -434,6 +501,8 @@ struct Turn<'a> {
     prompt_id: &'a str,
     /// Whether the event stream has said OpenCode took the prompt out of its inbox to run it.
     delivered: bool,
+    /// Steers posted to the session's inbox, recorded once OpenCode delivers them.
+    steers: Vec<SteerMessage>,
     previous: &'a HashSet<String>,
     steps: Vec<Value>,
     recorded: HashSet<String>,
@@ -441,6 +510,66 @@ struct Turn<'a> {
 }
 
 impl Turn<'_> {
+    /// Hands `steer` to the running execution, which reads it at its next step. A legacy V2
+    /// server sends it straight back to orx's queue.
+    async fn steer(&mut self, ctx: &mut TurnCtx, steer: SteerMessage) {
+        if self.endpoint.legacy_v2_api {
+            let _ = ctx.host.park_steer(&ctx.session_id, steer);
+            return;
+        }
+        let inbox_id = steer_inbox_id(&steer.id());
+        let body = json!({"id": inbox_id, "text": steer.text});
+        // A failed reply may still have admitted it, so the turn settles it like any other.
+        if let Err(error) = post(self.endpoint, &format!("{}/prompt", self.path), &body).await {
+            eprintln!(
+                "orx up: OpenCode may not have taken a steer for chat {}: {error:#}",
+                ctx.session_id
+            );
+        }
+        ctx.host
+            .track_opencode_steer(&ctx.session_id, steer.clone());
+        self.steers.push(steer);
+    }
+
+    /// Settles the steers posted to an execution that ended: one OpenCode delivered joins the
+    /// turn, one it never read goes back to orx's queue. Returns whether a delivered steer
+    /// still runs, so the turn goes on with it.
+    async fn settle_steers(&mut self, ctx: &mut TurnCtx) -> Result<bool> {
+        if self.steers.is_empty() {
+            return Ok(false);
+        }
+        // Cancelled first, so the transcript read after says which ones OpenCode read.
+        let mut cancelled = Vec::new();
+        for steer in &self.steers {
+            let path = format!("{}/inbox/{}", self.path, steer_inbox_id(&steer.id()));
+            cancelled.push(delete(self.endpoint, &path).await);
+        }
+        let projection = get(self.endpoint, &self.endpoint.v2_export_path(self.native_id)).await?;
+        let mut delivered = false;
+        for (steer, cancelled) in std::mem::take(&mut self.steers).into_iter().zip(cancelled) {
+            ctx.host.take_opencode_steer(&ctx.session_id, &steer.id());
+            let inbox_id = steer_inbox_id(&steer.id());
+            let exported = messages(&projection)?
+                .iter()
+                .any(|message| message["id"].as_str() == Some(inbox_id.as_str()));
+            if !exported && cancelled.is_ok() {
+                let _ = ctx.host.park_steer(&ctx.session_id, steer);
+                continue;
+            }
+            // One still in the inbox reaches the agent with its next prompt; queueing it again
+            // would send it twice.
+            if let (false, Err(error)) = (exported, &cancelled) {
+                eprintln!(
+                    "orx up: OpenCode kept steer {inbox_id} for chat {}: {error:#}",
+                    ctx.session_id
+                );
+            }
+            ctx.record_steer(&steer, exported).await;
+            delivered = true;
+        }
+        Ok(delivered && !self.idle().await?)
+    }
+
     /// Merges the export and the steps it does not hold yet, then surfaces pending requests.
     async fn reconcile(&mut self, ctx: &mut TurnCtx) -> Result<(Value, bool)> {
         let projection = get(self.endpoint, &self.endpoint.v2_export_path(self.native_id)).await?;
@@ -1391,13 +1520,16 @@ pub(super) async fn detect(
                     .ok_or_else(|| anyhow!("OpenCode database has no parent"))?,
             );
         let (mut child, endpoint) = crate::local::opencode::start_server(&binary, cmd).await?;
+        // A legacy V2 server can't steer, so its steers wait in orx's queue.
+        let steers = !endpoint.legacy_v2_api;
         let result = discover_models(&endpoint).await;
         let _ = child.kill().await;
-        result
+        result.map(|catalog| (catalog, steers))
     })
     .await;
     match catalog {
-        Ok(Ok((models, integrations))) => {
+        Ok(Ok(((models, integrations), steers))) => {
+            info.supports_steering = steers;
             let connected: HashSet<&str> = integrations["data"]
                 .as_array()
                 .into_iter()
@@ -3058,6 +3190,325 @@ mod tests {
             None
         );
         failing_server.abort();
+    }
+
+    #[test]
+    fn a_steer_joins_the_running_execution_or_goes_back_to_the_queue_once() {
+        const TEST: &str = "local::harness::opencode::v2::tests::a_steer_joins_the_running_execution_or_goes_back_to_the_queue_once";
+        const CHILD: &str = "ORX_TEST_V2_STEER";
+        if std::env::var_os(CHILD).is_some() {
+            tokio::runtime::Runtime::new().unwrap().block_on(async {
+                use axum::{
+                    http::StatusCode,
+                    response::IntoResponse,
+                    routing::{get, post},
+                    Json, Router,
+                };
+                use std::sync::{Arc, Mutex};
+                // Delivered as the stream says, delivered while the stream missed it, never read, or
+                // refused with an error.
+                for case in ["event", "export", "unread", "refused"] {
+                    let delivered = matches!(case, "event" | "export");
+                    let steer_id = format!("q_{}", uuid::Uuid::new_v4().simple());
+                    let (posted_tx, mut posted) = tokio::sync::mpsc::unbounded_channel::<String>();
+                    let cancelled = Arc::new(Mutex::new(Vec::<String>::new()));
+                    let running = Arc::new(Mutex::new(true));
+                    let listed = Arc::new(tokio::sync::Notify::new());
+                    let (send, events) = tokio::sync::mpsc::unbounded_channel::<String>();
+                    let events = Arc::new(Mutex::new(Some(events)));
+                    let mut export = json!({"data":{"info":{"outcome":"succeeded"},"messages":[
+                        {"id":"msg_prompt","type":"user"},
+                        {"id":"msg_reply","type":"assistant","time":{"completed":2},
+                            "content":[{"type":"text","text":"the answer"}]}
+                    ]}});
+                    if case == "export" {
+                        export["data"]["messages"]
+                            .as_array_mut()
+                            .unwrap()
+                            .push(json!({"id": steer_inbox_id(&steer_id), "type": "user"}));
+                    }
+                    let empty = || async { Json(json!({"data":[]})) };
+                    let app = Router::new()
+                        .route(
+                            "/api/event",
+                            get(move || {
+                                let rx = events.lock().unwrap().take().expect("one subscription");
+                                let connected = r#"{"type":"server.connected"}"#.to_owned();
+                                let stream = futures::stream::once(async move { connected })
+                                    .chain(futures::stream::unfold(rx, |mut rx| async move {
+                                        Some((rx.recv().await?, rx))
+                                    }))
+                                    .map(|line| {
+                                        Ok::<_, std::io::Error>(format!("data: {line}\n\n"))
+                                    });
+                                async move {
+                                    (
+                                        [("content-type", "text/event-stream")],
+                                        axum::body::Body::from_stream(stream),
+                                    )
+                                }
+                            }),
+                        )
+                        .route(
+                            "/api/experimental/session/native/export",
+                            get(move || {
+                                let body = export.clone();
+                                async move { Json(body) }
+                            }),
+                        )
+                        .route("/api/session/native/inbox", get(empty))
+                        .route(
+                            "/api/session/native/inbox/{id}",
+                            axum::routing::delete({
+                                let cancelled = cancelled.clone();
+                                move |axum::extract::Path(id): axum::extract::Path<String>| {
+                                    cancelled.lock().unwrap().push(id);
+                                    async {}
+                                }
+                            }),
+                        )
+                        .route(
+                            "/api/session/native/permission",
+                            get({
+                                let listed = listed.clone();
+                                move || {
+                                    listed.notify_one();
+                                    async { Json(json!({"data":[]})) }
+                                }
+                            }),
+                        )
+                        .route("/api/session/native/form", get(empty))
+                        .route(
+                            "/api/session/active",
+                            get({
+                                let running = running.clone();
+                                move || {
+                                    let running = *running.lock().unwrap();
+                                    async move {
+                                        Json(if running {
+                                            json!({"data":{"native":{}}})
+                                        } else {
+                                            json!({"data":{}})
+                                        })
+                                    }
+                                }
+                            }),
+                        )
+                        .route(
+                            "/api/session/native/prompt",
+                            post(move |Json(body): Json<Value>| {
+                                posted_tx
+                                    .send(body["id"].as_str().unwrap().to_owned())
+                                    .unwrap();
+                                async move {
+                                    if case == "refused" {
+                                        StatusCode::INTERNAL_SERVER_ERROR.into_response()
+                                    } else {
+                                        Json(json!({})).into_response()
+                                    }
+                                }
+                            }),
+                        );
+                    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                    let endpoint = AgentEndpoint {
+                        base_url: format!("http://{}", listener.local_addr().unwrap()),
+                        client: crate::net::loopback_client().build().unwrap(),
+                        legacy_v2_api: false,
+                    };
+                    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+                    let mut ctx = TurnCtx::test_stub();
+                    ctx.session_id = format!("steer-{case}");
+                    let store = crate::store::Store::open().unwrap();
+                    store
+                        .create_chat_session(&crate::store::StoredChatSession {
+                            id: ctx.session_id.clone(),
+                            project_id: "p".into(),
+                            harness: "opencode".into(),
+                            native_session_id: Some("native".into()),
+                            title: None,
+                            title_source: None,
+                            model: None,
+                            service_tier: None,
+                            permission_mode: None,
+                            plan_mode: false,
+                            plan_reset_pending: false,
+                            reasoning_level: None,
+                            archived: false,
+                            context_usage_json: None,
+                            bootstrap_context: None,
+                            goal: None,
+                            autonomy: None,
+                            active_leaf_id: None,
+                            parent_session_id: None,
+                            side_parent_session_id: None,
+                            side_parent_leaf_id: None,
+                            created_at: 1,
+                            updated_at: 1,
+                        })
+                        .unwrap();
+                    let (steer_tx, steering) = tokio::sync::mpsc::unbounded_channel();
+                    ctx.steering = Some(steering);
+                    let steer = SteerMessage::test_with_id(&steer_id, "use the smaller model");
+                    store
+                        .admit_chat_steer(&steer.to_stored_queued(&ctx.session_id))
+                        .unwrap();
+                    let session_id = ctx.session_id.clone();
+                    let event_stream = subscribe(&endpoint).await.unwrap();
+                    let previous = HashSet::new();
+
+                    let driver = async {
+                        listed.notified().await;
+                        send.send(
+                            json!({"type":"session.inbox.delivered","data":{"sessionID":"native","inboxID":"msg_prompt"}})
+                                .to_string(),
+                        )
+                        .unwrap();
+                        steer_tx.send(steer.clone()).unwrap();
+                        let inbox_id = posted.recv().await.unwrap();
+                        if case == "event" {
+                            send.send(
+                                json!({"type":"session.inbox.delivered","data":{"sessionID":"native","inboxID":inbox_id}})
+                                    .to_string(),
+                            )
+                            .unwrap();
+                        }
+                        *running.lock().unwrap() = false;
+                        send.send(
+                            json!({"type":"session.execution.succeeded","data":{"sessionID":"native"}})
+                                .to_string(),
+                        )
+                        .unwrap();
+                        inbox_id
+                    };
+                    let (result, inbox_id) = tokio::join!(
+                        drive_turn(
+                            &mut ctx,
+                            &endpoint,
+                            "native",
+                            "/api/session/native",
+                            "msg_prompt",
+                            Ok(()),
+                            &previous,
+                            event_stream,
+                        ),
+                        driver
+                    );
+                    result.unwrap();
+
+                    let read = ctx.assistant.parts.iter().any(|part| {
+                        part.kind == "steer" && part.text.as_deref() == Some("use the smaller model")
+                    });
+                    assert_eq!(read, delivered, "{case}: only a delivered steer is part of the turn");
+                    let withdrawn = cancelled.lock().unwrap().clone();
+                    let queued = !store
+                        .list_queued_chat_messages_for_session(&session_id)
+                        .unwrap()
+                        .is_empty();
+                    if case == "event" {
+                        assert!(
+                            withdrawn.is_empty(),
+                            "a steer read in the stream needs no settling"
+                        );
+                    } else if !delivered {
+                        assert_eq!(withdrawn, [inbox_id]);
+                        assert!(
+                            queued,
+                            "{case}: a steer the execution never read runs next from orx's queue"
+                        );
+                    }
+                    server.abort();
+                }
+            });
+            return;
+        }
+        let fixture = crate::local::git::TemporaryDirectory::new("orx-v2-steer").unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", TEST, "--nocapture"])
+            .env(CHILD, "1")
+            .env("ORX_DATA_DIR", fixture.path().join("data"))
+            .env("XDG_CONFIG_HOME", fixture.path().join("config"))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stopping_reports_the_steers_opencode_already_read() {
+        use axum::{
+            http::StatusCode,
+            routing::{get, post},
+            Json, Router,
+        };
+        use std::sync::{Arc, Mutex};
+        let read = format!("q_{}", uuid::Uuid::new_v4());
+        let waiting = format!("q_{}", uuid::Uuid::new_v4());
+        let cancelled = Arc::new(Mutex::new(Vec::<String>::new()));
+        let export = json!({"data":{"messages":[
+            {"id":"msg_prompt","type":"user"},
+            {"id": steer_inbox_id(&read), "type":"user"}
+        ]}});
+        let inbox = json!({"data":[{"id": steer_inbox_id(&waiting)}]});
+        let app = Router::new()
+            .route(
+                "/api/session/native/interrupt",
+                post(|| async { Json(json!({})) }),
+            )
+            .route(
+                "/api/session/native/inbox",
+                get(move || {
+                    let body = inbox.clone();
+                    async move { Json(body) }
+                }),
+            )
+            .route(
+                "/api/session/native/inbox/{id}",
+                axum::routing::delete({
+                    let cancelled = cancelled.clone();
+                    move |axum::extract::Path(id): axum::extract::Path<String>| {
+                        cancelled.lock().unwrap().push(id);
+                        // A failed cancel must not hide which steers were read.
+                        async { StatusCode::INTERNAL_SERVER_ERROR }
+                    }
+                }),
+            )
+            .route(
+                "/api/experimental/session/native/export",
+                get(move || {
+                    let body = export.clone();
+                    async move { Json(body) }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let root = crate::local::git::TemporaryDirectory::new("orx-opencode-stop").unwrap();
+        let ctx = TurnCtx::test_stub();
+        ctx.host
+            .opencode
+            .serve_for_test(&ctx.session_id, port, root.path())
+            .await;
+
+        let delivered = ctx
+            .host
+            .opencode
+            .interrupt(&ctx.session_id, "native", &[read.clone(), waiting.clone()])
+            .await
+            .unwrap();
+
+        assert_eq!(
+            delivered,
+            [read],
+            "only the steer OpenCode read is reported"
+        );
+        assert_eq!(*cancelled.lock().unwrap(), [steer_inbox_id(&waiting)]);
+        ctx.host.opencode.shutdown().await;
+        server.abort();
     }
 }
 

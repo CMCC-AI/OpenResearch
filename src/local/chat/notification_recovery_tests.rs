@@ -341,7 +341,8 @@ fn notification_recovery_stops_at_one_durable_turn_and_preserves_retries() {
         notification_test_sql(
             &store,
             "ALTER TABLE chat_run_wakeups DROP COLUMN monitoring_delivery_id;
-            DELETE FROM product_schema_migrations WHERE name='monitoring-delivery-v1';",
+            DELETE FROM product_schema_migrations WHERE name='monitoring-delivery-v1';
+            DELETE FROM store_metadata WHERE key='schema';",
         );
         drop(store);
         for _ in 0..2 {

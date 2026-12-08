@@ -243,6 +243,7 @@ fn upgrading_a_store_preserves_old_queue_and_adds_native_receipts() {
         .conn
         .execute_batch("DROP TABLE chat_steering_requests")
         .unwrap();
+    crate::store::tests::set_up_by_another_build(&root);
     drop(store);
     let store = Store::open_at(root.clone()).unwrap();
     assert!(

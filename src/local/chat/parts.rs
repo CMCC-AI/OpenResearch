@@ -653,9 +653,10 @@ pub fn upsert_preserving_children(parts: &mut Vec<WirePart>, mut part: WirePart)
             }
             if let (Some(incoming), Some(previous)) = (part.state.as_mut(), existing.state.as_ref())
             {
-                if let (Some(incoming_input), Some(previous_input)) =
-                    (incoming.input.as_mut(), previous.input.as_ref())
-                {
+                if let (Some(incoming_input), Some(previous_input)) = (
+                    incoming.input.as_mut().and_then(Value::as_object_mut),
+                    previous.input.as_ref(),
+                ) {
                     for key in [
                         "runTargetIds",
                         "runTargetIdsAuthoritative",
@@ -663,9 +664,9 @@ pub fn upsert_preserving_children(parts: &mut Vec<WirePart>, mut part: WirePart)
                         "experimentTargetIdsAuthoritative",
                         "targetIds",
                     ] {
-                        if incoming_input.get(key).is_none() {
+                        if !incoming_input.contains_key(key) {
                             if let Some(value) = previous_input.get(key) {
-                                incoming_input[key] = value.clone();
+                                incoming_input.insert(key.into(), value.clone());
                             }
                         }
                     }

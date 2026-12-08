@@ -19,7 +19,7 @@ pub(super) fn migrate(conn: &rusqlite::Connection) -> Result<()> {
     {
         return Ok(());
     }
-    let tx = conn.unchecked_transaction()?;
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     conn.execute_batch("CREATE TABLE IF NOT EXISTS research_archive_migrations(version INTEGER PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS research_archive_objects (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,

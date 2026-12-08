@@ -383,7 +383,10 @@ fn spawn_workspace(store: &Store, session: &StoredChatSession) -> String {
     let Ok(Some(project)) = store.get_local_project(&session.project_id) else {
         return String::new();
     };
-    let path = crate::local::git::existing_session_worktree_path(&project, &session.id);
+    let Ok(path) = crate::local::git::existing_session_worktree_path(store, &project, &session.id)
+    else {
+        return String::new();
+    };
     if !path.exists() {
         return String::new();
     }

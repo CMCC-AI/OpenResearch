@@ -303,7 +303,7 @@ impl Store {
         attempt_count: i64,
         next_retry_at: Option<i64>,
     ) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.begin_immediate()?;
         let changed = tx.execute(
             "UPDATE chat_turns SET state = ?2, delivery_state = ?3, attempt_count = ?4,
                  next_retry_at = ?5, updated_at = ?6
@@ -398,7 +398,7 @@ impl Store {
         recovered_by: &str,
         message: &StoredChatMessage,
     ) -> Result<bool> {
-        let transaction = self.conn.unchecked_transaction()?;
+        let transaction = self.begin_immediate()?;
         let changed = transaction.execute(
             "UPDATE chat_turns SET recovered_by_turn_id = ?2, recovery_action = NULL,
                  updated_at = ?3
@@ -413,7 +413,7 @@ impl Store {
     }
 
     pub fn reset_chat_turn_for_retry(&self, id: &str, started_at: i64) -> Result<bool> {
-        let transaction = self.conn.unchecked_transaction()?;
+        let transaction = self.begin_immediate()?;
         let changed = transaction.execute(
             "UPDATE chat_turns SET state = 'preparing', delivery_state = 'not_sent',
                  attempt_count = 0, next_retry_at = NULL, error_kind = NULL,
@@ -451,7 +451,7 @@ impl Store {
         plan_state: Option<(bool, bool)>,
         reasoning_level: Option<&str>,
     ) -> Result<()> {
-        let transaction = self.conn.unchecked_transaction()?;
+        let transaction = self.begin_immediate()?;
         let (plan_mode, plan_reset_pending) = plan_state
             .map(|(mode, reset)| (Some(mode), Some(reset)))
             .unwrap_or((None, None));
@@ -533,7 +533,7 @@ impl Store {
         held: &[String],
     ) -> Result<Vec<StoredChatTurn>> {
         let now = now_ms();
-        let transaction = self.conn.unchecked_transaction()?;
+        let transaction = self.begin_immediate()?;
         expire_turn_leases(&transaction, held)?;
         transaction.execute(
             "UPDATE chat_activity_spans SET ended_at=observed_at WHERE ended_at IS NULL AND NOT EXISTS(SELECT 1 FROM chat_turn_leases l WHERE l.chat_session_id=chat_activity_spans.session_id)", [],

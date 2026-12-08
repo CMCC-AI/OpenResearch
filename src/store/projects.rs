@@ -355,7 +355,9 @@ impl Store {
         ids: &[String],
         archived: bool,
     ) -> Result<Vec<String>> {
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let mut changed = Vec::new();
         for id in ids {
             let rows = tx.execute(

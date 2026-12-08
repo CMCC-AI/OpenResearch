@@ -123,15 +123,16 @@ pub fn migrate_legacy_project_worktrees(
     Ok(())
 }
 
-/// Side chats resolve to the worktree of the chat they branched from.
+/// Side chats resolve to the worktree of the chat they branched from. Takes the
+/// caller's store: a second connection opened inside its write transaction would
+/// wait out the busy timeout against it.
 pub fn existing_session_worktree_path(
+    store: &crate::store::Store,
     project: &crate::local::model::LocalProject,
     session_id: &str,
-) -> PathBuf {
-    let owner = crate::store::Store::open()
-        .and_then(|store| store.chat_worktree_owner(session_id))
-        .unwrap_or_else(|_| session_id.to_string());
-    owner_worktree_path(project, &owner)
+) -> Result<PathBuf> {
+    let owner = store.chat_worktree_owner(session_id)?;
+    Ok(owner_worktree_path(project, &owner))
 }
 
 fn owner_worktree_path(project: &crate::local::model::LocalProject, session_id: &str) -> PathBuf {
@@ -1292,6 +1293,7 @@ pub(crate) fn restore_local_repository(
 /// baseline branch itself would claim it and block every sibling; the agent
 /// checks out its own experiment branch from there.
 pub fn ensure_session_worktree(
+    store: &crate::store::Store,
     project: &crate::local::model::LocalProject,
     session_id: &str,
 ) -> Result<PathBuf> {
@@ -1299,7 +1301,7 @@ pub fn ensure_session_worktree(
     if !is_repository(repo_path) {
         return Err(anyhow!("{} is not a Git repository", repo_path.display()));
     }
-    let owner = crate::store::Store::open()?.chat_worktree_owner(session_id)?;
+    let owner = store.chat_worktree_owner(session_id)?;
     let dir = owner_worktree_path(project, &owner);
     let start_ref = super::demo::session_start_ref(
         repo_path,
@@ -1494,7 +1496,7 @@ fn lost_worktree_head(repo: &Path, dir: &Path) -> Option<String> {
 /// playbook contract. Best-effort: cleanup must never block the delete.
 pub fn remove_session_worktree(project: &crate::local::model::LocalProject, session_id: &str) {
     let repo_path = Path::new(&project.repo_path);
-    let dir = existing_session_worktree_path(project, session_id);
+    let dir = owner_worktree_path(project, session_id);
     let _ = std::fs::remove_dir_all(&dir);
     // Once the dir is gone, `worktree remove` drops only this registration (unlike prune).
     if is_repository(repo_path) {
@@ -2965,5 +2967,61 @@ mod tests {
         assert!(dir.join("figure.png").is_file());
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&hub);
+    }
+
+    #[test]
+    fn existing_session_worktree_path_uses_caller_store_while_write_lock_is_held() {
+        let dir = TemporaryDirectory::new("orx-worktree-lock").unwrap();
+        let store = crate::store::Store::open_at(dir.path().to_path_buf()).unwrap();
+        let project = crate::local::model::LocalProject {
+            id: "project_worktree_lock".into(),
+            name: "Test".into(),
+            slug: "worktree-lock".into(),
+            github_owner: String::new(),
+            github_repo: String::new(),
+            github_sync_enabled: false,
+            baseline_branch: "main".into(),
+            repo_path: dir.path().join("repo").to_string_lossy().into_owned(),
+            run_command: None,
+            paper_id: None,
+            created_at: 0,
+            updated_at: 0,
+        };
+        store.create_local_project(&project).unwrap();
+        let parent = crate::store::StoredChatSession {
+            id: "chat_parent".into(),
+            project_id: project.id.clone(),
+            harness: "opencode".into(),
+            model: None,
+            service_tier: None,
+            permission_mode: None,
+            plan_mode: false,
+            plan_reset_pending: false,
+            reasoning_level: None,
+            title: None,
+            title_source: None,
+            native_session_id: None,
+            bootstrap_context: None,
+            active_leaf_id: None,
+            parent_session_id: None,
+            side_parent_session_id: None,
+            side_parent_leaf_id: None,
+            goal: None,
+            autonomy: None,
+            archived: false,
+            context_usage_json: None,
+            created_at: 1,
+            updated_at: 1,
+        };
+        store.create_chat_session(&parent).unwrap();
+        let mut side = parent.clone();
+        side.id = "chat_side".into();
+        side.side_parent_session_id = Some(parent.id.clone());
+        store.create_chat_session(&side).unwrap();
+
+        let tx = store.begin_immediate().unwrap();
+        let path = existing_session_worktree_path(&store, &project, &side.id).unwrap();
+        drop(tx);
+        assert_eq!(path, session_worktree_path(&project.id, &parent.id));
     }
 }

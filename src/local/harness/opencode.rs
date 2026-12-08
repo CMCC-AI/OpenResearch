@@ -221,6 +221,10 @@ impl Harness for OpenCode {
         self.detect_at(true).await
     }
 
+    fn supports_steering(&self) -> bool {
+        true
+    }
+
     async fn run_turn(&self, ctx: &mut TurnCtx) -> TurnResult {
         let _usage = ctx.host.opencode.use_session(&ctx.session_id);
         run_turn(ctx)

@@ -1401,7 +1401,11 @@ pub(super) fn deep_literature_origin(
 
 fn deep_literature_client(base: &reqwest::Url) -> std::result::Result<reqwest::Client, ApiError> {
     let builder = if matches!(base.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")) {
-        crate::net::loopback_client()
+        if base.scheme() == "https" {
+            crate::net::remote_client().no_proxy()
+        } else {
+            crate::net::loopback_client()
+        }
     } else {
         crate::net::remote_client()
     };

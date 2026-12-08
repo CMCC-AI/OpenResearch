@@ -259,6 +259,12 @@ pub(in crate::store) use runs::CHAT_SPAWN_CLAIM_TTL_MS;
 /// Default wait for ordinary SQLite writer contention.
 pub(crate) const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 
+/// The schema this build sets up, recorded in `store_metadata` once a store has it.
+const SCHEMA: i64 = match i64::from_str_radix(env!("ORX_STORE_SCHEMA"), 10) {
+    Ok(schema) => schema,
+    Err(_) => panic!("ORX_STORE_SCHEMA is not an integer"),
+};
+
 pub struct Store {
     conn: Connection,
     data_dir_move_lock_path: PathBuf,
@@ -400,10 +406,33 @@ impl Store {
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "temp_store", "MEMORY")?;
         phase("connection");
+        // Schemas only grow, so a store this build already set up needs no write lock to open.
+        let has_metadata: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'store_metadata')",
+            [],
+            |row| row.get(0),
+        )?;
+        let set_up: bool = has_metadata
+            && conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM store_metadata WHERE key = 'schema' AND value = ?1)",
+                params![SCHEMA],
+                |row| row.get(0),
+            )?;
+        if set_up {
+            conn.busy_timeout(busy_timeout)?;
+            return Ok(Self {
+                conn,
+                data_dir_move_lock_path,
+            });
+        }
         let schema =
             rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
         schema.execute_batch(
-            "CREATE TABLE IF NOT EXISTS runs (
+            "CREATE TABLE IF NOT EXISTS store_metadata (
+                key TEXT PRIMARY KEY,
+                value INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS runs (
                 id           TEXT PRIMARY KEY,
                 experiment_id TEXT NOT NULL,
                 project_id   TEXT NOT NULL,
@@ -712,10 +741,6 @@ impl Store {
         )?;
         phase("columns");
         conn.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_chat_invocation_identities AFTER DELETE ON chat_sessions BEGIN DELETE FROM native_invocation_identities WHERE session_id = OLD.id; END;")?;
-        conn.execute(
-            "DELETE FROM native_invocation_identities WHERE session_id IS NULL AND created_at < ?1",
-            [now_ms() - 7 * 24 * 60 * 60 * 1000],
-        )?;
         // Legacy tool failures cannot identify the missing dependency, so require one fresh check.
         conn.execute(
             "DELETE FROM ssh_host_tests
@@ -729,7 +754,10 @@ impl Store {
         // marker would leave those transcripts unparented for good.
         let schema_version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if schema_version < 1 {
-            let tx = conn.unchecked_transaction()?;
+            let tx = rusqlite::Transaction::new_unchecked(
+                &conn,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
             tx.execute(
                 "UPDATE chat_messages AS m SET parent_id = (
                      SELECT p.id FROM chat_messages p
@@ -789,6 +817,11 @@ impl Store {
         discover_history::migrate(&conn)?;
         migrate_chat_spawns(&conn)?;
         phase("research-and-spawns");
+        conn.execute(
+            "INSERT INTO store_metadata (key, value) VALUES ('schema', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![SCHEMA],
+        )?;
         Ok(Self {
             conn,
             data_dir_move_lock_path,
@@ -797,8 +830,9 @@ impl Store {
 
     /// Short write transaction over this connection; rolls back when dropped
     /// without `commit()`. Keep network I/O out of the closure it guards.
+    /// Immediate so read-then-write callers wait on `busy_timeout` instead of failing on upgrade.
     pub fn begin(&self) -> Result<rusqlite::Transaction<'_>> {
-        Ok(self.conn.unchecked_transaction()?)
+        self.begin_immediate()
     }
 
     /// `begin` that takes the write lock up front, so a check made inside it

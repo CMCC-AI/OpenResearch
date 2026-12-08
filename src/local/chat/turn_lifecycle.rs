@@ -93,6 +93,7 @@ impl ChatHost {
                     delivery: DeliveryState::Rejected,
                 }),
             };
+            ctx.host.clear_opencode_steers(&ctx.session_id);
             drop(steer_route);
             if let Some(mut steering) = ctx.steering.take() {
                 steering.close();
@@ -643,7 +644,8 @@ impl ChatHost {
             let message_id = active.as_ref().map(|a| a.message_id.clone());
             let native_shutdown = async {
                 if mode == StopMode::Shutdown {
-                    return None;
+                    host.clear_opencode_steers(&session_id);
+                    return (None, Vec::new());
                 }
                 if let Some(active) = active.as_ref() {
                     let native_id = active
@@ -653,28 +655,40 @@ impl ChatHost {
                         .unwrap_or_else(|e| e.into_inner())
                         .clone();
                     if active.native.harness == "opencode" {
-                        let aborted = if let Some(nid) = native_id {
-                            matches!(
-                                tokio::time::timeout(
-                                    Duration::from_secs(3),
-                                    host.opencode.interrupt(&session_id, &nid)
-                                )
-                                .await,
-                                Ok(Ok(()))
+                        let steers = host.pending_opencode_steer_ids(&session_id);
+                        let (aborted, read_steers) = if let Some(nid) = native_id {
+                            match tokio::time::timeout(
+                                Duration::from_secs(5),
+                                host.opencode.interrupt(&session_id, &nid, &steers),
                             )
+                            .await
+                            {
+                                Ok(Ok(read)) => {
+                                    (true, host.take_opencode_steers_matching(&session_id, &read))
+                                }
+                                Ok(Err(error)) => {
+                                    eprintln!(
+                                        "orx up: stopping OpenCode in chat {session_id}: {error:#}"
+                                    );
+                                    (false, Vec::new())
+                                }
+                                Err(_) => (false, Vec::new()),
+                            }
                         } else {
-                            false
+                            (false, Vec::new())
                         };
+                        host.clear_opencode_steers(&session_id);
                         if !aborted {
                             host.opencode.kill_session(&session_id).await;
                         }
+                        return (None, read_steers);
                     } else if active.native.harness == "codex" {
-                        return host.codex.interrupt_session(&session_id).await;
+                        return (host.codex.interrupt_session(&session_id).await, Vec::new());
                     } else if active.native.harness == "claude-code" {
                         host.claude.kill_session(&session_id).await;
                     }
                 }
-                None
+                (None, Vec::new())
             };
             let persistence = async {
                 let _cleanup = host.cleanup_lock(&session_id).lock_owned().await;
@@ -691,7 +705,7 @@ impl ChatHost {
                 tokio::time::timeout(Duration::from_secs(10), native_shutdown),
                 persistence,
             );
-            let interrupted_items = native_result.ok().flatten();
+            let (interrupted_items, read_steers) = native_result.ok().unwrap_or((None, Vec::new()));
             if let Ok(Some(message)) = persisted {
                 host.emit("chat.message", message_json(&message, &session_id));
             }
@@ -731,6 +745,9 @@ impl ChatHost {
                 if let Some(message) = message {
                     host.emit("chat.message", message_json(&message, &session_id));
                 }
+                if !read_steers.is_empty() {
+                    host.record_read_steers(&session_id, &active.message_id, &read_steers);
+                }
                 match resolve_stopped_native_prompts_with_store(
                     host.clone(),
                     &session_id,
@@ -760,6 +777,59 @@ impl ChatHost {
         });
         let _ = settlement.await;
         Ok(true)
+    }
+
+    /// Adds steers the agent read just before a stop to the stopped turn's reply, where the
+    /// turn itself would have shown them.
+    pub(super) fn record_read_steers(
+        &self,
+        session_id: &str,
+        message_id: &str,
+        steers: &[SteerMessage],
+    ) {
+        let Ok(store) = Store::open() else {
+            return;
+        };
+        self.record_read_steers_with_store(session_id, message_id, steers, &store);
+    }
+
+    pub(super) fn record_read_steers_with_store(
+        &self,
+        session_id: &str,
+        message_id: &str,
+        steers: &[SteerMessage],
+        store: &Store,
+    ) {
+        let recorded = (|| -> Result<WireMessage> {
+            let _write = self.msg_write.lock().unwrap_or_else(|e| e.into_inner());
+            let stored = store
+                .get_chat_message(message_id)?
+                .ok_or_else(|| anyhow!("the stopped reply {message_id} is gone"))?;
+            let mut message = stored_to_wire(&stored);
+            message.parts.extend(steers.iter().map(|steer| {
+                let part_id = steer
+                    .client_turn_id()
+                    .map(|id| format!("steer-{id}"))
+                    .unwrap_or_else(|| format!("steer-{}", uuid::Uuid::new_v4()));
+                WirePart::steer(part_id, &steer.display)
+            }));
+            store.upsert_chat_message(&StoredChatMessage {
+                parts_json: serde_json::to_string(&message.parts)?,
+                ..stored
+            })?;
+            for steer in steers {
+                if let Some(client_id) = steer.client_turn_id() {
+                    store.mark_chat_steer_handoff(session_id, client_id, true)?;
+                }
+            }
+            Ok(message)
+        })();
+        match recorded {
+            Ok(message) => self.emit("chat.message", message_json(&message, session_id)),
+            Err(error) => eprintln!(
+                "orx up: could not show the steers read before chat {session_id} stopped: {error:#}"
+            ),
+        }
     }
 
     /// User-facing interrupt (the Stop button / Escape): abort like

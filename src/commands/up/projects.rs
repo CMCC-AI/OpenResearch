@@ -432,15 +432,15 @@ async fn create_independent_project_repository(
     let inspected = project.clone();
     let legacy = local::blocking::run(move || -> Result<Vec<String>> {
         let store = Store::open()?;
-        Ok(store
-            .list_chat_sessions_by_project(&inspected.id)?
-            .into_iter()
-            .map(|session| session.id)
-            .filter(|id| {
-                local::git::existing_session_worktree_path(&inspected, id)
-                    != local::git::session_worktree_path(&inspected.id, id)
-            })
-            .collect())
+        let mut legacy = Vec::new();
+        for session in store.list_chat_sessions_by_project(&inspected.id)? {
+            let worktree =
+                local::git::existing_session_worktree_path(&store, &inspected, &session.id)?;
+            if worktree != local::git::session_worktree_path(&inspected.id, &session.id) {
+                legacy.push(session.id);
+            }
+        }
+        Ok(legacy)
     })
     .await??;
     // The worker owns the affected slots until git has actually finished.

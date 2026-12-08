@@ -209,6 +209,7 @@ pub struct ChatHost {
     queue_cancellation_held: std::sync::Mutex<HashMap<String, usize>>,
     /// Sink for mid-turn steering text, present only while a capable harness is running.
     steering: std::sync::Mutex<HashMap<String, SteerSink>>,
+    opencode_steers: std::sync::Mutex<HashMap<String, Vec<SteerMessage>>>,
     queue_dispatch_in_flight: std::sync::Mutex<HashMap<String, String>>,
 }
 
@@ -608,7 +609,11 @@ impl TurnSettings {
             )
             && matches(
                 overrides.reasoning_level.as_deref(),
-                self.reasoning_level.as_deref(),
+                Some(
+                    self.reasoning_level
+                        .as_deref()
+                        .unwrap_or(crate::local::harness::REASONING_DEFAULT_ID),
+                ),
             )
             && overrides
                 .plan_mode
@@ -618,12 +623,64 @@ impl TurnSettings {
 
 /// A message handed to a turn already in flight: what the transcript shows,
 /// and the expanded text the harness receives.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct SteerMessage {
     pub display: String,
     pub text: String,
     // Original queue-compatible payload and identity, retained through fallback.
     submission: Option<Box<QueuedMessage>>,
+}
+
+impl SteerMessage {
+    pub(crate) fn id(&self) -> String {
+        self.submission
+            .as_ref()
+            .map(|queued| queued.id.clone())
+            .unwrap_or_else(|| format!("steer:{}", self.display))
+    }
+
+    pub(crate) fn client_turn_id(&self) -> Option<&str> {
+        self.submission
+            .as_ref()
+            .map(|queued| queued.client_turn_id.as_str())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_with_id(id: &str, text: &str) -> Self {
+        Self {
+            display: text.to_string(),
+            text: text.to_string(),
+            submission: Some(Box::new(QueuedMessage {
+                id: id.to_string(),
+                client_turn_id: format!("ct_{id}"),
+                request_hash: format!("hash_{id}"),
+                text: text.to_string(),
+                transcript_text: None,
+                overrides: TurnOverrides::default(),
+                images: Vec::new(),
+                annotations: Vec::new(),
+                dispatch_attempts: 0,
+                dispatch_error: None,
+                next_retry_at: None,
+            })),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn to_stored_queued(&self, session_id: &str) -> StoredQueuedChatMessage {
+        let queued = self
+            .submission
+            .as_ref()
+            .expect("test steer must carry submission");
+        StoredQueuedChatMessage {
+            id: queued.id.clone(),
+            session_id: session_id.to_string(),
+            client_turn_id: queued.client_turn_id.clone(),
+            request_hash: queued.request_hash.clone(),
+            payload_json: serde_json::to_string(queued).unwrap(),
+            created_at: 1,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -872,15 +929,38 @@ fn slash_skill_name(token: &str) -> Option<String> {
     Some(name.to_ascii_lowercase())
 }
 
-async fn prepare_project_slash_worktree(project: &LocalProject, text: &str, session_id: &str) {
-    let (project, text, session_id) = (project.clone(), text.to_string(), session_id.to_string());
+async fn prepare_project_slash_worktree(
+    project: &LocalProject,
+    text: &str,
+    session_id: &str,
+    worktree: &std::path::Path,
+) {
+    let has_project_skill = text
+        .split_whitespace()
+        .filter_map(slash_skill_name)
+        .any(|name| {
+            matches!(
+                crate::local::user_skills::parse_selection(&name),
+                Some((_, crate::local::user_skills::SkillSelection::Project))
+            )
+        });
+    if !has_project_skill || worktree.exists() {
+        return;
+    }
+    let (project, session_id) = (project.clone(), session_id.to_string());
     let _ = crate::local::blocking::run(move || {
-        prepare_project_slash_worktree_sync(&project, &text, &session_id);
+        let store = Store::open()?;
+        crate::local::git::ensure_session_worktree(&store, &project, &session_id)
     })
     .await;
 }
 
-fn prepare_project_slash_worktree_sync(project: &LocalProject, text: &str, session_id: &str) {
+fn prepare_project_slash_worktree_sync(
+    store: &Store,
+    project: &LocalProject,
+    text: &str,
+    session_id: &str,
+) {
     let has_project_skill = text
         .split_whitespace()
         .filter_map(slash_skill_name)
@@ -891,18 +971,19 @@ fn prepare_project_slash_worktree_sync(project: &LocalProject, text: &str, sessi
             )
         });
     if !has_project_skill
-        || crate::local::git::existing_session_worktree_path(project, session_id).exists()
+        || crate::local::git::existing_session_worktree_path(store, project, session_id)
+            .is_ok_and(|path| path.exists())
     {
         return;
     }
-    let _ = crate::local::git::ensure_session_worktree(project, session_id);
+    let _ = crate::local::git::ensure_session_worktree(store, project, session_id);
 }
 
 fn selected_slash_skills(
     project: &LocalProject,
     text: &str,
     harness: Option<&str>,
-    session_id: Option<&str>,
+    worktree: Option<&std::path::Path>,
 ) -> (Vec<SelectedSlashSkill>, bool) {
     let has_request = text
         .split_whitespace()
@@ -935,9 +1016,7 @@ fn selected_slash_skills(
         } else if let Some(instructions) = crate::local::user_skills::instructions(
             &name,
             harness,
-            session_id
-                .map(|id| crate::local::git::existing_session_worktree_path(project, id))
-                .as_deref(),
+            worktree,
             Some(std::path::Path::new(&project.repo_path)),
         ) {
             seen.insert(name);
@@ -965,9 +1044,9 @@ fn expand_slash_skills(
     project: &LocalProject,
     text: &str,
     harness: Option<&str>,
-    session_id: Option<&str>,
+    worktree: Option<&std::path::Path>,
 ) -> String {
-    let (selected, has_request) = selected_slash_skills(project, text, harness, session_id);
+    let (selected, has_request) = selected_slash_skills(project, text, harness, worktree);
     if selected.is_empty() {
         return text.to_string();
     }
@@ -1043,8 +1122,71 @@ impl ChatHost {
             queue_dispatch_cancelled: std::sync::Mutex::new(HashSet::new()),
             queue_cancellation_held: std::sync::Mutex::new(HashMap::new()),
             steering: std::sync::Mutex::new(HashMap::new()),
+            opencode_steers: std::sync::Mutex::new(HashMap::new()),
             queue_dispatch_in_flight: std::sync::Mutex::new(HashMap::new()),
         }
+    }
+
+    pub(crate) fn track_opencode_steer(&self, session_id: &str, steer: SteerMessage) {
+        self.opencode_steers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(session_id.to_string())
+            .or_default()
+            .push(steer);
+    }
+
+    pub(crate) fn take_opencode_steer(
+        &self,
+        session_id: &str,
+        steer_id: &str,
+    ) -> Option<SteerMessage> {
+        let mut map = self
+            .opencode_steers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let list = map.get_mut(session_id)?;
+        let pos = list.iter().position(|steer| steer.id() == steer_id)?;
+        let steer = list.remove(pos);
+        if list.is_empty() {
+            map.remove(session_id);
+        }
+        Some(steer)
+    }
+
+    pub(crate) fn pending_opencode_steer_ids(&self, session_id: &str) -> Vec<String> {
+        self.opencode_steers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(session_id)
+            .into_iter()
+            .flatten()
+            .map(SteerMessage::id)
+            .collect()
+    }
+
+    pub(crate) fn take_opencode_steers_matching(
+        &self,
+        session_id: &str,
+        ids: &[String],
+    ) -> Vec<SteerMessage> {
+        let mut map = self
+            .opencode_steers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let Some(list) = map.remove(session_id) else {
+            return Vec::new();
+        };
+        list.into_iter()
+            .filter(|steer| ids.iter().any(|id| id == &steer.id()))
+            .collect()
+    }
+
+    pub(crate) fn clear_opencode_steers(&self, session_id: &str) {
+        self.opencode_steers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(session_id);
     }
 
     /// Record the port `orx up` bound (once, at startup) so plan-mode turns can
