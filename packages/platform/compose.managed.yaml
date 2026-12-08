@@ -19,6 +19,7 @@ services:
       MANAGED_CAPACITY: ${MANAGED_CAPACITY:-4}
       ORX_DEEP_LITERATURE_URL: http://host.docker.internal:3000
       ORX_DEEP_LITERATURE_WEB_URL: http://localhost:3000
+      SEMANTIC_SCHOLAR_API_KEY: ${SEMANTIC_SCHOLAR_API_KEY:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     depends_on:

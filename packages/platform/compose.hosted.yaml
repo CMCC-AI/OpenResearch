@@ -45,6 +45,7 @@ services:
       MANAGED_OPENCODE_LIVE_CONFIG_DIR: ${MANAGED_OPENCODE_CONFIG_DIRECTORY:-/srv/openresearch/config}
       ORX_DEEP_LITERATURE_URL: ${DEEPLIT_ORIGIN:?Set HTTPS Deep Literature origin}
       ORX_DEEP_LITERATURE_WEB_URL: ${DEEPLIT_ORIGIN}
+      SEMANTIC_SCHOLAR_API_KEY: ${SEMANTIC_SCHOLAR_API_KEY:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     depends_on:

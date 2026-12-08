@@ -107,6 +107,12 @@ test("managed configuration isolates storage, limits resources and keeps credent
   assert.equal(parseInt(archive.toString("ascii", 100, 107), 8), 0o600);
   assert.equal(parseInt(archive.toString("ascii", 108, 115), 8), 1000);
   assert.equal(archive.toString("ascii", 512, 556), "x".repeat(43) + "\n");
+  assert(!first.Env.some((e) => e.startsWith("SEMANTIC_SCHOLAR_API_KEY=")));
+  const withS2 = runtimeConfig(workspace, {
+    ...env,
+    SEMANTIC_SCHOLAR_API_KEY: "s2k-test-key",
+  });
+  assert(withS2.Env.includes("SEMANTIC_SCHOLAR_API_KEY=s2k-test-key"));
 });
 test("recovery of queued running container stops it before rotating credential", async () => {
   const calls = [];

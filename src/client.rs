@@ -2701,6 +2701,23 @@ fn semanticscholar_discovery_url(
     Ok(url)
 }
 
+/// Minimum interval between Semantic Scholar API requests to stay below the 1 req/s limit.
+const S2_MIN_INTERVAL: std::time::Duration = std::time::Duration::from_millis(1100);
+
+async fn semanticscholar_throttle() {
+    static LAST_REQUEST: std::sync::OnceLock<tokio::sync::Mutex<Option<tokio::time::Instant>>> =
+        std::sync::OnceLock::new();
+    let lock = LAST_REQUEST.get_or_init(|| tokio::sync::Mutex::new(None));
+    let mut guard = lock.lock().await;
+    if let Some(last) = *guard {
+        let elapsed = last.elapsed();
+        if elapsed < S2_MIN_INTERVAL {
+            tokio::time::sleep(S2_MIN_INTERVAL - elapsed).await;
+        }
+    }
+    *guard = Some(tokio::time::Instant::now());
+}
+
 fn semanticscholar_request(url: &str) -> reqwest::RequestBuilder {
     let request = http()
         .get(url)
@@ -2847,6 +2864,7 @@ pub async fn discover_semanticscholar(
 ) -> Result<Vec<LitHit>> {
     let base = crate::config::semanticscholar_api_url();
     let url = semanticscholar_discovery_url(&base, query, options)?;
+    semanticscholar_throttle().await;
     let res = public_get(
         || semanticscholar_request(url.as_str()),
         "Semantic Scholar",
@@ -2925,6 +2943,7 @@ pub async fn fetch_semanticscholar_paper(id: &str) -> Result<Option<SemanticScho
     let mut url = reqwest::Url::parse(&format!("{base}/paper/{}", urlencoding::encode(&selector)))?;
     url.query_pairs_mut()
         .append_pair("fields", S2_DETAIL_FIELDS);
+    semanticscholar_throttle().await;
     let res = public_get(
         || semanticscholar_request(url.as_str()),
         "Semantic Scholar",
