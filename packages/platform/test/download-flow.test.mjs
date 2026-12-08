@@ -11,6 +11,14 @@ const filePath = "/api/projects/project/files/file?path=paper%2Ffont.otf";
 test("artifact responses allow 128 MiB while ordinary JSON keeps its 64 MiB cap", () => {
   assert.equal(responseBodyLimit("GET", filePath), 128 * 1024 * 1024);
   assert.equal(responseBodyLimit("HEAD", filePath), 128 * 1024 * 1024);
+  assert.equal(
+    responseBodyLimit("GET", "/api/materials/pkg/SRC-0001/download"),
+    128 * 1024 * 1024,
+  );
+  assert.equal(
+    responseBodyLimit("GET", "/api/materials/pkg/SRC-0001/preview"),
+    128 * 1024 * 1024,
+  );
   for (const [method, path] of [
     ["POST", filePath],
     ["GET", "/api/projects/project/files"],

@@ -6,7 +6,7 @@ export type MaterialKind = "pdf" | "image" | "markdown" | "text" | "unsupported"
 export type MaterialNode = { kind: "folder"; path: string; name: string; children: MaterialNode[] }
   | { kind: "file"; path: string; name: string; file: MaterialFile };
 export const MATERIAL_TEXT_LIMIT = 1024 * 1024;
-export const MATERIAL_FILE_LIMIT = 32 * 1024 * 1024;
+export const MATERIAL_FILE_LIMIT = 100 * 1024 * 1024;
 export function materialKind(file: MaterialFile): MaterialKind {
   if (file.format === "pdf" || file.format === "image") return file.format;
   if (file.format !== "text") return "unsupported";

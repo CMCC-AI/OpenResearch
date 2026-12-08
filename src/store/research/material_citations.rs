@@ -71,7 +71,7 @@ impl Store {
         if entry.sha256 != citation.sha256
             || entry.path != citation.path
             || entry.format != citation.format
-            || entry.size > crate::local::materials::MAX_FILE as u64
+            || entry.size > crate::local::materials::max_file_bytes() as u64
         {
             return Err(anyhow!("材料登记信息与读取回执不一致"));
         }

@@ -17,6 +17,28 @@ pub(super) async fn limit_upload(mut request: axum::extract::Request, next: Next
     next.run(request).await
 }
 
+/// Bound concurrent chunk buffers (<= 8 MiB each) inside small executor containers.
+pub(super) async fn limit_chunk_upload(
+    mut request: axum::extract::Request,
+    next: Next,
+) -> Response {
+    static LIMIT: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> = std::sync::OnceLock::new();
+    let limit = LIMIT.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(2)));
+    let Ok(permit) = limit.clone().try_acquire_owned() else {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({"error":"分片上传并发繁忙，请稍后重试"})),
+        )
+            .into_response();
+    };
+    request.extensions_mut().insert(Arc::new(permit));
+    next.run(request).await
+}
+
+pub(super) async fn limits() -> Json<serde_json::Value> {
+    Json(json!(material::limits()))
+}
+
 fn project(id: &str) -> std::result::Result<(), ApiError> {
     Store::open()?
         .get_local_project(id)?
@@ -54,6 +76,92 @@ pub(super) async fn upload(
     })
     .await
 }
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct InitUploadReq {
+    path: String,
+    size: u64,
+    chunk_size: Option<usize>,
+}
+
+pub(super) async fn init_upload(
+    State(state): State<AppState>,
+    Path((project_id, id)): Path<(String, String)>,
+    Json(req): Json<InitUploadReq>,
+) -> ApiResult {
+    blocking_api(move || {
+        reject_if_stopping(&state)?;
+        reject_if_moving(&state)?;
+        project(&project_id)?;
+        let session = material::init_upload(&id, &project_id, &req.path, req.size, req.chunk_size)
+            .map_err(bad_request)?;
+        Ok(Json(json!(session)))
+    })
+    .await
+}
+
+pub(super) async fn upload_chunk(
+    State(state): State<AppState>,
+    Path((project_id, id, upload_id, index)): Path<(String, String, String, usize)>,
+    axum::Extension(permit): axum::Extension<Arc<tokio::sync::OwnedSemaphorePermit>>,
+    body: axum::body::Bytes,
+) -> ApiResult {
+    blocking_api(move || {
+        let _permit = permit;
+        reject_if_stopping(&state)?;
+        reject_if_moving(&state)?;
+        project(&project_id)?;
+        let ack = material::upload_chunk(&id, &project_id, &upload_id, index, &body)
+            .map_err(bad_request)?;
+        Ok(Json(json!(ack)))
+    })
+    .await
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct CompleteUploadReq {
+    sha256: Option<String>,
+}
+
+pub(super) async fn complete_upload(
+    State(state): State<AppState>,
+    Path((project_id, id, upload_id)): Path<(String, String, String)>,
+    axum::Extension(permit): axum::Extension<Arc<tokio::sync::OwnedSemaphorePermit>>,
+    body: axum::body::Bytes,
+) -> ApiResult {
+    blocking_api(move || {
+        let _permit = permit;
+        reject_if_stopping(&state)?;
+        reject_if_moving(&state)?;
+        project(&project_id)?;
+        let req: CompleteUploadReq = if body.is_empty() {
+            CompleteUploadReq::default()
+        } else {
+            serde_json::from_slice(&body).map_err(bad_request)?
+        };
+        let package =
+            material::complete_upload(&id, &project_id, &upload_id, req.sha256.as_deref())
+                .map_err(bad_request)?;
+        Ok(Json(json!(package)))
+    })
+    .await
+}
+
+pub(super) async fn abort_upload(
+    State(state): State<AppState>,
+    Path((project_id, id, upload_id)): Path<(String, String, String)>,
+) -> ApiResult {
+    blocking_api(move || {
+        reject_if_stopping(&state)?;
+        reject_if_moving(&state)?;
+        project(&project_id)?;
+        material::abort_upload(&id, &project_id, &upload_id).map_err(bad_request)?;
+        Ok(Json(json!({"ok": true})))
+    })
+    .await
+}
+
 pub(super) async fn finalize(
     State(state): State<AppState>,
     Path((project_id, id)): Path<(String, String)>,
@@ -176,22 +284,22 @@ pub(super) async fn coverage(
 pub(super) async fn download(
     Path((id, source)): Path<(String, String)>,
 ) -> std::result::Result<Response, ApiError> {
-    let path = blocking_task(move || -> std::result::Result<_, ApiError> {
+    let (file, size) = blocking_task(move || -> std::result::Result<_, ApiError> {
         let package = material::inspect(&id).map_err(bad_request)?;
         project(&package.project_id)?;
-        material::original(&id, &package.project_id, &source).map_err(bad_request)
+        material::open_original(&id, &package.project_id, &source).map_err(bad_request)
     })
     .await??;
-    let bytes = tokio::fs::read(path).await.map_err(bad_request)?;
-    Ok((
-        [
-            (header::CONTENT_TYPE, "application/octet-stream"),
-            (header::CONTENT_DISPOSITION, "attachment"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        ],
-        bytes,
-    )
-        .into_response())
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::CONTENT_TYPE,
+        "application/octet-stream".parse().unwrap(),
+    );
+    headers.insert(header::CONTENT_DISPOSITION, "attachment".parse().unwrap());
+    headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
+    headers.insert(header::CONTENT_LENGTH, size.into());
+    let stream = tokio_util::io::ReaderStream::new(tokio::fs::File::from_std(file));
+    Ok((headers, axum::body::Body::from_stream(stream)).into_response())
 }
 
 pub(super) async fn preview(
@@ -200,23 +308,26 @@ pub(super) async fn preview(
     let preview = blocking_task(move || -> std::result::Result<_, ApiError> {
         let package = material::inspect(&id).map_err(bad_request)?;
         project(&package.project_id)?;
-        material::preview(&id, &package.project_id, &source).map_err(bad_request)
+        material::open_preview(&id, &package.project_id, &source).map_err(bad_request)
     })
     .await??;
-    Ok((
-        [
-            (header::CONTENT_TYPE, preview.content_type),
-            (header::CONTENT_DISPOSITION, "inline"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            (header::CACHE_CONTROL, "no-store"),
-            (
-                header::CONTENT_SECURITY_POLICY,
-                "sandbox; default-src 'none'; frame-ancestors 'none'",
-            ),
-        ],
-        preview.bytes,
-    )
-        .into_response())
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::CONTENT_TYPE,
+        preview.content_type.parse().map_err(bad_request)?,
+    );
+    headers.insert(header::CONTENT_DISPOSITION, "inline".parse().unwrap());
+    headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
+    headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        "sandbox; default-src 'none'; frame-ancestors 'none'"
+            .parse()
+            .unwrap(),
+    );
+    headers.insert(header::CONTENT_LENGTH, preview.size.into());
+    let stream = tokio_util::io::ReaderStream::new(tokio::fs::File::from_std(preview.file));
+    Ok((headers, axum::body::Body::from_stream(stream)).into_response())
 }
 
 fn citation_permits() -> &'static Arc<tokio::sync::Semaphore> {
@@ -313,15 +424,38 @@ mod tests {
                     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
                     let address = listener.local_addr().unwrap();
                     let app = axum::Router::new()
+                        .route("/api/materials/limits", get(limits))
+                        .route("/api/materials/{id}/{source}/download", get(download))
                         .route("/api/materials/{id}/{source}/preview", get(preview));
                     let server = tokio::spawn(async move {
                         axum::serve(listener, app).await.unwrap();
                     });
+                    let client = crate::net::loopback_client().build().unwrap();
+                    let limits_json: serde_json::Value = client
+                        .get(format!("http://{address}/api/materials/limits"))
+                        .send()
+                        .await
+                        .unwrap()
+                        .json()
+                        .await
+                        .unwrap();
+                    assert_eq!(limits_json["maxFileBytes"], 100 * 1024 * 1024);
+                    assert_eq!(limits_json["maxArchiveBytes"], 512 * 1024 * 1024);
+                    assert_eq!(limits_json["chunkBytes"], 4 * 1024 * 1024);
+                    let dl = client
+                        .get(format!(
+                            "http://{address}/api/materials/{}/{}/download",
+                            package.id, file.id
+                        ))
+                        .send()
+                        .await
+                        .unwrap();
+                    assert!(dl.status().is_success());
+                    assert_eq!(dl.text().await.unwrap(), "<script>unsafe()</script>");
                     let url = format!(
                         "http://{address}/api/materials/{}/{}/preview",
                         package.id, file.id
                     );
-                    let client = crate::net::loopback_client().build().unwrap();
                     let response = client.get(&url).send().await.unwrap();
                     assert!(response.status().is_success());
                     assert_eq!(

@@ -10,16 +10,16 @@
 
 ## 已实施的数据链路
 
-1. 首页与聊天页将文件保留在草稿中，不把 Markdown／JSON／源码拼进用户问题。支持文件选择、目录选择；聊天框支持递归目录拖入。ZIP 由服务端展开。
-2. 发送前创建项目材料集合，通过独立 PUT 原始字节上传，再 finalize。聊天消息只携带 `materialId`。原 `images` 请求字段兼容旧客户端和历史图片／PDF。
+1. 首页与聊天页将文件保留在草稿中，不把 Markdown／JSON／源码拼进用户问题。支持文件选择、目录选择；聊天框支持递归目录拖入。ZIP 由服务端从磁盘流式展开。
+2. 发送前创建项目材料集合，默认通过分片接口（`POST .../uploads` → 按 4 MiB 分片 `PUT .../chunks/:index` → `POST .../complete`）流式落盘并支持断点重试，再 finalize；保留旧版整包 `PUT .../files` 作为兼容通道（客户端遇旧服务端 404 且文件 ≤ 32 MiB 时自动降级）。聊天消息只携带 `materialId`。原 `images` 请求字段兼容旧客户端和历史图片／PDF。
 3. 数据保存在 `data_dir/materials/<uuid>/`，包括 manifest.json、originals/、derived/。相对路径保留；每项记录 SRC 编号、SHA-256、格式和读取状态。finalize 后 API 拒绝写入；重新导入得到新快照。
 4. 当前对话仅从活动消息分支获取材料引用。失败重试、排队、重新采样保留引用；废弃消息分支不合并到材料上下文。专家派发将父会话当时的材料上下文写入 bootstrap_context，不复制作者对话给审稿人。
 5. agent 获得简短材料索引及统一 `orx materials` 命令，通过固定 ID 获取原件和读取结果。独立 worktree 共用本机材料存储，不复制大文件到 Git。
-6. 消息中的材料卡片支持展开文件清单，显示读取限制并下载原件。
+6. 消息中的材料卡片支持展开文件清单，显示读取限制并流式预览／下载原件。
 
-单文件／上传 ZIP 上限 32 MiB；解压后的单文件同样受限。单集合最多 2,000 个文件、512 MiB。ZIP 不递归展开嵌套压缩包。路径穿越、符号链接、大小写重名及文件／目录冲突拒绝导入。`.git`、`node_modules`、`__pycache__` 和系统元数据忽略。当前不上传空目录。
+默认单文件上限 **100 MiB**，单个 ZIP 压缩包上限 **512 MiB**（解压后的单文件仍受单文件上限约束），单集合最多 **2,000 个文件、512 MiB**。支持通过执行端环境变量 `ORX_MATERIAL_MAX_FILE_BYTES`、`ORX_MATERIAL_MAX_ARCHIVE_BYTES`、`ORX_MATERIAL_MAX_TOTAL_BYTES`、`ORX_MATERIAL_MAX_FILES` 覆盖，前端通过 `GET /api/materials/limits` 动态读取当前配置。ZIP 不递归展开嵌套压缩包。路径穿越、符号链接、大小写重名及文件／目录冲突拒绝导入。`.git`、`node_modules`、`__pycache__` 和系统元数据忽略。当前不上传空目录。
 
-部署时须同时更新平台网关和所有工作空间 runner／connector。平台仅对 `PUT /api/projects/:project/materials/:package/files` 放行 32 MiB；普通请求仍为 8 MiB。runner 的接收帧须容纳 32 MiB 原文经过 base64 编码后的 JSON（约 43 MiB），发送缓冲也保留相应有界空间。只更新 Rust 工作台、前端或 Nginx 的 `client_max_body_size` 不足以修复旧隧道的 8 MiB 限制；旧 runner 的 12 MiB 帧上限同样会中断上传。现有容器须应用新 runner 代码，新执行器镜像也须同步，保留 HOME 数据卷和认证配置。
+由于新版上传默认走 4 MiB 分片，每个请求与 runner 隧道帧始终保持在普通 8 MiB 通道之内，后续再调整业务上限无需同步放大网关／runner 帧限制；网关对材料原件 `preview` 与 `download` 统一放行 128 MiB 流式响应。旧整包 `PUT /api/projects/:project/materials/:package/files` 仍要求网关与 runner 兼容 32 MiB。
 
 排查上传的 HTTP 413 时，先检查具体失败文件、平台网关和 runner 的版本，以及外层代理限制。当前文件夹按文件逐个发送，不应将整个文件夹总大小作为单次请求上限。上传失败时消息未发送、研究尚未开始；修复后可在保留材料草稿的会话重试，无需删除项目或对话。
 

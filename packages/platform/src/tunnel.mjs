@@ -22,7 +22,7 @@ export function requestBodyLimit(method, path) {
 export function responseBodyLimit(method, path) {
   const pathname = new URL(path, "http://localhost").pathname;
   return ["GET", "HEAD"].includes(method) &&
-    /^\/api\/(?:projects\/[^/]+\/(?:files\/file|file\/raw)|files\/abs\/raw|chat\/attachments\/[^/]+|materials\/[^/]+\/[^/]+\/download|research\/studies\/[^/]+\/package)$/.test(
+    /^\/api\/(?:projects\/[^/]+\/(?:files\/file|file\/raw)|files\/abs\/raw|chat\/attachments\/[^/]+|materials\/[^/]+\/[^/]+\/(?:download|preview)|research\/studies\/[^/]+\/package)$/.test(
       pathname,
     )
     ? 128 * 1024 * 1024

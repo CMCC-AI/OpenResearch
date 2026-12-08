@@ -11,14 +11,87 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
     fs,
-    io::Read,
+    io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
 };
 
-pub const MAX_FILE: usize = 32 * 1024 * 1024;
+pub const MAX_FILE: usize = 100 * 1024 * 1024;
+pub const MAX_ARCHIVE: u64 = 512 * 1024 * 1024;
 pub const MAX_TOTAL: u64 = 512 * 1024 * 1024;
 pub const MAX_FILES: usize = 2000;
+pub const DEFAULT_CHUNK_SIZE: usize = 4 * 1024 * 1024;
+pub const MAX_CHUNK: usize = 8 * 1024 * 1024;
 pub const MAX_PREVIEW_TEXT: usize = 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Limits {
+    pub max_file_bytes: usize,
+    pub max_archive_bytes: u64,
+    pub max_total_bytes: u64,
+    pub max_files: usize,
+    pub chunk_bytes: usize,
+    pub max_chunk_bytes: usize,
+    pub max_preview_text_bytes: usize,
+    pub max_preview_file_bytes: usize,
+}
+
+pub fn max_file_bytes() -> usize {
+    std::env::var("ORX_MATERIAL_MAX_FILE_BYTES")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|&v| v >= 1024 * 1024)
+        .unwrap_or(MAX_FILE)
+}
+
+pub fn max_total_bytes() -> u64 {
+    let min_total = max_file_bytes() as u64;
+    std::env::var("ORX_MATERIAL_MAX_TOTAL_BYTES")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&v| v >= min_total)
+        .unwrap_or_else(|| MAX_TOTAL.max(min_total))
+}
+
+pub fn max_archive_bytes() -> u64 {
+    let min_archive = max_file_bytes() as u64;
+    std::env::var("ORX_MATERIAL_MAX_ARCHIVE_BYTES")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&v| v >= min_archive)
+        .unwrap_or_else(|| MAX_ARCHIVE.max(min_archive))
+}
+
+pub fn max_files() -> usize {
+    std::env::var("ORX_MATERIAL_MAX_FILES")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|&v| v >= 1)
+        .unwrap_or(MAX_FILES)
+}
+
+pub fn limits() -> Limits {
+    let max_file = max_file_bytes();
+    Limits {
+        max_file_bytes: max_file,
+        max_archive_bytes: max_archive_bytes(),
+        max_total_bytes: max_total_bytes(),
+        max_files: max_files(),
+        chunk_bytes: DEFAULT_CHUNK_SIZE,
+        max_chunk_bytes: MAX_CHUNK,
+        max_preview_text_bytes: MAX_PREVIEW_TEXT,
+        max_preview_file_bytes: max_file,
+    }
+}
+
+pub(crate) fn format_mib(bytes: u64) -> String {
+    const MIB: u64 = 1024 * 1024;
+    if bytes.is_multiple_of(MIB) {
+        format!("{} MiB", bytes / MIB)
+    } else {
+        format!("{:.1} MiB", bytes as f64 / MIB as f64)
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -152,8 +225,8 @@ fn ignored(path: &str) -> bool {
         )
     })
 }
-fn format(path: &str, bytes: &[u8]) -> String {
-    if bytes.starts_with(b"%PDF-") {
+fn detect_format(path: &str, is_pdf: bool, valid_text: bool) -> String {
+    if is_pdf {
         return "pdf".into();
     }
     let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
@@ -166,11 +239,75 @@ fn format(path: &str, bytes: &[u8]) -> String {
     ) {
         return "image".into();
     }
-    if !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok() {
+    if valid_text {
         return "text".into();
     }
     "binary".into()
 }
+
+fn inspect_staged_file(path: &str, staged: &Path) -> Result<(u64, String, String)> {
+    let mut file = fs::File::open(staged)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    let mut head = [0u8; 5];
+    let mut head_len = 0usize;
+    let mut size = 0u64;
+    let mut has_nul = false;
+    let mut valid_utf8 = true;
+    let mut carry = [0u8; 4];
+    let mut carry_len = 0usize;
+
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        let chunk = &buffer[..read];
+        size += read as u64;
+        hasher.update(chunk);
+        if head_len < head.len() {
+            let take = (head.len() - head_len).min(chunk.len());
+            head[head_len..head_len + take].copy_from_slice(&chunk[..take]);
+            head_len += take;
+        }
+        if !has_nul && chunk.contains(&0) {
+            has_nul = true;
+        }
+        if valid_utf8 && !has_nul {
+            let mut combined;
+            let slice = if carry_len == 0 {
+                chunk
+            } else {
+                combined = Vec::with_capacity(carry_len + chunk.len());
+                combined.extend_from_slice(&carry[..carry_len]);
+                combined.extend_from_slice(chunk);
+                &combined
+            };
+            match std::str::from_utf8(slice) {
+                Ok(_) => carry_len = 0,
+                Err(error) => match error.error_len() {
+                    Some(_) => {
+                        valid_utf8 = false;
+                        carry_len = 0;
+                    }
+                    None => {
+                        let tail = &slice[error.valid_up_to()..];
+                        carry_len = tail.len();
+                        carry[..carry_len].copy_from_slice(tail);
+                    }
+                },
+            }
+        }
+    }
+    if carry_len != 0 {
+        valid_utf8 = false;
+    }
+    let is_pdf = head_len == head.len() && &head == b"%PDF-";
+    let sha256 = format!("{:x}", hasher.finalize());
+    let file_format = detect_format(path, is_pdf, !has_nul && valid_utf8);
+    Ok((size, sha256, file_format))
+}
+
 /// A per-request staging directory. Failed validation never publishes a manifest.
 struct UploadStage {
     path: PathBuf,
@@ -186,17 +323,21 @@ impl UploadStage {
         })
     }
     fn file(&self, index: usize, mut reader: impl Read) -> Result<PathBuf> {
+        let max_file = max_file_bytes() as u64;
         let path = self.path.join(index.to_string());
         let mut output = fs::File::create(&path)?;
         let available = self.remaining.get();
         let size = std::io::copy(
-            &mut (&mut reader).take(available.min(MAX_FILE as u64)),
+            &mut (&mut reader).take(available.min(max_file)),
             &mut output,
         )?;
         self.remaining.set(available - size);
         // Probe overflow in memory; never write even one byte past the budget.
         if reader.read(&mut [0u8; 1])? != 0 {
-            return Err(anyhow!("材料文件超过 32 MiB 或材料存储空间不足"));
+            return Err(anyhow!(
+                "材料文件超过 {} 或材料存储空间不足",
+                format_mib(max_file)
+            ));
         }
         Ok(path)
     }
@@ -247,63 +388,156 @@ fn recover_uploads(dir: &Path, package: &Package) -> Result<()> {
     Ok(())
 }
 
-fn upload_at(root: &Path, id: &str, project: &str, path: &str, bytes: &[u8]) -> Result<Package> {
-    if bytes.len() > MAX_FILE {
-        return Err(anyhow!("单文件不能超过 32 MiB"));
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadSession {
+    pub upload_id: String,
+    pub path: String,
+    pub size: u64,
+    pub chunk_size: usize,
+    pub total_chunks: usize,
+    pub received: Vec<usize>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChunkAck {
+    pub upload_id: String,
+    pub index: usize,
+    pub received_count: usize,
+    pub total_chunks: usize,
+}
+
+enum UploadSource<'a> {
+    Bytes(&'a [u8]),
+    File(&'a Path),
+}
+
+fn chunk_dir(dir: &Path, upload_id: &str) -> Result<PathBuf> {
+    if !valid_id(upload_id) {
+        return Err(anyhow!("invalid upload id"));
     }
-    let mut capacity = storage::lock(root)?;
-    let _capacity = capacity.write()?;
-    let dir = dir_at(root, id)?;
-    let mut lock = fd_lock::RwLock::new(
-        fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(dir.join("lock"))?,
-    );
-    let _guard = lock.write()?;
-    let mut package = read_at(root, id, project)?;
-    if package.ready {
-        return Err(anyhow!("material snapshot is already finalized"));
+    Ok(dir.join(format!(".chunk-{upload_id}")))
+}
+
+fn write_upload_meta(session_dir: &Path, session: &UploadSession) -> Result<()> {
+    let bytes = serde_json::to_vec(session)?;
+    let temp = session_dir.join("meta.tmp");
+    let result = (|| {
+        fs::write(&temp, bytes)?;
+        fs::rename(&temp, session_dir.join("meta.json"))?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temp);
     }
-    recover_uploads(&dir, &package)?;
-    fs::create_dir_all(dir.join("originals"))?;
-    fs::create_dir_all(dir.join("derived"))?;
-    let remaining = storage::remaining(root)?;
-    let stage = UploadStage::new(&dir, remaining)?;
-    // Stream archive entries to disk; never retain the expanded archive in RAM.
-    let mut items = Vec::new();
-    if path.to_ascii_lowercase().ends_with(".zip") {
-        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
-        if archive.len() > MAX_FILES {
-            return Err(anyhow!("ZIP 条目不能超过 2000 个"));
+    result
+}
+
+fn cleanup_chunk_sessions(dir: &Path) -> Result<()> {
+    for item in fs::read_dir(dir)? {
+        let item = item?;
+        let name = item.file_name().to_string_lossy().into_owned();
+        let Some(id) = name.strip_prefix(".chunk-") else {
+            continue;
+        };
+        if valid_id(id) && item.file_type()?.is_dir() {
+            fs::remove_dir_all(item.path())?;
         }
-        let mut total = 0u64;
-        for i in 0..archive.len() {
-            let file = archive.by_index(i)?;
-            let name = file.name()?.trim_end_matches('/').to_string();
-            if !safe_path(&name) || file.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000) {
-                return Err(anyhow!("ZIP 包含不安全路径或符号链接"));
-            }
-            if file.is_dir() || ignored(&name) {
-                continue;
-            }
-            if file.size() > MAX_FILE as u64 {
-                return Err(anyhow!("ZIP 中的文件超过 32 MiB"));
-            }
-            let staged = stage.file(i, file)?;
-            total += fs::metadata(&staged)?.len();
-            if total > MAX_TOTAL {
-                return Err(anyhow!("ZIP 解压大小超过限制"));
-            }
-            items.push((name, staged));
+    }
+    Ok(())
+}
+
+fn extract_zip_entries<R: Read + Seek>(
+    archive: &mut zip::ZipArchive<R>,
+    stage: &UploadStage,
+    max_file: usize,
+    max_total: u64,
+    max_files: usize,
+) -> Result<Vec<(String, PathBuf)>> {
+    if archive.len() > max_files {
+        return Err(anyhow!("ZIP 条目不能超过 {max_files} 个"));
+    }
+    let mut items = Vec::new();
+    let mut total = 0u64;
+    for i in 0..archive.len() {
+        let file = archive.by_index(i)?;
+        let name = file.name()?.trim_end_matches('/').to_string();
+        if !safe_path(&name) || file.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000) {
+            return Err(anyhow!("ZIP 包含不安全路径或符号链接"));
+        }
+        if file.is_dir() || ignored(&name) {
+            continue;
+        }
+        if file.size() > max_file as u64 {
+            return Err(anyhow!("ZIP 中的文件超过 {}", format_mib(max_file as u64)));
+        }
+        let staged = stage.file(i, file)?;
+        total += fs::metadata(&staged)?.len();
+        if total > max_total {
+            return Err(anyhow!("ZIP 解压大小超过限制"));
+        }
+        items.push((name, staged));
+    }
+    Ok(items)
+}
+
+fn commit_source_locked(
+    root: &Path,
+    dir: &Path,
+    package: &mut Package,
+    path: &str,
+    source: UploadSource<'_>,
+) -> Result<()> {
+    let max_file = max_file_bytes();
+    let max_archive = max_archive_bytes();
+    let max_total = max_total_bytes();
+    let max_files = max_files();
+    let is_zip = path.to_ascii_lowercase().ends_with(".zip");
+    let source_len = match source {
+        UploadSource::Bytes(bytes) => bytes.len() as u64,
+        UploadSource::File(file_path) => fs::metadata(file_path)?.len(),
+    };
+    if is_zip {
+        if source_len > max_archive {
+            return Err(anyhow!("压缩包不能超过 {}", format_mib(max_archive)));
         }
     } else {
+        if source_len > max_file as u64 {
+            return Err(anyhow!("单文件不能超过 {}", format_mib(max_file as u64)));
+        }
         if !safe_path(path) {
             return Err(anyhow!("invalid relative material path"));
         }
-        if !ignored(path) {
-            items.push((path.into(), stage.file(0, bytes)?));
-        }
+    }
+    let remaining = storage::remaining(root)?;
+    let stage = UploadStage::new(dir, remaining)?;
+    // Stream archive entries to disk; never retain the expanded archive in RAM.
+    let mut items = Vec::new();
+    if is_zip {
+        items = match source {
+            UploadSource::Bytes(bytes) => {
+                let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
+                extract_zip_entries(&mut archive, &stage, max_file, max_total, max_files)?
+            }
+            UploadSource::File(file_path) => {
+                let mut archive = zip::ZipArchive::new(fs::File::open(file_path)?)?;
+                extract_zip_entries(&mut archive, &stage, max_file, max_total, max_files)?
+            }
+        };
+    } else if !ignored(path) {
+        let staged = match source {
+            UploadSource::Bytes(bytes) => stage.file(0, bytes)?,
+            UploadSource::File(file_path) => {
+                let target = stage.path.join("0");
+                if fs::rename(file_path, &target).is_err() {
+                    stage.file(0, fs::File::open(file_path)?)?
+                } else {
+                    target
+                }
+            }
+        };
+        items.push((path.into(), staged));
     }
     let mut names: BTreeSet<String> = package
         .files
@@ -313,9 +547,7 @@ fn upload_at(root: &Path, id: &str, project: &str, path: &str, bytes: &[u8]) -> 
     let mut added = Vec::new();
     let mut total: u64 = package.files.iter().map(|f| f.size).sum();
     for (path, staged) in items {
-        // At most one bounded file is inspected at a time (32 MiB, not 512 MiB).
-        let bytes = fs::read(&staged)?;
-        let sha256 = format!("{:x}", Sha256::digest(&bytes));
+        let (size, sha256, file_format) = inspect_staged_file(&path, &staged)?;
         if package
             .files
             .iter()
@@ -333,15 +565,18 @@ fn upload_at(root: &Path, id: &str, project: &str, path: &str, bytes: &[u8]) -> 
         }) {
             return Err(anyhow!("材料文件与目录重名：{path}"));
         }
-        total += bytes.len() as u64;
-        if total > MAX_TOTAL || package.files.len() + added.len() >= MAX_FILES {
-            return Err(anyhow!("材料集合最多 2000 个文件、512 MiB"));
+        total += size;
+        if total > max_total || package.files.len() + added.len() >= max_files {
+            return Err(anyhow!(
+                "材料集合最多 {max_files} 个文件、{}",
+                format_mib(max_total)
+            ));
         }
         let entry = Entry {
             id: format!("SRC-{:04}", package.files.len() + added.len() + 1),
-            format: format(&path, &bytes),
+            format: file_format,
             path,
-            size: bytes.len() as u64,
+            size,
             sha256,
             status: "stored".into(),
             note: None,
@@ -375,22 +610,340 @@ fn upload_at(root: &Path, id: &str, project: &str, path: &str, bytes: &[u8]) -> 
             fs::rename(staged, dest)?;
             package.files.push(entry);
         }
-        write_manifest(&dir, &package)
+        write_manifest(dir, package)
     })();
     if let Err(error) = publish {
         // Restore the committed view before Drop removes the recovery journal.
         // If recovery itself fails, leave the journal for the next request.
-        if let Err(recovery) = recover_uploads(&dir, &committed) {
+        if let Err(recovery) = recover_uploads(dir, &committed) {
             std::mem::forget(stage);
             return Err(anyhow!("{error}; material recovery failed: {recovery}"));
         }
         return Err(error);
     }
+    Ok(())
+}
+
+fn upload_at(root: &Path, id: &str, project: &str, path: &str, bytes: &[u8]) -> Result<Package> {
+    let mut capacity = storage::lock(root)?;
+    let _capacity = capacity.write()?;
+    let dir = dir_at(root, id)?;
+    let mut lock = fd_lock::RwLock::new(
+        fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(dir.join("lock"))?,
+    );
+    let _guard = lock.write()?;
+    let mut package = read_at(root, id, project)?;
+    if package.ready {
+        return Err(anyhow!("material snapshot is already finalized"));
+    }
+    recover_uploads(&dir, &package)?;
+    fs::create_dir_all(dir.join("originals"))?;
+    fs::create_dir_all(dir.join("derived"))?;
+    commit_source_locked(root, &dir, &mut package, path, UploadSource::Bytes(bytes))?;
     Ok(package)
 }
 
 pub fn upload(id: &str, project: &str, path: &str, bytes: &[u8]) -> Result<Package> {
     upload_at(&root(), id, project, path, bytes)
+}
+
+fn init_upload_at(
+    root: &Path,
+    id: &str,
+    project: &str,
+    path: &str,
+    size: u64,
+    chunk_size: Option<usize>,
+) -> Result<UploadSession> {
+    let max_file = max_file_bytes();
+    let max_archive = max_archive_bytes();
+    let is_zip = path.to_ascii_lowercase().ends_with(".zip");
+    if is_zip {
+        if size > max_archive {
+            return Err(anyhow!("压缩包不能超过 {}", format_mib(max_archive)));
+        }
+    } else {
+        if size > max_file as u64 {
+            return Err(anyhow!("单文件不能超过 {}", format_mib(max_file as u64)));
+        }
+        if !safe_path(path) {
+            return Err(anyhow!("invalid relative material path"));
+        }
+    }
+    let chunk_size = chunk_size.unwrap_or(DEFAULT_CHUNK_SIZE);
+    if chunk_size == 0 || chunk_size > MAX_CHUNK {
+        return Err(anyhow!(
+            "分片大小必须在 1 字节到 {} 之间",
+            format_mib(MAX_CHUNK as u64)
+        ));
+    }
+    let mut capacity = storage::lock(root)?;
+    let _capacity = capacity.write()?;
+    let dir = dir_at(root, id)?;
+    let mut lock = fd_lock::RwLock::new(
+        fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(dir.join("lock"))?,
+    );
+    let _guard = lock.write()?;
+    let package = read_at(root, id, project)?;
+    if package.ready {
+        return Err(anyhow!("material snapshot is already finalized"));
+    }
+    recover_uploads(&dir, &package)?;
+    let open_sessions = fs::read_dir(&dir)?
+        .filter_map(std::result::Result::ok)
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with(".chunk-"))
+        })
+        .count();
+    if open_sessions >= 16 {
+        return Err(anyhow!("未完成的分片上传会话过多，请先完成或取消旧上传"));
+    }
+    let remaining = storage::remaining(root)?;
+    if size > remaining {
+        return Err(anyhow!("材料存储空间不足，请先清理未完成上传"));
+    }
+    let total_chunks = if size == 0 {
+        0
+    } else {
+        usize::try_from(size.div_ceil(chunk_size as u64))
+            .map_err(|_| anyhow!("文件分片数量超出限制"))?
+    };
+    let upload_id = uuid::Uuid::new_v4().to_string();
+    let session = UploadSession {
+        upload_id: upload_id.clone(),
+        path: path.into(),
+        size,
+        chunk_size,
+        total_chunks,
+        received: Vec::new(),
+    };
+    let session_dir = chunk_dir(&dir, &upload_id)?;
+    fs::create_dir(&session_dir)?;
+    let result = (|| -> Result<()> {
+        fs::write(session_dir.join("data.part"), [])?;
+        write_upload_meta(&session_dir, &session)?;
+        Ok(())
+    })();
+    if let Err(error) = result {
+        let _ = fs::remove_dir_all(&session_dir);
+        return Err(error);
+    }
+    Ok(session)
+}
+
+pub fn init_upload(
+    id: &str,
+    project: &str,
+    path: &str,
+    size: u64,
+    chunk_size: Option<usize>,
+) -> Result<UploadSession> {
+    init_upload_at(&root(), id, project, path, size, chunk_size)
+}
+
+fn upload_chunk_at(
+    root: &Path,
+    id: &str,
+    project: &str,
+    upload_id: &str,
+    index: usize,
+    bytes: &[u8],
+) -> Result<ChunkAck> {
+    if bytes.len() > MAX_CHUNK {
+        return Err(anyhow!("单分片不能超过 {}", format_mib(MAX_CHUNK as u64)));
+    }
+    let mut capacity = storage::lock(root)?;
+    let _capacity = capacity.write()?;
+    let dir = dir_at(root, id)?;
+    let mut lock = fd_lock::RwLock::new(
+        fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(dir.join("lock"))?,
+    );
+    let _guard = lock.write()?;
+    let package = read_at(root, id, project)?;
+    if package.ready {
+        return Err(anyhow!("material snapshot is already finalized"));
+    }
+    let session_dir = chunk_dir(&dir, upload_id)?;
+    let meta_path = session_dir.join("meta.json");
+    if !meta_path.exists() {
+        return Err(anyhow!("分片上传会话不存在或已过期"));
+    }
+    let mut session: UploadSession = serde_json::from_slice(&fs::read(&meta_path)?)?;
+    if index >= session.total_chunks {
+        return Err(anyhow!("分片序号超出范围"));
+    }
+    let offset = (index as u64) * (session.chunk_size as u64);
+    let expected_len = if index + 1 == session.total_chunks {
+        session.size - offset
+    } else {
+        session.chunk_size as u64
+    };
+    if bytes.len() as u64 != expected_len {
+        return Err(anyhow!(
+            "分片大小不匹配（期望 {} 字节，实际 {} 字节）",
+            expected_len,
+            bytes.len()
+        ));
+    }
+    let part_path = session_dir.join("data.part");
+    let current_len = fs::metadata(&part_path)?.len();
+    let end_offset = offset + bytes.len() as u64;
+    let growth = end_offset.saturating_sub(current_len);
+    if growth > 0 {
+        storage::admit(root, growth)?;
+    }
+    let mut file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&part_path)?;
+    file.seek(SeekFrom::Start(offset))?;
+    file.write_all(bytes)?;
+    file.flush()?;
+    if !session.received.contains(&index) {
+        session.received.push(index);
+        session.received.sort_unstable();
+        write_upload_meta(&session_dir, &session)?;
+    }
+    Ok(ChunkAck {
+        upload_id: session.upload_id,
+        index,
+        received_count: session.received.len(),
+        total_chunks: session.total_chunks,
+    })
+}
+
+pub fn upload_chunk(
+    id: &str,
+    project: &str,
+    upload_id: &str,
+    index: usize,
+    bytes: &[u8],
+) -> Result<ChunkAck> {
+    upload_chunk_at(&root(), id, project, upload_id, index, bytes)
+}
+
+fn stream_sha256(path: &Path) -> Result<(u64, String)> {
+    let mut file = fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    let mut size = 0u64;
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        size += read as u64;
+        hasher.update(&buffer[..read]);
+    }
+    Ok((size, format!("{:x}", hasher.finalize())))
+}
+
+fn complete_upload_at(
+    root: &Path,
+    id: &str,
+    project: &str,
+    upload_id: &str,
+    expected_sha256: Option<&str>,
+) -> Result<Package> {
+    let mut capacity = storage::lock(root)?;
+    let _capacity = capacity.write()?;
+    let dir = dir_at(root, id)?;
+    let mut lock = fd_lock::RwLock::new(
+        fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(dir.join("lock"))?,
+    );
+    let _guard = lock.write()?;
+    let mut package = read_at(root, id, project)?;
+    if package.ready {
+        return Err(anyhow!("material snapshot is already finalized"));
+    }
+    recover_uploads(&dir, &package)?;
+    let session_dir = chunk_dir(&dir, upload_id)?;
+    let meta_path = session_dir.join("meta.json");
+    if !meta_path.exists() {
+        return Err(anyhow!("分片上传会话不存在或已过期"));
+    }
+    let session: UploadSession = serde_json::from_slice(&fs::read(&meta_path)?)?;
+    if session.received.len() != session.total_chunks {
+        return Err(anyhow!(
+            "分片尚未全部上传完成（{}/{}）",
+            session.received.len(),
+            session.total_chunks
+        ));
+    }
+    let part_path = session_dir.join("data.part");
+    let actual_len = fs::metadata(&part_path)?.len();
+    if actual_len != session.size {
+        let _ = fs::remove_dir_all(&session_dir);
+        return Err(anyhow!(
+            "上传文件长度不一致（期望 {}，实际 {}）",
+            session.size,
+            actual_len
+        ));
+    }
+    if let Some(expected) = expected_sha256 {
+        let (_, actual_sha256) = stream_sha256(&part_path)?;
+        if !actual_sha256.eq_ignore_ascii_case(expected.trim()) {
+            let _ = fs::remove_dir_all(&session_dir);
+            return Err(anyhow!("上传文件校验和不一致，请重新上传"));
+        }
+    }
+    fs::create_dir_all(dir.join("originals"))?;
+    fs::create_dir_all(dir.join("derived"))?;
+    let result = commit_source_locked(
+        root,
+        &dir,
+        &mut package,
+        &session.path,
+        UploadSource::File(&part_path),
+    );
+    let _ = fs::remove_dir_all(&session_dir);
+    result?;
+    Ok(package)
+}
+
+pub fn complete_upload(
+    id: &str,
+    project: &str,
+    upload_id: &str,
+    expected_sha256: Option<&str>,
+) -> Result<Package> {
+    complete_upload_at(&root(), id, project, upload_id, expected_sha256)
+}
+
+fn abort_upload_at(root: &Path, id: &str, project: &str, upload_id: &str) -> Result<()> {
+    let dir = dir_at(root, id)?;
+    let mut lock = fd_lock::RwLock::new(
+        fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(dir.join("lock"))?,
+    );
+    let _guard = lock.write()?;
+    let _ = read_at(root, id, project)?;
+    let session_dir = chunk_dir(&dir, upload_id)?;
+    if session_dir.exists() {
+        fs::remove_dir_all(&session_dir)?;
+    }
+    Ok(())
+}
+
+pub fn abort_upload(id: &str, project: &str, upload_id: &str) -> Result<()> {
+    abort_upload_at(&root(), id, project, upload_id)
 }
 
 fn cell_text(value: &serde_json::Value) -> String {
@@ -447,6 +1000,7 @@ fn finalize_at(root: &Path, id: &str, project: &str) -> Result<Package> {
         return Ok(package);
     }
     recover_uploads(&dir, &package)?;
+    cleanup_chunk_sessions(&dir)?;
     if package.files.is_empty() {
         return Err(anyhow!("没有可导入的材料"));
     }
@@ -513,12 +1067,26 @@ pub fn original(id: &str, project: &str, source: &str) -> Result<PathBuf> {
     verified_original(&package_dir(id)?, entry)
 }
 
-fn verified_original(dir: &Path, entry: &Entry) -> Result<PathBuf> {
-    Ok(verified_original_bytes(dir, entry)?.0)
+pub fn open_original(id: &str, project: &str, source: &str) -> Result<(fs::File, u64)> {
+    let p = get(id, project)?;
+    if !p.ready {
+        return Err(anyhow!("material upload is incomplete"));
+    }
+    let entry = p
+        .files
+        .iter()
+        .find(|f| f.id == source)
+        .ok_or_else(|| anyhow!("unknown source"))?;
+    let (_, file) = verified_original_file(&package_dir(id)?, entry)?;
+    Ok((file, entry.size))
 }
 
-fn verified_original_bytes(dir: &Path, entry: &Entry) -> Result<(PathBuf, Vec<u8>)> {
-    if entry.size > MAX_FILE as u64 {
+fn verified_original(dir: &Path, entry: &Entry) -> Result<PathBuf> {
+    Ok(verified_original_file(dir, entry)?.0)
+}
+
+fn verified_original_file(dir: &Path, entry: &Entry) -> Result<(PathBuf, fs::File)> {
+    if entry.size > max_file_bytes() as u64 {
         return Err(anyhow!("材料大小超出单文件限制"));
     }
     let base = crate::paths::canonicalize(dir.join("originals"))?;
@@ -526,23 +1094,57 @@ fn verified_original_bytes(dir: &Path, entry: &Entry) -> Result<(PathBuf, Vec<u8
     if !file.starts_with(base) {
         return Err(anyhow!("material path escapes snapshot"));
     }
-    let mut bytes = Vec::new();
-    fs::File::open(&file)?
-        .take(entry.size + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 != entry.size || format!("{:x}", Sha256::digest(&bytes)) != entry.sha256 {
+    let mut opened = fs::File::open(&file)?;
+    let mut limited = (&mut opened).take(entry.size + 1);
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    let mut total = 0u64;
+    loop {
+        let read = limited.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        total += read as u64;
+        hasher.update(&buffer[..read]);
+    }
+    if total != entry.size || format!("{:x}", hasher.finalize()) != entry.sha256 {
         return Err(anyhow!("原件已变化，必须重新导入；不能继续使用旧版本引用"));
     }
+    opened.seek(SeekFrom::Start(0))?;
+    Ok((file, opened))
+}
+
+fn verified_original_bytes(dir: &Path, entry: &Entry) -> Result<(PathBuf, Vec<u8>)> {
+    let (file, mut opened) = verified_original_file(dir, entry)?;
+    let mut bytes = Vec::with_capacity(usize::try_from(entry.size).unwrap_or(0));
+    opened.read_to_end(&mut bytes)?;
     Ok((file, bytes))
 }
 
 #[derive(Debug)]
-pub struct Preview {
-    pub bytes: Vec<u8>,
+pub struct PreviewFile {
+    pub file: fs::File,
     pub content_type: &'static str,
+    pub size: u64,
 }
 
-fn preview_at(root: &Path, id: &str, project: &str, source: &str) -> Result<Preview> {
+fn preview_content_type(entry: &Entry) -> Result<&'static str> {
+    match entry.format.as_str() {
+        "pdf" => Ok("application/pdf"),
+        "image" => Ok(crate::local::files::content_type_for_path(&entry.path)),
+        "text" if entry.size <= MAX_PREVIEW_TEXT as u64 => Ok("text/plain; charset=utf-8"),
+        "text" => Err(anyhow!(
+            "文本超过 1 MiB，请下载原件阅读；分段预览将在后续支持"
+        )),
+        _ => Err(anyhow!("此格式暂不支持预览，请下载原件")),
+    }
+}
+
+pub fn open_preview(id: &str, project: &str, source: &str) -> Result<PreviewFile> {
+    open_preview_at(&root(), id, project, source)
+}
+
+fn open_preview_at(root: &Path, id: &str, project: &str, source: &str) -> Result<PreviewFile> {
     let package = read_at(root, id, project)?;
     if !package.ready {
         return Err(anyhow!("材料尚未完成导入"));
@@ -552,27 +1154,32 @@ fn preview_at(root: &Path, id: &str, project: &str, source: &str) -> Result<Prev
         .iter()
         .find(|file| file.id == source)
         .ok_or_else(|| anyhow!("材料来源不存在"))?;
-    let content_type = match entry.format.as_str() {
-        "pdf" => "application/pdf",
-        "image" => crate::local::files::content_type_for_path(&entry.path),
-        "text" if entry.size <= MAX_PREVIEW_TEXT as u64 => "text/plain; charset=utf-8",
-        "text" => {
-            return Err(anyhow!(
-                "文本超过 1 MiB，请下载原件阅读；分段预览将在后续支持"
-            ))
-        }
-        _ => return Err(anyhow!("此格式暂不支持预览，请下载原件")),
-    };
-    // Return the exact bytes checked here, never reopen the path after hashing.
-    let (_, bytes) = verified_original_bytes(&dir_at(root, id)?, entry)?;
-    Ok(Preview {
-        bytes,
+    let content_type = preview_content_type(entry)?;
+    // Stream the exact fd checked here, never reopening the path after hashing.
+    let (_, file) = verified_original_file(&dir_at(root, id)?, entry)?;
+    Ok(PreviewFile {
+        file,
         content_type,
+        size: entry.size,
     })
 }
 
-pub fn preview(id: &str, project: &str, source: &str) -> Result<Preview> {
-    preview_at(&root(), id, project, source)
+#[cfg(test)]
+#[derive(Debug)]
+pub struct Preview {
+    pub bytes: Vec<u8>,
+    pub content_type: &'static str,
+}
+
+#[cfg(test)]
+fn preview_at(root: &Path, id: &str, project: &str, source: &str) -> Result<Preview> {
+    let mut preview = open_preview_at(root, id, project, source)?;
+    let mut bytes = Vec::with_capacity(usize::try_from(preview.size).unwrap_or(0));
+    preview.file.read_to_end(&mut bytes)?;
+    Ok(Preview {
+        bytes,
+        content_type: preview.content_type,
+    })
 }
 
 struct PreparedRead {
@@ -1349,6 +1956,147 @@ mod tests {
         assert!(upload_at(&root, &p.id, "p", "a.zip", &archive("../escape")).is_err());
         let p = upload_at(&root, &p.id, "p", "a.zip", &archive("folder/paper.tex")).unwrap();
         assert_eq!(p.files[0].path, "folder/paper.tex");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn chunked_upload_supports_resumable_files_and_streaming_zip_extraction() {
+        let root = temp();
+        let package = create_at(&root, "p").unwrap();
+
+        // Multi-byte UTF-8 character crossing the 64 KiB read boundary.
+        let mut payload = vec![b'a'; 64 * 1024 - 1];
+        payload.extend_from_slice("界".as_bytes());
+        payload.extend_from_slice(&vec![b'b'; 5000]);
+        let payload_hash = format!("{:x}", Sha256::digest(&payload));
+
+        let session = init_upload_at(
+            &root,
+            &package.id,
+            "p",
+            "docs/boundary.txt",
+            payload.len() as u64,
+            Some(16 * 1024),
+        )
+        .unwrap();
+        assert_eq!(session.total_chunks, 5);
+        // Upload out of order to verify offset seeking and sparse admission.
+        for index in [4usize, 0, 2, 1, 3] {
+            let start = index * session.chunk_size;
+            let end = (start + session.chunk_size).min(payload.len());
+            upload_chunk_at(
+                &root,
+                &package.id,
+                "p",
+                &session.upload_id,
+                index,
+                &payload[start..end],
+            )
+            .unwrap();
+        }
+        let updated = complete_upload_at(
+            &root,
+            &package.id,
+            "p",
+            &session.upload_id,
+            Some(&payload_hash),
+        )
+        .unwrap();
+        assert_eq!(updated.files.len(), 1);
+        assert_eq!(updated.files[0].path, "docs/boundary.txt");
+        assert_eq!(updated.files[0].format, "text");
+        assert_eq!(updated.files[0].sha256, payload_hash);
+
+        // Chunked ZIP extraction directly from disk.
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        zip.start_file("batch/notes.md", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"# hello").unwrap();
+        zip.start_file("batch/figure.png", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"\x89PNG\0").unwrap();
+        let zip_bytes = zip.finish().unwrap().into_inner();
+        let zip_session = init_upload_at(
+            &root,
+            &package.id,
+            "p",
+            "batch.zip",
+            zip_bytes.len() as u64,
+            Some(64),
+        )
+        .unwrap();
+        for index in 0..zip_session.total_chunks {
+            let start = index * zip_session.chunk_size;
+            let end = (start + zip_session.chunk_size).min(zip_bytes.len());
+            upload_chunk_at(
+                &root,
+                &package.id,
+                "p",
+                &zip_session.upload_id,
+                index,
+                &zip_bytes[start..end],
+            )
+            .unwrap();
+        }
+        let with_zip =
+            complete_upload_at(&root, &package.id, "p", &zip_session.upload_id, None).unwrap();
+        assert_eq!(with_zip.files.len(), 3);
+
+        // Abandoned chunk session is cleaned up upon finalize.
+        let abandoned =
+            init_upload_at(&root, &package.id, "p", "abandoned.txt", 10, Some(5)).unwrap();
+        upload_chunk_at(&root, &package.id, "p", &abandoned.upload_id, 0, b"12345").unwrap();
+        let sealed = finalize_at(&root, &package.id, "p").unwrap();
+        assert!(sealed.ready);
+        let dir = dir_at(&root, &package.id).unwrap();
+        assert!(!dir.join(format!(".chunk-{}", abandoned.upload_id)).exists());
+
+        let mut preview = open_preview_at(&root, &package.id, "p", &sealed.files[0].id).unwrap();
+        let mut read_back = Vec::new();
+        preview.file.read_to_end(&mut read_back).unwrap();
+        assert_eq!(read_back, payload);
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn limits_decouple_archive_from_single_file_and_reject_oversized_non_zip() {
+        let current = limits();
+        assert_eq!(current.max_file_bytes, MAX_FILE);
+        assert_eq!(current.max_archive_bytes, MAX_ARCHIVE);
+        assert_eq!(current.max_total_bytes, MAX_TOTAL);
+        assert_eq!(current.chunk_bytes, DEFAULT_CHUNK_SIZE);
+
+        let root = temp();
+        let package = create_at(&root, "p").unwrap();
+        assert!(init_upload_at(
+            &root,
+            &package.id,
+            "p",
+            "huge.pdf",
+            (MAX_FILE + 1) as u64,
+            None,
+        )
+        .is_err());
+        let ok_zip = init_upload_at(
+            &root,
+            &package.id,
+            "p",
+            "batch.zip",
+            (MAX_FILE + 1) as u64,
+            None,
+        )
+        .unwrap();
+        abort_upload_at(&root, &package.id, "p", &ok_zip.upload_id).unwrap();
+        assert!(init_upload_at(
+            &root,
+            &package.id,
+            "p",
+            "too-big.zip",
+            MAX_ARCHIVE + 1,
+            None,
+        )
+        .is_err());
         fs::remove_dir_all(root).unwrap();
     }
 }

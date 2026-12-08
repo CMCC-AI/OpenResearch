@@ -357,7 +357,7 @@ impl Store {
                     || entry.path != citation.path
                     || entry.format != citation.format
                     || entry.sha256 != citation.sha256
-                    || entry.size > crate::local::materials::MAX_FILE as u64
+                    || entry.size > crate::local::materials::max_file_bytes() as u64
                     || !safe_relative(&entry.path)
                 {
                     return Err(anyhow!("引用材料登记信息已变化"));

@@ -1141,9 +1141,27 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
             get(materials::manifest),
         )
         .route(
+            "/api/projects/{project}/materials/{id}/uploads",
+            post(materials::init_upload),
+        )
+        .route(
+            "/api/projects/{project}/materials/{id}/uploads/{upload_id}",
+            axum::routing::delete(materials::abort_upload),
+        )
+        .route(
+            "/api/projects/{project}/materials/{id}/uploads/{upload_id}/chunks/{index}",
+            axum::routing::put(materials::upload_chunk)
+                .layer(DefaultBodyLimit::max(local::materials::MAX_CHUNK))
+                .layer(middleware::from_fn(materials::limit_chunk_upload)),
+        )
+        .route(
+            "/api/projects/{project}/materials/{id}/uploads/{upload_id}/complete",
+            post(materials::complete_upload).layer(middleware::from_fn(materials::limit_upload)),
+        )
+        .route(
             "/api/projects/{project}/materials/{id}/files",
             axum::routing::put(materials::upload)
-                .layer(DefaultBodyLimit::max(local::materials::MAX_FILE))
+                .layer(DefaultBodyLimit::max(local::materials::max_file_bytes()))
                 .layer(middleware::from_fn(materials::limit_upload)),
         )
         .route(
@@ -1151,6 +1169,7 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
             post(materials::finalize),
         )
         .route("/api/chat/attachments/{name}", get(chat::chat_attachment))
+        .route("/api/materials/limits", get(materials::limits))
         .route("/api/materials/{id}", get(materials::inspect))
         .route("/api/materials/{id}/coverage", get(materials::coverage))
         .route(

@@ -9,9 +9,11 @@ pub(super) fn limit() -> Result<u64> {
             let bytes: u64 = value
                 .parse()
                 .map_err(|_| anyhow!("ORX_MATERIAL_STORAGE_BYTES must be an integer"))?;
-            if bytes < super::MAX_FILE as u64 {
+            let min_file = super::max_file_bytes() as u64;
+            if bytes < min_file {
                 return Err(anyhow!(
-                    "Material storage limit must allow at least one 32 MiB file"
+                    "Material storage limit must allow at least one {} file",
+                    super::format_mib(min_file)
                 ));
             }
             Ok(bytes)

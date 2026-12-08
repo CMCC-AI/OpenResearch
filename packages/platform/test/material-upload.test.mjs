@@ -5,6 +5,7 @@ import { once } from "node:events";
 import { Readable } from "node:stream";
 import { createHash } from "node:crypto";
 import { WebSocketServer } from "ws";
+import { permitted } from "../src/security.mjs";
 import { connectRunner } from "../src/runner.mjs";
 import {
   Tunnel,
@@ -145,5 +146,87 @@ test(
         (path) => path === `${uploadPath}?path=folder%2Fpaper.pdf`,
       ),
     );
+  },
+);
+
+test(
+  "chunked material upload routes are permitted and 4 MiB chunks pass through gateway and runner",
+  { timeout: 30_000 },
+  async (t) => {
+    const base = "/api/projects/project-1/materials/package-1/uploads";
+    const sessionId = "11111111-1111-4111-8111-111111111111";
+    for (const [method, path] of [
+      ["GET", "/api/materials/limits"],
+      ["POST", base],
+      ["PUT", `${base}/${sessionId}/chunks/0`],
+      ["POST", `${base}/${sessionId}/complete`],
+      ["DELETE", `${base}/${sessionId}`],
+    ]) {
+      assert.equal(permitted(method, path), true, `${method} ${path}`);
+      assert.equal(requestBodyLimit(method, path), MAX_BODY);
+    }
+
+    const upstream = http.createServer(async (req, res) => {
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      const raw = Buffer.concat(chunks);
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          method: req.method,
+          url: req.url,
+          bytes: raw.length,
+          sha256: createHash("sha256").update(raw).digest("hex"),
+        }),
+      );
+    });
+    let tunnel;
+    const gateway = http.createServer(async (req, res) => {
+      await tunnel.http(req, res, "test-session", async () => {});
+    });
+    const wss = new WebSocketServer({
+      server: gateway,
+      path: "/_platform/runner",
+      perMessageDeflate: false,
+    });
+    let runner;
+    t.after(async () => {
+      runner?.terminate();
+      for (const socket of wss.clients) socket.terminate();
+      wss.close();
+      upstream.closeAllConnections();
+      gateway.closeAllConnections();
+      await Promise.all([
+        new Promise((resolve) => upstream.close(resolve)),
+        new Promise((resolve) => gateway.close(resolve)),
+      ]);
+    });
+    wss.on("connection", (socket) => {
+      tunnel = new Tunnel(socket);
+    });
+    upstream.listen(0, "127.0.0.1");
+    gateway.listen(0, "127.0.0.1");
+    await Promise.all([once(upstream, "listening"), once(gateway, "listening")]);
+    const origin = `http://127.0.0.1:${gateway.address().port}`;
+    runner = connectRunner({
+      platform: origin,
+      credential: "test-only",
+      upstream: `http://127.0.0.1:${upstream.address().port}`,
+    });
+    await once(runner, "open");
+
+    const chunk = Buffer.alloc(4 * 1024 * 1024, 0x5c);
+    const res = await fetch(`${origin}${base}/${sessionId}/chunks/0`, {
+      method: "PUT",
+      headers: { "content-type": "application/octet-stream" },
+      body: chunk,
+    });
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), {
+      method: "PUT",
+      url: `${base}/${sessionId}/chunks/0`,
+      bytes: chunk.length,
+      sha256: createHash("sha256").update(chunk).digest("hex"),
+    });
   },
 );

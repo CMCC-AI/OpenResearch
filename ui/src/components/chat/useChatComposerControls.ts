@@ -50,7 +50,7 @@ import {
 } from "../../fileMentions";
 import { harnessSetupPath } from "../../harnessSetupPath";
 import { autoDir, ltr } from "../../i18n";
-import { pendingMaterials, prepareMaterialAttachments, validateMaterialFiles } from "../../materialUploads";
+import { loadMaterialLimits, pendingMaterials, prepareMaterialAttachments, validateMaterialFiles } from "../../materialUploads";
 import { m } from "../../paraglide/messages.js";
 import { listNativeChatsQuery } from "../../queries/chat";
 import { LOCAL_PREFIX, type Action } from "../../queries/chatState";
@@ -185,6 +185,10 @@ export function useChatComposerControls({
   const [modelPickerRequest, setModelPickerRequest] = useState(0);
   const [resumeOpen, setResumeOpen] = useState(false);
   const [composerCursor, setComposerCursor] = useState(0);
+
+  useEffect(() => {
+    void loadMaterialLimits();
+  }, []);
 
   useEffect(() => {
     setResumeOpen(false);
