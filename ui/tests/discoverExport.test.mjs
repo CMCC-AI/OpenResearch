@@ -175,4 +175,6 @@ test("buildInteractiveDiscoverHtml generates self-contained offline archive with
   assert.equal(html.includes("</script><script>alert(1)"), false);
   assert.match(html, /\\u003c\/script\\u003e/);
   assert.match(html, /https:\/\/github\.com\/example\/self-harness/);
+  assert.match(html, /data-zoom-action="fullscreen"/);
+  assert.match(html, /is-fullscreen/);
 });

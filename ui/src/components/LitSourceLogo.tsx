@@ -73,13 +73,20 @@ export function LitSourceLogo({
 }
 
 /** Bare DOI (`10.<registrant>/<suffix>`) out of an id or URL, or null. Strips a
- * trailing bioRxiv content-URL suffix (`v2`, `v2.full`, `v2.full.pdf`) so the DOI
- * resolves on doi.org. */
-function doiFrom(id: string): string | null {
+ * trailing bioRxiv/medRxiv content-URL suffix (`v2`, `v2.full`, `v2.full.pdf`)
+ * so the DOI resolves on doi.org, while preserving versioned DOIs from other
+ * registrars (e.g. Research Square `.../v1`, TechRxiv `.../v1`, Preprints `.v1`). */
+export function doiFrom(id: string): string | null {
   const s = id.trim().replace(/^https?:\/\/doi\.org\//i, "").replace(/^doi:/i, "");
   const m = s.match(/10\.\d+\/[^\s?#]+/);
   if (!m) return null;
-  return m[0].replace(/[.,)]+$/, "").replace(/v\d+(\.[a-z][a-z-]*)*$/i, "");
+  const bare = m[0].replace(/[.,)]+$/, "");
+  const isBiorxivContentUrl = /(?:biorxiv|medrxiv)\.org\/content\//i.test(id);
+  const isBiorxivVersionedDoi = /^10\.1101\/.*\dv\d+(?:\.[a-z][a-z-]*)*$/i.test(bare);
+  if (isBiorxivContentUrl || isBiorxivVersionedDoi) {
+    return bare.replace(/v\d+(\.[a-z][a-z-]*)*$/i, "");
+  }
+  return bare;
 }
 
 /** The public page to open for a fetched paper, on its own source: alphaXiv for

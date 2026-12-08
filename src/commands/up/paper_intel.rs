@@ -1404,7 +1404,7 @@ pub(super) async fn batch_tldr_api(Json(req): Json<BatchTldrReq>) -> ApiResult {
         .json(&payload)
         .send()
         .await
-        .map_err(|e| bad_request(format!("批量 TL;DR 请求失败: {e}")))?;
+        .map_err(|e| bad_request(summarize_llm_request_error("批量 TL;DR 请求", &e)))?;
     if !res.status().is_success() {
         return Err(bad_request(format!(
             "模型接口返回错误 ({})",
@@ -1414,7 +1414,7 @@ pub(super) async fn batch_tldr_api(Json(req): Json<BatchTldrReq>) -> ApiResult {
     let body: Value = res
         .json()
         .await
-        .map_err(|e| bad_request(format!("解析批量 TL;DR 响应失败: {e}")))?;
+        .map_err(|e| bad_request(summarize_llm_parse_error("批量 TL;DR 响应", &e)))?;
     let content = body["choices"][0]["message"]["content"]
         .as_str()
         .unwrap_or("");
@@ -1672,6 +1672,7 @@ fn parse_opencode_llm_config(config: &Value) -> Option<BriefLlmConfig> {
                 .and_then(|m| m.get("temperature"))
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
+            let base_url = normalize_brief_base_url(base_url);
             Some(BriefLlmConfig {
                 origin: "opencode",
                 provider: pid.to_string(),
@@ -1841,6 +1842,55 @@ fn resolve_brief_llm_config() -> Option<BriefLlmConfig> {
         });
     }
     None
+}
+
+/// Rewrites `host.docker.internal` to `127.0.0.1` when running on a host where
+/// Docker's container-to-host alias does not resolve.
+fn normalize_brief_base_url(base_url: String) -> String {
+    use std::net::ToSocketAddrs;
+    if rewrite_docker_host_url(&base_url).is_some()
+        && ("host.docker.internal", 80).to_socket_addrs().is_err()
+    {
+        if let Some(rewritten) = rewrite_docker_host_url(&base_url) {
+            return rewritten;
+        }
+    }
+    base_url
+}
+
+fn rewrite_docker_host_url(base_url: &str) -> Option<String> {
+    for scheme in ["http://", "https://"] {
+        if let Some(rest) = base_url.strip_prefix(scheme) {
+            if let Some(after_host) = rest.strip_prefix("host.docker.internal") {
+                if after_host.is_empty()
+                    || after_host.starts_with(':')
+                    || after_host.starts_with('/')
+                {
+                    return Some(format!("{scheme}127.0.0.1{after_host}"));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Logs the full transport error server-side and returns a user-facing summary
+/// without exposing internal URLs, hosts, or ports.
+fn summarize_llm_request_error(action: &str, err: &reqwest::Error) -> String {
+    eprintln!("orx up: {action}失败: {err}");
+    if err.is_timeout() {
+        format!("{action}超时，请稍后重试")
+    } else if err.is_connect() {
+        format!("{action}失败：无法连接模型服务，请联系管理员检查模型配置")
+    } else {
+        format!("{action}失败，模型服务暂时不可用，请稍后重试")
+    }
+}
+
+/// Logs the full response-parse error server-side and returns a clean message.
+fn summarize_llm_parse_error(action: &str, err: &reqwest::Error) -> String {
+    eprintln!("orx up: 解析{action}失败: {err}");
+    format!("解析{action}失败，模型返回格式异常")
 }
 
 fn apply_optional_bearer(req: reqwest::RequestBuilder, api_key: &str) -> reqwest::RequestBuilder {
@@ -2404,7 +2454,7 @@ pub(super) async fn quick_summary_api(Json(req): Json<QuickSummaryReq>) -> ApiRe
         .json(&payload)
         .send()
         .await
-        .map_err(|e| bad_request(format!("模型请求失败: {e}")))?;
+        .map_err(|e| bad_request(summarize_llm_request_error("模型请求", &e)))?;
 
     if !res.status().is_success() {
         return Err(bad_request(format!(
@@ -2415,7 +2465,7 @@ pub(super) async fn quick_summary_api(Json(req): Json<QuickSummaryReq>) -> ApiRe
     let body = res
         .json::<Value>()
         .await
-        .map_err(|e| bad_request(format!("解析模型响应失败: {e}")))?;
+        .map_err(|e| bad_request(summarize_llm_parse_error("模型响应", &e)))?;
     let content = body["choices"][0]["message"]["content"]
         .as_str()
         .unwrap_or("")
@@ -2505,7 +2555,7 @@ pub(super) async fn enrich_graph_api(Json(req): Json<EnrichGraphReq>) -> ApiResu
         .json(&payload)
         .send()
         .await
-        .map_err(|e| bad_request(format!("AI 图谱增强请求失败: {e}")))?;
+        .map_err(|e| bad_request(summarize_llm_request_error("AI 图谱增强请求", &e)))?;
 
     if !res.status().is_success() {
         return Err(bad_request(format!(
@@ -2516,7 +2566,7 @@ pub(super) async fn enrich_graph_api(Json(req): Json<EnrichGraphReq>) -> ApiResu
     let body = res
         .json::<Value>()
         .await
-        .map_err(|e| bad_request(format!("解析图谱增强响应失败: {e}")))?;
+        .map_err(|e| bad_request(summarize_llm_parse_error("图谱增强响应", &e)))?;
     let content = body["choices"][0]["message"]["content"]
         .as_str()
         .unwrap_or("")
@@ -2839,7 +2889,7 @@ pub(super) async fn compare_papers_api(Json(req): Json<ComparePapersReq>) -> Api
         .json(&payload)
         .send()
         .await
-        .map_err(|e| bad_request(format!("AI 横向对比请求失败: {e}")))?;
+        .map_err(|e| bad_request(summarize_llm_request_error("AI 横向对比请求", &e)))?;
 
     if !res.status().is_success() {
         return Err(bad_request(format!(
@@ -2850,7 +2900,7 @@ pub(super) async fn compare_papers_api(Json(req): Json<ComparePapersReq>) -> Api
     let body: Value = res
         .json()
         .await
-        .map_err(|e| bad_request(format!("解析对比响应失败: {e}")))?;
+        .map_err(|e| bad_request(summarize_llm_parse_error("对比响应", &e)))?;
     let content = body["choices"][0]["message"]["content"]
         .as_str()
         .unwrap_or("");
@@ -3232,5 +3282,28 @@ mod tests {
         let labels: Vec<&str> = summary.clusters.iter().map(|c| c.label.as_str()).collect();
         assert!(labels.contains(&"Agent"));
         assert!(!labels.contains(&"Agents"));
+    }
+
+    #[test]
+    fn rewrites_docker_host_url_only_on_exact_host_boundary() {
+        assert_eq!(
+            super::rewrite_docker_host_url(
+                "http://host.docker.internal:20281/api/platform/model-gateway/v1"
+            )
+            .as_deref(),
+            Some("http://127.0.0.1:20281/api/platform/model-gateway/v1")
+        );
+        assert_eq!(
+            super::rewrite_docker_host_url("https://host.docker.internal/v1").as_deref(),
+            Some("https://127.0.0.1/v1")
+        );
+        assert_eq!(
+            super::rewrite_docker_host_url("https://host.docker.internal.example.com/v1"),
+            None
+        );
+        assert_eq!(
+            super::rewrite_docker_host_url("https://api.openai.com/v1"),
+            None
+        );
     }
 }

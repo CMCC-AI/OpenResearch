@@ -4327,6 +4327,8 @@ struct CrossrefLink {
     url: String,
     #[serde(rename = "content-type", default)]
     content_type: Option<String>,
+    #[serde(rename = "intended-application", default)]
+    intended_application: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -4411,14 +4413,24 @@ impl CrossrefWork {
     }
 
     pub fn pdf_url(&self) -> Option<String> {
-        self.link
-            .iter()
-            .find(|l| {
-                l.content_type
+        let mut pdf_links = self.link.iter().filter(|l| {
+            l.content_type
+                .as_deref()
+                .is_some_and(|ct| ct.eq_ignore_ascii_case("application/pdf"))
+                && !l.url.trim().is_empty()
+                && !l
+                    .intended_application
                     .as_deref()
-                    .is_some_and(|ct| ct.eq_ignore_ascii_case("application/pdf"))
-                    && !l.url.trim().is_empty()
+                    .is_some_and(|app| app.eq_ignore_ascii_case("similarity-checking"))
+        });
+        pdf_links
+            .clone()
+            .find(|l| {
+                !l.intended_application
+                    .as_deref()
+                    .is_some_and(|app| app.eq_ignore_ascii_case("text-mining"))
             })
+            .or_else(|| pdf_links.next())
             .map(|l| l.url.trim().to_string())
     }
 
@@ -4494,6 +4506,9 @@ pub(crate) fn is_acceptable_crossref_work(work: &CrossrefWork, query: &str) -> b
     let doi_lower = clean_bare_doi(Some(&work.doi))
         .unwrap_or_else(|| work.doi.trim().to_string())
         .to_ascii_lowercase();
+    if !doi_lower.starts_with("10.") || !doi_lower.contains('/') {
+        return false;
+    }
     const NON_ACADEMIC_PREFIXES: &[&str] = &[
         "10.1093/oed/",
         "10.1093/ww/",
@@ -4559,8 +4574,9 @@ pub(crate) fn is_acceptable_crossref_work(work: &CrossrefWork, query: &str) -> b
         return false;
     }
 
-    // Require at least one lexical query token match across title / abstract / venue
-    // when the query has meaningful ASCII terms, preventing completely off-topic Crossref hits.
+    // Require lexical query token matches across title / abstract (not venue alone)
+    // so off-topic Crossref hits that only match a journal name or a single common word
+    // in a multi-word query are filtered out.
     let q_tokens: Vec<String> = query
         .split(|c: char| !c.is_alphanumeric())
         .map(|t| t.to_ascii_lowercase())
@@ -4574,10 +4590,26 @@ pub(crate) fn is_acceptable_crossref_work(work: &CrossrefWork, query: &str) -> b
         })
         .collect();
     if !q_tokens.is_empty() {
-        let venue_lower = work.venue_text().unwrap_or_default().to_ascii_lowercase();
-        let hay = format!("{title_lower} {abs_lower} {venue_lower}");
-        if !q_tokens.iter().any(|tok| hay.contains(tok)) {
+        let hay = format!("{title_lower} {abs_lower}");
+        let min_matches = if q_tokens.len() >= 3 { 2 } else { 1 };
+        let matches = q_tokens
+            .iter()
+            .filter(|tok| hay.contains(tok.as_str()))
+            .count();
+        if matches < min_matches {
             return false;
+        }
+    } else {
+        let non_ascii_terms: Vec<&str> = query
+            .split_whitespace()
+            .map(str::trim)
+            .filter(|t| !t.is_ascii() && t.chars().count() >= 2)
+            .collect();
+        if !non_ascii_terms.is_empty() {
+            let hay = format!("{title_lower} {abs_lower}");
+            if !non_ascii_terms.iter().any(|tok| hay.contains(tok)) {
+                return false;
+            }
         }
     }
 
@@ -4598,7 +4630,7 @@ fn crossref_discovery_url(
     let mut url = reqwest::Url::parse(&format!("{base}/works"))?;
     {
         let mut params = url.query_pairs_mut();
-        params.append_pair("query", query);
+        params.append_pair("query.bibliographic", query);
         params.append_pair("rows", &fetch_limit.clamp(1, 100).to_string());
         if let Some(mailto) = mailto {
             params.append_pair("mailto", mailto);
@@ -6553,6 +6585,7 @@ mod tests {
         .unwrap();
         let cr_params: std::collections::HashMap<_, _> =
             cr_url.query_pairs().into_owned().collect();
+        assert_eq!(cr_params["query.bibliographic"], "transformer");
         assert_eq!(cr_params["mailto"], "orx@example.com");
         assert!(cr_params["filter"].contains("type:journal-article"));
         assert!(cr_params["filter"].contains("type:proceedings-article"));
@@ -6648,6 +6681,75 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(cr_sparse.publication_date().as_deref(), Some("2025"));
+
+        let cr_bad_doi: super::CrossrefWork = serde_json::from_value(json!({
+            "DOI": "",
+            "type": "journal-article",
+            "title": ["Transformer Architecture"],
+            "abstract": "We study transformer architecture.",
+            "is-referenced-by-count": 5
+        }))
+        .unwrap();
+        assert!(!super::is_acceptable_crossref_work(
+            &cr_bad_doi,
+            "transformer"
+        ));
+
+        let cr_single_token_venue: super::CrossrefWork = serde_json::from_value(json!({
+            "DOI": "10.1000/venue-only",
+            "type": "journal-article",
+            "title": ["Cell Division Kinetics"],
+            "abstract": "Mitosis in yeast cells.",
+            "container-title": ["Journal of Mathematical Model"],
+            "is-referenced-by-count": 10
+        }))
+        .unwrap();
+        assert!(!super::is_acceptable_crossref_work(
+            &cr_single_token_venue,
+            "large language model"
+        ));
+
+        let cr_cjk_unrelated: super::CrossrefWork = serde_json::from_value(json!({
+            "DOI": "10.37155/2717-5170-0507-27",
+            "type": "journal-article",
+            "title": ["基于MediaPipe手势控制计算机音量设计"],
+            "author": [{ "name": "李四" }],
+            "is-referenced-by-count": 1
+        }))
+        .unwrap();
+        assert!(!super::is_acceptable_crossref_work(
+            &cr_cjk_unrelated,
+            "量子计算"
+        ));
+
+        let cr_cjk_related: super::CrossrefWork = serde_json::from_value(json!({
+            "DOI": "10.1360/tb-2024-0376",
+            "type": "journal-article",
+            "title": ["生物大分子的量子计算模拟：并行量子计算的初步探索"],
+            "author": [{ "name": "张三" }],
+            "is-referenced-by-count": 1
+        }))
+        .unwrap();
+        assert!(super::is_acceptable_crossref_work(
+            &cr_cjk_related,
+            "量子计算"
+        ));
+
+        let cr_links: super::CrossrefWork = serde_json::from_value(json!({
+            "DOI": "10.1000/links",
+            "type": "journal-article",
+            "title": ["PDF Link Priority"],
+            "link": [
+                { "URL": "https://crawler.example.org/sim.pdf", "content-type": "application/pdf", "intended-application": "similarity-checking" },
+                { "URL": "https://api.example.org/tdm.pdf", "content-type": "application/pdf", "intended-application": "text-mining" },
+                { "URL": "https://reader.example.org/paper.pdf", "content-type": "application/pdf", "intended-application": "unspecified" }
+            ]
+        }))
+        .unwrap();
+        assert_eq!(
+            cr_links.pdf_url().as_deref(),
+            Some("https://reader.example.org/paper.pdf")
+        );
 
         let core_works: Vec<super::CoreWork> = serde_json::from_value(json!([
             {

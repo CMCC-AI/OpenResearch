@@ -1195,8 +1195,56 @@ export function buildInteractiveDiscoverHtml({
     var act = btn.getAttribute("data-zoom-action");
     if (act === "in") state.zoom = Math.min(2.2, state.zoom * 1.2);
     else if (act === "out") state.zoom = Math.max(0.2, state.zoom / 1.2);
+    else if (act === "fullscreen") { toggleFullscreen(); return; }
     else fitGraph();
     applyViewport();
+  });
+
+  function syncFullscreenUi() {
+    var fsBtn = document.querySelector('[data-zoom-action="fullscreen"]');
+    var active = Boolean(document.fullscreenElement === graphSec || graphSec.classList.contains("is-fullscreen"));
+    state.fullscreen = active;
+    if (fsBtn) {
+      fsBtn.textContent = active ? "退出全屏" : "全屏";
+      fsBtn.classList.toggle("is-active", active);
+    }
+    requestAnimationFrame(function () { fitGraph(); });
+  }
+
+  function toggleFullscreen() {
+    var isFs = Boolean(document.fullscreenElement === graphSec || graphSec.classList.contains("is-fullscreen"));
+    if (!isFs) {
+      graphSec.classList.add("is-fullscreen");
+      if (graphSec.requestFullscreen) {
+        try {
+          var p = graphSec.requestFullscreen();
+          if (p && p.catch) p.catch(function () {});
+        } catch (e) {}
+      }
+      syncFullscreenUi();
+    } else {
+      graphSec.classList.remove("is-fullscreen");
+      if (document.fullscreenElement && document.exitFullscreen) {
+        try {
+          var ep = document.exitFullscreen();
+          if (ep && ep.catch) ep.catch(function () {});
+        } catch (e) {}
+      }
+      syncFullscreenUi();
+    }
+  }
+
+  document.addEventListener("fullscreenchange", function () {
+    if (!document.fullscreenElement && graphSec.classList.contains("is-fullscreen") && state.fullscreen) {
+      graphSec.classList.remove("is-fullscreen");
+    }
+    syncFullscreenUi();
+  });
+
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && graphSec.classList.contains("is-fullscreen")) {
+      toggleFullscreen();
+    }
   });
 
   function formatBriefInline(raw) {
@@ -1394,9 +1442,12 @@ export function buildInteractiveDiscoverHtml({
   .orx-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--border-v); font-size: 12px; }
   .orx-layer-bar, .orx-zoom-controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .orx-pill, .orx-btn { border: 1px solid var(--border-v); background: var(--surface); color: var(--subtext); border-radius: 999px; padding: 4px 10px; font-size: 12px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 4px; }
-  .orx-pill.is-active, .orx-btn-primary { border-color: var(--primary); background: var(--primary-s); color: var(--primary); font-weight: 600; }
+  .orx-pill.is-active, .orx-btn.is-active, .orx-btn-primary { border-color: var(--primary); background: var(--primary-s); color: var(--primary); font-weight: 600; }
   .orx-stage { position: relative; height: 640px; width: 100%; background: var(--surface); cursor: grab; overflow: hidden; user-select: none; }
   .orx-stage:active { cursor: grabbing; }
+  .orx-sec-graph.is-fullscreen { position: fixed; inset: 0; z-index: 9999; border-radius: 0; border: 0; display: flex; flex-direction: column; width: 100vw; height: 100vh; background: var(--bg); }
+  .orx-sec-graph:fullscreen { width: 100vw; height: 100vh; display: flex; flex-direction: column; background: var(--bg); border-radius: 0; }
+  .orx-sec-graph.is-fullscreen .orx-stage, .orx-sec-graph:fullscreen .orx-stage { flex: 1; height: auto; min-height: 0; }
   .orx-svg { width: 100%; height: 100%; display: block; }
   .orx-edge { fill: none; stroke: var(--border); stroke-width: 1.4; opacity: 0.82; }
   .orx-edge-cites { stroke: var(--primary); stroke-width: 2; }
@@ -1477,6 +1528,7 @@ export function buildInteractiveDiscoverHtml({
         <button type="button" class="orx-btn" data-zoom-action="in">放大 +</button>
         <button type="button" class="orx-btn" data-zoom-action="out">缩小 -</button>
         <button type="button" class="orx-btn" data-zoom-action="fit">适应画布</button>
+        <button type="button" class="orx-btn" data-zoom-action="fullscreen">全屏</button>
       </div>
     </div>
     <div class="orx-stage">
