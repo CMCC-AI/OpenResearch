@@ -558,16 +558,14 @@ fn transient_retry_delay() -> std::time::Duration {
     std::time::Duration::from_millis(400 + jitter_ms)
 }
 
-/// Send a keyless literature GET, retrying 429s and fast transient network errors:
-/// parallel agent calls routinely burst past these hosts' per-IP limits, and cross-border
-/// TLS/TCP handshakes occasionally drop mid-connect.
-async fn public_get(
+async fn public_get_with_policy(
     request: impl Fn() -> reqwest::RequestBuilder,
     service: &str,
     unreachable: impl Fn(reqwest::Error) -> crate::error::Error,
+    rate_limit_attempts: u64,
+    transport_retries: u64,
+    transport_retry_window: std::time::Duration,
 ) -> Result<reqwest::Response> {
-    const RATE_LIMIT_ATTEMPTS: u64 = 3;
-    const TRANSPORT_RETRIES: u64 = 1;
     let mut rate_attempt = 1;
     let mut transport_retries_used = 0;
     loop {
@@ -575,8 +573,8 @@ async fn public_get(
         let res = match request().header("user-agent", ALPHAXIV_UA).send().await {
             Ok(res) => res,
             Err(err) => {
-                if transport_retries_used < TRANSPORT_RETRIES
-                    && started.elapsed() < std::time::Duration::from_secs(8)
+                if transport_retries_used < transport_retries
+                    && started.elapsed() < transport_retry_window
                     && is_retryable_transport_error(&err)
                 {
                     transport_retries_used += 1;
@@ -591,7 +589,7 @@ async fn public_get(
         }
         let retry_after = parse_retry_after_header(res.headers());
         drop(res);
-        if rate_attempt == RATE_LIMIT_ATTEMPTS
+        if rate_attempt >= rate_limit_attempts
             || retry_after.is_some_and(|secs| secs > MAX_RETRY_WAIT_SECS)
         {
             let wait = match retry_after {
@@ -606,6 +604,45 @@ async fn public_get(
         rate_attempt += 1;
     }
 }
+
+/// Send a keyless literature GET, retrying 429s and fast transient network errors:
+/// parallel agent calls routinely burst past these hosts' per-IP limits, and cross-border
+/// TLS/TCP handshakes occasionally drop mid-connect.
+async fn public_get(
+    request: impl Fn() -> reqwest::RequestBuilder,
+    service: &str,
+    unreachable: impl Fn(reqwest::Error) -> crate::error::Error,
+) -> Result<reqwest::Response> {
+    public_get_with_policy(
+        request,
+        service,
+        unreachable,
+        3,
+        1,
+        std::time::Duration::from_secs(8),
+    )
+    .await
+}
+
+/// Fast-fail keyless literature GET for background/radar refreshes:
+/// fails immediately on HTTP 429 (no multi-second sleep) and only retries fast (<2s) drops once.
+async fn public_get_fast(
+    request: impl Fn() -> reqwest::RequestBuilder,
+    service: &str,
+    unreachable: impl Fn(reqwest::Error) -> crate::error::Error,
+) -> Result<reqwest::Response> {
+    public_get_with_policy(
+        request,
+        service,
+        unreachable,
+        1,
+        1,
+        std::time::Duration::from_secs(2),
+    )
+    .await
+}
+
+const RADAR_HTTP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(7);
 
 /// One alphaXiv full-text or discovery search hit. Serialize is derived so the
 /// CLI can emit endpoint results verbatim.
@@ -725,6 +762,47 @@ pub async fn discover_papers_by_embedding(
     options: PaperDiscoveryOptions<'_>,
 ) -> Result<Vec<PaperHit>> {
     discover_papers("embedding", query, options).await
+}
+
+/// Lean radar alphaXiv keyword search: 7s timeout, fail-fast on 429, no author backfill.
+pub async fn discover_alphaxiv_radar(
+    query: &str,
+    limit: u32,
+    published_after: Option<&str>,
+) -> Result<Vec<LitHit>> {
+    let base = crate::config::alphaxiv_api_url();
+    let url = paper_discovery_url(
+        &base,
+        "keyword",
+        query,
+        PaperDiscoveryOptions {
+            published_after,
+            published_before: None,
+            prioritize: "recency",
+        },
+    )?;
+    let res = public_get_fast(
+        || http().get(url.clone()).timeout(RADAR_HTTP_TIMEOUT),
+        "alphaXiv",
+        |e| transport_error(&base, e),
+    )
+    .await?;
+    let status = res.status();
+    if !status.is_success() {
+        let reason = status.canonical_reason().unwrap_or("");
+        return Err(anyhow!(
+            "alphaXiv keyword retrieval failed ({} {})",
+            status.as_u16(),
+            reason
+        ));
+    }
+    Ok(res
+        .json::<Vec<PaperHit>>()
+        .await?
+        .into_iter()
+        .take(limit as usize)
+        .map(LitHit::from)
+        .collect())
 }
 
 /// `2401.12345v2` → `2401.12345`; alphaXiv lookups want the versionless id.
@@ -1791,6 +1869,43 @@ impl OpenAlexWork {
 const OPENALEX_SELECT: &str =
     "id,doi,title,publication_date,cited_by_count,abstract_inverted_index,authorships,best_oa_location,primary_location,topics,referenced_works,related_works";
 
+/// Compact OpenAlex fields for Research Radar (drops authorships/references/related_works).
+const OPENALEX_RADAR_SELECT: &str =
+    "id,doi,title,publication_date,cited_by_count,abstract_inverted_index,best_oa_location,primary_location,topics";
+
+fn openalex_radar_url(
+    base: &str,
+    query: &str,
+    mailto: Option<&str>,
+    limit: u32,
+    published_after: Option<&str>,
+    source_filter: Option<&str>,
+) -> Result<reqwest::Url> {
+    let fetch_limit = limit.saturating_mul(3).clamp(12, 24);
+    let mut url = reqwest::Url::parse(&format!("{base}/works"))?;
+    {
+        let mut params = url.query_pairs_mut();
+        params.append_pair("search", query);
+        params.append_pair("per_page", &fetch_limit.to_string());
+        if let Some(mailto) = mailto {
+            params.append_pair("mailto", mailto);
+        }
+        params.append_pair("select", OPENALEX_RADAR_SELECT);
+
+        let mut filters = Vec::new();
+        if let Some(source) = source_filter {
+            filters.push(format!("primary_location.source.id:{source}"));
+        }
+        if let Some(date) = published_after {
+            filters.push(format!("from_publication_date:{date}"));
+        }
+        if !filters.is_empty() {
+            params.append_pair("filter", &filters.join(","));
+        }
+    }
+    Ok(url)
+}
+
 fn openalex_discovery_url(
     base: &str,
     query: &str,
@@ -1894,6 +2009,55 @@ pub async fn discover_openalex(
         .results
         .into_iter()
         .take(options.limit as usize)
+        .map(|w| w.into_lit_hit(biorxiv))
+        .collect())
+}
+
+/// Lean radar OpenAlex (or bioRxiv via `source_filter`) query: 7s timeout, compact select, fail-fast on 429.
+pub async fn discover_openalex_radar(
+    query: &str,
+    limit: u32,
+    published_after: Option<&str>,
+    source_filter: Option<&str>,
+) -> Result<Vec<LitHit>> {
+    let base = crate::config::openalex_api_url();
+    let mailto = crate::config::openalex_mailto();
+    let url = openalex_radar_url(
+        &base,
+        query,
+        mailto.as_deref(),
+        limit,
+        published_after,
+        source_filter,
+    )?;
+    let res = public_get_fast(
+        || openalex_request(url.as_str()).timeout(RADAR_HTTP_TIMEOUT),
+        "OpenAlex",
+        |e| service_transport_error("OpenAlex", &base, e),
+    )
+    .await?;
+    let status = res.status();
+    if !status.is_success() {
+        let reason = status.canonical_reason().unwrap_or("");
+        return Err(anyhow!(
+            "OpenAlex search failed ({} {})",
+            status.as_u16(),
+            reason
+        ));
+    }
+
+    #[derive(Deserialize)]
+    struct WorksResponse {
+        #[serde(default)]
+        results: Vec<OpenAlexWork>,
+    }
+    let biorxiv = source_filter == Some(BIORXIV_SOURCE_ID);
+    let mut body = res.json::<WorksResponse>().await?;
+    rerank_openalex_works(&mut body.results, "recency");
+    Ok(body
+        .results
+        .into_iter()
+        .take(limit as usize)
         .map(|w| w.into_lit_hit(biorxiv))
         .collect())
 }
@@ -3378,6 +3542,41 @@ pub async fn discover_huggingface(
     Ok(finalize_hf_items(items, options))
 }
 
+/// Lean radar Hugging Face Papers query: 7s timeout, fail-fast on 429.
+pub async fn discover_huggingface_radar(
+    query: &str,
+    limit: u32,
+    published_after: Option<&str>,
+) -> Result<Vec<LitHit>> {
+    let base = crate::config::huggingface_api_url();
+    let url = huggingface_discovery_url(&base, query)?;
+    let res = public_get_fast(
+        || huggingface_request(url.as_str()).timeout(RADAR_HTTP_TIMEOUT),
+        "Hugging Face Papers",
+        |e| service_transport_error("Hugging Face Papers", &base, e),
+    )
+    .await?;
+    let status = res.status();
+    if !status.is_success() {
+        let reason = status.canonical_reason().unwrap_or("");
+        return Err(anyhow!(
+            "Hugging Face Papers search failed ({} {})",
+            status.as_u16(),
+            reason
+        ));
+    }
+    let items = res.json::<Vec<HfPaperSearchItem>>().await?;
+    Ok(finalize_hf_items(
+        items,
+        HuggingFaceDiscoveryOptions {
+            limit,
+            published_after,
+            published_before: None,
+            prioritize: "recency",
+        },
+    ))
+}
+
 pub async fn fetch_huggingface_paper(id: &str) -> Result<Option<HfPaper>> {
     let base = crate::config::huggingface_api_url();
     let arxiv_id = versionless_id(id.trim());
@@ -4153,6 +4352,63 @@ pub async fn discover_europepmc(
     Ok(hits)
 }
 
+/// Lean radar Europe PMC query: compact pageSize (12..=24), 7s timeout, fail-fast on 429.
+pub async fn discover_europepmc_radar(
+    query: &str,
+    limit: u32,
+    published_after: Option<&str>,
+) -> Result<Vec<LitHit>> {
+    let base = crate::config::europepmc_api_url();
+    let fetch_limit = limit.saturating_mul(3).clamp(12, 24);
+    let effective_query = match published_after {
+        Some(after) => format!("({query}) AND (FIRST_PDATE:[{after} TO 3000-12-31])"),
+        None => query.to_string(),
+    };
+    let mut url = reqwest::Url::parse(&format!("{base}/search"))?;
+    url.query_pairs_mut()
+        .append_pair("query", &effective_query)
+        .append_pair("format", "json")
+        .append_pair("resultType", "core")
+        .append_pair("pageSize", &fetch_limit.to_string());
+    let res = public_get_fast(
+        || http().get(url.as_str()).timeout(RADAR_HTTP_TIMEOUT),
+        "Europe PMC",
+        |e| service_transport_error("Europe PMC", &base, e),
+    )
+    .await?;
+    let status = res.status();
+    if !status.is_success() {
+        let reason = status.canonical_reason().unwrap_or("");
+        return Err(anyhow!(
+            "Europe PMC search failed ({} {})",
+            status.as_u16(),
+            reason
+        ));
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct ResultList {
+        #[serde(default)]
+        result: Vec<EuropePmcPaper>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct SearchResponse {
+        #[serde(default)]
+        result_list: Option<ResultList>,
+    }
+    let body = res.json::<SearchResponse>().await?;
+    let records = body.result_list.map(|r| r.result).unwrap_or_default();
+    let mut hits: Vec<LitHit> = records
+        .into_iter()
+        .map(EuropePmcPaper::into_lit_hit)
+        .collect();
+    rerank_lit_hits(&mut hits, "recency");
+    hits.truncate(limit as usize);
+    Ok(hits)
+}
+
 pub async fn fetch_europepmc_paper(id: &str) -> Result<Option<EuropePmcPaper>> {
     let trimmed = id.trim();
     let query = if let Some(doi) = clean_bare_doi(Some(trimmed)).filter(|d| d.starts_with("10.")) {
@@ -4920,6 +5176,85 @@ pub async fn discover_crossref(
         .collect();
     rerank_lit_hits(&mut hits, options.prioritize);
     hits.truncate(options.limit as usize);
+    Ok(hits)
+}
+
+/// Lean radar Crossref query: compact rows (12..=24), 7s timeout, fail-fast on 429.
+pub async fn discover_crossref_radar(
+    query: &str,
+    limit: u32,
+    published_after: Option<&str>,
+) -> Result<Vec<LitHit>> {
+    let base = crate::config::crossref_api_url();
+    let mailto = crate::config::crossref_mailto();
+    let ua = crossref_user_agent(mailto.as_deref());
+    let fetch_limit = limit.saturating_mul(3).clamp(12, 24);
+    let mut url = reqwest::Url::parse(&format!("{base}/works"))?;
+    {
+        let mut params = url.query_pairs_mut();
+        params.append_pair("query.bibliographic", query);
+        params.append_pair("rows", &fetch_limit.to_string());
+        if let Some(mailto) = mailto.as_deref() {
+            params.append_pair("mailto", mailto);
+        }
+        let mut filters = vec![
+            "type:journal-article".to_string(),
+            "type:proceedings-article".to_string(),
+            "type:posted-content".to_string(),
+        ];
+        if let Some(after) = published_after {
+            filters.push(format!("from-pub-date:{after}"));
+        }
+        params.append_pair("filter", &filters.join(","));
+    }
+    let res = public_get_fast(
+        || {
+            http()
+                .get(url.as_str())
+                .header(reqwest::header::USER_AGENT, ua.as_str())
+                .timeout(RADAR_HTTP_TIMEOUT)
+        },
+        "Crossref",
+        |e| service_transport_error("Crossref", &base, e),
+    )
+    .await?;
+    let status = res.status();
+    if !status.is_success() {
+        let reason = status.canonical_reason().unwrap_or("");
+        return Err(anyhow!(
+            "Crossref search failed ({} {})",
+            status.as_u16(),
+            reason
+        ));
+    }
+
+    #[derive(Deserialize)]
+    struct Message {
+        #[serde(default, deserialize_with = "deserialize_null_default")]
+        items: Vec<serde_json::Value>,
+    }
+    #[derive(Deserialize)]
+    struct Resp {
+        message: Message,
+    }
+    let raw = res
+        .text()
+        .await
+        .map_err(|e| anyhow!("reading Crossref search response body: {e}"))?;
+    let body: Resp = serde_json::from_str(&raw).map_err(|e| {
+        let preview: String = raw.chars().take(160).collect();
+        anyhow!("Crossref response decode failed: {e} (body: {preview:?})")
+    })?;
+    let mut hits: Vec<LitHit> = body
+        .message
+        .items
+        .into_iter()
+        .filter_map(|item| serde_json::from_value::<CrossrefWork>(item).ok())
+        .filter(|work| is_acceptable_crossref_work(work, query))
+        .map(CrossrefWork::into_lit_hit)
+        .collect();
+    rerank_lit_hits(&mut hits, "recency");
+    hits.truncate(limit as usize);
     Ok(hits)
 }
 
@@ -7200,6 +7535,58 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(res.status(), 200);
+        server.await.unwrap();
+    }
+
+    #[test]
+    fn openalex_radar_url_is_compact_and_clamps_per_page() {
+        let url = super::openalex_radar_url(
+            "https://api.openalex.org",
+            "coding agent harness",
+            Some("test@example.com"),
+            6,
+            Some("2025-06-01"),
+            None,
+        )
+        .unwrap();
+        let pairs: std::collections::HashMap<String, String> =
+            url.query_pairs().into_owned().collect();
+        assert_eq!(pairs.get("per_page").map(String::as_str), Some("18"));
+        let select = pairs.get("select").unwrap();
+        assert!(!select.contains("referenced_works"));
+        assert!(!select.contains("related_works"));
+        assert!(!select.contains("authorships"));
+        assert_eq!(
+            pairs.get("filter").map(String::as_str),
+            Some("from_publication_date:2025-06-01")
+        );
+
+        let small = super::openalex_radar_url("https://api.openalex.org", "q", None, 2, None, None)
+            .unwrap();
+        let small_pairs: std::collections::HashMap<String, String> =
+            small.query_pairs().into_owned().collect();
+        assert_eq!(small_pairs.get("per_page").map(String::as_str), Some("12"));
+
+        let large =
+            super::openalex_radar_url("https://api.openalex.org", "q", None, 20, None, None)
+                .unwrap();
+        let large_pairs: std::collections::HashMap<String, String> =
+            large.query_pairs().into_owned().collect();
+        assert_eq!(large_pairs.get("per_page").map(String::as_str), Some("24"));
+    }
+
+    #[tokio::test]
+    async fn public_get_fast_fails_immediately_on_429() {
+        let (url, server) = serve_statuses(&[LIMITED]).await;
+        let client = crate::net::loopback_client().build().unwrap();
+        let started = tokio::time::Instant::now();
+        let err =
+            super::public_get_fast(|| client.get(&url), "FastTest", |e| anyhow::anyhow!("{e}"))
+                .await
+                .unwrap_err()
+                .to_string();
+        assert!(started.elapsed() < std::time::Duration::from_millis(800));
+        assert!(err.contains("429 Too Many Requests"));
         server.await.unwrap();
     }
 }

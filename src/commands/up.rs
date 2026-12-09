@@ -67,6 +67,7 @@ mod overleaf;
 mod paper_intel;
 mod papers;
 mod projects;
+mod radar;
 mod runs;
 mod settings;
 mod skills;
@@ -198,6 +199,12 @@ pub async fn run(args: UpArgs) -> Result<()> {
     codex.start_reaper();
     let remote_instance_id = persistent_host.then(|| uuid::Uuid::new_v4().to_string());
     let stopping = Arc::new(AtomicBool::new(false));
+    let data_dir_move_in_progress = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let data_dir_gate = Arc::new(tokio::sync::Mutex::new(()));
+    let radar = Arc::new(radar::RadarManager::new(
+        data_dir_move_in_progress.clone(),
+        data_dir_gate.clone(),
+    ));
     let state = AppState {
         agent: agent.clone(),
         chat: Arc::new(ChatHost::new(agent.clone(), codex.clone(), claude.clone())),
@@ -208,8 +215,9 @@ pub async fn run(args: UpArgs) -> Result<()> {
         publication_locks: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
         harness_fill_in_flight: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         claude_catalog_queue: Arc::new(std::sync::Mutex::new(ClaudeCatalogQueue::default())),
-        data_dir_move_in_progress: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        data_dir_gate: Arc::new(tokio::sync::Mutex::new(())),
+        data_dir_move_in_progress,
+        data_dir_gate,
+        radar,
         remote_sessions: crate::commands::up_remote::RemoteSessionManager::new(),
         remote_instance_id: remote_instance_id.clone(),
         stopping: stopping.clone(),
@@ -271,6 +279,8 @@ pub async fn run(args: UpArgs) -> Result<()> {
         state.harness_fill_in_flight.clone(),
     );
     spawn_background_tasks(remote_auth.is_none());
+    #[cfg(not(test))]
+    radar::spawn_radar_scheduler(state.radar.clone(), stopping.clone());
     if !persistent_host && !args.desktop_app {
         spawn_restart_when_idle(state.clone());
     }
@@ -486,6 +496,7 @@ struct AppState {
     data_dir_move_in_progress: Arc<std::sync::atomic::AtomicBool>,
     /// Serializes wake-up store writes with a live data-directory move.
     data_dir_gate: Arc<tokio::sync::Mutex<()>>,
+    radar: Arc<radar::RadarManager>,
     remote_sessions: crate::commands::up_remote::RemoteSessionManager,
     remote_instance_id: Option<String>,
     stopping: Arc<AtomicBool>,
@@ -734,6 +745,11 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
         .route(
             "/api/papers/discover/stream",
             get(papers::discover_papers_stream_api),
+        )
+        .route("/api/papers/radar", get(radar::get_radar_feed_api))
+        .route(
+            "/api/papers/radar/refresh",
+            post(radar::refresh_radar_feed_api),
         )
         .route("/api/papers/graph", post(paper_intel::build_graph_api))
         .route(

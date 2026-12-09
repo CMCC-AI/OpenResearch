@@ -639,16 +639,16 @@ fn contains_word_ci(haystack_lower: &str, token: &str) -> bool {
     false
 }
 
-struct RelevanceAssessment {
-    score: i64,
-    title_hits: i64,
-    ai_signal: bool,
-    biomed_signal: bool,
-    eng_signal: bool,
-    consumer_noise: bool,
+pub(super) struct RelevanceAssessment {
+    pub(super) score: i64,
+    pub(super) title_hits: i64,
+    pub(super) ai_signal: bool,
+    pub(super) biomed_signal: bool,
+    pub(super) eng_signal: bool,
+    pub(super) consumer_noise: bool,
 }
 
-fn assess_hit_relevance(
+pub(super) fn assess_hit_relevance(
     hit: &crate::client::LitHit,
     query: &str,
     scope: &str,

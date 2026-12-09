@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   ArrowRight,
@@ -11,9 +11,11 @@ import {
   Compass,
   Cpu,
   FolderKanban,
+  GitBranch,
   HeartPulse,
   Microscope,
   Plus,
+  RefreshCw,
   Search,
   ShieldCheck,
   Sparkles,
@@ -21,27 +23,26 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import {
-  discoverPapers,
+  getPaperRadar,
+  refreshPaperRadar,
   type DiscoveryScope,
   type LiteratureHit,
   type Project,
+  type RadarFeedEntry,
+  type RadarFeedResponse,
 } from "../api";
 import {
   DISCIPLINE_RADAR_PRESETS,
   deriveProjectRadarQuery,
   paperSelectionKey,
-  pickDiverseSources,
 } from "../product/discoverWorkflows";
+import {
+  formatRadarFreshnessZh,
+  loadRadarSnapshot,
+  saveRadarSnapshot,
+} from "../product/radarStore";
 import { LIT_SOURCE_NAME, LitSourceLogo, paperUrl } from "./LitSourceLogo";
 import { MathText } from "./MathText";
-
-interface FeedEntry {
-  paper: LiteratureHit;
-  badgeLabel: string;
-  presetId: string;
-  scope: DiscoveryScope;
-  searchQuery: string;
-}
 
 function FeedTopicIcon({ presetId }: { presetId: string }) {
   const iconClass = "shrink-0";
@@ -99,7 +100,7 @@ function TimelinePaperRow({
   onBookmark,
   onSearchSimilar,
 }: {
-  entry: FeedEntry;
+  entry: RadarFeedEntry;
   showBadge: boolean;
   selected: boolean;
   saving: boolean;
@@ -140,6 +141,11 @@ function TimelinePaperRow({
             </a>
           </h3>
           <div className="flex shrink-0 items-center gap-2 pt-0.5 text-xs tabular-nums text-muted">
+            {entry.signalReason && (
+              <span className="rounded-md bg-primary-subtle px-2 py-0.5 text-primary">
+                {entry.signalReason}
+              </span>
+            )}
             {showBadge && (
               <span className="rounded-md bg-surface px-2 py-0.5 text-subtext">
                 {entry.badgeLabel}
@@ -161,6 +167,17 @@ function TimelinePaperRow({
             {LIT_SOURCE_NAME[paper.source]}
           </span>
           {metricLabel && <span className="tabular-nums">{metricLabel}</span>}
+          {paper.githubRepo && (
+            <a
+              href={paper.githubRepo}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted no-underline transition-colors hover:bg-surface hover:text-primary"
+            >
+              <GitBranch size={11} />
+              开源
+            </a>
+          )}
           <button
             type="button"
             onClick={() => onToggleSelect(paper)}
@@ -199,6 +216,7 @@ function TimelinePaperRow({
 }
 
 export function DiscoverEmptyRadar({
+  ownerKey,
   recentProjects,
   selectedKeys,
   savingKey,
@@ -206,6 +224,7 @@ export function DiscoverEmptyRadar({
   onBookmarkPaper,
   onRunSearch,
 }: {
+  ownerKey: string;
   recentProjects: Project[];
   selectedKeys: Set<string>;
   savingKey: string | null;
@@ -214,147 +233,108 @@ export function DiscoverEmptyRadar({
   onRunSearch: (query: string, scope?: DiscoveryScope) => void;
 }) {
   const [activeTab, setActiveTab] = useState<string>("all");
+  const [manualRefreshing, setManualRefreshing] = useState(false);
+  const queryClient = useQueryClient();
 
-  const selectedProject = useMemo(() => {
-    if (!activeTab.startsWith("project:")) return recentProjects[0] ?? null;
-    const pid = activeTab.slice("project:".length);
-    return recentProjects.find((p) => p.id === pid) ?? recentProjects[0] ?? null;
-  }, [activeTab, recentProjects]);
-
-  const radarQuery = useMemo(
-    () => deriveProjectRadarQuery(selectedProject?.name),
-    [selectedProject?.name],
-  );
-
-  const activePreset = useMemo(() => {
-    if (activeTab === "all" || activeTab.startsWith("project:")) {
-      return DISCIPLINE_RADAR_PRESETS[0];
-    }
-    return (
-      DISCIPLINE_RADAR_PRESETS.find((p) => p.id === activeTab) ??
-      DISCIPLINE_RADAR_PRESETS[0]
-    );
-  }, [activeTab]);
-
-  const projectRadarQuery = useQuery({
-    queryKey: ["discover-project-radar", radarQuery],
-    enabled: Boolean(selectedProject) && (activeTab === "all" || activeTab.startsWith("project:")),
+  const radarQuery = useQuery<RadarFeedResponse>({
+    queryKey: ["discover-radar", ownerKey, activeTab],
     queryFn: async ({ signal }) => {
-      const res = await discoverPapers(radarQuery, "all", signal, {
-        scope: "all",
-        limit: 3,
-        exclude: ["semanticscholar", "core"],
-      });
-      return pickDiverseSources(res.papers, 4);
+      const res = await getPaperRadar(activeTab, signal);
+      if (res.entries.length > 0) {
+        saveRadarSnapshot(ownerKey, activeTab, res);
+      }
+      return res;
     },
-    staleTime: 5 * 60_000,
+    initialData: () => loadRadarSnapshot(ownerKey, activeTab) ?? undefined,
+    initialDataUpdatedAt: () => loadRadarSnapshot(ownerKey, activeTab)?.fetchedAt ?? 0,
+    staleTime: 2 * 60_000,
+    refetchInterval: (query) => (query.state.data?.refreshing ? 1500 : false),
     retry: 2,
-    retryDelay: 2000,
+    retryDelay: 1500,
   });
 
-  const disciplineRadarQuery = useQuery({
-    queryKey: ["discover-discipline-radar", activePreset.id],
-    enabled: !activeTab.startsWith("project:"),
-    queryFn: async ({ signal }) => {
-      const res = await discoverPapers(activePreset.query, "all", signal, {
-        scope: activePreset.scope,
-        limit: 4,
-        exclude: ["semanticscholar", "core"],
-      });
-      return pickDiverseSources(res.papers, 6);
-    },
-    staleTime: 5 * 60_000,
-    retry: 2,
-    retryDelay: 2000,
-  });
+  const data = radarQuery.data;
+  const entries = data?.entries ?? [];
+  const isRefreshing = manualRefreshing || Boolean(data?.refreshing);
+  const isLoading = !entries.length && (radarQuery.isLoading || isRefreshing);
 
-  const feedEntries = useMemo<FeedEntry[]>(() => {
-    const out: FeedEntry[] = [];
-    const seen = new Set<string>();
-
-    const pushPaper = (entry: FeedEntry) => {
-      const key = paperSelectionKey(entry.paper);
-      if (seen.has(key)) return;
-      seen.add(key);
-      out.push(entry);
-    };
-
-    if (activeTab === "all") {
-      if (selectedProject && projectRadarQuery.data) {
-        for (const paper of projectRadarQuery.data.slice(0, 3)) {
-          pushPaper({
-            paper,
-            badgeLabel: selectedProject.name,
-            presetId: "project",
-            scope: "all",
-            searchQuery: radarQuery,
-          });
-        }
-      }
-      if (disciplineRadarQuery.data) {
-        for (const paper of disciplineRadarQuery.data) {
-          pushPaper({
-            paper,
-            badgeLabel: activePreset.label,
-            presetId: activePreset.id,
-            scope: activePreset.scope,
-            searchQuery: activePreset.query,
-          });
-        }
-      }
-      return out.sort((a, b) =>
-        (b.paper.publicationDate ?? "").localeCompare(a.paper.publicationDate ?? ""),
-      );
+  const projectTabs = useMemo(() => {
+    if (recentProjects.length > 0) {
+      return recentProjects.slice(0, 2).map((p) => ({
+        id: p.id,
+        name: p.name,
+        query: deriveProjectRadarQuery(p.name),
+        scope: "all" as DiscoveryScope,
+      }));
     }
+    return data?.projects ?? [];
+  }, [recentProjects, data?.projects]);
 
+  const fallbackSearchTarget = useMemo(() => {
     if (activeTab.startsWith("project:")) {
-      for (const paper of projectRadarQuery.data ?? []) {
-        pushPaper({
-          paper,
-          badgeLabel: selectedProject?.name ?? "项目",
-          presetId: "project",
-          scope: "all",
-          searchQuery: radarQuery,
-        });
+      const pid = activeTab.slice("project:".length);
+      const proj = projectTabs.find((p) => p.id === pid);
+      return {
+        query: proj?.query ?? "agent harness LLM",
+        scope: proj?.scope ?? ("all" as DiscoveryScope),
+      };
+    }
+    const preset =
+      DISCIPLINE_RADAR_PRESETS.find((p) => p.id === activeTab) ??
+      DISCIPLINE_RADAR_PRESETS[0];
+    return { query: preset.query, scope: preset.scope };
+  }, [activeTab, projectTabs]);
+
+  const currentSearchTarget = data?.searchTarget ?? fallbackSearchTarget;
+  const freshnessLabel = formatRadarFreshnessZh(data?.fetchedAt);
+
+  const handleManualRefresh = async () => {
+    if (manualRefreshing) return;
+    setManualRefreshing(true);
+    try {
+      const res = await refreshPaperRadar(activeTab);
+      queryClient.setQueryData(["discover-radar", ownerKey, activeTab], res);
+      if (res.entries.length > 0) {
+        saveRadarSnapshot(ownerKey, activeTab, res);
       }
-      return out;
+    } catch {
+      /* Preserve existing entries if manual refresh encounters a transient error. */
+    } finally {
+      setManualRefreshing(false);
     }
-
-    for (const paper of disciplineRadarQuery.data ?? []) {
-      pushPaper({
-        paper,
-        badgeLabel: activePreset.label,
-        presetId: activePreset.id,
-        scope: activePreset.scope,
-        searchQuery: activePreset.query,
-      });
-    }
-    return out;
-  }, [
-    activeTab,
-    selectedProject,
-    projectRadarQuery.data,
-    disciplineRadarQuery.data,
-    radarQuery,
-    activePreset,
-  ]);
-
-  const isLoading =
-    activeTab.startsWith("project:")
-      ? projectRadarQuery.isLoading
-      : activeTab === "all"
-        ? disciplineRadarQuery.isLoading && (!selectedProject || projectRadarQuery.isLoading)
-        : disciplineRadarQuery.isLoading;
-
-  const currentSearchTarget = activeTab.startsWith("project:")
-    ? { query: radarQuery, scope: "all" as DiscoveryScope }
-    : { query: activePreset.query, scope: activePreset.scope };
+  };
 
   return (
     <section aria-label="研究动态" className="mt-7">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <h2 className="product-page-section-title m-0">研究动态</h2>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h2 className="product-page-section-title m-0">研究动态</h2>
+          {isRefreshing ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-surface px-2 py-0.5 text-xs text-muted">
+              <RefreshCw size={11} className="animate-spin" aria-hidden="true" />
+              后台更新中…
+            </span>
+          ) : (
+            freshnessLabel && (
+              <span className="text-xs text-muted">{freshnessLabel}</span>
+            )
+          )}
+        </div>
         <div className="flex items-center gap-3 text-xs">
+          <button
+            type="button"
+            aria-label="刷新研究动态"
+            disabled={manualRefreshing}
+            onClick={() => void handleManualRefresh()}
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-subtext transition-colors hover:bg-surface hover:text-primary disabled:opacity-50"
+          >
+            <RefreshCw
+              size={12}
+              className={manualRefreshing ? "animate-spin" : undefined}
+              aria-hidden="true"
+            />
+            刷新
+          </button>
           <button
             type="button"
             onClick={() => onRunSearch(currentSearchTarget.query, currentSearchTarget.scope)}
@@ -386,7 +366,7 @@ export function DiscoverEmptyRadar({
           <TabIcon presetId="all" />
           全部动态
         </button>
-        {recentProjects.slice(0, 2).map((project) => {
+        {projectTabs.map((project) => {
           const tabId = `project:${project.id}`;
           const active = activeTab === tabId;
           return (
@@ -438,9 +418,9 @@ export function DiscoverEmptyRadar({
             </div>
           ))}
         </div>
-      ) : feedEntries.length > 0 ? (
+      ) : entries.length > 0 ? (
         <div className="divide-y divide-border-variant">
-          {feedEntries.map((entry) => {
+          {entries.map((entry) => {
             const key = paperSelectionKey(entry.paper);
             return (
               <TimelinePaperRow
@@ -458,7 +438,19 @@ export function DiscoverEmptyRadar({
         </div>
       ) : (
         <div className="rounded-xl border border-border-variant bg-surface px-4 py-6 text-center text-xs text-subtext">
-          暂无匹配动态
+          <p className="m-0">暂无匹配动态</p>
+          {data?.lastError && (
+            <p className="mt-1 mb-0 text-muted">{data.lastError}</p>
+          )}
+          <button
+            type="button"
+            disabled={manualRefreshing}
+            onClick={() => void handleManualRefresh()}
+            className="mt-3 inline-flex items-center gap-1 rounded-full border border-border-variant bg-background px-3 py-1 text-xs font-medium text-primary transition-colors hover:border-primary disabled:opacity-50"
+          >
+            <RefreshCw size={12} className={manualRefreshing ? "animate-spin" : undefined} />
+            重试
+          </button>
         </div>
       )}
     </section>

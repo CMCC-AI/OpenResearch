@@ -415,6 +415,44 @@ export async function streamDiscoverPapers({
   }
 }
 
+export interface RadarFeedEntry {
+  paper: LiteratureHit;
+  badgeLabel: string;
+  channelKind: "discipline" | "project";
+  presetId: string;
+  scope: DiscoveryScope;
+  searchQuery: string;
+  signalReason?: string | null;
+}
+
+export interface RadarProjectTab {
+  id: string;
+  name: string;
+  query: string;
+  scope: DiscoveryScope;
+}
+
+export interface RadarFeedResponse {
+  tab: string;
+  status: "fresh" | "stale" | "empty";
+  refreshing: boolean;
+  fetchedAt: number | null;
+  searchTarget: {
+    query: string;
+    scope: DiscoveryScope;
+  };
+  projects: RadarProjectTab[];
+  entries: RadarFeedEntry[];
+  sourcesUsed: string[];
+  lastError?: string | null;
+}
+
+export const getPaperRadar = (tab = "all", signal?: AbortSignal) =>
+  get<RadarFeedResponse>(`/api/papers/radar?tab=${encodeURIComponent(tab)}`, signal);
+
+export const refreshPaperRadar = (tab = "all", signal?: AbortSignal) =>
+  post<RadarFeedResponse>(`/api/papers/radar/refresh?tab=${encodeURIComponent(tab)}`, {}, false, false, signal);
+
 export interface GraphNode {
   key: string;
   paperIndex?: number;

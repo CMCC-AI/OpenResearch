@@ -2857,6 +2857,7 @@ export function DiscoverPage() {
 
           {!hasActiveSearch && (
             <DiscoverEmptyRadar
+              ownerKey={ownerKey}
               recentProjects={userProjects}
               selectedKeys={selectedKeys}
               savingKey={savingKey}

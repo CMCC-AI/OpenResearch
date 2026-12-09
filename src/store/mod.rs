@@ -13,6 +13,7 @@ pub(crate) mod input_sets;
 pub(crate) mod material_reads;
 pub(crate) mod mcp;
 pub(crate) mod metric_evidence;
+pub(crate) mod radar;
 pub(crate) mod research;
 mod research_metrics;
 mod schema;
@@ -815,6 +816,7 @@ impl Store {
         mcp::migrate(&conn)?;
         skills::migrate(&conn)?;
         discover_history::migrate(&conn)?;
+        radar::migrate(&conn)?;
         migrate_chat_spawns(&conn)?;
         phase("research-and-spawns");
         conn.execute(
