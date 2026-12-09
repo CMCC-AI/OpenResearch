@@ -307,6 +307,15 @@ export const workflowTone: Record<WorkflowState, string> = {
   optional: "border-border bg-surface text-muted",
   stopped: "border-border bg-surface text-subtext",
 };
+/** Text-only variant of {@link workflowTone} for inline status lines without border/background. */
+export const workflowTextColor: Record<WorkflowState, string> = {
+  completed: "text-accent-green",
+  running: "text-primary",
+  blocked: "text-accent-amber",
+  waiting: "text-subtext",
+  optional: "text-muted",
+  stopped: "text-subtext",
+};
 export const researchStages = [
   { id: "intake", title: "目标与材料", description: "澄清目标，盘点已有论文、代码和数据", gates: [], roles: ["as-intent-router", "as-asset-auditor", "as-research-planner"] },
   { id: "scope", title: "研究开始", description: "计划登记后自动开跑，无需人工确认", gates: [], roles: [] },
