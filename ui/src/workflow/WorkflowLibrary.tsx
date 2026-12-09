@@ -64,7 +64,6 @@ export function WorkflowLibrary({ onEdit, onCreateAgentFromOperators }: {
           <h1 className="product-page-title m-0 flex items-center gap-3"><Workflow size={30} className="shrink-0 text-primary" />我的工作流</h1>
           <p className="product-page-description mb-0 mt-2">这里汇集可复用的研究方法：点击卡片查看或编辑，之后在聊天中让 AI 按流程执行。</p>
         </div>
-        <Button variant="primary" className="rounded-full border-text bg-text text-background [&:hover:not(:disabled)]:border-text [&:hover:not(:disabled)]:bg-text/90" onClick={() => onEdit(null)}><Plus size={14} />新建工作流</Button>
       </header>
       {drafts.isPending ? <p role="status" className="flex items-center gap-2 text-sm text-subtext"><Spinner />正在读取工作流库…</p> : drafts.error ? <ErrorState title="工作流读取失败" detail={drafts.error.message} onRetry={() => void drafts.refetch()} /> : all.length === 0 ? <section className="wf-empty">
         <div className="wf-empty-art" aria-hidden="true">
