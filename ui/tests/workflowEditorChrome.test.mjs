@@ -46,6 +46,7 @@ function harness({ projectId, sessionId = null, nameSlot = null, savedDraft = nu
     if (name === "../queries/projects") return { listProjectsQuery: () => ({ queryKey: ["projects"] }) };
     if (name === "../components/ui") return { Button: "Button", Spinner: "Spinner", showAlert: (...args) => calls.push(["alert", ...args]) };
     if (name === "../components/ConfirmDialog") return { ConfirmDialog: "ConfirmDialog" };
+    if (name === "../components/ErrorState") return { ErrorState: "ErrorState" };
     if (name === "./model") return model;
     // 落稿前会真的跑一次整理：用真实模块，顺带验证生成稿拿到的是分层坐标。
     if (name === "./tidy") return tidy;
@@ -194,7 +195,8 @@ test("invalid drafts block submission with the error list instead of saving", as
   render().find(node => node.type === "Button" && JSON.stringify(node.props.children).includes("在对话中使用")).props.onClick();
   await settle();
   assert.deepEqual(h.calls, []);
-  assert.ok(render().some(node => node.props.role === "alert" && JSON.stringify(node.props.children).includes("画布上还没有任务")));
+  // 横幅不再常驻画布：问题清单注入节点红标，完整列表只在提交弹窗里展示。
+  assert.ok(render().find(node => node.type === "WorkflowCanvas").props.issues.some((issue) => issue.message.includes("画布上还没有任务")), "校验问题注入画布红标");
   // 校验不过同时弹统一弹窗，问题清单跟着弹窗走。
   const dialog = render().find(node => node.type === "WorkflowIssueDialog");
   assert.ok(dialog, "校验不过应弹出问题清单弹窗");

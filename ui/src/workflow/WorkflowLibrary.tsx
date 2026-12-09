@@ -5,6 +5,7 @@ import { deleteWorkflow, listWorkflows, timeAgo } from "../api";
 import { queryClient, workspaceKey } from "../queries/client";
 import { Button, IconButton, showAlert, Spinner } from "../components/ui";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { ErrorState } from "../components/ErrorState";
 import { CapabilityTile } from "./CapabilityTile";
 import { WorkflowSearchBox } from "./WorkflowSearch";
 import { searchWorkflows, type WorkflowDraft } from "./model";
@@ -65,10 +66,7 @@ export function WorkflowLibrary({ onEdit, onCreateAgentFromOperators }: {
         </div>
         <Button variant="primary" className="rounded-full border-text bg-text text-background [&:hover:not(:disabled)]:border-text [&:hover:not(:disabled)]:bg-text/90" onClick={() => onEdit(null)}><Plus size={14} />新建工作流</Button>
       </header>
-      {drafts.isPending ? <p role="status" className="flex items-center gap-2 text-sm text-subtext"><Spinner />正在读取工作流库…</p> : drafts.error ? <div role="alert" className="flex flex-col items-start gap-3 text-sm text-accent-red">
-        <p className="m-0">工作流读取失败：{drafts.error.message}</p>
-        <Button onClick={() => void drafts.refetch()}>重试</Button>
-      </div> : all.length === 0 ? <section className="wf-empty">
+      {drafts.isPending ? <p role="status" className="flex items-center gap-2 text-sm text-subtext"><Spinner />正在读取工作流库…</p> : drafts.error ? <ErrorState title="工作流读取失败" detail={drafts.error.message} onRetry={() => void drafts.refetch()} /> : all.length === 0 ? <section className="wf-empty">
         <div className="wf-empty-art" aria-hidden="true">
           <svg viewBox="0 0 240 132" fill="none" role="presentation">
             <defs>

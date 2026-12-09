@@ -107,6 +107,7 @@ test("the pane hands the overview the plan's nodes and links with runtime state,
     "../components/ResearchWorkflow": { TaskDetails: () => null },
     "../components/ReadOnlyWorkspace": { useReadOnlyWorkspace: () => null },
     "../components/ResearchPanel": { ResearchPanel: ({ placement }) => React.createElement("div", { "data-pane-records": placement }) },
+    "../components/ErrorState": { ErrorState: "ErrorState" },
     "./WorkflowOverview": { WorkflowOverview: (props) => { seen.push(props); return null; } },
     "../components/ResearchTeamDag.css": {},
   });
@@ -167,6 +168,7 @@ test("without a saved draft the pane still lists the plan's nodes in plan order 
     "../components/ResearchWorkflow": { TaskDetails: () => null },
     "../components/ReadOnlyWorkspace": { useReadOnlyWorkspace: () => null },
     "../components/ResearchPanel": { ResearchPanel: ({ placement }) => React.createElement("div", { "data-pane-records": placement }) },
+    "../components/ErrorState": { ErrorState: "ErrorState" },
     "./WorkflowOverview": { WorkflowOverview: (props) => { seen.push(props); return null; } },
     "../components/ResearchTeamDag.css": {},
   });

@@ -31,12 +31,12 @@ export function WorkflowIssueDialog({ title, message, issues, closeLabel = "关�
   return <div className="modal-backdrop fixed inset-0 z-100 flex items-center justify-center overflow-y-auto bg-modal-backdrop p-5" onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
     <div ref={ref} role="alertdialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={descriptionId} tabIndex={-1}
       className="modal w-100 max-w-full rounded-xl border border-border bg-background p-6 text-text shadow-modal">
-      <h2 id={titleId} className="m-0 mb-2.5 flex items-center gap-2 text-lg font-semibold"><TriangleAlert size={18} className="shrink-0 text-accent-red" aria-hidden="true" />{title}</h2>
+      <h2 id={titleId} className="m-0 mb-2.5 flex items-center gap-2.5 text-lg font-semibold"><span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-accent-red-subtle text-accent-red"><TriangleAlert size={16} aria-hidden="true" /></span>{title}</h2>
       <div id={descriptionId} className="text-sm leading-6 text-subtext">
         {message && <p className="m-0">{message}</p>}
-        {!!issues?.length && <ul className="mb-0 mt-1 flex max-h-72 list-none flex-col gap-1.5 overflow-y-auto p-0">
+        {!!issues?.length && <ul className={`mb-0 flex max-h-72 list-none flex-col gap-1.5 overflow-y-auto p-0 ${message ? "mt-2" : "mt-0"}`}>
           {issues.map((issue, index) => <li key={`${index}-${issue.message}`} className="flex items-start justify-between gap-2">
-            <span className="min-w-0">{issue.message}</span>
+            <span className="flex min-w-0 items-baseline gap-2"><span aria-hidden="true" className="shrink-0 font-mono text-xs">{index + 1}</span><span className="min-w-0">{issue.message}</span></span>
             {issue.taskIds?.length && onLocate && <Button size="small" variant="ghost" className="shrink-0" aria-label={`定位：${issue.message}`} onClick={() => locate(issue)}><Crosshair size={13} />定位</Button>}
           </li>)}
         </ul>}
