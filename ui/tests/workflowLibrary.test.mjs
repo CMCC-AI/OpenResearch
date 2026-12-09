@@ -44,6 +44,7 @@ function harness({ choices = library, error = null } = {}) {
     if (name === "../queries/client") return { workspaceKey: (...parts) => parts.join(":"), queryClient: { invalidateQueries() {} } };
     if (name === "../components/ui") return { Button: "Button", IconButton: "IconButton", Spinner: "Spinner", showAlert: (...args) => calls.push(["alert", ...args]) };
     if (name === "../components/ConfirmDialog") return { ConfirmDialog: "ConfirmDialog" };
+    if (name === "../components/ErrorState") return { ErrorState: (props) => React.createElement("div", { role: "alert", "data-error-title": props.title }, props.detail) };
     if (name === "../api") return {
       timeAgo: () => "刚刚",
       deleteWorkflow: async (id) => { calls.push(["delete", id]); return { ok: true }; },

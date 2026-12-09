@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Blocks, Check, Code2, Copy, Cpu, FlaskConical, Search, Sparkles, Terminal } from "lucide-react";
 import { uploadUserSkill } from "../api";
 import { Badge, Button, Input, showAlert, Spinner } from "../components/ui";
+import { ErrorState } from "../components/ErrorState";
 import { CapabilityTile } from "./CapabilityTile";
 import {
   buildAgentIntentForOperators,
@@ -118,10 +119,11 @@ export function ScientificOperatorLibrary({
 
   if (catalogQuery.error) {
     return (
-      <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-sm text-accent-red">
-        <p className="m-0">{catalogQuery.error instanceof Error ? catalogQuery.error.message : "算子库加载失败"}</p>
-        <Button onClick={() => void catalogQuery.refetch()}>重试</Button>
-      </div>
+      <ErrorState
+        title="算子库加载失败"
+        detail={catalogQuery.error instanceof Error ? catalogQuery.error.message : undefined}
+        onRetry={() => void catalogQuery.refetch()}
+      />
     );
   }
 
