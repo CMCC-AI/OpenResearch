@@ -20,6 +20,11 @@ services:
       ORX_DEEP_LITERATURE_URL: http://host.docker.internal:3000
       ORX_DEEP_LITERATURE_WEB_URL: http://localhost:3000
       SEMANTIC_SCHOLAR_API_KEY: ${SEMANTIC_SCHOLAR_API_KEY:-}
+      CORE_API_KEY: ${CORE_API_KEY:-}
+      OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
+      OPENALEX_MAILTO: ${OPENALEX_MAILTO:-}
+      HUGGINGFACE_API_URL: ${HUGGINGFACE_API_URL:-}
+      HF_TOKEN: ${HF_TOKEN:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     depends_on:

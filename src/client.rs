@@ -216,9 +216,14 @@ pub struct SshKeyEnvelope {
 /// part — `invalid peer certificate: UnknownIssuer`, a DNS failure, a refused
 /// connection — only appears in the chain. Flatten it into the message so the
 /// user sees it without a debug build.
-fn transport_error(base: &str, err: reqwest::Error) -> crate::error::Error {
+fn service_transport_error(service: &str, base: &str, err: reqwest::Error) -> crate::error::Error {
+    let detail = transport_error_detail(&err);
+    anyhow!("Could not reach {service} at {}: {}", base, detail)
+}
+
+fn transport_error_detail(err: &reqwest::Error) -> String {
     let mut detail = err.to_string();
-    let mut source: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(&err);
+    let mut source: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(err);
     while let Some(cause) = source {
         let text = cause.to_string();
         if !detail.contains(&text) {
@@ -227,7 +232,11 @@ fn transport_error(base: &str, err: reqwest::Error) -> crate::error::Error {
         }
         source = std::error::Error::source(cause);
     }
-    anyhow!("Could not reach alphaXiv at {}: {}", base, detail)
+    detail
+}
+
+fn transport_error(base: &str, err: reqwest::Error) -> crate::error::Error {
+    service_transport_error("alphaXiv", base, err)
 }
 
 pub(crate) fn http() -> &'static Client {
@@ -439,43 +448,152 @@ fn retry_delay(retry_after: Option<u64>, attempt: u64) -> std::time::Duration {
     std::time::Duration::from_millis(secs * 1000 + jitter_ms)
 }
 
-/// `Retry-After` as seconds from now: either delta-seconds or an HTTP-date (RFC 9110).
+/// `Retry-After` as seconds from now: delta-seconds, HTTP-date (RFC 9110), or ISO-8601.
 fn retry_after_secs(value: &str) -> Option<u64> {
     let value = value.trim();
-    value.parse().ok().or_else(|| {
-        let at = httpdate::parse_http_date(value).ok()?;
-        Some(
+    if let Ok(secs) = value.parse::<u64>() {
+        return Some(secs);
+    }
+    if let Ok(at) = httpdate::parse_http_date(value) {
+        return Some(
             at.duration_since(std::time::SystemTime::now())
                 .map_or(0, |d| d.as_secs()),
-        )
-    })
+        );
+    }
+    let unix_secs = parse_iso8601_unix_secs(value)?;
+    let now_secs = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_secs(),
+    )
+    .ok()?;
+    Some(u64::try_from(unix_secs.saturating_sub(now_secs).max(0)).unwrap_or(0))
 }
 
-/// Send a keyless literature GET, retrying 429s: parallel agent calls routinely
-/// burst past these hosts' per-IP limits. Other statuses are left to the caller.
+fn parse_iso8601_unix_secs(value: &str) -> Option<i64> {
+    let s = value.trim();
+    let t_pos = s.find(['T', 't'])?;
+    let date = &s[..t_pos];
+    let rest = &s[t_pos + 1..];
+
+    let mut dp = date.split('-');
+    let year: i64 = dp.next()?.parse().ok()?;
+    let month: i64 = dp.next()?.parse().ok()?;
+    let day: i64 = dp.next()?.parse().ok()?;
+    if dp.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+
+    let (time_part, offset_secs) =
+        if let Some(stripped) = rest.strip_suffix('Z').or_else(|| rest.strip_suffix('z')) {
+            (stripped, 0i64)
+        } else if let Some(tz_pos) = rest.rfind(['+', '-']) {
+            let tz = &rest[tz_pos..];
+            let sign = if tz.starts_with('-') { -1i64 } else { 1i64 };
+            let tz_digits = tz[1..].trim();
+            let (tz_h, tz_m) = if let Some((h, m)) = tz_digits.split_once(':') {
+                (h.parse::<i64>().ok()?, m.parse::<i64>().ok()?)
+            } else if tz_digits.len() == 4 {
+                (
+                    tz_digits[..2].parse::<i64>().ok()?,
+                    tz_digits[2..].parse::<i64>().ok()?,
+                )
+            } else if tz_digits.len() == 2 {
+                (tz_digits.parse::<i64>().ok()?, 0)
+            } else {
+                return None;
+            };
+            if !(0..=23).contains(&tz_h) || !(0..=59).contains(&tz_m) {
+                return None;
+            }
+            (&rest[..tz_pos], sign * (tz_h * 3600 + tz_m * 60))
+        } else {
+            return None;
+        };
+
+    let hms = time_part.split('.').next()?;
+    let mut tp = hms.split(':');
+    let hour: i64 = tp.next()?.parse().ok()?;
+    let minute: i64 = tp.next()?.parse().ok()?;
+    let second: i64 = tp.next()?.parse().ok()?;
+    if tp.next().is_some()
+        || !(0..=23).contains(&hour)
+        || !(0..=59).contains(&minute)
+        || !(0..=59).contains(&second)
+    {
+        return None;
+    }
+
+    let y = year - if month <= 2 { 1 } else { 0 };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+
+    Some(days * 86_400 + hour * 3600 + minute * 60 + second - offset_secs)
+}
+
+fn parse_retry_after_header(headers: &reqwest::header::HeaderMap) -> Option<u64> {
+    headers
+        .get(reqwest::header::RETRY_AFTER)
+        .or_else(|| headers.get("x-ratelimit-retry-after"))
+        .and_then(|v| v.to_str().ok())
+        .and_then(retry_after_secs)
+}
+
+fn is_retryable_transport_error(err: &reqwest::Error) -> bool {
+    if !(err.is_timeout() || err.is_connect() || err.is_request()) {
+        return false;
+    }
+    let detail = transport_error_detail(err).to_ascii_lowercase();
+    !detail.contains("unknownissuer")
+        && !detail.contains("invalidcertificate")
+        && !detail.contains("certificate")
+}
+
+fn transient_retry_delay() -> std::time::Duration {
+    let jitter_ms = u64::try_from(uuid::Uuid::new_v4().as_u128() % 300).unwrap_or(0);
+    std::time::Duration::from_millis(400 + jitter_ms)
+}
+
+/// Send a keyless literature GET, retrying 429s and fast transient network errors:
+/// parallel agent calls routinely burst past these hosts' per-IP limits, and cross-border
+/// TLS/TCP handshakes occasionally drop mid-connect.
 async fn public_get(
     request: impl Fn() -> reqwest::RequestBuilder,
     service: &str,
     unreachable: impl Fn(reqwest::Error) -> crate::error::Error,
 ) -> Result<reqwest::Response> {
-    const ATTEMPTS: u64 = 3;
-    let mut attempt = 1;
+    const RATE_LIMIT_ATTEMPTS: u64 = 3;
+    const TRANSPORT_RETRIES: u64 = 1;
+    let mut rate_attempt = 1;
+    let mut transport_retries_used = 0;
     loop {
-        let res = request()
-            .header("user-agent", ALPHAXIV_UA)
-            .send()
-            .await
-            .map_err(&unreachable)?;
+        let started = tokio::time::Instant::now();
+        let res = match request().header("user-agent", ALPHAXIV_UA).send().await {
+            Ok(res) => res,
+            Err(err) => {
+                if transport_retries_used < TRANSPORT_RETRIES
+                    && started.elapsed() < std::time::Duration::from_secs(8)
+                    && is_retryable_transport_error(&err)
+                {
+                    transport_retries_used += 1;
+                    tokio::time::sleep(transient_retry_delay()).await;
+                    continue;
+                }
+                return Err(unreachable(err));
+            }
+        };
         if res.status() != reqwest::StatusCode::TOO_MANY_REQUESTS {
             return Ok(res);
         }
-        let retry_after = res
-            .headers()
-            .get(reqwest::header::RETRY_AFTER)
-            .and_then(|v| v.to_str().ok())
-            .and_then(retry_after_secs);
+        let retry_after = parse_retry_after_header(res.headers());
         drop(res);
-        if attempt == ATTEMPTS || retry_after.is_some_and(|secs| secs > MAX_RETRY_WAIT_SECS) {
+        if rate_attempt == RATE_LIMIT_ATTEMPTS
+            || retry_after.is_some_and(|secs| secs > MAX_RETRY_WAIT_SECS)
+        {
             let wait = match retry_after {
                 Some(secs) if secs > 0 => format!("retry in {secs}s"),
                 _ => "wait a minute before retrying".to_string(),
@@ -484,8 +602,8 @@ async fn public_get(
                 "{service} is rate-limiting requests (429 Too Many Requests); {wait}"
             ));
         }
-        tokio::time::sleep(retry_delay(retry_after, attempt)).await;
-        attempt += 1;
+        tokio::time::sleep(retry_delay(retry_after, rate_attempt)).await;
+        rate_attempt += 1;
     }
 }
 
@@ -804,7 +922,7 @@ pub async fn fetch_paper_pdf(paper_id: &str) -> Result<Vec<u8>> {
     let res = public_get(
         || paper_pdf_http().get(&url),
         "arXiv",
-        |e| anyhow!("Could not reach arXiv at {}: {}", url, e),
+        |e| service_transport_error("arXiv", &url, e),
     )
     .await?;
     let status = res.status();
@@ -1751,7 +1869,7 @@ pub async fn discover_openalex(
     let res = public_get(
         || openalex_request(url.as_str()),
         "OpenAlex",
-        |e| anyhow!("Could not reach OpenAlex at {}: {}", base, e),
+        |e| service_transport_error("OpenAlex", &base, e),
     )
     .await?;
     let status = res.status();
@@ -1802,7 +1920,7 @@ pub async fn fetch_openalex_work(id_or_doi: &str) -> Result<Option<OpenAlexWork>
     let res = public_get(
         || openalex_request(&url),
         "OpenAlex",
-        |e| anyhow!("Could not reach OpenAlex at {}: {}", base, e),
+        |e| service_transport_error("OpenAlex", &base, e),
     )
     .await?;
     let status = res.status();
@@ -1884,7 +2002,7 @@ pub async fn fetch_openalex_works_by_ids(work_ids: &[String]) -> Result<Vec<LitH
     let res = public_get(
         || openalex_request(url.as_str()),
         "OpenAlex",
-        |e| anyhow!("Could not reach OpenAlex at {}: {}", base, e),
+        |e| service_transport_error("OpenAlex", &base, e),
     )
     .await?;
     if !res.status().is_success() {
@@ -1910,7 +2028,7 @@ pub async fn fetch_openalex_citations(work_id: &str, limit: u32) -> Result<Vec<L
     let res = public_get(
         || openalex_request(url.as_str()),
         "OpenAlex",
-        |e| anyhow!("Could not reach OpenAlex at {}: {}", base, e),
+        |e| service_transport_error("OpenAlex", &base, e),
     )
     .await?;
     if !res.status().is_success() {
@@ -1976,7 +2094,7 @@ async fn resolve_openalex_work_for_snowball(
         if let Ok(res) = public_get(
             || openalex_request(url.as_str()),
             "OpenAlex",
-            |e| anyhow!("Could not reach OpenAlex at {}: {}", base, e),
+            |e| service_transport_error("OpenAlex", &base, e),
         )
         .await
         {
@@ -2085,7 +2203,7 @@ pub async fn fetch_biorxiv(doi: &str) -> Result<Option<BiorxivDetail>> {
     let res = public_get(
         || http().get(&url),
         "bioRxiv",
-        |e| anyhow!("Could not reach bioRxiv at {}: {}", base, e),
+        |e| service_transport_error("bioRxiv", &base, e),
     )
     .await?;
     let status = res.status();
@@ -2223,9 +2341,13 @@ fn pubmed_fetch_url(base: &str, pmids: &[String], email: &str) -> Result<reqwest
 
 async fn pubmed_get(base: &str, url: reqwest::Url, action: &str) -> Result<reqwest::Response> {
     let res = public_get(
-        || http().get(url.clone()),
+        || {
+            http()
+                .get(url.clone())
+                .timeout(std::time::Duration::from_secs(20))
+        },
         "PubMed",
-        |e| anyhow!("Could not reach PubMed at {}: {}", base, e),
+        |e| service_transport_error("PubMed", base, e),
     )
     .await?;
     let status = res.status();
@@ -2551,7 +2673,7 @@ pub struct SemanticScholarDiscoveryOptions<'a> {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct S2Tldr {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     text: String,
 }
 
@@ -2566,9 +2688,9 @@ struct S2ExternalIds {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct S2SearchPaper {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     paper_id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     title: String,
     #[serde(rename = "abstract", default)]
     abstract_text: Option<String>,
@@ -2578,11 +2700,11 @@ struct S2SearchPaper {
     year: Option<i32>,
     #[serde(default)]
     citation_count: Option<i64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     authors: Vec<S2Author>,
     #[serde(default)]
     venue: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     fields_of_study: Vec<String>,
     #[serde(default)]
     external_ids: Option<S2ExternalIds>,
@@ -2593,23 +2715,23 @@ struct S2SearchPaper {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct S2Author {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub name: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct S2OpenAccessPdf {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub url: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SemanticScholarPaperDetail {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub paper_id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub title: String,
     #[serde(rename = "abstract", default)]
     pub abstract_text: Option<String>,
@@ -2619,7 +2741,7 @@ pub struct SemanticScholarPaperDetail {
     pub year: Option<i32>,
     #[serde(default)]
     pub citation_count: Option<i64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub authors: Vec<S2Author>,
     #[serde(default)]
     external_ids: Option<S2ExternalIds>,
@@ -2702,20 +2824,93 @@ fn semanticscholar_discovery_url(
 }
 
 /// Minimum interval between Semantic Scholar API requests to stay below the 1 req/s limit.
-const S2_MIN_INTERVAL: std::time::Duration = std::time::Duration::from_millis(1100);
+const S2_MIN_INTERVAL: std::time::Duration = std::time::Duration::from_millis(1200);
 
-async fn semanticscholar_throttle() {
-    static LAST_REQUEST: std::sync::OnceLock<tokio::sync::Mutex<Option<tokio::time::Instant>>> =
-        std::sync::OnceLock::new();
-    let lock = LAST_REQUEST.get_or_init(|| tokio::sync::Mutex::new(None));
-    let mut guard = lock.lock().await;
-    if let Some(last) = *guard {
-        let elapsed = last.elapsed();
-        if elapsed < S2_MIN_INTERVAL {
-            tokio::time::sleep(S2_MIN_INTERVAL - elapsed).await;
+fn s2_gate() -> &'static tokio::sync::Mutex<Option<tokio::time::Instant>> {
+    static S2_GATE: OnceLock<tokio::sync::Mutex<Option<tokio::time::Instant>>> = OnceLock::new();
+    S2_GATE.get_or_init(|| tokio::sync::Mutex::new(None))
+}
+
+fn s2_retry_backoff(attempt: u64) -> std::time::Duration {
+    let base_ms = match attempt {
+        1 => 1500,
+        2 => 2500,
+        _ => 4000,
+    };
+    let jitter_ms = u64::try_from(uuid::Uuid::new_v4().as_u128() % 500).unwrap_or(0);
+    std::time::Duration::from_millis(base_ms + jitter_ms)
+}
+
+async fn semanticscholar_get_with(
+    request: impl Fn() -> reqwest::RequestBuilder,
+    base: &str,
+    has_key: bool,
+) -> Result<reqwest::Response> {
+    let max_rate_attempts: u64 = if has_key { 4 } else { 3 };
+    const TRANSPORT_RETRIES: u64 = 1;
+    let mut rate_attempt = 1;
+    let mut transport_retries_used = 0;
+
+    loop {
+        let send_outcome = {
+            let mut guard = s2_gate().lock().await;
+            if let Some(last) = *guard {
+                let elapsed = last.elapsed();
+                if elapsed < S2_MIN_INTERVAL {
+                    tokio::time::sleep(S2_MIN_INTERVAL - elapsed).await;
+                }
+            }
+            let started = tokio::time::Instant::now();
+            let outcome = request().header("user-agent", ALPHAXIV_UA).send().await;
+            *guard = Some(tokio::time::Instant::now());
+            (outcome, started.elapsed())
+        };
+
+        let res = match send_outcome {
+            (Ok(res), _) => res,
+            (Err(err), elapsed) => {
+                if transport_retries_used < TRANSPORT_RETRIES
+                    && elapsed < std::time::Duration::from_secs(8)
+                    && is_retryable_transport_error(&err)
+                {
+                    transport_retries_used += 1;
+                    tokio::time::sleep(transient_retry_delay()).await;
+                    continue;
+                }
+                return Err(service_transport_error("Semantic Scholar", base, err));
+            }
+        };
+
+        if res.status() != reqwest::StatusCode::TOO_MANY_REQUESTS {
+            return Ok(res);
         }
+
+        let retry_after = parse_retry_after_header(res.headers());
+        drop(res);
+        if rate_attempt == max_rate_attempts
+            || retry_after.is_some_and(|secs| secs > MAX_RETRY_WAIT_SECS)
+        {
+            let wait = match retry_after {
+                Some(secs) if secs > 0 => format!("retry in {secs}s"),
+                _ => "wait a minute before retrying".to_string(),
+            };
+            return Err(anyhow!(
+                "Semantic Scholar is rate-limiting requests (429 Too Many Requests); {wait}"
+            ));
+        }
+
+        let wait_dur = match retry_after {
+            Some(secs) => retry_delay(Some(secs), rate_attempt),
+            None => s2_retry_backoff(rate_attempt),
+        };
+        tokio::time::sleep(wait_dur).await;
+        rate_attempt += 1;
     }
-    *guard = Some(tokio::time::Instant::now());
+}
+
+async fn semanticscholar_get(url: &str, base: &str) -> Result<reqwest::Response> {
+    let has_key = crate::config::semanticscholar_api_key().is_some();
+    semanticscholar_get_with(|| semanticscholar_request(url), base, has_key).await
 }
 
 fn semanticscholar_request(url: &str) -> reqwest::RequestBuilder {
@@ -2864,13 +3059,7 @@ pub async fn discover_semanticscholar(
 ) -> Result<Vec<LitHit>> {
     let base = crate::config::semanticscholar_api_url();
     let url = semanticscholar_discovery_url(&base, query, options)?;
-    semanticscholar_throttle().await;
-    let res = public_get(
-        || semanticscholar_request(url.as_str()),
-        "Semantic Scholar",
-        |e| anyhow!("Could not reach Semantic Scholar at {}: {}", base, e),
-    )
-    .await?;
+    let res = semanticscholar_get(url.as_str(), &base).await?;
     let status = res.status();
     if !status.is_success() {
         let reason = status.canonical_reason().unwrap_or("");
@@ -2883,7 +3072,7 @@ pub async fn discover_semanticscholar(
 
     #[derive(Deserialize)]
     struct SearchResponse {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "deserialize_null_default")]
         data: Vec<S2SearchPaper>,
     }
     let body = res.json::<SearchResponse>().await?;
@@ -2943,13 +3132,7 @@ pub async fn fetch_semanticscholar_paper(id: &str) -> Result<Option<SemanticScho
     let mut url = reqwest::Url::parse(&format!("{base}/paper/{}", urlencoding::encode(&selector)))?;
     url.query_pairs_mut()
         .append_pair("fields", S2_DETAIL_FIELDS);
-    semanticscholar_throttle().await;
-    let res = public_get(
-        || semanticscholar_request(url.as_str()),
-        "Semantic Scholar",
-        |e| anyhow!("Could not reach Semantic Scholar at {}: {}", base, e),
-    )
-    .await?;
+    let res = semanticscholar_get(url.as_str(), &base).await?;
     let status = res.status();
     if status.as_u16() == 404 {
         return Ok(None);
@@ -3179,7 +3362,7 @@ pub async fn discover_huggingface(
     let res = public_get(
         || huggingface_request(url.as_str()),
         "Hugging Face Papers",
-        |e| anyhow!("Could not reach Hugging Face Papers at {}: {}", base, e),
+        |e| service_transport_error("Hugging Face Papers", &base, e),
     )
     .await?;
     let status = res.status();
@@ -3202,7 +3385,7 @@ pub async fn fetch_huggingface_paper(id: &str) -> Result<Option<HfPaper>> {
     let res = public_get(
         || huggingface_request(&url),
         "Hugging Face Papers",
-        |e| anyhow!("Could not reach Hugging Face Papers at {}: {}", base, e),
+        |e| service_transport_error("Hugging Face Papers", &base, e),
     )
     .await?;
     let status = res.status();
@@ -3934,7 +4117,7 @@ pub async fn discover_europepmc(
                 .timeout(std::time::Duration::from_secs(20))
         },
         "Europe PMC",
-        |e| anyhow!("Could not reach Europe PMC at {}: {}", base, e),
+        |e| service_transport_error("Europe PMC", &base, e),
     )
     .await?;
     let status = res.status();
@@ -3999,7 +4182,7 @@ pub async fn fetch_europepmc_paper(id: &str) -> Result<Option<EuropePmcPaper>> {
                 .timeout(std::time::Duration::from_secs(20))
         },
         "Europe PMC",
-        |e| anyhow!("Could not reach Europe PMC at {}: {}", base, e),
+        |e| service_transport_error("Europe PMC", &base, e),
     )
     .await?;
     if !res.status().is_success() {
@@ -4217,7 +4400,7 @@ pub async fn discover_dblp(query: &str, options: LitDiscoveryOptions<'_>) -> Res
                 .timeout(std::time::Duration::from_secs(20))
         },
         "DBLP",
-        |e| anyhow!("Could not reach DBLP at {}: {}", base, e),
+        |e| service_transport_error("DBLP", &base, e),
     )
     .await?;
     let status = res.status();
@@ -4271,7 +4454,7 @@ pub async fn fetch_dblp_paper(id: &str) -> Result<Option<DblpInfo>> {
                 .timeout(std::time::Duration::from_secs(20))
         },
         "DBLP",
-        |e| anyhow!("Could not reach DBLP at {}: {}", base, e),
+        |e| service_transport_error("DBLP", &base, e),
     )
     .await?;
     if res.status().as_u16() != 200 {
@@ -4697,7 +4880,7 @@ pub async fn discover_crossref(
                 .timeout(std::time::Duration::from_secs(20))
         },
         "Crossref",
-        |e| anyhow!("Could not reach Crossref at {}: {}", base, e),
+        |e| service_transport_error("Crossref", &base, e),
     )
     .await?;
     let status = res.status();
@@ -4757,7 +4940,7 @@ pub async fn fetch_crossref_work(doi_or_id: &str) -> Result<Option<CrossrefWork>
                 .timeout(std::time::Duration::from_secs(20))
         },
         "Crossref",
-        |e| anyhow!("Could not reach Crossref at {}: {}", base, e),
+        |e| service_transport_error("Crossref", &base, e),
     )
     .await?;
     let status = res.status();
@@ -4909,7 +5092,7 @@ fn core_discovery_url(
     } else {
         options.limit.saturating_mul(4).max(40)
     };
-    let mut url = reqwest::Url::parse(&format!("{base}/search/works"))?;
+    let mut url = reqwest::Url::parse(&format!("{base}/search/works/"))?;
     url.query_pairs_mut()
         .append_pair("q", query)
         .append_pair("limit", &fetch_limit.clamp(1, 100).to_string());
@@ -5003,7 +5186,7 @@ pub async fn discover_core(query: &str, options: LitDiscoveryOptions<'_>) -> Res
     let res = public_get(
         || core_request(url.as_str()),
         "CORE",
-        |e| anyhow!("Could not reach CORE at {}: {}", base, e),
+        |e| service_transport_error("CORE", &base, e),
     )
     .await?;
     let status = res.status();
@@ -5032,7 +5215,7 @@ pub async fn fetch_core_work(id: &str) -> Result<Option<CoreWork>> {
     let res = public_get(
         || core_request(&url),
         "CORE",
-        |e| anyhow!("Could not reach CORE at {}: {}", base, e),
+        |e| service_transport_error("CORE", &base, e),
     )
     .await?;
     let status = res.status();
@@ -5191,7 +5374,7 @@ pub async fn fetch_unpaywall_work(doi: &str) -> Result<Option<UnpaywallWork>> {
                 .timeout(std::time::Duration::from_secs(20))
         },
         "Unpaywall",
-        |e| anyhow!("Could not reach Unpaywall at {}: {}", base, e),
+        |e| service_transport_error("Unpaywall", &base, e),
     )
     .await?;
     let status = res.status();
@@ -6873,5 +7056,150 @@ mod tests {
             cites.query_pairs().into_owned().collect();
         assert_eq!(cite_params["filter"], "cites:W2919115771");
         assert_eq!(cite_params["sort"], "cited_by_count:desc");
+    }
+
+    #[tokio::test]
+    async fn public_get_parses_iso8601_x_ratelimit_retry_after_and_fails_fast() {
+        let future_unix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 600;
+        let (year, month, day, hour, min, sec) = {
+            // Civil from Unix seconds for test header formatting.
+            let z = (future_unix / 86_400) as i64 + 719_468;
+            let era = z.div_euclid(146_097);
+            let doe = (z - era * 146_097) as u64;
+            let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+            let y = (yoe as i64) + era * 400;
+            let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+            let mp = (5 * doy + 2) / 153;
+            let d = doy - (153 * mp + 2) / 5 + 1;
+            let m = if mp < 10 { mp + 3 } else { mp - 9 };
+            let y = y + if m <= 2 { 1 } else { 0 };
+            let rem = future_unix % 86_400;
+            (y, m, d, rem / 3600, (rem % 3600) / 60, rem % 60)
+        };
+        let header_ts = format!("{year:04}-{month:02}-{day:02}T{hour:02}:{min:02}:{sec:02}+0000");
+
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf).await.unwrap();
+            let resp = format!(
+                "HTTP/1.1 429 Too Many Requests\r\nx-ratelimit-retry-after: {header_ts}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            stream.write_all(resp.as_bytes()).await.unwrap();
+        });
+
+        let err = loopback_public_get(&url).await.unwrap_err().to_string();
+        server.await.unwrap();
+        assert!(
+            err.starts_with("Test is rate-limiting requests (429 Too Many Requests); retry in "),
+            "unexpected error: {err}"
+        );
+        let secs: u64 = err
+            .rsplit("retry in ")
+            .next()
+            .and_then(|s| s.strip_suffix('s'))
+            .and_then(|s| s.parse().ok())
+            .expect("retry seconds");
+        assert!((590..=605).contains(&secs), "unexpected wait secs: {secs}");
+    }
+
+    #[tokio::test]
+    async fn public_get_retries_transient_transport_drop_then_succeeds() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            // First connection: drop immediately before sending HTTP response.
+            let (stream1, _) = listener.accept().await.unwrap();
+            drop(stream1);
+            // Second connection: return 200 OK.
+            let (mut stream2, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = stream2.read(&mut buf).await.unwrap();
+            stream2
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                .await
+                .unwrap();
+        });
+
+        let res = loopback_public_get(&url).await.unwrap();
+        assert_eq!(res.status(), 200);
+        assert_eq!(res.text().await.unwrap(), "ok");
+        server.await.unwrap();
+    }
+
+    #[test]
+    fn core_discovery_url_includes_trailing_slash() {
+        let url = super::core_discovery_url(
+            "https://api.core.ac.uk/v3",
+            "RSI",
+            super::LitDiscoveryOptions {
+                limit: 8,
+                published_after: None,
+                published_before: None,
+                prioritize: "recency",
+            },
+        )
+        .unwrap();
+        assert_eq!(url.path(), "/v3/search/works/");
+    }
+
+    #[test]
+    fn semanticscholar_deserializes_null_fields_without_error() {
+        let raw = json!({
+            "data": [
+                {
+                    "paperId": "s2-null",
+                    "title": "环境致衰污染物研究",
+                    "abstract": null,
+                    "publicationDate": null,
+                    "year": 2024,
+                    "citationCount": 3,
+                    "authors": null,
+                    "venue": null,
+                    "fieldsOfStudy": null,
+                    "externalIds": null,
+                    "tldr": null
+                }
+            ]
+        });
+        #[derive(serde::Deserialize)]
+        struct Resp {
+            #[serde(default, deserialize_with = "super::deserialize_null_default")]
+            data: Vec<super::S2SearchPaper>,
+        }
+        let parsed: Resp = serde_json::from_value(raw).unwrap();
+        assert_eq!(parsed.data.len(), 1);
+        let hit = parsed.data.into_iter().next().unwrap().into_lit_hit();
+        assert_eq!(hit.id, "s2-null");
+        assert_eq!(hit.title, "环境致衰污染物研究");
+        assert!(hit.authors.is_empty());
+        assert!(hit.topics.is_empty());
+    }
+
+    #[tokio::test]
+    async fn semanticscholar_get_retries_rate_limit_under_serial_gate() {
+        let (url, server) = serve_statuses(&[
+            "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"data\":[]}",
+        ])
+        .await;
+        let client = crate::net::loopback_client().build().unwrap();
+        let res = super::semanticscholar_get_with(
+            || client.get(&url),
+            "https://api.semanticscholar.test/graph/v1",
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(res.status(), 200);
+        server.await.unwrap();
     }
 }

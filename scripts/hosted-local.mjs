@@ -134,7 +134,18 @@ function ensureEnvFile(options) {
   }
   const dbPassword = existing.get('PLATFORM_DB_PASSWORD') || randomBytes(24).toString('hex')
   const ssoSecret = existing.get('DEEPLIT_SSO_CLIENT_SECRET') || randomBytes(32).toString('hex')
-  const semanticScholarKey = existing.get('SEMANTIC_SCHOLAR_API_KEY') || process.env.SEMANTIC_SCHOLAR_API_KEY || ''
+  const passthroughLiteratureKeys = [
+    'SEMANTIC_SCHOLAR_API_KEY',
+    'CORE_API_KEY',
+    'OPENALEX_API_KEY',
+    'OPENALEX_MAILTO',
+    'HUGGINGFACE_API_URL',
+    'HF_TOKEN',
+  ]
+  const passthroughLiteratureLines = passthroughLiteratureKeys.flatMap((key) => {
+    const val = (existing.get(key) || process.env[key] || '').trim()
+    return val ? [`${key}=${val}`] : []
+  })
   const origin = `http://localhost:${options.port}`
   const content = [
     `PLATFORM_ORIGIN=${origin}`,
@@ -147,7 +158,7 @@ function ensureEnvFile(options) {
     `MANAGED_CAPACITY=${options.capacity}`,
     `MANAGED_IDLE_SECONDS=${options.idleSeconds}`,
     `TOKEN_QUOTAS_ENABLED=${withQuotas ? 'true' : 'false'}`,
-    ...(semanticScholarKey ? [`SEMANTIC_SCHOLAR_API_KEY=${semanticScholarKey}`] : []),
+    ...passthroughLiteratureLines,
   ].join('\n') + '\n'
   writeFileSync(envFile, content, { mode: 0o600 })
   chmodSync(envFile, 0o600)

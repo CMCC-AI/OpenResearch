@@ -134,6 +134,55 @@ export function runtimeResources(workspace, env) {
   return { Memory: memory, MemorySwap: swap };
 }
 
+const PASSTHROUGH_LITERATURE_ENV_KEYS = [
+  "SEMANTIC_SCHOLAR_API_KEY",
+  "CORE_API_KEY",
+  "OPENALEX_API_KEY",
+  "OPENALEX_MAILTO",
+  "HUGGINGFACE_API_URL",
+  "HF_TOKEN",
+];
+
+const SYNCED_RUNTIME_ENV_KEYS = [
+  ...PASSTHROUGH_LITERATURE_ENV_KEYS,
+  "ORX_DEEP_LITERATURE_URL",
+  "ORX_DEEP_LITERATURE_WEB_URL",
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "NO_PROXY",
+  "ORX_BRIEF_BASE_URL",
+  "ORX_BRIEF_API_KEY",
+  "ORX_BRIEF_MODEL",
+];
+
+function parseEnvMap(envList) {
+  const map = new Map();
+  for (const entry of envList || []) {
+    if (typeof entry !== "string") continue;
+    const idx = entry.indexOf("=");
+    if (idx > 0) map.set(entry.slice(0, idx), entry.slice(idx + 1));
+  }
+  return map;
+}
+
+export function containerNeedsRecreation(container, desired) {
+  if (!container?.Config) return false;
+  const hasImage = typeof container.Config.Image === "string";
+  const hasEnv = Array.isArray(container.Config.Env);
+  if (!hasImage && !hasEnv) return false;
+  if (hasImage && container.Config.Image !== desired.Image) return true;
+  if (hasEnv) {
+    const actualEnv = parseEnvMap(container.Config.Env);
+    const desiredEnv = parseEnvMap(desired.Env);
+    for (const key of SYNCED_RUNTIME_ENV_KEYS) {
+      if ((actualEnv.get(key) ?? "") !== (desiredEnv.get(key) ?? "")) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function runtimeConfig(workspace, env) {
   if (!/^[0-9a-f-]{36}$/.test(workspace)) throw new Error("Invalid workspace");
   if (!env.MANAGED_EXECUTOR_IMAGE)
@@ -226,12 +275,19 @@ export function runtimeConfig(workspace, env) {
       ...(env.MANAGED_HTTP_PROXY || env.MANAGED_HTTPS_PROXY
         ? ["NODE_USE_ENV_PROXY=1"]
         : []),
-      ...(env.ORX_BRIEF_BASE_URL ? [`ORX_BRIEF_BASE_URL=${env.ORX_BRIEF_BASE_URL}`] : []),
-      ...(env.ORX_BRIEF_API_KEY ? [`ORX_BRIEF_API_KEY=${env.ORX_BRIEF_API_KEY}`] : []),
-      ...(env.ORX_BRIEF_MODEL ? [`ORX_BRIEF_MODEL=${env.ORX_BRIEF_MODEL}`] : []),
-      ...(env.SEMANTIC_SCHOLAR_API_KEY
-        ? [`SEMANTIC_SCHOLAR_API_KEY=${env.SEMANTIC_SCHOLAR_API_KEY}`]
+      ...(env.ORX_BRIEF_BASE_URL
+        ? [`ORX_BRIEF_BASE_URL=${env.ORX_BRIEF_BASE_URL}`]
         : []),
+      ...(env.ORX_BRIEF_API_KEY
+        ? [`ORX_BRIEF_API_KEY=${env.ORX_BRIEF_API_KEY}`]
+        : []),
+      ...(env.ORX_BRIEF_MODEL
+        ? [`ORX_BRIEF_MODEL=${env.ORX_BRIEF_MODEL}`]
+        : []),
+      ...PASSTHROUGH_LITERATURE_ENV_KEYS.flatMap((key) => {
+        const value = typeof env[key] === "string" ? env[key].trim() : "";
+        return value ? [`${key}=${value}`] : [];
+      }),
     ],
     HostConfig: {
       Binds: [
@@ -338,6 +394,14 @@ export async function reconcile(db, job, env = process.env, call = docker) {
   if (container.State.Running && job.status === "queued") {
     await call("POST", `/containers/${name}/stop?t=5`);
     container.State.Running = false;
+  }
+  if (container && !container.State.Running) {
+    const desired = runtimeConfig(workspace, env);
+    if (containerNeedsRecreation(container, desired)) {
+      await call("DELETE", `/containers/${name}`);
+      await call("POST", `/containers/create?name=${name}`, desired);
+      container = { State: { Running: false } };
+    }
   }
   if (!container.State.Running) {
     const secret = token();

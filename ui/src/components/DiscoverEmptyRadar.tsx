@@ -243,6 +243,7 @@ export function DiscoverEmptyRadar({
       const res = await discoverPapers(radarQuery, "all", signal, {
         scope: "all",
         limit: 3,
+        exclude: ["semanticscholar", "core"],
       });
       return pickDiverseSources(res.papers, 4);
     },
@@ -258,6 +259,7 @@ export function DiscoverEmptyRadar({
       const res = await discoverPapers(activePreset.query, "all", signal, {
         scope: activePreset.scope,
         limit: 4,
+        exclude: ["semanticscholar", "core"],
       });
       return pickDiverseSources(res.papers, 6);
     },

@@ -31,6 +31,15 @@ pub(super) struct PaperDiscoverQ {
     limit: Option<u32>,
     scope: Option<String>,
     nocache: Option<String>,
+    exclude: Option<String>,
+}
+
+fn parse_excluded_sources(raw: Option<&str>) -> Vec<String> {
+    raw.unwrap_or_default()
+        .split(',')
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect()
 }
 
 const ALL_LIT_SOURCES: [&str; 11] = [
@@ -621,7 +630,11 @@ fn contains_word_ci(haystack_lower: &str, token: &str) -> bool {
         if left_ok && right_ok {
             return true;
         }
-        start = abs + 1;
+        let step = haystack_lower[abs..]
+            .chars()
+            .next()
+            .map_or(1, char::len_utf8);
+        start = abs + step;
     }
     false
 }
@@ -887,6 +900,7 @@ pub(crate) fn rank_and_sort_hits(
 
 pub(super) async fn discover_papers_api(Query(q): Query<PaperDiscoverQ>) -> ApiResult {
     let (query, source, scope, limit, nocache) = validate_discover_params(&q)?;
+    let excluded = parse_excluded_sources(q.exclude.as_deref());
     let disabled = crate::config::disabled_lit_sources();
     let enabled = |name: &str| !disabled.iter().any(|item| item == name);
 
@@ -899,7 +913,9 @@ pub(super) async fn discover_papers_api(Query(q): Query<PaperDiscoverQ>) -> ApiR
         if !selected {
             continue;
         }
-        if source == "all" && !source_matches_scope(name, scope) {
+        if source == "all"
+            && (!source_matches_scope(name, scope) || excluded.iter().any(|ex| ex == name))
+        {
             continue;
         }
         if !enabled(name) {
@@ -961,6 +977,7 @@ pub(super) async fn discover_papers_stream_api(
 ) -> std::result::Result<Sse<impl Stream<Item = std::result::Result<Event, Infallible>>>, ApiError>
 {
     let (query, source, scope, limit, nocache) = validate_discover_params(&q)?;
+    let excluded = parse_excluded_sources(q.exclude.as_deref());
     let query_owned = query.to_string();
     let source_owned = source.to_string();
     let scope_owned = scope.to_string();
@@ -976,7 +993,9 @@ pub(super) async fn discover_papers_stream_api(
         if !selected {
             continue;
         }
-        if source_owned == "all" && !source_matches_scope(name, &scope_owned) {
+        if source_owned == "all"
+            && (!source_matches_scope(name, &scope_owned) || excluded.iter().any(|ex| ex == name))
+        {
             continue;
         }
         if !enabled(name)
@@ -1803,5 +1822,44 @@ mod tests {
         assert_eq!(ranked.len(), 9);
         assert!(ranked[..7].iter().all(|h| h.low_relevance != Some(true)));
         assert!(ranked[7..].iter().all(|h| h.low_relevance == Some(true)));
+    }
+
+    #[test]
+    fn contains_word_ci_and_ranking_handle_cjk_utf8_without_panic() {
+        assert!(super::contains_word_ci("关于rsi的研究", "rsi"));
+        assert!(super::contains_word_ci("关于 rsi 的研究", "rsi"));
+        assert!(!super::contains_word_ci("a污染b", "污染"));
+        assert!(!super::contains_word_ci("rsi污染物", "污染"));
+        assert!(super::contains_word_ci(
+            "环境致衰污染物研究进展",
+            "环境致衰污染物"
+        ));
+
+        let mut cjk_match = hit("openalex", "W-cjk-1", "环境致衰污染物与皮肤屏障");
+        cjk_match.abstract_ = "探讨环境致衰污染物的分子机制。".into();
+
+        let mut mixed_hit = hit("pubmed", "123456", "关于RSI与非靶向代谢组学的综述");
+        mixed_hit.abstract_ = "对比rsi在代谢组学中的应用。".into();
+
+        let ranked_cjk =
+            super::rank_and_sort_hits(&[mixed_hit.clone(), cjk_match], "环境致衰污染物", "all");
+        assert_eq!(ranked_cjk.len(), 2);
+        assert_eq!(ranked_cjk[0].id, "W-cjk-1");
+        assert!(
+            ranked_cjk[0].relevance_score.unwrap_or_default()
+                > ranked_cjk[1].relevance_score.unwrap_or_default()
+        );
+
+        let ranked_metab = super::rank_and_sort_hits(&[mixed_hit], "非靶向代谢组学", "all");
+        assert_eq!(ranked_metab.len(), 1);
+    }
+
+    #[test]
+    fn parse_excluded_sources_normalizes_comma_list() {
+        assert_eq!(
+            super::parse_excluded_sources(Some(" semanticscholar , CORE , ")),
+            vec!["semanticscholar", "core"]
+        );
+        assert!(super::parse_excluded_sources(None).is_empty());
     }
 }

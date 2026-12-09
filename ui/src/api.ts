@@ -292,6 +292,7 @@ export interface DiscoverOptions {
   scope?: DiscoveryScope;
   nocache?: boolean;
   limit?: number;
+  exclude?: LiteratureSource[];
 }
 
 export const discoverPapers = (
@@ -307,6 +308,7 @@ export const discoverPapers = (
   });
   if (options?.scope) params.set("scope", options.scope);
   if (options?.nocache) params.set("nocache", "1");
+  if (options?.exclude?.length) params.set("exclude", options.exclude.join(","));
   return get<LiteratureDiscovery>(`/api/papers/discover?${params}`, signal);
 };
 

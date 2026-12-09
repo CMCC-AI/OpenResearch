@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  containerNeedsRecreation,
   credentialArchive,
   dockerRequestOptions,
   reconcile,
@@ -111,8 +112,30 @@ test("managed configuration isolates storage, limits resources and keeps credent
   const withS2 = runtimeConfig(workspace, {
     ...env,
     SEMANTIC_SCHOLAR_API_KEY: "s2k-test-key",
+    CORE_API_KEY: "core-test-key",
+    OPENALEX_API_KEY: "oa-test-key",
+    OPENALEX_MAILTO: "lit@example.org",
+    HUGGINGFACE_API_URL: "https://hf-mirror.com",
+    HF_TOKEN: "hf-test-token",
   });
   assert(withS2.Env.includes("SEMANTIC_SCHOLAR_API_KEY=s2k-test-key"));
+  assert(withS2.Env.includes("CORE_API_KEY=core-test-key"));
+  assert(withS2.Env.includes("OPENALEX_API_KEY=oa-test-key"));
+  assert(withS2.Env.includes("OPENALEX_MAILTO=lit@example.org"));
+  assert(withS2.Env.includes("HUGGINGFACE_API_URL=https://hf-mirror.com"));
+  assert(withS2.Env.includes("HF_TOKEN=hf-test-token"));
+
+  const withBlanks = runtimeConfig(workspace, {
+    ...env,
+    SEMANTIC_SCHOLAR_API_KEY: "   ",
+    CORE_API_KEY: "",
+    HUGGINGFACE_API_URL: "",
+  });
+  assert(
+    !withBlanks.Env.some((e) => e.startsWith("SEMANTIC_SCHOLAR_API_KEY=")),
+  );
+  assert(!withBlanks.Env.some((e) => e.startsWith("CORE_API_KEY=")));
+  assert(!withBlanks.Env.some((e) => e.startsWith("HUGGINGFACE_API_URL=")));
 });
 test("recovery of queued running container stops it before rotating credential", async () => {
   const calls = [];
@@ -271,4 +294,114 @@ test("dockerRequestOptions supports unix socket and DOCKER_HOST proxy while reje
       }),
     );
   }
+});
+
+test("reconcile recreates stopped containers on image or env drift while retaining volumes", async () => {
+  const updatedEnv = {
+    ...env,
+    MANAGED_EXECUTOR_IMAGE: "executor:new",
+    SEMANTIC_SCHOLAR_API_KEY: "s2-new-key",
+    HUGGINGFACE_API_URL: "https://hf-mirror.com",
+  };
+  const desired = runtimeConfig(workspace, updatedEnv);
+
+  // 1. Stopped container with outdated image is deleted (without ?v / volume removal) and recreated.
+  const imageCalls = [];
+  await reconcile(
+    { query: async () => {} },
+    { workspace_id: workspace, desired: "running", status: "waiting" },
+    updatedEnv,
+    async (method, path, body) => {
+      imageCalls.push({ method, path, body });
+      if (method === "GET") {
+        return {
+          Config: {
+            Image: "executor:old",
+            Labels: {
+              "openresearch.managed": "true",
+              "openresearch.workspace": workspace,
+            },
+            Env: desired.Env,
+          },
+          State: { Running: false },
+        };
+      }
+    },
+  );
+  assert.deepEqual(
+    imageCalls.map((c) => [c.method, c.path]),
+    [
+      ["GET", `/containers/orx-managed-${workspace}/json`],
+      ["DELETE", `/containers/orx-managed-${workspace}`],
+      ["POST", `/containers/create?name=orx-managed-${workspace}`],
+      ["PUT", `/containers/orx-managed-${workspace}/archive?path=/home/node`],
+      ["POST", `/containers/orx-managed-${workspace}/start`],
+    ],
+  );
+  assert(!imageCalls.some((c) => c.path.includes("/volumes/")));
+
+  // 2. Stopped container with matching image but missing/changed literature env vars is recreated.
+  const envCalls = [];
+  await reconcile(
+    { query: async () => {} },
+    { workspace_id: workspace, desired: "running", status: "waiting" },
+    updatedEnv,
+    async (method, path, body) => {
+      envCalls.push({ method, path, body });
+      if (method === "GET") {
+        return {
+          Config: {
+            Image: "executor:new",
+            Labels: {
+              "openresearch.managed": "true",
+              "openresearch.workspace": workspace,
+            },
+            Env: ["PLATFORM_ORIGIN=http://localhost:5300"],
+          },
+          State: { Running: false },
+        };
+      }
+    },
+  );
+  assert(envCalls.some((c) => c.method === "DELETE"));
+  assert(envCalls.some((c) => c.path.includes("/containers/create")));
+
+  // 3. Running ready container is never stopped or recreated even if image/env drifted.
+  const runningCalls = [];
+  await reconcile(
+    { query: async () => {} },
+    { workspace_id: workspace, desired: "running", status: "ready" },
+    updatedEnv,
+    async (method, path) => {
+      runningCalls.push({ method, path });
+      if (method === "GET") {
+        return {
+          Config: {
+            Image: "executor:old",
+            Labels: {
+              "openresearch.managed": "true",
+              "openresearch.workspace": workspace,
+            },
+            Env: [],
+          },
+          State: { Running: true, Health: { Status: "healthy" } },
+        };
+      }
+    },
+  );
+  assert.equal(
+    containerNeedsRecreation(
+      { Config: { Image: "executor:old", Env: [] } },
+      desired,
+    ),
+    true,
+  );
+  assert(
+    !runningCalls.some(
+      (c) =>
+        c.method === "DELETE" ||
+        c.path.includes("/stop") ||
+        c.path.includes("/containers/create"),
+    ),
+  );
 });

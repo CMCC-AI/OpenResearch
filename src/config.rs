@@ -65,12 +65,19 @@ pub fn deep_literature_web_url() -> String {
         .to_string()
 }
 
+fn non_empty_env_url(key: &str) -> Option<String> {
+    std::env::var(key)
+        .ok()
+        .map(|v| v.trim().trim_end_matches('/').to_string())
+        .filter(|v| !v.is_empty())
+}
+
 /// Base URL for NCBI E-utilities (PubMed search and records). Public, no
 /// token. Backs PubMed discovery and `orx paper <pmid>`. Override with
 /// `PUBMED_API_URL`.
 pub fn pubmed_api_url() -> String {
-    std::env::var("PUBMED_API_URL")
-        .unwrap_or_else(|_| "https://eutils.ncbi.nlm.nih.gov/entrez/eutils".to_string())
+    non_empty_env_url("PUBMED_API_URL")
+        .unwrap_or_else(|| "https://eutils.ncbi.nlm.nih.gov/entrez/eutils".to_string())
 }
 
 /// Contact address sent to NCBI as `email=` alongside `tool=orx`, which NCBI
@@ -96,10 +103,8 @@ pub fn openalex_api_key() -> Option<String> {
 
 /// Base URL for Semantic Scholar Graph API v1. Override with `SEMANTIC_SCHOLAR_API_URL`.
 pub fn semanticscholar_api_url() -> String {
-    std::env::var("SEMANTIC_SCHOLAR_API_URL")
-        .unwrap_or_else(|_| "https://api.semanticscholar.org/graph/v1".to_string())
-        .trim_end_matches('/')
-        .to_string()
+    non_empty_env_url("SEMANTIC_SCHOLAR_API_URL")
+        .unwrap_or_else(|| "https://api.semanticscholar.org/graph/v1".to_string())
 }
 
 /// Optional Semantic Scholar API key (`x-api-key`) for dedicated rate limits.
@@ -110,12 +115,12 @@ pub fn semanticscholar_api_key() -> Option<String> {
         .map(|v| v.trim().to_string())
 }
 
-/// Base URL for Hugging Face Papers API. Override with `HUGGINGFACE_API_URL`.
+/// Base URL for Hugging Face Papers API. Override with `HUGGINGFACE_API_URL`,
+/// falling back to `HF_ENDPOINT` when unset or empty.
 pub fn huggingface_api_url() -> String {
-    std::env::var("HUGGINGFACE_API_URL")
-        .unwrap_or_else(|_| "https://huggingface.co".to_string())
-        .trim_end_matches('/')
-        .to_string()
+    non_empty_env_url("HUGGINGFACE_API_URL")
+        .or_else(|| non_empty_env_url("HF_ENDPOINT"))
+        .unwrap_or_else(|| "https://huggingface.co".to_string())
 }
 
 /// Optional Hugging Face token (`HF_TOKEN`) for higher rate limits.
@@ -168,10 +173,7 @@ pub fn crossref_mailto() -> Option<String> {
 
 /// Base URL for CORE v3 API. Override with `CORE_API_URL`.
 pub fn core_api_url() -> String {
-    std::env::var("CORE_API_URL")
-        .unwrap_or_else(|_| "https://api.core.ac.uk/v3".to_string())
-        .trim_end_matches('/')
-        .to_string()
+    non_empty_env_url("CORE_API_URL").unwrap_or_else(|| "https://api.core.ac.uk/v3".to_string())
 }
 
 /// Optional CORE API key (`Authorization: Bearer <key>`).
@@ -612,4 +614,56 @@ pub fn set_ssh_host(host: String, options: SshHostSettings) -> Result<()> {
 pub fn set_ssh_default(host: Option<String>) -> Result<()> {
     crate::telemetry::set_ssh_default(host)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn discovery_api_urls_handle_empty_env_and_hf_endpoint_fallback() {
+        if crate::test_support::run_isolated(
+            "config::tests::discovery_api_urls_handle_empty_env_and_hf_endpoint_fallback",
+            &[
+                "HUGGINGFACE_API_URL",
+                "HF_ENDPOINT",
+                "PUBMED_API_URL",
+                "SEMANTIC_SCHOLAR_API_URL",
+                "CORE_API_URL",
+            ],
+        ) {
+            return;
+        }
+
+        assert_eq!(huggingface_api_url(), "https://huggingface.co");
+        assert_eq!(
+            pubmed_api_url(),
+            "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
+        );
+        assert_eq!(
+            semanticscholar_api_url(),
+            "https://api.semanticscholar.org/graph/v1"
+        );
+        assert_eq!(core_api_url(), "https://api.core.ac.uk/v3");
+
+        std::env::set_var("HUGGINGFACE_API_URL", "   ");
+        std::env::set_var("HF_ENDPOINT", "https://hf-mirror.com/");
+        assert_eq!(huggingface_api_url(), "https://hf-mirror.com");
+
+        std::env::set_var("HUGGINGFACE_API_URL", "https://custom.hf.test/");
+        assert_eq!(huggingface_api_url(), "https://custom.hf.test");
+
+        std::env::set_var("PUBMED_API_URL", "");
+        std::env::set_var("SEMANTIC_SCHOLAR_API_URL", "  ");
+        std::env::set_var("CORE_API_URL", "");
+        assert_eq!(
+            pubmed_api_url(),
+            "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
+        );
+        assert_eq!(
+            semanticscholar_api_url(),
+            "https://api.semanticscholar.org/graph/v1"
+        );
+        assert_eq!(core_api_url(), "https://api.core.ac.uk/v3");
+    }
 }
