@@ -141,9 +141,9 @@ export function researchConversationNotices(study: ResearchStudy, records: boole
   const relevant = (decision: ResearchDecision) => !isLogicalGate(decision.gate) && (records || decision.status === "pending");
   return decisions.some(relevant) || Boolean(study.deliveryError) || study.status === "stopped";
 }
-/** 可回看的确认记录与历史计划；主对话不收它们时，由右侧栏「工作流」页签承载。 */
+/** 可回看的确认记录；主对话不收它们时，由右侧栏「工作流」页签承载。 */
 export function researchHasRecords(study: ResearchStudy): boolean {
-  return currentDecisions(study).some((decision) => decision.status !== "pending" && !isLogicalGate(decision.gate)) || study.plans.length > 1;
+  return currentDecisions(study).some((decision) => decision.status !== "pending" && !isLogicalGate(decision.gate));
 }
 export function researchProgress(study: ResearchStudy) {
   const tasks = study.plans.at(-1)?.tasks ?? [];
