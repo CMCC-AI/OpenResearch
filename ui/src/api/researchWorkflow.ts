@@ -52,9 +52,16 @@ export const updateWorkflowAgent = (id: string, input: import("../workflow/model
   put<{ agent: import("../workflow/model").WorkflowAgent }>(`/api/workflow/agents/${encodeURIComponent(id)}`, input).then((result) => result.agent);
 export const deleteWorkflowAgent = (id: string) =>
   writeResponse(`/api/workflow/agents/${encodeURIComponent(id)}`, { method: "DELETE" }).then((response) => json<{ ok: boolean }>(response));
-/** Slow: one headless model call over the local agent/tool inventories (up to 300s). */
-export const generateWorkflowAgentDraft = (body: { intent: string; locale: string; requestId?: string }) =>
-  post<{ agent: import("../workflow/model").WorkflowAgentInput }>("/api/workflow/agents/generate", body).then((result) => result.agent);
+/** Slow: one headless model call over the local agent/tool inventories (up to 300s).
+ * 算子目录随请求带入，模型按需挑 id；返回的 operators 是挑中且确实在目录里的 id，
+ * 前端据此把准确的拉取运行说明拼进草稿提示词。 */
+export const generateWorkflowAgentDraft = (body: {
+  intent: string;
+  locale: string;
+  requestId?: string;
+  operators?: { id: string; name: string; summary: string }[];
+}) =>
+  post<{ agent: import("../workflow/model").WorkflowAgentInput; operators: string[] }>("/api/workflow/agents/generate", body);
 
 // MCP 服务登记与能力库技能视图，与 Agents 平行的工作流资源。
 export const listMcpServers = (signal?: AbortSignal) =>

@@ -165,6 +165,28 @@ function emitAgentDraftProgress(ev: AgentDraftProgressEvent) {
   agentDraftProgressListeners.forEach((fn) => fn(ev));
 }
 
+// AI 建专家的正文快照（累计到当前的全部文本）：等待期据此增量解析出名称/
+// 能力说明/提示词，在抽屉里做「填单」流式动画；事件按约 150ms 节流，
+// 与 workflowDraft.delta 同一套约定。
+export interface AgentDraftDeltaEvent {
+  requestId: string;
+  text: string;
+}
+
+type AgentDraftDeltaListener = (ev: AgentDraftDeltaEvent) => void;
+const agentDraftDeltaListeners = new Set<AgentDraftDeltaListener>();
+
+export function onAgentDraftDelta(fn: AgentDraftDeltaListener): () => void {
+  agentDraftDeltaListeners.add(fn);
+  return () => {
+    agentDraftDeltaListeners.delete(fn);
+  };
+}
+
+function emitAgentDraftDelta(ev: AgentDraftDeltaEvent) {
+  agentDraftDeltaListeners.forEach((fn) => fn(ev));
+}
+
 // AI 排流程的阶段事件：和 AI 建专家共用同一套阶段名，发起页按 requestId
 // 推进自己的生成状态条；生成中的正文另走 workflowDraft.delta。
 export interface WorkflowDraftProgressEvent {
@@ -484,6 +506,10 @@ export function useOrxEventStream(handlers: OrxEventHandlers) {
       es.addEventListener("agentDraft.progress", (e) => {
         const d = parse<{ requestId?: string; stage?: string }>(e as MessageEvent);
         if (d?.requestId && d.stage) emitAgentDraftProgress({ requestId: d.requestId, stage: d.stage as AgentDraftProgressEvent["stage"] });
+      });
+      es.addEventListener("agentDraft.delta", (e) => {
+        const d = parse<{ requestId?: string; text?: string }>(e as MessageEvent);
+        if (d?.requestId && typeof d.text === "string") emitAgentDraftDelta({ requestId: d.requestId, text: d.text });
       });
       es.addEventListener("workflowDraft.progress", (e) => {
         const d = parse<{ requestId?: string; stage?: string }>(e as MessageEvent);

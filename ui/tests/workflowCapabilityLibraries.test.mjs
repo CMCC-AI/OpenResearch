@@ -22,7 +22,7 @@ const mocks = {
     createWorkflowAgent: async (input) => { calls.push(["createWorkflowAgent", input]); return { id: "agent-new", version: 1, builtIn: false, ...input }; },
     updateWorkflowAgent: async (id, input) => { calls.push(["updateWorkflowAgent", id, input]); return { id, version: 2, builtIn: false, ...input }; },
     deleteWorkflowAgent: async () => ({ ok: true }),
-    generateWorkflowAgentDraft: async (body) => { calls.push(["generateWorkflowAgentDraft", body]); return { name: "文献计量分析专家", description: "跑文献计量分析。", prompt: "你是文献计量专家。", icon: "", mcpServers: [], userSkills: [] }; },
+    generateWorkflowAgentDraft: async (body) => { calls.push(["generateWorkflowAgentDraft", body]); return { agent: { name: "文献计量分析专家", description: "跑文献计量分析。", prompt: "你是文献计量专家。", icon: "", mcpServers: [], userSkills: [] }, operators: [] }; },
     listMcpServers: async () => servers,
     importMcpConfig: async (text) => { calls.push(["importMcpConfig", text]); return { created: 1, updated: 1, names: ["codegraph", "papers"], errors: [] }; },
     updateMcpServer: async (id, input) => { calls.push(["updateMcpServer", id, input]); return { id, ...input }; },
@@ -51,7 +51,7 @@ const mocks = {
   "../components/useDialogFocus": { useDialogFocus: () => {} },
   "../components/Md": { Md: ({ text }) => React.createElement("div", { "data-md": "true" }, text) },
   "../locale": { useLocale: () => "zh-CN" },
-  "../events": { onAgentDraftProgress: () => () => {} },
+  "../events": { onAgentDraftProgress: () => () => {}, onAgentDraftDelta: () => () => {} },
   "../clientTurnId": { createClientTurnId: () => "ct_test-request" },
   "../components/SkillsTab": { fileToBase64: async () => "ZmFrZQ==" },
   "./conversation": { skillConversationRequest: () => "draft", stageComposerHandoff: () => {} },
@@ -205,7 +205,7 @@ test("creating or editing an Agent happens in a right-side drawer", () => {
   const quant = { id: "agent-quant", name: "量化分析师", description: "", prompt: "", builtIn: false, createdAt: 1, updatedAt: 1, mcpServers: ["mcp-rsi"] };
   const base = {
     form: { name: "", description: "", prompt: "", icon: "", mcpServers: [], userSkills: [] },
-    typed: null, busy: false, drafting: false, draftStage: "inventory", draftStartedAt: 0, now: 0,
+    typed: null, busy: false, drafting: false, draftStage: "inventory", draftStartedAt: 0, now: 0, draftFields: null,
     mcpServers: servers, userSkills: [],
     onFormChange() {}, onClose() {}, onSave() {}, onDelete() {},
   };
@@ -222,6 +222,10 @@ test("creating or editing an Agent happens in a right-side drawer", () => {
   assert.match(created, /角色提示词/);
   assert.doesNotMatch(created, /返回 Agents/);
   assert.doesNotMatch(created, /删除/);
+  // 创建态的「AI 帮我建」入口由父级注入抽屉正文顶部；编辑态不传就不渲染。
+  const withPanel = renderToStaticMarkup(React.createElement(AgentFormDrawer, { ...base, selected: null, draftPanel: React.createElement("div", { "data-ai-panel": "true" }) }));
+  assert.match(withPanel, /data-ai-panel="true"/);
+  assert.ok(withPanel.indexOf("data-ai-panel") < withPanel.indexOf("基本信息"), "AI 入口应排在表单字段前面");
   // 编辑态：标题点明是谁、按钮变保存、删除只在编辑时出现。
   const editing = renderToStaticMarkup(React.createElement(AgentFormDrawer, { ...base, selected: quant }));
   assert.match(editing, /编辑 量化分析师/);
@@ -375,33 +379,70 @@ test("Agents page lays experts out as avatar cards with their group and a plain-
   assert.match(detail, /aria-label="关闭"/);
 });
 
-test("AI 帮我建 entry offers one-sentence agent drafting", () => {
+test("AI 帮我建 lives inside the create drawer, collapsed by default", () => {
   const exported = loadComponent("../src/workflow/AgentLibrary.tsx");
   const agents = [
     { id: "as-asset-auditor", name: "科研资产盘点专家", description: "", prompt: "", version: 0, builtIn: true, createdAt: 0, updatedAt: 0, mcpServers: [], skills: [] },
   ];
-  const html = renderToStaticMarkup(React.createElement(exported.AgentLibrary, { agents, mcpServers: servers, onChanged: async () => {} }));
-  assert.match(html, /新建 Agent/);
-  assert.match(html, /AI 帮我建/);
-  // 弹层默认收起：一句话输入与生成提示不随列表常驻渲染。
-  assert.doesNotMatch(html, /用一句话描述这个专家/);
-  assert.doesNotMatch(html, /生成草稿/);
+  const props = { agents, mcpServers: servers, onChanged: async () => {} };
+  // 页头不再常驻「AI 帮我建」：入口收进「新建 Agent」抽屉，列表只留新建按钮。
+  const closed = renderToStaticMarkup(React.createElement(exported.AgentLibrary, props));
+  assert.match(closed, /新建 Agent/);
+  assert.doesNotMatch(closed, /AI 帮我建/);
+  // 打开新建抽屉：AI 入口默认收起成一枚按钮，一句话输入与生成按钮不常驻。
+  const open = renderToStaticMarkup(React.createElement(exported.AgentLibrary, { ...props, initialFormOpen: true }));
+  assert.match(open, /AI 帮我建/);
+  assert.match(open, /说一句话，AI 帮你填好这份表单/);
+  assert.doesNotMatch(open, /这个专家要负责什么/);
+  assert.doesNotMatch(open, /生成草稿/);
 });
 
-test("AgentDraftProgress walks real backend stages and times the writing step", () => {
-  const { AgentDraftProgress } = loadComponent("../src/workflow/AgentLibrary.tsx");
-  const html = renderToStaticMarkup(React.createElement(AgentDraftProgress, { stage: "writing", startedAt: 0, now: 37000 }));
-  // 四个阶段全部可见，标题与说明讲清“生成后填进表单”。
-  assert.match(html, /正在创建这个专家/);
-  assert.match(html, /整理可用的专家、工具和技能/);
-  assert.match(html, /启动生成引擎/);
+test("AgentDraftPreview fills the form as the draft streams in", () => {
+  const { AgentDraftPreview } = loadComponent("../src/workflow/AgentLibrary.tsx");
+  const fields = {
+    name: { text: "质谱代谢组专家", done: true },
+    description: { text: "负责质谱寻峰", done: false },
+  };
+  const html = renderToStaticMarkup(React.createElement(AgentDraftPreview, { fields, stage: "writing", startedAt: 0, now: 37000 }));
+  // 已写出的字段直接可见；阶段与计时只进 sr-only，读屏听得到。
+  assert.match(html, /质谱代谢组专家/);
+  assert.match(html, /负责质谱寻峰/);
   assert.match(html, /AI 正在撰写专家设定/);
-  assert.match(html, /检查并整理草稿/);
-  assert.match(html, /自动填进这份表单/);
-  // 撰写中就地计时；非撰写阶段不显示等待秒数。
   assert.match(html, /已等待 37 秒/);
-  const early = renderToStaticMarkup(React.createElement(AgentDraftProgress, { stage: "inventory", startedAt: 0, now: 8000 }));
+  // 还没写到的格子不放文字占位，放一颗 WorkBuddy 同款呼吸的品牌色星星。
+  assert.ok((html.match(/data-icon="Sparkle"/g) ?? []).length === 1, "等待格子应有一颗星星");
+  assert.doesNotMatch(html, /等待 AI 撰写/);
+  // 一个字段都还没开始：三个格子各一颗星；阶段文案进 sr-only。
+  const early = renderToStaticMarkup(React.createElement(AgentDraftPreview, { fields: null, stage: "inventory", startedAt: 0, now: 8000 }));
+  assert.ok((early.match(/data-icon="Sparkle"/g) ?? []).length === 3, "每个等待格子一颗星");
+  assert.match(early, /整理可用的专家、工具和技能/);
   assert.doesNotMatch(early, /已等待/);
+});
+
+test("agentDraftStreamFields incrementally parses the streaming JSON body", () => {
+  const { agentDraftStreamFields } = loadComponent("../src/workflow/AgentLibrary.tsx");
+  // 一个字段都没开始：null，前端继续显示等待占位。
+  assert.equal(agentDraftStreamFields("好的，我来设计："), null);
+  assert.equal(agentDraftStreamFields('{"name":'), null);
+  // 名称写了一半：可见但未闭合；别的字段还没有。
+  const half = agentDraftStreamFields('前缀噪声 {"name": "质谱');
+  assert.equal(half.name.text, "质谱");
+  assert.equal(half.name.done, false);
+  assert.equal(half.description, undefined);
+  // 名称闭合、能力说明开写：转义序列完整才解。
+  const mid = agentDraftStreamFields('{"name": "质谱\\u4e13\\u5bb6", "description": "负责寻峰\\n与代谢');
+  assert.equal(mid.name.text, "质谱专家");
+  assert.equal(mid.name.done, true);
+  assert.equal(mid.description.text, "负责寻峰\n与代谢");
+  assert.equal(mid.description.done, false);
+  // 截断在转义序列中间：只展示已解开的部分，不吐半个转义。
+  const truncated = agentDraftStreamFields('{"name": "a\\');
+  assert.equal(truncated.name.text, "a");
+  assert.equal(truncated.name.done, false);
+  // 提示词闭合即 done；后续键值不影响已完成的字段。
+  const done = agentDraftStreamFields('{"name": "n", "description": "d", "prompt": "你是专家。", "mcpServers": []}');
+  assert.equal(done.prompt.text, "你是专家。");
+  assert.equal(done.prompt.done, true);
 });
 
 test("agent draft typing reveal walks name → description → prompt by characters", () => {

@@ -195,6 +195,21 @@ pub(super) struct DraftGenerationRequest {
     /// 前端生成的请求标识：阶段事件原样回传，多标签页只推进自己的过程清单。
     #[serde(default)]
     pub request_id: String,
+    /// 科学工具算子目录（id/名称/一句话说明），前端随请求带入；只有建专家
+    /// 草稿用它，排流程草稿忽略。模型只从中挑 id，调用说明由前端按目录补写。
+    #[serde(default)]
+    pub operators: Vec<OperatorSeed>,
+}
+
+/// 请求里的算子条目：与前端 catalog.json 的字段同名（id/name/summary）。
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct OperatorSeed {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub summary: String,
 }
 
 /// 一句话生成自定义 Agent 草稿：一次 headless 模型调用（最长 420s），
@@ -206,33 +221,65 @@ pub(super) async fn generate_agent_draft(
     Json(req): Json<DraftGenerationRequest>,
 ) -> ApiResult {
     let request_id = req.request_id.trim().to_string();
+    // 算子目录随请求带入：清单由前端持有（ui/public 静态文件），服务端不另存。
+    let operators = req
+        .operators
+        .iter()
+        .map(|op| local::draft_support::Pick {
+            key: op.id.trim().to_string(),
+            name: op.name.clone(),
+            description: op.summary.clone(),
+        })
+        .filter(|op| !op.key.is_empty())
+        .collect::<Vec<_>>();
     let (intent, locale) = draft_intent(req)?;
     let chat = state.chat.clone();
-    let progress = move |stage: local::agent_draft::DraftStage| {
-        chat.emit_event(
-            "agentDraft.progress",
-            json!({ "requestId": request_id, "stage": stage.as_str() }),
-        );
+    // progress 与正文快照闭包各自克隆一份 chat/request_id，谁也不把原值 move 走。
+    let progress = {
+        let (chat, request_id) = (chat.clone(), request_id.clone());
+        move |stage: local::agent_draft::DraftStage| {
+            chat.emit_event(
+                "agentDraft.progress",
+                json!({ "requestId": request_id, "stage": stage.as_str() }),
+            );
+        }
     };
     let inventories =
         tokio::task::spawn_blocking(move || local::agent_draft::inventories(&Store::open()?))
             .await
             .map_err(|e| ApiError::from(anyhow!("agent draft task failed: {e}")))?
             .map_err(ApiError::from)?;
+    let mut inventories = inventories;
+    inventories.operators = operators;
     progress(local::agent_draft::DraftStage::Inventory);
     // 和排流程一样走流式路径：客户端断开即取消，首个完整草稿一闭合就收尾。
-    // 专家表单没有流式预览，正文快照到了也不广播。
+    // 正文快照照抄排流程那套：~150ms 节流的全文快照，前端增量解析成「填单」动画。
     let cancel = CancellationToken::new();
     let _cancel_guard = CancelOnDrop(cancel.clone());
     let sink = local::harness::OneShotSink {
-        on_text: std::sync::Arc::new(|_| {}),
+        on_text: std::sync::Arc::new({
+            let (chat, request_id) = (chat.clone(), request_id.clone());
+            let last = std::sync::Arc::new(std::sync::Mutex::new(None::<Instant>));
+            move |text: &str| {
+                let mut last = last.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                if !text.is_empty() && last.is_some_and(|at| at.elapsed() < DELTA_INTERVAL) {
+                    return;
+                }
+                *last = Some(Instant::now());
+                chat.emit_event(
+                    "agentDraft.delta",
+                    json!({ "requestId": request_id, "text": text }),
+                );
+            }
+        }),
         on_reasoning: None,
         done_when: Some(std::sync::Arc::new(local::agent_draft::reply_complete)),
         cancel: Some(cancel.clone()),
     };
-    let agent = local::agent_draft::generate(&intent, &locale, &inventories, progress, sink)
+    let draft = local::agent_draft::generate(&intent, &locale, &inventories, progress, sink)
         .await
         .map_err(ApiError::from)?;
+    let agent = draft.agent;
     Ok(Json(json!({
         "agent": {
             "name": agent.name,
@@ -241,7 +288,9 @@ pub(super) async fn generate_agent_draft(
             "prompt": agent.prompt,
             "mcpServers": agent.mcp_servers,
             "userSkills": agent.user_skills,
-        }
+        },
+        // 模型按需挑中的算子 id（已对目录过滤）：前端据此拼准确的拉取运行说明。
+        "operators": draft.operators,
     })))
 }
 
