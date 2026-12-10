@@ -1,8 +1,9 @@
 //! One-shot drafts for custom agents: the researcher describes the job in one
 //! sentence, a headless harness child writes the name, description, role
-//! prompt, and MCP/skill picks as a single JSON object. Picks are filtered
-//! against the local inventories so a hallucinated reference never reaches the
-//! create API. No cache: every draft starts from what the user just typed.
+//! prompt, and MCP/skill/operator picks as a single JSON object. Picks are
+//! filtered against the local inventories so a hallucinated reference never
+//! reaches the create API. No cache: every draft starts from what the user
+//! just typed.
 
 use serde::Deserialize;
 
@@ -38,6 +39,17 @@ pub struct Inventories {
     pub custom: Vec<(String, String)>,
     pub mcp_servers: Vec<Pick>,
     pub skills: Vec<Pick>,
+    /// 科学工具算子目录，由前端随请求带入（清单是 ui/public 下的静态文件，
+    /// 服务端不另存一份）；模型只挑 id，调用说明由前端按目录补写。
+    pub operators: Vec<Pick>,
+}
+
+/// 一句话生成的产出：可直接进创建接口的草稿，加上模型按需挑中的算子 id
+/// （已对目录过滤）。算子的拉取运行说明由前端拼进 prompt——URL 里的源地址
+/// 只有浏览器一侧知道。
+pub struct Draft {
+    pub agent: AgentInput,
+    pub operators: Vec<String>,
 }
 
 use super::draft_support::staged;
@@ -74,6 +86,7 @@ pub fn inventories(store: &Store) -> Result<Inventories> {
         custom,
         mcp_servers,
         skills,
+        operators: Vec::new(),
     })
 }
 
@@ -87,7 +100,7 @@ pub async fn generate(
     inv: &Inventories,
     on_stage: impl Fn(DraftStage) + Send + Sync,
     sink: OneShotSink,
-) -> Result<AgentInput> {
+) -> Result<Draft> {
     let (harness, model, reasoning) = generation_agent()
         .await
         .ok_or_else(|| anyhow!("没有可用的对话引擎；请先在对话设置里登录一个引擎"))?;
@@ -108,8 +121,7 @@ pub async fn generate(
             .map_err(|e| anyhow!("引擎调用失败：{e}"))
     })
     .await?;
-    parse_draft(&raw, &inv.mcp_servers, &inv.skills)
-        .ok_or_else(|| anyhow!("模型没有返回有效的专家草稿；请重试或换个说法"))
+    parse_draft(&raw, inv).ok_or_else(|| anyhow!("模型没有返回有效的专家草稿；请重试或换个说法"))
 }
 
 /// 流式正文里是否已经有一份完整草稿。模型写完 JSON 后常接着写说明，偶尔还会把
@@ -145,9 +157,24 @@ fn generation_prompt(intent: &str, locale: &str, inv: &Inventories) -> String {
          - \"mcpServers\": ids picked only from the MCP list below, only what the \
          job actually needs; use [] when none fit.\n\
          - \"userSkills\": names picked only from the skill list below; use [] when \
-         none fit.\n\
+         none fit.\n{}\
          - Reply with a single JSON object with keys \"name\", \"description\", \
-         \"prompt\", \"mcpServers\", \"userSkills\", and nothing else.\n"
+         \"prompt\", \"mcpServers\", \"userSkills\"{} and nothing else.\n",
+        if inv.operators.is_empty() {
+            String::new()
+        } else {
+            "- \"operators\": ids picked only from the scientific operator list below, \
+             only operators this job genuinely needs; use [] when none fit. Reference \
+             picked operators by name in the \"prompt\" but never write shell commands \
+             for them — the platform appends the exact fetch-and-run instructions for \
+             each picked id.\n"
+                .to_string()
+        },
+        if inv.operators.is_empty() {
+            ""
+        } else {
+            ", \"operators\""
+        },
     );
     section(
         &mut out,
@@ -174,6 +201,11 @@ fn generation_prompt(intent: &str, locale: &str, inv: &Inventories) -> String {
         &mut out,
         "Skills the agent may mount (pick names only from this list)",
         &inv.skills,
+    );
+    section(
+        &mut out,
+        "Scientific operators the agent may use (pick ids only from this list)",
+        &inv.operators,
     );
     out
 }
@@ -204,11 +236,12 @@ struct RawDraft {
     prompt: String,
     mcp_servers: Vec<String>,
     user_skills: Vec<String>,
+    operators: Vec<String>,
 }
 
 /// 模型输出 → 草稿。容忍代码围栏与前后杂文；截断到创建接口的上限；
 /// 编造的引用就地丢弃。名称或提示词为空则整体失败。
-fn parse_draft(raw: &str, mcp: &[Pick], skills: &[Pick]) -> Option<AgentInput> {
+fn parse_draft(raw: &str, inv: &Inventories) -> Option<Draft> {
     let start = raw.find('{')?;
     let end = raw.rfind('}')?;
     if end <= start {
@@ -220,14 +253,17 @@ fn parse_draft(raw: &str, mcp: &[Pick], skills: &[Pick]) -> Option<AgentInput> {
     if name.is_empty() || prompt.is_empty() {
         return None;
     }
-    Some(AgentInput {
-        name,
-        description: clip(draft.description.trim(), DESCRIPTION_CHARS),
-        prompt,
-        // AI 草稿不挑头像：留空由用户在建表时选，或按 id 自动分配。
-        icon: String::new(),
-        mcp_servers: keep_known(draft.mcp_servers, mcp),
-        user_skills: keep_known(draft.user_skills, skills),
+    Some(Draft {
+        agent: AgentInput {
+            name,
+            description: clip(draft.description.trim(), DESCRIPTION_CHARS),
+            prompt,
+            // AI 草稿不挑头像：留空由用户在建表时选，或按 id 自动分配。
+            icon: String::new(),
+            mcp_servers: keep_known(draft.mcp_servers, &inv.mcp_servers),
+            user_skills: keep_known(draft.user_skills, &inv.skills),
+        },
+        operators: keep_known(draft.operators, &inv.operators),
     })
 }
 
@@ -263,7 +299,7 @@ mod tests {
     fn parse_tolerates_fences_and_prose() {
         let raw = "Sure:\n```json\n{\"name\": \" 文献计量员 \", \"description\": \" 跑计量分析。 \", \
                    \"prompt\": \" 你是文献计量专家…… \", \"mcpServers\": [], \"userSkills\": []}\n```\nDone.";
-        let draft = parse_draft(raw, &[], &[]).unwrap();
+        let draft = parse_draft(raw, &Inventories::default()).unwrap().agent;
         assert_eq!(draft.name, "文献计量员");
         assert_eq!(draft.description, "跑计量分析。");
         assert_eq!(draft.prompt, "你是文献计量专家……");
@@ -285,12 +321,18 @@ mod tests {
 
     #[test]
     fn unknown_refs_are_dropped_and_known_kept_deduped() {
-        let mcp = [pick("mcp-a"), pick("mcp-b")];
-        let skills = [pick("skill-1")];
-        let raw = r#"{"name":"n","prompt":"p","mcpServers":["mcp-b","mcp-zzz","mcp-b","mcp-a",""],"userSkills":["skill-1","skill-ghost"]}"#;
-        let draft = parse_draft(raw, &mcp, &skills).unwrap();
-        assert_eq!(draft.mcp_servers, vec!["mcp-b", "mcp-a"]);
-        assert_eq!(draft.user_skills, vec!["skill-1"]);
+        let inv = Inventories {
+            mcp_servers: vec![pick("mcp-a"), pick("mcp-b")],
+            skills: vec![pick("skill-1")],
+            operators: vec![pick("op-ttest"), pick("op-km")],
+            ..Default::default()
+        };
+        let raw = r#"{"name":"n","prompt":"p","mcpServers":["mcp-b","mcp-zzz","mcp-b","mcp-a",""],"userSkills":["skill-1","skill-ghost"],"operators":["op-km","op-ghost","op-km"]}"#;
+        let draft = parse_draft(raw, &inv).unwrap();
+        assert_eq!(draft.agent.mcp_servers, vec!["mcp-b", "mcp-a"]);
+        assert_eq!(draft.agent.user_skills, vec!["skill-1"]);
+        // 算子 id 同样只留目录里有的：编造的丢弃、重复的去重。
+        assert_eq!(draft.operators, vec!["op-km"]);
     }
 
     #[test]
@@ -301,7 +343,7 @@ mod tests {
             "述".repeat(DESCRIPTION_CHARS + 10),
             "词".repeat(PROMPT_CHARS + 10),
         );
-        let draft = parse_draft(&raw, &[], &[]).unwrap();
+        let draft = parse_draft(&raw, &Inventories::default()).unwrap().agent;
         assert_eq!(draft.name.chars().count(), NAME_CHARS);
         assert_eq!(draft.description.chars().count(), DESCRIPTION_CHARS);
         assert_eq!(draft.prompt.chars().count(), PROMPT_CHARS);
@@ -309,11 +351,11 @@ mod tests {
 
     #[test]
     fn empty_name_or_prompt_fails() {
-        assert!(parse_draft(r#"{"name":"  ","prompt":"p"}"#, &[], &[]).is_none());
-        assert!(parse_draft(r#"{"name":"n","prompt":""}"#, &[], &[]).is_none());
-        assert!(parse_draft("no json here", &[], &[]).is_none());
+        assert!(parse_draft(r#"{"name":"  ","prompt":"p"}"#, &Default::default()).is_none());
+        assert!(parse_draft(r#"{"name":"n","prompt":""}"#, &Default::default()).is_none());
+        assert!(parse_draft("no json here", &Default::default()).is_none());
         // 两个独立的 JSON 对象拼不成一个：整体判失败，而不是取前半个。
-        assert!(parse_draft(r#"{"name":"n"} tail {"a":1}"#, &[], &[]).is_none());
+        assert!(parse_draft(r#"{"name":"n"} tail {"a":1}"#, &Default::default()).is_none());
     }
 
     #[tokio::test]
@@ -351,6 +393,11 @@ mod tests {
             custom: vec![("旧专家".to_string(), "已有".to_string())],
             mcp_servers: vec![pick("mcp-1")],
             skills: vec![pick("skill-1")],
+            operators: vec![Pick {
+                key: "op-ttest".to_string(),
+                name: "智能组间差异统计检验".to_string(),
+                description: "跑组间差异检验".to_string(),
+            }],
         };
         let prompt = generation_prompt("帮我建文献计量专家", "zh-CN", &inv);
         assert!(prompt.contains("帮我建文献计量专家"));
@@ -359,6 +406,13 @@ mod tests {
         assert!(prompt.contains("mcp-1"));
         assert!(prompt.contains("skill-1"));
         assert!(prompt.contains("旧专家"));
+        // 算子目录进素材，模型只准从中挑 id，且不许自己写 shell 命令。
+        assert!(prompt.contains("Scientific operators the agent may use"));
+        assert!(prompt.contains("op-ttest | 智能组间差异统计检验"));
+        assert!(prompt.contains("never write shell commands"));
+        // 目录为空时不出空清单，也不提算子规则之外的多余段落。
+        let bare = generation_prompt("帮我建文献计量专家", "zh-CN", &Inventories::default());
+        assert!(!bare.contains("Scientific operators the agent may use"));
         // 内置角色的提示词永远不会进入素材，也就不可能出现在提示词里。
         assert!(!prompt.contains("ROLE PROMPT BODY"));
         // 统一硬规则逐字进入生成提示词。

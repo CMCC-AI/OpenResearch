@@ -95,7 +95,7 @@ export function ScientificOperatorLibrary({
       onCreateAgentWithOperators(ops, intent);
     } else {
       void navigator.clipboard?.writeText(intent);
-      showAlert("已复制包含算子调用规范的专家提示词；请打开任意工作流 → Agents → AI 帮我建 粘贴生成", "success");
+      showAlert("已复制包含算子调用规范的专家提示词；请打开任意工作流 → Agents → 新建 Agent → AI 帮我建 粘贴生成", "success");
     }
   }
 

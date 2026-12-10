@@ -51,6 +51,23 @@
   }
 }
 
+/* AI 生成等待态的星星：WorkBuddy 同款曲线——单颗品牌色星星平滑呼吸
+ * （1.4s，透明度 .55↔1、缩放 .88↔1）。 */
+@keyframes draft-sparkle {
+  0%, 100% {
+    opacity: 0.55;
+    transform: scale(0.88);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.draft-sparkle {
+  animation: 1.4s ease-in-out infinite draft-sparkle;
+}
+
 @keyframes tool-running-shimmer-icon {
   0%, 100% {
     color: var(--muted);
@@ -299,6 +316,11 @@
 @media (prefers-reduced-motion: reduce) {
   .activity-pulse {
     animation: none;
+  }
+
+  .draft-sparkle {
+    animation: none;
+    opacity: 0.6;
   }
 
   .tool-group-disclosure {
