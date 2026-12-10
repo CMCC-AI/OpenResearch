@@ -167,11 +167,12 @@ pub(super) async fn run_turn(
         .filter_map(|m| m["id"].as_str().map(str::to_owned))
         .collect();
     let previous_model = last_assistant_model(&before);
-    let model_context = if let Some(active_model) = active_model_id(ctx.model.as_deref(), &before) {
+    let active_model = active_model_id(ctx.model.as_deref(), &before);
+    let model_context = if let Some(active_model) = active_model.as_deref() {
         let (supports_image_input, has_vision_delegate) =
-            lookup_model_vision_status(&endpoint, &active_model).await;
+            lookup_model_vision_status(&endpoint, active_model).await;
         format_model_context(
-            &active_model,
+            active_model,
             previous_model.as_deref(),
             supports_image_input,
             has_vision_delegate,
@@ -192,10 +193,70 @@ pub(super) async fn run_turn(
     if admission.is_ok() {
         ctx.persist_delivery(DeliveryState::Accepted)?;
     }
-    let result = drive_turn(
+    let mut result = drive_turn(
         ctx, &endpoint, &native_id, &path, &prompt_id, admission, &previous, events,
     )
     .await;
+    if let Err(ref err) = result {
+        let terminal_msg = ctx.terminal_error_message().unwrap_or("");
+        if is_image_input_rejected_error(terminal_msg)
+            || is_image_input_rejected_error(&err.to_string())
+        {
+            if let Some(vision_model) =
+                resolve_vision_fallback_from_catalog(&endpoint, active_model.as_deref()).await
+            {
+                if Some(vision_model.as_str()) != active_model.as_deref() {
+                    if let Some((provider, id)) = vision_model.split_once('/') {
+                        ctx.clear_terminal_failure();
+                        ctx.assistant.parts.clear();
+                        let _ = ctx.migrate_session_model(&vision_model).await;
+                        post(
+                            &endpoint,
+                            &format!("{path}/model"),
+                            &json!({"model": {"providerID": provider, "id": id}}),
+                        )
+                        .await?;
+                        let retry_events = subscribe(&endpoint).await?;
+                        let retry_before =
+                            get(&endpoint, &endpoint.v2_export_path(&native_id)).await?;
+                        let retry_previous: HashSet<String> = messages(&retry_before)?
+                            .iter()
+                            .filter_map(|m| m["id"].as_str().map(str::to_owned))
+                            .collect();
+                        let retry_context = format_model_context(
+                            &vision_model,
+                            active_model.as_deref(),
+                            Some(true),
+                            true,
+                        );
+                        let retry_text = inject_model_context(&ctx.text, retry_context.as_deref());
+                        let retry_prompt_id = format!("msg_{}", uuid::Uuid::new_v4().simple());
+                        ctx.persist_delivery(DeliveryState::Unknown)?;
+                        let retry_admission = post(
+                            &endpoint,
+                            &format!("{path}/prompt"),
+                            &json!({"id": retry_prompt_id, "text": retry_text}),
+                        )
+                        .await;
+                        if retry_admission.is_ok() {
+                            ctx.persist_delivery(DeliveryState::Accepted)?;
+                        }
+                        result = drive_turn(
+                            ctx,
+                            &endpoint,
+                            &native_id,
+                            &path,
+                            &retry_prompt_id,
+                            retry_admission,
+                            &retry_previous,
+                            retry_events,
+                        )
+                        .await;
+                    }
+                }
+            }
+        }
+    }
     ctx.host.clear_opencode_steers(&ctx.session_id);
     result
 }
@@ -1418,6 +1479,69 @@ async fn lookup_model_vision_status(
 #[cfg(test)]
 async fn lookup_model_image_input(endpoint: &AgentEndpoint, active_model: &str) -> Option<bool> {
     lookup_model_vision_status(endpoint, active_model).await.0
+}
+
+fn is_image_input_rejected_error(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("messages.content.type") {
+        return true;
+    }
+    if lower.contains("image_url")
+        && (lower.contains("not support")
+            || lower.contains("unsupported")
+            || lower.contains("invalid")
+            || lower.contains("only support")
+            || lower.contains("非法")
+            || lower.contains("['text']"))
+    {
+        return true;
+    }
+    lower.contains("does not support image")
+        || lower.contains("does not support vision")
+        || lower.contains("image input is not supported")
+        || lower.contains("cannot read image")
+        || (lower.contains("multimodal")
+            && (lower.contains("not support") || lower.contains("unsupported")))
+}
+
+async fn resolve_vision_fallback_from_catalog(
+    endpoint: &AgentEndpoint,
+    excluding_model: Option<&str>,
+) -> Option<String> {
+    if let Ok(response) = endpoint
+        .client
+        .get(format!("{}/api/model", endpoint.base_url))
+        .timeout(Duration::from_secs(3))
+        .send()
+        .await
+    {
+        if response.status().is_success() {
+            if let Ok(catalog) = response.json::<Value>().await {
+                if let Some(entries) = catalog["data"].as_array() {
+                    let candidates: Vec<String> = entries
+                        .iter()
+                        .filter(|entry| image_input(entry) == Some(true))
+                        .filter_map(model_key)
+                        .filter(|id| Some(id.as_str()) != excluding_model)
+                        .collect();
+                    if let Some((provider, _)) = excluding_model.and_then(|m| m.split_once('/')) {
+                        let prefix = format!("{provider}/");
+                        if let Some(same_provider) =
+                            candidates.iter().find(|id| id.starts_with(&prefix))
+                        {
+                            return Some(same_provider.clone());
+                        }
+                    }
+                    if let Some(first) = candidates.into_iter().next() {
+                        return Some(first);
+                    }
+                }
+            }
+        }
+    }
+    crate::local::harness::resolve_vision_model_probed("opencode", excluding_model)
+        .await
+        .filter(|id| Some(id.as_str()) != excluding_model)
 }
 
 fn escape_xml_attr(value: &str) -> String {
@@ -3561,5 +3685,21 @@ mod catalog_tests {
         assert_eq!(with(json!(["text"])), Some(false));
         assert_eq!(with(json!([])), None);
         assert_eq!(image_input(&json!({})), None);
+    }
+
+    #[test]
+    fn image_input_rejected_error_matches_provider_rejections() {
+        assert!(is_image_input_rejected_error(
+            "messages.content.type 参数非法，取值范围 ['text']"
+        ));
+        assert!(is_image_input_rejected_error(
+            "Invalid parameter: image_url is not supported by this model"
+        ));
+        assert!(is_image_input_rejected_error(
+            "This model does not support image input."
+        ));
+        assert!(!is_image_input_rejected_error(
+            "Rate limit exceeded: please retry later"
+        ));
     }
 }

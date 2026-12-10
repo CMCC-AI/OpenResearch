@@ -248,6 +248,52 @@ impl TurnCtx {
         self.terminal_error = Some((kind.into(), message.into()));
     }
 
+    pub fn terminal_error_message(&self) -> Option<&str> {
+        self.terminal_error.as_ref().map(|(_, msg)| msg.as_str())
+    }
+
+    pub fn clear_terminal_failure(&mut self) {
+        self.terminal_error = None;
+        self.retry_exhausted = false;
+        self.retry_owner = None;
+        self.clear_retry_status();
+    }
+
+    /// Persist a runtime model migration (e.g. when a text-only model rejects
+    /// image content in the native session history) and broadcast the updated
+    /// session to connected clients.
+    pub async fn migrate_session_model(&mut self, new_model: &str) -> Result<()> {
+        let new_model = new_model.trim();
+        if new_model.is_empty() {
+            return Ok(());
+        }
+        self.model = Some(new_model.to_string());
+        let session = {
+            let store = Store::open()?;
+            let current = store
+                .get_chat_session(&self.session_id)?
+                .ok_or_else(|| anyhow!("chat session not found"))?;
+            let previous_model = current.model.clone();
+            if previous_model.as_deref() != Some(new_model) {
+                store.set_chat_session_model(&self.session_id, new_model)?;
+                if let Some(study) = store.research_for_session(&self.session_id)? {
+                    if study.session_id == self.session_id {
+                        store.research_inherit_model(
+                            &study.id,
+                            &self.session_id,
+                            &current.harness,
+                            previous_model.as_deref(),
+                            new_model,
+                        )?;
+                    }
+                }
+            }
+            store.get_chat_session(&self.session_id)?
+        };
+        self.host.emit_session(session).await;
+        Ok(())
+    }
+
     pub fn schedule_orx_retry(&mut self, explicit: Option<Duration>) -> Option<(u32, Duration)> {
         let started = *self.orx_retry_started.get_or_insert_with(Instant::now);
         let retry_number = self.orx_retry_count + 1;
