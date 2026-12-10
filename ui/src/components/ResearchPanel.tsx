@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { getResearchStudy, decideResearchGate } from "../api";
 import { requestComposerDraft } from "../workflow/conversation";
 import { workspaceKey } from "../queries/client";
-import { claimSupportLabel, currentDecisions, deliveryGate, expertRoles, isLogicalGate, isTemplatePlanSummary, researchConversationNotices, researchDeliveryConfirmed, researchFileSize, researchHasRecords, researchProgress, researchModes, presetWorkflowModes, researchWorkflowMode, researchAttention, researchWorkflow, gateNames, type ResearchDecision, type ResearchMode, type ResearchScopeTask, type ResearchTask } from "../research";
+import { claimSupportLabel, currentDecisions, deliveryGate, expertRoles, isLogicalGate, isTemplatePlanSummary, researchConversationNotices, researchFileSize, researchHasRecords, researchProgress, researchModes, presetWorkflowModes, researchWorkflowMode, researchAttention, researchWorkflow, gateNames, type ResearchDecision, type ResearchMode, type ResearchScopeTask } from "../research";
 import { Button } from "./ui/Button";
 import { IconButton, MenuItem } from "./ui";
 import { ResearchStateErrorDialog } from "./ResearchOverviewDialog";
@@ -93,16 +93,10 @@ export function ResearchPanel({ sessionId, onStartWorkflow, disabled, onOpenSess
     return hasContent ? <section aria-label="研究确认" className="flex flex-col gap-3">{decisionCards}</section> : null;
   }
   if (placement === "records") {
-    // 右侧栏「工作流」页签用：群聊时间线的对话不再把确认记录和历史计划放在主对话，折叠收在这里。
-    const previousPlans = study?.plans.slice(0, -1) ?? [];
-    // 已交付或已结束的研究，旧版计划只剩排查用途，界面不再留入口。
-    const historyEnded = Boolean(study && (study.status === "stopped" || researchDeliveryConfirmed(study)));
-    const nameOf = (task: ResearchTask) => task.agent?.name ?? expertRoles[task.role] ?? (task.kind === "human" ? "人工任务" : task.kind === "route" ? "条件分流" : task.kind === "experiment" ? "实验节点" : task.brief || task.id);
-    const pastLabel = (task: ResearchTask) => task.state === "completed" ? "已验收" : task.state === "running" ? "执行记录" : "未完成";
+    // 右侧栏「工作流」页签用：群聊时间线的对话不再把确认记录放在主对话，折叠收在这里。
     if (!study || !researchHasRecords(study)) return null;
     return <div className="flex flex-col gap-3 p-3">
       {decided.length > 0 && <details open={recordsOpen} onToggle={event => onRecordsToggle?.(event.currentTarget.open)}><summary className="cursor-pointer text-xs text-subtext">确认记录（{decided.length}）</summary><div className="mt-2 flex flex-col gap-2">{decided.map(renderDecision)}</div></details>}
-      {previousPlans.length > 0 && !historyEnded && <details><summary className="cursor-pointer text-xs text-subtext">历史计划（{previousPlans.length}）</summary><div className="mt-2 flex flex-col gap-3">{previousPlans.map(previous => <details key={previous.version}><summary className="cursor-pointer text-xs text-subtext">计划 v{previous.version}</summary><ol className="m-0 mt-2 flex list-none flex-col divide-y divide-border-variant p-0">{previous.tasks.map(task => <li key={task.id} className="flex items-baseline gap-2 py-1.5 text-xs"><span className="min-w-0 flex-1 truncate text-text">{nameOf(task)}</span><span className="shrink-0 text-subtext">{pastLabel(task)}</span></li>)}</ol></details>)}</div></details>}
       {error && <p role="alert" className="m-0 text-sm text-accent-red">{error}</p>}
     </div>;
   }

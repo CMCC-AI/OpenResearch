@@ -137,27 +137,20 @@ test("the conversation card stays out of the way when nothing needs a decision",
   assert.match(pending.html, /任务确认/);
 });
 
-test("workflow conversations hand decided records and plan history to the sidebar", () => {
+test("workflow conversations hand decided records to the sidebar", () => {
   const approved = { id: "g5", gate: "G5:collect", version: 7, status: "approved", scope: JSON.stringify({ taskId: "collect" }), scopeHash: "g5", reason: "可以" };
   // 对话里不收确认记录时，已决定的确认不再占一行；待确认卡照常停靠在对话里。
   assert.equal(setup({ placement: "conversation", records: false, decisions: [approved] }).html, "");
   assert.match(setup({ placement: "conversation", records: false, decisions: [{ ...approved, status: "pending" }] }).html, /任务确认/);
   // 专家团对话保持原样：确认记录仍收在对话里。
   assert.match(setup({ placement: "conversation", decisions: [approved] }).html, /确认记录（1）/);
-  // 右侧栏的记录区收下确认记录和历史计划，不带结束按钮；两者都没有时不渲染。
-  const retired = { id: "old", role: "as-literature-researcher", brief: "检索", dependsOn: [], outputs: [], state: "completed", sessionId: null, summary: null, artifacts: [], runIds: [] };
-  const sidebar = setup({ placement: "records", decisions: [approved], previousPlans: [{ version: 6, summary: "旧计划", tasks: [retired] }] });
+  // 右侧栏的记录区只收确认记录，不带结束按钮；历史计划不再展示。
+  const sidebar = setup({ placement: "records", decisions: [approved], previousPlans: [{ version: 6, summary: "旧计划", tasks: [] }] });
   assert.match(sidebar.html, /确认记录（1）/);
-  assert.match(sidebar.html, /历史计划（1）/);
-  assert.match(sidebar.html, /计划 v6/);
-  assert.match(sidebar.html, /论文发现专家/);
-  assert.match(sidebar.html, /已验收/);
+  assert.doesNotMatch(sidebar.html, /历史计划|计划 v6/);
   assert.doesNotMatch(sidebar.html, /暂无待确认事项|结束本轮研究/);
-  // 已交付或已结束的研究不再收历史计划：旧版计划只剩排查用途，确认记录照旧。
-  const delivery = { id: "g4", gate: "G4", version: 7, status: "approved", scope: JSON.stringify({ objective: "看结论" }), scopeHash: "g4", reason: "交付" };
-  assert.doesNotMatch(setup({ placement: "records", decisions: [approved, delivery], previousPlans: [{ version: 6, summary: "旧计划", tasks: [retired] }] }).html, /历史计划/);
-  assert.doesNotMatch(setup({ placement: "records", status: "stopped", decisions: [approved], previousPlans: [{ version: 6, summary: "旧计划", tasks: [retired] }] }).html, /历史计划/);
-  assert.match(setup({ placement: "records", decisions: [approved], previousPlans: [{ version: 6, summary: "旧计划", tasks: [retired] }] }).html, /确认记录（1）/);
+  // 只有改版过的计划、没有已决定的确认时，记录区整体不渲染。
+  assert.equal(setup({ placement: "records", previousPlans: [{ version: 6, summary: "旧计划", tasks: [] }] }).html, "");
   assert.equal(setup({ placement: "records" }).html, "");
 });
 

@@ -152,7 +152,7 @@ test("the pane hands the overview the plan's nodes and links with runtime state,
   assert.match(markup, /定位当前/, "定位当前的入口保留在进度行");
   assert.match(markup, /工作流 · 数据流程/);
   assert.match(markup, /aria-label="连线图例"[\s\S]*执行方向[\s\S]*条件分支[\s\S]*循环返回/);
-  // 主对话按群聊时间线展示后，确认记录和历史计划收在页签底部：没选节点时也露出来。
+  // 主对话按群聊时间线展示后，确认记录收在页签底部：没选节点时也露出来。
   assert.match(markup, /data-pane-records="records"/);
   assert.match(markup, /<section class="[^"]*" aria-label="节点详情">/, "有确认记录时底部区域不收起");
 });

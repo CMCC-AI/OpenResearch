@@ -291,7 +291,6 @@ function TaskRow({ projectId, study, task, version, renderMessage, onOpenArtifac
 
 export function ResearchConversation({ projectId, study, renderMessage, onInspect, onOpenArtifactFile }: { projectId: string; study: ResearchStudy; renderMessage: ExpertRenderer; onInspect?: () => void; onOpenArtifactFile?: (path: string, intent: TabOpenIntent) => void }) {
   const plan = study.plans.at(-1);
-  const [historyOpen, setHistoryOpen] = useState(false);
   const tasks = plan?.tasks ?? [];
   const progress = researchProgress(study);
   const delivered = researchDeliveryConfirmed(study);
@@ -322,6 +321,5 @@ export function ResearchConversation({ projectId, study, renderMessage, onInspec
         <div className="border-t border-border-variant">{taskList}</div>
       </details>
       : <div className="overflow-hidden rounded-lg border border-border-variant bg-background">{taskList}</div>) : plan && <p role="status" className="m-0 text-sm text-subtext">研究已开跑，等待就绪专家开始。</p>}
-    {!timeline && study.plans.length > 1 && !delivered && study.status !== "stopped" && <details open={historyOpen} onToggle={event => setHistoryOpen(event.currentTarget.open)}><summary className="cursor-pointer text-sm text-subtext">历史计划（{study.plans.length - 1}）</summary>{historyOpen && <div className="mt-3 flex flex-col gap-3">{study.plans.slice(0, -1).map(previous => <details key={previous.version}><summary className="cursor-pointer text-xs text-subtext">计划 v{previous.version}</summary><div className="mt-2 overflow-hidden rounded-lg border border-border-variant bg-background"><ol className="m-0 flex list-none flex-col divide-y divide-border-variant p-0">{previous.tasks.map(task => <TaskRow key={`${previous.version}:${task.id}:${task.sessionId ?? "pending"}`} projectId={projectId} study={study} task={task} version={previous.version} renderMessage={renderMessage} onOpenArtifactFile={onOpenArtifactFile} />)}</ol></div></details>)}</div>}</details>}
   </section>;
 }

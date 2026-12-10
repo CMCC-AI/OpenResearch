@@ -2,7 +2,7 @@
 // 数据与专家团面板同源：study 提供计划任务、确认与交付状态，工作流草稿提供节点定义与画布上的先后顺序。
 // 窄侧栏放不下编辑画布的大卡片，这里每个节点是一张固定的紧凑卡片（名称加一句说明），按执行先后自上而下排列，
 // 连线长度随可用高度伸缩；点击节点在下方看详情，进度与图例和专家团面板保持同一套。
-// 主对话按群聊时间线展示后，确认记录、历史计划和「停止该专家」也收在这个页签里。
+// 主对话按群聊时间线展示后，确认记录和「停止该专家」也收在这个页签里。
 import { useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowDown, CircleStop, Diamond, Workflow as WorkflowIcon } from "lucide-react";

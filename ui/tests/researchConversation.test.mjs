@@ -261,12 +261,12 @@ test("a route decision speaks with the branch it chose and why", () => {
   assert.match(html, /查看判断对话/);
 });
 
-test("delivered or ended expert-team conversations retire the plan history entry", () => {
+test("plan history no longer renders in the conversation", () => {
   const app = load();
   const study = fixture();
   const previous = { ...study, plans: [{ version: 1, summary: "旧计划", tasks: [] }, { ...study.plans[0], version: 2 }] };
-  // 运行中的改版研究保留回看入口；交付或结束后只剩排查用途，不再占一行。
-  assert.match(app.render(previous), /历史计划（1）/);
+  // 改版研究只看当前计划；运行、结束或交付后都不再给旧版计划留回看入口。
+  assert.doesNotMatch(app.render(previous), /历史计划/);
   assert.doesNotMatch(app.render({ ...previous, status: "stopped" }), /历史计划/);
   assert.doesNotMatch(app.render({ ...previous, decisions: [...study.decisions, { id: "delivery", gate: "G4", version: 2, status: "approved", scopeHash: "v2" }] }), /历史计划/);
 });
