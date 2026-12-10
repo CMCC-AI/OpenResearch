@@ -58,6 +58,8 @@ export function WorkflowStudio({ projectId, sessionId = null, initialDraftId, on
   const [draftId, setDraftId] = useState<string | null | undefined>(initialDraftId ?? undefined);
   const [initialEditorTab, setInitialEditorTab] = useState<"workflow" | "agents" | "operators">("workflow");
   const [pendingOperatorDraft, setPendingOperatorDraft] = useState<{ intent: string; operatorIds: string[] } | null>(null);
+  // 库页点示例卡片带来的整份预填草稿：进编辑器即上画布，不动手编辑不落库。
+  const [pendingExampleDraft, setPendingExampleDraft] = useState<WorkflowDraftInput | null>(null);
   useEffect(() => {
     setDraftId(initialDraftId ?? undefined);
   }, [initialDraftId]);
@@ -67,11 +69,19 @@ export function WorkflowStudio({ projectId, sessionId = null, initialDraftId, on
         onEdit={(id) => {
           setInitialEditorTab("workflow");
           setPendingOperatorDraft(null);
+          setPendingExampleDraft(null);
           setDraftId(id);
         }}
         onCreateAgentFromOperators={(ops, intent) => {
           setInitialEditorTab("agents");
           setPendingOperatorDraft({ intent, operatorIds: ops.map((op) => op.id) });
+          setPendingExampleDraft(null);
+          setDraftId(null);
+        }}
+        onUseExample={(draft) => {
+          setInitialEditorTab("workflow");
+          setPendingOperatorDraft(null);
+          setPendingExampleDraft(draft);
           setDraftId(null);
         }}
       />
@@ -85,12 +95,14 @@ export function WorkflowStudio({ projectId, sessionId = null, initialDraftId, on
       draftId={draftId}
       initialTab={initialEditorTab}
       initialOperatorDraft={pendingOperatorDraft}
+      initialDraft={pendingExampleDraft}
       onConsumeInitialOperatorDraft={() => setPendingOperatorDraft(null)}
       onOpenSession={onOpenSession}
       onOpenChats={onOpenChats}
       onBack={() => {
         setInitialEditorTab("workflow");
         setPendingOperatorDraft(null);
+        setPendingExampleDraft(null);
         setDraftId(undefined);
         onBackToLibrary?.();
       }}
@@ -98,12 +110,14 @@ export function WorkflowStudio({ projectId, sessionId = null, initialDraftId, on
   );
 }
 
-function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, initialTab = "workflow", initialOperatorDraft = null, onConsumeInitialOperatorDraft, onOpenSession, onOpenChats, onBack }: {
+function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, initialTab = "workflow", initialOperatorDraft = null, initialDraft = null, onConsumeInitialOperatorDraft, onOpenSession, onOpenChats, onBack }: {
   projectId?: string;
   sessionId?: string | null;
   draftId: string | null;
-  initialTab?: "workflow" | "agents" | "operators";
+  initialTab?: "workflow" | "addAgents" | "agents" | "skills" | "tools" | "operators";
   initialOperatorDraft?: { intent: string; operatorIds: string[] } | null;
+  /** 预填的示例草稿：作为新建初始内容上画布，保存行为与空白新建一致（首编辑才落库）。 */
+  initialDraft?: WorkflowDraftInput | null;
   onConsumeInitialOperatorDraft?: () => void;
   onOpenSession: (sessionId: string, projectId: string) => void;
   onOpenChats?: () => void;
@@ -124,8 +138,9 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
   const libraryQuery = useQuery({ queryKey: workspaceKey("workflowList"), queryFn: ({ signal }) => listWorkflows(signal) });
   // 项目列表常开：技能生效范围的绑定勾选在项目工作区内也要可用。
   const projectsQuery = useQuery({ ...listProjectsQuery() });
-  // AI 生成稿整份换掉画布；生成算一次编辑，照常走自动保存。
-  const [draft, setDraft] = useState<WorkflowDraftInput>(() => createBlankDraft());
+  // AI 生成稿整份换掉画布；生成算一次编辑，照常走自动保存。库页示例同理：预填内容当作
+  // 新建的初始画布，不标脏——用户没动过就不该往库里多存一份。
+  const [draft, setDraft] = useState<WorkflowDraftInput>(() => initialDraft ?? createBlankDraft());
   // 重挂载画布用：换掉整份流程后按新坐标重新自适应视野，而不是停在旧画布的缩放与位置。
   const [canvasVersion, setCanvasVersion] = useState(0);
   const [hydrated, setHydrated] = useState(id === null);

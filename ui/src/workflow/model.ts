@@ -117,6 +117,8 @@ export interface WorkflowRoute {
   defaultBranch?: string;
   /** 智能体判断的判断标准：用大白话写什么情况选哪个下游任务。 */
   criteria?: string;
+  /** 旧版命名分支：现行判断按直连下游任务选择，此数组只为已保存旧草稿原样往返保留（对应 Rust RouteSpec.branches），新草稿不再写；when 为旧数据的分支说明，可为空。 */
+  branches?: { id: string; label: string; when?: string }[];
 }
 
 export interface WorkflowTask {
@@ -138,6 +140,8 @@ export interface WorkflowTask {
   kind?: "agent" | "route" | "human" | "experiment";
   /** kind = "route" 时的条件定义。 */
   route?: WorkflowRoute;
+  /** 旧版固定规则分流的分支标记（如 "b1"）：现行智能体判断不使用，只为已保存旧草稿原样往返保留（对应 Rust TaskSpec.route_branch）。 */
+  routeBranch?: string;
   /** 多前置汇合策略：缺省等全部完成；"any" 任一完成即继续。 */
   waitFor?: "all" | "any";
 }

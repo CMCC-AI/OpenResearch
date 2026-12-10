@@ -8,13 +8,16 @@ import { ConfirmDialog } from "../components/ConfirmDialog";
 import { ErrorState } from "../components/ErrorState";
 import { CapabilityTile } from "./CapabilityTile";
 import { WorkflowSearchBox } from "./WorkflowSearch";
-import { searchWorkflows, type WorkflowDraft } from "./model";
+import { searchWorkflows, type WorkflowDraft, type WorkflowDraftInput } from "./model";
+import { WORKFLOW_EXAMPLES } from "./exampleWorkflows";
 import { ScientificOperatorLibrary } from "./ScientificOperatorLibrary";
 import { listScientificOperators, type ScientificOperator } from "./scientificOperators";
 
-export function WorkflowLibrary({ onEdit, onCreateAgentFromOperators }: {
+export function WorkflowLibrary({ onEdit, onCreateAgentFromOperators, onUseExample }: {
   onEdit: (draftId: string | null) => void;
   onCreateAgentFromOperators?: (ops: ScientificOperator[], intent: string) => void;
+  /** 点示例卡片：带整份示例草稿进编辑器，动手编辑后由自动保存落成自己库里的一份。 */
+  onUseExample?: (draft: WorkflowDraftInput) => void;
 }) {
   const [section, setSection] = useState<"workflows" | "operators">("workflows");
   const drafts = useQuery({ queryKey: workspaceKey("workflowList"), queryFn: ({ signal }) => listWorkflows(signal) });
@@ -130,6 +133,23 @@ export function WorkflowLibrary({ onEdit, onCreateAgentFromOperators }: {
           </article>)}
         </div>}
       </>}
+      <section aria-label="示例流程" className="flex flex-col gap-3">
+        <h2 className="m-0 text-sm font-medium text-subtext">示例流程</h2>
+        <div className="grid grid-cols-2 gap-x-6 gap-y-3 max-sm:grid-cols-1">
+          {WORKFLOW_EXAMPLES.map((example) => <article key={example.id} data-example={example.id} className="capability-card relative flex min-w-0 flex-col rounded-lg p-4">
+            <button type="button" data-example={example.id} onClick={() => onUseExample?.(example.build())} className="m-0 flex min-w-0 flex-1 cursor-pointer flex-col border-0 bg-transparent p-0 text-start">
+              <span className="library-tile"><CapabilityTile kind="workflow" name={example.title} hint="示例" size="list" /></span>
+              <strong className="product-page-card-title mt-3 break-words line-clamp-1">{example.title}</strong>
+              <span className="mt-1 mb-0 line-clamp-2 text-xs leading-relaxed text-muted">{example.description}</span>
+              <span className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+                <span>{example.taskCount} 个任务</span>
+                <span>{example.expertCount} 位专家</span>
+                <span className="rounded-full bg-background px-2 py-0.5 text-subtext">示例</span>
+              </span>
+            </button>
+          </article>)}
+        </div>
+      </section>
     </div>
     </div>}
     {removing && <ConfirmDialog

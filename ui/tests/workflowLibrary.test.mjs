@@ -15,6 +15,11 @@ const searchable = [
   { ...draft("review", "", "综述流水线"), tasks: [{ id: "t1", role: "writer", brief: "引用审计", dependsOn: [], outputs: [] }] },
   { ...draft("bio", "project", "机制研究"), tasks: [{ id: "t2", role: "reader", brief: "通路机制", dependsOn: [], outputs: [] }] },
 ];
+// 库页固定示例的桩：只验证接线（点击交给 build() 的产物），内容结构由 exampleWorkflows.test.mjs 覆盖。
+const exampleStubs = [
+  { id: "ex-a", title: "示例甲", description: "甲的描述", taskCount: 3, expertCount: 1, build: () => ({ name: "示例甲草稿", tasks: [{ id: "t1" }] }) },
+  { id: "ex-b", title: "示例乙", description: "乙的描述", taskCount: 9, expertCount: 2, build: () => ({ name: "示例乙草稿", tasks: [] }) },
+];
 function nodes(tree) {
   if (!React.isValidElement(tree)) return [];
   // 直接调用组件时，内层函数组件（如 WorkflowSearchBox）以未渲染元素出现：就地执行一遍再遍历。
@@ -32,6 +37,7 @@ function harness({ choices = library, error = null } = {}) {
     if (name === "./CapabilityTile") return { CapabilityTile: "CapabilityTile" };
     if (name === "./WorkflowSearch") return searchBoxExports;
     if (name === "./model") return { searchWorkflows };
+    if (name === "./exampleWorkflows") return { WORKFLOW_EXAMPLES: exampleStubs };
     if (name === "@tanstack/react-query") return {
       useQuery: (options) => (
         options?.queryKey?.[0] === "scientificOperatorsCatalog"
@@ -51,10 +57,12 @@ function harness({ choices = library, error = null } = {}) {
     };
     return require(name);
   }, exported);
-  const render = () => { cursor = 0; return nodes(exported.WorkflowLibrary({ onEdit: (...args) => calls.push(["edit", ...args]) })); };
+  const render = () => { cursor = 0; return nodes(exported.WorkflowLibrary({ onEdit: (...args) => calls.push(["edit", ...args]), onUseExample: (built) => calls.push(["useExample", built]) })); };
   return { render, calls };
 }
-const cardButtons = tree => tree.filter(node => node.type === "button" && React.Children.toArray(node.props.children).some(child => child?.type === "strong"));
+// 库卡按钮：示例卡（data-example）不算库里的工作流。
+const cardButtons = tree => tree.filter(node => node.type === "button" && !node.props["data-example"] && React.Children.toArray(node.props.children).some(child => child?.type === "strong"));
+const exampleButtons = tree => tree.filter(node => node.type === "button" && node.props["data-example"]);
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
 test("library cards open the editor and the create button starts a blank draft", () => {
@@ -109,6 +117,25 @@ test("empty and failed libraries show guidance without cards", () => {
   const failed = harness({ error: new Error("offline") }).render();
   assert.ok(failed.some(node => node.props.role === "alert"));
   assert.equal(failed.filter(node => node.type === "IconButton").length, 0);
+});
+
+test("pinned example cards hand the built draft to the editor and never act on the library", () => {
+  const h = harness();
+  const tree = h.render();
+  // 示例区常驻：非空库也有两张示例卡，且不算库卡
+  const exampleCards = exampleButtons(tree);
+  assert.equal(exampleCards.length, 2);
+  assert.equal(cardButtons(tree).length, 2);
+  assert.ok(JSON.stringify(exampleCards.map(node => node.props.children)).includes("示例甲"));
+  // 点示例＝带着 build() 的产物进编辑器，不动库本身（没有删除、没有入库调用）
+  exampleCards[0].props.onClick();
+  assert.deepEqual(h.calls, [["useExample", exampleStubs[0].build()]]);
+  // 空库时示例区仍在，也不引入删除入口
+  const empty = harness({ choices: [] }).render();
+  assert.equal(exampleButtons(empty).length, 2);
+  assert.equal(empty.filter(node => node.type === "IconButton").length, 0);
+  // 加载失败时示例区照样可见（它不依赖库查询）
+  assert.equal(exampleButtons(harness({ error: new Error("offline") }).render()).length, 2);
 });
 
 // ---- AI 排流程：纯函数 ----
