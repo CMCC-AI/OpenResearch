@@ -438,9 +438,9 @@ export const Message = memo(function Message({
  * 研究负责人用专属头像，其他发言人保持通用图标，避免把自定义专家误认成内置专家。 */
 function SpeakerLabel({ name }: { name: string }) {
   return (
-    <div className="msg-speaker mb-2 flex items-center gap-1.5 text-sm font-medium text-subtext" data-speaker-name={name}>
+    <div className="msg-speaker mb-2 flex items-center gap-2.5 text-sm font-medium text-text" data-speaker-name={name}>
       {name === "研究负责人"
-        ? <img src={researchLeadAvatarSrc()} alt="" className="size-4 shrink-0 rounded-full border border-border bg-background object-cover" />
+        ? <img src={researchLeadAvatarSrc()} alt="" className="size-7 shrink-0 rounded-lg border border-border bg-background object-cover" />
         : <Users size={15} className="shrink-0" aria-hidden="true" />}
       <span className="min-w-0 truncate">{name}</span>
     </div>
