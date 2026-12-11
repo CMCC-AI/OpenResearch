@@ -9,6 +9,58 @@ import {
   verifyPassword,
 } from "./security.mjs";
 
+const USER_NOTE_MAX_LENGTH = 500;
+
+function formatManagedUser(row, quotaEnabled) {
+  const user = {
+    id: row.id,
+    email: row.email,
+    name: row.name,
+    note: row.note ?? null,
+    is_admin: row.is_admin,
+    disabled: row.disabled,
+    created_at: row.created_at,
+    last_login_at: row.last_login_at,
+  };
+  if (!quotaEnabled) {
+    user.token_quota = { enabled: false };
+  } else {
+    const monthlyLimit = Number(row.quota_monthly_limit);
+    const granted = Number(row.quota_granted);
+    const used = Number(row.quota_used);
+    const reserved = Number(row.quota_reserved);
+    user.token_quota = {
+      enabled: true,
+      period: row.quota_period,
+      timezone: "Asia/Shanghai",
+      monthlyLimit,
+      granted,
+      used,
+      reserved,
+      available: Math.max(0, granted - used - reserved),
+    };
+  }
+  return user;
+}
+
+function managedUserSelect(quotaEnabled, limitParam) {
+  if (!quotaEnabled) {
+    return `SELECT u.id,u.email,u.name,u.note,u.is_admin,u.disabled,u.created_at,u.last_login_at
+      FROM platform_users u`;
+  }
+  return `SELECT u.id,u.email,u.name,u.note,u.is_admin,u.disabled,u.created_at,u.last_login_at,
+      to_char(transaction_timestamp() AT TIME ZONE 'Asia/Shanghai','YYYY-MM') AS quota_period,
+      COALESCE(a.monthly_limit,${limitParam})::bigint AS quota_monthly_limit,
+      COALESCE(p.granted,a.monthly_limit,${limitParam})::bigint AS quota_granted,
+      COALESCE(p.used,0)::bigint AS quota_used,
+      COALESCE(p.reserved,0)::bigint AS quota_reserved
+    FROM platform_users u
+    LEFT JOIN token_quota_accounts a ON a.user_id=u.id
+    LEFT JOIN token_quota_periods p
+      ON p.user_id=u.id
+     AND p.period=to_char(transaction_timestamp() AT TIME ZONE 'Asia/Shanghai','YYYY-MM')`;
+}
+
 export function accountRoutes({
   config,
   pool,
@@ -18,6 +70,8 @@ export function accountRoutes({
   audit,
   tunnels,
 }) {
+  const quotaEnabled = Boolean(config.tokenQuota?.enabled);
+  const defaultQuotaLimit = Number(config.tokenQuota?.monthlyTokens ?? 2000000);
   const deliveries = new Set();
   function deliver(user, secret) {
     const url = new URL("/_account/login", config.origin.origin);
@@ -272,6 +326,83 @@ export function accountRoutes({
         json(res, { ok: true, reauthenticate });
         return true;
       }
+      const noteRoute = path.match(
+        /^\/api\/platform\/admin\/users\/([0-9a-f-]{36})\/note$/,
+      );
+      if (noteRoute) {
+        check(req.method === "POST", 405);
+        const target = noteRoute[1];
+        await limit(`admin-note:${session.user_id}`, 60, 900);
+        const b = await input(req);
+        check(
+          b.note === null || b.note === undefined || typeof b.note === "string",
+          400,
+          "备注格式无效",
+        );
+        const trimmed = typeof b.note === "string" ? b.note.trim() : "";
+        check(
+          trimmed.length <= USER_NOTE_MAX_LENGTH,
+          400,
+          `备注不能超过 ${USER_NOTE_MAX_LENGTH} 个字符`,
+        );
+        const noteValue = trimmed.length > 0 ? trimmed : null;
+        const updated = await transaction(pool, async (db) => {
+          const locked = await db.query(
+            "SELECT id,is_admin,disabled,deleted_at FROM platform_users WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE",
+            [[session.user_id, target]],
+          );
+          const actor = locked.rows.find((row) => row.id === session.user_id);
+          check(
+            actor?.is_admin && !actor.disabled,
+            403,
+            "管理员权限已变更，请重新登录",
+          );
+          const user = locked.rows.find(
+            (row) => row.id === target && !row.deleted_at,
+          );
+          check(user, 404, "用户不存在或已删除");
+          await db.query("UPDATE platform_users SET note=$2 WHERE id=$1", [
+            target,
+            noteValue,
+          ]);
+          await audit(db, session.user_id, null, "account.note.update", target);
+          const selectParams = quotaEnabled
+            ? [target, defaultQuotaLimit]
+            : [target];
+          const refreshed = await db.query(
+            `${managedUserSelect(quotaEnabled, "$2")} WHERE u.id=$1 AND u.deleted_at IS NULL`,
+            selectParams,
+          );
+          return formatManagedUser(refreshed.rows[0], quotaEnabled);
+        });
+        json(res, { ok: true, user: updated });
+        return true;
+      }
+      const detailRoute = path.match(
+        /^\/api\/platform\/admin\/users\/([0-9a-f-]{36})$/,
+      );
+      if (detailRoute) {
+        check(req.method === "GET", 405);
+        const target = detailRoute[1];
+        const user = await transaction(pool, async (db) => {
+          await db.query(
+            "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
+          );
+          const selectParams = quotaEnabled
+            ? [target, defaultQuotaLimit]
+            : [target];
+          const rows = await db.query(
+            `${managedUserSelect(quotaEnabled, "$2")} WHERE u.id=$1 AND u.deleted_at IS NULL`,
+            selectParams,
+          );
+          return rows.rows[0]
+            ? formatManagedUser(rows.rows[0], quotaEnabled)
+            : null;
+        });
+        check(user, 404, "用户不存在或已删除");
+        json(res, user);
+        return true;
+      }
       check(path === "/api/platform/admin/users", 404);
       check(req.method === "GET", 405);
       const params = new URL(req.url, config.origin).searchParams;
@@ -292,21 +423,23 @@ export function accountRoutes({
           count(*) FILTER(WHERE disabled)::int AS disabled,
           count(*) FILTER(WHERE is_admin)::int AS admins FROM platform_users WHERE deleted_at IS NULL`);
         const filtered = await db.query(
-          "SELECT count(*)::int AS total FROM platform_users WHERE deleted_at IS NULL AND (email ILIKE $1 OR name ILIKE $1)",
+          "SELECT count(*)::int AS total FROM platform_users WHERE deleted_at IS NULL AND (email ILIKE $1 OR name ILIKE $1 OR COALESCE(note,'') ILIKE $1)",
           [`%${q}%`],
         );
+        const listParams = quotaEnabled
+          ? [`%${q}%`, (page - 1) * 25, defaultQuotaLimit]
+          : [`%${q}%`, (page - 1) * 25];
         const users = await db.query(
-          `SELECT u.id,u.email,u.name,u.is_admin,u.disabled,u.created_at,u.last_login_at
-          FROM platform_users u WHERE u.deleted_at IS NULL AND (u.email ILIKE $1 OR u.name ILIKE $1)
+          `${managedUserSelect(quotaEnabled, "$3")} WHERE u.deleted_at IS NULL AND (u.email ILIKE $1 OR u.name ILIKE $1 OR COALESCE(u.note,'') ILIKE $1)
           ORDER BY u.created_at DESC,u.id LIMIT 25 OFFSET $2`,
-          [`%${q}%`, (page - 1) * 25],
+          listParams,
         );
         return {
           summary: summary.rows[0],
           total: filtered.rows[0].total,
           page,
           pageSize: 25,
-          users: users.rows,
+          users: users.rows.map((row) => formatManagedUser(row, quotaEnabled)),
         };
       });
       json(res, result);
