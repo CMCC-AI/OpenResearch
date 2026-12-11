@@ -1,126 +1,85 @@
 import { Link } from "@tanstack/react-router";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
-  Activity,
-  ArrowLeft,
   ArrowUpRight,
-  Bot,
-  CheckCircle2,
+  Check,
+  ChevronDown,
+  CornerDownLeft,
   Cpu,
-  Database,
-  Download,
-  FileSpreadsheet,
   FileText,
+  FileUp,
   FlaskConical,
-  FolderPlus,
+  FolderOpen,
+  FolderUp,
   HardDrive,
-  Image as ImageIcon,
-  Layers,
-  Play,
   Plus,
-  RefreshCw,
-  Send,
   ShieldAlert,
   Square,
-  Trash2,
+  X,
 } from "lucide-react";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import {
   createProject,
+  getChatSession,
   interruptChat,
   isQuickChatProject,
   listProjects,
+  reasoningFor,
   respondChat,
+  sendChatMessage,
+  updateUiState,
+  withAutoReviewer,
   type ChatMessage,
   type ChatPart,
+  type Project,
+  type ProjectActivity,
   type PromptAnswer,
+  type SkillInfo,
 } from "../api";
 import {
   dispatchMetabolomicsSession,
   getMetabolomicsEnvironment,
   getMetabolomicsWorkspace,
   listMetabolomicsTools,
-  metabolomicsArtifactFileUrl,
   mountMetabolomicsDataset,
   previewMetabolomicsArtifact,
   runMetabolomicsTool,
   scanMetabolomicsDirectory,
   unmountMetabolomicsDataset,
   type MetabolomicsArtifactItem,
-  type MetabolomicsArtifactPreview,
   type MetabolomicsScanResult,
 } from "../api/metabolomics";
-import { getChatSession } from "../api";
+import metabolomicsEmblem from "../assets/disciplines/metabolomics-workbench.svg";
 import { Md } from "../components/Md";
+import { ModelPicker, defaultSelection, usePopover } from "../components/ModelPicker";
+import { SkillMenu } from "../components/SkillMenu";
 import { PromptCard } from "../components/chat/PromptCard";
-import { Button, showAlert, Spinner } from "../components/ui";
+import { Button, IconButton, MenuItem, Spinner, showAlert } from "../components/ui";
+import {
+  commandsForHarness,
+  commandMatchesQuery,
+  insertSlashCommand,
+  removeSlashCommand,
+  slashCommandContext,
+} from "../composerCommands";
+import type { ComposerAttachment } from "../composerStash";
+import {
+  droppedMaterials,
+  pendingMaterials,
+  prepareMaterialAttachments,
+  validateMaterialFiles,
+} from "../materialUploads";
 import { useChatState } from "../queries/chatStore";
-import { workspaceKey } from "../queries/client";
-import { MetabolomicsReviewPanel } from "./MetabolomicsReviewPanel";
+import { setScopedQueryData, workspaceKey } from "../queries/client";
+import { getUiStateQuery, listProjectActivityQuery } from "../queries/projects";
+import { getHarnessesQuery, getSkillsQuery } from "../queries/settings";
+import { MetabolomicsDrawer } from "./MetabolomicsDrawer";
 import { PlatformFrame } from "./ProductNav";
-
-type WorkbenchTab = "orchestrate" | "datasets" | "reviews" | "artifacts";
-
-const QUICK_PROMPTS = [
-  {
-    title: "全流程智能规划",
-    description: "探测当前挂载数据起点，自动制定 RAW/mzML → MS-DIAL → 质控 → 差异 → 通路与报告计划",
-    prompt:
-      "请先扫描当前项目已挂载的数据目录和环境状态，根据数据起点（RAW / mzML / MS-DIAL 矩阵）规划完整的环境暴露代谢组学分析步骤，先从基础数据准备与质控开始执行。",
-  },
-  {
-    title: "生成样本分组草稿",
-    description: "扫描文件名并按实验设计生成 sample_metadata.csv（暂停交由研究者审核）",
-    prompt:
-      "请调用 prepare_sample_metadata 扫描已挂载数据目录中的样本文件，生成待审核样本分组草稿并告知我需要在“科研审核”中核对的要点。",
-  },
-  {
-    title: "M05 质控与差异统计",
-    description: "基于已批准分组和双口径面积矩阵执行特征过滤、漂移校正与 M06 差异分析",
-    prompt:
-      "请检查样本分组审核状态和 MS-DIAL 产物，使用确定性工具执行 M05 质控与 M06 差异统计分析，并总结主要显著代谢特征。",
-  },
-  {
-    title: "环境筛查与机制报告",
-    description: "联合 GNPS 污染物筛查、PubMed/CTD 与 MetaboAnalystR 生成中文报告",
-    prompt:
-      "请基于当前已完成的差异和通路结果，执行环境污染物候选筛查与文献证据绑定，汇总生成可追溯的中文科学报告。",
-  },
-];
-
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-}
-
-function StageStatusBadge({ status }: { status: "completed" | "needs_review" | "pending" }) {
-  if (status === "completed") {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-accent-green-subtle px-2 py-0.5 text-xs font-medium text-accent-green">
-        <CheckCircle2 size={12} aria-hidden="true" />
-        已完成
-      </span>
-    );
-  }
-  if (status === "needs_review") {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-accent-amber-subtle px-2 py-0.5 text-xs font-medium text-accent-amber">
-        <ShieldAlert size={12} aria-hidden="true" />
-        待审核
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex items-center rounded-full bg-surface px-2 py-0.5 text-xs text-muted">
-      待运行
-    </span>
-  );
-}
+import {
+  METABOLOMICS_CATEGORIES,
+  METABOLOMICS_STARTERS,
+  type MetabolomicsDrawerTab,
+} from "./metabolomicsCatalog";
 
 function MessagePartView({
   part,
@@ -173,6 +132,94 @@ function MessagePartView({
   return null;
 }
 
+function ProjectSelectorButton({
+  projects,
+  activity,
+  projectId,
+  creating,
+  onSelect,
+  onNewProject,
+}: {
+  projects: Project[];
+  activity: ProjectActivity[];
+  projectId: string;
+  creating: boolean;
+  onSelect: (id: string) => void;
+  onNewProject: () => void;
+}) {
+  const { open, setOpen, ref } = usePopover();
+  const active = projects.find((p) => p.id === projectId);
+  const lastActivity = new Map(activity.map((row) => [row.projectId, row.lastActivityAt]));
+  const sorted = [...projects].sort(
+    (a, b) =>
+      Number(b.id === projectId) - Number(a.id === projectId) ||
+      Math.max(lastActivity.get(b.id) ?? 0, b.updatedAt) - Math.max(lastActivity.get(a.id) ?? 0, a.updatedAt),
+  );
+
+  return (
+    <div ref={ref} className="relative w-fit max-w-full">
+      <button
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="inline-flex h-7 max-w-60 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs text-subtext transition-colors hover:bg-surface hover:text-text"
+      >
+        <FolderOpen size={13} className="shrink-0" aria-hidden="true" />
+        <span className="truncate">{active ? active.name : "自动创建分析项目"}</span>
+        <ChevronDown size={12} className="shrink-0 text-muted" aria-hidden="true" />
+      </button>
+      {open && (
+        <div
+          role="menu"
+          aria-label="选择代谢组学项目"
+          className="absolute bottom-full start-0 z-50 mb-2 w-64 max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-background p-1.5 shadow-menu"
+        >
+          <div className="px-2 py-1 text-xs font-medium text-muted">归属研究项目</div>
+          <div className="max-h-56 overflow-y-auto pb-1">
+            {sorted.length === 0 ? (
+              <div className="px-2 py-2 text-xs text-subtext">暂无研究项目，发送指令时将自动新建</div>
+            ) : (
+              sorted.map((project) => (
+                <MenuItem
+                  key={project.id}
+                  role="menuitemradio"
+                  aria-checked={project.id === projectId}
+                  size="compact"
+                  className="text-xs"
+                  onClick={() => {
+                    setOpen(false);
+                    onSelect(project.id);
+                  }}
+                >
+                  <span className="truncate">{project.name}</span>
+                  {project.id === projectId && <Check size={13} className="shrink-0" />}
+                </MenuItem>
+              ))
+            )}
+          </div>
+          <div className="my-1 border-t border-border-variant" />
+          <MenuItem
+            role="menuitem"
+            size="compact"
+            className="text-xs"
+            disabled={creating}
+            onClick={() => {
+              setOpen(false);
+              onNewProject();
+            }}
+          >
+            <span className="flex items-center gap-1.5">
+              <Plus size={13} />
+              新建代谢组学专用项目
+            </span>
+          </MenuItem>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function MetabolomicsWorkbench() {
   const qc = useQueryClient();
   const [selectedProjectId, setSelectedProjectId] = useState<string>(() => {
@@ -182,8 +229,9 @@ export function MetabolomicsWorkbench() {
       return "";
     }
   });
-  const [activeTab, setActiveTab] = useState<WorkbenchTab>("orchestrate");
-  const [envOpen, setEnvOpen] = useState(false);
+  const [activeCategoryId, setActiveCategoryId] = useState<string>(METABOLOMICS_CATEGORIES[0].id);
+  const [selectedChipId, setSelectedChipId] = useState<string | null>(null);
+  const [drawerTab, setDrawerTab] = useState<MetabolomicsDrawerTab | null>(null);
   const [creatingProject, setCreatingProject] = useState(false);
 
   const projectsQuery = useQuery({
@@ -191,6 +239,7 @@ export function MetabolomicsWorkbench() {
     queryFn: ({ signal }) => listProjects(signal),
     staleTime: 15_000,
   });
+  const activityQuery = useQuery(listProjectActivityQuery());
 
   const researchProjects = useMemo(
     () => (projectsQuery.data ?? []).filter((p) => !isQuickChatProject(p)),
@@ -249,9 +298,30 @@ export function MetabolomicsWorkbench() {
   const sessionBusy = Boolean(
     sessionId && (chatState.busySessions.has(sessionId) || sessionQuery.data?.busy),
   );
+  const hasConversation = messages.length > 0 || sessionBusy;
+
+  // 复刻主对话页的 ModelPicker 与 `/` 技能命令补全。
+  const { data: harnesses = [] } = useQuery(getHarnessesQuery());
+  const uiOptions = getUiStateQuery();
+  const { data: uiState } = useQuery(uiOptions);
+  const selection = defaultSelection(harnesses, uiState?.preferredAgent ?? null);
+  const harness = harnesses.find((item) => item.id === selection?.harness);
+  const { data: skills = [] } = useQuery(getSkillsQuery(selection?.harness, selectedProjectId || undefined));
+  const reasoning = reasoningFor(harness, selection?.model);
+  const saveSelection = useMutation({
+    mutationFn: updateUiState,
+    onSuccess: (state) => setScopedQueryData(uiOptions.queryKey, state),
+    onError: (err) => showAlert(err instanceof Error ? err.message : String(err), "error"),
+  });
 
   const [promptInput, setPromptInput] = useState("");
+  const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [sending, setSending] = useState(false);
+  const [cursor, setCursor] = useState(0);
+  const [activeSkillIdx, setActiveSkillIdx] = useState(0);
+  const [menuDismissed, setMenuDismissed] = useState(false);
+  const [modelRequest, setModelRequest] = useState(0);
+
   const [mountPath, setMountPath] = useState("");
   const [mountLabel, setMountLabel] = useState("");
   const [scanning, setScanning] = useState(false);
@@ -259,31 +329,77 @@ export function MetabolomicsWorkbench() {
   const [toolBusy, setToolBusy] = useState(false);
   const [selectedTool, setSelectedTool] = useState("prepare_sample_metadata");
   const [toolArgsText, setToolArgsText] = useState(
-    JSON.stringify(
-      {
-        input_dir: "",
-        description: "",
-        output_dir: "outputs/metadata",
-      },
-      null,
-      2,
-    ),
+    JSON.stringify({ input_dir: "", description: "", output_dir: "outputs/metadata" }, null, 2),
   );
-  const [toolOutput, setToolOutput] = useState<string>("");
+  const [toolOutput, setToolOutput] = useState("");
   const [selectedArtifact, setSelectedArtifact] = useState<MetabolomicsArtifactItem | null>(null);
   const [previewOffset, setPreviewOffset] = useState(0);
+
+  const draftRef = useRef<HTMLTextAreaElement>(null);
+  const filePickerRef = useRef<HTMLInputElement>(null);
+  const folderPickerRef = useRef<HTMLInputElement>(null);
   const transcriptEndRef = useRef<HTMLDivElement>(null);
+  const currentAttachments = useRef(attachments);
+  currentAttachments.current = attachments;
 
   useEffect(() => {
-    transcriptEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages.length, sessionBusy]);
+    if (hasConversation) {
+      transcriptEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    }
+  }, [messages.length, sessionBusy, hasConversation]);
 
   const artifactPreviewQuery = useQuery({
     queryKey: workspaceKey("metabolomicsPreview", selectedProjectId, selectedArtifact?.path ?? "", String(previewOffset)),
     queryFn: ({ signal }) =>
       previewMetabolomicsArtifact(selectedProjectId, selectedArtifact!.path, previewOffset, 50, signal),
-    enabled: Boolean(selectedProjectId && selectedArtifact && activeTab === "artifacts"),
+    enabled: Boolean(selectedProjectId && selectedArtifact && drawerTab === "artifacts"),
   });
+
+  const slash = slashCommandContext(promptInput, cursor);
+  const commands = commandsForHarness(skills, harness?.options.planActivation).filter(
+    (item) => item.source !== "command" || ["model", "new", "plan", "goal"].includes(item.name),
+  );
+  const matchedSkills =
+    !menuDismissed && slash && slash.end === cursor
+      ? commands.filter((item) => commandMatchesQuery(item, slash.query))
+      : [];
+  const selectedSkillIndex = Math.min(activeSkillIdx, Math.max(0, matchedSkills.length - 1));
+  useEffect(() => setActiveSkillIdx(0), [slash?.query]);
+
+  function pickCommand(skill: SkillInfo) {
+    if (!slash) return;
+    const next =
+      skill.source === "command" && (skill.name === "model" || skill.name === "new")
+        ? removeSlashCommand(promptInput, slash)
+        : insertSlashCommand(promptInput, slash, skill.name.replace(/@u$/, "^").replace(/@p$/, "~"));
+    setPromptInput(skill.source === "command" && skill.name === "new" ? "" : next.text);
+    if (skill.source === "command" && skill.name === "model") setModelRequest((v) => v + 1);
+    setMenuDismissed(true);
+    setCursor(next.cursor);
+    requestAnimationFrame(() => {
+      draftRef.current?.focus();
+      draftRef.current?.setSelectionRange(next.cursor, next.cursor);
+    });
+  }
+
+  function addEntries(selected: ComposerAttachment[]) {
+    validateMaterialFiles(
+      selected.map((file) => ({ name: file.name || "file", size: file.size })),
+      currentAttachments.current,
+    );
+    setAttachments([...currentAttachments.current, ...selected]);
+  }
+
+  function addFiles(files: FileList | null) {
+    if (!files) return;
+    try {
+      addEntries(pendingMaterials(Array.from(files)));
+    } catch (cause) {
+      showAlert(cause instanceof Error ? cause.message : String(cause), "error");
+    } finally {
+      if (filePickerRef.current) filePickerRef.current.value = "";
+    }
+  }
 
   const refreshWorkspace = () => {
     if (!selectedProjectId) return;
@@ -293,7 +409,7 @@ export function MetabolomicsWorkbench() {
     }
   };
 
-  const handleCreateProject = async () => {
+  const createDedicatedProject = async (): Promise<string | null> => {
     setCreatingProject(true);
     try {
       const stamp = Date.now().toString(36);
@@ -306,26 +422,85 @@ export function MetabolomicsWorkbench() {
       });
       await qc.invalidateQueries({ queryKey: workspaceKey("listProjects") });
       setSelectedProjectId(created.project.id);
+      return created.project.id;
     } catch (cause) {
       showAlert(`创建项目失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+      return null;
     } finally {
       setCreatingProject(false);
     }
   };
 
-  const handleSendPrompt = async (textOverride?: string) => {
-    const text = (textOverride ?? promptInput).trim();
-    if (!text || !selectedProjectId || sending) return;
+  const handleNewTask = async () => {
+    if (!selectedProjectId || sending) return;
     setSending(true);
     try {
-      const result = await dispatchMetabolomicsSession(selectedProjectId, { prompt: text });
-      if (result.dispatchError) {
-        showAlert(`底层引擎派发失败：${result.dispatchError}`, "error");
-      } else if (!textOverride) {
-        setPromptInput("");
+      await dispatchMetabolomicsSession(selectedProjectId, {
+        forceNew: true,
+        harness: selection?.harness,
+        model: selection?.model ?? undefined,
+      });
+      setPromptInput("");
+      setAttachments([]);
+      setSelectedChipId(null);
+      refreshWorkspace();
+    } catch (cause) {
+      showAlert(`新建任务失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleSendPrompt = async (textOverride?: string) => {
+    const raw = (textOverride ?? promptInput).trim();
+    const pendingFiles = textOverride ? [] : attachments;
+    if ((!raw && pendingFiles.length === 0) || sending) return;
+    setSending(true);
+    try {
+      let projectId = selectedProjectId;
+      if (!projectId) {
+        const createdId = await createDedicatedProject();
+        if (!createdId) return;
+        projectId = createdId;
+      }
+      const userPrompt = raw || "请扫描本次上传的材料文件，检查可用于代谢组学分析的数据起点并制定执行计划。";
+
+      if (pendingFiles.length > 0) {
+        const ensured = await dispatchMetabolomicsSession(projectId, {
+          harness: selection?.harness,
+          model: selection?.model ?? undefined,
+        });
+        const uploaded = await prepareMaterialAttachments(projectId, pendingFiles);
+        const wrapped = `[代谢组学垂直工作台指令]\n请严格使用 \`orx-metabolomics\` 技能，通过 \`orx metabolomics status --project ${projectId}\` 与 \`orx metabolomics run <tool> --project ${projectId} --args ...\` 执行确定性生信工具（如已附加研究材料包，可先读取材料原始目录并用 scan_inputs 探查；严禁手写统计脚本或自动批准审核表）。\n\n用户需求：\n${userPrompt}`;
+        await sendChatMessage(
+          ensured.session.id,
+          wrapped,
+          {
+            model: selection?.model,
+            permissionMode: selection?.permissionMode,
+            reasoningLevel: selection?.reasoningLevel,
+          },
+          uploaded,
+        );
+        if (!textOverride) {
+          setPromptInput("");
+          setAttachments([]);
+        }
+        void qc.invalidateQueries({ queryKey: workspaceKey("getChatMessages", ensured.session.id) });
+      } else {
+        const result = await dispatchMetabolomicsSession(projectId, {
+          harness: selection?.harness,
+          model: selection?.model ?? undefined,
+          prompt: userPrompt,
+        });
+        if (result.dispatchError) {
+          showAlert(`底层引擎派发失败：${result.dispatchError}`, "error");
+        } else if (!textOverride) {
+          setPromptInput("");
+        }
+        void qc.invalidateQueries({ queryKey: workspaceKey("getChatMessages", result.session.id) });
       }
       refreshWorkspace();
-      void qc.invalidateQueries({ queryKey: workspaceKey("getChatMessages", result.session.id) });
     } catch (cause) {
       showAlert(`启动底层执行引擎失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
     } finally {
@@ -384,67 +559,400 @@ export function MetabolomicsWorkbench() {
     () => (workspace?.reviews ?? []).filter((r) => !r.alreadyApproved).length,
     [workspace?.reviews],
   );
-
   const env = envQuery.data;
+  const activeCategory =
+    METABOLOMICS_CATEGORIES.find((c) => c.id === activeCategoryId) ?? METABOLOMICS_CATEGORIES[0];
+  const toggleDrawer = (tab: MetabolomicsDrawerTab) =>
+    setDrawerTab((current) => (current === tab ? null : tab));
+
+  const renderComposer = (compact: boolean) => (
+    <div className="w-full">
+      {!compact && (
+        <div className="relative mb-2.5 flex flex-wrap items-center gap-1.5 pe-14">
+          {activeCategory.chips.map((chip) => {
+            const Icon = chip.icon;
+            const selected = selectedChipId === chip.id;
+            return (
+              <button
+                key={chip.id}
+                type="button"
+                title={chip.description}
+                onClick={() => {
+                  setSelectedChipId(chip.id);
+                  setPromptInput(chip.prompt);
+                  requestAnimationFrame(() => draftRef.current?.focus());
+                }}
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+                  selected
+                    ? "border-primary bg-primary-subtle text-primary"
+                    : "border-border-variant bg-background text-text hover:border-border-strong"
+                }`}
+              >
+                <Icon size={13} aria-hidden="true" className={selected ? "text-primary" : "text-subtext"} />
+                <span>{chip.label}</span>
+              </button>
+            );
+          })}
+          <img
+            src={metabolomicsEmblem}
+            alt="环境暴露代谢组学应用标识"
+            title="orx-metabolomics · 17 个确定性生信工具就绪"
+            width={48}
+            height={48}
+            className="pointer-events-none absolute -bottom-2 end-2 select-none"
+          />
+        </div>
+      )}
+
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void handleSendPrompt();
+        }}
+        className="@container research-home-composer !m-0 !max-w-none !w-full"
+      >
+        <div className="composer-box research-start-composer relative rounded-2xl border border-border-variant bg-background px-4 pt-3.5 pb-2.5">
+          {matchedSkills.length > 0 && (
+            <SkillMenu
+              skills={matchedSkills}
+              activeIndex={selectedSkillIndex}
+              onPick={pickCommand}
+              onHover={setActiveSkillIdx}
+            />
+          )}
+          <label htmlFor="metabolomics-objective" className="sr-only">
+            代谢组学分析需求
+          </label>
+          <textarea
+            id="metabolomics-objective"
+            ref={draftRef}
+            value={promptInput}
+            disabled={sending}
+            onPaste={(event) => {
+              if (event.clipboardData.files.length) {
+                event.preventDefault();
+                addFiles(event.clipboardData.files);
+              }
+            }}
+            onDragOver={(event) => {
+              if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+            }}
+            onDrop={(event) => {
+              if (event.dataTransfer.files.length) {
+                event.preventDefault();
+                void droppedMaterials(event.dataTransfer)
+                  .then(addEntries)
+                  .catch((error) => showAlert(String(error), "error"));
+              }
+            }}
+            onChange={(event) => {
+              setPromptInput(event.target.value);
+              setCursor(event.target.selectionStart);
+              setMenuDismissed(false);
+            }}
+            onSelect={(event) => setCursor(event.currentTarget.selectionStart)}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (matchedSkills.length) {
+                if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                  event.preventDefault();
+                  setActiveSkillIdx(
+                    (selectedSkillIndex + (event.key === "ArrowDown" ? 1 : -1) + matchedSkills.length) %
+                      matchedSkills.length,
+                  );
+                  return;
+                }
+                if (event.key === "Enter" || event.key === "Tab") {
+                  event.preventDefault();
+                  pickCommand(matchedSkills[selectedSkillIndex]);
+                  return;
+                }
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  setMenuDismissed(true);
+                  return;
+                }
+              }
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                if (!sending && !sessionBusy && (promptInput.trim() || attachments.length > 0)) {
+                  void handleSendPrompt();
+                }
+              }
+            }}
+            placeholder={
+              compact
+                ? "继续描述分析步骤、样本分组修正或汇报口径（输入 / 调用技能）"
+                : "欢迎使用环境暴露代谢组学应用，请输入你的分析需求（输入 / 调用技能）"
+            }
+            className={`block w-full resize-none border-0 bg-transparent p-0 text-sm text-text focus:border-0 focus:outline-none ${
+              compact ? "min-h-14" : "min-h-24 text-base"
+            }`}
+          />
+
+          {attachments.length > 0 && (
+            <ul className="composer-attachments m-0 mb-2.5 flex list-none flex-wrap gap-1.5 p-0">
+              {attachments.map((file, index) => (
+                <li
+                  key={`${file.name}-${index}`}
+                  title={file.name}
+                  className="attachment-file relative inline-flex max-w-52 items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-1.5 text-xs text-text"
+                >
+                  <FileText size={15} className="shrink-0 text-muted" />
+                  <span className="truncate">{file.name}</span>
+                  <button
+                    type="button"
+                    aria-label={`移除 ${file.name}`}
+                    onClick={() => setAttachments(attachments.filter((_, i) => i !== index))}
+                    className="inline-flex h-4 w-4 cursor-pointer items-center justify-center rounded-full text-muted hover:text-text"
+                  >
+                    <X size={11} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <input
+            ref={filePickerRef}
+            type="file"
+            multiple
+            className="hidden"
+            aria-label="选择文件或 ZIP（支持多选）"
+            onChange={(event) => addFiles(event.target.files)}
+          />
+          <input
+            ref={(element) => {
+              folderPickerRef.current = element;
+              element?.setAttribute("webkitdirectory", "");
+            }}
+            type="file"
+            multiple
+            className="hidden"
+            aria-label="上传样本文件夹"
+            onChange={(event) => {
+              addFiles(event.target.files);
+              event.target.value = "";
+            }}
+          />
+
+          <div className="composer-actions research-start-toolbar flex min-h-11 flex-wrap items-center gap-1.5 border-t border-border-variant pt-2">
+            <IconButton
+              type="button"
+              title="上传文件或 ZIP（支持多选）"
+              aria-label="上传文件或 ZIP（支持多选）"
+              onClick={() => filePickerRef.current?.click()}
+            >
+              <FileUp size={16} />
+            </IconButton>
+            <IconButton
+              type="button"
+              title="上传本地文件夹"
+              aria-label="上传本地文件夹"
+              onClick={() => folderPickerRef.current?.click()}
+            >
+              <FolderUp size={16} />
+            </IconButton>
+            <button
+              type="button"
+              onClick={() => toggleDrawer("data")}
+              title="查看 17 个确定性代谢组学工具与流程阶段"
+              className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border-variant bg-surface px-2.5 text-xs font-medium text-primary transition-colors hover:border-primary"
+            >
+              <FlaskConical size={12} aria-hidden="true" />
+              <span>orx-metabolomics · {toolsQuery.data?.length ?? 17}</span>
+            </button>
+
+            <div className="min-w-0 flex-1" />
+
+            <ModelPicker
+              value={selection}
+              onSelect={(preferredAgent) => saveSelection.mutate({ preferredAgent })}
+              permissionChoices={withAutoReviewer(
+                harness?.options.permissionModes ?? [],
+                harness,
+                uiState?.opencodeReviewModel,
+                selection?.model,
+              )}
+              defaultPermissionId={harness?.options.defaultPermissionMode}
+              onSelectPermission={(permissionMode) => {
+                if (selection) saveSelection.mutate({ preferredAgent: { ...selection, permissionMode } });
+              }}
+              reasoningChoices={reasoning.choices}
+              defaultReasoningId={reasoning.defaultId}
+              onSelectReasoning={(reasoningLevel) => {
+                if (selection) saveSelection.mutate({ preferredAgent: { ...selection, reasoningLevel } });
+              }}
+              openRequest={modelRequest}
+              autonomy={uiState?.preferredAutonomy ?? undefined}
+              onSelectAutonomy={(preferredAutonomy) => saveSelection.mutate({ preferredAutonomy })}
+            />
+
+            {sessionBusy && sessionId ? (
+              <IconButton
+                type="button"
+                variant="default"
+                title="停止当前执行"
+                aria-label="停止当前执行"
+                onClick={() => void interruptChat(sessionId)}
+              >
+                <Square size={14} />
+              </IconButton>
+            ) : (
+              <IconButton
+                type="submit"
+                variant="primary"
+                className="send-btn"
+                title="发送指令"
+                aria-label="发送指令"
+                disabled={sending || (!promptInput.trim() && attachments.length === 0)}
+              >
+                {sending ? <Spinner /> : <CornerDownLeft size={16} />}
+              </IconButton>
+            )}
+          </div>
+        </div>
+      </form>
+
+      {/* 对话框下方上下文条：项目选择 + 挂载数据目录状态 + 审核提醒 */}
+      <div className="mt-2 flex flex-wrap items-center gap-2 px-1">
+        <ProjectSelectorButton
+          projects={researchProjects}
+          activity={activityQuery.data ?? []}
+          projectId={selectedProjectId}
+          creating={creatingProject}
+          onSelect={setSelectedProjectId}
+          onNewProject={() => void createDedicatedProject()}
+        />
+        <span className="h-3.5 w-px bg-border-variant" aria-hidden="true" />
+        <button
+          type="button"
+          onClick={() => toggleDrawer("data")}
+          className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs transition-colors ${
+            workspace?.mounts.length
+              ? "text-text hover:bg-surface"
+              : "text-accent-amber hover:bg-accent-amber-subtle"
+          }`}
+        >
+          <HardDrive size={13} aria-hidden="true" />
+          <span>
+            {workspace?.mounts.length
+              ? `已挂载 ${workspace.mounts.length} 个数据目录（${workspace.mounts[0].label}）`
+              : "选择 / 挂载质谱数据目录"}
+          </span>
+          <ChevronDown size={12} className="text-muted" aria-hidden="true" />
+        </button>
+
+        {pendingReviewsCount > 0 && (
+          <>
+            <span className="h-3.5 w-px bg-border-variant" aria-hidden="true" />
+            <button
+              type="button"
+              onClick={() => setDrawerTab("reviews")}
+              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg bg-accent-amber-subtle px-2.5 text-xs font-medium text-accent-amber"
+            >
+              <ShieldAlert size={12} aria-hidden="true" />
+              <span>待科研审核 ({pendingReviewsCount})</span>
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
 
   return (
     <PlatformFrame projectId={selectedProjectId || undefined}>
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-        {/* 顶部行业工作台指挥栏 */}
-        <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border-variant bg-background px-6 py-3.5">
-          <div className="flex items-center gap-3">
-            <Link
-              to="/disciplines"
-              className="inline-flex h-8 items-center gap-1 rounded-lg border border-border-variant bg-surface px-2.5 text-xs font-medium text-subtext no-underline transition-colors hover:border-border-strong hover:text-text"
-            >
-              <ArrowLeft size={13} aria-hidden="true" />
-              <span>学科广场</span>
-            </Link>
-            <div className="flex items-center gap-2.5">
-              <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-primary-subtle text-primary">
-                <FlaskConical size={18} aria-hidden="true" />
-              </span>
-              <div>
-                <h1 className="m-0 text-base font-semibold text-text">环境暴露代谢组学 AI 工作台</h1>
-                <p className="m-0 text-xs text-subtext">
-                  OpenResearch 执行引擎调度 · 轻重分离 x86_64 转码与 MS-DIAL / MetaboAnalystR 核
-                </p>
-              </div>
-            </div>
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-canvas">
+        {/* 顶部轻量栏：仿 WorkBuddy 左侧应用胶囊 + 右上角紧凑侧栏开关 */}
+        <header className="flex h-14 shrink-0 items-center justify-between gap-3 px-6">
+          <div className="flex items-center gap-2.5">
+            <span className="inline-flex items-center gap-2 rounded-full border border-border-variant bg-background px-3 py-1 text-xs font-medium text-text">
+              <img src={metabolomicsEmblem} alt="" width={16} height={16} className="shrink-0" />
+              <span>环境暴露代谢组学</span>
+              <Link
+                to="/disciplines"
+                title="退出应用，返回学科广场"
+                aria-label="退出应用，返回学科广场"
+                className="inline-flex h-4 w-4 items-center justify-center rounded-full text-muted no-underline transition-colors hover:bg-surface hover:text-text"
+              >
+                <X size={12} aria-hidden="true" />
+              </Link>
+            </span>
+
+            {hasConversation && selectedProjectId && (
+              <Button size="small" variant="default" disabled={sending} onClick={() => void handleNewTask()}>
+                <Plus size={12} />
+                新建任务
+              </Button>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1.5 rounded-xl border border-border-variant bg-surface px-2.5 py-1">
-              <span className="text-xs text-muted">研究项目</span>
-              <select
-                aria-label="选择研究项目"
-                value={selectedProjectId}
-                onChange={(e) => setSelectedProjectId(e.target.value)}
-                className="max-w-52 bg-transparent text-xs font-medium text-text focus:outline-none"
-              >
-                {researchProjects.length === 0 && <option value="">暂无研究项目</option>}
-                {researchProjects.map((proj) => (
-                  <option key={proj.id} value={proj.id}>
-                    {proj.name}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                disabled={creatingProject}
-                onClick={() => void handleCreateProject()}
-                title="新建代谢组学专用项目"
-                className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-background px-2 py-1 text-xs font-medium text-primary hover:bg-primary-subtle"
-              >
-                <Plus size={12} aria-hidden="true" />
-                <span>新建</span>
-              </button>
-            </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => toggleDrawer("data")}
+              className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs transition-colors ${
+                drawerTab === "data"
+                  ? "border-primary bg-background text-primary"
+                  : "border-border-variant bg-background text-subtext hover:border-border-strong hover:text-text"
+              }`}
+            >
+              <HardDrive size={13} aria-hidden="true" />
+              <span>数据目录</span>
+              {(workspace?.mounts.length ?? 0) > 0 && (
+                <span className="rounded-full bg-surface px-1.5 py-0.5 text-xs tabular-nums text-text">
+                  {workspace!.mounts.length}
+                </span>
+              )}
+            </button>
 
             <button
               type="button"
-              onClick={() => setEnvOpen((v) => !v)}
-              className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-border-variant bg-surface px-3 py-1.5 text-xs text-text transition-colors hover:border-border-strong"
+              onClick={() => toggleDrawer("reviews")}
+              className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs transition-colors ${
+                drawerTab === "reviews"
+                  ? "border-primary bg-background text-primary"
+                  : pendingReviewsCount > 0
+                    ? "border-accent-amber bg-accent-amber-subtle text-accent-amber"
+                    : "border-border-variant bg-background text-subtext hover:border-border-strong hover:text-text"
+              }`}
+            >
+              <ShieldAlert size={13} aria-hidden="true" />
+              <span>科研审核</span>
+              {pendingReviewsCount > 0 && (
+                <span className="rounded-full bg-background/80 px-1.5 py-0.5 text-xs tabular-nums">
+                  {pendingReviewsCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => toggleDrawer("artifacts")}
+              className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs transition-colors ${
+                drawerTab === "artifacts"
+                  ? "border-primary bg-background text-primary"
+                  : "border-border-variant bg-background text-subtext hover:border-border-strong hover:text-text"
+              }`}
+            >
+              <FileText size={13} aria-hidden="true" />
+              <span>产物报告</span>
+              {(workspace?.artifacts.length ?? 0) > 0 && (
+                <span className="rounded-full bg-surface px-1.5 py-0.5 text-xs tabular-nums text-text">
+                  {workspace!.artifacts.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => toggleDrawer("env")}
+              title="查看宿主机架构与转码/MS-DIAL/R 环境探测"
+              className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs transition-colors ${
+                drawerTab === "env"
+                  ? "border-primary bg-background text-primary"
+                  : "border-border-variant bg-background text-subtext hover:border-border-strong hover:text-text"
+              }`}
             >
               <span
                 className={`h-2 w-2 rounded-full ${
@@ -455,226 +963,96 @@ export function MetabolomicsWorkbench() {
                       : "bg-accent-red"
                 }`}
               />
-              <span>
-                {env
-                  ? `${env.architecture} · ${env.executionMode === "x86_64-docker" ? "x86_64 容器" : "本机引擎"}`
-                  : "探测算力环境…"}
-              </span>
+              <span>{env ? env.architecture : "环境"}</span>
             </button>
-          </div>
-        </header>
 
-        {/* 环境健康探针展开面板 */}
-        {envOpen && env && (
-          <section className="shrink-0 border-b border-border-variant bg-surface/70 px-6 py-3 text-xs">
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
-              <div className="rounded-xl border border-border-variant bg-background p-3">
-                <div className="font-semibold text-text">宿主机与计算模式</div>
-                <p className="m-0 mt-1 text-subtext">
-                  架构：{env.architecture}（{env.isX86_64 ? "原生 x86_64 就绪" : "非 x86_64，MS-DIAL/Wine 建议路由至 x86_64 Linux 节点"}）
-                </p>
-                <p className="m-0 mt-0.5 text-muted">Python {env.python.version}</p>
-              </div>
-              <div className="rounded-xl border border-border-variant bg-background p-3">
-                <div className="font-semibold text-text">原始转码双路后端</div>
-                <p className="m-0 mt-1 text-subtext">
-                  ThermoRawFileParser：{env.converters.thermoNativeReady ? "就绪（原生快路径）" : "未检测到"}
-                </p>
-                <p className="m-0 mt-0.5 text-subtext">
-                  Wine pwiz 容器：{env.converters.pwizWineContainerImage ? "Docker 按需可用" : "未就绪"}
-                </p>
-              </div>
-              <div className="rounded-xl border border-border-variant bg-background p-3">
-                <div className="font-semibold text-text">MS-DIAL 与谱库</div>
-                <p className="m-0 mt-1 text-subtext">
-                  ConsoleApp：{env.msdial.ready ? "就绪" : "未在当前节点就绪（可从导出矩阵起跑）"}
-                </p>
-                <p className="m-0 mt-0.5 text-subtext">
-                  MSP 谱库：{env.msdial.mspLibrariesReady ? "已挂载正/负离子库" : "未找到全量 MSP 库"}
-                </p>
-              </div>
-              <div className="rounded-xl border border-border-variant bg-background p-3">
-                <div className="font-semibold text-text">R / MetaboAnalystR 通路</div>
-                <p className="m-0 mt-1 text-subtext">
-                  MetaboAnalystR：{env.pathway.metaboAnalystRReady ? "就绪" : "未安装（支持本地生成通路准备输入）"}
-                </p>
-                <p className="m-0 mt-0.5 text-subtext">
-                  本地 hsa 库：{env.pathway.hsaLibraryReady ? "已内置" : "缺失"}
-                </p>
-              </div>
-            </div>
-          </section>
-        )}
-
-        {/* 8 阶段代谢组学管线状态轨道 */}
-        <section className="shrink-0 border-b border-border-variant bg-panel px-6 py-3">
-          <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
-            {(workspace?.stages ?? []).map((stage) => (
-              <button
-                key={stage.id}
-                type="button"
-                onClick={() => {
-                  if (stage.requiresReview && stage.status === "needs_review") setActiveTab("reviews");
-                  else if (stage.outputDir) setActiveTab("artifacts");
-                  else setActiveTab("orchestrate");
-                }}
-                title={stage.hint || stage.title}
-                className="flex shrink-0 cursor-pointer items-center gap-2 rounded-xl border border-border-variant bg-background px-3 py-1.5 text-xs transition-colors hover:border-primary"
-              >
-                <span className="font-medium text-text">{stage.title}</span>
-                <StageStatusBadge status={stage.status} />
-              </button>
-            ))}
-          </div>
-        </section>
-
-        {/* 工作台功能区切换 Tab */}
-        <div className="flex shrink-0 items-center justify-between gap-4 border-b border-border-variant bg-background px-6 py-2">
-          <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="代谢组学工作台分区">
-            {[
-              { id: "orchestrate" as const, label: "AI 编排与执行引擎", icon: Bot },
-              { id: "datasets" as const, label: "数据挂载与确定性工具", icon: HardDrive, badge: workspace?.mounts.length || undefined },
-              { id: "reviews" as const, label: "科研审核台", icon: ShieldAlert, badge: pendingReviewsCount || undefined },
-              { id: "artifacts" as const, label: "产物与科学报告", icon: FileSpreadsheet, badge: workspace?.artifacts.length || undefined },
-            ].map((tab) => {
-              const Icon = tab.icon;
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium transition-colors ${
-                    active
-                      ? "bg-primary text-background"
-                      : "text-subtext hover:bg-surface hover:text-text"
-                  }`}
-                >
-                  <Icon size={14} aria-hidden="true" />
-                  <span>{tab.label}</span>
-                  {tab.badge !== undefined && (
-                    <span
-                      className={`rounded-full px-1.5 py-0.5 text-xs tabular-nums ${
-                        active ? "bg-background/20 text-background" : "bg-surface text-text"
-                      }`}
-                    >
-                      {tab.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="flex items-center gap-2">
             {sessionId && selectedProjectId && (
               <Link
                 to="/projects/$projectId/tasks/$sessionId"
                 params={{ projectId: selectedProjectId, sessionId }}
-                className="inline-flex items-center gap-1 text-xs font-medium text-primary no-underline hover:underline"
+                title="在通用工作区打开完整会话（含文件树与终端）"
+                className="inline-flex h-8 items-center gap-1 rounded-xl border border-border-variant bg-background px-2.5 text-xs text-subtext no-underline transition-colors hover:border-primary hover:text-primary"
               >
-                <span>在通用工作区打开完整会话</span>
+                <span>完整会话</span>
                 <ArrowUpRight size={13} aria-hidden="true" />
               </Link>
             )}
-            <Button size="small" variant="default" onClick={refreshWorkspace}>
-              <RefreshCw size={12} />
-              同步状态
-            </Button>
           </div>
-        </div>
+        </header>
 
-        {/* 主体内容区 */}
-        <main className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-          {!selectedProjectId ? (
-            <div className="mx-auto flex max-w-xl flex-col items-center justify-center rounded-2xl border border-dashed border-border-variant bg-surface p-10 text-center">
-              <FlaskConical size={36} className="text-primary" aria-hidden="true" />
-              <h2 className="m-0 mt-3 text-base font-semibold text-text">创建一个代谢组学分析项目</h2>
-              <p className="m-0 mt-1.5 text-xs leading-relaxed text-subtext">
-                所有代谢组学分析产物、Git 版本记录、科研审核审计日志都将隔离保存在受管的 OpenResearch 项目空间中。
-              </p>
-              <Button className="mt-4" variant="primary" disabled={creatingProject} onClick={() => void handleCreateProject()}>
-                <Plus size={14} />
-                新建代谢组学分析项目
-              </Button>
-            </div>
-          ) : activeTab === "orchestrate" ? (
-            <div className="mx-auto flex max-w-5xl flex-col gap-5">
-              {/* 快捷行业任务启动卡片 */}
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-4">
-                {QUICK_PROMPTS.map((item) => (
-                  <button
-                    key={item.title}
-                    type="button"
-                    disabled={sending || sessionBusy}
-                    onClick={() => void handleSendPrompt(item.prompt)}
-                    className="flex cursor-pointer flex-col items-start rounded-2xl border border-border-variant bg-surface p-4 text-left transition-colors hover:border-primary disabled:cursor-not-allowed disabled:opacity-60"
+        {/* 主体区域：中心主对话栏 + 可选右侧滑出检查面板 */}
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            {!hasConversation ? (
+              <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-10">
+                <div className="flex w-full max-w-3xl flex-col items-center">
+                  <h1 className="m-0 text-center text-2xl font-semibold tracking-tight text-text sm:text-3xl">
+                    环境暴露代谢组学 · 让暴露分析科学又高效
+                  </h1>
+
+                  {/* 居中领域阶段分类条（对齐 WorkBuddy 应用子场景栏） */}
+                  <div
+                    role="tablist"
+                    aria-label="代谢组学能力分类"
+                    className="mt-4 inline-flex flex-wrap items-center justify-center gap-1 rounded-full border border-border-variant bg-background p-1"
                   >
-                    <div className="flex w-full items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-text">{item.title}</span>
-                      <Play size={12} className="text-primary" aria-hidden="true" />
-                    </div>
-                    <p className="m-0 mt-1.5 text-xs leading-relaxed text-subtext">{item.description}</p>
-                  </button>
-                ))}
+                    {METABOLOMICS_CATEGORIES.map((category) => {
+                      const active = category.id === activeCategoryId;
+                      return (
+                        <button
+                          key={category.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => {
+                            setActiveCategoryId(category.id);
+                            setSelectedChipId(null);
+                          }}
+                          className={`cursor-pointer rounded-full px-3.5 py-1 text-xs font-medium transition-colors ${
+                            active ? "bg-surface text-text" : "text-subtext hover:text-text"
+                          }`}
+                        >
+                          {category.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* 主对话框及上方快捷能力胶囊 */}
+                  <div className="mt-7 w-full">{renderComposer(false)}</div>
+
+                  {/* 对话框下方推荐直达句（对齐 WorkBuddy 底部推荐示例胶囊） */}
+                  <div className="mt-6 flex w-full flex-col items-start gap-2">
+                    {METABOLOMICS_STARTERS.map((starter) => (
+                      <button
+                        key={starter.label}
+                        type="button"
+                        disabled={sending}
+                        onClick={() => void handleSendPrompt(starter.prompt)}
+                        className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-border-variant bg-background px-3.5 py-1.5 text-left text-xs text-subtext transition-colors hover:border-primary hover:text-text disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        <span className="truncate">{starter.label}</span>
+                        <ArrowUpRight size={12} className="shrink-0 text-muted" aria-hidden="true" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
-
-              {/* 数据挂载提醒条 */}
-              {(!workspace || workspace.mounts.length === 0) && (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent-blue-border bg-accent-blue-subtle px-4 py-3 text-xs">
-                  <div className="text-text">
-                    <strong>尚未挂载质谱数据目录：</strong>
-                    支持直接挂载 <code>.mzML</code>、<code>MS-DIAL</code> 导出表，或 Thermo <code>.raw</code> / Agilent <code>.d</code> / SCIEX <code>.wiff</code> 原始目录（不复制大文件）。
-                  </div>
-                  <Button size="small" variant="default" onClick={() => setActiveTab("datasets")}>
-                    <FolderPlus size={13} />
-                    去挂载数据目录
-                  </Button>
-                </div>
-              )}
-
-              {/* 底层 OpenResearch 执行引擎对话流 */}
-              <section className="flex flex-col rounded-2xl border border-border-variant bg-surface/50">
-                <div className="flex items-center justify-between border-b border-border-variant px-4 py-3 text-xs">
-                  <div className="flex items-center gap-2 font-semibold text-text">
-                    <Activity size={14} className="text-primary" aria-hidden="true" />
-                    <span>OpenResearch 底层引擎会话流（orx-metabolomics 技能受控执行）</span>
-                  </div>
-                  {sessionBusy && sessionId && (
-                    <Button
-                      size="small"
-                      variant="default"
-                      onClick={() => void interruptChat(sessionId)}
-                    >
-                      <Square size={12} />
-                      停止当前轮次
-                    </Button>
-                  )}
-                </div>
-
-                <div className="max-h-112 min-h-56 space-y-4 overflow-y-auto p-4">
-                  {messages.length === 0 ? (
-                    <div className="py-10 text-center text-xs text-subtext">
-                      <p className="m-0 font-medium text-text">工作台引擎已就绪</p>
-                      <p className="m-0 mt-1">
-                        输入自然语言研究目标（例如：实验设计、对照组/暴露组名称、分析范围），底层 Harness 将自动调用{" "}
-                        <code>orx metabolomics</code> 确定性工具执行，并在需要审核的节点暂停。
-                      </p>
-                    </div>
-                  ) : (
-                    messages.map((message) => (
+            ) : (
+              <>
+                <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+                  <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
+                    {messages.map((message) => (
                       <div
                         key={message.id}
-                        className={`rounded-2xl p-4 text-sm ${
+                        className={`rounded-2xl px-4 py-3 text-sm ${
                           message.role === "user"
-                            ? "ms-auto max-w-3xl bg-primary-subtle text-text"
+                            ? "ms-auto max-w-2xl bg-primary-subtle text-text"
                             : "border border-border-variant bg-background text-text"
                         }`}
                       >
-                        <div className="mb-1.5 flex items-center justify-between text-xs text-muted">
-                          <span>{message.role === "user" ? "研究者" : "代谢组学 AI 引擎"}</span>
+                        <div className="mb-1 flex items-center justify-between text-xs text-muted">
+                          <span>{message.role === "user" ? "研究者" : "环境暴露代谢组学助手"}</span>
                         </div>
                         <div className="space-y-1">
                           {message.parts.map((part) => (
@@ -690,381 +1068,57 @@ export function MetabolomicsWorkbench() {
                           ))}
                         </div>
                       </div>
-                    ))
-                  )}
-                  <div ref={transcriptEndRef} />
-                </div>
-
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void handleSendPrompt();
-                  }}
-                  className="flex items-end gap-2 border-t border-border-variant bg-background p-3 rounded-b-2xl"
-                >
-                  <textarea
-                    rows={2}
-                    value={promptInput}
-                    disabled={sending}
-                    onChange={(e) => setPromptInput(e.target.value)}
-                    placeholder="描述您的质谱样本命名规则、研究设计（独立组 / 配对 / 三时间点重复测量）和分析目标…"
-                    className="min-h-11 flex-1 resize-y rounded-xl border border-border-variant bg-surface px-3 py-2 text-sm text-text focus:border-primary focus:outline-none"
-                  />
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    disabled={sending || sessionBusy || !promptInput.trim()}
-                  >
-                    {sending ? <Spinner /> : <Send size={14} />}
-                    发送执行
-                  </Button>
-                </form>
-              </section>
-            </div>
-          ) : activeTab === "datasets" ? (
-            <div className="mx-auto grid max-w-6xl grid-cols-1 gap-6 lg:grid-cols-2">
-              {/* 左侧：目录挂载与格式边界 */}
-              <section className="flex flex-col gap-4 rounded-2xl border border-border-variant bg-surface p-5">
-                <div>
-                  <h2 className="m-0 text-sm font-semibold text-text">挂载质谱数据目录（不经 HTTP 上传拷贝）</h2>
-                  <p className="m-0 mt-1 text-xs leading-relaxed text-subtext">
-                    优先导入 <strong>.mzML</strong> 或 <strong>MS-DIAL 导出面积矩阵</strong>（秒级直跑，无转码开销）。
-                    原始数据支持：Thermo <code>.raw</code>（原生 Linux 快路径）、Agilent <code>.d</code>、SCIEX{" "}
-                    <code>.wiff/.wiff2</code>、Shimadzu <code>.lcd</code>、Waters MassLynx <code>.raw</code> 目录（按批次拉起 Wine 容器）。
-                  </p>
-                  <p className="m-0 mt-1.5 rounded-lg bg-accent-amber-subtle px-3 py-2 text-xs text-accent-amber">
-                    格式边界提示：Waters UNIFI 等专有格式暂不支持容器内直转，请先在仪器工作站导出为 .mzML 后直接导入。
-                  </p>
-                </div>
-
-                <form onSubmit={handleMount} className="flex flex-col gap-2.5">
-                  <label className="flex flex-col gap-1 text-xs font-medium text-text">
-                    <span>本地或共享卷目录绝对路径</span>
-                    <input
-                      value={mountPath}
-                      onChange={(e) => setMountPath(e.target.value)}
-                      placeholder="/data/cohort_mzml 或 /Users/.../samples"
-                      className="rounded-xl border border-border-variant bg-background px-3 py-2 text-xs text-text focus:border-primary focus:outline-none"
-                    />
-                  </label>
-                  <label className="flex flex-col gap-1 text-xs font-medium text-text">
-                    <span>显示别名（可选）</span>
-                    <input
-                      value={mountLabel}
-                      onChange={(e) => setMountLabel(e.target.value)}
-                      placeholder="例如：环境暴露队列正离子批次"
-                      className="rounded-xl border border-border-variant bg-background px-3 py-2 text-xs text-text focus:border-primary focus:outline-none"
-                    />
-                  </label>
-                  <div className="flex flex-wrap gap-2">
-                    <Button type="button" variant="default" disabled={scanning || !mountPath.trim()} onClick={() => void handleScan()}>
-                      扫描预览
-                    </Button>
-                    <Button type="submit" variant="primary" disabled={scanning || !mountPath.trim()}>
-                      <FolderPlus size={14} />
-                      扫描并挂载到本项目
-                    </Button>
-                  </div>
-                </form>
-
-                {scanPreview && (
-                  <div className="rounded-xl border border-accent-blue-border bg-accent-blue-subtle p-3.5 text-xs">
-                    <div className="font-semibold text-text">预扫描结果：{scanPreview.recommendedLabel}</div>
-                    <p className="m-0 mt-1 text-subtext">
-                      原始样本：{scanPreview.counts.raw} · mzML：{scanPreview.counts.mzml} · MS-DIAL 结果：
-                      {scanPreview.counts.msdialArtifacts} · 不支持格式：{scanPreview.counts.unsupported}
-                    </p>
-                    {scanPreview.unsupportedItems.length > 0 && (
-                      <ul className="m-0 mt-2 list-disc ps-4 text-accent-amber">
-                        {scanPreview.unsupportedItems.map((u) => (
-                          <li key={u.name}>
-                            {u.name}：{u.reason}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                )}
-
-                <div className="space-y-2 border-t border-divider-faint pt-3">
-                  <div className="text-xs font-semibold text-text">已挂载目录（{workspace?.mounts.length ?? 0}）</div>
-                  {(!workspace || workspace.mounts.length === 0) && (
-                    <p className="m-0 text-xs text-muted">暂无挂载目录。</p>
-                  )}
-                  {(workspace?.mounts ?? []).map((mount) => (
-                    <div key={mount.path} className="flex items-start justify-between gap-3 rounded-xl border border-border-variant bg-background p-3 text-xs">
-                      <div className="min-w-0">
-                        <div className="font-semibold text-text">{mount.label}</div>
-                        <div className="truncate font-mono text-muted" title={mount.path}>
-                          {mount.path}
-                        </div>
-                        {mount.scanSummary && (
-                          <div className="mt-1 text-subtext">{mount.scanSummary.recommendedLabel}</div>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void unmountMetabolomicsDataset(selectedProjectId, mount.path).then(refreshWorkspace)
-                        }
-                        title="卸载目录"
-                        className="cursor-pointer rounded-lg p-1.5 text-muted hover:bg-surface hover:text-accent-red"
-                      >
-                        <Trash2 size={14} aria-hidden="true" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </section>
-
-              {/* 右侧：确定性生信工具直跑 */}
-              <section className="flex flex-col gap-4 rounded-2xl border border-border-variant bg-surface p-5">
-                <div>
-                  <h2 className="m-0 text-sm font-semibold text-text">确定性生信工具直跑控制台</h2>
-                  <p className="m-0 mt-1 text-xs text-subtext">
-                    直接执行经过校验的确定性 Python / R / MS-DIAL 工具（严格 Schema 校验），或供底层 Agent 自动调度。
-                  </p>
-                </div>
-
-                <label className="flex flex-col gap-1 text-xs font-medium text-text">
-                  <span>选择确定性工具（共 {toolsQuery.data?.length ?? 17} 个）</span>
-                  <select
-                    value={selectedTool}
-                    onChange={(e) => setSelectedTool(e.target.value)}
-                    className="rounded-xl border border-border-variant bg-background px-3 py-2 text-xs text-text focus:border-primary focus:outline-none"
-                  >
-                    {(toolsQuery.data ?? []).map((t) => (
-                      <option key={t.name} value={t.name}>
-                        {t.name} — {t.description.slice(0, 46)}…
-                      </option>
                     ))}
-                  </select>
-                </label>
-
-                <label className="flex flex-col gap-1 text-xs font-medium text-text">
-                  <span>JSON 参数载荷</span>
-                  <textarea
-                    rows={8}
-                    value={toolArgsText}
-                    onChange={(e) => setToolArgsText(e.target.value)}
-                    className="rounded-xl border border-border-variant bg-background p-3 font-mono text-xs text-text focus:border-primary focus:outline-none"
-                  />
-                </label>
-
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs text-muted">所有产物将写入受管项目 outputs/ 子目录</span>
-                  <Button variant="primary" disabled={toolBusy} onClick={() => void handleRunDeterministicTool()}>
-                    {toolBusy ? <Spinner /> : <Play size={14} />}
-                    执行工具
-                  </Button>
+                    <div ref={transcriptEndRef} />
+                  </div>
                 </div>
 
-                {toolOutput && (
-                  <pre className="max-h-64 overflow-auto rounded-xl border border-border-variant bg-background p-3 font-mono text-xs text-subtext">
-                    {toolOutput}
-                  </pre>
-                )}
-
-                {(workspace?.recentRuns.length ?? 0) > 0 && (
-                  <div className="border-t border-divider-faint pt-3">
-                    <div className="mb-2 text-xs font-semibold text-text">最近确定性运行记录</div>
-                    <div className="space-y-1.5 text-xs">
-                      {workspace!.recentRuns.slice(0, 6).map((run, idx) => (
-                        <div key={idx} className="flex items-center justify-between gap-2 rounded-lg bg-background px-3 py-1.5">
-                          <span className="font-mono text-text">{run.toolName}</span>
-                          <span className={run.success ? "text-accent-green" : "text-accent-red"}>
-                            {run.status}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </section>
-            </div>
-          ) : activeTab === "reviews" ? (
-            <div className="mx-auto max-w-6xl">
-              <MetabolomicsReviewPanel
-                projectId={selectedProjectId}
-                hasSession={Boolean(sessionId)}
-                onApprovedOrChanged={refreshWorkspace}
-              />
-            </div>
-          ) : (
-            <div className="mx-auto grid max-w-6xl grid-cols-1 gap-5 lg:grid-cols-12">
-              {/* 产物列表 */}
-              <aside className="flex flex-col gap-2 rounded-2xl border border-border-variant bg-surface p-4 lg:col-span-4">
-                <div className="flex items-center justify-between">
-                  <h2 className="m-0 text-sm font-semibold text-text">分析产物与报告（{workspace?.artifacts.length ?? 0}）</h2>
+                <div className="shrink-0 border-t border-border-variant bg-canvas px-6 py-3">
+                  <div className="mx-auto w-full max-w-3xl">{renderComposer(true)}</div>
                 </div>
-                {(!workspace || workspace.artifacts.length === 0) ? (
-                  <p className="m-0 py-8 text-center text-xs text-muted">尚未生成分析产物。</p>
-                ) : (
-                  <div className="max-h-128 space-y-1.5 overflow-y-auto">
-                    {workspace.artifacts.map((item) => {
-                      const active = selectedArtifact?.id === item.id;
-                      const Icon =
-                        item.extension === ".png" || item.extension === ".jpg" || item.extension === ".svg"
-                          ? ImageIcon
-                          : item.extension === ".md"
-                            ? FileText
-                            : item.extension === ".csv" || item.extension === ".tsv"
-                              ? FileSpreadsheet
-                              : Layers;
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => {
-                            setSelectedArtifact(item);
-                            setPreviewOffset(0);
-                          }}
-                          className={`flex w-full cursor-pointer items-start gap-2.5 rounded-xl border p-2.5 text-left text-xs transition-colors ${
-                            active
-                              ? "border-primary bg-primary-subtle text-text"
-                              : "border-border-variant bg-background text-subtext hover:border-border-strong hover:text-text"
-                          }`}
-                        >
-                          <Icon size={15} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate font-medium text-text">{item.name}</div>
-                            <div className="truncate text-muted">
-                              {formatBytes(item.size)} · {item.path}
-                            </div>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </aside>
+              </>
+            )}
+          </main>
 
-              {/* 右侧预览区 */}
-              <section className="flex flex-col gap-3 rounded-2xl border border-border-variant bg-background p-5 lg:col-span-8">
-                {!selectedArtifact ? (
-                  <div className="flex flex-col items-center justify-center py-20 text-center text-xs text-subtext">
-                    <Database size={32} className="text-muted" aria-hidden="true" />
-                    <p className="m-0 mt-3">请从左侧选择一个 CSV 结果表、质控图或中文科学报告进行在线预览。</p>
-                  </div>
-                ) : (
-                  <>
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-divider-faint pb-3">
-                      <div className="min-w-0">
-                        <h3 className="m-0 truncate text-sm font-semibold text-text">{selectedArtifact.name}</h3>
-                        <p className="m-0 mt-0.5 truncate font-mono text-xs text-muted">{selectedArtifact.path}</p>
-                      </div>
-                      <a
-                        href={metabolomicsArtifactFileUrl(selectedProjectId, selectedArtifact.path)}
-                        download={selectedArtifact.name}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-border-variant bg-surface px-3 py-1.5 text-xs font-medium text-text no-underline hover:border-primary"
-                      >
-                        <Download size={13} aria-hidden="true" />
-                        <span>下载原文件</span>
-                      </a>
-                    </div>
-
-                    {artifactPreviewQuery.isLoading && (
-                      <div className="flex items-center gap-2 py-8 text-xs text-subtext">
-                        <Spinner />
-                        <span>正在解析预览…</span>
-                      </div>
-                    )}
-                    {artifactPreviewQuery.error && (
-                      <p className="m-0 text-xs text-accent-red">
-                        {artifactPreviewQuery.error instanceof Error
-                          ? artifactPreviewQuery.error.message
-                          : "无法预览该文件"}
-                      </p>
-                    )}
-
-                    {artifactPreviewQuery.data && <ArtifactPreviewBody preview={artifactPreviewQuery.data} projectId={selectedProjectId} offset={previewOffset} onOffsetChange={setPreviewOffset} />}
-                  </>
-                )}
-              </section>
-            </div>
+          {drawerTab && (
+            <MetabolomicsDrawer
+              activeTab={drawerTab}
+              onSelectTab={setDrawerTab}
+              onClose={() => setDrawerTab(null)}
+              onRefresh={refreshWorkspace}
+              selectedProjectId={selectedProjectId}
+              workspace={workspace}
+              env={env}
+              tools={toolsQuery.data ?? []}
+              pendingReviewsCount={pendingReviewsCount}
+              hasSession={Boolean(sessionId)}
+              mountPath={mountPath}
+              onMountPathChange={setMountPath}
+              mountLabel={mountLabel}
+              onMountLabelChange={setMountLabel}
+              scanning={scanning}
+              scanPreview={scanPreview}
+              onScan={() => void handleScan()}
+              onMount={handleMount}
+              onUnmount={(path) => void unmountMetabolomicsDataset(selectedProjectId, path).then(refreshWorkspace)}
+              selectedTool={selectedTool}
+              onSelectTool={setSelectedTool}
+              toolArgsText={toolArgsText}
+              onToolArgsTextChange={setToolArgsText}
+              toolBusy={toolBusy}
+              toolOutput={toolOutput}
+              onRunTool={() => void handleRunDeterministicTool()}
+              selectedArtifact={selectedArtifact}
+              onSelectArtifact={setSelectedArtifact}
+              previewOffset={previewOffset}
+              onPreviewOffsetChange={setPreviewOffset}
+              artifactPreview={artifactPreviewQuery.data}
+              artifactPreviewLoading={artifactPreviewQuery.isLoading}
+              artifactPreviewError={artifactPreviewQuery.error}
+            />
           )}
-        </main>
+        </div>
       </div>
     </PlatformFrame>
   );
-}
-
-function ArtifactPreviewBody({
-  preview,
-  projectId,
-  offset,
-  onOffsetChange,
-}: {
-  preview: MetabolomicsArtifactPreview;
-  projectId: string;
-  offset: number;
-  onOffsetChange: (next: number) => void;
-}) {
-  if (preview.kind === "table") {
-    return (
-      <div className="flex flex-col gap-3">
-        <div className="max-h-112 overflow-auto rounded-xl border border-border-variant">
-          <table className="w-full border-collapse text-left text-xs">
-            <thead className="sticky top-0 bg-surface text-subtext">
-              <tr>
-                {preview.columns.map((col, idx) => (
-                  <th key={idx} className="whitespace-nowrap border-b border-border-variant px-2.5 py-2 font-medium">
-                    {col}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-divider-faint">
-              {preview.rows.map((row, rIdx) => (
-                <tr key={rIdx} className="hover:bg-surface/40">
-                  {row.map((cell, cIdx) => (
-                    <td key={cIdx} className="max-w-56 truncate whitespace-nowrap px-2.5 py-1.5 text-text" title={cell}>
-                      {cell}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <div className="flex items-center justify-between text-xs text-subtext">
-          <span>
-            第 {preview.rows.length ? offset + 1 : 0}–{offset + preview.rows.length} 行
-            {preview.truncated ? "（仅展示前 30 列）" : ""}
-          </span>
-          <div className="flex gap-2">
-            <Button size="small" variant="default" disabled={offset === 0} onClick={() => onOffsetChange(Math.max(0, offset - 50))}>
-              上一页
-            </Button>
-            <Button size="small" variant="default" disabled={!preview.hasMore} onClick={() => onOffsetChange(offset + 50)}>
-              下一页
-            </Button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-  if (preview.kind === "text") {
-    return preview.format === "markdown" ? (
-      <article className="prose prose-sm max-w-none overflow-y-auto text-text">
-        <Markdown remarkPlugins={[remarkGfm]}>{preview.text}</Markdown>
-      </article>
-    ) : (
-      <pre className="max-h-112 overflow-auto rounded-xl border border-border-variant bg-surface p-4 font-mono text-xs text-text">
-        {preview.text}
-      </pre>
-    );
-  }
-  if (preview.kind === "image") {
-    return (
-      <div className="flex justify-center rounded-xl border border-border-variant bg-surface p-4">
-        <img
-          src={metabolomicsArtifactFileUrl(projectId, preview.path)}
-          alt={preview.name}
-          className="max-h-128 max-w-full rounded-lg object-contain"
-        />
-      </div>
-    );
-  }
-  return <p className="m-0 text-xs text-subtext">{preview.message}</p>;
 }
