@@ -1576,7 +1576,7 @@ export function ChatPanel({
                     skills={transcriptSkills}
                   />
                 </DockedPromptsContext.Provider>
-                {conversationStudy && (
+                {conversationStudy && conversationStatus?.kind !== "complete" && (
                   <ResearchConversation
                     key={conversationStudy.id}
                     projectId={projectId}
