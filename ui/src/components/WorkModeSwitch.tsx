@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ResearchModulePreview } from "./ResearchModulePreview";
 import { usePopover } from "./ModelPicker";
-import { Users, GitBranch, Workflow, ChevronDown, Check } from "lucide-react";
+import { Users, GitBranch, Workflow, ChevronDown, Check, BookOpen, Repeat2, ChartColumn, Lightbulb } from "lucide-react";
 import { listWorkflows } from "../api";
 import { workspaceKey } from "../queries/client";
 import { presetWorkflowModes, researchModes, type ResearchMode, type PresetWorkflowMode } from "../research";
@@ -16,6 +16,12 @@ const workModeCategory = (mode: WorkMode): WorkModeCategory => mode === "normal"
 const categoryIcon = (category: WorkModeCategory) => category === "normal" ? GitBranch : category === "workflow" ? Workflow : Users;
 /** 紧凑菜单的列表超过这个数量才内置搜索框；少的时候保持菜单轻量，专门的挑选入口始终有搜索。 */
 const WORKFLOW_SEARCH_MIN = 6;
+const presetWorkflowIcons = {
+  literature: BookOpen,
+  reproduction: Repeat2,
+  analysis: ChartColumn,
+  proposal: Lightbulb,
+} satisfies Record<PresetWorkflowMode, typeof BookOpen>;
 
 type WorkModeSwitchProps = {
   value: WorkMode; onChange: (mode: WorkMode) => void; readOnly?: boolean; activeWorkflow?: PresetWorkflowMode | null;
@@ -75,10 +81,13 @@ function CompactWorkModeSwitch(props: CompactWorkModeSwitchProps) {
       })}
       {category !== "workflow" && <>
         <div className="my-1 border-t border-border pt-2 px-2 pb-1 text-xs text-subtext">专家团预设流程</div>
-        {presetWorkflowModes.map((mode) => <button key={mode} type="button" role="menuitemradio" aria-checked={props.value === mode} onClick={() => { props.onChange(mode); setOpen(false); }} className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-2 ps-4 text-start text-sm text-text hover:bg-surface focus-visible:bg-surface focus-visible:outline-2 focus-visible:outline-primary">
-          <span className="min-w-0 truncate">{researchModes[mode]}</span>
-          {props.value === mode && <Check size={14} className="shrink-0 text-primary" />}
-        </button>)}
+        {presetWorkflowModes.map((mode) => {
+          const PresetIcon = presetWorkflowIcons[mode];
+          return <button key={mode} type="button" role="menuitemradio" aria-checked={props.value === mode} onClick={() => { props.onChange(mode); setOpen(false); }} className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-2 ps-4 text-start text-sm text-text hover:bg-surface focus-visible:bg-surface focus-visible:outline-2 focus-visible:outline-primary">
+            <span className="flex min-w-0 items-center gap-2"><PresetIcon size={15} aria-hidden="true" className="shrink-0 text-subtext" /><span className="truncate">{researchModes[mode]}</span></span>
+            {props.value === mode && <Check size={14} className="shrink-0 text-primary" />}
+          </button>;
+        })}
       </>}
       {category === "workflow" && <>
         <div className="my-1 border-t border-border pt-2 px-2 pb-1 text-xs text-subtext">保存的工作流</div>
