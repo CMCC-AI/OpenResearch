@@ -5,6 +5,7 @@ import xjtuIndustrialOptCover from "../assets/disciplines/xjtu-industrial-opt.sv
 import xjtuAgentSecurityCover from "../assets/disciplines/xjtu-agent-security.svg";
 import buptTrustworthySciCover from "../assets/disciplines/bupt-trustworthy-sci.svg";
 import seuPrecisionHealthCover from "../assets/disciplines/seu-precision-health.webp";
+import metabolomicsWorkbenchCover from "../assets/disciplines/metabolomics-workbench.svg";
 import type { UniversityId } from "./UniversityBadge";
 import { layeredPositions, type WorkflowDraftInput, type WorkflowTask } from "../workflow/model";
 
@@ -18,6 +19,34 @@ export type DisciplineCategory =
   | "精准健康";
 
 export type CoBuildStatus = "重点共建" | "深度协同" | "重点筹备";
+
+export interface DisciplineApp {
+  id: string;
+  title: string;
+  subtitle: string;
+  discipline: Exclude<DisciplineCategory, "全部">;
+  badge: string;
+  capabilities: string[];
+  cover: string;
+  keywords: string[];
+  appRoute: "/apps/metabolomics";
+  actionLabel: string;
+}
+
+export const DISCIPLINE_APPS: readonly DisciplineApp[] = [
+  {
+    id: "metabolomics-workbench",
+    title: "环境暴露代谢组学 AI 工作台",
+    subtitle: "基于 OpenResearch 执行引擎与双层 x86_64 容器，打通 LC-MS/MS 转码、MS-DIAL 注释、科研审核、MetaboAnalystR 通路与机制报告。",
+    discipline: "精准健康",
+    badge: "原生工作台 · 立即使用",
+    capabilities: ["Thermo/Wine 双路转码", "MS-DIAL 5.5 注释", "SHA-256 科研审核锁", "MetaboAnalystR + CTD 机制链"],
+    cover: metabolomicsWorkbenchCover,
+    keywords: ["代谢组学", "环境暴露", "LC-MS/MS", "MS-DIAL", "MetaboAnalystR", "KEGG", "精准健康", "污染物", "mzML"],
+    appRoute: "/apps/metabolomics",
+    actionLabel: "进入工作台",
+  },
+];
 
 export interface DisciplinePlatform {
   id: string;

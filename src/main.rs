@@ -100,6 +100,8 @@ enum Command {
 
     /// Inspect scientific metric files against recorded run and input identities.
     Metrics(commands::metrics::MetricsArgs),
+    /// Run deterministic environmental-exposure metabolomics workflows and MCP bridge.
+    Metabolomics(commands::metabolomics::MetabolomicsArgs),
     /// Freeze explicitly selected inputs without launching experiments.
     Inputs(commands::inputs::InputsArgs),
 
@@ -1358,6 +1360,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Storage(_) => "storage",
         Command::Runs(_) => "runs",
         Command::Metrics(_) => "metrics",
+        Command::Metabolomics(_) => "metabolomics",
         Command::Inputs(_) => "inputs",
         Command::Logs(_) => "logs",
         Command::CreateExperiment(_) => "create-experiment",
@@ -1414,6 +1417,7 @@ async fn dispatch(command: Command) -> error::Result<()> {
         Command::Storage(args) => commands::storage::run(args).await,
         Command::Runs(args) => commands::runs::run(args).await,
         Command::Metrics(args) => commands::metrics::run(args).await,
+        Command::Metabolomics(args) => commands::metabolomics::run(args).await,
         Command::Inputs(args) => commands::inputs::run(args).await,
         Command::Logs(args) => commands::logs::run(args).await,
         Command::CreateExperiment(args) => commands::create_experiment::run(args).await,

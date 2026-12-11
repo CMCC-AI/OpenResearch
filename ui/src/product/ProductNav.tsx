@@ -85,7 +85,7 @@ export function ProductSidebar({ children, connectionInfo, onCollapse, collapsed
     <nav aria-label="MobileSci 菜单" className="product-navigation flex shrink-0 flex-col gap-1 pb-4">
       {canAccessResearch && productLinks.map((link) => <ProductImageNavLink key={link.to} {...link} pathname={pathname} />)}
       {canAccessResearch && <WorkflowNavigationLink projectId={projectId} active={pathname === "/workflows" || pathname === `/projects/${encodeURIComponent(projectId ?? "")}/workflows`} />}
-      <Link to="/disciplines" title="学科广场" aria-label="学科广场" aria-current={pathname === "/disciplines" || pathname.startsWith("/disciplines/") ? "page" : undefined} className="product-nav-item flex h-9 items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-text no-underline"><LayoutGrid size={18} className="shrink-0" /><span className="research-nav-label">学科广场</span></Link>
+      <Link to="/disciplines" title="学科广场" aria-label="学科广场" aria-current={pathname === "/disciplines" || pathname.startsWith("/disciplines/") || pathname.startsWith("/apps/") ? "page" : undefined} className="product-nav-item flex h-9 items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-text no-underline"><LayoutGrid size={18} className="shrink-0" /><span className="research-nav-label">学科广场</span></Link>
       <Link to="/cases" title="精选案例" aria-label="精选案例" aria-current={pathname === "/cases" || pathname.startsWith("/cases/") ? "page" : undefined} className="product-nav-item flex h-9 items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-text no-underline"><Star size={18} className="shrink-0" /><span className="research-nav-label">精选案例</span></Link>
       {canAccessResearch && <ProductImageNavLink {...capabilitiesLink} pathname={pathname} />}
     </nav>

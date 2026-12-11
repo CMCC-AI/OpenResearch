@@ -1,0 +1,498 @@
+"""OpenResearch 代谢组学领域引擎 CLI（JSON 协议，用于 Rust 网关、orx 子命令与计算容器）。"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+from typing import Any
+
+import pandas as pd
+
+PACKAGE_ROOT = Path(__file__).resolve().parent
+if str(PACKAGE_ROOT) not in sys.path:
+    sys.path.insert(0, str(PACKAGE_ROOT))
+
+import reviews
+from storage_paths import (
+    get_database_root,
+    get_output_root,
+    get_project_root,
+    input_roots,
+    portable_path,
+    resolve_database_path,
+    resolve_input_path,
+    resolve_output_path,
+)
+from tool_catalog import TOOL_REGISTRY, TOOL_SPECS, run_tool
+from tools.msconvert_tool import (
+    ALL_SUPPORTED_RAW_SUFFIXES,
+    SUPPORTED_RAW_DIR_SUFFIXES,
+    SUPPORTED_RAW_FILE_SUFFIXES,
+    is_supported_raw_input,
+    resolve_pwiz_docker_image,
+    resolve_thermorawfileparser_path,
+)
+from tools.msdial_method import DEFAULT_METHOD_FILES, DEFAULT_MSP_FILES
+
+
+UNSUPPORTED_HINTS = {
+    ".unifi": "Waters UNIFI 专有格式暂不支持容器内直转，请先在 UNIFI 工作站导出 .mzML 后直接导入。",
+    ".uep": "Waters UNIFI 专有格式暂不支持容器内直转，请先在仪器工作站导出 .mzML 后直接导入。",
+}
+
+
+def check_environment() -> dict[str, Any]:
+    arch = platform.machine().lower()
+    is_x86_64 = arch in {"x86_64", "amd64"}
+    rscript = os.environ.get("RSCRIPT_PATH") or shutil.which("Rscript")
+    metaboanalyst_r_ok = False
+    if rscript:
+        try:
+            probe = subprocess.run(
+                [rscript, "-e", "cat(requireNamespace('MetaboAnalystR', quietly=TRUE) && requireNamespace('jsonlite', quietly=TRUE))"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            metaboanalyst_r_ok = probe.returncode == 0 and probe.stdout.strip().endswith("TRUE")
+        except Exception:
+            metaboanalyst_r_ok = False
+
+    thermo_path = None
+    try:
+        thermo_path = resolve_thermorawfileparser_path()
+    except FileNotFoundError:
+        thermo_path = None
+
+    msdial_path = os.environ.get("MSDIAL_PATH") or shutil.which("MsdialConsoleApp")
+    if not msdial_path and Path("/opt/msdial/MsdialConsoleApp").is_file():
+        msdial_path = "/opt/msdial/MsdialConsoleApp"
+    msconvert_path = os.environ.get("MSCONVERT_PATH") or shutil.which("msconvert")
+    pwiz_image = resolve_pwiz_docker_image()
+
+    db_root = get_database_root()
+    methods = {
+        polarity: resolve_database_path(rel).is_file()
+        for polarity, rel in DEFAULT_METHOD_FILES.items()
+    }
+    msp_libs = {
+        polarity: resolve_database_path(rel).is_file()
+        for polarity, rel in DEFAULT_MSP_FILES.items()
+    }
+    hsa_pathway_dir = resolve_database_path("pathway/metaboanalyst/hsa/current")
+
+    return {
+        "architecture": platform.machine(),
+        "isX86_64": is_x86_64,
+        "platform": platform.system(),
+        "python": {
+            "version": platform.python_version(),
+            "executable": sys.executable,
+            "scientificDeps": all(
+                importlib.util.find_spec(pkg) is not None
+                for pkg in ("pandas", "numpy", "scipy", "statsmodels", "matplotlib", "pydantic", "requests")
+            ),
+        },
+        "converters": {
+            "thermoNativeReady": thermo_path is not None,
+            "thermoPath": str(thermo_path) if thermo_path else None,
+            "msconvertLocalReady": bool(msconvert_path and Path(msconvert_path).is_file()),
+            "pwizWineContainerImage": pwiz_image,
+            "supportedRawExtensions": sorted(ALL_SUPPORTED_RAW_SUFFIXES),
+        },
+        "msdial": {
+            "ready": bool(msdial_path and Path(msdial_path).is_file()),
+            "path": msdial_path,
+            "methodsReady": all(methods.values()),
+            "mspLibrariesReady": all(msp_libs.values()),
+            "mspDetails": msp_libs,
+        },
+        "pathway": {
+            "rscriptReady": bool(rscript),
+            "rscriptPath": rscript,
+            "metaboAnalystRReady": metaboanalyst_r_ok,
+            "hsaLibraryReady": hsa_pathway_dir.is_dir(),
+        },
+        "paths": {
+            "projectRoot": str(get_project_root()),
+            "outputRoot": str(get_output_root()),
+            "databaseRoot": str(db_root),
+            "inputRoots": [str(p) for p in input_roots()],
+        },
+    }
+
+
+def scan_inputs(target_dir: str | Path) -> dict[str, Any]:
+    """扫描挂载数据目录，识别 raw/mzML/MS-DIAL 矩阵与推荐管线起点。"""
+    source = Path(os.path.expandvars(str(target_dir))).expanduser().resolve()
+    if not source.is_dir():
+        raise NotADirectoryError(f"数据目录不存在：{source}")
+
+    raw_items: list[dict[str, Any]] = []
+    mzml_items: list[dict[str, Any]] = []
+    msdial_artifacts: list[dict[str, Any]] = []
+    unsupported_items: list[dict[str, Any]] = []
+
+    for entry in sorted(source.iterdir(), key=lambda p: p.name.lower()):
+        suffix = entry.suffix.lower()
+        if is_supported_raw_input(entry):
+            kind = "thermo_raw_file" if (entry.is_file() and suffix == ".raw") else "vendor_raw"
+            raw_items.append(
+                {
+                    "name": entry.name,
+                    "path": str(entry),
+                    "extension": suffix,
+                    "isDirectory": entry.is_dir(),
+                    "kind": kind,
+                    "sizeBytes": entry.stat().st_size if entry.is_file() else 0,
+                }
+            )
+        elif entry.is_file() and suffix == ".mzml":
+            mzml_items.append(
+                {
+                    "name": entry.name,
+                    "path": str(entry),
+                    "sizeBytes": entry.stat().st_size,
+                }
+            )
+        elif entry.name in {
+            "peak_area_zero.csv",
+            "peak_area_baseline.csv",
+            "peak_intensity_matrix.csv",
+            "peak_annotation_table.csv",
+            "processing_manifest.json",
+            "feature_table.csv",
+        }:
+            msdial_artifacts.append(
+                {
+                    "name": entry.name,
+                    "path": str(entry),
+                    "sizeBytes": entry.stat().st_size,
+                }
+            )
+        elif entry.is_dir() and (entry / "processing_manifest.json").is_file():
+            msdial_artifacts.append({"name": entry.name, "path": str(entry), "isDirectory": True})
+        elif suffix in UNSUPPORTED_HINTS:
+            unsupported_items.append({"name": entry.name, "reason": UNSUPPORTED_HINTS[suffix]})
+
+    # 决定推荐分析起点
+    has_msdial_areas = any(
+        item["name"] in {"peak_area_zero.csv", "peak_area_baseline.csv", "processing_manifest.json"}
+        or item.get("isDirectory")
+        for item in msdial_artifacts
+    )
+    if has_msdial_areas:
+        recommended_start = "qc_preprocessing"
+        recommended_label = "检测到 MS-DIAL 导出面积矩阵，可跳过转码与峰处理直接从“样本分组与 M05 质控”起步"
+    elif mzml_items:
+        recommended_start = "msdial_annotation"
+        recommended_label = "检测到 .mzML 质谱文件，可直接从“MS-DIAL 峰处理与注释”起步（无需 Wine）"
+    elif raw_items:
+        has_vendor_wine = any(item["kind"] != "thermo_raw_file" for item in raw_items)
+        recommended_start = "raw_conversion"
+        if has_vendor_wine:
+            recommended_label = "检测到非 Thermo 多厂商原始数据，将通过按批 Wine 容器转码为 .mzML"
+        else:
+            recommended_label = "检测到 Thermo .raw 文件，将优先使用原生 Linux ThermoRawFileParser 快速转码"
+    else:
+        recommended_start = "unknown"
+        recommended_label = "当前目录未识别到受支持的 .raw/.d/.wiff/.wiff2/.lcd、.mzML 或 MS-DIAL 导出结果"
+
+    return {
+        "directory": str(source),
+        "recommendedStart": recommended_start,
+        "recommendedLabel": recommended_label,
+        "counts": {
+            "raw": len(raw_items),
+            "mzml": len(mzml_items),
+            "msdialArtifacts": len(msdial_artifacts),
+            "unsupported": len(unsupported_items),
+        },
+        "rawItems": raw_items[:200],
+        "mzmlItems": mzml_items[:200],
+        "msdialArtifacts": msdial_artifacts[:50],
+        "unsupportedItems": unsupported_items[:50],
+    }
+
+
+def _stage_entry(
+    stage_id: str,
+    title: str,
+    directory: Path,
+    *,
+    requires_review: bool = False,
+    reviewed: bool = False,
+    ready_hint: str = "",
+) -> dict[str, Any]:
+    exists = directory.is_dir() and any(directory.iterdir())
+    if requires_review and exists:
+        status = "completed" if reviewed else "needs_review"
+    elif exists:
+        status = "completed"
+    else:
+        status = "pending"
+    return {
+        "id": stage_id,
+        "title": title,
+        "status": status,
+        "requiresReview": requires_review,
+        "reviewed": reviewed,
+        "outputDir": portable_path(directory) if exists else None,
+        "hint": ready_hint,
+    }
+
+
+def workspace_status() -> dict[str, Any]:
+    """汇总当前项目 outputs/ 下的 8 阶段真实产物与科研审核表状态。"""
+    out = get_output_root()
+    pending_reviews = reviews.discover_reviews(out)
+    metadata_reviewed = (out / "metadata" / "sample_metadata_review.json").is_file()
+    pathway_reviews = [r for r in pending_reviews if r["kind"] == "pathway"]
+    pathway_reviewed = bool(pathway_reviews) and all(r["alreadyApproved"] for r in pathway_reviews)
+    identity_reviews = [r for r in pending_reviews if r["kind"] == "identity"]
+    identity_reviewed = bool(identity_reviews) and all(r["alreadyApproved"] for r in identity_reviews)
+
+    msdial_has_runs = (out / "msdial").is_dir() and any((out / "msdial").rglob("processing_manifest.json"))
+    stages = [
+        _stage_entry("msconvert", "1. 格式转码", out / "msconvert"),
+        {
+            "id": "msdial",
+            "title": "2. 峰处理与注释",
+            "status": "completed" if msdial_has_runs else "pending",
+            "requiresReview": False,
+            "reviewed": False,
+            "outputDir": portable_path(out / "msdial") if msdial_has_runs else None,
+            "hint": "按正/负离子模式分别执行 MS-DIAL",
+        },
+        _stage_entry(
+            "metadata",
+            "3. 样本分组审核",
+            out / "metadata",
+            requires_review=True,
+            reviewed=metadata_reviewed,
+            ready_hint="需在科研审核台签字批准后才可进入质控",
+        ),
+        _stage_entry("qc", "4. 质控与预处理", out / "qc"),
+        _stage_entry("differential", "5. 差异统计分析", out / "differential"),
+        _stage_entry(
+            "pathway",
+            "6. 代谢汇总与通路",
+            out / "pathway" if (out / "pathway").is_dir() else out / "pathway_mapping",
+            requires_review=True,
+            reviewed=pathway_reviewed,
+            ready_hint="KEGG ID 映射须审核批准",
+        ),
+        _stage_entry(
+            "mechanism",
+            "7. 环境筛查与机制",
+            out / "mechanism" if (out / "mechanism").is_dir() else out / "evidence_chains",
+            requires_review=bool(identity_reviews),
+            reviewed=identity_reviewed,
+            ready_hint="候选证据链与身份映射",
+        ),
+        _stage_entry("report", "8. 中文科学报告", out / "report"),
+    ]
+
+    artifacts: list[dict[str, Any]] = []
+    if out.is_dir():
+        revisions_dir = (out / "reviews" / "revisions").resolve()
+        files = []
+        for path in out.rglob("*"):
+            if not path.is_file():
+                continue
+            resolved = path.resolve()
+            if resolved.is_relative_to(revisions_dir) or resolved.name.startswith("."):
+                continue
+            files.append(resolved)
+        files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        for path in files[:120]:
+            rel = portable_path(path)
+            artifacts.append(
+                {
+                    "id": hashlib.sha256(rel.encode("utf-8")).hexdigest()[:16],
+                    "name": path.name,
+                    "path": rel,
+                    "extension": path.suffix.lower(),
+                    "size": path.stat().st_size,
+                    "updatedAt": int(path.stat().st_mtime * 1000),
+                }
+            )
+
+    return {
+        "outputRoot": str(out),
+        "stages": stages,
+        "reviews": pending_reviews,
+        "artifacts": artifacts,
+    }
+
+
+def preview_artifact(rel_or_abs: str, offset: int = 0, limit: int = 50) -> dict[str, Any]:
+    path = resolve_input_path(rel_or_abs)
+    if not path.is_file():
+        raise FileNotFoundError(f"产物文件不存在：{rel_or_abs}")
+    name = path.name.lower()
+    if name.endswith((".png", ".jpg", ".jpeg", ".webp", ".svg")):
+        return {"kind": "image", "path": portable_path(path), "name": path.name}
+    if path.stat().st_size > 20 * 1024 * 1024:
+        return {"kind": "download", "message": "文件较大（>20 MB），请直接下载查看。", "path": portable_path(path)}
+    if name.endswith((".csv", ".tsv", ".csv.gz", ".tsv.gz")):
+        table = pd.read_csv(
+            path,
+            sep="\t" if ".tsv" in name else ",",
+            skiprows=range(1, offset + 1),
+            nrows=limit + 1,
+            dtype=str,
+            keep_default_na=False,
+            encoding="utf-8-sig",
+        )
+        return {
+            "kind": "table",
+            "columns": table.columns[:30].tolist(),
+            "rows": json.loads(table.iloc[:limit, :30].to_json(orient="values", force_ascii=False)),
+            "truncated": len(table.columns) > 30,
+            "hasMore": len(table) > limit,
+            "offset": offset,
+            "limit": limit,
+        }
+    if name.endswith((".json", ".txt", ".md", ".log")):
+        with path.open("r", encoding="utf-8-sig", errors="replace") as stream:
+            text = stream.read(60001)
+        return {
+            "kind": "text",
+            "text": text[:60000],
+            "truncated": len(text) > 60000,
+            "format": "markdown" if name.endswith(".md") else "plain",
+        }
+    return {"kind": "download", "message": "当前格式不支持在线预览，请下载查看。", "path": portable_path(path)}
+
+
+def _json_input(args_json: str | None, args_file: Path | None) -> dict[str, Any]:
+    if args_file is not None:
+        raw = args_file.read_text(encoding="utf-8")
+        return json.loads(raw)
+    if args_json:
+        return json.loads(args_json)
+    return {}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="OpenResearch 代谢组学领域引擎 CLI")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("check-env", help="检查本地/容器运行时环境、格式转码器、MS-DIAL 与 MetaboAnalystR 状态")
+
+    scan_p = sub.add_parser("scan-inputs", help="扫描指定数据目录的原始质谱文件、mzML 与导出矩阵")
+    scan_p.add_argument("--path", required=True)
+
+    sub.add_parser("workspace-status", help="汇总当前项目输出目录的 8 阶段状态、待审核表和产物列表")
+    sub.add_parser("list-tools", help="列出全部确定性代谢组学生信工具")
+
+    run_p = sub.add_parser("run-tool", help="运行指定的确定性代谢组学工具")
+    run_p.add_argument("--tool", required=True, choices=sorted(TOOL_REGISTRY))
+    run_p.add_argument("--args-json")
+    run_p.add_argument("--args-file", type=Path)
+
+    sub.add_parser("review-list", help="列出当前项目下可审核 CSV 表")
+
+    r_get = sub.add_parser("review-get", help="读取单个审核表内容与校验报告")
+    r_get.add_argument("--file-id", required=True)
+    r_get.add_argument("--offset", type=int, default=0)
+    r_get.add_argument("--limit", type=int, default=50)
+
+    r_save = sub.add_parser("review-save", help="保存审核表草稿（带 SHA-256 并发锁与审计备份）")
+    r_save.add_argument("--file-id", required=True)
+    r_save.add_argument("--payload-json")
+    r_save.add_argument("--payload-file", type=Path)
+
+    r_val = sub.add_parser("review-validate", help="重新校验样本分组审核表")
+    r_val.add_argument("--file-id", required=True)
+    r_val.add_argument("--sha256", required=True)
+
+    r_app = sub.add_parser("review-approve", help="签字批准审核表（仅限用户确认提交）")
+    r_app.add_argument("--file-id", required=True)
+    r_app.add_argument("--payload-json")
+    r_app.add_argument("--payload-file", type=Path)
+
+    prev_p = sub.add_parser("preview-artifact", help="安全预览产物文件")
+    prev_p.add_argument("--path", required=True)
+    prev_p.add_argument("--offset", type=int, default=0)
+    prev_p.add_argument("--limit", type=int, default=50)
+
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "check-env":
+            payload: Any = check_environment()
+        elif args.command == "scan-inputs":
+            payload = scan_inputs(args.path)
+        elif args.command == "workspace-status":
+            payload = workspace_status()
+        elif args.command == "list-tools":
+            payload = [
+                {
+                    "name": spec.name,
+                    "description": spec.description,
+                    "inputSchema": spec.schema.model_json_schema(),
+                }
+                for spec in TOOL_SPECS
+            ]
+        elif args.command == "run-tool":
+            payload = run_tool(args.tool, _json_input(args.args_json, args.args_file))
+        elif args.command == "review-list":
+            payload = reviews.discover_reviews()
+        elif args.command == "review-get":
+            target = reviews.resolve_review_by_id(args.file_id)
+            payload = reviews.document(target, offset=args.offset, limit=args.limit)
+        elif args.command == "review-save":
+            body = _json_input(args.payload_json, args.payload_file)
+            target = reviews.resolve_review_by_id(args.file_id)
+            reviews.save_draft(target, body["sha256"], body["edits"])
+            payload = reviews.document(target)
+        elif args.command == "review-validate":
+            target = reviews.resolve_review_by_id(args.file_id)
+            result = reviews.validate_review(target, args.sha256)
+            doc = reviews.document(target)
+            doc["message"] = result.get("message", "")
+            payload = doc
+        elif args.command == "review-approve":
+            body = _json_input(args.payload_json, args.payload_file)
+            target = reviews.resolve_review_by_id(args.file_id)
+            reviews.approve(
+                target,
+                body["sha256"],
+                body["reviewer"],
+                body["evidence"],
+                body.get("selected_rows") or [],
+                body.get("options") or {},
+            )
+            doc = reviews.document(target)
+            doc["message"] = "审核已签字批准并记录审计日志。"
+            payload = doc
+        elif args.command == "preview-artifact":
+            payload = preview_artifact(args.path, offset=args.offset, limit=args.limit)
+        else:
+            raise ValueError(f"未知子命令：{args.command}")
+    except reviews.ReviewConflict as exc:
+        print(json.dumps({"error": str(exc), "code": "conflict"}, ensure_ascii=False), file=sys.stderr)
+        return 49
+    except Exception as exc:
+        print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=sys.stderr)
+        return 1
+
+    print(json.dumps(payload, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
+    raise SystemExit(main())

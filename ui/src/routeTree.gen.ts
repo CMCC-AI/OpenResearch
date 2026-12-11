@@ -24,6 +24,7 @@ import { Route as AdminCasesRouteImport } from './routes/admin.cases'
 import { Route as AdminOpencodeRouteImport } from './routes/admin.opencode'
 import { Route as AdminQuotasRouteImport } from './routes/admin.quotas'
 import { Route as AdminUsersRouteImport } from './routes/admin.users'
+import { Route as AppsMetabolomicsRouteImport } from './routes/apps.metabolomics'
 import { Route as CasesIndexRouteImport } from './routes/cases.index'
 import { Route as CasesCaseIdRouteImport } from './routes/cases.$caseId'
 import { Route as CasesManageRouteImport } from './routes/cases.manage'
@@ -114,6 +115,11 @@ const AdminUsersRoute = AdminUsersRouteImport.update({
   id: '/users',
   path: '/users',
   getParentRoute: () => AdminRoute,
+} as any)
+const AppsMetabolomicsRoute = AppsMetabolomicsRouteImport.update({
+  id: '/apps/metabolomics',
+  path: '/apps/metabolomics',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const CasesIndexRoute = CasesIndexRouteImport.update({
   id: '/',
@@ -211,6 +217,7 @@ export interface FileRoutesByFullPath {
   '/admin/opencode': typeof AdminOpencodeRoute
   '/admin/quotas': typeof AdminQuotasRoute
   '/admin/users': typeof AdminUsersRoute
+  '/apps/metabolomics': typeof AppsMetabolomicsRoute
   '/cases/$caseId': typeof CasesCaseIdRoute
   '/cases/manage': typeof CasesManageRoute
   '/projects/$projectId': typeof ProjectsProjectIdRouteWithChildren
@@ -240,6 +247,7 @@ export interface FileRoutesByTo {
   '/admin/opencode': typeof AdminOpencodeRoute
   '/admin/quotas': typeof AdminQuotasRoute
   '/admin/users': typeof AdminUsersRoute
+  '/apps/metabolomics': typeof AppsMetabolomicsRoute
   '/cases/$caseId': typeof CasesCaseIdRoute
   '/cases/manage': typeof CasesManageRoute
   '/settings/$tab': typeof SettingsTabRoute
@@ -272,6 +280,7 @@ export interface FileRoutesById {
   '/admin/opencode': typeof AdminOpencodeRoute
   '/admin/quotas': typeof AdminQuotasRoute
   '/admin/users': typeof AdminUsersRoute
+  '/apps/metabolomics': typeof AppsMetabolomicsRoute
   '/cases/$caseId': typeof CasesCaseIdRoute
   '/cases/manage': typeof CasesManageRoute
   '/projects/$projectId': typeof ProjectsProjectIdRouteWithChildren
@@ -306,6 +315,7 @@ export interface FileRouteTypes {
     | '/admin/opencode'
     | '/admin/quotas'
     | '/admin/users'
+    | '/apps/metabolomics'
     | '/cases/$caseId'
     | '/cases/manage'
     | '/projects/$projectId'
@@ -335,6 +345,7 @@ export interface FileRouteTypes {
     | '/admin/opencode'
     | '/admin/quotas'
     | '/admin/users'
+    | '/apps/metabolomics'
     | '/cases/$caseId'
     | '/cases/manage'
     | '/settings/$tab'
@@ -366,6 +377,7 @@ export interface FileRouteTypes {
     | '/admin/opencode'
     | '/admin/quotas'
     | '/admin/users'
+    | '/apps/metabolomics'
     | '/cases/$caseId'
     | '/cases/manage'
     | '/projects/$projectId'
@@ -395,6 +407,7 @@ export interface RootRouteChildren {
   ProjectsRoute: typeof ProjectsRouteWithChildren
   RemoteLaunchRoute: typeof RemoteLaunchRoute
   WorkflowsRoute: typeof WorkflowsRoute
+  AppsMetabolomicsRoute: typeof AppsMetabolomicsRoute
   SettingsTabRoute: typeof SettingsTabRoute
   SettingsAccountRoute: typeof SettingsAccountRoute
   SettingsQuotaRoute: typeof SettingsQuotaRoute
@@ -506,6 +519,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/admin/users'
       preLoaderRoute: typeof AdminUsersRouteImport
       parentRoute: typeof AdminRoute
+    }
+    '/apps/metabolomics': {
+      id: '/apps/metabolomics'
+      path: '/apps/metabolomics'
+      fullPath: '/apps/metabolomics'
+      preLoaderRoute: typeof AppsMetabolomicsRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/cases/': {
       id: '/cases/'
@@ -695,6 +715,7 @@ const rootRouteChildren: RootRouteChildren = {
   ProjectsRoute: ProjectsRouteWithChildren,
   RemoteLaunchRoute: RemoteLaunchRoute,
   WorkflowsRoute: WorkflowsRoute,
+  AppsMetabolomicsRoute: AppsMetabolomicsRoute,
   SettingsTabRoute: SettingsTabRoute,
   SettingsAccountRoute: SettingsAccountRoute,
   SettingsQuotaRoute: SettingsQuotaRoute,

@@ -71,6 +71,7 @@ test("real file routes distinguish task/new, task IDs, project index, and settin
     ["/", "/"],
     ["/capabilities", "/capabilities"],
     ["/disciplines", "/disciplines"],
+    ["/apps/metabolomics", "/apps/metabolomics"],
     ["/settings/account", "/settings/account"],
     ["/settings/quota", "/settings/quota"],
     ["/admin/quotas", "/admin/quotas"],
