@@ -1,11 +1,38 @@
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { Search, ShieldCheck, UserCheck, UserX, Users, KeyRound, UserCog, Trash2, Gauge, X, RefreshCw } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  Search,
+  ShieldCheck,
+  UserCheck,
+  UserX,
+  Users,
+  KeyRound,
+  UserCog,
+  Trash2,
+  Gauge,
+  X,
+  RefreshCw,
+  Eye,
+  Pencil,
+} from "lucide-react";
 import { Badge, Button, Input } from "../components/ui";
 import { useAuthSession } from "./AuthSession";
 import { useCasesBase } from "./FeaturedCases";
 import { caseRequest, caseWrite } from "./featuredCasesApi";
+
+export const USER_NOTE_MAX_LENGTH = 500;
+
+export interface UserTokenQuota {
+  enabled: boolean;
+  period?: string;
+  timezone?: string;
+  monthlyLimit?: number;
+  granted?: number;
+  used?: number;
+  reserved?: number;
+  available?: number;
+}
 
 interface UserSummary {
   total: number;
@@ -13,14 +40,16 @@ interface UserSummary {
   disabled: number;
   admins: number;
 }
-interface ManagedUser {
+export interface ManagedUser {
   id: string;
   name: string;
   email: string;
+  note: string | null;
   is_admin: boolean;
   disabled: boolean;
   created_at: string;
   last_login_at: string | null;
+  token_quota?: UserTokenQuota;
 }
 interface UsersResult {
   summary: UserSummary;
@@ -30,13 +59,25 @@ interface UsersResult {
   pageSize: number;
 }
 
+export function normalizeUserNote(value: string | null | undefined): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
 export function AdminUsersPage() {
   const base = useCasesBase();
   const { user, logout } = useAuthSession();
+  const queryClient = useQueryClient();
   const [action, setAction] = useState<"password" | "role" | "delete">("password");
   const [isAdmin, setIsAdmin] = useState(false);
   const [deleteEmail, setDeleteEmail] = useState("");
   const [target, setTarget] = useState<ManagedUser | null>(null);
+  const [detailTarget, setDetailTarget] = useState<ManagedUser | null>(null);
+  const [editingNote, setEditingNote] = useState(false);
+  const [noteDraft, setNoteDraft] = useState("");
+  const [noteBusy, setNoteBusy] = useState(false);
+  const [noteError, setNoteError] = useState("");
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [adminPassword, setAdminPassword] = useState("");
@@ -47,6 +88,7 @@ export function AdminUsersPage() {
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const detailDialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -58,6 +100,16 @@ export function AdminUsersPage() {
     }
   }, [target]);
 
+  useEffect(() => {
+    const dialog = detailDialogRef.current;
+    if (!dialog) return;
+    if (detailTarget) {
+      if (!dialog.open) dialog.showModal();
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [detailTarget]);
+
   function closeDialog() {
     setTarget(null);
     setDeleteEmail("");
@@ -65,6 +117,20 @@ export function AdminUsersPage() {
     setConfirmation("");
     setAdminPassword("");
     setError("");
+  }
+
+  function openDetail(item: ManagedUser, startEditingNote = false) {
+    setDetailTarget(item);
+    setEditingNote(startEditingNote);
+    setNoteDraft(item.note ?? "");
+    setNoteError("");
+  }
+
+  function closeDetail() {
+    setDetailTarget(null);
+    setEditingNote(false);
+    setNoteDraft("");
+    setNoteError("");
   }
 
   const result = useQuery({
@@ -78,7 +144,52 @@ export function AdminUsersPage() {
     retry: false,
   });
 
+  const detailResult = useQuery({
+    queryKey: ["admin-user-detail", base, user?.id, detailTarget?.id],
+    queryFn: () =>
+      caseRequest<ManagedUser>(base, `admin/users/${detailTarget!.id}`),
+    enabled: Boolean(base && user?.isAdmin && detailTarget?.id),
+    retry: false,
+  });
+
+  const detailUser = detailResult.data ?? detailTarget;
+
   const data = result.error ? undefined : result.data;
+
+  async function saveNote() {
+    if (!detailUser) return;
+    const normalized = normalizeUserNote(noteDraft);
+    if (normalized && normalized.length > USER_NOTE_MAX_LENGTH) {
+      setNoteError(`备注不能超过 ${USER_NOTE_MAX_LENGTH} 个字符`);
+      return;
+    }
+    setNoteBusy(true);
+    setNoteError("");
+    try {
+      const response = await caseWrite<{ ok: boolean; user: ManagedUser }>(
+        base,
+        `admin/users/${detailUser.id}/note`,
+        { note: normalized },
+      );
+      setDetailTarget(response.user);
+      setNoteDraft(response.user.note ?? "");
+      setEditingNote(false);
+      setMessage(
+        response.user.note
+          ? `已更新 ${response.user.email} 的备注信息。`
+          : `已清空 ${response.user.email} 的备注信息。`,
+      );
+      queryClient.setQueryData(
+        ["admin-user-detail", base, user?.id, response.user.id],
+        response.user,
+      );
+      await queryClient.invalidateQueries({ queryKey: ["admin-users", base, user?.id] });
+    } catch (cause) {
+      setNoteError(cause instanceof Error ? cause.message : "备注保存失败");
+    } finally {
+      setNoteBusy(false);
+    }
+  }
 
   async function saveUser() {
     if (!target) return;
@@ -210,7 +321,7 @@ export function AdminUsersPage() {
               maxLength={120}
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="按姓名或邮箱搜索用户…"
+              placeholder="按姓名、邮箱或备注搜索用户…"
               className="h-9 ps-9"
             />
           </div>
@@ -264,7 +375,7 @@ export function AdminUsersPage() {
                 </caption>
                 <thead className="sticky top-0 z-10 bg-surface/85 backdrop-blur-xs">
                   <tr>
-                    {["用户", "邮箱", "系统角色", "账号状态", "注册时间", "最近登录", "操作"].map((label) => (
+                    {["用户", "邮箱", "备注", "Token 额度", "系统角色", "账号状态", "注册时间", "最近登录", "操作"].map((label) => (
                       <th
                         key={label}
                         scope="col"
@@ -278,20 +389,68 @@ export function AdminUsersPage() {
                 <tbody className="divide-y divide-border-variant">
                   {data.users.map((item) => {
                     const initial = (item.name || item.email || "?").trim().slice(0, 1).toUpperCase();
+                    const quota = item.token_quota;
                     return (
                       <tr key={item.id} className="transition-colors hover:bg-hover-faint">
                         <td className="px-4 py-3">
-                          <div className="flex items-center gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => openDetail(item)}
+                            className="flex items-center gap-2.5 text-start font-medium text-text hover:text-primary"
+                          >
                             <span
                               aria-hidden="true"
                               className="flex size-7 shrink-0 items-center justify-center rounded-full bg-surface text-xs font-medium text-subtext ring-1 ring-border-variant"
                             >
                               {initial}
                             </span>
-                            <span className="font-medium text-text">{item.name}</span>
-                          </div>
+                            <span className="truncate">{item.name}</span>
+                          </button>
                         </td>
                         <td className="px-4 py-3 font-mono text-xs text-subtext">{item.email}</td>
+                        <td className="max-w-52 px-4 py-3">
+                          {item.note ? (
+                            <button
+                              type="button"
+                              title={item.note}
+                              onClick={() => openDetail(item, true)}
+                              className="block max-w-full truncate text-start text-xs text-text hover:text-primary"
+                            >
+                              {item.note}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => openDetail(item, true)}
+                              className="text-xs text-muted hover:text-primary"
+                            >
+                              未填写
+                            </button>
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-xs tabular-nums">
+                          {quota?.enabled ? (
+                            <div className="flex flex-col gap-0.5">
+                              <span className="font-medium text-text">
+                                月额度 {(quota.monthlyLimit ?? 0).toLocaleString()}
+                              </span>
+                              <span className="text-subtext">
+                                可用{" "}
+                                <span
+                                  className={
+                                    (quota.available ?? 0) === 0 ? "font-medium text-accent-red" : undefined
+                                  }
+                                >
+                                  {(quota.available ?? 0).toLocaleString()}
+                                </span>
+                                {" · "}已用 {(quota.used ?? 0).toLocaleString()}
+                                {(quota.reserved ?? 0) > 0 && ` · 在途 ${quota.reserved!.toLocaleString()}`}
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-muted">未启用</span>
+                          )}
+                        </td>
                         <td className="whitespace-nowrap px-4 py-3">
                           <Badge size="small" variant={item.is_admin ? "warning" : "default"}>
                             {item.is_admin ? "系统管理员" : "普通用户"}
@@ -310,6 +469,13 @@ export function AdminUsersPage() {
                         </td>
                         <td className="whitespace-nowrap px-4 py-3">
                           <div className="flex items-center gap-1.5">
+                            <Button
+                              size="small"
+                              onClick={() => openDetail(item)}
+                            >
+                              <Eye size={12} />
+                              <span>详情</span>
+                            </Button>
                             <Link
                               to="/admin/quotas"
                               search={{ email: item.email }}
@@ -551,6 +717,224 @@ export function AdminUsersPage() {
                 </Button>
               </div>
             </form>
+          </div>
+        )}
+      </dialog>
+      <dialog
+        ref={detailDialogRef}
+        aria-labelledby="user-detail-dialog-title"
+        onCancel={(event) => {
+          if (noteBusy) {
+            event.preventDefault();
+            return;
+          }
+          closeDetail();
+        }}
+        className="m-auto w-full max-w-2xl rounded-2xl border border-border bg-background p-6 text-text shadow-modal backdrop:bg-modal-backdrop backdrop:backdrop-blur-xs"
+      >
+        {detailUser && (
+          <div className="flex flex-col gap-5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <span
+                  aria-hidden="true"
+                  className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary-subtle text-sm font-semibold text-primary"
+                >
+                  {(detailUser.name || detailUser.email || "?").trim().slice(0, 1).toUpperCase()}
+                </span>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 id="user-detail-dialog-title" className="m-0 truncate text-lg font-semibold text-text">
+                      {detailUser.name}
+                    </h2>
+                    <Badge size="small" variant={detailUser.is_admin ? "warning" : "default"}>
+                      {detailUser.is_admin ? "系统管理员" : "普通用户"}
+                    </Badge>
+                    <Badge size="small" variant={detailUser.disabled ? "error" : "success"}>
+                      {detailUser.disabled ? "已停用" : "正常"}
+                    </Badge>
+                  </div>
+                  <p className="mb-0 mt-0.5 truncate font-mono text-xs text-subtext">
+                    {detailUser.email}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="关闭用户详情"
+                disabled={noteBusy}
+                onClick={closeDetail}
+                className="rounded-md p-1 text-muted transition-colors hover:bg-surface hover:text-text disabled:opacity-45"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            {detailResult.error && (
+              <p role="alert" className="m-0 rounded-lg border border-danger-notice-border bg-accent-red-subtle px-3 py-2 text-xs text-accent-red">
+                刷新用户详情失败：{detailResult.error.message}
+              </p>
+            )}
+
+            <dl className="m-0 grid grid-cols-3 gap-3 text-xs max-sm:grid-cols-1">
+              <div className="rounded-xl border border-border-variant bg-surface/40 p-3">
+                <dt className="text-subtext">用户 ID</dt>
+                <dd className="m-0 mt-1 truncate font-mono text-text" title={detailUser.id}>
+                  {detailUser.id}
+                </dd>
+              </div>
+              <div className="rounded-xl border border-border-variant bg-surface/40 p-3">
+                <dt className="text-subtext">注册时间</dt>
+                <dd className="m-0 mt-1 tabular-nums text-text">
+                  {formatDate(detailUser.created_at)}
+                </dd>
+              </div>
+              <div className="rounded-xl border border-border-variant bg-surface/40 p-3">
+                <dt className="text-subtext">最近登录</dt>
+                <dd className="m-0 mt-1 tabular-nums text-text">
+                  {formatDate(detailUser.last_login_at)}
+                </dd>
+              </div>
+            </dl>
+
+            <section className="flex flex-col gap-2.5 rounded-xl border border-border-variant bg-surface/40 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="m-0 text-sm font-semibold text-text">用户备注</h3>
+                  <p className="m-0 text-xs text-subtext">
+                    用于记录用户身份、所属组织/单位等背景说明，仅管理员可见。
+                  </p>
+                </div>
+                {!editingNote && (
+                  <Button
+                    size="small"
+                    onClick={() => {
+                      setNoteDraft(detailUser.note ?? "");
+                      setNoteError("");
+                      setEditingNote(true);
+                    }}
+                  >
+                    <Pencil size={12} />
+                    <span>{detailUser.note ? "编辑备注" : "添加备注"}</span>
+                  </Button>
+                )}
+              </div>
+
+              {editingNote ? (
+                <form
+                  className="flex flex-col gap-2.5"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void saveNote();
+                  }}
+                >
+                  <textarea
+                    aria-label="用户备注"
+                    rows={3}
+                    maxLength={USER_NOTE_MAX_LENGTH}
+                    value={noteDraft}
+                    disabled={noteBusy}
+                    onChange={(event) => setNoteDraft(event.target.value)}
+                    placeholder="请输入用户身份、所属组织/单位或背景说明（留空保存将清空备注）…"
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-60"
+                  />
+                  {noteError && (
+                    <p role="alert" className="m-0 rounded-lg border border-danger-notice-border bg-accent-red-subtle px-3 py-2 text-xs text-accent-red">
+                      {noteError}
+                    </p>
+                  )}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs tabular-nums text-muted">
+                      {noteDraft.trim().length} / {USER_NOTE_MAX_LENGTH}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {noteDraft.trim().length > 0 && (
+                        <Button
+                          type="button"
+                          size="small"
+                          variant="ghost"
+                          disabled={noteBusy}
+                          onClick={() => setNoteDraft("")}
+                        >
+                          清空内容
+                        </Button>
+                      )}
+                      <Button
+                        type="button"
+                        size="small"
+                        disabled={noteBusy}
+                        onClick={() => {
+                          setEditingNote(false);
+                          setNoteDraft(detailUser.note ?? "");
+                          setNoteError("");
+                        }}
+                      >
+                        取消
+                      </Button>
+                      <Button type="submit" size="small" variant="primary" disabled={noteBusy}>
+                        {noteBusy ? "正在保存…" : "保存备注"}
+                      </Button>
+                    </div>
+                  </div>
+                </form>
+              ) : detailUser.note ? (
+                <p className="m-0 whitespace-pre-wrap break-words rounded-lg border border-border-variant bg-background px-3 py-2.5 text-sm text-text">
+                  {detailUser.note}
+                </p>
+              ) : (
+                <p className="m-0 rounded-lg border border-dashed border-border px-3 py-2.5 text-xs text-muted">
+                  暂无备注信息
+                </p>
+              )}
+            </section>
+
+            <section className="flex flex-col gap-3 rounded-xl border border-border-variant bg-surface/40 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <h3 className="m-0 text-sm font-semibold text-text">Token 额度</h3>
+                  {detailUser.token_quota?.enabled && detailUser.token_quota.period && (
+                    <Badge size="small">账期 {detailUser.token_quota.period}</Badge>
+                  )}
+                </div>
+                <Link
+                  to="/admin/quotas"
+                  search={{ email: detailUser.email }}
+                  onClick={closeDetail}
+                  className="inline-flex h-7 items-center gap-1 rounded-sm border border-border-variant bg-background px-2.5 text-xs font-medium text-primary no-underline transition-colors hover:bg-primary-subtle"
+                >
+                  <Gauge size={12} />
+                  <span>调整额度与补账</span>
+                </Link>
+              </div>
+
+              {detailUser.token_quota?.enabled ? (
+                <dl className="m-0 grid grid-cols-4 gap-2.5 text-xs max-sm:grid-cols-2">
+                  {[
+                    ["月额度", (detailUser.token_quota.monthlyLimit ?? 0).toLocaleString()],
+                    ["已用", (detailUser.token_quota.used ?? 0).toLocaleString()],
+                    ["在途及待确认", (detailUser.token_quota.reserved ?? 0).toLocaleString()],
+                    ["可用", (detailUser.token_quota.available ?? 0).toLocaleString()],
+                  ].map(([label, value]) => (
+                    <div key={label} className="rounded-lg border border-border-variant bg-background p-2.5">
+                      <dt className="text-subtext">{label}</dt>
+                      <dd className="m-0 mt-1 text-sm font-semibold tabular-nums text-text">
+                        {value}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              ) : (
+                <p className="m-0 text-xs text-muted">
+                  当前部署尚未启用平台 Token 额度。
+                </p>
+              )}
+            </section>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <Button type="button" disabled={noteBusy} onClick={closeDetail}>
+                关闭
+              </Button>
+            </div>
           </div>
         )}
       </dialog>

@@ -259,6 +259,109 @@ test(
         },
       );
       await t.test(
+        "administrator can view user detail, edit/clear note, search by note, and see token quota",
+        async () => {
+          const targetId = (
+            await pool.query(
+              "SELECT id FROM platform_users WHERE email='researcher@test.invalid'",
+            )
+          ).rows[0].id;
+          // Initial detail & list have null note and token_quota metadata
+          const initialDetail = await request(`/admin/users/${targetId}`, {
+            cookie: admin.cookie,
+          });
+          assert.equal(initialDetail.status, 200);
+          assert.equal(initialDetail.data.note, null);
+          assert.equal(
+            typeof initialDetail.data.token_quota?.enabled,
+            "boolean",
+          );
+
+          // Non-admin cannot access detail or edit note
+          assert.equal(
+            (await request(`/admin/users/${targetId}`, { cookie: user.cookie }))
+              .status,
+            403,
+          );
+          assert.equal(
+            (
+              await request(`/admin/users/${targetId}/note`, {
+                method: "POST",
+                cookie: user.cookie,
+                data: { note: "unauthorized" },
+              })
+            ).status,
+            403,
+          );
+
+          // Invalid note payloads are rejected
+          assert.equal(
+            (
+              await request(`/admin/users/${targetId}/note`, {
+                method: "POST",
+                cookie: admin.cookie,
+                data: { note: 123 },
+              })
+            ).status,
+            400,
+          );
+          assert.equal(
+            (
+              await request(`/admin/users/${targetId}/note`, {
+                method: "POST",
+                cookie: admin.cookie,
+                data: { note: "a".repeat(501) },
+              })
+            ).status,
+            400,
+          );
+
+          // Save trimmed note
+          const saved = await request(`/admin/users/${targetId}/note`, {
+            method: "POST",
+            cookie: admin.cookie,
+            data: { note: "  清华大学计算机系 · 合作研究者  " },
+          });
+          assert.equal(saved.status, 200);
+          assert.equal(saved.data.user.note, "清华大学计算机系 · 合作研究者");
+
+          // Search by note in user list
+          const byNote = await request(
+            `/admin/users?q=${encodeURIComponent("清华大学")}`,
+            { cookie: admin.cookie },
+          );
+          assert.equal(byNote.status, 200);
+          assert.equal(byNote.data.total, 1);
+          assert.equal(byNote.data.users[0].id, targetId);
+          assert.equal(
+            byNote.data.users[0].note,
+            "清华大学计算机系 · 合作研究者",
+          );
+
+          // Clear note with whitespace-only string
+          const cleared = await request(`/admin/users/${targetId}/note`, {
+            method: "POST",
+            cookie: admin.cookie,
+            data: { note: "   " },
+          });
+          assert.equal(cleared.status, 200);
+          assert.equal(cleared.data.user.note, null);
+
+          // Audit event recorded
+          const audits = await pool.query(
+            "SELECT action,resource FROM audit_events WHERE actor_id=$1 AND action='account.note.update'",
+            [
+              (
+                await pool.query(
+                  "SELECT id FROM platform_users WHERE email='admin@test.invalid'",
+                )
+              ).rows[0].id,
+            ],
+          );
+          assert.ok(audits.rows.length >= 2);
+        },
+      );
+      await t.test(
         "recovery response does not disclose registration and stores only a token digest",
         async () => {
           const known = await forgot("researcher@test.invalid");
