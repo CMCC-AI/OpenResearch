@@ -62,6 +62,7 @@ mod harnesses;
 mod materials;
 mod mcp;
 mod message_delta;
+mod metabolomics;
 mod onboarding;
 mod overleaf;
 mod paper_intel;
@@ -1201,6 +1202,56 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
             get(materials::download),
         )
         .route("/api/agent/status", get(agent_status))
+        .route(
+            "/api/metabolomics/environment",
+            get(metabolomics::environment),
+        )
+        .route("/api/metabolomics/tools", get(metabolomics::tools))
+        .route("/api/metabolomics/scan", post(metabolomics::scan))
+        .route(
+            "/api/metabolomics/projects/{id}/workspace",
+            get(metabolomics::workspace),
+        )
+        .route(
+            "/api/metabolomics/projects/{id}/mounts",
+            post(metabolomics::add_mount).delete(metabolomics::remove_mount),
+        )
+        .route(
+            "/api/metabolomics/projects/{id}/session",
+            post(metabolomics::ensure_or_dispatch_session),
+        )
+        .route(
+            "/api/metabolomics/projects/{id}/run",
+            post(metabolomics::run_tool),
+        )
+        .route(
+            "/api/metabolomics/projects/{id}/reviews",
+            get(metabolomics::list_reviews),
+        )
+        .route(
+            "/api/metabolomics/projects/{id}/reviews/{file_id}",
+            get(metabolomics::get_review),
+        )
+        .route(
+            "/api/metabolomics/projects/{id}/reviews/{file_id}/save",
+            post(metabolomics::save_review),
+        )
+        .route(
+            "/api/metabolomics/projects/{id}/reviews/{file_id}/validate",
+            post(metabolomics::validate_review),
+        )
+        .route(
+            "/api/metabolomics/projects/{id}/reviews/{file_id}/approve",
+            post(metabolomics::approve_review),
+        )
+        .route(
+            "/api/metabolomics/projects/{id}/artifacts/preview",
+            get(metabolomics::preview_artifact),
+        )
+        .route(
+            "/api/metabolomics/projects/{id}/artifacts/file",
+            get(metabolomics::serve_artifact),
+        )
         .fallback(spa)
         // Chat attachments (PDFs, images) ride as base64 in the send-message
         // JSON body; the 2 MB axum default rejects any real paper. Cap it well

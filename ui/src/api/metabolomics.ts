@@ -1,0 +1,236 @@
+import { appHref } from "../appBasePath";
+import { get, json, post, writeResponse } from "./client";
+
+export interface MetabolomicsEnvironment {
+  architecture: string;
+  isX86_64: boolean;
+  platform: string;
+  executionMode: "local" | "x86_64-docker";
+  containerImage: string;
+  python: { version: string; executable: string; scientificDeps: boolean };
+  converters: {
+    thermoNativeReady: boolean;
+    thermoPath: string | null;
+    msconvertLocalReady: boolean;
+    pwizWineContainerImage: string | null;
+    supportedRawExtensions: string[];
+  };
+  msdial: {
+    ready: boolean;
+    path: string | null;
+    methodsReady: boolean;
+    mspLibrariesReady: boolean;
+    mspDetails: Record<string, boolean>;
+  };
+  pathway: {
+    rscriptReady: boolean;
+    rscriptPath: string | null;
+    metaboAnalystRReady: boolean;
+    hsaLibraryReady: boolean;
+  };
+  paths: {
+    projectRoot: string;
+    outputRoot: string;
+    databaseRoot: string;
+    inputRoots: string[];
+  };
+}
+
+export interface MetabolomicsScanResult {
+  directory: string;
+  recommendedStart: "qc_preprocessing" | "msdial_annotation" | "raw_conversion" | "unknown";
+  recommendedLabel: string;
+  counts: { raw: number; mzml: number; msdialArtifacts: number; unsupported: number };
+  rawItems: { name: string; path: string; extension: string; isDirectory: boolean; kind: string; sizeBytes: number }[];
+  mzmlItems: { name: string; path: string; sizeBytes: number }[];
+  msdialArtifacts: { name: string; path: string; isDirectory?: boolean; sizeBytes?: number }[];
+  unsupportedItems: { name: string; reason: string }[];
+}
+
+export interface MetabolomicsMount {
+  path: string;
+  label: string;
+  addedAt: number;
+  scanSummary?: MetabolomicsScanResult | null;
+}
+
+export interface MetabolomicsStage {
+  id: string;
+  title: string;
+  status: "completed" | "needs_review" | "pending";
+  requiresReview: boolean;
+  reviewed: boolean;
+  outputDir: string | null;
+  hint: string;
+}
+
+export interface MetabolomicsReviewSummary {
+  id: string;
+  kind: "metadata" | "pathway" | "identity";
+  title: string;
+  name: string;
+  path: string;
+  total: number;
+  pendingCount: number;
+  alreadyApproved: boolean;
+  sha256: string;
+  updatedAt: number;
+}
+
+export interface MetabolomicsReviewDocument extends MetabolomicsReviewSummary {
+  columns: string[];
+  editableColumns: string[];
+  rows: string[][];
+  offset: number;
+  limit: number;
+  validation: Record<string, unknown> | null;
+  message?: string;
+  audit: {
+    id: string;
+    action: string;
+    reviewer: string;
+    at: string;
+    beforeSha256: string;
+    afterSha256: string;
+    backupPath: string;
+  }[];
+}
+
+export interface MetabolomicsArtifactItem {
+  id: string;
+  name: string;
+  path: string;
+  extension: string;
+  size: number;
+  updatedAt: number;
+}
+
+export interface MetabolomicsWorkspace {
+  projectId: string;
+  projectName: string;
+  repoPath: string;
+  outputRoot: string;
+  sessionId: string | null;
+  mounts: MetabolomicsMount[];
+  stages: MetabolomicsStage[];
+  reviews: MetabolomicsReviewSummary[];
+  artifacts: MetabolomicsArtifactItem[];
+  recentRuns: { toolName: string; at: number; status: string; success: boolean; message: string }[];
+}
+
+export interface MetabolomicsToolSpec {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export type MetabolomicsArtifactPreview =
+  | { kind: "table"; columns: string[]; rows: string[][]; truncated: boolean; hasMore: boolean; offset: number; limit: number }
+  | { kind: "text"; text: string; truncated: boolean; format: "markdown" | "plain" }
+  | { kind: "image"; path: string; name: string }
+  | { kind: "download"; message: string; path: string };
+
+export const getMetabolomicsEnvironment = (signal?: AbortSignal) =>
+  get<MetabolomicsEnvironment>("/api/metabolomics/environment", signal);
+
+export const listMetabolomicsTools = (signal?: AbortSignal) =>
+  get<{ tools: MetabolomicsToolSpec[] }>("/api/metabolomics/tools", signal).then((r) => r.tools);
+
+export const scanMetabolomicsDirectory = (path: string, projectId?: string) =>
+  post<MetabolomicsScanResult>("/api/metabolomics/scan", { path, projectId });
+
+export const getMetabolomicsWorkspace = (projectId: string, signal?: AbortSignal) =>
+  get<MetabolomicsWorkspace>(`/api/metabolomics/projects/${encodeURIComponent(projectId)}/workspace`, signal);
+
+export const mountMetabolomicsDataset = (projectId: string, path: string, label?: string) =>
+  post<MetabolomicsWorkspace>(`/api/metabolomics/projects/${encodeURIComponent(projectId)}/mounts`, { path, label });
+
+export const unmountMetabolomicsDataset = (projectId: string, path: string) =>
+  writeResponse(`/api/metabolomics/projects/${encodeURIComponent(projectId)}/mounts`, {
+    method: "DELETE",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ path }),
+  }).then((r) => json<MetabolomicsWorkspace>(r));
+
+export const dispatchMetabolomicsSession = (
+  projectId: string,
+  req: { harness?: string; model?: string; prompt?: string; forceNew?: boolean } = {},
+) =>
+  post<{ session: import("./chat").ChatSession; turnId: string | null; dispatchError: string | null }>(
+    `/api/metabolomics/projects/${encodeURIComponent(projectId)}/session`,
+    req,
+  );
+
+export const runMetabolomicsTool = (projectId: string, tool: string, args: Record<string, unknown>) =>
+  post<Record<string, unknown>>(`/api/metabolomics/projects/${encodeURIComponent(projectId)}/run`, {
+    tool,
+    arguments: args,
+  });
+
+export const listMetabolomicsReviews = (projectId: string, signal?: AbortSignal) =>
+  get<{ reviews: MetabolomicsReviewSummary[] }>(
+    `/api/metabolomics/projects/${encodeURIComponent(projectId)}/reviews`,
+    signal,
+  ).then((r) => r.reviews);
+
+export const getMetabolomicsReview = (
+  projectId: string,
+  fileId: string,
+  offset = 0,
+  limit = 50,
+  signal?: AbortSignal,
+) =>
+  get<MetabolomicsReviewDocument>(
+    `/api/metabolomics/projects/${encodeURIComponent(projectId)}/reviews/${encodeURIComponent(fileId)}?offset=${offset}&limit=${limit}`,
+    signal,
+  );
+
+export const saveMetabolomicsReview = (
+  projectId: string,
+  fileId: string,
+  sha256: string,
+  edits: { row: number; changes: Record<string, string> }[],
+) =>
+  post<MetabolomicsReviewDocument>(
+    `/api/metabolomics/projects/${encodeURIComponent(projectId)}/reviews/${encodeURIComponent(fileId)}/save`,
+    { sha256, edits },
+  );
+
+export const validateMetabolomicsReview = (projectId: string, fileId: string, sha256: string) =>
+  post<MetabolomicsReviewDocument>(
+    `/api/metabolomics/projects/${encodeURIComponent(projectId)}/reviews/${encodeURIComponent(fileId)}/validate`,
+    { sha256 },
+  );
+
+export const approveMetabolomicsReview = (
+  projectId: string,
+  fileId: string,
+  payload: {
+    sha256: string;
+    reviewer: string;
+    evidence: string;
+    selectedRows: number[];
+    options: Record<string, unknown>;
+    resumeSession: boolean;
+  },
+) =>
+  post<MetabolomicsReviewDocument & { resumeError?: string | null }>(
+    `/api/metabolomics/projects/${encodeURIComponent(projectId)}/reviews/${encodeURIComponent(fileId)}/approve`,
+    payload,
+  );
+
+export const previewMetabolomicsArtifact = (
+  projectId: string,
+  path: string,
+  offset = 0,
+  limit = 50,
+  signal?: AbortSignal,
+) =>
+  get<MetabolomicsArtifactPreview>(
+    `/api/metabolomics/projects/${encodeURIComponent(projectId)}/artifacts/preview?path=${encodeURIComponent(path)}&offset=${offset}&limit=${limit}`,
+    signal,
+  );
+
+export function metabolomicsArtifactFileUrl(projectId: string, path: string): string {
+  return appHref(`/api/metabolomics/projects/${encodeURIComponent(projectId)}/artifacts/file?path=${encodeURIComponent(path)}`);
+}

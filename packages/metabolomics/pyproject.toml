@@ -1,0 +1,21 @@
+[project]
+name = "openresearch-metabolomics"
+version = "0.1.0"
+description = "Deterministic environmental exposure metabolomics core and OpenResearch MCP/CLI tools"
+requires-python = ">=3.11"
+dependencies = [
+    "matplotlib>=3.9,<4",
+    "numpy>=2.0.0",
+    "openpyxl>=3.1.5",
+    "pandas>=2.2.0",
+    "psutil>=7.2,<8",
+    "pydantic>=2.8,<3",
+    "python-dotenv>=1.0.1",
+    "requests>=2.32.3",
+    "scipy>=1.14.0",
+    "statsmodels>=0.14.4",
+]
+
+[project.scripts]
+orx-metabolomics = "orx_metabolomics:main"
+orx-metabolomics-mcp = "mcp_server:main"

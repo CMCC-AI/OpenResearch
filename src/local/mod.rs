@@ -33,6 +33,7 @@ pub mod local_models;
 pub mod localrun;
 pub mod materials;
 pub mod mcp_registry;
+pub mod metabolomics;
 pub mod modal;
 pub mod model;
 pub mod native_chats;

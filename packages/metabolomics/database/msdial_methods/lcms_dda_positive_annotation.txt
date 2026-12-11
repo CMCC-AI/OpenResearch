@@ -1,0 +1,48 @@
+# MS-DIAL 5.5 LC-MS/MS DDA 正离子预处理参数
+MS1 data type: Centroid
+MS2 data type: Centroid
+Ion mode: Positive
+Target omics: Metabolomics
+Acquisition type: DDA
+Machine category: LCMS
+
+# 数据采集范围
+Retention time begin: 0
+Retention time end: 100
+MS1 mass range begin: 0
+MS1 mass range end: 1700
+MS2 mass range begin: 0
+MS2 mass range end: 1700
+Accuracy type: IsAccurate
+MS1 tolerance for centroid: 0.01
+MS2 tolerance for centroid: 0.025
+
+# 峰提取
+Minimum peak height: 1000
+Mass slice width: 0.1
+Max charge number: 2
+Searched adduct ions: [M+H]+,[M+Na]+,[M+NH4]+,[M+K]+,[M+Li]+,[M+H-H2O]+,[2M+H]+
+Msp file path: database/msdial_lib/MSMS-Public_experimentspectra-pos-VS19.msp
+
+# MS2 去卷积
+Amplitude cut off: 100
+Keep isotope range: 5
+Exclude after precursor: true
+Keep original precursor isotopes: false
+#Target CE: 35
+
+# 对齐与定量
+Alignment reference file ID: 0 #需要让ai选进样过程中间的qc
+Retention time tolerance for alignment: 0.1
+Retention time factor for alignment: 0.5
+MS1 tolerance for alignment: 0.015
+MS1 factor for alignment: 0.5
+Force insert peaks in gap filling: true
+Together with alignment: true
+
+# 暂不在 MS-DIAL 阶段过滤特征
+Peak count filter: 0
+N percent detected in one group: 0
+Remove feature based on peak height fold-change: false
+Keep removable features and assigned tag for checking: true
+Replace true zero values with 1/2 of minimum peak height over all samples: false

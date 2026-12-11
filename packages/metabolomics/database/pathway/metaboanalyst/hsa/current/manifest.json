@@ -1,0 +1,21 @@
+{
+  "provider": "MetaboAnalyst",
+  "organism": "hsa",
+  "library_version": "current",
+  "retrieved_at": "2026-11-05T11:58:15.613785+00:00",
+  "provider_release": null,
+  "files": {
+    "hsa.qs": {
+      "path": "D:\\MS_project\\Metabolomics-Agent\\outputs\\pathway_backend_acceptance_20261105\\local_acceptance\\library\\hsa.qs",
+      "sha256": "6c64181f9be693c175c8bdd05e43f8d48f02e87b627be34d86358f8c06258542",
+      "bytes": 61979,
+      "url": "https://www.metaboanalyst.ca/resources/libs/kegg/metpa/hsa.qs"
+    },
+    "compound_db.qs": {
+      "path": "D:\\MS_project\\Metabolomics-Agent\\outputs\\pathway_backend_acceptance_20261105\\local_acceptance\\library\\compound_db.qs",
+      "sha256": "6e77d8c468f2b591b11f4ff1d1888fe155853feb02acfbd4070f82376146c965",
+      "bytes": 1287503,
+      "url": "https://www.metaboanalyst.ca/resources/libs/compound_db.qs"
+    }
+  }
+}

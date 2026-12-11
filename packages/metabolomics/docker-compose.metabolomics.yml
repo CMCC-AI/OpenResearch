@@ -1,0 +1,44 @@
+# x86_64 Linux 双层计算容器编排（轻重分离）
+# - analysis: 原生 Linux x86_64 镜像，执行 Thermo 原生转码、MS-DIAL 5.5 Linux CLI 与 Python+R 统计/通路/报告。
+# - pwiz-wine: 默认不常驻（profiles: ["on-demand"]），仅在需要转换 .d/.wiff/.wiff2/.lcd 等厂商数据时按批次拉起并销毁。
+#
+# 使用示例：
+#   METABOLOMICS_INPUT_DIR=/path/to/raw \
+#   METABOLOMICS_OUTPUT_DIR=/path/to/project/outputs \
+#   METABOLOMICS_DB_DIR=/path/to/database \
+#   docker compose -f packages/metabolomics/docker-compose.metabolomics.yml run --rm analysis \
+#     python3 /opt/orx-metabolomics/orx_metabolomics.py check-env
+
+services:
+  analysis:
+    build:
+      context: ../..
+      dockerfile: packages/metabolomics/Dockerfile.analysis
+    image: mobilesci-metabolomics-analysis:latest
+    platform: linux/amd64
+    environment:
+      ORX_METABOLOMICS_PROJECT_ROOT: /workspace
+      METABOLOMICS_OUTPUT_ROOT: /workspace/outputs
+      METABOLOMICS_INPUT_ROOTS: /data;/workspace/outputs;/opt/metabolomics/database
+      METABOLOMICS_DATABASE_DIR: /opt/metabolomics/database
+      THERMORAWFILEPARSER_PATH: /usr/local/bin/ThermoRawFileParser
+      MSDIAL_PATH: /opt/msdial/MsdialConsoleApp
+    volumes:
+      - "${METABOLOMICS_PROJECT_DIR:-.}:/workspace:rw"
+      - "${METABOLOMICS_INPUT_DIR:-./data}:/data:ro"
+      - "${METABOLOMICS_DB_DIR:-./packages/metabolomics/database}:/opt/metabolomics/database:ro"
+    mem_limit: 16g
+    working_dir: /workspace
+
+  pwiz-wine:
+    image: ${PWIZ_DOCKER_IMAGE:-proteowizard/pwiz-skyline-i-agree-to-the-vendor-licenses:latest}
+    platform: linux/amd64
+    profiles: ["on-demand"]
+    network_mode: none
+    environment:
+      WINEDEBUG: "-all"
+    volumes:
+      - "${METABOLOMICS_INPUT_DIR:-./data}:/data:ro"
+      - "${METABOLOMICS_MZML_DIR:-./outputs/msconvert}:/out:rw"
+    mem_limit: 12g
+    entrypoint: ["wine", "msconvert"]

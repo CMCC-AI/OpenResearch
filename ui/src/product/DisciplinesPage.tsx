@@ -30,6 +30,7 @@ import { useOptionalAuthSession } from "./AuthSession";
 import { PlatformFrame } from "./ProductNav";
 import { UniversityBadge, type UniversityId } from "./UniversityBadge";
 import {
+  DISCIPLINE_APPS,
   DISCIPLINE_CATEGORIES,
   DISCIPLINE_PLATFORMS,
   HERO_CRYSTAL_COVER,
@@ -95,6 +96,16 @@ export function DisciplinesPage() {
     enabled: canAccessResearch,
     retry: false,
     staleTime: 30_000,
+  });
+
+  const visibleApps = DISCIPLINE_APPS.filter((app) => {
+    if (selectedDiscipline !== "全部" && app.discipline !== selectedDiscipline) return false;
+    const q = searchInput.trim().toLowerCase();
+    if (!q) return true;
+    return [app.title, app.subtitle, app.discipline, app.badge, ...app.capabilities, ...app.keywords]
+      .join(" ")
+      .toLowerCase()
+      .includes(q);
   });
 
   const visiblePlatforms = filterDisciplinePlatforms(DISCIPLINE_PLATFORMS, {
@@ -350,6 +361,79 @@ export function DisciplinesPage() {
               </div>
             </div>
           </section>
+
+          {visibleApps.length > 0 && (
+            <section id="discipline-apps" aria-labelledby="discipline-apps-title" className="scroll-mt-4">
+              <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+                <div>
+                  <h2 id="discipline-apps-title" className="product-page-section-title m-0 text-text">
+                    垂直行业 AI 工作台
+                  </h2>
+                  <p className="m-0 mt-1 text-sm text-subtext">
+                    深度接入 OpenResearch 底层执行引擎与科研审核门禁的专业领域工作台，点击即刻启动。
+                  </p>
+                </div>
+                <span className="text-xs text-muted">
+                  已上线 {visibleApps.length} 个独立工作台
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                {visibleApps.map((app) => (
+                  <Link
+                    key={app.id}
+                    to={app.appRoute}
+                    className="discipline-card group flex flex-col overflow-hidden rounded-2xl border border-border-variant bg-background text-inherit no-underline sm:flex-row"
+                  >
+                    <div className="relative aspect-video shrink-0 overflow-hidden bg-surface sm:aspect-auto sm:w-52">
+                      <img
+                        src={app.cover}
+                        alt=""
+                        loading="lazy"
+                        decoding="async"
+                        className="discipline-card-img block h-full w-full object-cover"
+                      />
+                      <span className="absolute top-3 left-3 inline-flex items-center rounded-full border border-border-variant bg-background/90 px-2.5 py-0.5 text-xs font-medium text-text">
+                        {app.discipline}
+                      </span>
+                    </div>
+                    <div className="flex min-w-0 flex-1 flex-col justify-between p-4">
+                      <div>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-primary-subtle px-2.5 py-0.5 text-xs font-medium text-primary">
+                            <Sparkles size={11} aria-hidden="true" />
+                            <span>{app.badge}</span>
+                          </span>
+                        </div>
+                        <h3 className="product-page-card-title m-0 mt-2 text-text group-hover:text-primary">
+                          {app.title}
+                        </h3>
+                        <p className="m-0 mt-1.5 text-xs leading-relaxed text-subtext line-clamp-2">
+                          {app.subtitle}
+                        </p>
+                        <div className="mt-2.5 flex flex-wrap gap-1.5">
+                          {app.capabilities.map((cap) => (
+                            <span
+                              key={cap}
+                              className="rounded-md border border-border-variant bg-surface px-2 py-0.5 text-xs text-subtext"
+                            >
+                              {cap}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="mt-3 flex items-center justify-end border-t border-divider-faint pt-2.5">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-primary px-3 py-1 text-xs font-medium text-background">
+                          <span>{app.actionLabel}</span>
+                          <ArrowUpRight size={13} aria-hidden="true" />
+                        </span>
+                      </div>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            </section>
+          )}
 
           <section id="discipline-platforms" aria-labelledby="discipline-platforms-title" className="scroll-mt-4">
             <div className="mb-4 flex flex-wrap items-end justify-between gap-4">

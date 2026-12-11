@@ -120,6 +120,10 @@ test("DisciplinesPage renders all 4 universities, 6 platforms, workflow shelf, a
   for (const workflow of dataModule.WORKFLOW_SHELF_ITEMS) {
     assert.ok(html.includes(workflow.title), `missing workflow ${workflow.title}`);
   }
+  for (const app of dataModule.DISCIPLINE_APPS) {
+    assert.ok(html.includes(app.title), `missing discipline app ${app.title}`);
+    assert.ok(html.includes(app.appRoute), `missing route ${app.appRoute}`);
+  }
 });
 
 test("WORKFLOW_SHELF_ITEMS covers categories, universities, valid DAGs, and filters cleanly", () => {

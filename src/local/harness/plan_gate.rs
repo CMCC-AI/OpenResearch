@@ -325,6 +325,10 @@ fn is_readonly_orx(tokens: &[&str], stage: &str) -> bool {
                 )
         }
         // Verbs with a write subcommand: allow only the read-only subcommand(s).
+        "metabolomics" => matches!(
+            subcommand(&mut rest),
+            Some("env" | "scan" | "status" | "tools" | "reviews" | "preview")
+        ),
         "metrics" => matches!(subcommand(&mut rest), Some("inspect" | "list" | "show")),
         "inputs" => {
             use clap::Parser;

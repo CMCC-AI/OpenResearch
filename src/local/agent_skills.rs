@@ -110,6 +110,7 @@ const SKILL_CREATOR: &str = include_str!("../../agent-skills/orx-skill-creator/S
 const PAPER: &str = include_str!("../../agent-skills/orx-paper/SKILL.md");
 const INSTANCES: &str = include_str!("../../agent-skills/orx-instances/SKILL.md");
 const FEEDBACK: &str = include_str!("../../agent-skills/orx-feedback/SKILL.md");
+const METABOLOMICS: &str = include_str!("../../agent-skills/orx-metabolomics/SKILL.md");
 const FIGURES: &str = include_str!("../../agent-skills/orx-figures/SKILL.md");
 const FIGURES_RESOURCES: &[AgentSkillResource] = &[
     AgentSkillResource {
@@ -261,6 +262,13 @@ const S_FEEDBACK: AgentSkill = AgentSkill {
     resources: &[],
 };
 
+const S_METABOLOMICS: AgentSkill = AgentSkill {
+    name: "orx-metabolomics",
+    description: "Run deterministic environmental-exposure metabolomics workflows via `orx metabolomics` (RAW/mzML conversion, MS-DIAL annotation, sample review, QC, differential stats, MetaboAnalystR pathway enrichment, contaminant screening, mechanism evidence chains, and Chinese scientific reports). Use whenever the user works in the metabolomics workbench or asks to analyze LC-MS/MS metabolomics data.",
+    content: METABOLOMICS,
+    resources: &[],
+};
+
 /// The modules for a given set, in a stable order. Full adds `create`; every
 /// shared module uses the same canonical `SKILL.md`.
 pub fn skills(set: SkillSet) -> Vec<&'static AgentSkill> {
@@ -280,6 +288,7 @@ pub fn skills(set: SkillSet) -> Vec<&'static AgentSkill> {
             &S_CUSTOMIZE,
             &S_SKILL_CREATOR,
             &S_LIT,
+            &S_METABOLOMICS,
             &S_FEEDBACK,
         ],
         SkillSet::Full => vec![
@@ -298,6 +307,7 @@ pub fn skills(set: SkillSet) -> Vec<&'static AgentSkill> {
             &S_CUSTOMIZE,
             &S_SKILL_CREATOR,
             &S_LIT,
+            &S_METABOLOMICS,
             &S_FEEDBACK,
         ],
     }

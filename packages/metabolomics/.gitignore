@@ -1,0 +1,5 @@
+__pycache__/
+*.py[cod]
+.venv/
+outputs/
+database/msdial_lib/*.msp

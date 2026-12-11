@@ -36,6 +36,7 @@ pub mod logs;
 pub mod materials;
 pub mod mcp;
 pub mod mcp_gate;
+pub mod metabolomics;
 pub mod metrics;
 pub mod orgs;
 pub mod paper;
