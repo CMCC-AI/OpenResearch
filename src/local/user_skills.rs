@@ -71,7 +71,7 @@ pub struct SkillDetail {
 /// Every entry path resolves the store through here, which is also where the
 /// retired per-project layout gets folded in: after the first run that costs one
 /// `is_dir`, and no other choke point covers the CLI and the dashboard alike.
-fn root() -> PathBuf {
+pub(crate) fn root() -> PathBuf {
     let root = crate::store::data_dir().join("user-skills");
     migrate_project_scoped(&root);
     root
@@ -355,7 +355,7 @@ pub fn save_zip(bytes: &[u8]) -> Result<UserSkill> {
     save_zip_in(&root(), bytes)
 }
 
-fn save_zip_in(root: &Path, bytes: &[u8]) -> Result<UserSkill> {
+pub(crate) fn save_zip_in(root: &Path, bytes: &[u8]) -> Result<UserSkill> {
     use std::io::{Cursor, Read};
 
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes))

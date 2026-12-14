@@ -60,6 +60,9 @@ export function WorkflowStudio({ projectId, sessionId = null, initialDraftId, on
   const [pendingOperatorDraft, setPendingOperatorDraft] = useState<{ intent: string; operatorIds: string[] } | null>(null);
   // 库页点示例卡片带来的整份预填草稿：进编辑器即上画布，不动手编辑不落库。
   const [pendingExampleDraft, setPendingExampleDraft] = useState<WorkflowDraftInput | null>(null);
+  // 示例角色按本实例专家解析（代谢组示例依赖首启装好的示例专家）。与编辑器同一个
+  // query key，react-query 直接命中缓存，切进编辑器不会重复请求。
+  const libraryAgentsQuery = useQuery({ queryKey: workspaceKey("workflowAgents"), queryFn: ({ signal }) => listWorkflowAgents(signal) });
   useEffect(() => {
     setDraftId(initialDraftId ?? undefined);
   }, [initialDraftId]);
@@ -78,10 +81,10 @@ export function WorkflowStudio({ projectId, sessionId = null, initialDraftId, on
           setPendingExampleDraft(null);
           setDraftId(null);
         }}
-        onUseExample={(draft) => {
+        onUseExample={(example) => {
           setInitialEditorTab("workflow");
           setPendingOperatorDraft(null);
-          setPendingExampleDraft(draft);
+          setPendingExampleDraft(example.build(libraryAgentsQuery.data ?? []));
           setDraftId(null);
         }}
       />

@@ -18,6 +18,7 @@ pub mod chat;
 pub mod datadir;
 pub mod discovery;
 pub mod draft_support;
+pub mod example_pack;
 pub mod experiments;
 pub mod files;
 pub mod git;

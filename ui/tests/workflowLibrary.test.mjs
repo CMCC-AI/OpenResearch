@@ -119,7 +119,7 @@ test("empty and failed libraries show guidance without cards", () => {
   assert.equal(failed.filter(node => node.type === "IconButton").length, 0);
 });
 
-test("pinned example cards hand the built draft to the editor and never act on the library", () => {
+test("pinned example cards hand the example to the editor and never act on the library", () => {
   const h = harness();
   const tree = h.render();
   // 示例区常驻：非空库也有两张示例卡，且不算库卡
@@ -127,9 +127,9 @@ test("pinned example cards hand the built draft to the editor and never act on t
   assert.equal(exampleCards.length, 2);
   assert.equal(cardButtons(tree).length, 2);
   assert.ok(JSON.stringify(exampleCards.map(node => node.props.children)).includes("示例甲"));
-  // 点示例＝带着 build() 的产物进编辑器，不动库本身（没有删除、没有入库调用）
+  // 点示例＝把示例对象交给外层按本机专家清单 build 成草稿，不动库本身（没有删除、没有入库调用）
   exampleCards[0].props.onClick();
-  assert.deepEqual(h.calls, [["useExample", exampleStubs[0].build()]]);
+  assert.deepEqual(h.calls, [["useExample", exampleStubs[0]]]);
   // 空库时示例区仍在，也不引入删除入口
   const empty = harness({ choices: [] }).render();
   assert.equal(exampleButtons(empty).length, 2);
