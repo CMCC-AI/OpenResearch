@@ -6,7 +6,7 @@ import test from "node:test";
 import React from "react";
 import ts from "typescript";
 
-function authGate(pathname, user, loading = false, canAccessResearch = true, privateResearch = false, lifecycle = []) {
+function authGate(pathname, user, loading = false, canAccessResearch = true, privateResearch = false, lifecycle = [], runtimeVersion = "platform") {
   let stateIndex = 0;
   const source = readFileSync(new URL("../src/product/AuthSession.tsx", import.meta.url), "utf8");
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -29,7 +29,7 @@ function authGate(pathname, user, loading = false, canAccessResearch = true, pri
   }, exports, { protocol: "http:", host: "localhost:4791" },
     { location: { assign: path => lifecycle.push(["navigate", path]) } },
     async path => { lifecycle.push(["logout", path]); });
-  return exports.AuthSessionProvider({ runtime: { kind: "local", accountUrl: "http://localhost:5300" }, children: "page" });
+  return exports.AuthSessionProvider({ runtime: { kind: "local", version: runtimeVersion, accountUrl: "http://localhost:5300" }, children: "page" });
 }
 import * as jsx from "react/jsx-runtime";
 
@@ -98,6 +98,19 @@ test("logout revokes the account recovery records before ending the browser sess
   await result.props.value.logout();
   assert.deepEqual(lifecycle, [
     ["clear-pending", JSON.stringify(["http://localhost:5300", "user"])],
+    ["logout", "http://localhost:5300/api/platform/browser-logout"],
+    ["navigate", "/"],
+  ]);
+});
+
+test("desktop local logout disconnects local platform gateway before ending browser session", async () => {
+  const lifecycle = [];
+  const result = authGate("/", { id: "user", name: "user", email: "user@example.test" }, false, true, false, lifecycle, "0.2.30");
+  await result.props.value.logout();
+  assert.deepEqual(lifecycle, [
+    ["clear-pending", JSON.stringify(["http://localhost:5300", "user"])],
+    ["logout", "/api/platform-gateway"],
+    ["logout", "http://localhost:5300/api/platform/local-client/token"],
     ["logout", "http://localhost:5300/api/platform/browser-logout"],
     ["navigate", "/"],
   ]);

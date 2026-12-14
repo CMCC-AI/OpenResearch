@@ -1063,6 +1063,30 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
             "/api/local-models/{id}",
             axum::routing::delete(harnesses::remove_local_model),
         )
+        .route(
+            "/api/platform-gateway",
+            get(harnesses::platform_gateway_status).delete(harnesses::disconnect_platform_gateway),
+        )
+        .route(
+            "/api/platform-gateway/connect",
+            post(harnesses::connect_platform_gateway),
+        )
+        .route(
+            "/api/platform-gateway/refresh",
+            post(harnesses::refresh_platform_gateway),
+        )
+        .route(
+            "/api/platform-gateway/quota",
+            get(harnesses::quota_platform_gateway),
+        )
+        .route(
+            "/api/platform-gateway/authorize",
+            post(harnesses::authorize_platform_gateway),
+        )
+        .route(
+            "/api/platform-gateway/callback",
+            get(harnesses::callback_platform_gateway),
+        )
         .route("/api/skills", get(skills::list_skills))
         .route("/api/skills/{name}", get(skills::get_skill))
         .route(

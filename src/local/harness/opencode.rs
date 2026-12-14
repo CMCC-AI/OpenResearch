@@ -122,6 +122,10 @@ impl OpenCode {
         if !info.authenticated && !local_providers(&config).is_empty() {
             info.auth_method = Some("local");
         }
+        if !info.authenticated && crate::local::platform_gateway::has_gateway_models() {
+            info.authenticated = true;
+            info.auth_method = Some("gateway");
+        }
         if info.install_broken {
             info.agent_note = Some(info.broken_note(OPENCODE_REINSTALL));
         } else if !info.installed {
@@ -346,6 +350,9 @@ fn snapshot_config() -> (Value, bool) {
             .map(|value| value.to_string_lossy())
             .as_deref(),
     );
+    if crate::local::platform_gateway::has_gateway_models() {
+        let _ = crate::local::platform_gateway::merge_config(&mut config, None);
+    }
     if !connections.is_empty() {
         let _ = crate::local::local_models::merge_config(&mut config, &connections, None);
     }

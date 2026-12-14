@@ -79,7 +79,9 @@ let resetToken = new URLSearchParams(location.hash.slice(1)).get("reset");
 const continuePath = new URLSearchParams(location.search).get("continue");
 const safeContinue =
   continuePath &&
-  /^\/api\/auth\/sso\/authorize\?/.test(continuePath) &&
+  /^\/api\/(?:auth\/sso\/authorize|platform\/local-client\/authorize)\?/.test(
+    continuePath,
+  ) &&
   !continuePath.startsWith("//")
     ? continuePath
     : null;

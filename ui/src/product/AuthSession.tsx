@@ -46,6 +46,7 @@ export function AuthSessionProvider({
   const accountUrl = cloud ? `${location.protocol}//${location.host.replace(/^[0-9a-f-]{36}\./, "")}` : runtime.kind === "local"
     ? runtime.accountUrl || "http://localhost:5300"
     : "";
+  const isDesktopLocal = !cloud && runtime.kind === "local" && runtime.version !== "platform";
   const [loading, setLoading] = useState(runtime.kind === "local");
   const [user, setUser] = useState<AccountUser | null>(null);
   const [canAccessResearch, setCanAccessResearch] = useState(false);
@@ -77,6 +78,39 @@ export function AuthSessionProvider({
           storage?: StoragePolicy;
         }>;
       })
+      .catch(async (error) => {
+        if (error instanceof DOMException && error.name === "AbortError") throw error;
+        return null;
+      })
+      .then(async (session) => {
+        if (!session && !cloud) {
+          try {
+            const gwRes = await fetch(appHref("/api/platform-gateway"), {
+              signal: controller.signal,
+              cache: "no-store",
+            });
+            if (gwRes.ok) {
+              const gw = (await gwRes.json()) as {
+                connected?: boolean;
+                user?: AccountUser | null;
+                deepLiteratureUrl?: string | null;
+              };
+              if (gw?.connected && gw.user) {
+                return {
+                  user: gw.user,
+                  canAccessResearch: true,
+                  privateResearch: false,
+                  deepLiteratureUrl: gw.deepLiteratureUrl ?? null,
+                  storage: undefined,
+                };
+              }
+            }
+          } catch (error) {
+            if (error instanceof DOMException && error.name === "AbortError") throw error;
+          }
+        }
+        return session;
+      })
       .then((session) => {
         if (controller.signal.aborted) return;
         setUser(session?.user ?? null);
@@ -100,16 +134,49 @@ export function AuthSessionProvider({
 
   const login = useCallback(() => {
     if (accountUrl) {
-      const sharedOrigin = !cloud && new URL(accountUrl, location.href).origin === location.origin;
-      window.location.assign(sharedOrigin ? `${accountUrl}/_account/login` : accountUrl);
+      const targetOrigin = new URL(accountUrl, location.href).origin;
+      const sharedOrigin = !cloud && targetOrigin === location.origin;
+      if (sharedOrigin) {
+        window.location.assign(`${accountUrl}/_account/login`);
+        return;
+      }
+      if (isDesktopLocal && (location.hostname === "127.0.0.1" || location.hostname === "localhost")) {
+        void fetch(appHref("/api/platform-gateway/authorize"), {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ accountUrl }),
+        })
+          .then(async (res) => {
+            if (res.ok) {
+              const data = (await res.json()) as { authorizeUrl?: string };
+              if (data.authorizeUrl) {
+                window.location.assign(data.authorizeUrl);
+                return;
+              }
+            }
+            window.location.assign(accountUrl);
+          })
+          .catch(() => window.location.assign(accountUrl));
+        return;
+      }
+      window.location.assign(accountUrl);
     }
-  }, [accountUrl, cloud]);
+  }, [accountUrl, cloud, isDesktopLocal]);
 
   const logout = useCallback(async () => {
     cancelRuntimeRequests();
     clearSidebarSnapshots(user?.id);
     if (user) await revokePendingOwner(pendingOwner(accountUrl, user.id)).catch(() => undefined);
+    if (isDesktopLocal) {
+      await fetch(appHref("/api/platform-gateway"), { method: "DELETE" }).catch(() => undefined);
+    }
     if (accountUrl) {
+      if (isDesktopLocal) {
+        await fetch(`${accountUrl}/api/platform/local-client/token`, {
+          method: "DELETE",
+          credentials: "include",
+        }).catch(() => undefined);
+      }
       await fetch(cloud ? "/_platform/logout" : `${accountUrl}/api/platform/browser-logout`, {
         method: "POST",
         credentials: "include",
@@ -120,7 +187,7 @@ export function AuthSessionProvider({
     setDeepLiteratureUrl(null);
     setStorage(null);
     window.location.assign(cloud ? accountUrl : appHref("/"));
-  }, [accountUrl, cloud, user]);
+  }, [accountUrl, cloud, isDesktopLocal, user]);
 
   const value = useMemo(
     () => ({ accountUrl, loading, user, canAccessResearch, deepLiteratureUrl, storage, login, logout }),

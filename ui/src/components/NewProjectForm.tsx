@@ -7,7 +7,9 @@ import { getLocale } from "../paraglide/runtime.js";
 import { ltr } from "../i18n";
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
-import { createProject, type Project, type AgentSelection } from "../api";
+import { createProject, pickProjectFolder, type Project, type AgentSelection } from "../api";
+import { isCloudWorkspace } from "../product/CloudWorkspace";
+import { useRuntime } from "../RemoteRuntime";
 import { Button } from "./ui";
 import { defaultSelection } from "./ModelPicker";
 
@@ -163,10 +165,71 @@ export function NewProjectForm({ onCreated, onCancel, preferredAgent, initialNam
           )}
         </div>
       )}
-      <div className="mt-2.5 flex items-center justify-start gap-2.5">
+      <div className="mt-2.5 flex flex-wrap items-center justify-start gap-2.5">
         {onCancel && <Button type="button" onClick={onCancel}>{m.new_project_form_cancel()}</Button>}
+        <LocalFolderButton
+          disabled={pending}
+          nameDraft={name}
+          starterAgent={starterAgent}
+          onCreated={onCreated}
+          onError={setError}
+        />
         <Button variant="primary" className="ms-auto" disabled={!canCreate}>{pending ? m.new_project_creating() : m.new_project_create()}</Button>
       </div>
     </form>
+  );
+}
+
+function LocalFolderButton({
+  disabled,
+  nameDraft,
+  starterAgent,
+  onCreated,
+  onError,
+}: {
+  disabled: boolean;
+  nameDraft: string;
+  starterAgent?: Pick<AgentSelection, "harness" | "model">;
+  onCreated: (project: Project, githubPublicationError: string | null) => void;
+  onError: (message: string | null) => void;
+}) {
+  const runtime = useRuntime();
+  const [picking, setPicking] = useState(false);
+  if (isCloudWorkspace() || runtime.kind !== "local" || runtime.version === "platform") return null;
+
+  async function pickExisting() {
+    setPicking(true);
+    onError(null);
+    try {
+      const picked = await pickProjectFolder();
+      if (!picked) return;
+      const status = await queryClient.fetchQuery({ ...getProjectPathStatusQuery(picked), staleTime: 0 });
+      if (!status.exists) throw new Error(m.new_project_form_that_folder_no_longer_exists_choose_it_again());
+      if (status.directory === false) throw new Error(m.new_project_form_the_selected_path_is_not_a_folder());
+      if (status.gitVersion === null) throw new Error(m.new_project_form_git_is_required_for_experiments_but_is_not());
+      const folderName = picked.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || m.new_project_form_my_research();
+      const result = await createProject({
+        name: nameDraft.trim() || folderName,
+        path: picked,
+        creationMode: "folder",
+        createFolder: false,
+        requireNewFolder: false,
+        initializeGit: true,
+        githubSyncEnabled: false,
+        locale: getLocale(),
+        starterAgent,
+      });
+      onCreated(result.project, result.githubPublicationError);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPicking(false);
+    }
+  }
+
+  return (
+    <Button type="button" disabled={disabled || picking} onClick={() => void pickExisting()}>
+      {picking ? m.new_project_choosing() : m.new_project_choose_existing_folder()}
+    </Button>
   );
 }

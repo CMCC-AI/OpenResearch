@@ -165,6 +165,8 @@ export const portalAssets = new Set([
   "/brand.svg",
   "/workspace-enter.html",
   "/workspace-enter.js",
+  "/local-authorize.html",
+  "/local-authorize.js",
 ]);
 export const inlineScriptHashes = (html) => {
   const hashes = [];

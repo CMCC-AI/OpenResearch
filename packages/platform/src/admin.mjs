@@ -90,6 +90,9 @@ try {
         await db.query("DELETE FROM platform_sessions WHERE user_id=$1", [
           rows[0].id,
         ]);
+        await db.query("DELETE FROM local_client_tokens WHERE user_id=$1", [
+          rows[0].id,
+        ]);
       }
     });
     console.log("Account updated; password not logged");

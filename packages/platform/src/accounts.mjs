@@ -168,6 +168,9 @@ export function accountRoutes({
           await db.query("DELETE FROM platform_sessions WHERE user_id=$1", [
             user,
           ]);
+          await db.query("DELETE FROM local_client_tokens WHERE user_id=$1", [
+            user,
+          ]);
           await audit(db, user, null, "password.reset.complete");
           return sessions.rows;
         });
@@ -246,6 +249,9 @@ export function accountRoutes({
           await db.query("DELETE FROM platform_sessions WHERE user_id=$1", [
             target,
           ]);
+          await db.query("DELETE FROM local_client_tokens WHERE user_id=$1", [
+            target,
+          ]);
           await audit(
             db,
             session.user_id,
@@ -307,6 +313,9 @@ export function accountRoutes({
             target,
           ]);
           await db.query("DELETE FROM platform_sessions WHERE user_id=$1", [
+            target,
+          ]);
+          await db.query("DELETE FROM local_client_tokens WHERE user_id=$1", [
             target,
           ]);
           await audit(
