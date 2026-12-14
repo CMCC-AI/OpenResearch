@@ -1,13 +1,15 @@
 import { appHref, stripAppBase } from "./appBasePath";
 import { useQuery } from "@tanstack/react-query";
 
-import { getRuntimeQuery, reportLocaleQuery } from "./queries/settings";
+import { getRuntimeQuery, reportLocaleQuery, getHarnessesQuery } from "./queries/settings";
 import {
   activateWorkspace,
   getWorkspaceGeneration,
+  queryClient,
   subscribeWorkspace,
 } from "./queries/client";
 import { QueryEvents } from "./queries/Events";
+import { isCloudWorkspace } from "./product/CloudWorkspace";
 import {
   Suspense,
   lazy,
@@ -21,7 +23,9 @@ import {
 } from "react";
 import { Outlet, useLocation } from "@tanstack/react-router";
 import {
+  connectPlatformGateway,
   disconnectCurrentRemote,
+  getPlatformGateway,
   getRemoteStopPreview,
   installRemoteSession,
   reconnectCurrentRemote,
@@ -55,10 +59,57 @@ const REMOTE_FAVICON =
 const RuntimeContext = createContext<RuntimeInfo | null>(null);
 
 function LocalResearchEffects() {
-  const { user, canAccessResearch, loading } = useAuthSession();
+  const { user, canAccessResearch, loading, accountUrl } = useAuthSession();
   const locale = useLocale();
+  const syncedGatewayUserRef = useRef<string | null>(null);
   const passivePage = useLocation({ select: (location) => { const path = stripAppBase(location.pathname); return path === "/cases" || path.startsWith("/cases/") || path === "/disciplines" || path.startsWith("/disciplines/") || path === "/admin" || path.startsWith("/admin/") || path === "/settings/account" || path === "/settings/quota"; } });
   useQuery({ ...reportLocaleQuery(locale), enabled: !passivePage && !loading && Boolean(user) && canAccessResearch });
+
+  useEffect(() => {
+    if (isCloudWorkspace() || loading || !user || !accountUrl) return;
+    if (syncedGatewayUserRef.current === user.id) return;
+    let cancelled = false;
+    syncedGatewayUserRef.current = user.id;
+    void (async () => {
+      try {
+        const current = await getPlatformGateway();
+        if (cancelled) return;
+        const targetOrigin = new URL(accountUrl, location.href).origin;
+        if (current.connected && current.user?.id === user.id && current.accountUrl === targetOrigin) {
+          return;
+        }
+        const tokenRes = await fetch(`${accountUrl}/api/platform/local-client/token`, {
+          method: "POST",
+          credentials: "include",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ deviceName: navigator.platform || "MobileSci Local" }),
+        });
+        if (!tokenRes.ok || cancelled) return;
+        const issued = (await tokenRes.json()) as {
+          token: string;
+          accountUrl: string;
+          user: { id: string; email: string; name: string; isAdmin?: boolean };
+          deepLiteratureUrl?: string | null;
+        };
+        if (cancelled || !issued?.token) return;
+        await connectPlatformGateway({
+          accountUrl: issued.accountUrl || accountUrl,
+          token: issued.token,
+          user: issued.user,
+          deepLiteratureUrl: issued.deepLiteratureUrl ?? null,
+        });
+        if (!cancelled) {
+          void queryClient.invalidateQueries({ queryKey: getHarnessesQuery().queryKey });
+        }
+      } catch {
+        // Fallback when platform gateway is disabled or cross-origin PKCE has not completed yet.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [accountUrl, loading, user]);
+
   return !passivePage && !loading && user && canAccessResearch ? <QueryEvents /> : null;
 }
 

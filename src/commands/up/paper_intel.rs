@@ -1734,6 +1734,18 @@ fn read_opencode_llm_config() -> Option<BriefLlmConfig> {
     parse_opencode_llm_config(&Value::Object(merged))
 }
 
+fn read_platform_gateway_llm_config() -> Option<BriefLlmConfig> {
+    let (provider, base_url, api_key, model) = crate::local::platform_gateway::first_llm_config()?;
+    Some(BriefLlmConfig {
+        origin: "platform-gateway",
+        provider,
+        base_url,
+        api_key,
+        model,
+        supports_temperature: true,
+    })
+}
+
 fn read_local_models_llm_config() -> Option<BriefLlmConfig> {
     let connections = crate::local::local_models::read().ok()?;
     for (id, conn) in connections {
@@ -1792,7 +1804,10 @@ fn resolve_brief_llm_config() -> Option<BriefLlmConfig> {
         return Some(cfg);
     }
 
-    // Tier 3: Local inference models (local-models.json)
+    // Tier 3: Connected MobileSci platform quota gateway / local inference models
+    if let Some(cfg) = read_platform_gateway_llm_config() {
+        return Some(cfg);
+    }
     if let Some(cfg) = read_local_models_llm_config() {
         return Some(cfg);
     }

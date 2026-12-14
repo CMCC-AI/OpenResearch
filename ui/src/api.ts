@@ -1226,3 +1226,45 @@ export function backendDetail(backend: Run["backend"]): string {
   }
   return "";
 }
+
+export interface PlatformGatewayStatus {
+  connected: boolean;
+  accountUrl: string | null;
+  user: { id: string; email: string; name: string; isAdmin?: boolean } | null;
+  deepLiteratureUrl: string | null;
+  gatewayEnabled: boolean;
+  modelCount: number;
+  syncedAtMs: number | null;
+}
+
+export const getPlatformGateway = (signal?: AbortSignal) =>
+  get<PlatformGatewayStatus>("/api/platform-gateway", signal);
+
+export const connectPlatformGateway = (req: {
+  accountUrl: string;
+  token: string;
+  user?: { id: string; email: string; name: string; isAdmin?: boolean };
+  deepLiteratureUrl?: string | null;
+}) => post<PlatformGatewayStatus>("/api/platform-gateway/connect", req);
+
+export const refreshPlatformGateway = () =>
+  post<PlatformGatewayStatus>("/api/platform-gateway/refresh");
+
+export const disconnectPlatformGateway = () =>
+  writeResponse("/api/platform-gateway", { method: "DELETE" }).then((r) => json<{ ok: boolean }>(r));
+
+export const authorizePlatformGateway = (req: {
+  accountUrl?: string;
+  deviceName?: string;
+} = {}) => post<{ authorizeUrl: string }>("/api/platform-gateway/authorize", req);
+
+export const getPlatformGatewayQuota = (signal?: AbortSignal) =>
+  get<{
+    enabled?: boolean;
+    period: string;
+    timezone: string;
+    monthlyLimit: number;
+    used: number;
+    reserved: number;
+    available: number;
+  }>("/api/platform-gateway/quota", signal);

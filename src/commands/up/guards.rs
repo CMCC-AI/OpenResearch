@@ -27,6 +27,7 @@ pub(super) fn is_hosted_mode_blocked_path(path: &str) -> bool {
         "/api/settings/ssh",
         "/api/settings/commands",
         "/api/settings/openresearch",
+        "/api/platform-gateway",
     ];
     if PREFIXES
         .iter()

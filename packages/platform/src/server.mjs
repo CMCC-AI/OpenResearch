@@ -12,6 +12,7 @@ import {
 import { quotaModelSettings } from "./quota-model-settings.mjs";
 import { opencodeSettings } from "./opencode-settings.mjs";
 import { accountRoutes } from "./accounts.mjs";
+import { localClientRoutes } from "./local-client.mjs";
 import { resetMailer } from "./mail.mjs";
 import { featuredCaseRoutes } from "./featured-cases.mjs";
 import { storageAccess, storageSettings } from "./storage.mjs";
@@ -404,6 +405,18 @@ export async function createPlatform(
     audit,
     limit,
   });
+  const localClient = localClientRoutes({
+    config,
+    pool,
+    quota,
+    limit,
+    input,
+    json,
+    audit,
+    session,
+    staticFile,
+    publicDir,
+  });
   const modelSettings = config.tokenQuota.enabled
     ? quotaModelSettings(config.tokenQuota.modelsFile)
     : opencodeSettings(config.opencodeConfigFile, config.opencodeAdminUrl);
@@ -434,6 +447,9 @@ export async function createPlatform(
         s.user_id,
       ]);
       await db.query("DELETE FROM password_reset_tokens WHERE user_id=$1", [
+        s.user_id,
+      ]);
+      await db.query("DELETE FROM local_client_tokens WHERE user_id=$1", [
         s.user_id,
       ]);
       await audit(db, s.user_id, null, "password.change");
@@ -926,6 +942,7 @@ export async function createPlatform(
         "/api/platform/catalog-session",
         "/api/platform/browser-session",
         "/api/platform/browser-logout",
+        "/api/platform/local-client/token",
       ].includes(path);
       if (browserSessionPath) {
         browserSessionOrigin(req, config.appOrigin);
@@ -933,12 +950,17 @@ export async function createPlatform(
         res.setHeader("access-control-allow-credentials", "true");
         res.setHeader("vary", "Origin");
         if (req.method === "OPTIONS") {
-          res.setHeader("access-control-allow-methods", "GET, POST, OPTIONS");
+          res.setHeader(
+            "access-control-allow-methods",
+            "GET, POST, DELETE, OPTIONS",
+          );
           res.setHeader("access-control-allow-headers", "content-type");
           res.writeHead(204);
           return res.end();
         }
         const s = await session(req, res);
+        if (await localClient.handleBrowserSessionLocalToken(req, res, path, s))
+          return;
         if (
           [
             "/api/platform/browser-session",
@@ -995,6 +1017,7 @@ export async function createPlatform(
           version: "platform",
           accountUrl: config.origin.origin,
         });
+      if (await localClient.handleDirect(req, res, path)) return;
       if (!path.startsWith("/api/platform/")) {
         check(req.method === "GET" || req.method === "HEAD", 405);
         if (config.sharedOriginSpaces) {
@@ -1553,7 +1576,7 @@ export async function createPlatform(
     () =>
       pool
         .query(
-          `DELETE FROM password_reset_tokens WHERE expires_at<now(); DELETE FROM auth_limits WHERE expires_at<now(); DELETE FROM platform_sessions WHERE expires_at<now(); DELETE FROM launch_tickets WHERE expires_at<now(); DELETE FROM workspace_invites WHERE expires_at<now(); DELETE FROM sso_authorization_codes WHERE expires_at<now(); DELETE FROM sso_grants WHERE expires_at<now()`,
+          `DELETE FROM password_reset_tokens WHERE expires_at<now(); DELETE FROM auth_limits WHERE expires_at<now(); DELETE FROM platform_sessions WHERE expires_at<now(); DELETE FROM launch_tickets WHERE expires_at<now(); DELETE FROM workspace_invites WHERE expires_at<now(); DELETE FROM sso_authorization_codes WHERE expires_at<now(); DELETE FROM sso_grants WHERE expires_at<now(); DELETE FROM local_client_tokens WHERE expires_at<now(); DELETE FROM local_client_auth_codes WHERE expires_at<now()`,
         )
         .catch(() => {}),
     60000,

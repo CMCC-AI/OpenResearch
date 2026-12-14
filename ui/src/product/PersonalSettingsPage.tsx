@@ -1,9 +1,17 @@
 import { useCasesBase } from "./FeaturedCases";
 import { Link } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent, type ReactNode } from "react";
-import { Button } from "../components/ui";
+import {
+  authorizePlatformGateway,
+  getPlatformGateway,
+  getPlatformGatewayQuota,
+  refreshPlatformGateway,
+} from "../api";
+import { Button, showAlert } from "../components/ui";
+import { getHarnessesQuery } from "../queries/settings";
 import { useAuthSession } from "./AuthSession";
+import { isCloudWorkspace } from "./CloudWorkspace";
 import { PlatformFrame } from "./ProductNav";
 import { caseWrite } from "./featuredCasesApi";
 import { ownQuota, type QuotaBalance } from "./tokenQuotaApi";
@@ -168,7 +176,95 @@ function AccountSecurity() {
           </div>
         </form>
       </section>
+      <LocalGatewayCard />
     </>
+  );
+}
+
+function LocalGatewayCard() {
+  const { accountUrl } = useAuthSession();
+  const qc = useQueryClient();
+  const isCloud = isCloudWorkspace();
+  const [working, setWorking] = useState(false);
+  const statusQuery = useQuery({
+    queryKey: ["platform-gateway"],
+    queryFn: ({ signal }) => getPlatformGateway(signal),
+    enabled: !isCloud,
+    staleTime: 15_000,
+  });
+
+  if (isCloud) return null;
+  const gw = statusQuery.data;
+
+  const handleAuthorize = async () => {
+    setWorking(true);
+    try {
+      const { authorizeUrl } = await authorizePlatformGateway({ accountUrl });
+      window.location.assign(authorizeUrl);
+    } catch (cause) {
+      showAlert(
+        cause instanceof Error ? cause.message : "发起本机授权失败",
+        "error",
+      );
+      setWorking(false);
+    }
+  };
+
+  const handleRefresh = async () => {
+    setWorking(true);
+    try {
+      await refreshPlatformGateway();
+      await statusQuery.refetch();
+      void qc.invalidateQueries({ queryKey: getHarnessesQuery().queryKey });
+      showAlert("已同步平台模型目录与额度网关", "success");
+    } catch (cause) {
+      showAlert(cause instanceof Error ? cause.message : "刷新失败", "error");
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  return (
+    <section className={accountCard}>
+      <h2 className="mb-2 text-lg font-semibold">本机客户端模型网关</h2>
+      <p className="mb-3 text-sm text-subtext">
+        本地安装版连接平台账号后，无需填写供应商 API Key 即可直接调用云端开放模型并共用账号月额度；本地项目文件仍保留在本机硬盘。
+      </p>
+      {statusQuery.isPending ? (
+        <p className="m-0 text-sm text-subtext">正在读取连接状态…</p>
+      ) : gw?.connected ? (
+        <div className="space-y-3 text-sm">
+          <div className="rounded-lg bg-canvas p-3 text-subtext">
+            <div>
+              已关联账号：<strong className="text-text">{gw.user?.email}</strong>
+            </div>
+            <div className="mt-1">
+              网关状态：
+              {gw.gatewayEnabled
+                ? `已连通 · 可用模型 ${gw.modelCount} 个`
+                : "当前账号服务未开启托管额度网关（仅同步账号身份）"}
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button disabled={working} onClick={() => void handleRefresh()}>
+              刷新平台模型目录
+            </Button>
+            <Button disabled={working} onClick={() => void handleAuthorize()}>
+              重新授权设备令牌
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-3 text-sm">
+          <p className="m-0 text-subtext">
+            当前尚未绑定本机模型网关设备令牌。
+          </p>
+          <Button variant="primary" disabled={working} onClick={() => void handleAuthorize()}>
+            一键授权连接云端额度网关
+          </Button>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -177,7 +273,16 @@ function PersonalQuota() {
   const accountUrl = useCasesBase();
   const result = useQuery({
     queryKey: ["token-quota", accountUrl, user?.id],
-    queryFn: () => ownQuota(accountUrl),
+    queryFn: async () => {
+      try {
+        return await ownQuota(accountUrl);
+      } catch (err) {
+        if (!isCloudWorkspace()) {
+          return await getPlatformGatewayQuota();
+        }
+        throw err;
+      }
+    },
     enabled: !!user,
     retry: false,
   });

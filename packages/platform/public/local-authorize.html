@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>授权 MobileSci 本地客户端</title>
+    <link rel="stylesheet" href="/platform.css" />
+  </head>
+  <body>
+    <main class="auth-shell">
+      <section class="auth-card">
+        <div class="auth-brand">
+          <img src="/brand.svg" width="36" height="36" alt="" />
+          <h1>连接本地桌面客户端</h1>
+        </div>
+        <p id="authorize-summary" class="auth-subtitle">
+          正在核验登录状态与本机回调地址…
+        </p>
+        <p id="authorize-error" class="auth-error" hidden></p>
+        <div class="auth-actions">
+          <button id="authorize-confirm" type="button" class="primary" disabled>
+            确认授权并连接本机
+          </button>
+          <a id="authorize-cancel" href="/" class="secondary">取消</a>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="/local-authorize.js"></script>
+  </body>
+</html>

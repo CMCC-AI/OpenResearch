@@ -386,12 +386,35 @@ export function modelGateway({
       req.headers.authorization || "",
     );
     check(match, 401, "模型网关凭据无效");
-    const { rows } = await pool.query(
-      `SELECT r.workspace_id,p.user_id FROM runners r JOIN personal_spaces p ON p.workspace_id=r.workspace_id JOIN platform_users u ON u.id=p.user_id WHERE r.token_hash=$1 AND r.expires_at>now() AND NOT u.disabled`,
-      [hash(match[1])],
-    );
-    check(rows[0], 401, "模型网关凭据已失效");
-    return { ...rows[0], secret: match[1] };
+    const tokenHash = hash(match[1]);
+    let row = (
+      await pool.query(
+        `SELECT r.workspace_id,p.user_id,NULL::uuid AS local_token_id FROM runners r JOIN personal_spaces p ON p.workspace_id=r.workspace_id JOIN platform_users u ON u.id=p.user_id WHERE r.token_hash=$1 AND r.expires_at>now() AND NOT u.disabled`,
+        [tokenHash],
+      )
+    ).rows[0];
+    if (!row) {
+      row = (
+        await pool.query(
+          `SELECT t.workspace_id,t.user_id,t.id AS local_token_id FROM local_client_tokens t JOIN platform_users u ON u.id=t.user_id WHERE t.token_hash=$1 AND t.expires_at>now() AND NOT u.disabled AND u.deleted_at IS NULL`,
+          [tokenHash],
+        )
+      ).rows[0];
+      if (row?.local_token_id) {
+        void pool
+          .query(
+            "UPDATE local_client_tokens SET last_used_at=now() WHERE id=$1",
+            [row.local_token_id],
+          )
+          .catch(() => {});
+      }
+    }
+    check(row, 401, "模型网关凭据已失效");
+    return {
+      workspace_id: row.workspace_id,
+      user_id: row.user_id,
+      secret: match[1],
+    };
   }
   return async function handle(req, res, path) {
     const configPath = "/api/platform/runner/model-config";

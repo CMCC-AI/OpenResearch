@@ -195,11 +195,17 @@ pub fn remove(id: &str) -> Result<()> {
 pub fn prepare_env(cmd: &mut tokio::process::Command, model: Option<&str>) -> Result<()> {
     crate::local::chat::prepare_env(cmd);
     let connections = read()?;
-    if connections.is_empty() {
+    let has_gateway = crate::local::platform_gateway::has_gateway_models();
+    if connections.is_empty() && !has_gateway {
         return Ok(());
     }
     let mut config = inline_config(cmd)?;
-    merge_config(&mut config, &connections, model)?;
+    if has_gateway {
+        crate::local::platform_gateway::merge_config(&mut config, model)?;
+    }
+    if !connections.is_empty() {
+        merge_config(&mut config, &connections, model)?;
+    }
     cmd.env("OPENCODE_CONFIG_CONTENT", serde_json::to_string(&config)?);
     Ok(())
 }

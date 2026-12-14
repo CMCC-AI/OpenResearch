@@ -24,6 +24,7 @@ import {
   interruptChat,
   isQuickChatProject,
   listProjects,
+  pickProjectFolder,
   reasoningFor,
   respondChat,
   sendChatMessage,
@@ -74,6 +75,8 @@ import { setScopedQueryData, workspaceKey } from "../queries/client";
 import { getUiStateQuery, listProjectActivityQuery } from "../queries/projects";
 import { getHarnessesQuery, getSkillsQuery } from "../queries/settings";
 import { MetabolomicsDrawer } from "./MetabolomicsDrawer";
+import { useRuntime } from "../RemoteRuntime";
+import { isCloudWorkspace } from "./CloudWorkspace";
 import { PlatformFrame } from "./ProductNav";
 import {
   METABOLOMICS_CATEGORIES,
@@ -137,15 +140,19 @@ function ProjectSelectorButton({
   activity,
   projectId,
   creating,
+  canOpenLocalFolder,
   onSelect,
   onNewProject,
+  onOpenLocalFolder,
 }: {
   projects: Project[];
   activity: ProjectActivity[];
   projectId: string;
   creating: boolean;
+  canOpenLocalFolder: boolean;
   onSelect: (id: string) => void;
   onNewProject: () => void;
+  onOpenLocalFolder: () => void;
 }) {
   const { open, setOpen, ref } = usePopover();
   const active = projects.find((p) => p.id === projectId);
@@ -214,6 +221,23 @@ function ProjectSelectorButton({
               新建代谢组学专用项目
             </span>
           </MenuItem>
+          {canOpenLocalFolder && (
+            <MenuItem
+              role="menuitem"
+              size="compact"
+              className="text-xs"
+              disabled={creating}
+              onClick={() => {
+                setOpen(false);
+                onOpenLocalFolder();
+              }}
+            >
+              <span className="flex items-center gap-1.5">
+                <FolderOpen size={13} />
+                打开本地样本文件夹并挂载…
+              </span>
+            </MenuItem>
+          )}
         </div>
       )}
     </div>
@@ -222,6 +246,8 @@ function ProjectSelectorButton({
 
 export function MetabolomicsWorkbench() {
   const qc = useQueryClient();
+  const runtime = useRuntime();
+  const isDesktopLocal = !isCloudWorkspace() && runtime.kind === "local" && runtime.version !== "platform";
   const [selectedProjectId, setSelectedProjectId] = useState<string>(() => {
     try {
       return localStorage.getItem("orx-metabolomics-project-id") ?? "";
@@ -425,6 +451,44 @@ export function MetabolomicsWorkbench() {
       return created.project.id;
     } catch (cause) {
       showAlert(`创建项目失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+      return null;
+    } finally {
+      setCreatingProject(false);
+    }
+  };
+
+  const openLocalFolderProject = async (): Promise<string | null> => {
+    setCreatingProject(true);
+    try {
+      const picked = await pickProjectFolder();
+      if (!picked) return null;
+      const normalizedPicked = picked.replace(/[\\/]+$/, "");
+      const folderName = normalizedPicked.split(/[\\/]/).pop() || "本地代谢组学目录";
+      const existing = researchProjects.find(
+        (project) =>
+          project.repoPath.replace(/[\\/]+$/, "") === normalizedPicked ||
+          project.path.replace(/[\\/]+$/, "") === normalizedPicked,
+      );
+      const targetProjectId = existing
+        ? existing.id
+        : (
+            await createProject({
+              name: folderName,
+              path: picked,
+              creationMode: "folder",
+              createFolder: false,
+              requireNewFolder: false,
+              initializeGit: true,
+            })
+          ).project.id;
+      await mountMetabolomicsDataset(targetProjectId, picked, folderName);
+      await qc.invalidateQueries({ queryKey: workspaceKey("listProjects") });
+      await qc.invalidateQueries({ queryKey: workspaceKey("metabolomicsWorkspace", targetProjectId) });
+      setSelectedProjectId(targetProjectId);
+      showAlert(`已打开本地文件夹并挂载为样本数据目录：${folderName}`, "success");
+      return targetProjectId;
+    } catch (cause) {
+      showAlert(`打开本地文件夹失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
       return null;
     } finally {
       setCreatingProject(false);
@@ -821,8 +885,10 @@ export function MetabolomicsWorkbench() {
           activity={activityQuery.data ?? []}
           projectId={selectedProjectId}
           creating={creatingProject}
+          canOpenLocalFolder={isDesktopLocal}
           onSelect={setSelectedProjectId}
           onNewProject={() => void createDedicatedProject()}
+          onOpenLocalFolder={() => void openLocalFolderProject()}
         />
         <span className="h-3.5 w-px bg-border-variant" aria-hidden="true" />
         <button

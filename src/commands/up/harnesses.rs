@@ -768,3 +768,178 @@ impl Drop for FillGuard {
         self.0.store(false, std::sync::atomic::Ordering::SeqCst);
     }
 }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ConnectPlatformGatewayReq {
+    account_url: String,
+    token: String,
+    #[serde(default)]
+    user: Option<local::platform_gateway::GatewayUser>,
+    #[serde(default)]
+    deep_literature_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct AuthorizePlatformGatewayReq {
+    #[serde(default)]
+    account_url: Option<String>,
+    #[serde(default)]
+    device_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct CallbackPlatformGatewayQuery {
+    #[serde(default)]
+    code: Option<String>,
+    #[serde(default)]
+    state: Option<String>,
+    #[serde(default)]
+    error: Option<String>,
+}
+
+fn require_loopback_origin(headers: &HeaderMap) -> std::result::Result<(), ApiError> {
+    let site = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok());
+    let trusted = match site {
+        Some("same-origin") => true,
+        None => same_origin(headers),
+        _ => false,
+    };
+    if !trusted {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "请在本地工作台确认该账号网关操作".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) async fn platform_gateway_status() -> ApiResult {
+    blocking_api(move || Ok(Json(json!(local::platform_gateway::status()?)))).await
+}
+
+pub(super) async fn connect_platform_gateway(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<ConnectPlatformGatewayReq>,
+) -> ApiResult {
+    require_loopback_origin(&headers)?;
+    let status = local::platform_gateway::connect_with_token(
+        &req.account_url,
+        &req.token,
+        req.user,
+        req.deep_literature_url,
+    )
+    .await
+    .map_err(|e| bad_request(e.to_string()))?;
+    *state.harnesses.lock().await = None;
+    Ok(Json(json!(status)))
+}
+
+pub(super) async fn refresh_platform_gateway(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult {
+    require_loopback_origin(&headers)?;
+    let status = local::platform_gateway::refresh()
+        .await
+        .map_err(|e| bad_request(e.to_string()))?;
+    *state.harnesses.lock().await = None;
+    Ok(Json(json!(status)))
+}
+
+pub(super) async fn disconnect_platform_gateway(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult {
+    require_loopback_origin(&headers)?;
+    local::platform_gateway::disconnect()
+        .await
+        .map_err(|e| bad_request(e.to_string()))?;
+    *state.harnesses.lock().await = None;
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub(super) async fn quota_platform_gateway() -> ApiResult {
+    let quota = local::platform_gateway::fetch_quota()
+        .await
+        .map_err(|e| bad_request(e.to_string()))?;
+    Ok(Json(quota))
+}
+
+pub(super) async fn authorize_platform_gateway(
+    headers: HeaderMap,
+    Json(req): Json<AuthorizePlatformGatewayReq>,
+) -> ApiResult {
+    require_loopback_origin(&headers)?;
+    let account_url = req
+        .account_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| std::env::var("ORX_ACCOUNT_URL").ok())
+        .unwrap_or_else(|| "http://localhost:5300".to_string());
+    let host = headers
+        .get(axum::http::header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| bad_request("缺少本地服务 Host 头"))?;
+    let callback_origin = format!("http://{host}");
+    let device_name = req
+        .device_name
+        .unwrap_or_else(|| "MobileSci Desktop".to_string());
+    let authorize_url =
+        local::platform_gateway::start_authorize(&account_url, &callback_origin, &device_name)
+            .map_err(|e| bad_request(e.to_string()))?;
+    Ok(Json(json!({ "authorizeUrl": authorize_url })))
+}
+
+pub(super) async fn callback_platform_gateway(
+    State(state): State<AppState>,
+    Query(q): Query<CallbackPlatformGatewayQuery>,
+) -> axum::response::Response {
+    use axum::response::{Html, IntoResponse, Redirect};
+    if let Some(err) = q.error.filter(|s| !s.trim().is_empty()) {
+        let escaped = html_escape(&err);
+        return (
+            StatusCode::BAD_REQUEST,
+            Html(format!(
+                "<!doctype html><meta charset='utf-8'><body style='font-family:system-ui;padding:32px'><h2>本地客户端授权失败</h2><p>{escaped}</p><p><a href='/projects'>返回工作台</a></p></body>"
+            )),
+        )
+            .into_response();
+    }
+    let (Some(code), Some(state_param)) = (q.code, q.state) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Html("<!doctype html><meta charset='utf-8'><body style='font-family:system-ui;padding:32px'><h2>缺少授权参数</h2><p><a href='/projects'>返回工作台</a></p></body>"),
+        )
+            .into_response();
+    };
+    match local::platform_gateway::complete_callback(&code, &state_param).await {
+        Ok(_) => {
+            *state.harnesses.lock().await = None;
+            Redirect::to("/projects").into_response()
+        }
+        Err(err) => {
+            let escaped = html_escape(&err.to_string());
+            (
+                StatusCode::BAD_REQUEST,
+                Html(format!(
+                    "<!doctype html><meta charset='utf-8'><body style='font-family:system-ui;padding:32px'><h2>连接云端账号失败</h2><p>{escaped}</p><p><a href='/projects'>返回工作台</a></p></body>"
+                )),
+            )
+                .into_response()
+        }
+    }
+}
+
+fn html_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
