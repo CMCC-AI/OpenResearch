@@ -1,7 +1,8 @@
 import { createMetabolomicsExample } from "./exampleMetabolomics";
-import { DELIVERY_GATE_ID, layeredPositions, workflowExpertIds, type FlowPoint, type WorkflowDraftInput, type WorkflowTask } from "./model";
+import { DELIVERY_GATE_ID, layeredPositions, workflowExpertIds, type FlowPoint, type WorkflowAgent, type WorkflowDraftInput, type WorkflowTask } from "./model";
 
-/** 工作流库页固定展示的示例：点开即进编辑器预填内容，用户动手编辑后由自动保存落成自己库里的一份。 */
+/** 工作流库页固定展示的示例：点开即进编辑器预填内容，用户动手编辑后由自动保存落成自己库里的一份。
+ * build 拿当前实例的专家清单解析示例角色；代谢组示例的六位专家由后端首启装好，名字对不上就保留占位符。 */
 export interface WorkflowExample {
   id: string;
   title: string;
@@ -9,7 +10,7 @@ export interface WorkflowExample {
   /** 卡片元信息直接读字段，不在渲染期重复 build。 */
   taskCount: number;
   expertCount: number;
-  build(): WorkflowDraftInput;
+  build(agents: WorkflowAgent[]): WorkflowDraftInput;
 }
 
 /** 「科学数据分析与绘图」：清点数据、确认探索方案，按数据形态分流做分组比较或通用探索，出图解读后归档。 */
@@ -79,7 +80,7 @@ const DATA_ANALYSIS_TASKS: WorkflowTask[] = [
   },
 ];
 
-function createDataAnalysisExample(): WorkflowDraftInput {
+function createDataAnalysisExample(_agents: WorkflowAgent[]): WorkflowDraftInput {
   const tasks = DATA_ANALYSIS_TASKS.map((task) => ({ ...task, dependsOn: [...task.dependsOn], outputs: [...task.outputs], inputs: task.inputs ? [...task.inputs] : undefined }));
   const positions: Record<string, FlowPoint> = layeredPositions(tasks);
   // analysis-plan 开了完成后确认：检查点坐标要显式给，否则画布的兜底布局会把它一路推到

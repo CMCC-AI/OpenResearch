@@ -272,6 +272,30 @@ pub struct Store {
 }
 
 impl Store {
+    /// Read a boolean store-level flag from the `store_metadata` key-value
+    /// table. Absent means false, so callers can probe without a prior write.
+    pub fn metadata_flag(&self, key: &str) -> Result<bool> {
+        match self.conn.query_row(
+            "SELECT value FROM store_metadata WHERE key = ?1",
+            params![key],
+            |row| row.get::<_, i64>(0),
+        ) {
+            Ok(value) => Ok(value != 0),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(false),
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    /// Set a store-level flag to true; used for one-time provisioning markers.
+    pub fn set_metadata_flag(&self, key: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO store_metadata(key, value) VALUES(?1, 1)
+             ON CONFLICT(key) DO UPDATE SET value = 1",
+            params![key],
+        )?;
+        Ok(())
+    }
+
     pub(crate) fn relocate_project_paths(&self, paths: &[(String, String)]) -> Result<()> {
         let tx = self.begin()?;
         for (old, new) in paths {

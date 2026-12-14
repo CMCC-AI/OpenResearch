@@ -1,25 +1,26 @@
-import { approvalGateId, DELIVERY_GATE_ID, workflowExpertIds, type FlowPoint, type WorkflowDraftInput, type WorkflowTask } from "./model";
+import { approvalGateId, DELIVERY_GATE_ID, workflowExpertIds, type FlowPoint, type WorkflowAgent, type WorkflowDraftInput, type WorkflowTask } from "./model";
 
 // 「靶向LC-MS代谢组定量表处理」固定示例：29 个任务的任务简报、依赖、产物与画布坐标移植自
 // ~/.local/share/openresearch-metabolomics-trial/workflow.json（修正版设计包，2026-11-29 经部署脚本
-// 灌入 slot-1 并随真实研究一路跑到交付），此处把 role 占位符换成注册好的专家 id，并做两处适配：
+// 灌入 slot-1 并随真实研究一路跑到交付），role 占位符按专家名解析成本实例的专家 id，并做两处适配：
 // 1) 去掉传递性冗余的直接依赖（如 ingest-plan 同时挂 protocol 和 asset-audit）——执行顺序经
 //    传递闭包不变、产物读取走 inputs，编辑器却会把这类线标成「多余的连线」挡住提交；
 // 2) 分流「判断不了时怎么办」从旧版分支号（b1/b2/b3）改成直连下游任务 id——现行校验要求兜底
 //    指向真实存在的直连下游任务；
 // 3) 补检查点（G5:protocol）显式坐标与终点→研究结束（G4）手动连线——无坐标时画布兜底布局
 //    会把检查点推到流程底部、语义连线指回上游，G4 默认不带入线，两者观感都像接错线。
-// 专家 id 是 slot-1 实例专属的：其他实例上这批任务会显示「专家已不在」红标，草稿仍可打开、编辑；
-// 后续做案例管理时应改为按 roleKey 注册表解析，而不是继续硬编码 id。
+// 六位示例专家由后端在数据目录首次启动时装好（src/local/example_pack.rs，含各自挂的技能），
+// 名字与 agent-skills/metabolomics-example/agents.json 一致；这里按名字找本实例的专家 id。
+// 用户改名或删除后示例解析不到，对应任务红标且不再补建——改坏了是用户自己的操作。
 
-/** 设计包里的 @roleKey 占位符 → slot-1 里注册的自定义专家 id（见 metabolomics-trial/state-4901.json）。 */
-const METABOLOMICS_AGENT_IDS: Record<string, string> = {
-  "@as-metabolomics-designer": "agent-ae3ed058906d41238928ee7157af5497",
-  "@as-metabolomics-data-steward": "agent-016fc7f692f1430db784ec9412570a8d",
-  "@as-metabolomics-qc": "agent-1fe9d5fba8d041da9605dd43236dde67",
-  "@as-metabolomics-correction": "agent-fd6738c6a3ca407c847a811c1fda903c",
-  "@as-metabolomics-statistician": "agent-268eb80270a24f6bb28eb5409b85199d",
-  "@as-metabolomics-interpreter": "agent-be901b54ba2940ea9085cf1a1d26a765",
+/** 设计包里的 @roleKey 占位符 → 示例专家名（与 example_pack 安装的 agents.json 同源）。 */
+const METABOLOMICS_AGENT_NAMES: Record<string, string> = {
+  "@as-metabolomics-designer": "代谢组研究设计专家（阿谱）",
+  "@as-metabolomics-data-steward": "代谢组数据整理专家（阿整）",
+  "@as-metabolomics-qc": "代谢组质量控制专家（阿衡）",
+  "@as-metabolomics-correction": "代谢组漂移校正专家（阿稳）",
+  "@as-metabolomics-statistician": "代谢组统计分析专家（阿差）",
+  "@as-metabolomics-interpreter": "代谢物生化解释专家（阿释）",
 };
 
 /** 29 个任务，与设计包逐字一致；role 保留 @roleKey 占位，构建时按上表替换。 */
@@ -333,9 +334,16 @@ const METABOLOMICS_POSITIONS: Record<string, FlowPoint> = {
 
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
-export function createMetabolomicsExample(): WorkflowDraftInput {
+export function createMetabolomicsExample(agents: WorkflowAgent[]): WorkflowDraftInput {
+  // 占位符 → 本实例专家：先按 roleKey 查专家名，再在用户专家清单里按名字精确匹配。
+  // 名字对不上（被改名或删除）时保留占位符原样，校验照常红标，不猜也不补建。
+  const byName = new Map(agents.map((agent) => [agent.name, agent.id]));
+  const resolveRole = (role: string): string => {
+    const name = METABOLOMICS_AGENT_NAMES[role];
+    return name ? byName.get(name) ?? role : role;
+  };
   const tasks: WorkflowTask[] = clone(METABOLOMICS_TASKS).map((task) =>
-    task.role in METABOLOMICS_AGENT_IDS ? { ...task, role: METABOLOMICS_AGENT_IDS[task.role] } : task,
+    task.role.startsWith("@") ? { ...task, role: resolveRole(task.role) } : task,
   );
   const positions: Record<string, FlowPoint> = clone(METABOLOMICS_POSITIONS);
   // protocol 开了完成后确认：检查点坐标显式放在它与下游整理任务之间的右侧空档——

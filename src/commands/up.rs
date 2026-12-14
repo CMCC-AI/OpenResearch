@@ -263,6 +263,15 @@ pub async fn run(args: UpArgs) -> Result<()> {
         let gate = state.data_dir_gate.clone();
         tokio::task::spawn_blocking(move || local::demo::prewarm(move_in_progress, gate));
     }
+    // First launch of a data dir provisions the metabolism example pack (six
+    // agents + skills) so the library page's example workflow resolves out of
+    // the box. Milliseconds of DB/file work, runs once, and a failure only
+    // logs — the next start retries and the pack never blocks serving.
+    tokio::task::spawn_blocking(|| {
+        if let Err(err) = local::example_pack::ensure_example_pack() {
+            eprintln!("orx up: could not install the example pack: {err}");
+        }
+    });
     // Deliver explicitly registered run wake-ups once their chat becomes idle.
     tokio::spawn(local::chat::watch_runs(
         state.chat.clone(),
