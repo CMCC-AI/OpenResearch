@@ -71,6 +71,26 @@ pub fn ensure_example_pack() -> Result<()> {
     ensure_example_pack_in(&store, &super::user_skills::root())
 }
 
+/// Refuse to create an example agent unless every skill it mounts is
+/// installed; a retried install would otherwise mount half a pack silently.
+/// Extracted so tests can exercise it directly — the bundled zips always
+/// install, so the guard never fires on the end-to-end path.
+fn require_mounted_skills(
+    agent_name: &str,
+    mounted: &[String],
+    installed: &HashSet<String>,
+) -> Result<()> {
+    for skill in mounted {
+        if !installed.contains(skill) {
+            return Err(anyhow!(
+                "example agent `{}` mounts missing skill `{skill}`",
+                agent_name
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn ensure_example_pack_in(store: &Store, skills_root: &Path) -> Result<()> {
     if store.metadata_flag(METADATA_KEY)? {
         return Ok(());
@@ -100,14 +120,7 @@ fn ensure_example_pack_in(store: &Store, skills_root: &Path) -> Result<()> {
         if known_agents.iter().any(|agent| agent.name == packed.name) {
             continue;
         }
-        for skill in &packed.user_skills {
-            if !installed.contains(skill) {
-                return Err(anyhow!(
-                    "example agent `{}` mounts missing skill `{skill}`",
-                    packed.name
-                ));
-            }
-        }
+        require_mounted_skills(&packed.name, &packed.user_skills, &installed)?;
         store.create_workflow_agent(AgentInput {
             name: packed.name,
             description: packed.description,
@@ -206,6 +219,71 @@ mod tests {
             "deleted agent came back: {names:?}"
         );
         assert_eq!(names.len(), 5);
+        drop(store);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn provisioning_refuses_agents_mounting_missing_skills() {
+        let installed: HashSet<String> = ["metabolomics-qc".to_string()].into_iter().collect();
+        let err = require_mounted_skills(
+            "代谢组质量控制专家（阿衡）",
+            &[
+                "metabolomics-qc".to_string(),
+                "metabolomics-design".to_string(),
+            ],
+            &installed,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("metabolomics-design"), "{err}");
+        // 装齐的挂载放行。
+        let installed: HashSet<String> = ["metabolomics-design".to_string()].into_iter().collect();
+        require_mounted_skills(
+            "代谢组研究设计专家（阿谱）",
+            &["metabolomics-design".to_string()],
+            &installed,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn created_agents_match_packed_json_verbatim() {
+        let root = temp_root("verbatim");
+        let store = Store::open_at(root.join("data")).unwrap();
+        ensure_example_pack_in(&store, &root).unwrap();
+        let packed: Vec<PackedAgent> = serde_json::from_str(AGENTS_JSON).unwrap();
+        assert_eq!(packed.len(), 6);
+        let agents = store.list_workflow_agents().unwrap();
+        for expected in packed {
+            let agent = agents
+                .iter()
+                .find(|agent| agent.name == expected.name)
+                .unwrap_or_else(|| panic!("agent `{}` not provisioned", expected.name));
+            assert_eq!(agent.prompt, expected.prompt, "prompt of `{}`", agent.name);
+            assert_eq!(
+                agent.description, expected.description,
+                "description of `{}`",
+                agent.name
+            );
+            // 留空走头像池按 id 自动分配；写死图标等于抢走自动分配。
+            assert_eq!(agent.icon, "", "icon of `{}`", agent.name);
+            let mut mcps = store.workflow_agent_mcp_ids(&agent.id).unwrap();
+            mcps.sort();
+            let mut expected_mcps = expected.mcp_servers.clone();
+            expected_mcps.sort();
+            assert_eq!(mcps, expected_mcps, "mcp servers of `{}`", agent.name);
+            let mut mounted = store
+                .skill_bindings_for_scope(crate::store::skills::SCOPE_AGENT, &agent.id)
+                .unwrap();
+            mounted.sort();
+            let mut expected_skills = expected.user_skills.clone();
+            expected_skills.sort();
+            assert_eq!(
+                mounted, expected_skills,
+                "mounted skills of `{}`",
+                agent.name
+            );
+        }
         drop(store);
         std::fs::remove_dir_all(&root).ok();
     }
