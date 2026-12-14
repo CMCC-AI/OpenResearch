@@ -1,5 +1,4 @@
 import { Activity, Blocks, BookOpen, BookMarked, Bot, Boxes, ChartColumn, CodeXml, Component, Compass, Container, Cpu, Database, FileText, FlaskConical, GitBranch, Globe, Hammer, Layers, LayoutGrid, Lightbulb, ListChecks, ListTree, MessageSquare, Package, PenLine, Play, Presentation, Puzzle, RotateCcw, Route, Scale, ScrollText, Search, Server, Settings2, Shapes, ShieldCheck, Sparkles, SquareStack, Table2, Users, Workflow } from "lucide-react";
-import type { WorkflowLibrarySkill } from "./model";
 
 /** 能力库图标：按名称语义确定性映射 lucide 图标，统一品牌蓝磁贴，
  * 与技能标签（text-skill-blue）保持同一视觉语言。名称未命中时按哈希从
@@ -133,7 +132,3 @@ export function CapabilityTile({ kind, name, size = "sm", hint }: { kind: "skill
   </span>;
 }
 
-/** 技能卡片的说明行：有描述用描述，没有则回退到来源说明（与侧栏行一致）。 */
-export function skillCardSummary(skill: Pick<WorkflowLibrarySkill, "source" | "origin" | "description">): string {
-  return skill.description || (skill.source === "builtin" ? "内置技能模块" : skill.origin ? `来自 ${skill.origin} 的镜像技能` : "本地上传的技能包");
-}
