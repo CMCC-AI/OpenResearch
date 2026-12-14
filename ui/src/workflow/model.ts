@@ -585,11 +585,6 @@ export function addHumanTask(draft: WorkflowDraftInput, position?: FlowPoint): W
   };
 }
 
-/** 人工任务的产物路径默认取任务 id，属性面板可改；这里先占位，保存前由校验提示补全。 */
-export function humanOutputDraftPath(task: WorkflowTask): string {
-  return task.outputs[0] ?? `${task.id}.md`;
-}
-
 export function addExperimentTask(draft: WorkflowDraftInput, position?: FlowPoint): WorkflowDraftInput {
   let index = draft.tasks.length + 1;
   while (draft.tasks.some((task) => task.id === `exp-${index}`)) index++;

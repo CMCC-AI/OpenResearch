@@ -26,7 +26,3 @@ export function takePendingWorkflowUse(): PendingWorkflowUse | null {
   } catch { /* 坏数据按没有标记处理 */ }
   return null;
 }
-
-export function clearPendingWorkflowUse() {
-  try { localStorage.removeItem(KEY); } catch { /* 忽略 */ }
-}
