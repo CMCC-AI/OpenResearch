@@ -1,8 +1,10 @@
-import type { FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
   CheckCircle2,
+  CloudUpload,
+  Cpu,
   Database,
   Download,
   FileSpreadsheet,
@@ -14,14 +16,17 @@ import {
   Play,
   RefreshCw,
   ShieldAlert,
+  Square,
   Trash2,
   X,
 } from "lucide-react";
+import type { LocalServiceManifest } from "../api";
 import {
   metabolomicsArtifactFileUrl,
   type MetabolomicsArtifactItem,
   type MetabolomicsArtifactPreview,
   type MetabolomicsEnvironment,
+  type MetabolomicsJobRecord,
   type MetabolomicsScanResult,
   type MetabolomicsToolSpec,
   type MetabolomicsWorkspace,
@@ -92,6 +97,18 @@ export function MetabolomicsDrawer({
   artifactPreview,
   artifactPreviewLoading,
   artifactPreviewError,
+  isDesktopLocal = false,
+  localManifest,
+  onRescanLocal,
+  onSaveSoftwarePath,
+  onAddRoot,
+  onRemoveRoot,
+  onMountDiscoveredDataset,
+  jobs = [],
+  onCancelJob,
+  onArchiveSummary,
+  archivingSummary = false,
+  onPickRootFolder,
 }: {
   activeTab: MetabolomicsDrawerTab;
   onSelectTab: (tab: MetabolomicsDrawerTab) => void;
@@ -126,9 +143,24 @@ export function MetabolomicsDrawer({
   artifactPreview?: MetabolomicsArtifactPreview;
   artifactPreviewLoading: boolean;
   artifactPreviewError: unknown;
+  isDesktopLocal?: boolean;
+  localManifest?: LocalServiceManifest;
+  onRescanLocal?: () => void;
+  onSaveSoftwarePath?: (id: string, path: string | null) => Promise<void>;
+  onAddRoot?: (path: string, label?: string) => Promise<void>;
+  onRemoveRoot?: (id: string) => Promise<void>;
+  onMountDiscoveredDataset?: (path: string, label: string) => Promise<void>;
+  jobs?: MetabolomicsJobRecord[];
+  onCancelJob?: (jobId: string) => Promise<void>;
+  onArchiveSummary?: () => Promise<void>;
+  archivingSummary?: boolean;
+  onPickRootFolder?: () => Promise<void>;
 }) {
+  const [swEdits, setSwEdits] = useState<Record<string, string>>({});
+  const [rootDraft, setRootDraft] = useState("");
+  const runningJobsCount = jobs.filter((j) => j.status === "running" || j.status === "queued").length;
   const drawerTabs: { id: MetabolomicsDrawerTab; label: string; count?: number; warn?: boolean }[] = [
-    { id: "data", label: "数据与工具", count: workspace?.mounts.length || undefined },
+    { id: "data", label: "数据与工具", count: runningJobsCount || workspace?.mounts.length || undefined },
     { id: "reviews", label: "科研审核", count: pendingReviewsCount || undefined, warn: pendingReviewsCount > 0 },
     { id: "artifacts", label: "产物", count: workspace?.artifacts.length || undefined },
     { id: "env", label: "环境" },
@@ -309,7 +341,9 @@ export function MetabolomicsDrawer({
                 <div className="flex justify-end">
                   <Button size="small" variant="primary" disabled={toolBusy} onClick={onRunTool}>
                     {toolBusy ? <Spinner /> : <Play size={12} />}
-                    执行工具
+                    {selectedTool === "convert_raw_data" || selectedTool === "run_msdial_annotation"
+                      ? "后台异步执行"
+                      : "执行工具"}
                   </Button>
                 </div>
                 {toolOutput && (
@@ -319,6 +353,63 @@ export function MetabolomicsDrawer({
                 )}
               </div>
             </details>
+
+            {jobs.length > 0 && (
+              <section className="flex flex-col gap-2 border-t border-divider-faint pt-4">
+                <div className="text-xs font-semibold text-text">后台异步任务（{jobs.length}）</div>
+                <div className="space-y-2">
+                  {jobs.slice(0, 8).map((job) => {
+                    const active = job.status === "running" || job.status === "queued";
+                    return (
+                      <div
+                        key={job.id}
+                        className="rounded-xl border border-border-variant bg-surface/60 p-2.5 text-xs"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate font-medium text-text">{job.toolName}</span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-xs ${
+                              active
+                                ? "bg-accent-blue-subtle text-primary"
+                                : job.status === "completed"
+                                  ? "bg-accent-green-subtle text-accent-green"
+                                  : "bg-accent-amber-subtle text-accent-amber"
+                            }`}
+                          >
+                            {job.status}
+                          </span>
+                        </div>
+                        {job.phase && (
+                          <div className="mt-1 text-subtext">
+                            阶段：{job.phase}
+                            {job.currentItem ? ` · 当前样本：${job.currentItem}` : ""}
+                          </div>
+                        )}
+                        {job.message && <div className="mt-0.5 text-muted">{job.message}</div>}
+                        {active && onCancelJob && (
+                          <div className="mt-2 flex justify-end">
+                            <Button size="small" onClick={() => void onCancelJob(job.id)}>
+                              <Square size={11} />
+                              停止任务树
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {isDesktopLocal && onArchiveSummary && (
+              <section className="flex items-center justify-between gap-2 rounded-xl border border-border-variant bg-surface/50 p-3 text-xs">
+                <span className="text-subtext">不上传原始数据，仅将轻量摘要与报告归档到云端历史：</span>
+                <Button size="small" disabled={archivingSummary} onClick={() => void onArchiveSummary()}>
+                  <CloudUpload size={12} />
+                  {archivingSummary ? "归档中…" : "归档到云端"}
+                </Button>
+              </section>
+            )}
           </div>
         ) : activeTab === "reviews" ? (
           <MetabolomicsReviewPanel projectId={selectedProjectId} hasSession={hasSession} onApprovedOrChanged={onRefresh} />
@@ -407,6 +498,175 @@ export function MetabolomicsDrawer({
           </div>
         ) : (
           <div className="flex flex-col gap-3 text-xs">
+            {isDesktopLocal && localManifest && (
+              <>
+                <div className="rounded-xl border border-border-variant bg-surface/50 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 font-semibold text-text">
+                      <Cpu size={13} className="text-primary" aria-hidden="true" />
+                      本机算力与磁盘资源（{localManifest.hostname}）
+                    </div>
+                    {onRescanLocal && (
+                      <Button size="small" onClick={onRescanLocal}>
+                        重新扫描
+                      </Button>
+                    )}
+                  </div>
+                  <p className="m-0 mt-1 text-subtext">
+                    {localManifest.hardware.os}/{localManifest.hardware.arch} · {localManifest.hardware.cpuCores} 核 CPU
+                    {localManifest.hardware.totalMemoryBytes
+                      ? ` · 内存 ${formatBytes(localManifest.hardware.totalMemoryBytes)}（可用 ${formatBytes(localManifest.hardware.availableMemoryBytes ?? 0)}）`
+                      : ""}
+                  </p>
+                  <div className="mt-2 space-y-1">
+                    {localManifest.hardware.volumes.map((v) => {
+                      const low = v.availableBytes < 10 * 1024 * 1024 * 1024;
+                      return (
+                        <div key={v.mountPoint} className="flex items-center justify-between text-xs">
+                          <span className="truncate font-mono text-subtext">{v.mountPoint}</span>
+                          <span className={low ? "font-medium text-accent-amber" : "text-text"}>
+                            可用 {formatBytes(v.availableBytes)} / {formatBytes(v.totalBytes)}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-border-variant bg-surface/50 p-3">
+                  <div className="font-semibold text-text">Windows / 本机专业软件发现</div>
+                  <div className="mt-2 space-y-2.5">
+                    {localManifest.software
+                      .filter((sw) => sw.id === "msconvert" || sw.id === "msdial" || sw.id === "rscript")
+                      .map((sw) => (
+                        <div key={sw.id} className="rounded-lg border border-border-variant bg-background p-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-medium text-text">{sw.name}</span>
+                            <span
+                              className={`rounded-full px-1.5 py-0.5 text-xs ${
+                                sw.ready
+                                  ? "bg-accent-green-subtle text-accent-green"
+                                  : "bg-accent-amber-subtle text-accent-amber"
+                              }`}
+                            >
+                              {sw.ready ? `已就绪 (${sw.source})` : "未发现"}
+                            </span>
+                          </div>
+                          <p className="m-0 mt-1 text-muted">{sw.hint}</p>
+                          {sw.path && (
+                            <div className="mt-1 truncate font-mono text-subtext" title={sw.path}>
+                              {sw.path}
+                            </div>
+                          )}
+                          {onSaveSoftwarePath && (
+                            <div className="mt-1.5 flex items-center gap-1.5">
+                              <input
+                                value={swEdits[sw.id] ?? sw.path ?? ""}
+                                onChange={(e) =>
+                                  setSwEdits((prev) => ({ ...prev, [sw.id]: e.target.value }))
+                                }
+                                placeholder={`手动指定 ${sw.id} 可执行文件完整路径`}
+                                className="min-w-0 flex-1 rounded-lg border border-border-variant bg-surface px-2 py-1 font-mono text-xs text-text focus:border-primary focus:outline-none"
+                              />
+                              <Button
+                                size="small"
+                                onClick={() =>
+                                  void onSaveSoftwarePath(sw.id, (swEdits[sw.id] ?? "").trim() || null)
+                                }
+                              >
+                                保存
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-border-variant bg-surface/50 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-text">授权数据根目录与发现批次</span>
+                    {onPickRootFolder && (
+                      <Button size="small" onClick={() => void onPickRootFolder()}>
+                        选择目录授权
+                      </Button>
+                    )}
+                  </div>
+                  {onAddRoot && (
+                    <div className="mt-2 flex gap-1.5">
+                      <input
+                        value={rootDraft}
+                        onChange={(e) => setRootDraft(e.target.value)}
+                        placeholder="输入 D:\\MassSpecData 添加自动扫描根目录"
+                        className="min-w-0 flex-1 rounded-lg border border-border-variant bg-background px-2 py-1 font-mono text-xs text-text focus:border-primary focus:outline-none"
+                      />
+                      <Button
+                        size="small"
+                        disabled={!rootDraft.trim()}
+                        onClick={() => {
+                          const v = rootDraft.trim();
+                          setRootDraft("");
+                          void onAddRoot(v);
+                        }}
+                      >
+                        添加
+                      </Button>
+                    </div>
+                  )}
+                  {localManifest.authorizedRoots.length > 0 && (
+                    <div className="mt-2 space-y-1">
+                      {localManifest.authorizedRoots.map((root) => (
+                        <div key={root.id} className="flex items-center justify-between gap-2 text-xs">
+                          <span className="truncate font-mono text-subtext" title={root.path}>
+                            {root.label} ({root.path})
+                          </span>
+                          {onRemoveRoot && (
+                            <button
+                              type="button"
+                              onClick={() => void onRemoveRoot(root.id)}
+                              className="cursor-pointer text-muted hover:text-accent-red"
+                              aria-label={`移除授权目录 ${root.label}`}
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {localManifest.discoveredDatasets.length > 0 && (
+                    <div className="mt-2 space-y-1.5 border-t border-border-variant pt-2">
+                      <div className="text-xs font-medium text-subtext">
+                        自动识别样本批次（{localManifest.discoveredDatasets.length}）
+                      </div>
+                      {localManifest.discoveredDatasets.map((ds) => (
+                        <div
+                          key={ds.path}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-border-variant bg-background p-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate font-medium text-text">{ds.name}</div>
+                            <div className="truncate text-muted">
+                              raw:{ds.rawCount} · mzML:{ds.mzmlCount} · {formatBytes(ds.totalBytes)}
+                              {!ds.spaceSufficient ? " · 磁盘空间紧张" : ""}
+                            </div>
+                          </div>
+                          {onMountDiscoveredDataset && selectedProjectId && (
+                            <Button
+                              size="small"
+                              onClick={() => void onMountDiscoveredDataset(ds.path, ds.name)}
+                            >
+                              挂载
+                            </Button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+
             {!env ? (
               <div className="flex items-center gap-2 py-6 text-subtext">
                 <Spinner />
@@ -425,7 +685,8 @@ export function MetabolomicsDrawer({
                 </div>
                 <div className="rounded-xl border border-border-variant bg-surface/50 p-3">
                   <div className="font-semibold text-text">原始格式转码双后端</div>
-                  <p className="m-0 mt-1 text-subtext">ThermoRawFileParser：{env.converters.thermoNativeReady ? "就绪" : "未检测到"}</p>
+                  <p className="m-0 mt-1 text-subtext">原生 msconvert：{env.converters.msconvertLocalReady ? "就绪" : "未配置"}</p>
+                  <p className="m-0 mt-0.5 text-subtext">ThermoRawFileParser：{env.converters.thermoNativeReady ? "就绪" : "未检测到"}</p>
                   <p className="m-0 mt-0.5 text-subtext">Wine pwiz 容器：{env.converters.pwizWineContainerImage ? "按需可用" : "未就绪"}</p>
                 </div>
                 <div className="rounded-xl border border-border-variant bg-surface/50 p-3">

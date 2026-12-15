@@ -238,6 +238,66 @@ class MetabolomicsCoreTest(unittest.TestCase):
         self.assertEqual(preview["columns"], ["feature_id", "p_value", "fdr"])
         self.assertEqual(len(preview["rows"]), 2)
 
+    def test_msdial_staging_avoids_cross_volume_large_copies(self) -> None:
+        from unittest.mock import patch
+        from tools import msdial_runner
+
+        src_dir = self.data_dir / "batch1"
+        src_dir.mkdir(parents=True)
+        mzml = src_dir / "S01_POS.mzML"
+        mzml.write_text("<mzML>demo</mzML>", encoding="utf-8")
+
+        run_same = self.output_dir / "msdial_same"
+        run_same.mkdir()
+        staged_same, cleanup_same = msdial_runner._prepare_input_directory([mzml], run_same, "run_same")
+        self.assertIsNone(cleanup_same)
+        self.assertEqual(staged_same, run_same / "input")
+        self.assertEqual((staged_same / "S01_POS.mzML").stat().st_ino, mzml.stat().st_ino)
+
+        run_cross = self.output_dir / "msdial_cross"
+        run_cross.mkdir()
+        staged_cross, cleanup_cross = msdial_runner._prepare_input_directory(
+            [mzml], run_cross, "run_cross", force_cross_volume=True
+        )
+        self.assertIsNotNone(cleanup_cross)
+        self.assertEqual(staged_cross, src_dir / ".mobilesci-stage" / "run_cross")
+        self.assertEqual((staged_cross / "S01_POS.mzML").stat().st_ino, mzml.stat().st_ino)
+        msdial_runner._cleanup_stage_dir(cleanup_cross)
+        self.assertFalse(staged_cross.exists())
+        self.assertTrue(mzml.is_file())
+
+        # 当硬链接不可用且输入超过 512 MiB 时必须拒绝静默拷贝
+        import stat as stat_mod
+
+        run_block = self.output_dir / "msdial_block"
+        run_block.mkdir()
+        orig_stat = Path.stat
+
+        def fake_path_stat(path_obj: Path, *args, **kwargs):
+            if path_obj == mzml:
+                return os.stat_result((stat_mod.S_IFREG | 0o644, 0, 1, 1, 0, 0, msdial_runner.MAX_FALLBACK_COPY_BYTES + 1, 0, 0, 0))
+            return orig_stat(path_obj, *args, **kwargs)
+
+        with patch("os.link", side_effect=OSError("EXDEV")), patch.object(Path, "stat", autospec=True, side_effect=fake_path_stat):
+            with self.assertRaises(ValueError) as ctx:
+                msdial_runner._prepare_input_directory([mzml], run_block, "run_block")
+            self.assertIn("已阻止", str(ctx.exception))
+
+    def test_scan_inputs_recurses_pos_neg_subdirs_and_sums_dot_d_bytes(self) -> None:
+        pos = self.data_dir / "Batch1" / "POS"
+        neg = self.data_dir / "Batch1" / "NEG"
+        d_folder = neg / "Sample01.d" / "AcqData"
+        pos.mkdir(parents=True)
+        d_folder.mkdir(parents=True)
+        (pos / "Sample01_POS.mzML").write_bytes(b"1234567890")
+        (d_folder / "MSProfile.bin").write_bytes(b"abcdefghij12345")
+
+        scan = orx_metabolomics.scan_inputs(self.data_dir)
+        self.assertEqual(scan["counts"]["mzml"], 1)
+        self.assertEqual(scan["counts"]["raw"], 1)
+        self.assertGreaterEqual(scan["totalBytes"], 25)
+        self.assertEqual(scan["rawItems"][0]["sizeBytes"], 15)
+
 
 if __name__ == "__main__":
     unittest.main()

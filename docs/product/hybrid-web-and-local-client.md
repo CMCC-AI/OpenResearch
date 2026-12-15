@@ -42,5 +42,49 @@
 
 ## 3. 本地桌面端安装形态（无需用户装 Docker）
 
-- 普通桌面端通过原生的 `.dmg`（macOS）、`.msi`/`.exe`（Windows，WebView2）或 `.AppImage`（Linux）安装交付，不要求终端科研用户配置 Docker Desktop。
-- 桌面端直接操作本机文件夹，并通过本地伴侣模式调用已配置好的 Python `uv` 环境及（Windows 上）已安装的专业软件，彻底避免数十 GB 原始实验文件上传瓶颈。
+- 普通桌面端通过原生的 `.dmg`（macOS）、`.exe`（Windows Inno Setup + WebView2）或 `.AppImage`（Linux）安装交付，不要求终端科研用户配置 Docker Desktop。
+- `windows/OpenResearch.iss` 可通过可选构建参数 `/DMetabolomicsDir`、`/DPythonDir`、`/DDefaultAccountUrl` 打包内置代谢组学脚本、嵌入式 Python 以及默认云端 `account-url.txt`，并注册用户态 `HKCU\Software\Classes\mobilesci` URI 协议。
+- 桌面端直接操作本机文件夹，避免数十 GB 原始实验文件上传瓶颈：
+  - **工作区与原始数据分离**：从已有本地质谱目录新建研究时，只在 `~/MobileSci/meta-...` 创建轻量化代码/产物工作区，将数十 GB 原始质谱目录作为只读外部路径挂载；`src/local/git.rs` 的 `initial_snapshot` 自动排除 `.raw/.wiff/.wiff2/.lcd/.mzml/.mzxml/.abf/.ibf/.mdf/.mgf/.mdalign/.msp` 及 Agilent `.d/` 子目录。
+  - **跨卷硬链接暂存（零静默拷贝）**：`packages/metabolomics/tools/msdial_runner.py` 优先使用同卷硬链接构造 MS-DIAL 输入目录；当原始数据位于 `D:\` / `E:\` 而工作区在 `C:\` 等跨卷场景时，自动在 `<source_common_parent>/.mobilesci-stage/<run_id>` 创建同卷硬链接暂存区并在 `finally:` 清理，拒绝超过 `512 MiB` 的静默整目录拷贝。
+
+---
+
+## 4. 本地服务发现、软件识别与持久化异步任务
+
+本地 `orx` 通过 `src/local/discovery.rs` 与 `src/commands/up/local_service.rs` 暴露标准本地服务契约（仅桌面端可用，托管云端通过 `guards.rs` 返回 404 禁用）：
+
+1. **硬件、磁盘与专业软件探测（`src/local/discovery.rs`）**：
+   - 运行时在配置目录写入与清理 `runtime-service.json`（含端口、版本与脱敏本地清单），持久化配置存于 `local-capabilities.json`（`node_id`、`software_overrides`、`authorized_roots`）。
+   - 探测主机架构、CPU 核数、内存与各磁盘卷可用空间（Windows 调用 `GetLogicalDrives` + `GetDiskFreeSpaceExW`；macOS/Linux 调用 `libc::statvfs`）。
+   - 支持按用户覆盖 > 环境变量 > Windows 注册表 Uninstall/AppDirs / 受限目录扫描 > `PATH` 顺序自动识别 **ProteoWizard (`msconvert.exe` / `msconvert`)**、**MS-DIAL (`MsdialConsoleApp.exe`，并识别仅安装 GUI `MSDIAL.exe` 的缺口)**、`ThermoRawFileParser`、`Python`（跳过 Windows `WindowsApps` 商店占位符）、`Rscript`。
+2. **授权数据目录与数据集发现**：
+   - 用户可在工作台或设置页添加/移除授权扫描根目录（`/api/local-service/roots`），客户端在最大深度 3 层内扫描原始质谱文件、`.mzML` 与 MS-DIAL 产物并统计体积，一键只读挂载到当前项目。
+3. **持久化异步任务与进程树治理（`src/store/local_jobs.rs`、`src/local/metabolomics_jobs.rs`）**：
+   - 耗时工具 `convert_raw_data` 与 `run_msdial_annotation` 通过 `POST /api/metabolomics/projects/{id}/jobs` 写入 SQLite `local_jobs` 表并后台异步执行，支持盘空间前置校验、每 2 秒轮询工作区 manifest/日志并推送 SSE `metabolomics.job` 事件。
+   - 取消任务或关闭桌面客户端时，Windows 通过 Job Object（`AssignProcessToJobObject` / `TerminateJobObject`）、Unix 通过独立进程组 `setsid` + `killpg` 终止整棵子进程树；异常重启时自动将孤立运行中任务标记为 `interrupted`。
+
+---
+
+## 5. 鉴权安全、Windows 凭据保护与共享主机多账号隔离
+
+- **OS CSPRNG PKCE 与循环刷新**：`src/local/platform_gateway.rs` 使用操作系统加密随机熵生成 S256 PKCE `code_verifier`，支持通过 `POST /api/platform/local-client/refresh` 轮转 30 天 refresh token；遇到瞬态网络故障或离线时区分 `Unauthorized` 与 `Transient`，保留离线态并展示错误而非清空用户会话。
+- **凭据最小权限存储**：Windows 下优先通过 Win32 Credential Manager (`CredWriteW` / `CredReadW` / `CredDeleteW`) 保存敏感 `token` / `refresh_token`，避免明文落盘；Unix 下以 `0600` 权限落盘并剥离第三方供应商主密钥。
+- **本地控制面 Host/Origin 校验**：`src/commands/up/harnesses.rs` 的 `require_loopback_origin` 与 `require_loopback_get_origin` 严格限制回环请求来源，防止恶意网页跨站操作 `/api/platform-gateway*`。
+- **共享电脑多账号隔离**：`src/store/projects.rs` 在 `local_projects` 表引入 `owner_user_id`（启动迁移 `project-owner-v0.2.30-hybrid`）。已登录桌面用户只能读取和执行本人 `owner_user_id` 下的项目、目录扫描与代谢组学任务；升级前的历史无归属项目可通过账号设置页“认领历史无归属项目”（`POST /api/local-service/projects/claim-unowned`）显式归属到当前账号，支持在“设备会话与授权管理”中查看与吊销已授权设备。
+
+---
+
+## 6. P2 云端协同边界：节点在线感知、Deep Link 与非强制历史索引
+
+云端 **不提供远程跨机执行隧道**，严禁云端直接向内网 Windows 客户端下发任意命令或穿透读写数十 GB 本地文件。双端按 WorkBuddy 模式通过三条低耦合契约协同：
+
+1. **脱敏节点心跳与云端在线感知（`packages/platform/migrations/015.sql`、`src/local-client.mjs`）**：
+   - 本地客户端每 60 秒向 `POST /api/platform/local-client/nodes/heartbeat` 上报设备名、OS/架构、应用版本、CPU/内存、关键软件就绪状态（`msconvert` / `msdial`）、项目摘要与运行中任务摘要；**不上报本机绝对路径或原始数据内容**。
+   - 网页端通过 `GET /api/platform/local-nodes` 查询 150 秒内活跃节点，在代谢组学工作台顶部显示“本地节点在线状态条”与软件就绪标识，提示几十 GB 数据与 Windows 专业软件需在本机客户端执行。
+2. **同机 Deep Link 唤醒（`windows/launcher/src/main.rs`、`src/commands/app.rs`）**：
+   - 网页端提供 `mobilesci://open?app=metabolomics[&project=...]` 链接。Windows 启动器通过 `ORX_DEEPLINK` 将链接传给 `orx`，在单实例锁检查前写入 `<config_dir>/pending-deeplink.txt`，由已运行实例激活窗口并导航至 `/apps/metabolomics?project=...`。
+3. **三层非强制云端历史索引（`packages/platform/migrations/016.sql`、`src/history-index.mjs`）**：
+   - **第一层（本地全量工作区）**：原始数据、`.mzML` 中间文件、SQLite 对话与工作区文件留在本地硬盘，不强制上传。
+   - **第二层（轻量云端索引 `user_history_index`）**：用户可检索本地历史汇总记录并按 `DELETE` 清理，云端摘要限制在 64 KiB、正文快照限制在 512 KiB 以内。
+   - **第三层（显式一键归档报告摘要）**：用户完成分析后，可在本地工作台产物区点击“归档到云端”（`POST /api/metabolomics/projects/{id}/archive-summary`），仅上传脱敏后的 `qc_summary` / `annotated_features` / 报告节选至云端账号 `设置 -> 云端历史索引` 查看。

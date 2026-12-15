@@ -14,6 +14,8 @@
 #ifndef OutputDir
   #define OutputDir "."
 #endif
+; Optional bundled payload & account URL defines:
+;   /DMetabolomicsDir=<path> /DPythonDir=<path> /DDefaultAccountUrl=<url>
 
 ; Must match set_taskbar_identity in src/commands/app.rs.
 #define AppUserModelID "alphaXiv.OpenResearch"
@@ -51,6 +53,19 @@ Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm
 [Files]
 Source: "{#SourceDir}\OpenResearch.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\orx.exe"; DestDir: "{app}"; Flags: ignoreversion
+#ifdef MetabolomicsDir
+Source: "{#MetabolomicsDir}\*"; DestDir: "{app}\metabolomics"; Excludes: "__pycache__,.venv,*.pyc,database\msdial_lib\*.msp"; Flags: ignoreversion recursesubdirs createallsubdirs
+#endif
+#ifdef PythonDir
+Source: "{#PythonDir}\*"; DestDir: "{app}\python"; Flags: ignoreversion recursesubdirs createallsubdirs
+#endif
+
+[Registry]
+; Register per-user mobilesci:// protocol for same-machine cloud-to-desktop deep links.
+Root: HKCU; Subkey: "Software\Classes\mobilesci"; ValueType: string; ValueName: ""; ValueData: "URL:MobileSci Protocol"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\mobilesci"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\mobilesci\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\OpenResearch.exe,0"
+Root: HKCU; Subkey: "Software\Classes\mobilesci\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\OpenResearch.exe"" ""%1"""
 
 [Icons]
 Name: "{autoprograms}\OpenResearch"; Filename: "{app}\OpenResearch.exe"; AppUserModelID: "{#AppUserModelID}"
@@ -64,6 +79,7 @@ Filename: "{app}\OpenResearch.exe"; Description: "{cm:LaunchProgram,OpenResearch
 Type: filesandordirs; Name: "{app}\orx.exe.WebView2"
 Type: files; Name: "{app}\orx.exe.*.old"
 Type: filesandordirs; Name: "{app}\.orx-update-*"
+Type: files; Name: "{app}\account-url.txt"
 
 [Code]
 const
@@ -96,6 +112,12 @@ procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
 begin
+  if CurStep = ssPostInstall then
+  begin
+#ifdef DefaultAccountUrl
+    SaveStringToFile(ExpandConstant('{app}\account-url.txt'), '{#DefaultAccountUrl}', False);
+#endif
+  end;
   if (CurStep <> ssPostInstall) or WebView2Installed then
     Exit;
   // The bootstrapper runs hidden and can take minutes.

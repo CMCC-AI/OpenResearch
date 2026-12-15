@@ -46,7 +46,14 @@ pub struct GatewayUser {
 #[serde(rename_all = "camelCase")]
 pub struct PlatformGatewayState {
     pub account_url: String,
+    #[serde(default)]
     pub token: String,
+    #[serde(default)]
+    pub refresh_token: Option<String>,
+    #[serde(default)]
+    pub expires_at: Option<String>,
+    #[serde(default)]
+    pub node_id: Option<String>,
     pub user: GatewayUser,
     #[serde(default)]
     pub deep_literature_url: Option<String>,
@@ -55,6 +62,10 @@ pub struct PlatformGatewayState {
     #[serde(default)]
     pub model_config: Value,
     pub synced_at_ms: i64,
+    #[serde(default)]
+    pub offline: bool,
+    #[serde(default)]
+    pub last_error: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -67,6 +78,26 @@ pub struct PlatformGatewayStatus {
     pub gateway_enabled: bool,
     pub model_count: usize,
     pub synced_at_ms: Option<i64>,
+    pub offline: bool,
+    pub last_error: Option<String>,
+    pub node_id: Option<String>,
+    pub expires_at: Option<String>,
+    pub has_refresh_token: bool,
+}
+
+enum RemoteCallError {
+    Unauthorized(String),
+    Transient(String),
+}
+
+impl From<RemoteCallError> for crate::error::Error {
+    fn from(value: RemoteCallError) -> Self {
+        match value {
+            RemoteCallError::Unauthorized(msg) | RemoteCallError::Transient(msg) => {
+                anyhow!("{msg}")
+            }
+        }
+    }
 }
 
 fn path() -> PathBuf {
@@ -111,6 +142,62 @@ pub fn normalize_origin(raw: &str) -> Result<String> {
     Ok(format!("{}://{}{}", url.scheme(), host, port))
 }
 
+fn installer_account_url() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    for candidate in [
+        dir.join("account-url.txt"),
+        dir.join("../Resources/account-url.txt"),
+    ] {
+        if let Ok(raw) = std::fs::read_to_string(&candidate) {
+            if let Ok(normalized) = normalize_origin(&raw) {
+                return Some(normalized);
+            }
+        }
+    }
+    None
+}
+
+pub fn default_account_url() -> String {
+    if let Ok(env_val) = std::env::var("ORX_ACCOUNT_URL") {
+        let trimmed = env_val.trim();
+        if !trimmed.is_empty() {
+            if let Ok(normalized) = normalize_origin(trimmed) {
+                return normalized;
+            }
+            return trimmed.trim_end_matches('/').to_string();
+        }
+    }
+    if let Some(persisted) = crate::telemetry::persisted_account_url() {
+        if let Ok(normalized) = normalize_origin(&persisted) {
+            return normalized;
+        }
+    }
+    if let Some(bundled) = installer_account_url() {
+        return bundled;
+    }
+    if let Some(compile_default) = option_env!("ORX_DEFAULT_ACCOUNT_URL") {
+        if let Ok(normalized) = normalize_origin(compile_default) {
+            return normalized;
+        }
+    }
+    "http://localhost:5300".to_string()
+}
+
+pub fn save_account_url(raw: Option<&str>) -> Result<String> {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(value) => {
+            let normalized = normalize_origin(value)?;
+            crate::telemetry::set_persisted_account_url(Some(normalized.clone()))?;
+            Ok(normalized)
+        }
+        None => {
+            crate::telemetry::set_persisted_account_url(None)?;
+            Ok(default_account_url())
+        }
+    }
+}
+
 fn build_client(origin: &str) -> Result<reqwest::Client> {
     let url = reqwest::Url::parse(origin).map_err(|_| anyhow!("账号服务地址无效"))?;
     let mut builder = crate::net::remote_client()
@@ -125,10 +212,12 @@ fn build_client(origin: &str) -> Result<reqwest::Client> {
 }
 
 fn random_base64url_43() -> String {
-    let mut bytes = [0u8; 32];
-    bytes[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
-    bytes[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
-    URL_SAFE_NO_PAD.encode(bytes)
+    let mut entropy = [0u8; 48];
+    entropy[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+    entropy[16..32].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+    entropy[32..48].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+    let digest = Sha256::digest(entropy);
+    URL_SAFE_NO_PAD.encode(digest)
 }
 
 fn pkce_challenge(verifier: &str) -> String {
@@ -136,11 +225,144 @@ fn pkce_challenge(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(digest)
 }
 
+#[cfg(windows)]
+mod win_cred {
+    use super::*;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Security::Credentials::{
+        CredDeleteW, CredFree, CredReadW, CredWriteW, CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE,
+        CRED_TYPE_GENERIC,
+    };
+
+    #[derive(Deserialize, Serialize)]
+    struct StoredSecrets {
+        token: String,
+        #[serde(default)]
+        refresh_token: Option<String>,
+    }
+
+    fn target_name() -> Vec<u16> {
+        let dir_hash = URL_SAFE_NO_PAD.encode(Sha256::digest(
+            crate::store::data_dir().to_string_lossy().as_bytes(),
+        ));
+        let label = format!("MobileSci.LocalGateway.{}", &dir_hash[..12]);
+        std::ffi::OsStr::new(&label)
+            .encode_wide()
+            .chain(Some(0))
+            .collect()
+    }
+
+    pub(super) fn write_secrets(token: &str, refresh_token: Option<&str>) -> Result<()> {
+        let target = target_name();
+        let user_wide: Vec<u16> = std::ffi::OsStr::new("MobileSci")
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+        let payload = serde_json::to_vec(&StoredSecrets {
+            token: token.to_string(),
+            refresh_token: refresh_token.map(str::to_string),
+        })?;
+        let blob_len = u32::try_from(payload.len()).map_err(|_| anyhow!("Windows 凭据数据过长"))?;
+        let cred = CREDENTIALW {
+            Flags: 0,
+            Type: CRED_TYPE_GENERIC,
+            TargetName: target.as_ptr() as *mut u16,
+            Comment: std::ptr::null_mut(),
+            LastWritten: unsafe { std::mem::zeroed() },
+            CredentialBlobSize: blob_len,
+            CredentialBlob: payload.as_ptr() as *mut u8,
+            Persist: CRED_PERSIST_LOCAL_MACHINE,
+            AttributeCount: 0,
+            Attributes: std::ptr::null_mut(),
+            TargetAlias: std::ptr::null_mut(),
+            UserName: user_wide.as_ptr() as *mut u16,
+        };
+        // SAFETY: `cred` and its wide/blob buffers remain live for the duration of CredWriteW.
+        if unsafe { CredWriteW(&cred, 0) } == 0 {
+            return Err(anyhow!(
+                "写入 Windows 凭据管理器失败：{}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn read_secrets() -> Option<(String, Option<String>)> {
+        let target = target_name();
+        let mut ptr: *mut CREDENTIALW = std::ptr::null_mut();
+        // SAFETY: `target` is NUL-terminated; `ptr` is freed via CredFree on success.
+        if unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut ptr) } == 0
+            || ptr.is_null()
+        {
+            return None;
+        }
+        let result = unsafe {
+            let cred = &*ptr;
+            if cred.CredentialBlob.is_null() || cred.CredentialBlobSize == 0 {
+                None
+            } else {
+                let bytes = std::slice::from_raw_parts(
+                    cred.CredentialBlob,
+                    cred.CredentialBlobSize as usize,
+                );
+                serde_json::from_slice::<StoredSecrets>(bytes)
+                    .ok()
+                    .map(|s| (s.token, s.refresh_token))
+            }
+        };
+        // SAFETY: `ptr` was allocated by CredReadW.
+        unsafe { CredFree(ptr.cast()) };
+        result
+    }
+
+    pub(super) fn delete_secrets() {
+        let target = target_name();
+        // SAFETY: `target` is NUL-terminated.
+        unsafe {
+            let _ = CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod win_cred {
+    use super::*;
+
+    pub(super) fn write_secrets(_token: &str, _refresh_token: Option<&str>) -> Result<()> {
+        Ok(())
+    }
+
+    pub(super) fn read_secrets() -> Option<(String, Option<String>)> {
+        None
+    }
+
+    pub(super) fn delete_secrets() {}
+}
+
 pub fn read_state() -> Result<Option<PlatformGatewayState>> {
     match std::fs::read(path()) {
         Ok(bytes) => {
-            let state = serde_json::from_slice::<PlatformGatewayState>(&bytes)
+            let mut state = serde_json::from_slice::<PlatformGatewayState>(&bytes)
                 .map_err(|e| anyhow!("{} 解析失败：{e}", path().display()))?;
+            if cfg!(windows) {
+                if let Some((secret_token, secret_refresh)) = win_cred::read_secrets() {
+                    if !secret_token.is_empty() {
+                        state.token = secret_token;
+                    }
+                    if secret_refresh.is_some() {
+                        state.refresh_token = secret_refresh;
+                    }
+                } else if !state.token.is_empty() {
+                    // 迁移旧版明文存储的令牌到 Windows 凭据管理器。
+                    if win_cred::write_secrets(&state.token, state.refresh_token.as_deref()).is_ok()
+                    {
+                        let _ = save_state_inner(&state);
+                    }
+                }
+            }
+            if state.token.is_empty() {
+                return Ok(None);
+            }
             Ok(Some(state))
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -148,16 +370,52 @@ pub fn read_state() -> Result<Option<PlatformGatewayState>> {
     }
 }
 
+fn save_state_inner(state: &PlatformGatewayState) -> Result<()> {
+    std::fs::create_dir_all(crate::store::data_dir())?;
+    if cfg!(windows) {
+        win_cred::write_secrets(&state.token, state.refresh_token.as_deref())?;
+        let mut sanitized = state.clone();
+        sanitized.token.clear();
+        sanitized.refresh_token = None;
+        crate::local::git::atomic_write_with_mode(
+            &path(),
+            &serde_json::to_vec_pretty(&sanitized)?,
+            Some(0o600),
+        )
+    } else {
+        crate::local::git::atomic_write_with_mode(
+            &path(),
+            &serde_json::to_vec_pretty(state)?,
+            Some(0o600),
+        )
+    }
+}
+
 fn save_state(state: &PlatformGatewayState) -> Result<()> {
     let _lock = WRITE_LOCK
         .lock()
         .map_err(|_| anyhow!("平台网关配置锁不可用"))?;
-    std::fs::create_dir_all(crate::store::data_dir())?;
-    crate::local::git::atomic_write_with_mode(
-        &path(),
-        &serde_json::to_vec_pretty(state)?,
-        Some(0o600),
-    )
+    save_state_inner(state)
+}
+
+fn remove_local_credentials() -> Result<()> {
+    win_cred::delete_secrets();
+    let _lock = WRITE_LOCK
+        .lock()
+        .map_err(|_| anyhow!("平台网关配置锁不可用"))?;
+    match std::fs::remove_file(path()) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(anyhow!("无法移除本地平台凭据：{e}")),
+    }
+}
+
+pub fn active_user_id() -> Option<String> {
+    read_state()
+        .ok()
+        .flatten()
+        .map(|st| st.user.id)
+        .filter(|id| !id.trim().is_empty())
 }
 
 pub fn status_from_state(state: Option<&PlatformGatewayState>) -> PlatformGatewayStatus {
@@ -183,6 +441,11 @@ pub fn status_from_state(state: Option<&PlatformGatewayState>) -> PlatformGatewa
                 gateway_enabled: st.gateway_enabled,
                 model_count,
                 synced_at_ms: Some(st.synced_at_ms),
+                offline: st.offline,
+                last_error: st.last_error.clone(),
+                node_id: st.node_id.clone(),
+                expires_at: st.expires_at.clone(),
+                has_refresh_token: st.refresh_token.is_some(),
             }
         }
         None => PlatformGatewayStatus {
@@ -193,6 +456,11 @@ pub fn status_from_state(state: Option<&PlatformGatewayState>) -> PlatformGatewa
             gateway_enabled: false,
             model_count: 0,
             synced_at_ms: None,
+            offline: false,
+            last_error: None,
+            node_id: None,
+            expires_at: None,
+            has_refresh_token: false,
         },
     }
 }
@@ -214,15 +482,19 @@ pub fn has_gateway_models() -> bool {
             .is_some_and(|list| !list.is_empty())
 }
 
-async fn fetch_remote_model_config(account_url: &str, token: &str) -> Result<(bool, Value)> {
-    let client = build_client(account_url)?;
+async fn fetch_remote_model_config(
+    account_url: &str,
+    token: &str,
+) -> std::result::Result<(bool, Value), RemoteCallError> {
+    let client =
+        build_client(account_url).map_err(|e| RemoteCallError::Transient(e.to_string()))?;
     let url = format!("{account_url}/api/platform/runner/model-config");
     let response = client
         .get(&url)
         .bearer_auth(token)
         .send()
         .await
-        .map_err(|e| anyhow!("无法连接账号服务获取模型配置：{e}"))?;
+        .map_err(|e| RemoteCallError::Transient(format!("无法连接账号服务获取模型配置：{e}")))?;
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok((false, Value::Null));
     }
@@ -230,20 +502,24 @@ async fn fetch_remote_model_config(account_url: &str, token: &str) -> Result<(bo
         response.status(),
         reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN
     ) {
-        return Err(anyhow!("平台客户端凭据已失效，请重新登录账号"));
+        return Err(RemoteCallError::Unauthorized(
+            "平台客户端凭据已失效，请重新登录账号".to_string(),
+        ));
     }
     if !response.status().is_success() {
-        return Err(anyhow!(
+        return Err(RemoteCallError::Transient(format!(
             "账号服务返回异常状态（HTTP {}）",
             response.status().as_u16()
-        ));
+        )));
     }
     let body: Value = response
         .json()
         .await
-        .map_err(|e| anyhow!("平台模型配置 JSON 无效：{e}"))?;
+        .map_err(|e| RemoteCallError::Transient(format!("平台模型配置 JSON 无效：{e}")))?;
     if !body.is_object() {
-        return Err(anyhow!("平台模型配置格式无效"));
+        return Err(RemoteCallError::Transient(
+            "平台模型配置格式无效".to_string(),
+        ));
     }
     Ok((true, body))
 }
@@ -251,29 +527,79 @@ async fn fetch_remote_model_config(account_url: &str, token: &str) -> Result<(bo
 async fn fetch_remote_session(
     account_url: &str,
     token: &str,
-) -> Result<(GatewayUser, Option<String>)> {
-    let client = build_client(account_url)?;
+) -> std::result::Result<(GatewayUser, Option<String>, Option<String>), RemoteCallError> {
+    let client =
+        build_client(account_url).map_err(|e| RemoteCallError::Transient(e.to_string()))?;
     let url = format!("{account_url}/api/platform/local-client/session");
     let response = client
         .get(&url)
         .bearer_auth(token)
         .send()
         .await
-        .map_err(|e| anyhow!("无法核验账号会话：{e}"))?;
-    if !response.status().is_success() {
-        return Err(anyhow!(
+        .map_err(|e| RemoteCallError::Transient(format!("无法核验账号会话：{e}")))?;
+    if matches!(
+        response.status(),
+        reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN
+    ) {
+        return Err(RemoteCallError::Unauthorized(format!(
             "本地账号会话已失效（HTTP {}）",
             response.status().as_u16()
-        ));
+        )));
+    }
+    if !response.status().is_success() {
+        return Err(RemoteCallError::Transient(format!(
+            "账号服务暂时不可用（HTTP {}）",
+            response.status().as_u16()
+        )));
     }
     let payload: Value = response
         .json()
         .await
-        .map_err(|e| anyhow!("账号会话响应无效：{e}"))?;
+        .map_err(|e| RemoteCallError::Transient(format!("账号会话响应无效：{e}")))?;
     let user: GatewayUser = serde_json::from_value(payload["user"].clone())
-        .map_err(|e| anyhow!("账号用户信息字段缺失：{e}"))?;
+        .map_err(|e| RemoteCallError::Transient(format!("账号用户信息字段缺失：{e}")))?;
     let deep_literature_url = payload["deepLiteratureUrl"].as_str().map(str::to_string);
-    Ok((user, deep_literature_url))
+    let node_id = payload["nodeId"].as_str().map(str::to_string);
+    Ok((user, deep_literature_url, node_id))
+}
+
+async fn try_refresh_tokens(
+    account_url: &str,
+    refresh_token: &str,
+) -> std::result::Result<(String, Option<String>, Option<String>), RemoteCallError> {
+    let client =
+        build_client(account_url).map_err(|e| RemoteCallError::Transient(e.to_string()))?;
+    let response = client
+        .post(format!("{account_url}/api/platform/local-client/refresh"))
+        .json(&json!({ "refreshToken": refresh_token }))
+        .send()
+        .await
+        .map_err(|e| RemoteCallError::Transient(format!("刷新本地令牌失败：{e}")))?;
+    if matches!(
+        response.status(),
+        reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN
+    ) {
+        return Err(RemoteCallError::Unauthorized(
+            "本地刷新令牌已失效，请重新登录".to_string(),
+        ));
+    }
+    if !response.status().is_success() {
+        return Err(RemoteCallError::Transient(format!(
+            "刷新本地令牌异常（HTTP {}）",
+            response.status().as_u16()
+        )));
+    }
+    let payload: Value = response
+        .json()
+        .await
+        .map_err(|e| RemoteCallError::Transient(format!("刷新令牌响应无效：{e}")))?;
+    let new_token = payload["token"]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| RemoteCallError::Transient("刷新令牌响应缺少 token".to_string()))?;
+    let new_refresh = payload["refreshToken"].as_str().map(str::to_string);
+    let expires_at = payload["expiresAt"].as_str().map(str::to_string);
+    Ok((new_token, new_refresh, expires_at))
 }
 
 pub async fn connect_with_token(
@@ -282,27 +608,115 @@ pub async fn connect_with_token(
     explicit_user: Option<GatewayUser>,
     explicit_deep_lit: Option<String>,
 ) -> Result<PlatformGatewayStatus> {
+    connect_with_details(
+        account_url,
+        token,
+        None,
+        None,
+        None,
+        explicit_user,
+        explicit_deep_lit,
+    )
+    .await
+}
+
+pub async fn connect_with_details(
+    account_url: &str,
+    token: &str,
+    refresh_token: Option<String>,
+    expires_at: Option<String>,
+    node_id: Option<String>,
+    explicit_user: Option<GatewayUser>,
+    explicit_deep_lit: Option<String>,
+) -> Result<PlatformGatewayStatus> {
     let origin = normalize_origin(account_url)?;
     let token = token.trim();
     if token.len() < 16 {
         return Err(anyhow!("平台客户端令牌无效"));
     }
-    let (user, deep_lit) = match explicit_user {
-        Some(u) => (u, explicit_deep_lit),
-        None => fetch_remote_session(&origin, token).await?,
+    let (user, deep_lit, remote_node_id) = match explicit_user {
+        Some(u) => (u, explicit_deep_lit, node_id),
+        None => fetch_remote_session(&origin, token)
+            .await
+            .map_err(crate::error::Error::from)?,
     };
-    let (gateway_enabled, model_config) = fetch_remote_model_config(&origin, token).await?;
+    let (gateway_enabled, model_config) = fetch_remote_model_config(&origin, token)
+        .await
+        .map_err(crate::error::Error::from)?;
     let state = PlatformGatewayState {
         account_url: origin,
         token: token.to_string(),
+        refresh_token,
+        expires_at,
+        node_id: remote_node_id,
         user,
         deep_literature_url: deep_lit,
         gateway_enabled,
         model_config,
         synced_at_ms: now_ms(),
+        offline: false,
+        last_error: None,
     };
     save_state(&state)?;
     Ok(status_from_state(Some(&state)))
+}
+
+async fn ensure_valid_session(state: &mut PlatformGatewayState) -> Result<()> {
+    let origin = normalize_origin(&state.account_url)?;
+    match fetch_remote_session(&origin, &state.token).await {
+        Ok((user, deep_lit, node_id)) => {
+            state.user = user;
+            state.deep_literature_url = deep_lit;
+            if node_id.is_some() {
+                state.node_id = node_id;
+            }
+            state.offline = false;
+            state.last_error = None;
+            Ok(())
+        }
+        Err(RemoteCallError::Unauthorized(err_msg)) => {
+            if let Some(rt) = state.refresh_token.clone() {
+                match try_refresh_tokens(&origin, &rt).await {
+                    Ok((new_token, new_rt, expires_at)) => {
+                        state.token = new_token;
+                        if new_rt.is_some() {
+                            state.refresh_token = new_rt;
+                        }
+                        if expires_at.is_some() {
+                            state.expires_at = expires_at;
+                        }
+                        if let Ok((user, deep_lit, node_id)) =
+                            fetch_remote_session(&origin, &state.token).await
+                        {
+                            state.user = user;
+                            state.deep_literature_url = deep_lit;
+                            if node_id.is_some() {
+                                state.node_id = node_id;
+                            }
+                            state.offline = false;
+                            state.last_error = None;
+                            return Ok(());
+                        }
+                    }
+                    Err(RemoteCallError::Transient(transient_msg)) => {
+                        state.offline = true;
+                        state.last_error = Some(transient_msg.clone());
+                        let _ = save_state(state);
+                        return Err(anyhow!("{transient_msg}"));
+                    }
+                    Err(RemoteCallError::Unauthorized(_)) => {}
+                }
+            }
+            let _ = remove_local_credentials();
+            Err(anyhow!("{err_msg}"))
+        }
+        Err(RemoteCallError::Transient(msg)) => {
+            state.offline = true;
+            state.last_error = Some(msg.clone());
+            let _ = save_state(state);
+            Err(anyhow!("{msg}"))
+        }
+    }
 }
 
 pub async fn refresh() -> Result<PlatformGatewayStatus> {
@@ -310,46 +724,178 @@ pub async fn refresh() -> Result<PlatformGatewayStatus> {
         return Ok(status_from_state(None));
     };
     let origin = normalize_origin(&state.account_url)?;
-    match fetch_remote_session(&origin, &state.token).await {
-        Ok((user, deep_lit)) => {
-            state.user = user;
-            state.deep_literature_url = deep_lit;
+    if let Err(err) = ensure_valid_session(&mut state).await {
+        // 离线/瞬时故障保留本地会话，返回 offline 状态供本地继续工作
+        if read_state()?.is_some() {
+            return Ok(status_from_state(Some(&state)));
         }
-        Err(err) => {
-            let _ = std::fs::remove_file(path());
-            return Err(err);
+        return Err(err);
+    }
+    match fetch_remote_model_config(&origin, &state.token).await {
+        Ok((gateway_enabled, model_config)) => {
+            state.gateway_enabled = gateway_enabled;
+            state.model_config = model_config;
+            state.synced_at_ms = now_ms();
+            state.offline = false;
+            state.last_error = None;
+            save_state(&state)?;
+        }
+        Err(RemoteCallError::Unauthorized(msg)) => {
+            let _ = remove_local_credentials();
+            return Err(anyhow!("{msg}"));
+        }
+        Err(RemoteCallError::Transient(msg)) => {
+            state.offline = true;
+            state.last_error = Some(msg);
+            save_state(&state)?;
         }
     }
-    let (gateway_enabled, model_config) = fetch_remote_model_config(&origin, &state.token).await?;
-    state.gateway_enabled = gateway_enabled;
-    state.model_config = model_config;
-    state.synced_at_ms = now_ms();
-    save_state(&state)?;
     Ok(status_from_state(Some(&state)))
 }
 
-pub async fn fetch_quota() -> Result<Value> {
-    let Some(state) = read_state()? else {
-        return Err(anyhow!("尚未连接云端账号与额度网关"));
+async fn send_authed_json(
+    method: reqwest::Method,
+    path_suffix: &str,
+    body: Option<Value>,
+) -> Result<Value> {
+    let Some(mut state) = read_state()? else {
+        return Err(anyhow!("尚未连接云端账号"));
     };
     let origin = normalize_origin(&state.account_url)?;
     let client = build_client(&origin)?;
-    let response = client
-        .get(format!("{origin}/api/platform/local-client/quota"))
-        .bearer_auth(&state.token)
-        .send()
+    let url = format!("{origin}{path_suffix}");
+
+    let exec = |token: &str| {
+        let mut req = client.request(method.clone(), &url).bearer_auth(token);
+        if let Some(payload) = &body {
+            req = req.json(payload);
+        }
+        req.send()
+    };
+
+    let mut response = exec(&state.token)
         .await
-        .map_err(|e| anyhow!("无法读取云端 Token 额度：{e}"))?;
+        .map_err(|e| anyhow!("无法连接云端服务：{e}"))?;
+
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+        if let Some(rt) = state.refresh_token.clone() {
+            if let Ok((new_token, new_rt, expires_at)) = try_refresh_tokens(&origin, &rt).await {
+                state.token = new_token;
+                if new_rt.is_some() {
+                    state.refresh_token = new_rt;
+                }
+                if expires_at.is_some() {
+                    state.expires_at = expires_at;
+                }
+                state.offline = false;
+                state.last_error = None;
+                let _ = save_state(&state);
+                response = exec(&state.token)
+                    .await
+                    .map_err(|e| anyhow!("无法连接云端服务：{e}"))?;
+            }
+        }
+    }
+
     if !response.status().is_success() {
-        return Err(anyhow!(
-            "读取云端 Token 额度失败（HTTP {}）",
-            response.status().as_u16()
-        ));
+        let status = response.status().as_u16();
+        let detail = response
+            .json::<Value>()
+            .await
+            .ok()
+            .and_then(|v| v["error"].as_str().map(str::to_string))
+            .unwrap_or_else(|| format!("HTTP {status}"));
+        return Err(anyhow!("云端服务返回错误（{detail}）"));
     }
     response
         .json()
         .await
-        .map_err(|e| anyhow!("Token 额度响应无效：{e}"))
+        .map_err(|e| anyhow!("云端响应 JSON 无效：{e}"))
+}
+
+pub async fn fetch_quota() -> Result<Value> {
+    send_authed_json(
+        reqwest::Method::GET,
+        "/api/platform/local-client/quota",
+        None,
+    )
+    .await
+}
+
+pub async fn send_node_heartbeat(payload: Value) -> Result<Option<String>> {
+    let Ok(Some(_)) = read_state() else {
+        return Ok(None);
+    };
+    let res = send_authed_json(
+        reqwest::Method::POST,
+        "/api/platform/local-client/nodes/heartbeat",
+        Some(payload),
+    )
+    .await?;
+    let node_id = res["nodeId"].as_str().map(str::to_string);
+    if let Some(id) = &node_id {
+        if let Ok(Some(mut st)) = read_state() {
+            let changed = st.node_id.as_deref() != Some(id.as_str()) || st.offline;
+            st.node_id = Some(id.clone());
+            st.offline = false;
+            st.last_error = None;
+            if changed {
+                let _ = save_state(&st);
+            }
+        }
+    }
+    Ok(node_id)
+}
+
+pub async fn fetch_history_index() -> Result<Value> {
+    send_authed_json(
+        reqwest::Method::GET,
+        "/api/platform/local-client/history",
+        None,
+    )
+    .await
+}
+
+pub async fn archive_history_item(payload: Value) -> Result<Value> {
+    send_authed_json(
+        reqwest::Method::POST,
+        "/api/platform/local-client/history",
+        Some(payload),
+    )
+    .await
+}
+
+pub async fn delete_history_item(id: &str) -> Result<Value> {
+    send_authed_json(
+        reqwest::Method::DELETE,
+        &format!(
+            "/api/platform/local-client/history/{}",
+            urlencoding::encode(id)
+        ),
+        None,
+    )
+    .await
+}
+
+pub async fn list_devices() -> Result<Value> {
+    send_authed_json(
+        reqwest::Method::GET,
+        "/api/platform/local-client/devices",
+        None,
+    )
+    .await
+}
+
+pub async fn revoke_device(id: &str) -> Result<Value> {
+    send_authed_json(
+        reqwest::Method::DELETE,
+        &format!(
+            "/api/platform/local-client/devices/{}",
+            urlencoding::encode(id)
+        ),
+        None,
+    )
+    .await
 }
 
 pub async fn disconnect() -> Result<()> {
@@ -364,14 +910,7 @@ pub async fn disconnect() -> Result<()> {
             }
         }
     }
-    let _lock = WRITE_LOCK
-        .lock()
-        .map_err(|_| anyhow!("平台网关配置锁不可用"))?;
-    match std::fs::remove_file(path()) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(anyhow!("无法移除本地平台凭据：{e}")),
-    }
+    remove_local_credentials()
 }
 
 pub fn start_authorize(
@@ -442,6 +981,9 @@ pub async fn complete_callback(code: &str, state: &str) -> Result<PlatformGatewa
             "code": code,
             "verifier": pending.verifier,
             "redirectUri": pending.redirect_uri,
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "appVersion": env!("CARGO_PKG_VERSION"),
         }))
         .send()
         .await
@@ -465,10 +1007,22 @@ pub async fn complete_callback(code: &str, state: &str) -> Result<PlatformGatewa
     let token = payload["token"]
         .as_str()
         .ok_or_else(|| anyhow!("换码响应缺少凭据"))?;
+    let refresh_token = payload["refreshToken"].as_str().map(str::to_string);
+    let expires_at = payload["expiresAt"].as_str().map(str::to_string);
+    let node_id = payload["nodeId"].as_str().map(str::to_string);
     let user: GatewayUser = serde_json::from_value(payload["user"].clone())
         .map_err(|e| anyhow!("换码响应缺少用户信息：{e}"))?;
     let deep_lit = payload["deepLiteratureUrl"].as_str().map(str::to_string);
-    connect_with_token(&pending.account_url, token, Some(user), deep_lit).await
+    connect_with_details(
+        &pending.account_url,
+        token,
+        refresh_token,
+        expires_at,
+        node_id,
+        Some(user),
+        deep_lit,
+    )
+    .await
 }
 
 fn rewrite_gateway_url(origin: &str, raw: Option<&str>) -> String {
@@ -653,10 +1207,22 @@ mod tests {
     }
 
     #[test]
+    fn pkce_random_is_43_char_base64url_with_full_sha256_entropy() {
+        let a = random_base64url_43();
+        let b = random_base64url_43();
+        assert_eq!(a.len(), 43);
+        assert_eq!(b.len(), 43);
+        assert_ne!(a, b);
+    }
+
+    #[test]
     fn merge_state_into_config_injects_gateway_base_url_and_token() {
         let state = PlatformGatewayState {
             account_url: "https://research.example.org".into(),
             token: "T".repeat(43),
+            refresh_token: None,
+            expires_at: None,
+            node_id: None,
             user: GatewayUser {
                 id: "u1".into(),
                 email: "alice@example.org".into(),
@@ -691,6 +1257,8 @@ mod tests {
                 }
             }),
             synced_at_ms: 1,
+            offline: false,
+            last_error: None,
         };
         let mut config = json!({
             "enabled_providers": ["openai"]
@@ -730,5 +1298,45 @@ mod tests {
         assert!(url.contains(
             "redirect_uri=http%3A%2F%2F127.0.0.1%3A4791%2Fapi%2Fplatform-gateway%2Fcallback"
         ));
+    }
+
+    #[tokio::test]
+    async fn refresh_preserves_state_when_cloud_is_unreachable() {
+        let temp = std::env::temp_dir().join(format!("orx-gw-offline-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&temp).unwrap();
+        if crate::test_support::run_isolated(
+            "local::platform_gateway::tests::refresh_preserves_state_when_cloud_is_unreachable",
+            &["ORX_DATA_DIR"],
+        ) {
+            return;
+        }
+        std::env::set_var("ORX_DATA_DIR", &temp);
+        let st = PlatformGatewayState {
+            account_url: "http://127.0.0.1:59999".into(),
+            token: "T".repeat(43),
+            refresh_token: Some("R".repeat(43)),
+            expires_at: None,
+            node_id: None,
+            user: GatewayUser {
+                id: "u-offline".into(),
+                email: "offline@example.org".into(),
+                name: "Offline".into(),
+                is_admin: false,
+            },
+            deep_literature_url: None,
+            gateway_enabled: true,
+            model_config: json!({}),
+            synced_at_ms: 1,
+            offline: false,
+            last_error: None,
+        };
+        save_state(&st).unwrap();
+        let refreshed = refresh().await.unwrap();
+        assert!(refreshed.connected);
+        assert!(refreshed.offline);
+        assert!(refreshed.last_error.is_some());
+        assert!(read_state().unwrap().is_some());
+        let _ = remove_local_credentials();
+        let _ = std::fs::remove_dir_all(&temp);
     }
 }

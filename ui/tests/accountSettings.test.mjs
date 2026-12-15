@@ -33,10 +33,12 @@ test("account settings open without reading a project or remembered location", (
   clicks[1]();
   clicks[2]();
   clicks[3]();
+  clicks[4]();
   assert.deepEqual(navigations, [
     { to: "/" },
     { to: "/settings/quota" },
     { to: "/settings/account" },
+    { to: "/settings/account", hash: "cloud-history" },
     { to: "/settings/$tab", params: { tab: "compute" } },
   ]);
 });

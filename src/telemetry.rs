@@ -173,6 +173,9 @@ pub(crate) struct Settings {
     /// Language the dashboard last reported it is displaying (e.g. `zh-CN`).
     #[serde(default)]
     pub dashboard_locale: Option<String>,
+    /// User-configured cloud account/platform origin for local desktop installs.
+    #[serde(default)]
+    pub account_url: Option<String>,
     #[serde(default)]
     harness_snapshot: Option<harness::InitialSnapshot>,
 }
@@ -221,6 +224,20 @@ pub(crate) fn persisted_cache_dir() -> Option<String> {
 /// this as `set_settings_data_dir`.
 pub(crate) fn set_persisted_data_dir(data_dir: Option<String>) -> std::io::Result<()> {
     mutate_settings(|s| s.data_dir = data_dir.filter(|v| !v.is_empty()))
+}
+
+pub(crate) fn persisted_account_url() -> Option<String> {
+    load_settings()
+        .and_then(|s| s.account_url)
+        .filter(|s| !s.trim().is_empty())
+}
+
+pub(crate) fn set_persisted_account_url(account_url: Option<String>) -> std::io::Result<()> {
+    mutate_settings(|s| {
+        s.account_url = account_url
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    })
 }
 
 /// The persisted default compute target, if any: `(backend, flavor)`. A flavor

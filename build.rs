@@ -39,6 +39,11 @@ fn main() {
 
 /// Sets `ORX_STORE_SCHEMA` to a deterministic digest of the sources that define or migrate
 /// the store's schema, so a build opening a store it already set up can skip setup.
+///
+/// Every store source that writes schema DDL must appear in `paths` below; an omitted file
+/// changes nothing in the digest, so a build that only touches it opens an existing store
+/// with the old schema and never runs its migration. The `store::tests`
+/// `schema_fingerprint_covers_every_store_ddl_source` test fails when one is missing.
 fn fingerprint_store_schema() {
     const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
     const FNV_PRIME: u64 = 0x0100_0000_01b3;
@@ -61,6 +66,7 @@ fn fingerprint_store_schema() {
         "src/store/mcp.rs",
         "src/store/skills.rs",
         "src/store/discover_history.rs",
+        "src/store/radar.rs",
         "src/store/steering.rs",
     ];
     for path in paths {

@@ -3273,3 +3273,63 @@ fn begin_waits_for_concurrent_writer_instead_of_failing_on_upgrade() {
     let _ = release_tx.send(());
     waiter.join().unwrap().unwrap();
 }
+
+/// A store source that writes schema DDL must be in `build.rs`'s fingerprint list. Otherwise
+/// changing only that file leaves `ORX_STORE_SCHEMA` untouched, and `Store::open` skips setup
+/// on an existing database, so the migration never runs.
+///
+/// Test modules keep their own in-memory DDL, so anything after a file's final `#[cfg(test)]`
+/// marker is ignored; store sources keep their tests at the end of the file.
+#[test]
+fn schema_fingerprint_covers_every_store_ddl_source() {
+    const DDL: [&str; 5] = [
+        "CREATE TABLE",
+        "ALTER TABLE",
+        "CREATE INDEX",
+        "CREATE TRIGGER",
+        "DROP TABLE",
+    ];
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let build_rs = include_str!("../../build.rs");
+    let mut dirs = vec![manifest.join("src/store")];
+    let mut missing = Vec::new();
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default();
+            if path.extension().and_then(|extension| extension.to_str()) != Some("rs")
+                || name == "tests.rs"
+                || name.ends_with("_tests.rs")
+            {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            let production = text
+                .rfind("#[cfg(test)]")
+                .map_or(text.as_str(), |tests_start| &text[..tests_start]);
+            if !DDL.iter().any(|marker| production.contains(marker)) {
+                continue;
+            }
+            let relative = path
+                .strip_prefix(manifest)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            if !build_rs.contains(&format!("\"{relative}\"")) {
+                missing.push(relative);
+            }
+        }
+    }
+    missing.sort();
+    assert!(
+        missing.is_empty(),
+        "store DDL sources missing from build.rs fingerprint_store_schema: {missing:?}"
+    );
+}

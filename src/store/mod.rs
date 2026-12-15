@@ -10,6 +10,7 @@
 
 pub(crate) mod discover_history;
 pub(crate) mod input_sets;
+pub(crate) mod local_jobs;
 pub(crate) mod material_reads;
 pub(crate) mod mcp;
 pub(crate) mod metric_evidence;
@@ -664,7 +665,32 @@ impl Store {
                 preferred_service_tier   TEXT,
                 preferred_permission_mode TEXT,
                 preferred_reasoning_level TEXT
-            );",
+            );
+            CREATE TABLE IF NOT EXISTS local_jobs (
+                id               TEXT PRIMARY KEY,
+                project_id       TEXT NOT NULL,
+                owner_user_id    TEXT,
+                kind             TEXT NOT NULL,
+                tool_name        TEXT NOT NULL,
+                arguments_json   TEXT NOT NULL,
+                status           TEXT NOT NULL,
+                phase            TEXT,
+                current_item     TEXT,
+                progress_percent REAL,
+                message          TEXT,
+                pid              INTEGER,
+                log_path         TEXT,
+                result_json      TEXT,
+                error_text       TEXT,
+                created_at       INTEGER NOT NULL,
+                started_at       INTEGER,
+                updated_at       INTEGER NOT NULL,
+                finished_at      INTEGER
+            );
+            CREATE INDEX IF NOT EXISTS idx_local_jobs_project
+                ON local_jobs(project_id, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_local_jobs_status
+                ON local_jobs(status, created_at DESC);",
         )?;
         schema.commit()?;
         // Keep this applied batch immutable; future columns require a new migration.
@@ -734,6 +760,11 @@ impl Store {
             &conn,
             "opencode-review-model-v1",
             &["ALTER TABLE ui_state ADD COLUMN opencode_review_model TEXT"],
+        )?;
+        schema::migrate_columns(
+            &conn,
+            "project-owner-v0.2.30-hybrid",
+            &["ALTER TABLE local_projects ADD COLUMN owner_user_id TEXT"],
         )?;
         schema::migrate_columns(
             &conn,

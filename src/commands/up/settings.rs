@@ -451,8 +451,7 @@ pub(super) async fn set_lit_sources_settings(Json(req): Json<SetLitSourcesReq>) 
 }
 
 pub(super) async fn local_runtime() -> Json<Value> {
-    let account_url =
-        std::env::var("ORX_ACCOUNT_URL").unwrap_or_else(|_| "http://localhost:5300".to_string());
+    let account_url = crate::local::platform_gateway::default_account_url();
     Json(json!({
         "kind": "local",
         "version": env!("CARGO_PKG_VERSION"),

@@ -16,6 +16,9 @@ import {
   onChatEvent,
   onHarnessAuth,
   onHarnessCatalog,
+  onLocalServiceEvent,
+  onMetabolomicsJobEvent,
+  onPlatformGatewayEvent,
   onUpdateStatus,
   useOrxEventStream,
 } from "../events";
@@ -126,7 +129,33 @@ export function QueryEvents() {
       markLiveUpdate(queryClient, getUpdateStatusQuery().queryKey);
       queryClient.setQueryData(getUpdateStatusQuery().queryKey, status);
     });
-    return () => { activityRefresh.cancel(); sidebarRefresh.cancel(); researchRefresh.cancel(); offActivity(); offMove(); offChat(); offAuth(); offCatalog(); offUpdate(); };
+    const offMetaJob = onMetabolomicsJobEvent((projectId) => {
+      if (!isCurrentScope(scope)) return;
+      invalidateFamilies(["metabolomicsJobs", "metabolomicsWorkspace"], scope, (q) => q.queryKey[3] === projectId);
+    });
+    const offLocalSvc = onLocalServiceEvent(() => {
+      void queryClient.invalidateQueries({ queryKey: ["local-service-manifest"] });
+    });
+    const offGateway = onPlatformGatewayEvent(() => {
+      void queryClient.invalidateQueries({ queryKey: ["platform-gateway"] });
+      void queryClient.invalidateQueries({ queryKey: ["local-service-manifest"] });
+      void queryClient.invalidateQueries({ queryKey: getHarnessesQuery().queryKey });
+      invalidateFamilies(["listProjects", "listProjectActivity"], scope);
+    });
+    return () => {
+      activityRefresh.cancel();
+      sidebarRefresh.cancel();
+      researchRefresh.cancel();
+      offActivity();
+      offMove();
+      offChat();
+      offAuth();
+      offCatalog();
+      offUpdate();
+      offMetaJob();
+      offLocalSvc();
+      offGateway();
+    };
   }, [scope[1]]);
   return null;
 }

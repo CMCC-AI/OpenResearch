@@ -124,6 +124,28 @@ export interface MetabolomicsToolSpec {
   inputSchema: Record<string, unknown>;
 }
 
+export interface MetabolomicsJobRecord {
+  id: string;
+  projectId: string;
+  ownerUserId?: string | null;
+  kind: string;
+  toolName: string;
+  argumentsJson: string;
+  status: "queued" | "running" | "completed" | "failed" | "cancelled" | "interrupted";
+  phase?: string | null;
+  currentItem?: string | null;
+  progressPercent?: number | null;
+  message?: string | null;
+  pid?: number | null;
+  logPath?: string | null;
+  resultJson?: string | null;
+  errorText?: string | null;
+  createdAt: number;
+  startedAt?: number | null;
+  updatedAt: number;
+  finishedAt?: number | null;
+}
+
 export type MetabolomicsArtifactPreview =
   | { kind: "table"; columns: string[]; rows: string[][]; truncated: boolean; hasMore: boolean; offset: number; limit: number }
   | { kind: "text"; text: string; truncated: boolean; format: "markdown" | "plain" }
@@ -166,6 +188,38 @@ export const runMetabolomicsTool = (projectId: string, tool: string, args: Recor
     tool,
     arguments: args,
   });
+
+export const listMetabolomicsJobs = (projectId: string, signal?: AbortSignal) =>
+  get<{ jobs: MetabolomicsJobRecord[] }>(
+    `/api/metabolomics/projects/${encodeURIComponent(projectId)}/jobs`,
+    signal,
+  ).then((r) => r.jobs);
+
+export const enqueueMetabolomicsJob = (
+  projectId: string,
+  tool: string,
+  args: Record<string, unknown>,
+  ignoreSpaceWarning = false,
+) =>
+  post<{ job: MetabolomicsJobRecord }>(
+    `/api/metabolomics/projects/${encodeURIComponent(projectId)}/jobs`,
+    { tool, arguments: args, ignoreSpaceWarning },
+  ).then((r) => r.job);
+
+export const cancelMetabolomicsJob = (projectId: string, jobId: string) =>
+  post<{ job: MetabolomicsJobRecord }>(
+    `/api/metabolomics/projects/${encodeURIComponent(projectId)}/jobs/${encodeURIComponent(jobId)}/cancel`,
+    {},
+  ).then((r) => r.job);
+
+export const archiveMetabolomicsSummary = (
+  projectId: string,
+  payload: { title?: string; note?: string } = {},
+) =>
+  post<{ item: import("../api").HistoryIndexEntry }>(
+    `/api/metabolomics/projects/${encodeURIComponent(projectId)}/archive-summary`,
+    payload,
+  ).then((r) => r.item);
 
 export const listMetabolomicsReviews = (projectId: string, signal?: AbortSignal) =>
   get<{ reviews: MetabolomicsReviewSummary[] }>(

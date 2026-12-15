@@ -206,10 +206,70 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
+    pub fn get_local_project_owner(&self, id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT owner_user_id FROM local_projects WHERE id = ?1",
+                [id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten()
+            .filter(|v| !v.trim().is_empty()))
+    }
+
+    pub fn set_local_project_owner(&self, id: &str, owner_user_id: Option<&str>) -> Result<()> {
+        self.conn.execute(
+            "UPDATE local_projects SET owner_user_id = ?2 WHERE id = ?1",
+            params![id, owner_user_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_local_project_owners(
+        &self,
+    ) -> Result<std::collections::HashMap<String, Option<String>>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, owner_user_id FROM local_projects")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?
+                    .filter(|v| !v.trim().is_empty()),
+            ))
+        })?;
+        let mut map = std::collections::HashMap::new();
+        for item in rows {
+            let (id, owner) = item?;
+            map.insert(id, owner);
+        }
+        Ok(map)
+    }
+
+    pub fn count_unowned_local_projects(&self) -> Result<usize> {
+        let count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM local_projects WHERE id != '__quick_chat__' AND (owner_user_id IS NULL OR owner_user_id = '')",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(count.max(0) as usize)
+    }
+
+    pub fn claim_unowned_local_projects(&self, owner_user_id: &str) -> Result<usize> {
+        let count = self.conn.execute(
+            "UPDATE local_projects SET owner_user_id = ?1 WHERE id != '__quick_chat__' AND (owner_user_id IS NULL OR owner_user_id = '')",
+            [owner_user_id],
+        )?;
+        Ok(count)
+    }
+
     /// Delete a project and everything hanging off it (chats, runs,
     /// experiments) in one transaction. GitHub repo and cache clone are kept.
     pub fn delete_local_project(&self, id: &str) -> Result<()> {
         let tx = self.begin()?;
+        tx.execute("DELETE FROM local_jobs WHERE project_id = ?1", params![id])?;
         tx.execute(
             "DELETE FROM overleaf_links WHERE project_id = ?1",
             params![id],

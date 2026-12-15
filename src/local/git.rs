@@ -371,6 +371,40 @@ fn path_from_git_bytes(path: &[u8]) -> Result<PathBuf> {
     })?))
 }
 
+fn is_scientific_raw_data_path(relative: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(relative);
+    let mut parts = text.split(['/', '\\']).peekable();
+    while let Some(part) = parts.next() {
+        let lower = part.to_ascii_lowercase();
+        let is_last = parts.peek().is_none();
+        if !is_last && lower.ends_with(".d") {
+            return true;
+        }
+        if is_last
+            && matches!(
+                Path::new(&lower).extension().and_then(|ext| ext.to_str()),
+                Some(
+                    "raw"
+                        | "wiff"
+                        | "wiff2"
+                        | "lcd"
+                        | "mzml"
+                        | "mzxml"
+                        | "abf"
+                        | "ibf"
+                        | "mdf"
+                        | "mgf"
+                        | "mdalign"
+                        | "msp"
+                )
+            )
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn initial_snapshot(path: &Path) -> Result<InitialSnapshot> {
     let operation = TemporaryDirectory::new("orx-initial-snapshot-scan")?;
     let git_dir = scan_git_dir(path, &operation)?;
@@ -410,7 +444,9 @@ fn initial_snapshot(path: &Path) -> Result<InitialSnapshot> {
         } else {
             continue;
         };
-        if metadata.is_file() && size >= INITIAL_SNAPSHOT_MAX_FILE_BYTES {
+        if metadata.is_file()
+            && (size >= INITIAL_SNAPSHOT_MAX_FILE_BYTES || is_scientific_raw_data_path(relative))
+        {
             excluded_paths.push(relative.to_vec());
         } else {
             included_paths.push(relative.to_vec());
@@ -2597,6 +2633,26 @@ mod tests {
         let snapshot = initial_snapshot(&root).unwrap();
 
         assert_eq!(snapshot.excluded_paths, vec![raw_name]);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn initial_snapshot_excludes_mass_spec_raw_files_and_agilent_d_folders() {
+        let root = std::env::temp_dir().join(format!("orx-ms-scan-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("S01.d/AcqData")).unwrap();
+        std::fs::write(root.join("S01.d/AcqData/MSProfile.bin"), b"binary").unwrap();
+        std::fs::write(root.join("S02.raw"), b"thermo").unwrap();
+        std::fs::write(root.join("S03.mzML"), b"<mzML/>").unwrap();
+        std::fs::write(root.join("notes.md"), b"# Notes").unwrap();
+
+        let snapshot = initial_snapshot(&root).unwrap();
+
+        assert_eq!(snapshot.included_paths, vec![b"notes.md".to_vec()]);
+        assert!(snapshot
+            .excluded_paths
+            .contains(&b"S01.d/AcqData/MSProfile.bin".to_vec()));
+        assert!(snapshot.excluded_paths.contains(&b"S02.raw".to_vec()));
+        assert!(snapshot.excluded_paths.contains(&b"S03.mzML".to_vec()));
         let _ = std::fs::remove_dir_all(root);
     }
 

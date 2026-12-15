@@ -471,7 +471,10 @@ export async function createPlatform(
     res.setHeader("access-control-allow-credentials", "true");
     res.setHeader("vary", "Origin");
     if (req.method === "OPTIONS") {
-      res.setHeader("access-control-allow-methods", "GET, POST, OPTIONS");
+      res.setHeader(
+        "access-control-allow-methods",
+        "GET, POST, DELETE, OPTIONS",
+      );
       res.setHeader("access-control-allow-headers", "content-type");
       res.writeHead(204);
       return res.end();
@@ -479,6 +482,7 @@ export async function createPlatform(
     const s = currentSession || (await session(req, res));
     await limit(`admin-users:${s.user_id}`, 180, 60);
     const path = new URL(req.url, config.origin).pathname;
+    if (await localClient.handleBrowserPortal(req, res, path, s)) return;
     if (await quotaRoutes(req, res, path, s, origin)) return;
     if (path === "/api/platform/password") {
       check(req.method === "POST", 405);
@@ -634,7 +638,7 @@ export async function createPlatform(
         const s = await session(req, res);
         await spaceOwner(s.user_id, workspace);
         if (
-          /^\/api\/platform\/(?:token-quota|password|admin\/(?:token-quotas(?:\/reconcile)?|users(?:\/[0-9a-f-]{36}\/(?:password|role|delete))?|opencode))$/.test(
+          /^\/api\/platform\/(?:token-quota|password|local-nodes|local-client\/devices(?:\/[^/]+)?|history-index(?:\/[^/]+)?|admin\/(?:token-quotas(?:\/reconcile)?|users(?:\/[0-9a-f-]{36}\/(?:password|role|delete))?|opencode))$/.test(
             path,
           )
         )
@@ -928,7 +932,7 @@ export async function createPlatform(
         return json(res, { code: 200, data: { ok: true } });
       }
       if (
-        /^\/api\/platform\/(?:token-quota|password|admin\/(?:token-quotas(?:\/reconcile)?|users(?:\/[0-9a-f-]{36}\/(?:password|role|delete))?|opencode))$/.test(
+        /^\/api\/platform\/(?:token-quota|password|local-nodes|local-client\/devices(?:\/[^/]+)?|history-index(?:\/[^/]+)?|admin\/(?:token-quotas(?:\/reconcile)?|users(?:\/[0-9a-f-]{36}\/(?:password|role|delete))?|opencode))$/.test(
           path,
         )
       ) {

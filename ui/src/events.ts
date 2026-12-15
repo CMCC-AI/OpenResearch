@@ -187,6 +187,39 @@ function emitAgentDraftDelta(ev: AgentDraftDeltaEvent) {
   agentDraftDeltaListeners.forEach((fn) => fn(ev));
 }
 
+const metabolomicsJobListeners = new Set<(projectId: string) => void>();
+export function onMetabolomicsJobEvent(fn: (projectId: string) => void): () => void {
+  metabolomicsJobListeners.add(fn);
+  return () => {
+    metabolomicsJobListeners.delete(fn);
+  };
+}
+function emitMetabolomicsJobEvent(projectId: string) {
+  metabolomicsJobListeners.forEach((fn) => fn(projectId));
+}
+
+const localServiceListeners = new Set<() => void>();
+export function onLocalServiceEvent(fn: () => void): () => void {
+  localServiceListeners.add(fn);
+  return () => {
+    localServiceListeners.delete(fn);
+  };
+}
+function emitLocalServiceEvent() {
+  localServiceListeners.forEach((fn) => fn());
+}
+
+const platformGatewayListeners = new Set<() => void>();
+export function onPlatformGatewayEvent(fn: () => void): () => void {
+  platformGatewayListeners.add(fn);
+  return () => {
+    platformGatewayListeners.delete(fn);
+  };
+}
+function emitPlatformGatewayEvent() {
+  platformGatewayListeners.forEach((fn) => fn());
+}
+
 // AI 排流程的阶段事件：和 AI 建专家共用同一套阶段名，发起页按 requestId
 // 推进自己的生成状态条；生成中的正文另走 workflowDraft.delta。
 export interface WorkflowDraftProgressEvent {
@@ -534,6 +567,16 @@ export function useOrxEventStream(handlers: OrxEventHandlers) {
       es.addEventListener("overleaf.pulled", (e) => {
         const d = parse<{ key: string; paths: string[] }>(e as MessageEvent);
         if (d?.key && Array.isArray(d.paths)) emitOverleaf({ type: "pulled", key: d.key, paths: d.paths });
+      });
+      es.addEventListener("metabolomics.job", (e) => {
+        const d = parse<{ projectId?: string }>(e as MessageEvent);
+        if (d?.projectId) emitMetabolomicsJobEvent(d.projectId);
+      });
+      es.addEventListener("local.service.scanned", () => {
+        emitLocalServiceEvent();
+      });
+      es.addEventListener("platform.gateway", () => {
+        emitPlatformGatewayEvent();
       });
     };
     connect();

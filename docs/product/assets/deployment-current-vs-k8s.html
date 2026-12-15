@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MobileSci 多用户部署：现在 vs K8s 托管</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #eef1f5; }
+  body {
+    font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, BlinkMacSystemFont, sans-serif;
+    overflow-x: hidden;
+  }
+  .page { width: 100%; padding: 20px; }
+  .canvas {
+    width: 100%;
+    background: #fff;
+    border: 1px solid #e3e8ef;
+    border-radius: 14px;
+    box-shadow: 0 8px 30px rgba(15, 23, 42, 0.06);
+    overflow: hidden;
+  }
+  .canvas img { display: block; width: 100%; height: auto; }
+  @media (max-width: 900px) {
+    .page { padding: 8px; }
+  }
+</style>
+</head>
+<body>
+  <div class="page">
+    <div class="canvas">
+      <img src="./deployment-current-vs-k8s.svg" alt="MobileSci 多用户部署：现在 vs K8s 托管架构图">
+    </div>
+  </div>
+</body>
+</html>

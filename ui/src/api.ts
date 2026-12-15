@@ -1235,6 +1235,137 @@ export interface PlatformGatewayStatus {
   gatewayEnabled: boolean;
   modelCount: number;
   syncedAtMs: number | null;
+  offline?: boolean;
+  lastError?: string | null;
+  nodeId?: string | null;
+  expiresAt?: string | null;
+  hasRefreshToken?: boolean;
+}
+
+export interface LocalSoftwareStatus {
+  id: string;
+  name: string;
+  ready: boolean;
+  path: string | null;
+  version: string | null;
+  source: "override" | "env" | "registry" | "scan" | "path" | "missing";
+  hint: string;
+  guiOnlyPath?: string | null;
+}
+
+export interface DiskVolumeInfo {
+  mountPoint: string;
+  totalBytes: number;
+  availableBytes: number;
+}
+
+export interface LocalHardwareInfo {
+  os: string;
+  arch: string;
+  hostname: string;
+  cpuCores: number;
+  totalMemoryBytes: number | null;
+  availableMemoryBytes: number | null;
+  volumes: DiskVolumeInfo[];
+}
+
+export interface AuthorizedRoot {
+  id: string;
+  path: string;
+  label: string;
+  ownerUserId?: string | null;
+  addedAt: number;
+}
+
+export interface DiscoveredDataset {
+  rootId: string;
+  path: string;
+  name: string;
+  rawCount: number;
+  mzmlCount: number;
+  msdialCount: number;
+  totalBytes: number;
+  volumeAvailableBytes: number | null;
+  spaceSufficient: boolean;
+  recommendedStart: string;
+}
+
+export interface LocalServiceManifest {
+  nodeId: string;
+  appVersion: string;
+  hostname: string;
+  os: string;
+  arch: string;
+  accountConnected: boolean;
+  accountUserId: string | null;
+  accountEmail: string | null;
+  accountUrl: string;
+  offline: boolean;
+  unownedProjectCount: number;
+  hardware: LocalHardwareInfo;
+  software: LocalSoftwareStatus[];
+  authorizedRoots: AuthorizedRoot[];
+  discoveredDatasets: DiscoveredDataset[];
+  scannedAtMs: number;
+}
+
+export interface LocalDeviceInfo {
+  id: string;
+  nodeId: string | null;
+  deviceName: string;
+  os: string | null;
+  arch: string | null;
+  appVersion: string | null;
+  online: boolean;
+  current: boolean;
+  lastUsedAt: string | null;
+  lastHeartbeatAt: string | null;
+  expiresAt: string;
+  createdAt: string;
+}
+
+export interface HistoryIndexEntry {
+  id: string;
+  sourceKind: "cloud" | "local";
+  nodeId: string | null;
+  nodeDeviceName?: string | null;
+  workspaceId: string | null;
+  externalRef: string;
+  title: string;
+  domain: string;
+  status: string;
+  summary: Record<string, unknown>;
+  hasReport: boolean;
+  reportMarkdown?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CloudLocalNode {
+  id: string;
+  deviceName: string;
+  os: string;
+  arch: string;
+  appVersion: string;
+  online: boolean;
+  lastHeartbeatAt: string;
+  capabilities: {
+    cpuCores?: number;
+    totalMemoryBytes?: number | null;
+    availableMemoryBytes?: number | null;
+    datasetCount?: number;
+    software?: { id: string; name: string; ready: boolean; source: string }[];
+  };
+  projectsSummary: { id: string; name: string; updatedAt: number }[];
+  activeJobs: {
+    id: string;
+    projectId: string;
+    toolName: string;
+    status: string;
+    phase: string;
+    currentItem: string;
+    updatedAt: number;
+  }[];
 }
 
 export const getPlatformGateway = (signal?: AbortSignal) =>
@@ -1256,7 +1387,88 @@ export const disconnectPlatformGateway = () =>
 export const authorizePlatformGateway = (req: {
   accountUrl?: string;
   deviceName?: string;
-} = {}) => post<{ authorizeUrl: string }>("/api/platform-gateway/authorize", req);
+  openInSystemBrowser?: boolean;
+} = {}) => post<{ authorizeUrl: string; openedInBrowser?: boolean }>("/api/platform-gateway/authorize", req);
+
+export const updatePlatformAccountUrl = (accountUrl: string | null) =>
+  writeResponse("/api/platform-gateway/account-url", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ accountUrl }),
+  }).then((r) => json<{ accountUrl: string }>(r));
+
+export const getPlatformGatewayHistory = (signal?: AbortSignal) =>
+  get<{ items: HistoryIndexEntry[] }>("/api/platform-gateway/history", signal).then((r) => r.items);
+
+export const deletePlatformGatewayHistory = (id: string) =>
+  writeResponse(`/api/platform-gateway/history/${encodeURIComponent(id)}`, { method: "DELETE" }).then((r) =>
+    json<{ ok: boolean }>(r),
+  );
+
+export const getPlatformGatewayDevices = (signal?: AbortSignal) =>
+  get<{ devices: LocalDeviceInfo[] }>("/api/platform-gateway/devices", signal).then((r) => r.devices);
+
+export const revokePlatformGatewayDevice = (id: string) =>
+  writeResponse(`/api/platform-gateway/devices/${encodeURIComponent(id)}`, { method: "DELETE" }).then((r) =>
+    json<{ ok: boolean }>(r),
+  );
+
+export const getLocalServiceManifest = (signal?: AbortSignal) =>
+  get<LocalServiceManifest>("/api/local-service/manifest", signal);
+
+export const rescanLocalService = () =>
+  post<LocalServiceManifest>("/api/local-service/scan", {});
+
+export const setLocalSoftwarePath = (id: string, path: string | null) =>
+  writeResponse(`/api/local-service/software/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ path }),
+  }).then((r) => json<{ software: LocalSoftwareStatus[] }>(r));
+
+export const addAuthorizedRoot = (path: string, label?: string) =>
+  post<{ roots: AuthorizedRoot[]; datasets: DiscoveredDataset[] }>("/api/local-service/roots", {
+    path,
+    label,
+  });
+
+export const removeAuthorizedRoot = (id: string) =>
+  writeResponse(`/api/local-service/roots/${encodeURIComponent(id)}`, { method: "DELETE" }).then((r) =>
+    json<{ roots: AuthorizedRoot[]; datasets: DiscoveredDataset[] }>(r),
+  );
+
+export const claimUnownedProjects = () =>
+  post<{ claimed: number }>("/api/local-service/projects/claim-unowned", {});
+
+export async function getCloudLocalNodes(
+  baseUrl: string,
+  signal?: AbortSignal,
+): Promise<CloudLocalNode[]> {
+  const url = baseUrl ? `${baseUrl.replace(/\/$/, "")}/api/platform/local-nodes` : "/api/platform/local-nodes";
+  const res = await fetch(url, { credentials: "include", cache: "no-store", signal });
+  if (!res.ok) throw new Error(`加载本地节点失败（HTTP ${res.status}）`);
+  const data = (await res.json()) as { nodes?: CloudLocalNode[] };
+  return data.nodes ?? [];
+}
+
+export async function getCloudHistoryIndex(
+  baseUrl: string,
+  signal?: AbortSignal,
+): Promise<HistoryIndexEntry[]> {
+  const url = baseUrl ? `${baseUrl.replace(/\/$/, "")}/api/platform/history-index` : "/api/platform/history-index";
+  const res = await fetch(url, { credentials: "include", cache: "no-store", signal });
+  if (!res.ok) throw new Error(`加载云端历史失败（HTTP ${res.status}）`);
+  const data = (await res.json()) as { items?: HistoryIndexEntry[] };
+  return data.items ?? [];
+}
+
+export async function deleteCloudHistoryIndex(baseUrl: string, id: string): Promise<void> {
+  const url = baseUrl
+    ? `${baseUrl.replace(/\/$/, "")}/api/platform/history-index/${encodeURIComponent(id)}`
+    : `/api/platform/history-index/${encodeURIComponent(id)}`;
+  const res = await fetch(url, { method: "DELETE", credentials: "include" });
+  if (!res.ok) throw new Error(`删除历史记录失败（HTTP ${res.status}）`);
+}
 
 export const getPlatformGatewayQuota = (signal?: AbortSignal) =>
   get<{
