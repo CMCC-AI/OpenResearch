@@ -14,6 +14,7 @@ import {
   type ReactNode,
 } from "react";
 import type { RuntimeInfo } from "../api";
+import { onPlatformGatewayEvent } from "../events";
 import { Spinner } from "../components/ui";
 import { isCloudWorkspace } from "./CloudWorkspace";
 import type { StoragePolicy } from "../storagePolicy";
@@ -53,6 +54,14 @@ export function AuthSessionProvider({
   const [deepLiteratureUrl, setDeepLiteratureUrl] = useState<string | null>(null);
   const [storage, setStorage] = useState<StoragePolicy | null>(null);
   const [privateResearch,setPrivateResearch]=useState(false);
+  const [gwSyncVersion, setGwSyncVersion] = useState(0);
+
+  useEffect(() => {
+    if (cloud) return;
+    return onPlatformGatewayEvent(() => {
+      setGwSyncVersion((v) => v + 1);
+    });
+  }, [cloud]);
 
   useEffect(() => {
     if (!accountUrl) {
@@ -130,7 +139,7 @@ export function AuthSessionProvider({
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [accountUrl, cloud]);
+  }, [accountUrl, cloud, gwSyncVersion]);
 
   const login = useCallback(() => {
     if (accountUrl) {
@@ -141,14 +150,34 @@ export function AuthSessionProvider({
         return;
       }
       if (isDesktopLocal && (location.hostname === "127.0.0.1" || location.hostname === "localhost")) {
+        const inNativeDesktop = Boolean((window as unknown as { __ORX_DESKTOP__?: boolean }).__ORX_DESKTOP__);
         void fetch(appHref("/api/platform-gateway/authorize"), {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ accountUrl }),
+          body: JSON.stringify({ accountUrl, openInSystemBrowser: inNativeDesktop }),
         })
           .then(async (res) => {
             if (res.ok) {
-              const data = (await res.json()) as { authorizeUrl?: string };
+              const data = (await res.json()) as { authorizeUrl?: string; openedInBrowser?: boolean };
+              if (data.openedInBrowser) {
+                const deadline = Date.now() + 180_000;
+                const poll = window.setInterval(() => {
+                  if (Date.now() > deadline) {
+                    window.clearInterval(poll);
+                    return;
+                  }
+                  void fetch(appHref("/api/platform-gateway"), { cache: "no-store" })
+                    .then((r) => (r.ok ? r.json() : null))
+                    .then((gw: { connected?: boolean } | null) => {
+                      if (gw?.connected) {
+                        window.clearInterval(poll);
+                        setGwSyncVersion((v) => v + 1);
+                      }
+                    })
+                    .catch(() => {});
+                }, 2000);
+                return;
+              }
               if (data.authorizeUrl) {
                 window.location.assign(data.authorizeUrl);
                 return;

@@ -32,12 +32,45 @@ pub(super) fn project_json_with_artifacts_dir(
     v
 }
 
+pub(super) fn project_owner_matches(owner: Option<&str>, active: Option<&str>) -> bool {
+    if hosted_mode_enabled() {
+        return true;
+    }
+    owner == active
+}
+
+pub(super) fn ensure_project_access(store: &Store, id: &str) -> std::result::Result<(), ApiError> {
+    if hosted_mode_enabled() || id == local::projects::QUICK_CHAT_PROJECT_ID {
+        return Ok(());
+    }
+    let owner = store.get_local_project_owner(id)?;
+    let active = local::platform_gateway::active_user_id();
+    if owner.as_deref() != active.as_deref() {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "当前账号无权访问其他账号的本地研究项目".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub(super) async fn list_projects() -> ApiResult {
     blocking_api(move || {
-        let projects = Store::open()?.list_local_projects()?;
+        let store = Store::open()?;
+        let active = local::platform_gateway::active_user_id();
+        let owners = if hosted_mode_enabled() {
+            HashMap::new()
+        } else {
+            store.list_local_project_owners()?
+        };
+        let projects = store.list_local_projects()?;
         let projects: Vec<Value> = projects
             .iter()
             .filter(|project| !project.is_quick_chat())
+            .filter(|project| {
+                let owner = owners.get(&project.id).and_then(|o| o.as_deref());
+                project_owner_matches(owner, active.as_deref())
+            })
             .map(project_json)
             .collect();
         Ok(Json(json!({ "projects": projects })))
@@ -49,6 +82,12 @@ pub(super) async fn list_project_activity(State(state): State<AppState>) -> ApiR
     let busy: HashSet<String> = state.chat.busy_sessions().await.into_iter().collect();
     tokio::task::spawn_blocking(move || -> Result<Json<Value>> {
         let store = Store::open()?;
+        let active_user = local::platform_gateway::active_user_id();
+        let owners = if hosted_mode_enabled() {
+            HashMap::new()
+        } else {
+            store.list_local_project_owners()?
+        };
         let mut active_agents = HashMap::<String, usize>::new();
         for (session_id, project_id) in store.list_chat_session_project_ids()? {
             // Side chats stay out of project agent counts.
@@ -64,6 +103,10 @@ pub(super) async fn list_project_activity(State(state): State<AppState>) -> ApiR
             .list_project_activity_summaries()?
             .into_iter()
             .filter(|summary| summary.project_id != local::projects::QUICK_CHAT_PROJECT_ID)
+            .filter(|summary| {
+                let owner = owners.get(&summary.project_id).and_then(|o| o.as_deref());
+                project_owner_matches(owner, active_user.as_deref())
+            })
             .map(|summary| {
                 let active_agents = active_agents.get(&summary.project_id).copied().unwrap_or(0);
                 json!({
@@ -240,6 +283,10 @@ pub(super) async fn create_project(
                 paper_pdf,
             },
         )?;
+        if !hosted_mode_enabled() {
+            let owner = local::platform_gateway::active_user_id();
+            store.set_local_project_owner(&project.id, owner.as_deref())?;
+        }
         Ok(project)
     })
     .await
@@ -288,7 +335,9 @@ pub(super) async fn get_project(
         .await;
     }
     blocking_api(move || {
-        let project = Store::open()?
+        let store = Store::open()?;
+        ensure_project_access(&store, &id)?;
+        let project = store
             .get_local_project(&id)?
             .ok_or_else(|| not_found("project"))?;
         Ok(Json(json!({ "project": project_json(&project) })))
@@ -577,6 +626,7 @@ pub(super) async fn enable_project_github(
         .ok_or_else(|| bad_request("project deletion is in progress"))?;
     reject_if_moving(&state)?;
     let store = Store::open()?;
+    ensure_project_access(&store, &id)?;
     let project = store
         .get_local_project(&id)?
         .ok_or_else(|| not_found("project"))?;
@@ -687,6 +737,7 @@ pub(super) async fn github_repo_access(Query(q): Query<RepoAccessQuery>) -> ApiR
 pub(super) async fn open_project(Path(id): Path<String>) -> ApiResult {
     blocking_api(move || {
         let store = Store::open()?;
+        ensure_project_access(&store, &id)?;
         store.touch_local_project(&id)?;
         let project = store
             .get_local_project(&id)?
@@ -779,6 +830,7 @@ pub(super) async fn delete_project(
         .ok_or_else(|| bad_request("project has an operation or deletion in progress"))?;
     reject_if_moving(&state)?;
     let store = Store::open()?;
+    ensure_project_access(&store, &id)?;
     let project = store
         .get_local_project(&id)?
         .ok_or_else(|| not_found("project"))?;

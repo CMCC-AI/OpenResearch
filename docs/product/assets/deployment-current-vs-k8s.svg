@@ -1,0 +1,236 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="1220" viewBox="0 0 1800 1220" role="img" aria-label="MobileSci 多用户部署：现在 vs K8s 托管">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#94a3b8"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#3b82f6"/>
+    </marker>
+    <filter id="soft" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0f172a" flood-opacity="0.06"/>
+    </filter>
+    <style>
+      .box { fill:#ffffff; stroke:#d8e0ea; stroke-width:1.2; }
+      .box-service { fill:#ffffff; stroke:#d8e0ea; stroke-width:1.2; }
+      .box-platform { fill:#eff6ff; stroke:#bfdbfe; stroke-width:1.2; }
+      .box-exec { fill:#ecfdf5; stroke:#a7f3d0; stroke-width:1.2; }
+      .box-data { fill:#fff7ed; stroke:#fed7aa; stroke-width:1.2; }
+      .box-external { fill:#f8fafc; stroke:#cbd5e1; stroke-width:1.2; stroke-dasharray:5 4; }
+      .t { font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",-apple-system,BlinkMacSystemFont,sans-serif; font-size:15px; font-weight:600; fill:#0f172a; }
+      .t-sm { font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",-apple-system,BlinkMacSystemFont,sans-serif; font-size:13.5px; font-weight:600; fill:#0f172a; }
+      .s { font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",-apple-system,BlinkMacSystemFont,sans-serif; font-size:11.5px; font-weight:400; fill:#64748b; }
+      .note-t { font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",-apple-system,BlinkMacSystemFont,sans-serif; font-size:13px; font-weight:600; fill:#334155; }
+      .note-s { font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",-apple-system,BlinkMacSystemFont,sans-serif; font-size:11.5px; font-weight:400; fill:#64748b; }
+      .panel-title { font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",-apple-system,BlinkMacSystemFont,sans-serif; font-size:19px; font-weight:700; fill:#0f172a; }
+      .panel-sub { font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",-apple-system,BlinkMacSystemFont,sans-serif; font-size:12px; font-weight:400; fill:#64748b; }
+      .badge { font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",-apple-system,BlinkMacSystemFont,sans-serif; font-size:12px; font-weight:600; }
+      .line { fill:none; stroke:#94a3b8; stroke-width:1.5; }
+      .line-blue { fill:none; stroke:#3b82f6; stroke-width:1.6; }
+      .dash { fill:none; stroke:#94a3b8; stroke-width:1.4; stroke-dasharray:5 4; }
+      .dash-blue { fill:none; stroke:#60a5fa; stroke-width:1.4; stroke-dasharray:5 4; }
+      .arrow-label { font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",-apple-system,BlinkMacSystemFont,sans-serif; font-size:10.5px; font-weight:500; fill:#64748b; }
+    </style>
+  </defs>
+
+  <rect width="1800" height="1220" fill="#f5f7fa"/>
+
+  <!-- 标题 -->
+  <text x="900" y="48" text-anchor="middle" class="panel-title" font-size="28">MobileSci 多用户部署：现在 vs K8s 托管</text>
+  <text x="900" y="78" text-anchor="middle" class="panel-sub" font-size="14">控制面集中 · 执行面按用户隔离 · 执行器出站隧道</text>
+
+  <!-- ================= 左侧：现在 ================= -->
+  <rect x="30" y="104" width="860" height="996" rx="18" fill="#ffffff" stroke="#e3e8ef" stroke-width="1.2"/>
+  <rect x="60" y="126" width="78" height="28" rx="14" fill="#eef2f7" stroke="#cbd5e1"/>
+  <text x="99" y="145" text-anchor="middle" class="badge" fill="#475569">现在</text>
+  <text x="60" y="188" class="panel-title">两台云主机 + Docker Compose</text>
+  <text x="60" y="212" class="panel-sub">自己盖公寓，自己拿总钥匙开房间</text>
+
+  <!-- 用户 -->
+  <rect x="370" y="236" width="160" height="48" rx="24" fill="#eef2f7" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="450" y="265" text-anchor="middle" class="t">公网用户</text>
+  <path d="M450,284 L450,312" class="line" marker-end="url(#arrow)"/>
+
+  <!-- Nginx -->
+  <rect x="330" y="312" width="240" height="54" rx="10" class="box" filter="url(#soft)"/>
+  <text x="450" y="336" text-anchor="middle" class="t">Nginx 网关 :20281</text>
+  <text x="450" y="354" text-anchor="middle" class="s">唯一公网入口</text>
+
+  <!-- 分流 -->
+  <path d="M450,366 L450,390 L180,390 L180,414" class="line" marker-end="url(#arrow)"/>
+  <path d="M450,390 L430,390 L430,414" class="line" marker-end="url(#arrow)"/>
+  <path d="M450,390 L680,390 L680,414" class="line" marker-end="url(#arrow)"/>
+
+  <!-- 三个服务 -->
+  <rect x="60" y="414" width="240" height="66" rx="10" class="box-service" filter="url(#soft)"/>
+  <text x="180" y="439" text-anchor="middle" class="t">账号平台 :5300</text>
+  <text x="180" y="459" text-anchor="middle" class="s">会话 · 空间 · 额度</text>
+
+  <rect x="310" y="414" width="240" height="66" rx="10" class="box-service" filter="url(#soft)"/>
+  <text x="430" y="439" text-anchor="middle" class="t">orx 研究后端 :4791</text>
+  <text x="430" y="459" text-anchor="middle" class="s">REST · SSE · 终端</text>
+
+  <rect x="560" y="414" width="240" height="66" rx="10" class="box-service" filter="url(#soft)"/>
+  <text x="680" y="439" text-anchor="middle" class="t">文献 Web :3005</text>
+  <text x="680" y="459" text-anchor="middle" class="s">Deep Literature</text>
+
+  <!-- 平台 -> PG -->
+  <path d="M180,480 L180,508" class="line" marker-end="url(#arrow)"/>
+  <rect x="90" y="508" width="180" height="58" rx="10" class="box-data" filter="url(#soft)"/>
+  <text x="180" y="531" text-anchor="middle" class="t-sm">PostgreSQL 17</text>
+  <text x="180" y="551" text-anchor="middle" class="s">账号 / 空间 / 额度</text>
+
+  <!-- provisioner -->
+  <rect x="310" y="508" width="240" height="58" rx="10" class="box-platform" filter="url(#soft)"/>
+  <text x="430" y="531" text-anchor="middle" class="t-sm">provisioner</text>
+  <text x="430" y="551" text-anchor="middle" class="s">持有 Docker socket</text>
+
+  <!-- provisioner -> 执行器 -->
+  <path d="M430,566 L430,596" class="line" marker-end="url(#arrow)"/>
+  <path d="M430,596 L170,596 L170,624" class="line" marker-end="url(#arrow)"/>
+  <path d="M430,596 L430,624" class="line" marker-end="url(#arrow)"/>
+  <path d="M430,596 L690,596 L690,624" class="line" marker-end="url(#arrow)"/>
+
+  <!-- 执行器 -->
+  <rect x="60" y="624" width="220" height="104" rx="10" class="box-exec" filter="url(#soft)"/>
+  <text x="170" y="648" text-anchor="middle" class="t-sm">执行器容器 1</text>
+  <text x="170" y="670" text-anchor="middle" class="s">orx up + runner</text>
+  <text x="170" y="690" text-anchor="middle" class="s">HOME 卷：用户数据</text>
+
+  <rect x="320" y="624" width="220" height="104" rx="10" class="box-exec" filter="url(#soft)"/>
+  <text x="430" y="648" text-anchor="middle" class="t-sm">执行器容器 2</text>
+  <text x="430" y="670" text-anchor="middle" class="s">orx up + runner</text>
+  <text x="430" y="690" text-anchor="middle" class="s">HOME 卷：用户数据</text>
+
+  <rect x="580" y="624" width="220" height="104" rx="10" class="box-exec" filter="url(#soft)"/>
+  <text x="690" y="648" text-anchor="middle" class="t-sm">执行器容器 N</text>
+  <text x="690" y="670" text-anchor="middle" class="s">orx up + runner</text>
+  <text x="690" y="690" text-anchor="middle" class="s">HOME 卷：用户数据</text>
+
+  <!-- runner 出站隧道（虚线） -->
+  <path d="M60,676 L44,676 L44,447 L60,447" class="dash" marker-end="url(#arrow)"/>
+  <text x="52" y="560" class="arrow-label" transform="rotate(-90 52 560)" text-anchor="middle">runner 出站隧道</text>
+
+  <!-- 外部模型 -->
+  <path d="M690,728 L690,790" class="line" marker-end="url(#arrow)"/>
+  <rect x="560" y="790" width="240" height="86" rx="10" class="box-external" filter="url(#soft)"/>
+  <text x="680" y="820" text-anchor="middle" class="t-sm">模型供应商 / 学术 API</text>
+  <text x="680" y="842" text-anchor="middle" class="s">执行器直接出网</text>
+  <text x="680" y="860" text-anchor="middle" class="s">密钥在配置目录中</text>
+
+  <!-- 左侧特点 -->
+  <rect x="60" y="790" width="460" height="120" rx="12" fill="#f8fafc" stroke="#e3e8ef"/>
+  <text x="82" y="818" class="note-t">现在的特点</text>
+  <text x="82" y="844" class="note-s">• 服务固定跑在 1–2 台云主机</text>
+  <text x="82" y="866" class="note-s">• provisioner 直接操作 Docker 开容器</text>
+  <text x="82" y="888" class="note-s">• 扩容 = 加机器；故障 = 手工处理</text>
+
+  <!-- 左侧 footer -->
+  <rect x="60" y="950" width="800" height="72" rx="12" fill="#eef2f7"/>
+  <text x="82" y="980" class="note-t">一句话</text>
+  <text x="82" y="1003" class="note-s">自己盖公寓、自己拿总钥匙开房间：简单直接，但扩容和故障都靠人。</text>
+
+  <!-- ================= 右侧：K8s ================= -->
+  <rect x="910" y="104" width="860" height="996" rx="18" fill="#ffffff" stroke="#e3e8ef" stroke-width="1.2"/>
+  <rect x="940" y="126" width="110" height="28" rx="14" fill="#eff6ff" stroke="#bfdbfe"/>
+  <text x="995" y="145" text-anchor="middle" class="badge" fill="#2563eb">K8s 托管</text>
+  <text x="940" y="188" class="panel-title">资源池 + 每用户 Pod</text>
+  <text x="940" y="212" class="panel-sub">向平台下工单，平台安排房间和储物柜</text>
+
+  <!-- 用户 -->
+  <rect x="1250" y="236" width="180" height="48" rx="24" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1.2"/>
+  <text x="1340" y="265" text-anchor="middle" class="t">公网用户</text>
+  <path d="M1340,284 L1340,312" class="line-blue" marker-end="url(#arrow-blue)"/>
+
+  <!-- Ingress -->
+  <rect x="1180" y="312" width="320" height="56" rx="10" class="box-platform" filter="url(#soft)"/>
+  <text x="1340" y="336" text-anchor="middle" class="t">Ingress / 负载均衡</text>
+  <text x="1340" y="355" text-anchor="middle" class="s">TLS · WAF · SSE/WS 长连接</text>
+
+  <!-- Ingress -> platform -->
+  <path d="M1340,368 L1340,396" class="line-blue" marker-end="url(#arrow-blue)"/>
+
+  <!-- platform -->
+  <rect x="970" y="396" width="720" height="76" rx="10" class="box-platform" filter="url(#soft)"/>
+  <text x="1330" y="424" text-anchor="middle" class="t">platform Deployment · 2 副本</text>
+  <text x="1330" y="446" text-anchor="middle" class="s">账号 · 空间 · 额度 · SSO · 管理员 · 案例</text>
+
+  <!-- platform -> PG / 模型网关 -->
+  <path d="M1150,472 L1150,504" class="line" marker-end="url(#arrow)"/>
+  <path d="M1520,472 L1520,504" class="line" marker-end="url(#arrow)"/>
+
+  <rect x="970" y="504" width="340" height="66" rx="10" class="box-data" filter="url(#soft)"/>
+  <text x="1140" y="529" text-anchor="middle" class="t-sm">托管 PostgreSQL</text>
+  <text x="1140" y="550" text-anchor="middle" class="s">PITR · 自动备份</text>
+
+  <rect x="1350" y="504" width="340" height="66" rx="10" class="box-external" filter="url(#soft)"/>
+  <text x="1520" y="529" text-anchor="middle" class="t-sm">公司统一模型网关</text>
+  <text x="1520" y="550" text-anchor="middle" class="s">OpenAI 兼容 · 按用户额度</text>
+
+  <!-- PG -> controller 虚线 -->
+  <path d="M1140,570 L1140,604" class="dash" marker-end="url(#arrow)"/>
+  <text x="1152" y="590" class="arrow-label">状态 / 租约</text>
+
+  <!-- controller / k8s -->
+  <rect x="970" y="604" width="340" height="78" rx="10" class="box-platform" filter="url(#soft)"/>
+  <text x="1140" y="631" text-anchor="middle" class="t-sm">Runtime Controller</text>
+  <text x="1140" y="653" text-anchor="middle" class="s">原 provisioner · 改调 K8s API</text>
+
+  <rect x="1350" y="604" width="340" height="78" rx="10" class="box-platform" filter="url(#soft)"/>
+  <text x="1520" y="631" text-anchor="middle" class="t-sm">K8s 资源池</text>
+  <text x="1520" y="653" text-anchor="middle" class="s">自动调度 · 自愈 · 弹性</text>
+
+  <path d="M1310,643 L1350,643" class="line-blue" marker-end="url(#arrow-blue)"/>
+
+  <!-- K8s -> pods -->
+  <path d="M1520,682 L1520,704" class="line-blue" marker-end="url(#arrow-blue)"/>
+  <path d="M1520,704 L1085,704 L1085,722" class="line-blue" marker-end="url(#arrow-blue)"/>
+  <path d="M1520,704 L1340,704 L1340,722" class="line-blue" marker-end="url(#arrow-blue)"/>
+  <path d="M1520,704 L1595,704 L1595,722" class="line-blue" marker-end="url(#arrow-blue)"/>
+
+  <!-- Pods -->
+  <rect x="970" y="722" width="230" height="126" rx="10" class="box-exec" filter="url(#soft)"/>
+  <text x="1085" y="748" text-anchor="middle" class="t-sm">执行器 Pod 1</text>
+  <text x="1085" y="770" text-anchor="middle" class="s">orx up + runner</text>
+  <text x="1085" y="792" text-anchor="middle" class="s">PVC：用户数据</text>
+  <text x="1085" y="814" text-anchor="middle" class="s">NetworkPolicy 门禁</text>
+
+  <rect x="1225" y="722" width="230" height="126" rx="10" class="box-exec" filter="url(#soft)"/>
+  <text x="1340" y="748" text-anchor="middle" class="t-sm">执行器 Pod 2</text>
+  <text x="1340" y="770" text-anchor="middle" class="s">orx up + runner</text>
+  <text x="1340" y="792" text-anchor="middle" class="s">PVC：用户数据</text>
+  <text x="1340" y="814" text-anchor="middle" class="s">NetworkPolicy 门禁</text>
+
+  <rect x="1480" y="722" width="230" height="126" rx="10" class="box-exec" filter="url(#soft)"/>
+  <text x="1595" y="748" text-anchor="middle" class="t-sm">执行器 Pod N</text>
+  <text x="1595" y="770" text-anchor="middle" class="s">orx up + runner</text>
+  <text x="1595" y="792" text-anchor="middle" class="s">PVC：用户数据</text>
+  <text x="1595" y="814" text-anchor="middle" class="s">NetworkPolicy 门禁</text>
+
+  <!-- runner 出站隧道（虚线） -->
+  <path d="M970,776 L948,776 L948,428 L970,428" class="dash-blue" marker-end="url(#arrow-blue)"/>
+  <text x="938" y="600" class="arrow-label" transform="rotate(-90 938 600)" text-anchor="middle">runner 出站 WS</text>
+
+  <!-- 配套服务 -->
+  <rect x="970" y="888" width="230" height="70" rx="10" class="box" filter="url(#soft)"/>
+  <text x="1085" y="915" text-anchor="middle" class="t-sm">对象存储</text>
+  <text x="1085" y="937" text-anchor="middle" class="s">备份 · 案例</text>
+
+  <rect x="1225" y="888" width="230" height="70" rx="10" class="box" filter="url(#soft)"/>
+  <text x="1340" y="915" text-anchor="middle" class="t-sm">镜像仓库</text>
+  <text x="1340" y="937" text-anchor="middle" class="s">固定 digest · 扫描</text>
+
+  <rect x="1480" y="888" width="230" height="70" rx="10" class="box" filter="url(#soft)"/>
+  <text x="1595" y="915" text-anchor="middle" class="t-sm">日志 / 监控</text>
+  <text x="1595" y="937" text-anchor="middle" class="s">指标 · 告警</text>
+
+  <!-- 右侧 footer -->
+  <rect x="970" y="990" width="720" height="72" rx="12" fill="#eff6ff"/>
+  <text x="992" y="1020" class="note-t" fill="#1d4ed8">一句话</text>
+  <text x="992" y="1043" class="note-s">注册不占计算；活跃才开 Pod；闲置 120 秒停 Pod，PVC 保留。</text>
+
+  <!-- 图例 -->
+  <line x1="640" y1="1158" x2="690" y2="1158" class="line" marker-end="url(#arrow)"/>
+  <text x="700" y="1162" class="arrow-label" font-size="12">请求 / 数据流</text>
+  <line x1="860" y1="1158" x2="910" y2="1158" class="dash" marker-end="url(#arrow)"/>
+  <text x="920" y="1162" class="arrow-label" font-size="12">出站隧道 / 控制</text>
+</svg>

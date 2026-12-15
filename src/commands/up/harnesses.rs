@@ -769,6 +769,9 @@ impl Drop for FillGuard {
     }
 }
 
+static SYSTEM_BROWSER_AUTH: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ConnectPlatformGatewayReq {
@@ -787,6 +790,15 @@ pub(super) struct AuthorizePlatformGatewayReq {
     account_url: Option<String>,
     #[serde(default)]
     device_name: Option<String>,
+    #[serde(default)]
+    open_in_system_browser: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct UpdateAccountUrlReq {
+    #[serde(default)]
+    account_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -799,7 +811,33 @@ pub(super) struct CallbackPlatformGatewayQuery {
     error: Option<String>,
 }
 
-fn require_loopback_origin(headers: &HeaderMap) -> std::result::Result<(), ApiError> {
+fn is_loopback_host_header(headers: &HeaderMap) -> bool {
+    let Some(host) = headers
+        .get(axum::http::header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return false;
+    };
+    let hostname = if let Some(rest) = host.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        host.split(':').next().unwrap_or("")
+    };
+    hostname.eq_ignore_ascii_case("localhost")
+        || hostname
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
+pub(super) fn require_loopback_origin(headers: &HeaderMap) -> std::result::Result<(), ApiError> {
+    if !is_loopback_host_header(headers) {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "仅允许从本机回环地址访问".into(),
+        ));
+    }
     let site = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok());
     let trusted = match site {
         Some("same-origin") => true,
@@ -809,13 +847,40 @@ fn require_loopback_origin(headers: &HeaderMap) -> std::result::Result<(), ApiEr
     if !trusted {
         return Err(ApiError(
             StatusCode::FORBIDDEN,
-            "请在本地工作台确认该账号网关操作".into(),
+            "请在本地工作台确认该操作".into(),
         ));
     }
     Ok(())
 }
 
-pub(super) async fn platform_gateway_status() -> ApiResult {
+pub(super) fn require_loopback_get_origin(
+    headers: &HeaderMap,
+) -> std::result::Result<(), ApiError> {
+    if !is_loopback_host_header(headers) {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "仅允许从本机回环地址访问".into(),
+        ));
+    }
+    if let Some(site) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
+        if site != "same-origin" {
+            return Err(ApiError(
+                StatusCode::FORBIDDEN,
+                "跨站请求已被本地工作台拒绝".into(),
+            ));
+        }
+    }
+    if headers.contains_key(axum::http::header::ORIGIN) && !same_origin(headers) {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "跨来源请求已被本地工作台拒绝".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) async fn platform_gateway_status(headers: HeaderMap) -> ApiResult {
+    require_loopback_get_origin(&headers)?;
     blocking_api(move || Ok(Json(json!(local::platform_gateway::status()?)))).await
 }
 
@@ -834,6 +899,9 @@ pub(super) async fn connect_platform_gateway(
     .await
     .map_err(|e| bad_request(e.to_string()))?;
     *state.harnesses.lock().await = None;
+    state
+        .chat
+        .emit_event("platform.gateway", json!({ "status": "connected" }));
     Ok(Json(json!(status)))
 }
 
@@ -846,6 +914,9 @@ pub(super) async fn refresh_platform_gateway(
         .await
         .map_err(|e| bad_request(e.to_string()))?;
     *state.harnesses.lock().await = None;
+    state
+        .chat
+        .emit_event("platform.gateway", json!({ "status": "refreshed" }));
     Ok(Json(json!(status)))
 }
 
@@ -858,14 +929,81 @@ pub(super) async fn disconnect_platform_gateway(
         .await
         .map_err(|e| bad_request(e.to_string()))?;
     *state.harnesses.lock().await = None;
+    state
+        .chat
+        .emit_event("platform.gateway", json!({ "status": "disconnected" }));
     Ok(Json(json!({ "ok": true })))
 }
 
-pub(super) async fn quota_platform_gateway() -> ApiResult {
+pub(super) async fn quota_platform_gateway(headers: HeaderMap) -> ApiResult {
+    require_loopback_get_origin(&headers)?;
     let quota = local::platform_gateway::fetch_quota()
         .await
         .map_err(|e| bad_request(e.to_string()))?;
     Ok(Json(quota))
+}
+
+pub(super) async fn update_platform_account_url(
+    headers: HeaderMap,
+    Json(req): Json<UpdateAccountUrlReq>,
+) -> ApiResult {
+    require_loopback_origin(&headers)?;
+    let raw = req.account_url;
+    let saved = blocking_api(move || {
+        let updated = local::platform_gateway::save_account_url(raw.as_deref())?;
+        Ok(Json(json!({ "accountUrl": updated })))
+    })
+    .await?;
+    Ok(saved)
+}
+
+pub(super) async fn platform_gateway_history(headers: HeaderMap) -> ApiResult {
+    require_loopback_get_origin(&headers)?;
+    let data = local::platform_gateway::fetch_history_index()
+        .await
+        .map_err(|e| bad_request(e.to_string()))?;
+    Ok(Json(data))
+}
+
+pub(super) async fn create_platform_gateway_history(
+    headers: HeaderMap,
+    Json(payload): Json<Value>,
+) -> ApiResult {
+    require_loopback_origin(&headers)?;
+    let data = local::platform_gateway::archive_history_item(payload)
+        .await
+        .map_err(|e| bad_request(e.to_string()))?;
+    Ok(Json(data))
+}
+
+pub(super) async fn delete_platform_gateway_history(
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult {
+    require_loopback_origin(&headers)?;
+    let data = local::platform_gateway::delete_history_item(&id)
+        .await
+        .map_err(|e| bad_request(e.to_string()))?;
+    Ok(Json(data))
+}
+
+pub(super) async fn platform_gateway_devices(headers: HeaderMap) -> ApiResult {
+    require_loopback_get_origin(&headers)?;
+    let data = local::platform_gateway::list_devices()
+        .await
+        .map_err(|e| bad_request(e.to_string()))?;
+    Ok(Json(data))
+}
+
+pub(super) async fn revoke_platform_gateway_device(
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult {
+    require_loopback_origin(&headers)?;
+    let data = local::platform_gateway::revoke_device(&id)
+        .await
+        .map_err(|e| bad_request(e.to_string()))?;
+    Ok(Json(data))
 }
 
 pub(super) async fn authorize_platform_gateway(
@@ -879,8 +1017,7 @@ pub(super) async fn authorize_platform_gateway(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
-        .or_else(|| std::env::var("ORX_ACCOUNT_URL").ok())
-        .unwrap_or_else(|| "http://localhost:5300".to_string());
+        .unwrap_or_else(local::platform_gateway::default_account_url);
     let host = headers
         .get(axum::http::header::HOST)
         .and_then(|v| v.to_str().ok())
@@ -892,7 +1029,17 @@ pub(super) async fn authorize_platform_gateway(
     let authorize_url =
         local::platform_gateway::start_authorize(&account_url, &callback_origin, &device_name)
             .map_err(|e| bad_request(e.to_string()))?;
-    Ok(Json(json!({ "authorizeUrl": authorize_url })))
+    SYSTEM_BROWSER_AUTH.store(
+        req.open_in_system_browser,
+        std::sync::atomic::Ordering::SeqCst,
+    );
+    if req.open_in_system_browser {
+        crate::browser::open_browser(&authorize_url);
+    }
+    Ok(Json(json!({
+        "authorizeUrl": authorize_url,
+        "openedInBrowser": req.open_in_system_browser,
+    })))
 }
 
 pub(super) async fn callback_platform_gateway(
@@ -900,6 +1047,7 @@ pub(super) async fn callback_platform_gateway(
     Query(q): Query<CallbackPlatformGatewayQuery>,
 ) -> axum::response::Response {
     use axum::response::{Html, IntoResponse, Redirect};
+    let via_system_browser = SYSTEM_BROWSER_AUTH.swap(false, std::sync::atomic::Ordering::SeqCst);
     if let Some(err) = q.error.filter(|s| !s.trim().is_empty()) {
         let escaped = html_escape(&err);
         return (
@@ -918,9 +1066,26 @@ pub(super) async fn callback_platform_gateway(
             .into_response();
     };
     match local::platform_gateway::complete_callback(&code, &state_param).await {
-        Ok(_) => {
+        Ok(status) => {
             *state.harnesses.lock().await = None;
-            Redirect::to("/projects").into_response()
+            state
+                .chat
+                .emit_event("platform.gateway", json!({ "status": "connected" }));
+            if via_system_browser {
+                let email = html_escape(
+                    status
+                        .user
+                        .as_ref()
+                        .map(|u| u.email.as_str())
+                        .unwrap_or("MobileSci 用户"),
+                );
+                Html(format!(
+                    "<!doctype html><meta charset='utf-8'><title>授权成功</title><body style='font-family:system-ui;max-width:460px;margin:64px auto;padding:24px;line-height:1.6'><h2>本机客户端授权成功</h2><p>已连接账号 <strong>{email}</strong>。您现在可以关闭此浏览器标签页，返回 MobileSci 桌面客户端继续使用。</p><p><a href='/projects'>直接在浏览器查看本地工作台</a></p></body>"
+                ))
+                .into_response()
+            } else {
+                Redirect::to("/projects").into_response()
+            }
         }
         Err(err) => {
             let escaped = html_escape(&err.to_string());

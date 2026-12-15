@@ -4,11 +4,23 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent, type ReactNode } from "react";
 import {
   authorizePlatformGateway,
+  claimUnownedProjects,
+  deleteCloudHistoryIndex,
+  deletePlatformGatewayHistory,
+  disconnectPlatformGateway,
+  getCloudHistoryIndex,
+  getLocalServiceManifest,
   getPlatformGateway,
+  getPlatformGatewayDevices,
+  getPlatformGatewayHistory,
   getPlatformGatewayQuota,
   refreshPlatformGateway,
+  revokePlatformGatewayDevice,
+  updatePlatformAccountUrl,
+  type HistoryIndexEntry,
 } from "../api";
 import { Button, showAlert } from "../components/ui";
+import { workspaceKey } from "../queries/client";
 import { getHarnessesQuery } from "../queries/settings";
 import { useAuthSession } from "./AuthSession";
 import { isCloudWorkspace } from "./CloudWorkspace";
@@ -177,6 +189,7 @@ function AccountSecurity() {
         </form>
       </section>
       <LocalGatewayCard />
+      <CloudHistoryCard />
     </>
   );
 }
@@ -185,7 +198,13 @@ function LocalGatewayCard() {
   const { accountUrl } = useAuthSession();
   const qc = useQueryClient();
   const isCloud = isCloudWorkspace();
+  const inNativeDesktop =
+    typeof window !== "undefined" &&
+    Boolean((window as unknown as { __ORX_DESKTOP__?: boolean }).__ORX_DESKTOP__);
   const [working, setWorking] = useState(false);
+  const [serverUrlDraft, setServerUrlDraft] = useState<string>("");
+  const [waitingBrowserAuth, setWaitingBrowserAuth] = useState(false);
+
   const statusQuery = useQuery({
     queryKey: ["platform-gateway"],
     queryFn: ({ signal }) => getPlatformGateway(signal),
@@ -193,13 +212,53 @@ function LocalGatewayCard() {
     staleTime: 15_000,
   });
 
+  const manifestQuery = useQuery({
+    queryKey: ["local-service-manifest"],
+    queryFn: ({ signal }) => getLocalServiceManifest(signal),
+    enabled: !isCloud,
+    staleTime: 15_000,
+  });
+
+  const devicesQuery = useQuery({
+    queryKey: ["platform-gateway-devices"],
+    queryFn: ({ signal }) => getPlatformGatewayDevices(signal),
+    enabled: !isCloud && Boolean(statusQuery.data?.connected),
+    staleTime: 30_000,
+    retry: false,
+  });
+
   if (isCloud) return null;
   const gw = statusQuery.data;
+  const manifest = manifestQuery.data;
+  const effectiveUrl = serverUrlDraft || gw?.accountUrl || accountUrl || "";
+
+  const handleSaveServerUrl = async () => {
+    setWorking(true);
+    try {
+      const res = await updatePlatformAccountUrl(serverUrlDraft.trim() || null);
+      setServerUrlDraft(res.accountUrl);
+      showAlert(`已保存云端服务器地址：${res.accountUrl}`, "success");
+    } catch (cause) {
+      showAlert(cause instanceof Error ? cause.message : "保存服务器地址失败", "error");
+    } finally {
+      setWorking(false);
+    }
+  };
 
   const handleAuthorize = async () => {
     setWorking(true);
     try {
-      const { authorizeUrl } = await authorizePlatformGateway({ accountUrl });
+      const targetUrl = (serverUrlDraft.trim() || accountUrl || "").trim();
+      const { authorizeUrl, openedInBrowser } = await authorizePlatformGateway({
+        accountUrl: targetUrl || undefined,
+        openInSystemBrowser: inNativeDesktop,
+      });
+      if (openedInBrowser) {
+        setWaitingBrowserAuth(true);
+        showAlert("已在系统默认浏览器打开登录授权页，完成后将自动连接", "info");
+        setWorking(false);
+        return;
+      }
       window.location.assign(authorizeUrl);
     } catch (cause) {
       showAlert(
@@ -224,19 +283,90 @@ function LocalGatewayCard() {
     }
   };
 
+  const handleDisconnect = async () => {
+    setWorking(true);
+    try {
+      await disconnectPlatformGateway();
+      await statusQuery.refetch();
+      await manifestQuery.refetch();
+      void qc.invalidateQueries({ queryKey: workspaceKey("listProjects") });
+      showAlert("已断开本机云端账号绑定", "success");
+    } catch (cause) {
+      showAlert(cause instanceof Error ? cause.message : "断开失败", "error");
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const handleClaimProjects = async () => {
+    setWorking(true);
+    try {
+      const res = await claimUnownedProjects();
+      await manifestQuery.refetch();
+      void qc.invalidateQueries({ queryKey: workspaceKey("listProjects") });
+      showAlert(`已将 ${res.claimed} 个历史本地项目关联到当前账号`, "success");
+    } catch (cause) {
+      showAlert(cause instanceof Error ? cause.message : "认领项目失败", "error");
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const handleRevokeDevice = async (deviceId: string) => {
+    setWorking(true);
+    try {
+      await revokePlatformGatewayDevice(deviceId);
+      await devicesQuery.refetch();
+      await statusQuery.refetch();
+      showAlert("已吊销该设备授权", "success");
+    } catch (cause) {
+      showAlert(cause instanceof Error ? cause.message : "吊销设备失败", "error");
+    } finally {
+      setWorking(false);
+    }
+  };
+
   return (
     <section className={accountCard}>
-      <h2 className="mb-2 text-lg font-semibold">本机客户端模型网关</h2>
+      <h2 className="mb-2 text-lg font-semibold">本机客户端模型网关与云端连接</h2>
       <p className="mb-3 text-sm text-subtext">
-        本地安装版连接平台账号后，无需填写供应商 API Key 即可直接调用云端开放模型并共用账号月额度；本地项目文件仍保留在本机硬盘。
+        本地安装版连接平台账号后，无需填写供应商 API Key 即可直接调用云端开放模型并共用账号月额度；原始实验文件安全保留在本机硬盘，多账号共用一台实验室电脑时自动隔离项目列表。
       </p>
+
+      <div className="mb-4 flex flex-wrap items-end gap-2">
+        <label className="min-w-60 flex-1 text-xs text-subtext">
+          云端平台地址
+          <input
+            type="url"
+            value={effectiveUrl}
+            onChange={(e) => setServerUrlDraft(e.target.value)}
+            placeholder="https://mobilesci.example.org 或 http://localhost:5300"
+            className={`${accountInput} mt-1 text-sm`}
+          />
+        </label>
+        <Button disabled={working} onClick={() => void handleSaveServerUrl()}>
+          保存地址
+        </Button>
+      </div>
+
       {statusQuery.isPending ? (
         <p className="m-0 text-sm text-subtext">正在读取连接状态…</p>
       ) : gw?.connected ? (
         <div className="space-y-3 text-sm">
           <div className="rounded-lg bg-canvas p-3 text-subtext">
-            <div>
-              已关联账号：<strong className="text-text">{gw.user?.email}</strong>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                已关联账号：<strong className="text-text">{gw.user?.email}</strong>
+              </div>
+              <span
+                className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+                  gw.offline
+                    ? "bg-accent-amber-subtle text-accent-amber"
+                    : "bg-accent-green-subtle text-accent-green"
+                }`}
+              >
+                {gw.offline ? "离线降级（本地仍可运行）" : "在线已连接"}
+              </span>
             </div>
             <div className="mt-1">
               网关状态：
@@ -244,24 +374,191 @@ function LocalGatewayCard() {
                 ? `已连通 · 可用模型 ${gw.modelCount} 个`
                 : "当前账号服务未开启托管额度网关（仅同步账号身份）"}
             </div>
+            {gw.offline && gw.lastError && (
+              <div className="mt-1 text-xs text-accent-amber">
+                最近网络提示：{gw.lastError}（本地数据与软件不受影响，恢复联网后点刷新即可）
+              </div>
+            )}
           </div>
+
+          {manifest && manifest.unownedProjectCount > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent-amber-border bg-accent-amber-subtle p-3 text-xs text-text">
+              <span>
+                发现 {manifest.unownedProjectCount} 个升级前创建的无归属本地项目，是否关联到当前账号？
+              </span>
+              <Button size="small" disabled={working} onClick={() => void handleClaimProjects()}>
+                一键认领到当前账号
+              </Button>
+            </div>
+          )}
+
           <div className="flex flex-wrap gap-2">
             <Button disabled={working} onClick={() => void handleRefresh()}>
-              刷新平台模型目录
+              刷新模型目录与连接
             </Button>
             <Button disabled={working} onClick={() => void handleAuthorize()}>
               重新授权设备令牌
             </Button>
+            <Button disabled={working} onClick={() => void handleDisconnect()}>
+              断开当前账号
+            </Button>
           </div>
+
+          {devicesQuery.data && devicesQuery.data.length > 0 && (
+            <div className="border-t border-border-variant pt-3">
+              <div className="mb-2 text-xs font-semibold text-text">
+                已绑定的本机设备（{devicesQuery.data.length}）
+              </div>
+              <div className="space-y-1.5">
+                {devicesQuery.data.map((dev) => (
+                  <div
+                    key={dev.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-variant bg-canvas px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <span className="font-medium text-text">{dev.deviceName}</span>
+                      {dev.current && (
+                        <span className="ms-1.5 rounded bg-primary-subtle px-1.5 py-0.5 text-primary">
+                          当前设备
+                        </span>
+                      )}
+                      {dev.online && (
+                        <span className="ms-1.5 rounded bg-accent-green-subtle px-1.5 py-0.5 text-accent-green">
+                          在线
+                        </span>
+                      )}
+                      <div className="text-muted">
+                        {[dev.os, dev.arch, dev.appVersion].filter(Boolean).join(" · ") || "桌面客户端"}
+                      </div>
+                    </div>
+                    <Button
+                      size="small"
+                      disabled={working}
+                      onClick={() => void handleRevokeDevice(dev.id)}
+                    >
+                      踢出
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         <div className="space-y-3 text-sm">
           <p className="m-0 text-subtext">
-            当前尚未绑定本机模型网关设备令牌。
+            {waitingBrowserAuth
+              ? "正在等待系统浏览器完成登录授权…授权完成后本页面将自动连接。"
+              : "当前尚未绑定本机模型网关设备令牌。"}
           </p>
           <Button variant="primary" disabled={working} onClick={() => void handleAuthorize()}>
-            一键授权连接云端额度网关
+            {inNativeDesktop ? "在浏览器中一键授权登录" : "一键授权连接云端额度网关"}
           </Button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function CloudHistoryCard() {
+  const { user, accountUrl } = useAuthSession();
+  const isCloud = isCloudWorkspace();
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const historyQuery = useQuery({
+    queryKey: ["cloud-history-index", isCloud ? "cloud" : "local", user?.id],
+    queryFn: ({ signal }) =>
+      isCloud
+        ? getCloudHistoryIndex(accountUrl, signal)
+        : getPlatformGatewayHistory(signal),
+    enabled: Boolean(user),
+    staleTime: 30_000,
+    retry: false,
+  });
+
+  if (!user) return null;
+  const items: HistoryIndexEntry[] = historyQuery.data ?? [];
+
+  const handleDelete = async (id: string) => {
+    try {
+      if (isCloud) {
+        await deleteCloudHistoryIndex(accountUrl, id);
+      } else {
+        await deletePlatformGatewayHistory(id);
+      }
+      await historyQuery.refetch();
+      showAlert("已移除云端历史索引条目", "success");
+    } catch (cause) {
+      showAlert(cause instanceof Error ? cause.message : "删除失败", "error");
+    }
+  };
+
+  return (
+    <section id="cloud-history" className={accountCard}>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="m-0 text-lg font-semibold">云端历史索引（轻量跨端查看）</h2>
+        <Button size="small" onClick={() => void historyQuery.refetch()}>
+          刷新
+        </Button>
+      </div>
+      <p className="mb-3 text-sm text-subtext">
+        云端历史与本地客户端工作区互相独立、不强制同步。此处展示云端任务记录以及您从各台本机工作站主动归档的结果摘要，无需唤醒云端容器即可秒级浏览。
+      </p>
+      {historyQuery.isPending ? (
+        <p className="m-0 text-sm text-subtext">正在加载云端历史索引…</p>
+      ) : historyQuery.error ? (
+        <p className="m-0 text-sm text-subtext">
+          当前离线或未连接云端网关，暂无法拉取云端历史索引。
+        </p>
+      ) : items.length === 0 ? (
+        <p className="m-0 text-sm text-subtext">
+          暂无云端历史归档条目。您可在本地代谢组学工作台分析完成后，选择将报告摘要归档至云端。
+        </p>
+      ) : (
+        <div className="space-y-2">
+          {items.map((entry) => {
+            const expanded = expandedId === entry.id;
+            return (
+              <div
+                key={entry.id}
+                className="rounded-lg border border-border-variant bg-canvas p-3 text-sm"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded bg-surface px-1.5 py-0.5 text-xs text-subtext">
+                        {entry.sourceKind === "local"
+                          ? `本机归档${entry.nodeDeviceName ? ` · ${entry.nodeDeviceName}` : ""}`
+                          : "云端工作区"}
+                      </span>
+                      <strong className="truncate text-text">{entry.title}</strong>
+                    </div>
+                    <div className="mt-1 text-xs text-muted">
+                      领域：{entry.domain} · 状态：{entry.status} · 更新于{" "}
+                      {new Date(entry.updatedAt).toLocaleString()}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {entry.hasReport && (
+                      <Button
+                        size="small"
+                        onClick={() => setExpandedId(expanded ? null : entry.id)}
+                      >
+                        {expanded ? "收起报告" : "查看报告"}
+                      </Button>
+                    )}
+                    <Button size="small" onClick={() => void handleDelete(entry.id)}>
+                      移除
+                    </Button>
+                  </div>
+                </div>
+                {expanded && entry.reportMarkdown && (
+                  <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-md border border-border-variant bg-background p-2.5 text-xs text-text">
+                    {entry.reportMarkdown}
+                  </pre>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
     </section>

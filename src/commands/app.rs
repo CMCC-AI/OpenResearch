@@ -124,11 +124,92 @@ fn desktop_entry(appimage: &str, icon: &str) -> String {
 #[cfg(desktop_app)]
 const APP_PORT: u16 = 4792;
 
+pub(crate) fn parse_deeplink_route(raw: &str) -> Option<String> {
+    let url = reqwest::Url::parse(raw.trim()).ok()?;
+    if url.scheme() != "mobilesci" {
+        return None;
+    }
+    let mut app_param: Option<String> = None;
+    let mut project_param: Option<String> = None;
+    let mut path_param: Option<String> = None;
+    for (k, v) in url.query_pairs() {
+        match k.as_ref() {
+            "app" => app_param = Some(v.into_owned()),
+            "project" => {
+                let clean = v.trim();
+                if !clean.is_empty()
+                    && clean
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                {
+                    project_param = Some(clean.to_string());
+                }
+            }
+            "path" => path_param = Some(v.into_owned()),
+            _ => {}
+        }
+    }
+    if app_param.as_deref() == Some("metabolomics") {
+        return Some(match project_param {
+            Some(pid) => format!("/apps/metabolomics?project={pid}"),
+            None => "/apps/metabolomics".to_string(),
+        });
+    }
+    if let Some(path) = path_param {
+        let trimmed = path.trim();
+        let allowed = trimmed == "/"
+            || trimmed == "/projects"
+            || trimmed == "/apps/metabolomics"
+            || trimmed == "/settings/account"
+            || trimmed == "/settings/quota"
+            || trimmed == "/discover"
+            || trimmed == "/literature";
+        if allowed {
+            return Some(trimmed.to_string());
+        }
+    }
+    Some("/projects".to_string())
+}
+
+#[cfg(desktop_app)]
+fn pending_deeplink_file() -> std::path::PathBuf {
+    crate::config::config_dir().join("pending-deeplink.txt")
+}
+
+#[cfg(desktop_app)]
+fn stage_pending_deeplink() {
+    let Ok(raw) = std::env::var("ORX_DEEPLINK") else {
+        return;
+    };
+    let Some(route) = parse_deeplink_route(&raw) else {
+        return;
+    };
+    let path = pending_deeplink_file();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(path, route);
+}
+
+#[cfg(desktop_app)]
+fn take_pending_deeplink_route() -> Option<String> {
+    let path = pending_deeplink_file();
+    let raw = std::fs::read_to_string(&path).ok()?;
+    let _ = std::fs::remove_file(&path);
+    let trimmed = raw.trim();
+    if trimmed.starts_with('/') && !trimmed.starts_with("//") {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
 /// Enter GUI app mode: pick a port, start the dashboard server on background
 /// threads, and hand the main thread to the window's run loop. Returns only if
 /// setup fails; quitting exits the process.
 #[cfg(desktop_app)]
 pub async fn run() {
+    stage_pending_deeplink();
     #[cfg(not(target_os = "macos"))]
     let focus_requests = {
         // A relaunched Windows app first waits out its predecessor, which holds
@@ -901,7 +982,9 @@ mod imp {
                 Quit::ShuttingDown => *control_flow = ControlFlow::Exit,
             },
             Event::UserEvent(UserEvent::ServerReady) if matches!(quit, Quit::No) => {
-                let _ = webview.load_url(&format!("{origin}/"));
+                let target =
+                    super::take_pending_deeplink_route().unwrap_or_else(|| "/".to_string());
+                let _ = webview.load_url(&format!("{origin}{target}"));
             }
             // A window that never appears is worse than a blank one.
             Event::UserEvent(UserEvent::LoadTimedOut)
@@ -942,6 +1025,21 @@ mod imp {
             Event::UserEvent(UserEvent::Focus) if matches!(quit, Quit::No) => {
                 shown.set(true);
                 window.set_minimized(false);
+                window.set_visible(true);
+                window.set_focus();
+                if let Some(target) = take_pending_deeplink_route() {
+                    let _ = webview.load_url(&format!("{origin}{target}"));
+                }
+            }
+            #[cfg(target_os = "macos")]
+            Event::Opened { urls, .. } if matches!(quit, Quit::No) => {
+                for url in urls {
+                    if let Some(target) = super::parse_deeplink_route(url.as_str()) {
+                        let _ = webview.load_url(&format!("{origin}{target}"));
+                        break;
+                    }
+                }
+                shown.set(true);
                 window.set_visible(true);
                 window.set_focus();
             }
@@ -1368,5 +1466,26 @@ mod tests {
         assert!(!opens_in_browser(
             "x-apple.systempreferences:com.apple.preference"
         ));
+    }
+
+    #[test]
+    fn deeplink_routes_are_strictly_whitelisted() {
+        assert_eq!(
+            super::parse_deeplink_route("mobilesci://open?app=metabolomics"),
+            Some("/apps/metabolomics".to_string())
+        );
+        assert_eq!(
+            super::parse_deeplink_route("mobilesci://open?app=metabolomics&project=proj_123"),
+            Some("/apps/metabolomics?project=proj_123".to_string())
+        );
+        assert_eq!(
+            super::parse_deeplink_route("mobilesci://open?path=/settings/account"),
+            Some("/settings/account".to_string())
+        );
+        assert_eq!(
+            super::parse_deeplink_route("mobilesci://open?path=//evil.com"),
+            Some("/projects".to_string())
+        );
+        assert_eq!(super::parse_deeplink_route("https://evil.com"), None);
     }
 }

@@ -4,6 +4,7 @@ import {
   isValidLoopbackRedirect,
   issueLocalClientToken,
   localClientRoutes,
+  sanitizeHeartbeatPayload,
 } from "../src/local-client.mjs";
 import { pkce, hash } from "../src/security.mjs";
 
@@ -71,6 +72,7 @@ test("issueLocalClientToken stores hashed token bounded to user workspace", asyn
   });
 
   assert.match(issued.token, /^[A-Za-z0-9_-]{43}$/);
+  assert.match(issued.refreshToken, /^[A-Za-z0-9_-]{43}$/);
   assert.equal(issued.workspaceId, "ws-1");
   const insertCall = queries.find((q) =>
     q.sql.includes("INSERT INTO local_client_tokens"),
@@ -79,7 +81,57 @@ test("issueLocalClientToken stores hashed token bounded to user workspace", asyn
   assert.equal(insertCall.params[1], "user-1");
   assert.equal(insertCall.params[2], "ws-1");
   assert.equal(insertCall.params[3], hash(issued.token));
-  assert.equal(insertCall.params[4], "Lab Mac");
+  assert.equal(insertCall.params[4], hash(issued.refreshToken));
+  assert.equal(insertCall.params[5], "Lab Mac");
+});
+
+test("sanitizeHeartbeatPayload strips raw local paths and enforces schema bounds", () => {
+  const sanitized = sanitizeHeartbeatPayload({
+    nodeId: "11111111-1111-4111-8111-111111111111",
+    deviceName: "MassSpec-Win11",
+    os: "windows",
+    arch: "x86_64",
+    appVersion: "0.2.30",
+    capabilities: {
+      cpuCores: 16,
+      totalMemoryBytes: 64 * 1024 * 1024 * 1024,
+      availableMemoryBytes: 32 * 1024 * 1024 * 1024,
+      datasetCount: 2,
+      software: [
+        {
+          id: "msconvert",
+          name: "ProteoWizard msconvert",
+          ready: true,
+          source: "registry",
+          path: "C:\\Secret\\msconvert.exe",
+        },
+      ],
+    },
+    projectsSummary: [
+      {
+        id: "p1",
+        name: "Cohort A",
+        repoPath: "D:\\Confidential\\CohortA",
+        updatedAt: 12345,
+      },
+    ],
+    activeJobs: [
+      {
+        id: "job1",
+        projectId: "p1",
+        toolName: "run_msdial_annotation",
+        status: "running",
+        phase: "peak_picking",
+        currentItem: "S01_POS.mzML",
+        updatedAt: 12346,
+      },
+    ],
+  });
+
+  assert.equal(sanitized.deviceName, "MassSpec-Win11");
+  assert.equal(sanitized.capabilities.software[0].path, undefined);
+  assert.equal(sanitized.projectsSummary[0].repoPath, undefined);
+  assert.equal(sanitized.activeJobs[0].phase, "peak_picking");
 });
 
 test("localClientRoutes exchange rejects requests carrying browser Origin header", async () => {

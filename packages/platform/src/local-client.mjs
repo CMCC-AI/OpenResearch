@@ -1,9 +1,16 @@
 import { transaction } from "./db.mjs";
+import {
+  deleteHistoryIndex,
+  listHistoryIndex,
+  upsertHistoryIndex,
+} from "./history-index.mjs";
 import { ensurePersonalSpace } from "./personal-spaces.mjs";
 import { check, hash, id, pkce, sameOrigin, token } from "./security.mjs";
 
 const MAX_LOCAL_TOKENS_PER_USER = 10;
 const BASE64URL_43 = /^[A-Za-z0-9_-]{43}$/;
+const UUID_RE = /^[0-9a-f-]{36}$/i;
+const NODE_ONLINE_WINDOW_MS = 150_000;
 
 export function isValidLoopbackRedirect(value) {
   if (typeof value !== "string" || !value || value.length > 256) return false;
@@ -34,6 +41,95 @@ function normalizedDeviceName(value) {
   return cleaned || "MobileSci Local";
 }
 
+function cleanShortTag(value, maxLen = 32) {
+  if (typeof value !== "string") return "";
+  return value.trim().slice(0, maxLen);
+}
+
+export function sanitizeHeartbeatPayload(payload) {
+  check(
+    payload && typeof payload === "object" && !Array.isArray(payload),
+    400,
+    "节点心跳载荷格式无效",
+  );
+  const rawJson = JSON.stringify(payload);
+  check(
+    Buffer.byteLength(rawJson, "utf8") <= 64 * 1024,
+    413,
+    "节点心跳载荷超过 64 KB 限制",
+  );
+  const nodeId = UUID_RE.test(String(payload.nodeId || ""))
+    ? String(payload.nodeId)
+    : id();
+  const deviceName = normalizedDeviceName(payload.deviceName);
+  const os = cleanShortTag(payload.os, 32);
+  const arch = cleanShortTag(payload.arch, 32);
+  const appVersion = cleanShortTag(payload.appVersion, 48);
+
+  const rawCaps =
+    payload.capabilities && typeof payload.capabilities === "object"
+      ? payload.capabilities
+      : {};
+  const softwareList = Array.isArray(rawCaps.software)
+    ? rawCaps.software.slice(0, 16).map((sw) => ({
+        id: cleanShortTag(sw?.id, 32),
+        name: cleanShortTag(sw?.name, 64),
+        ready: Boolean(sw?.ready),
+        source: cleanShortTag(sw?.source, 24),
+      }))
+    : [];
+  const capabilities = {
+    cpuCores: Number.isFinite(Number(rawCaps.cpuCores))
+      ? Number(rawCaps.cpuCores)
+      : 0,
+    totalMemoryBytes: Number.isFinite(Number(rawCaps.totalMemoryBytes))
+      ? Number(rawCaps.totalMemoryBytes)
+      : null,
+    availableMemoryBytes: Number.isFinite(Number(rawCaps.availableMemoryBytes))
+      ? Number(rawCaps.availableMemoryBytes)
+      : null,
+    datasetCount: Number.isFinite(Number(rawCaps.datasetCount))
+      ? Number(rawCaps.datasetCount)
+      : 0,
+    software: softwareList,
+  };
+
+  const projectsSummary = Array.isArray(payload.projectsSummary)
+    ? payload.projectsSummary.slice(0, 20).map((p) => ({
+        id: cleanShortTag(p?.id, 64),
+        name: cleanShortTag(p?.name, 120),
+        updatedAt: Number.isFinite(Number(p?.updatedAt))
+          ? Number(p.updatedAt)
+          : 0,
+      }))
+    : [];
+
+  const activeJobs = Array.isArray(payload.activeJobs)
+    ? payload.activeJobs.slice(0, 10).map((j) => ({
+        id: cleanShortTag(j?.id, 64),
+        projectId: cleanShortTag(j?.projectId, 64),
+        toolName: cleanShortTag(j?.toolName, 64),
+        status: cleanShortTag(j?.status, 24),
+        phase: cleanShortTag(j?.phase, 48),
+        currentItem: cleanShortTag(j?.currentItem, 120),
+        updatedAt: Number.isFinite(Number(j?.updatedAt))
+          ? Number(j.updatedAt)
+          : 0,
+      }))
+    : [];
+
+  return {
+    nodeId,
+    deviceName,
+    os,
+    arch,
+    appVersion,
+    capabilities,
+    projectsSummary,
+    activeJobs,
+  };
+}
+
 function parseAuthorizeParams({
   redirectUri,
   state,
@@ -60,11 +156,17 @@ function parseAuthorizeParams({
 
 export async function issueLocalClientToken(
   db,
-  { userId, deviceName = "MobileSci Local" },
+  {
+    userId,
+    deviceName = "MobileSci Local",
+    os = "",
+    arch = "",
+    appVersion = "",
+  },
 ) {
   const workspaceId = await ensurePersonalSpace(db, userId);
   await db.query(
-    "DELETE FROM local_client_tokens WHERE user_id=$1 AND expires_at<=now()",
+    "DELETE FROM local_client_tokens WHERE user_id=$1 AND expires_at<=now() AND (refresh_expires_at IS NULL OR refresh_expires_at<=now())",
     [userId],
   );
   await db.query(
@@ -78,26 +180,110 @@ export async function issueLocalClientToken(
     [userId, MAX_LOCAL_TOKENS_PER_USER - 1],
   );
   const secret = token();
+  const refreshSecret = token();
   const tokenId = id();
   const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+  const refreshExpiresAt = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000);
   await db.query(
-    `INSERT INTO local_client_tokens(id,user_id,workspace_id,token_hash,device_name,expires_at)
-     VALUES($1,$2,$3,$4,$5,$6)`,
+    `INSERT INTO local_client_tokens(
+       id, user_id, workspace_id, token_hash, refresh_token_hash,
+       device_name, os, arch, app_version, expires_at, refresh_expires_at
+     )
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
     [
       tokenId,
       userId,
       workspaceId,
       hash(secret),
+      hash(refreshSecret),
       normalizedDeviceName(deviceName),
+      cleanShortTag(os, 32),
+      cleanShortTag(arch, 32),
+      cleanShortTag(appVersion, 48),
       expiresAt,
+      refreshExpiresAt,
     ],
   );
   return {
     id: tokenId,
     token: secret,
+    refreshToken: refreshSecret,
     expiresAt: expiresAt.toISOString(),
     workspaceId,
   };
+}
+
+export async function listLocalNodesForUser(pool, userId) {
+  const { rows } = await pool.query(
+    `SELECT n.id, n.device_name, n.os, n.arch, n.app_version,
+            n.capabilities_json, n.projects_summary_json, n.active_jobs_json,
+            n.last_heartbeat_at
+     FROM local_nodes n
+     WHERE n.user_id = $1
+     ORDER BY n.last_heartbeat_at DESC`,
+    [userId],
+  );
+  const now = Date.now();
+  return rows.map((r) => {
+    const hb = r.last_heartbeat_at
+      ? new Date(r.last_heartbeat_at).getTime()
+      : 0;
+    return {
+      id: r.id,
+      deviceName: r.device_name,
+      os: r.os,
+      arch: r.arch,
+      appVersion: r.app_version,
+      online: hb > 0 && now - hb <= NODE_ONLINE_WINDOW_MS,
+      lastHeartbeatAt: r.last_heartbeat_at,
+      capabilities: r.capabilities_json || {},
+      projectsSummary: r.projects_summary_json || [],
+      activeJobs: r.active_jobs_json || [],
+    };
+  });
+}
+
+export async function listDevicesForUser(pool, userId, currentTokenId = null) {
+  const { rows } = await pool.query(
+    `SELECT t.id, t.device_name, t.os, t.arch, t.app_version, t.expires_at,
+            t.last_used_at, t.created_at,
+            n.id AS node_id, n.last_heartbeat_at
+     FROM local_client_tokens t
+     LEFT JOIN local_nodes n ON n.token_id = t.id
+     WHERE t.user_id = $1
+     ORDER BY COALESCE(t.last_used_at, t.created_at) DESC`,
+    [userId],
+  );
+  const now = Date.now();
+  return rows.map((r) => {
+    const hb = r.last_heartbeat_at
+      ? new Date(r.last_heartbeat_at).getTime()
+      : 0;
+    return {
+      id: r.id,
+      nodeId: r.node_id || null,
+      deviceName: r.device_name,
+      os: r.os || null,
+      arch: r.arch || null,
+      appVersion: r.app_version || null,
+      online: hb > 0 && now - hb <= NODE_ONLINE_WINDOW_MS,
+      current: Boolean(currentTokenId && r.id === currentTokenId),
+      lastUsedAt: r.last_used_at,
+      lastHeartbeatAt: r.last_heartbeat_at,
+      expiresAt: r.expires_at,
+      createdAt: r.created_at,
+    };
+  });
+}
+
+export async function revokeDeviceForUser(pool, userId, deviceId) {
+  check(UUID_RE.test(deviceId || ""), 400, "设备 ID 无效");
+  const res = await pool.query(
+    "DELETE FROM local_client_tokens WHERE id=$1 AND user_id=$2",
+    [deviceId, userId],
+  );
+  check(res.rowCount > 0, 404, "未找到对应的本机设备令牌");
+  return { ok: true };
 }
 
 export function localClientRoutes({
@@ -119,9 +305,11 @@ export function localClientRoutes({
     );
     check(match, 401, "本地客户端令牌无效");
     const { rows } = await pool.query(
-      `SELECT t.id AS token_id,t.user_id,t.workspace_id,u.email,u.name,u.is_admin
+      `SELECT t.id AS token_id,t.user_id,t.workspace_id,u.email,u.name,u.is_admin,
+              n.id AS node_id
        FROM local_client_tokens t
        JOIN platform_users u ON u.id=t.user_id
+       LEFT JOIN local_nodes n ON n.token_id=t.id
        WHERE t.token_hash=$1 AND t.expires_at>now() AND NOT u.disabled AND u.deleted_at IS NULL`,
       [hash(match[1])],
     );
@@ -170,6 +358,7 @@ export function localClientRoutes({
         });
         json(res, {
           token: issued.token,
+          refreshToken: issued.refreshToken,
           expiresAt: issued.expiresAt,
           workspaceId: issued.workspaceId,
           gatewayEnabled: Boolean(config.tokenQuota?.enabled),
@@ -201,6 +390,75 @@ export function localClientRoutes({
       return true;
     },
 
+    async handleBrowserPortal(req, res, path, s) {
+      if (path === "/api/platform/local-nodes") {
+        check(req.method === "GET", 405);
+        const nodes = await listLocalNodesForUser(pool, s.user_id);
+        json(res, { nodes });
+        return true;
+      }
+      if (path === "/api/platform/local-client/devices") {
+        check(req.method === "GET", 405);
+        const devices = await listDevicesForUser(pool, s.user_id);
+        json(res, { devices });
+        return true;
+      }
+      const deviceMatch =
+        /^\/api\/platform\/local-client\/devices\/([^/]+)$/.exec(path);
+      if (deviceMatch) {
+        check(req.method === "DELETE", 405);
+        const result = await revokeDeviceForUser(
+          pool,
+          s.user_id,
+          decodeURIComponent(deviceMatch[1]),
+        );
+        await audit(
+          pool,
+          s.user_id,
+          null,
+          "local_client.device.revoked",
+          deviceMatch[1],
+        );
+        json(res, result);
+        return true;
+      }
+      if (path === "/api/platform/history-index") {
+        if (req.method === "GET") {
+          const url = new URL(req.url, config.origin);
+          const items = await listHistoryIndex(
+            pool,
+            s.user_id,
+            url.searchParams.get("limit"),
+          );
+          json(res, { items });
+          return true;
+        }
+        if (req.method === "POST") {
+          const b = await input(req);
+          const item = await upsertHistoryIndex(pool, s.user_id, b, {
+            workspaceId: b?.workspaceId || null,
+          });
+          json(res, { item });
+          return true;
+        }
+        check(false, 405, "不支持的操作");
+      }
+      const historyMatch = /^\/api\/platform\/history-index\/([^/]+)$/.exec(
+        path,
+      );
+      if (historyMatch) {
+        check(req.method === "DELETE", 405);
+        const result = await deleteHistoryIndex(
+          pool,
+          s.user_id,
+          decodeURIComponent(historyMatch[1]),
+        );
+        json(res, result);
+        return true;
+      }
+      return false;
+    },
+
     async handleDirect(req, res, path) {
       if (path === "/api/platform/local-client/session") {
         check(req.method === "GET", 405);
@@ -213,6 +471,7 @@ export function localClientRoutes({
             isAdmin: identity.is_admin,
           },
           workspaceId: identity.workspace_id,
+          nodeId: identity.node_id || null,
           gatewayEnabled: Boolean(config.tokenQuota?.enabled),
           accountUrl: config.origin.origin,
           deepLiteratureUrl:
@@ -233,6 +492,168 @@ export function localClientRoutes({
             ? { enabled: true, ...(await quota.balance(identity.user_id)) }
             : { enabled: false },
         );
+        return true;
+      }
+
+      if (path === "/api/platform/local-client/refresh") {
+        check(req.method === "POST", 405);
+        check(!req.headers.origin, 403, "令牌刷新不接受浏览器来源");
+        await limit(
+          `local-refresh:${hash(req.socket.remoteAddress || "")}`,
+          60,
+          60,
+        );
+        const b = await input(req);
+        check(BASE64URL_43.test(b.refreshToken || ""), 401, "刷新令牌无效");
+        const nextAccess = token();
+        const nextRefresh = token();
+        const nextExpiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+        const nextRefreshExpiresAt = new Date(
+          Date.now() + 90 * 24 * 60 * 60 * 1000,
+        );
+        const rotated = await transaction(pool, async (db) => {
+          const { rows } = await db.query(
+            `UPDATE local_client_tokens t
+             SET token_hash=$2,
+                 refresh_token_hash=$3,
+                 expires_at=$4,
+                 refresh_expires_at=$5,
+                 last_used_at=now()
+             FROM platform_users u
+             WHERE t.user_id=u.id
+               AND t.refresh_token_hash=$1
+               AND t.refresh_expires_at>now()
+               AND NOT u.disabled
+               AND u.deleted_at IS NULL
+             RETURNING t.id, t.user_id, t.workspace_id`,
+            [
+              hash(b.refreshToken),
+              hash(nextAccess),
+              hash(nextRefresh),
+              nextExpiresAt,
+              nextRefreshExpiresAt,
+            ],
+          );
+          check(rows[0], 401, "刷新令牌已过期，请重新登录");
+          await audit(
+            db,
+            rows[0].user_id,
+            rows[0].workspace_id,
+            "local_client.token.refreshed",
+          );
+          return rows[0];
+        });
+        json(res, {
+          token: nextAccess,
+          refreshToken: nextRefresh,
+          expiresAt: nextExpiresAt.toISOString(),
+          workspaceId: rotated.workspace_id,
+        });
+        return true;
+      }
+
+      if (path === "/api/platform/local-client/nodes/heartbeat") {
+        check(req.method === "POST", 405);
+        const identity = await authenticateBearer(req);
+        await limit(`local-hb:${identity.user_id}`, 120, 60);
+        const b = await input(req);
+        const hb = sanitizeHeartbeatPayload(b);
+        const { rows } = await pool.query(
+          `INSERT INTO local_nodes(
+             id, user_id, token_id, device_name, os, arch, app_version,
+             capabilities_json, projects_summary_json, active_jobs_json, last_heartbeat_at, updated_at
+           )
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10::jsonb,now(),now())
+           ON CONFLICT (token_id) DO UPDATE SET
+             device_name = EXCLUDED.device_name,
+             os = EXCLUDED.os,
+             arch = EXCLUDED.arch,
+             app_version = EXCLUDED.app_version,
+             capabilities_json = EXCLUDED.capabilities_json,
+             projects_summary_json = EXCLUDED.projects_summary_json,
+             active_jobs_json = EXCLUDED.active_jobs_json,
+             last_heartbeat_at = now(),
+             updated_at = now()
+           RETURNING id`,
+          [
+            hb.nodeId,
+            identity.user_id,
+            identity.token_id,
+            hb.deviceName,
+            hb.os,
+            hb.arch,
+            hb.appVersion,
+            JSON.stringify(hb.capabilities),
+            JSON.stringify(hb.projectsSummary),
+            JSON.stringify(hb.activeJobs),
+          ],
+        );
+        json(res, { ok: true, nodeId: rows[0]?.id || hb.nodeId });
+        return true;
+      }
+
+      if (path === "/api/platform/local-client/devices") {
+        check(req.method === "GET", 405);
+        const identity = await authenticateBearer(req);
+        const devices = await listDevicesForUser(
+          pool,
+          identity.user_id,
+          identity.token_id,
+        );
+        json(res, { devices });
+        return true;
+      }
+
+      const bearerDeviceMatch =
+        /^\/api\/platform\/local-client\/devices\/([^/]+)$/.exec(path);
+      if (bearerDeviceMatch) {
+        check(req.method === "DELETE", 405);
+        const identity = await authenticateBearer(req);
+        const result = await revokeDeviceForUser(
+          pool,
+          identity.user_id,
+          decodeURIComponent(bearerDeviceMatch[1]),
+        );
+        json(res, result);
+        return true;
+      }
+
+      if (path === "/api/platform/local-client/history") {
+        const identity = await authenticateBearer(req);
+        if (req.method === "GET") {
+          const url = new URL(req.url, config.origin);
+          const items = await listHistoryIndex(
+            pool,
+            identity.user_id,
+            url.searchParams.get("limit"),
+          );
+          json(res, { items });
+          return true;
+        }
+        if (req.method === "POST") {
+          await limit(`local-history:${identity.user_id}`, 60, 60);
+          const b = await input(req);
+          const item = await upsertHistoryIndex(pool, identity.user_id, b, {
+            forceSourceKind: "local",
+            workspaceId: identity.workspace_id,
+          });
+          json(res, { item });
+          return true;
+        }
+        check(false, 405, "不支持的操作");
+      }
+
+      const bearerHistoryMatch =
+        /^\/api\/platform\/local-client\/history\/([^/]+)$/.exec(path);
+      if (bearerHistoryMatch) {
+        check(req.method === "DELETE", 405);
+        const identity = await authenticateBearer(req);
+        const result = await deleteHistoryIndex(
+          pool,
+          identity.user_id,
+          decodeURIComponent(bearerHistoryMatch[1]),
+        );
+        json(res, result);
         return true;
       }
 
@@ -292,6 +713,9 @@ export function localClientRoutes({
           const tokenResult = await issueLocalClientToken(db, {
             userId: user.id,
             deviceName: issued.device_name,
+            os: b.os,
+            arch: b.arch,
+            appVersion: b.appVersion,
           });
           await audit(
             db,
@@ -302,6 +726,7 @@ export function localClientRoutes({
           );
           return {
             token: tokenResult.token,
+            refreshToken: tokenResult.refreshToken,
             expiresAt: tokenResult.expiresAt,
             workspaceId: tokenResult.workspaceId,
             gatewayEnabled: Boolean(config.tokenQuota?.enabled),

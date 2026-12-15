@@ -1,6 +1,6 @@
 use super::*;
 
-/// Keep update checks and telemetry delivery running for long-lived dashboards.
+/// Keep update checks, telemetry delivery, and local node heartbeat running for long-lived dashboards.
 pub(super) fn spawn_background_tasks(check_updates: bool) {
     if check_updates {
         tokio::spawn(async {
@@ -16,6 +16,22 @@ pub(super) fn spawn_background_tasks(check_updates: bool) {
             crate::telemetry::retry_outbox_async().await;
         }
     });
+    if !hosted_mode_enabled() {
+        tokio::spawn(async {
+            loop {
+                if let Ok(payload) = tokio::task::spawn_blocking(|| {
+                    let store = Store::open()?;
+                    local::discovery::build_sanitized_heartbeat_payload(&store)
+                })
+                .await
+                .unwrap_or_else(|e| Err(anyhow!("{e}")))
+                {
+                    let _ = local::platform_gateway::send_node_heartbeat(payload).await;
+                }
+                tokio::time::sleep(Duration::from_secs(60)).await;
+            }
+        });
+    }
 }
 
 /// Requests and terminals in flight, which an automatic restart would cut off.

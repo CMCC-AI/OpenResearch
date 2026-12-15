@@ -31,6 +31,7 @@ fn require_same_origin(headers: &HeaderMap) -> std::result::Result<(), ApiError>
 
 fn load_project(id: &str) -> std::result::Result<local::model::LocalProject, ApiError> {
     let store = Store::open()?;
+    super::projects::ensure_project_access(&store, id)?;
     store
         .get_local_project(id)?
         .ok_or_else(|| not_found("project"))
@@ -152,6 +153,160 @@ pub(super) async fn run_tool(
     .await
     .map_err(ApiError::from)??;
     Ok(Json(result))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct EnqueueJobReq {
+    pub tool: String,
+    #[serde(default)]
+    pub arguments: Value,
+    #[serde(default)]
+    pub ignore_space_warning: bool,
+}
+
+pub(super) async fn enqueue_job(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(req): Json<EnqueueJobReq>,
+) -> std::result::Result<(StatusCode, Json<Value>), ApiError> {
+    require_same_origin(&headers)?;
+    reject_if_stopping(&state)?;
+    reject_if_moving(&state)?;
+    let _admission = state
+        .project_lifecycle
+        .admit(&id)
+        .ok_or_else(|| bad_request("project deletion is in progress"))?;
+    let proj = blocking_task({
+        let id = id.clone();
+        move || load_project(&id)
+    })
+    .await
+    .map_err(ApiError::from)??;
+    let owner = local::platform_gateway::active_user_id();
+    let job = state
+        .metabolomics_jobs
+        .enqueue_and_start(
+            state.chat.clone(),
+            proj,
+            owner,
+            req.tool,
+            req.arguments,
+            req.ignore_space_warning,
+        )
+        .map_err(bad_request)?;
+    Ok((StatusCode::ACCEPTED, Json(json!({ "job": job }))))
+}
+
+pub(super) async fn list_jobs(Path(id): Path<String>) -> ApiResult {
+    blocking_api(move || {
+        let _ = load_project(&id)?;
+        let store = Store::open()?;
+        let jobs = store.list_local_jobs_for_project(&id, 30)?;
+        Ok(Json(json!({ "jobs": jobs })))
+    })
+    .await
+}
+
+pub(super) async fn get_job(Path((id, job_id)): Path<(String, String)>) -> ApiResult {
+    blocking_api(move || {
+        let _ = load_project(&id)?;
+        let store = Store::open()?;
+        let job = store
+            .get_local_job(&job_id)?
+            .filter(|j| j.project_id == id)
+            .ok_or_else(|| not_found("job"))?;
+        Ok(Json(json!({ "job": job })))
+    })
+    .await
+}
+
+pub(super) async fn cancel_job(
+    State(state): State<AppState>,
+    Path((id, job_id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> ApiResult {
+    require_same_origin(&headers)?;
+    let _ = blocking_task(move || load_project(&id))
+        .await
+        .map_err(ApiError::from)??;
+    let job = state
+        .metabolomics_jobs
+        .cancel_job(&state.chat, &job_id)
+        .map_err(bad_request)?;
+    Ok(Json(json!({ "job": job })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct ArchiveSummaryReq {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+pub(super) async fn archive_summary(
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(req): Json<ArchiveSummaryReq>,
+) -> ApiResult {
+    require_same_origin(&headers)?;
+    let payload = blocking_task(move || -> std::result::Result<Value, ApiError> {
+        let proj = load_project(&id)?;
+        let ws = engine::workspace_status(&proj).map_err(bad_request)?;
+        let out_dir = engine::project_outputs_dir(&proj);
+        let mut report_markdown: Option<String> = None;
+        let report_dir = out_dir.join("report");
+        if let Ok(entries) = std::fs::read_dir(&report_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_file()
+                    && p.extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|e| e.eq_ignore_ascii_case("md"))
+                {
+                    if let Ok(raw) = std::fs::read_to_string(&p) {
+                        report_markdown = Some(raw.chars().take(100_000).collect());
+                        break;
+                    }
+                }
+            }
+        }
+        let node_id = local::platform_gateway::status()
+            .ok()
+            .and_then(|s| s.node_id)
+            .unwrap_or_else(local::discovery::node_id);
+        let title = req
+            .title
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| proj.name.clone());
+        Ok(json!({
+            "sourceKind": "local",
+            "nodeId": node_id,
+            "externalRef": proj.id,
+            "title": title,
+            "domain": "metabolomics",
+            "status": "completed",
+            "summary": {
+                "projectName": proj.name,
+                "note": req.note,
+                "stages": ws.get("stages").cloned().unwrap_or(Value::Array(Vec::new())),
+                "mountCount": ws.get("mounts").and_then(Value::as_array).map(|a| a.len()).unwrap_or(0),
+                "artifactCount": ws.get("artifacts").and_then(Value::as_array).map(|a| a.len()).unwrap_or(0),
+                "recentRuns": ws.get("recentRuns").cloned().unwrap_or(Value::Array(Vec::new())),
+            },
+            "reportMarkdown": report_markdown,
+        }))
+    })
+    .await
+    .map_err(ApiError::from)??;
+    let res = local::platform_gateway::archive_history_item(payload)
+        .await
+        .map_err(bad_request)?;
+    Ok(Json(res))
 }
 
 #[derive(Deserialize)]

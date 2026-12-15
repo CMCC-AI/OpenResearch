@@ -190,12 +190,26 @@ def _select_backend_for_item(
     explicit_msconvert: str | Path | None = None,
     explicit_thermo: str | Path | None = None,
 ) -> tuple[ConverterBackend, Path | str]:
-    """单文件 Thermo .raw 优先原生 ThermoRawFileParser，其余走 msconvert 或 Wine 容器。"""
+    """Windows 优先本机原生 msconvert.exe；Linux 单文件 Thermo .raw 优先 ThermoRawFileParser，其余走 msconvert 或 Wine 容器。"""
+    configured_msconvert = explicit_msconvert or os.getenv("MSCONVERT_PATH")
+    if os.name == "nt":
+        if configured_msconvert:
+            return "msconvert_local", resolve_msconvert_path(configured_msconvert)
+        which_msconvert = shutil.which("msconvert")
+        if which_msconvert:
+            return "msconvert_local", Path(which_msconvert).resolve()
+        if source.is_file() and source.suffix.lower() == ".raw":
+            thermo = resolve_thermorawfileparser_path(explicit_thermo)
+            if thermo is not None:
+                return "thermo_native", thermo
+        raise ValueError(
+            f"当前 Windows 环境未发现 ProteoWizard msconvert.exe，无法转码 {source.name}。"
+            "请在工作台“环境”面板定位 msconvert.exe，或在仪器工作站导出 .mzML 后直接导入。"
+        )
     if source.is_file() and source.suffix.lower() == ".raw":
         thermo = resolve_thermorawfileparser_path(explicit_thermo)
         if thermo is not None:
             return "thermo_native", thermo
-    configured_msconvert = explicit_msconvert or os.getenv("MSCONVERT_PATH")
     if configured_msconvert:
         return "msconvert_local", resolve_msconvert_path(configured_msconvert)
     image = resolve_pwiz_docker_image()

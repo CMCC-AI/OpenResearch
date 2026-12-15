@@ -59,6 +59,7 @@ mod files;
 mod guards;
 mod harness_setup;
 mod harnesses;
+mod local_service;
 mod materials;
 mod mcp;
 mod message_delta;
@@ -206,6 +207,8 @@ pub async fn run(args: UpArgs) -> Result<()> {
         data_dir_move_in_progress.clone(),
         data_dir_gate.clone(),
     ));
+    let metabolomics_jobs = local::metabolomics_jobs::MetabolomicsJobManager::new();
+    metabolomics_jobs.reconcile_on_startup();
     let state = AppState {
         agent: agent.clone(),
         chat: Arc::new(ChatHost::new(agent.clone(), codex.clone(), claude.clone())),
@@ -219,6 +222,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         data_dir_move_in_progress,
         data_dir_gate,
         radar,
+        metabolomics_jobs,
         remote_sessions: crate::commands::up_remote::RemoteSessionManager::new(),
         remote_instance_id: remote_instance_id.clone(),
         stopping: stopping.clone(),
@@ -291,6 +295,9 @@ pub async fn run(args: UpArgs) -> Result<()> {
     }));
 
     let app = router(state.clone(), remote_auth.clone());
+    if !hosted_mode_enabled() {
+        let _ = local::discovery::write_runtime_manifest(actual_port);
+    }
     let url = format!("http://127.0.0.1:{actual_port}");
     let (stop_tx, mut stop_rx) = tokio::sync::watch::channel(false);
     let control_server = if persistent_host {
@@ -378,6 +385,9 @@ pub async fn run(args: UpArgs) -> Result<()> {
     claude.shutdown().await;
     if let Some(server) = control_server {
         server.shutdown().await;
+    }
+    if !hosted_mode_enabled() {
+        local::discovery::remove_runtime_manifest();
     }
     state.dashboard_lock.lock().unwrap().take();
     if restarting {
@@ -498,6 +508,7 @@ struct AppState {
     /// Serializes wake-up store writes with a live data-directory move.
     data_dir_gate: Arc<tokio::sync::Mutex<()>>,
     radar: Arc<radar::RadarManager>,
+    metabolomics_jobs: local::metabolomics_jobs::MetabolomicsJobManager,
     remote_sessions: crate::commands::up_remote::RemoteSessionManager,
     remote_instance_id: Option<String>,
     stopping: Arc<AtomicBool>,
@@ -1087,6 +1098,45 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
             "/api/platform-gateway/callback",
             get(harnesses::callback_platform_gateway),
         )
+        .route(
+            "/api/platform-gateway/account-url",
+            axum::routing::put(harnesses::update_platform_account_url),
+        )
+        .route(
+            "/api/platform-gateway/history",
+            get(harnesses::platform_gateway_history)
+                .post(harnesses::create_platform_gateway_history),
+        )
+        .route(
+            "/api/platform-gateway/history/{id}",
+            axum::routing::delete(harnesses::delete_platform_gateway_history),
+        )
+        .route(
+            "/api/platform-gateway/devices",
+            get(harnesses::platform_gateway_devices),
+        )
+        .route(
+            "/api/platform-gateway/devices/{id}",
+            axum::routing::delete(harnesses::revoke_platform_gateway_device),
+        )
+        .route("/api/local-service/manifest", get(local_service::manifest))
+        .route("/api/local-service/scan", post(local_service::rescan))
+        .route(
+            "/api/local-service/software/{id}",
+            axum::routing::put(local_service::set_software),
+        )
+        .route(
+            "/api/local-service/roots",
+            get(local_service::list_roots).post(local_service::add_root),
+        )
+        .route(
+            "/api/local-service/roots/{id}",
+            axum::routing::delete(local_service::remove_root),
+        )
+        .route(
+            "/api/local-service/projects/claim-unowned",
+            post(local_service::claim_unowned_projects),
+        )
         .route("/api/skills", get(skills::list_skills))
         .route("/api/skills/{name}", get(skills::get_skill))
         .route(
@@ -1247,6 +1297,22 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
         .route(
             "/api/metabolomics/projects/{id}/run",
             post(metabolomics::run_tool),
+        )
+        .route(
+            "/api/metabolomics/projects/{id}/jobs",
+            get(metabolomics::list_jobs).post(metabolomics::enqueue_job),
+        )
+        .route(
+            "/api/metabolomics/projects/{id}/jobs/{job_id}",
+            get(metabolomics::get_job),
+        )
+        .route(
+            "/api/metabolomics/projects/{id}/jobs/{job_id}/cancel",
+            post(metabolomics::cancel_job),
+        )
+        .route(
+            "/api/metabolomics/projects/{id}/archive-summary",
+            post(metabolomics::archive_summary),
         )
         .route(
             "/api/metabolomics/projects/{id}/reviews",

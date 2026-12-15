@@ -69,6 +69,11 @@ pub fn resolve_package_dir() -> Result<PathBuf> {
         candidates.push(cwd.join("packages/metabolomics"));
     }
     if let Ok(exe) = std::env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            candidates.push(exe_dir.join("metabolomics"));
+            candidates.push(exe_dir.join("packages/metabolomics"));
+            candidates.push(exe_dir.join("../Resources/metabolomics"));
+        }
         for ancestor in exe.ancestors() {
             candidates.push(ancestor.join("packages/metabolomics"));
         }
@@ -86,6 +91,12 @@ pub fn resolve_package_dir() -> Result<PathBuf> {
     ))
 }
 
+fn is_windows_store_python_stub(path: &Path) -> bool {
+    let lower = path.to_string_lossy().to_ascii_lowercase();
+    lower.contains("\\microsoft\\windowsapps\\python")
+        || lower.contains("/microsoft/windowsapps/python")
+}
+
 pub fn resolve_python_executable(package_dir: &Path) -> String {
     if let Ok(explicit) = std::env::var("ORX_METABOLOMICS_PYTHON") {
         let trimmed = explicit.trim();
@@ -93,22 +104,66 @@ pub fn resolve_python_executable(package_dir: &Path) -> String {
             return trimmed.to_string();
         }
     }
-    for candidate in [
-        package_dir.join(".venv/bin/python"),
+    let mut candidates = vec![
         package_dir.join(".venv/Scripts/python.exe"),
-    ] {
-        if candidate.is_file() {
-            return candidate.to_string_lossy().into_owned();
+        package_dir.join(".venv/bin/python"),
+    ];
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            candidates.push(exe_dir.join("python/python.exe"));
+            candidates.push(exe_dir.join("python/bin/python3"));
+            candidates.push(exe_dir.join("../Resources/python/bin/python3"));
         }
     }
     // 兼容本地开发时直接复用同级 Metabolomics-Agent 预配置虚拟环境（不跨平台硬编码依赖）。
     if let Some(parent_repo) = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent() {
-        let sibling_venv = parent_repo.join("Metabolomics-Agent/.venv/bin/python");
-        if sibling_venv.is_file() {
-            return sibling_venv.to_string_lossy().into_owned();
+        candidates.push(parent_repo.join("Metabolomics-Agent/.venv/Scripts/python.exe"));
+        candidates.push(parent_repo.join("Metabolomics-Agent/.venv/bin/python"));
+    }
+    for candidate in candidates {
+        if candidate.is_file() {
+            return candidate.to_string_lossy().into_owned();
         }
     }
+    if cfg!(windows) {
+        if let Some(path_var) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&path_var) {
+                for name in ["python.exe", "python3.exe"] {
+                    let candidate = dir.join(name);
+                    if candidate.is_file() && !is_windows_store_python_stub(&candidate) {
+                        return candidate.to_string_lossy().into_owned();
+                    }
+                }
+            }
+        }
+        return "python".to_string();
+    }
     "python3".to_string()
+}
+
+pub(crate) fn apply_python_runtime_env(cmd: &mut std::process::Command) {
+    cmd.env("PYTHONUTF8", "1");
+    cmd.env("PYTHONIOENCODING", "utf-8");
+    for (k, v) in crate::local::discovery::resolved_env_overrides() {
+        cmd.env(k, v);
+    }
+}
+
+pub(crate) fn record_recent_run(project: &LocalProject, tool_name: &str, result: &Value) {
+    if let Ok(mut state) = load_workbench_state(project) {
+        state.recent_runs.insert(
+            0,
+            json!({
+                "toolName": tool_name,
+                "at": now_ms(),
+                "status": result.get("status").cloned().unwrap_or(Value::Null),
+                "success": result.get("success").cloned().unwrap_or(Value::Bool(false)),
+                "message": result.get("message").cloned().unwrap_or(Value::Null),
+            }),
+        );
+        state.recent_runs.truncate(30);
+        let _ = save_workbench_state(project, &mut state);
+    }
 }
 
 pub fn resolve_database_dir(package_dir: &Path) -> Option<PathBuf> {
@@ -249,15 +304,15 @@ pub fn analysis_container_image() -> String {
         .unwrap_or_else(|| DEFAULT_ANALYSIS_IMAGE.to_string())
 }
 
-fn run_engine_cli(
+pub(crate) fn build_engine_command(
     project: Option<&LocalProject>,
     state: Option<&WorkbenchState>,
     args: &[String],
-) -> Result<Value> {
+) -> Result<std::process::Command> {
     let pkg_dir = resolve_package_dir()?;
     let db_dir = resolve_database_dir(&pkg_dir);
 
-    let mut cmd = if container_mode_enabled() {
+    let cmd = if container_mode_enabled() {
         let project = project.ok_or_else(|| anyhow!("Docker 容器模式需要绑定活动项目目录。"))?;
         let st = state.cloned().unwrap_or_default();
         let mut docker = std::process::Command::new("docker");
@@ -301,6 +356,7 @@ fn run_engine_cli(
     } else {
         let python = resolve_python_executable(&pkg_dir);
         let mut py = std::process::Command::new(&python);
+        apply_python_runtime_env(&mut py);
         py.arg(pkg_dir.join("orx_metabolomics.py"));
         for arg in args {
             py.arg(arg);
@@ -325,6 +381,15 @@ fn run_engine_cli(
         }
         py
     };
+    Ok(cmd)
+}
+
+fn run_engine_cli(
+    project: Option<&LocalProject>,
+    state: Option<&WorkbenchState>,
+    args: &[String],
+) -> Result<Value> {
+    let mut cmd = build_engine_command(project, state, args)?;
 
     let output = cmd
         .stdin(Stdio::null())
@@ -640,6 +705,7 @@ pub fn run_mcp_stdio(project: Option<&LocalProject>) -> Result<()> {
     let db_dir = resolve_database_dir(&pkg_dir);
 
     let mut cmd = std::process::Command::new(&python);
+    apply_python_runtime_env(&mut cmd);
     cmd.arg(pkg_dir.join("mcp_server.py"));
     if let Some(db) = &db_dir {
         cmd.env("METABOLOMICS_DATABASE_DIR", db);

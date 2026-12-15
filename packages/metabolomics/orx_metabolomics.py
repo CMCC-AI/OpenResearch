@@ -131,8 +131,22 @@ def check_environment() -> dict[str, Any]:
     }
 
 
-def scan_inputs(target_dir: str | Path) -> dict[str, Any]:
-    """扫描挂载数据目录，识别 raw/mzML/MS-DIAL 矩阵与推荐管线起点。"""
+def _dir_size_bytes(directory: Path) -> int:
+    total = 0
+    try:
+        for root, _, files in os.walk(directory):
+            for name in files:
+                try:
+                    total += (Path(root) / name).stat().st_size
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return total
+
+
+def scan_inputs(target_dir: str | Path, max_depth: int = 3) -> dict[str, Any]:
+    """扫描挂载数据目录（含 POS/NEG/Batch 子目录），识别 raw/mzML/MS-DIAL 矩阵与容量估算。"""
     source = Path(os.path.expandvars(str(target_dir))).expanduser().resolve()
     if not source.is_dir():
         raise NotADirectoryError(f"数据目录不存在：{source}")
@@ -141,52 +155,80 @@ def scan_inputs(target_dir: str | Path) -> dict[str, Any]:
     mzml_items: list[dict[str, Any]] = []
     msdial_artifacts: list[dict[str, Any]] = []
     unsupported_items: list[dict[str, Any]] = []
+    subdirs: list[str] = []
+    total_bytes = 0
+    is_windows = platform.system() == "Windows"
 
-    for entry in sorted(source.iterdir(), key=lambda p: p.name.lower()):
-        suffix = entry.suffix.lower()
-        if is_supported_raw_input(entry):
-            kind = "thermo_raw_file" if (entry.is_file() and suffix == ".raw") else "vendor_raw"
-            raw_items.append(
-                {
-                    "name": entry.name,
-                    "path": str(entry),
-                    "extension": suffix,
-                    "isDirectory": entry.is_dir(),
-                    "kind": kind,
-                    "sizeBytes": entry.stat().st_size if entry.is_file() else 0,
-                }
-            )
-        elif entry.is_file() and suffix == ".mzml":
-            mzml_items.append(
-                {
-                    "name": entry.name,
-                    "path": str(entry),
-                    "sizeBytes": entry.stat().st_size,
-                }
-            )
-        elif entry.name in {
-            "peak_area_zero.csv",
-            "peak_area_baseline.csv",
-            "peak_intensity_matrix.csv",
-            "peak_annotation_table.csv",
-            "processing_manifest.json",
-            "feature_table.csv",
-        }:
-            msdial_artifacts.append(
-                {
-                    "name": entry.name,
-                    "path": str(entry),
-                    "sizeBytes": entry.stat().st_size,
-                }
-            )
-        elif entry.is_dir() and (entry / "processing_manifest.json").is_file():
-            msdial_artifacts.append({"name": entry.name, "path": str(entry), "isDirectory": True})
-        elif suffix in UNSUPPORTED_HINTS:
-            unsupported_items.append({"name": entry.name, "reason": UNSUPPORTED_HINTS[suffix]})
+    queue: list[tuple[Path, int]] = [(source, 0)]
+    scanned_entries = 0
+    max_entries = 5000
+
+    while queue and scanned_entries < max_entries:
+        cur_dir, depth = queue.pop(0)
+        try:
+            entries = sorted(cur_dir.iterdir(), key=lambda p: p.name.lower())
+        except OSError:
+            continue
+        for entry in entries:
+            if scanned_entries >= max_entries:
+                break
+            scanned_entries += 1
+            if entry.name.startswith("."):
+                continue
+            suffix = entry.suffix.lower()
+            rel_name = str(entry.relative_to(source)) if cur_dir != source else entry.name
+            if is_supported_raw_input(entry):
+                kind = "thermo_raw_file" if (entry.is_file() and suffix == ".raw") else "vendor_raw"
+                size_bytes = _dir_size_bytes(entry) if entry.is_dir() else entry.stat().st_size
+                total_bytes += size_bytes
+                raw_items.append(
+                    {
+                        "name": rel_name,
+                        "path": str(entry),
+                        "extension": suffix,
+                        "isDirectory": entry.is_dir(),
+                        "kind": kind,
+                        "sizeBytes": size_bytes,
+                    }
+                )
+            elif entry.is_file() and suffix == ".mzml":
+                size_bytes = entry.stat().st_size
+                total_bytes += size_bytes
+                mzml_items.append(
+                    {
+                        "name": rel_name,
+                        "path": str(entry),
+                        "sizeBytes": size_bytes,
+                    }
+                )
+            elif entry.name in {
+                "peak_area_zero.csv",
+                "peak_area_baseline.csv",
+                "peak_intensity_matrix.csv",
+                "peak_annotation_table.csv",
+                "processing_manifest.json",
+                "feature_table.csv",
+            }:
+                size_bytes = entry.stat().st_size
+                total_bytes += size_bytes
+                msdial_artifacts.append(
+                    {
+                        "name": rel_name,
+                        "path": str(entry),
+                        "sizeBytes": size_bytes,
+                    }
+                )
+            elif entry.is_dir() and (entry / "processing_manifest.json").is_file():
+                msdial_artifacts.append({"name": rel_name, "path": str(entry), "isDirectory": True})
+            elif suffix in UNSUPPORTED_HINTS:
+                unsupported_items.append({"name": rel_name, "reason": UNSUPPORTED_HINTS[suffix]})
+            elif entry.is_dir() and depth < max_depth:
+                subdirs.append(rel_name)
+                queue.append((entry, depth + 1))
 
     # 决定推荐分析起点
     has_msdial_areas = any(
-        item["name"] in {"peak_area_zero.csv", "peak_area_baseline.csv", "processing_manifest.json"}
+        Path(item["name"]).name in {"peak_area_zero.csv", "peak_area_baseline.csv", "processing_manifest.json"}
         or item.get("isDirectory")
         for item in msdial_artifacts
     )
@@ -195,11 +237,13 @@ def scan_inputs(target_dir: str | Path) -> dict[str, Any]:
         recommended_label = "检测到 MS-DIAL 导出面积矩阵，可跳过转码与峰处理直接从“样本分组与 M05 质控”起步"
     elif mzml_items:
         recommended_start = "msdial_annotation"
-        recommended_label = "检测到 .mzML 质谱文件，可直接从“MS-DIAL 峰处理与注释”起步（无需 Wine）"
+        recommended_label = "检测到 .mzML 质谱文件，可直接从“MS-DIAL 峰处理与注释”起步"
     elif raw_items:
         has_vendor_wine = any(item["kind"] != "thermo_raw_file" for item in raw_items)
         recommended_start = "raw_conversion"
-        if has_vendor_wine:
+        if is_windows:
+            recommended_label = "检测到质谱原始数据，将通过本机 Windows ProteoWizard msconvert 原生转码为 .mzML"
+        elif has_vendor_wine:
             recommended_label = "检测到非 Thermo 多厂商原始数据，将通过按批 Wine 容器转码为 .mzML"
         else:
             recommended_label = "检测到 Thermo .raw 文件，将优先使用原生 Linux ThermoRawFileParser 快速转码"
@@ -211,6 +255,8 @@ def scan_inputs(target_dir: str | Path) -> dict[str, Any]:
         "directory": str(source),
         "recommendedStart": recommended_start,
         "recommendedLabel": recommended_label,
+        "totalBytes": total_bytes,
+        "subdirs": subdirs[:100],
         "counts": {
             "raw": len(raw_items),
             "mzml": len(mzml_items),

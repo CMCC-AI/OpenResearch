@@ -73,6 +73,7 @@ DEFAULT_PROGRESS_INTERVAL_SECONDS = 30.0
 DEFAULT_TIMEOUT_SECONDS = 21600.0
 DEFAULT_STALL_TIMEOUT_SECONDS = 900.0
 PROCESS_STOP_TIMEOUT_SECONDS = 5.0
+MAX_FALLBACK_COPY_BYTES = 512 * 1024 * 1024
 PHASE_LABELS = {
     "preflight": "校验 mzML 扫描模式与输入参数", "starting": "MS-DIAL 已启动，等待处理日志",
     "loading": "加载分析文件", "reading": "读取质谱数据", "peak_picking": "提取色谱峰",
@@ -199,17 +200,88 @@ def build_msdial_command(
     return command
 
 
-def _prepare_input_directory(files: Sequence[Path], run_dir: Path) -> Path:
-    """Stage run inputs with hard links, falling back to copies when needed."""
+def _same_volume(src: Path, dst: Path) -> bool:
+    """判断两个路径是否位于同一挂载卷/盘符（避免 Windows 跨盘隐式复制几十 GB）。"""
+    if os.name == "nt":
+        src_drive = src.resolve().drive.lower()
+        dst_drive = dst.resolve().drive.lower()
+        if src_drive and dst_drive and src_drive != dst_drive:
+            return False
+    try:
+        return os.stat(src).st_dev == os.stat(dst).st_dev
+    except OSError:
+        return False
+
+
+def _cleanup_stage_dir(stage_dir: Path | None) -> None:
+    """清理同盘硬链接暂存目录（绝不删除源文件本身）。"""
+    if stage_dir is None or not stage_dir.exists():
+        return
+    try:
+        for child in list(stage_dir.iterdir()):
+            if child.is_file() or child.is_symlink():
+                child.unlink(missing_ok=True)
+        stage_dir.rmdir()
+        parent = stage_dir.parent
+        if parent.name == ".mobilesci-stage":
+            try:
+                parent.rmdir()
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
+def _prepare_input_directory(
+    files: Sequence[Path],
+    run_dir: Path,
+    run_id: str | None = None,
+    *,
+    force_cross_volume: bool = False,
+) -> tuple[Path, Path | None]:
+    """优先同卷硬链接或源盘旁路硬链接（零拷贝）；严禁跨盘静默拷贝 >512 MiB 数据。"""
     staging_dir = run_dir / "input"
+    same_vol = not force_cross_volume and all(_same_volume(source, run_dir) for source in files)
+    if same_vol:
+        staging_dir.mkdir(parents=True, exist_ok=False)
+        try:
+            for source in files:
+                os.link(source, staging_dir / source.name)
+            return staging_dir, None
+        except OSError:
+            shutil.rmtree(staging_dir, ignore_errors=True)
+
+    # 跨盘符场景：优先在源数据同盘创建临时硬链接暂存目录，不占用系统盘且零拷贝
+    try:
+        common_parent = Path(os.path.commonpath([str(source.parent) for source in files]))
+        if common_parent.is_dir() and (force_cross_volume or all(_same_volume(source, common_parent) for source in files)):
+            stage_name = run_id or run_dir.name
+            local_stage = common_parent / ".mobilesci-stage" / stage_name
+            local_stage.mkdir(parents=True, exist_ok=True)
+            try:
+                for source in files:
+                    target = local_stage / source.name
+                    if not target.exists():
+                        os.link(source, target)
+                return local_stage, local_stage
+            except OSError:
+                _cleanup_stage_dir(local_stage)
+    except (ValueError, OSError):
+        pass
+
+    # 仅在总输入 <= 512 MiB 时允许安全拷贝兜底；几十 GB 大数据直接报错阻断
+    total_bytes = sum(source.stat().st_size for source in files)
+    if total_bytes > MAX_FALLBACK_COPY_BYTES:
+        size_gb = total_bytes / (1024 ** 3)
+        raise ValueError(
+            f"检测到输入数据总计 {size_gb:.2f} GB（超过 512 MB），且无法在目标目录或源数据所在卷创建硬链接。"
+            "为避免在 C 盘静默复制几十 GB 原始数据，已阻止本次运行；请将分析项目建在与原始数据相同的 NTFS 盘符下再试。"
+        )
+
     staging_dir.mkdir(parents=True, exist_ok=False)
     for source in files:
-        target = staging_dir / source.name
-        try:
-            os.link(source, target)
-        except OSError:
-            shutil.copy2(source, target)
-    return staging_dir
+        shutil.copy2(source, staging_dir / source.name)
+    return staging_dir, None
 
 
 def _write_manifest(
@@ -347,6 +419,7 @@ def run_msdial(
     activity_sources: tuple[str, ...] = ()
     activity_status = "starting"
     process: subprocess.Popen[bytes] | None = None
+    cleanup_stage_dir: Path | None = None
     diagnostics: dict[str, object] = {"phase": "preflight", "polarity": selected_polarity,
         "timeout_seconds": timeout, "stall_timeout_seconds": stall_timeout,
         "pid": None, "monitor_available": None, "last_activity_elapsed_seconds": None}
@@ -395,7 +468,7 @@ def run_msdial(
         if not executable_path.is_file():
             raise FileNotFoundError(f"未找到 MS-DIAL Console：{executable_path}")
         native_dir.mkdir()
-        input_dir = _prepare_input_directory(mzml_files, run_dir)
+        input_dir, cleanup_stage_dir = _prepare_input_directory(mzml_files, run_dir, selected_run_id)
         create_runtime_method(method_template, runtime_method, selected_polarity, normalized_target, reference_id)
         validate_method_file(runtime_method)
         command = build_msdial_command(executable_path, input_dir, native_dir, runtime_method, save_project)
@@ -508,6 +581,7 @@ def run_msdial(
             label = "cancelled by user" if result.status == "cancelled" else result.status
             _log_line(supervisor, f"STATUS: {label}; REASON: {result.failure_reason}; {result.message}")
         save()
+        _cleanup_stage_dir(cleanup_stage_dir)
     return result
 
 
