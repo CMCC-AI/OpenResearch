@@ -314,10 +314,21 @@ function LocalGatewayCard() {
     }
   };
 
-  const handleRevokeDevice = async (deviceId: string) => {
+  const handleRevokeDevice = async (deviceId: string, isCurrent?: boolean) => {
     setWorking(true);
     try {
-      await revokePlatformGatewayDevice(deviceId);
+      const res = await revokePlatformGatewayDevice(deviceId);
+      if (isCurrent || res.revokedCurrent) {
+        if (!res.revokedCurrent) {
+          await disconnectPlatformGateway().catch(() => undefined);
+        }
+        qc.setQueryData(["platform-gateway-devices"], []);
+        await statusQuery.refetch();
+        await manifestQuery.refetch();
+        void qc.invalidateQueries({ queryKey: workspaceKey("listProjects") });
+        showAlert("已吊销当前设备授权并退出本机连接", "success");
+        return;
+      }
       await devicesQuery.refetch();
       await statusQuery.refetch();
       showAlert("已吊销该设备授权", "success");
@@ -436,7 +447,7 @@ function LocalGatewayCard() {
                     <Button
                       size="small"
                       disabled={working}
-                      onClick={() => void handleRevokeDevice(dev.id)}
+                      onClick={() => void handleRevokeDevice(dev.id, Boolean(dev.current))}
                     >
                       踢出
                     </Button>

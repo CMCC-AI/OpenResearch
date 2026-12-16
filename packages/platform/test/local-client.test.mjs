@@ -305,6 +305,7 @@ test("server routes Bearer /api/platform/local-client/devices requests to handle
     );
     assert.equal(revokeRes.status, 200);
     assert.equal(revokeRes.body.ok, true);
+    assert.equal(revokeRes.body.revokedCurrent, true);
     assert.equal(deleted, true);
   } finally {
     await app.close();

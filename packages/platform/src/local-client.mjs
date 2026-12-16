@@ -276,14 +276,22 @@ export async function listDevicesForUser(pool, userId, currentTokenId = null) {
   });
 }
 
-export async function revokeDeviceForUser(pool, userId, deviceId) {
+export async function revokeDeviceForUser(
+  pool,
+  userId,
+  deviceId,
+  currentTokenId = null,
+) {
   check(UUID_RE.test(deviceId || ""), 400, "设备 ID 无效");
   const res = await pool.query(
     "DELETE FROM local_client_tokens WHERE id=$1 AND user_id=$2",
     [deviceId, userId],
   );
   check(res.rowCount > 0, 404, "未找到对应的本机设备令牌");
-  return { ok: true };
+  return {
+    ok: true,
+    revokedCurrent: Boolean(currentTokenId && deviceId === currentTokenId),
+  };
 }
 
 export function localClientRoutes({
@@ -609,10 +617,12 @@ export function localClientRoutes({
       if (bearerDeviceMatch) {
         check(req.method === "DELETE", 405);
         const identity = await authenticateBearer(req);
+        const decodedDeviceId = decodeURIComponent(bearerDeviceMatch[1]);
         const result = await revokeDeviceForUser(
           pool,
           identity.user_id,
-          decodeURIComponent(bearerDeviceMatch[1]),
+          decodedDeviceId,
+          identity.token_id,
         );
         json(res, result);
         return true;
