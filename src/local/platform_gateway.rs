@@ -826,32 +826,44 @@ async fn send_authed_json(
 
     if response.status() == reqwest::StatusCode::UNAUTHORIZED {
         if let Some(rt) = state.refresh_token.clone() {
-            if let Ok((new_token, new_rt, expires_at)) = try_refresh_tokens(&origin, &rt).await {
-                state.token = new_token;
-                if new_rt.is_some() {
-                    state.refresh_token = new_rt;
+            match try_refresh_tokens(&origin, &rt).await {
+                Ok((new_token, new_rt, expires_at)) => {
+                    state.token = new_token;
+                    if new_rt.is_some() {
+                        state.refresh_token = new_rt;
+                    }
+                    if expires_at.is_some() {
+                        state.expires_at = expires_at;
+                    }
+                    state.offline = false;
+                    state.last_error = None;
+                    let _ = save_state(&state);
+                    response = exec(&state.token)
+                        .await
+                        .map_err(|e| anyhow!("无法连接云端服务：{e}"))?;
                 }
-                if expires_at.is_some() {
-                    state.expires_at = expires_at;
+                Err(RemoteCallError::Transient(msg)) => {
+                    state.offline = true;
+                    state.last_error = Some(msg.clone());
+                    let _ = save_state(&state);
+                    return Err(anyhow!("{msg}"));
                 }
-                state.offline = false;
-                state.last_error = None;
-                let _ = save_state(&state);
-                response = exec(&state.token)
-                    .await
-                    .map_err(|e| anyhow!("无法连接云端服务：{e}"))?;
+                Err(RemoteCallError::Unauthorized(_)) => {}
             }
         }
     }
 
     if !response.status().is_success() {
-        let status = response.status().as_u16();
+        let status = response.status();
         let detail = response
             .json::<Value>()
             .await
             .ok()
             .and_then(|v| v["error"].as_str().map(str::to_string))
-            .unwrap_or_else(|| format!("HTTP {status}"));
+            .unwrap_or_else(|| format!("HTTP {}", status.as_u16()));
+        if status == reqwest::StatusCode::UNAUTHORIZED {
+            let _ = remove_local_credentials();
+        }
         return Err(anyhow!("云端服务返回错误（{detail}）"));
     }
     response
@@ -934,7 +946,7 @@ pub async fn list_devices() -> Result<Value> {
 }
 
 pub async fn revoke_device(id: &str) -> Result<Value> {
-    send_authed_json(
+    let data = send_authed_json(
         reqwest::Method::DELETE,
         &format!(
             "/api/platform/local-client/devices/{}",
@@ -942,7 +954,11 @@ pub async fn revoke_device(id: &str) -> Result<Value> {
         ),
         None,
     )
-    .await
+    .await?;
+    if data["revokedCurrent"].as_bool() == Some(true) {
+        let _ = remove_local_credentials();
+    }
+    Ok(data)
 }
 
 pub async fn disconnect() -> Result<()> {
@@ -1428,6 +1444,82 @@ mod tests {
         assert!(refreshed.offline);
         assert!(refreshed.last_error.is_some());
         assert!(read_state().unwrap().is_some());
+        let _ = remove_local_credentials();
+        let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[tokio::test]
+    async fn revoke_current_device_and_unauthorized_api_call_clear_local_credentials() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        if crate::test_support::run_isolated(
+            "local::platform_gateway::tests::revoke_current_device_and_unauthorized_api_call_clear_local_credentials",
+            &["ORX_DATA_DIR"],
+        ) {
+            return;
+        }
+        let temp = std::env::temp_dir().join(format!("orx-gw-revoke-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&temp).unwrap();
+        std::env::set_var("ORX_DATA_DIR", &temp);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            for _ in 0..3 {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = [0u8; 2048];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let (status, body) =
+                    if req.starts_with("DELETE /api/platform/local-client/devices/dev-current ") {
+                        ("200 OK", r#"{"ok":true,"revokedCurrent":true}"#)
+                    } else {
+                        (
+                            "401 Unauthorized",
+                            r#"{"error":"本地客户端令牌已过期或已撤销"}"#,
+                        )
+                    };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let base_state = PlatformGatewayState {
+            account_url: format!("http://127.0.0.1:{port}"),
+            token: "T".repeat(43),
+            refresh_token: None,
+            expires_at: None,
+            node_id: Some("node-1".into()),
+            user: GatewayUser {
+                id: "u1".into(),
+                email: "alice@example.org".into(),
+                name: "Alice".into(),
+                is_admin: false,
+            },
+            deep_literature_url: None,
+            gateway_enabled: true,
+            model_config: json!({}),
+            synced_at_ms: 1,
+            offline: false,
+            last_error: None,
+        };
+
+        save_state(&base_state).unwrap();
+        let res = revoke_device("dev-current").await.unwrap();
+        assert_eq!(res["revokedCurrent"], true);
+        assert!(read_state().unwrap().is_none());
+
+        save_state(&base_state).unwrap();
+        let err = list_devices().await.unwrap_err();
+        assert!(err.to_string().contains("本地客户端令牌已过期或已撤销"));
+        assert!(read_state().unwrap().is_none());
+
+        server.abort();
         let _ = remove_local_credentials();
         let _ = std::fs::remove_dir_all(&temp);
     }

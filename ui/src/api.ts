@@ -1426,9 +1426,9 @@ export const getPlatformGatewayDevices = (signal?: AbortSignal) =>
   get<{ devices: LocalDeviceInfo[] }>("/api/platform-gateway/devices", signal).then((r) => r.devices);
 
 export const revokePlatformGatewayDevice = (id: string) =>
-  writeResponse(`/api/platform-gateway/devices/${encodeURIComponent(id)}`, { method: "DELETE" }).then((r) =>
-    json<{ ok: boolean }>(r),
-  );
+  writeResponse(`/api/platform-gateway/devices/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  }).then((r) => json<{ ok: boolean; revokedCurrent?: boolean }>(r));
 
 export const getLocalServiceManifest = (signal?: AbortSignal) =>
   get<LocalServiceManifest>("/api/local-service/manifest", signal);
