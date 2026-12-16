@@ -121,7 +121,7 @@ fn is_loopback_origin(url: &reqwest::Url) -> bool {
     })
 }
 
-pub fn normalize_origin(raw: &str) -> Result<String> {
+fn parse_clean_origin(raw: &str) -> Result<(reqwest::Url, String)> {
     let url = reqwest::Url::parse(raw.trim()).map_err(|_| anyhow!("账号服务地址无效"))?;
     if !matches!(url.scheme(), "http" | "https")
         || !url.username().is_empty()
@@ -132,14 +132,47 @@ pub fn normalize_origin(raw: &str) -> Result<String> {
     {
         return Err(anyhow!("账号服务地址必须是合法的 HTTP/HTTPS 源地址"));
     }
-    if url.scheme() == "http" && !is_loopback_origin(&url) {
-        return Err(anyhow!("非本机地址必须使用 HTTPS 连接账号服务"));
-    }
     let port = url.port().map(|p| format!(":{p}")).unwrap_or_default();
     let host = url
         .host_str()
         .ok_or_else(|| anyhow!("账号服务地址缺少主机名"))?;
-    Ok(format!("{}://{}{}", url.scheme(), host, port))
+    let origin = format!("{}://{}{}", url.scheme(), host, port);
+    Ok((url, origin))
+}
+
+pub fn normalize_origin(raw: &str) -> Result<String> {
+    let (url, origin) = parse_clean_origin(raw)?;
+    if url.scheme() == "http" && !is_loopback_origin(&url) {
+        return Err(anyhow!("非本机地址必须使用 HTTPS 连接账号服务"));
+    }
+    Ok(origin)
+}
+
+fn allow_explicit_http_account_origin(origin: &str) -> bool {
+    if std::env::var("ORX_ALLOW_INSECURE_HTTP")
+        .ok()
+        .is_some_and(|v| {
+            let t = v.trim();
+            t == "1" || t.eq_ignore_ascii_case("true")
+        })
+    {
+        return true;
+    }
+    std::env::var("ORX_ACCOUNT_URL")
+        .ok()
+        .and_then(|raw| parse_clean_origin(&raw).ok())
+        .is_some_and(|(_, configured)| configured.eq_ignore_ascii_case(origin))
+}
+
+pub fn normalize_account_origin(raw: &str) -> Result<String> {
+    let (url, origin) = parse_clean_origin(raw)?;
+    if url.scheme() == "http"
+        && !is_loopback_origin(&url)
+        && !allow_explicit_http_account_origin(&origin)
+    {
+        return Err(anyhow!("非本机地址必须使用 HTTPS 连接账号服务"));
+    }
+    Ok(origin)
 }
 
 fn installer_account_url() -> Option<String> {
@@ -150,7 +183,7 @@ fn installer_account_url() -> Option<String> {
         dir.join("../Resources/account-url.txt"),
     ] {
         if let Ok(raw) = std::fs::read_to_string(&candidate) {
-            if let Ok(normalized) = normalize_origin(&raw) {
+            if let Ok(normalized) = normalize_account_origin(&raw) {
                 return Some(normalized);
             }
         }
@@ -162,14 +195,14 @@ pub fn default_account_url() -> String {
     if let Ok(env_val) = std::env::var("ORX_ACCOUNT_URL") {
         let trimmed = env_val.trim();
         if !trimmed.is_empty() {
-            if let Ok(normalized) = normalize_origin(trimmed) {
+            if let Ok(normalized) = normalize_account_origin(trimmed) {
                 return normalized;
             }
             return trimmed.trim_end_matches('/').to_string();
         }
     }
     if let Some(persisted) = crate::telemetry::persisted_account_url() {
-        if let Ok(normalized) = normalize_origin(&persisted) {
+        if let Ok(normalized) = normalize_account_origin(&persisted) {
             return normalized;
         }
     }
@@ -177,7 +210,7 @@ pub fn default_account_url() -> String {
         return bundled;
     }
     if let Some(compile_default) = option_env!("ORX_DEFAULT_ACCOUNT_URL") {
-        if let Ok(normalized) = normalize_origin(compile_default) {
+        if let Ok(normalized) = normalize_account_origin(compile_default) {
             return normalized;
         }
     }
@@ -187,7 +220,7 @@ pub fn default_account_url() -> String {
 pub fn save_account_url(raw: Option<&str>) -> Result<String> {
     match raw.map(str::trim).filter(|s| !s.is_empty()) {
         Some(value) => {
-            let normalized = normalize_origin(value)?;
+            let normalized = normalize_account_origin(value)?;
             crate::telemetry::set_persisted_account_url(Some(normalized.clone()))?;
             Ok(normalized)
         }
@@ -629,7 +662,7 @@ pub async fn connect_with_details(
     explicit_user: Option<GatewayUser>,
     explicit_deep_lit: Option<String>,
 ) -> Result<PlatformGatewayStatus> {
-    let origin = normalize_origin(account_url)?;
+    let origin = normalize_account_origin(account_url)?;
     let token = token.trim();
     if token.len() < 16 {
         return Err(anyhow!("平台客户端令牌无效"));
@@ -662,7 +695,7 @@ pub async fn connect_with_details(
 }
 
 async fn ensure_valid_session(state: &mut PlatformGatewayState) -> Result<()> {
-    let origin = normalize_origin(&state.account_url)?;
+    let origin = normalize_account_origin(&state.account_url)?;
     match fetch_remote_session(&origin, &state.token).await {
         Ok((user, deep_lit, node_id)) => {
             state.user = user;
@@ -723,7 +756,7 @@ pub async fn refresh() -> Result<PlatformGatewayStatus> {
     let Some(mut state) = read_state()? else {
         return Ok(status_from_state(None));
     };
-    let origin = normalize_origin(&state.account_url)?;
+    let origin = normalize_account_origin(&state.account_url)?;
     if let Err(err) = ensure_valid_session(&mut state).await {
         // 离线/瞬时故障保留本地会话，返回 offline 状态供本地继续工作
         if read_state()?.is_some() {
@@ -761,7 +794,7 @@ async fn send_authed_json(
     let Some(mut state) = read_state()? else {
         return Err(anyhow!("尚未连接云端账号"));
     };
-    let origin = normalize_origin(&state.account_url)?;
+    let origin = normalize_account_origin(&state.account_url)?;
     let client = build_client(&origin)?;
     let url = format!("{origin}{path_suffix}");
 
@@ -900,7 +933,7 @@ pub async fn revoke_device(id: &str) -> Result<Value> {
 
 pub async fn disconnect() -> Result<()> {
     if let Ok(Some(state)) = read_state() {
-        if let Ok(origin) = normalize_origin(&state.account_url) {
+        if let Ok(origin) = normalize_account_origin(&state.account_url) {
             if let Ok(client) = build_client(&origin) {
                 let _ = client
                     .post(format!("{origin}/api/platform/local-client/revoke"))
@@ -918,7 +951,7 @@ pub fn start_authorize(
     callback_origin: &str,
     device_name: &str,
 ) -> Result<String> {
-    let origin = normalize_origin(account_url)?;
+    let origin = normalize_account_origin(account_url)?;
     let callback_base = normalize_origin(callback_origin)?;
     let callback_parsed = reqwest::Url::parse(&callback_base)?;
     if callback_parsed.scheme() != "http" || !is_loopback_origin(&callback_parsed) {
@@ -1204,6 +1237,51 @@ mod tests {
         assert!(normalize_origin("http://192.168.1.5:5300").is_err());
         assert!(normalize_origin("https://user:pass@research.example.org").is_err());
         assert!(normalize_origin("https://research.example.org/path").is_err());
+    }
+
+    #[test]
+    fn normalize_account_origin_allows_explicit_env_http_staging_only() {
+        if crate::test_support::run_isolated(
+            "local::platform_gateway::tests::normalize_account_origin_allows_explicit_env_http_staging_only",
+            &["ORX_ACCOUNT_URL", "ORX_ALLOW_INSECURE_HTTP"],
+        ) {
+            return;
+        }
+        std::env::set_var("ORX_ACCOUNT_URL", "http://101.42.117.250:20281");
+        std::env::remove_var("ORX_ALLOW_INSECURE_HTTP");
+        assert_eq!(
+            normalize_account_origin("http://101.42.117.250:20281/").unwrap(),
+            "http://101.42.117.250:20281"
+        );
+        assert!(normalize_account_origin("http://192.168.1.5:5300").is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_credential_manager_round_trips_and_clears_secrets() {
+        if crate::test_support::run_isolated(
+            "local::platform_gateway::tests::windows_credential_manager_round_trips_and_clears_secrets",
+            &["ORX_DATA_DIR"],
+        ) {
+            return;
+        }
+        let temp = std::env::temp_dir().join(format!("orx-wincred-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&temp).unwrap();
+        std::env::set_var("ORX_DATA_DIR", &temp);
+
+        win_cred::write_secrets("access-token-1234567890", Some("refresh-token-xyz")).unwrap();
+        let read_back = win_cred::read_secrets();
+        assert_eq!(
+            read_back,
+            Some((
+                "access-token-1234567890".to_string(),
+                Some("refresh-token-xyz".to_string())
+            ))
+        );
+
+        win_cred::delete_secrets();
+        assert_eq!(win_cred::read_secrets(), None);
+        let _ = std::fs::remove_dir_all(&temp);
     }
 
     #[test]
