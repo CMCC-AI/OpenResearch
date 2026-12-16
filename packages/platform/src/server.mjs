@@ -931,9 +931,16 @@ export async function createPlatform(
           for (const row of children.rows) tunnel.revokeSession(row.token_hash);
         return json(res, { code: 200, data: { ok: true } });
       }
+      const hasBearerAuth = /^bearer\s+/i.test(
+        String(req.headers.authorization || "").trim(),
+      );
       if (
         /^\/api\/platform\/(?:token-quota|password|local-nodes|local-client\/devices(?:\/[^/]+)?|history-index(?:\/[^/]+)?|admin\/(?:token-quotas(?:\/reconcile)?|users(?:\/[0-9a-f-]{36}\/(?:password|role|delete))?|opencode))$/.test(
           path,
+        ) &&
+        !(
+          hasBearerAuth &&
+          /^\/api\/platform\/local-client\/devices(?:\/[^/]+)?$/.test(path)
         )
       ) {
         const origin =
