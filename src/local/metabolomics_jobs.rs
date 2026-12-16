@@ -209,7 +209,7 @@ impl MetabolomicsJobManager {
                     Some(status) => break status,
                     None => {
                         if let Some((phase, current_item, message)) =
-                            poll_progress_snapshot(&out_root, &log_path, started_ms)
+                            poll_progress_snapshot(&tool_name, &out_root, &log_path, started_ms)
                         {
                             if let Ok(store) = Store::open() {
                                 let _ = store.update_local_job_progress(
@@ -233,7 +233,9 @@ impl MetabolomicsJobManager {
                 map.remove(&job_id_clone);
             }
 
-            let raw_output = std::fs::read_to_string(&log_path).unwrap_or_default();
+            let raw_output = std::fs::read(&log_path)
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                .unwrap_or_default();
             if !exit_status.success() {
                 if let Some(parsed) = extract_last_json_object(&raw_output) {
                     if let Some(err_msg) = parsed.get("error").and_then(Value::as_str) {
@@ -350,6 +352,7 @@ impl MetabolomicsJobManager {
         } else if let Some(pid) = job.pid.and_then(|p| u32::try_from(p).ok()) {
             terminate_pid_fallback(pid);
         }
+        cleanup_stage_dirs_for_job(&store, &job);
         store.finish_local_job(
             job_id,
             "cancelled",
@@ -395,60 +398,161 @@ fn extract_last_json_object(raw: &str) -> Option<Value> {
     None
 }
 
-fn poll_progress_snapshot(
-    outputs_root: &Path,
-    log_path: &Path,
-    started_ms: i64,
-) -> Option<(Option<String>, Option<String>, Option<String>)> {
-    let msdial_root = outputs_root.join("msdial");
-    if let Ok(entries) = std::fs::read_dir(&msdial_root) {
-        let mut newest: Option<(std::time::SystemTime, PathBuf)> = None;
-        for entry in entries.flatten() {
-            let manifest = entry.path().join("processing_manifest.json");
-            if let Ok(meta) = manifest.metadata() {
-                if meta.modified().is_ok_and(|mtime| {
-                    let ms = mtime
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_millis() as i64)
-                        .unwrap_or(0);
-                    ms >= started_ms - 5_000
-                }) {
-                    if let Ok(mtime) = meta.modified() {
-                        if newest.as_ref().is_none_or(|(prev, _)| mtime > *prev) {
-                            newest = Some((mtime, manifest));
-                        }
-                    }
-                }
+fn parse_msdial_log_phase(log_text: &str) -> Option<(&'static str, &'static str)> {
+    let mut phase: Option<(&'static str, &'static str)> = None;
+    for raw in log_text.lines() {
+        let lower = raw.trim().to_ascii_lowercase();
+        let next = if lower.starts_with("loading analysis files")
+            || lower.starts_with("start processing")
+        {
+            Some(("loading", "加载分析文件"))
+        } else if lower.starts_with("reading data") {
+            if phase.is_none_or(|(p, _)| matches!(p, "loading" | "reading")) {
+                Some(("reading", "读取质谱数据"))
+            } else {
+                None
             }
+        } else if lower.starts_with("peak picking started") {
+            Some(("peak_picking", "提取色谱峰"))
+        } else if lower.starts_with("deconvolution started") {
+            Some(("deconvolution", "MS/MS 去卷积"))
+        } else if lower.starts_with("annotation started") {
+            Some(("annotation", "谱库匹配与代谢物注释"))
+        } else if lower.starts_with("alignment started")
+            || lower.starts_with("start alignment")
+            || lower.starts_with("joint aligner")
+        {
+            Some(("alignment", "跨样本峰对齐"))
+        } else if lower.starts_with("gap filling") || lower.starts_with("gap-filling") {
+            Some(("gap_filling", "补峰与定量"))
+        } else if lower.starts_with("export started") || lower.starts_with("exporting") {
+            Some(("native_export", "MS-DIAL 原生结果导出"))
+        } else {
+            None
+        };
+        if next.is_some() {
+            phase = next;
         }
-        if let Some((_, manifest_path)) = newest {
-            if let Ok(raw) = std::fs::read_to_string(&manifest_path) {
-                if let Ok(val) = serde_json::from_str::<Value>(&raw) {
-                    let tp = val.get("tool_progress");
-                    let phase = tp
-                        .and_then(|v| v.get("phase"))
-                        .and_then(Value::as_str)
-                        .or_else(|| val.get("phase").and_then(Value::as_str))
-                        .map(str::to_string);
-                    let current = tp
-                        .and_then(|v| v.get("current_file"))
-                        .and_then(Value::as_str)
-                        .map(str::to_string);
-                    let stage = tp
-                        .and_then(|v| v.get("stage"))
-                        .and_then(Value::as_str)
-                        .map(str::to_string)
-                        .or_else(|| {
-                            val.get("message")
-                                .and_then(Value::as_str)
-                                .map(str::to_string)
-                        });
-                    return Some((phase, current, stage));
+    }
+    phase
+}
+
+fn cleanup_stage_dir_if_valid(stage_dir: &Path) {
+    let Some(parent) = stage_dir.parent() else {
+        return;
+    };
+    if parent.file_name().and_then(|n| n.to_str()) != Some(".mobilesci-stage") {
+        return;
+    }
+    if stage_dir.is_dir() {
+        let _ = std::fs::remove_dir_all(stage_dir);
+    }
+    let _ = std::fs::remove_dir(parent);
+}
+
+fn cleanup_stage_dirs_for_job(store: &Store, job: &LocalJobRecord) {
+    let Ok(Some(project)) = store.get_local_project(&job.project_id) else {
+        return;
+    };
+    let started_ms = job.started_at.unwrap_or(job.created_at);
+    let msdial_root = project_outputs_dir(&project).join("msdial");
+    let Ok(entries) = std::fs::read_dir(&msdial_root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let manifest = entry.path().join("processing_manifest.json");
+        let Ok(meta) = manifest.metadata() else {
+            continue;
+        };
+        let recent = meta.modified().is_ok_and(|mtime| {
+            let ms = mtime
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0);
+            ms >= started_ms - 5_000
+        });
+        if !recent {
+            continue;
+        }
+        if let Ok(raw) = std::fs::read_to_string(&manifest) {
+            if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+                if let Some(stage) = val.get("stage_dir").and_then(Value::as_str) {
+                    cleanup_stage_dir_if_valid(Path::new(stage));
                 }
             }
         }
     }
-    if let Ok(raw) = std::fs::read_to_string(log_path) {
+}
+
+fn poll_progress_snapshot(
+    tool_name: &str,
+    outputs_root: &Path,
+    log_path: &Path,
+    started_ms: i64,
+) -> Option<(Option<String>, Option<String>, Option<String>)> {
+    if tool_name == "run_msdial_annotation" {
+        let msdial_root = outputs_root.join("msdial");
+        if let Ok(entries) = std::fs::read_dir(&msdial_root) {
+            let mut newest: Option<(std::time::SystemTime, PathBuf)> = None;
+            for entry in entries.flatten() {
+                let manifest = entry.path().join("processing_manifest.json");
+                if let Ok(meta) = manifest.metadata() {
+                    if meta.modified().is_ok_and(|mtime| {
+                        let ms = mtime
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_millis() as i64)
+                            .unwrap_or(0);
+                        ms >= started_ms
+                    }) {
+                        if let Ok(mtime) = meta.modified() {
+                            if newest.as_ref().is_none_or(|(prev, _)| mtime > *prev) {
+                                newest = Some((mtime, manifest));
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some((_, manifest_path)) = newest {
+                if let Ok(raw) = std::fs::read_to_string(&manifest_path) {
+                    if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+                        let tp = val.get("tool_progress");
+                        let mut phase = tp
+                            .and_then(|v| v.get("phase"))
+                            .and_then(Value::as_str)
+                            .or_else(|| val.get("phase").and_then(Value::as_str))
+                            .map(str::to_string);
+                        let current = tp
+                            .and_then(|v| v.get("current_file"))
+                            .and_then(Value::as_str)
+                            .map(str::to_string);
+                        let mut stage = tp
+                            .and_then(|v| v.get("stage"))
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                            .or_else(|| {
+                                val.get("message")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_string)
+                            });
+                        if matches!(phase.as_deref(), None | Some("starting" | "running")) {
+                            let msdial_log = manifest_path.parent().map(|p| p.join("msdial.log"));
+                            if let Some(Ok(bytes)) = msdial_log.map(std::fs::read) {
+                                let text = String::from_utf8_lossy(&bytes);
+                                if let Some((log_phase, log_stage)) = parse_msdial_log_phase(&text)
+                                {
+                                    phase = Some(log_phase.to_string());
+                                    stage = Some(log_stage.to_string());
+                                }
+                            }
+                        }
+                        return Some((phase, current, stage));
+                    }
+                }
+            }
+        }
+    }
+    if let Ok(bytes) = std::fs::read(log_path) {
+        let raw = String::from_utf8_lossy(&bytes);
         if let Some(last_line) = raw.lines().rev().find(|l| !l.trim().is_empty()) {
             let msg = last_line.trim().chars().take(180).collect::<String>();
             return Some((None, None, Some(msg)));
@@ -529,10 +633,13 @@ fn spawn_in_process_group(
             std::mem::size_of_val(&limits) as u32,
         )
     };
-    if ok_limits != 0 {
-        let _ = unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) };
+    let assigned = ok_limits != 0
+        && unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) } != 0;
+    if assigned {
+        Ok((child, Some(Arc::new(WindowsJobGuard(job)))))
+    } else {
+        Ok((child, None))
     }
-    Ok((child, Some(Arc::new(WindowsJobGuard(job)))))
 }
 
 #[cfg(windows)]
@@ -557,4 +664,45 @@ fn terminate_pid_fallback(pid: u32) {
         .args(["/PID", &pid.to_string(), "/T", "/F"])
         .creation_flags(CREATE_NO_WINDOW)
         .status();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_msdial_55_stdout_without_regressing_on_reading_data() {
+        let log = "\
+Loading analysis files..\n\
+Start processing..\n\
+Peak picking started\n\
+Reading data...\n\
+1 / 25\n\
+Deconvolution started\n\
+Annotation started\n\
+Reading data...\n";
+        let (phase, _) = parse_msdial_log_phase(log).expect("phase");
+        assert_eq!(phase, "annotation");
+    }
+
+    #[test]
+    fn cleanup_stage_dir_only_removes_mobilesci_stage_children() {
+        let root = std::env::temp_dir().join(format!("orx-stage-test-{}", uuid::Uuid::new_v4()));
+        let stage = root.join(".mobilesci-stage/run_1");
+        let keep = root.join("raw_data");
+        std::fs::create_dir_all(&stage).unwrap();
+        std::fs::create_dir_all(&keep).unwrap();
+        std::fs::write(stage.join("S01.mzML"), b"link").unwrap();
+        std::fs::write(keep.join("S01.mzML"), b"keep").unwrap();
+
+        cleanup_stage_dir_if_valid(&keep);
+        assert!(keep.is_dir(), "must never touch non-stage directories");
+
+        cleanup_stage_dir_if_valid(&stage);
+        assert!(!stage.exists());
+        assert!(!root.join(".mobilesci-stage").exists());
+        assert!(keep.join("S01.mzML").is_file());
+
+        let _ = std::fs::remove_dir_all(root);
+    }
 }

@@ -1027,7 +1027,7 @@ mod imp {
                 window.set_minimized(false);
                 window.set_visible(true);
                 window.set_focus();
-                if let Some(target) = take_pending_deeplink_route() {
+                if let Some(target) = super::take_pending_deeplink_route() {
                     let _ = webview.load_url(&format!("{origin}{target}"));
                 }
             }

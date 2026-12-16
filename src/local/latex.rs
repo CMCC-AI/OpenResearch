@@ -887,8 +887,8 @@ mod tests {
 
     #[test]
     fn a_tex_tool_is_handed_the_path_its_own_children_need() {
-        // `sh` stands in for a TeX tool; all that matters is that it is on PATH.
-        let command = tex_command("sh");
+        // `sh` (or `cmd` on Windows) stands in for a TeX tool; all that matters is that it is on PATH.
+        let command = tex_command(if cfg!(windows) { "cmd" } else { "sh" });
         let (_, value) = command
             .get_envs()
             .find(|(key, _)| *key == "PATH")

@@ -227,6 +227,15 @@ class MetabolomicsCoreTest(unittest.TestCase):
         self.assertTrue(env["msdial"]["methodsReady"])
         self.assertTrue(env["pathway"]["hsaLibraryReady"])
 
+        pyproject_text = (PACKAGE_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn("lz4", pyproject_text)
+        self.assertIn("msgpack", pyproject_text)
+        stage_script = PACKAGE_ROOT.parents[1] / "scripts" / "stage-windows-metabolomics.ps1"
+        if stage_script.is_file():
+            stage_text = stage_script.read_text(encoding="utf-8")
+            self.assertIn("lz4", stage_text)
+            self.assertIn("msgpack", stage_text)
+
         rc = orx_metabolomics.main(["list-tools"])
         self.assertEqual(rc, 0)
 
@@ -333,6 +342,38 @@ class MetabolomicsCoreTest(unittest.TestCase):
                 os.environ.pop("METABOLOMICS_DATABASE_DIR", None)
             else:
                 os.environ["METABOLOMICS_DATABASE_DIR"] = prev_db
+
+    def test_cross_volume_alignment_sidecars_and_monotonic_log_phases(self) -> None:
+        from tools import msdial_area_export_tool, msdial_runner
+
+        run_dir = self.output_dir / "msdial_cross_export"
+        raw_results = run_dir / "raw_results"
+        raw_results.mkdir(parents=True)
+        stage_dir = self.data_dir / ".mobilesci-stage" / "run_cross_export"
+        stage_dir.mkdir(parents=True)
+        (raw_results / "AlignResult-Demo.mdalign").write_text("Alignment ID\tAverage Rt(min)\n", encoding="utf-8")
+        (run_dir / "peak_intensity_matrix.csv").write_text("Alignment ID,S01\n0,100\n", encoding="utf-8")
+        (stage_dir / "AlignResult-Demo.arf2").write_bytes(b"arf2")
+        (stage_dir / "AlignResult-Demo_PeakProperties.arf").write_bytes(b"arf")
+
+        msdial_runner._preserve_alignment_containers(stage_dir, raw_results)
+        msdial_runner._cleanup_stage_dir(stage_dir)
+        self.assertFalse(stage_dir.exists())
+
+        alignment, container, props, heights = msdial_area_export_tool._inputs(run_dir)
+        self.assertEqual(alignment, raw_results / "AlignResult-Demo.mdalign")
+        self.assertEqual(container, raw_results / "AlignResult-Demo.arf2")
+        self.assertEqual(props, raw_results / "AlignResult-Demo_PeakProperties.arf")
+        self.assertEqual(heights, run_dir / "peak_intensity_matrix.csv")
+
+        log_path = run_dir / "msdial.log"
+        log_path.write_text(
+            "Loading analysis files..\nPeak picking started\nReading data...\nDeconvolution started\nAnnotation started\nReading data...\n",
+            encoding="utf-8",
+        )
+        prog = msdial_runner._MsdialLogProgress(log_path, ("S01_POS.mzML",))
+        self.assertTrue(prog.read())
+        self.assertEqual(prog.phase, "annotation")
 
 
 if __name__ == "__main__":

@@ -73,13 +73,22 @@ def _output_dir(value: str | Path) -> Path:
     return resolve_output_path(value, allow_root=True)
 
 
+def _resolve_alignment_sidecar(run_dir: Path, filename: str) -> Path:
+    """Prefer raw_results/ (cross-volume preserved) then input/ (same-volume MS-DIAL output)."""
+    for subdir in ("raw_results", "input"):
+        candidate = run_dir / subdir / filename
+        if candidate.is_file() and candidate.stat().st_size > 0:
+            return candidate
+    return run_dir / "input" / filename
+
+
 def _inputs(run_dir: Path) -> tuple[Path, Path, Path, Path]:
     alignments = sorted((run_dir / "raw_results").glob("*.mdalign"))
     if len(alignments) != 1:
         raise ValueError("运行目录 raw_results/ 必须恰好包含一个 .mdalign。")
     alignment = alignments[0]
-    container = run_dir / "input" / f"{alignment.stem}.arf2"
-    properties = run_dir / "input" / f"{alignment.stem}_PeakProperties.arf"
+    container = _resolve_alignment_sidecar(run_dir, f"{alignment.stem}.arf2")
+    properties = _resolve_alignment_sidecar(run_dir, f"{alignment.stem}_PeakProperties.arf")
     heights = run_dir / "peak_intensity_matrix.csv"
     for path in (container, properties, heights):
         if not path.is_file() or path.stat().st_size == 0:

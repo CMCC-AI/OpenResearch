@@ -111,12 +111,20 @@ class _MsdialLogProgress:
             line = raw.decode("utf-8", errors="replace").strip()
             lower = line.lower()
             for prefixes, phase in (
-                (("loading analysis files",), "loading"), (("reading data",), "reading"),
-                (("peak picking started",), "peak_picking"), (("deconvolution started",), "deconvolution"),
-                (("annotation started",), "annotation"), (("alignment started", "start alignment", "joint aligner"), "alignment"),
-                (("gap filling", "gap-filling"), "gap_filling"), (("export started", "exporting"), "native_export"),
+                (("loading analysis files", "start processing"), "loading"),
+                (("reading data",), "reading"),
+                (("peak picking started",), "peak_picking"),
+                (("deconvolution started",), "deconvolution"),
+                (("annotation started",), "annotation"),
+                (("alignment started", "start alignment", "joint aligner"), "alignment"),
+                (("gap filling", "gap-filling"), "gap_filling"),
+                (("export started", "exporting"), "native_export"),
             ):
                 if lower.startswith(prefixes):
+                    # MS-DIAL 5.5 emits "Reading data..." inside peak picking and alignment too;
+                    # never regress phase backward once processing has moved past initial reading.
+                    if phase == "reading" and self.phase not in {"starting", "loading"}:
+                        break
                     self.phase = phase
                     break
             if lower.startswith(("processing file:", "reading file:")):
@@ -229,13 +237,29 @@ def _same_volume(src: Path, dst: Path) -> bool:
         return False
 
 
+def _preserve_alignment_containers(stage_dir: Path | None, native_dir: Path) -> None:
+    """将跨盘暂存目录中 MS-DIAL 生成的原生对齐容器（.arf2 / _PeakProperties.arf）转存至 raw_results/。"""
+    if stage_dir is None or not stage_dir.is_dir():
+        return
+    native_dir.mkdir(parents=True, exist_ok=True)
+    for pattern in ("*.arf2", "*_PeakProperties.arf"):
+        for artifact in stage_dir.glob(pattern):
+            if artifact.is_file():
+                target = native_dir / artifact.name
+                if target.exists():
+                    target.unlink()
+                shutil.move(str(artifact), str(target))
+
+
 def _cleanup_stage_dir(stage_dir: Path | None) -> None:
     """清理同盘硬链接暂存目录（绝不删除源文件本身）。"""
     if stage_dir is None or not stage_dir.exists():
         return
     try:
         for child in list(stage_dir.iterdir()):
-            if child.is_file() or child.is_symlink():
+            if child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child, ignore_errors=True)
+            elif child.is_file() or child.is_symlink():
                 child.unlink(missing_ok=True)
         stage_dir.rmdir()
         parent = stage_dir.parent
@@ -485,6 +509,8 @@ def run_msdial(
             raise FileNotFoundError(f"未找到 MS-DIAL Console：{executable_path}")
         native_dir.mkdir()
         input_dir, cleanup_stage_dir = _prepare_input_directory(mzml_files, run_dir, selected_run_id)
+        if cleanup_stage_dir is not None:
+            diagnostics["stage_dir"] = str(cleanup_stage_dir)
         create_runtime_method(method_template, runtime_method, selected_polarity, normalized_target, reference_id)
         validate_method_file(runtime_method)
         command = build_msdial_command(executable_path, input_dir, native_dir, runtime_method, save_project)
@@ -551,6 +577,7 @@ def run_msdial(
         raise_if_cancelled()
         alignment_files = list(native_dir.glob("*.mdalign"))
         if result.return_code == 0 and alignment_files:
+            _preserve_alignment_containers(cleanup_stage_dir, native_dir)
             diagnostics["phase"] = "exporting"
             result.message = "MS-DIAL 子进程结束，正在导出并核验标准结果。"
             save()

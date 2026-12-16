@@ -145,7 +145,17 @@ def check_environment() -> dict[str, Any]:
             "executable": sys.executable,
             "scientificDeps": all(
                 importlib.util.find_spec(pkg) is not None
-                for pkg in ("pandas", "numpy", "scipy", "statsmodels", "matplotlib", "pydantic", "requests")
+                for pkg in (
+                    "pandas",
+                    "numpy",
+                    "scipy",
+                    "statsmodels",
+                    "matplotlib",
+                    "pydantic",
+                    "requests",
+                    "lz4",
+                    "msgpack",
+                )
             ),
         },
         "converters": {

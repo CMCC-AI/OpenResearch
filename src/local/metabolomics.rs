@@ -123,6 +123,20 @@ pub fn resolve_python_executable(package_dir: &Path) -> String {
         candidates.push(parent_repo.join("Metabolomics-Agent/.venv/Scripts/python.exe"));
         candidates.push(parent_repo.join("Metabolomics-Agent/.venv/bin/python"));
     }
+    if cfg!(windows) {
+        candidates.push(PathBuf::from(
+            r"D:\Software\venv-metabolomics\Scripts\python.exe",
+        ));
+        candidates.push(PathBuf::from(r"D:\venv-metabolomics\Scripts\python.exe"));
+        if let Some(home) = dirs::home_dir() {
+            candidates.push(home.join("venv-metabolomics/Scripts/python.exe"));
+        }
+        if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+            candidates.push(
+                PathBuf::from(local_app).join("OpenResearch/venv-metabolomics/Scripts/python.exe"),
+            );
+        }
+    }
     for candidate in candidates {
         if candidate.is_file() {
             return candidate.to_string_lossy().into_owned();
@@ -362,6 +376,12 @@ pub(crate) fn build_engine_command(
     } else {
         let python = resolve_python_executable(&pkg_dir);
         let mut py = std::process::Command::new(&python);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+            py.creation_flags(CREATE_NO_WINDOW);
+        }
         apply_python_runtime_env(&mut py);
         py.arg(pkg_dir.join("orx_metabolomics.py"));
         for arg in args {

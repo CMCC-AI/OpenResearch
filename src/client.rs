@@ -488,7 +488,8 @@ fn parse_iso8601_unix_secs(value: &str) -> Option<i64> {
     let (time_part, offset_secs) =
         if let Some(stripped) = rest.strip_suffix('Z').or_else(|| rest.strip_suffix('z')) {
             (stripped, 0i64)
-        } else if let Some(tz_pos) = rest.rfind(['+', '-']) {
+        } else {
+            let tz_pos = rest.rfind(['+', '-'])?;
             let tz = &rest[tz_pos..];
             let sign = if tz.starts_with('-') { -1i64 } else { 1i64 };
             let tz_digits = tz[1..].trim();
@@ -508,8 +509,6 @@ fn parse_iso8601_unix_secs(value: &str) -> Option<i64> {
                 return None;
             }
             (&rest[..tz_pos], sign * (tz_h * 3600 + tz_m * 60))
-        } else {
-            return None;
         };
 
     let hms = time_part.split('.').next()?;
