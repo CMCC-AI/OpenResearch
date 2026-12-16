@@ -22,8 +22,9 @@ import {
 import { Button, showAlert } from "../components/ui";
 import { workspaceKey } from "../queries/client";
 import { getHarnessesQuery } from "../queries/settings";
+import { useRuntime } from "../RemoteRuntime";
 import { useAuthSession } from "./AuthSession";
-import { isCloudWorkspace } from "./CloudWorkspace";
+import { isCloudHostEnvironment } from "./CloudWorkspace";
 import { PlatformFrame } from "./ProductNav";
 import { caseWrite } from "./featuredCasesApi";
 import { ownQuota, type QuotaBalance } from "./tokenQuotaApi";
@@ -196,8 +197,9 @@ function AccountSecurity() {
 
 function LocalGatewayCard() {
   const { accountUrl } = useAuthSession();
+  const runtime = useRuntime();
   const qc = useQueryClient();
-  const isCloud = isCloudWorkspace();
+  const isCloud = isCloudHostEnvironment(accountUrl, runtime.version);
   const inNativeDesktop =
     typeof window !== "undefined" &&
     Boolean((window as unknown as { __ORX_DESKTOP__?: boolean }).__ORX_DESKTOP__);
@@ -462,7 +464,8 @@ function LocalGatewayCard() {
 
 function CloudHistoryCard() {
   const { user, accountUrl } = useAuthSession();
-  const isCloud = isCloudWorkspace();
+  const runtime = useRuntime();
+  const isCloud = isCloudHostEnvironment(accountUrl, runtime.version);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const historyQuery = useQuery({
     queryKey: ["cloud-history-index", isCloud ? "cloud" : "local", user?.id],
@@ -574,7 +577,7 @@ function PersonalQuota() {
       try {
         return await ownQuota(accountUrl);
       } catch (err) {
-        if (!isCloudWorkspace()) {
+        if (!isCloudHostEnvironment(accountUrl)) {
           return await getPlatformGatewayQuota();
         }
         throw err;

@@ -89,7 +89,7 @@ import { getHarnessesQuery, getSkillsQuery } from "../queries/settings";
 import { MetabolomicsDrawer } from "./MetabolomicsDrawer";
 import { useRuntime } from "../RemoteRuntime";
 import { useOptionalAuthSession } from "./AuthSession";
-import { isCloudWorkspace } from "./CloudWorkspace";
+import { isCloudHostEnvironment } from "./CloudWorkspace";
 import { PlatformFrame } from "./ProductNav";
 import {
   METABOLOMICS_CATEGORIES,
@@ -261,8 +261,8 @@ export function MetabolomicsWorkbench() {
   const qc = useQueryClient();
   const runtime = useRuntime();
   const auth = useOptionalAuthSession();
-  const isCloudHost = isCloudWorkspace() || runtime.version === "platform";
-  const isDesktopLocal = !isCloudWorkspace() && runtime.kind === "local" && runtime.version !== "platform";
+  const isCloudHost = isCloudHostEnvironment(auth?.accountUrl, runtime.version);
+  const isDesktopLocal = !isCloudHost && runtime.kind === "local";
   const [selectedProjectId, setSelectedProjectId] = useState<string>(() => {
     try {
       const fromUrl = new URLSearchParams(window.location.search).get("project");

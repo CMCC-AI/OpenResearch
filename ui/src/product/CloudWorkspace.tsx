@@ -3,6 +3,19 @@ import { Spinner } from "../components/ui";
 import { useEffect, useState, type ReactNode } from "react";
 
 export const isCloudWorkspace = () => typeof location !== "undefined" && /^[0-9a-f-]{36}\./.test(location.hostname);
+
+export function isCloudHostEnvironment(accountUrl?: string | null, runtimeVersion?: string | null): boolean {
+  if (isCloudWorkspace()) return true;
+  if (runtimeVersion === "platform") return true;
+  if (typeof location !== "undefined" && accountUrl) {
+    try {
+      if (new URL(accountUrl, location.href).origin === location.origin) return true;
+    } catch {
+      /* ignore invalid URL */
+    }
+  }
+  return false;
+}
 interface Context { workspace: string; online: boolean; portal: string; privateSpaces?: boolean; user: { name: string } }
 
 /** Identity is rechecked independently of the research API and never cached across workspaces. */
