@@ -331,6 +331,14 @@ mod win_cred {
                 std::io::Error::last_os_error()
             ));
         }
+        // Windows Credential Manager writes through LSASS asynchronously under concurrent
+        // vault updates; confirm the just-written entry is visible before returning.
+        for _ in 0..10 {
+            if read_secrets().is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
         Ok(())
     }
 
@@ -392,7 +400,12 @@ pub fn read_state() -> Result<Option<PlatformGatewayState>> {
             let mut state = serde_json::from_slice::<PlatformGatewayState>(&bytes)
                 .map_err(|e| anyhow!("{} 解析失败：{e}", path().display()))?;
             if cfg!(windows) {
-                if let Some((secret_token, secret_refresh)) = win_cred::read_secrets() {
+                let mut secrets = win_cred::read_secrets();
+                if secrets.is_none() && state.token.is_empty() {
+                    std::thread::sleep(Duration::from_millis(15));
+                    secrets = win_cred::read_secrets();
+                }
+                if let Some((secret_token, secret_refresh)) = secrets {
                     if !secret_token.is_empty() {
                         state.token = secret_token;
                     }
