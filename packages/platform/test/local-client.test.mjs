@@ -1,11 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import http from "node:http";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   isValidLoopbackRedirect,
   issueLocalClientToken,
   localClientRoutes,
   sanitizeHeartbeatPayload,
 } from "../src/local-client.mjs";
+import { configuration, createPlatform } from "../src/server.mjs";
 import { pkce, hash } from "../src/security.mjs";
 
 test("isValidLoopbackRedirect accepts only local callback URLs with valid ports", () => {
@@ -178,4 +183,131 @@ test("localClientRoutes exchange rejects requests carrying browser Origin header
       ),
     (err) => err?.status === 403,
   );
+});
+
+test("server routes Bearer /api/platform/local-client/devices requests to handleDirect while keeping cookie mode", async () => {
+  const uiDir = await mkdtemp(join(tmpdir(), "platform-local-devices-"));
+  const bearerToken = "A".repeat(43);
+  const deviceId = "22222222-2222-4222-8222-222222222222";
+  const nodeId = "33333333-3333-4333-8333-333333333333";
+  let deleted = false;
+
+  const pool = {
+    async query(sql, params = []) {
+      if (
+        sql.includes("FROM local_client_tokens t") &&
+        sql.includes("WHERE t.token_hash=$1")
+      ) {
+        assert.equal(params[0], hash(bearerToken));
+        return {
+          rows: [
+            {
+              token_id: deviceId,
+              user_id: "user-1",
+              workspace_id: "ws-1",
+              email: "owner@research.local",
+              name: "Research Admin",
+              is_admin: true,
+              node_id: nodeId,
+            },
+          ],
+        };
+      }
+      if (
+        sql.includes("FROM local_client_tokens t") &&
+        sql.includes("WHERE t.user_id = $1")
+      ) {
+        return {
+          rows: [
+            {
+              id: deviceId,
+              device_name: "Win11-Workstation",
+              os: "windows",
+              arch: "x86_64",
+              app_version: "0.2.30",
+              expires_at: "2027-01-15T00:00:00.000Z",
+              last_used_at: new Date().toISOString(),
+              created_at: new Date().toISOString(),
+              node_id: nodeId,
+              last_heartbeat_at: new Date().toISOString(),
+            },
+          ],
+        };
+      }
+      if (
+        sql.includes(
+          "DELETE FROM local_client_tokens WHERE id=$1 AND user_id=$2",
+        )
+      ) {
+        deleted = params[0] === deviceId && params[1] === "user-1";
+        return { rowCount: deleted ? 1 : 0, rows: [] };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+    async end() {},
+  };
+
+  const config = configuration({
+    DATABASE_URL: "postgres://unused",
+    PLATFORM_ORIGIN: "http://localhost:5401",
+    OPENRESEARCH_APP_ORIGIN: "http://localhost:5401",
+    ORX_UI_DIST: uiDir,
+  });
+  const app = await createPlatform(config, pool);
+  await new Promise((done) => app.server.listen(0, "127.0.0.1", done));
+  const { port } = app.server.address();
+  config.origin = new URL(`http://localhost:${port}`);
+  config.appOrigin = config.origin.origin;
+
+  const request = (method, path, headers = {}) =>
+    new Promise((resolve, reject) => {
+      const req = http.request(
+        {
+          host: "127.0.0.1",
+          port,
+          path,
+          method,
+          headers: { host: `localhost:${port}`, ...headers },
+        },
+        (res) => {
+          const chunks = [];
+          res.on("data", (c) => chunks.push(c));
+          res.on("end", () =>
+            resolve({
+              status: res.statusCode,
+              body: JSON.parse(Buffer.concat(chunks).toString("utf8")),
+            }),
+          );
+        },
+      );
+      req.on("error", reject);
+      req.end();
+    });
+
+  try {
+    const unauth = await request("GET", "/api/platform/local-client/devices");
+    assert.equal(unauth.status, 401);
+
+    const listRes = await request("GET", "/api/platform/local-client/devices", {
+      authorization: `Bearer ${bearerToken}`,
+    });
+    assert.equal(listRes.status, 200);
+    assert.equal(listRes.body.devices.length, 1);
+    assert.equal(listRes.body.devices[0].id, deviceId);
+    assert.equal(listRes.body.devices[0].current, true);
+
+    const revokeRes = await request(
+      "DELETE",
+      `/api/platform/local-client/devices/${deviceId}`,
+      {
+        authorization: `Bearer ${bearerToken}`,
+      },
+    );
+    assert.equal(revokeRes.status, 200);
+    assert.equal(revokeRes.body.ok, true);
+    assert.equal(deleted, true);
+  } finally {
+    await app.close();
+    await rm(uiDir, { recursive: true, force: true });
+  }
 });
