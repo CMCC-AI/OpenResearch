@@ -101,6 +101,9 @@ export function MetabolomicsDrawer({
   localManifest,
   onRescanLocal,
   onSaveSoftwarePath,
+  onPickSoftwareFolder,
+  onSaveDatabaseDir,
+  onPickDatabaseDir,
   onAddRoot,
   onRemoveRoot,
   onMountDiscoveredDataset,
@@ -147,6 +150,9 @@ export function MetabolomicsDrawer({
   localManifest?: LocalServiceManifest;
   onRescanLocal?: () => void;
   onSaveSoftwarePath?: (id: string, path: string | null) => Promise<void>;
+  onPickSoftwareFolder?: (id: string) => Promise<void>;
+  onSaveDatabaseDir?: (path: string | null) => Promise<void>;
+  onPickDatabaseDir?: () => Promise<void>;
   onAddRoot?: (path: string, label?: string) => Promise<void>;
   onRemoveRoot?: (id: string) => Promise<void>;
   onMountDiscoveredDataset?: (path: string, label: string) => Promise<void>;
@@ -157,6 +163,7 @@ export function MetabolomicsDrawer({
   onPickRootFolder?: () => Promise<void>;
 }) {
   const [swEdits, setSwEdits] = useState<Record<string, string>>({});
+  const [dbDirDraft, setDbDirDraft] = useState<string | null>(null);
   const [rootDraft, setRootDraft] = useState("");
   const runningJobsCount = jobs.filter((j) => j.status === "running" || j.status === "queued").length;
   const drawerTabs: { id: MetabolomicsDrawerTab; label: string; count?: number; warn?: boolean }[] = [
@@ -534,54 +541,136 @@ export function MetabolomicsDrawer({
                 </div>
 
                 <div className="rounded-xl border border-border-variant bg-surface/50 p-3">
-                  <div className="font-semibold text-text">Windows / 本机专业软件发现</div>
+                  <div className="font-semibold text-text">Windows / 本机专业软件与运行时发现</div>
                   <div className="mt-2 space-y-2.5">
                     {localManifest.software
-                      .filter((sw) => sw.id === "msconvert" || sw.id === "msdial" || sw.id === "rscript")
-                      .map((sw) => (
-                        <div key={sw.id} className="rounded-lg border border-border-variant bg-background p-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-medium text-text">{sw.name}</span>
-                            <span
-                              className={`rounded-full px-1.5 py-0.5 text-xs ${
-                                sw.ready
-                                  ? "bg-accent-green-subtle text-accent-green"
-                                  : "bg-accent-amber-subtle text-accent-amber"
-                              }`}
-                            >
-                              {sw.ready ? `已就绪 (${sw.source})` : "未发现"}
-                            </span>
-                          </div>
-                          <p className="m-0 mt-1 text-muted">{sw.hint}</p>
-                          {sw.path && (
-                            <div className="mt-1 truncate font-mono text-subtext" title={sw.path}>
-                              {sw.path}
-                            </div>
-                          )}
-                          {onSaveSoftwarePath && (
-                            <div className="mt-1.5 flex items-center gap-1.5">
-                              <input
-                                value={swEdits[sw.id] ?? sw.path ?? ""}
-                                onChange={(e) =>
-                                  setSwEdits((prev) => ({ ...prev, [sw.id]: e.target.value }))
-                                }
-                                placeholder={`手动指定 ${sw.id} 可执行文件完整路径`}
-                                className="min-w-0 flex-1 rounded-lg border border-border-variant bg-surface px-2 py-1 font-mono text-xs text-text focus:border-primary focus:outline-none"
-                              />
-                              <Button
-                                size="small"
-                                onClick={() =>
-                                  void onSaveSoftwarePath(sw.id, (swEdits[sw.id] ?? "").trim() || null)
-                                }
+                      .filter((sw) =>
+                        sw.id === "msconvert" ||
+                        sw.id === "msdial" ||
+                        sw.id === "dotnet" ||
+                        sw.id === "python" ||
+                        sw.id === "rscript"
+                      )
+                      .map((sw) => {
+                        const editable = sw.id !== "dotnet";
+                        return (
+                          <div key={sw.id} className="rounded-lg border border-border-variant bg-background p-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-medium text-text">
+                                {sw.name}
+                                {sw.version ? ` (${sw.version})` : ""}
+                              </span>
+                              <span
+                                className={`rounded-full px-1.5 py-0.5 text-xs ${
+                                  sw.ready
+                                    ? "bg-accent-green-subtle text-accent-green"
+                                    : "bg-accent-amber-subtle text-accent-amber"
+                                }`}
                               >
-                                保存
-                              </Button>
+                                {sw.ready ? `已就绪 (${sw.source})` : sw.id === "dotnet" || sw.id === "rscript" ? "待配置/可选" : "未就绪"}
+                              </span>
                             </div>
-                          )}
-                        </div>
-                      ))}
+                            <p className="m-0 mt-1 text-muted">{sw.hint}</p>
+                            {sw.path && (
+                              <div className="mt-1 truncate font-mono text-subtext" title={sw.path}>
+                                {sw.path}
+                              </div>
+                            )}
+                            {editable && onSaveSoftwarePath && (
+                              <div className="mt-1.5 flex items-center gap-1.5">
+                                <input
+                                  value={swEdits[sw.id] ?? sw.path ?? ""}
+                                  onChange={(e) =>
+                                    setSwEdits((prev) => ({ ...prev, [sw.id]: e.target.value }))
+                                  }
+                                  placeholder={
+                                    sw.id === "python"
+                                      ? "指定独立 venv 目录或 python.exe"
+                                      : sw.id === "msdial"
+                                        ? "指定 MSDIALCUI.exe 或解压目录"
+                                        : `指定 ${sw.id} 安装目录或可执行文件`
+                                  }
+                                  className="min-w-0 flex-1 rounded-lg border border-border-variant bg-surface px-2 py-1 font-mono text-xs text-text focus:border-primary focus:outline-none"
+                                />
+                                {onPickSoftwareFolder && (
+                                  <Button size="small" onClick={() => void onPickSoftwareFolder(sw.id)}>
+                                    选目录
+                                  </Button>
+                                )}
+                                <Button
+                                  size="small"
+                                  onClick={() =>
+                                    void onSaveSoftwarePath(sw.id, (swEdits[sw.id] ?? "").trim() || null)
+                                  }
+                                >
+                                  保存
+                                </Button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
                   </div>
                 </div>
+
+                {localManifest.database && (
+                  <div className="rounded-xl border border-border-variant bg-surface/50 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-text">MSP 谱库与参考库目录</span>
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-xs ${
+                          localManifest.database.mspReady
+                            ? "bg-accent-green-subtle text-accent-green"
+                            : "bg-accent-amber-subtle text-accent-amber"
+                        }`}
+                      >
+                        {localManifest.database.presentMspCount}/{localManifest.database.requiredMspCount} MSP 就绪
+                      </span>
+                    </div>
+                    {localManifest.database.path && (
+                      <div className="mt-1 truncate font-mono text-subtext" title={localManifest.database.path}>
+                        {localManifest.database.path} ({localManifest.database.source})
+                      </div>
+                    )}
+                    <div className="mt-2 space-y-1">
+                      {localManifest.database.mspFiles.map((file) => (
+                        <div key={file.name} className="flex items-center justify-between gap-2 text-xs">
+                          <span className="truncate font-mono text-subtext" title={file.name}>
+                            {file.name}
+                          </span>
+                          <span className={file.present ? "text-accent-green" : "text-accent-amber"}>
+                            {file.present ? formatBytes(file.sizeBytes ?? 0) : "缺失"}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                    {onSaveDatabaseDir && (
+                      <div className="mt-2 flex items-center gap-1.5">
+                        <input
+                          value={dbDirDraft ?? localManifest.database.path ?? ""}
+                          onChange={(e) => setDbDirDraft(e.target.value)}
+                          placeholder="输入或选择含 4 个官方 .msp 的谱库目录"
+                          className="min-w-0 flex-1 rounded-lg border border-border-variant bg-background px-2 py-1 font-mono text-xs text-text focus:border-primary focus:outline-none"
+                        />
+                        {onPickDatabaseDir && (
+                          <Button size="small" onClick={() => void onPickDatabaseDir()}>
+                            选目录
+                          </Button>
+                        )}
+                        <Button
+                          size="small"
+                          onClick={() => {
+                            const nextVal = (dbDirDraft ?? "").trim() || null;
+                            setDbDirDraft(null);
+                            void onSaveDatabaseDir(nextVal);
+                          }}
+                        >
+                          保存
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <div className="rounded-xl border border-border-variant bg-surface/50 p-3">
                   <div className="flex items-center justify-between gap-2">
@@ -696,8 +785,14 @@ export function MetabolomicsDrawer({
                 </div>
                 <div className="rounded-xl border border-border-variant bg-surface/50 p-3">
                   <div className="font-semibold text-text">MetaboAnalystR 通路分析</div>
-                  <p className="m-0 mt-1 text-subtext">MetaboAnalystR：{env.pathway.metaboAnalystRReady ? "就绪" : "未安装"}</p>
+                  <p className="m-0 mt-1 text-subtext">
+                    MetaboAnalystR：{env.pathway.metaboAnalystRReady ? `就绪${env.pathway.metaboAnalystRVersion ? ` (${env.pathway.metaboAnalystRVersion})` : ""}` : "未安装"}
+                    {env.pathway.rVersion ? ` · R ${env.pathway.rVersion}` : ""}
+                  </p>
                   <p className="m-0 mt-0.5 text-subtext">本地 hsa 库：{env.pathway.hsaLibraryReady ? "已内置" : "缺失"}</p>
+                  {env.pathway.metaboAnalystRVersionWarning && (
+                    <p className="m-0 mt-1 text-accent-amber">{env.pathway.metaboAnalystRVersionWarning}</p>
+                  )}
                 </div>
                 <div className="rounded-xl border border-border-variant bg-surface/50 p-3 text-subtext">
                   <HardDrive size={13} className="mb-1 inline-block text-primary" aria-hidden="true" /> 工具目录：{env.paths.databaseRoot || env.paths.projectRoot || "未定位"}

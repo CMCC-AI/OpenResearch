@@ -298,6 +298,42 @@ class MetabolomicsCoreTest(unittest.TestCase):
         self.assertGreaterEqual(scan["totalBytes"], 25)
         self.assertEqual(scan["rawItems"][0]["sizeBytes"], 15)
 
+    def test_msdialcui_and_flat_msp_database_dir_discovery(self) -> None:
+        from tools import msdial_runner
+        from storage_paths import resolve_database_path
+
+        msdial_dir = self.root / "MSDIAL.console.v5.5"
+        msdial_dir.mkdir(parents=True)
+        cui = msdial_dir / "MSDIALCUI.exe"
+        cui.write_text("exe", encoding="utf-8")
+
+        msp_flat_dir = self.root / "custom_msp"
+        msp_flat_dir.mkdir(parents=True)
+        for name in orx_metabolomics.REQUIRED_MSP_FILES:
+            (msp_flat_dir / name).write_text("NAME: Test\n", encoding="utf-8")
+
+        prev_msdial = os.environ.get("MSDIAL_PATH")
+        prev_db = os.environ.get("METABOLOMICS_DATABASE_DIR")
+        try:
+            os.environ["MSDIAL_PATH"] = str(msdial_dir)
+            os.environ["METABOLOMICS_DATABASE_DIR"] = str(msp_flat_dir)
+            self.assertEqual(msdial_runner.resolve_msdial_path(), cui.resolve())
+            self.assertTrue(resolve_database_path("msdial_lib/MSMS-Pos-GNPS.msp").is_file())
+            env = orx_metabolomics.check_environment()
+            self.assertTrue(env["msdial"]["ready"])
+            self.assertEqual(env["msdial"]["path"], str(cui.resolve()))
+            self.assertTrue(env["msdial"]["mspLibrariesReady"])
+            self.assertEqual(len(env["msdial"]["mspFiles"]), 4)
+        finally:
+            if prev_msdial is None:
+                os.environ.pop("MSDIAL_PATH", None)
+            else:
+                os.environ["MSDIAL_PATH"] = prev_msdial
+            if prev_db is None:
+                os.environ.pop("METABOLOMICS_DATABASE_DIR", None)
+            else:
+                os.environ["METABOLOMICS_DATABASE_DIR"] = prev_db
+
 
 if __name__ == "__main__":
     unittest.main()

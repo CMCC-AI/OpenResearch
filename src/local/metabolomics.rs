@@ -98,6 +98,9 @@ fn is_windows_store_python_stub(path: &Path) -> bool {
 }
 
 pub fn resolve_python_executable(package_dir: &Path) -> String {
+    if let Some(override_py) = crate::local::discovery::python_override() {
+        return override_py;
+    }
     if let Ok(explicit) = std::env::var("ORX_METABOLOMICS_PYTHON") {
         let trimmed = explicit.trim();
         if !trimmed.is_empty() {
@@ -167,6 +170,9 @@ pub(crate) fn record_recent_run(project: &LocalProject, tool_name: &str, result:
 }
 
 pub fn resolve_database_dir(package_dir: &Path) -> Option<PathBuf> {
+    if let Some(override_dir) = crate::local::discovery::database_dir_override() {
+        return Some(override_dir);
+    }
     if let Ok(explicit) = std::env::var("METABOLOMICS_DATABASE_DIR") {
         let trimmed = explicit.trim();
         if !trimmed.is_empty() {

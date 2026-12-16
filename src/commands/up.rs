@@ -1126,6 +1126,10 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
             axum::routing::put(local_service::set_software),
         )
         .route(
+            "/api/local-service/database",
+            axum::routing::put(local_service::set_database_dir),
+        )
+        .route(
             "/api/local-service/roots",
             get(local_service::list_roots).post(local_service::add_root),
         )

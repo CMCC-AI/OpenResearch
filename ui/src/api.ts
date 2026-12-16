@@ -1290,6 +1290,22 @@ export interface DiscoveredDataset {
   recommendedStart: string;
 }
 
+export interface MspFileStatus {
+  name: string;
+  present: boolean;
+  sizeBytes?: number | null;
+}
+
+export interface MetabolomicsDatabaseStatus {
+  path: string | null;
+  source: "override" | "env" | "bundled" | "missing";
+  mspReady: boolean;
+  requiredMspCount: number;
+  presentMspCount: number;
+  mspFiles: MspFileStatus[];
+  hsaPathwayReady: boolean;
+}
+
 export interface LocalServiceManifest {
   nodeId: string;
   appVersion: string;
@@ -1304,6 +1320,7 @@ export interface LocalServiceManifest {
   unownedProjectCount: number;
   hardware: LocalHardwareInfo;
   software: LocalSoftwareStatus[];
+  database?: MetabolomicsDatabaseStatus;
   authorizedRoots: AuthorizedRoot[];
   discoveredDatasets: DiscoveredDataset[];
   scannedAtMs: number;
@@ -1425,6 +1442,13 @@ export const setLocalSoftwarePath = (id: string, path: string | null) =>
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ path }),
   }).then((r) => json<{ software: LocalSoftwareStatus[] }>(r));
+
+export const setLocalDatabaseDir = (path: string | null) =>
+  writeResponse("/api/local-service/database", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ path }),
+  }).then((r) => json<{ database: MetabolomicsDatabaseStatus }>(r));
 
 export const addAuthorizedRoot = (path: string, label?: string) =>
   post<{ roots: AuthorizedRoot[]; datasets: DiscoveredDataset[] }>("/api/local-service/roots", {

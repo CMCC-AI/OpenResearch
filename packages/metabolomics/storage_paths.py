@@ -50,6 +50,10 @@ def resolve_database_path(value: str | Path) -> Path:
     candidate = (configured_root / sub).resolve()
     if candidate.exists():
         return candidate
+    if sub.startswith("msdial_lib/"):
+        flat_candidate = (configured_root / Path(sub).name).resolve()
+        if flat_candidate.exists():
+            return flat_candidate
     fallback = (PACKAGE_ROOT / "database" / sub).resolve()
     if fallback.exists():
         return fallback

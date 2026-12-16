@@ -21,6 +21,13 @@ pub(super) struct SetSoftwareReq {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct SetDatabaseReq {
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct AddRootReq {
     pub path: String,
     #[serde(default)]
@@ -62,6 +69,24 @@ pub(super) async fn set_software(
         let software = local::discovery::set_software_override(&id, req.path.as_deref())
             .map_err(bad_request)?;
         Ok(Json(json!({ "software": software })))
+    })
+    .await?;
+    state
+        .chat
+        .emit_event("local.service.scanned", json!({ "ok": true }));
+    Ok(result)
+}
+
+pub(super) async fn set_database_dir(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<SetDatabaseReq>,
+) -> ApiResult {
+    require_loopback_origin(&headers)?;
+    let result = blocking_api(move || {
+        let database =
+            local::discovery::set_database_dir(req.path.as_deref()).map_err(bad_request)?;
+        Ok(Json(json!({ "database": database })))
     })
     .await?;
     state

@@ -41,6 +41,50 @@ from tools.msconvert_tool import (
     resolve_thermorawfileparser_path,
 )
 from tools.msdial_method import DEFAULT_METHOD_FILES, DEFAULT_MSP_FILES
+from tools.msdial_runner import resolve_msdial_path
+
+REQUIRED_MSP_FILES = (
+    "MSMS-Public_experimentspectra-pos-VS19.msp",
+    "MSMS-Public_experimentspectra-neg-VS19.msp",
+    "MSMS-Pos-GNPS.msp",
+    "MSMS-Neg-GNPS.msp",
+)
+
+
+def _probe_r_pathway_runtime(rscript: str | None) -> tuple[bool, str | None, str | None, str | None]:
+    if not rscript:
+        return False, None, None, None
+    script = (
+        "cat(R.Version()$major, '.', R.Version()$minor, '|', "
+        "requireNamespace('MetaboAnalystR', quietly=TRUE), '|', "
+        "requireNamespace('jsonlite', quietly=TRUE), '|', "
+        "if (requireNamespace('MetaboAnalystR', quietly=TRUE)) "
+        "as.character(utils::packageVersion('MetaboAnalystR')) else '', sep='')"
+    )
+    try:
+        probe = subprocess.run(
+            [rscript, "--vanilla", "-e", script],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+        if probe.returncode != 0:
+            return False, None, None, None
+        parts = probe.stdout.strip().splitlines()[-1].split("|")
+        if len(parts) < 4:
+            return False, None, None, None
+        r_ver = parts[0].strip() or None
+        has_ma = parts[1].strip().upper() == "TRUE"
+        has_json = parts[2].strip().upper() == "TRUE"
+        ma_ver = parts[3].strip() or None
+        warn = None
+        if has_ma and ma_ver and not ma_ver.startswith("4."):
+            warn = f"检测到 MetaboAnalystR {ma_ver}，当前脚本已针对 4.x（如 4.3.0）验证，主版本差异需关注接口兼容性"
+        return has_ma and has_json, r_ver, ma_ver, warn
+    except Exception:
+        return False, None, None, None
 
 
 UNSUPPORTED_HINTS = {
@@ -53,19 +97,7 @@ def check_environment() -> dict[str, Any]:
     arch = platform.machine().lower()
     is_x86_64 = arch in {"x86_64", "amd64"}
     rscript = os.environ.get("RSCRIPT_PATH") or shutil.which("Rscript")
-    metaboanalyst_r_ok = False
-    if rscript:
-        try:
-            probe = subprocess.run(
-                [rscript, "-e", "cat(requireNamespace('MetaboAnalystR', quietly=TRUE) && requireNamespace('jsonlite', quietly=TRUE))"],
-                capture_output=True,
-                text=True,
-                timeout=15,
-                check=False,
-            )
-            metaboanalyst_r_ok = probe.returncode == 0 and probe.stdout.strip().endswith("TRUE")
-        except Exception:
-            metaboanalyst_r_ok = False
+    metaboanalyst_r_ok, r_version, ma_version, ma_warning = _probe_r_pathway_runtime(rscript)
 
     thermo_path = None
     try:
@@ -73,10 +105,20 @@ def check_environment() -> dict[str, Any]:
     except FileNotFoundError:
         thermo_path = None
 
-    msdial_path = os.environ.get("MSDIAL_PATH") or shutil.which("MsdialConsoleApp")
-    if not msdial_path and Path("/opt/msdial/MsdialConsoleApp").is_file():
-        msdial_path = "/opt/msdial/MsdialConsoleApp"
-    msconvert_path = os.environ.get("MSCONVERT_PATH") or shutil.which("msconvert")
+    msdial_path: str | None = None
+    try:
+        msdial_path = str(resolve_msdial_path())
+    except (FileNotFoundError, ValueError):
+        msdial_path = None
+
+    raw_msconvert = os.environ.get("MSCONVERT_PATH")
+    if raw_msconvert and Path(raw_msconvert).is_dir():
+        for exe_name in ("msconvert.exe", "msconvert"):
+            cand = Path(raw_msconvert) / exe_name
+            if cand.is_file():
+                raw_msconvert = str(cand)
+                break
+    msconvert_path = raw_msconvert or shutil.which("msconvert")
     pwiz_image = resolve_pwiz_docker_image()
 
     db_root = get_database_root()
@@ -87,6 +129,10 @@ def check_environment() -> dict[str, Any]:
     msp_libs = {
         polarity: resolve_database_path(rel).is_file()
         for polarity, rel in DEFAULT_MSP_FILES.items()
+    }
+    msp_files = {
+        name: resolve_database_path(f"msdial_lib/{name}").is_file()
+        for name in REQUIRED_MSP_FILES
     }
     hsa_pathway_dir = resolve_database_path("pathway/metaboanalyst/hsa/current")
 
@@ -113,13 +159,17 @@ def check_environment() -> dict[str, Any]:
             "ready": bool(msdial_path and Path(msdial_path).is_file()),
             "path": msdial_path,
             "methodsReady": all(methods.values()),
-            "mspLibrariesReady": all(msp_libs.values()),
+            "mspLibrariesReady": all(msp_files.values()),
             "mspDetails": msp_libs,
+            "mspFiles": msp_files,
         },
         "pathway": {
             "rscriptReady": bool(rscript),
             "rscriptPath": rscript,
+            "rVersion": r_version,
             "metaboAnalystRReady": metaboanalyst_r_ok,
+            "metaboAnalystRVersion": ma_version,
+            "metaboAnalystRVersionWarning": ma_warning,
             "hsaLibraryReady": hsa_pathway_dir.is_dir(),
         },
         "paths": {
