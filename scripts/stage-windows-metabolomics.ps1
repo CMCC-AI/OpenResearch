@@ -59,7 +59,9 @@ New-Item -ItemType Directory -Force -Path $SitePackages | Out-Null
 
 # 3. Install core dependencies from packages/metabolomics/pyproject.toml into Lib\site-packages.
 $Deps = @(
+    "lz4>=4.3.0",
     "matplotlib>=3.9,<4",
+    "msgpack>=1.0.8",
     "numpy>=2.0.0",
     "openpyxl>=3.1.5",
     "pandas>=2.2.0",

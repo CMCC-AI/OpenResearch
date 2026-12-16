@@ -1572,33 +1572,36 @@ pub fn inspect_database_status(cfg: &LocalCapabilitiesConfig) -> MetabolomicsDat
 }
 
 pub fn set_database_dir(raw_path: Option<&str>) -> Result<MetabolomicsDatabaseStatus> {
-    let _lock = CONFIG_LOCK
-        .lock()
-        .map_err(|_| anyhow!("本地能力配置锁不可用"))?;
-    let mut cfg = load_config_unlocked()?;
-    match raw_path.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(dir_str) => {
-            let p = crate::paths::canonicalize(Path::new(dir_str))
-                .map_err(|e| anyhow!("无法访问谱库目录 {dir_str}：{e}"))?;
-            if !p.is_dir() {
-                return Err(anyhow!("谱库路径必须是文件夹：{}", p.display()));
+    let cfg = {
+        let _lock = CONFIG_LOCK
+            .lock()
+            .map_err(|_| anyhow!("本地能力配置锁不可用"))?;
+        let mut cfg = load_config_unlocked()?;
+        match raw_path.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(dir_str) => {
+                let p = crate::paths::canonicalize(Path::new(dir_str))
+                    .map_err(|e| anyhow!("无法访问谱库目录 {dir_str}：{e}"))?;
+                if !p.is_dir() {
+                    return Err(anyhow!("谱库路径必须是文件夹：{}", p.display()));
+                }
+                let normalized = if p
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.eq_ignore_ascii_case("msdial_lib"))
+                {
+                    p.parent().map(Path::to_path_buf).unwrap_or(p)
+                } else {
+                    p
+                };
+                cfg.database_dir = Some(normalized.to_string_lossy().into_owned());
             }
-            let normalized = if p
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.eq_ignore_ascii_case("msdial_lib"))
-            {
-                p.parent().map(Path::to_path_buf).unwrap_or(p)
-            } else {
-                p
-            };
-            cfg.database_dir = Some(normalized.to_string_lossy().into_owned());
+            None => {
+                cfg.database_dir = None;
+            }
         }
-        None => {
-            cfg.database_dir = None;
-        }
-    }
-    save_config_unlocked(&cfg)?;
+        save_config_unlocked(&cfg)?;
+        cfg
+    };
     Ok(inspect_database_status(&cfg))
 }
 
@@ -1728,39 +1731,43 @@ pub fn set_software_override(id: &str, raw_path: Option<&str>) -> Result<Vec<Sof
     if !allowed.contains(&id) {
         return Err(anyhow!("不支持的软件标识符：{id}"));
     }
-    let _lock = CONFIG_LOCK
-        .lock()
-        .map_err(|_| anyhow!("本地能力配置锁不可用"))?;
-    let mut cfg = load_config_unlocked()?;
-    match raw_path.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(path_str) => {
-            let p = crate::paths::canonicalize(Path::new(path_str))
-                .map_err(|e| anyhow!("无法访问软件路径 {path_str}：{e}"))?;
-            let resolved = if p.is_dir() {
-                resolve_dir_executable(id, &p)?
-            } else if p.is_file() {
-                p
-            } else {
-                return Err(anyhow!("软件路径必须是文件或目录：{}", p.display()));
-            };
-            let file_name = resolved
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-            if id == "msdial" && (file_name == "msdial.exe" || file_name == "msdialguiapp.exe") {
-                return Err(anyhow!(
-                    "所选为 MS-DIAL 桌面界面程序，请选择同目录下的 MSDIALCUI.exe / MsdialConsoleApp.exe（或命令行版本）"
-                ));
+    let cfg = {
+        let _lock = CONFIG_LOCK
+            .lock()
+            .map_err(|_| anyhow!("本地能力配置锁不可用"))?;
+        let mut cfg = load_config_unlocked()?;
+        match raw_path.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(path_str) => {
+                let p = crate::paths::canonicalize(Path::new(path_str))
+                    .map_err(|e| anyhow!("无法访问软件路径 {path_str}：{e}"))?;
+                let resolved = if p.is_dir() {
+                    resolve_dir_executable(id, &p)?
+                } else if p.is_file() {
+                    p
+                } else {
+                    return Err(anyhow!("软件路径必须是文件或目录：{}", p.display()));
+                };
+                let file_name = resolved
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                if id == "msdial" && (file_name == "msdial.exe" || file_name == "msdialguiapp.exe")
+                {
+                    return Err(anyhow!(
+                        "所选为 MS-DIAL 桌面界面程序，请选择同目录下的 MSDIALCUI.exe / MsdialConsoleApp.exe（或命令行版本）"
+                    ));
+                }
+                cfg.software_overrides
+                    .insert(id.to_string(), resolved.to_string_lossy().into_owned());
             }
-            cfg.software_overrides
-                .insert(id.to_string(), resolved.to_string_lossy().into_owned());
+            None => {
+                cfg.software_overrides.remove(id);
+            }
         }
-        None => {
-            cfg.software_overrides.remove(id);
-        }
-    }
-    save_config_unlocked(&cfg)?;
+        save_config_unlocked(&cfg)?;
+        cfg
+    };
     Ok(discover_software(&cfg))
 }
 
@@ -2189,6 +2196,42 @@ mod tests {
         assert_eq!(db_status.source, "override");
 
         let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn set_software_and_database_overrides_do_not_deadlock() {
+        let data_tmp = std::env::temp_dir().join(format!("orx-disc-lock-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&data_tmp).unwrap();
+        let msdial_dir = data_tmp.join("msdial");
+        let msp_dir = data_tmp.join("db/msdial_lib");
+        std::fs::create_dir_all(&msdial_dir).unwrap();
+        std::fs::create_dir_all(&msp_dir).unwrap();
+        std::fs::write(msdial_dir.join("MSDIALCUI.exe"), b"cui").unwrap();
+        for name in REQUIRED_MSP_FILES {
+            std::fs::write(msp_dir.join(name), b"NAME: Demo\n").unwrap();
+        }
+
+        let prev_data_dir = std::env::var_os("ORX_DATA_DIR");
+        let prev_py = std::env::var_os("ORX_METABOLOMICS_PYTHON");
+        std::env::set_var("ORX_DATA_DIR", &data_tmp);
+        std::env::remove_var("ORX_METABOLOMICS_PYTHON");
+
+        let sw = set_software_override("msdial", Some(msdial_dir.to_str().unwrap())).unwrap();
+        assert!(sw.iter().any(|s| s.id == "msdial" && s.ready));
+        let db = set_database_dir(Some(msp_dir.to_str().unwrap())).unwrap();
+        assert!(db.msp_ready);
+        let cleared = set_database_dir(None).unwrap();
+        assert_ne!(cleared.source, "override");
+
+        match prev_data_dir {
+            Some(v) => std::env::set_var("ORX_DATA_DIR", v),
+            None => std::env::remove_var("ORX_DATA_DIR"),
+        }
+        match prev_py {
+            Some(v) => std::env::set_var("ORX_METABOLOMICS_PYTHON", v),
+            None => std::env::remove_var("ORX_METABOLOMICS_PYTHON"),
+        }
+        let _ = std::fs::remove_dir_all(&data_tmp);
     }
 
     #[test]

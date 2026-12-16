@@ -551,7 +551,7 @@ pub(crate) fn build_paper_graph_with_query(
             }
         }
     }
-    co_cited_candidates.sort_by(|a, b| b.2.cmp(&a.2));
+    co_cited_candidates.sort_by_key(|a| std::cmp::Reverse(a.2));
     for (i, j, shared) in co_cited_candidates.into_iter().take(24) {
         if seen_pairs.insert((i, j, "co_cited")) {
             edges.push(GraphEdge {
