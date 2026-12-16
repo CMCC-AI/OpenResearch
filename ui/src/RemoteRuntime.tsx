@@ -66,7 +66,15 @@ function LocalResearchEffects() {
   useQuery({ ...reportLocaleQuery(locale), enabled: !passivePage && !loading && Boolean(user) && canAccessResearch });
 
   useEffect(() => {
-    if (isCloudWorkspace() || loading || !user || !accountUrl) return;
+    const sameOriginPortal = (() => {
+      if (typeof location === "undefined" || !accountUrl) return false;
+      try {
+        return new URL(accountUrl, location.href).origin === location.origin;
+      } catch {
+        return false;
+      }
+    })();
+    if (isCloudWorkspace() || sameOriginPortal || loading || !user || !accountUrl) return;
     if (syncedGatewayUserRef.current === user.id) return;
     let cancelled = false;
     syncedGatewayUserRef.current = user.id;
