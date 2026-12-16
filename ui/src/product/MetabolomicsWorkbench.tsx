@@ -34,6 +34,7 @@ import {
   rescanLocalService,
   respondChat,
   sendChatMessage,
+  setLocalDatabaseDir,
   setLocalSoftwarePath,
   updateUiState,
   withAutoReviewer,
@@ -691,6 +692,40 @@ export function MetabolomicsWorkbench() {
       showAlert(path ? `已保存 ${id} 路径覆盖` : `已恢复 ${id} 自动探测`, "success");
     } catch (cause) {
       showAlert(`保存软件路径失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+    }
+  };
+
+  const handlePickSoftwareFolder = async (id: string) => {
+    try {
+      const picked = await pickProjectFolder();
+      if (picked) await handleSaveSoftwarePath(id, picked);
+    } catch (cause) {
+      showAlert(`选择软件目录失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+    }
+  };
+
+  const handleSaveDatabaseDir = async (path: string | null) => {
+    try {
+      const res = await setLocalDatabaseDir(path);
+      await qc.invalidateQueries({ queryKey: ["local-service-manifest"] });
+      await qc.invalidateQueries({ queryKey: ["metabolomics", "environment"] });
+      showAlert(
+        path
+          ? `已配置谱库目录（${res.database.presentMspCount}/${res.database.requiredMspCount} MSP 就绪）`
+          : "已恢复默认谱库目录",
+        "success",
+      );
+    } catch (cause) {
+      showAlert(`配置谱库目录失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+    }
+  };
+
+  const handlePickDatabaseDir = async () => {
+    try {
+      const picked = await pickProjectFolder();
+      if (picked) await handleSaveDatabaseDir(picked);
+    } catch (cause) {
+      showAlert(`选择谱库目录失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
     }
   };
 
@@ -1390,6 +1425,9 @@ export function MetabolomicsWorkbench() {
               localManifest={localManifestQuery.data}
               onRescanLocal={() => void handleRescanLocal()}
               onSaveSoftwarePath={handleSaveSoftwarePath}
+              onPickSoftwareFolder={handlePickSoftwareFolder}
+              onSaveDatabaseDir={handleSaveDatabaseDir}
+              onPickDatabaseDir={handlePickDatabaseDir}
               onAddRoot={handleAddRoot}
               onRemoveRoot={handleRemoveRoot}
               onMountDiscoveredDataset={handleMountDiscoveredDataset}

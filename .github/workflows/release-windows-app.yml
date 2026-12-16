@@ -121,9 +121,26 @@ jobs:
           account: ${{ vars.WINDOWS_SIGNING_ACCOUNT }}
           profile: ${{ vars.WINDOWS_SIGNING_PROFILE }}
 
-      - name: Build the installer
+      - name: Stage metabolomics engine and embedded Python
         run: |
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$($env:TAG.TrimStart('v'))" "/DSourceDir=$PWD\app-staging" "/DOutputDir=$PWD\app-installer" windows\OpenResearch.iss
+          pwsh scripts/stage-windows-metabolomics.ps1 -OutDir "$PWD\metabolomics-staging"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Build the installer
+        env:
+          WINDOWS_DEFAULT_ACCOUNT_URL: ${{ vars.WINDOWS_DEFAULT_ACCOUNT_URL }}
+        run: |
+          $isccArgs = @(
+            "/DAppVersion=$($env:TAG.TrimStart('v'))",
+            "/DSourceDir=$PWD\app-staging",
+            "/DOutputDir=$PWD\app-installer",
+            "/DMetabolomicsDir=$PWD\metabolomics-staging\metabolomics",
+            "/DPythonDir=$PWD\metabolomics-staging\python"
+          )
+          if ($env:WINDOWS_DEFAULT_ACCOUNT_URL) {
+            $isccArgs += "/DDefaultAccountUrl=$($env:WINDOWS_DEFAULT_ACCOUNT_URL)"
+          }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" @isccArgs windows\OpenResearch.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Sign the installer

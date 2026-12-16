@@ -126,19 +126,35 @@ class _MsdialLogProgress:
 
 
 def resolve_msdial_path(explicit_path: str | Path | None = None) -> Path:
-    """探测 MS-DIAL Console 可执行文件（兼容 Windows .exe 与 Linux x64 MsdialConsoleApp）。"""
+    """探测 MS-DIAL Console 可执行文件（兼容 Windows MSDIALCUI.exe / MsdialConsoleApp.exe 与 Linux x64）。"""
     load_dotenv()
     configured = explicit_path or os.getenv("MSDIAL_PATH")
+    exe_names = ("MSDIALCUI.exe", "MsdialConsoleApp.exe", "MSDIALCUI", "MsdialConsoleApp")
     if configured:
         executable = Path(configured).expanduser()
+        if executable.is_dir():
+            for name in exe_names:
+                candidate = executable / name
+                if candidate.is_file():
+                    return candidate.resolve()
+            raise FileNotFoundError(f"目录 {executable} 下未找到 MSDIALCUI.exe / MsdialConsoleApp")
         if not executable.is_file():
             raise FileNotFoundError(f"未找到 MS-DIAL Console：{executable}")
         return executable.resolve()
-    for candidate in ("MsdialConsoleApp", "/opt/msdial/MsdialConsoleApp", "/usr/local/bin/MsdialConsoleApp"):
+    for candidate in (
+        "MSDIALCUI.exe",
+        "MSDIALCUI",
+        "MsdialConsoleApp.exe",
+        "MsdialConsoleApp",
+        "/opt/msdial/MSDIALCUI",
+        "/opt/msdial/MsdialConsoleApp",
+        "/usr/local/bin/MSDIALCUI",
+        "/usr/local/bin/MsdialConsoleApp",
+    ):
         found = shutil.which(candidate) if "/" not in candidate else (candidate if Path(candidate).is_file() else None)
         if found:
             return Path(found).resolve()
-    raise ValueError("未配置 MS-DIAL 路径，请设置 MSDIAL_PATH、安装 Linux x64 MsdialConsoleApp 或使用 --msdial-path。")
+    raise ValueError("未配置 MS-DIAL 路径，请设置 MSDIAL_PATH（指向 MSDIALCUI.exe / MsdialConsoleApp）或使用 --msdial-path。")
 
 
 def discover_mzml_files(input_dir: str | Path) -> list[Path]:

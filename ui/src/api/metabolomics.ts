@@ -21,11 +21,15 @@ export interface MetabolomicsEnvironment {
     methodsReady: boolean;
     mspLibrariesReady: boolean;
     mspDetails: Record<string, boolean>;
+    mspFiles?: Record<string, boolean>;
   };
   pathway: {
     rscriptReady: boolean;
     rscriptPath: string | null;
+    rVersion?: string | null;
     metaboAnalystRReady: boolean;
+    metaboAnalystRVersion?: string | null;
+    metaboAnalystRVersionWarning?: string | null;
     hsaLibraryReady: boolean;
   };
   paths: {
