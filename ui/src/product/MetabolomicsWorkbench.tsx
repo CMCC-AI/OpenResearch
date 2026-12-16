@@ -344,7 +344,7 @@ export function MetabolomicsWorkbench() {
   const jobsQuery = useQuery({
     queryKey: workspaceKey("metabolomicsJobs", selectedProjectId),
     queryFn: ({ signal }) => listMetabolomicsJobs(selectedProjectId, signal),
-    enabled: Boolean(selectedProjectId),
+    enabled: Boolean(selectedProjectId) && isDesktopLocal,
     refetchInterval: 4_000,
   });
 
