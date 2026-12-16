@@ -79,7 +79,14 @@ Filename: "{app}\OpenResearch.exe"; Description: "{cm:LaunchProgram,OpenResearch
 Type: filesandordirs; Name: "{app}\orx.exe.WebView2"
 Type: files; Name: "{app}\orx.exe.*.old"
 Type: filesandordirs; Name: "{app}\.orx-update-*"
+Type: files; Name: "{app}\.orx-backend.lock"
 Type: files; Name: "{app}\account-url.txt"
+#ifdef MetabolomicsDir
+Type: filesandordirs; Name: "{app}\metabolomics"
+#endif
+#ifdef PythonDir
+Type: filesandordirs; Name: "{app}\python"
+#endif
 
 [Code]
 const

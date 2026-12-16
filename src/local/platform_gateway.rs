@@ -158,10 +158,36 @@ fn allow_explicit_http_account_origin(origin: &str) -> bool {
     {
         return true;
     }
-    std::env::var("ORX_ACCOUNT_URL")
+    if std::env::var("ORX_ACCOUNT_URL")
         .ok()
         .and_then(|raw| parse_clean_origin(&raw).ok())
         .is_some_and(|(_, configured)| configured.eq_ignore_ascii_case(origin))
+    {
+        return true;
+    }
+    if option_env!("ORX_DEFAULT_ACCOUNT_URL")
+        .and_then(|raw| parse_clean_origin(raw).ok())
+        .is_some_and(|(_, configured)| configured.eq_ignore_ascii_case(origin))
+    {
+        return true;
+    }
+    raw_installer_account_origin().is_some_and(|configured| configured.eq_ignore_ascii_case(origin))
+}
+
+fn raw_installer_account_origin() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    for candidate in [
+        dir.join("account-url.txt"),
+        dir.join("../Resources/account-url.txt"),
+    ] {
+        if let Ok(raw) = std::fs::read_to_string(&candidate) {
+            if let Ok((_, origin)) = parse_clean_origin(&raw) {
+                return Some(origin);
+            }
+        }
+    }
+    None
 }
 
 pub fn normalize_account_origin(raw: &str) -> Result<String> {
@@ -176,19 +202,7 @@ pub fn normalize_account_origin(raw: &str) -> Result<String> {
 }
 
 fn installer_account_url() -> Option<String> {
-    let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?;
-    for candidate in [
-        dir.join("account-url.txt"),
-        dir.join("../Resources/account-url.txt"),
-    ] {
-        if let Ok(raw) = std::fs::read_to_string(&candidate) {
-            if let Ok(normalized) = normalize_account_origin(&raw) {
-                return Some(normalized);
-            }
-        }
-    }
-    None
+    raw_installer_account_origin()
 }
 
 pub fn default_account_url() -> String {
