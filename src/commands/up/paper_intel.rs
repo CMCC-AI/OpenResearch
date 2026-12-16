@@ -1046,7 +1046,7 @@ async fn cluster_papers_with_llm(
         cfg.supports_temperature.then_some(0.1),
     );
     let res = apply_optional_bearer(crate::client::http().post(&endpoint), &cfg.api_key)
-        .timeout(Duration::from_secs(25))
+        .timeout(LLM_JSON_TIMEOUT)
         .json(&payload)
         .send()
         .await
@@ -1400,7 +1400,7 @@ pub(super) async fn batch_tldr_api(Json(req): Json<BatchTldrReq>) -> ApiResult {
         cfg.supports_temperature.then_some(0.1),
     );
     let res = apply_optional_bearer(crate::client::http().post(&endpoint), &cfg.api_key)
-        .timeout(Duration::from_secs(25))
+        .timeout(LLM_JSON_TIMEOUT)
         .json(&payload)
         .send()
         .await
@@ -1504,7 +1504,7 @@ pub(super) async fn rewrite_query_api(Json(req): Json<RewriteQueryReq>) -> ApiRe
         cfg.supports_temperature.then_some(0.1),
     );
     let res = apply_optional_bearer(crate::client::http().post(&endpoint), &cfg.api_key)
-        .timeout(Duration::from_secs(10))
+        .timeout(LLM_FAST_TIMEOUT)
         .json(&payload)
         .send()
         .await;
@@ -1615,6 +1615,47 @@ fn build_chat_completions_payload(
         map.insert("temperature".to_string(), json!(temp));
     }
     Value::Object(map)
+}
+
+const LLM_STREAM_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const LLM_STREAM_READ_TIMEOUT: Duration = Duration::from_secs(120);
+const LLM_FAST_TIMEOUT: Duration = Duration::from_secs(60);
+const LLM_JSON_TIMEOUT: Duration = Duration::from_secs(240);
+const LLM_HEAVY_TIMEOUT: Duration = Duration::from_secs(300);
+
+fn llm_stream_http() -> &'static reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(|| {
+        crate::net::remote_client()
+            .connect_timeout(LLM_STREAM_CONNECT_TIMEOUT)
+            .read_timeout(LLM_STREAM_READ_TIMEOUT)
+            .build()
+            .expect("paper_intel stream http client")
+    })
+}
+
+async fn send_deterministic_brief_fallback(
+    tx: &tokio::sync::mpsc::Sender<Event>,
+    query: &str,
+    papers: &[crate::client::LitHit],
+    summary: &DeterministicBrief,
+    reason: &str,
+) {
+    let fallback = build_deterministic_fallback_markdown(query, papers, summary, Some(reason));
+    let _ = tx
+        .send(
+            Event::default()
+                .event("delta")
+                .data(json!({ "text": fallback }).to_string()),
+        )
+        .await;
+    let _ = tx
+        .send(
+            Event::default()
+                .event("done")
+                .data(json!({ "mode": "deterministic" }).to_string()),
+        )
+        .await;
 }
 
 fn env_or_synced(key: &str) -> Option<String> {
@@ -2068,7 +2109,7 @@ pub(super) async fn test_discover_llm_settings(Json(req): Json<TestDiscoverLlmRe
         supports_temperature.then_some(0.0),
     );
     let req_builder = apply_optional_bearer(crate::client::http().post(&endpoint), &api_key)
-        .timeout(Duration::from_secs(20))
+        .timeout(LLM_FAST_TIMEOUT)
         .json(&payload);
 
     match req_builder.send().await {
@@ -2294,7 +2335,7 @@ pub(super) async fn discover_brief_stream_api(
             context_lines.join("\n\n")
         );
 
-        let client = crate::client::http();
+        let client = llm_stream_http();
         let endpoint = format!("{}/chat/completions", cfg.base_url);
         let payload = build_chat_completions_payload(
             &cfg.model,
@@ -2307,64 +2348,38 @@ pub(super) async fn discover_brief_stream_api(
             cfg.supports_temperature.then_some(0.2),
         );
         let req_res = apply_optional_bearer(client.post(&endpoint), &cfg.api_key)
-            .timeout(Duration::from_secs(45))
             .json(&payload)
             .send()
             .await;
 
         let Ok(res) = req_res else {
-            let fallback = build_deterministic_fallback_markdown(
+            send_deterministic_brief_fallback(
+                &tx,
                 &query,
                 &papers,
                 &summary,
-                Some("模型接口连接失败，已自动切换为确定性统计简报。"),
-            );
-            let _ = tx
-                .send(
-                    Event::default()
-                        .event("delta")
-                        .data(json!({ "text": fallback }).to_string()),
-                )
-                .await;
-            let _ = tx
-                .send(
-                    Event::default()
-                        .event("done")
-                        .data(json!({ "mode": "deterministic" }).to_string()),
-                )
-                .await;
+                "模型接口连接失败，已自动切换为确定性统计简报。",
+            )
+            .await;
             return;
         };
 
         if !res.status().is_success() {
             let status = res.status().as_u16();
-            let fallback = build_deterministic_fallback_markdown(
+            send_deterministic_brief_fallback(
+                &tx,
                 &query,
                 &papers,
                 &summary,
-                Some(&format!(
-                    "模型接口返回状态 {status}，已自动切换为确定性统计简报。"
-                )),
-            );
-            let _ = tx
-                .send(
-                    Event::default()
-                        .event("delta")
-                        .data(json!({ "text": fallback }).to_string()),
-                )
-                .await;
-            let _ = tx
-                .send(
-                    Event::default()
-                        .event("done")
-                        .data(json!({ "mode": "deterministic" }).to_string()),
-                )
-                .await;
+                &format!("模型接口返回状态 {status}，已自动切换为确定性统计简报。"),
+            )
+            .await;
             return;
         }
 
         let mut stream = res.bytes_stream();
         let mut buf = String::new();
+        let mut emitted_content = false;
         while let Some(chunk_res) = stream.next().await {
             let Ok(bytes) = chunk_res else {
                 break;
@@ -2378,6 +2393,17 @@ pub(super) async fn discover_brief_stream_api(
                 }
                 let data = line.trim_start_matches("data:").trim();
                 if data == "[DONE]" {
+                    if !emitted_content {
+                        send_deterministic_brief_fallback(
+                            &tx,
+                            &query,
+                            &papers,
+                            &summary,
+                            "模型未返回有效简报正文，已自动切换为确定性统计简报。",
+                        )
+                        .await;
+                        return;
+                    }
                     let _ = tx
                         .send(
                             Event::default()
@@ -2389,8 +2415,9 @@ pub(super) async fn discover_brief_stream_api(
                 }
                 if let Ok(parsed) = serde_json::from_str::<Value>(data) {
                     if let Some(content) = parsed["choices"][0]["delta"]["content"].as_str() {
-                        if !content.is_empty()
-                            && tx
+                        if !content.is_empty() {
+                            emitted_content = true;
+                            if tx
                                 .send(
                                     Event::default()
                                         .event("delta")
@@ -2398,12 +2425,24 @@ pub(super) async fn discover_brief_stream_api(
                                 )
                                 .await
                                 .is_err()
-                        {
-                            return;
+                            {
+                                return;
+                            }
                         }
                     }
                 }
             }
+        }
+        if !emitted_content {
+            send_deterministic_brief_fallback(
+                &tx,
+                &query,
+                &papers,
+                &summary,
+                "模型未返回有效简报正文，已自动切换为确定性统计简报。",
+            )
+            .await;
+            return;
         }
         let _ = tx
             .send(
@@ -2465,7 +2504,7 @@ pub(super) async fn quick_summary_api(Json(req): Json<QuickSummaryReq>) -> ApiRe
         cfg.supports_temperature.then_some(0.1),
     );
     let res = apply_optional_bearer(client.post(&endpoint), &cfg.api_key)
-        .timeout(Duration::from_secs(25))
+        .timeout(LLM_JSON_TIMEOUT)
         .json(&payload)
         .send()
         .await
@@ -2566,7 +2605,7 @@ pub(super) async fn enrich_graph_api(Json(req): Json<EnrichGraphReq>) -> ApiResu
         cfg.supports_temperature.then_some(0.1),
     );
     let res = apply_optional_bearer(crate::client::http().post(&endpoint), &cfg.api_key)
-        .timeout(Duration::from_secs(35))
+        .timeout(LLM_HEAVY_TIMEOUT)
         .json(&payload)
         .send()
         .await
@@ -2900,7 +2939,7 @@ pub(super) async fn compare_papers_api(Json(req): Json<ComparePapersReq>) -> Api
     );
 
     let res = apply_optional_bearer(crate::client::http().post(&endpoint), &cfg.api_key)
-        .timeout(Duration::from_secs(35))
+        .timeout(LLM_HEAVY_TIMEOUT)
         .json(&payload)
         .send()
         .await
