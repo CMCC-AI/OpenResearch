@@ -169,7 +169,7 @@ TEXT_NA_VALUES = {"", "nan", "none", "null", "<na>", "unknown", "n/a", "na"}
 TRUE_VALUES = {"true", "t", "yes", "y", "1"}
 FALSE_VALUES = {"false", "f", "no", "n", "0"}
 MSDIAL_NAME_PREFIX_RE = re.compile(
-    r"^(?:no\s*ms2|no\s*ms/ms|without\s*ms2|w/o\s*ms2|ms1\s*match)\s*:\s*",
+    r"^(?:low\s*score|no\s*ms2|no\s*ms/ms|without\s*ms2|w/o\s*ms2|ms1\s*match|likely|putative)\s*:\s*",
     flags=re.IGNORECASE,
 )
 
@@ -184,6 +184,8 @@ class EnvironmentalScreeningResult:
     output_dir: str
     screened_table: str
     candidate_table: str
+    source_summary_table: str | None = None
+    trajectory_table: str | None = None
 
 
 def _is_missing_text(value: object) -> bool:
@@ -211,7 +213,11 @@ def clean_msdial_metabolite_name(value: object) -> str:
     text = _clean_text(value)
     if not text:
         return ""
-    text = MSDIAL_NAME_PREFIX_RE.sub("", text).strip()
+    while True:
+        updated = MSDIAL_NAME_PREFIX_RE.sub("", text).strip()
+        if updated == text:
+            break
+        text = updated
     return "" if text.lower() in TEXT_NA_VALUES else text
 
 
@@ -631,6 +637,212 @@ def _select_libraries(
     return [DEFAULT_MSP_LIBRARIES[selected_ion_mode]], selected_ion_mode
 
 
+def _summarize_source_classification(screened: pd.DataFrame) -> pd.DataFrame:
+    """Summarize total annotated compounds and environmental source categories (feature + dedup)."""
+    named = screened[screened["clean_metabolite_name"].astype(str).str.strip().ne("")].copy()
+    ik_col = _series_or_empty(named, ["INCHIKEY", "InChIKey", "InChI Key"]).map(normalize_inchikey)
+    dedup_key = ik_col.where(ik_col.ne(""), named["clean_metabolite_name"].astype(str).str.strip().str.casefold())
+    named["_dedup_key"] = dedup_key
+    named["_msms_ok"] = named.apply(_has_msms_evidence, axis=1)
+    dedup = named.sort_values("_msms_ok", ascending=False).drop_duplicates("_dedup_key")
+
+    rows: list[dict[str, object]] = [
+        {
+            "category": "total_features",
+            "label": "全部质谱特征",
+            "feature_count": int(len(screened)),
+            "dedup_compound_count": int(len(dedup)),
+            "msms_confirmed_compounds": int(dedup["_msms_ok"].sum()) if not dedup.empty else 0,
+        },
+        {
+            "category": "annotated_named",
+            "label": "有名称注释化合物",
+            "feature_count": int(len(named)),
+            "dedup_compound_count": int(len(dedup)),
+            "msms_confirmed_compounds": int(dedup["_msms_ok"].sum()) if not dedup.empty else 0,
+        },
+        {
+            "category": "environmental_candidate_total",
+            "label": "环境暴露/外源候选合计",
+            "feature_count": int(named["is_environmental_candidate"].sum()) if not named.empty else 0,
+            "dedup_compound_count": int(dedup["is_environmental_candidate"].sum()) if not dedup.empty else 0,
+            "msms_confirmed_compounds": int((dedup["is_environmental_candidate"] & dedup["_msms_ok"]).sum()) if not dedup.empty else 0,
+        },
+        {
+            "category": "endogenous_or_other_named",
+            "label": "其余有名称代谢物（内源性/脂质/未知分类）",
+            "feature_count": int((~named["is_environmental_candidate"]).sum()) if not named.empty else 0,
+            "dedup_compound_count": int((~dedup["is_environmental_candidate"]).sum()) if not dedup.empty else 0,
+            "msms_confirmed_compounds": int((~dedup["is_environmental_candidate"] & dedup["_msms_ok"]).sum()) if not dedup.empty else 0,
+        },
+    ]
+    cat_series = dedup.loc[dedup["is_environmental_candidate"], "environmental_category"].astype(str)
+    feat_cat_series = named.loc[named["is_environmental_candidate"], "environmental_category"].astype(str)
+    for category in sorted(ENVIRONMENTAL_CATEGORY_KEYWORDS):
+        c_dedup = dedup[dedup["is_environmental_candidate"] & cat_series.str.contains(category, regex=False)]
+        c_feat = named[named["is_environmental_candidate"] & feat_cat_series.str.contains(category, regex=False)]
+        if len(c_feat) == 0:
+            continue
+        rows.append(
+            {
+                "category": f"env:{category}",
+                "label": category,
+                "feature_count": int(len(c_feat)),
+                "dedup_compound_count": int(len(c_dedup)),
+                "msms_confirmed_compounds": int(c_dedup["_msms_ok"].sum()),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def _compute_environmental_trajectories(
+    candidates: pd.DataFrame,
+    area_matrix_path: str | Path,
+    sample_metadata_path: str | Path,
+    group_order: Sequence[str] | None = None,
+) -> pd.DataFrame:
+    """Evaluate exploratory per-group detection rates and time trends for candidates without strict M05 QC deletion."""
+    from scipy import stats
+
+    meta_path = resolve_path(sample_metadata_path)
+    mat_path = resolve_path(area_matrix_path)
+    meta = pd.read_csv(meta_path, dtype=str, keep_default_na=False, encoding="utf-8-sig")
+    if not {"sample_id", "group", "sample_type"}.issubset(meta.columns):
+        raise ValueError("sample_metadata 必须包含 sample_id、group、sample_type 列。")
+    bio = meta[meta["sample_type"].astype(str).str.strip().eq("Sample")].copy()
+    if "include" in bio.columns:
+        bio = bio[~bio["include"].astype(str).str.strip().str.lower().isin(["false", "0", "no"])]
+    if bio.empty:
+        raise ValueError("sample_metadata 中无有效的 Sample 生物样本。")
+
+    ordered_groups = list(dict.fromkeys(group_order or bio["group"].astype(str).str.strip().tolist()))
+    ordered_groups = [g for g in ordered_groups if g and bio["group"].astype(str).str.strip().eq(g).any()]
+    if len(ordered_groups) < 2:
+        raise ValueError("环境暴露时间趋势分析需要至少 2 个有效生物分组。")
+
+    id_col = None
+    for cand_col in ("Alignment ID", "feature_id"):
+        if cand_col in candidates.columns:
+            id_col = cand_col
+            break
+    if not id_col:
+        raise ValueError("候选表缺少 Alignment ID 或 feature_id 列。")
+    cand_ids = set(candidates[id_col].astype(str).str.strip())
+    if candidates.empty:
+        base_cols = [
+            "feature_id",
+            "ion_mode",
+            "clean_metabolite_name",
+            "environmental_category",
+            "screening_confidence",
+            "msms_assigned",
+            "interpretation_scope",
+        ]
+        group_cols = [
+            col
+            for g in ordered_groups
+            for col in (f"{g}_n", f"{g}_detected_n", f"{g}_detection_rate", f"{g}_median_area", f"{g}_median_nonzero_area")
+        ]
+        return pd.DataFrame(columns=base_cols + group_cols + ["kruskal_p", "spearman_rho", "spearman_p", "trend_direction"])
+
+    # Read only matching feature rows from potentially large peak area matrices cleanly in chunks.
+    header = pd.read_csv(mat_path, nrows=0, encoding="utf-8-sig")
+    mat_id_col = "Alignment ID" if "Alignment ID" in header.columns else ("feature_id" if "feature_id" in header.columns else header.columns[0])
+    sample_cols = [s for s in bio["sample_id"].astype(str).str.strip().tolist() if s in header.columns]
+    if not sample_cols:
+        raise ValueError("area_matrix 中未找到与 sample_metadata 匹配的样本列。")
+    usecols = [mat_id_col] + sample_cols
+    matched_chunks = []
+    for chunk in pd.read_csv(mat_path, usecols=usecols, chunksize=20000, dtype={mat_id_col: str}, encoding="utf-8-sig"):
+        sub = chunk[chunk[mat_id_col].astype(str).str.strip().isin(cand_ids)]
+        if not sub.empty:
+            matched_chunks.append(sub)
+    if not matched_chunks:
+        return pd.DataFrame()
+    mat = pd.concat(matched_chunks, ignore_index=True)
+    mat[mat_id_col] = mat[mat_id_col].astype(str).str.strip()
+    mat = mat.drop_duplicates(mat_id_col).set_index(mat_id_col)
+
+    group_to_samples = {
+        g: [s for s in bio.loc[bio["group"].astype(str).str.strip().eq(g), "sample_id"].astype(str).str.strip() if s in sample_cols]
+        for g in ordered_groups
+    }
+    sample_order_index: list[tuple[str, int]] = []
+    for idx, g in enumerate(ordered_groups):
+        for s in group_to_samples[g]:
+            sample_order_index.append((s, idx))
+
+    rows: list[dict[str, object]] = []
+    for rec in candidates.to_dict("records"):
+        fid = str(rec.get(id_col, "")).strip()
+        if fid not in mat.index:
+            continue
+        series = pd.to_numeric(mat.loc[fid, sample_cols], errors="coerce").fillna(0.0)
+        entry: dict[str, object] = {
+            "feature_id": fid,
+            "ion_mode": rec.get("ion_mode", ""),
+            "clean_metabolite_name": rec.get("clean_metabolite_name", ""),
+            "environmental_category": rec.get("environmental_category", ""),
+            "screening_confidence": rec.get("screening_confidence", ""),
+            "msms_assigned": rec.get("MS/MS assigned", ""),
+            "interpretation_scope": "exploratory_unfiltered_qc",
+        }
+        group_arrays: list[list[float]] = []
+        group_medians: list[float] = []
+        group_det_rates: list[float] = []
+        for g in ordered_groups:
+            cols = group_to_samples[g]
+            vals = series.loc[cols].to_numpy(dtype=float) if cols else []
+            det_mask = vals > 0
+            det_n = int(det_mask.sum()) if len(vals) else 0
+            det_rate = det_n / len(vals) if len(vals) else 0.0
+            med_all = float(pd.Series(vals).median()) if len(vals) else 0.0
+            med_pos = float(pd.Series(vals[det_mask]).median()) if det_n > 0 else 0.0
+            entry[f"{g}_n"] = len(vals)
+            entry[f"{g}_detected_n"] = det_n
+            entry[f"{g}_detection_rate"] = round(det_rate, 4)
+            entry[f"{g}_median_area"] = round(med_all, 3)
+            entry[f"{g}_median_nonzero_area"] = round(med_pos, 3)
+            group_arrays.append(vals.tolist())
+            group_medians.append(med_all)
+            group_det_rates.append(det_rate)
+
+        nonempty_groups = [arr for arr in group_arrays if len(arr) > 0 and len(set(arr)) > 1]
+        kruskal_p = float("nan")
+        if len(nonempty_groups) >= 2 and all(len(a) > 0 for a in group_arrays):
+            try:
+                _, kruskal_p = stats.kruskal(*group_arrays)
+            except Exception:
+                kruskal_p = float("nan")
+        x_ord = [idx for _, idx in sample_order_index]
+        y_vals = [float(series[s]) for s, _ in sample_order_index]
+        if len(set(y_vals)) > 1 and len(set(x_ord)) > 1:
+            sp_rho, sp_p = stats.spearmanr(x_ord, y_vals)
+        else:
+            sp_rho, sp_p = 0.0, float("nan")
+
+        max_det = max(group_det_rates, default=0.0)
+        if max_det == 0.0:
+            direction = "absent_in_samples"
+        elif len(group_medians) >= 2 and all(group_medians[i] <= group_medians[i + 1] for i in range(len(group_medians) - 1)) and group_medians[-1] > group_medians[0]:
+            direction = "monotonic_increasing_median"
+        elif len(group_medians) >= 2 and all(group_medians[i] >= group_medians[i + 1] for i in range(len(group_medians) - 1)) and group_medians[-1] < group_medians[0]:
+            direction = "monotonic_decreasing_median"
+        elif len(group_det_rates) >= 2 and all(group_det_rates[i] <= group_det_rates[i + 1] for i in range(len(group_det_rates) - 1)) and group_det_rates[-1] > group_det_rates[0]:
+            direction = "monotonic_increasing_detection"
+        elif len(group_det_rates) >= 2 and all(group_det_rates[i] >= group_det_rates[i + 1] for i in range(len(group_det_rates) - 1)) and group_det_rates[-1] < group_det_rates[0]:
+            direction = "monotonic_decreasing_detection"
+        else:
+            direction = "fluctuating"
+
+        entry["kruskal_p"] = None if pd.isna(kruskal_p) else float(kruskal_p)
+        entry["spearman_rho"] = None if pd.isna(sp_rho) else float(sp_rho)
+        entry["spearman_p"] = None if pd.isna(sp_p) else float(sp_p)
+        entry["trend_direction"] = direction
+        rows.append(entry)
+    return pd.DataFrame(rows)
+
+
 def run_environmental_screening(
     annotation_table: str | Path,
     output_dir: str | Path = Path("outputs/environmental_screening"),
@@ -638,8 +850,11 @@ def run_environmental_screening(
     msp_libraries: Sequence[str | Path] | None = None,
     output_prefix: str | None = None,
     include_structural_alerts: bool = True,
+    area_matrix: str | Path | None = None,
+    sample_metadata: str | Path | None = None,
+    group_order: Sequence[str] | None = None,
 ) -> EnvironmentalScreeningResult:
-    """Run screening and write both full and candidate-only CSV outputs."""
+    """Run screening and write both full, candidate-only, source-summary, and optional time-trend CSV outputs."""
     annotations = read_annotation_table(annotation_table)
     library_paths, selected_ion_mode = _select_libraries(annotations, ion_mode, msp_libraries)
     libraries = [read_msp_library(path) for path in library_paths]
@@ -659,9 +874,24 @@ def run_environmental_screening(
     prefix = _sanitize_output_prefix(prefix)
     screened_path = destination / f"{prefix}_environmental_screening_results.csv"
     candidate_path = destination / f"{prefix}_environmental_pollutant_candidates.csv"
+    source_summary_path = destination / f"{prefix}_source_classification_summary.csv"
 
     screened.to_csv(screened_path, index=False, encoding="utf-8-sig")
     candidates.to_csv(candidate_path, index=False, encoding="utf-8-sig")
+    source_summary = _summarize_source_classification(screened)
+    source_summary.to_csv(source_summary_path, index=False, encoding="utf-8-sig")
+
+    trajectory_path_str: str | None = None
+    if area_matrix is not None and sample_metadata is not None:
+        trajectories = _compute_environmental_trajectories(
+            candidates,
+            area_matrix,
+            sample_metadata,
+            group_order=group_order,
+        )
+        trajectory_path = destination / f"{prefix}_environmental_exposure_trajectories.csv"
+        trajectories.to_csv(trajectory_path, index=False, encoding="utf-8-sig")
+        trajectory_path_str = str(trajectory_path)
 
     return EnvironmentalScreeningResult(
         total_features=len(screened),
@@ -670,6 +900,8 @@ def run_environmental_screening(
         output_dir=str(destination),
         screened_table=str(screened_path),
         candidate_table=str(candidate_path),
+        source_summary_table=str(source_summary_path),
+        trajectory_table=trajectory_path_str,
     )
 
 
@@ -688,6 +920,9 @@ def parse_args() -> argparse.Namespace:
         help="Local MSP library. Repeat this option to provide multiple libraries.",
     )
     parser.add_argument("--output-prefix", help="Prefix for output CSV filenames.")
+    parser.add_argument("--area-matrix", type=Path, help="Optional raw/MS-DIAL peak area matrix for exposure trajectories.")
+    parser.add_argument("--sample-metadata", type=Path, help="Optional approved sample_metadata CSV for exposure trajectories.")
+    parser.add_argument("--group-order", nargs="*", help="Ordered group names (e.g., A B C) for longitudinal exposure trends.")
     parser.add_argument(
         "--disable-structural-alerts",
         action="store_true",
@@ -706,6 +941,9 @@ def main() -> int:
             msp_libraries=args.msp_libraries,
             output_prefix=args.output_prefix,
             include_structural_alerts=not args.disable_structural_alerts,
+            area_matrix=args.area_matrix,
+            sample_metadata=args.sample_metadata,
+            group_order=args.group_order,
         )
     except (FileNotFoundError, ValueError) as exc:
         print(f"Error: {exc}")

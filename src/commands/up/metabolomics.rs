@@ -259,18 +259,31 @@ pub(super) async fn archive_summary(
         let out_dir = engine::project_outputs_dir(&proj);
         let mut report_markdown: Option<String> = None;
         let report_dir = out_dir.join("report");
-        if let Ok(entries) = std::fs::read_dir(&report_dir) {
-            for entry in entries.flatten() {
-                let p = entry.path();
-                if p.is_file()
-                    && p.extension()
-                        .and_then(|e| e.to_str())
-                        .is_some_and(|e| e.eq_ignore_ascii_case("md"))
-                {
-                    if let Ok(raw) = std::fs::read_to_string(&p) {
-                        report_markdown = Some(raw.chars().take(100_000).collect());
-                        break;
+        let preferred_report = report_dir.join("scientific_report.md");
+        if preferred_report.is_file() {
+            if let Ok(raw) = std::fs::read_to_string(&preferred_report) {
+                report_markdown = Some(raw.chars().take(100_000).collect());
+            }
+        }
+        if report_markdown.is_none() {
+            for candidate_dir in [&report_dir, &out_dir.join("supplemental")] {
+                if let Ok(entries) = std::fs::read_dir(candidate_dir) {
+                    for entry in entries.flatten() {
+                        let p = entry.path();
+                        if p.is_file()
+                            && p.extension()
+                                .and_then(|e| e.to_str())
+                                .is_some_and(|e| e.eq_ignore_ascii_case("md"))
+                        {
+                            if let Ok(raw) = std::fs::read_to_string(&p) {
+                                report_markdown = Some(raw.chars().take(100_000).collect());
+                                break;
+                            }
+                        }
                     }
+                }
+                if report_markdown.is_some() {
+                    break;
                 }
             }
         }
@@ -348,7 +361,7 @@ fn build_metabolomics_turn_prompt(
         "[代谢组学垂直工作台指令]\n\
         当前项目：{}（ID: {}）\n\
         已挂载数据目录：\n{}\n\
-        执行约束：请严格使用 `orx-metabolomics` 技能，通过 `orx metabolomics status --project {}` 检查现状，并仅通过 `orx metabolomics run <tool> --project {} --args-file <json>`（Windows 下优先 `--args-file` / `--args-base64` 防丢引号）调用确定性生信工具。`convert_raw_data` 与 `run_msdial_annotation` 会自动托管至原生异步队列（用 `orx metabolomics job/jobs/cancel` 查询或停止，严禁使用 PowerShell `Start-Process` 后台启动，严禁对 `orx`/`orx.exe` 做模糊 `Stop-Process`，严禁手写统计/预处理脚本，严禁越权自动批准科研审核表）。\n\n\
+        执行约束：请严格使用 `orx-metabolomics` 技能，通过 `orx metabolomics status --project {}` 检查现状，并仅通过 `orx metabolomics run <tool> --project {} --args-file <json>`（Windows 下优先 `--args-file` / `--args-base64` 防丢引号）调用确定性生信工具。`convert_raw_data` 与 `run_msdial_annotation` 会自动托管至原生异步队列（用 `orx metabolomics job/jobs/cancel` 查询或停止，严禁使用 PowerShell `Start-Process` 后台启动，严禁对 `orx`/`orx.exe` 做模糊 `Stop-Process`，严禁手写统计/预处理脚本，严禁越权自动批准科研审核表）。多时间点/多分组研究请同时跑整体检验与两两对比，并在 `screen_environmental_candidates` 中传入 `area_matrix` 与 `sample_metadata` 以输出化合物来源分类及暴露时间趋势；所有报告与图表请保存在工作区 `outputs/` 目录下并以 `outputs/...` 相对路径引用。\n\n\
         用户需求：\n{}",
         project.name, project.id, mounts_desc, project.id, project.id, user_text.trim()
     )

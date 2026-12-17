@@ -93,9 +93,9 @@ function CellEditor({
     column === "include" || column === "compound_representative"
       ? ["", "true", "false"]
       : column === "mapping_status"
-        ? ["pending", "unmatched", "ambiguous", "rejected", "approved"]
+        ? ["pending", "unmatched", "ambiguous", "rejected", "excluded", "approved"]
         : column === "review_status"
-          ? ["pending", "ambiguous", "rejected", "approved"]
+          ? ["pending", "ambiguous", "rejected", "excluded", "approved"]
           : null;
 
   if (choices) {
@@ -273,8 +273,14 @@ function ReviewTableEditor({
   const [allowIncomplete, setAllowIncomplete] = useState(false);
   const [incompleteReason, setIncompleteReason] = useState("");
   const [overwrite, setOverwrite] = useState(false);
+  const [excludeUnmatched, setExcludeUnmatched] = useState(false);
 
   const dirty = Object.keys(edits).length > 0;
+  const validCandidateRows = doc?.validCandidateRows ?? [];
+
+  useEffect(() => {
+    setExcludeUnmatched(doc?.kind === "pathway");
+  }, [doc?.id, doc?.kind]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -332,6 +338,7 @@ function ReviewTableEditor({
             allow_incomplete: allowIncomplete,
             incomplete_reason: incompleteReason,
             overwrite,
+            exclude_unmatched: excludeUnmatched,
           },
         });
       }
@@ -399,24 +406,54 @@ function ReviewTableEditor({
           </div>
 
           {doc.kind !== "metadata" && (
-            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-text">
-              <input
-                type="checkbox"
-                checked={doc.rows.length > 0 && doc.rows.every((_, idx) => selectedRows.has(offset + idx))}
-                onChange={(event) => {
-                  setSelectedRows((current) => {
-                    const next = new Set(current);
-                    doc.rows.forEach((_, idx) => {
-                      if (event.target.checked) next.add(offset + idx);
-                      else next.delete(offset + idx);
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-variant bg-surface/60 px-3 py-2 text-xs">
+              <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-text">
+                <input
+                  type="checkbox"
+                  checked={doc.rows.length > 0 && doc.rows.every((_, idx) => selectedRows.has(offset + idx))}
+                  onChange={(event) => {
+                    setSelectedRows((current) => {
+                      const next = new Set(current);
+                      doc.rows.forEach((_, idx) => {
+                        if (event.target.checked) next.add(offset + idx);
+                        else next.delete(offset + idx);
+                      });
+                      return next;
                     });
-                    return next;
-                  });
-                  setAcknowledged(false);
-                }}
-              />
-              <span>全选本页待批准映射行（当前已选 {selectedRows.size} 行）</span>
-            </label>
+                    setAcknowledged(false);
+                  }}
+                />
+                <span>全选本页待批准映射行（当前已选 {selectedRows.size} 行）</span>
+              </label>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {validCandidateRows.length > 0 && (
+                  <Button
+                    size="small"
+                    variant="default"
+                    disabled={busy}
+                    onClick={() => {
+                      setSelectedRows(new Set(validCandidateRows));
+                      setAcknowledged(false);
+                    }}
+                  >
+                    全选全表有效候选（{validCandidateRows.length} 行）
+                  </Button>
+                )}
+                {selectedRows.size > 0 && (
+                  <Button
+                    size="small"
+                    variant="default"
+                    disabled={busy}
+                    onClick={() => {
+                      setSelectedRows(new Set());
+                      setAcknowledged(false);
+                    }}
+                  >
+                    清空选择
+                  </Button>
+                )}
+              </div>
+            </div>
           )}
 
           <div className="max-h-96 overflow-auto rounded-xl border border-border-variant">
@@ -640,6 +677,19 @@ function ReviewTableEditor({
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <div className="flex flex-col gap-1.5 text-xs">
+                {doc.kind !== "metadata" && (
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-subtext">
+                    <input
+                      type="checkbox"
+                      checked={excludeUnmatched}
+                      onChange={(e) => {
+                        setExcludeUnmatched(e.target.checked);
+                        setAcknowledged(false);
+                      }}
+                    />
+                    <span>同时将其余未选中/未匹配行标记为 excluded，以便完成本表审结</span>
+                  </label>
+                )}
                 <label className="inline-flex cursor-pointer items-center gap-2 text-text">
                   <input
                     type="checkbox"
@@ -669,7 +719,7 @@ function ReviewTableEditor({
                   !acknowledged ||
                   !reviewer.trim() ||
                   !evidence.trim() ||
-                  (doc.kind !== "metadata" && !selectedRows.size) ||
+                  (doc.kind !== "metadata" && !selectedRows.size && !excludeUnmatched) ||
                   (doc.kind === "metadata" && doc.alreadyApproved && !overwrite)
                 }
                 onClick={() => void runAction("approve")}
@@ -678,7 +728,9 @@ function ReviewTableEditor({
                   ? "正在提交…"
                   : doc.kind === "metadata"
                     ? "签字批准分组表"
-                    : `批准所选 ${selectedRows.size} 行`}
+                    : selectedRows.size > 0
+                      ? `批准所选 ${selectedRows.size} 行${excludeUnmatched ? "并排除其余未匹配行" : ""}`
+                      : "仅排除其余未匹配行并完成审核"}
               </Button>
             </div>
           </section>

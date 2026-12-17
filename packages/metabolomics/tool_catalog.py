@@ -677,6 +677,9 @@ class ScreeningArgs(StrictModel):
     msp_libraries: list[str] | None = None
     output_prefix: str | None = None
     include_structural_alerts: bool = True
+    area_matrix: str | None = None
+    sample_metadata: str | None = None
+    group_order: list[str] | None = None
 
 
 def tool_screen_environmental_candidates(args: ScreeningArgs) -> dict[str, object]:
@@ -687,6 +690,8 @@ def tool_screen_environmental_candidates(args: ScreeningArgs) -> dict[str, objec
             raise FileNotFoundError(f"注释表不存在：{annotation}")
         destination = resolve_output_path(args.output_dir)
         libraries = [resolve_input_path(path) for path in args.msp_libraries] if args.msp_libraries else None
+        area_matrix = resolve_input_path(args.area_matrix) if args.area_matrix else None
+        sample_metadata = resolve_input_path(args.sample_metadata) if args.sample_metadata else None
         result = run_environmental_screening(
             annotation_table=annotation,
             output_dir=destination,
@@ -694,12 +699,23 @@ def tool_screen_environmental_candidates(args: ScreeningArgs) -> dict[str, objec
             msp_libraries=libraries,
             output_prefix=args.output_prefix,
             include_structural_alerts=args.include_structural_alerts,
+            area_matrix=area_matrix,
+            sample_metadata=sample_metadata,
+            group_order=args.group_order,
         )
         screened_table = Path(result.screened_table)
         candidate_table = Path(result.candidate_table)
         warnings = []
         if result.candidate_count == 0:
             warnings.append("本次规则筛查未发现环境污染物候选。")
+        artifacts = {
+            "screened_table": portable_path(screened_table),
+            "candidate_table": portable_path(candidate_table),
+        }
+        if result.source_summary_table:
+            artifacts["source_summary_table"] = portable_path(Path(result.source_summary_table))
+        if result.trajectory_table:
+            artifacts["trajectory_table"] = portable_path(Path(result.trajectory_table))
         return {
             "success": True,
             "tool_name": tool_name,
@@ -712,10 +728,7 @@ def tool_screen_environmental_candidates(args: ScreeningArgs) -> dict[str, objec
                 "ion_mode": args.ion_mode,
                 "include_structural_alerts": args.include_structural_alerts,
             },
-            "artifacts": {
-                "screened_table": portable_path(screened_table),
-                "candidate_table": portable_path(candidate_table),
-            },
+            "artifacts": artifacts,
             "warnings": warnings,
         }
     except EXPECTED_TOOL_ERRORS as exc:

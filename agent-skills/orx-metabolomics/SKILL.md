@@ -46,7 +46,13 @@ You are operating inside OpenResearch's deterministic metabolomics engine. Alway
   3. Instruct them to inspect, edit, and sign off in the workbench **"科研审核"** tab.
   4. Once the user confirms approval, inspect `orx metabolomics status` and resume the next stage.
 
-## 5. Literature & mechanism rigor
+## 5. Multi-timepoint exposure, classification & output paths
+
+- When a study has 3 or more ordered groups / timepoints (e.g., `A`, `B`, `C`), run **both** the overall repeated-measures/one-way test and explicit pairwise comparisons (`B_vs_A`, `C_vs_A`, `C_vs_B`) via `run_metabolomics_differential_analysis` and pass all resulting comparison directories into `summarize_metabolite_changes`.
+- When running `screen_environmental_candidates`, pass `area_matrix`, `sample_metadata`, and `group_order` when available so the deterministic engine also writes `*_source_classification_summary.csv` (deduplicated compound source breakdown) and `*_environmental_exposure_trajectories.csv` (exploratory per-group detection rates and time trends without strict 80% global QC deletion).
+- Always save all derived charts, tables, and Markdown summaries strictly inside the active project's `outputs/` directory (for example `outputs/report/` or `outputs/supplemental/`), and reference them using project-relative `outputs/...` paths so workbench previews and inline links open cleanly.
+
+## 6. Literature & mechanism rigor
 
 - Combine `orx discover` (PubMed / OpenAlex / EuropePMC) with `retrieve_mechanism_knowledge` (PubMed + CTD toxicology snapshots), `extract_mechanism_relations`, `bind_experiment_evidence`, `build_mechanism_evidence_chains`, `infer_metabolomics_mechanisms`, and `generate_scientific_report`.
 - Clearly distinguish candidate hypotheses (`needs_review`) from experimentally validated causal conclusions. Never alter statistical values or fabricate citations.

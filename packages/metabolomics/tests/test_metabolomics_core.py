@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 import unittest
@@ -518,6 +519,201 @@ class MetabolomicsCoreTest(unittest.TestCase):
         self.assertTrue((run_dir / "processing_manifest.json").is_file())
         self.assertTrue((run_dir / "processing_manifest.csv").is_file())
         self.assertEqual(list(run_dir.glob("*.tmp")), [])
+
+    def test_kegg_mapping_cleaning_isomers_and_review_exclude(self) -> None:
+        from analysis.kegg_mapping import fill_kegg_mapping
+        import pandas as pd
+
+        reference = pd.DataFrame(
+            [
+                {"kegg_id": "C00183", "compound_name": "L-Valine", "inchikey": ""},
+                {"kegg_id": "C16436", "compound_name": "Valine", "inchikey": ""},
+                {"kegg_id": "C00148", "compound_name": "L-Proline", "inchikey": ""},
+                {"kegg_id": "C16435", "compound_name": "Proline", "inchikey": ""},
+                {"kegg_id": "C00719", "compound_name": "Betaine", "inchikey": ""},
+                {"kegg_id": "C00408", "compound_name": "L-Pipecolate", "inchikey": ""},
+                {"kegg_id": "C01879", "compound_name": "L-Pyroglutamic acid", "inchikey": ""},
+            ]
+        )
+        mapping = pd.DataFrame(
+            [
+                {
+                    "candidate_id": "pos:1",
+                    "candidate_name": "Valine",
+                    "structure_id": "",
+                    "kegg_id": "",
+                    "mapping_status": "pending",
+                    "compound_representative": "false",
+                    "reviewer": "",
+                    "reviewed_at": "",
+                    "evidence": "",
+                },
+                {
+                    "candidate_id": "pos:2",
+                    "candidate_name": "low score: Proline",
+                    "structure_id": "",
+                    "kegg_id": "",
+                    "mapping_status": "pending",
+                    "compound_representative": "false",
+                    "reviewer": "",
+                    "reviewed_at": "",
+                    "evidence": "",
+                },
+                {
+                    "candidate_id": "pos:3",
+                    "candidate_name": "Betaine; CE30; CE10; KWIUHFFTVRNATP-UHFFFAOYSA-N",
+                    "structure_id": "",
+                    "kegg_id": "",
+                    "mapping_status": "pending",
+                    "compound_representative": "false",
+                    "reviewer": "",
+                    "reviewed_at": "",
+                    "evidence": "",
+                },
+                {
+                    "candidate_id": "pos:4",
+                    "candidate_name": "L-Pipecolic acid; CE10; HXEACLLIILLPRG-YFKPBYRVSA-N",
+                    "structure_id": "",
+                    "kegg_id": "",
+                    "mapping_status": "pending",
+                    "compound_representative": "false",
+                    "reviewer": "",
+                    "reviewed_at": "",
+                    "evidence": "",
+                },
+                {
+                    "candidate_id": "pos:5",
+                    "candidate_name": "Unknown",
+                    "structure_id": "",
+                    "kegg_id": "",
+                    "mapping_status": "pending",
+                    "compound_representative": "false",
+                    "reviewer": "",
+                    "reviewed_at": "",
+                    "evidence": "",
+                },
+            ]
+        )
+        res = fill_kegg_mapping(
+            mapping,
+            reference,
+            "unit-test",
+            preferred_kegg_ids={"C00183", "C00148", "C00719", "C00408", "C01879"},
+        )
+        by_id = res.mapping.set_index("candidate_id")
+        self.assertEqual(by_id.loc["pos:1", "kegg_id"], "C00183")
+        self.assertIn("C16436", by_id.loc["pos:1", "kegg_candidates"])
+        self.assertEqual(by_id.loc["pos:2", "kegg_id"], "C00148")
+        self.assertEqual(by_id.loc["pos:3", "kegg_id"], "C00719")
+        self.assertEqual(by_id.loc["pos:4", "kegg_id"], "C00408")
+        self.assertEqual(by_id.loc["pos:5", "mapping_status"], "unmatched")
+
+        pm_dir = self.output_dir / "pathway_mapping"
+        pm_dir.mkdir(parents=True, exist_ok=True)
+        csv_path = pm_dir / "compound_mapping.csv"
+        res.mapping.to_csv(csv_path, index=False, encoding="utf-8-sig")
+
+        doc = reviews.document(csv_path, offset=0, limit=2)
+        self.assertEqual(doc["validCandidateRows"], [0, 1, 2, 3])
+        self.assertEqual(doc["pendingCount"], 5)
+        self.assertFalse(doc["alreadyApproved"])
+
+        reviews.approve(
+            csv_path,
+            doc["sha256"],
+            reviewer="Dr. Reviewer",
+            evidence="Confirmed KEGG candidates",
+            selected_rows=doc["validCandidateRows"],
+            options={"exclude_unmatched": True},
+        )
+        doc_after = reviews.document(csv_path)
+        self.assertTrue(doc_after["alreadyApproved"])
+        self.assertEqual(doc_after["pendingCount"], 0)
+        ws = orx_metabolomics.workspace_status()
+        pathway_stage = next(s for s in ws["stages"] if s["id"] == "pathway")
+        self.assertEqual(pathway_stage["status"], "completed")
+        self.assertTrue(pathway_stage["reviewed"])
+
+    def test_artifact_ranking_and_environmental_trajectories(self) -> None:
+        from tools.environmental_screening_tool import run_environmental_screening
+        import pandas as pd
+
+        # Noise in raw_results must not crowd out report / environmental outputs.
+        raw_res = self.output_dir / "msdial" / "msdial_pos" / "raw_results"
+        raw_res.mkdir(parents=True, exist_ok=True)
+        for i in range(150):
+            (raw_res / f"feat_{i}.mdmsp").write_text("x", encoding="utf-8")
+        report_dir = self.output_dir / "report"
+        report_dir.mkdir(parents=True, exist_ok=True)
+        (report_dir / "scientific_report.md").write_text("# Report", encoding="utf-8")
+
+        ws = orx_metabolomics.workspace_status()
+        paths = [item["path"] for item in ws["artifacts"]]
+        self.assertIn("outputs/report/scientific_report.md", paths)
+        self.assertFalse(any(".mdmsp" in p for p in paths))
+
+        msp = self.output_dir / "test_env.msp"
+        msp.write_text(
+            "NAME: DEHP\nPRECURSORMZ: 391.284\nPRECURSORTYPE: [M+H]+\nFORMULA: C24H38O4\n"
+            "Ontology: Phthalate\nINCHIKEY: BJQHLKABXJIVAM-UHFFFAOYSA-N\nSMILES: CCCCOC(=O)C1=CC=CC=C1C(=O)OCCCC\n"
+            "IONMODE: Positive\nComment: plasticizer phthalate\nNum Peaks: 1\n149.02 999\n\n",
+            encoding="utf-8",
+        )
+        ann = self.output_dir / "ann.csv"
+        pd.DataFrame(
+            [
+                {
+                    "Alignment ID": "10",
+                    "Metabolite name": "low score: Bis(2-ethylhexyl) phthalate",
+                    "INCHIKEY": "BJQHLKABXJIVAM-UHFFFAOYSA-N",
+                    "Adduct type": "[M+H]+",
+                    "MS/MS matched": "TRUE",
+                    "MS/MS assigned": "TRUE",
+                },
+                {
+                    "Alignment ID": "11",
+                    "Metabolite name": "L-Carnitine",
+                    "INCHIKEY": "PHIQMXXZHXTQSI-YMUCZZGFSA-N",
+                    "Adduct type": "[M+H]+",
+                    "MS/MS matched": "TRUE",
+                    "MS/MS assigned": "TRUE",
+                },
+            ]
+        ).to_csv(ann, index=False)
+        area = self.output_dir / "area.csv"
+        pd.DataFrame(
+            [
+                {"Alignment ID": "10", "S_A1": 100.0, "S_A2": 120.0, "S_B1": 500.0, "S_B2": 600.0, "S_C1": 1200.0, "S_C2": 1400.0},
+                {"Alignment ID": "11", "S_A1": 900.0, "S_A2": 800.0, "S_B1": 850.0, "S_B2": 900.0, "S_C1": 910.0, "S_C2": 920.0},
+            ]
+        ).to_csv(area, index=False)
+        meta = self.output_dir / "meta.csv"
+        pd.DataFrame(
+            [
+                {"sample_id": "S_A1", "group": "A", "sample_type": "Sample", "include": "true"},
+                {"sample_id": "S_A2", "group": "A", "sample_type": "Sample", "include": "true"},
+                {"sample_id": "S_B1", "group": "B", "sample_type": "Sample", "include": "true"},
+                {"sample_id": "S_B2", "group": "B", "sample_type": "Sample", "include": "true"},
+                {"sample_id": "S_C1", "group": "C", "sample_type": "Sample", "include": "true"},
+                {"sample_id": "S_C2", "group": "C", "sample_type": "Sample", "include": "true"},
+            ]
+        ).to_csv(meta, index=False)
+
+        env_res = run_environmental_screening(
+            ann,
+            output_dir=self.output_dir / "env_out",
+            ion_mode="pos",
+            msp_libraries=[msp],
+            output_prefix="msdial_pos",
+            area_matrix=area,
+            sample_metadata=meta,
+            group_order=["A", "B", "C"],
+        )
+        self.assertTrue(env_res.source_summary_table and Path(env_res.source_summary_table).is_file())
+        self.assertTrue(env_res.trajectory_table and Path(env_res.trajectory_table).is_file())
+        traj = pd.read_csv(env_res.trajectory_table, dtype=str)
+        self.assertEqual(len(traj), 1)
+        self.assertEqual(traj.loc[0, "trend_direction"], "monotonic_increasing_median")
 
 
 if __name__ == "__main__":

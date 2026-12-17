@@ -170,7 +170,7 @@ def prepare_compounds(changes: pd.DataFrame, mapping: pd.DataFrame, comparison: 
     _key(mapping, "candidate_id", "compound_mapping")
     if not set(mapping.candidate_id).issubset(set(changes.candidate_id)):
         raise ValueError("Mapping contains candidate IDs absent from the summary.")
-    if not mapping.mapping_status.isin(["approved", "pending", "unmatched", "ambiguous", "rejected"]).all():
+    if not mapping.mapping_status.isin(["approved", "pending", "unmatched", "ambiguous", "rejected", "excluded"]).all():
         raise ValueError("Unknown mapping_status.")
     mapping["compound_representative"] = boolean_column(mapping.compound_representative, "compound_representative")
     approved = mapping.mapping_status.eq("approved")

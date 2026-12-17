@@ -89,6 +89,7 @@ export interface MetabolomicsReviewDocument extends MetabolomicsReviewSummary {
   offset: number;
   limit: number;
   validation: Record<string, unknown> | null;
+  validCandidateRows?: number[];
   message?: string;
   audit: {
     id: string;

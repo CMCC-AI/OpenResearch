@@ -13,6 +13,8 @@ import {
   HardDrive,
   Image as ImageIcon,
   Layers,
+  Maximize2,
+  Minimize2,
   Play,
   RefreshCw,
   ShieldAlert,
@@ -127,11 +129,15 @@ export function MetabolomicsDrawer({
   onCancelJob,
   onArchiveSummary,
   archivingSummary = false,
+  archiveFeedback = null,
+  historyHref,
   onPickRootFolder,
   creatingProject = false,
   onCreateProject,
   onOpenLocalFolder,
   onPickMountFolder,
+  externalArtifact = null,
+  onClearExternalArtifact,
 }: {
   activeTab: MetabolomicsDrawerTab;
   onSelectTab: (tab: MetabolomicsDrawerTab) => void;
@@ -180,15 +186,28 @@ export function MetabolomicsDrawer({
   onCancelJob?: (jobId: string) => Promise<void>;
   onArchiveSummary?: () => Promise<void>;
   archivingSummary?: boolean;
+  archiveFeedback?: { ok: boolean; title?: string; message: string; archivedAt?: string } | null;
+  historyHref?: string;
   onPickRootFolder?: () => Promise<void>;
   creatingProject?: boolean;
   onCreateProject?: () => void;
   onOpenLocalFolder?: () => void;
   onPickMountFolder?: () => Promise<void>;
+  externalArtifact?: {
+    name: string;
+    path: string;
+    rawUrl: string;
+    kind: "image" | "markdown" | "text" | "pdf" | "download";
+    text?: string;
+    loading?: boolean;
+    error?: string;
+  } | null;
+  onClearExternalArtifact?: () => void;
 }) {
   const [swEdits, setSwEdits] = useState<Record<string, string>>({});
   const [dbDirDraft, setDbDirDraft] = useState<string | null>(null);
   const [rootDraft, setRootDraft] = useState("");
+  const [expanded, setExpanded] = useState(false);
   const runningJobsCount = jobs.filter((j) => j.status === "running" || j.status === "queued").length;
   const drawerTabs: { id: MetabolomicsDrawerTab; label: string; count?: number; warn?: boolean }[] = [
     { id: "data", label: "数据与工具", count: runningJobsCount || workspace?.mounts.length || undefined },
@@ -198,6 +217,44 @@ export function MetabolomicsDrawer({
   ];
 
   const mspMissing = Boolean(isDesktopLocal && localManifest?.database && !localManifest.database.mspReady);
+
+  const renderArchiveSection = () => {
+    if (!isDesktopLocal || !onArchiveSummary) return null;
+    return (
+      <section className="flex flex-col gap-2 rounded-xl border border-border-variant bg-surface/50 p-3 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-subtext">不上传原始数据，仅将轻量摘要与报告归档到云端历史：</span>
+          <Button size="small" disabled={archivingSummary || !selectedProjectId} onClick={() => void onArchiveSummary()}>
+            <CloudUpload size={12} />
+            {archivingSummary ? "归档中…" : "归档到云端"}
+          </Button>
+        </div>
+        {archiveFeedback && (
+          <div
+            role={archiveFeedback.ok ? "status" : "alert"}
+            className={`flex flex-wrap items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs ${
+              archiveFeedback.ok
+                ? "bg-accent-green-subtle text-accent-green"
+                : "bg-accent-red-subtle text-accent-red"
+            }`}
+          >
+            <span>
+              {archiveFeedback.message}
+              {archiveFeedback.archivedAt ? `（${archiveFeedback.archivedAt}）` : ""}
+            </span>
+            {archiveFeedback.ok && historyHref && (
+              <a
+                href={historyHref}
+                className="font-medium text-primary underline hover:opacity-80"
+              >
+                查看云端历史
+              </a>
+            )}
+          </div>
+        )}
+      </section>
+    );
+  };
 
   const renderMountSection = () => (
     <section className="flex flex-col gap-3 border-t border-divider-faint pt-4">
@@ -290,7 +347,9 @@ export function MetabolomicsDrawer({
   return (
     <aside
       aria-label="代谢组学侧边面板"
-      className="flex min-h-0 w-full shrink-0 flex-col border-s border-border-variant bg-background md:w-108 lg:w-120"
+      className={`flex min-h-0 w-full shrink-0 flex-col border-s border-border-variant bg-background transition-[width] duration-150 ${
+        expanded ? "md:w-[min(86vw,960px)]" : "md:w-108 lg:w-120"
+      }`}
     >
       <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border-variant px-4">
         <div className="flex items-center gap-1" role="tablist" aria-label="侧栏切换">
@@ -322,6 +381,15 @@ export function MetabolomicsDrawer({
           })}
         </div>
         <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setExpanded((prev) => !prev)}
+            title={expanded ? "还原标准侧栏宽度" : "加宽侧栏以便审核或预览"}
+            aria-label={expanded ? "还原侧栏宽度" : "切换宽屏侧栏"}
+            className="hidden h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-subtext hover:bg-surface hover:text-text md:inline-flex"
+          >
+            {expanded ? <Minimize2 size={13} aria-hidden="true" /> : <Maximize2 size={13} aria-hidden="true" />}
+          </button>
           <button
             type="button"
             onClick={onRefresh}
@@ -555,20 +623,81 @@ export function MetabolomicsDrawer({
               </section>
             )}
 
-            {isDesktopLocal && onArchiveSummary && (
-              <section className="flex items-center justify-between gap-2 rounded-xl border border-border-variant bg-surface/50 p-3 text-xs">
-                <span className="text-subtext">不上传原始数据，仅将轻量摘要与报告归档到云端历史：</span>
-                <Button size="small" disabled={archivingSummary} onClick={() => void onArchiveSummary()}>
-                  <CloudUpload size={12} />
-                  {archivingSummary ? "归档中…" : "归档到云端"}
-                </Button>
-              </section>
-            )}
+            {renderArchiveSection()}
           </div>
         ) : activeTab === "reviews" ? (
           <MetabolomicsReviewPanel projectId={selectedProjectId} hasSession={hasSession} onApprovedOrChanged={onRefresh} />
         ) : activeTab === "artifacts" ? (
           <div className="flex flex-col gap-4">
+            {renderArchiveSection()}
+            {externalArtifact && (
+              <div className="flex flex-col gap-3 rounded-xl border border-primary/40 bg-surface/50 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-semibold text-text">{externalArtifact.name}</div>
+                    <div className="truncate font-mono text-xs text-muted" title={externalArtifact.path}>
+                      {externalArtifact.path}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <a
+                      href={externalArtifact.rawUrl}
+                      download={externalArtifact.name}
+                      className="inline-flex items-center gap-1 rounded-lg border border-border-variant bg-background px-2 py-1 text-xs font-medium text-text no-underline hover:border-primary"
+                    >
+                      <Download size={12} aria-hidden="true" />
+                      下载
+                    </a>
+                    {onClearExternalArtifact && (
+                      <button
+                        type="button"
+                        onClick={onClearExternalArtifact}
+                        title="关闭外部文件预览"
+                        aria-label="关闭外部文件预览"
+                        className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-subtext hover:bg-background hover:text-text"
+                      >
+                        <X size={13} aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {externalArtifact.loading && (
+                  <div className="flex items-center gap-2 py-3 text-xs text-subtext">
+                    <Spinner />
+                    <span>正在读取文件内容…</span>
+                  </div>
+                )}
+                {externalArtifact.error && (
+                  <p className="m-0 text-xs text-accent-red">{externalArtifact.error}</p>
+                )}
+                {!externalArtifact.loading && !externalArtifact.error && externalArtifact.kind === "image" && (
+                  <div className="flex justify-center rounded-xl border border-border-variant bg-background p-2">
+                    <img
+                      src={externalArtifact.rawUrl}
+                      alt={externalArtifact.name}
+                      className="max-h-96 max-w-full rounded-lg object-contain"
+                    />
+                  </div>
+                )}
+                {!externalArtifact.loading && !externalArtifact.error && externalArtifact.kind === "pdf" && (
+                  <iframe
+                    src={externalArtifact.rawUrl}
+                    title={externalArtifact.name}
+                    className="h-96 w-full rounded-xl border border-border-variant bg-white"
+                  />
+                )}
+                {!externalArtifact.loading && !externalArtifact.error && externalArtifact.kind === "markdown" && (
+                  <article className="prose prose-sm max-h-96 max-w-none overflow-y-auto text-text">
+                    <Markdown remarkPlugins={[remarkGfm]}>{externalArtifact.text || ""}</Markdown>
+                  </article>
+                )}
+                {!externalArtifact.loading && !externalArtifact.error && externalArtifact.kind === "text" && (
+                  <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-border-variant bg-background p-3 font-mono text-xs text-text">
+                    {externalArtifact.text || ""}
+                  </pre>
+                )}
+              </div>
+            )}
             {(!workspace || workspace.artifacts.length === 0) ? (
               <div className="flex flex-col items-center justify-center py-14 text-center text-xs text-subtext">
                 <Database size={28} className="text-muted" aria-hidden="true" />
@@ -592,6 +721,7 @@ export function MetabolomicsDrawer({
                         key={item.id}
                         type="button"
                         onClick={() => {
+                          onClearExternalArtifact?.();
                           onSelectArtifact(item);
                           onPreviewOffsetChange(0);
                         }}
@@ -1039,6 +1169,15 @@ function ArtifactPreviewBody({
           className="max-h-88 max-w-full rounded-lg object-contain"
         />
       </div>
+    );
+  }
+  if (preview.path.toLowerCase().endsWith(".pdf")) {
+    return (
+      <iframe
+        src={metabolomicsArtifactFileUrl(projectId, preview.path)}
+        title={preview.path}
+        className="h-96 w-full rounded-xl border border-border-variant bg-white"
+      />
     );
   }
   return <p className="m-0 text-xs text-subtext">{preview.message}</p>;

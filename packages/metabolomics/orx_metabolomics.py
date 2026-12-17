@@ -599,7 +599,28 @@ def workspace_status() -> dict[str, Any]:
 
     artifacts: list[dict[str, Any]] = []
     if out.is_dir():
-        revisions_dir = (out / "reviews" / "revisions").resolve()
+        out_resolved = out.resolve()
+        revisions_dir = (out_resolved / "reviews" / "revisions").resolve()
+        noisy_suffixes = {".mdmsp", ".mdpeak", ".abf", ".dcl", ".mtd", ".tmp"}
+
+        def _artifact_priority(path: Path) -> tuple[int, float]:
+            rel = path.relative_to(out_resolved).as_posix().lower()
+            parts = rel.split("/")
+            head = parts[0] if parts else ""
+            if "raw_results" in parts or head in {"_logs", "_manifests", "curated_mzml"} or path.suffix.lower() in noisy_suffixes:
+                tier = 90
+            elif head in {"report", "supplemental"} or path.suffix.lower() in {".md", ".png", ".svg", ".pdf"}:
+                tier = 0
+            elif head in {"mechanism", "pathway", "pathway_mapping", "environmental_screening", "metabolite_summary"}:
+                tier = 10
+            elif head in {"differential", "qc", "metadata"}:
+                tier = 20
+            elif head == "msdial":
+                tier = 40 if path.suffix.lower() in {".csv", ".json", ".txt"} else 80
+            else:
+                tier = 30
+            return (tier, -path.stat().st_mtime)
+
         files = []
         for path in out.rglob("*"):
             if not path.is_file():
@@ -607,8 +628,11 @@ def workspace_status() -> dict[str, Any]:
             resolved = path.resolve()
             if resolved.is_relative_to(revisions_dir) or resolved.name.startswith("."):
                 continue
+            rel_lower = resolved.relative_to(out_resolved).as_posix().lower()
+            if "/raw_results/" in f"/{rel_lower}" or resolved.suffix.lower() in noisy_suffixes:
+                continue
             files.append(resolved)
-        files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        files.sort(key=_artifact_priority)
         for path in files[:120]:
             rel = portable_path(path)
             artifacts.append(

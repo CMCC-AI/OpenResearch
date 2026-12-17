@@ -16,8 +16,8 @@ function loadDrawer() {
   const exports = {};
   const icons = new Proxy({}, { get: () => () => null });
   const mocks = {
-    "react-markdown": () => null,
-    "remark-gfm": () => null,
+    "react-markdown": Object.assign(() => null, { default: ({ children }) => React.createElement("div", null, children) }),
+    "remark-gfm": Object.assign(() => null, { default: () => null }),
     "lucide-react": icons,
     "../api/metabolomics": { metabolomicsArtifactFileUrl: () => "/artifact" },
     "../components/ui": {
@@ -149,4 +149,52 @@ test("LocalEngineBanner and ModelPicker hide OpenCode branding and bundled insta
   assert.ok(!pickerSource.includes("一键安装 OpenCode"));
   assert.ok(!pickerSource.includes("修复 OpenCode"));
   assert.ok(pickerSource.includes("!harness.bundled"));
+});
+
+test("MetabolomicsDrawer renders wide toggle, artifacts cloud archive feedback, and external preview", () => {
+  const MetabolomicsDrawer = loadDrawer();
+  const artifactsHtml = renderToStaticMarkup(
+    React.createElement(MetabolomicsDrawer, {
+      ...baseProps,
+      selectedProjectId: "proj-1",
+      activeTab: "artifacts",
+      onArchiveSummary: async () => {},
+      archiveFeedback: { ok: true, message: "已将脱敏报告摘要归档至云端历史索引", archivedAt: "18:30:00" },
+      historyHref: "/settings/account#cloud-history",
+      externalArtifact: {
+        name: "代谢组学分析报告.md",
+        path: "artifacts/报告/代谢组学分析报告.md",
+        rawUrl: "/api/projects/proj-1/files/file?path=report.md",
+        kind: "markdown",
+        text: "# 报告标题",
+      },
+      workspace: {
+        projectId: "proj-1",
+        projectName: "测试项目",
+        repoPath: "/tmp/proj-1",
+        outputRoot: "/tmp/proj-1/outputs",
+        sessionId: null,
+        mounts: [],
+        stages: [],
+        reviews: [],
+        artifacts: [],
+        recentRuns: [],
+      },
+    }),
+  );
+  assert.ok(artifactsHtml.includes('aria-label="切换宽屏侧栏"'));
+  assert.ok(artifactsHtml.includes("归档到云端"));
+  assert.ok(artifactsHtml.includes("查看云端历史"));
+  assert.ok(artifactsHtml.includes("代谢组学分析报告.md"));
+});
+
+test("MetabolomicsWorkbench and ReviewPanel support bulk exclude and interactive file/image previews", () => {
+  const wbSource = readFileSync(new URL("../src/product/MetabolomicsWorkbench.tsx", import.meta.url), "utf8");
+  const reviewSource = readFileSync(new URL("../src/product/MetabolomicsReviewPanel.tsx", import.meta.url), "utf8");
+  assert.ok(wbSource.includes("<ChatImageScope"));
+  assert.ok(wbSource.includes("onOpenFile={handleOpenWorkbenchFile}"));
+  assert.ok(wbSource.includes("resolveImageSrc={resolveWorkbenchImageSrc}"));
+  assert.ok(reviewSource.includes("全选全表有效候选"));
+  assert.ok(reviewSource.includes("exclude_unmatched"));
+  assert.ok(reviewSource.includes('"excluded"'));
 });

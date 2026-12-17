@@ -27,6 +27,11 @@ class ReviewConflict(ValueError):
     pass
 
 
+ALLOWED_MAPPING_STATUSES = ["pending", "approved", "unmatched", "ambiguous", "rejected", "excluded"]
+ALLOWED_IDENTITY_STATUSES = ["pending", "approved", "ambiguous", "rejected", "excluded"]
+RESOLVED_ROW_STATUSES = {"approved", "excluded", "rejected"}
+KEGG_COMPOUND_RE = r"C\d{5}"
+
 LABELS = {
     "metadata": "样本分组审核",
     "pathway": "通路映射审核",
@@ -80,6 +85,39 @@ def review_id_for_path(path: Path) -> str:
     return hashlib.sha256(portable_path(path).encode("utf-8")).hexdigest()[:16]
 
 
+def _review_progress(kind: str, table: pd.DataFrame, path: Path) -> tuple[bool, int]:
+    if kind == "metadata":
+        already_approved = (path.parent / "sample_metadata_review.json").is_file()
+        return already_approved, 0 if already_approved else len(table)
+    status_col = "mapping_status" if kind == "pathway" else "review_status"
+    if status_col not in table:
+        return False, len(table)
+    unresolved = ~table[status_col].astype(str).str.strip().isin(RESOLVED_ROW_STATUSES)
+    pending_count = int(unresolved.sum())
+    return len(table) > 0 and pending_count == 0, pending_count
+
+
+def _valid_candidate_indices(kind: str, table: pd.DataFrame) -> list[int]:
+    if kind == "pathway":
+        if "kegg_id" not in table or "mapping_status" not in table:
+            return []
+        unresolved = ~table["mapping_status"].astype(str).str.strip().isin(RESOLVED_ROW_STATUSES)
+        valid_id = table["kegg_id"].astype(str).str.strip().str.fullmatch(KEGG_COMPOUND_RE)
+        return [int(idx) for idx in table.index[unresolved & valid_id]]
+    if kind == "identity":
+        required = {"identity_id", "identity_label", "annotation_basis", "review_status"}
+        if not required.issubset(table):
+            return []
+        unresolved = ~table["review_status"].astype(str).str.strip().isin(RESOLVED_ROW_STATUSES)
+        filled = (
+            table["identity_id"].astype(str).str.strip().ne("")
+            & table["identity_label"].astype(str).str.strip().ne("")
+            & table["annotation_basis"].astype(str).str.strip().ne("")
+        )
+        return [int(idx) for idx in table.index[unresolved & filled]]
+    return []
+
+
 def discover_reviews(output_root: Path | None = None) -> list[dict[str, Any]]:
     """扫描当前项目输出目录下的全部可审核表，返回结构化元数据列表。"""
     root = (output_root or get_output_root()).resolve()
@@ -102,17 +140,7 @@ def discover_reviews(output_root: Path | None = None) -> list[dict[str, Any]]:
             continue
         if len(table) > 10000:
             continue
-        already_approved = False
-        pending_count = len(table)
-        if kind == "metadata":
-            already_approved = (resolved.parent / "sample_metadata_review.json").is_file()
-            pending_count = 0 if already_approved else len(table)
-        elif kind == "pathway":
-            pending_count = int((table["mapping_status"] != "approved").sum()) if "mapping_status" in table else len(table)
-            already_approved = len(table) > 0 and pending_count == 0
-        else:
-            pending_count = int((table["review_status"] != "approved").sum()) if "review_status" in table else len(table)
-            already_approved = len(table) > 0 and pending_count == 0
+        already_approved, pending_count = _review_progress(kind, table, resolved)
         items.append(
             {
                 "id": review_id_for_path(resolved),
@@ -183,13 +211,8 @@ def document(path: Path, offset: int = 0, limit: int = 50) -> dict[str, Any]:
     validation = None
     if kind == "metadata" and (path.parent / "sample_metadata_validation.json").is_file():
         validation = json.loads((path.parent / "sample_metadata_validation.json").read_text("utf-8"))
-    already_approved = False
-    if kind == "metadata":
-        already_approved = (path.parent / "sample_metadata_review.json").is_file()
-    elif kind == "pathway":
-        already_approved = len(table) > 0 and bool((table["mapping_status"] == "approved").all())
-    else:
-        already_approved = len(table) > 0 and bool((table["review_status"] == "approved").all())
+    already_approved, pending_count = _review_progress(kind, table, path)
+    valid_candidate_rows = _valid_candidate_indices(kind, table)
 
     return {
         "id": review_id_for_path(path),
@@ -200,12 +223,14 @@ def document(path: Path, offset: int = 0, limit: int = 50) -> dict[str, Any]:
         "path": portable_path(path),
         "columns": table.columns.tolist(),
         "total": len(table),
+        "pendingCount": pending_count,
         "editableColumns": [col for col in table.columns if col in EDITABLE[kind]],
         "rows": table.iloc[offset : offset + limit].values.tolist(),
         "offset": offset,
         "limit": limit,
         "validation": validation,
         "alreadyApproved": already_approved,
+        "validCandidateRows": valid_candidate_rows,
         "audit": list_audit_history(path),
     }
 
@@ -318,19 +343,48 @@ def approve(
             raise
         finish_event(event, path)
         return event
-    if (
-        not selected_rows
-        or len(set(selected_rows)) != len(selected_rows)
+    status_col = "mapping_status" if kind == "pathway" else "review_status"
+    exclude_unmatched = bool(options.get("exclude_unmatched"))
+    raw_exclude = options.get("exclude_rows") or []
+    if not isinstance(raw_exclude, list) or any(
+        not isinstance(index, int) or isinstance(index, bool) or index < 0 or index >= len(table)
+        for index in raw_exclude
+    ):
+        raise ValueError("exclude_rows 行号无效。")
+    exclude_set = set(raw_exclude)
+    if selected_rows and (
+        len(set(selected_rows)) != len(selected_rows)
         or any(index < 0 or index >= len(table) for index in selected_rows)
     ):
+        raise ValueError("selected_rows 包含无效或重复行号。")
+    selected_set = set(selected_rows)
+    if selected_set & exclude_set:
+        raise ValueError("同一行不能同时批准和排除。")
+    if exclude_unmatched:
+        for row_idx in range(len(table)):
+            if row_idx in selected_set:
+                continue
+            current_status = str(table.at[row_idx, status_col]).strip()
+            if current_status not in RESOLVED_ROW_STATUSES:
+                exclude_set.add(row_idx)
+    if not selected_set and not exclude_set:
         raise ValueError("请明确选择需要批准的行。")
-    status_col = "mapping_status" if kind == "pathway" else "review_status"
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    reviewer_text = reviewer.strip()
+    evidence_text = evidence.strip()
     for row in selected_rows:
         table.at[row, status_col] = "approved"
-        table.at[row, "reviewer"] = reviewer.strip()
-        table.at[row, "reviewed_at"] = datetime.now(timezone.utc).isoformat()
+        table.at[row, "reviewer"] = reviewer_text
+        table.at[row, "reviewed_at"] = now_iso
         if not table.at[row, "evidence"].strip():
-            table.at[row, "evidence"] = evidence.strip()
+            table.at[row, "evidence"] = evidence_text
+    for row in sorted(exclude_set):
+        table.at[row, status_col] = "excluded"
+        table.at[row, "reviewer"] = reviewer_text
+        table.at[row, "reviewed_at"] = now_iso
+        if not table.at[row, "evidence"].strip():
+            table.at[row, "evidence"] = f"{evidence_text}（未入选或未匹配行标记排除）"
     approved = table[status_col].eq("approved")
     for column in ("reviewer", "reviewed_at", "evidence"):
         if table.loc[approved, column].str.strip().eq("").any():
@@ -338,9 +392,9 @@ def approve(
     if kind == "pathway":
         if table.candidate_id.duplicated().any() or table.candidate_id.eq("").any():
             raise ValueError("候选物 ID 不能为空或重复。")
-        if not table.mapping_status.isin(["pending", "approved", "unmatched", "ambiguous", "rejected"]).all():
+        if not table.mapping_status.isin(ALLOWED_MAPPING_STATUSES).all():
             raise ValueError("通路映射状态无效。")
-        if not table.loc[approved, "kegg_id"].str.fullmatch(r"C\d{5}").all():
+        if not table.loc[approved, "kegg_id"].str.fullmatch(KEGG_COMPOUND_RE).all():
             raise ValueError("批准的通路映射必须填写规范 KEGG ID：C 后跟五位数字。")
         boolean_column(table.compound_representative, "compound_representative")
     else:
@@ -350,12 +404,15 @@ def approve(
         for column in ("identity_id", "identity_label", "annotation_basis"):
             if table.loc[approved, column].str.strip().eq("").any():
                 raise ValueError(f"批准身份必须填写 {column}。")
-        if not table.review_status.isin(["pending", "approved", "ambiguous", "rejected"]).all():
+        if not table.review_status.isin(ALLOWED_IDENTITY_STATUSES).all():
             raise ValueError("身份审核状态无效。")
     if pd.to_datetime(table.loc[approved, "reviewed_at"], utc=True, errors="coerce").isna().any():
         raise ValueError("审核日期无效。")
-    event = audit_event(path, before, "approve", reviewer.strip(), evidence.strip())
+    action_name = "approve" if selected_rows else "exclude"
+    event = audit_event(path, before, action_name, reviewer_text, evidence_text)
     publish(path, table, before)
     event["selected_rows"] = selected_rows
+    if exclude_set:
+        event["excluded_rows"] = sorted(exclude_set)
     finish_event(event, path)
     return event
