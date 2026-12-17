@@ -112,6 +112,25 @@ pub(super) fn remote_route_forbidden(path: &str) -> bool {
 }
 
 pub(super) fn is_remote_callback_route(method: &Method, path: &str) -> bool {
+    if let Some(rest) = path.strip_prefix("/api/metabolomics/projects/") {
+        if let Some((proj_id, tail)) = rest.split_once('/') {
+            if !proj_id.is_empty() {
+                if method == Method::GET {
+                    return tail == "jobs"
+                        || tail
+                            .strip_prefix("jobs/")
+                            .is_some_and(|id| !id.is_empty() && !id.contains('/'));
+                }
+                if method == Method::POST {
+                    return tail == "jobs"
+                        || tail
+                            .strip_prefix("jobs/")
+                            .and_then(|s| s.strip_suffix("/cancel"))
+                            .is_some_and(|id| !id.is_empty() && !id.contains('/'));
+                }
+            }
+        }
+    }
     if method == Method::GET {
         // `orx agent spawn`'s install preflight (read-only).
         return path

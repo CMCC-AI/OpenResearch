@@ -375,6 +375,150 @@ class MetabolomicsCoreTest(unittest.TestCase):
         self.assertTrue(prog.read())
         self.assertEqual(prog.phase, "annotation")
 
+    def test_runner_log_line_breaks_and_accurate_msdial_stage_status(self) -> None:
+        import io
+        from tools import msdial_runner
+
+        buf = io.BytesIO()
+        msdial_runner._log_line(buf, "[MS-DIAL] 已运行 30.0 秒，活动采样可用。")
+        msdial_runner._log_line(buf, "[MS-DIAL] 已运行 60.0 秒，活动采样可用。")
+        lines = buf.getvalue().decode("utf-8").splitlines()
+        self.assertEqual(len(lines), 2)
+
+        msdial_dir = self.output_dir / "msdial" / "msdial_neg"
+        msdial_dir.mkdir(parents=True, exist_ok=True)
+        manifest = msdial_dir / "processing_manifest.json"
+
+        # 1. Running manifest must report status='running' with fine-grained export progress, never 'completed'.
+        manifest.write_text(
+            json.dumps(
+                {
+                    "run_id": "msdial_neg",
+                    "status": "running",
+                    "polarity": "neg",
+                    "message": "已校验并读取 70000/121686 个对齐特征。",
+                    "tool_progress": {
+                        "phase": "exporting",
+                        "stage": "导出并核验标准结果",
+                        "message": "已校验并读取 70000/121686 个对齐特征。",
+                    },
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        ws_running = orx_metabolomics.workspace_status()
+        stage_running = next(s for s in ws_running["stages"] if s["id"] == "msdial")
+        self.assertEqual(stage_running["status"], "running")
+        self.assertIn("70000/121686", stage_running["detail"])
+
+        # 2. Success manifest without dual-track area matrices must NOT report 'completed'.
+        manifest.write_text(
+            json.dumps({"run_id": "msdial_neg", "status": "success", "polarity": "neg"}),
+            encoding="utf-8",
+        )
+        ws_missing_area = orx_metabolomics.workspace_status()
+        stage_missing = next(s for s in ws_missing_area["stages"] if s["id"] == "msdial")
+        self.assertEqual(stage_missing["status"], "failed")
+
+        # 3. Success manifest with both dual-track area matrices reports 'completed'.
+        (msdial_dir / "peak_area_matrix.csv").write_text("Alignment ID,S01\n0,10\n", encoding="utf-8")
+        (msdial_dir / "peak_area_above_baseline_matrix.csv").write_text("Alignment ID,S01\n0,8\n", encoding="utf-8")
+        ws_done = orx_metabolomics.workspace_status()
+        stage_done = next(s for s in ws_done["stages"] if s["id"] == "msdial")
+        self.assertEqual(stage_done["status"], "completed")
+
+        # 4. Fresh running manifest with dead runner_pid is immediately reported 'failed' (interrupted), not 'completed'/'running'.
+        dead_runner_dir = self.output_dir / "msdial" / "msdial_dead_runner"
+        dead_runner_dir.mkdir(parents=True, exist_ok=True)
+        (dead_runner_dir / "processing_manifest.json").write_text(
+            json.dumps({"run_id": "msdial_dead_runner", "status": "running", "polarity": "neg", "runner_pid": 99999999}),
+            encoding="utf-8",
+        )
+        ws_dead_runner = orx_metabolomics.workspace_status()
+        stage_dead_runner = next(s for s in ws_dead_runner["stages"] if s["id"] == "msdial")
+        self.assertEqual(stage_dead_runner["status"], "failed")
+        self.assertTrue(stage_dead_runner["stale"])
+        shutil.rmtree(dead_runner_dir)
+
+        # 5. Stale running manifest (old mtime, dead pid) reports 'failed' (interrupted), not 'completed'.
+        stale_dir = self.output_dir / "msdial" / "msdial_pos"
+        stale_dir.mkdir(parents=True, exist_ok=True)
+        stale_manifest = stale_dir / "processing_manifest.json"
+        stale_manifest.write_text(
+            json.dumps({"run_id": "msdial_pos", "status": "running", "polarity": "pos", "pid": 99999999}),
+            encoding="utf-8",
+        )
+        old_ts = 1_600_000_000.0
+        os.utime(stale_manifest, (old_ts, old_ts))
+        ws_stale = orx_metabolomics.workspace_status()
+        stage_stale = next(s for s in ws_stale["stages"] if s["id"] == "msdial")
+        self.assertEqual(stage_stale["status"], "failed")
+        self.assertTrue(stage_stale["stale"])
+
+    def test_safe_replace_retries_transient_permission_error_and_manifest_resilience(self) -> None:
+        from unittest import mock
+        from storage_paths import safe_replace, safe_unlink
+        from tools import msdial_runner
+
+        tmp_root = self.output_dir / "safe_replace_test"
+        tmp_root.mkdir(parents=True, exist_ok=True)
+        src = tmp_root / "stage.tmp"
+        dst = tmp_root / "target.json"
+        src.write_text('{"ok": true}', encoding="utf-8")
+
+        real_replace = os.replace
+        calls = {"count": 0}
+
+        def flaky_replace(a: os.PathLike[str] | str, b: os.PathLike[str] | str) -> None:
+            calls["count"] += 1
+            if calls["count"] <= 3:
+                err = PermissionError(13, "Access is denied")
+                err.winerror = 5  # type: ignore[attr-defined]
+                raise err
+            real_replace(a, b)
+
+        with mock.patch("storage_paths.os.replace", side_effect=flaky_replace):
+            safe_replace(src, dst, retries=6, base_delay=0.001, max_delay=0.002)
+        self.assertEqual(calls["count"], 4)
+        self.assertTrue(dst.is_file())
+        self.assertFalse(src.exists())
+
+        # Non-lock OSError (FileNotFoundError) must fail immediately without retrying.
+        missing = tmp_root / "missing.tmp"
+        with mock.patch("storage_paths.os.replace", side_effect=FileNotFoundError("gone")) as m_rep:
+            with self.assertRaises(FileNotFoundError):
+                safe_replace(missing, dst, retries=6, base_delay=0.001, max_delay=0.002)
+            self.assertEqual(m_rep.call_count, 1)
+
+        # safe_unlink retries transient PermissionError as well.
+        target_del = tmp_root / "del.tmp"
+        target_del.write_text("x", encoding="utf-8")
+        real_unlink = Path.unlink
+        del_calls = {"count": 0}
+
+        def flaky_unlink(self_path: Path, missing_ok: bool = False) -> None:
+            del_calls["count"] += 1
+            if del_calls["count"] <= 2:
+                raise PermissionError(13, "Access is denied")
+            real_unlink(self_path, missing_ok=missing_ok)
+
+        with mock.patch.object(Path, "unlink", autospec=True, side_effect=flaky_unlink):
+            safe_unlink(target_del, retries=5, base_delay=0.001, max_delay=0.002)
+        self.assertEqual(del_calls["count"], 3)
+        self.assertFalse(target_del.exists())
+
+        # _write_manifest writes both JSON and CSV cleanly without leaving .tmp files.
+        run_dir = self.output_dir / "msdial" / "msdial_lock_test"
+        run_dir.mkdir(parents=True, exist_ok=True)
+        res = msdial_runner.MsdialRunResult(
+            "msdial_lock_test", "running", 1, str(run_dir), str(run_dir / "m.txt"), 12.5, None, "running"
+        )
+        msdial_runner._write_manifest(run_dir, res, [run_dir / "a.mzML"], ["MSDIALCUI.exe"])
+        self.assertTrue((run_dir / "processing_manifest.json").is_file())
+        self.assertTrue((run_dir / "processing_manifest.csv").is_file())
+        self.assertEqual(list(run_dir.glob("*.tmp")), [])
+
 
 if __name__ == "__main__":
     unittest.main()

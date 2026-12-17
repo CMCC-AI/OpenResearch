@@ -21,7 +21,7 @@ from analysis.reporting import (BOUNDARIES, KNOWLEDGE_COLUMNS, ReportAnalysis, R
                                 boolean, data_evidence, records, render_report,
                                 validate_differential, validate_knowledge)
 from analysis.pathway import PathwayConfig, audit_backend, prepare_compounds, validate_summary
-from storage_paths import portable_path, resolve_input_path, resolve_output_path
+from storage_paths import portable_path, resolve_input_path, resolve_output_path, safe_replace
 
 
 TABLE_NAMES = ("analysis_overview", "differential_findings", "pathway_findings", "evidence",
@@ -392,7 +392,7 @@ def run_report_pipeline(manifest_path: str | Path | None = None, output_dir: str
         completion["output_hashes"] = {name: file_hash(stage / filename) for name, filename in FILENAMES.items() if name != "report_manifest"}
         (stage / FILENAMES["report_manifest"]).write_text(json.dumps(completion, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
         for name, filename in FILENAMES.items():
-            (stage / filename).replace(destination / filename)  # 完成清单最后发布。
+            safe_replace(stage / filename, destination / filename)  # 完成清单最后发布。
     finally:
         for filename in FILENAMES.values():
             (stage / filename).unlink(missing_ok=True)

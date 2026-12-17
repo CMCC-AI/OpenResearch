@@ -228,6 +228,8 @@ pub struct HarnessInfo {
     pub id: &'static str,
     pub name: &'static str,
     pub installed: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub bundled: bool,
     /// On PATH, but the binary can't run: `--version` failed conclusively.
     /// Never `agent_ready` — spawning it just dumps its own crash into the chat.
     pub install_broken: bool,
@@ -288,6 +290,7 @@ impl HarnessInfo {
             id,
             name,
             installed: false,
+            bundled: false,
             install_broken: false,
             bin_path: None,
             version: None,

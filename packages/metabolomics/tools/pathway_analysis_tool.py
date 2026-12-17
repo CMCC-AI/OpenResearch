@@ -22,7 +22,7 @@ if __package__ in {None, ""}:
 
 from analysis.pathway import (PathwayConfig, RESULT_COLUMNS, audit_backend, mapping_template,
                               prepare_compounds, validate_summary)
-from storage_paths import resolve_database_path, resolve_path, resolve_output_path
+from storage_paths import resolve_database_path, resolve_path, resolve_output_path, safe_replace
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 OUTPUTS_ROOT = PROJECT_ROOT / "outputs"
@@ -219,8 +219,11 @@ query sets and preparation-only runs have explicit non-completed statuses.
         report.update(status=status, success=success, analysis_completed=completed)
         report["artifacts"] = {k: str(v) for k, v in artifacts.items()}
         temporary = destination / ".analysis_report.tmp"
-        temporary.write_text(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
-        os.replace(temporary, report_path)
+        try:
+            temporary.write_text(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+            safe_replace(temporary, report_path)
+        finally:
+            temporary.unlink(missing_ok=True)
         return PathwayArtifacts(status, dict(artifacts), dict(summary), warnings)
 
     try:

@@ -18,6 +18,7 @@ import { getComposerStashStore, type ComposerStash } from "../composerStash";
 import { getWorkspaceGeneration } from "../queries/client";
 import { useNavigate } from "@tanstack/react-router";
 import { ResearchStartPanel, ResearchCases } from "../product/ResearchStartPanel";
+import { LocalEngineBanner } from "./LocalEngineBanner";
 
 export function NewProjectDialog({
   onClose,
@@ -164,6 +165,7 @@ export function ProjectsHome({
   return (
     <div className="home research-home flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable_both-edges] bg-canvas">
       <div className="home-inner research-home-inner max-w-294 my-0 mx-auto pt-10 px-7 pb-16 [@media((max-width:_960px))]:px-5 max-sm:px-4">
+        <LocalEngineBanner className="mb-4 rounded-xl border" />
         {existingProject && <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-background p-3 text-sm"><span>继续研究：{existingProject.name}</span><Button size="small" onClick={() => void navigate({ to: "/projects", search: {} })}>切换为快速对话</Button></div>}
         <ResearchStartPanel starting={starting} preferredAgent={preferredAgent} projects={visibleProjects} activity={activity.data ?? []} project={existingProject} onSelectProject={(id) => void navigate({ to: "/projects", search: id ? { project: id } : {} })} onNewProject={() => setModalOpen(true)} workMode={workMode} onWorkModeChange={setWorkMode} workflowDraftId={workflowDraftId} onWorkflowDraftChange={setWorkflowDraftId} draft={draft} onDraftChange={setDraft} attachments={attachments} onAttachmentsChange={setAttachments} onStart={() => existingProject ? onResume(existingProject, { draft, attachments, annotations: [], workMode, workflowDraftId }) : onStartQuickChat({ draft, attachments, annotations: [], workMode, workflowDraftId })} onError={(message) => showAlert(message, "error")} />
         <div className="research-home-sections grid grid-cols-[minmax(0,1.05fr)_minmax(0,1.8fr)] gap-8 [@media((max-width:_1200px))]:grid-cols-1">

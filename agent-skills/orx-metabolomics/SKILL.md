@@ -17,7 +17,19 @@ You are operating inside OpenResearch's deterministic metabolomics engine. Alway
   - `orx metabolomics status` — inspect all 8 stages, pending human reviews, and existing artifacts in the current project.
   - `orx metabolomics tools` — inspect exact JSON schemas for every deterministic tool (`extra="forbid"`).
 
-## 2. Dual-layer Linux conversion & format boundaries
+## 2. Native Async Queue, Quoting & Process Safety (Windows & Unix)
+
+- **Long-running tools (`convert_raw_data`, `run_msdial_annotation`)**:
+  - **ALWAYS** invoke them directly via `orx metabolomics run <tool> --project <id> --args-file <path.json>`. `orx` automatically enqueues them into the native persistent `local_jobs` manager detached from the shell/agent process tree, keeping the workbench UI live and preventing agent idle reaping from killing the child process.
+  - **NEVER** wrap `orx metabolomics run` in PowerShell `Start-Process` or shell `&` backgrounding.
+  - Poll async jobs with `orx metabolomics job <job_id> --project <id>`, `orx metabolomics jobs --project <id>`, and `orx metabolomics status --project <id>`.
+- **Process safety (STRICT)**:
+  - **NEVER** run fuzzy process termination against `orx`, `orx.exe`, or `OpenResearch.exe` (e.g., **NEVER** `Stop-Process -Name orx*`, `Get-Process *orx* | Stop-Process`, `taskkill /IM orx.exe`, or `pkill -f orx`) — `orx.exe app` is the live desktop host process!
+  - Always cancel a job cleanly via `orx metabolomics cancel <job_id> --project <id>` (which calls `POST /api/metabolomics/projects/{id}/jobs/{job_id}/cancel` and terminates only that job's process group/Job Object).
+- **Windows PowerShell 5.1 JSON quoting**:
+  - Never pass complex JSON through `Start-Process -ArgumentList` or unescaped quotes. Prefer `--args-file <file.json>`, `--args-base64 <b64>`, or piping JSON into `--args -`.
+
+## 3. Dual-layer Linux conversion & format boundaries
 
 - When starting from vendor raw data:
   - Single-file Thermo `.raw` runs via native Linux `ThermoRawFileParser` (fast path, no Wine).
@@ -25,7 +37,7 @@ You are operating inside OpenResearch's deterministic metabolomics engine. Alway
   - Unsupported proprietary formats (such as Waters UNIFI) cannot be converted directly in container; instruct the user to export `.mzML` from the vendor workstation and import `.mzML` directly.
 - When the user already provides `.mzML` files or MS-DIAL area exports (`peak_area_zero.csv` / `peak_area_baseline.csv`), skip upstream conversion and start at `run_msdial_annotation` or `prepare_sample_metadata` + `run_metabolomics_qc`.
 
-## 3. Mandatory human-in-the-loop scientific reviews
+## 4. Mandatory human-in-the-loop scientific reviews
 
 - **NEVER** auto-approve sample metadata, KEGG pathway mappings, or feature identity mappings, and **NEVER** fabricate reviewer names or evidence strings.
 - After running `prepare_sample_metadata`, `prepare_pathway_mapping`, or generating an identity mapping table:
@@ -34,7 +46,7 @@ You are operating inside OpenResearch's deterministic metabolomics engine. Alway
   3. Instruct them to inspect, edit, and sign off in the workbench **"科研审核"** tab.
   4. Once the user confirms approval, inspect `orx metabolomics status` and resume the next stage.
 
-## 4. Literature & mechanism rigor
+## 5. Literature & mechanism rigor
 
 - Combine `orx discover` (PubMed / OpenAlex / EuropePMC) with `retrieve_mechanism_knowledge` (PubMed + CTD toxicology snapshots), `extract_mechanism_relations`, `bind_experiment_evidence`, `build_mechanism_evidence_chains`, `infer_metabolomics_mechanisms`, and `generate_scientific_report`.
 - Clearly distinguish candidate hypotheses (`needs_review`) from experimentally validated causal conclusions. Never alter statistical values or fabricate citations.

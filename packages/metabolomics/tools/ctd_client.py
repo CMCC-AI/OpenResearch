@@ -12,6 +12,7 @@ import pandas as pd
 import requests
 
 from analysis.knowledge_retrieval import CTD_COLUMNS, CTDQuery, RELATION_COLUMNS, ctd_mask, normalize_ctd
+from storage_paths import safe_replace
 from tools.pubmed_client import SourceError
 
 
@@ -107,12 +108,15 @@ def obtain_snapshot(dataset: str, cache_dir: Path, *, refresh: bool = False, tim
             metadata = {"dataset": dataset, "source_url": CTD_REPORTS + CTD_FILES[dataset],
                 "sha256": digest.hexdigest(), "bytes": size, "downloaded_at": datetime.now(timezone.utc).isoformat(),
                 "last_modified": response.headers.get("Last-Modified", ""), "etag": response.headers.get("ETag", "")}
-        temporary.replace(destination)
+        safe_replace(temporary, destination)
         _, _, created = snapshot_header(destination, dataset)
         metadata["report_created"] = created
         temp_manifest = directory / "snapshot_manifest.tmp"
-        temp_manifest.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
-        temp_manifest.replace(metadata_path)
+        try:
+            temp_manifest.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
+            safe_replace(temp_manifest, metadata_path)
+        finally:
+            temp_manifest.unlink(missing_ok=True)
         return destination, {**metadata, "cache_reused": False}
     except requests.RequestException as exc:
         raise SourceError(f"CTD 下载失败：{type(exc).__name__}") from None

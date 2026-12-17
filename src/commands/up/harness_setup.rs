@@ -682,6 +682,7 @@ mod tests {
             id: "claude-code",
             name: "Claude Code",
             installed: false,
+            bundled: false,
             install_broken: false,
             bin_path: None,
             version: None,
@@ -803,7 +804,7 @@ mod tests {
     #[test]
     fn the_windows_install_command_line_carries_none_of_its_phrases() {
         let script = windows_install_script(windows_install_command("opencode").unwrap());
-        assert!(script.contains("GitHub download failed"));
+        assert!(script.contains("npm download failed"));
         // Nothing the script prints on failure may quote its own text either.
         assert!(!script.contains("Write-Error"));
         let encoded = encoded_command(&script);

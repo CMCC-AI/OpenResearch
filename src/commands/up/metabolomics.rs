@@ -348,7 +348,7 @@ fn build_metabolomics_turn_prompt(
         "[代谢组学垂直工作台指令]\n\
         当前项目：{}（ID: {}）\n\
         已挂载数据目录：\n{}\n\
-        执行约束：请严格使用 `orx-metabolomics` 技能，通过 `orx metabolomics status --project {}` 检查现状，并仅通过 `orx metabolomics run <tool> --project {} --args ...` 调用确定性生信工具（严禁手写统计/预处理脚本，严禁越权自动批准科研审核表）。\n\n\
+        执行约束：请严格使用 `orx-metabolomics` 技能，通过 `orx metabolomics status --project {}` 检查现状，并仅通过 `orx metabolomics run <tool> --project {} --args-file <json>`（Windows 下优先 `--args-file` / `--args-base64` 防丢引号）调用确定性生信工具。`convert_raw_data` 与 `run_msdial_annotation` 会自动托管至原生异步队列（用 `orx metabolomics job/jobs/cancel` 查询或停止，严禁使用 PowerShell `Start-Process` 后台启动，严禁对 `orx`/`orx.exe` 做模糊 `Stop-Process`，严禁手写统计/预处理脚本，严禁越权自动批准科研审核表）。\n\n\
         用户需求：\n{}",
         project.name, project.id, mounts_desc, project.id, project.id, user_text.trim()
     )

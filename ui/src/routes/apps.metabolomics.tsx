@@ -8,6 +8,9 @@ const MetabolomicsWorkbench = lazy(() =>
 );
 
 export const Route = createFileRoute("/apps/metabolomics")({
+  validateSearch: (search: Record<string, unknown>): { project?: string } => ({
+    project: typeof search.project === "string" && search.project.trim() ? search.project.trim() : undefined,
+  }),
   component: MetabolomicsAppRoute,
 });
 

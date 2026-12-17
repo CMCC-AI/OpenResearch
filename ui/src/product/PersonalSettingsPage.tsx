@@ -20,6 +20,7 @@ import {
   type HistoryIndexEntry,
 } from "../api";
 import { Button, showAlert } from "../components/ui";
+import { LocalEngineBanner } from "../components/LocalEngineBanner";
 import { workspaceKey } from "../queries/client";
 import { getHarnessesQuery } from "../queries/settings";
 import { useRuntime } from "../RemoteRuntime";
@@ -393,6 +394,8 @@ function LocalGatewayCard() {
               </div>
             )}
           </div>
+
+          <LocalEngineBanner className="rounded-lg border" />
 
           {manifest && manifest.unownedProjectCount > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent-amber-border bg-accent-amber-subtle p-3 text-xs text-text">

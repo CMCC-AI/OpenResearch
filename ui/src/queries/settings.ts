@@ -149,6 +149,7 @@ export const getHarnessesQuery = () => queryOptions({
   // a fill that lands before the EventSource connects would otherwise strand a
   // provisional payload until the 5-minute staleTime expires.
   refetchInterval: (query) => query.state.data?.some((h) => h.accountLoading || h.catalogPending) ? 1_000 : false,
+  refetchOnWindowFocus: (query) => !(query.state.data?.some((h) => h.agentReady) ?? true),
 });
 
 export const getSkillsQuery = (harness?: string, projectId?: string) => queryOptions({

@@ -50,6 +50,10 @@ pub(super) async fn remove_local_model(
 
 const HARNESS_CACHE_TTL: Duration = Duration::from_secs(60);
 
+/// When no harness is ready yet (e.g. clean Windows before OpenCode is installed),
+/// allow a shorter refresh window so installing the CLI externally takes effect quickly.
+const NO_READY_HARNESS_CACHE_TTL: Duration = Duration::from_secs(10);
+
 /// Minimum age before a still-pending or promotion-blocked entry may re-arm a
 /// catalog fill — bounds how often a non-converging state can buy a sweep.
 const FILL_RETRY_FLOOR: Duration = Duration::from_secs(5);
@@ -384,7 +388,13 @@ pub(super) async fn harnesses_payload(state: &AppState, q: &HarnessQuery) -> Val
         // converge (e.g. Ready auth over a broken install) must not buy a
         // full sweep on every read.
         let wants_fill = payload_is_provisional(payload) || promotable;
-        if at.elapsed() >= HARNESS_CACHE_TTL || (wants_fill && at.elapsed() >= FILL_RETRY_FLOOR) {
+        let no_ready = payload["harnesses"]
+            .as_array()
+            .is_some_and(|all| !all.iter().any(|h| h["agentReady"] == true));
+        if at.elapsed() >= HARNESS_CACHE_TTL
+            || (no_ready && at.elapsed() >= NO_READY_HARNESS_CACHE_TTL)
+            || (wants_fill && at.elapsed() >= FILL_RETRY_FLOOR)
+        {
             spawn_catalog_fill(state.clone(), *at, uuid::Uuid::new_v4());
         }
         let mut out = payload.clone();

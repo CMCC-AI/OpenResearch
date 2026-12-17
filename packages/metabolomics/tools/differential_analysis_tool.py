@@ -21,7 +21,7 @@ if __package__ in {None, ""}:
 from analysis.statistics import DifferentialConfig, run_differential_analysis
 from analysis.repeated_measures import RepeatedMeasuresConfig, run_repeated_measures_analysis
 from analysis.differential_inputs import validate_qc_report
-from storage_paths import resolve_path, resolve_output_path
+from storage_paths import resolve_path, resolve_output_path, safe_replace, safe_unlink
 
 
 DIFFERENTIAL_OUTPUT_FILENAMES = {
@@ -250,13 +250,13 @@ def run_differential_pipeline(
             json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8",
         )
         # Invalidate the old completion marker before publishing; publish the new one last.
-        paths["differential_report"].unlink(missing_ok=True)
+        safe_unlink(paths["differential_report"], missing_ok=True)
         for name in tables:
-            os.replace(stage / paths[name].name, paths[name])
+            safe_replace(stage / paths[name].name, paths[name])
         for name in ("pairing_manifest", "repeated_measures_manifest"):
             if name not in tables:
-                paths[name].unlink(missing_ok=True)
-        os.replace(stage / paths["differential_report"].name, paths["differential_report"])
+                safe_unlink(paths[name], missing_ok=True)
+        safe_replace(stage / paths["differential_report"].name, paths["differential_report"])
     finally:
         for filename in DIFFERENTIAL_OUTPUT_FILENAMES.values():
             (stage / filename).unlink(missing_ok=True)

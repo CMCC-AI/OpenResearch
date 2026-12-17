@@ -22,7 +22,7 @@ from tools.msdial_native_reader import (
     SOURCE_REVISION, iter_peak_groups, read_alignment_spots, rt_minutes,
 )
 from tools.msdial_parser_tool import _find_header_row
-from storage_paths import resolve_path, resolve_output_path
+from storage_paths import resolve_path, resolve_output_path, safe_replace
 from workflow_cancellation import raise_if_cancelled
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -302,7 +302,7 @@ def export_peak_areas(
         # All decoding/validation completes before publishing any result; report is published last.
         raise_if_cancelled()
         for key, target in paths.items():
-            staged[key].replace(target)
+            safe_replace(staged[key], target)
     return paths
 
 

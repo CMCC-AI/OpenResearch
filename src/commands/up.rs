@@ -123,8 +123,8 @@ use runs::ApiRun;
 #[cfg(test)]
 use runs::{absolute_config_dir, decode_local_response, require_caller_config_dir, CreateRunReq};
 pub(crate) use runs::{
-    cancel_run_via_up, chat_request_via_up, harness_install_via_up, submit_run_via_up,
-    HarnessInstall,
+    cancel_run_via_up, chat_request_via_up, harness_install_via_up, metabolomics_request_via_up,
+    submit_run_via_up, HarnessInstall,
 };
 #[cfg(test)]
 use settings::{

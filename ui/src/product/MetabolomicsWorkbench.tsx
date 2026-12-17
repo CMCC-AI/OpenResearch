@@ -1,4 +1,4 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useSearch } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
@@ -87,6 +87,7 @@ import { setScopedQueryData, workspaceKey } from "../queries/client";
 import { getUiStateQuery, listProjectActivityQuery } from "../queries/projects";
 import { getHarnessesQuery, getSkillsQuery } from "../queries/settings";
 import { MetabolomicsDrawer } from "./MetabolomicsDrawer";
+import { LocalEngineBanner } from "../components/LocalEngineBanner";
 import { useRuntime } from "../RemoteRuntime";
 import { useOptionalAuthSession } from "./AuthSession";
 import { isCloudHostEnvironment } from "./CloudWorkspace";
@@ -263,7 +264,9 @@ export function MetabolomicsWorkbench() {
   const auth = useOptionalAuthSession();
   const isCloudHost = isCloudHostEnvironment(auth?.accountUrl, runtime.version);
   const isDesktopLocal = !isCloudHost && runtime.kind === "local";
+  const routeSearch = useSearch({ from: "/apps/metabolomics" });
   const [selectedProjectId, setSelectedProjectId] = useState<string>(() => {
+    if (routeSearch.project) return routeSearch.project;
     try {
       const fromUrl = new URLSearchParams(window.location.search).get("project");
       if (fromUrl) return fromUrl;
@@ -292,6 +295,12 @@ export function MetabolomicsWorkbench() {
 
   useEffect(() => {
     if (!researchProjects.length) return;
+    if (routeSearch.project && researchProjects.some((p) => p.id === routeSearch.project)) {
+      if (selectedProjectId !== routeSearch.project) {
+        setSelectedProjectId(routeSearch.project);
+      }
+      return;
+    }
     try {
       const fromUrl = new URLSearchParams(window.location.search).get("project");
       if (fromUrl && researchProjects.some((p) => p.id === fromUrl) && selectedProjectId !== fromUrl) {
@@ -304,7 +313,7 @@ export function MetabolomicsWorkbench() {
     if (!selectedProjectId || !researchProjects.some((p) => p.id === selectedProjectId)) {
       setSelectedProjectId(researchProjects[0].id);
     }
-  }, [researchProjects, selectedProjectId]);
+  }, [researchProjects, selectedProjectId, routeSearch.project]);
 
   useEffect(() => {
     if (!selectedProjectId) return;
@@ -483,12 +492,12 @@ export function MetabolomicsWorkbench() {
     }
   };
 
-  const createDedicatedProject = async (): Promise<string | null> => {
+  const createDedicatedProject = async (customName?: string): Promise<string | null> => {
     setCreatingProject(true);
     try {
       const stamp = Date.now().toString(36);
       const created = await createProject({
-        name: `环境暴露代谢组学-${new Date().toISOString().slice(0, 10)}`,
+        name: customName?.trim() || `环境暴露代谢组学-${new Date().toISOString().slice(0, 10)}`,
         path: `~/MobileSci/metabolomics-${stamp}`,
         creationMode: "blank",
         createFolder: true,
@@ -582,7 +591,7 @@ export function MetabolomicsWorkbench() {
           model: selection?.model ?? undefined,
         });
         const uploaded = await prepareMaterialAttachments(projectId, pendingFiles);
-        const wrapped = `[代谢组学垂直工作台指令]\n请严格使用 \`orx-metabolomics\` 技能，通过 \`orx metabolomics status --project ${projectId}\` 与 \`orx metabolomics run <tool> --project ${projectId} --args ...\` 执行确定性生信工具（如已附加研究材料包，可先读取材料原始目录并用 scan_inputs 探查；严禁手写统计脚本或自动批准审核表）。\n\n用户需求：\n${userPrompt}`;
+        const wrapped = `[代谢组学垂直工作台指令]\n请严格使用 \`orx-metabolomics\` 技能，通过 \`orx metabolomics status --project ${projectId}\` 与 \`orx metabolomics run <tool> --project ${projectId} --args-file <json>\`（Windows 下优先 \`--args-file\` / \`--args-base64\`，长任务自动入队并用 \`orx metabolomics job/cancel\` 查询或停止；严禁 \`Start-Process\` 或模糊 \`Stop-Process\` 杀 \`orx\` 进程，严禁手写统计脚本或自动批准审核表）执行确定性生信工具（如已附加研究材料包，可先读取材料原始目录并用 scan_inputs 探查）。\n\n用户需求：\n${userPrompt}`;
         await sendChatMessage(
           ensured.session.id,
           wrapped,
@@ -633,15 +642,45 @@ export function MetabolomicsWorkbench() {
     }
   };
 
+  const handlePickMountFolder = async () => {
+    try {
+      const picked = await pickProjectFolder();
+      if (!picked) return;
+      setMountPath(picked);
+      if (!mountLabel.trim()) {
+        const folderName = picked.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "";
+        if (folderName) setMountLabel(folderName);
+      }
+      setScanning(true);
+      try {
+        const res = await scanMetabolomicsDirectory(picked, selectedProjectId || undefined);
+        setScanPreview(res);
+      } finally {
+        setScanning(false);
+      }
+    } catch (cause) {
+      showAlert(`选择数据目录失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+    }
+  };
+
   const handleMount = async (event: FormEvent) => {
     event.preventDefault();
-    if (!selectedProjectId || !mountPath.trim()) return;
+    const trimmedPath = mountPath.trim();
+    if (!trimmedPath) return;
     setScanning(true);
     try {
-      await mountMetabolomicsDataset(selectedProjectId, mountPath.trim(), mountLabel.trim() || undefined);
+      let targetProjectId = selectedProjectId;
+      const folderName = trimmedPath.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "";
+      if (!targetProjectId) {
+        const created = await createDedicatedProject(mountLabel.trim() || folderName || undefined);
+        if (!created) return;
+        targetProjectId = created;
+      }
+      await mountMetabolomicsDataset(targetProjectId, trimmedPath, mountLabel.trim() || undefined);
       setMountPath("");
       setMountLabel("");
       setScanPreview(null);
+      await qc.invalidateQueries({ queryKey: workspaceKey("metabolomicsWorkspace", targetProjectId) });
       refreshWorkspace();
     } catch (cause) {
       showAlert(`挂载数据目录失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
@@ -760,7 +799,7 @@ export function MetabolomicsWorkbench() {
   const handleMountDiscoveredDataset = async (path: string, label: string) => {
     let targetId = selectedProjectId;
     if (!targetId) {
-      const created = await createDedicatedProject();
+      const created = await createDedicatedProject(label);
       if (!created) return;
       targetId = created;
     }
@@ -802,6 +841,13 @@ export function MetabolomicsWorkbench() {
   const pendingReviewsCount = useMemo(
     () => (workspace?.reviews ?? []).filter((r) => !r.alreadyApproved).length,
     [workspace?.reviews],
+  );
+  const runningJobsCount = useMemo(
+    () => (jobsQuery.data ?? []).filter((j) => j.status === "running" || j.status === "queued").length,
+    [jobsQuery.data],
+  );
+  const mspMissing = Boolean(
+    isDesktopLocal && localManifestQuery.data?.database && !localManifestQuery.data.database.mspReady,
   );
   const env = envQuery.data;
   const activeCategory =
@@ -1140,12 +1186,14 @@ export function MetabolomicsWorkbench() {
               className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs transition-colors ${
                 drawerTab === "data"
                   ? "border-primary bg-background text-primary"
-                  : "border-border-variant bg-background text-subtext hover:border-border-strong hover:text-text"
+                  : runningJobsCount > 0
+                    ? "border-primary/40 bg-accent-blue-subtle text-primary"
+                    : "border-border-variant bg-background text-subtext hover:border-border-strong hover:text-text"
               }`}
             >
-              <HardDrive size={13} aria-hidden="true" />
-              <span>数据目录</span>
-              {(workspace?.mounts.length ?? 0) > 0 && (
+              {runningJobsCount > 0 ? <Spinner /> : <HardDrive size={13} aria-hidden="true" />}
+              <span>{runningJobsCount > 0 ? `运行中 ${runningJobsCount}` : "数据目录"}</span>
+              {runningJobsCount === 0 && (workspace?.mounts.length ?? 0) > 0 && (
                 <span className="rounded-full bg-surface px-1.5 py-0.5 text-xs tabular-nums text-text">
                   {workspace!.mounts.length}
                 </span>
@@ -1193,23 +1241,27 @@ export function MetabolomicsWorkbench() {
             <button
               type="button"
               onClick={() => toggleDrawer("env")}
-              title="查看宿主机架构与转码/MS-DIAL/R 环境探测"
+              title={mspMissing ? "MSP 谱库未绑定（点击进入环境配置）" : "查看宿主机架构与转码/MS-DIAL/R 环境探测"}
               className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs transition-colors ${
                 drawerTab === "env"
                   ? "border-primary bg-background text-primary"
-                  : "border-border-variant bg-background text-subtext hover:border-border-strong hover:text-text"
+                  : mspMissing
+                    ? "border-accent-amber bg-accent-amber-subtle text-accent-amber"
+                    : "border-border-variant bg-background text-subtext hover:border-border-strong hover:text-text"
               }`}
             >
               <span
                 className={`h-2 w-2 rounded-full ${
-                  env?.msdial.ready || env?.pathway.metaboAnalystRReady
-                    ? "bg-accent-green"
-                    : env?.python.scientificDeps
-                      ? "bg-accent-amber"
-                      : "bg-accent-red"
+                  mspMissing
+                    ? "bg-accent-amber"
+                    : env?.msdial.ready || env?.pathway.metaboAnalystRReady
+                      ? "bg-accent-green"
+                      : env?.python.scientificDeps
+                        ? "bg-accent-amber"
+                        : "bg-accent-red"
                 }`}
               />
-              <span>{env ? env.architecture : "环境"}</span>
+              <span>{mspMissing ? "MSP 未绑定" : env ? env.architecture : "环境"}</span>
             </button>
 
             {sessionId && selectedProjectId && (
@@ -1229,6 +1281,7 @@ export function MetabolomicsWorkbench() {
         {/* 主体区域：中心主对话栏 + 可选右侧滑出检查面板 */}
         <div className="flex min-h-0 flex-1 overflow-hidden">
           <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <LocalEngineBanner />
             {isCloudHost && auth?.user && (() => {
               const onlineNodes = (cloudNodesQuery.data ?? []).filter((node) => node.online);
               const primaryNode = onlineNodes[0] ?? null;
@@ -1436,6 +1489,10 @@ export function MetabolomicsWorkbench() {
               onArchiveSummary={handleArchiveSummary}
               archivingSummary={archivingSummary}
               onPickRootFolder={handlePickRootFolder}
+              creatingProject={creatingProject}
+              onCreateProject={() => void createDedicatedProject()}
+              onOpenLocalFolder={() => void openLocalFolderProject()}
+              onPickMountFolder={isDesktopLocal ? handlePickMountFolder : undefined}
             />
           )}
         </div>

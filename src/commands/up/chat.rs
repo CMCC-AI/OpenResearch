@@ -90,6 +90,17 @@ pub(super) fn new_chat_settings(
         .and_then(Value::as_array)
         .ok_or_else(|| anyhow!("OpenResearch could not load New Chat settings."))?;
     let saved = preferences.preferred_agent;
+    let opencode_bundled_missing = harnesses.iter().any(|h| {
+        h.get("id").and_then(Value::as_str) == Some("opencode")
+            && h.get("bundled").and_then(Value::as_bool) == Some(true)
+            && (h.get("installed").and_then(Value::as_bool) == Some(false)
+                || h.get("installBroken").and_then(Value::as_bool) == Some(true))
+    });
+    let opencode_missing_with_gateway = harnesses.iter().any(|h| {
+        h.get("id").and_then(Value::as_str) == Some("opencode")
+            && h.get("installed").and_then(Value::as_bool) == Some(false)
+            && h.get("authMethod").and_then(Value::as_str) == Some("gateway")
+    });
     let selected = match saved.as_ref() {
         Some(saved) => harnesses
             .iter()
@@ -99,9 +110,23 @@ pub(super) fn new_chat_settings(
             .find(|h| h.get("agentReady").and_then(Value::as_bool) == Some(true)),
     }
     .ok_or_else(|| {
-        anyhow!("Your New Chat agent is unavailable. Select an available agent in New Chat.")
+        if opencode_bundled_missing {
+            anyhow!("内置本地 AI 引擎组件缺失或异常，暂时无法启动对话。请重新运行安装包修复后重试。")
+        } else if opencode_missing_with_gateway {
+            anyhow!("已连接云端模型网关，但本地 AI 执行引擎尚未就绪，暂时无法启动对话。请点击界面中的「一键部署引擎」完成初始化后重试。")
+        } else {
+            anyhow!("Your New Chat agent is unavailable. Select an available agent in New Chat.")
+        }
     })?;
     if selected.get("agentReady").and_then(Value::as_bool) != Some(true) {
+        if opencode_bundled_missing {
+            return Err(anyhow!(
+                "内置本地 AI 引擎组件缺失或异常，暂时无法启动对话。请重新运行安装包修复后重试。"
+            ));
+        }
+        if opencode_missing_with_gateway {
+            return Err(anyhow!("已连接云端模型网关，但本地 AI 执行引擎尚未就绪，暂时无法启动对话。请点击界面中的「一键部署引擎」完成初始化后重试。"));
+        }
         return Err(anyhow!("Your New Chat agent is unavailable. Check its installation and sign-in in OpenResearch."));
     }
     let string = |value: Option<&Value>| value.and_then(Value::as_str).map(str::to_string);
@@ -229,7 +254,25 @@ pub(super) async fn create_chat_session(
         )
         .await;
         let research = req.research.take();
-        req = new_chat_settings(req.project_id, preferences, &catalog).map_err(bad_request)?;
+        let resolved =
+            match new_chat_settings(req.project_id.clone(), preferences.clone(), &catalog) {
+                Ok(resolved) => resolved,
+                Err(_) => {
+                    // Retry once with a live probe in case OpenCode was installed while the cache was warm.
+                    let refreshed = harnesses_payload(
+                        &state,
+                        &HarnessQuery {
+                            refresh: Some(1),
+                            retry: None,
+                            harness: None,
+                        },
+                    )
+                    .await;
+                    new_chat_settings(req.project_id, preferences, &refreshed)
+                        .map_err(bad_request)?
+                }
+            };
+        req = resolved;
         req.research = research;
     }
     let harness = req

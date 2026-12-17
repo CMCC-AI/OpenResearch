@@ -240,6 +240,14 @@ pub fn remove_runtime_manifest() {
     let _ = std::fs::remove_file(runtime_manifest_path());
 }
 
+/// Read the active local `orx` HTTP server port from `local-runtime.json`, if present.
+pub fn read_runtime_manifest_port() -> Option<u16> {
+    let raw = std::fs::read_to_string(runtime_manifest_path()).ok()?;
+    let val: Value = serde_json::from_str(&raw).ok()?;
+    let port = val.get("port")?.as_u64()?;
+    u16::try_from(port).ok().filter(|p| *p != 0)
+}
+
 fn hostname_string() -> String {
     std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
@@ -1499,6 +1507,37 @@ fn find_msp_in_db_dir(db_dir: &Path, filename: &str) -> Option<PathBuf> {
     .find(|candidate| candidate.is_file())
 }
 
+fn normalize_database_dir(p: PathBuf) -> PathBuf {
+    if p.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("msdial_lib"))
+    {
+        if let Some(parent) = p.parent().filter(|parent| parent.is_dir()) {
+            return parent.to_path_buf();
+        }
+    }
+    p
+}
+
+fn env_database_dir() -> Option<(PathBuf, &'static str)> {
+    if let Ok(env_val) = std::env::var("METABOLOMICS_DATABASE_DIR") {
+        let trimmed = env_val.trim();
+        if !trimmed.is_empty() {
+            let p = PathBuf::from(trimmed);
+            if p.is_dir() {
+                return Some((normalize_database_dir(p), "env"));
+            }
+        }
+    }
+    if let Some(reg_val) = crate::local::shell_env::registry_env_var("METABOLOMICS_DATABASE_DIR") {
+        let p = PathBuf::from(reg_val.trim());
+        if p.is_dir() {
+            return Some((normalize_database_dir(p), "registry"));
+        }
+    }
+    None
+}
+
 pub fn inspect_database_status(cfg: &LocalCapabilitiesConfig) -> MetabolomicsDatabaseStatus {
     let pkg_dir = crate::local::metabolomics::resolve_package_dir().ok();
     let (resolved_dir, source): (Option<PathBuf>, &'static str) = if let Some(dir_str) = cfg
@@ -1509,17 +1548,12 @@ pub fn inspect_database_status(cfg: &LocalCapabilitiesConfig) -> MetabolomicsDat
     {
         let p = PathBuf::from(dir_str);
         if p.is_dir() {
-            (Some(p), "override")
+            (Some(normalize_database_dir(p)), "override")
         } else {
             (None, "missing")
         }
-    } else if let Ok(env_val) = std::env::var("METABOLOMICS_DATABASE_DIR") {
-        let p = PathBuf::from(env_val.trim());
-        if !env_val.trim().is_empty() && p.is_dir() {
-            (Some(p), "env")
-        } else {
-            (None, "missing")
-        }
+    } else if let Some((p, src)) = env_database_dir() {
+        (Some(p), src)
     } else if let Some(pkg) = pkg_dir.as_ref() {
         match crate::local::metabolomics::resolve_database_dir(pkg) {
             Some(p) => (Some(p), "bundled"),
@@ -1627,6 +1661,12 @@ pub fn resolved_env_overrides() -> Vec<(&'static str, String)> {
             }
         }
         if std::env::var_os(env_key).is_none_or(|v| v.is_empty()) {
+            if let Some(reg_val) = crate::local::shell_env::registry_env_var(env_key) {
+                if Path::new(&reg_val).exists() {
+                    vars.push((env_key, reg_val));
+                    continue;
+                }
+            }
             need_scan = true;
         }
     }
@@ -1638,6 +1678,9 @@ pub fn resolved_env_overrides() -> Vec<(&'static str, String)> {
                 .get(id)
                 .is_some_and(|p| Path::new(p.trim()).is_file())
             {
+                continue;
+            }
+            if vars.iter().any(|(k, _)| *k == env_key) {
                 continue;
             }
             if std::env::var_os(env_key).is_none_or(|v| v.is_empty()) {
@@ -1658,6 +1701,13 @@ pub fn resolved_env_overrides() -> Vec<(&'static str, String)> {
         .filter(|s| !s.is_empty() && Path::new(s).is_dir())
     {
         vars.push(("METABOLOMICS_DATABASE_DIR", db_dir.to_string()));
+    } else if std::env::var_os("METABOLOMICS_DATABASE_DIR").is_none_or(|v| v.is_empty()) {
+        if let Some((reg_dir, "registry")) = env_database_dir() {
+            vars.push((
+                "METABOLOMICS_DATABASE_DIR",
+                reg_dir.to_string_lossy().into_owned(),
+            ));
+        }
     }
     vars
 }

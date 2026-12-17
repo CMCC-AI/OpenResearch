@@ -46,19 +46,237 @@ pub(crate) struct ResolvedRuntime {
     pub store: NativeStore,
 }
 
-/// `opencode` on PATH, then the installer's default drop location, in
-/// preference order. The native installer writes `~/.opencode/bin`, which a
-/// stale npm-style `opencode` shim earlier on PATH otherwise hides.
+pub const BUNDLED_OPENCODE_VERSION: &str = "2.4.3";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum BundledOpenCodeState {
+    Present { root: PathBuf, binary: PathBuf },
+    MissingBinary { root: PathBuf },
+    NotBundled,
+}
+
+fn bundled_binary_names() -> &'static [&'static str] {
+    if cfg!(windows) {
+        &["bin/opencode.exe", "opencode.exe"]
+    } else {
+        &["bin/opencode", "opencode"]
+    }
+}
+
+pub(crate) fn bundled_runtime_state_for_exe(exe: &Path) -> BundledOpenCodeState {
+    let Some(exe_dir) = exe.parent() else {
+        return BundledOpenCodeState::NotBundled;
+    };
+    let roots = [
+        exe_dir.join("runtime").join("opencode"),
+        exe_dir
+            .join("..")
+            .join("Resources")
+            .join("runtime")
+            .join("opencode"),
+    ];
+    for root in roots {
+        for rel in bundled_binary_names() {
+            let candidate = root.join(rel);
+            if candidate.is_file() {
+                return BundledOpenCodeState::Present {
+                    root,
+                    binary: candidate,
+                };
+            }
+        }
+        if root.join("package.json").is_file() || root.is_dir() {
+            return BundledOpenCodeState::MissingBinary { root };
+        }
+    }
+    BundledOpenCodeState::NotBundled
+}
+
+fn explicit_opencode_bin() -> Option<PathBuf> {
+    std::env::var("ORX_OPENCODE_BIN")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+pub(crate) fn bundled_opencode_state() -> BundledOpenCodeState {
+    if explicit_opencode_bin().is_some() {
+        return BundledOpenCodeState::NotBundled;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return BundledOpenCodeState::NotBundled;
+    };
+    let raw_state = bundled_runtime_state_for_exe(&exe);
+    if !matches!(raw_state, BundledOpenCodeState::NotBundled) {
+        return raw_state;
+    }
+    if let Ok(canon) = crate::paths::canonicalize(&exe) {
+        if canon != exe {
+            return bundled_runtime_state_for_exe(&canon);
+        }
+    }
+    BundledOpenCodeState::NotBundled
+}
+
+pub(crate) fn using_bundled_opencode() -> bool {
+    matches!(
+        bundled_opencode_state(),
+        BundledOpenCodeState::Present { .. }
+    )
+}
+
+pub(crate) fn bundled_runtime_expected() -> bool {
+    !matches!(bundled_opencode_state(), BundledOpenCodeState::NotBundled)
+}
+
+pub(crate) fn private_runtime_root() -> PathBuf {
+    crate::store::data_dir().join("runtime").join("opencode")
+}
+
+pub(crate) fn runtime_config_dir() -> PathBuf {
+    if using_bundled_opencode() {
+        private_runtime_root().join("config").join("opencode")
+    } else {
+        crate::local::harness::xdg_config_home().join("opencode")
+    }
+}
+
+pub(crate) fn runtime_data_dir() -> Option<PathBuf> {
+    if using_bundled_opencode() {
+        return Some(private_runtime_root().join("data").join("opencode"));
+    }
+    let base = crate::local::shell_env::var("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| dirs::home_dir().map(|h| h.join(".local").join("share")))?;
+    Some(base.join("opencode"))
+}
+
+fn copy_dir_missing(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let target = dst.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_dir_missing(&entry.path(), &target)?;
+        } else if file_type.is_file() && !target.exists() {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
+fn seed_bundled_npm_cache(runtime_root: &Path, bundled_root: &Path) {
+    let src_cacache = bundled_root.join("npm-cache").join("_cacache");
+    if !src_cacache.is_dir() {
+        return;
+    }
+    let dst_cache = runtime_root.join("npm-cache");
+    let dst_cacache = dst_cache.join("_cacache");
+    let stamp_path = dst_cache.join(".orx-seed-stamp");
+    let stamp_source = bundled_root.join("package.json");
+    let stamp_value = std::fs::metadata(&stamp_source)
+        .or_else(|_| std::fs::metadata(&src_cacache))
+        .and_then(|m| {
+            let modified = m
+                .modified()?
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            Ok(format!("{modified}:{}", m.len()))
+        })
+        .ok();
+    if let Some(expected) = stamp_value.as_deref() {
+        if dst_cacache.is_dir()
+            && std::fs::read_to_string(&stamp_path)
+                .ok()
+                .is_some_and(|cur| cur.trim() == expected)
+        {
+            return;
+        }
+    }
+    if copy_dir_missing(&src_cacache, &dst_cacache).is_ok() {
+        if let Some(expected) = stamp_value {
+            let _ = std::fs::write(&stamp_path, format!("{expected}\n"));
+        }
+    }
+}
+
+pub(crate) fn apply_runtime_isolation_at(
+    cmd: &mut Command,
+    runtime_root: &Path,
+    bundled_root: Option<&Path>,
+) {
+    let config_home = runtime_root.join("config");
+    let config_dir = config_home.join("opencode");
+    let data_home = runtime_root.join("data");
+    let cache_home = runtime_root.join("cache");
+    let state_home = runtime_root.join("state");
+    for dir in [
+        &config_dir,
+        &data_home.join("opencode"),
+        &cache_home,
+        &state_home,
+    ] {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    cmd.env_remove("OPENCODE_CONFIG")
+        .env_remove("OPENCODE_CONFIG_CONTENT")
+        .env("XDG_CONFIG_HOME", &config_home)
+        .env("OPENCODE_CONFIG_DIR", &config_dir)
+        .env("XDG_DATA_HOME", &data_home)
+        .env("XDG_CACHE_HOME", &cache_home)
+        .env("XDG_STATE_HOME", &state_home)
+        .env("OPENCODE_DISABLE_AUTOUPDATE", "1")
+        .env("OPENCODE_DISABLE_CLAUDE_CODE", "1");
+    if let Some(bundled) = bundled_root {
+        let src_cacache = bundled.join("npm-cache").join("_cacache");
+        if src_cacache.is_dir() {
+            seed_bundled_npm_cache(runtime_root, bundled);
+            cmd.env("npm_config_cache", runtime_root.join("npm-cache"));
+        }
+    }
+}
+
+pub(crate) fn apply_runtime_isolation(cmd: &mut Command) {
+    if let BundledOpenCodeState::Present { root, .. } = bundled_opencode_state() {
+        apply_runtime_isolation_at(cmd, &private_runtime_root(), Some(&root));
+    }
+}
+
+/// Exclusive bundled runtime when shipped with the installer; otherwise
+/// `opencode` on PATH, then `~/.opencode/bin` and Windows `%APPDATA%\npm`.
 pub(crate) fn opencode_candidates() -> Vec<PathBuf> {
+    if let Some(explicit) = explicit_opencode_bin() {
+        return vec![crate::paths::canonicalize(&explicit).unwrap_or(explicit)];
+    }
+    match bundled_opencode_state() {
+        BundledOpenCodeState::Present { binary, .. } => {
+            return vec![crate::paths::canonicalize(&binary).unwrap_or(binary)];
+        }
+        BundledOpenCodeState::MissingBinary { .. } => {
+            // Bundled installation is incomplete/damaged; never silently hijack system PATH.
+            return Vec::new();
+        }
+        BundledOpenCodeState::NotBundled => {}
+    }
     let drop = dirs::home_dir()
         .map(|home| home.join(".opencode").join("bin"))
         .and_then(|dir| crate::local::shell_env::find_in_dir(&dir, "opencode"));
+    #[cfg(windows)]
+    let npm_global = std::env::var_os("APPDATA")
+        .map(|appdata| PathBuf::from(appdata).join("npm"))
+        .and_then(|dir| crate::local::shell_env::find_in_dir(&dir, "opencode"));
+    #[cfg(not(windows))]
+    let npm_global: Option<PathBuf> = None;
     // Resolved and de-duplicated: the native install is both on PATH and in its
     // drop directory, and probing that one binary twice costs a 15s timeout.
     crate::local::harness::unique_bins(
         crate::local::shell_env::find_on_path("opencode")
             .into_iter()
             .chain(drop)
+            .chain(npm_global)
             .map(|path| crate::paths::canonicalize(&path).unwrap_or(path))
             .collect(),
     )
@@ -2204,5 +2422,115 @@ mod tests {
         ] {
             crate::local::assert_agent_guidance_is_ui_agnostic("playbook", &md);
         }
+    }
+
+    #[test]
+    fn bundled_runtime_state_detects_present_missing_and_unbundled() {
+        let dir = crate::local::git::TemporaryDirectory::new("orx-bundled-state").unwrap();
+        let exe = dir.path().join("orx.exe");
+        assert_eq!(
+            bundled_runtime_state_for_exe(&exe),
+            BundledOpenCodeState::NotBundled
+        );
+
+        let runtime_root = dir.path().join("runtime").join("opencode");
+        std::fs::create_dir_all(runtime_root.join("bin")).unwrap();
+        std::fs::write(runtime_root.join("package.json"), "{}").unwrap();
+        assert_eq!(
+            bundled_runtime_state_for_exe(&exe),
+            BundledOpenCodeState::MissingBinary {
+                root: runtime_root.clone()
+            }
+        );
+
+        let bin_name = if cfg!(windows) {
+            "opencode.exe"
+        } else {
+            "opencode"
+        };
+        let bin = runtime_root.join("bin").join(bin_name);
+        std::fs::write(&bin, b"stub").unwrap();
+        assert_eq!(
+            bundled_runtime_state_for_exe(&exe),
+            BundledOpenCodeState::Present {
+                root: runtime_root,
+                binary: bin
+            }
+        );
+
+        // macOS bundle layout: Contents/MacOS/OpenResearch -> ../Resources/runtime/opencode
+        let mac_dir = crate::local::git::TemporaryDirectory::new("orx-bundled-mac").unwrap();
+        let mac_exe = mac_dir
+            .path()
+            .join("Contents")
+            .join("MacOS")
+            .join("OpenResearch");
+        std::fs::create_dir_all(mac_exe.parent().unwrap()).unwrap();
+        let mac_runtime = mac_dir
+            .path()
+            .join("Contents")
+            .join("Resources")
+            .join("runtime")
+            .join("opencode");
+        std::fs::create_dir_all(mac_runtime.join("bin")).unwrap();
+        let mac_bin = mac_runtime.join("bin").join(bin_name);
+        std::fs::write(&mac_bin, b"stub").unwrap();
+        assert!(matches!(
+            bundled_runtime_state_for_exe(&mac_exe),
+            BundledOpenCodeState::Present { .. }
+        ));
+    }
+
+    #[test]
+    fn apply_runtime_isolation_redirects_env_and_seeds_cache() {
+        let dir = crate::local::git::TemporaryDirectory::new("orx-bundled-iso").unwrap();
+        let bundled = dir.path().join("bundled");
+        let cacache = bundled.join("npm-cache").join("_cacache");
+        std::fs::create_dir_all(&cacache).unwrap();
+        std::fs::write(bundled.join("package.json"), r#"{"name":"test"}"#).unwrap();
+        std::fs::write(cacache.join("index-entry"), b"cached").unwrap();
+
+        let runtime_root = dir.path().join("private");
+        let mut cmd = Command::new("opencode");
+        cmd.env("OPENCODE_CONFIG", "/host/opencode.json");
+        cmd.env("OPENCODE_CONFIG_CONTENT", r#"{"provider":{}}"#);
+        apply_runtime_isolation_at(&mut cmd, &runtime_root, Some(&bundled));
+
+        let env: std::collections::HashMap<_, _> = cmd.as_std().get_envs().collect();
+        assert_eq!(
+            env.get(std::ffi::OsStr::new("OPENCODE_CONFIG")),
+            Some(&None)
+        );
+        assert_eq!(
+            env.get(std::ffi::OsStr::new("OPENCODE_CONFIG_CONTENT")),
+            Some(&None)
+        );
+        assert_eq!(
+            env.get(std::ffi::OsStr::new("OPENCODE_DISABLE_AUTOUPDATE")),
+            Some(&Some(std::ffi::OsStr::new("1")))
+        );
+        assert_eq!(
+            env.get(std::ffi::OsStr::new("OPENCODE_DISABLE_CLAUDE_CODE")),
+            Some(&Some(std::ffi::OsStr::new("1")))
+        );
+        assert_eq!(
+            env.get(std::ffi::OsStr::new("XDG_CONFIG_HOME")),
+            Some(&Some(runtime_root.join("config").as_os_str()))
+        );
+        assert_eq!(
+            env.get(std::ffi::OsStr::new("OPENCODE_CONFIG_DIR")),
+            Some(&Some(
+                runtime_root.join("config").join("opencode").as_os_str()
+            ))
+        );
+        assert!(runtime_root
+            .join("npm-cache")
+            .join("_cacache")
+            .join("index-entry")
+            .is_file());
+        assert_eq!(
+            env.get(std::ffi::OsStr::new("npm_config_cache")),
+            Some(&Some(runtime_root.join("npm-cache").as_os_str()))
+        );
     }
 }

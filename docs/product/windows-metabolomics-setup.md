@@ -43,7 +43,9 @@
 
 ### 4. 开发模式或独立 Python 虚拟环境（非一体化安装包场景）
 
-使用打包后的 `OpenResearch-Setup.exe` 时，安装包通过 `scripts/stage-windows-metabolomics.ps1` 自带嵌入式 `{app}\python\python.exe` 与 `{app}\metabolomics`，**终端用户无需单独配置 Python**。
+使用打包后的 `OpenResearch-Setup.exe` 时：
+- 安装包通过 `scripts/stage-windows-opencode.ps1`（`/DOpenCodeDir=...`）在 `{app}\runtime\opencode\` 内置私有化本地 AI 引擎及离线插件缓存，**终端用户无需单独安装 Node.js 或任何编码 Agent**，也不会受到系统已有全局工具影响。
+- 安装包通过 `scripts/stage-windows-metabolomics.ps1` 自带嵌入式 `{app}\python\python.exe` 与 `{app}\metabolomics`，**终端用户无需单独配置 Python**。
 
 若在 Windows 上直接从源码运行或希望复用独立创建的 `venv`（例如 `D:\Software\venv-metabolomics`）：
 

@@ -149,8 +149,9 @@ fn resolve_binary_from_pin(path: &Path) -> Option<ResolvedBinary> {
     }
     let pkg: serde_json::Value = serde_json::from_slice(&std::fs::read(pin_path).ok()?).ok()?;
     let deps = &pkg["dependencies"];
-    let version = deps["@opencode-ai/plugin"]
+    let version = deps["@opencode/cli"]
         .as_str()
+        .or_else(|| deps["@opencode-ai/plugin"].as_str())
         .or_else(|| deps["opencode-ai"].as_str())?
         .trim_start_matches(['^', '~', 'v'])
         .to_string();
@@ -677,5 +678,26 @@ mod tests {
         ] {
             assert!(Path::new(env[std::ffi::OsStr::new(key)].unwrap()).starts_with(probe.0.path()));
         }
+    }
+
+    #[test]
+    fn bundled_pin_resolves_cli_version_without_spawning() {
+        let dir = crate::local::git::TemporaryDirectory::new("orx-bundled-pin").unwrap();
+        let root = dir.path().join("runtime").join("opencode");
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"name":"mobilesci-bundled-opencode","dependencies":{"@opencode/cli":"2.4.3"}}"#,
+        )
+        .unwrap();
+        let bin = root.join("bin").join(if cfg!(windows) {
+            "opencode.exe"
+        } else {
+            "opencode"
+        });
+        std::fs::write(&bin, b"stub").unwrap();
+        let resolved = resolve_binary_from_pin(&bin).expect("bundled pin should resolve");
+        assert_eq!(resolved.version, "2.4.3");
+        assert_eq!(resolved.path, bin);
     }
 }

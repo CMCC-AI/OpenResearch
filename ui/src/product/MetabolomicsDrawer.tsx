@@ -43,12 +43,28 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
-function StageBadge({ status }: { status: "completed" | "needs_review" | "pending" }) {
+function StageBadge({ status }: { status: "completed" | "running" | "failed" | "needs_review" | "pending" }) {
   if (status === "completed") {
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-accent-green-subtle px-2 py-0.5 text-xs font-medium text-accent-green">
         <CheckCircle2 size={11} aria-hidden="true" />
         完成
+      </span>
+    );
+  }
+  if (status === "running") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-accent-blue-subtle px-2 py-0.5 text-xs font-medium text-primary">
+        <Spinner />
+        运行中
+      </span>
+    );
+  }
+  if (status === "failed") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-accent-red-subtle px-2 py-0.5 text-xs font-medium text-accent-red">
+        <ShieldAlert size={11} aria-hidden="true" />
+        失败/中断
       </span>
     );
   }
@@ -112,6 +128,10 @@ export function MetabolomicsDrawer({
   onArchiveSummary,
   archivingSummary = false,
   onPickRootFolder,
+  creatingProject = false,
+  onCreateProject,
+  onOpenLocalFolder,
+  onPickMountFolder,
 }: {
   activeTab: MetabolomicsDrawerTab;
   onSelectTab: (tab: MetabolomicsDrawerTab) => void;
@@ -161,6 +181,10 @@ export function MetabolomicsDrawer({
   onArchiveSummary?: () => Promise<void>;
   archivingSummary?: boolean;
   onPickRootFolder?: () => Promise<void>;
+  creatingProject?: boolean;
+  onCreateProject?: () => void;
+  onOpenLocalFolder?: () => void;
+  onPickMountFolder?: () => Promise<void>;
 }) {
   const [swEdits, setSwEdits] = useState<Record<string, string>>({});
   const [dbDirDraft, setDbDirDraft] = useState<string | null>(null);
@@ -172,6 +196,96 @@ export function MetabolomicsDrawer({
     { id: "artifacts", label: "产物", count: workspace?.artifacts.length || undefined },
     { id: "env", label: "环境" },
   ];
+
+  const mspMissing = Boolean(isDesktopLocal && localManifest?.database && !localManifest.database.mspReady);
+
+  const renderMountSection = () => (
+    <section className="flex flex-col gap-3 border-t border-divider-faint pt-4">
+      <div>
+        <h3 className="m-0 text-xs font-semibold text-text">挂载质谱数据目录（不经 HTTP 拷贝大文件）</h3>
+        <p className="m-0 mt-1 text-xs leading-relaxed text-subtext">
+          优先挂载 <code>.mzML</code> 或 <code>MS-DIAL</code> 导出表；支持 Thermo <code>.raw</code>（Linux 快路径）、
+          Agilent <code>.d</code>、SCIEX <code>.wiff</code>、Shimadzu <code>.lcd</code>（按批次 Wine 转码）。
+        </p>
+      </div>
+      <form onSubmit={onMount} className="flex flex-col gap-2">
+        <label htmlFor="metabolomics-mount-path" className="sr-only">质谱数据目录路径</label>
+        <div className="flex items-center gap-1.5">
+          <input
+            id="metabolomics-mount-path"
+            value={mountPath}
+            onChange={(e) => onMountPathChange(e.target.value)}
+            placeholder="/data/cohort_mzml 或 D:\\Data\\mzML"
+            className="min-w-0 flex-1 rounded-xl border border-border-variant bg-surface px-3 py-2 text-xs text-text focus:border-primary focus:outline-none"
+          />
+          {onPickMountFolder && (
+            <Button type="button" size="small" disabled={scanning} onClick={() => void onPickMountFolder()}>
+              选目录
+            </Button>
+          )}
+        </div>
+        <label htmlFor="metabolomics-mount-label" className="sr-only">显示别名</label>
+        <input
+          id="metabolomics-mount-label"
+          value={mountLabel}
+          onChange={(e) => onMountLabelChange(e.target.value)}
+          placeholder="显示别名（可选，例如：暴露队列正离子）"
+          className="rounded-xl border border-border-variant bg-surface px-3 py-2 text-xs text-text focus:border-primary focus:outline-none"
+        />
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" size="small" variant="default" disabled={scanning || !mountPath.trim()} onClick={onScan}>
+            扫描预览
+          </Button>
+          <Button type="submit" size="small" variant="primary" disabled={scanning || creatingProject || !mountPath.trim()}>
+            <FolderPlus size={13} />
+            {selectedProjectId ? "扫描并挂载" : "新建项目并挂载"}
+          </Button>
+        </div>
+      </form>
+
+      {scanPreview && (
+        <div className="rounded-xl border border-accent-blue-border bg-accent-blue-subtle p-3 text-xs">
+          <div className="font-semibold text-text">预扫描：{scanPreview.recommendedLabel}</div>
+          <p className="m-0 mt-1 text-subtext">
+            原始：{scanPreview.counts.raw} · mzML：{scanPreview.counts.mzml} · MS-DIAL：{scanPreview.counts.msdialArtifacts} ·
+            不支持：{scanPreview.counts.unsupported}
+          </p>
+        </div>
+      )}
+
+      {selectedProjectId && (
+        <div className="space-y-1.5">
+          <div className="text-xs font-medium text-subtext">已挂载目录（{workspace?.mounts.length ?? 0}）</div>
+          {(!workspace || workspace.mounts.length === 0) ? (
+            <p className="m-0 text-xs text-muted">暂无挂载目录。</p>
+          ) : (
+            workspace.mounts.map((mount) => (
+              <div
+                key={mount.path}
+                className="flex items-start justify-between gap-2 rounded-xl border border-border-variant bg-surface/60 p-2.5 text-xs"
+              >
+                <div className="min-w-0">
+                  <div className="truncate font-medium text-text">{mount.label}</div>
+                  <div className="truncate font-mono text-muted" title={mount.path}>
+                    {mount.path}
+                  </div>
+                  {mount.scanSummary && <div className="mt-0.5 text-subtext">{mount.scanSummary.recommendedLabel}</div>}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onUnmount(mount.path)}
+                  title="卸载目录"
+                  className="cursor-pointer rounded-lg p-1 text-muted hover:bg-background hover:text-accent-red"
+                >
+                  <Trash2 size={13} aria-hidden="true" />
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+    </section>
+  );
 
   return (
     <aside
@@ -230,98 +344,131 @@ export function MetabolomicsDrawer({
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
-        {!selectedProjectId && activeTab !== "env" ? (
-          <p className="m-0 py-8 text-center text-xs text-subtext">请先选择或新建一个代谢组学研究项目。</p>
+        {!selectedProjectId && activeTab === "data" ? (
+          <div className="flex flex-col gap-5">
+            <div className="rounded-xl border border-border-variant bg-surface/60 p-3.5 text-xs">
+              <div className="font-semibold text-text">尚未选择或新建代谢组学研究项目</div>
+              <p className="m-0 mt-1 leading-relaxed text-subtext">
+                可直接选择本地质谱数据目录并自动创建轻量分析工作区（只读挂载，不拷贝大文件），或先新建空白项目。
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {isDesktopLocal && onOpenLocalFolder && (
+                  <Button size="small" variant="primary" disabled={creatingProject} onClick={onOpenLocalFolder}>
+                    <FolderPlus size={13} />
+                    新建工作区并选择目录挂载
+                  </Button>
+                )}
+                {onCreateProject && (
+                  <Button size="small" disabled={creatingProject} onClick={onCreateProject}>
+                    新建空白分析项目
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {mspMissing && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-accent-amber-border bg-accent-amber-subtle p-3 text-xs">
+                <span className="text-text">
+                  MSP 谱库未就绪（{localManifest!.database!.presentMspCount}/{localManifest!.database!.requiredMspCount}），请绑定含 4 个官方 .msp 文件的目录。
+                </span>
+                <div className="flex gap-1.5">
+                  {onPickDatabaseDir && (
+                    <Button size="small" variant="primary" onClick={() => void onPickDatabaseDir()}>
+                      选择 MSP 谱库目录
+                    </Button>
+                  )}
+                  <Button size="small" onClick={() => onSelectTab("env")}>
+                    前往环境配置
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {renderMountSection()}
+
+            {isDesktopLocal && localManifest && localManifest.discoveredDatasets.length > 0 && onMountDiscoveredDataset && (
+              <section className="flex flex-col gap-2 border-t border-divider-faint pt-4 text-xs">
+                <div className="font-semibold text-text">
+                  自动识别样本批次（{localManifest.discoveredDatasets.length}）
+                </div>
+                {localManifest.discoveredDatasets.map((ds) => (
+                  <div
+                    key={ds.path}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-border-variant bg-surface/50 p-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate font-medium text-text">{ds.name}</div>
+                      <div className="truncate text-muted">
+                        raw:{ds.rawCount} · mzML:{ds.mzmlCount} · {formatBytes(ds.totalBytes)}
+                      </div>
+                    </div>
+                    <Button size="small" disabled={creatingProject} onClick={() => void onMountDiscoveredDataset(ds.path, ds.name)}>
+                      新建并挂载
+                    </Button>
+                  </div>
+                ))}
+              </section>
+            )}
+          </div>
+        ) : !selectedProjectId && activeTab !== "env" ? (
+          <div className="flex flex-col items-center gap-3 py-8 text-center text-xs text-subtext">
+            <p className="m-0">请先选择或新建一个代谢组学研究项目。</p>
+            <div className="flex flex-wrap justify-center gap-2">
+              {isDesktopLocal && onOpenLocalFolder && (
+                <Button size="small" variant="primary" disabled={creatingProject} onClick={onOpenLocalFolder}>
+                  <FolderPlus size={13} />
+                  新建工作区并选择目录挂载
+                </Button>
+              )}
+              {onCreateProject && (
+                <Button size="small" disabled={creatingProject} onClick={onCreateProject}>
+                  新建空白分析项目
+                </Button>
+              )}
+            </div>
+          </div>
         ) : activeTab === "data" ? (
           <div className="flex flex-col gap-5">
+            {mspMissing && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-accent-amber-border bg-accent-amber-subtle p-3 text-xs">
+                <span className="text-text">
+                  MSP 谱库未就绪（{localManifest!.database!.presentMspCount}/{localManifest!.database!.requiredMspCount}），请绑定含 4 个官方 .msp 文件的目录。
+                </span>
+                <div className="flex gap-1.5">
+                  {onPickDatabaseDir && (
+                    <Button size="small" variant="primary" onClick={() => void onPickDatabaseDir()}>
+                      选择 MSP 谱库目录
+                    </Button>
+                  )}
+                  <Button size="small" onClick={() => onSelectTab("env")}>
+                    前往环境配置
+                  </Button>
+                </div>
+              </div>
+            )}
+
             <section className="flex flex-col gap-2">
               <div className="text-xs font-semibold text-text">分析管线进度</div>
               <div className="grid grid-cols-1 gap-1.5">
                 {(workspace?.stages ?? []).map((stage) => (
                   <div
                     key={stage.id}
-                    title={stage.hint || stage.title}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-border-variant bg-surface/50 px-3 py-2 text-xs"
+                    title={stage.detail || stage.hint || stage.title}
+                    className="flex flex-col gap-1 rounded-xl border border-border-variant bg-surface/50 px-3 py-2 text-xs"
                   >
-                    <span className="truncate font-medium text-text">{stage.title}</span>
-                    <StageBadge status={stage.status} />
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate font-medium text-text">{stage.title}</span>
+                      <StageBadge status={stage.status} />
+                    </div>
+                    {stage.detail && (
+                      <div className="break-words text-subtext">{stage.detail}</div>
+                    )}
                   </div>
                 ))}
               </div>
             </section>
 
-            <section className="flex flex-col gap-3 border-t border-divider-faint pt-4">
-              <div>
-                <h3 className="m-0 text-xs font-semibold text-text">挂载质谱数据目录（不经 HTTP 拷贝大文件）</h3>
-                <p className="m-0 mt-1 text-xs leading-relaxed text-subtext">
-                  优先挂载 <code>.mzML</code> 或 <code>MS-DIAL</code> 导出表；支持 Thermo <code>.raw</code>（Linux 快路径）、
-                  Agilent <code>.d</code>、SCIEX <code>.wiff</code>、Shimadzu <code>.lcd</code>（按批次 Wine 转码）。
-                </p>
-              </div>
-              <form onSubmit={onMount} className="flex flex-col gap-2">
-                <input
-                  value={mountPath}
-                  onChange={(e) => onMountPathChange(e.target.value)}
-                  placeholder="/data/cohort_mzml 或容器/本地数据目录路径"
-                  className="rounded-xl border border-border-variant bg-surface px-3 py-2 text-xs text-text focus:border-primary focus:outline-none"
-                />
-                <input
-                  value={mountLabel}
-                  onChange={(e) => onMountLabelChange(e.target.value)}
-                  placeholder="显示别名（可选，例如：暴露队列正离子）"
-                  className="rounded-xl border border-border-variant bg-surface px-3 py-2 text-xs text-text focus:border-primary focus:outline-none"
-                />
-                <div className="flex flex-wrap gap-2">
-                  <Button type="button" size="small" variant="default" disabled={scanning || !mountPath.trim()} onClick={onScan}>
-                    扫描预览
-                  </Button>
-                  <Button type="submit" size="small" variant="primary" disabled={scanning || !mountPath.trim()}>
-                    <FolderPlus size={13} />
-                    扫描并挂载
-                  </Button>
-                </div>
-              </form>
-
-              {scanPreview && (
-                <div className="rounded-xl border border-accent-blue-border bg-accent-blue-subtle p-3 text-xs">
-                  <div className="font-semibold text-text">预扫描：{scanPreview.recommendedLabel}</div>
-                  <p className="m-0 mt-1 text-subtext">
-                    原始：{scanPreview.counts.raw} · mzML：{scanPreview.counts.mzml} · MS-DIAL：{scanPreview.counts.msdialArtifacts} ·
-                    不支持：{scanPreview.counts.unsupported}
-                  </p>
-                </div>
-              )}
-
-              <div className="space-y-1.5">
-                <div className="text-xs font-medium text-subtext">已挂载目录（{workspace?.mounts.length ?? 0}）</div>
-                {(!workspace || workspace.mounts.length === 0) ? (
-                  <p className="m-0 text-xs text-muted">暂无挂载目录。</p>
-                ) : (
-                  workspace.mounts.map((mount) => (
-                    <div
-                      key={mount.path}
-                      className="flex items-start justify-between gap-2 rounded-xl border border-border-variant bg-surface/60 p-2.5 text-xs"
-                    >
-                      <div className="min-w-0">
-                        <div className="truncate font-medium text-text">{mount.label}</div>
-                        <div className="truncate font-mono text-muted" title={mount.path}>
-                          {mount.path}
-                        </div>
-                        {mount.scanSummary && <div className="mt-0.5 text-subtext">{mount.scanSummary.recommendedLabel}</div>}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onUnmount(mount.path)}
-                        title="卸载目录"
-                        className="cursor-pointer rounded-lg p-1 text-muted hover:bg-background hover:text-accent-red"
-                      >
-                        <Trash2 size={13} aria-hidden="true" />
-                      </button>
-                    </div>
-                  ))
-                )}
-              </div>
-            </section>
+            {renderMountSection()}
 
             <details className="rounded-xl border border-border-variant bg-surface/40 p-3 text-xs">
               <summary className="cursor-pointer font-semibold text-text">
@@ -614,7 +761,13 @@ export function MetabolomicsDrawer({
                 </div>
 
                 {localManifest.database && (
-                  <div className="rounded-xl border border-border-variant bg-surface/50 p-3">
+                  <div
+                    className={`rounded-xl border p-3 ${
+                      localManifest.database.mspReady
+                        ? "border-border-variant bg-surface/50"
+                        : "border-accent-amber-border bg-accent-amber-subtle/40"
+                    }`}
+                  >
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold text-text">MSP 谱库与参考库目录</span>
                       <span
@@ -627,6 +780,11 @@ export function MetabolomicsDrawer({
                         {localManifest.database.presentMspCount}/{localManifest.database.requiredMspCount} MSP 就绪
                       </span>
                     </div>
+                    {!localManifest.database.mspReady && (
+                      <p className="m-0 mt-1.5 rounded-lg bg-accent-amber-subtle px-2.5 py-1.5 text-xs text-text">
+                        安装包默认不含大型 .msp 谱库文件；请点击下方「选目录」绑定含 4 个官方 .msp 文件的谱库目录（或配置用户级环境变量 <code>METABOLOMICS_DATABASE_DIR</code>）。
+                      </p>
+                    )}
                     {localManifest.database.path && (
                       <div className="mt-1 truncate font-mono text-subtext" title={localManifest.database.path}>
                         {localManifest.database.path} ({localManifest.database.source})
@@ -740,12 +898,13 @@ export function MetabolomicsDrawer({
                               {!ds.spaceSufficient ? " · 磁盘空间紧张" : ""}
                             </div>
                           </div>
-                          {onMountDiscoveredDataset && selectedProjectId && (
+                          {onMountDiscoveredDataset && (
                             <Button
                               size="small"
+                              disabled={creatingProject}
                               onClick={() => void onMountDiscoveredDataset(ds.path, ds.name)}
                             >
-                              挂载
+                              {selectedProjectId ? "挂载" : "新建并挂载"}
                             </Button>
                           )}
                         </div>
@@ -866,7 +1025,7 @@ function ArtifactPreviewBody({
         <Markdown remarkPlugins={[remarkGfm]}>{preview.text}</Markdown>
       </article>
     ) : (
-      <pre className="max-h-96 overflow-auto rounded-xl border border-border-variant bg-surface p-3 font-mono text-xs text-text">
+      <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-border-variant bg-surface p-3 font-mono text-xs text-text">
         {preview.text}
       </pre>
     );

@@ -15,7 +15,7 @@
   #define OutputDir "."
 #endif
 ; Optional bundled payload & account URL defines:
-;   /DMetabolomicsDir=<path> /DPythonDir=<path> /DDefaultAccountUrl=<url>
+;   /DMetabolomicsDir=<path> /DPythonDir=<path> /DOpenCodeDir=<path> /DDefaultAccountUrl=<url>
 
 ; Must match set_taskbar_identity in src/commands/app.rs.
 #define AppUserModelID "alphaXiv.OpenResearch"
@@ -59,6 +59,9 @@ Source: "{#MetabolomicsDir}\*"; DestDir: "{app}\metabolomics"; Excludes: "__pyca
 #ifdef PythonDir
 Source: "{#PythonDir}\*"; DestDir: "{app}\python"; Flags: ignoreversion recursesubdirs createallsubdirs
 #endif
+#ifdef OpenCodeDir
+Source: "{#OpenCodeDir}\*"; DestDir: "{app}\runtime\opencode"; Flags: ignoreversion recursesubdirs createallsubdirs
+#endif
 
 [Registry]
 ; Register per-user mobilesci:// protocol for same-machine cloud-to-desktop deep links.
@@ -86,6 +89,9 @@ Type: filesandordirs; Name: "{app}\metabolomics"
 #endif
 #ifdef PythonDir
 Type: filesandordirs; Name: "{app}\python"
+#endif
+#ifdef OpenCodeDir
+Type: filesandordirs; Name: "{app}\runtime\opencode"
 #endif
 
 [Code]

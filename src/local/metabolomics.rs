@@ -183,17 +183,39 @@ pub(crate) fn record_recent_run(project: &LocalProject, tool_name: &str, result:
     }
 }
 
+pub fn is_long_running_tool(tool: &str) -> bool {
+    matches!(tool, "convert_raw_data" | "run_msdial_annotation")
+}
+
+pub fn project_has_metabolomics_workspace(project: &LocalProject) -> bool {
+    if workbench_state_path(project).is_file() {
+        return true;
+    }
+    let out = project_outputs_dir(project);
+    out.join("msdial").is_dir()
+        || out.join("msconvert").is_dir()
+        || out.join("metadata").join("sample_metadata.csv").is_file()
+}
+
 pub fn resolve_database_dir(package_dir: &Path) -> Option<PathBuf> {
     if let Some(override_dir) = crate::local::discovery::database_dir_override() {
         return Some(override_dir);
     }
-    if let Ok(explicit) = std::env::var("METABOLOMICS_DATABASE_DIR") {
-        let trimmed = explicit.trim();
-        if !trimmed.is_empty() {
-            let path = PathBuf::from(trimmed);
-            if path.is_dir() {
-                return Some(path);
+    if let Some(explicit) =
+        crate::local::shell_env::env_or_registry_var("METABOLOMICS_DATABASE_DIR")
+    {
+        let path = PathBuf::from(&explicit);
+        if path.is_dir() {
+            if path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case("msdial_lib"))
+            {
+                if let Some(parent) = path.parent().filter(|parent| parent.is_dir()) {
+                    return Some(parent.to_path_buf());
+                }
             }
+            return Some(path);
         }
     }
     let pkg_db = package_dir.join("database");
@@ -559,15 +581,95 @@ pub fn workspace_status(project: &LocalProject) -> Result<Value> {
         Some(&state),
         &["workspace-status".to_string()],
     )?;
+    let jobs = Store::open()
+        .ok()
+        .and_then(|s| s.list_local_jobs_for_project(&project.id, 20).ok())
+        .unwrap_or_default();
+    let active_jobs: Vec<_> = jobs
+        .iter()
+        .filter(|j| matches!(j.status.as_str(), "queued" | "running"))
+        .cloned()
+        .collect();
     if let Some(obj) = status.as_object_mut() {
+        if let Some(stages) = obj.get_mut("stages").and_then(Value::as_array_mut) {
+            overlay_active_jobs_onto_stages(stages, &active_jobs);
+        }
         obj.insert("projectId".into(), json!(project.id));
         obj.insert("projectName".into(), json!(project.name));
         obj.insert("repoPath".into(), json!(project.repo_path));
         obj.insert("sessionId".into(), json!(state.session_id));
         obj.insert("mounts".into(), json!(state.mounts));
         obj.insert("recentRuns".into(), json!(state.recent_runs));
+        obj.insert("activeJobs".into(), json!(active_jobs));
     }
     Ok(status)
+}
+
+fn overlay_active_jobs_onto_stages(
+    stages: &mut [Value],
+    active_jobs: &[crate::store::local_jobs::LocalJobRecord],
+) {
+    for stage in stages.iter_mut() {
+        let Some(stage_obj) = stage.as_object_mut() else {
+            continue;
+        };
+        let stage_id = stage_obj.get("id").and_then(Value::as_str).unwrap_or("");
+        let matching_tool = match stage_id {
+            "msconvert" => Some("convert_raw_data"),
+            "msdial" => Some("run_msdial_annotation"),
+            _ => None,
+        };
+        let active_job =
+            matching_tool.and_then(|tool| active_jobs.iter().find(|j| j.tool_name == tool));
+        if let Some(job) = active_job {
+            stage_obj.insert("status".into(), json!("running"));
+            let existing_detail = stage_obj
+                .get("detail")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let job_detail = match (
+                job.message
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty()),
+                job.current_item
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty()),
+            ) {
+                (Some(msg), Some(item)) if !msg.contains(item) => {
+                    Some(format!("{msg}（当前：{item}）"))
+                }
+                (Some(msg), _) => Some(msg.to_string()),
+                (None, Some(item)) => Some(format!("正在处理：{item}")),
+                (None, None) => job.phase.clone(),
+            };
+            // Prefer the manifest's feature-export detail when it is more specific, otherwise job message.
+            let chosen = match (existing_detail, job_detail) {
+                (Some(ed), Some(jd)) if ed.contains('/') && !jd.contains('/') => ed,
+                (_, Some(jd)) => jd,
+                (Some(ed), None) => ed,
+                (None, None) => "后台任务运行中".to_string(),
+            };
+            stage_obj.insert("detail".into(), json!(chosen));
+        } else if stage_obj.get("status").and_then(Value::as_str) == Some("running")
+            && stage_obj.get("stale").and_then(Value::as_bool) == Some(true)
+        {
+            stage_obj.insert("status".into(), json!("failed"));
+            if stage_obj
+                .get("detail")
+                .and_then(Value::as_str)
+                .is_none_or(|s| s.trim().is_empty())
+            {
+                stage_obj.insert(
+                    "detail".into(),
+                    json!("检测到未正常结束的运行记录（进程已不在运行且无活动更新）"),
+                );
+            }
+        }
+    }
 }
 
 pub fn list_tools() -> Result<Value> {

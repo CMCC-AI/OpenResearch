@@ -194,6 +194,7 @@ pub fn remove(id: &str) -> Result<()> {
 
 pub fn prepare_env(cmd: &mut tokio::process::Command, model: Option<&str>) -> Result<()> {
     crate::local::chat::prepare_env(cmd);
+    crate::local::opencode::apply_runtime_isolation(cmd);
     let connections = read()?;
     let has_gateway = crate::local::platform_gateway::has_gateway_models();
     if connections.is_empty() && !has_gateway {
@@ -211,12 +212,15 @@ pub fn prepare_env(cmd: &mut tokio::process::Command, model: Option<&str>) -> Re
 }
 
 fn inline_config(cmd: &tokio::process::Command) -> Result<Value> {
-    let inline = cmd
+    let inline = match cmd
         .as_std()
         .get_envs()
         .find(|(k, _)| *k == "OPENCODE_CONFIG_CONTENT")
-        .and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
-        .or_else(|| std::env::var("OPENCODE_CONFIG_CONTENT").ok());
+    {
+        Some((_, Some(value))) => Some(value.to_string_lossy().into_owned()),
+        Some((_, None)) => None,
+        None => std::env::var("OPENCODE_CONFIG_CONTENT").ok(),
+    };
     match inline {
         Some(value) => serde_json::from_str(&value)
             .map_err(|_| anyhow!("OPENCODE_CONFIG_CONTENT must contain a JSON object.")),

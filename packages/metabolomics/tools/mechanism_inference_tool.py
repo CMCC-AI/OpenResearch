@@ -18,7 +18,7 @@ if __package__ in {None, ""} and str(PROJECT_ROOT) not in sys.path:
 
 from analysis.mechanism import (IDENTITY_COLUMNS, MechanismInput, compile_mechanisms, hypothesis_tables, stable_id)
 from analysis.reporting import EVIDENCE_COLUMNS, KNOWLEDGE_COLUMNS as REPORT_KNOWLEDGE_COLUMNS, ReportInput, records
-from storage_paths import portable_path, resolve_input_path, resolve_output_path
+from storage_paths import portable_path, resolve_input_path, resolve_output_path, safe_replace
 from tools.report_writer_tool import ReportSources, build_analysis_bundle, file_hash, _same_table
 
 
@@ -102,7 +102,7 @@ def run_mechanism_pipeline(manifest_path: str | Path | None = None, output_dir: 
         completion["output_hashes"] = {name: file_hash(stage / filename) for name, filename in FILENAMES.items() if name != "mechanism_manifest"}
         (stage / FILENAMES["mechanism_manifest"]).write_text(json.dumps(completion, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
         for filename in FILENAMES.values():
-            (stage / filename).replace(destination / filename)
+            safe_replace(stage / filename, destination / filename)
     finally:
         for filename in FILENAMES.values():
             (stage / filename).unlink(missing_ok=True)

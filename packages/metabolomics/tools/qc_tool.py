@@ -20,7 +20,7 @@ import pandas as pd
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from analysis.preprocessing import QCConfig, QCResult, run_qc_preprocessing
-from storage_paths import resolve_path, resolve_output_path
+from storage_paths import resolve_path, resolve_output_path, safe_replace
 from tools.sample_metadata_tool import resolve_metadata_for_qc
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -197,9 +197,9 @@ def run_qc_pipeline(
         report["output_hashes"] = {name: _fingerprint(stage / artifacts[name].name)["sha256"]
                                    for name in ("qc_matrix", "qc_analysis_metadata", "qc_feature_metrics")}
         for temporary in stage.iterdir():
-            os.replace(temporary, destination / temporary.name)
+            safe_replace(temporary, destination / temporary.name)
         (stage / "qc_report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
-        os.replace(stage / "qc_report.json", destination / "qc_report.json")
+        safe_replace(stage / "qc_report.json", destination / "qc_report.json")
         artifacts["qc_report"] = destination / "qc_report.json"
     finally:
         for temporary in stage.iterdir():

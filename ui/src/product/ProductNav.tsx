@@ -1,7 +1,7 @@
 import { stripAppBase } from "../appBasePath";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { LayoutGrid, PanelLeft, Star, Workflow } from "lucide-react";
+import { FlaskConical, LayoutGrid, PanelLeft, Star, Workflow } from "lucide-react";
 import brand from "../assets/workbench/brand.svg";
 import newChat from "../assets/workbench/new-chat.svg";
 import discover from "../assets/workbench/discover.svg";
@@ -85,7 +85,8 @@ export function ProductSidebar({ children, connectionInfo, onCollapse, collapsed
     <nav aria-label="MobileSci 菜单" className="product-navigation flex shrink-0 flex-col gap-1 pb-4">
       {canAccessResearch && productLinks.map((link) => <ProductImageNavLink key={link.to} {...link} pathname={pathname} />)}
       {canAccessResearch && <WorkflowNavigationLink projectId={projectId} active={pathname === "/workflows" || pathname === `/projects/${encodeURIComponent(projectId ?? "")}/workflows`} />}
-      <Link to="/disciplines" title="学科广场" aria-label="学科广场" aria-current={pathname === "/disciplines" || pathname.startsWith("/disciplines/") || pathname.startsWith("/apps/") ? "page" : undefined} className="product-nav-item flex h-9 items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-text no-underline"><LayoutGrid size={18} className="shrink-0" /><span className="research-nav-label">学科广场</span></Link>
+      <Link to="/disciplines" title="学科广场" aria-label="学科广场" aria-current={pathname === "/disciplines" || pathname.startsWith("/disciplines/") || (pathname.startsWith("/apps/") && !pathname.startsWith("/apps/metabolomics")) ? "page" : undefined} className="product-nav-item flex h-9 items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-text no-underline"><LayoutGrid size={18} className="shrink-0" /><span className="research-nav-label">学科广场</span></Link>
+      {canAccessResearch && <Link to="/apps/metabolomics" search={projectId ? { project: projectId } : undefined} title="代谢组学工作台" aria-label="代谢组学工作台" aria-current={pathname === "/apps/metabolomics" || pathname.startsWith("/apps/metabolomics/") ? "page" : undefined} className="product-nav-item flex h-9 items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-text no-underline"><FlaskConical size={18} className="shrink-0" aria-hidden="true" /><span className="research-nav-label">代谢组学工作台</span></Link>}
       <Link to="/cases" title="精选案例" aria-label="精选案例" aria-current={pathname === "/cases" || pathname.startsWith("/cases/") ? "page" : undefined} className="product-nav-item flex h-9 items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-text no-underline"><Star size={18} className="shrink-0" /><span className="research-nav-label">精选案例</span></Link>
       {canAccessResearch && <ProductImageNavLink {...capabilitiesLink} pathname={pathname} />}
     </nav>

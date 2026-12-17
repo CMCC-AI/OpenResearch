@@ -61,11 +61,12 @@ export interface MetabolomicsMount {
 export interface MetabolomicsStage {
   id: string;
   title: string;
-  status: "completed" | "needs_review" | "pending";
+  status: "completed" | "running" | "failed" | "needs_review" | "pending";
   requiresReview: boolean;
   reviewed: boolean;
   outputDir: string | null;
   hint: string;
+  detail?: string | null;
 }
 
 export interface MetabolomicsReviewSummary {

@@ -111,12 +111,18 @@ jobs:
           tenant-id: ${{ vars.WINDOWS_SIGNING_TENANT_ID }}
           subscription-id: ${{ vars.WINDOWS_SIGNING_SUBSCRIPTION_ID }}
 
+      - name: Stage bundled local AI engine
+        run: |
+          pwsh scripts/stage-windows-opencode.ps1 -OutDir "$PWD\opencode-staging"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
       - name: Sign the app and bundled CLI
         uses: ./signing-workflow/.github/actions/windows-signing
         with:
           files: |
             ${{ github.workspace }}\app-staging\OpenResearch.exe
             ${{ github.workspace }}\app-staging\orx.exe
+            ${{ github.workspace }}\opencode-staging\bin\opencode.exe
           endpoint: ${{ vars.WINDOWS_SIGNING_ENDPOINT }}
           account: ${{ vars.WINDOWS_SIGNING_ACCOUNT }}
           profile: ${{ vars.WINDOWS_SIGNING_PROFILE }}
@@ -135,7 +141,8 @@ jobs:
             "/DSourceDir=$PWD\app-staging",
             "/DOutputDir=$PWD\app-installer",
             "/DMetabolomicsDir=$PWD\metabolomics-staging\metabolomics",
-            "/DPythonDir=$PWD\metabolomics-staging\python"
+            "/DPythonDir=$PWD\metabolomics-staging\python",
+            "/DOpenCodeDir=$PWD\opencode-staging"
           )
           if ($env:WINDOWS_DEFAULT_ACCOUNT_URL) {
             $isccArgs += "/DDefaultAccountUrl=$($env:WINDOWS_DEFAULT_ACCOUNT_URL)"

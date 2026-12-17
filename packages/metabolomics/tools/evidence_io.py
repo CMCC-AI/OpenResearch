@@ -8,7 +8,7 @@ from typing import Any
 
 import pandas as pd
 
-from storage_paths import portable_path, resolve_input_path, resolve_output_path
+from storage_paths import portable_path, resolve_input_path, resolve_output_path, safe_replace
 from tools.report_writer_tool import ReportSources, file_hash
 
 
@@ -71,8 +71,11 @@ def publish(output_dir: str | Path, pipeline: str, manifest_name: str, tables: d
         **metadata, "inputs": list(sources.files.values()), "table_files": {key: path.name for key, path in artifacts.items() if path.suffix == ".csv"},
         "output_hashes": {key: file_hash(path) for key, path in artifacts.items()}}
     temporary = destination / ".manifest.tmp"
-    temporary.write_text(json.dumps(completion, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
-    temporary.replace(destination / manifest_name)
+    try:
+        temporary.write_text(json.dumps(completion, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+        safe_replace(temporary, destination / manifest_name)
+    finally:
+        temporary.unlink(missing_ok=True)
     artifacts["manifest"] = destination / manifest_name
     return {"success": completion["success"], "status": completion["status"], "review_status": "needs_review",
             "is_mock": completion.get("is_mock", False), "summary": completion.get("summary", {}),
