@@ -5,7 +5,9 @@ import argparse
 from datetime import datetime, timezone
 import io
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 from typing import Callable
 
@@ -17,8 +19,8 @@ if __package__ in {None, ""}:
 
 from analysis.kegg_mapping import MappingResult, fill_kegg_mapping, validate_reference
 from analysis.pathway import MAPPING_COLUMNS, mapping_template
-from storage_paths import resolve_input_path, resolve_output_path, safe_replace
-from tools.pathway_analysis_tool import PathwayArtifacts, _csv, _fingerprint, _load_summary, _new_directory
+from storage_paths import resolve_database_path, resolve_input_path, resolve_output_path, safe_replace
+from tools.pathway_analysis_tool import PathwayArtifacts, _csv, _fingerprint, _load_summary, _new_directory, resolve_rscript
 from workflow_cancellation import WorkflowCancelled, raise_if_cancelled
 
 
@@ -73,9 +75,41 @@ def _check_existing(mapping: pd.DataFrame, template: pd.DataFrame) -> None:
             raise ValueError(f"Existing mapping does not match summary identity: {column}.")
 
 
+def _load_pathway_compound_ids(organism: str = "hsa") -> set[str]:
+    """Read KEGG IDs belonging to the bundled organism pathway library when R is available."""
+    lib_path = resolve_database_path(f"pathway/metaboanalyst/{organism}/current/{organism}.qs")
+    if not lib_path.is_file():
+        return set()
+    try:
+        rscript = resolve_rscript()
+    except FileNotFoundError:
+        return set()
+    expr = (
+        "lib <- MetaboAnalystR:::ov_qs_read(Sys.getenv('ORX_KEGG_LIB')); "
+        "cat(unique(unlist(lib[['mset.list']])), sep='\\n')"
+    )
+    env = {**os.environ, "ORX_KEGG_LIB": str(lib_path)}
+    try:
+        proc = subprocess.run(
+            [str(rscript), "--vanilla", "-e", expr],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+            env=env,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+    except Exception:
+        return set()
+    if proc.returncode != 0:
+        return set()
+    return {line.strip().upper() for line in proc.stdout.splitlines() if line.strip().startswith("C")}
+
+
 def run_kegg_mapping(
     summary_dir: str | Path, output_dir: str | Path, *,
     reference_csv: str | Path | None = None, mapping_csv: str | Path | None = None,
+    organism: str = "hsa",
     progress_callback: Callable[[str], None] | None = None,
 ) -> PathwayArtifacts:
     """New output directory per run; no approved/manual mapping is overwritten."""
@@ -113,9 +147,14 @@ def run_kegg_mapping(
         reference_hash = _fingerprint(reference_path)["sha256"]
         report["source"] = source
         raise_if_cancelled()
-        notify("精确匹配 KEGG ID、完整 InChIKey 与名称，保留歧义和身份冲突")
-        result: MappingResult = fill_kegg_mapping(mapping, reference,
-            f"{source['provider']}; reference_sha256={reference_hash}")
+        notify("精确匹配 KEGG ID、完整 InChIKey 与清洗后名称，保留歧义和身份冲突")
+        preferred_ids = _load_pathway_compound_ids(organism)
+        result: MappingResult = fill_kegg_mapping(
+            mapping,
+            reference,
+            f"{source['provider']}; reference_sha256={reference_hash}",
+            preferred_kegg_ids=preferred_ids or None,
+        )
         for path in inputs:
             if before[str(path)]["sha256"] != _fingerprint(path)["sha256"]:
                 raise ValueError(f"Input changed during KEGG mapping: {path.name}")

@@ -20,15 +20,21 @@ import {
   X,
 } from "lucide-react";
 import {
+  absoluteFileUrl,
   addAuthorizedRoot,
+  artifactUrl,
   createProject,
+  getAbsoluteFile,
+  getArtifactFileText,
   getChatSession,
   getCloudLocalNodes,
   getLocalServiceManifest,
+  getProjectFile,
   interruptChat,
   isQuickChatProject,
   listProjects,
   pickProjectFolder,
+  projectFileUrl,
   reasoningFor,
   removeAuthorizedRoot,
   rescanLocalService,
@@ -54,6 +60,7 @@ import {
   getMetabolomicsWorkspace,
   listMetabolomicsJobs,
   listMetabolomicsTools,
+  metabolomicsArtifactFileUrl,
   mountMetabolomicsDataset,
   previewMetabolomicsArtifact,
   runMetabolomicsTool,
@@ -62,8 +69,10 @@ import {
   type MetabolomicsArtifactItem,
   type MetabolomicsScanResult,
 } from "../api/metabolomics";
+import { appHref } from "../appBasePath";
 import metabolomicsEmblem from "../assets/disciplines/metabolomics-workbench.svg";
-import { Md } from "../components/Md";
+import { ChatImageScope, Md } from "../components/Md";
+import { chatImageTargets, isWindowsDrivePath, type ImageCandidate } from "../markdownTarget";
 import { ModelPicker, defaultSelection, usePopover } from "../components/ModelPicker";
 import { SkillMenu } from "../components/SkillMenu";
 import { PromptCard } from "../components/chat/PromptCard";
@@ -98,15 +107,66 @@ import {
   type MetabolomicsDrawerTab,
 } from "./metabolomicsCatalog";
 
+function normalizeWorkbenchTarget(
+  rawTarget: string,
+  repoPath?: string,
+  outputRoot?: string,
+  artifactsDir?: string,
+): string | null {
+  let target = rawTarget.trim();
+  if (!target) return null;
+  try {
+    target = decodeURIComponent(target.replace(/%(?![0-9a-f]{2})/gi, "%25"));
+  } catch {
+    return null;
+  }
+  target = target.replace(/\\/g, "/");
+  if (!target || target.includes("\0")) return null;
+  const stripPrefix = (value: string, base?: string): string | null => {
+    const cleanBase = base?.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+    if (!cleanBase) return null;
+    if (value.toLowerCase() === cleanBase.toLowerCase()) return "";
+    if (value.toLowerCase().startsWith(`${cleanBase.toLowerCase()}/`)) {
+      return value.slice(cleanBase.length + 1);
+    }
+    return null;
+  };
+  const underOut = stripPrefix(target, outputRoot);
+  if (underOut) return underOut.startsWith("outputs/") ? underOut : `outputs/${underOut}`;
+  const underRepo = stripPrefix(target, repoPath);
+  if (underRepo) return underRepo;
+  const underArtifacts = stripPrefix(target, artifactsDir);
+  if (underArtifacts) return `artifacts/${underArtifacts}`;
+  const expFilesMatch = target.match(/\/\.local\/share\/openresearch\/files\/experiment\/(.+)$/i)
+    ?? target.match(/\/files\/[^/]+\/(.+)$/);
+  if (expFilesMatch && !target.startsWith("outputs/")) {
+    return `artifacts/${expFilesMatch[1]}`;
+  }
+  return target.replace(/^\.\//, "");
+}
+
 function MessagePartView({
   part,
   onRespond,
+  onOpenFile,
+  resolveFilePath,
+  resolveImageSrc,
 }: {
   part: ChatPart;
   onRespond: (partId: string, answer: PromptAnswer) => void;
+  onOpenFile?: (path: string) => void;
+  resolveFilePath?: (path: string) => string | null;
+  resolveImageSrc?: (src: string) => ImageCandidate[];
 }) {
   if (part.type === "text" && part.text?.trim()) {
-    return <Md text={part.text} />;
+    return (
+      <Md
+        text={part.text}
+        onOpenFile={onOpenFile ? (path) => onOpenFile(path) : undefined}
+        resolveFilePath={resolveFilePath}
+        resolveImageSrc={resolveImageSrc}
+      />
+    );
   }
   if (part.type === "tool") {
     const status = part.state?.status ?? "running";
@@ -280,6 +340,21 @@ export function MetabolomicsWorkbench() {
   const [drawerTab, setDrawerTab] = useState<MetabolomicsDrawerTab | null>(null);
   const [creatingProject, setCreatingProject] = useState(false);
   const [archivingSummary, setArchivingSummary] = useState(false);
+  const [archiveFeedback, setArchiveFeedback] = useState<{
+    ok: boolean;
+    title?: string;
+    message: string;
+    archivedAt?: string;
+  } | null>(null);
+  const [externalArtifact, setExternalArtifact] = useState<{
+    name: string;
+    path: string;
+    rawUrl: string;
+    kind: "image" | "markdown" | "text" | "pdf" | "download";
+    text?: string;
+    loading?: boolean;
+    error?: string;
+  } | null>(null);
 
   const projectsQuery = useQuery({
     queryKey: workspaceKey("listProjects"),
@@ -366,6 +441,10 @@ export function MetabolomicsWorkbench() {
 
   const workspace = workspaceQuery.data;
   const sessionId = workspace?.sessionId ?? null;
+  const currentProject = useMemo(
+    () => researchProjects.find((p) => p.id === selectedProjectId),
+    [researchProjects, selectedProjectId],
+  );
   const [chatState, , messagesQuery] = useChatState(selectedProjectId || "__none__", sessionId);
   const sessionQuery = useQuery({
     queryKey: workspaceKey("metabolomicsSession", sessionId ?? ""),
@@ -826,15 +905,142 @@ export function MetabolomicsWorkbench() {
   const handleArchiveSummary = async () => {
     if (!selectedProjectId || archivingSummary) return;
     setArchivingSummary(true);
+    setArchiveFeedback(null);
     try {
-      await archiveMetabolomicsSummary(selectedProjectId, {
+      const archived = await archiveMetabolomicsSummary(selectedProjectId, {
         title: workspace?.projectName,
       });
+      setArchiveFeedback({
+        ok: true,
+        title: archived.title,
+        message: "已将脱敏报告摘要归档至云端历史索引",
+        archivedAt: new Date().toLocaleTimeString(),
+      });
+      void qc.invalidateQueries({ queryKey: ["cloud-history-index"] });
       showAlert("已将脱敏报告摘要归档至云端历史索引", "success");
     } catch (cause) {
-      showAlert(`归档到云端失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+      const msg = cause instanceof Error ? cause.message : String(cause);
+      setArchiveFeedback({
+        ok: false,
+        message: `归档到云端失败：${msg}`,
+      });
+      showAlert(`归档到云端失败：${msg}`, "error");
     } finally {
       setArchivingSummary(false);
+    }
+  };
+
+  const resolveWorkbenchTarget = (raw: string) =>
+    normalizeWorkbenchTarget(
+      raw,
+      workspace?.repoPath || currentProject?.repoPath,
+      workspace?.outputRoot,
+      currentProject?.artifactsDir || currentProject?.filesDir,
+    );
+
+  const resolveWorkbenchImageSrc = (src: string): ImageCandidate[] => {
+    if (/^(https?:)?\/\//i.test(src.trim())) {
+      return [{ url: src, resolveAsset: () => null }];
+    }
+    const norm = resolveWorkbenchTarget(src) ?? src;
+    if (norm.startsWith("outputs/") && selectedProjectId) {
+      return [
+        { url: metabolomicsArtifactFileUrl(selectedProjectId, norm), resolveAsset: () => null },
+        { url: projectFileUrl(selectedProjectId, norm, { sessionId: sessionId ?? undefined }), resolveAsset: () => null },
+      ];
+    }
+    return chatImageTargets(norm).map((target) => ({
+      url:
+        (target.source === "absolute"
+          ? absoluteFileUrl(target.path)
+          : target.source === "artifact" && selectedProjectId
+            ? artifactUrl(selectedProjectId, target.path)
+            : selectedProjectId
+              ? projectFileUrl(selectedProjectId, target.path, { sessionId: sessionId ?? undefined })
+              : target.path) + target.hash,
+      resolveAsset: () => null,
+    }));
+  };
+
+  const handleOpenWorkbenchFile = (rawPath: string) => {
+    if (!selectedProjectId) return;
+    const norm = resolveWorkbenchTarget(rawPath);
+    if (!norm) return;
+    const lower = norm.toLowerCase();
+    if (norm.startsWith("outputs/")) {
+      const existing = workspace?.artifacts.find((item) => item.path.replace(/\\/g, "/") === norm);
+      const name = norm.split("/").pop() || norm;
+      const dotAt = name.lastIndexOf(".");
+      setExternalArtifact(null);
+      setSelectedArtifact(
+        existing ?? {
+          id: `link:${norm}`,
+          name,
+          path: norm,
+          extension: dotAt >= 0 ? name.slice(dotAt).toLowerCase() : "",
+          size: 0,
+          updatedAt: Date.now(),
+        },
+      );
+      setPreviewOffset(0);
+      setDrawerTab("artifacts");
+      return;
+    }
+
+    const name = norm.split("/").pop() || norm;
+    const kind: "image" | "markdown" | "text" | "pdf" | "download" =
+      /\.(png|jpe?g|webp|svg|gif)$/i.test(lower)
+        ? "image"
+        : /\.pdf$/i.test(lower)
+          ? "pdf"
+          : /\.md$/i.test(lower)
+            ? "markdown"
+            : /\.(txt|csv|tsv|json|log|py|r|yaml|yml)$/i.test(lower)
+              ? "text"
+              : "download";
+    const isAbs = norm.startsWith("/") || isWindowsDrivePath(norm);
+    const isArtifact = norm.startsWith("artifacts/");
+    const artifactRel = isArtifact ? norm.slice("artifacts/".length) : "";
+    const rawUrl = isArtifact
+      ? artifactUrl(selectedProjectId, artifactRel)
+      : isAbs
+        ? absoluteFileUrl(norm)
+        : projectFileUrl(selectedProjectId, norm, { sessionId: sessionId ?? undefined });
+
+    setDrawerTab("artifacts");
+    setExternalArtifact({
+      name,
+      path: norm,
+      rawUrl,
+      kind,
+      loading: kind === "markdown" || kind === "text",
+    });
+
+    if (kind === "markdown" || kind === "text") {
+      const reader = isArtifact
+        ? getArtifactFileText(selectedProjectId, artifactRel).then((res) => res?.content ?? null)
+        : isAbs
+          ? getAbsoluteFile(norm).then((res) => (res.notFound ? null : res.content))
+          : getProjectFile(selectedProjectId, norm, { sessionId: sessionId ?? undefined }).then((res) =>
+              res.notFound ? null : res.content,
+            );
+      void reader
+        .then((text) => {
+          setExternalArtifact((cur) =>
+            cur && cur.path === norm
+              ? text === null
+                ? { ...cur, loading: false, error: "文件不存在或无法读取。" }
+                : { ...cur, loading: false, text }
+              : cur,
+          );
+        })
+        .catch((err) => {
+          setExternalArtifact((cur) =>
+            cur && cur.path === norm
+              ? { ...cur, loading: false, error: err instanceof Error ? err.message : "读取文件失败" }
+              : cur,
+          );
+        });
     }
   };
 
@@ -1401,33 +1607,38 @@ export function MetabolomicsWorkbench() {
               <>
                 <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
                   <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
-                    {messages.map((message) => (
-                      <div
-                        key={message.id}
-                        className={`rounded-2xl px-4 py-3 text-sm ${
-                          message.role === "user"
-                            ? "ms-auto max-w-2xl bg-primary-subtle text-text"
-                            : "border border-border-variant bg-background text-text"
-                        }`}
-                      >
-                        <div className="mb-1 flex items-center justify-between text-xs text-muted">
-                          <span>{message.role === "user" ? "研究者" : "环境暴露代谢组学助手"}</span>
+                    <ChatImageScope projectId={selectedProjectId} sessionId={sessionId}>
+                      {messages.map((message) => (
+                        <div
+                          key={message.id}
+                          className={`rounded-2xl px-4 py-3 text-sm ${
+                            message.role === "user"
+                              ? "ms-auto max-w-2xl bg-primary-subtle text-text"
+                              : "border border-border-variant bg-background text-text"
+                          }`}
+                        >
+                          <div className="mb-1 flex items-center justify-between text-xs text-muted">
+                            <span>{message.role === "user" ? "研究者" : "环境暴露代谢组学助手"}</span>
+                          </div>
+                          <div className="space-y-1">
+                            {message.parts.map((part) => (
+                              <MessagePartView
+                                key={part.id}
+                                part={part}
+                                onOpenFile={handleOpenWorkbenchFile}
+                                resolveFilePath={resolveWorkbenchTarget}
+                                resolveImageSrc={resolveWorkbenchImageSrc}
+                                onRespond={(_partId, answer) => {
+                                  if (sessionId) {
+                                    void respondChat(sessionId, answer);
+                                  }
+                                }}
+                              />
+                            ))}
+                          </div>
                         </div>
-                        <div className="space-y-1">
-                          {message.parts.map((part) => (
-                            <MessagePartView
-                              key={part.id}
-                              part={part}
-                              onRespond={(_partId, answer) => {
-                                if (sessionId) {
-                                  void respondChat(sessionId, answer);
-                                }
-                              }}
-                            />
-                          ))}
-                        </div>
-                      </div>
-                    ))}
+                      ))}
+                    </ChatImageScope>
                     <div ref={transcriptEndRef} />
                   </div>
                 </div>
@@ -1488,6 +1699,10 @@ export function MetabolomicsWorkbench() {
               onCancelJob={handleCancelJob}
               onArchiveSummary={handleArchiveSummary}
               archivingSummary={archivingSummary}
+              archiveFeedback={archiveFeedback}
+              historyHref={appHref("/settings/account#cloud-history")}
+              externalArtifact={externalArtifact}
+              onClearExternalArtifact={() => setExternalArtifact(null)}
               onPickRootFolder={handlePickRootFolder}
               creatingProject={creatingProject}
               onCreateProject={() => void createDedicatedProject()}
