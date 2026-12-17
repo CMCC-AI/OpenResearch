@@ -241,39 +241,39 @@ function DatabaseIntroductions() {
       <h2 id="database-introduction-title" className="product-page-section-title m-0">学术数据源</h2>
       <div className="mt-3 grid grid-cols-4 gap-2.5 max-xl:grid-cols-3 max-md:grid-cols-2 max-sm:grid-cols-1">
         {literatureSources.map(({ id, name, description, url }) => (
-          <article key={id} aria-label={`${name} 数据源介绍`} className="min-w-0 rounded-xl border border-border-variant bg-background p-3">
-            <div className="flex items-center gap-2.5">
-              <a
-                href={url}
-                target="_blank"
-                rel="noopener noreferrer"
-                title={`访问 ${name} 官网`}
-                aria-label={`访问 ${name} 官网`}
-                className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-border-variant bg-surface transition-colors hover:border-primary hover:bg-primary-subtle"
-              >
-                <LitSourceLogo source={id} size={18} decorative />
-              </a>
-              <h3 className="m-0 truncate text-sm font-semibold text-text">{name}</h3>
+          <article key={id} aria-label={`${name} 数据源介绍`} className="flex min-w-0 items-center gap-3 rounded-xl border border-border-variant bg-background px-3 py-2.5">
+            <a
+              href={url}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={`访问 ${name} 官网`}
+              aria-label={`访问 ${name} 官网`}
+              className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border border-border-variant bg-surface transition-colors hover:border-primary hover:bg-primary-subtle"
+            >
+              <LitSourceLogo source={id} size={18} decorative />
+            </a>
+            <div className="min-w-0 flex-1">
+              <h3 className="m-0 truncate text-sm font-medium text-text">{name}</h3>
+              <p title={description} className="mt-0.5 mb-0 truncate text-xs text-subtext">{description}</p>
             </div>
-            <p className="mt-1.5 mb-0 line-clamp-2 text-xs leading-relaxed text-subtext">{description}</p>
           </article>
         ))}
         {externalLiteratureSources.map(({ id, name, description, url }) => (
-          <article key={id} aria-label={`${name} 数据源介绍`} className="min-w-0 rounded-xl border border-border-variant bg-background p-3">
-            <div className="flex items-center gap-2.5">
-              <a
-                href={url}
-                target="_blank"
-                rel="noopener noreferrer"
-                title={`访问 ${name} 官网`}
-                aria-label={`访问 ${name} 官网`}
-                className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-border-variant bg-surface transition-colors hover:border-primary hover:bg-primary-subtle"
-              >
-                <Database size={17} className="text-primary" aria-hidden="true" />
-              </a>
-              <h3 className="m-0 truncate text-sm font-semibold text-text">{name}</h3>
+          <article key={id} aria-label={`${name} 数据源介绍`} className="flex min-w-0 items-center gap-3 rounded-xl border border-border-variant bg-background px-3 py-2.5">
+            <a
+              href={url}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={`访问 ${name} 官网`}
+              aria-label={`访问 ${name} 官网`}
+              className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border border-border-variant bg-surface transition-colors hover:border-primary hover:bg-primary-subtle"
+            >
+              <Database size={18} className="text-primary" aria-hidden="true" />
+            </a>
+            <div className="min-w-0 flex-1">
+              <h3 className="m-0 truncate text-sm font-medium text-text">{name}</h3>
+              <p title={description} className="mt-0.5 mb-0 truncate text-xs text-subtext">{description}</p>
             </div>
-            <p className="mt-1.5 mb-0 line-clamp-2 text-xs leading-relaxed text-subtext">{description}</p>
           </article>
         ))}
       </div>
@@ -2766,17 +2766,17 @@ export function DiscoverPage() {
           {!hasActiveSearch && historyList.length > 0 && (
             <section aria-label="最近探索" className="mt-5">
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <History size={14} className="text-primary" />
-                  <h2 className="product-page-section-title m-0">最近探索</h2>
-                  <span className="text-xs text-muted">{historyList.length}</span>
+                <div className="flex items-center gap-1.5">
+                  <History size={14} className="text-muted" aria-hidden="true" />
+                  <h2 className="m-0 text-sm font-normal text-subtext">最近探索</h2>
+                  <span className="text-sm text-muted">· {historyList.length}</span>
                 </div>
                 <div className="flex items-center gap-3 text-xs">
-                  {historyList.length > 6 && (
+                  {historyList.length > 8 && (
                     <button
                       type="button"
                       onClick={() => setHistoryExpandedAll((v) => !v)}
-                      className="text-primary hover:underline"
+                      className="text-subtext hover:text-primary hover:underline"
                     >
                       {historyExpandedAll ? "收起" : `展开全部 (${historyList.length})`}
                     </button>
@@ -2790,63 +2790,69 @@ export function DiscoverPage() {
                   </button>
                 </div>
               </div>
-              <div className="mt-2.5 grid grid-cols-3 gap-2 max-lg:grid-cols-2 max-sm:grid-cols-1">
-                {(historyExpandedAll ? historyList : historyList.slice(0, 6)).map((item) => (
+              <div className="mt-2.5 grid grid-cols-4 gap-2.5 max-xl:grid-cols-3 max-md:grid-cols-2 max-sm:grid-cols-1">
+                {(historyExpandedAll ? historyList : historyList.slice(0, 8)).map((item) => (
                   <div
                     key={item.id}
-                    className="group flex items-start justify-between gap-2 rounded-xl border border-border-variant bg-background px-3 py-2.5 transition-colors hover:border-primary"
+                    className="group min-w-0 rounded-xl border border-border-variant/75 bg-transparent px-3 py-2.5 transition-colors hover:border-primary/50 hover:bg-background/60"
                   >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <button
+                        type="button"
+                        disabled={restoringHistoryId === item.id}
+                        title={item.query}
+                        onClick={() => void handleRestoreHistory(item)}
+                        className="min-w-0 flex-1 truncate bg-transparent p-0 text-left text-sm font-normal text-text disabled:opacity-60"
+                      >
+                        {item.query}
+                      </button>
+                      <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                        <button
+                          type="button"
+                          title="重新联网检索"
+                          aria-label={`重新检索 ${item.query}`}
+                          onClick={() => handleRefreshHistory(item)}
+                          className="rounded p-0.5 text-muted hover:bg-surface hover:text-primary"
+                        >
+                          <RefreshCw size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          title="删除此记录"
+                          aria-label={`删除 ${item.query}`}
+                          onClick={() => void handleDeleteHistory(item.id)}
+                          className="rounded p-0.5 text-muted hover:bg-surface hover:text-accent-red"
+                        >
+                          <X size={12} />
+                        </button>
+                      </div>
+                    </div>
                     <button
                       type="button"
                       disabled={restoringHistoryId === item.id}
                       title="点击恢复历史检索快照"
                       onClick={() => void handleRestoreHistory(item)}
-                      className="min-w-0 flex-1 bg-transparent p-0 text-left disabled:opacity-60"
+                      className="mt-1.5 flex w-full min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap bg-transparent p-0 text-left text-xs text-muted disabled:opacity-60"
                     >
-                      <div className="truncate text-xs font-medium text-text">
-                        {item.query}
-                      </div>
-                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted">
-                        <span>{item.corePaperCount} 篇</span>
-                        {item.scope !== "all" && (
-                          <span>· {SCOPE_SHORT_LABEL[item.scope]}</span>
-                        )}
-                        {item.source !== "all" && (
-                          <span>· {LIT_SOURCE_NAME[item.source]}</span>
-                        )}
-                        {item.hasGraph && (
-                          <span className="rounded bg-surface px-1.5 py-0.5 text-subtext">
-                            图谱
-                          </span>
-                        )}
-                        {item.hasBrief && (
-                          <span className="rounded bg-primary-subtle px-1.5 py-0.5 text-primary">
-                            简报
-                          </span>
-                        )}
-                        <span>{formatRelativeTimeZh(item.updatedAt)}</span>
-                      </div>
+                      <span className="shrink-0">{item.corePaperCount} 篇</span>
+                      {item.scope !== "all" && (
+                        <span className="shrink-0">· {SCOPE_SHORT_LABEL[item.scope]}</span>
+                      )}
+                      {item.source !== "all" && (
+                        <span className="shrink-0">· {LIT_SOURCE_NAME[item.source]}</span>
+                      )}
+                      {item.hasGraph && (
+                        <span className="shrink-0 rounded bg-surface px-1.5 py-0.5 text-subtext">
+                          图谱
+                        </span>
+                      )}
+                      {item.hasBrief && (
+                        <span className="shrink-0 rounded bg-primary-subtle px-1.5 py-0.5 text-primary">
+                          简报
+                        </span>
+                      )}
+                      <span className="min-w-0 truncate">· {formatRelativeTimeZh(item.updatedAt)}</span>
                     </button>
-                    <div className="flex shrink-0 items-center gap-0.5">
-                      <button
-                        type="button"
-                        title="重新联网检索"
-                        aria-label={`重新检索 ${item.query}`}
-                        onClick={() => handleRefreshHistory(item)}
-                        className="rounded p-1 text-muted hover:bg-surface hover:text-primary"
-                      >
-                        <RefreshCw size={12} />
-                      </button>
-                      <button
-                        type="button"
-                        title="删除此记录"
-                        aria-label={`删除 ${item.query}`}
-                        onClick={() => void handleDeleteHistory(item.id)}
-                        className="rounded p-1 text-muted hover:bg-surface hover:text-accent-red"
-                      >
-                        <X size={12} />
-                      </button>
-                    </div>
                   </div>
                 ))}
               </div>

@@ -1,27 +1,17 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
-  ArrowRight,
   ArrowUpRight,
-  BookOpen,
   BookmarkPlus,
-  Bot,
   Check,
-  Cog,
-  Compass,
-  Cpu,
-  FolderKanban,
+  ChevronLeft,
+  ChevronRight,
   GitBranch,
-  HeartPulse,
-  Microscope,
   Plus,
   RefreshCw,
   Search,
-  ShieldCheck,
-  Sparkles,
-  Zap,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   getPaperRadar,
   refreshPaperRadar,
@@ -41,55 +31,9 @@ import {
   loadRadarSnapshot,
   saveRadarSnapshot,
 } from "../product/radarStore";
+import radarPaperIcon from "../assets/radar-paper.svg";
 import { LIT_SOURCE_NAME, LitSourceLogo, paperUrl } from "./LitSourceLogo";
 import { MathText } from "./MathText";
-
-function FeedTopicIcon({ presetId }: { presetId: string }) {
-  const iconClass = "shrink-0";
-  switch (presetId) {
-    case "project":
-      return <FolderKanban size={17} className={`${iconClass} text-primary`} aria-hidden="true" />;
-    case "ai-agent":
-      return <Cpu size={17} className={`${iconClass} text-primary`} aria-hidden="true" />;
-    case "embodied":
-      return <Bot size={17} className={`${iconClass} text-accent-blue`} aria-hidden="true" />;
-    case "compute-grid":
-      return <Zap size={17} className={`${iconClass} text-accent-amber`} aria-hidden="true" />;
-    case "industrial":
-      return <Cog size={17} className={`${iconClass} text-subtext`} aria-hidden="true" />;
-    case "safety":
-      return <ShieldCheck size={17} className={`${iconClass} text-accent-red`} aria-hidden="true" />;
-    case "trustworthy":
-      return <Microscope size={17} className={`${iconClass} text-accent-purple`} aria-hidden="true" />;
-    case "precision-health":
-      return <HeartPulse size={17} className={`${iconClass} text-accent-green`} aria-hidden="true" />;
-    default:
-      return <BookOpen size={17} className={`${iconClass} text-primary`} aria-hidden="true" />;
-  }
-}
-
-function TabIcon({ presetId }: { presetId: string }) {
-  switch (presetId) {
-    case "all":
-      return <Sparkles size={12} aria-hidden="true" />;
-    case "ai-agent":
-      return <Cpu size={12} aria-hidden="true" />;
-    case "embodied":
-      return <Bot size={12} aria-hidden="true" />;
-    case "compute-grid":
-      return <Zap size={12} aria-hidden="true" />;
-    case "industrial":
-      return <Cog size={12} aria-hidden="true" />;
-    case "safety":
-      return <ShieldCheck size={12} aria-hidden="true" />;
-    case "trustworthy":
-      return <Microscope size={12} aria-hidden="true" />;
-    case "precision-health":
-      return <HeartPulse size={12} aria-hidden="true" />;
-    default:
-      return <FolderKanban size={12} aria-hidden="true" />;
-  }
-}
 
 function TimelinePaperRow({
   entry,
@@ -120,7 +64,7 @@ function TimelinePaperRow({
   return (
     <article className="group flex items-start gap-3.5 rounded-lg px-2 py-4 transition-colors hover:bg-surface/40">
       <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl border border-border-variant bg-surface">
-        <FeedTopicIcon presetId={entry.presetId} />
+        <img src={radarPaperIcon} alt="" aria-hidden="true" className="size-5 shrink-0" />
       </div>
 
       <div className="min-w-0 flex-1">
@@ -234,7 +178,17 @@ export function DiscoverEmptyRadar({
 }) {
   const [activeTab, setActiveTab] = useState<string>("all");
   const [manualRefreshing, setManualRefreshing] = useState(false);
+  const tabsScrollRef = useRef<HTMLDivElement | null>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
   const queryClient = useQueryClient();
+
+  const updateTabScrollState = useCallback(() => {
+    const el = tabsScrollRef.current;
+    if (!el) return;
+    setCanScrollLeft(el.scrollLeft > 2);
+    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+  }, []);
 
   const radarQuery = useQuery<RadarFeedResponse>({
     queryKey: ["discover-radar", ownerKey, activeTab],
@@ -284,6 +238,19 @@ export function DiscoverEmptyRadar({
       DISCIPLINE_RADAR_PRESETS[0];
     return { query: preset.query, scope: preset.scope };
   }, [activeTab, projectTabs]);
+
+  useEffect(() => {
+    const el = tabsScrollRef.current;
+    if (!el) return;
+    updateTabScrollState();
+    const observer = new ResizeObserver(() => updateTabScrollState());
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [updateTabScrollState, projectTabs.length]);
+
+  const scrollTabsBy = (delta: number) => {
+    tabsScrollRef.current?.scrollBy({ left: delta, behavior: "smooth" });
+  };
 
   const currentSearchTarget = data?.searchTarget ?? fallbackSearchTarget;
   const freshnessLabel = formatRadarFreshnessZh(data?.fetchedAt);
@@ -338,71 +305,104 @@ export function DiscoverEmptyRadar({
           <button
             type="button"
             onClick={() => onRunSearch(currentSearchTarget.query, currentSearchTarget.scope)}
-            className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+            className="font-medium text-primary hover:underline"
           >
             全源检索
-            <ArrowRight size={12} />
           </button>
           <Link
             to="/disciplines"
-            className="inline-flex items-center gap-1 text-subtext no-underline hover:text-primary hover:underline"
+            className="text-subtext no-underline hover:text-primary hover:underline"
           >
-            <Compass size={12} />
             学科广场
           </Link>
         </div>
       </div>
 
-      <div className="mb-2 flex flex-wrap items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => setActiveTab("all")}
-          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors ${
-            activeTab === "all"
-              ? "border-primary bg-primary-subtle font-medium text-primary"
-              : "border-border-variant bg-surface text-subtext hover:border-primary"
-          }`}
+      <div className="relative mb-2">
+        <div
+          ref={tabsScrollRef}
+          onScroll={updateTabScrollState}
+          onWheel={(event) => {
+            const el = tabsScrollRef.current;
+            if (!el || el.scrollWidth <= el.clientWidth) return;
+            if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+              el.scrollLeft += event.deltaY;
+              event.preventDefault();
+            }
+          }}
+          className="flex flex-nowrap items-center gap-1.5 overflow-x-auto py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
-          <TabIcon presetId="all" />
-          全部动态
-        </button>
-        {projectTabs.map((project) => {
-          const tabId = `project:${project.id}`;
-          const active = activeTab === tabId;
-          return (
+          <button
+            type="button"
+            onClick={() => setActiveTab("all")}
+            className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full border px-3 py-1 text-xs transition-colors ${
+              activeTab === "all"
+                ? "border-primary bg-primary-subtle font-medium text-primary"
+                : "border-border-variant bg-surface text-subtext hover:border-primary"
+            }`}
+          >
+            全部动态
+          </button>
+          {projectTabs.map((project) => {
+            const tabId = `project:${project.id}`;
+            const active = activeTab === tabId;
+            return (
+              <button
+                key={project.id}
+                type="button"
+                onClick={() => setActiveTab(tabId)}
+                className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full border px-3 py-1 text-xs transition-colors ${
+                  active
+                    ? "border-primary bg-primary-subtle font-medium text-primary"
+                    : "border-border-variant bg-surface text-subtext hover:border-primary"
+                }`}
+              >
+                {project.name}
+              </button>
+            );
+          })}
+          {DISCIPLINE_RADAR_PRESETS.map((preset) => {
+            const active = activeTab === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => setActiveTab(preset.id)}
+                className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full border px-3 py-1 text-xs transition-colors ${
+                  active
+                    ? "border-primary bg-primary-subtle font-medium text-primary"
+                    : "border-border-variant bg-surface text-subtext hover:border-primary"
+                }`}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
+        </div>
+        {canScrollLeft && (
+          <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center bg-gradient-to-r from-background via-background/90 to-transparent pr-4">
             <button
-              key={project.id}
               type="button"
-              onClick={() => setActiveTab(tabId)}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors ${
-                active
-                  ? "border-primary bg-primary-subtle font-medium text-primary"
-                  : "border-border-variant bg-surface text-subtext hover:border-primary"
-              }`}
+              aria-label="向左滑动分类"
+              onClick={() => scrollTabsBy(-240)}
+              className="pointer-events-auto inline-flex size-6 items-center justify-center rounded-full border border-border-variant bg-background text-subtext shadow-sm transition-colors hover:border-primary hover:text-primary"
             >
-              <TabIcon presetId={tabId} />
-              {project.name}
+              <ChevronLeft size={13} aria-hidden="true" />
             </button>
-          );
-        })}
-        {DISCIPLINE_RADAR_PRESETS.map((preset) => {
-          const active = activeTab === preset.id;
-          return (
+          </div>
+        )}
+        {canScrollRight && (
+          <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center bg-gradient-to-l from-background via-background/90 to-transparent pl-4">
             <button
-              key={preset.id}
               type="button"
-              onClick={() => setActiveTab(preset.id)}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors ${
-                active
-                  ? "border-primary bg-primary-subtle font-medium text-primary"
-                  : "border-border-variant bg-surface text-subtext hover:border-primary"
-              }`}
+              aria-label="向右滑动分类"
+              onClick={() => scrollTabsBy(240)}
+              className="pointer-events-auto inline-flex size-6 items-center justify-center rounded-full border border-border-variant bg-background text-subtext shadow-sm transition-colors hover:border-primary hover:text-primary"
             >
-              <TabIcon presetId={preset.id} />
-              {preset.label}
+              <ChevronRight size={13} aria-hidden="true" />
             </button>
-          );
-        })}
+          </div>
+        )}
       </div>
 
       {isLoading ? (
