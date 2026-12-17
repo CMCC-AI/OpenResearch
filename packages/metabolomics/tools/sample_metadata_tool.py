@@ -24,7 +24,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from analysis.preprocessing import QCConfig, _metadata
-from storage_paths import portable_path, resolve_input_path, resolve_output_path
+from storage_paths import portable_path, resolve_input_path, resolve_output_path, safe_replace
 
 
 METADATA_COLUMNS = ["sample_id", "biological_id", "subject_id", "group", "visit", "sample_type",
@@ -75,7 +75,7 @@ def _write_json(path: Path, value: dict[str, Any]) -> None:
     stage = path.with_name(f".{path.name}-{uuid4().hex}.tmp")
     try:
         stage.write_text(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
-        stage.replace(path)
+        safe_replace(stage, path)
     finally:
         stage.unlink(missing_ok=True)
 
@@ -589,14 +589,14 @@ def approve_sample_metadata(metadata_dir: str | Path, reviewer: str, evidence: s
         digest = hashlib.sha256(draft_bytes).hexdigest()
         if _hash(draft) != digest:
             raise ValueError("审核过程中草稿被修改，请重新审核。")
-        stage.replace(approved)
+        safe_replace(stage, approved)
         for mode in sorted(set(clean.ion_mode) - {""}):
             subset = clean.loc[clean.ion_mode.eq(mode)]
             mode_path = directory / f"sample_metadata_{mode}_approved.csv"
             mode_stage = directory / f".mode-{uuid4().hex}.csv"
             try:
                 subset.to_csv(mode_stage, index=False, encoding="utf-8-sig")
-                mode_stage.replace(mode_path)
+                safe_replace(mode_stage, mode_path)
             finally:
                 mode_stage.unlink(missing_ok=True)
             mode_files[mode_path.name] = _hash(mode_path)

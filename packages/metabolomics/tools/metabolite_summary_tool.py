@@ -20,7 +20,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from analysis.metabolite_summary import ModeInput, SummaryConfig, run_metabolite_summary
-from storage_paths import resolve_path, resolve_output_path
+from storage_paths import resolve_path, resolve_output_path, safe_replace, safe_unlink
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 OUTPUTS_ROOT = PROJECT_ROOT / "outputs"
@@ -171,9 +171,9 @@ def run_metabolite_summary_pipeline(
             json.dumps(result.report, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
         # 显式覆盖时先撤下旧完成标记，避免中途 I/O 失败后旧报告掩盖部分更新。
         if artifacts["summary_report"].exists():
-            artifacts["summary_report"].unlink()
+            safe_unlink(artifacts["summary_report"], missing_ok=True)
         for name, target in artifacts.items():
-            os.replace(stage / FILENAMES[name], target)
+            safe_replace(stage / FILENAMES[name], target)
     finally:
         # 只清理本次拥有的已知文件，不递归删除未知内容。
         for filename in FILENAMES.values():

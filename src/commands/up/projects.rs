@@ -28,6 +28,10 @@ pub(super) fn project_json_with_artifacts_dir(
             "githubUrl".into(),
             p.github_url().map(Value::String).unwrap_or(Value::Null),
         );
+        map.insert(
+            "hasMetabolomicsWorkspace".into(),
+            Value::Bool(local::metabolomics::project_has_metabolomics_workspace(p)),
+        );
     }
     v
 }

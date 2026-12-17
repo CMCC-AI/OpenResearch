@@ -61,6 +61,7 @@ impl OpenCode {
     /// OpenCode that is missing or does not run.
     async fn detect_at(&self, snapshot: bool) -> Option<HarnessInfo> {
         let mut info = HarnessInfo::new(self.id(), self.name());
+        info.bundled = crate::local::opencode::bundled_runtime_expected();
         let mut config = Value::Null;
         if let Ok(discovered) = find_opencode() {
             if snapshot {
@@ -127,12 +128,34 @@ impl OpenCode {
             info.auth_method = Some("gateway");
         }
         if info.install_broken {
-            info.agent_note = Some(info.broken_note(OPENCODE_REINSTALL));
+            if info.bundled {
+                info.agent_note = Some(
+                    "内置本地 AI 引擎启动异常，请重新运行客户端安装包修复后点击「重新检测」。"
+                        .to_string(),
+                );
+            } else {
+                info.agent_note = Some(info.broken_note(OPENCODE_REINSTALL));
+            }
         } else if !info.installed {
-            info.agent_note = Some(
-                "Install OpenCode, then configure a local model or sign in with `opencode auth login`."
-                    .to_string(),
-            );
+            if info.bundled {
+                info.agent_note = Some(
+                    "内置本地 AI 引擎组件缺失（可能被安全软件拦截），请重新运行客户端安装包修复后点击「重新检测」。"
+                        .to_string(),
+                );
+            } else if crate::local::platform_gateway::has_gateway_models() {
+                let model_count = crate::local::platform_gateway::status()
+                    .ok()
+                    .map(|s| s.model_count)
+                    .unwrap_or(0);
+                info.agent_note = Some(format!(
+                    "已连接云端模型网关（{model_count} 个模型可用），但本地 AI 执行引擎尚未就绪。请点击「一键部署引擎」完成初始化后点「重新检测」。"
+                ));
+            } else {
+                info.agent_note = Some(
+                    "Install OpenCode, then configure a local model or sign in with `opencode auth login`."
+                        .to_string(),
+                );
+            }
         }
         if info.auth_state == HarnessAuthState::Unknown && !config.is_null() {
             info.auth_state = if info.authenticated {
@@ -297,8 +320,7 @@ impl Harness for OpenCode {
     }
 
     fn config_home(&self) -> Option<PathBuf> {
-        // OpenCode discovers skills under XDG config, staying XDG even on macOS.
-        Some(super::xdg_config_home().join("opencode"))
+        Some(crate::local::opencode::runtime_config_dir())
     }
 
     fn skill_target(&self) -> Option<PathBuf> {
@@ -321,28 +343,32 @@ impl Harness for OpenCode {
 }
 
 fn opencode_auth_path() -> Option<PathBuf> {
-    let base = crate::local::shell_env::var("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| dirs::home_dir().map(|h| h.join(".local").join("share")))?;
-    Some(base.join("opencode").join("auth.json"))
+    crate::local::opencode::runtime_data_dir().map(|dir| dir.join("auth.json"))
 }
 
 /// Merge the global, custom and inline layers just as the CLI does. JSONC or
 /// unparseable sources require the full pass to resolve them through OpenCode.
 fn snapshot_config() -> (Value, bool) {
     let connections = crate::local::local_models::read().unwrap_or_default();
-    let global = super::xdg_config_home().join("opencode");
+    let global = crate::local::opencode::runtime_config_dir();
     let mut paths = vec![global.join("opencode.json")];
-    if let Some(custom) = crate::local::shell_env::var("OPENCODE_CONFIG") {
-        paths.push(PathBuf::from(custom));
-    }
-    if let Some(custom) = crate::local::shell_env::var("OPENCODE_CONFIG_DIR") {
-        let file = PathBuf::from(custom).join("opencode.json");
-        if !paths.contains(&file) {
-            paths.push(file);
+    let bundled = crate::local::opencode::using_bundled_opencode();
+    if !bundled {
+        if let Some(custom) = crate::local::shell_env::var("OPENCODE_CONFIG") {
+            paths.push(PathBuf::from(custom));
+        }
+        if let Some(custom) = crate::local::shell_env::var("OPENCODE_CONFIG_DIR") {
+            let file = PathBuf::from(custom).join("opencode.json");
+            if !paths.contains(&file) {
+                paths.push(file);
+            }
         }
     }
-    let inline = crate::local::shell_env::var("OPENCODE_CONFIG_CONTENT");
+    let inline = if bundled {
+        None
+    } else {
+        crate::local::shell_env::var("OPENCODE_CONFIG_CONTENT")
+    };
     let (mut config, unresolved) = snapshot_layers(
         &paths,
         inline

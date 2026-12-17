@@ -17,7 +17,7 @@ if __package__ in {None, ""}:
 
 from analysis.kegg_mapping import MappingResult, fill_kegg_mapping, validate_reference
 from analysis.pathway import MAPPING_COLUMNS, mapping_template
-from storage_paths import resolve_input_path, resolve_output_path
+from storage_paths import resolve_input_path, resolve_output_path, safe_replace
 from tools.pathway_analysis_tool import PathwayArtifacts, _csv, _fingerprint, _load_summary, _new_directory
 from workflow_cancellation import WorkflowCancelled, raise_if_cancelled
 
@@ -141,8 +141,11 @@ def run_kegg_mapping(
                       artifacts={key: path.name for key, path in artifacts.items()})
         # The report is the last published file and records failure as failure.
         stage = report_path.with_suffix(".tmp")
-        stage.write_text(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
-        stage.replace(report_path)
+        try:
+            stage.write_text(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+            safe_replace(stage, report_path)
+        finally:
+            stage.unlink(missing_ok=True)
 
 
 def main() -> None:

@@ -12,6 +12,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import time
 from typing import Any
 
 import pandas as pd
@@ -357,6 +358,202 @@ def _stage_entry(
     }
 
 
+def _has_dual_track_area_matrices(run_dir: Path) -> bool:
+    """要求峰高之外的双口径峰面积矩阵均存在且非空，才可认定 MS-DIAL 批次完成。"""
+    modern_zero = run_dir / "peak_area_matrix.csv"
+    modern_base = run_dir / "peak_area_above_baseline_matrix.csv"
+    if (
+        modern_zero.is_file()
+        and modern_zero.stat().st_size > 0
+        and modern_base.is_file()
+        and modern_base.stat().st_size > 0
+    ):
+        return True
+    legacy_zero = run_dir / "peak_area_zero.csv"
+    legacy_base = run_dir / "peak_area_baseline.csv"
+    return (
+        legacy_zero.is_file()
+        and legacy_zero.stat().st_size > 0
+        and legacy_base.is_file()
+        and legacy_base.stat().st_size > 0
+    )
+
+
+def _pid_check_available() -> bool:
+    try:
+        import psutil  # type: ignore  # noqa: F401
+
+        return True
+    except Exception:
+        return os.name != "nt"
+
+
+def _pid_is_alive(pid: Any) -> bool:
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    try:
+        import psutil  # type: ignore
+
+        return bool(psutil.pid_exists(pid))
+    except Exception:
+        pass
+    if os.name == "nt":
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def _inspect_msdial_stage(msdial_root: Path) -> dict[str, Any]:
+    if not msdial_root.is_dir():
+        return {
+            "id": "msdial",
+            "title": "2. 峰处理与注释",
+            "status": "pending",
+            "detail": None,
+            "stale": False,
+            "runs": [],
+            "requiresReview": False,
+            "reviewed": False,
+            "outputDir": None,
+            "hint": "按正/负离子模式分别执行 MS-DIAL",
+        }
+    manifests = sorted(
+        msdial_root.rglob("processing_manifest.json"),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    if not manifests:
+        return {
+            "id": "msdial",
+            "title": "2. 峰处理与注释",
+            "status": "pending",
+            "detail": None,
+            "stale": False,
+            "runs": [],
+            "requiresReview": False,
+            "reviewed": False,
+            "outputDir": None,
+            "hint": "按正/负离子模式分别执行 MS-DIAL",
+        }
+
+    runs: list[dict[str, Any]] = []
+    now_ts = time.time()
+    for manifest in manifests:
+        run_dir = manifest.parent
+        run_id = run_dir.name
+        try:
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+        except Exception:
+            runs.append(
+                {
+                    "runId": run_id,
+                    "polarity": None,
+                    "status": "failed",
+                    "phase": "failed",
+                    "message": "processing_manifest.json 解析失败",
+                    "stale": False,
+                }
+            )
+            continue
+
+        raw_status = str(data.get("status") or "").strip().lower()
+        tp = data.get("tool_progress") if isinstance(data.get("tool_progress"), dict) else {}
+        phase = str(tp.get("phase") or data.get("phase") or raw_status or "unknown")
+        stage_label = str(tp.get("stage") or "").strip()
+        msg = str(tp.get("message") or data.get("message") or "").strip()
+        polarity = data.get("polarity")
+        pid = data.get("pid")
+        runner_pid = data.get("runner_pid")
+        try:
+            mtime_age = max(0.0, now_ts - manifest.stat().st_mtime)
+        except OSError:
+            mtime_age = 9999.0
+
+        stale = False
+        if raw_status == "success":
+            if _has_dual_track_area_matrices(run_dir):
+                eff_status = "completed"
+            else:
+                eff_status = "failed"
+                msg = msg or "processing_manifest 标记成功但缺少双口径峰面积矩阵文件"
+        elif raw_status == "running":
+            if isinstance(runner_pid, int) and runner_pid > 0 and _pid_check_available():
+                if _pid_is_alive(runner_pid):
+                    eff_status = "running"
+                else:
+                    eff_status = "interrupted"
+                    stale = True
+                    msg = msg or "MS-DIAL 运行进程已意外退出"
+            elif mtime_age <= 300.0 or _pid_is_alive(pid):
+                eff_status = "running"
+            else:
+                eff_status = "interrupted"
+                stale = True
+                msg = msg or "运行记录长时间未更新且子进程已退出"
+        else:
+            eff_status = "failed"
+
+        display_msg = msg or stage_label or phase
+        if stage_label and msg and stage_label not in msg and msg != stage_label:
+            display_msg = f"{stage_label}：{msg}"
+        runs.append(
+            {
+                "runId": str(data.get("run_id") or run_id),
+                "polarity": polarity,
+                "status": eff_status,
+                "phase": phase,
+                "message": display_msg,
+                "stale": stale,
+            }
+        )
+
+    running_runs = [r for r in runs if r["status"] == "running"]
+    completed_runs = [r for r in runs if r["status"] == "completed"]
+    latest_by_key: dict[str, dict[str, Any]] = {}
+    for r in runs:
+        key = str(r.get("polarity") or r["runId"])
+        if key not in latest_by_key:
+            latest_by_key[key] = r
+    latest_values = list(latest_by_key.values())
+    failed_latest = [r for r in latest_values if r["status"] in {"failed", "interrupted"}]
+
+    stage_stale = False
+    if running_runs:
+        active = running_runs[0]
+        stage_status = "running"
+        detail = f"{active['runId']}：{active['message']}"
+        if completed_runs:
+            detail += f"（已完成 {len(completed_runs)} 批）"
+    elif failed_latest:
+        fail = failed_latest[0]
+        stage_status = "failed"
+        stage_stale = bool(fail.get("stale"))
+        detail = f"{fail['runId']}：{fail['message']}"
+    elif completed_runs:
+        stage_status = "completed"
+        labels = [r["runId"] for r in completed_runs]
+        detail = f"已完成 {len(completed_runs)} 批（{', '.join(labels[:3])}）"
+    else:
+        stage_status = "pending"
+        detail = None
+
+    return {
+        "id": "msdial",
+        "title": "2. 峰处理与注释",
+        "status": stage_status,
+        "detail": detail,
+        "stale": stage_stale,
+        "runs": runs[:10],
+        "requiresReview": False,
+        "reviewed": False,
+        "outputDir": portable_path(msdial_root),
+        "hint": "按正/负离子模式分别执行 MS-DIAL",
+    }
+
+
 def workspace_status() -> dict[str, Any]:
     """汇总当前项目 outputs/ 下的 8 阶段真实产物与科研审核表状态。"""
     out = get_output_root()
@@ -367,18 +564,10 @@ def workspace_status() -> dict[str, Any]:
     identity_reviews = [r for r in pending_reviews if r["kind"] == "identity"]
     identity_reviewed = bool(identity_reviews) and all(r["alreadyApproved"] for r in identity_reviews)
 
-    msdial_has_runs = (out / "msdial").is_dir() and any((out / "msdial").rglob("processing_manifest.json"))
+    msdial_stage = _inspect_msdial_stage(out / "msdial")
     stages = [
         _stage_entry("msconvert", "1. 格式转码", out / "msconvert"),
-        {
-            "id": "msdial",
-            "title": "2. 峰处理与注释",
-            "status": "completed" if msdial_has_runs else "pending",
-            "requiresReview": False,
-            "reviewed": False,
-            "outputDir": portable_path(out / "msdial") if msdial_has_runs else None,
-            "hint": "按正/负离子模式分别执行 MS-DIAL",
-        },
+        msdial_stage,
         _stage_entry(
             "metadata",
             "3. 样本分组审核",

@@ -179,6 +179,7 @@ export interface Harness {
   id: HarnessId;
   name: string;
   installed: boolean;
+  bundled?: boolean;
   installBroken: boolean;
   binPath?: string;
   version?: string;

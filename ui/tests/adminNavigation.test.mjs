@@ -117,3 +117,9 @@ test("ProductSidebar and ProductSidebarResizer keep fixed fallback width and sha
     else delete globalThis.localStorage;
   }
 });
+
+test("ProductSidebar renders metabolomics workbench link and marks only it active on /apps/metabolomics", () => {
+  const html = researchSidebar({ id: "researcher" }, true, "meta-1", "/mobilesci/apps/metabolomics");
+  assert.match(html, /href="\/apps\/metabolomics\?project=meta-1" title="代谢组学工作台" aria-label="代谢组学工作台" aria-current="page"/);
+  assert.doesNotMatch(html, /aria-label="学科广场" aria-current="page"/);
+});

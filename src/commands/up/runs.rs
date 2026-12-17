@@ -219,6 +219,27 @@ pub(crate) async fn chat_request_via_up(
     decode_local_response(response, "submit the chat request").await
 }
 
+pub(crate) async fn metabolomics_request_via_up(
+    port: u16,
+    method: reqwest::Method,
+    path: &str,
+    body: Option<&Value>,
+) -> Result<Value> {
+    let origin = format!("http://127.0.0.1:{port}");
+    let mut req = authenticate_up_request(
+        local_client()?
+            .request(method, format!("{origin}{path}"))
+            .header(reqwest::header::ORIGIN, &origin),
+    );
+    if let Some(payload) = body {
+        req = req.json(payload);
+    }
+    let response = req.send().await.map_err(|error| {
+        anyhow!("无法连接运行中的 OpenResearch 本地服务（端口 {port}）：{error}")
+    })?;
+    decode_local_response(response, "execute metabolomics job request").await
+}
+
 #[derive(Debug, Deserialize)]
 pub(crate) struct HarnessInstall {
     pub name: String,

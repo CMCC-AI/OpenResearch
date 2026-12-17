@@ -93,47 +93,86 @@ fn path_key(dir: &std::path::Path) -> String {
 
 /// The machine then user `Path`, as a new process would compose them, expanded.
 #[cfg(windows)]
-fn registry_path() -> Vec<PathBuf> {
+fn read_registry_env_value(
+    root: windows_sys::Win32::System::Registry::HKEY,
+    key: &str,
+    name: &str,
+) -> Option<OsString> {
     use std::os::windows::ffi::OsStringExt;
     use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS};
-    use windows_sys::Win32::System::Registry::{
-        RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ,
-    };
+    use windows_sys::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_SZ};
 
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain(Some(0)).collect()
     }
-    fn read(root: HKEY, key: &str) -> Option<OsString> {
-        let (key, value) = (wide(key), wide("Path"));
-        let mut buffer = vec![0u16; 4096];
-        // Expansion can outgrow the size a first call reports, so retry on ERROR_MORE_DATA.
-        for _ in 0..3 {
-            let mut bytes = u32::try_from(buffer.len() * 2).ok()?;
-            // SAFETY: both names are NUL-terminated and `bytes` is the buffer's size.
-            let status = unsafe {
-                RegGetValueW(
-                    root,
-                    key.as_ptr(),
-                    value.as_ptr(),
-                    // Expanding (no RRF_NOEXPAND) returns REG_EXPAND_SZ as REG_SZ;
-                    // naming RRF_RT_REG_EXPAND_SZ here fails with ERROR_INVALID_PARAMETER.
-                    RRF_RT_REG_SZ,
-                    std::ptr::null_mut(),
-                    buffer.as_mut_ptr().cast(),
-                    &mut bytes,
-                )
-            };
-            match status {
-                ERROR_SUCCESS => {
-                    buffer.truncate(bytes as usize / 2);
-                    return Some(OsString::from_wide(until_nul(&buffer)));
-                }
-                ERROR_MORE_DATA => buffer.resize((bytes as usize).div_ceil(2) + 1, 0),
-                _ => return None,
+    let (key, value) = (wide(key), wide(name));
+    let mut buffer = vec![0u16; 4096];
+    // Expansion can outgrow the size a first call reports, so retry on ERROR_MORE_DATA.
+    for _ in 0..3 {
+        let mut bytes = u32::try_from(buffer.len() * 2).ok()?;
+        // SAFETY: both names are NUL-terminated and `bytes` is the buffer's size.
+        let status = unsafe {
+            RegGetValueW(
+                root,
+                key.as_ptr(),
+                value.as_ptr(),
+                // Expanding (no RRF_NOEXPAND) returns REG_EXPAND_SZ as REG_SZ;
+                // naming RRF_RT_REG_EXPAND_SZ here fails with ERROR_INVALID_PARAMETER.
+                RRF_RT_REG_SZ,
+                std::ptr::null_mut(),
+                buffer.as_mut_ptr().cast(),
+                &mut bytes,
+            )
+        };
+        match status {
+            ERROR_SUCCESS => {
+                buffer.truncate(bytes as usize / 2);
+                return Some(OsString::from_wide(until_nul(&buffer)));
             }
+            ERROR_MORE_DATA => buffer.resize((bytes as usize).div_ceil(2) + 1, 0),
+            _ => return None,
         }
-        None
     }
+    None
+}
+
+/// Read a non-PATH environment variable from the Windows registry (user-level first,
+/// then machine-level), so freshly configured variables like `METABOLOMICS_DATABASE_DIR`
+/// are discovered by GUI/installed launches without requiring a full re-login.
+#[cfg(windows)]
+pub fn registry_env_var(name: &str) -> Option<String> {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+
+    [
+        (HKEY_CURRENT_USER, "Environment"),
+        (
+            HKEY_LOCAL_MACHINE,
+            r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(root, key)| read_registry_env_value(root, key, name))
+    .map(|val| val.to_string_lossy().trim().to_string())
+    .find(|val| !val.is_empty())
+}
+
+#[cfg(not(windows))]
+pub fn registry_env_var(_name: &str) -> Option<String> {
+    None
+}
+
+/// Like `var(name)` converted to a trimmed non-empty string, falling back to the
+/// Windows registry user/machine Environment keys when unset in the process env.
+pub fn env_or_registry_var(name: &str) -> Option<String> {
+    var(name)
+        .map(|val| val.to_string_lossy().trim().to_string())
+        .filter(|val| !val.is_empty())
+        .or_else(|| registry_env_var(name))
+}
+
+#[cfg(windows)]
+fn registry_path() -> Vec<PathBuf> {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 
     [
         (
@@ -143,7 +182,7 @@ fn registry_path() -> Vec<PathBuf> {
         (HKEY_CURRENT_USER, "Environment"),
     ]
     .into_iter()
-    .filter_map(|(root, key)| read(root, key))
+    .filter_map(|(root, key)| read_registry_env_value(root, key, "Path"))
     .flat_map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
     .collect()
 }
@@ -507,5 +546,19 @@ mod tests {
     fn rejects_a_fence_wrapping_the_template_instead_of_its_output() {
         let stdout = format!(r#"+ /bin/sh -c printf "{M}%s\0{M}" "$PATH""#);
         assert!(parse_probe(&stdout, M).is_none());
+    }
+
+    #[test]
+    fn env_or_registry_var_trims_and_ignores_blank_values() {
+        let key = "ORX_TEST_ENV_OR_REG_VAR";
+        std::env::set_var(key, "  D:\\Database\\metabolomics  ");
+        assert_eq!(
+            env_or_registry_var(key).as_deref(),
+            Some("D:\\Database\\metabolomics")
+        );
+        std::env::set_var(key, "   ");
+        assert_eq!(env_or_registry_var(key), None);
+        std::env::remove_var(key);
+        assert_eq!(env_or_registry_var(key), None);
     }
 }

@@ -14,6 +14,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO, Sequence
+from uuid import uuid4
 
 import pandas as pd
 import psutil
@@ -21,7 +22,7 @@ from dotenv import load_dotenv
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from storage_paths import resolve_path, resolve_output_path
+from storage_paths import resolve_path, resolve_output_path, safe_replace
 from tools.mzml_polarity import audit_mzml_files, require_mzml_polarity
 from workflow_progress import ToolProgress, publish_tool_progress
 from workflow_cancellation import WorkflowCancelled, raise_if_cancelled, wait_for_process
@@ -324,12 +325,18 @@ def _prepare_input_directory(
     return staging_dir, None
 
 
+def _is_manifest_lock_error(exc: OSError) -> bool:
+    return isinstance(exc, PermissionError) or getattr(exc, "winerror", None) in {5, 32}
+
+
 def _write_manifest(
     run_dir: Path,
     result: MsdialRunResult,
     files: Sequence[Path],
     command: Sequence[str],
     diagnostics: dict[str, object] | None = None,
+    *,
+    retries: int = 8,
 ) -> None:
     """Write machine-readable run records for later agent provenance."""
     record = asdict(result) | {
@@ -338,19 +345,28 @@ def _write_manifest(
         "updated_at": datetime.now().astimezone().isoformat(),
         **(diagnostics or {}),
     }
-    stage = run_dir / ".processing_manifest.tmp"
-    stage.write_text(
-        json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    stage.replace(run_dir / "processing_manifest.json")
-    pd.DataFrame([asdict(result)]).to_csv(
-        run_dir / "processing_manifest.csv", index=False, encoding="utf-8-sig"
-    )
+    stage = run_dir / f".processing_manifest-{uuid4().hex}.tmp"
+    try:
+        stage.write_text(
+            json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        safe_replace(stage, run_dir / "processing_manifest.json", retries=retries)
+    finally:
+        stage.unlink(missing_ok=True)
+    csv_stage = run_dir / f".processing_manifest-csv-{uuid4().hex}.tmp"
+    try:
+        pd.DataFrame([asdict(result)]).to_csv(
+            csv_stage, index=False, encoding="utf-8-sig"
+        )
+        safe_replace(csv_stage, run_dir / "processing_manifest.csv", retries=retries)
+    finally:
+        csv_stage.unlink(missing_ok=True)
 
 
 def _log_line(log_handle: BinaryIO, text: str) -> None:
-    """向二进制运行日志追加一行 UTF-8 文本并立即刷新。"""
-    log_handle.write(f"{text}\n".encode("utf-8"))
+    """向二进制运行日志追加一行 UTF-8 文本并立即刷新（Windows 使用 CRLF 换行）。"""
+    clean = text.rstrip("\r\n")
+    log_handle.write(f"{clean}{os.linesep}".encode("utf-8"))
     log_handle.flush()
 
 
@@ -462,11 +478,12 @@ def run_msdial(
     cleanup_stage_dir: Path | None = None
     diagnostics: dict[str, object] = {"phase": "preflight", "polarity": selected_polarity,
         "timeout_seconds": timeout, "stall_timeout_seconds": stall_timeout,
+        "runner_pid": os.getpid(),
         "pid": None, "monitor_available": None, "last_activity_elapsed_seconds": None}
     result = MsdialRunResult(selected_run_id, "running", len(mzml_files), str(run_dir),
                              str(runtime_method), 0, None, "正在校验 mzML 输入。")
 
-    def save() -> None:
+    def save(*, best_effort: bool = True) -> None:
         nonlocal observed_activity, activity_sources, activity_status
         result.elapsed_seconds = round(time.monotonic() - started_at, 3)
         if log_progress.read():
@@ -489,7 +506,26 @@ def run_msdial(
             sample_interval_seconds=progress_interval_seconds, failure_reason=result.failure_reason, message=result.message,
         )
         diagnostics["tool_progress"] = asdict(telemetry)
-        _write_manifest(run_dir, result, mzml_files, command, diagnostics)
+        try:
+            _write_manifest(
+                run_dir,
+                result,
+                mzml_files,
+                command,
+                diagnostics,
+                retries=8 if best_effort else 20,
+            )
+        except OSError as exc:
+            if best_effort and _is_manifest_lock_error(exc):
+                warn_msg = f"[MS-DIAL] 警告：状态清单写入遇文件占用（{exc}），已跳过本次心跳落盘并继续等待子进程。"
+                print(warn_msg, flush=True)
+                try:
+                    with runner_log.open("ab") as supervisor:
+                        _log_line(supervisor, warn_msg)
+                except OSError:
+                    pass
+            else:
+                raise
         publish_tool_progress(telemetry)
 
     try:
@@ -529,7 +565,9 @@ def run_msdial(
             previous_files = _file_activity(log_path, (input_dir, native_dir))
             last_activity = time.monotonic()
             diagnostics["monitor_available"] = previous_process is not None
-            print(f"[MS-DIAL] 已启动，共 {len(mzml_files)} 个 {selected_polarity} mzML；运行日志：{log_path}", flush=True)
+            start_msg = f"[MS-DIAL] 已启动，共 {len(mzml_files)} 个 {selected_polarity} mzML；运行日志：{log_path}"
+            print(start_msg, flush=True)
+            _log_line(supervisor, start_msg)
             save()
             while True:
                 raise_if_cancelled()
@@ -592,6 +630,11 @@ def run_msdial(
                 result.message = text
                 save()
                 print(f"[MS-DIAL area] {text}", flush=True)
+                try:
+                    with runner_log.open("ab") as supervisor:
+                        _log_line(supervisor, f"[MS-DIAL area] {text}")
+                except OSError:
+                    pass
 
             export_peak_areas(run_dir, progress=export_progress)
             raise_if_cancelled()
@@ -623,7 +666,7 @@ def run_msdial(
         with runner_log.open("ab") as supervisor:
             label = "cancelled by user" if result.status == "cancelled" else result.status
             _log_line(supervisor, f"STATUS: {label}; REASON: {result.failure_reason}; {result.message}")
-        save()
+        save(best_effort=False)
         _cleanup_stage_dir(cleanup_stage_dir)
     return result
 

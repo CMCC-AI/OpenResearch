@@ -13,7 +13,7 @@ import pandas as pd
 
 from analysis.evidence_binding import IDENTITY_COLUMNS
 from analysis.pathway import MAPPING_COLUMNS, boolean_column
-from storage_paths import get_output_root, portable_path, resolve_output_path
+from storage_paths import get_output_root, portable_path, resolve_output_path, safe_replace
 from tools.sample_metadata_tool import (
     ASSIGNABLE,
     METADATA_COLUMNS,
@@ -241,8 +241,11 @@ def finish_event(event: dict[str, Any], path: Path, status: str = "committed") -
     event.update(after_sha256=digest(path), status=status)
     journal = Path(event["journal_path"])
     stage = journal.with_suffix(".tmp")
-    stage.write_text(json.dumps(event, ensure_ascii=False, indent=2), encoding="utf-8")
-    stage.replace(journal)
+    try:
+        stage.write_text(json.dumps(event, ensure_ascii=False, indent=2), encoding="utf-8")
+        safe_replace(stage, journal)
+    finally:
+        stage.unlink(missing_ok=True)
 
 
 def publish(path: Path, table: pd.DataFrame, expected: str) -> None:
@@ -250,7 +253,7 @@ def publish(path: Path, table: pd.DataFrame, expected: str) -> None:
     try:
         table.to_csv(stage, index=False, encoding="utf-8-sig")
         check_version(path, expected)
-        stage.replace(path)
+        safe_replace(stage, path)
     finally:
         stage.unlink(missing_ok=True)
 

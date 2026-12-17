@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -147,3 +148,53 @@ def portable_path(value: str | Path) -> str:
         if not path.is_relative_to(default_outputs) or get_output_root() == default_outputs:
             return path.relative_to(base_root).as_posix()
     return path.as_posix()
+
+
+_WINDOWS_LOCK_ERRORS = {5, 32}
+
+
+def _is_retryable_lock_error(exc: OSError) -> bool:
+    return isinstance(exc, PermissionError) or getattr(exc, "winerror", None) in _WINDOWS_LOCK_ERRORS
+
+
+def safe_replace(
+    src: str | Path,
+    dst: str | Path,
+    *,
+    retries: int = 8,
+    base_delay: float = 0.025,
+    max_delay: float = 0.1,
+) -> None:
+    """跨平台原子替换：对 Windows 文件只读/杀软扫描导致的短暂锁冲突做短退避重试。"""
+    src_path = Path(src)
+    dst_path = Path(dst)
+    attempts = max(1, int(retries))
+    for attempt in range(attempts):
+        try:
+            os.replace(src_path, dst_path)
+            return
+        except OSError as exc:
+            if not _is_retryable_lock_error(exc) or attempt + 1 >= attempts:
+                raise
+            time.sleep(min(max_delay, base_delay * (1.5 ** attempt)))
+
+
+def safe_unlink(
+    path: str | Path,
+    *,
+    missing_ok: bool = True,
+    retries: int = 8,
+    base_delay: float = 0.025,
+    max_delay: float = 0.1,
+) -> None:
+    """跨平台安全删除：对 Windows 短暂文件占用做短退避重试。"""
+    target = Path(path)
+    attempts = max(1, int(retries))
+    for attempt in range(attempts):
+        try:
+            target.unlink(missing_ok=missing_ok)
+            return
+        except OSError as exc:
+            if not _is_retryable_lock_error(exc) or attempt + 1 >= attempts:
+                raise
+            time.sleep(min(max_delay, base_delay * (1.5 ** attempt)))

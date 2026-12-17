@@ -528,12 +528,22 @@ fn poll_progress_snapshot(
                         let mut stage = tp
                             .and_then(|v| v.get("stage"))
                             .and_then(Value::as_str)
-                            .map(str::to_string)
-                            .or_else(|| {
-                                val.get("message")
-                                    .and_then(Value::as_str)
-                                    .map(str::to_string)
+                            .map(str::to_string);
+                        let msg = tp
+                            .and_then(|v| v.get("message"))
+                            .and_then(Value::as_str)
+                            .or_else(|| val.get("message").and_then(Value::as_str))
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string);
+                        if let Some(m) = msg {
+                            stage = Some(match stage {
+                                Some(s) if !s.is_empty() && s != m && !m.contains(&s) => {
+                                    format!("{s}：{m}")
+                                }
+                                _ => m,
                             });
+                        }
                         if matches!(phase.as_deref(), None | Some("starting" | "running")) {
                             let msdial_log = manifest_path.parent().map(|p| p.join("msdial.log"));
                             if let Some(Ok(bytes)) = msdial_log.map(std::fs::read) {
@@ -702,6 +712,36 @@ Reading data...\n";
         assert!(!stage.exists());
         assert!(!root.join(".mobilesci-stage").exists());
         assert!(keep.join("S01.mzML").is_file());
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn poll_progress_snapshot_preserves_exporting_feature_counts() {
+        let root = std::env::temp_dir().join(format!("orx-poll-test-{}", uuid::Uuid::new_v4()));
+        let run_dir = root.join("msdial/msdial_neg");
+        std::fs::create_dir_all(&run_dir).unwrap();
+        let manifest_path = run_dir.join("processing_manifest.json");
+        let log_path = root.join("job.log");
+        let started_ms = now_ms() - 5_000;
+        let payload = json!({
+            "status": "running",
+            "message": "已校验并读取 70000/121686 个对齐特征。",
+            "tool_progress": {
+                "phase": "exporting",
+                "stage": "导出并核验标准结果",
+                "message": "已校验并读取 70000/121686 个对齐特征。"
+            }
+        });
+        std::fs::write(&manifest_path, serde_json::to_vec(&payload).unwrap()).unwrap();
+
+        let (phase, _current, message) =
+            poll_progress_snapshot("run_msdial_annotation", &root, &log_path, started_ms)
+                .expect("snapshot");
+        assert_eq!(phase.as_deref(), Some("exporting"));
+        let text = message.expect("message");
+        assert!(text.contains("70000/121686"), "got: {text}");
+        assert!(text.contains("导出并核验标准结果"), "got: {text}");
 
         let _ = std::fs::remove_dir_all(root);
     }

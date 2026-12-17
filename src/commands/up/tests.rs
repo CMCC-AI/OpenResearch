@@ -163,7 +163,35 @@ fn new_chat_falls_back_only_when_no_preference_exists() {
         permission_mode: None,
         reasoning_level: None,
     });
-    assert!(new_chat_settings("project".into(), preferences, &catalog).is_err());
+    assert!(new_chat_settings("project".into(), preferences.clone(), &catalog).is_err());
+
+    preferences.preferred_agent = None;
+    let bundled_missing = json!({
+        "harnesses": [{
+            "id": "opencode",
+            "bundled": true,
+            "installed": false,
+            "agentReady": false,
+            "authMethod": "gateway"
+        }]
+    });
+    let bundled_err = new_chat_settings("project".into(), preferences.clone(), &bundled_missing)
+        .err()
+        .expect("bundled missing opencode should fail");
+    assert!(bundled_err.to_string().contains("内置本地 AI 引擎"));
+
+    let gateway_no_opencode = json!({
+        "harnesses": [{
+            "id": "opencode",
+            "installed": false,
+            "agentReady": false,
+            "authMethod": "gateway"
+        }]
+    });
+    let err = new_chat_settings("project".into(), preferences, &gateway_no_opencode)
+        .err()
+        .expect("gateway without opencode should fail");
+    assert!(err.to_string().contains("一键部署引擎"));
 }
 
 #[tokio::test]

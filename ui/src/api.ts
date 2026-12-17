@@ -71,6 +71,7 @@ export interface Project {
   repoPath: string;
   path: string;
   isQuickChat?: boolean;
+  hasMetabolomicsWorkspace?: boolean;
   githubEnabled: boolean;
   githubUrl?: string | null;
   /** Absolute path of the project's artifacts directory, non-canonical to

@@ -1706,7 +1706,19 @@ pub(super) async fn detect(
                 HarnessAuthState::NeedsLogin
             };
             if !info.agent_ready {
-                if info.authenticated {
+                if info.bundled {
+                    if info.authenticated {
+                        info.agent_note = Some(
+                            "本地 AI 引擎暂未发现可用模型，请检查账号或模型设置后点击「重新检测」。"
+                                .into(),
+                        );
+                    } else {
+                        info.agent_note = Some(
+                            "尚未连接可用模型，请先登录平台账号以启用云端模型，或在设置中添加本地模型。"
+                                .into(),
+                        );
+                    }
+                } else if info.authenticated {
                     info.agent_note = Some("OpenCode V2 listed no enabled models. Check its model configuration and re-check OpenCode.".into());
                 } else {
                     info.agent_note = Some(format!(

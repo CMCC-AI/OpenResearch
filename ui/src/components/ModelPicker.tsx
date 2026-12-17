@@ -1,7 +1,7 @@
 import { createPortal } from "react-dom";
 import { floatingMenuPlacement } from "../floatingMenu";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { getHarnessesQuery } from "../queries/settings";
+import { getHarnessesQuery, getHarnessSetupCommandsQuery, refreshHarness } from "../queries/settings";
 import { m } from "../paraglide/messages.js";
 import { ltr } from "../i18n";
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Lock, Plus, Sparkles, Zap } from "lucide-react";
@@ -27,9 +27,13 @@ import { renderNote } from "./agentNote";
 import { IconButton, MenuItem } from "./ui";
 import { cn } from "./ui/cn";
 
+import { HarnessSetupDialog } from "./HarnessSetupDialog";
 import { LocalModelSetup } from "./LocalModelSetup";
 import { ProviderLogo, groupModelsByProvider, resolveModelProvider } from "./ProviderLogo";
 import { localizeOptionChoices } from "../optionChoiceLabels";
+import { useRuntime } from "../RemoteRuntime";
+import { useOptionalAuthSession } from "../product/AuthSession";
+import { isCloudHostEnvironment } from "../product/CloudWorkspace";
 
 const EMPTY_CHOICES: OptionChoice[] = [];
 
@@ -148,8 +152,13 @@ export function ModelPicker({
   const permissionChoices = useMemo(() => localizeOptionChoices(rawPermissionChoices), [rawPermissionChoices]);
   const reasoningChoices = useMemo(() => localizeOptionChoices(rawReasoningChoices), [rawReasoningChoices]);
   const harnesses = useMemo(() => allHarnesses.filter((harness) => harness.id === "opencode"), [allHarnesses]);
+  const runtime = useRuntime();
+  const auth = useOptionalAuthSession();
+  const canInstallLocalHarness = !isCloudHostEnvironment(auth?.accountUrl, runtime.version) && runtime.kind === "local";
   const queryClient = useQueryClient();
   const [addingLocalModel, setAddingLocalModel] = useState(false);
+  const [setupOpen, setSetupOpen] = useState(false);
+  const [rechecking, setRechecking] = useState(false);
   const [menuPosition, setMenuPosition] = useState<ReturnType<typeof floatingMenuPlacement> | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const submenuHeaderRef = useRef<HTMLButtonElement>(null);
@@ -451,6 +460,33 @@ export function ModelPicker({
                       <div className="model-more [&_code]:font-mono [&_code]:text-xs [&_code]:bg-surface [&_code]:border [&_code]:border-border-variant [&_code]:rounded-xs [&_code]:py-px [&_code]:px-[5px] [&_code]:whitespace-nowrap pt-1 px-2 pb-2 text-sm text-muted model-unavailable leading-normal border-b border-b-border-variant">
                         {harness.catalogPending ? m.onboarding_checking() : harness.agentNote ? renderNote(harness.agentNote) : m.model_picker_not_available()}
                       </div>
+                      {!harness.catalogPending && (
+                        <div className="flex flex-wrap gap-1.5 px-2 pt-2">
+                          {canInstallLocalHarness && !harness.bundled && (!harness.installed || harness.installBroken) && (
+                            <MenuItem
+                              type="button"
+                              className="w-auto rounded-md bg-primary-subtle px-2.5 py-1 text-xs font-medium text-primary"
+                              onClick={() => {
+                                close();
+                                setSetupOpen(true);
+                              }}
+                            >
+                              {harness.installBroken ? "修复引擎" : "一键部署引擎"}
+                            </MenuItem>
+                          )}
+                          <MenuItem
+                            type="button"
+                            className="w-auto rounded-md border border-border-variant px-2.5 py-1 text-xs"
+                            disabled={rechecking}
+                            onClick={() => {
+                              setRechecking(true);
+                              void refreshHarness(harness.id).finally(() => setRechecking(false));
+                            }}
+                          >
+                            {rechecking ? "检测中…" : "重新检测"}
+                          </MenuItem>
+                        </div>
+                      )}
                     </div>
                   );
                 }
@@ -627,7 +663,23 @@ export function ModelPicker({
               if (harness && (!lockHarness || value?.harness === "opencode")) pick(harness, model);
             }} />
       )}
+      {setupOpen && canInstallLocalHarness && <ModelPickerOpenCodeSetupDialog harness={harnesses.find((h) => h.id === "opencode")} onClose={() => setSetupOpen(false)} />}
     </div>
+  );
+}
+
+function ModelPickerOpenCodeSetupDialog({ harness, onClose }: { harness?: Harness; onClose: () => void }) {
+  const { data: commands } = useQuery(getHarnessSetupCommandsQuery());
+  if (!harness || !commands?.opencode) return null;
+  return (
+    <HarnessSetupDialog
+      harness={{ ...harness, name: "本地 AI 引擎" }}
+      commands={commands.opencode}
+      onReady={() => {
+        void refreshHarness("opencode");
+      }}
+      onClose={onClose}
+    />
   );
 }
 
