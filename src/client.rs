@@ -6551,7 +6551,11 @@ mod tests {
             super::normalize_pub_date(Some("2025".into())),
             Some("2025".into())
         );
-        assert_eq!(super::normalize_pub_date(Some("2027-01-01".into())), None);
+        let (fy, fm, fd) = super::civil_from_days(super::today_epoch_days_utc() + 30);
+        assert_eq!(
+            super::normalize_pub_date(Some(format!("{fy:04}-{fm:02}-{fd:02}"))),
+            None
+        );
         let xml = r#"<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>http://arxiv.org/abs/2611.40368v1</id><author><name>Alice Zhang</name></author><author><name>Bob &amp; Carol</name></author></entry></feed>"#;
         let map = super::parse_arxiv_atom_authors(xml);
         assert_eq!(
@@ -7194,12 +7198,13 @@ mod tests {
         .unwrap();
         assert!(!super::is_acceptable_crossref_work(&cr_dog, "harness"));
 
+        let (fy, fm, fd) = super::civil_from_days(super::today_epoch_days_utc() + 30);
         let cr_unrelated: super::CrossrefWork = serde_json::from_value(json!({
             "DOI": "10.1111/nicc.70813",
             "type": "journal-article",
             "title": ["From Moral Injury to Moral Repair"],
             "abstract": "A clinical nursing commentary with future date.",
-            "published": { "date-parts": [[2027, 1, 1]] }
+            "published": { "date-parts": [[fy, fm, fd]] }
         }))
         .unwrap();
         assert!(!super::is_acceptable_crossref_work(
