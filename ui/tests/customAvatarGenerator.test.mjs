@@ -4,8 +4,9 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
-const ROOT = new URL("../..", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const SCRIPT = join(ROOT, "scripts/generate-agent-avatar.mjs");
 const REAL_AVATARS = join(ROOT, "ui/public/research-experts");
 const REAL_POOL = join(ROOT, "ui/src/workflow/agentAvatar.ts");
