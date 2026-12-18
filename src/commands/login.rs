@@ -9,7 +9,7 @@ use crate::browser::open_browser;
 use crate::config::{default_api_url, save_credentials, Credentials};
 use crate::error::{anyhow, Result};
 
-const SUCCESS_HTML: &str = "<!doctype html><meta charset=\"utf-8\"><title>OpenResearch CLI</title>\n<body style=\"font-family:system-ui;display:grid;place-items:center;height:100vh;margin:0\">\n<div style=\"text-align:center\">\n<h1>You're logged in</h1><p>You can close this tab and return to your terminal.</p>\n</div></body>";
+const SUCCESS_HTML: &str = "<!doctype html><meta charset=\"utf-8\"><title>MobileSci CLI</title>\n<body style=\"font-family:system-ui;display:grid;place-items:center;height:100vh;margin:0\">\n<div style=\"text-align:center\">\n<h1>You're logged in</h1><p>You can close this tab and return to your terminal.</p>\n</div></body>";
 
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 

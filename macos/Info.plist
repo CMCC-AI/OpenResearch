@@ -3,13 +3,13 @@
 <plist version="1.0">
 <dict>
   <key>CFBundleName</key>
-  <string>OpenResearch</string>
+  <string>MobileSci</string>
   <key>CFBundleDisplayName</key>
-  <string>OpenResearch</string>
+  <string>MobileSci</string>
   <key>CFBundleIdentifier</key>
-  <string>org.alphaxiv.openresearch</string>
+  <string>ai.cmcc.mobilesci</string>
   <key>CFBundleExecutable</key>
-  <string>OpenResearch</string>
+  <string>MobileSci</string>
   <key>CFBundleIconFile</key>
   <string>AppIcon</string>
   <key>CFBundlePackageType</key>

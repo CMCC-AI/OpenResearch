@@ -1,8 +1,8 @@
-//! Desktop app mode — the GUI entry point for the downloadable OpenResearch app.
+//! Desktop app mode — the GUI entry point for the downloadable MobileSci app.
 //!
 //! On macOS the `.app` bundle's executable IS the `orx` binary; launched from
 //! Finder with no arguments, `main` routes here instead of parsing CLI args. On
-//! Windows the installed `OpenResearch.exe` launcher (windows/launcher) starts
+//! Windows the installed `MobileSci.exe` launcher (windows/launcher) starts
 //! the `orx.exe` beside it as `orx app`, in a hidden console its children share;
 //! on Linux the AppImage's AppRun (linux/AppRun) does the same. Either way app
 //! mode owns the main thread with the window's run loop, while the `orx up`
@@ -67,20 +67,20 @@ fn install_desktop_entry() {
     else {
         return;
     };
-    let icon = data.join("icons/hicolor/256x256/apps/openresearch.png");
+    let icon = data.join("icons/hicolor/256x256/apps/mobilesci.png");
     let (Some(appimage), Some(icon_path)) = (appimage.to_str(), icon.to_str()) else {
         return;
     };
     let entry = desktop_entry(appimage, icon_path);
     let installed = || -> std::io::Result<()> {
-        write_if_changed(&icon, include_bytes!("../../linux/OpenResearch.png"))?;
+        write_if_changed(&icon, include_bytes!("../../linux/MobileSci.png"))?;
         write_if_changed(
-            &data.join("applications/openresearch.desktop"),
+            &data.join("applications/mobilesci.desktop"),
             entry.as_bytes(),
         )
     };
     if let Err(err) = installed() {
-        eprintln!("openresearch app: could not add OpenResearch to your applications: {err}");
+        eprintln!("mobilesci app: could not add MobileSci to your applications: {err}");
     }
 }
 
@@ -95,7 +95,7 @@ fn write_if_changed(path: &std::path::Path, contents: &[u8]) -> std::io::Result<
     std::fs::write(path, contents)
 }
 
-/// linux/OpenResearch.desktop, launching the AppImage at `appimage` with the icon at `icon`.
+/// linux/MobileSci.desktop, launching the AppImage at `appimage` with the icon at `icon`.
 #[cfg_attr(not(all(desktop_app, target_os = "linux")), allow(dead_code))]
 fn desktop_entry(appimage: &str, icon: &str) -> String {
     // Every value is a desktop-entry string, which escapes backslashes; Exec's
@@ -109,7 +109,7 @@ fn desktop_entry(appimage: &str, icon: &str) -> String {
             c => arg.push(c),
         }
     }
-    include_str!("../../linux/OpenResearch.desktop")
+    include_str!("../../linux/MobileSci.desktop")
         .lines()
         .map(|line| match line.split_once('=') {
             Some(("Exec", _)) => {
@@ -230,7 +230,7 @@ pub async fn run() {
     // start. The durable outbox covers a quit before delivery.
     let _telemetry = crate::telemetry::TelemetrySession::start_app();
     if let Err(error) = crate::local::storage::prepare().await {
-        eprintln!("OpenResearch storage: {error}");
+        eprintln!("MobileSci storage: {error}");
         crate::show_error_dialog(&error.to_string());
         return;
     }
@@ -419,9 +419,9 @@ mod instance {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
 
-    // Also the installer's AppMutex (windows/OpenResearch.iss).
-    const MUTEX: &str = r"Local\OpenResearchApp";
-    const FOCUS_EVENT: &str = r"Local\OpenResearchAppFocus";
+    // Also the installer's AppMutex (windows/MobileSci.iss).
+    const MUTEX: &str = r"Local\MobileSciApp";
+    const FOCUS_EVENT: &str = r"Local\MobileSciAppFocus";
 
     /// Signalled by each later launch.
     pub(super) struct FocusRequests(HANDLE);
@@ -733,7 +733,7 @@ mod imp {
         // Before GTK starts: the window class the dock matches to the desktop
         // entry's StartupWMClass.
         #[cfg(target_os = "linux")]
-        gtk::glib::set_prgname(Some("OpenResearch"));
+        gtk::glib::set_prgname(Some("MobileSci"));
         let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
 
         // Dashboard server on background workers (we're inside main's runtime).
@@ -788,7 +788,7 @@ mod imp {
                 let _ = menu_proxy.send_event(UserEvent::Menu(event.id));
             }));
             let quit = MenuItem::new(
-                "Quit OpenResearch",
+                "Quit MobileSci",
                 true,
                 Some(Accelerator::new(Modifiers::META, Code::KeyQ)),
             );
@@ -807,7 +807,7 @@ mod imp {
         };
 
         let window = WindowBuilder::new()
-            .with_title("OpenResearch")
+            .with_title("MobileSci")
             .with_inner_size(LogicalSize::new(1280.0, 820.0))
             .with_min_inner_size(LogicalSize::new(720.0, 480.0))
             // Shown once the dashboard has loaded, so it rarely flashes blank.
@@ -1085,7 +1085,7 @@ mod imp {
     /// the window to an installed desktop entry.
     #[cfg(target_os = "linux")]
     fn linux_window_icon() -> Option<tao::window::Icon> {
-        let png = include_bytes!("../../linux/OpenResearch.png");
+        let png = include_bytes!("../../linux/MobileSci.png");
         let mut reader = png::Decoder::new(std::io::Cursor::new(png))
             .read_info()
             .ok()?;
@@ -1101,7 +1101,7 @@ mod imp {
     fn set_taskbar_identity() {
         use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
 
-        let id = super::wide("alphaXiv.OpenResearch");
+        let id = super::wide("MobileSci.Desktop");
         // SAFETY: the string is NUL-terminated and outlives the call.
         unsafe { SetCurrentProcessExplicitAppUserModelID(id.as_ptr()) };
     }
@@ -1154,13 +1154,13 @@ mod imp {
     #[cfg(target_os = "macos")]
     fn build_menu(quit: &MenuItem, reload: &MenuItem) -> muda::Result<Menu> {
         let about = AboutMetadata {
-            name: Some("OpenResearch".into()),
+            name: Some("MobileSci".into()),
             version: Some(env!("CARGO_PKG_VERSION").into()),
             ..Default::default()
         };
         Menu::with_items(&[
             &Submenu::with_items(
-                "OpenResearch",
+                "MobileSci",
                 true,
                 &[
                     &PredefinedMenuItem::about(None, Some(about)),
@@ -1393,25 +1393,24 @@ mod tests {
     fn the_desktop_entry_launches_the_appimage_wherever_it_is() {
         let entry = desktop_entry(
             r"/home/me/My Apps/Open$Re%1\x.AppImage",
-            "/home/me/.local/share/icons/hicolor/256x256/apps/openresearch.png",
+            "/home/me/.local/share/icons/hicolor/256x256/apps/mobilesci.png",
         );
         assert!(entry.contains("\nExec=\"/home/me/My Apps/Open\\\\$Re%%1\\\\\\\\x.AppImage\"\n"));
         assert!(entry.contains("\nTryExec=/home/me/My Apps/Open$Re%1\\\\x.AppImage\n"));
-        assert!(entry.contains(
-            "\nIcon=/home/me/.local/share/icons/hicolor/256x256/apps/openresearch.png\n"
-        ));
-        assert!(entry.contains("\nStartupWMClass=OpenResearch\n"));
+        assert!(entry
+            .contains("\nIcon=/home/me/.local/share/icons/hicolor/256x256/apps/mobilesci.png\n"));
+        assert!(entry.contains("\nStartupWMClass=MobileSci\n"));
         assert!(!entry.contains("orx app"));
     }
 
-    const EXE: &str = "/Applications/OpenResearch.app/Contents/MacOS/OpenResearch";
+    const EXE: &str = "/Applications/MobileSci.app/Contents/MacOS/MobileSci";
 
     #[test]
     fn finder_and_direct_runs_of_the_bundle_exe_are_app_launches() {
         assert!(is_bundle_exe_launch(Path::new(EXE), Some(OsStr::new(EXE))));
         assert!(is_bundle_exe_launch(
             Path::new(EXE),
-            Some(OsStr::new("./OpenResearch"))
+            Some(OsStr::new("./MobileSci"))
         ));
     }
 
@@ -1424,9 +1423,7 @@ mod tests {
         ));
         assert!(!is_bundle_exe_launch(
             Path::new(EXE),
-            Some(OsStr::new(
-                "/Applications/OpenResearch.app/Contents/MacOS/orx"
-            ))
+            Some(OsStr::new("/Applications/MobileSci.app/Contents/MacOS/orx"))
         ));
     }
 

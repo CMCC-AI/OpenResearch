@@ -1,4 +1,4 @@
-# Attaches the Windows desktop app installer (OpenResearch-Setup.exe) to a
+# Attaches the Windows desktop app installer (MobileSci-Setup.exe) to a
 # GitHub Release. It packages the release's own orx.exe with the launcher, so
 # the app runs exactly the published CLI build, and that orx.exe keeps itself
 # current through the CLI's self-update.
@@ -96,7 +96,7 @@ jobs:
           Expand-Archive -Path (Get-ChildItem release-archive/*.zip | Select-Object -First 1) -DestinationPath release-unpacked
           New-Item -ItemType Directory -Force app-staging | Out-Null
           Copy-Item (Get-ChildItem release-unpacked -Recurse -Filter orx.exe | Select-Object -First 1).FullName app-staging
-          Copy-Item windows/launcher/target/release/OpenResearch.exe app-staging
+          Copy-Item windows/launcher/target/release/MobileSci.exe app-staging
 
       - name: Verify the packaged production channel
         env:
@@ -120,7 +120,7 @@ jobs:
         uses: ./signing-workflow/.github/actions/windows-signing
         with:
           files: |
-            ${{ github.workspace }}\app-staging\OpenResearch.exe
+            ${{ github.workspace }}\app-staging\MobileSci.exe
             ${{ github.workspace }}\app-staging\orx.exe
             ${{ github.workspace }}\opencode-staging\bin\opencode.exe
           endpoint: ${{ vars.WINDOWS_SIGNING_ENDPOINT }}
@@ -147,20 +147,20 @@ jobs:
           if ($env:WINDOWS_DEFAULT_ACCOUNT_URL) {
             $isccArgs += "/DDefaultAccountUrl=$($env:WINDOWS_DEFAULT_ACCOUNT_URL)"
           }
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" @isccArgs windows\OpenResearch.iss
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" @isccArgs windows\MobileSci.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Sign the installer
         uses: ./signing-workflow/.github/actions/windows-signing
         with:
-          files: ${{ github.workspace }}\app-installer\OpenResearch-Setup.exe
+          files: ${{ github.workspace }}\app-installer\MobileSci-Setup.exe
           endpoint: ${{ vars.WINDOWS_SIGNING_ENDPOINT }}
           account: ${{ vars.WINDOWS_SIGNING_ACCOUNT }}
           profile: ${{ vars.WINDOWS_SIGNING_PROFILE }}
 
       - name: Upload the installer to the release
         run: |
-          gh release upload $env:TAG app-installer/OpenResearch-Setup.exe --repo $env:GITHUB_REPOSITORY --clobber
+          gh release upload $env:TAG app-installer/MobileSci-Setup.exe --repo $env:GITHUB_REPOSITORY --clobber
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
   refresh-downloads:

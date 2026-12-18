@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Package an `orx` built with `--features desktop` into OpenResearch-<arch>.AppImage,
+# Package an `orx` built with `--features desktop` into MobileSci-<arch>.AppImage,
 # bundling WebKitGTK so the app runs without it installed. Run on the oldest
 # glibc to support (CI uses Ubuntu 22.04) with libwebkit2gtk-4.1-dev and
 # patchelf installed.
@@ -76,8 +76,8 @@ echo "==> Deploying libraries with linuxdeploy"
 DEPLOY_GTK_VERSION=3 linuxdeploy \
   --appdir "$APPDIR" \
   --executable "$APPDIR/usr/bin/orx" \
-  --desktop-file "$ROOT/linux/OpenResearch.desktop" \
-  --icon-file "$ROOT/linux/OpenResearch.png" \
+  --desktop-file "$ROOT/linux/MobileSci.desktop" \
+  --icon-file "$ROOT/linux/MobileSci.png" \
   --custom-apprun "$ROOT/linux/AppRun" \
   --plugin gtk
 
@@ -94,5 +94,5 @@ patchelf --set-rpath '$ORIGIN/../../..' \
 find "$APPDIR/usr/lib" -name 'libwebkit*' -exec sed -i -e 's|/usr|././|g' '{}' +
 
 echo "==> Building the AppImage"
-ARCH="$ARCH" appimagetool --runtime-file "$WORK/runtime" "$APPDIR" "$OUT/OpenResearch-$ARCH.AppImage"
-echo "==> Done: $OUT/OpenResearch-$ARCH.AppImage"
+ARCH="$ARCH" appimagetool --runtime-file "$WORK/runtime" "$APPDIR" "$OUT/MobileSci-$ARCH.AppImage"
+echo "==> Done: $OUT/MobileSci-$ARCH.AppImage"

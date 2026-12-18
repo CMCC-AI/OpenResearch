@@ -132,9 +132,9 @@ pub fn resolve_python_executable(package_dir: &Path) -> String {
             candidates.push(home.join("venv-metabolomics/Scripts/python.exe"));
         }
         if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
-            candidates.push(
-                PathBuf::from(local_app).join("OpenResearch/venv-metabolomics/Scripts/python.exe"),
-            );
+            let local_app = PathBuf::from(local_app);
+            candidates.push(local_app.join("MobileSci/venv-metabolomics/Scripts/python.exe"));
+            candidates.push(local_app.join("OpenResearch/venv-metabolomics/Scripts/python.exe"));
         }
     }
     for candidate in candidates {

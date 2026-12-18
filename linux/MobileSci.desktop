@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=MobileSci
+Comment=MobileSci AI scientific research workbench
+Exec=orx app
+Icon=MobileSci
+Categories=Development;
+Terminal=false
+StartupWMClass=MobileSci

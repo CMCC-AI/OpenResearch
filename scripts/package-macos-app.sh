@@ -1,5 +1,5 @@
 #!/bin/bash
-# Sign, notarize, and package dist/OpenResearch.app into a distributable DMG.
+# Sign, notarize, and package dist/MobileSci.app into a distributable DMG.
 #
 # Run scripts/build-macos-app.sh first. This script is env-driven so it works
 # both locally (unsigned, for a quick DMG) and in CI (fully signed + notarized):
@@ -13,9 +13,9 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP="$ROOT/dist/OpenResearch.app"
-DMG="$ROOT/dist/OpenResearch.dmg"
-EXE="$APP/Contents/MacOS/OpenResearch"
+APP="$ROOT/dist/MobileSci.app"
+DMG="$ROOT/dist/MobileSci.dmg"
+EXE="$APP/Contents/MacOS/MobileSci"
 
 if [[ "$(uname)" != "Darwin" ]]; then
   echo "package-macos-app.sh: macOS only" >&2
@@ -41,7 +41,7 @@ fi
 # the extracted app).
 if [[ -n "${MACOS_NOTARY_PROFILE:-}" ]]; then
   echo "==> Notarizing the app (submitting to Apple; can take a few minutes)"
-  APP_ZIP="$ROOT/dist/OpenResearch-app.zip"
+  APP_ZIP="$ROOT/dist/MobileSci-app.zip"
   ditto -c -k --keepParent "$APP" "$APP_ZIP"
   xcrun notarytool submit "$APP_ZIP" --keychain-profile "$MACOS_NOTARY_PROFILE" --wait
   xcrun stapler staple "$APP"
@@ -50,7 +50,7 @@ fi
 
 echo "==> Creating styled DMG (drag-to-Applications installer window)"
 rm -f "$DMG"
-VOLNAME="OpenResearch"
+VOLNAME="MobileSci"
 # WIN_W/WIN_H must match LOGICAL_W/LOGICAL_H in generate-dmg-background.mjs, and
 # APP_X/APPS_X/ICON_Y/ICON constrain the ARROW it draws — change these together.
 WIN_W=640 WIN_H=320 ICON=128

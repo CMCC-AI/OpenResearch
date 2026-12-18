@@ -67,7 +67,7 @@ const baseProps = {
     hardware: { os: "windows", arch: "x86_64", cpuCores: 16, volumes: [] },
     software: [],
     database: {
-      path: "C:\\Program Files\\OpenResearch\\metabolomics\\database",
+      path: "C:\\Program Files\\MobileSci\\metabolomics\\database",
       source: "bundled",
       mspReady: false,
       requiredMspCount: 4,

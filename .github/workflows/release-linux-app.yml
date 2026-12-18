@@ -1,4 +1,4 @@
-# Attaches the Linux desktop app (OpenResearch-<arch>.AppImage for x86_64 and
+# Attaches the Linux desktop app (MobileSci-<arch>.AppImage for x86_64 and
 # aarch64) and linux-app.json, which the AppImage's self-update reads, to a
 # GitHub Release. Unlike the CLI's static musl binaries, the app is a glibc build
 # with the `desktop` feature, so it is built here from the release's commit.
@@ -98,12 +98,12 @@ jobs:
         run: sudo apt-get remove -y libwebkit2gtk-4.1-0 libjavascriptcoregtk-4.1-0
 
       - name: Smoke-test the AppImage
-        run: scripts/smoke-test-linux-appimage.sh app-dist/OpenResearch-${{ matrix.arch }}.AppImage
+        run: scripts/smoke-test-linux-appimage.sh app-dist/MobileSci-${{ matrix.arch }}.AppImage
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: appimage-${{ matrix.arch }}
-          path: app-dist/OpenResearch-${{ matrix.arch }}.AppImage
+          path: app-dist/MobileSci-${{ matrix.arch }}.AppImage
           if-no-files-found: error
 
   # linux-app.json is what the AppImage's self-updater reads, so it goes up only
@@ -127,10 +127,10 @@ jobs:
         run: |
           set -euo pipefail
           gh release delete-asset "$TAG" linux-app.json --repo "$GITHUB_REPOSITORY" --yes 2>/dev/null || true
-          gh release upload "$TAG" app-dist/OpenResearch-*.AppImage --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$TAG" app-dist/MobileSci-*.AppImage --repo "$GITHUB_REPOSITORY" --clobber
           asset() {
-            jq -n --arg asset "OpenResearch-$1.AppImage" \
-              --arg sha256 "$(sha256sum "app-dist/OpenResearch-$1.AppImage" | cut -d' ' -f1)" '$ARGS.named'
+            jq -n --arg asset "MobileSci-$1.AppImage" \
+              --arg sha256 "$(sha256sum "app-dist/MobileSci-$1.AppImage" | cut -d' ' -f1)" '$ARGS.named'
           }
           jq -n \
             --arg version "${TAG#v}" \

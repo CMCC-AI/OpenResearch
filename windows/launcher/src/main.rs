@@ -1,4 +1,4 @@
-//! `OpenResearch.exe`, the Windows app's entry point. A GUI program gets no
+//! `MobileSci.exe`, the Windows app's entry point. A GUI program gets no
 //! console, and every console program it started would open a window of its
 //! own. So it starts the `orx.exe` beside it as `orx app` in a console no one
 //! sees, which `orx` and the git, shell, and agent processes it runs all share.
@@ -30,7 +30,7 @@ fn main() {
             AllowSetForegroundWindow(child.id());
         },
         Err(error) => show_error(&format!(
-            "Could not start orx.exe: {error}\n\nReinstall OpenResearch to repair it."
+            "Could not start orx.exe: {error}\n\nReinstall MobileSci to repair it."
         )),
     }
 }
@@ -40,7 +40,7 @@ fn show_error(message: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
 
     let wide = |text: &str| text.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
-    let (body, title) = (wide(message), wide("OpenResearch could not start"));
+    let (body, title) = (wide(message), wide("MobileSci could not start"));
     // SAFETY: both strings are NUL-terminated and outlive the call.
     unsafe {
         MessageBoxW(
@@ -54,6 +54,6 @@ fn show_error(message: &str) {
 
 #[cfg(not(windows))]
 fn main() {
-    eprintln!("OpenResearch.exe is the Windows app's launcher");
+    eprintln!("MobileSci.exe is the Windows app's launcher");
     std::process::exit(1);
 }

@@ -707,7 +707,7 @@ function ReviewTableEditor({
                       checked={resumeSession}
                       onChange={(e) => setResumeSession(e.target.checked)}
                     />
-                    <span>批准后自动唤醒 OpenResearch 执行引擎继续后续步骤</span>
+                    <span>批准后自动唤醒 MobileSci 执行引擎继续后续步骤</span>
                   </label>
                 )}
               </div>

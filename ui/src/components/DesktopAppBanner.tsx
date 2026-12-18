@@ -10,10 +10,10 @@ const RELEASES = "https://github.com/alphaXiv/OpenResearch/releases/latest";
 // Null when the platform names no asset: the viewer picks one from the release page.
 function asset(): string | null {
   const platform = navigator.platform;
-  if (/Mac/.test(platform)) return "OpenResearch.dmg";
-  if (/Win/.test(platform)) return "OpenResearch-Setup.exe";
-  if (/Linux x86_64/.test(platform)) return "OpenResearch-x86_64.AppImage";
-  if (/Linux aarch64/.test(platform)) return "OpenResearch-aarch64.AppImage";
+  if (/Mac/.test(platform)) return "MobileSci.dmg";
+  if (/Win/.test(platform)) return "MobileSci-Setup.exe";
+  if (/Linux x86_64/.test(platform)) return "MobileSci-x86_64.AppImage";
+  if (/Linux aarch64/.test(platform)) return "MobileSci-aarch64.AppImage";
   return null;
 }
 

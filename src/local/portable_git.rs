@@ -1,5 +1,5 @@
 //! The Git for Windows orx installs for a user who has none: PortableGit, unpacked
-//! into `%LOCALAPPDATA%\OpenResearch\PortableGit` with no administrator prompt and
+//! into `%LOCALAPPDATA%\MobileSci\PortableGit` with no administrator prompt and
 //! no PATH change. [`super::shell_env::search_path`] appends its `cmd` directory,
 //! which is also how [`super::bash`] finds the bash it ships.
 
@@ -11,14 +11,22 @@ use std::path::{Path, PathBuf};
 
 #[cfg(windows)]
 fn base() -> Option<PathBuf> {
-    dirs::data_local_dir().map(|dir| dir.join("OpenResearch"))
+    dirs::data_local_dir().map(|dir| dir.join("MobileSci"))
 }
 
 /// The installed copy's `cmd` directory, the one Git's own installer puts on PATH.
 #[cfg(windows)]
 pub fn cmd_dir() -> Option<PathBuf> {
     let dir = base()?.join("PortableGit").join("cmd");
-    dir.join("git.exe").is_file().then_some(dir)
+    if dir.join("git.exe").is_file() {
+        return Some(dir);
+    }
+    // Legacy fallback for machines that installed PortableGit under OpenResearch.
+    let legacy = dirs::data_local_dir()?
+        .join("OpenResearch")
+        .join("PortableGit")
+        .join("cmd");
+    legacy.join("git.exe").is_file().then_some(legacy)
 }
 
 #[cfg(not(windows))]

@@ -92,12 +92,12 @@ fn fingerprint_store_schema() {
 
 /// Resource 1 is the icon Explorer shows for orx.exe and the app window loads.
 fn embed_windows_icon() {
-    println!("cargo:rerun-if-changed=windows/OpenResearch.ico");
+    println!("cargo:rerun-if-changed=windows/MobileSci.ico");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
     let manifest_dir = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
-    let icon = manifest_dir.join("windows").join("OpenResearch.ico");
+    let icon = manifest_dir.join("windows").join("MobileSci.ico");
     // An absolute path, so it doesn't matter which directory rc.exe resolves against.
     let rc = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("icon.rc");
     let escaped = icon.display().to_string().replace('\\', "\\\\");

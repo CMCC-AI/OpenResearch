@@ -7,7 +7,7 @@
 # or a fallback to the host's copy would pass. Needs xvfb-run, curl, ss, setsid,
 # and xdotool.
 #
-#   scripts/smoke-test-linux-appimage.sh <OpenResearch-<arch>.AppImage>
+#   scripts/smoke-test-linux-appimage.sh <MobileSci-<arch>.AppImage>
 set -euo pipefail
 
 APPIMAGE="$(realpath "$1")"
@@ -64,15 +64,15 @@ visible=
 for _ in $(seq 1 30); do
   grep -q 'showing the window anyway' "$LOG" && fail "The dashboard never finished loading."
   # shellcheck disable=SC2086
-  if env $X_ENV xdotool search --onlyvisible --class '^OpenResearch$' >/dev/null 2>&1; then
+  if env $X_ENV xdotool search --onlyvisible --class '^MobileSci$' >/dev/null 2>&1; then
     visible=1
     break
   fi
   sleep 1
 done
-[ -n "$visible" ] || fail "No window of class OpenResearch appeared."
+[ -n "$visible" ] || fail "No window of class MobileSci appeared."
 grep -q 'showing the window anyway' "$LOG" && fail "The dashboard never finished loading."
-grep -qxF "TryExec=$APPIMAGE" "$XDG_DATA_HOME/applications/openresearch.desktop" \
+grep -qxF "TryExec=$APPIMAGE" "$XDG_DATA_HOME/applications/mobilesci.desktop" \
   || fail "The app did not install its desktop entry."
 
 for pid in $(pgrep -f 'WebKit(Web|Network)Process'); do

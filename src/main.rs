@@ -46,7 +46,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 #[derive(Parser, Debug)]
 #[command(
     name = "orx",
-    about = "OpenResearch CLI",
+    about = "MobileSci CLI",
     version,
     disable_help_subcommand = true
 )]
@@ -1236,7 +1236,7 @@ fn relaunch_as_app(no_telemetry: bool) {
         Ok(child) => unsafe {
             AllowSetForegroundWindow(child.id());
         },
-        Err(error) => show_error_dialog(&format!("Could not start OpenResearch: {error}")),
+        Err(error) => show_error_dialog(&format!("Could not start MobileSci: {error}")),
     }
 }
 
@@ -1251,7 +1251,7 @@ fn show_error_dialog(message: &str) {
         return;
     }
     let wide = |text: &str| text.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
-    let (body, title) = (wide(message), wide("OpenResearch stopped"));
+    let (body, title) = (wide(message), wide("MobileSci stopped"));
     // SAFETY: both strings are NUL-terminated and outlive the call.
     unsafe {
         MessageBoxW(
@@ -1271,7 +1271,7 @@ fn show_error_dialog(message: &str) {
     let _ = std::process::Command::new("osascript")
         .args([
             "-e",
-            "on run argv\ndisplay alert \"OpenResearch could not start\" message (item 1 of argv) as critical\nend run",
+            "on run argv\ndisplay alert \"MobileSci could not start\" message (item 1 of argv) as critical\nend run",
             "--",
             message,
         ])
@@ -1285,13 +1285,13 @@ fn show_error_dialog(message: &str) {
     if !commands::app::launched_with_app_arg() {
         return;
     }
-    eprintln!("OpenResearch: {message}");
+    eprintln!("MobileSci: {message}");
     for (program, args) in [
         (
             "zenity",
-            &["--error", "--no-markup", "--title=OpenResearch", "--text"][..],
+            &["--error", "--no-markup", "--title=MobileSci", "--text"][..],
         ),
-        ("kdialog", &["--title", "OpenResearch", "--error"][..]),
+        ("kdialog", &["--title", "MobileSci", "--error"][..]),
     ] {
         let mut dialog = std::process::Command::new(program);
         dialog.args(args).arg(message);

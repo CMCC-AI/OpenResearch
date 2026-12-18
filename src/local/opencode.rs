@@ -2458,13 +2458,13 @@ mod tests {
             }
         );
 
-        // macOS bundle layout: Contents/MacOS/OpenResearch -> ../Resources/runtime/opencode
+        // macOS bundle layout: Contents/MacOS/MobileSci -> ../Resources/runtime/opencode
         let mac_dir = crate::local::git::TemporaryDirectory::new("orx-bundled-mac").unwrap();
         let mac_exe = mac_dir
             .path()
             .join("Contents")
             .join("MacOS")
-            .join("OpenResearch");
+            .join("MobileSci");
         std::fs::create_dir_all(mac_exe.parent().unwrap()).unwrap();
         let mac_runtime = mac_dir
             .path()

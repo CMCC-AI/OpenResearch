@@ -1,8 +1,8 @@
 #!/bin/bash
-# Assemble the downloadable macOS app bundle: OpenResearch.app.
+# Assemble the downloadable macOS app bundle: MobileSci.app.
 #
 # Builds a release `orx`, generates AppIcon.icns from the brand mark, and lays
-# out dist/OpenResearch.app. The bundle's executable IS `orx`; launched from the
+# out dist/MobileSci.app. The bundle's executable IS `orx`; launched from the
 # bundle it enters GUI app mode (see src/commands/app.rs). macOS only.
 #
 # The result is UNSIGNED — Gatekeeper will warn on first open (right-click →
@@ -10,7 +10,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP="$ROOT/dist/OpenResearch.app"
+APP="$ROOT/dist/MobileSci.app"
 CONTENTS="$APP/Contents"
 
 if [[ "$(uname)" != "Darwin" ]]; then
@@ -57,12 +57,12 @@ gen icon_512x512@2x.png 1024
 echo "==> Assembling $APP"
 rm -rf "$APP"
 mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources"
-cp "$BIN" "$CONTENTS/MacOS/OpenResearch"
-chmod +x "$CONTENTS/MacOS/OpenResearch"
+cp "$BIN" "$CONTENTS/MacOS/MobileSci"
+chmod +x "$CONTENTS/MacOS/MobileSci"
 # Agents shell out to `orx` and chat::prepare_env prepends this dir. A symlink,
 # not a copy: `launched_as_app_bundle` tells CLI from GUI by comparing argv[0]
 # against the *resolved* executable name, and a copy would defeat that.
-ln -sf OpenResearch "$CONTENTS/MacOS/orx"
+ln -sf MobileSci "$CONTENTS/MacOS/orx"
 iconutil -c icns "$ICONSET" -o "$CONTENTS/Resources/AppIcon.icns"
 sed "s/__VERSION__/$VERSION/g" "$ROOT/macos/Info.plist" > "$CONTENTS/Info.plist"
 printf 'APPL????' > "$CONTENTS/PkgInfo"

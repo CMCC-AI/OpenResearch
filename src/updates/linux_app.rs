@@ -77,14 +77,14 @@ pub async fn update(
         .filter(|(_, latest)| super::is_outdated(current, latest))
     else {
         if !background {
-            println!("OpenResearch {} is up to date.", current);
+            println!("MobileSci {} is up to date.", current);
         }
         return Ok(());
     };
 
     if dry_run {
         println!(
-            "OpenResearch {} → {} is available. Re-run without --dry-run to update.",
+            "MobileSci {} → {} is available. Re-run without --dry-run to update.",
             current, latest
         );
         return Ok(());
@@ -94,13 +94,13 @@ pub async fn update(
     let arch = std::env::consts::ARCH;
     let asset = manifest.assets.get(arch).ok_or_else(|| {
         anyhow!(
-            "{} has no AppImage for {arch}. Download OpenResearch from {}/releases/latest.",
+            "{} has no AppImage for {arch}. Download MobileSci from {}/releases/latest.",
             manifest.tag,
             super::REPO_URL
         )
     })?;
     if !background {
-        eprintln!("Updating OpenResearch {} → {} ...", current, latest);
+        eprintln!("Updating MobileSci {} → {} ...", current, latest);
     }
 
     let bytes = super::fetch_release_asset(
@@ -126,7 +126,7 @@ pub async fn update(
     // update leaves its full-size staged copy, so clear older ones first.
     super::macos_app::sweep_leftovers(parent, appimage);
     let staged = parent.join(format!(
-        ".OpenResearch-update-{}.AppImage",
+        ".MobileSci-update-{}.AppImage",
         uuid::Uuid::new_v4()
     ));
     let installed = install_staged(&staged, &bytes, appimage);
@@ -137,7 +137,7 @@ pub async fn update(
 
     super::record_installed(&latest.to_string(), &manifest.tag);
     if !background {
-        println!("✓ Updated OpenResearch {} → {}.", current, latest);
+        println!("✓ Updated MobileSci {} → {}.", current, latest);
         println!("Restart the app to run the new version.");
     }
     Ok(())
@@ -148,7 +148,7 @@ pub async fn update(
 fn ensure_replaceable(appimage: &Path) -> Result<&Path> {
     if crate::telemetry::build_channel() != "production" {
         return Err(anyhow!(
-            "This OpenResearch AppImage isn't an official build, so it won't update itself.\n\
+            "This MobileSci AppImage isn't an official build, so it won't update itself.\n\
              Download the released AppImage from {}/releases/latest.",
             super::REPO_URL
         ));
@@ -158,7 +158,7 @@ fn ensure_replaceable(appimage: &Path) -> Result<&Path> {
         .ok_or_else(|| anyhow!("{} has no parent directory", appimage.display()))?;
     super::probe_writable(parent).map_err(|e| {
         anyhow!(
-            "Can't write to {} ({e}), so OpenResearch can't update itself.\nMove {} somewhere \
+            "Can't write to {} ({e}), so MobileSci can't update itself.\nMove {} somewhere \
              you can write to, such as ~/Applications.",
             parent.display(),
             appimage.display()

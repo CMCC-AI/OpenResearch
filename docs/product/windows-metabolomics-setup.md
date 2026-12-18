@@ -22,7 +22,7 @@
 
 ### 2. 必配谱库资产（MS-DIAL `#MSP` 正负离子 4 个官方库）
 
-由于 4 个公共谱库体积约 `324 MB`，Windows 安装包默认不随 `OpenResearch-Setup.exe` 内置它们。请从 MS-DIAL 官方页面 `#MSP` 列表下载以下 4 个文件并放到同一目录（如 `D:\Software\msdial_lib` 或 `<db>\msdial_lib\`）：
+由于 4 个公共谱库体积约 `324 MB`，Windows 安装包默认不随 `MobileSci-Setup.exe` 内置它们。请从 MS-DIAL 官方页面 `#MSP` 列表下载以下 4 个文件并放到同一目录（如 `D:\Software\msdial_lib` 或 `<db>\msdial_lib\`）：
 
 - `MSMS-Public_experimentspectra-pos-VS19.msp`
 - `MSMS-Public_experimentspectra-neg-VS19.msp`
@@ -43,7 +43,7 @@
 
 ### 4. 开发模式或独立 Python 虚拟环境（非一体化安装包场景）
 
-使用打包后的 `OpenResearch-Setup.exe` 时：
+使用打包后的 `MobileSci-Setup.exe` 时：
 - 安装包通过 `scripts/stage-windows-opencode.ps1`（`/DOpenCodeDir=...`）在 `{app}\runtime\opencode\` 内置私有化本地 AI 引擎及离线插件缓存，**终端用户无需单独安装 Node.js 或任何编码 Agent**，也不会受到系统已有全局工具影响。
 - 安装包通过 `scripts/stage-windows-metabolomics.ps1` 自带嵌入式 `{app}\python\python.exe` 与 `{app}\metabolomics`，**终端用户无需单独配置 Python**。
 
