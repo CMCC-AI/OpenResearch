@@ -52,10 +52,10 @@ def fixed_issues(notes, repository):
 DOWNLOAD_START = "<!-- desktop-downloads:start -->"
 DOWNLOAD_END = "<!-- desktop-downloads:end -->"
 DESKTOP_ASSETS = (
-    ("OpenResearch.dmg", "Download for macOS — Apple silicon and Intel", "macos"),
-    ("OpenResearch-Setup.exe", "Download for Windows", "windows"),
-    ("OpenResearch-x86_64.AppImage", "Download for Linux (x86)", "linux-x86"),
-    ("OpenResearch-aarch64.AppImage", "Download for Linux (ARM64)", "linux-arm64"),
+    ("MobileSci.dmg", "Download for macOS — Apple silicon and Intel", "macos"),
+    ("MobileSci-Setup.exe", "Download for Windows", "windows"),
+    ("MobileSci-x86_64.AppImage", "Download for Linux (x86)", "linux-x86"),
+    ("MobileSci-aarch64.AppImage", "Download for Linux (ARM64)", "linux-arm64"),
 )
 
 
@@ -74,7 +74,7 @@ def downloads(assets=()):
         links = ["[Download the desktop app](https://openresearch.sh/)"]
     return "\n\n".join((
         DOWNLOAD_START,
-        "## Download OpenResearch",
+        "## Download MobileSci",
         "Install the desktop app to get everything you need. No separate installation or terminal setup required.",
         "\n\n".join(links),
         "The desktop app updates automatically by default. You can manage updates in Settings.",

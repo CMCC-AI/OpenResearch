@@ -90,7 +90,7 @@ pub async fn update(root: &Path, current: &Version, dry_run: bool, background: b
         .filter(|(_, latest)| super::is_outdated(current, latest))
     else {
         if !background {
-            println!("OpenResearch {} is up to date.", current);
+            println!("MobileSci {} is up to date.", current);
         }
         return Ok(());
     };
@@ -99,7 +99,7 @@ pub async fn update(root: &Path, current: &Version, dry_run: bool, background: b
         // Deliberately before the replaceability checks: reporting that a
         // release exists shouldn't require a writable, signed install.
         println!(
-            "OpenResearch {} → {} is available. Re-run without --dry-run to update.",
+            "MobileSci {} → {} is available. Re-run without --dry-run to update.",
             current, latest
         );
         return Ok(());
@@ -107,7 +107,7 @@ pub async fn update(root: &Path, current: &Version, dry_run: bool, background: b
 
     ensure_replaceable(root).await?;
     if !background {
-        eprintln!("Updating OpenResearch {} → {} ...", current, latest);
+        eprintln!("Updating MobileSci {} → {} ...", current, latest);
     }
 
     // Stage beside the target so the final move is a same-filesystem rename.
@@ -117,7 +117,7 @@ pub async fn update(root: &Path, current: &Version, dry_run: bool, background: b
     // A kill or reboot mid-update leaves ~500MB of staging behind, and this runs
     // unattended for months — so clear any previous run's leftovers first.
     sweep_leftovers(parent, root);
-    let staging = parent.join(format!(".OpenResearch-update-{}", uuid::Uuid::new_v4()));
+    let staging = parent.join(format!(".MobileSci-update-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&staging)
         .map_err(|e| anyhow!("Could not create {}: {}", staging.display(), e))?;
 
@@ -136,7 +136,7 @@ pub async fn update(root: &Path, current: &Version, dry_run: bool, background: b
 
     super::record_installed(&latest.to_string(), &manifest.tag);
     if !background {
-        println!("✓ Updated OpenResearch {} → {}.", current, latest);
+        println!("✓ Updated MobileSci {} → {}.", current, latest);
         println!("Restart the app to run the new version.");
     }
     Ok(())
@@ -153,8 +153,8 @@ async fn ensure_replaceable(root: &Path) -> Result<()> {
         .any(|c| c.as_os_str() == "AppTranslocation")
     {
         return Err(anyhow!(
-            "OpenResearch is running from a temporary quarantine location, so it can't update \
-             itself.\nMove OpenResearch.app to /Applications and reopen it."
+            "MobileSci is running from a temporary quarantine location, so it can't update \
+             itself.\nMove MobileSci.app to /Applications and reopen it."
         ));
     }
     let parent = root
@@ -166,8 +166,8 @@ async fn ensure_replaceable(root: &Path) -> Result<()> {
         Ok(()) => {}
         Err(e) => {
             return Err(anyhow!(
-                "Can't write to {} ({e}), so OpenResearch can't update itself.\nIf you're running \
-                 it from the disk image, drag OpenResearch.app to /Applications and open it from \
+                "Can't write to {} ({e}), so MobileSci can't update itself.\nIf you're running \
+                 it from the disk image, drag MobileSci.app to /Applications and open it from \
                  there.",
                 parent.display()
             ));
@@ -178,7 +178,7 @@ async fn ensure_replaceable(root: &Path) -> Result<()> {
     // standing between a developer's own app and a silent swap for a release.
     if team_id(root).await.as_deref() != Some(EXPECTED_TEAM_ID) {
         return Err(anyhow!(
-            "This OpenResearch.app isn't an official signed build, so it won't update itself.\n\
+            "This MobileSci.app isn't an official signed build, so it won't update itself.\n\
              Install the signed app from {}/releases/latest.",
             super::REPO_URL
         ));
@@ -239,10 +239,10 @@ async fn stage_verified_app(manifest: &AppManifest, staging: &Path) -> Result<Pa
 /// Verify the app on the mounted image and copy it into `staging`. Split from
 /// [`stage_verified_app`] so the image is detached on every path out.
 async fn copy_verified_app(mount: &Path, staging: &Path) -> Result<PathBuf> {
-    let source = mount.join("OpenResearch.app");
+    let source = mount.join("MobileSci.app");
     if !source.is_dir() {
         return Err(anyhow!(
-            "The downloaded disk image has no OpenResearch.app. Nothing was installed."
+            "The downloaded disk image has no MobileSci.app. Nothing was installed."
         ));
     }
 
@@ -279,7 +279,7 @@ async fn copy_verified_app(mount: &Path, staging: &Path) -> Result<PathBuf> {
 
     // ditto, not a recursive copy: it preserves the extended attributes and
     // symlinks a signed bundle's seal covers.
-    let staged = staging.join("OpenResearch.app");
+    let staged = staging.join("MobileSci.app");
     run_tool(
         "/usr/bin/ditto",
         &[
@@ -370,7 +370,7 @@ pub(super) fn sweep_leftovers(parent: &Path, root: &Path) {
 /// installed bundle's file name. The leading dot is load-bearing: it is what
 /// separates our litter from a real application bundle.
 fn is_leftover(name: &str, bundle: &str) -> bool {
-    name.starts_with(".OpenResearch-update-")
+    name.starts_with(".MobileSci-update-")
         || name.starts_with(".orx-update-probe-")
         || name.starts_with(&format!(".{bundle}.old-"))
 }
@@ -492,27 +492,27 @@ mod tests {
     #[test]
     fn only_our_own_litter_is_swept() {
         for name in [
-            ".OpenResearch-update-3f2a",
-            ".OpenResearch.app.old-3f2a",
+            ".MobileSci-update-3f2a",
+            ".MobileSci.app.old-3f2a",
             ".orx-update-probe-3f2a",
         ] {
-            assert!(is_leftover(name, "OpenResearch.app"), "{name}");
+            assert!(is_leftover(name, "MobileSci.app"), "{name}");
         }
         for name in [
             // The live bundle, and the app the user actually installed.
-            "OpenResearch.app",
+            "MobileSci.app",
             "Safari.app",
             // No leading dot: a real bundle someone renamed, not our backup.
-            "OpenResearch.app.old-3f2a",
+            "MobileSci.app.old-3f2a",
             // A different app whose name merely starts the same way.
-            ".OpenResearchNotes-update-3f2a",
+            ".MobileSciNotes-update-3f2a",
             // The backup prefix belongs to the bundle being replaced, so a
             // differently-named bundle's backup is not ours to remove.
             ".Other.app.old-3f2a",
             ".DS_Store",
             "",
         ] {
-            assert!(!is_leftover(name, "OpenResearch.app"), "{name}");
+            assert!(!is_leftover(name, "MobileSci.app"), "{name}");
         }
     }
 

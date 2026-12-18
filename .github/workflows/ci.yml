@@ -357,14 +357,14 @@ jobs:
 
       - name: Smoke-test the AppImage
         if: ${{ !inputs.plan }}
-        run: scripts/smoke-test-linux-appimage.sh app-dist/OpenResearch-${{ matrix.arch }}.AppImage
+        run: scripts/smoke-test-linux-appimage.sh app-dist/MobileSci-${{ matrix.arch }}.AppImage
 
       - name: Upload the AppImage
         if: ${{ !inputs.plan }}
         uses: actions/upload-artifact@v4
         with:
-          name: openresearch-linux-${{ matrix.arch }}-appimage
-          path: app-dist/OpenResearch-${{ matrix.arch }}.AppImage
+          name: mobilesci-linux-${{ matrix.arch }}-appimage
+          path: app-dist/MobileSci-${{ matrix.arch }}.AppImage
           if-no-files-found: error
 
   macos-cli:
@@ -442,17 +442,17 @@ jobs:
           cargo build --release --locked --manifest-path windows/launcher/Cargo.toml
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force app-staging | Out-Null
-          Copy-Item windows/launcher/target/release/OpenResearch.exe, target/release/orx.exe app-staging
+          Copy-Item windows/launcher/target/release/MobileSci.exe, target/release/orx.exe app-staging
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"' | Select-Object -First 1).Matches[0].Groups[1].Value
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$version" "/DSourceDir=$PWD\app-staging" "/DOutputDir=$PWD\app-installer" windows\OpenResearch.iss
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$version" "/DSourceDir=$PWD\app-staging" "/DOutputDir=$PWD\app-installer" windows\MobileSci.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Upload the desktop app installer
         if: ${{ !inputs.plan }}
         uses: actions/upload-artifact@v4
         with:
-          name: openresearch-windows-installer
-          path: app-installer/OpenResearch-Setup.exe
+          name: mobilesci-windows-installer
+          path: app-installer/MobileSci-Setup.exe
           if-no-files-found: error
 
   # Guards the version-bump release flow (release-on-bump.yml): the version in

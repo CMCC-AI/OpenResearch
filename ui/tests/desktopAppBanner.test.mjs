@@ -58,10 +58,10 @@ function find(node, type) {
 
 test("links the download for the viewer's platform", () => {
   const cases = [
-    ["MacIntel", `${RELEASES}/download/OpenResearch.dmg`],
-    ["Win32", `${RELEASES}/download/OpenResearch-Setup.exe`],
-    ["Linux x86_64", `${RELEASES}/download/OpenResearch-x86_64.AppImage`],
-    ["Linux aarch64", `${RELEASES}/download/OpenResearch-aarch64.AppImage`],
+    ["MacIntel", `${RELEASES}/download/MobileSci.dmg`],
+    ["Win32", `${RELEASES}/download/MobileSci-Setup.exe`],
+    ["Linux x86_64", `${RELEASES}/download/MobileSci-x86_64.AppImage`],
+    ["Linux aarch64", `${RELEASES}/download/MobileSci-aarch64.AppImage`],
   ];
   for (const [platform, href] of cases) {
     const link = find(mount({ platform }).render(), "a");

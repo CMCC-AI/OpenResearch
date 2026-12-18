@@ -25,7 +25,7 @@ class ReleaseNotesTest(unittest.TestCase):
         self.assertLess(rendered.index("## Highlights"), rendered.index("## What's Changed"))
         self.assertLess(rendered.index("## What's Changed"), rendered.index("## Fixed issues"))
         self.assertLess(rendered.index("## Fixed issues"), rendered.index("**Full Changelog**"))
-        self.assertLess(rendered.index("## Download OpenResearch"), rendered.index("## Highlights"))
+        self.assertLess(rendered.index("## Download MobileSci"), rendered.index("## Highlights"))
         self.assertIn("[Handle \\[arXiv\\] links]", rendered)
         self.assertNotIn("Still open", rendered)
         self.assertNotIn("## Highlights", compose(notes, [], "", ""))
@@ -40,8 +40,8 @@ class ReleaseNotesTest(unittest.TestCase):
         self.assertIn("https://openresearch.sh/", body)
         self.assertNotIn("openresearch-cli", body)
         partial = refresh_downloads(body, assets[:1])
-        self.assertIn("OpenResearch.dmg", partial)
-        self.assertNotIn("OpenResearch-Setup.exe", partial)
+        self.assertIn("MobileSci.dmg", partial)
+        self.assertNotIn("MobileSci-Setup.exe", partial)
         refreshed = refresh_downloads(partial, assets)
         for name, _, _ in DESKTOP_ASSETS:
             self.assertIn(name, refreshed)
@@ -62,7 +62,7 @@ class ReleaseNotesTest(unittest.TestCase):
 
     def test_refresh_patches_only_the_selected_release_body(self):
         body = compose("## What's Changed\n\nChanges.", [], "", "")
-        assets = [{"name": "OpenResearch.dmg", "browser_download_url": "https://example.com/OpenResearch.dmg"}]
+        assets = [{"name": "MobileSci.dmg", "browser_download_url": "https://example.com/MobileSci.dmg"}]
         release = {"id": 123, "body": body, "assets": assets}
         with patch.dict(os.environ, {"GITHUB_REPOSITORY": "alphaXiv/OpenResearch"}), \
                 patch("sys.argv", ["release_notes.py", "--refresh-downloads", "v0.2.14"]), \
@@ -87,7 +87,7 @@ class ReleaseNotesTest(unittest.TestCase):
         body = compose("## What's Changed\n\nChanges.", [], "", remote)
         self.assertIn("<details>\n<summary>Install ORX on a remote machine</summary>", body)
         self.assertIn("curl --proto '=https' --tlsv1.2 -LsSf https://github.com/alphaXiv/OpenResearch/releases/download/v0.2.14/openresearch-cli-installer.sh | sh", body)
-        self.assertLess(body.index("## Download OpenResearch"), body.index("<details>"))
+        self.assertLess(body.index("## Download MobileSci"), body.index("<details>"))
         self.assertLess(body.index("</details>"), body.index("## What's Changed"))
         self.assertIn(remote, refresh_downloads(body, []))
 

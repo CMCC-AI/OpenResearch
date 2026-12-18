@@ -55,10 +55,10 @@ const UA: &str = concat!("openresearch-cli/", env!("CARGO_PKG_VERSION"));
 /// Where this platform's desktop app downloads from.
 pub fn desktop_app_download_url() -> String {
     let asset = match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("macos", _) => "OpenResearch.dmg",
-        ("windows", _) => "OpenResearch-Setup.exe",
-        ("linux", "x86_64") => "OpenResearch-x86_64.AppImage",
-        ("linux", "aarch64") => "OpenResearch-aarch64.AppImage",
+        ("macos", _) => "MobileSci.dmg",
+        ("windows", _) => "MobileSci-Setup.exe",
+        ("linux", "x86_64") => "MobileSci-x86_64.AppImage",
+        ("linux", "aarch64") => "MobileSci-aarch64.AppImage",
         _ => return format!("{REPO_URL}/releases/latest"),
     };
     format!("{REPO_URL}/releases/latest/download/{asset}")
@@ -250,7 +250,7 @@ pub enum InstallChannel {
         receipt: Receipt,
         prefix: PathBuf,
     },
-    /// The executable inside `OpenResearch.app`; the path is the bundle root.
+    /// The executable inside `MobileSci.app`; the path is the bundle root.
     AppBundle(PathBuf),
     /// The executable inside the Linux AppImage; the path is the `.AppImage`
     /// file, which orx replaces whole.
@@ -1844,7 +1844,7 @@ mod tests {
         use super::file_identity;
         let dir = std::env::temp_dir().join(format!("orx-image-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
-        let image = dir.join("OpenResearch.AppImage");
+        let image = dir.join("MobileSci.AppImage");
         std::fs::write(&image, "old").unwrap();
         let start = file_identity(&image);
         std::fs::write(dir.join("new"), "new").unwrap();
@@ -1900,12 +1900,12 @@ mod tests {
         let channel = |exe: &str| detect_channel(Path::new(exe)).unwrap();
         // The bundle test wins over everything else: the bundled binary has no
         // receipt, so any later branch would misfile it.
-        let bundle = channel("/Applications/OpenResearch.app/Contents/MacOS/OpenResearch");
+        let bundle = channel("/Applications/MobileSci.app/Contents/MacOS/MobileSci");
         assert_eq!(bundle.as_str(), "app-bundle");
         assert!(bundle.self_updates());
         assert!(matches!(
             bundle,
-            InstallChannel::AppBundle(root) if root == Path::new("/Applications/OpenResearch.app")
+            InstallChannel::AppBundle(root) if root == Path::new("/Applications/MobileSci.app")
         ));
 
         for (exe, want) in [
@@ -1939,10 +1939,8 @@ mod tests {
     #[test]
     fn a_bundle_root_is_the_directory_above_contents() {
         assert_eq!(
-            app_bundle_root(Path::new(
-                "/Applications/OpenResearch.app/Contents/MacOS/orx"
-            )),
-            Some(PathBuf::from("/Applications/OpenResearch.app"))
+            app_bundle_root(Path::new("/Applications/MobileSci.app/Contents/MacOS/orx")),
+            Some(PathBuf::from("/Applications/MobileSci.app"))
         );
         // Anything not laid out as a bundle executable.
         assert_eq!(app_bundle_root(Path::new("/usr/local/bin/orx")), None);
@@ -1981,16 +1979,16 @@ mod tests {
         use super::appimage_file;
         use std::ffi::OsStr;
         let (appdir, appimage) = (
-            Some(OsStr::new("/tmp/.mount_OpenReAbc")),
-            Some(OsStr::new("/home/me/Applications/OpenResearch.AppImage")),
+            Some(OsStr::new("/tmp/.mount_MobileAbc")),
+            Some(OsStr::new("/home/me/Applications/MobileSci.AppImage")),
         );
         assert_eq!(
             appimage_file(
-                Path::new("/tmp/.mount_OpenReAbc/usr/bin/orx"),
+                Path::new("/tmp/.mount_MobileAbc/usr/bin/orx"),
                 appdir,
                 appimage
             ),
-            Some(PathBuf::from("/home/me/Applications/OpenResearch.AppImage"))
+            Some(PathBuf::from("/home/me/Applications/MobileSci.AppImage"))
         );
         // An agent inherits APPDIR, but runs some other orx.
         assert_eq!(
@@ -1999,7 +1997,7 @@ mod tests {
         );
         assert_eq!(
             appimage_file(
-                Path::new("/tmp/.mount_OpenReAbc/usr/bin/orx"),
+                Path::new("/tmp/.mount_MobileAbc/usr/bin/orx"),
                 None,
                 appimage
             ),
@@ -2021,11 +2019,11 @@ mod tests {
     fn the_desktop_apps_orx_updates_itself_beside_a_cli_install() {
         // Forward slashes, so the parent splits the same way off Windows.
         let prefix = Path::new("C:/Users/me/.cargo");
-        let app = Path::new("C:/Users/me/AppData/Local/Programs/OpenResearch/orx.exe");
+        let app = Path::new("C:/Users/me/AppData/Local/Programs/MobileSci/orx.exe");
         assert_eq!(
             portable_outside_prefix(app, prefix),
             Some(PathBuf::from(
-                "C:/Users/me/AppData/Local/Programs/OpenResearch"
+                "C:/Users/me/AppData/Local/Programs/MobileSci"
             ))
         );
         let cli = Path::new("C:/Users/me/.cargo/bin/orx.exe");

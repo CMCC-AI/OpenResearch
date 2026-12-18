@@ -37,7 +37,7 @@ export const DISCIPLINE_APPS: readonly DisciplineApp[] = [
   {
     id: "metabolomics-workbench",
     title: "环境暴露代谢组学 AI 工作台",
-    subtitle: "基于 OpenResearch 执行引擎与双层 x86_64 容器，打通 LC-MS/MS 转码、MS-DIAL 注释、科研审核、MetaboAnalystR 通路与机制报告。",
+    subtitle: "基于 MobileSci 执行引擎与双层 x86_64 容器，打通 LC-MS/MS 转码、MS-DIAL 注释、科研审核、MetaboAnalystR 通路与机制报告。",
     discipline: "精准健康",
     badge: "原生工作台 · 立即使用",
     capabilities: ["Thermo/Wine 双路转码", "MS-DIAL 5.5 注释", "SHA-256 科研审核锁", "MetaboAnalystR + CTD 机制链"],

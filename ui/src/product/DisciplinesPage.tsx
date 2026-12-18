@@ -370,7 +370,7 @@ export function DisciplinesPage() {
                     垂直行业 AI 工作台
                   </h2>
                   <p className="m-0 mt-1 text-sm text-subtext">
-                    深度接入 OpenResearch 底层执行引擎与科研审核门禁的专业领域工作台，点击即刻启动。
+                    深度接入 MobileSci 底层执行引擎与科研审核门禁的专业领域工作台，点击即刻启动。
                   </p>
                 </div>
                 <span className="text-xs text-muted">

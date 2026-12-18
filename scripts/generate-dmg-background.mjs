@@ -1,9 +1,9 @@
-// Draw the OpenResearch DMG installer-window background to an opaque RGB PNG.
+// Draw the MobileSci DMG installer-window background to an opaque RGB PNG.
 //
 // The styled DMG (see scripts/package-macos-app.sh) shows the app icon on the
 // left and an /Applications alias on the right; this background paints a soft
 // gradient, with an arrow between them so "drag to install" reads at a glance. The
-// icon labels ("OpenResearch", "Applications") are drawn by Finder, not here.
+// icon labels ("MobileSci", "Applications") are drawn by Finder, not here.
 //
 // Pure Node (no image deps), matching scripts/generate-icon.mjs: we emit a PNG
 // by hand. Usage: node scripts/generate-dmg-background.mjs <out.png> [scale]
@@ -25,10 +25,10 @@ const W = LOGICAL_W * SCALE, H = LOGICAL_H * SCALE;
 const SS = 3; // supersample factor per axis (anti-aliasing)
 const s = SCALE; // logical-unit -> pixel scale (layout below is in @1x units)
 
-const RED = [0x9a, 0x20, 0x36];
-const RED_SOFT = [0xc0, 0x3a, 0x52];
-// Gradient: warm near-white at the top easing to pure white lower down.
-const TOP = [0xfb, 0xf1, 0xf3], BOT = [0xff, 0xff, 0xff];
+const BLUE = [0x00, 0x6e, 0xb8];
+const BLUE_SOFT = [0x00, 0x9f, 0xff];
+// Gradient: soft ice-blue at the top easing to pure white lower down.
+const TOP = [0xf4, 0xf8, 0xfc], BOT = [0xff, 0xff, 0xff];
 
 // Arrow from the app icon toward /Applications. x0 is the round cap's center; the
 // span is centered on the icons' artwork gap (213..420), not their 128px cells.
@@ -62,7 +62,7 @@ function sample(px, py) {
   const base = lerp(TOP, BOT, clamp(ly / LOGICAL_H, 0, 1));
   if (inArrow(lx, ly)) {
     // subtle vertical shading on the arrow for a bit of depth
-    return lerp(RED_SOFT, RED, clamp((ly - (ARROW.y - 22)) / 44, 0, 1));
+    return lerp(BLUE_SOFT, BLUE, clamp((ly - (ARROW.y - 22)) / 44, 0, 1));
   }
   return base;
 }

@@ -1,4 +1,4 @@
-# Attaches the signed, notarized OpenResearch.app (as a DMG) to a GitHub Release.
+# Attaches the signed, notarized MobileSci.app (as a DMG) to a GitHub Release.
 #
 # Two triggers:
 #  - workflow_run: fires when the "Release" workflow (release.yml) completes —
@@ -112,7 +112,7 @@ jobs:
       - name: Verify bundled production channel
         env:
           ORX_TELEMETRY_ENV: "off"
-        run: test "$(dist/OpenResearch.app/Contents/MacOS/OpenResearch version --build-channel)" = production
+        run: test "$(dist/MobileSci.app/Contents/MacOS/MobileSci version --build-channel)" = production
 
       - name: Sign, notarize, and package the DMG
         env:
@@ -132,12 +132,12 @@ jobs:
         run: |
           set -euo pipefail
           gh release delete-asset "$TAG" macos-app.json --yes 2>/dev/null || true
-          gh release upload "$TAG" dist/OpenResearch.dmg --clobber
+          gh release upload "$TAG" dist/MobileSci.dmg --clobber
           jq -n \
             --arg version "${TAG#v}" \
             --arg tag "$TAG" \
-            --arg asset OpenResearch.dmg \
-            --arg sha256 "$(shasum -a 256 dist/OpenResearch.dmg | cut -d' ' -f1)" \
+            --arg asset MobileSci.dmg \
+            --arg sha256 "$(shasum -a 256 dist/MobileSci.dmg | cut -d' ' -f1)" \
             '$ARGS.named' > dist/macos-app.json
           cat dist/macos-app.json
           gh release upload "$TAG" dist/macos-app.json --clobber

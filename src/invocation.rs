@@ -61,16 +61,16 @@ mod tests {
     #[test]
     fn an_ordinary_path_is_left_alone() {
         assert_eq!(
-            quote_for_shell("/Applications/OpenResearch.app/Contents/MacOS/orx"),
-            "/Applications/OpenResearch.app/Contents/MacOS/orx"
+            quote_for_shell("/Applications/MobileSci.app/Contents/MacOS/orx"),
+            "/Applications/MobileSci.app/Contents/MacOS/orx"
         );
     }
 
     #[test]
     fn a_path_needing_escaping_is_quoted() {
         assert_eq!(
-            quote_for_shell("/My Apps/OpenResearch.app/MacOS/orx"),
-            "'/My Apps/OpenResearch.app/MacOS/orx'"
+            quote_for_shell("/My Apps/MobileSci.app/MacOS/orx"),
+            "'/My Apps/MobileSci.app/MacOS/orx'"
         );
         assert_eq!(quote_for_shell("/it's/orx"), r"'/it'\''s/orx'");
     }
