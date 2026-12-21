@@ -653,15 +653,47 @@ pub fn bind_session(project: &LocalProject, session_id: &str) -> Result<Workbenc
     Ok(state)
 }
 
+pub fn resolve_valid_session_id(
+    store: &Store,
+    project_id: &str,
+    saved_session_id: Option<&str>,
+) -> Option<String> {
+    if let Some(sid) = saved_session_id.filter(|s| !s.trim().is_empty()) {
+        if let Ok(Some(session)) = store.get_chat_session(sid) {
+            if session.project_id == project_id && !session.archived {
+                return Some(session.id);
+            }
+        }
+    }
+    store
+        .list_chat_sessions_by_project(project_id)
+        .ok()
+        .and_then(|sessions| sessions.into_iter().find(|s| !s.archived))
+        .map(|s| s.id)
+}
+
 pub fn workspace_status(project: &LocalProject) -> Result<Value> {
-    let state = load_workbench_state(project)?;
+    let mut state = load_workbench_state(project)?;
     let mut status = run_engine_cli(
         Some(project),
         Some(&state),
         &["workspace-status".to_string()],
     )?;
-    let jobs = Store::open()
-        .ok()
+    let store = Store::open().ok();
+    let effective_session_id = match store.as_ref() {
+        Some(store) => {
+            let resolved =
+                resolve_valid_session_id(store, &project.id, state.session_id.as_deref());
+            if resolved != state.session_id {
+                state.session_id = resolved.clone();
+                let _ = save_workbench_state(project, &mut state);
+            }
+            resolved
+        }
+        None => state.session_id.clone(),
+    };
+    let jobs = store
+        .as_ref()
         .and_then(|s| s.list_local_jobs_for_project(&project.id, 20).ok())
         .unwrap_or_default();
     let active_jobs: Vec<_> = jobs
@@ -676,7 +708,7 @@ pub fn workspace_status(project: &LocalProject) -> Result<Value> {
         obj.insert("projectId".into(), json!(project.id));
         obj.insert("projectName".into(), json!(project.name));
         obj.insert("repoPath".into(), json!(project.repo_path));
-        obj.insert("sessionId".into(), json!(state.session_id));
+        obj.insert("sessionId".into(), json!(effective_session_id));
         obj.insert("mounts".into(), json!(state.mounts));
         obj.insert("recentRuns".into(), json!(state.recent_runs));
         obj.insert("activeJobs".into(), json!(active_jobs));
@@ -1100,5 +1132,66 @@ mod tests {
         assert_eq!(stages[2]["status"], "running");
         assert_eq!(stages[2]["detail"], "计算暴露-代谢关联");
         assert_eq!(stages[0]["status"], "pending");
+    }
+
+    #[test]
+    fn resolve_valid_session_id_falls_back_when_bound_session_was_deleted() {
+        let dir = std::env::temp_dir().join(format!(
+            "orx-meta-session-heal-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open_at(dir.clone()).unwrap();
+        let proj = sample_project(&dir);
+        store.create_local_project(&proj).unwrap();
+
+        let kept = crate::store::StoredChatSession {
+            id: "chat_kept".into(),
+            project_id: proj.id.clone(),
+            harness: "opencode".into(),
+            native_session_id: None,
+            title: Some("历史会话".into()),
+            title_source: None,
+            model: None,
+            service_tier: None,
+            permission_mode: None,
+            plan_mode: false,
+            plan_reset_pending: false,
+            reasoning_level: None,
+            archived: false,
+            context_usage_json: None,
+            bootstrap_context: None,
+            goal: None,
+            autonomy: Some("agentic".into()),
+            active_leaf_id: None,
+            parent_session_id: None,
+            side_parent_session_id: None,
+            side_parent_leaf_id: None,
+            created_at: 10,
+            updated_at: 20,
+        };
+        store.create_chat_session(&kept).unwrap();
+
+        // Deleted session ID falls back to the surviving non-archived session.
+        assert_eq!(
+            resolve_valid_session_id(&store, &proj.id, Some("chat_deleted")).as_deref(),
+            Some("chat_kept")
+        );
+        // Existing session ID is preserved verbatim.
+        assert_eq!(
+            resolve_valid_session_id(&store, &proj.id, Some("chat_kept")).as_deref(),
+            Some("chat_kept")
+        );
+        // When no sessions remain, resolves cleanly to None instead of stale ID.
+        store.delete_chat_session("chat_kept").unwrap();
+        assert_eq!(
+            resolve_valid_session_id(&store, &proj.id, Some("chat_deleted")),
+            None
+        );
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

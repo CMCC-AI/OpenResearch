@@ -1,4 +1,11 @@
-import { useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import {
   CheckCircle2,
   ChevronDown,
@@ -38,8 +45,32 @@ import {
 } from "../api/metabolomics";
 import { Md } from "../components/Md";
 import { Button, Spinner } from "../components/ui";
+import { PANEL_MIN_WIDTH, panelMaxWidth } from "../panelLayout";
 import { MetabolomicsReviewPanel } from "./MetabolomicsReviewPanel";
 import type { MetabolomicsDrawerTab } from "./metabolomicsCatalog";
+
+const DRAWER_WIDTH_KEY = "metabolomics-drawer-width";
+const DRAWER_DEFAULT_WIDTH = 480;
+
+function drawerMaxWidth(): number {
+  if (typeof window === "undefined") return 960;
+  return panelMaxWidth();
+}
+
+function clampDrawerWidth(width: number): number {
+  return Math.max(PANEL_MIN_WIDTH, Math.min(drawerMaxWidth(), Math.round(width)));
+}
+
+function storedDrawerWidth(): number {
+  try {
+    const raw = Number(localStorage.getItem(DRAWER_WIDTH_KEY));
+    if (Number.isFinite(raw) && raw > 0) return clampDrawerWidth(raw);
+  } catch {
+    // 忽略存储权限异常，回退默认宽度
+  }
+  if (typeof window === "undefined") return DRAWER_DEFAULT_WIDTH;
+  return clampDrawerWidth(Math.max(DRAWER_DEFAULT_WIDTH, Math.round(window.innerWidth * 0.3)));
+}
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
@@ -387,6 +418,9 @@ export function MetabolomicsDrawer({
   const [dbDirDraft, setDbDirDraft] = useState<string | null>(null);
   const [rootDraft, setRootDraft] = useState("");
   const [expanded, setExpanded] = useState(false);
+  const [drawerWidth, setDrawerWidth] = useState(storedDrawerWidth);
+  const [resizing, setResizing] = useState(false);
+  const asideRef = useRef<HTMLElement>(null);
   const [artifactQuery, setArtifactQuery] = useState("");
   const [artifactCategory, setArtifactCategory] = useState<ArtifactCategory>("all");
   const [groupOpenOverrides, setGroupOpenOverrides] = useState<Record<string, boolean>>({});
@@ -402,6 +436,50 @@ export function MetabolomicsDrawer({
   ];
 
   const mspMissing = Boolean(isDesktopLocal && localManifest?.database && !localManifest.database.mspReady);
+
+  useEffect(() => {
+    const onWindowResize = () => setDrawerWidth((prev) => clampDrawerWidth(prev));
+    window.addEventListener("resize", onWindowResize);
+    return () => window.removeEventListener("resize", onWindowResize);
+  }, []);
+
+  const startDrawerResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const handle = event.currentTarget;
+    handle.setPointerCapture?.(event.pointerId);
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.userSelect = "none";
+    const startX = event.clientX;
+    const measuredWidth = asideRef.current?.getBoundingClientRect().width;
+    const startWidth = measuredWidth && measuredWidth > 0 ? measuredWidth : drawerWidth;
+    let latestWidth = clampDrawerWidth(startWidth);
+    if (expanded) {
+      setExpanded(false);
+      setDrawerWidth(latestWidth);
+    }
+    setResizing(true);
+
+    const onMove = (ev: PointerEvent) => {
+      const next = clampDrawerWidth(startWidth + (startX - ev.clientX));
+      latestWidth = next;
+      setDrawerWidth(next);
+    };
+    const stop = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
+      document.body.style.userSelect = prevUserSelect;
+      setResizing(false);
+      try {
+        localStorage.setItem(DRAWER_WIDTH_KEY, String(latestWidth));
+      } catch {
+        // 忽略存储写入异常
+      }
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
+  };
 
   const renderArchiveSection = () => {
     if (!isDesktopLocal || !onArchiveSummary) return null;
@@ -531,11 +609,21 @@ export function MetabolomicsDrawer({
 
   return (
     <aside
+      ref={asideRef}
       aria-label="代谢组学侧边面板"
-      className={`flex min-h-0 w-full shrink-0 flex-col border-s border-border-variant bg-background transition-[width] duration-150 ${
-        expanded ? "md:w-[min(86vw,960px)]" : "md:w-108 lg:w-120"
-      }`}
+      style={expanded ? undefined : ({ "--drawer-width": `${drawerWidth}px` } as CSSProperties)}
+      className={`relative flex min-h-0 w-full shrink-0 flex-col border-s border-border-variant bg-background ${
+        resizing ? "" : "transition-[width] duration-150"
+      } ${expanded ? "md:w-[min(86vw,960px)]" : "md:w-(--drawer-width)"}`}
     >
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="拖拽调整侧栏宽度"
+        title="拖拽调整侧栏宽度"
+        onPointerDown={startDrawerResize}
+        className="panel-resizer absolute start-0 top-0 bottom-0 z-30 hidden w-1.5 cursor-col-resize [&:hover]:bg-resizer-hover [&:active]:bg-resizer-hover md:block"
+      />
       <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border-variant px-4">
         <div className="flex items-center gap-1" role="tablist" aria-label="侧栏切换">
           {drawerTabs.map((tab) => {

@@ -151,7 +151,11 @@ export function MetabolomicsReviewPanel({
     try {
       const rows = await listMetabolomicsReviews(projectId, signal);
       setItems(rows);
-      setSelectedId((prev) => (prev && rows.some((r) => r.id === prev) ? prev : rows[0]?.id ?? ""));
+      setSelectedId((prev) => {
+        if (prev && rows.some((r) => r.id === prev)) return prev;
+        const firstPending = rows.find((r) => !r.alreadyApproved && r.pendingCount > 0);
+        return firstPending?.id ?? rows[0]?.id ?? "";
+      });
     } catch (cause) {
       if (!(cause instanceof Error && cause.name === "AbortError")) {
         setListError(cause instanceof Error ? cause.message : "加载科研审核列表失败");
@@ -221,9 +225,13 @@ export function MetabolomicsReviewPanel({
                     <span className="rounded-full bg-accent-green-subtle px-2 py-0.5 font-medium text-accent-green">
                       已批准
                     </span>
-                  ) : (
+                  ) : item.pendingCount > 0 ? (
                     <span className="rounded-full bg-accent-amber-subtle px-2 py-0.5 font-medium text-accent-amber">
                       待审核 {item.pendingCount}
+                    </span>
+                  ) : (
+                    <span className="rounded-full bg-surface px-2 py-0.5 font-medium text-muted">
+                      暂无候选
                     </span>
                   )}
                 </button>
@@ -586,7 +594,12 @@ function ReviewTableEditor({
 
           {doc.validation && <ValidationSummary value={doc.validation} />}
 
-          <section className="flex flex-col gap-3 rounded-xl border border-border-variant bg-surface p-4">
+          {doc.total === 0 ? (
+            <div className="rounded-xl border border-dashed border-border-variant bg-surface/50 px-4 py-3 text-xs text-subtext">
+              当前审核表暂无候选记录（0 行），无需签字；待上游分析步骤提取出候选记录后，将自动出现在此供审阅与批准。
+            </div>
+          ) : (
+            <section className="flex flex-col gap-3 rounded-xl border border-border-variant bg-surface p-4">
             <div className="flex items-center gap-2">
               <ShieldCheck size={16} className="text-primary" aria-hidden="true" />
               <h3 className="m-0 text-sm font-semibold text-text">
@@ -780,6 +793,7 @@ function ReviewTableEditor({
               </Button>
             </div>
           </section>
+          )}
 
           {doc.audit.length > 0 && (
             <details className="rounded-xl border border-border-variant bg-surface/50 px-4 py-3 text-xs">

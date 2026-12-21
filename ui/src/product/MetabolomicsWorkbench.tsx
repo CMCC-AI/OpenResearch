@@ -1172,7 +1172,7 @@ export function MetabolomicsWorkbench() {
   };
 
   const pendingReviewsCount = useMemo(
-    () => (workspace?.reviews ?? []).filter((r) => !r.alreadyApproved).length,
+    () => (workspace?.reviews ?? []).filter((r) => !r.alreadyApproved && r.pendingCount > 0).length,
     [workspace?.reviews],
   );
   const totalArtifactCount = (workspace?.artifacts.length ?? 0) + workspaceArtifacts.length;

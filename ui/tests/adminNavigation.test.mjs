@@ -76,7 +76,7 @@ test("product navigation uses the consolidated new conversation entry", () => {
 
 test("workflow navigation opens the selected project and marks only the workflow active", () => {
   const html = researchSidebar({ id: "researcher" }, true, "project-id", "/mobilesci/projects/project-id/workflows");
-  assert.match(html, /href="\/projects\/project-id\/workflows" title="工作流" aria-label="工作流" aria-current="page"/);
+  assert.match(html, /href="\/projects\/project-id\/workflows" title="我的工作流" aria-label="我的工作流" aria-current="page"/);
   assert.doesNotMatch(html, /aria-label="新对话" aria-current="page"/);
 });
 
@@ -118,10 +118,10 @@ test("ProductSidebar and ProductSidebarResizer keep fixed fallback width and sha
   }
 });
 
-test("ProductSidebar renders metabolomics workbench link and marks only it active on /apps/metabolomics", () => {
+test("ProductSidebar hides standalone metabolomics menu and keeps 学科广场 active on /apps/metabolomics", () => {
   const html = researchSidebar({ id: "researcher" }, true, "meta-1", "/mobilesci/apps/metabolomics");
-  assert.match(html, /href="\/apps\/metabolomics\?project=meta-1" title="代谢组学工作台" aria-label="代谢组学工作台" aria-current="page"/);
-  assert.doesNotMatch(html, /aria-label="学科广场" aria-current="page"/);
+  assert.doesNotMatch(html, /代谢组学工作台/);
+  assert.match(html, /href="\/disciplines" title="学科广场" aria-label="学科广场" aria-current="page"/);
 });
 
 test("admin pages route desktop gateway sessions through local proxy and keep queries enabled", () => {

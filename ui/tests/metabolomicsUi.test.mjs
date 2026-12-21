@@ -38,6 +38,10 @@ function loadDrawer() {
       Button: ({ children, ...props }) => React.createElement("button", props, children),
       Spinner: () => React.createElement("span", null, "spinner"),
     },
+    "../panelLayout": {
+      PANEL_MIN_WIDTH: 360,
+      panelMaxWidth: () => 960,
+    },
     "./MetabolomicsReviewPanel": { MetabolomicsReviewPanel: () => null },
   };
   new Function("require", "exports", code)((id) => (id in mocks ? mocks[id] : require(id)), exports);
@@ -312,6 +316,9 @@ test("MetabolomicsDrawer renders wide toggle, artifacts cloud archive feedback, 
   assert.ok(workspaceHtml.includes("对话与工作区产物"));
   assert.ok(workspaceHtml.includes("代谢组学分析报告.md"));
   assert.ok(workspaceHtml.includes(encodeURIComponent("纵向血浆代谢组学_三年随访/图表/qc_pos_diagnostics.png")));
+  assert.ok(workspaceHtml.includes('role="separator"'));
+  assert.ok(workspaceHtml.includes('aria-label="拖拽调整侧栏宽度"'));
+  assert.ok(workspaceHtml.includes("--drawer-width:480px"));
 });
 
 test("MetabolomicsWorkbench and ReviewPanel support bulk exclude and interactive file/image previews", () => {
@@ -336,4 +343,7 @@ test("MetabolomicsWorkbench and ReviewPanel support bulk exclude and interactive
   assert.ok(wbSource.includes("重新登录账号"));
   assert.ok(wbSource.includes("正在加载历史项目与对话…"));
   assert.ok(wbSource.includes("历史对话加载失败"));
+  assert.ok(wbSource.includes("!r.alreadyApproved && r.pendingCount > 0"));
+  assert.ok(reviewSource.includes("暂无候选"));
+  assert.ok(reviewSource.includes("doc.total === 0"));
 });

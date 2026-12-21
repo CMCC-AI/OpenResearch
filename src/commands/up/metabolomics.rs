@@ -389,11 +389,7 @@ pub(super) async fn ensure_or_dispatch_session(
                 .ok_or_else(|| not_found("project"))?;
             let wb = engine::ensure_workbench_state(&proj).map_err(bad_request)?;
             let valid_existing = if !req.force_new {
-                wb.session_id
-                    .as_deref()
-                    .and_then(|sid| store.get_chat_session(sid).ok().flatten())
-                    .filter(|s| s.project_id == proj.id && !s.archived)
-                    .map(|s| s.id)
+                engine::resolve_valid_session_id(&store, &proj.id, wb.session_id.as_deref())
             } else {
                 None
             };
