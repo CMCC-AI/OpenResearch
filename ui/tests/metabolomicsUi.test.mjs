@@ -197,6 +197,69 @@ test("MetabolomicsDrawer renders wide toggle, artifacts cloud archive feedback, 
   assert.ok(artifactsHtml.includes("图表"));
   assert.ok(artifactsHtml.includes("scientific_report.md"));
   assert.ok(!artifactsHtml.includes("qc_diagnostics.png"));
+  assert.ok(!artifactsHtml.includes("prose prose-sm"));
+
+  const mdPreviewHtml = renderToStaticMarkup(
+    React.createElement(MetabolomicsDrawer, {
+      ...baseProps,
+      selectedProjectId: "proj-1",
+      activeTab: "artifacts",
+      selectedArtifact: {
+        id: "sup-md",
+        name: "supplemental_analysis.md",
+        path: "outputs/supplemental/supplemental_analysis.md",
+        extension: ".md",
+        size: 4791,
+        updatedAt: 100,
+      },
+      artifactPreview: {
+        kind: "text",
+        format: "markdown",
+        truncated: false,
+        text: "## 汇总图\n\n`supplemental_overview.svg|png|pdf`",
+      },
+      workspace: {
+        projectId: "proj-1",
+        projectName: "测试项目",
+        repoPath: "/tmp/proj-1",
+        outputRoot: "/tmp/proj-1/outputs",
+        sessionId: null,
+        mounts: [],
+        stages: [],
+        reviews: [],
+        artifacts: [
+          {
+            id: "sup-md",
+            name: "supplemental_analysis.md",
+            path: "outputs/supplemental/supplemental_analysis.md",
+            extension: ".md",
+            size: 4791,
+            updatedAt: 100,
+          },
+          {
+            id: "sup-png",
+            name: "supplemental_overview.png",
+            path: "outputs/supplemental/supplemental_overview.png",
+            extension: ".png",
+            size: 62552,
+            updatedAt: 95,
+          },
+          {
+            id: "sup-svg",
+            name: "supplemental_overview.svg",
+            path: "outputs/supplemental/supplemental_overview.svg",
+            extension: ".svg",
+            size: 74276,
+            updatedAt: 95,
+          },
+        ],
+        recentRuns: [],
+      },
+    }),
+  );
+  assert.ok(mdPreviewHtml.includes("关联图表（1）"));
+  assert.ok(mdPreviewHtml.includes("supplemental_overview.png"));
+  assert.ok(mdPreviewHtml.includes("md min-w-0"));
 });
 
 test("MetabolomicsWorkbench and ReviewPanel support bulk exclude and interactive file/image previews", () => {
