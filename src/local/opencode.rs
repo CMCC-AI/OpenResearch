@@ -460,9 +460,17 @@ fn playbook_md(project: &LocalProject, state: &ProjectState) -> String {
     } else {
         "- GitHub publication: disabled"
     };
-    let artifacts = super::files::files_dir(project)
+    let files_artifacts = super::files::files_dir(project)
         .to_string_lossy()
         .into_owned();
+    let is_metabolomics = super::metabolomics::project_has_metabolomics_workspace(project);
+    let artifacts = if is_metabolomics {
+        super::metabolomics::project_outputs_dir(project)
+            .to_string_lossy()
+            .into_owned()
+    } else {
+        files_artifacts.clone()
+    };
     let paper_line = project.paper_id.as_deref().map_or(String::new(), |p| {
         format!(
             "- Paper: arXiv {p} (https://arxiv.org/abs/{p}) — the paper this project starts \
@@ -505,7 +513,7 @@ fn playbook_md(project: &LocalProject, state: &ProjectState) -> String {
         .split_once("-->\n\n")
         .map(|(_, rest)| rest)
         .unwrap_or(SYSTEM_PROMPT);
-    template
+    let rendered = template
         .replace("{name}", name)
         .replace("{id}", id)
         .replace("{publication_line}", publication_line)
@@ -513,7 +521,17 @@ fn playbook_md(project: &LocalProject, state: &ProjectState) -> String {
         .replace("{compute_bullet}", &compute_bullet)
         .replace("{artifacts}", &artifacts)
         .replace("{project_state}", &project_state)
-        .replace("{skill_names}", &skill_names)
+        .replace("{skill_names}", &skill_names);
+    if is_metabolomics {
+        format!(
+            "{rendered}\n\n## Metabolomics outputs policy\n\n\
+             - This project uses the metabolomics pipeline workspace. **`{artifacts}` is the single canonical root** for all metabolomics reports, supplementary summaries, statistical tables, figures, and delivery archives (`outputs/report/`, `outputs/supplemental/`, `outputs/figures/`, `outputs/delivery/`).\n\
+             - Do NOT duplicate metabolomics reports, figure scripts, or CSV tables into `{files_artifacts}`.\n\
+             - Reference outputs using project-relative paths such as `<file path=\"outputs/report/scientific_report.md\" />`, `<file path=\"outputs/supplemental/supplemental_analysis.md\" />`, or `![Description](outputs/figures/...)`."
+        )
+    } else {
+        rendered
+    }
 }
 
 /// Keep the files we drop into the checkout out of `git status` / accidental
@@ -2422,6 +2440,29 @@ mod tests {
         ] {
             crate::local::assert_agent_guidance_is_ui_agnostic("playbook", &md);
         }
+    }
+
+    #[test]
+    fn metabolomics_playbook_directs_artifacts_to_project_outputs_root() {
+        let dir = crate::local::git::TemporaryDirectory::new("orx-meta-playbook").unwrap();
+        let mut project = sample_project();
+        project.repo_path = dir.path().to_string_lossy().into_owned();
+        super::super::metabolomics::ensure_workbench_state(&project).unwrap();
+
+        let md = playbook_md(&project, &ProjectState::default());
+        let outputs_dir = super::super::metabolomics::project_outputs_dir(&project)
+            .to_string_lossy()
+            .into_owned();
+        let files_dir = super::super::files::files_dir(&project)
+            .to_string_lossy()
+            .into_owned();
+
+        assert!(md.contains(&format!("Artifacts directory: `{outputs_dir}`")));
+        assert!(md.contains("## Metabolomics outputs policy"));
+        assert!(md.contains(&format!(
+            "Do NOT duplicate metabolomics reports, figure scripts, or CSV tables into `{files_dir}`."
+        )));
+        crate::local::assert_agent_guidance_is_ui_agnostic("metabolomics-playbook", &md);
     }
 
     #[test]

@@ -109,6 +109,7 @@ export interface MetabolomicsArtifactItem {
   extension: string;
   size: number;
   updatedAt: number;
+  source?: "outputs" | "workspace";
 }
 
 export interface MetabolomicsWorkspace {

@@ -24,6 +24,7 @@ import {
   X,
 } from "lucide-react";
 import type { LocalServiceManifest } from "../api";
+import { artifactUrl } from "../api/files";
 import {
   metabolomicsArtifactFileUrl,
   runMetabolomicsTool,
@@ -61,21 +62,34 @@ const ARTIFACT_CATEGORY_LABELS: { id: ArtifactCategory; label: string }[] = [
 const ARTIFACT_GROUP_META: Record<string, { label: string; order: number; defaultOpen?: boolean }> = {
   report: { label: "报告与总结", order: 1, defaultOpen: true },
   supplemental: { label: "补充分析", order: 2, defaultOpen: true },
-  figures: { label: "发表级科研图表", order: 3, defaultOpen: true },
-  delivery: { label: "科研交付打包", order: 4, defaultOpen: true },
-  pathway: { label: "通路富集", order: 5 },
-  pathway_mapping: { label: "KEGG 通路映射", order: 6 },
-  differential: { label: "差异分析", order: 7 },
-  qc: { label: "质控 QC", order: 8 },
-  metabolite_summary: { label: "代谢物汇总", order: 9 },
-  environmental_screening: { label: "环境筛查", order: 10 },
-  exposome_integration: { label: "暴露-代谢关联与 AOP", order: 11 },
-  mechanism_review: { label: "机制知识审核", order: 12 },
-  mechanism: { label: "机制分析", order: 13 },
-  metadata: { label: "样本分组", order: 14 },
-  msdial: { label: "MS-DIAL 注释", order: 15 },
-  msconvert: { label: "格式转码", order: 16 },
+  workspace: { label: "对话与工作区产物", order: 3, defaultOpen: true },
+  figures: { label: "发表级科研图表", order: 4, defaultOpen: true },
+  delivery: { label: "科研交付打包", order: 5, defaultOpen: true },
+  pathway: { label: "通路富集", order: 6 },
+  pathway_mapping: { label: "KEGG 通路映射", order: 7 },
+  differential: { label: "差异分析", order: 8 },
+  qc: { label: "质控 QC", order: 9 },
+  metabolite_summary: { label: "代谢物汇总", order: 10 },
+  environmental_screening: { label: "环境筛查", order: 11 },
+  exposome_integration: { label: "暴露-代谢关联与 AOP", order: 12 },
+  mechanism_review: { label: "机制知识审核", order: 13 },
+  mechanism: { label: "机制分析", order: 14 },
+  metadata: { label: "样本分组", order: 15 },
+  msdial: { label: "MS-DIAL 注释", order: 16 },
+  msconvert: { label: "格式转码", order: 17 },
 };
+
+function isWorkspaceArtifactItem(item: Pick<MetabolomicsArtifactItem, "path" | "source">): boolean {
+  return item.source === "workspace" || item.path.replaceAll("\\", "/").startsWith("artifacts/");
+}
+
+function metabolomicsItemFileUrl(projectId: string, path: string): string {
+  const clean = path.replaceAll("\\", "/");
+  if (clean.startsWith("artifacts/")) {
+    return artifactUrl(projectId, clean.slice("artifacts/".length));
+  }
+  return metabolomicsArtifactFileUrl(projectId, clean);
+}
 
 function classifyArtifact(item: MetabolomicsArtifactItem): Exclude<ArtifactCategory, "all"> {
   const ext = item.extension.toLowerCase();
@@ -87,6 +101,17 @@ function classifyArtifact(item: MetabolomicsArtifactItem): Exclude<ArtifactCateg
 
 function artifactGroupInfo(item: MetabolomicsArtifactItem): { key: string; label: string; order: number; subPath: string } {
   const parts = item.path.replaceAll("\\", "/").split("/").filter(Boolean);
+  if (isWorkspaceArtifactItem(item)) {
+    const start = parts[0] === "artifacts" ? 1 : 0;
+    const subParts = parts.slice(start, -1);
+    const meta = ARTIFACT_GROUP_META.workspace;
+    return {
+      key: "workspace",
+      label: meta.label,
+      order: meta.order,
+      subPath: subParts.join("/"),
+    };
+  }
   const start = parts[0] === "outputs" ? 1 : 0;
   const key = parts.length > start + 1 ? parts[start] : "_root";
   const meta = ARTIFACT_GROUP_META[key];
@@ -141,14 +166,20 @@ function MetabolomicsArtifactMarkdown({
 }) {
   const resolveRel = (raw: string): string | null => {
     if (!basePath) return null;
-    return resolveRelativeArtifactPath(basePath, raw);
+    const resolved = resolveRelativeArtifactPath(basePath, raw);
+    if (!resolved) return null;
+    const normalizedBase = basePath.replaceAll("\\", "/");
+    if (normalizedBase.startsWith("artifacts/") && !resolved.startsWith("artifacts/")) {
+      return null;
+    }
+    return resolved;
   };
   const resolveImageSrc = (src: string) => {
     const trimmed = src.trim();
     if (/^(https?:)?\/\//i.test(trimmed)) return [{ url: trimmed, resolveAsset: () => null }];
     const rel = resolveRel(trimmed);
     if (!rel) return [];
-    return [{ url: metabolomicsArtifactFileUrl(projectId, rel), resolveAsset: () => null }];
+    return [{ url: metabolomicsItemFileUrl(projectId, rel), resolveAsset: () => null }];
   };
   const handleOpenFile = onSelectArtifact
     ? (path: string) => {
@@ -158,15 +189,17 @@ function MetabolomicsArtifactMarkdown({
           onSelectArtifact(matched);
           return;
         }
-        const name = path.split("/").pop() || path;
+        const cleanPath = path.replaceAll("\\", "/");
+        const name = cleanPath.split("/").pop() || cleanPath;
         const dotAt = name.lastIndexOf(".");
         onSelectArtifact({
-          id: `link:${path}`,
+          id: `link:${cleanPath}`,
           name,
-          path,
+          path: cleanPath,
           extension: dotAt >= 0 ? name.slice(dotAt).toLowerCase() : "",
           size: 0,
           updatedAt: Date.now(),
+          source: cleanPath.startsWith("artifacts/") ? "workspace" : "outputs",
         });
       }
     : undefined;
@@ -230,6 +263,7 @@ export function MetabolomicsDrawer({
   onRefresh,
   selectedProjectId,
   workspace,
+  workspaceArtifacts = [],
   env,
   tools,
   pendingReviewsCount,
@@ -288,6 +322,7 @@ export function MetabolomicsDrawer({
   onRefresh: () => void;
   selectedProjectId: string;
   workspace?: MetabolomicsWorkspace;
+  workspaceArtifacts?: MetabolomicsArtifactItem[];
   env?: MetabolomicsEnvironment;
   tools: MetabolomicsToolSpec[];
   pendingReviewsCount: number;
@@ -357,11 +392,12 @@ export function MetabolomicsDrawer({
   const [groupOpenOverrides, setGroupOpenOverrides] = useState<Record<string, boolean>>({});
   const [bundleBusy, setBundleBusy] = useState(false);
   const [bundleNotice, setBundleNotice] = useState<{ kind: "ok" | "err"; text: string; path?: string } | null>(null);
+  const combinedArtifacts = [...(workspace?.artifacts ?? []), ...workspaceArtifacts];
   const runningJobsCount = jobs.filter((j) => j.status === "running" || j.status === "queued").length;
   const drawerTabs: { id: MetabolomicsDrawerTab; label: string; count?: number; warn?: boolean }[] = [
     { id: "data", label: "数据与工具", count: runningJobsCount || workspace?.mounts.length || undefined },
     { id: "reviews", label: "科研审核", count: pendingReviewsCount || undefined, warn: pendingReviewsCount > 0 },
-    { id: "artifacts", label: "产物", count: workspace?.artifacts.length || undefined },
+    { id: "artifacts", label: "产物", count: combinedArtifacts.length || undefined },
     { id: "env", label: "环境" },
   ];
 
@@ -840,7 +876,7 @@ export function MetabolomicsDrawer({
                     text={externalArtifact.text || ""}
                     projectId={selectedProjectId}
                     basePath={externalArtifact.path}
-                    artifacts={workspace?.artifacts}
+                    artifacts={combinedArtifacts}
                     onSelectArtifact={(item) => {
                       onClearExternalArtifact?.();
                       onSelectArtifact(item);
@@ -855,13 +891,13 @@ export function MetabolomicsDrawer({
                 )}
               </div>
             )}
-            {(!workspace || workspace.artifacts.length === 0) ? (
+            {combinedArtifacts.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-14 text-center text-xs text-subtext">
                 <Database size={28} className="text-muted" aria-hidden="true" />
                 <p className="m-0 mt-2">尚未生成分析产物或报告。</p>
               </div>
             ) : (() => {
-              const allArtifacts = workspace.artifacts;
+              const allArtifacts = combinedArtifacts;
               const categoryCounts: Record<ArtifactCategory, number> = {
                 all: allArtifacts.length,
                 report: 0,
@@ -1098,7 +1134,7 @@ export function MetabolomicsDrawer({
                         </div>
                         <div className="flex shrink-0 items-center gap-1.5">
                           <a
-                            href={metabolomicsArtifactFileUrl(selectedProjectId, selectedArtifact.path)}
+                            href={metabolomicsItemFileUrl(selectedProjectId, selectedArtifact.path)}
                             download={selectedArtifact.name}
                             className="inline-flex items-center gap-1 rounded-lg border border-border-variant bg-surface px-2.5 py-1 text-xs font-medium text-text no-underline hover:border-primary"
                           >
@@ -1548,7 +1584,7 @@ function ArtifactPreviewBody({
     return (
       <div className="flex justify-center rounded-xl border border-border-variant bg-surface p-3">
         <img
-          src={metabolomicsArtifactFileUrl(projectId, preview.path)}
+          src={metabolomicsItemFileUrl(projectId, preview.path)}
           alt={preview.name}
           className="max-h-88 max-w-full rounded-lg object-contain"
         />
@@ -1558,7 +1594,7 @@ function ArtifactPreviewBody({
   if (preview.path.toLowerCase().endsWith(".pdf")) {
     return (
       <iframe
-        src={metabolomicsArtifactFileUrl(projectId, preview.path)}
+        src={metabolomicsItemFileUrl(projectId, preview.path)}
         title={preview.path}
         className="h-96 w-full rounded-xl border border-border-variant bg-white"
       />

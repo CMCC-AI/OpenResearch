@@ -361,7 +361,7 @@ fn build_metabolomics_turn_prompt(
         "[代谢组学垂直工作台指令]\n\
         当前项目：{}（ID: {}）\n\
         已挂载数据目录：\n{}\n\
-        执行约束：请严格使用 `orx-metabolomics` 技能，通过 `orx metabolomics status --project {}` 检查现状，并仅通过 `orx metabolomics run <tool> --project {} --args-file <json>`（Windows 下优先 `--args-file` / `--args-base64` 防丢引号）调用确定性生信工具。耗时工具（`convert_raw_data`、`run_msdial_annotation`、`run_metabolomics_qc`、`run_metabolomics_differential_analysis`、`run_metabolomics_pathway_analysis`、`retrieve_mechanism_knowledge`、`extract_mechanism_relations`、`analyze_exposome_integration`、`generate_metabolomics_figures`、`export_delivery_bundle`）会自动托管至原生异步队列（用 `orx metabolomics job/jobs/cancel` 查询或停止，严禁使用 PowerShell `Start-Process` 后台启动，严禁对 `orx`/`orx.exe` 做模糊 `Stop-Process`，严禁手写统计/预处理脚本，严禁越权自动批准样本/通路/身份/机制知识审核表）。多时间点/多分组研究请同时跑整体检验与两两对比；存在年龄/性别/批次等混杂因素时在差异分析传入 `covariates`；在 `screen_environmental_candidates` 中传入 `area_matrix` 与 `sample_metadata` 以输出化合物来源域、Schymanski 分级与暴露时间趋势；可用 `analyze_exposome_integration` 构建暴露-代谢相关与 AOP 候选链、`generate_metabolomics_figures` 导出发表级 PNG/SVG、`export_delivery_bundle` 生成含 SHA-256 清单的 ZIP 交付包；所有报告与图表请保存在工作区 `outputs/` 目录下并以 `outputs/...` 相对路径引用。\n\n\
+        执行约束：请严格使用 `orx-metabolomics` 技能，通过 `orx metabolomics status --project {}` 检查现状，并仅通过 `orx metabolomics run <tool> --project {} --args-file <json>`（Windows 下优先 `--args-file` / `--args-base64` 防丢引号）调用确定性生信工具。耗时工具（`convert_raw_data`、`run_msdial_annotation`、`run_metabolomics_qc`、`run_metabolomics_differential_analysis`、`run_metabolomics_pathway_analysis`、`retrieve_mechanism_knowledge`、`extract_mechanism_relations`、`analyze_exposome_integration`、`generate_metabolomics_figures`、`export_delivery_bundle`）会自动托管至原生异步队列（用 `orx metabolomics job/jobs/cancel` 查询或停止，严禁使用 PowerShell `Start-Process` 后台启动，严禁对 `orx`/`orx.exe` 做模糊 `Stop-Process`，严禁手写统计/预处理脚本，严禁越权自动批准样本/通路/身份/机制知识审核表）。多时间点/多分组研究请同时跑整体检验与两两对比；存在年龄/性别/批次等混杂因素时在差异分析传入 `covariates`；在 `screen_environmental_candidates` 中传入 `area_matrix` 与 `sample_metadata` 以输出化合物来源域、Schymanski 分级与暴露时间趋势；可用 `analyze_exposome_integration` 构建暴露-代谢相关与 AOP 候选链、`generate_metabolomics_figures` 导出发表级 PNG/SVG、`export_delivery_bundle` 生成含 SHA-256 清单的 ZIP 交付包；所有报告、补充汇总、统计表与图表必须统一保存在项目工作区 `outputs/` 目录下（例如 `outputs/report/`、`outputs/supplemental/`、`outputs/figures/`），严禁额外写入通用 `files/` 产物目录，正文与回复中统一以 `outputs/...` 相对路径引用。\n\n\
         用户需求：\n{}",
         project.name, project.id, mounts_desc, project.id, project.id, user_text.trim()
     )
@@ -387,7 +387,7 @@ pub(super) async fn ensure_or_dispatch_session(
             let proj = store
                 .get_local_project(&id)?
                 .ok_or_else(|| not_found("project"))?;
-            let wb = engine::load_workbench_state(&proj).map_err(bad_request)?;
+            let wb = engine::ensure_workbench_state(&proj).map_err(bad_request)?;
             let valid_existing = if !req.force_new {
                 wb.session_id
                     .as_deref()
@@ -748,5 +748,6 @@ mod tests {
         assert!(prompt.contains("/data/cohort_raw"));
         assert!(prompt.contains("orx metabolomics run"));
         assert!(prompt.contains("raw_conversion"));
+        assert!(prompt.contains("严禁额外写入通用 `files/` 产物目录"));
     }
 }

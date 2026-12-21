@@ -43,6 +43,7 @@ import {
   setLocalSoftwarePath,
   updateUiState,
   withAutoReviewer,
+  type ArtifactEntry,
   type ChatMessage,
   type Project,
   type ProjectActivity,
@@ -64,6 +65,7 @@ import {
   scanMetabolomicsDirectory,
   unmountMetabolomicsDataset,
   type MetabolomicsArtifactItem,
+  type MetabolomicsArtifactPreview,
   type MetabolomicsScanResult,
 } from "../api/metabolomics";
 import { appHref } from "../appBasePath";
@@ -95,6 +97,7 @@ import {
 } from "../materialUploads";
 import { useChatState } from "../queries/chatStore";
 import { setScopedQueryData, workspaceKey } from "../queries/client";
+import { getArtifactsQuery } from "../queries/files";
 import { getUiStateQuery, listProjectActivityQuery } from "../queries/projects";
 import { getHarnessesQuery, getSkillsQuery } from "../queries/settings";
 import { MetabolomicsDrawer } from "./MetabolomicsDrawer";
@@ -108,6 +111,131 @@ import {
   METABOLOMICS_STARTERS,
   type MetabolomicsDrawerTab,
 } from "./metabolomicsCatalog";
+
+function flattenWorkspaceArtifactEntries(entries: ArtifactEntry[] | undefined): MetabolomicsArtifactItem[] {
+  if (!entries?.length) return [];
+  const items: MetabolomicsArtifactItem[] = [];
+  const walk = (nodes: ArtifactEntry[]) => {
+    for (const entry of nodes) {
+      const cleanPath = entry.path.replaceAll("\\", "/");
+      // Bridge directory exposes curated outputs/ to the generic workspace tab;
+      // the workbench drawer already renders outputs/ via workspace.artifacts.
+      if (entry.isDir) {
+        if (cleanPath === "outputs" || cleanPath.startsWith("outputs/")) continue;
+        if (entry.children?.length) walk(entry.children);
+        continue;
+      }
+      if (cleanPath.startsWith("outputs/")) continue;
+      const dotAt = entry.name.lastIndexOf(".");
+      items.push({
+        id: `workspace:${cleanPath}`,
+        name: entry.name,
+        path: `artifacts/${cleanPath}`,
+        extension: dotAt >= 0 ? entry.name.slice(dotAt).toLowerCase() : "",
+        size: entry.size,
+        updatedAt: entry.modifiedAt,
+        source: "workspace",
+      });
+    }
+  };
+  walk(entries);
+  return items.sort((a, b) => b.updatedAt - a.updatedAt || a.path.localeCompare(b.path));
+}
+
+function parseDelimitedRows(text: string, delimiter: "," | "\t", maxRowsNeeded: number): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = "";
+  let inQuotes = false;
+  const input = text.startsWith("\uFEFF") ? text.slice(1) : text;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i];
+    if (inQuotes) {
+      if (ch === "\"") {
+        if (input[i + 1] === "\"") {
+          field += "\"";
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+      continue;
+    }
+    if (ch === "\"") {
+      inQuotes = true;
+    } else if (ch === delimiter) {
+      row.push(field);
+      field = "";
+    } else if (ch === "\r" || ch === "\n") {
+      if (ch === "\r" && input[i + 1] === "\n") i += 1;
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = "";
+      if (rows.length >= maxRowsNeeded) return rows;
+    } else {
+      field += ch;
+    }
+  }
+  if (field.length > 0 || row.length > 0) {
+    row.push(field);
+    rows.push(row);
+  }
+  return rows;
+}
+
+async function previewWorkspaceArtifactFile(
+  projectId: string,
+  item: MetabolomicsArtifactItem,
+  offset: number,
+  limit: number,
+  signal?: AbortSignal,
+): Promise<MetabolomicsArtifactPreview> {
+  const clean = item.path.replaceAll("\\", "/");
+  const relPath = clean.startsWith("artifacts/") ? clean.slice("artifacts/".length) : clean;
+  const lower = relPath.toLowerCase();
+  if (/\.(png|jpe?g|webp|svg|gif)$/i.test(lower)) {
+    return { kind: "image", path: clean, name: item.name };
+  }
+  if (item.size > 20 * 1024 * 1024) {
+    return { kind: "download", message: "文件较大（>20 MB），请直接下载查看。", path: clean };
+  }
+  if (/\.(csv|tsv)$/i.test(lower)) {
+    const res = await getArtifactFileText(projectId, relPath, signal);
+    if (!res || res.binary) {
+      return { kind: "download", message: "当前格式不支持在线预览，请下载查看。", path: clean };
+    }
+    const delimiter = lower.endsWith(".tsv") ? "\t" : ",";
+    const parsed = parseDelimitedRows(res.content, delimiter, 1 + offset + limit + 1);
+    const header = parsed[0] ?? [];
+    const dataRows = parsed.slice(1);
+    const slice = dataRows.slice(offset, offset + limit);
+    return {
+      kind: "table",
+      columns: header.slice(0, 30),
+      rows: slice.map((r) => header.slice(0, 30).map((_, idx) => r[idx] ?? "")),
+      truncated: header.length > 30 || res.truncated,
+      hasMore: dataRows.length > offset + limit,
+      offset,
+      limit,
+    };
+  }
+  if (/\.(md|markdown|mdx|json|txt|log|py|r|yaml|yml)$/i.test(lower)) {
+    const res = await getArtifactFileText(projectId, relPath, signal);
+    if (!res || res.binary) {
+      return { kind: "download", message: "当前格式不支持在线预览，请下载查看。", path: clean };
+    }
+    return {
+      kind: "text",
+      text: res.content,
+      truncated: res.truncated,
+      format: /\.(md|markdown|mdx)$/i.test(lower) ? "markdown" : "plain",
+    };
+  }
+  return { kind: "download", message: "当前格式不支持在线预览，请下载查看。", path: clean };
+}
 
 function normalizeWorkbenchTarget(
   rawTarget: string,
@@ -356,6 +484,16 @@ export function MetabolomicsWorkbench() {
     refetchInterval: 8_000,
   });
 
+  const projectArtifactsQuery = useQuery({
+    ...getArtifactsQuery(selectedProjectId),
+    enabled: Boolean(selectedProjectId),
+  });
+
+  const workspaceArtifacts = useMemo(
+    () => flattenWorkspaceArtifactEntries(projectArtifactsQuery.data?.entries),
+    [projectArtifactsQuery.data?.entries],
+  );
+
   const localManifestQuery = useQuery({
     queryKey: ["local-service-manifest"],
     queryFn: ({ signal }) => getLocalServiceManifest(signal),
@@ -483,8 +621,13 @@ export function MetabolomicsWorkbench() {
 
   const artifactPreviewQuery = useQuery({
     queryKey: workspaceKey("metabolomicsPreview", selectedProjectId, selectedArtifact?.path ?? "", String(previewOffset)),
-    queryFn: ({ signal }) =>
-      previewMetabolomicsArtifact(selectedProjectId, selectedArtifact!.path, previewOffset, 50, signal),
+    queryFn: ({ signal }) => {
+      const target = selectedArtifact!;
+      if (target.source === "workspace" || target.path.replaceAll("\\", "/").startsWith("artifacts/")) {
+        return previewWorkspaceArtifactFile(selectedProjectId, target, previewOffset, 50, signal);
+      }
+      return previewMetabolomicsArtifact(selectedProjectId, target.path, previewOffset, 50, signal);
+    },
     enabled: Boolean(selectedProjectId && selectedArtifact && drawerTab === "artifacts"),
   });
 
@@ -537,6 +680,7 @@ export function MetabolomicsWorkbench() {
   const refreshWorkspace = () => {
     if (!selectedProjectId) return;
     void qc.invalidateQueries({ queryKey: workspaceKey("metabolomicsWorkspace", selectedProjectId) });
+    void qc.invalidateQueries({ queryKey: getArtifactsQuery(selectedProjectId).queryKey });
     if (sessionId) {
       void qc.invalidateQueries({ queryKey: workspaceKey("metabolomicsSession", sessionId) });
     }
@@ -971,6 +1115,18 @@ export function MetabolomicsWorkbench() {
               : "download";
     const isAbs = norm.startsWith("/") || isWindowsDrivePath(norm);
     const isArtifact = norm.startsWith("artifacts/");
+    if (isArtifact) {
+      const existing = workspaceArtifacts.find(
+        (item) => item.path.replaceAll("\\", "/").toLowerCase() === norm.toLowerCase(),
+      );
+      if (existing) {
+        setExternalArtifact(null);
+        setSelectedArtifact(existing);
+        setPreviewOffset(0);
+        setDrawerTab("artifacts");
+        return;
+      }
+    }
     const artifactRel = isArtifact ? norm.slice("artifacts/".length) : "";
     const rawUrl = isArtifact
       ? artifactUrl(selectedProjectId, artifactRel)
@@ -1019,6 +1175,7 @@ export function MetabolomicsWorkbench() {
     () => (workspace?.reviews ?? []).filter((r) => !r.alreadyApproved).length,
     [workspace?.reviews],
   );
+  const totalArtifactCount = (workspace?.artifacts.length ?? 0) + workspaceArtifacts.length;
   const runningJobsCount = useMemo(
     () => (jobsQuery.data ?? []).filter((j) => j.status === "running" || j.status === "queued").length,
     [jobsQuery.data],
@@ -1411,9 +1568,9 @@ export function MetabolomicsWorkbench() {
             >
               <FileText size={13} aria-hidden="true" />
               <span>产物报告</span>
-              {(workspace?.artifacts.length ?? 0) > 0 && (
+              {totalArtifactCount > 0 && (
                 <span className="rounded-full bg-surface px-1.5 py-0.5 text-xs tabular-nums text-text">
-                  {workspace!.artifacts.length}
+                  {totalArtifactCount}
                 </span>
               )}
             </button>
@@ -1707,6 +1864,7 @@ export function MetabolomicsWorkbench() {
               onRefresh={refreshWorkspace}
               selectedProjectId={selectedProjectId}
               workspace={workspace}
+              workspaceArtifacts={workspaceArtifacts}
               env={env}
               tools={toolsQuery.data ?? []}
               pendingReviewsCount={pendingReviewsCount}

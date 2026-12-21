@@ -15,6 +15,23 @@ use crate::store::{now_ms, Store};
 const WORKBENCH_STATE_FILE: &str = ".metabolomics-workbench.json";
 const DEFAULT_ANALYSIS_IMAGE: &str = "mobilesci-metabolomics-analysis:latest";
 
+pub(crate) const CURATED_OUTPUT_ARTIFACT_SUBDIRS: &[&str] = &[
+    "report",
+    "supplemental",
+    "figures",
+    "delivery",
+    "pathway",
+    "pathway_mapping",
+    "differential",
+    "qc",
+    "metabolite_summary",
+    "environmental_screening",
+    "exposome_integration",
+    "mechanism",
+    "mechanism_review",
+    "metadata",
+];
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct MountedDataset {
@@ -313,6 +330,15 @@ pub fn load_workbench_state(project: &LocalProject) -> Result<WorkbenchState> {
     }
     let raw = std::fs::read_to_string(&path)?;
     Ok(serde_json::from_str(&raw)?)
+}
+
+pub fn ensure_workbench_state(project: &LocalProject) -> Result<WorkbenchState> {
+    if workbench_state_path(project).is_file() {
+        return load_workbench_state(project);
+    }
+    let mut state = WorkbenchState::default();
+    save_workbench_state(project, &mut state)?;
+    Ok(state)
 }
 
 pub fn save_workbench_state(project: &LocalProject, state: &mut WorkbenchState) -> Result<()> {

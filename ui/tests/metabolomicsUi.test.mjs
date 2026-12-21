@@ -28,6 +28,9 @@ function loadDrawer() {
       },
     },
     "lucide-react": icons,
+    "../api/files": {
+      artifactUrl: (projectId, path) => `/api/projects/${projectId}/files/file?path=${encodeURIComponent(path)}`,
+    },
     "../api/metabolomics": {
       metabolomicsArtifactFileUrl: (_projectId, path) => `/artifact?path=${encodeURIComponent(path)}`,
     },
@@ -272,6 +275,43 @@ test("MetabolomicsDrawer renders wide toggle, artifacts cloud archive feedback, 
   assert.ok(mdPreviewHtml.includes("file-view-md"));
   assert.ok(mdPreviewHtml.includes('class="md"'));
   assert.ok(mdPreviewHtml.includes(encodeURIComponent("outputs/qc/pos/qc_diagnostics.png")));
+
+  const workspaceHtml = renderToStaticMarkup(
+    React.createElement(MetabolomicsDrawer, {
+      ...baseProps,
+      activeTab: "artifacts",
+      selectedProjectId: "proj-1",
+      workspaceArtifacts: [
+        {
+          id: "workspace:纵向血浆代谢组学_三年随访/代谢组学分析报告.md",
+          name: "代谢组学分析报告.md",
+          path: "artifacts/纵向血浆代谢组学_三年随访/代谢组学分析报告.md",
+          extension: ".md",
+          size: 10593,
+          updatedAt: 200,
+          source: "workspace",
+        },
+      ],
+      selectedArtifact: {
+        id: "workspace:纵向血浆代谢组学_三年随访/代谢组学分析报告.md",
+        name: "代谢组学分析报告.md",
+        path: "artifacts/纵向血浆代谢组学_三年随访/代谢组学分析报告.md",
+        extension: ".md",
+        size: 10593,
+        updatedAt: 200,
+        source: "workspace",
+      },
+      artifactPreview: {
+        kind: "text",
+        format: "markdown",
+        truncated: false,
+        text: "![QC 诊断（POS）](图表/qc_pos_diagnostics.png)",
+      },
+    }),
+  );
+  assert.ok(workspaceHtml.includes("对话与工作区产物"));
+  assert.ok(workspaceHtml.includes("代谢组学分析报告.md"));
+  assert.ok(workspaceHtml.includes(encodeURIComponent("纵向血浆代谢组学_三年随访/图表/qc_pos_diagnostics.png")));
 });
 
 test("MetabolomicsWorkbench and ReviewPanel support bulk exclude and interactive file/image previews", () => {

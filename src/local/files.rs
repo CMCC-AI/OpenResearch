@@ -336,6 +336,112 @@ fn is_ignored(name: &str) -> bool {
     name.starts_with('.') || IGNORED.contains(&name)
 }
 
+fn is_curated_output_ignored(name: &str) -> bool {
+    is_ignored(name)
+        || name == "raw_results"
+        || name.ends_with("_backup")
+        || name.ends_with(".tmp")
+        || name.ends_with(".pyc")
+        || name.contains(".bak")
+}
+
+fn outputs_curated_root(project: &LocalProject) -> Option<PathBuf> {
+    if !super::metabolomics::project_has_metabolomics_workspace(project) {
+        return None;
+    }
+    if files_dir(project).join("outputs").exists() {
+        return None;
+    }
+    let out_dir = super::metabolomics::project_outputs_dir(project);
+    crate::paths::canonicalize(&out_dir)
+        .ok()
+        .filter(|path| path.is_dir())
+}
+
+fn collect_curated_output_tree(
+    canonical_base: &Path,
+    dir: &Path,
+    rel_prefix: &str,
+    seen: &mut usize,
+) -> (Vec<ArtifactEntry>, bool) {
+    let mut out = Vec::new();
+    let mut truncated = false;
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return (out, false);
+    };
+    for entry in entries.flatten() {
+        if *seen >= MAX_ENTRIES {
+            return (out, true);
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if is_curated_output_ignored(&name) {
+            continue;
+        }
+        let Some(md) = followed_metadata(canonical_base, &entry) else {
+            continue;
+        };
+        *seen += 1;
+        let rel = format!("{rel_prefix}/{name}");
+        if md.is_dir() {
+            let (children, hit) =
+                collect_curated_output_tree(canonical_base, &entry.path(), &rel, seen);
+            truncated |= hit;
+            if !children.is_empty() {
+                out.push(ArtifactEntry {
+                    name,
+                    path: rel,
+                    is_dir: true,
+                    size: 0,
+                    modified_at: mtime_ms(&md),
+                    presentation: None,
+                    children,
+                });
+            }
+        } else if md.is_file() {
+            let presentation = presentation_for_path(&rel);
+            out.push(ArtifactEntry {
+                name,
+                path: rel,
+                is_dir: false,
+                size: md.len(),
+                modified_at: mtime_ms(&md),
+                presentation: Some(presentation),
+                children: Vec::new(),
+            });
+        }
+    }
+    out.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.name.cmp(&b.name)));
+    (out, truncated)
+}
+
+fn hash_curated_output_dir(base: &Path, dir: &Path, hasher: &mut DefaultHasher, seen: &mut usize) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if *seen >= MAX_ENTRIES {
+            return;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if is_curated_output_ignored(&name) {
+            continue;
+        }
+        let Some(md) = followed_metadata(base, &entry) else {
+            continue;
+        };
+        *seen += 1;
+        if let Ok(rel) = entry.path().strip_prefix(base) {
+            rel.to_string_lossy().hash(hasher);
+        }
+        if md.is_dir() {
+            hash_curated_output_dir(base, &entry.path(), hasher, seen);
+        } else {
+            md.len().hash(hasher);
+            mtime_ms(&md).hash(hasher);
+        }
+    }
+}
+
 /// Recursively build the tree under `dir`, counting nodes against
 /// `MAX_ENTRIES`. Returns (children, hit_cap). Symlinks resolving outside
 /// `canonical_base` are skipped — the serve endpoints would refuse them.
@@ -402,7 +508,57 @@ pub fn list(project: &LocalProject) -> Result<ArtifactsListing> {
     let canonical = crate::paths::canonicalize(&dir)
         .map_err(|e| anyhow!("Could not resolve {}: {}", dir.display(), e))?;
     let mut seen = 0;
-    let (entries, truncated) = collect_tree(&canonical, &canonical, "", &mut seen);
+    let (mut entries, mut truncated) = collect_tree(&canonical, &canonical, "", &mut seen);
+    if let Some(canonical_out) = outputs_curated_root(project) {
+        let mut children = Vec::new();
+        for subdir_name in super::metabolomics::CURATED_OUTPUT_ARTIFACT_SUBDIRS {
+            if seen >= MAX_ENTRIES {
+                truncated = true;
+                break;
+            }
+            let subdir = canonical_out.join(subdir_name);
+            let Ok(md) = std::fs::symlink_metadata(&subdir) else {
+                continue;
+            };
+            if md.is_dir() && resolves_inside(&canonical_out, &subdir) {
+                seen += 1;
+                let (sub_children, hit) = collect_curated_output_tree(
+                    &canonical_out,
+                    &subdir,
+                    &format!("outputs/{subdir_name}"),
+                    &mut seen,
+                );
+                truncated |= hit;
+                if !sub_children.is_empty() {
+                    children.push(ArtifactEntry {
+                        name: (*subdir_name).to_string(),
+                        path: format!("outputs/{subdir_name}"),
+                        is_dir: true,
+                        size: 0,
+                        modified_at: mtime_ms(&md),
+                        presentation: None,
+                        children: sub_children,
+                    });
+                }
+            }
+        }
+        if !children.is_empty() {
+            children.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.name.cmp(&b.name)));
+            let out_modified = std::fs::metadata(&canonical_out)
+                .map(|m| mtime_ms(&m))
+                .unwrap_or(0);
+            entries.push(ArtifactEntry {
+                name: "outputs".to_string(),
+                path: "outputs".to_string(),
+                is_dir: true,
+                size: 0,
+                modified_at: out_modified,
+                presentation: None,
+                children,
+            });
+            entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.name.cmp(&b.name)));
+        }
+    }
     Ok(ArtifactsListing {
         dir: dir.to_string_lossy().into_owned(),
         entries,
@@ -513,6 +669,18 @@ pub fn case_entries(
 
 /// A contained artifact path suitable for streaming without buffering.
 pub fn file_path(project: &LocalProject, rel_path: &str) -> Result<PathBuf> {
+    if let Some(sub_rel) = rel_path.strip_prefix("outputs/") {
+        if let Some(canonical_out) = outputs_curated_root(project) {
+            if is_safe_rel_path(sub_rel) {
+                let first = sub_rel.split('/').next().unwrap_or("");
+                if super::metabolomics::CURATED_OUTPUT_ARTIFACT_SUBDIRS.contains(&first)
+                    && !sub_rel.split('/').any(is_curated_output_ignored)
+                {
+                    return resolve_contained(&canonical_out, sub_rel);
+                }
+            }
+        }
+    }
     resolve_contained(&files_dir(project), rel_path)
 }
 
@@ -547,8 +715,20 @@ pub fn delete_entry(project: &LocalProject, rel_path: &str) -> Result<()> {
 /// A missing dir hashes to a stable value, so first creation is a change.
 pub fn fingerprint(project: &LocalProject) -> u64 {
     let mut hasher = DefaultHasher::new();
+    let mut seen = 0;
     if let Ok(canonical) = crate::paths::canonicalize(files_dir(project)) {
-        hash_dir(&canonical, &canonical, &mut hasher, &mut 0);
+        hash_dir(&canonical, &canonical, &mut hasher, &mut seen);
+    }
+    if let Some(canonical_out) = outputs_curated_root(project) {
+        for subdir_name in super::metabolomics::CURATED_OUTPUT_ARTIFACT_SUBDIRS {
+            if seen >= MAX_ENTRIES {
+                break;
+            }
+            let subdir = canonical_out.join(subdir_name);
+            if subdir.is_dir() && resolves_inside(&canonical_out, &subdir) {
+                hash_curated_output_dir(&canonical_out, &subdir, &mut hasher, &mut seen);
+            }
+        }
     }
     hasher.finish()
 }
@@ -819,5 +999,62 @@ mod tests {
         }
         assert_eq!(content_disposition_for_path("page.html"), "attachment");
         assert_eq!(content_disposition_for_path("figure.svg"), "inline");
+    }
+}
+
+#[cfg(test)]
+mod metabolomics_bridge_tests {
+    use super::*;
+
+    #[test]
+    fn curated_metabolomics_outputs_appear_in_project_files_without_msdial_noise() {
+        let temp = std::env::temp_dir().join(format!("orx-files-meta-{}", uuid::Uuid::new_v4()));
+        let repo = temp.join("repo");
+        std::fs::create_dir_all(repo.join("outputs/report")).unwrap();
+        std::fs::create_dir_all(repo.join("outputs/msdial/raw_results")).unwrap();
+        std::fs::write(repo.join("outputs/report/scientific_report.md"), "# Report").unwrap();
+        std::fs::write(repo.join("outputs/msdial/huge.mdmsp"), "noise").unwrap();
+
+        let project = LocalProject {
+            id: "meta-bridge-1".into(),
+            name: "Meta Bridge".into(),
+            slug: format!("meta-bridge-{}", uuid::Uuid::new_v4()),
+            github_owner: String::new(),
+            github_repo: String::new(),
+            github_sync_enabled: false,
+            baseline_branch: "main".into(),
+            repo_path: repo.to_string_lossy().into_owned(),
+            run_command: None,
+            paper_id: None,
+            created_at: 1,
+            updated_at: 1,
+        };
+        super::super::metabolomics::ensure_workbench_state(&project).unwrap();
+        let files_root = ensure_dir(&project).unwrap();
+        std::fs::write(files_root.join("chat-note.md"), "# Note").unwrap();
+
+        let listing = list(&project).expect("list project artifacts");
+        let outputs_node = listing
+            .entries
+            .iter()
+            .find(|e| e.is_dir && e.path == "outputs")
+            .expect("curated outputs root should be listed");
+        assert!(outputs_node
+            .children
+            .iter()
+            .any(|c| c.path == "outputs/report"));
+        assert!(!outputs_node
+            .children
+            .iter()
+            .any(|c| c.path == "outputs/msdial"));
+        assert!(listing.entries.iter().any(|e| e.path == "chat-note.md"));
+
+        let resolved =
+            file_path(&project, "outputs/report/scientific_report.md").expect("resolve report");
+        assert!(resolved.ends_with("scientific_report.md"));
+        assert!(file_path(&project, "outputs/msdial/huge.mdmsp").is_err());
+
+        let _ = std::fs::remove_dir_all(&files_root);
+        let _ = std::fs::remove_dir_all(&temp);
     }
 }
