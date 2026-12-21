@@ -286,10 +286,17 @@ def render_report(data: dict[str, Any], tables: dict[str, pd.DataFrame], top_n: 
         aid = item["analysis_id"]
         lines += [f"### {aid}", "", f"后端：{text_cell(item['backend'])}；物种：{text_cell(item['organism'])}；状态：{text_cell(item['status'])}。", "",
                   field_table(item["summary"], {"background_size": "有效背景化合物数", "query_size": "有效查询化合物数",
-                              "tested_pathways": "实际检验通路数", "significant_pathways": "显著通路数"}), "",
-                  "显著通路正文摘录（完整通路族见附表，固定库快照与来源哈希见运行记录）：", "",
-                  markdown_table(tables["pathway_findings"].loc[lambda t: t.analysis_id.eq(aid) & t.significant].sort_values(["pathway_fdr_bh", "pathway_id"]),
-                                 ["pathway_id", "pathway_name", "hits", "pathway_size", "background_size", "query_size", "p_value", "pathway_fdr_bh", "impact"], top_n), ""]
+                              "tested_pathways": "实际检验通路数", "significant_pathways": "显著通路数"}), ""]
+        tested_table = tables["pathway_findings"].loc[lambda t: t.analysis_id.eq(aid)]
+        sig_table = tested_table.loc[lambda t: t.significant].sort_values(["pathway_fdr_bh", "pathway_id"])
+        pathway_cols = ["pathway_id", "pathway_name", "hits", "pathway_size", "background_size", "query_size", "p_value", "pathway_fdr_bh", "impact"]
+        if not sig_table.empty or tested_table.empty:
+            lines += ["显著通路正文摘录（完整通路族见附表，固定库快照与来源哈希见运行记录）：", "",
+                      markdown_table(sig_table, pathway_cols, top_n), ""]
+        else:
+            nom_table = tested_table.sort_values(["p_value", "pathway_fdr_bh", "pathway_id"], kind="stable")
+            lines += [f"无通路达到预设 FDR 显著性阈值；下表列示按名义 P 值排序的前 {top_n} 条受检通路（仅供探索性核查，不构成富集显著证据；完整通路族见附表）：", "",
+                      markdown_table(nom_table, pathway_cols, top_n), ""]
     lines += ["## 生物学解释与机制假说", "", "数据观察、外部知识和模型假说分开保存；以下内容不代表已证明的机制。", ""]
     if data.get("evidence_chains"):
         lines += [f"已导入 {data['evidence_chains']['summary']['candidate_chains']} 条待审核候选证据链；路径、数据关联、冲突和验证建议见下文候选证据链节。", ""]

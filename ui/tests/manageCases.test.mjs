@@ -4,10 +4,10 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 import * as jsx from "react/jsx-runtime";
 
-function page({ projects = [], projectState = "success", status = "draft", research = true, failure = null, sessions = [], extraCases = [], sourceSessionId } = {}) {
+function page({ projects = [], projectState = "success", status = "draft", research = true, failure = null, sessions = [], extraCases = [], sourceSessionId, sessionSource = "cookie", accountUrl = "", initialProject = "gone" } = {}) {
   const item = { id: "saved", source_project_id: "gone", title: "历史项目", status, revision: 7, created_at: "2026-01-01" };
   if (sourceSessionId) item.source_session_id = sourceSessionId;
-  const states = [], calls = [], invalidations = [];
+  const states = [], calls = [], invalidations = [], queryOptions = [];
   let cursor = 0;
   const output = ts.transpileModule(readFileSync(new URL("../src/product/ManageCasesPage.tsx", import.meta.url), "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
@@ -17,20 +17,25 @@ function page({ projects = [], projectState = "success", status = "draft", resea
     react: { useState(initial) { const index = cursor++; if (!(index in states)) states[index] = initial; return [states[index], (value) => { states[index] = value; }]; } },
     "react/jsx-runtime": jsx,
     "@tanstack/react-query": {
-      useQuery: ({ queryKey }) => queryKey[0] === "case-source-projects"
+      useQuery: (options) => {
+        queryOptions.push(options);
+        const { queryKey } = options;
+        return queryKey[0] === "case-source-projects"
         ? { data: projectState === "success" ? projects : undefined, isSuccess: projectState === "success", error: projectState === "error" ? new Error("offline") : null }
         : queryKey[0] === "case-source-sessions" ? { data: sessions, isSuccess: true }
         : queryKey[0] === "case-source-artifacts" ? {data: {entries:[], roots:[]}, isSuccess:true}
         : queryKey[0] === "case-selected-artifacts" ? {isSuccess:true}
-        : { data: { cases: [item, ...extraCases] } },
+        : { data: { cases: [item, ...extraCases] } };
+      },
       useQueryClient: () => ({ invalidateQueries: async (key) => invalidations.push(key) }),
     },
     "@tanstack/react-router": { Link: "a" },
+    "lucide-react": { ExternalLink: "span" },
     "./CaseArtifactPicker": { CaseArtifactPicker: "artifact-picker" },
     "./caseArtifacts": { artifactSelectionSummary: () => ({files:0,bytes:0}) },
     "../api": { fmtBytes: String, listProjects: async () => projects, listChatSessions: async () => sessions },
     "../components/ui": { Button: "button" },
-    "./AuthSession": { useAuthSession: () => ({ user: { id: "admin", isAdmin: true }, canAccessResearch: research }) },
+    "./AuthSession": { useAuthSession: () => ({ user: { id: "admin", isAdmin: true }, canAccessResearch: research, sessionSource, accountUrl }) },
     "./FeaturedCases": { useCasesBase: () => "" },
     "./addProjectToCases": { addProjectToCases: async (...args) => calls.push(["capture", ...args]) },
     "./caseCovers": {
@@ -61,11 +66,11 @@ function page({ projects = [], projectState = "success", status = "draft", resea
     },
   };
   new Function("require", "exports", output)((id) => { assert.ok(id in dependencies, id); return dependencies[id]; }, exports);
-  function render() { cursor = 0; return exports.ManageCasesPage({ initialProject: "gone" }); }
+  function render() { cursor = 0; return exports.ManageCasesPage({ initialProject }); }
   function nodes(value) { return Array.isArray(value) ? value.flatMap(nodes) : value?.props ? [value, ...nodes(value.props.children)] : []; }
   function text(value) { return Array.isArray(value) ? value.map(text).join("") : value?.props ? text(value.props.children) : typeof value === "string" ? value : ""; }
   const button = (label) => nodes(render()).find((node) => node.type === "button" && text(node) === label);
-  return { render, nodes, text, button, calls, invalidations };
+  return { render, nodes, text, button, calls, invalidations, queryOptions };
 }
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -245,4 +250,27 @@ test("category presets include 数值仿真 and cover preset selection persists 
   await settle();
   assert.equal(editPage.calls[0][3].category, "实验复现");
   assert.equal(editPage.calls[0][3].cover, "preset:reproduction-2");
+});
+
+test("desktop gateway sessions skip cross-origin case queries and guide admins to the web portal", () => {
+  const p = page({
+    sessionSource: "gateway",
+    accountUrl: "https://platform.example.com",
+    initialProject: "local-1",
+  });
+  const tree = p.render();
+  const content = p.text(tree);
+  assert.match(content, /请在网页管理后台操作/);
+  assert.match(content, /本机项目留在当前电脑/);
+  assert.match(content, /https:\/\/platform\.example\.com/);
+  assert.ok(p.queryOptions.every((options) => options.enabled === false));
+
+  const links = p.nodes(tree).filter((node) => node.type === "a");
+  assert.ok(links.some((link) => link.props.href === "https://platform.example.com/admin/cases" && link.props.target === "_blank" && link.props.rel === "noopener noreferrer"));
+  assert.ok(links.some((link) => link.props.href === "https://platform.example.com/" && link.props.target === "_blank" && link.props.rel === "noopener noreferrer"));
+
+  const unsafe = page({ sessionSource: "gateway", accountUrl: "javascript:alert(1)", initialProject: "" });
+  const unsafeTree = unsafe.render();
+  assert.equal(unsafe.nodes(unsafeTree).some((node) => node.type === "a" && String(node.props.href || "").startsWith("javascript:")), false);
+  assert.match(unsafe.text(unsafeTree), /前往设置平台地址/);
 });

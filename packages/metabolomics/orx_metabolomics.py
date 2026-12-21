@@ -601,25 +601,38 @@ def workspace_status() -> dict[str, Any]:
     if out.is_dir():
         out_resolved = out.resolve()
         revisions_dir = (out_resolved / "reviews" / "revisions").resolve()
-        noisy_suffixes = {".mdmsp", ".mdpeak", ".abf", ".dcl", ".mtd", ".tmp"}
+        noisy_suffixes = {".mdmsp", ".mdpeak", ".abf", ".dcl", ".mtd", ".tmp", ".qs", ".rds", ".bak"}
 
-        def _artifact_priority(path: Path) -> tuple[int, float]:
+        def _is_noisy(path: Path, rel_lower: str) -> bool:
+            parts = rel_lower.split("/")
+            head = parts[0] if parts else ""
+            suffix = path.suffix.lower()
+            return (
+                "/raw_results/" in f"/{rel_lower}"
+                or head.endswith("_backup")
+                or suffix in noisy_suffixes
+                or suffix.startswith(".bak")
+            )
+
+        def _artifact_priority(path: Path) -> tuple[int, int, float]:
             rel = path.relative_to(out_resolved).as_posix().lower()
             parts = rel.split("/")
             head = parts[0] if parts else ""
-            if "raw_results" in parts or head in {"_logs", "_manifests", "curated_mzml"} or path.suffix.lower() in noisy_suffixes:
+            suffix = path.suffix.lower()
+            if "raw_results" in parts or head in {"_logs", "_manifests", "curated_mzml"} or _is_noisy(path, rel):
                 tier = 90
-            elif head in {"report", "supplemental"} or path.suffix.lower() in {".md", ".png", ".svg", ".pdf"}:
+            elif head in {"report", "supplemental"} or suffix in {".md", ".png", ".svg", ".pdf"}:
                 tier = 0
             elif head in {"mechanism", "pathway", "pathway_mapping", "environmental_screening", "metabolite_summary"}:
                 tier = 10
             elif head in {"differential", "qc", "metadata"}:
                 tier = 20
             elif head == "msdial":
-                tier = 40 if path.suffix.lower() in {".csv", ".json", ".txt"} else 80
+                tier = 40 if suffix in {".csv", ".json", ".txt"} else 80
             else:
                 tier = 30
-            return (tier, -path.stat().st_mtime)
+            ext_rank = 0 if suffix == ".md" else 1 if suffix in {".pdf", ".png", ".svg", ".jpg", ".jpeg"} else 2 if suffix in {".csv", ".tsv", ".xlsx"} else 3
+            return (tier, ext_rank, -path.stat().st_mtime)
 
         files = []
         for path in out.rglob("*"):
@@ -629,7 +642,7 @@ def workspace_status() -> dict[str, Any]:
             if resolved.is_relative_to(revisions_dir) or resolved.name.startswith("."):
                 continue
             rel_lower = resolved.relative_to(out_resolved).as_posix().lower()
-            if "/raw_results/" in f"/{rel_lower}" or resolved.suffix.lower() in noisy_suffixes:
+            if _is_noisy(resolved, rel_lower):
                 continue
             files.append(resolved)
         files.sort(key=_artifact_priority)

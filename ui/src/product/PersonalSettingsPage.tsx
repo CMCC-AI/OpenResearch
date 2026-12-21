@@ -1,7 +1,7 @@
 import { useCasesBase } from "./FeaturedCases";
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   authorizePlatformGateway,
   claimUnownedProjects,
@@ -481,6 +481,12 @@ function CloudHistoryCard() {
   const runtime = useRuntime();
   const isCloud = isCloudHostEnvironment(accountUrl, runtime.version);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const sectionRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (typeof window !== "undefined" && window.location.hash === "#cloud-history") {
+      sectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, []);
   const historyQuery = useQuery({
     queryKey: ["cloud-history-index", isCloud ? "cloud" : "local", user?.id],
     queryFn: ({ signal }) =>
@@ -510,7 +516,7 @@ function CloudHistoryCard() {
   };
 
   return (
-    <section id="cloud-history" className={accountCard}>
+    <section ref={sectionRef} id="cloud-history" className={accountCard}>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h2 className="m-0 text-lg font-semibold">云端历史索引（轻量跨端查看）</h2>
         <Button size="small" onClick={() => void historyQuery.refetch()}>

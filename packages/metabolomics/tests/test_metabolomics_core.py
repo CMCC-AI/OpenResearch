@@ -646,11 +646,17 @@ class MetabolomicsCoreTest(unittest.TestCase):
         report_dir = self.output_dir / "report"
         report_dir.mkdir(parents=True, exist_ok=True)
         (report_dir / "scientific_report.md").write_text("# Report", encoding="utf-8")
+        (report_dir / "report_data.json").write_text("{}", encoding="utf-8")
+        backup_dir = self.output_dir / "report_20261217_backup"
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        (backup_dir / "scientific_report.md").write_text("# Old", encoding="utf-8")
+        (self.output_dir / "temp.qs").write_text("qs", encoding="utf-8")
+        (self.output_dir / "meta.csv.bak_reorder").write_text("bak", encoding="utf-8")
 
         ws = orx_metabolomics.workspace_status()
         paths = [item["path"] for item in ws["artifacts"]]
-        self.assertIn("outputs/report/scientific_report.md", paths)
-        self.assertFalse(any(".mdmsp" in p for p in paths))
+        self.assertEqual(paths[0], "outputs/report/scientific_report.md")
+        self.assertFalse(any(".mdmsp" in p or "_backup/" in p or p.endswith(".qs") or ".bak" in p for p in paths))
 
         msp = self.output_dir / "test_env.msp"
         msp.write_text(
@@ -714,6 +720,67 @@ class MetabolomicsCoreTest(unittest.TestCase):
         traj = pd.read_csv(env_res.trajectory_table, dtype=str)
         self.assertEqual(len(traj), 1)
         self.assertEqual(traj.loc[0, "trend_direction"], "monotonic_increasing_median")
+
+    def test_report_organism_alias_and_non_significant_pathway_table(self) -> None:
+        import pandas as pd
+        from tools.report_writer_tool import _same_organism
+        from analysis.reporting import render_report
+
+        self.assertTrue(_same_organism("hsa", "Homo sapiens"))
+        self.assertTrue(_same_organism("HSA", "homo sapiens"))
+        self.assertTrue(_same_organism("hsa", "hsa"))
+        self.assertFalse(_same_organism("mmu", "Homo sapiens"))
+
+        data = {
+            "study": {
+                "title": "Demo",
+                "research_question": "Q",
+                "organism": "Homo sapiens",
+                "sample_type": "plasma",
+                "design": "longitudinal",
+                "exposure_context": "未提供",
+                "disease_context": "未提供",
+            },
+            "created_at": "2026-12-21T00:00:00+00:00",
+            "analyses": [],
+            "summary": None,
+            "pathways": [
+                {
+                    "analysis_id": "pos",
+                    "backend": "local",
+                    "organism": "hsa",
+                    "status": "completed_no_significant_pathways",
+                    "summary": {"background_size": 12, "query_size": 5, "tested_pathways": 1, "significant_pathways": 0},
+                }
+            ],
+            "claims": [],
+            "warnings": [],
+        }
+        tables = {
+            "analysis_overview": pd.DataFrame(columns=["analysis_id", "ion_mode", "comparison", "design", "input_features", "significant_features", "quantification_type", "area_type"]),
+            "evidence": pd.DataFrame(columns=["analysis_id", "kind", "significant", "fdr", "p_value", "entity_id"]),
+            "pathway_findings": pd.DataFrame(
+                [
+                    {
+                        "analysis_id": "pos",
+                        "pathway_id": "hsa00280",
+                        "pathway_name": "Valine, leucine and isoleucine degradation",
+                        "hits": 1,
+                        "pathway_size": 1,
+                        "background_size": 12,
+                        "query_size": 5,
+                        "p_value": 0.4167,
+                        "pathway_fdr_bh": 0.8,
+                        "impact": 0.1,
+                        "significant": False,
+                    }
+                ]
+            ),
+            "knowledge_evidence": pd.DataFrame(),
+        }
+        md = render_report(data, tables, 20)
+        self.assertIn("无通路达到预设 FDR 显著性阈值", md)
+        self.assertIn("hsa00280", md)
 
 
 if __name__ == "__main__":

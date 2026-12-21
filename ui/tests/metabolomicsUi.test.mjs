@@ -177,7 +177,11 @@ test("MetabolomicsDrawer renders wide toggle, artifacts cloud archive feedback, 
         mounts: [],
         stages: [],
         reviews: [],
-        artifacts: [],
+        artifacts: [
+          { id: "a1", name: "scientific_report.md", path: "outputs/report/scientific_report.md", extension: ".md", size: 12000, updatedAt: 100 },
+          { id: "a2", name: "qc_diagnostics.png", path: "outputs/qc/pos/qc_diagnostics.png", extension: ".png", size: 48000, updatedAt: 90 },
+          { id: "a3", name: "differential_results.csv", path: "outputs/differential/pos/differential_results.csv", extension: ".csv", size: 64000, updatedAt: 80 },
+        ],
         recentRuns: [],
       },
     }),
@@ -186,12 +190,22 @@ test("MetabolomicsDrawer renders wide toggle, artifacts cloud archive feedback, 
   assert.ok(artifactsHtml.includes("归档到云端"));
   assert.ok(artifactsHtml.includes("查看云端历史"));
   assert.ok(artifactsHtml.includes("代谢组学分析报告.md"));
+  assert.ok(artifactsHtml.includes('aria-label="搜索分析产物"'));
+  assert.ok(artifactsHtml.includes("报告与总结"));
+  assert.ok(artifactsHtml.includes("质控 QC"));
+  assert.ok(artifactsHtml.includes("差异分析"));
+  assert.ok(artifactsHtml.includes("图表"));
+  assert.ok(artifactsHtml.includes("scientific_report.md"));
+  assert.ok(!artifactsHtml.includes("qc_diagnostics.png"));
 });
 
 test("MetabolomicsWorkbench and ReviewPanel support bulk exclude and interactive file/image previews", () => {
   const wbSource = readFileSync(new URL("../src/product/MetabolomicsWorkbench.tsx", import.meta.url), "utf8");
   const reviewSource = readFileSync(new URL("../src/product/MetabolomicsReviewPanel.tsx", import.meta.url), "utf8");
   assert.ok(wbSource.includes("<ChatImageScope"));
+  assert.ok(wbSource.includes("<Message"));
+  assert.ok(!wbSource.includes("function MessagePartView"));
+  assert.ok(wbSource.includes("win-titlebar:pt-8"));
   assert.ok(wbSource.includes("onOpenFile={handleOpenWorkbenchFile}"));
   assert.ok(wbSource.includes("resolveImageSrc={resolveWorkbenchImageSrc}"));
   assert.ok(reviewSource.includes("全选全表有效候选"));

@@ -17,7 +17,7 @@ function authGate(pathname, user, loading = false, canAccessResearch = true, pri
     "../appBasePath": appBase,
     "../pendingSubmissions": { pendingOwner: (account, id) => JSON.stringify([account, id]), revokePendingOwner: async owner => { lifecycle.push(["clear-pending", owner]); } },
     "../events": { onPlatformGatewayEvent: () => () => {} },
-    react: { ...React, useState: () => { const values = [loading, user, canAccessResearch, null, null, privateResearch, 0]; return [values[stateIndex++], () => {}]; }, useEffect: () => {}, useCallback: (fn) => fn, useMemo: (fn) => fn() },
+    react: { ...React, useState: () => { const values = [loading, user, null, canAccessResearch, null, null, privateResearch, 0]; return [values[stateIndex++], () => {}]; }, useEffect: () => {}, useCallback: (fn) => fn, useMemo: (fn) => fn() },
     "react/jsx-runtime": jsx,
     "@tanstack/react-router": { Navigate: "Navigate", useRouterState: ({ select }) => select({ location: { pathname } }) },
     "../components/ui": { Spinner: "Spinner" },

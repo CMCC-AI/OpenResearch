@@ -139,6 +139,27 @@ def _load_summary(sources: ReportSources, directory: str,
     return tables, report
 
 
+_KEGG_ORGANISM_NAMES: dict[str, str] = {
+    "hsa": "homo sapiens",
+    "mmu": "mus musculus",
+    "rno": "rattus norvegicus",
+    "dre": "danio rerio",
+    "cel": "caenorhabditis elegans",
+    "dme": "drosophila melanogaster",
+    "sce": "saccharomyces cerevisiae",
+}
+
+
+def _same_organism(pathway_organism: Any, study_organism: str) -> bool:
+    left = str(pathway_organism or "").strip().lower()
+    right = str(study_organism or "").strip().lower()
+    if not left or not right:
+        return False
+    if left == right:
+        return True
+    return _KEGG_ORGANISM_NAMES.get(left, left) == _KEGG_ORGANISM_NAMES.get(right, right)
+
+
 def _load_pathway(sources: ReportSources, entry: ReportAnalysis, comparison: str,
                    manifest: ReportInput, summary_tables: dict[str, pd.DataFrame]) -> tuple[pd.DataFrame, dict[str, Any]]:
     if not manifest.summary_dir:
@@ -149,7 +170,7 @@ def _load_pathway(sources: ReportSources, entry: ReportAnalysis, comparison: str
             or report.get("analysis_completed") is not True or report.get("is_mock") is True
             or report.get("status") not in {"completed", "completed_no_significant_pathways"}):
         raise ValueError("仅接受正式完成的非 mock 通路结果，prepared/failed/test_fixture 不可用于解释。")
-    if report.get("comparison") != comparison or report.get("organism") != manifest.study.organism:
+    if report.get("comparison") != comparison or not _same_organism(report.get("organism"), manifest.study.organism):
         raise ValueError("通路比较/物种与本次报告不一致。")
     expected_files = {resolve_input_path(manifest.summary_dir) / name for name in
                       ("summary_report.json", "feature_evidence.csv", "metabolite_feature_map.csv", "metabolite_changes.csv")}
@@ -180,7 +201,7 @@ def _load_pathway(sources: ReportSources, entry: ReportAnalysis, comparison: str
         raise ValueError("通路背景含未批准的化合物。")
     results, members, background = audit_backend(compounds[compounds.kegg_id.isin(accepted)],
         sources.csv(raw / "pathway_membership.csv"), sources.csv(raw / "ora_results.csv"),
-        comparison, manifest.study.organism, config,
+        comparison, report["organism"], config,
         sources.csv(raw / "library_membership.csv") if config.backend == "local" else None)
     _same_table(sources.csv(folder / "pathway_results.csv"), results, ["pathway_id"], "通路结果")
     _same_table(sources.csv(folder / "pathway_members.csv"), members, ["pathway_id", "kegg_id"], "通路成员")

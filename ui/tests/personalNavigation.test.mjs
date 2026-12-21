@@ -331,3 +331,37 @@ test("navigation renders a skeleton before cached projects arrive and shows wake
     f.cleanup();
   }
 });
+
+test("project navigation hides onFeature for desktop gateway admin sessions", async () => {
+  const React = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const f = fixture();
+  const project = { id: "mine", name: "本地项目", updatedAt: 1, repoPath: "/mine" };
+  let sessionSource = "cookie";
+  const seen = [];
+  const { ResearchProjectNavigation } = load("../src/components/ResearchNavigation.tsx", {
+    "../sidebarLayout": { sidebarClasses: {} },
+    "@tanstack/react-router": { useNavigate: () => () => {} },
+    "@tanstack/react-query": {
+      useQuery: ({ queryKey }) => ({ data: queryKey[2] === "listProjects" ? [project] : [], isPending: false }),
+      useQueries: ({ queries }) => queries.map(() => ({ data: [] })),
+    },
+    "../queries/projects": f.projects, "../queries/chat": f.chats, "../locale": { useLocale: () => "zh-CN" },
+    "../workspaceState": {}, "../useSessionNavigation": { useSessionNavigation: () => ({ open: () => {} }) }, "../api": f.api,
+    "./ProjectInfoCard": { ProjectInfoCard: ({ onFeature }) => { seen.push(Boolean(onFeature)); return null; } },
+    "./NativeSidebarRows": { ...unusedGroupControls, SessionFilterMenu: () => null, SessionRow: () => null },
+    "../paraglide/messages.js": { m: messages }, "../researchSessions": { isSidebarSession: () => true },
+    "../product/AuthSession": { useOptionalAuthSession: () => ({ user: { id: "admin", isAdmin: true }, sessionSource }) },
+    "../sidebarSnapshot": sidebarSnapshot,
+    "./ui": { Button: ({ children }) => children, IconButton: ({ children }) => children, showAlert: () => {} },
+    "../deleteSession": { deleteSessionEndingResearch: async () => {}, researchBlocksSessionDelete: () => false },
+  });
+  try {
+    renderToStaticMarkup(React.createElement(ResearchProjectNavigation, { enabled: true }));
+    sessionSource = "gateway";
+    renderToStaticMarkup(React.createElement(ResearchProjectNavigation, { enabled: true }));
+    assert.deepEqual(seen, [true, false]);
+  } finally {
+    f.cleanup();
+  }
+});

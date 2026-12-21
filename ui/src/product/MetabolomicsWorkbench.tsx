@@ -6,7 +6,6 @@ import {
   Check,
   ChevronDown,
   CornerDownLeft,
-  Cpu,
   FileText,
   FileUp,
   FlaskConical,
@@ -45,10 +44,8 @@ import {
   updateUiState,
   withAutoReviewer,
   type ChatMessage,
-  type ChatPart,
   type Project,
   type ProjectActivity,
-  type PromptAnswer,
   type SkillInfo,
 } from "../api";
 import {
@@ -71,11 +68,16 @@ import {
 } from "../api/metabolomics";
 import { appHref } from "../appBasePath";
 import metabolomicsEmblem from "../assets/disciplines/metabolomics-workbench.svg";
-import { ChatImageScope, Md } from "../components/Md";
+import { ChatImageScope } from "../components/Md";
 import { chatImageTargets, isWindowsDrivePath, type ImageCandidate } from "../markdownTarget";
 import { ModelPicker, defaultSelection, usePopover } from "../components/ModelPicker";
 import { SkillMenu } from "../components/SkillMenu";
-import { PromptCard } from "../components/chat/PromptCard";
+import {
+  firstPendingPermission,
+  Message,
+  messageHasVisibleContent,
+} from "../components/chat/MessageParts";
+import { streamTailTool } from "../chatRendering";
 import { Button, IconButton, MenuItem, Spinner, showAlert } from "../components/ui";
 import {
   commandsForHarness,
@@ -143,70 +145,6 @@ function normalizeWorkbenchTarget(
     return `artifacts/${expFilesMatch[1]}`;
   }
   return target.replace(/^\.\//, "");
-}
-
-function MessagePartView({
-  part,
-  onRespond,
-  onOpenFile,
-  resolveFilePath,
-  resolveImageSrc,
-}: {
-  part: ChatPart;
-  onRespond: (partId: string, answer: PromptAnswer) => void;
-  onOpenFile?: (path: string) => void;
-  resolveFilePath?: (path: string) => string | null;
-  resolveImageSrc?: (src: string) => ImageCandidate[];
-}) {
-  if (part.type === "text" && part.text?.trim()) {
-    return (
-      <Md
-        text={part.text}
-        onOpenFile={onOpenFile ? (path) => onOpenFile(path) : undefined}
-        resolveFilePath={resolveFilePath}
-        resolveImageSrc={resolveImageSrc}
-      />
-    );
-  }
-  if (part.type === "tool") {
-    const status = part.state?.status ?? "running";
-    const title = part.state?.title || part.tool || part.name || "工具调用";
-    return (
-      <details className="my-2 rounded-xl border border-border-variant bg-surface/70 px-3 py-2 text-xs">
-        <summary className="flex cursor-pointer items-center justify-between gap-2 font-medium text-text">
-          <span className="flex items-center gap-2">
-            {status === "running" ? <Spinner /> : <Cpu size={13} className="text-primary" />}
-            <span>{title}</span>
-          </span>
-          <span
-            className={`rounded-full px-2 py-0.5 text-xs ${
-              status === "completed"
-                ? "bg-accent-green-subtle text-accent-green"
-                : status === "error"
-                  ? "bg-accent-red-subtle text-accent-red"
-                  : "bg-accent-blue-subtle text-accent-blue"
-            }`}
-          >
-            {status === "completed" ? "完成" : status === "error" ? "失败" : "执行中"}
-          </span>
-        </summary>
-        {part.state?.input?.command && (
-          <pre className="mt-2 overflow-x-auto rounded-lg bg-background p-2 font-mono text-xs text-subtext">
-            {part.state.input.command}
-          </pre>
-        )}
-        {(part.state?.output || part.state?.error) && (
-          <pre className="mt-2 max-h-48 overflow-auto rounded-lg bg-background p-2 font-mono text-xs text-subtext">
-            {part.state.error || part.state.output}
-          </pre>
-        )}
-      </details>
-    );
-  }
-  if (part.prompt) {
-    return <PromptCard part={part} onRespond={(answer) => onRespond(part.id, answer)} />;
-  }
-  return null;
 }
 
 function ProjectSelectorButton({
@@ -457,9 +395,15 @@ export function MetabolomicsWorkbench() {
     () => (sessionId ? chatState.messagesBySession[sessionId] ?? messagesQuery.data?.messages ?? [] : []),
     [sessionId, chatState.messagesBySession, messagesQuery.data],
   );
+  const activePermissionId = useMemo(() => firstPendingPermission(messages)?.id ?? null, [messages]);
+  const visibleMessages = useMemo(
+    () => messages.filter((message) => messageHasVisibleContent(message, activePermissionId)),
+    [messages, activePermissionId],
+  );
   const sessionBusy = Boolean(
     sessionId && (chatState.busySessions.has(sessionId) || sessionQuery.data?.busy),
   );
+  const pendingTailTool = useMemo(() => (sessionBusy ? streamTailTool(messages) : null), [sessionBusy, messages]);
   const hasConversation = messages.length > 0 || sessionBusy;
 
   // 复刻主对话页的 ModelPicker 与 `/` 技能命令补全。
@@ -1361,10 +1305,13 @@ export function MetabolomicsWorkbench() {
   return (
     <PlatformFrame projectId={selectedProjectId || undefined}>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-canvas">
-        {/* 顶部轻量栏：仿 WorkBuddy 左侧应用胶囊 + 右上角紧凑侧栏开关 */}
-        <header className="flex h-14 shrink-0 items-center justify-between gap-3 px-6">
-          <div className="flex items-center gap-2.5">
-            <span className="inline-flex items-center gap-2 rounded-full border border-border-variant bg-background px-3 py-1 text-xs font-medium text-text">
+        {/* 顶部栏：Windows 无边框窗口预留顶部 32px 拖拽与标题栏按钮安全区，避免遮挡右侧工具胶囊 */}
+        <header
+          className={`shrink-0 bg-canvas win-titlebar:pt-8 ${hasConversation ? "border-b border-border-variant" : ""}`}
+        >
+          <div className="flex min-h-14 flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-2 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full border border-border-variant bg-background px-3 py-1 text-xs font-medium text-text">
               <img src={metabolomicsEmblem} alt="" width={16} height={16} className="shrink-0" />
               <span>环境暴露代谢组学</span>
               <Link
@@ -1378,18 +1325,18 @@ export function MetabolomicsWorkbench() {
             </span>
 
             {hasConversation && selectedProjectId && (
-              <Button size="small" variant="default" disabled={sending} onClick={() => void handleNewTask()}>
+              <Button size="small" variant="default" className="shrink-0 whitespace-nowrap" disabled={sending} onClick={() => void handleNewTask()}>
                 <Plus size={12} />
                 新建任务
               </Button>
             )}
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
             <button
               type="button"
               onClick={() => toggleDrawer("data")}
-              className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs transition-colors ${
+              className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 text-xs transition-colors ${
                 drawerTab === "data"
                   ? "border-primary bg-background text-primary"
                   : runningJobsCount > 0
@@ -1409,7 +1356,7 @@ export function MetabolomicsWorkbench() {
             <button
               type="button"
               onClick={() => toggleDrawer("reviews")}
-              className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs transition-colors ${
+              className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 text-xs transition-colors ${
                 drawerTab === "reviews"
                   ? "border-primary bg-background text-primary"
                   : pendingReviewsCount > 0
@@ -1429,7 +1376,7 @@ export function MetabolomicsWorkbench() {
             <button
               type="button"
               onClick={() => toggleDrawer("artifacts")}
-              className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs transition-colors ${
+              className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 text-xs transition-colors ${
                 drawerTab === "artifacts"
                   ? "border-primary bg-background text-primary"
                   : "border-border-variant bg-background text-subtext hover:border-border-strong hover:text-text"
@@ -1448,7 +1395,7 @@ export function MetabolomicsWorkbench() {
               type="button"
               onClick={() => toggleDrawer("env")}
               title={mspMissing ? "MSP 谱库未绑定（点击进入环境配置）" : "查看宿主机架构与转码/MS-DIAL/R 环境探测"}
-              className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs transition-colors ${
+              className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 text-xs transition-colors ${
                 drawerTab === "env"
                   ? "border-primary bg-background text-primary"
                   : mspMissing
@@ -1475,12 +1422,13 @@ export function MetabolomicsWorkbench() {
                 to="/projects/$projectId/tasks/$sessionId"
                 params={{ projectId: selectedProjectId, sessionId }}
                 title="在通用工作区打开完整会话（含文件树与终端）"
-                className="inline-flex h-8 items-center gap-1 rounded-xl border border-border-variant bg-background px-2.5 text-xs text-subtext no-underline transition-colors hover:border-primary hover:text-primary"
+                className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-border-variant bg-background px-2.5 text-xs text-subtext no-underline transition-colors hover:border-primary hover:text-primary"
               >
                 <span>完整会话</span>
                 <ArrowUpRight size={13} aria-hidden="true" />
               </Link>
             )}
+          </div>
           </div>
         </header>
 
@@ -1608,36 +1556,31 @@ export function MetabolomicsWorkbench() {
                 <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
                   <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
                     <ChatImageScope projectId={selectedProjectId} sessionId={sessionId}>
-                      {messages.map((message) => (
-                        <div
-                          key={message.id}
-                          className={`rounded-2xl px-4 py-3 text-sm ${
-                            message.role === "user"
-                              ? "ms-auto max-w-2xl bg-primary-subtle text-text"
-                              : "border border-border-variant bg-background text-text"
-                          }`}
-                        >
-                          <div className="mb-1 flex items-center justify-between text-xs text-muted">
-                            <span>{message.role === "user" ? "研究者" : "环境暴露代谢组学助手"}</span>
-                          </div>
-                          <div className="space-y-1">
-                            {message.parts.map((part) => (
-                              <MessagePartView
-                                key={part.id}
-                                part={part}
-                                onOpenFile={handleOpenWorkbenchFile}
-                                resolveFilePath={resolveWorkbenchTarget}
-                                resolveImageSrc={resolveWorkbenchImageSrc}
-                                onRespond={(_partId, answer) => {
-                                  if (sessionId) {
-                                    void respondChat(sessionId, answer);
-                                  }
-                                }}
-                              />
-                            ))}
-                          </div>
-                        </div>
-                      ))}
+                      {visibleMessages.map((message, index) => {
+                        const isTail = index === visibleMessages.length - 1;
+                        return (
+                          <Message
+                            key={message.id}
+                            message={message}
+                            activePermissionId={activePermissionId}
+                            pendingTailToolId={pendingTailTool?.messageId === message.id ? pendingTailTool.toolId : null}
+                            busy={sessionBusy && isTail}
+                            predictTextTail={sessionBusy && isTail && message.role === "assistant"}
+                            onOpenFile={handleOpenWorkbenchFile}
+                            resolveFilePath={resolveWorkbenchTarget}
+                            resolveImageSrc={resolveWorkbenchImageSrc}
+                            onRespond={(answer) => {
+                              if (sessionId) {
+                                void respondChat(sessionId, answer);
+                              }
+                            }}
+                            forkDisabled
+                            branchDisabled
+                            onFork={() => {}}
+                            onSelectFork={() => {}}
+                          />
+                        );
+                      })}
                     </ChatImageScope>
                     <div ref={transcriptEndRef} />
                   </div>
@@ -1680,6 +1623,7 @@ export function MetabolomicsWorkbench() {
               onRunTool={() => void handleRunDeterministicTool()}
               selectedArtifact={selectedArtifact}
               onSelectArtifact={setSelectedArtifact}
+              onClearArtifact={() => setSelectedArtifact(null)}
               previewOffset={previewOffset}
               onPreviewOffsetChange={setPreviewOffset}
               artifactPreview={artifactPreviewQuery.data}

@@ -34,7 +34,7 @@ export function ResearchProjectNavigation({ enabled }: { enabled: boolean }) {
   useLocale();
   const auth = useOptionalAuthSession();
   const userId = auth?.user?.id;
-  const canPublish = auth?.user?.isAdmin === true;
+  const canPublish = auth?.user?.isAdmin === true && auth?.sessionSource !== "gateway";
   const cachedProjects = useMemo(() => readSidebarProjectsSnapshot(userId), [userId]);
   const projects = useQuery({ ...listProjectsQuery(true), enabled, ...(cachedProjects ? { placeholderData: cachedProjects } : {}) });
   const activity = useQuery({ ...listProjectActivityQuery(true), enabled: enabled && !projects.isPlaceholderData });

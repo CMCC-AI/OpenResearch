@@ -3,6 +3,8 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   CloudUpload,
   Cpu,
   Database,
@@ -17,6 +19,7 @@ import {
   Minimize2,
   Play,
   RefreshCw,
+  Search,
   ShieldAlert,
   Square,
   Trash2,
@@ -43,6 +46,53 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+type ArtifactCategory = "all" | "report" | "figure" | "table" | "other";
+
+const ARTIFACT_CATEGORY_LABELS: { id: ArtifactCategory; label: string }[] = [
+  { id: "all", label: "全部" },
+  { id: "report", label: "报告" },
+  { id: "figure", label: "图表" },
+  { id: "table", label: "表格" },
+  { id: "other", label: "其他" },
+];
+
+const ARTIFACT_GROUP_META: Record<string, { label: string; order: number; defaultOpen?: boolean }> = {
+  report: { label: "报告与总结", order: 1, defaultOpen: true },
+  supplemental: { label: "补充分析", order: 2, defaultOpen: true },
+  pathway: { label: "通路富集", order: 3 },
+  pathway_mapping: { label: "KEGG 通路映射", order: 4 },
+  differential: { label: "差异分析", order: 5 },
+  qc: { label: "质控 QC", order: 6 },
+  metabolite_summary: { label: "代谢物汇总", order: 7 },
+  environmental_screening: { label: "环境筛查", order: 8 },
+  mechanism: { label: "机制分析", order: 9 },
+  metadata: { label: "样本分组", order: 10 },
+  msdial: { label: "MS-DIAL 注释", order: 11 },
+  msconvert: { label: "格式转码", order: 12 },
+};
+
+function classifyArtifact(item: MetabolomicsArtifactItem): Exclude<ArtifactCategory, "all"> {
+  const ext = item.extension.toLowerCase();
+  if (ext === ".md" || ext === ".pdf") return "report";
+  if (ext === ".png" || ext === ".jpg" || ext === ".jpeg" || ext === ".svg" || ext === ".webp") return "figure";
+  if (ext === ".csv" || ext === ".tsv" || ext === ".xlsx") return "table";
+  return "other";
+}
+
+function artifactGroupInfo(item: MetabolomicsArtifactItem): { key: string; label: string; order: number; subPath: string } {
+  const parts = item.path.replaceAll("\\", "/").split("/").filter(Boolean);
+  const start = parts[0] === "outputs" ? 1 : 0;
+  const key = parts.length > start + 1 ? parts[start] : "_root";
+  const meta = ARTIFACT_GROUP_META[key];
+  const subParts = parts.slice(start + (key === "_root" ? 0 : 1), -1);
+  return {
+    key,
+    label: meta?.label ?? (key === "_root" ? "其他产物" : key),
+    order: meta?.order ?? 99,
+    subPath: subParts.join("/"),
+  };
 }
 
 function StageBadge({ status }: { status: "completed" | "running" | "failed" | "needs_review" | "pending" }) {
@@ -110,6 +160,7 @@ export function MetabolomicsDrawer({
   onRunTool,
   selectedArtifact,
   onSelectArtifact,
+  onClearArtifact,
   previewOffset,
   onPreviewOffsetChange,
   artifactPreview,
@@ -167,6 +218,7 @@ export function MetabolomicsDrawer({
   onRunTool: () => void;
   selectedArtifact: MetabolomicsArtifactItem | null;
   onSelectArtifact: (item: MetabolomicsArtifactItem) => void;
+  onClearArtifact?: () => void;
   previewOffset: number;
   onPreviewOffsetChange: (next: number) => void;
   artifactPreview?: MetabolomicsArtifactPreview;
@@ -208,6 +260,9 @@ export function MetabolomicsDrawer({
   const [dbDirDraft, setDbDirDraft] = useState<string | null>(null);
   const [rootDraft, setRootDraft] = useState("");
   const [expanded, setExpanded] = useState(false);
+  const [artifactQuery, setArtifactQuery] = useState("");
+  const [artifactCategory, setArtifactCategory] = useState<ArtifactCategory>("all");
+  const [groupOpenOverrides, setGroupOpenOverrides] = useState<Record<string, boolean>>({});
   const runningJobsCount = jobs.filter((j) => j.status === "running" || j.status === "queued").length;
   const drawerTabs: { id: MetabolomicsDrawerTab; label: string; count?: number; warn?: boolean }[] = [
     { id: "data", label: "数据与工具", count: runningJobsCount || workspace?.mounts.length || undefined },
@@ -703,82 +758,234 @@ export function MetabolomicsDrawer({
                 <Database size={28} className="text-muted" aria-hidden="true" />
                 <p className="m-0 mt-2">尚未生成分析产物或报告。</p>
               </div>
-            ) : (
-              <>
-                <div className="max-h-52 space-y-1.5 overflow-y-auto">
-                  {workspace.artifacts.map((item) => {
-                    const active = selectedArtifact?.id === item.id;
-                    const Icon =
-                      item.extension === ".png" || item.extension === ".jpg" || item.extension === ".svg"
-                        ? ImageIcon
-                        : item.extension === ".md"
-                          ? FileText
-                          : item.extension === ".csv" || item.extension === ".tsv"
-                            ? FileSpreadsheet
-                            : Layers;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          onClearExternalArtifact?.();
-                          onSelectArtifact(item);
-                          onPreviewOffsetChange(0);
-                        }}
-                        className={`flex w-full cursor-pointer items-start gap-2 rounded-xl border p-2 text-left text-xs transition-colors ${
-                          active
-                            ? "border-primary bg-primary-subtle text-text"
-                            : "border-border-variant bg-surface/50 text-subtext hover:border-border-strong hover:text-text"
-                        }`}
-                      >
-                        <Icon size={14} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate font-medium text-text">{item.name}</div>
-                          <div className="truncate text-muted">
-                            {formatBytes(item.size)} · {item.path}
+            ) : (() => {
+              const allArtifacts = workspace.artifacts;
+              const categoryCounts: Record<ArtifactCategory, number> = {
+                all: allArtifacts.length,
+                report: 0,
+                figure: 0,
+                table: 0,
+                other: 0,
+              };
+              for (const item of allArtifacts) {
+                categoryCounts[classifyArtifact(item)] += 1;
+              }
+              const q = artifactQuery.trim().toLowerCase();
+              const filteredArtifacts = allArtifacts.filter((item) => {
+                if (artifactCategory !== "all" && classifyArtifact(item) !== artifactCategory) return false;
+                if (q && !item.name.toLowerCase().includes(q) && !item.path.toLowerCase().includes(q)) return false;
+                return true;
+              });
+              const groupMap = new Map<
+                string,
+                { key: string; label: string; order: number; items: { item: MetabolomicsArtifactItem; subPath: string }[] }
+              >();
+              for (const item of filteredArtifacts) {
+                const info = artifactGroupInfo(item);
+                let group = groupMap.get(info.key);
+                if (!group) {
+                  group = { key: info.key, label: info.label, order: info.order, items: [] };
+                  groupMap.set(info.key, group);
+                }
+                group.items.push({ item, subPath: info.subPath });
+              }
+              const groups = Array.from(groupMap.values()).sort((a, b) => a.order - b.order || a.label.localeCompare(b.label));
+              const forceOpen = Boolean(q) || artifactCategory !== "all";
+              const hasActivePreview = Boolean(selectedArtifact || externalArtifact);
+
+              return (
+                <>
+                  <div className="flex flex-col gap-2">
+                    <div className="relative flex items-center">
+                      <Search size={13} className="pointer-events-none absolute left-2.5 text-muted" aria-hidden="true" />
+                      <input
+                        type="search"
+                        value={artifactQuery}
+                        onChange={(e) => setArtifactQuery(e.target.value)}
+                        placeholder="搜索文件名或目录…"
+                        aria-label="搜索分析产物"
+                        className="w-full rounded-xl border border-border-variant bg-surface py-1.5 pl-8 pr-7 text-xs text-text placeholder:text-muted focus:border-primary focus:outline-none"
+                      />
+                      {artifactQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setArtifactQuery("")}
+                          aria-label="清空搜索"
+                          className="absolute right-2 cursor-pointer rounded p-0.5 text-muted hover:text-text"
+                        >
+                          <X size={12} aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5" role="group" aria-label="产物类型筛选">
+                      {ARTIFACT_CATEGORY_LABELS.map((cat) => {
+                        const active = artifactCategory === cat.id;
+                        const count = categoryCounts[cat.id];
+                        if (cat.id !== "all" && count === 0) return null;
+                        return (
+                          <button
+                            key={cat.id}
+                            type="button"
+                            onClick={() => setArtifactCategory(cat.id)}
+                            aria-pressed={active}
+                            className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
+                              active
+                                ? "border-primary bg-primary-subtle font-medium text-text"
+                                : "border-border-variant bg-surface/50 text-subtext hover:border-border-strong hover:text-text"
+                            }`}
+                          >
+                            <span>{cat.label}</span>
+                            <span className="tabular-nums text-muted">{count}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {groups.length === 0 ? (
+                    <p className="m-0 py-6 text-center text-xs text-muted">未找到匹配的产物文件。</p>
+                  ) : (
+                    <div className={`${hasActivePreview ? "max-h-72" : "max-h-128"} space-y-2 overflow-y-auto pr-0.5`}>
+                      {groups.map((group) => {
+                        const defaultOpen = Boolean(ARTIFACT_GROUP_META[group.key]?.defaultOpen);
+                        const isOpen = forceOpen ? true : (groupOpenOverrides[group.key] ?? defaultOpen);
+                        return (
+                          <section
+                            key={group.key}
+                            className="overflow-hidden rounded-xl border border-border-variant bg-surface/40"
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setGroupOpenOverrides((prev) => ({
+                                  ...prev,
+                                  [group.key]: !isOpen,
+                                }))
+                              }
+                              aria-expanded={isOpen}
+                              className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2 text-left text-xs font-medium text-text hover:bg-surface/80"
+                            >
+                              <span className="inline-flex min-w-0 items-center gap-1.5">
+                                {isOpen ? (
+                                  <ChevronDown size={13} className="shrink-0 text-subtext" aria-hidden="true" />
+                                ) : (
+                                  <ChevronRight size={13} className="shrink-0 text-subtext" aria-hidden="true" />
+                                )}
+                                <span className="truncate">{group.label}</span>
+                              </span>
+                              <span className="shrink-0 rounded-full bg-background px-1.5 py-0.5 text-xs tabular-nums text-subtext">
+                                {group.items.length}
+                              </span>
+                            </button>
+                            {isOpen && (
+                              <div className="divide-y divide-divider-faint border-t border-divider-faint bg-background/60">
+                                {group.items.map(({ item, subPath }) => {
+                                  const active = selectedArtifact?.id === item.id;
+                                  const cat = classifyArtifact(item);
+                                  const Icon =
+                                    cat === "figure"
+                                      ? ImageIcon
+                                      : cat === "report"
+                                        ? FileText
+                                        : cat === "table"
+                                          ? FileSpreadsheet
+                                          : Layers;
+                                  const iconTone =
+                                    cat === "report"
+                                      ? "text-primary"
+                                      : cat === "figure"
+                                        ? "text-accent-green"
+                                        : cat === "table"
+                                          ? "text-subtext"
+                                          : "text-muted";
+                                  return (
+                                    <button
+                                      key={item.id}
+                                      type="button"
+                                      onClick={() => {
+                                        onClearExternalArtifact?.();
+                                        onSelectArtifact(item);
+                                        onPreviewOffsetChange(0);
+                                      }}
+                                      title={item.path}
+                                      className={`flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors ${
+                                        active
+                                          ? "bg-primary-subtle text-text"
+                                          : "text-subtext hover:bg-surface/70 hover:text-text"
+                                      }`}
+                                    >
+                                      <Icon size={13} className={`shrink-0 ${iconTone}`} aria-hidden="true" />
+                                      <div className="min-w-0 flex-1">
+                                        <div className="truncate font-medium text-text">{item.name}</div>
+                                        {subPath && <div className="truncate text-muted">{subPath}</div>}
+                                      </div>
+                                      <span className="shrink-0 tabular-nums text-muted">{formatBytes(item.size)}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </section>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {selectedArtifact && (
+                    <div className="flex flex-col gap-3 border-t border-divider-faint pt-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-semibold text-text">{selectedArtifact.name}</div>
+                          <div className="truncate font-mono text-xs text-muted" title={selectedArtifact.path}>
+                            {selectedArtifact.path}
                           </div>
                         </div>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {selectedArtifact && (
-                  <div className="flex flex-col gap-3 border-t border-divider-faint pt-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-xs font-semibold text-text">{selectedArtifact.name}</span>
-                      <a
-                        href={metabolomicsArtifactFileUrl(selectedProjectId, selectedArtifact.path)}
-                        download={selectedArtifact.name}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-border-variant bg-surface px-2.5 py-1 text-xs font-medium text-text no-underline hover:border-primary"
-                      >
-                        <Download size={12} aria-hidden="true" />
-                        下载
-                      </a>
-                    </div>
-                    {artifactPreviewLoading && (
-                      <div className="flex items-center gap-2 py-4 text-xs text-subtext">
-                        <Spinner />
-                        <span>正在加载预览…</span>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <a
+                            href={metabolomicsArtifactFileUrl(selectedProjectId, selectedArtifact.path)}
+                            download={selectedArtifact.name}
+                            className="inline-flex items-center gap-1 rounded-lg border border-border-variant bg-surface px-2.5 py-1 text-xs font-medium text-text no-underline hover:border-primary"
+                          >
+                            <Download size={12} aria-hidden="true" />
+                            下载
+                          </a>
+                          {onClearArtifact && (
+                            <button
+                              type="button"
+                              onClick={onClearArtifact}
+                              title="收起预览"
+                              aria-label="收起预览"
+                              className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-subtext hover:bg-surface hover:text-text"
+                            >
+                              <X size={13} aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
                       </div>
-                    )}
-                    {Boolean(artifactPreviewError) && (
-                      <p className="m-0 text-xs text-accent-red">
-                        {artifactPreviewError instanceof Error ? artifactPreviewError.message : "无法预览该文件"}
-                      </p>
-                    )}
-                    {artifactPreview && (
-                      <ArtifactPreviewBody
-                        preview={artifactPreview}
-                        projectId={selectedProjectId}
-                        offset={previewOffset}
-                        onOffsetChange={onPreviewOffsetChange}
-                      />
-                    )}
-                  </div>
-                )}
-              </>
-            )}
+                      {artifactPreviewLoading && (
+                        <div className="flex items-center gap-2 py-4 text-xs text-subtext">
+                          <Spinner />
+                          <span>正在加载预览…</span>
+                        </div>
+                      )}
+                      {Boolean(artifactPreviewError) && (
+                        <p className="m-0 text-xs text-accent-red">
+                          {artifactPreviewError instanceof Error ? artifactPreviewError.message : "无法预览该文件"}
+                        </p>
+                      )}
+                      {artifactPreview && (
+                        <ArtifactPreviewBody
+                          preview={artifactPreview}
+                          projectId={selectedProjectId}
+                          offset={previewOffset}
+                          onOffsetChange={onPreviewOffsetChange}
+                        />
+                      )}
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </div>
         ) : (
           <div className="flex flex-col gap-3 text-xs">

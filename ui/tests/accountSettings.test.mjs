@@ -65,3 +65,29 @@ test("workspace settings render with no project and retain compute history navig
     assert.deepEqual(navigation, { to: "/settings/$tab", params: { tab: "instances" } });
   }
 });
+
+test("AccountMenu exposes cloud history entry on cloud hosts as well", () => {
+  const prevLocation = globalThis.location;
+  globalThis.location = { hostname: "101.42.117.250", origin: "http://101.42.117.250:20281" };
+  try {
+    const { AccountMenu } = load("components/AccountMenu.tsx", {
+      "@tanstack/react-router": { useNavigate: () => () => {} },
+      "../product/AuthSession": {
+        useAuthSession: () => ({
+          user: { name: "Owner", email: "owner@research.local" },
+          canAccessResearch: true,
+          accountUrl: "http://101.42.117.250:20281",
+        }),
+      },
+      "../RemoteRuntime": { useRuntime: () => ({ kind: "local", version: "platform" }) },
+      "../paraglide/messages.js": { m: { settings_page_compute: () => "Compute", settings_page_settings: () => "Settings" } },
+      "./ModelPicker": { usePopover: () => ({ open: true, ref: { current: null }, setOpen() {} }) },
+      "./ui": { MenuItem: ({ children }) => React.createElement("button", null, children) },
+      "./WorkspaceConnection": { WorkspaceConnection: () => null },
+    });
+    const html = renderToStaticMarkup(React.createElement(AccountMenu));
+    assert.ok(html.includes("云端历史索引"));
+  } finally {
+    globalThis.location = prevLocation;
+  }
+});

@@ -21,10 +21,13 @@ import type { StoragePolicy } from "../storagePolicy";
 
 type AccountUser = { id: string; name: string; email: string; isAdmin?: boolean };
 
+export type AuthSessionSource = "cookie" | "gateway";
+
 type AuthSessionValue = {
   accountUrl: string;
   loading: boolean;
   user: AccountUser | null;
+  sessionSource?: AuthSessionSource | null;
   canAccessResearch: boolean;
   deepLiteratureUrl: string | null;
   storage: StoragePolicy | null;
@@ -50,6 +53,7 @@ export function AuthSessionProvider({
   const isDesktopLocal = !cloud && runtime.kind === "local" && runtime.version !== "platform";
   const [loading, setLoading] = useState(runtime.kind === "local");
   const [user, setUser] = useState<AccountUser | null>(null);
+  const [sessionSource, setSessionSource] = useState<AuthSessionSource | null>(null);
   const [canAccessResearch, setCanAccessResearch] = useState(false);
   const [deepLiteratureUrl, setDeepLiteratureUrl] = useState<string | null>(null);
   const [storage, setStorage] = useState<StoragePolicy | null>(null);
@@ -65,6 +69,7 @@ export function AuthSessionProvider({
 
   useEffect(() => {
     if (!accountUrl) {
+      setSessionSource(null);
       setStorage(null);
       setLoading(false);
       return;
@@ -92,7 +97,8 @@ export function AuthSessionProvider({
         return null;
       })
       .then(async (session) => {
-        if (!session && !cloud) {
+        if (session) return { session, source: "cookie" as const };
+        if (!cloud) {
           try {
             const gwRes = await fetch(appHref("/api/platform-gateway"), {
               signal: controller.signal,
@@ -106,11 +112,14 @@ export function AuthSessionProvider({
               };
               if (gw?.connected && gw.user) {
                 return {
-                  user: gw.user,
-                  canAccessResearch: true,
-                  privateResearch: false,
-                  deepLiteratureUrl: gw.deepLiteratureUrl ?? null,
-                  storage: undefined,
+                  session: {
+                    user: gw.user,
+                    canAccessResearch: true,
+                    privateResearch: false,
+                    deepLiteratureUrl: gw.deepLiteratureUrl ?? null,
+                    storage: undefined,
+                  },
+                  source: "gateway" as const,
                 };
               }
             }
@@ -118,11 +127,12 @@ export function AuthSessionProvider({
             if (error instanceof DOMException && error.name === "AbortError") throw error;
           }
         }
-        return session;
+        return { session: null, source: null };
       })
-      .then((session) => {
+      .then(({ session, source }) => {
         if (controller.signal.aborted) return;
         setUser(session?.user ?? null);
+        setSessionSource(source);
         setPrivateResearch(!!session?.privateResearch);
         setCanAccessResearch(session?.canAccessResearch ?? Boolean(session));
         setDeepLiteratureUrl(session?.deepLiteratureUrl ?? null);
@@ -131,6 +141,7 @@ export function AuthSessionProvider({
       .catch((error) => {
         if (error instanceof DOMException && error.name === "AbortError") return;
         setUser(null);
+        setSessionSource(null);
         setCanAccessResearch(false);
         setDeepLiteratureUrl(null);
         setStorage(null);
@@ -212,6 +223,7 @@ export function AuthSessionProvider({
       }).catch(() => undefined);
     }
     setUser(null);
+    setSessionSource(null);
     setCanAccessResearch(false);
     setDeepLiteratureUrl(null);
     setStorage(null);
@@ -219,8 +231,8 @@ export function AuthSessionProvider({
   }, [accountUrl, cloud, isDesktopLocal, user]);
 
   const value = useMemo(
-    () => ({ accountUrl, loading, user, canAccessResearch, deepLiteratureUrl, storage, login, logout }),
-    [accountUrl, deepLiteratureUrl, storage, loading, login, logout, user, canAccessResearch],
+    () => ({ accountUrl, loading, user, sessionSource, canAccessResearch, deepLiteratureUrl, storage, login, logout }),
+    [accountUrl, deepLiteratureUrl, storage, loading, login, logout, sessionSource, user, canAccessResearch],
   );
   const protectedRoute = protectedPrefixes.some(
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),

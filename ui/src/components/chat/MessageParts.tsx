@@ -34,6 +34,7 @@ import { canonicalSkillName } from "../../composerCommands";
 import type { ComposerAnnotation } from "../../composerStash";
 import { autoDir } from "../../i18n";
 import { useLocale } from "../../locale";
+import type { ImageCandidate } from "../../markdownTarget";
 import { m } from "../../paraglide/messages.js";
 import { getLocale } from "../../paraglide/runtime.js";
 import { LOCAL_PREFIX } from "../../queries/chatState";
@@ -205,6 +206,8 @@ export const Message = memo(function Message({
   activePermissionId,
   pendingTailToolId,
   onOpenFile,
+  resolveFilePath,
+  resolveImageSrc,
   onOpenRun,
   onOpenSpawnedSession,
   runExperimentName,
@@ -233,6 +236,8 @@ export const Message = memo(function Message({
   activePermissionId: string | null;
   pendingTailToolId?: string | null;
   onOpenFile?: OpenTranscriptFile;
+  resolveFilePath?: (path: string) => string | null;
+  resolveImageSrc?: (src: string) => ImageCandidate[];
   onOpenRun?: OpenTranscriptTarget;
   onOpenSpawnedSession?: (sessionId: string) => void;
   runExperimentName?: (runId: string) => string;
@@ -398,6 +403,8 @@ export const Message = memo(function Message({
         activePermissionId,
         pendingTailToolId,
         onOpenFile,
+        resolveFilePath,
+        resolveImageSrc,
         onOpenRun,
         onOpenSpawnedSession,
         runExperimentName,
@@ -554,6 +561,8 @@ export function renderParts(
     activePermissionId?: string | null;
     pendingTailToolId?: string | null;
     onOpenFile?: OpenTranscriptFile;
+    resolveFilePath?: (path: string) => string | null;
+    resolveImageSrc?: (src: string) => ImageCandidate[];
     onOpenRun?: OpenTranscriptTarget;
     onOpenSpawnedSession?: (sessionId: string) => void;
     runExperimentName?: (runId: string) => string;
@@ -569,6 +578,8 @@ export function renderParts(
     activePermissionId,
     pendingTailToolId,
     onOpenFile,
+    resolveFilePath,
+    resolveImageSrc,
     onOpenRun,
     onOpenSpawnedSession,
     runExperimentName,
@@ -653,6 +664,8 @@ export function renderParts(
           key={part.id}
           text={part.text!}
           onOpenFile={onOpenFile}
+          resolveFilePath={resolveFilePath}
+          resolveImageSrc={resolveImageSrc}
           onOpenRun={onOpenRun}
           predict={predictTextTail && part.id === visibleTail?.id}
         />,
@@ -724,6 +737,8 @@ export function findPartById(parts: ChatPart[], id: string): ChatPart | null {
 export function SubagentTranscript({
   spawn,
   onOpenFile,
+  resolveFilePath,
+  resolveImageSrc,
   onOpenRun,
   runExperimentName,
   onOpenExperiment,
@@ -732,6 +747,8 @@ export function SubagentTranscript({
 }: {
   spawn: ChatPart;
   onOpenFile?: OpenTranscriptFile;
+  resolveFilePath?: (path: string) => string | null;
+  resolveImageSrc?: (src: string) => ImageCandidate[];
   onOpenRun?: OpenTranscriptTarget;
   runExperimentName?: (runId: string) => string;
   onOpenExperiment?: OpenTranscriptTarget;
@@ -748,6 +765,8 @@ export function SubagentTranscript({
   // stored transcript of nothing but invisible parts must still read as empty.
   const rendered = renderParts(parts, {
     onOpenFile,
+    resolveFilePath,
+    resolveImageSrc,
     onOpenRun,
     runExperimentName,
     onOpenExperiment,
