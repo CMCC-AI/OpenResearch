@@ -13,6 +13,7 @@ import {
   FolderUp,
   HardDrive,
   Laptop,
+  PanelRight,
   Plus,
   ShieldAlert,
   Square,
@@ -404,6 +405,10 @@ export function MetabolomicsWorkbench() {
   const [activeCategoryId, setActiveCategoryId] = useState<string>(METABOLOMICS_CATEGORIES[0].id);
   const [selectedChipId, setSelectedChipId] = useState<string | null>(null);
   const [drawerTab, setDrawerTab] = useState<MetabolomicsDrawerTab | null>(null);
+  const lastDrawerTabRef = useRef<MetabolomicsDrawerTab>("data");
+  useEffect(() => {
+    if (drawerTab) lastDrawerTabRef.current = drawerTab;
+  }, [drawerTab]);
   const [creatingProject, setCreatingProject] = useState(false);
   const [archivingSummary, setArchivingSummary] = useState(false);
   const [archiveFeedback, setArchiveFeedback] = useState<{
@@ -1175,7 +1180,6 @@ export function MetabolomicsWorkbench() {
     () => (workspace?.reviews ?? []).filter((r) => !r.alreadyApproved && r.pendingCount > 0).length,
     [workspace?.reviews],
   );
-  const totalArtifactCount = (workspace?.artifacts.length ?? 0) + workspaceArtifacts.length;
   const runningJobsCount = useMemo(
     () => (jobsQuery.data ?? []).filter((j) => j.status === "running" || j.status === "queued").length,
     [jobsQuery.data],
@@ -1188,6 +1192,8 @@ export function MetabolomicsWorkbench() {
     METABOLOMICS_CATEGORIES.find((c) => c.id === activeCategoryId) ?? METABOLOMICS_CATEGORIES[0];
   const toggleDrawer = (tab: MetabolomicsDrawerTab) =>
     setDrawerTab((current) => (current === tab ? null : tab));
+  const toggleRightSidebar = () =>
+    setDrawerTab((current) => (current ? null : lastDrawerTabRef.current));
 
   const renderComposer = (compact: boolean) => (
     <div className="w-full">
@@ -1489,11 +1495,12 @@ export function MetabolomicsWorkbench() {
   return (
     <PlatformFrame projectId={selectedProjectId || undefined}>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-canvas">
-        {/* 顶部栏：Windows 无边框窗口预留顶部 32px 拖拽与标题栏按钮安全区，避免遮挡右侧工具胶囊 */}
+        {/* 顶部栏：与通用会话页头对齐，Windows 无边框窗口预留右侧标题栏按钮安全区 */}
         <header
-          className={`shrink-0 bg-canvas win-titlebar:pt-8 ${hasConversation ? "border-b border-border-variant" : ""}`}
+          className={`flex h-16 shrink-0 items-center justify-between gap-4 bg-canvas px-4 sm:px-6 win-titlebar:pe-38 ${
+            hasConversation ? "border-b border-border-variant" : ""
+          }`}
         >
-          <div className="flex min-h-14 flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-2 sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
             <span className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full border border-border-variant bg-background px-3 py-1 text-xs font-medium text-text">
               <img src={metabolomicsEmblem} alt="" width={16} height={16} className="shrink-0" />
@@ -1516,103 +1523,39 @@ export function MetabolomicsWorkbench() {
             )}
           </div>
 
-          <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
-            <button
-              type="button"
-              onClick={() => toggleDrawer("data")}
-              className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 text-xs transition-colors ${
-                drawerTab === "data"
-                  ? "border-primary bg-background text-primary"
-                  : runningJobsCount > 0
-                    ? "border-primary/40 bg-accent-blue-subtle text-primary"
-                    : "border-border-variant bg-background text-subtext hover:border-border-strong hover:text-text"
-              }`}
-            >
-              {runningJobsCount > 0 ? <Spinner /> : <HardDrive size={13} aria-hidden="true" />}
-              <span>{runningJobsCount > 0 ? `运行中 ${runningJobsCount}` : "数据目录"}</span>
-              {runningJobsCount === 0 && (workspace?.mounts.length ?? 0) > 0 && (
-                <span className="rounded-full bg-surface px-1.5 py-0.5 text-xs tabular-nums text-text">
-                  {workspace!.mounts.length}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => toggleDrawer("reviews")}
-              className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 text-xs transition-colors ${
-                drawerTab === "reviews"
-                  ? "border-primary bg-background text-primary"
-                  : pendingReviewsCount > 0
-                    ? "border-accent-amber bg-accent-amber-subtle text-accent-amber"
-                    : "border-border-variant bg-background text-subtext hover:border-border-strong hover:text-text"
-              }`}
-            >
-              <ShieldAlert size={13} aria-hidden="true" />
-              <span>科研审核</span>
-              {pendingReviewsCount > 0 && (
-                <span className="rounded-full bg-background/80 px-1.5 py-0.5 text-xs tabular-nums">
-                  {pendingReviewsCount}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => toggleDrawer("artifacts")}
-              className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 text-xs transition-colors ${
-                drawerTab === "artifacts"
-                  ? "border-primary bg-background text-primary"
-                  : "border-border-variant bg-background text-subtext hover:border-border-strong hover:text-text"
-              }`}
-            >
-              <FileText size={13} aria-hidden="true" />
-              <span>产物报告</span>
-              {totalArtifactCount > 0 && (
-                <span className="rounded-full bg-surface px-1.5 py-0.5 text-xs tabular-nums text-text">
-                  {totalArtifactCount}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => toggleDrawer("env")}
-              title={mspMissing ? "MSP 谱库未绑定（点击进入环境配置）" : "查看宿主机架构与转码/MS-DIAL/R 环境探测"}
-              className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 text-xs transition-colors ${
-                drawerTab === "env"
-                  ? "border-primary bg-background text-primary"
-                  : mspMissing
-                    ? "border-accent-amber bg-accent-amber-subtle text-accent-amber"
-                    : "border-border-variant bg-background text-subtext hover:border-border-strong hover:text-text"
-              }`}
-            >
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  mspMissing
-                    ? "bg-accent-amber"
-                    : env?.msdial.ready || env?.pathway.metaboAnalystRReady
-                      ? "bg-accent-green"
-                      : env?.python.scientificDeps
-                        ? "bg-accent-amber"
-                        : "bg-accent-red"
-                }`}
-              />
-              <span>{mspMissing ? "MSP 未绑定" : env ? env.architecture : "环境"}</span>
-            </button>
-
+          <div className="flex shrink-0 items-center gap-2">
             {sessionId && selectedProjectId && (
               <Link
                 to="/projects/$projectId/tasks/$sessionId"
                 params={{ projectId: selectedProjectId, sessionId }}
                 title="在通用工作区打开完整会话（含文件树与终端）"
-                className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-border-variant bg-background px-2.5 text-xs text-subtext no-underline transition-colors hover:border-primary hover:text-primary"
+                className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-border-variant bg-background px-2.5 text-xs text-subtext no-underline transition-colors hover:border-primary hover:text-primary"
               >
                 <span>完整会话</span>
                 <ArrowUpRight size={13} aria-hidden="true" />
               </Link>
             )}
-          </div>
+
+            <IconButton
+              type="button"
+              active={drawerTab !== null}
+              className="relative text-text [&.active]:text-text"
+              data-tip={drawerTab ? "收起右侧栏" : "展开右侧栏"}
+              data-tip-align="end"
+              aria-label={drawerTab ? "收起右侧栏" : "展开右侧栏"}
+              aria-pressed={drawerTab !== null}
+              onClick={toggleRightSidebar}
+            >
+              <PanelRight size={16} aria-hidden="true" />
+              {drawerTab === null && (runningJobsCount > 0 || pendingReviewsCount > 0 || mspMissing) && (
+                <span
+                  aria-hidden="true"
+                  className={`absolute top-1 end-1 h-2 w-2 rounded-full ${
+                    runningJobsCount > 0 ? "bg-primary" : "bg-accent-amber"
+                  }`}
+                />
+              )}
+            </IconButton>
           </div>
         </header>
 

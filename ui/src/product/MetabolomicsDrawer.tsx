@@ -484,7 +484,7 @@ export function MetabolomicsDrawer({
   const renderArchiveSection = () => {
     if (!isDesktopLocal || !onArchiveSummary) return null;
     return (
-      <section className="flex flex-col gap-2 rounded-xl border border-border-variant bg-surface/50 p-3 text-xs">
+      <section className="flex shrink-0 flex-col gap-2 rounded-xl border border-border-variant bg-surface/50 p-3 text-xs">
         <div className="flex items-center justify-between gap-2">
           <span className="text-subtext">不上传原始数据，仅将轻量摘要与报告归档到云端历史：</span>
           <Button size="small" disabled={archivingSummary || !selectedProjectId} onClick={() => void onArchiveSummary()}>
@@ -684,7 +684,13 @@ export function MetabolomicsDrawer({
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-4">
+      <div
+        className={
+          activeTab === "artifacts" && !(selectedArtifact || externalArtifact)
+            ? "flex min-h-0 flex-1 flex-col overflow-hidden p-4"
+            : "min-h-0 flex-1 overflow-y-auto p-4"
+        }
+      >
         {!selectedProjectId && activeTab === "data" ? (
           <div className="flex flex-col gap-5">
             <div className="rounded-xl border border-border-variant bg-surface/60 p-3.5 text-xs">
@@ -901,7 +907,11 @@ export function MetabolomicsDrawer({
         ) : activeTab === "reviews" ? (
           <MetabolomicsReviewPanel projectId={selectedProjectId} hasSession={hasSession} onApprovedOrChanged={onRefresh} />
         ) : activeTab === "artifacts" ? (
-          <div className="flex flex-col gap-4">
+          <div
+            className={
+              selectedArtifact || externalArtifact ? "flex flex-col gap-4" : "flex min-h-0 flex-1 flex-col gap-4"
+            }
+          >
             {renderArchiveSection()}
             {externalArtifact && (
               <div className="flex flex-col gap-3 rounded-xl border border-primary/40 bg-surface/50 p-3">
@@ -1021,7 +1031,7 @@ export function MetabolomicsDrawer({
 
               return (
                 <>
-                  <div className="flex flex-col gap-2">
+                  <div className="flex shrink-0 flex-col gap-2">
                     <div className="relative flex items-center">
                       <Search size={13} className="pointer-events-none absolute left-2.5 text-muted" aria-hidden="true" />
                       <input
@@ -1125,7 +1135,13 @@ export function MetabolomicsDrawer({
                   {groups.length === 0 ? (
                     <p className="m-0 py-6 text-center text-xs text-muted">未找到匹配的产物文件。</p>
                   ) : (
-                    <div className={`${hasActivePreview ? "max-h-72" : "max-h-128"} space-y-2 overflow-y-auto pr-0.5`}>
+                    <div
+                      className={
+                        hasActivePreview
+                          ? "max-h-72 space-y-2 overflow-y-auto pr-0.5"
+                          : "min-h-0 flex-1 space-y-2 overflow-y-auto pr-0.5"
+                      }
+                    >
                       {groups.map((group) => {
                         const defaultOpen = Boolean(ARTIFACT_GROUP_META[group.key]?.defaultOpen);
                         const isOpen = forceOpen ? true : (groupOpenOverrides[group.key] ?? defaultOpen);
