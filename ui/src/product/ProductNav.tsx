@@ -52,7 +52,7 @@ export function ProductSidebar({ children, connectionInfo, onCollapse, collapsed
   // 拖拽宽度只在大屏生效：内联 width 会盖过窄屏的 w-16 图标栏规则，
   // 所以用 CSS 变量 + 媒体查询消费，窄屏仍保持自己的收缩行为。
   const railStyle = width !== undefined ? ({ "--product-sidebar-width": `${width}px` } as CSSProperties) : undefined;
-  return <aside data-mobile-open={mobileOpen ? "true" : undefined} style={railStyle} className={`product-sidebar session-rail [&_.rail-body]:ps-1 [&_.rail-body]:pe-1 flex min-h-0 shrink-0 flex-col py-3.5 win-titlebar:pt-10 [@media((min-width:_821px))]:my-2.5 [@media((min-width:_821px))]:ms-2.5 [@media((min-width:_821px))]:rounded-2xl ${collapsed ? collapsedClasses : "w-70 px-3 [@media((min-width:_821px))]:w-[var(--product-sidebar-width,17.5rem)]"} ${mobileOpen ? "[@media((max-width:_820px))]:absolute [@media((max-width:_820px))]:inset-y-2 [@media((max-width:_820px))]:start-2 [@media((max-width:_820px))]:z-40 [@media((max-width:_820px))]:rounded-2xl" : ""} ${children || mobileOpen || collapsed ? "" : "[@media((max-width:_820px))]:w-16 [@media((max-width:_820px))]:px-2 [@media((max-width:_820px))]:my-2 [@media((max-width:_820px))]:ms-2 [@media((max-width:_820px))]:rounded-2xl [@media((max-width:_820px))]:[&_.product-brand-text]:hidden [@media((max-width:_820px))]:[&_.research-nav-label]:hidden [@media((max-width:_820px))]:[&_.research-projects]:hidden"}`}>
+  return <aside data-mobile-open={mobileOpen ? "true" : undefined} style={railStyle} className={`product-sidebar session-rail [&_.rail-body]:ps-1 [&_.rail-body]:pe-1 flex min-h-0 shrink-0 flex-col py-3.5 [@media((min-width:_821px))]:my-2.5 [@media((min-width:_821px))]:ms-2.5 [@media((min-width:_821px))]:rounded-2xl ${collapsed ? collapsedClasses : "w-70 px-3 [@media((min-width:_821px))]:w-[var(--product-sidebar-width,17.5rem)]"} ${mobileOpen ? "[@media((max-width:_820px))]:absolute [@media((max-width:_820px))]:inset-y-2 [@media((max-width:_820px))]:start-2 [@media((max-width:_820px))]:z-40 [@media((max-width:_820px))]:rounded-2xl" : ""} ${children || mobileOpen || collapsed ? "" : "[@media((max-width:_820px))]:w-16 [@media((max-width:_820px))]:px-2 [@media((max-width:_820px))]:my-2 [@media((max-width:_820px))]:ms-2 [@media((max-width:_820px))]:rounded-2xl [@media((max-width:_820px))]:[&_.product-brand-text]:hidden [@media((max-width:_820px))]:[&_.research-nav-label]:hidden [@media((max-width:_820px))]:[&_.research-projects]:hidden"}`}>
     <div className={`flex shrink-0 items-center ${collapsed ? "justify-center px-0 pb-4" : `justify-between gap-1 px-2 pb-4 ${!children && !mobileOpen ? "[@media((max-width:_820px))]:flex-col [@media((max-width:_820px))]:px-0 [@media((max-width:_820px))]:gap-2" : ""}`}`}>
       {collapsed && onCollapse ? (
         <button
@@ -96,7 +96,7 @@ export function ProductSidebar({ children, connectionInfo, onCollapse, collapsed
 }
 
 export function ProductHeader({ title, actions }: { title: ReactNode; actions?: ReactNode }) {
-  return <header className="product-header flex h-16 shrink-0 items-center justify-between gap-4 border-b border-border-variant px-6">
+  return <header className="product-header flex h-16 shrink-0 items-center justify-between gap-4 border-b border-border-variant px-6 win-titlebar:pe-38">
     <div className="product-header-title min-w-0 flex-1 overflow-hidden text-sm">{title}</div>
     {actions && <div className="shrink-0">{actions}</div>}
   </header>;

@@ -42,7 +42,7 @@ export function AdminLayout() {
 
   return (
     <div className="flex h-full min-h-0 overflow-hidden bg-canvas max-md:flex-col">
-      <aside className="product-sidebar flex w-64 shrink-0 flex-col rounded-2xl md:my-2.5 md:ms-2.5 max-md:m-2 max-md:w-auto max-md:rounded-xl">
+      <aside className="product-sidebar flex w-64 shrink-0 flex-col rounded-2xl md:my-2.5 md:ms-2.5 max-md:m-2 max-md:w-auto max-md:rounded-xl max-md:win-titlebar:pe-36">
         <div className="flex h-14 shrink-0 items-center gap-3 border-b border-border-variant/70 px-4">
           <Link
             to="/admin/users"
@@ -122,7 +122,7 @@ export function AdminLayout() {
       </aside>
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="flex h-15 shrink-0 items-center justify-between gap-4 border-b border-border-variant/70 px-6 max-md:px-4">
+        <header className="flex h-15 shrink-0 items-center justify-between gap-4 border-b border-border-variant/70 px-6 max-md:px-4 win-titlebar:pe-38">
           <div className="flex min-w-0 items-center gap-2 text-sm">
             <span className="text-muted">系统管理</span>
             <span aria-hidden="true" className="text-muted">/</span>

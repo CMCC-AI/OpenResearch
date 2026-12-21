@@ -304,7 +304,8 @@ test("gateway sessions route public cases, covers, and read-only assets through 
   const listHtml = renderToStaticMarkup(React.createElement(gw.ResearchCases));
   assert.ok(listHtml.includes(`/api/platform-gateway/cases/${detail.id}/assets?name=${encodeURIComponent(assetName)}`));
 
-  const previewHtml = renderToStaticMarkup(React.createElement(gw.CaseDetailPage, { caseId: detail.id, adminPreview: true }));
-  assert.match(previewHtml, /请在网页管理后台预览案例草稿/);
-  assert.ok(previewHtml.includes(`https://platform.example.com/cases/${detail.id}?preview=1`));
+  const previewGw = components([detail], true, { data: detail, isPending: false, isFetching: false, error: null, refetch: async () => {} }, null, [detail], "gateway", "https://platform.example.com");
+  const previewHtml = renderToStaticMarkup(React.createElement(previewGw.CaseDetailPage, { caseId: detail.id, adminPreview: true }));
+  assert.doesNotMatch(previewHtml, /请在网页管理后台预览案例草稿/);
+  assert.match(previewHtml, /选择对话和公开成果/);
 });

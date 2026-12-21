@@ -1005,3 +1005,57 @@ test("localClient exposes read-only published cases via Bearer auth only", async
   assert.deepEqual(fileRes.body, Buffer.from("data"));
   assert.ok(queries.filter((q) => q.sql.includes("featured_cases")).every((q) => q.sql.includes("status='published'")));
 });
+
+test("localClientAdmin exposes case management only to authenticated admins without browser Origin", async () => {
+  const caseId = "11111111-1111-4111-8111-111111111111";
+  const queries = [];
+  const route = featuredCaseRoutes({
+    config: {
+      origin: new URL("http://localhost:5300"),
+      appOrigin: "http://localhost:5201",
+    },
+    pool: {
+      query: async (sql, params) => {
+        queries.push({ sql, params });
+        if (sql.includes("FROM featured_cases")) {
+          return { rows: [{ id: caseId, title: "Draft Case", status: "draft" }] };
+        }
+        return { rows: [] };
+      },
+    },
+    session: async () => {
+      throw new Error("cookie session must not be used");
+    },
+    json: (res, data, status = 200) => {
+      res.status = status;
+      res.body = data;
+    },
+    audit: async () => {},
+    limit: async () => {},
+  });
+  const makeRes = () => ({ headers: new Map(), setHeader(k, v) { this.headers.set(k.toLowerCase(), v); } });
+  const adminAuth = async () => ({ user_id: "admin-1", is_admin: true });
+  const memberAuth = async () => ({ user_id: "user-1", is_admin: false });
+
+  await assert.rejects(
+    route.localClientAdmin(
+      { method: "GET", url: "/api/platform/local-client/admin/cases", headers: { authorization: "Bearer user" } },
+      makeRes(),
+      "/api/platform/local-client/admin/cases",
+      memberAuth,
+    ),
+    /仅系统管理员/,
+  );
+
+  const listRes = makeRes();
+  const handled = await route.localClientAdmin(
+    { method: "GET", url: "/api/platform/local-client/admin/cases", headers: { authorization: "Bearer admin" } },
+    listRes,
+    "/api/platform/local-client/admin/cases",
+    adminAuth,
+  );
+  assert.equal(handled, true);
+  assert.equal(listRes.status, 200);
+  assert.equal(listRes.body.cases[0].status, "draft");
+  assert.equal(queries.some((q) => q.sql.includes("status='published'")), false);
+});

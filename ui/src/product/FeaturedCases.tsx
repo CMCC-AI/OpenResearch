@@ -23,15 +23,14 @@ import {
 } from "./featuredCasesApi";
 
 export function useCasesBase() {
-  const { accountUrl } = useAuthSession();
-  return isCloudWorkspace() ? location.origin : accountUrl;
-}
-
-export function usePublicCasesBase() {
   const { accountUrl, sessionSource } = useAuthSession();
   if (isCloudWorkspace()) return location.origin;
   if (sessionSource === "gateway") return appHref("/api/platform-gateway");
   return accountUrl;
+}
+
+export function usePublicCasesBase() {
+  return useCasesBase();
 }
 
 function buildWebCasePreviewUrl(rawBase: string, caseId: string): string | null {
@@ -559,10 +558,10 @@ export function CaseTranscript({ detail, admin = false, fullPage = false }: { de
 export function CaseDetailPage({ caseId, adminPreview = false }: { caseId: string; adminPreview?: boolean }) {
   const publicBase = usePublicCasesBase();
   const adminBase = useCasesBase();
-  const { user, accountUrl, sessionSource } = useAuthSession();
+  const { user, accountUrl } = useAuthSession();
   const admin = Boolean(adminPreview && user?.isAdmin);
-  const gatewayAdminPreview = admin && sessionSource === "gateway";
   const base = admin ? adminBase : publicBase;
+  const gatewayAdminPreview = false;
   const progress = useCaseProgress(base, caseId, admin);
   const cachedCases = queryClient.getQueryData<{ cases: FeaturedCase[] }>(["featured-cases", base, user?.id])?.cases;
   const previewCase = cachedCases?.find((item) => item.id === caseId);

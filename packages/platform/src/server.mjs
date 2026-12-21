@@ -460,6 +460,92 @@ export async function createPlatform(
     res.setHeader("set-cookie", sessionCookie("", config.secure, 0));
     return json(res, { ok: true });
   }
+  async function handleAdminOpencode(req, res, s) {
+    check(s.is_admin, 403, "仅系统管理员可配置 OpenCode 模型");
+    check(["GET", "POST"].includes(req.method), 405);
+    if (req.method === "GET") return json(res, await modelSettings.read());
+    const settings = await input(req);
+    check(
+      settings.action === undefined ||
+        (config.tokenQuota.enabled
+          ? [
+              "remove",
+              "default",
+              "connectProvider",
+              "disconnectProvider",
+              "probeModels",
+              "setOpenCodeFreeModels",
+              "probeOpenCodeFreeModels",
+            ]
+          : ["disconnect", "verify"]
+        ).includes(settings.action),
+      400,
+      "不支持的模型配置操作",
+    );
+    const disconnect = settings.action === "disconnect";
+    const verify = settings.action === "verify";
+    if (
+      verify ||
+      settings.action === "probeModels" ||
+      settings.action === "probeOpenCodeFreeModels"
+    )
+      await limit(`model-verify:${s.user_id}`, 12, 60);
+    const saved = await modelSettings[
+      config.tokenQuota.enabled
+        ? settings.action || "save"
+        : verify
+          ? "verify"
+          : disconnect
+            ? "disconnect"
+            : "save"
+    ](settings, async () => {
+      await audit(
+        pool,
+        s.user_id,
+        null,
+        config.tokenQuota.enabled
+          ? `quota.model.${settings.action || "save"}`
+          : verify
+            ? "opencode.model.verify"
+            : disconnect
+              ? "opencode.provider.disconnect"
+              : "opencode.config.update",
+        config.tokenQuota.enabled
+          ? settings.id ||
+              settings.providerId ||
+              (settings.action === "setOpenCodeFreeModels" ||
+              settings.action === "probeOpenCodeFreeModels"
+                ? "opencode"
+                : undefined)
+          : settings.providerId,
+      );
+    });
+    if (
+      config.tokenQuota.enabled &&
+      !["probeModels", "probeOpenCodeFreeModels"].includes(settings.action)
+    ) {
+      for (const tunnel of tunnels.values()) {
+        tunnel.notify({ type: "sync-model-config" });
+      }
+    }
+    return json(res, saved);
+  }
+  async function handleLocalClientAdmin(req, res, path) {
+    const prefix = "/api/platform/local-client/admin/";
+    if (!path.startsWith(prefix)) return false;
+    res.setHeader("cache-control", "private, no-store");
+    const identity = await localClient.authenticateBearer(req);
+    check(identity.is_admin, 403, "仅系统管理员可访问系统管理");
+    await limit(`admin-users:${identity.user_id}`, 180, 60);
+    const mappedPath = `/api/platform/admin/${path.slice(prefix.length)}`;
+    if (await quotaRoutes(req, res, mappedPath, identity, null)) return true;
+    if (mappedPath === "/api/platform/admin/opencode") {
+      await handleAdminOpencode(req, res, identity);
+      return true;
+    }
+    if (await accounts.admin(req, res, mappedPath, identity)) return true;
+    throw new HttpError(404, "管理接口不存在");
+  }
   async function accountBrowserRequests(
     req,
     res,
@@ -489,74 +575,7 @@ export async function createPlatform(
       return await changePassword(req, res, s);
     }
     if (path === "/api/platform/admin/opencode") {
-      check(s.is_admin, 403, "仅系统管理员可配置 OpenCode 模型");
-      check(["GET", "POST"].includes(req.method), 405);
-      if (req.method === "GET") return json(res, await modelSettings.read());
-      const settings = await input(req);
-      check(
-        settings.action === undefined ||
-          (config.tokenQuota.enabled
-            ? [
-                "remove",
-                "default",
-                "connectProvider",
-                "disconnectProvider",
-                "probeModels",
-                "setOpenCodeFreeModels",
-                "probeOpenCodeFreeModels",
-              ]
-            : ["disconnect", "verify"]
-          ).includes(settings.action),
-        400,
-        "不支持的模型配置操作",
-      );
-      const disconnect = settings.action === "disconnect";
-      const verify = settings.action === "verify";
-      if (
-        verify ||
-        settings.action === "probeModels" ||
-        settings.action === "probeOpenCodeFreeModels"
-      )
-        await limit(`model-verify:${s.user_id}`, 12, 60);
-      const saved = await modelSettings[
-        config.tokenQuota.enabled
-          ? settings.action || "save"
-          : verify
-            ? "verify"
-            : disconnect
-              ? "disconnect"
-              : "save"
-      ](settings, async () => {
-        await audit(
-          pool,
-          s.user_id,
-          null,
-          config.tokenQuota.enabled
-            ? `quota.model.${settings.action || "save"}`
-            : verify
-              ? "opencode.model.verify"
-              : disconnect
-                ? "opencode.provider.disconnect"
-                : "opencode.config.update",
-          config.tokenQuota.enabled
-            ? settings.id ||
-                settings.providerId ||
-                (settings.action === "setOpenCodeFreeModels" ||
-                settings.action === "probeOpenCodeFreeModels"
-                  ? "opencode"
-                  : undefined)
-            : settings.providerId,
-        );
-      });
-      if (
-        config.tokenQuota.enabled &&
-        !["probeModels", "probeOpenCodeFreeModels"].includes(settings.action)
-      ) {
-        for (const tunnel of tunnels.values()) {
-          tunnel.notify({ type: "sync-model-config" });
-        }
-      }
-      return json(res, saved);
+      return await handleAdminOpencode(req, res, s);
     }
     await accounts.admin(req, res, path, s);
   }
@@ -1038,6 +1057,16 @@ export async function createPlatform(
         )
       )
         return;
+      if (
+        await featuredCases.localClientAdmin(
+          req,
+          res,
+          path,
+          localClient.authenticateBearer,
+        )
+      )
+        return;
+      if (await handleLocalClientAdmin(req, res, path)) return;
       if (!path.startsWith("/api/platform/")) {
         check(req.method === "GET" || req.method === "HEAD", 405);
         if (config.sharedOriginSpaces) {

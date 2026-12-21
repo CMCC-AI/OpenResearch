@@ -1135,6 +1135,13 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
             "/api/platform-gateway/cases/{id}/files/{file_id}",
             get(harnesses::platform_gateway_case_file),
         )
+        .route(
+            "/api/platform-gateway/admin/{*rest}",
+            get(harnesses::platform_gateway_admin_proxy)
+                .post(harnesses::platform_gateway_admin_proxy)
+                .delete(harnesses::platform_gateway_admin_proxy)
+                .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)),
+        )
         .route("/api/local-service/manifest", get(local_service::manifest))
         .route("/api/local-service/scan", post(local_service::rescan))
         .route(

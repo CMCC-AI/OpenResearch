@@ -247,11 +247,13 @@ export async function listDevicesForUser(pool, userId, currentTokenId = null) {
   const { rows } = await pool.query(
     `SELECT t.id, t.device_name, t.os, t.arch, t.app_version, t.expires_at,
             t.last_used_at, t.created_at,
-            n.id AS node_id, n.last_heartbeat_at
+            (t.expires_at <= now()) AS expired,
+            n.id AS node_id, n.last_heartbeat_at,
+            n.capabilities_json, n.projects_summary_json, n.active_jobs_json
      FROM local_client_tokens t
      LEFT JOIN local_nodes n ON n.token_id = t.id
-     WHERE t.user_id = $1
-     ORDER BY COALESCE(t.last_used_at, t.created_at) DESC`,
+     WHERE t.user_id = $1 AND t.expires_at > now()
+     ORDER BY COALESCE(n.last_heartbeat_at, t.last_used_at, t.created_at) DESC`,
     [userId],
   );
   const now = Date.now();
@@ -259,6 +261,10 @@ export async function listDevicesForUser(pool, userId, currentTokenId = null) {
     const hb = r.last_heartbeat_at
       ? new Date(r.last_heartbeat_at).getTime()
       : 0;
+    const projects = Array.isArray(r.projects_summary_json)
+      ? r.projects_summary_json
+      : [];
+    const jobs = Array.isArray(r.active_jobs_json) ? r.active_jobs_json : [];
     return {
       id: r.id,
       nodeId: r.node_id || null,
@@ -268,10 +274,14 @@ export async function listDevicesForUser(pool, userId, currentTokenId = null) {
       appVersion: r.app_version || null,
       online: hb > 0 && now - hb <= NODE_ONLINE_WINDOW_MS,
       current: Boolean(currentTokenId && r.id === currentTokenId),
+      expired: Boolean(r.expired),
       lastUsedAt: r.last_used_at,
       lastHeartbeatAt: r.last_heartbeat_at,
       expiresAt: r.expires_at,
       createdAt: r.created_at,
+      capabilities: r.capabilities_json || null,
+      projectsCount: projects.length,
+      activeJobsCount: jobs.length,
     };
   });
 }

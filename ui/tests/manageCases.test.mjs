@@ -50,7 +50,7 @@ function page({ projects = [], projectState = "success", status = "draft", resea
     "../api": { fmtBytes: String, listProjects: async () => projects, listChatSessions: async () => sessions },
     "../components/ui": { Button: "button" },
     "./AuthSession": { useAuthSession: () => ({ user: { id: "admin", isAdmin: true }, canAccessResearch: research, sessionSource, accountUrl }) },
-    "./FeaturedCases": { useCasesBase: () => "" },
+    "./FeaturedCases": { useCasesBase: () => (sessionSource === "gateway" ? "/api/platform-gateway" : "") },
     "./addProjectToCases": { addProjectToCases: async (...args) => calls.push(["capture", ...args]) },
     "./caseCovers": {
       CASE_COVER_TAGS: [
@@ -280,7 +280,7 @@ test("category presets include 数值仿真 and cover preset selection persists 
   assert.equal(editPage.calls[0][3].cover, "preset:reproduction-2");
 });
 
-test("desktop gateway sessions skip cross-origin case queries and guide admins to the web portal", () => {
+test("desktop gateway sessions enable full case management via local proxy", () => {
   const p = page({
     sessionSource: "gateway",
     accountUrl: "https://platform.example.com",
@@ -288,17 +288,7 @@ test("desktop gateway sessions skip cross-origin case queries and guide admins t
   });
   const tree = p.render();
   const content = p.text(tree);
-  assert.match(content, /请在网页管理后台操作/);
-  assert.match(content, /本机项目留在当前电脑/);
-  assert.match(content, /https:\/\/platform\.example\.com/);
-  assert.ok(p.queryOptions.every((options) => options.enabled === false));
-
-  const links = p.nodes(tree).filter((node) => node.type === "a");
-  assert.ok(links.some((link) => link.props.href === "https://platform.example.com/admin/cases" && link.props.target === "_blank" && link.props.rel === "noopener noreferrer"));
-  assert.ok(links.some((link) => link.props.href === "https://platform.example.com/" && link.props.target === "_blank" && link.props.rel === "noopener noreferrer"));
-
-  const unsafe = page({ sessionSource: "gateway", accountUrl: "javascript:alert(1)", initialProject: "" });
-  const unsafeTree = unsafe.render();
-  assert.equal(unsafe.nodes(unsafeTree).some((node) => node.type === "a" && String(node.props.href || "").startsWith("javascript:")), false);
-  assert.match(unsafe.text(unsafeTree), /前往设置平台地址/);
+  assert.doesNotMatch(content, /请在网页管理后台操作/);
+  assert.match(content, /精选案例管理/);
+  assert.ok(p.queryOptions.some((options) => options.queryKey?.[0] === "case-admin-list" && options.enabled === true));
 });

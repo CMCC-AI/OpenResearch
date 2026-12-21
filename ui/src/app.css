@@ -432,6 +432,10 @@
   top: 2rem;
 }
 
+.win-titlebar .product-landing .site-header {
+  top: 2.25rem;
+}
+
 .code-source-text,
 .openresearch-diff .diff-line {
   @apply font-mono text-sm leading-[1.55] [tab-size:4];

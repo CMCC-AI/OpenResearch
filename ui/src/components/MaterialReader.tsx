@@ -37,7 +37,7 @@ export default function MaterialReader({ id, onClose, embedded = false, sessionI
     return () => { disposed = true; controller.abort(); };
   }, [id, attempt]);
   const reader = <div ref={embedded ? undefined : ref} role={embedded ? "region" : "dialog"} aria-modal={embedded ? undefined : true} aria-labelledby={titleId} tabIndex={embedded ? undefined : -1} className={`@container flex h-full min-h-0 w-full flex-col bg-background text-text ${embedded ? "" : "max-w-6xl border-l border-border shadow-elevated"}`} onClick={event => event.stopPropagation()}>
-      {embedded ? <h2 id={titleId} className="sr-only">研究材料</h2> : <header className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3">
+      {embedded ? <h2 id={titleId} className="sr-only">研究材料</h2> : <header className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3 win-titlebar:pt-9 max-md:mac-titlebar:pt-9">
         <div className="min-w-0"><h2 id={titleId} className="m-0 flex items-center gap-2 font-semibold"><FolderOpen size={19} className="text-primary" />研究材料{material ? <span className="text-sm font-normal text-subtext">{material.files.length} 个文件</span> : null}</h2><p className="mb-0 mt-1 text-xs text-subtext">浏览原件不代表 AI 已阅读；引用以本次导入版本为准。</p></div>
         <IconButton aria-label="关闭材料阅读器" onClick={onClose}><X size={18} /></IconButton>
       </header>}

@@ -291,9 +291,9 @@ export function AdminTokenQuotasPage({
 }: {
   initialEmail?: string;
 }) {
-  const { user, accountUrl: authAccountUrl, sessionSource } = useAuthSession();
+  const { user, accountUrl: authAccountUrl } = useAuthSession();
   const accountUrl = useCasesBase();
-  const webAdminOnly = sessionSource === "gateway";
+  const webAdminOnly = false;
   const [email, setEmail] = useState(initialEmail);
   const [selected, setSelected] = useState(initialEmail);
 

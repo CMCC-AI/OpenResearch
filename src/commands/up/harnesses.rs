@@ -1212,6 +1212,71 @@ pub(super) async fn platform_gateway_case_file(
     }
 }
 
+pub(super) async fn platform_gateway_admin_proxy(
+    method: axum::http::Method,
+    headers: HeaderMap,
+    Path(rest): Path<String>,
+    axum::extract::RawQuery(raw_query): axum::extract::RawQuery,
+    body_bytes: axum::body::Bytes,
+) -> Response {
+    let is_read = method == axum::http::Method::GET || method == axum::http::Method::HEAD;
+    if is_read {
+        if let Err(err) = require_loopback_get_origin(&headers) {
+            return err.into_response();
+        }
+    } else if let Err(err) = require_loopback_origin(&headers) {
+        return err.into_response();
+    }
+    let req_method = match reqwest::Method::from_bytes(method.as_str().as_bytes()) {
+        Ok(m) => m,
+        Err(_) => return StatusCode::METHOD_NOT_ALLOWED.into_response(),
+    };
+    if !local::platform_gateway::is_valid_admin_proxy_path(&req_method, &rest) {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "管理接口不存在或不允许通过桌面客户端访问" })),
+        )
+            .into_response();
+    }
+    let is_head = method == axum::http::Method::HEAD;
+    let accept_encoding = if is_read
+        && headers
+            .get(axum::http::header::ACCEPT_ENCODING)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.to_ascii_lowercase().contains("gzip"))
+    {
+        Some("gzip")
+    } else {
+        None
+    };
+    let range = headers
+        .get(axum::http::header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| !is_head && local::platform_gateway::is_valid_range_header(v));
+    let raw_body = if is_read || body_bytes.is_empty() {
+        None
+    } else {
+        let ct = headers
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        Some((body_bytes.to_vec(), ct))
+    };
+    match local::platform_gateway::proxy_admin_request(
+        req_method,
+        &rest,
+        raw_query.as_deref(),
+        raw_body,
+        accept_encoding,
+        range,
+    )
+    .await
+    {
+        Ok(upstream) => stream_case_proxy_response(upstream, is_head),
+        Err(err) => case_proxy_error_response(err),
+    }
+}
+
 pub(super) async fn authorize_platform_gateway(
     headers: HeaderMap,
     Json(req): Json<AuthorizePlatformGatewayReq>,

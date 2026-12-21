@@ -124,7 +124,7 @@ test("ProductSidebar renders metabolomics workbench link and marks only it activ
   assert.doesNotMatch(html, /aria-label="学科广场" aria-current="page"/);
 });
 
-test("admin pages skip cookie API queries and render web-portal notices for desktop gateway sessions", () => {
+test("admin pages route desktop gateway sessions through local proxy and keep queries enabled", () => {
   const transpile = (path, mocks) => {
     const code = ts.transpileModule(readFileSync(new URL(path, import.meta.url), "utf8"), {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
@@ -139,7 +139,7 @@ test("admin pages skip cookie API queries and render web-portal notices for desk
   const rq = {
     useQuery: (options) => {
       queryCalls.push(options);
-      return { data: undefined, isPending: false, isError: false, error: null, refetch: async () => {} };
+      return { data: undefined, isPending: true, isError: false, error: null, refetch: async () => {} };
     },
     useQueryClient: () => ({ invalidateQueries: async () => {}, setQueryData() {} }),
   };
@@ -155,22 +155,24 @@ test("admin pages skip cookie API queries and render web-portal notices for desk
         logout: async () => {},
       }),
     },
-    "./FeaturedCases": { useCasesBase: () => "https://platform.example.com" },
-    "./featuredCasesApi": { caseRequest: async () => { throw Error("must not fetch"); }, caseWrite: async () => { throw Error("must not write"); } },
+    "./FeaturedCases": { useCasesBase: () => "/api/platform-gateway" },
+    "./featuredCasesApi": { caseRequest: async () => ({}), caseWrite: async () => ({}) },
     "./WebPortalNotice": notice,
   };
 
   const users = transpile("../src/product/AdminUsersPage.tsx", common);
   const usersHtml = renderToStaticMarkup(React.createElement(users.AdminUsersPage));
-  assert.match(usersHtml, /https:\/\/platform\.example\.com\/admin\/users/);
+  assert.doesNotMatch(usersHtml, /请在网页管理后台操作/);
+  assert.match(usersHtml, /用户管理/);
 
   const quotas = transpile("../src/product/AdminTokenQuotasPage.tsx", {
     ...common,
     "./PersonalSettingsPage": { QuotaUsage: () => null },
-    "./tokenQuotaApi": { quotaRequestKey: () => "k", reconcileQuota: async () => {}, saveQuota: async () => {}, userQuota: async () => { throw Error("must not fetch"); } },
+    "./tokenQuotaApi": { quotaRequestKey: () => "k", reconcileQuota: async () => {}, saveQuota: async () => {}, userQuota: async () => ({}) },
   });
   const quotasHtml = renderToStaticMarkup(React.createElement(quotas.AdminTokenQuotasPage, { initialEmail: "a@example.com" }));
-  assert.match(quotasHtml, /https:\/\/platform\.example\.com\/admin\/quotas/);
+  assert.doesNotMatch(quotasHtml, /请在网页管理后台操作/);
+  assert.match(quotasHtml, /Token 额度/);
 
   const opencode = transpile("../src/product/AdminOpenCodePage.tsx", {
     ...common,
@@ -178,19 +180,22 @@ test("admin pages skip cookie API queries and render web-portal notices for desk
     "../api": { getDiscoverLlmSettings: async () => ({}), saveDiscoverLlmSettings: async () => ({}), testDiscoverLlmSettings: async () => ({}) },
   });
   const opencodeHtml = renderToStaticMarkup(React.createElement(opencode.AdminOpenCodePage));
-  assert.match(opencodeHtml, /https:\/\/platform\.example\.com\/admin\/opencode/);
-  assert.match(opencodeHtml, /本机论文发现模型设置仍可直接使用/);
+  assert.doesNotMatch(opencodeHtml, /请在网页管理后台操作/);
+  assert.match(opencodeHtml, /正在读取配置/);
 
   const adminQueries = queryCalls.filter((options) => String(options.queryKey?.[0] || "").startsWith("admin-"));
-  assert.ok(adminQueries.length >= 4);
-  assert.ok(adminQueries.every((options) => options.enabled === false));
+  assert.ok(adminQueries.length >= 3);
+  assert.ok(adminQueries.some((options) => options.queryKey?.[1] === "/api/platform-gateway" && options.enabled === true));
 });
 
-test("macOS titlebar clears floating sidebar card instead of padding inside it", () => {
-  const { ProductSidebar, ProductSidebarResizer } = loadProductNav({ id: "researcher" });
+test("macOS and Windows titlebars clear floating sidebar and header controls", () => {
+  const { ProductSidebar, ProductSidebarResizer, ProductHeader } = loadProductNav({ id: "researcher" });
   const sidebarHtml = renderToStaticMarkup(React.createElement(ProductSidebar));
   assert.ok(!sidebarHtml.includes("mac-titlebar:pt-10"));
-  assert.ok(sidebarHtml.includes("win-titlebar:pt-10"));
+  assert.ok(!sidebarHtml.includes("win-titlebar:pt-10"));
+
+  const headerHtml = renderToStaticMarkup(React.createElement(ProductHeader, { title: "Title" }));
+  assert.ok(headerHtml.includes("win-titlebar:pe-38"));
 
   const resizerHtml = renderToStaticMarkup(React.createElement(ProductSidebarResizer, { width: 280, onPointerDown: () => {} }));
   assert.ok(resizerHtml.includes("mac-titlebar:top-8"));
@@ -199,4 +204,5 @@ test("macOS titlebar clears floating sidebar card instead of padding inside it",
   assert.match(appCss, /\.mac-titlebar \.product-sidebar\s*\{[^}]*margin-top:\s*2rem;/);
   assert.match(appCss, /\.mac-titlebar \.product-sidebar\[data-mobile-open="true"\]\s*\{[^}]*top:\s*2rem;[^}]*margin-top:\s*0;/);
   assert.match(appCss, /\.mac-titlebar \.app:has\(> \.offline-banner, > \.update-banner, > \[role="alert"\]\) > \.workspace-body > \.product-sidebar\s*\{[^}]*margin-top:\s*0\.625rem;/);
+  assert.match(appCss, /\.win-titlebar \.product-landing \.site-header\s*\{[^}]*top:\s*2\.25rem;/);
 });

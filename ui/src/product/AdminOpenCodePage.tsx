@@ -514,9 +514,9 @@ function DiscoverLlmCard() {
 }
 
 export function AdminOpenCodePage() {
-  const { accountUrl, sessionSource } = useAuthSession();
+  const { accountUrl } = useAuthSession();
   const base = useCasesBase();
-  const webAdminOnly = sessionSource === "gateway";
+  const webAdminOnly = false;
   const query = useQuery({
     queryKey: ["admin-opencode", base],
     queryFn: () => caseRequest<Settings | QuotaModels>(base, "admin/opencode"),

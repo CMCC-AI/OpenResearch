@@ -942,6 +942,7 @@ struct AuthedRequest<'a> {
     method: reqwest::Method,
     path_suffix: &'a str,
     body: Option<Value>,
+    raw_body: Option<(Vec<u8>, Option<String>)>,
     accept_encoding: Option<&'a str>,
     range: Option<&'a str>,
 }
@@ -960,6 +961,11 @@ async fn send_authed_response(
             .bearer_auth(token);
         if let Some(payload) = &request.body {
             req = req.json(payload);
+        } else if let Some((bytes, content_type)) = &request.raw_body {
+            if let Some(ct) = content_type {
+                req = req.header(reqwest::header::CONTENT_TYPE, ct);
+            }
+            req = req.body(bytes.clone());
         }
         if let Some(enc) = request.accept_encoding {
             req = req.header(reqwest::header::ACCEPT_ENCODING, enc);
@@ -1028,6 +1034,7 @@ async fn send_authed_json(
             method,
             path_suffix,
             body,
+            raw_body: None,
             accept_encoding: None,
             range: None,
         },
@@ -1078,6 +1085,7 @@ pub async fn proxy_public_case_request(
             method,
             path_suffix,
             body: None,
+            raw_body: None,
             accept_encoding,
             range,
         },
@@ -1088,6 +1096,91 @@ pub async fn proxy_public_case_request(
         AuthedResponse::RouteRejected { .. } => Err(anyhow!(
             "当前云端平台暂不支持桌面端代理访问公开案例，请升级平台服务或前往网页端查看"
         )),
+    }
+}
+
+pub fn is_valid_admin_proxy_path(method: &reqwest::Method, path: &str) -> bool {
+    let trimmed = path.trim_start_matches('/');
+    if trimmed.is_empty()
+        || trimmed.contains("..")
+        || trimmed.contains('\\')
+        || trimmed.contains('?')
+        || trimmed.contains('#')
+        || trimmed.contains('\0')
+    {
+        return false;
+    }
+    let parts: Vec<&str> = trimmed.split('/').collect();
+    if parts.iter().any(|p| p.is_empty()) {
+        return false;
+    }
+    match (method.as_str(), parts.as_slice()) {
+        ("GET", ["users"]) => true,
+        ("GET", ["users", id]) => is_valid_uuid(id),
+        ("POST", ["users", id, action]) => {
+            is_valid_uuid(id) && matches!(*action, "note" | "role" | "password" | "delete")
+        }
+        ("GET" | "POST", ["token-quotas"]) => true,
+        ("POST", ["token-quotas", "reconcile"]) => true,
+        ("GET" | "POST", ["opencode"]) => true,
+        ("GET" | "POST", ["cases"]) => true,
+        ("GET" | "DELETE", ["cases", id]) => is_valid_uuid(id),
+        ("GET" | "HEAD", ["cases", id, "assets"]) => is_valid_uuid(id),
+        ("GET", ["cases", id, "files", file_id]) => is_valid_uuid(id) && is_valid_uuid(file_id),
+        ("POST", ["cases", id, action]) => {
+            is_valid_uuid(id)
+                && matches!(
+                    *action,
+                    "native" | "files" | "publish" | "unpublish" | "meta" | "order" | "cover"
+                )
+        }
+        _ => false,
+    }
+}
+
+pub async fn proxy_admin_request(
+    method: reqwest::Method,
+    admin_path: &str,
+    query: Option<&str>,
+    raw_body: Option<(Vec<u8>, Option<String>)>,
+    accept_encoding: Option<&str>,
+    range: Option<&str>,
+) -> Result<reqwest::Response> {
+    if !is_valid_admin_proxy_path(&method, admin_path) {
+        return Err(anyhow!("不支持的管理代理路径"));
+    }
+    let Some(mut state) = read_state()? else {
+        return Err(anyhow!("尚未连接云端账号"));
+    };
+    let origin = normalize_account_origin(&state.account_url)?;
+    let client = build_streaming_client(&origin)?;
+    let trimmed = admin_path.trim_start_matches('/');
+    let path_suffix = match query.filter(|q| !q.is_empty()) {
+        Some(q) => format!("/api/platform/local-client/admin/{trimmed}?{q}"),
+        None => format!("/api/platform/local-client/admin/{trimmed}"),
+    };
+    match send_authed_response(
+        &client,
+        &origin,
+        &mut state,
+        AuthedRequest {
+            method,
+            path_suffix: &path_suffix,
+            body: None,
+            raw_body,
+            accept_encoding,
+            range,
+        },
+    )
+    .await?
+    {
+        AuthedResponse::Ok(resp) => Ok(resp),
+        AuthedResponse::RouteRejected { detail } => {
+            let reason = detail.unwrap_or_else(|| "HTTP 401".to_string());
+            Err(anyhow!(
+                "云端平台当前版本暂不支持该桌面端管理接口（{reason}），请升级平台服务或前往网页端操作"
+            ))
+        }
     }
 }
 
@@ -1884,6 +1977,45 @@ mod tests {
         assert!(!is_valid_range_header("items=0-1"));
         assert!(!is_valid_range_header("bytes=0-1,2-3"));
         assert!(!is_valid_range_header("bytes=-500"));
+
+        assert!(is_valid_admin_proxy_path(&reqwest::Method::GET, "users"));
+        assert!(is_valid_admin_proxy_path(
+            &reqwest::Method::GET,
+            &format!("users/{uuid}")
+        ));
+        assert!(is_valid_admin_proxy_path(
+            &reqwest::Method::POST,
+            &format!("users/{uuid}/note")
+        ));
+        assert!(is_valid_admin_proxy_path(
+            &reqwest::Method::POST,
+            &format!("users/{uuid}/role")
+        ));
+        assert!(is_valid_admin_proxy_path(
+            &reqwest::Method::POST,
+            "token-quotas/reconcile"
+        ));
+        assert!(is_valid_admin_proxy_path(&reqwest::Method::GET, "opencode"));
+        assert!(is_valid_admin_proxy_path(
+            &reqwest::Method::POST,
+            &format!("cases/{uuid}/meta")
+        ));
+        assert!(is_valid_admin_proxy_path(
+            &reqwest::Method::DELETE,
+            &format!("cases/{uuid}")
+        ));
+        assert!(!is_valid_admin_proxy_path(
+            &reqwest::Method::DELETE,
+            &format!("users/{uuid}")
+        ));
+        assert!(!is_valid_admin_proxy_path(
+            &reqwest::Method::GET,
+            "../local-client/token"
+        ));
+        assert!(!is_valid_admin_proxy_path(
+            &reqwest::Method::POST,
+            "cases/not-a-uuid/publish"
+        ));
     }
 
     #[tokio::test]

@@ -223,40 +223,60 @@ export function featuredCaseRoutes({
     }
     return false;
   }
-  const handler = async (req, res, path, workspace) => {
-    const admin =
-      path === "/api/platform/admin/cases" ||
-      path.startsWith("/api/platform/admin/cases/");
-    const prefix = admin ? "/api/platform/admin/cases" : "/api/platform/cases";
-    if (!admin && path !== prefix && !path.startsWith(prefix + "/"))
+  const handler = async (
+    req,
+    res,
+    path,
+    workspace,
+    options = null,
+  ) => {
+    const isLocalAdmin = Boolean(options?.localClientAdmin);
+    const admin = isLocalAdmin
+      ? true
+      : path === "/api/platform/admin/cases" ||
+        path.startsWith("/api/platform/admin/cases/");
+    const prefix = isLocalAdmin
+      ? "/api/platform/local-client/admin/cases"
+      : admin
+        ? "/api/platform/admin/cases"
+        : "/api/platform/cases";
+    if (!isLocalAdmin && !admin && path !== prefix && !path.startsWith(prefix + "/"))
       return false;
-    const origin =
-      req.headers.origin === config.origin.origin
-        ? config.origin.origin
-        : workspace
-          ? workspaceOrigin(config, workspace)
-          : config.appOrigin;
-    browserSessionOrigin(req, origin);
-    res.setHeader("access-control-allow-origin", origin);
-    res.setHeader("access-control-allow-credentials", "true");
-    res.setHeader("vary", "Origin");
-    res.setHeader(
-      "access-control-expose-headers",
-      "content-length,content-range,accept-ranges,x-openresearch-presentation,x-case-json-bytes",
-    );
-    res.setHeader("cache-control", "private, no-store");
-    if (req.method === "OPTIONS") {
+    if (isLocalAdmin && path !== prefix && !path.startsWith(prefix + "/"))
+      return false;
+    if (!isLocalAdmin) {
+      const origin =
+        req.headers.origin === config.origin.origin
+          ? config.origin.origin
+          : workspace
+            ? workspaceOrigin(config, workspace)
+            : config.appOrigin;
+      browserSessionOrigin(req, origin);
+      res.setHeader("access-control-allow-origin", origin);
+      res.setHeader("access-control-allow-credentials", "true");
+      res.setHeader("vary", "Origin");
       res.setHeader(
-        "access-control-allow-methods",
-        "GET, HEAD, POST, DELETE, OPTIONS",
+        "access-control-expose-headers",
+        "content-length,content-range,accept-ranges,x-openresearch-presentation,x-case-json-bytes",
       );
-      res.setHeader("access-control-allow-headers", "content-type,range");
-      res.writeHead(204);
-      res.end();
-      return true;
+      res.setHeader("cache-control", "private, no-store");
+      if (req.method === "OPTIONS") {
+        res.setHeader(
+          "access-control-allow-methods",
+          "GET, HEAD, POST, DELETE, OPTIONS",
+        );
+        res.setHeader("access-control-allow-headers", "content-type,range");
+        res.writeHead(204);
+        res.end();
+        return true;
+      }
+    } else {
+      res.setHeader("cache-control", "private, no-store");
     }
     const authorize = async () => {
-      const user = await session(req);
+      const user = isLocalAdmin
+        ? await options.authenticateBearer(req)
+        : await session(req);
       if (admin) check(user.is_admin, 403, "仅系统管理员可发布精选案例");
       return user;
     };
@@ -307,7 +327,8 @@ export function featuredCaseRoutes({
     const [caseId, action, fileId] = suffix;
     check(uuid(caseId), 404);
     check(!fileId || action === "files", 404);
-    if (await handleRead(req, res, caseId, action, fileId, admin)) return true;
+    if (await handleRead(req, res, caseId, action, fileId, admin, isLocalAdmin))
+      return true;
     if (action === "native" && !fileId) {
       check(admin && req.method === "POST", 405);
       const value = await caseInput(req, 768 * 1024 * 1024);
@@ -661,6 +682,14 @@ export function featuredCaseRoutes({
     );
     check(handled, 405);
     return true;
+  };
+  handler.localClientAdmin = async (req, res, path, authenticateBearer) => {
+    const prefix = "/api/platform/local-client/admin/cases";
+    if (path !== prefix && !path.startsWith(prefix + "/")) return false;
+    return await handler(req, res, path, null, {
+      localClientAdmin: true,
+      authenticateBearer,
+    });
   };
   return handler;
 }

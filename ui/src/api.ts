@@ -1336,10 +1336,14 @@ export interface LocalDeviceInfo {
   appVersion: string | null;
   online: boolean;
   current: boolean;
+  expired?: boolean;
   lastUsedAt: string | null;
   lastHeartbeatAt: string | null;
   expiresAt: string;
   createdAt: string;
+  capabilities?: CloudLocalNode["capabilities"] | null;
+  projectsCount?: number;
+  activeJobsCount?: number;
 }
 
 export interface HistoryIndexEntry {
@@ -1474,6 +1478,27 @@ export async function getCloudLocalNodes(
   if (!res.ok) throw new Error(`加载本地节点失败（HTTP ${res.status}）`);
   const data = (await res.json()) as { nodes?: CloudLocalNode[] };
   return data.nodes ?? [];
+}
+
+export async function getCloudLocalDevices(
+  baseUrl: string,
+  signal?: AbortSignal,
+): Promise<LocalDeviceInfo[]> {
+  const url = baseUrl
+    ? `${baseUrl.replace(/\/$/, "")}/api/platform/local-client/devices`
+    : "/api/platform/local-client/devices";
+  const res = await fetch(url, { credentials: "include", cache: "no-store", signal });
+  if (!res.ok) throw new Error(`加载已绑定设备失败（HTTP ${res.status}）`);
+  const data = (await res.json()) as { devices?: LocalDeviceInfo[] };
+  return data.devices ?? [];
+}
+
+export async function revokeCloudLocalDevice(baseUrl: string, id: string): Promise<void> {
+  const url = baseUrl
+    ? `${baseUrl.replace(/\/$/, "")}/api/platform/local-client/devices/${encodeURIComponent(id)}`
+    : `/api/platform/local-client/devices/${encodeURIComponent(id)}`;
+  const res = await fetch(url, { method: "DELETE", credentials: "include" });
+  if (!res.ok) throw new Error(`吊销设备失败（HTTP ${res.status}）`);
 }
 
 export async function getCloudHistoryIndex(

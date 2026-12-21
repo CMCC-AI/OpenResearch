@@ -21,7 +21,8 @@ export function tokenQuotaRoutes({ config, pool, quota, input, json }) {
       req.method === "GET"
         ? Object.fromEntries(new URL(req.url, config.origin).searchParams)
         : await input(req);
-    if (req.method === "POST") sameOrigin(req, trustedOrigin);
+    if (req.method === "POST" && trustedOrigin !== null)
+      sameOrigin(req, trustedOrigin);
     check(
       typeof value.email === "string" && value.email.length <= 254,
       400,

@@ -9,15 +9,19 @@ import {
   deletePlatformGatewayHistory,
   disconnectPlatformGateway,
   getCloudHistoryIndex,
+  getCloudLocalDevices,
+  getCloudLocalNodes,
   getLocalServiceManifest,
   getPlatformGateway,
   getPlatformGatewayDevices,
   getPlatformGatewayHistory,
   getPlatformGatewayQuota,
   refreshPlatformGateway,
+  revokeCloudLocalDevice,
   revokePlatformGatewayDevice,
   updatePlatformAccountUrl,
   type HistoryIndexEntry,
+  type LocalDeviceInfo,
 } from "../api";
 import { Button, showAlert } from "../components/ui";
 import { LocalEngineBanner } from "../components/LocalEngineBanner";
@@ -205,9 +209,214 @@ function AccountSecurity() {
           </form>
         </section>
       )}
+      <ConnectedLocalClientsCard />
       <LocalGatewayCard />
       <CloudHistoryCard />
     </>
+  );
+}
+
+function formatDeviceTime(value: string | null | undefined): string {
+  if (!value) return "尚无记录";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "尚无记录";
+  return date.toLocaleString();
+}
+
+function LocalDeviceList({
+  devices,
+  loading,
+  error,
+  working,
+  emptyText,
+  onRetry,
+  onRevoke,
+}: {
+  devices: LocalDeviceInfo[] | undefined;
+  loading: boolean;
+  error: unknown;
+  working: boolean;
+  emptyText: string;
+  onRetry: () => void;
+  onRevoke: (deviceId: string, isCurrent?: boolean) => void;
+}) {
+  if (loading) {
+    return <p className="m-0 text-xs text-subtext">正在加载已接入设备…</p>;
+  }
+  if (error) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-danger-notice-border bg-accent-red-subtle px-3 py-2 text-xs text-accent-red">
+        <span>{error instanceof Error ? error.message : "读取已接入设备失败"}</span>
+        <Button size="small" onClick={onRetry}>
+          重试
+        </Button>
+      </div>
+    );
+  }
+  if (!devices || devices.length === 0) {
+    return <p className="m-0 text-xs text-subtext">{emptyText}</p>;
+  }
+  return (
+    <div className="space-y-1.5">
+      {devices.map((dev) => {
+        const swList = dev.capabilities?.software?.filter(
+          (sw) => sw.id === "msconvert" || sw.id === "msdial",
+        );
+        return (
+          <div
+            key={dev.id}
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-variant bg-canvas px-3 py-2.5 text-xs"
+          >
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-medium text-text">{dev.deviceName}</span>
+                {dev.current && (
+                  <span className="rounded bg-primary-subtle px-1.5 py-0.5 text-primary">
+                    当前设备
+                  </span>
+                )}
+                <span
+                  className={`rounded px-1.5 py-0.5 ${
+                    dev.online
+                      ? "bg-accent-green-subtle text-accent-green"
+                      : "bg-surface text-muted"
+                  }`}
+                >
+                  {dev.online ? "在线" : "离线"}
+                </span>
+                {dev.expired && (
+                  <span className="rounded bg-accent-amber-subtle px-1.5 py-0.5 text-accent-amber">
+                    已过期
+                  </span>
+                )}
+              </div>
+              <div className="text-muted">
+                {[dev.os, dev.arch, dev.appVersion].filter(Boolean).join(" · ") || "桌面客户端"}
+                {typeof dev.projectsCount === "number" && dev.projectsCount > 0
+                  ? ` · 本地项目 ${dev.projectsCount}`
+                  : ""}
+                {typeof dev.activeJobsCount === "number" && dev.activeJobsCount > 0
+                  ? ` · 运行任务 ${dev.activeJobsCount}`
+                  : ""}
+              </div>
+              {swList && swList.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1">
+                  {swList.map((sw) => (
+                    <span
+                      key={sw.id}
+                      className={`rounded-full px-2 py-0.5 ${
+                        sw.ready
+                          ? "bg-accent-green-subtle text-accent-green"
+                          : "border border-border-variant bg-background text-muted"
+                      }`}
+                    >
+                      {sw.name} {sw.ready ? "就绪" : "未就绪"}
+                    </span>
+                  ))}
+                </div>
+              )}
+              <div className="text-muted">
+                最近心跳：{formatDeviceTime(dev.lastHeartbeatAt)} · 最近使用：
+                {formatDeviceTime(dev.lastUsedAt)}
+              </div>
+            </div>
+            <Button
+              size="small"
+              disabled={working}
+              onClick={() => onRevoke(dev.id, Boolean(dev.current))}
+            >
+              {dev.current ? "退出此设备" : "踢出"}
+            </Button>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function ConnectedLocalClientsCard() {
+  const { user, accountUrl } = useAuthSession();
+  const runtime = useRuntime();
+  const isCloud = isCloudHostEnvironment(accountUrl, runtime.version);
+  const [working, setWorking] = useState(false);
+
+  const devicesQuery = useQuery({
+    queryKey: ["cloud-local-devices", accountUrl, user?.id],
+    queryFn: ({ signal }) => getCloudLocalDevices(accountUrl, signal),
+    enabled: isCloud && Boolean(user),
+    staleTime: 15_000,
+    refetchInterval: 30_000,
+    retry: false,
+  });
+
+  const nodesQuery = useQuery({
+    queryKey: ["cloud-local-nodes", accountUrl, user?.id],
+    queryFn: ({ signal }) => getCloudLocalNodes(accountUrl, signal),
+    enabled: isCloud && Boolean(user),
+    staleTime: 15_000,
+    refetchInterval: 30_000,
+    retry: false,
+  });
+
+  if (!isCloud || !user) return null;
+
+  const mergedDevices = (devicesQuery.data ?? []).map((dev) => {
+    const matchedNode = (nodesQuery.data ?? []).find((n) => n.id === dev.nodeId);
+    if (!matchedNode) return dev;
+    return {
+      ...dev,
+      online: dev.online || matchedNode.online,
+      lastHeartbeatAt: matchedNode.lastHeartbeatAt || dev.lastHeartbeatAt,
+      capabilities: dev.capabilities ?? matchedNode.capabilities,
+      projectsCount: dev.projectsCount ?? matchedNode.projectsSummary.length,
+      activeJobsCount: dev.activeJobsCount ?? matchedNode.activeJobs.length,
+    };
+  });
+
+  const handleRevoke = async (deviceId: string) => {
+    setWorking(true);
+    try {
+      await revokeCloudLocalDevice(accountUrl, deviceId);
+      await Promise.all([devicesQuery.refetch(), nodesQuery.refetch()]);
+      showAlert("已吊销该本地客户端授权", "success");
+    } catch (cause) {
+      showAlert(cause instanceof Error ? cause.message : "吊销设备失败", "error");
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  return (
+    <section id="local-clients" className={accountCard}>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="m-0 text-lg font-semibold">已接入的本地客户端</h2>
+        <Button
+          size="small"
+          disabled={devicesQuery.isFetching || nodesQuery.isFetching}
+          onClick={() => {
+            void devicesQuery.refetch();
+            void nodesQuery.refetch();
+          }}
+        >
+          刷新
+        </Button>
+      </div>
+      <p className="mb-3 text-sm text-subtext">
+        展示当前账号下已授权连接的 Windows / macOS 桌面客户端及实时在线心跳、软件就绪状态。可随时吊销旧设备授权。
+      </p>
+      <LocalDeviceList
+        devices={mergedDevices}
+        loading={devicesQuery.isPending}
+        error={devicesQuery.error}
+        working={working}
+        emptyText="当前账号尚未接入任何本地桌面客户端。请在桌面客户端点击“在浏览器中一键授权登录”完成绑定。"
+        onRetry={() => {
+          void devicesQuery.refetch();
+          void nodesQuery.refetch();
+        }}
+        onRevoke={(id) => void handleRevoke(id)}
+      />
+    </section>
   );
 }
 
@@ -255,6 +464,8 @@ function LocalGatewayCard() {
     try {
       const res = await updatePlatformAccountUrl(serverUrlDraft.trim() || null);
       setServerUrlDraft(res.accountUrl);
+      await statusQuery.refetch();
+      void devicesQuery.refetch();
       showAlert(`已保存云端服务器地址：${res.accountUrl}`, "success");
     } catch (cause) {
       showAlert(cause instanceof Error ? cause.message : "保存服务器地址失败", "error");
@@ -435,45 +646,30 @@ function LocalGatewayCard() {
             </Button>
           </div>
 
-          {devicesQuery.data && devicesQuery.data.length > 0 && (
-            <div className="border-t border-border-variant pt-3">
-              <div className="mb-2 text-xs font-semibold text-text">
-                已绑定的本机设备（{devicesQuery.data.length}）
+          <div className="border-t border-border-variant pt-3">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-text">
+                已接入的本机设备
+                {devicesQuery.data ? `（${devicesQuery.data.length}）` : ""}
               </div>
-              <div className="space-y-1.5">
-                {devicesQuery.data.map((dev) => (
-                  <div
-                    key={dev.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-variant bg-canvas px-3 py-2 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <span className="font-medium text-text">{dev.deviceName}</span>
-                      {dev.current && (
-                        <span className="ms-1.5 rounded bg-primary-subtle px-1.5 py-0.5 text-primary">
-                          当前设备
-                        </span>
-                      )}
-                      {dev.online && (
-                        <span className="ms-1.5 rounded bg-accent-green-subtle px-1.5 py-0.5 text-accent-green">
-                          在线
-                        </span>
-                      )}
-                      <div className="text-muted">
-                        {[dev.os, dev.arch, dev.appVersion].filter(Boolean).join(" · ") || "桌面客户端"}
-                      </div>
-                    </div>
-                    <Button
-                      size="small"
-                      disabled={working}
-                      onClick={() => void handleRevokeDevice(dev.id, Boolean(dev.current))}
-                    >
-                      踢出
-                    </Button>
-                  </div>
-                ))}
-              </div>
+              <Button
+                size="small"
+                disabled={devicesQuery.isFetching}
+                onClick={() => void devicesQuery.refetch()}
+              >
+                刷新设备
+              </Button>
             </div>
-          )}
+            <LocalDeviceList
+              devices={devicesQuery.data}
+              loading={devicesQuery.isPending}
+              error={devicesQuery.error}
+              working={working}
+              emptyText="当前账号暂无其他在线或已绑定的本机设备。"
+              onRetry={() => void devicesQuery.refetch()}
+              onRevoke={(id, isCurrent) => void handleRevokeDevice(id, isCurrent)}
+            />
+          </div>
         </div>
       ) : (
         <div className="space-y-3 text-sm">

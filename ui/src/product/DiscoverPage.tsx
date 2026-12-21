@@ -3290,7 +3290,7 @@ export function DiscoverPage() {
               <aside
                 aria-label="引文脉络与图谱联动抽屉"
                 onClick={(ev) => ev.stopPropagation()}
-                className="flex h-full w-full max-w-2xl flex-col border-l border-border bg-background shadow-elevated"
+                className="flex h-full w-full max-w-2xl flex-col border-l border-border bg-background shadow-elevated win-titlebar:pt-8"
               >
                 <div className="flex items-start justify-between gap-3 border-b border-border-variant px-5 py-4">
                   <div className="min-w-0 flex-1">
