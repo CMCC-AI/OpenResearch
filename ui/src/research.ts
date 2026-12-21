@@ -72,7 +72,7 @@ export interface ResearchDecision {
 }
 export interface ResearchStudy {
   id: string; projectId: string; sessionId: string; mode: ResearchMode; objective: string; status: string;
-  plans: { version: number; workflow?: PresetWorkflowMode | null; workflowSource?: { id: string; name: string; updatedAt: number } | null; summary: string; tasks: ResearchTask[] }[];
+  plans: { version: number; workflow?: PresetWorkflowMode | null; workflowSource?: { id: string; name: string; updatedAt: number } | null; /** 计划登记时冻结的材料包 id；旧计划没有该字段。 */ materialIds?: string[]; summary: string; tasks: ResearchTask[] }[];
   decisions: ResearchDecision[];
   deliveryError?: string | null;
   /** 交付已确认、但工作区文件在确认后被改动；不是阻断错误。界面不展示，仅后端对账记录。 */

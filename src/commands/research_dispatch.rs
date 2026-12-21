@@ -450,7 +450,7 @@ pub(crate) fn dispatch_study_task_sync(
             Some(ids) => crate::local::materials::context_for(ids, &parent.project_id)?,
             None => {
                 if !crate::local::materials::session_ids(store, &parent.id)?.is_empty() {
-                    return Err(anyhow!("旧计划未固定材料范围，请修订计划后再派发"));
+                    return Err(anyhow!("这份研究计划没保存材料清单，专家读不到材料。请修订计划重新登记后再开工"));
                 }
                 String::new()
             }

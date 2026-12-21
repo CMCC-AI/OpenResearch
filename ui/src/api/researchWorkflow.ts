@@ -60,8 +60,8 @@ export const generateWorkflowAgentDraft = (body: {
   locale: string;
   requestId?: string;
   operators?: { id: string; name: string; summary: string }[];
-}) =>
-  post<{ agent: import("../workflow/model").WorkflowAgentInput; operators: string[] }>("/api/workflow/agents/generate", body);
+}, signal?: AbortSignal) =>
+  post<{ agent: import("../workflow/model").WorkflowAgentInput; operators: string[] }>("/api/workflow/agents/generate", body, false, false, signal);
 
 // MCP 服务登记与能力库技能视图，与 Agents 平行的工作流资源。
 export const listMcpServers = (signal?: AbortSignal) =>
