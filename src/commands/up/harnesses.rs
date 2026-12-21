@@ -1028,7 +1028,13 @@ pub(super) struct CaseAssetQuery {
 
 fn case_proxy_error_response(err: crate::error::Error) -> Response {
     let msg = err.to_string();
-    let status = if msg.contains("尚未连接云端账号") {
+    let status = if msg.contains("暂不支持桌面端代理") {
+        StatusCode::NOT_IMPLEMENTED
+    } else if msg.contains("尚未连接云端账号")
+        || msg.contains("已失效")
+        || msg.contains("已过期")
+        || msg.contains("已撤销")
+    {
         StatusCode::UNAUTHORIZED
     } else {
         StatusCode::BAD_GATEWAY

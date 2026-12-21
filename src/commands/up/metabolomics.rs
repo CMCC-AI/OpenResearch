@@ -383,6 +383,7 @@ pub(super) async fn ensure_or_dispatch_session(
         let id = id.clone();
         move || {
             let store = Store::open()?;
+            super::projects::ensure_project_access(&store, &id)?;
             let proj = store
                 .get_local_project(&id)?
                 .ok_or_else(|| not_found("project"))?;

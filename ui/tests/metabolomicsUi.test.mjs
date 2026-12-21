@@ -279,4 +279,9 @@ test("MetabolomicsWorkbench and ReviewPanel support bulk exclude and interactive
   const drawerSource = readFileSync(new URL("../src/product/MetabolomicsDrawer.tsx", import.meta.url), "utf8");
   assert.ok(drawerSource.includes("生成交付包 (ZIP)"));
   assert.ok(drawerSource.includes("发表级科研图表"));
+  assert.ok(wbSource.includes("workspaceErrorMessage"));
+  assert.ok(wbSource.includes("当前登录态无法打开该历史项目"));
+  assert.ok(wbSource.includes("重新登录账号"));
+  assert.ok(wbSource.includes("正在加载历史项目与对话…"));
+  assert.ok(wbSource.includes("历史对话加载失败"));
 });

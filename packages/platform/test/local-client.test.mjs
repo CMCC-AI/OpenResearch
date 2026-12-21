@@ -275,6 +275,7 @@ test("server routes Bearer /api/platform/local-client/devices requests to handle
           res.on("end", () =>
             resolve({
               status: res.statusCode,
+              headers: res.headers,
               body: JSON.parse(Buffer.concat(chunks).toString("utf8")),
             }),
           );
@@ -287,6 +288,17 @@ test("server routes Bearer /api/platform/local-client/devices requests to handle
   try {
     const unauth = await request("GET", "/api/platform/local-client/devices");
     assert.equal(unauth.status, 401);
+    assert.equal(unauth.body.code, undefined);
+
+    const badBearer = await request("GET", "/api/platform/local-client/devices", {
+      authorization: "Bearer invalid-token",
+    });
+    assert.equal(badBearer.status, 401);
+    assert.equal(badBearer.body.code, "invalid_local_token");
+    assert.equal(
+      badBearer.headers["www-authenticate"],
+      'Bearer realm="MobileSci", error="invalid_token"',
+    );
 
     const listRes = await request("GET", "/api/platform/local-client/devices", {
       authorization: `Bearer ${bearerToken}`,

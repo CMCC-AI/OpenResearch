@@ -1479,6 +1479,11 @@ export async function createPlatform(
         res.setHeader("retry-after", "2");
       }
       if (error.status === 429) res.setHeader("retry-after", "60");
+      if (error instanceof HttpError && error.headers) {
+        for (const [headerName, headerValue] of Object.entries(error.headers)) {
+          res.setHeader(headerName, headerValue);
+        }
+      }
       json(
         res,
         failedPath.startsWith("/api/platform/model-gateway/")
@@ -1499,6 +1504,9 @@ export async function createPlatform(
           : {
               error:
                 error instanceof HttpError ? error.message : "服务暂不可用",
+              ...(error instanceof HttpError && error.code
+                ? { code: error.code }
+                : {}),
             },
         error.status || 500,
       );

@@ -19,9 +19,11 @@ export function secretEqual(actual, expected) {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 export class HttpError extends Error {
-  constructor(status, message) {
+  constructor(status, message, options = {}) {
     super(message);
     this.status = status;
+    if (options.code) this.code = options.code;
+    if (options.headers) this.headers = options.headers;
   }
 }
 export function check(condition, status = 400, message = "请求参数无效") {

@@ -379,6 +379,15 @@ export function MetabolomicsWorkbench() {
 
   const workspace = workspaceQuery.data;
   const sessionId = workspace?.sessionId ?? null;
+  const workspaceErrorMessage = workspaceQuery.isError
+    ? workspaceQuery.error instanceof Error
+      ? workspaceQuery.error.message
+      : String(workspaceQuery.error)
+    : null;
+  const workspaceAuthBlocked = Boolean(
+    workspaceErrorMessage &&
+      (!auth?.user || /403|无权访问|请先登录|未登录|已失效|已过期|已撤销/.test(workspaceErrorMessage)),
+  );
   const currentProject = useMemo(
     () => researchProjects.find((p) => p.id === selectedProjectId),
     [researchProjects, selectedProjectId],
@@ -405,6 +414,24 @@ export function MetabolomicsWorkbench() {
   );
   const pendingTailTool = useMemo(() => (sessionBusy ? streamTailTool(messages) : null), [sessionBusy, messages]);
   const hasConversation = messages.length > 0 || sessionBusy;
+  const projectsErrorMessage = projectsQuery.isError
+    ? projectsQuery.error instanceof Error
+      ? projectsQuery.error.message
+      : String(projectsQuery.error)
+    : null;
+  const historyErrorMessage =
+    sessionId && messagesQuery.isError && !hasConversation
+      ? messagesQuery.error instanceof Error
+        ? messagesQuery.error.message
+        : String(messagesQuery.error)
+      : null;
+  const historyLoading = Boolean(
+    selectedProjectId &&
+      !hasConversation &&
+      !workspaceErrorMessage &&
+      !historyErrorMessage &&
+      (workspaceQuery.isPending || (sessionId && messagesQuery.isPending)),
+  );
 
   // 复刻主对话页的 ModelPicker 与 `/` 技能命令补全。
   const { data: harnesses = [] } = useQuery(getHarnessesQuery());
@@ -1496,7 +1523,86 @@ export function MetabolomicsWorkbench() {
                 </div>
               );
             })()}
-            {!hasConversation ? (
+            {projectsErrorMessage && (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-2 border-b border-accent-red/30 bg-surface px-4 py-2 text-xs text-text"
+              >
+                <span className="min-w-0 flex-1">项目列表读取失败：{projectsErrorMessage}</span>
+                <Button size="small" variant="default" onClick={() => void projectsQuery.refetch()}>
+                  重试
+                </Button>
+              </div>
+            )}
+            {workspaceErrorMessage ? (
+              <div className="flex flex-1 flex-col items-center justify-center px-6 py-10">
+                <div
+                  role="alert"
+                  className="flex w-full max-w-xl flex-col gap-3 rounded-2xl border border-border bg-background p-6"
+                >
+                  <div className="flex items-start gap-2.5">
+                    <ShieldAlert size={18} className="mt-0.5 shrink-0 text-accent-amber" aria-hidden="true" />
+                    <div className="min-w-0 flex-1">
+                      <h2 className="m-0 text-base font-semibold text-text">
+                        {workspaceAuthBlocked ? "当前登录态无法打开该历史项目" : "无法加载代谢组学工作区"}
+                      </h2>
+                      <p className="m-0 mt-1 text-sm text-subtext">{workspaceErrorMessage}</p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    {workspaceAuthBlocked && auth?.login && (
+                      <Button size="small" variant="primary" onClick={() => auth.login()}>
+                        重新登录账号
+                      </Button>
+                    )}
+                    <Button size="small" variant="default" onClick={() => void workspaceQuery.refetch()}>
+                      重试
+                    </Button>
+                    <Button
+                      size="small"
+                      variant="default"
+                      onClick={() => {
+                        setSelectedProjectId("");
+                        try {
+                          localStorage.removeItem("orx-metabolomics-project-id");
+                        } catch {
+                          /* ignore */
+                        }
+                      }}
+                    >
+                      返回工作台首页
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            ) : historyErrorMessage ? (
+              <div className="flex flex-1 flex-col items-center justify-center px-6 py-10">
+                <div
+                  role="alert"
+                  className="flex w-full max-w-xl flex-col gap-3 rounded-2xl border border-border bg-background p-6"
+                >
+                  <h2 className="m-0 text-base font-semibold text-text">历史对话加载失败</h2>
+                  <p className="m-0 text-sm text-subtext">{historyErrorMessage}</p>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <Button size="small" variant="primary" onClick={() => void messagesQuery.refetch()}>
+                      重试加载对话
+                    </Button>
+                    <Button size="small" variant="default" onClick={() => refreshWorkspace()}>
+                      刷新工作区
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            ) : historyLoading ? (
+              <div
+                role="status"
+                aria-busy="true"
+                className="flex flex-1 items-center justify-center gap-2 px-6 py-10 text-sm text-subtext"
+              >
+                <Spinner />
+                <span>正在加载历史项目与对话…</span>
+              </div>
+            ) : !hasConversation ? (
               <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-10">
                 <div className="flex w-full max-w-3xl flex-col items-center">
                   <h1 className="m-0 text-center text-2xl font-semibold tracking-tight text-text sm:text-3xl">

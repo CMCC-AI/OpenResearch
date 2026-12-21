@@ -32,7 +32,7 @@ struct PendingAuthorize {
     created_at: Instant,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GatewayUser {
     pub id: String,
@@ -42,7 +42,7 @@ pub struct GatewayUser {
     pub is_admin: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlatformGatewayState {
     pub account_url: String,
@@ -662,10 +662,14 @@ async fn fetch_remote_session(
         response.status(),
         reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN
     ) {
-        return Err(RemoteCallError::Unauthorized(format!(
-            "本地账号会话已失效（HTTP {}）",
-            response.status().as_u16()
-        )));
+        let status_code = response.status().as_u16();
+        let detail = response
+            .json::<Value>()
+            .await
+            .ok()
+            .and_then(|v| v["error"].as_str().map(str::to_string))
+            .unwrap_or_else(|| format!("本地账号会话已失效（HTTP {status_code}）"));
+        return Err(RemoteCallError::Unauthorized(detail));
     }
     if !response.status().is_success() {
         return Err(RemoteCallError::Transient(format!(
@@ -782,22 +786,47 @@ pub async fn connect_with_details(
     Ok(status_from_state(Some(&state)))
 }
 
-async fn ensure_valid_session(state: &mut PlatformGatewayState) -> Result<()> {
-    let origin = normalize_account_origin(&state.account_url)?;
-    match fetch_remote_session(&origin, &state.token).await {
-        Ok((user, deep_lit, node_id)) => {
-            state.user = user;
-            state.deep_literature_url = deep_lit;
-            if node_id.is_some() {
-                state.node_id = node_id;
-            }
-            state.offline = false;
-            state.last_error = None;
-            Ok(())
+async fn verify_or_refresh_session(
+    origin: &str,
+    state: &mut PlatformGatewayState,
+    fallback_error: Option<&str>,
+) -> std::result::Result<bool, RemoteCallError> {
+    let apply_session = |st: &mut PlatformGatewayState,
+                         user: GatewayUser,
+                         deep_lit: Option<String>,
+                         node_id: Option<String>|
+     -> bool {
+        let mut changed = st.user != user
+            || st.deep_literature_url != deep_lit
+            || st.offline
+            || st.last_error.is_some();
+        st.user = user;
+        st.deep_literature_url = deep_lit;
+        if node_id.is_some() && st.node_id != node_id {
+            st.node_id = node_id;
+            changed = true;
         }
-        Err(RemoteCallError::Unauthorized(err_msg)) => {
+        st.offline = false;
+        st.last_error = None;
+        changed
+    };
+
+    match fetch_remote_session(origin, &state.token).await {
+        Ok((user, deep_lit, node_id)) => {
+            if apply_session(state, user, deep_lit, node_id) {
+                let _ = save_state(state);
+            }
+            Ok(false)
+        }
+        Err(RemoteCallError::Transient(msg)) => {
+            state.offline = true;
+            state.last_error = Some(msg.clone());
+            let _ = save_state(state);
+            Err(RemoteCallError::Transient(msg))
+        }
+        Err(RemoteCallError::Unauthorized(session_err)) => {
             if let Some(rt) = state.refresh_token.clone() {
-                match try_refresh_tokens(&origin, &rt).await {
+                match try_refresh_tokens(origin, &rt).await {
                     Ok((new_token, new_rt, expires_at)) => {
                         state.token = new_token;
                         if new_rt.is_some() {
@@ -806,38 +835,49 @@ async fn ensure_valid_session(state: &mut PlatformGatewayState) -> Result<()> {
                         if expires_at.is_some() {
                             state.expires_at = expires_at;
                         }
-                        if let Ok((user, deep_lit, node_id)) =
-                            fetch_remote_session(&origin, &state.token).await
-                        {
-                            state.user = user;
-                            state.deep_literature_url = deep_lit;
-                            if node_id.is_some() {
-                                state.node_id = node_id;
+                        // Persist rotated single-use refresh tokens immediately before follow-up probes.
+                        let _ = save_state(state);
+                        match fetch_remote_session(origin, &state.token).await {
+                            Ok((user, deep_lit, node_id)) => {
+                                apply_session(state, user, deep_lit, node_id);
+                                let _ = save_state(state);
+                                return Ok(true);
                             }
-                            state.offline = false;
-                            state.last_error = None;
-                            return Ok(());
+                            Err(RemoteCallError::Transient(msg)) => {
+                                state.offline = true;
+                                state.last_error = Some(msg.clone());
+                                let _ = save_state(state);
+                                return Err(RemoteCallError::Transient(msg));
+                            }
+                            Err(RemoteCallError::Unauthorized(msg)) => {
+                                let _ = remove_local_credentials();
+                                return Err(RemoteCallError::Unauthorized(msg));
+                            }
                         }
                     }
-                    Err(RemoteCallError::Transient(transient_msg)) => {
+                    Err(RemoteCallError::Transient(msg)) => {
                         state.offline = true;
-                        state.last_error = Some(transient_msg.clone());
+                        state.last_error = Some(msg.clone());
                         let _ = save_state(state);
-                        return Err(anyhow!("{transient_msg}"));
+                        return Err(RemoteCallError::Transient(msg));
                     }
                     Err(RemoteCallError::Unauthorized(_)) => {}
                 }
             }
             let _ = remove_local_credentials();
-            Err(anyhow!("{err_msg}"))
-        }
-        Err(RemoteCallError::Transient(msg)) => {
-            state.offline = true;
-            state.last_error = Some(msg.clone());
-            let _ = save_state(state);
-            Err(anyhow!("{msg}"))
+            Err(RemoteCallError::Unauthorized(
+                fallback_error.map(str::to_string).unwrap_or(session_err),
+            ))
         }
     }
+}
+
+async fn ensure_valid_session(state: &mut PlatformGatewayState) -> Result<()> {
+    let origin = normalize_account_origin(&state.account_url)?;
+    verify_or_refresh_session(&origin, state, None)
+        .await
+        .map(|_| ())
+        .map_err(crate::error::Error::from)
 }
 
 pub async fn refresh() -> Result<PlatformGatewayStatus> {
@@ -852,7 +892,26 @@ pub async fn refresh() -> Result<PlatformGatewayStatus> {
         }
         return Err(err);
     }
-    match fetch_remote_model_config(&origin, &state.token).await {
+    let mut cfg_result = fetch_remote_model_config(&origin, &state.token).await;
+    if let Err(RemoteCallError::Unauthorized(msg)) = &cfg_result {
+        match verify_or_refresh_session(&origin, &mut state, Some(msg)).await {
+            Ok(true) => {
+                cfg_result = fetch_remote_model_config(&origin, &state.token).await;
+            }
+            Ok(false) => {
+                state.last_error = Some(msg.clone());
+                save_state(&state)?;
+                return Ok(status_from_state(Some(&state)));
+            }
+            Err(RemoteCallError::Transient(_)) => {
+                return Ok(status_from_state(Some(&state)));
+            }
+            Err(RemoteCallError::Unauthorized(err_msg)) => {
+                return Err(anyhow!("{err_msg}"));
+            }
+        }
+    }
+    match cfg_result {
         Ok((gateway_enabled, model_config)) => {
             state.gateway_enabled = gateway_enabled;
             state.model_config = model_config;
@@ -862,8 +921,8 @@ pub async fn refresh() -> Result<PlatformGatewayStatus> {
             save_state(&state)?;
         }
         Err(RemoteCallError::Unauthorized(msg)) => {
-            let _ = remove_local_credentials();
-            return Err(anyhow!("{msg}"));
+            state.last_error = Some(msg);
+            save_state(&state)?;
         }
         Err(RemoteCallError::Transient(msg)) => {
             state.offline = true;
@@ -874,66 +933,81 @@ pub async fn refresh() -> Result<PlatformGatewayStatus> {
     Ok(status_from_state(Some(&state)))
 }
 
+enum AuthedResponse {
+    Ok(reqwest::Response),
+    RouteRejected { detail: Option<String> },
+}
+
+struct AuthedRequest<'a> {
+    method: reqwest::Method,
+    path_suffix: &'a str,
+    body: Option<Value>,
+    accept_encoding: Option<&'a str>,
+    range: Option<&'a str>,
+}
+
 async fn send_authed_response(
     client: &reqwest::Client,
     origin: &str,
     state: &mut PlatformGatewayState,
-    method: reqwest::Method,
-    path_suffix: &str,
-    body: Option<Value>,
-    accept_encoding: Option<&str>,
-    range: Option<&str>,
-) -> Result<reqwest::Response> {
-    let url = format!("{origin}{path_suffix}");
+    request: AuthedRequest<'_>,
+) -> Result<AuthedResponse> {
+    let url = format!("{origin}{}", request.path_suffix);
 
     let exec = |token: &str| {
-        let mut req = client.request(method.clone(), &url).bearer_auth(token);
-        if let Some(payload) = &body {
+        let mut req = client
+            .request(request.method.clone(), &url)
+            .bearer_auth(token);
+        if let Some(payload) = &request.body {
             req = req.json(payload);
         }
-        if let Some(enc) = accept_encoding {
+        if let Some(enc) = request.accept_encoding {
             req = req.header(reqwest::header::ACCEPT_ENCODING, enc);
         }
-        if let Some(range_val) = range {
+        if let Some(range_val) = request.range {
             req = req.header(reqwest::header::RANGE, range_val);
         }
         req.send()
     };
 
-    let mut response = exec(&state.token)
+    let response = exec(&state.token)
         .await
         .map_err(|e| anyhow!("无法连接云端服务：{e}"))?;
 
-    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
-        if let Some(rt) = state.refresh_token.clone() {
-            match try_refresh_tokens(origin, &rt).await {
-                Ok((new_token, new_rt, expires_at)) => {
-                    state.token = new_token;
-                    if new_rt.is_some() {
-                        state.refresh_token = new_rt;
-                    }
-                    if expires_at.is_some() {
-                        state.expires_at = expires_at;
-                    }
-                    state.offline = false;
-                    state.last_error = None;
-                    let _ = save_state(state);
-                    response = exec(&state.token)
-                        .await
-                        .map_err(|e| anyhow!("无法连接云端服务：{e}"))?;
-                }
-                Err(RemoteCallError::Transient(msg)) => {
-                    state.offline = true;
-                    state.last_error = Some(msg.clone());
-                    let _ = save_state(state);
-                    return Err(anyhow!("{msg}"));
-                }
-                Err(RemoteCallError::Unauthorized(_)) => {}
-            }
-        }
+    if response.status() != reqwest::StatusCode::UNAUTHORIZED {
+        return Ok(AuthedResponse::Ok(response));
     }
 
-    Ok(response)
+    let detail = response
+        .json::<Value>()
+        .await
+        .ok()
+        .and_then(|v| v["error"].as_str().map(str::to_string));
+
+    // Only /api/platform/local-client/session decides whether the Bearer credential itself is invalid.
+    // A 401 from an unversioned or cookie-only route must never wipe valid local credentials.
+    match verify_or_refresh_session(origin, state, detail.as_deref()).await {
+        Ok(false) => Ok(AuthedResponse::RouteRejected { detail }),
+        Ok(true) => {
+            let retry_response = exec(&state.token)
+                .await
+                .map_err(|e| anyhow!("无法连接云端服务：{e}"))?;
+            if retry_response.status() == reqwest::StatusCode::UNAUTHORIZED {
+                let retry_detail = retry_response
+                    .json::<Value>()
+                    .await
+                    .ok()
+                    .and_then(|v| v["error"].as_str().map(str::to_string));
+                Ok(AuthedResponse::RouteRejected {
+                    detail: retry_detail,
+                })
+            } else {
+                Ok(AuthedResponse::Ok(retry_response))
+            }
+        }
+        Err(RemoteCallError::Transient(msg)) => Err(anyhow!("{msg}")),
+        Err(RemoteCallError::Unauthorized(msg)) => Err(anyhow!("{msg}")),
+    }
 }
 
 async fn send_authed_json(
@@ -946,17 +1020,28 @@ async fn send_authed_json(
     };
     let origin = normalize_account_origin(&state.account_url)?;
     let client = build_client(&origin)?;
-    let response = send_authed_response(
+    let response = match send_authed_response(
         &client,
         &origin,
         &mut state,
-        method,
-        path_suffix,
-        body,
-        None,
-        None,
+        AuthedRequest {
+            method,
+            path_suffix,
+            body,
+            accept_encoding: None,
+            range: None,
+        },
     )
-    .await?;
+    .await?
+    {
+        AuthedResponse::Ok(resp) => resp,
+        AuthedResponse::RouteRejected { detail } => {
+            let reason = detail.unwrap_or_else(|| "HTTP 401".to_string());
+            return Err(anyhow!(
+                "云端平台当前版本暂不支持该桌面端接口（{reason}），请升级平台服务或前往网页端操作"
+            ));
+        }
+    };
 
     if !response.status().is_success() {
         let status = response.status();
@@ -966,9 +1051,6 @@ async fn send_authed_json(
             .ok()
             .and_then(|v| v["error"].as_str().map(str::to_string))
             .unwrap_or_else(|| format!("HTTP {}", status.as_u16()));
-        if status == reqwest::StatusCode::UNAUTHORIZED {
-            let _ = remove_local_credentials();
-        }
         return Err(anyhow!("云端服务返回错误（{detail}）"));
     }
     response
@@ -988,21 +1070,25 @@ pub async fn proxy_public_case_request(
     };
     let origin = normalize_account_origin(&state.account_url)?;
     let client = build_streaming_client(&origin)?;
-    let response = send_authed_response(
+    match send_authed_response(
         &client,
         &origin,
         &mut state,
-        method,
-        path_suffix,
-        None,
-        accept_encoding,
-        range,
+        AuthedRequest {
+            method,
+            path_suffix,
+            body: None,
+            accept_encoding,
+            range,
+        },
     )
-    .await?;
-    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
-        let _ = remove_local_credentials();
+    .await?
+    {
+        AuthedResponse::Ok(response) => Ok(response),
+        AuthedResponse::RouteRejected { .. } => Err(anyhow!(
+            "当前云端平台暂不支持桌面端代理访问公开案例，请升级平台服务或前往网页端查看"
+        )),
     }
-    Ok(response)
 }
 
 pub async fn fetch_quota() -> Result<Value> {
@@ -1798,5 +1884,303 @@ mod tests {
         assert!(!is_valid_range_header("items=0-1"));
         assert!(!is_valid_range_header("bytes=0-1,2-3"));
         assert!(!is_valid_range_header("bytes=-500"));
+    }
+
+    #[tokio::test]
+    async fn route_401_with_valid_session_preserves_credentials_and_skips_refresh() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        if crate::test_support::run_isolated(
+            "local::platform_gateway::tests::route_401_with_valid_session_preserves_credentials_and_skips_refresh",
+            &["ORX_DATA_DIR"],
+        ) {
+            return;
+        }
+        let temp = std::env::temp_dir().join(format!("orx-gw-route401-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&temp).unwrap();
+        std::env::set_var("ORX_DATA_DIR", &temp);
+
+        let refresh_hits = Arc::new(AtomicUsize::new(0));
+        let refresh_hits_srv = refresh_hits.clone();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = [0u8; 2048];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let (status, body) = if req.starts_with("POST /api/platform/local-client/refresh ")
+                {
+                    refresh_hits_srv.fetch_add(1, Ordering::SeqCst);
+                    ("500 Internal Server Error", r#"{"error":"unexpected"}"#)
+                } else if req.starts_with("GET /api/platform/local-client/session ") {
+                    (
+                        "200 OK",
+                        r#"{"user":{"id":"u1","email":"alice@example.org","name":"Alice","isAdmin":false},"nodeId":"node-1"}"#,
+                    )
+                } else {
+                    ("401 Unauthorized", r#"{"error":"请先登录"}"#)
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let state = PlatformGatewayState {
+            account_url: format!("http://127.0.0.1:{port}"),
+            token: "T".repeat(43),
+            refresh_token: Some("R".repeat(43)),
+            expires_at: None,
+            node_id: Some("node-1".into()),
+            user: GatewayUser {
+                id: "u1".into(),
+                email: "alice@example.org".into(),
+                name: "Alice".into(),
+                is_admin: false,
+            },
+            deep_literature_url: None,
+            gateway_enabled: true,
+            model_config: json!({}),
+            synced_at_ms: 1,
+            offline: false,
+            last_error: None,
+        };
+        save_state(&state).unwrap();
+
+        let case_err = proxy_public_case_request(
+            reqwest::Method::GET,
+            "/api/platform/local-client/cases",
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(case_err.to_string().contains("暂不支持桌面端代理"));
+        assert!(read_state().unwrap().is_some());
+
+        let devices_err = list_devices().await.unwrap_err();
+        assert!(devices_err.to_string().contains("暂不支持该桌面端接口"));
+        assert!(read_state().unwrap().is_some());
+        assert_eq!(refresh_hits.load(Ordering::SeqCst), 0);
+
+        server.abort();
+        let _ = remove_local_credentials();
+        let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[tokio::test]
+    async fn refresh_transient_failure_after_401_preserves_rotated_credentials() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        if crate::test_support::run_isolated(
+            "local::platform_gateway::tests::refresh_transient_failure_after_401_preserves_rotated_credentials",
+            &["ORX_DATA_DIR"],
+        ) {
+            return;
+        }
+        let temp = std::env::temp_dir().join(format!("orx-gw-ref503-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&temp).unwrap();
+        std::env::set_var("ORX_DATA_DIR", &temp);
+
+        let session_calls = Arc::new(AtomicUsize::new(0));
+        let session_calls_srv = session_calls.clone();
+        let new_token = "N".repeat(43);
+        let new_refresh = "M".repeat(43);
+        let refresh_body = format!(
+            r#"{{"token":"{new_token}","refreshToken":"{new_refresh}","expiresAt":"2030-01-01T00:00:00Z"}}"#
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = [0u8; 2048];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let (status, body) = if req.starts_with("POST /api/platform/local-client/refresh ")
+                {
+                    ("200 OK", refresh_body.clone())
+                } else if req.starts_with("GET /api/platform/local-client/session ") {
+                    let count = session_calls_srv.fetch_add(1, Ordering::SeqCst);
+                    if count == 0 {
+                        (
+                            "401 Unauthorized",
+                            r#"{"error":"本地客户端令牌已过期或已撤销"}"#.to_string(),
+                        )
+                    } else {
+                        ("503 Service Unavailable", r#"{"error":"busy"}"#.to_string())
+                    }
+                } else {
+                    ("404 Not Found", "{}".to_string())
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let state = PlatformGatewayState {
+            account_url: format!("http://127.0.0.1:{port}"),
+            token: "T".repeat(43),
+            refresh_token: Some("R".repeat(43)),
+            expires_at: None,
+            node_id: Some("node-1".into()),
+            user: GatewayUser {
+                id: "u1".into(),
+                email: "alice@example.org".into(),
+                name: "Alice".into(),
+                is_admin: false,
+            },
+            deep_literature_url: None,
+            gateway_enabled: true,
+            model_config: json!({}),
+            synced_at_ms: 1,
+            offline: false,
+            last_error: None,
+        };
+        save_state(&state).unwrap();
+
+        let refreshed = refresh().await.unwrap();
+        assert!(refreshed.connected);
+        assert!(refreshed.offline);
+        let saved = read_state().unwrap().expect("credentials must stay saved");
+        assert_eq!(saved.token, new_token);
+        assert_eq!(saved.refresh_token.as_deref(), Some(new_refresh.as_str()));
+        assert!(saved.offline);
+
+        server.abort();
+        let _ = remove_local_credentials();
+        let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[tokio::test]
+    async fn genuine_401_on_session_refreshes_and_retries_case_proxy_once() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        if crate::test_support::run_isolated(
+            "local::platform_gateway::tests::genuine_401_on_session_refreshes_and_retries_case_proxy_once",
+            &["ORX_DATA_DIR"],
+        ) {
+            return;
+        }
+        let temp = std::env::temp_dir().join(format!("orx-gw-retry-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&temp).unwrap();
+        std::env::set_var("ORX_DATA_DIR", &temp);
+
+        let new_token = "Q".repeat(43);
+        let expected_auth = format!("Bearer {new_token}");
+        let expected_auth_lower = expected_auth.to_lowercase();
+        let refresh_body = format!(
+            r#"{{"token":"{new_token}","refreshToken":"{}"}}"#,
+            "P".repeat(43)
+        );
+        let case_hits = Arc::new(AtomicUsize::new(0));
+        let case_hits_srv = case_hits.clone();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = [0u8; 2048];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let is_new = req.to_lowercase().contains(&expected_auth_lower);
+                let (status, body) = if req.starts_with("POST /api/platform/local-client/refresh ")
+                {
+                    ("200 OK", refresh_body.clone())
+                } else if req.starts_with("GET /api/platform/local-client/session ") {
+                    if is_new {
+                        (
+                            "200 OK",
+                            r#"{"user":{"id":"u1","email":"alice@example.org","name":"Alice","isAdmin":false},"nodeId":"node-1"}"#.to_string(),
+                        )
+                    } else {
+                        (
+                            "401 Unauthorized",
+                            r#"{"error":"本地客户端令牌已过期或已撤销"}"#.to_string(),
+                        )
+                    }
+                } else if req.starts_with("GET /api/platform/local-client/cases ") {
+                    case_hits_srv.fetch_add(1, Ordering::SeqCst);
+                    if is_new {
+                        ("200 OK", r#"{"cases":[]}"#.to_string())
+                    } else {
+                        (
+                            "401 Unauthorized",
+                            r#"{"error":"本地客户端令牌已过期或已撤销"}"#.to_string(),
+                        )
+                    }
+                } else {
+                    ("404 Not Found", "{}".to_string())
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let state = PlatformGatewayState {
+            account_url: format!("http://127.0.0.1:{port}"),
+            token: "T".repeat(43),
+            refresh_token: Some("R".repeat(43)),
+            expires_at: None,
+            node_id: Some("node-1".into()),
+            user: GatewayUser {
+                id: "u1".into(),
+                email: "alice@example.org".into(),
+                name: "Alice".into(),
+                is_admin: false,
+            },
+            deep_literature_url: None,
+            gateway_enabled: true,
+            model_config: json!({}),
+            synced_at_ms: 1,
+            offline: false,
+            last_error: None,
+        };
+        save_state(&state).unwrap();
+
+        let resp = proxy_public_case_request(
+            reqwest::Method::GET,
+            "/api/platform/local-client/cases",
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp.status(), reqwest::StatusCode::OK);
+        assert_eq!(case_hits.load(Ordering::SeqCst), 2);
+        let saved = read_state().unwrap().unwrap();
+        assert_eq!(saved.token, new_token);
+
+        server.abort();
+        let _ = remove_local_credentials();
+        let _ = std::fs::remove_dir_all(&temp);
     }
 }

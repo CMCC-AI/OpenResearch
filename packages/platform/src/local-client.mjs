@@ -5,7 +5,7 @@ import {
   upsertHistoryIndex,
 } from "./history-index.mjs";
 import { ensurePersonalSpace } from "./personal-spaces.mjs";
-import { check, hash, id, pkce, sameOrigin, token } from "./security.mjs";
+import { HttpError, check, hash, id, pkce, sameOrigin, token } from "./security.mjs";
 
 const MAX_LOCAL_TOKENS_PER_USER = 10;
 const BASE64URL_43 = /^[A-Za-z0-9_-]{43}$/;
@@ -306,12 +306,21 @@ export function localClientRoutes({
   staticFile,
   publicDir,
 }) {
+  function invalidBearer(message) {
+    return new HttpError(401, message, {
+      code: "invalid_local_token",
+      headers: {
+        "www-authenticate": 'Bearer realm="MobileSci", error="invalid_token"',
+      },
+    });
+  }
+
   async function authenticateBearer(req) {
     check(!req.headers.origin, 403, "本地客户端接口不接受浏览器来源");
     const match = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(
       req.headers.authorization || "",
     );
-    check(match, 401, "本地客户端令牌无效");
+    if (!match) throw invalidBearer("本地客户端令牌无效");
     const { rows } = await pool.query(
       `SELECT t.id AS token_id,t.user_id,t.workspace_id,u.email,u.name,u.is_admin,
               n.id AS node_id
@@ -321,7 +330,7 @@ export function localClientRoutes({
        WHERE t.token_hash=$1 AND t.expires_at>now() AND NOT u.disabled AND u.deleted_at IS NULL`,
       [hash(match[1])],
     );
-    check(rows[0], 401, "本地客户端令牌已过期或已撤销");
+    if (!rows[0]) throw invalidBearer("本地客户端令牌已过期或已撤销");
     void pool
       .query("UPDATE local_client_tokens SET last_used_at=now() WHERE id=$1", [
         rows[0].token_id,
