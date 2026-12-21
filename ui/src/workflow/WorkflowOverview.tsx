@@ -27,8 +27,8 @@ export interface WorkflowOverviewEdge extends OverviewLink {
 }
 
 export interface WorkflowOverviewHandle {
-  /** 把视图滚到当前执行中或待处理的节点。 */
-  locate: () => void;
+  /** 把视图滚到当前执行中或待处理的节点；指定 id 时滚到该节点（总览↔对话互跳用）。 */
+  locate: (target?: string) => void;
 }
 
 const ICON = { agent: Bot, route: Diamond, human: UserRound, experiment: FlaskConical, approval: ShieldCheck, output: PackageCheck, start: Play, end: Flag } as const;
@@ -107,17 +107,29 @@ export function WorkflowOverview({ nodes, edges, selected, currentIds, onSelect,
   const byId = useMemo(() => new Map(edges.map((edge) => [`${edge.source}->${edge.target}`, edge])), [edges]);
   const markerId = useId().replace(/[^a-zA-Z0-9]/g, "");
 
-  function locate() {
+  // 布局是异步算的：外部定位常早于 ELK 完成，先把请求挂起，布局就绪后补滚一次。
+  const pendingLocate = useRef<string | null>(null);
+  function locate(target?: string) {
     const element = scrollRef.current;
-    if (!element || !layout) return;
-    const box = layout.boxes.find((candidate) => currentIds.includes(candidate.id));
+    if (!element || !layout) {
+      pendingLocate.current = target ?? "";
+      return;
+    }
+    const box = target ? layout.boxes.find((candidate) => candidate.id === target) : layout.boxes.find((candidate) => currentIds.includes(candidate.id));
     if (!box) return;
+    pendingLocate.current = null;
     element.scrollTo({
       left: layout.offsetX + (box.x + box.width / 2) * layout.scale - element.clientWidth / 2,
       top: layout.offsetY + (box.y + box.height / 2) * layout.scale - element.clientHeight / 2,
       behavior: "smooth",
     });
   }
+  useEffect(() => {
+    if (!layout || pendingLocate.current === null) return;
+    const target = pendingLocate.current;
+    pendingLocate.current = null;
+    locate(target === "" ? undefined : target);
+  });
   useImperativeHandle(ref, () => ({ locate }));
 
   return <div ref={scrollRef} role="group" aria-label="工作流总览" aria-busy={!layout} className="h-full w-full min-w-0 overflow-auto overscroll-contain bg-surface">

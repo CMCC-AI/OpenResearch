@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createLiteratureDraft } from "../src/workflow/model.ts";
-import { expertTimelineEntries, researchTimelineActive } from "../src/researchTimeline.ts";
+import { expertGuestRowId, expertTimelineEntries, researchTimelineActive } from "../src/researchTimeline.ts";
 
 const sessions = [{ id: "lead", createdAt: 100 }, { id: "expert-a", createdAt: 130 }, { id: "expert-b", createdAt: 150 }, { id: "route-1", createdAt: 160 }];
 const blank = { summary: null, artifacts: [], runIds: [] };
@@ -33,6 +33,9 @@ test("experts enter the timeline when their session is known; human, experiment 
   // 时间取专家会话的创建时间；找不到会话的任务没有可信时间，不上时间线。
   assert.deepEqual(spoken(entries), [[tasks[0].id, "expert-a", 130], [tasks[1].id, "expert-b", 150], ["judge", "route-1", 160]]);
   assert.equal(new Set(entries.map(entry => entry.id)).size, entries.length, "每条发言有独立标识");
+  // 总览「在对话中查看」按同一格式定位行。
+  assert.deepEqual(entries.map(entry => entry.id), entries.map(entry => expertGuestRowId(entry.taskId, entry.sessionId)));
+  assert.equal(expertGuestRowId("t1", "s9"), "expert:t1:s9");
   assert.deepEqual(expertTimelineEntries(study(), sessions), [], "没人开过口就没有发言");
 });
 
