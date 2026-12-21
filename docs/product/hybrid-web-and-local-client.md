@@ -44,6 +44,7 @@
 
 - 普通桌面端通过原生的 `.dmg`（macOS）、`.exe`（Windows Inno Setup + WebView2）或 `.AppImage`（Linux）安装交付，不要求终端科研用户配置 Docker Desktop。
 - `windows/MobileSci.iss` 可通过可选构建参数 `/DMetabolomicsDir`、`/DPythonDir`、`/DDefaultAccountUrl` 打包内置代谢组学脚本、嵌入式 Python 以及默认云端 `account-url.txt`，并注册用户态 `HKCU\Software\Classes\mobilesci` URI 协议。
+- macOS 端通过 `scripts/stage-macos-opencode.sh`、`scripts/stage-macos-metabolomics.sh`、`ORX_MACOS_BUNDLE_ALL=1 ORX_DEFAULT_ACCOUNT_URL=... ./scripts/build-macos-app.sh` 与 `./scripts/package-macos-app.sh` 构建一体化 `dist/MobileSci.app` / `dist/MobileSci.dmg`，内置 OpenCode 运行时、代谢组学引擎、可重定位独立 Python 3.11 与 `account-url.txt`，并在 `macos/Info.plist` 注册 `mobilesci://` URI 协议。
 - 桌面端直接操作本机文件夹，避免数十 GB 原始实验文件上传瓶颈：
   - **工作区与原始数据分离**：从已有本地质谱目录新建研究时，只在 `~/MobileSci/meta-...` 创建轻量化代码/产物工作区，将数十 GB 原始质谱目录作为只读外部路径挂载；`src/local/git.rs` 的 `initial_snapshot` 自动排除 `.raw/.wiff/.wiff2/.lcd/.mzml/.mzxml/.abf/.ibf/.mdf/.mgf/.mdalign/.msp` 及 Agilent `.d/` 子目录。
   - **跨卷硬链接暂存（零静默拷贝）**：`packages/metabolomics/tools/msdial_runner.py` 优先使用同卷硬链接构造 MS-DIAL 输入目录；当原始数据位于 `D:\` / `E:\` 而工作区在 `C:\` 等跨卷场景时，自动在 `<source_common_parent>/.mobilesci-stage/<run_id>` 创建同卷硬链接暂存区并在 `finally:` 清理，拒绝超过 `512 MiB` 的静默整目录拷贝。

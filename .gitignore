@@ -42,3 +42,9 @@ __pycache__/
 
 # Local package-manager cache
 .pnpm-store/
+
+# Desktop all-in-one staging directories
+/macos-opencode-staging
+/macos-metabolomics-staging
+/windows-opencode-staging
+/windows-metabolomics-staging

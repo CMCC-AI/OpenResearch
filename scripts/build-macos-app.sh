@@ -67,7 +67,44 @@ iconutil -c icns "$ICONSET" -o "$CONTENTS/Resources/AppIcon.icns"
 sed "s/__VERSION__/$VERSION/g" "$ROOT/macos/Info.plist" > "$CONTENTS/Info.plist"
 printf 'APPL????' > "$CONTENTS/PkgInfo"
 
+# ORX_MACOS_BUNDLE_ALL=1 auto-stages bundled OpenCode, metabolomics engine, and
+# relocatable macOS Python when explicit ORX_*_DIR overrides are not provided.
+if [[ "${ORX_MACOS_BUNDLE_ALL:-0}" == "1" ]]; then
+  if [[ -z "${ORX_OPENCODE_DIR:-}" ]]; then
+    echo "==> Auto-staging bundled macOS OpenCode runtime"
+    bash "$ROOT/scripts/stage-macos-opencode.sh"
+    ORX_OPENCODE_DIR="$ROOT/macos-opencode-staging"
+  fi
+  if [[ -z "${ORX_METABOLOMICS_DIR:-}" || -z "${ORX_PYTHON_DIR:-}" ]]; then
+    echo "==> Auto-staging bundled macOS metabolomics engine + relocatable Python"
+    bash "$ROOT/scripts/stage-macos-metabolomics.sh"
+    ORX_METABOLOMICS_DIR="${ORX_METABOLOMICS_DIR:-$ROOT/macos-metabolomics-staging/metabolomics}"
+    ORX_PYTHON_DIR="${ORX_PYTHON_DIR:-$ROOT/macos-metabolomics-staging/python}"
+  fi
+fi
+
 # Refresh Launch Services so Finder/Dock pick up the new icon immediately.
+if [[ -n "${ORX_OPENCODE_DIR:-}" ]]; then
+  echo "==> Bundling OpenCode runtime from $ORX_OPENCODE_DIR"
+  mkdir -p "$CONTENTS/Resources/runtime/opencode"
+  cp -a "$ORX_OPENCODE_DIR/." "$CONTENTS/Resources/runtime/opencode/"
+  chmod +x "$CONTENTS/Resources/runtime/opencode/bin/opencode"
+fi
+if [[ -n "${ORX_METABOLOMICS_DIR:-}" ]]; then
+  echo "==> Bundling metabolomics engine from $ORX_METABOLOMICS_DIR"
+  mkdir -p "$CONTENTS/Resources/metabolomics"
+  cp -a "$ORX_METABOLOMICS_DIR/." "$CONTENTS/Resources/metabolomics/"
+fi
+if [[ -n "${ORX_PYTHON_DIR:-}" ]]; then
+  echo "==> Bundling relocatable Python runtime from $ORX_PYTHON_DIR"
+  mkdir -p "$CONTENTS/Resources/python"
+  cp -a "$ORX_PYTHON_DIR/." "$CONTENTS/Resources/python/"
+fi
+if [[ -n "${ORX_DEFAULT_ACCOUNT_URL:-}" ]]; then
+  echo "==> Writing bundled account-url.txt ($ORX_DEFAULT_ACCOUNT_URL)"
+  printf '%s\n' "${ORX_DEFAULT_ACCOUNT_URL%/}" > "$CONTENTS/Resources/account-url.txt"
+fi
+
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
   -f "$APP" 2>/dev/null || true
 

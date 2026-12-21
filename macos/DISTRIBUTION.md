@@ -118,8 +118,13 @@ Never commit the `.p12`.
 ## Build / sign locally
 
 ```bash
+# All-in-one MobileSci.app + MobileSci.dmg (bundles OpenCode, metabolomics engine, relocatable Python, account-url.txt)
+ORX_MACOS_BUNDLE_ALL=1 ORX_DEFAULT_ACCOUNT_URL=http://101.42.117.250:20281 bash scripts/build-macos-app.sh
+bash scripts/package-macos-app.sh
+
+# Universal signed + notarized distribution build:
 rustup target add aarch64-apple-darwin x86_64-apple-darwin   # once, for universal
-ORX_APP_UNIVERSAL=1 bash scripts/build-macos-app.sh
+ORX_APP_UNIVERSAL=1 ORX_MACOS_BUNDLE_ALL=1 bash scripts/build-macos-app.sh
 xcrun notarytool store-credentials orx-notary \
   --apple-id you@example.com --team-id TEAMID --password <app-specific-password>
 MACOS_SIGN_IDENTITY="Developer ID Application: <name> (TEAMID)" \
@@ -127,7 +132,7 @@ MACOS_SIGN_IDENTITY="Developer ID Application: <name> (TEAMID)" \
 ```
 
 Without the two `MACOS_*` vars, `package-macos-app.sh` still makes an **unsigned**
-`dist/OpenResearch.dmg` for quick local testing.
+`dist/MobileSci.dmg` for quick local testing.
 
 ## DMG installer window
 

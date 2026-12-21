@@ -26,5 +26,16 @@
   <!-- Regular Dock app (not an agent/menubar-only app). -->
   <key>LSUIElement</key>
   <false/>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key>
+      <string>ai.cmcc.mobilesci</string>
+      <key>CFBundleURLSchemes</key>
+      <array>
+        <string>mobilesci</string>
+      </array>
+    </dict>
+  </array>
 </dict>
 </plist>

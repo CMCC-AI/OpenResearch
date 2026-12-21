@@ -28,7 +28,18 @@ fi
 
 if [[ -n "${MACOS_SIGN_IDENTITY:-}" ]]; then
   echo "==> Codesigning with hardened runtime"
-  # Sign inside-out: the nested executable first, then the bundle.
+  # Sign inside-out: nested executables/dylibs first, then the main executable, then the bundle.
+  if [[ -f "$APP/Contents/Resources/runtime/opencode/bin/opencode" ]]; then
+    codesign --force --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" \
+      "$APP/Contents/Resources/runtime/opencode/bin/opencode"
+  fi
+  if [[ -d "$APP/Contents/Resources/python" ]]; then
+    find "$APP/Contents/Resources/python" -type f \( -name "*.dylib" -o -name "*.so" -o -perm -111 \) | while read -r bin; do
+      if file -b "$bin" | grep -q "Mach-O"; then
+        codesign --force --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" "$bin" || true
+      fi
+    done
+  fi
   codesign --force --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" "$EXE"
   codesign --force --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" "$APP"
   codesign --verify --strict --verbose=2 "$APP"
@@ -62,13 +73,31 @@ BUILD="$(mktemp -d)"
 # Detach first so a failure between attach and convert doesn't leak a mount whose
 # backing image we're about to delete.
 trap '{ [[ -n "${DEV:-}" ]] && hdiutil detach "$DEV" -force >/dev/null 2>&1; } || true; rm -rf "$STAGE" "$BUILD"' EXIT
-cp -R "$APP" "$STAGE/"
+cp -a "$APP" "$STAGE/"
 # Losing this to a dereferencing copy is silent: the app still builds, signs and
 # runs, and agents just quietly fall back to the user's own `orx` install.
 [[ -L "$STAGE/$(basename "$APP")/Contents/MacOS/orx" ]] || {
   echo "package-macos-app.sh: the orx symlink did not survive staging" >&2
   exit 1
 }
+if [[ -e "$APP/Contents/Resources/runtime/opencode/bin/opencode" ]]; then
+  [[ -x "$STAGE/$(basename "$APP")/Contents/Resources/runtime/opencode/bin/opencode" ]] || {
+    echo "package-macos-app.sh: bundled opencode did not survive staging" >&2
+    exit 1
+  }
+fi
+if [[ -e "$APP/Contents/Resources/metabolomics/orx_metabolomics.py" ]]; then
+  [[ -f "$STAGE/$(basename "$APP")/Contents/Resources/metabolomics/orx_metabolomics.py" ]] || {
+    echo "package-macos-app.sh: bundled metabolomics engine did not survive staging" >&2
+    exit 1
+  }
+fi
+if [[ -e "$APP/Contents/Resources/python/bin/python3" ]]; then
+  [[ -x "$STAGE/$(basename "$APP")/Contents/Resources/python/bin/python3" ]] || {
+    echo "package-macos-app.sh: bundled Python runtime did not survive staging" >&2
+    exit 1
+  }
+fi
 ln -s /Applications "$STAGE/Applications"
 mkdir "$STAGE/.background"
 # HiDPI background: 1x + 2x combined into one multi-representation TIFF.
