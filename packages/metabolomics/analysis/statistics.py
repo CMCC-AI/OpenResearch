@@ -19,7 +19,7 @@ from analysis.differential_inputs import (
 class DifferentialConfig:
     """M06 的可复现统计配置。"""
 
-    test_method: Literal["welch_t", "paired_t"] | None = None
+    test_method: Literal["welch_t", "paired_t", "ols_covariate_adjusted"] | None = None
     alternative: Literal["two_sided"] = "two_sided"
     fdr_method: Literal["fdr_bh"] = "fdr_bh"
     fdr_threshold: float = 0.05
@@ -33,14 +33,27 @@ class DifferentialConfig:
     subject_column: str = "subject_id"
     min_pairs: int = 3
     allow_legacy: bool = False
+    covariates: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if type(self.allow_legacy) is not bool:
             raise ValueError("allow_legacy must be boolean.")
         if self.analysis_design not in {"independent", "paired"}:
             raise ValueError("analysis_design 仅支持 independent/paired。")
+        raw_covs = self.covariates
+        if isinstance(raw_covs, str):
+            cov_list = [raw_covs.strip()] if raw_covs.strip() else []
+        else:
+            cov_list = [str(c).strip() for c in (raw_covs or ()) if str(c).strip()]
+        reserved = {"sample_id", "group", "biological_id", "sample_type"}
+        if any(c in reserved for c in cov_list):
+            raise ValueError(f"covariates 不能包含保留字段：{sorted(reserved & set(cov_list))}")
+        dedup_covs = tuple(dict.fromkeys(cov_list))
+        object.__setattr__(self, "covariates", dedup_covs)
         paired = self.analysis_design == "paired"
-        expected_test = "paired_t" if paired else "welch_t"
+        if paired and dedup_covs:
+            raise ValueError("paired 设计暂不支持协变量调整，请使用 independent 设计或先进行受试者内差值分析。")
+        expected_test = "paired_t" if paired else ("ols_covariate_adjusted" if dedup_covs else "welch_t")
         expected_effect = "cohen_dz" if paired else "hedges_g"
         if self.test_method is None:
             object.__setattr__(self, "test_method", expected_test)
@@ -425,6 +438,112 @@ def _calculate_feature_statistics(
 
 
 
+def _calculate_covariate_adjusted_statistics(
+    values: pd.DataFrame,
+    metadata: pd.DataFrame,
+    reference_ids: list[str],
+    target_ids: list[str],
+    config: DifferentialConfig,
+) -> pd.DataFrame:
+    """Fit per-feature OLS: y ~ 1 + group_target + covariates."""
+    import statsmodels.api as sm
+
+    meta_idx = metadata.set_index("sample_id")
+    sample_order = reference_ids + target_ids
+    missing_covs = [c for c in config.covariates if c not in meta_idx.columns]
+    if missing_covs:
+        raise ValueError(f"元数据缺少指定的协变量列：{', '.join(missing_covs)}")
+    base_design = pd.DataFrame(index=sample_order)
+    base_design["__group_target"] = [0.0] * len(reference_ids) + [1.0] * len(target_ids)
+    for cov in config.covariates:
+        series = meta_idx.loc[sample_order, cov]
+        num = pd.to_numeric(series, errors="coerce")
+        if num.notna().all():
+            base_design[f"cov__{cov}"] = num.to_numpy(dtype=float)
+        else:
+            dummies = pd.get_dummies(series.astype(str).str.strip(), prefix=f"cov__{cov}", drop_first=True, dtype=float)
+            for col in dummies.columns:
+                base_design[col] = dummies[col].to_numpy(dtype=float)
+
+    rows: list[dict[str, Any]] = []
+    alpha = 1.0 - config.confidence_level
+    for _, record in values.iterrows():
+        reference = record.loc[reference_ids].dropna().to_numpy(dtype=float)
+        target = record.loc[target_ids].dropna().to_numpy(dtype=float)
+        ref_n, tgt_n = int(reference.size), int(target.size)
+        ref_mean = float(np.mean(reference)) if ref_n else np.nan
+        tgt_mean = float(np.mean(target)) if tgt_n else np.nan
+        ref_sd = float(np.std(reference, ddof=1)) if ref_n >= 2 else np.nan
+        tgt_sd = float(np.std(target, ddof=1)) if tgt_n >= 2 else np.nan
+        hedges = _hedges_g(tgt_mean, ref_mean, tgt_sd, ref_sd, tgt_n, ref_n) if min(ref_n, tgt_n) >= 2 else np.nan
+
+        y = pd.to_numeric(record.loc[sample_order], errors="coerce").to_numpy(dtype=float)
+        valid = np.isfinite(y) & np.all(np.isfinite(base_design.to_numpy(dtype=float)), axis=1)
+        x_df = base_design.loc[valid]
+        yv = y[valid]
+        n_ref_v = int((x_df["__group_target"] == 0.0).sum())
+        n_tgt_v = int((x_df["__group_target"] == 1.0).sum())
+
+        log2fc = np.nan
+        fold_change = np.nan
+        statistic = np.nan
+        df_resid = np.nan
+        p_value = np.nan
+        standard_error = np.nan
+        ci_low = np.nan
+        ci_high = np.nan
+        status = "ok"
+
+        if min(n_ref_v, n_tgt_v) < config.min_samples_per_group:
+            status = "insufficient_samples"
+        elif np.ptp(yv) == 0:
+            log2fc, fold_change, statistic, p_value, standard_error = 0.0, 1.0, 0.0, 1.0, 0.0
+            ci_low = ci_high = 0.0
+            df_resid = float(max(0, len(yv) - x_df.shape[1] - 1))
+            status = "constant_equal"
+        else:
+            x_mat = sm.add_constant(x_df, has_constant="add")
+            if x_mat.shape[0] <= x_mat.shape[1] + 1 or np.linalg.matrix_rank(x_mat.to_numpy(dtype=float)) < x_mat.shape[1]:
+                status = "collinear_design"
+            else:
+                fit = sm.OLS(yv, x_mat).fit()
+                coef = float(fit.params["__group_target"])
+                se = float(fit.bse["__group_target"])
+                t_val = float(fit.tvalues["__group_target"])
+                pv = float(fit.pvalues["__group_target"])
+                ci = fit.conf_int(alpha=alpha).loc["__group_target"]
+                log2fc = coef
+                with np.errstate(over="ignore", invalid="ignore"):
+                    fold_change = float(np.exp2(log2fc)) if np.isfinite(log2fc) else np.nan
+                standard_error = se
+                statistic = t_val
+                df_resid = float(fit.df_resid)
+                p_value = pv
+                ci_low, ci_high = float(ci.iloc[0]), float(ci.iloc[1])
+
+        direction = "UP" if (np.isfinite(log2fc) and log2fc > 0) else ("DOWN" if (np.isfinite(log2fc) and log2fc < 0) else "NO_CHANGE")
+        rows.append({
+            "n_reference": n_ref_v,
+            "n_target": n_tgt_v,
+            "mean_reference_log2": ref_mean,
+            "mean_target_log2": tgt_mean,
+            "sd_reference_log2": ref_sd,
+            "sd_target_log2": tgt_sd,
+            "log2fc": log2fc,
+            "fold_change": fold_change,
+            "standard_error": standard_error,
+            "ci_lower_log2fc": ci_low,
+            "ci_upper_log2fc": ci_high,
+            "ols_t": statistic,
+            "ols_df": df_resid,
+            "p_value": p_value,
+            "hedges_g": hedges,
+            "effect_direction": direction,
+            "test_status": status,
+        })
+    return pd.DataFrame(rows)
+
+
 def _match_subject_pairs(
     metadata: pd.DataFrame,
     reference_group: str,
@@ -668,6 +787,10 @@ def run_differential_analysis(
         statistics_table = _calculate_paired_statistics(
             values, reference_ids, target_ids, selected_config
         )
+    elif selected_config.covariates:
+        statistics_table = _calculate_covariate_adjusted_statistics(
+            values, metadata, reference_ids, target_ids, selected_config
+        )
     else:
         statistics_table = _calculate_feature_statistics(
             values, reference_ids, target_ids, selected_config
@@ -749,21 +872,31 @@ def run_differential_analysis(
             "target_group": target_group,
             "effect_definition": (
                 "mean_within_subject_target_minus_reference_on_log2_scale"
-                if paired else "target_minus_reference_on_log2_scale"
+                if paired else (
+                    "covariate_adjusted_target_minus_reference_on_log2_scale"
+                    if selected_config.covariates else "target_minus_reference_on_log2_scale"
+                )
             ),
             "positive_direction": f"{target_group} higher than {reference_group}",
             "ignored_groups": ignored_groups,
+            "adjusted_covariates": list(selected_config.covariates),
         },
         "sample_counts": group_counts,
         "input_provenance": input_provenance(qc_report, processing),
         "quantification_evidence": evidence_report,
         "statistics": {
-            "test": "Paired t-test" if paired else "Welch two-sample t-test",
+            "test": (
+                "Paired t-test" if paired else (
+                    "Covariate-adjusted OLS linear model"
+                    if selected_config.covariates else "Welch two-sample t-test"
+                )
+            ),
             "alternative": "two-sided",
             "multiple_testing": "Benjamini-Hochberg FDR",
             "fdr_scope": "finite_p_values_within_this_comparison",
             "effect_size": "Cohen dz (mean difference / SD of differences)" if paired else "Hedges g",
             "confidence_level": selected_config.confidence_level,
+            "adjusted_covariates": list(selected_config.covariates),
         },
         "thresholds": {
             "fdr": selected_config.fdr_threshold,

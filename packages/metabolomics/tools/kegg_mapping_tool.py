@@ -76,7 +76,16 @@ def _check_existing(mapping: pd.DataFrame, template: pd.DataFrame) -> None:
 
 
 def _load_pathway_compound_ids(organism: str = "hsa") -> set[str]:
-    """Read KEGG IDs belonging to the bundled organism pathway library when R is available."""
+    """Read KEGG IDs belonging to the bundled organism pathway library (CSV first, R .qs fallback)."""
+    csv_lib = resolve_database_path(f"pathway/kegg_rest/{organism}/current/pathway_membership.csv")
+    if csv_lib.is_file():
+        try:
+            frame = pd.read_csv(csv_lib, usecols=["kegg_id"], dtype=str, keep_default_na=False, encoding="utf-8-sig")
+            ids = {str(v).strip().upper() for v in frame["kegg_id"] if str(v).strip().upper().startswith("C")}
+            if ids:
+                return ids
+        except Exception:
+            pass
     lib_path = resolve_database_path(f"pathway/metaboanalyst/{organism}/current/{organism}.qs")
     if not lib_path.is_file():
         return set()
@@ -196,6 +205,7 @@ def main() -> None:
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--reference-csv", help="Explicit local CSV; omitted means real KEGG REST, with no silent fallback")
     parser.add_argument("--mapping-csv", help="Existing full template; preserve filled/manual/approved/rejected rows")
+    parser.add_argument("--organism", default="hsa", help="KEGG organism code for preferred pathway disambiguation (default: hsa)")
     args = parser.parse_args()
     try:
         result = run_kegg_mapping(**vars(args), progress_callback=lambda message: print(message, file=sys.stderr, flush=True))

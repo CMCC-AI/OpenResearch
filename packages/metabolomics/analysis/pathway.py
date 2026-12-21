@@ -35,12 +35,12 @@ class PathwayConfig:
     allow_tentative_annotations: bool = False
 
     def __post_init__(self) -> None:
-        if self.backend not in {"api", "local"}:
-            raise ValueError("backend must be api or local.")
+        if self.backend not in {"api", "local", "python_ora"}:
+            raise ValueError("backend must be api, local, or python_ora.")
         if self.library_version not in {"current", "v2018"}:
             raise ValueError("library_version must be current or v2018.")
-        if self.backend == "local" and self.library_version != "current":
-            raise ValueError("Local snapshots currently support library_version=current only.")
+        if self.backend in {"local", "python_ora"} and self.library_version != "current":
+            raise ValueError("Local/python_ora snapshots currently support library_version=current only.")
         for name in ("pathway_fdr", "timeout_seconds"):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not np.isfinite(value):
@@ -316,3 +316,58 @@ def audit_backend(compounds: pd.DataFrame, membership: pd.DataFrame, raw: pd.Dat
     results = counts.reset_index()[RESULT_COLUMNS].sort_values(["pathway_fdr_bh", "p_value", "pathway_id"])
     members = membership.merge(background, on="kegg_id", validate="many_to_one")
     return results, members, background
+
+
+def run_python_ora_enrichment(
+    compounds: pd.DataFrame,
+    library: pd.DataFrame,
+    comparison: str,
+    organism: str,
+    config: PathwayConfig,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Pure-Python hypergeometric ORA without topology impact (exploratory_no_topology).
+
+    Returns `(results, members, background, filtered_membership, ora_results)`.
+    """
+    require_columns(library, ["pathway_id", "pathway_name", "kegg_id"], "KEGG REST library snapshot")
+    clean_lib = library[["pathway_id", "pathway_name", "kegg_id"]].copy().fillna("").astype(str)
+    for col in ("pathway_id", "pathway_name", "kegg_id"):
+        clean_lib[col] = clean_lib[col].str.strip()
+    clean_lib = clean_lib[
+        clean_lib["pathway_id"].ne("") & clean_lib["kegg_id"].str.fullmatch(r"C\d{5}")
+    ].drop_duplicates(["pathway_id", "kegg_id"])
+    if clean_lib.empty:
+        raise ValueError("KEGG REST pathway snapshot contains no valid compound-pathway links.")
+    filtered = clean_lib[clean_lib["kegg_id"].isin(compounds["kegg_id"])].copy().reset_index(drop=True)
+    universe = set(filtered["kegg_id"])
+    query = set(compounds.loc[compounds["significant"] & compounds["kegg_id"].isin(universe), "kegg_id"])
+    if len(query) < 3 or filtered["pathway_id"].nunique() < 2:
+        raise ValueError("Insufficient pathway/query coverage in KEGG REST snapshot (need >=3 query hits and >=2 pathways).")
+    filtered_for_calc = filtered.assign(query_hit=filtered["kegg_id"].isin(query))
+    counts = filtered_for_calc.groupby("pathway_id", sort=True).agg(
+        pathway_name=("pathway_name", "first"),
+        pathway_size=("kegg_id", "size"),
+        hits=("query_hit", "sum"),
+    )
+    counts["expected_hits"] = counts["pathway_size"] * len(query) / len(universe)
+    p_values = hypergeom.sf(counts["hits"].to_numpy() - 1, len(universe), counts["pathway_size"].to_numpy(), len(query))
+    fdr_values = multipletests(p_values, method="fdr_bh")[1]
+    ora_results = pd.DataFrame({
+        "pathway_id": counts.index,
+        "pathway_size": counts["pathway_size"].to_numpy(),
+        "hits": counts["hits"].to_numpy(),
+        "expected_hits": counts["expected_hits"].to_numpy(),
+        "p_value": p_values,
+        "pathway_fdr_bh": fdr_values,
+        "impact": 0.0,
+    })
+    results, members, background = audit_backend(
+        compounds[compounds["kegg_id"].isin(universe)],
+        filtered[["pathway_id", "pathway_name", "kegg_id"]],
+        ora_results,
+        comparison,
+        organism,
+        config,
+        library=None,
+    )
+    return results, members, background, filtered[["pathway_id", "pathway_name", "kegg_id"]], ora_results

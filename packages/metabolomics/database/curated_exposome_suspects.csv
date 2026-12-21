@@ -1,0 +1,66 @@
+compound_name,inchikey_14,formula,exact_mass,source_domain,environmental_category,cas_rn,comptox_dtxsid,norman_class
+PFOA,SNGREZUHAYWORS,C8HF15O2,413.9737,environmental_pollutant,pfas_or_fluorinated_pollutant,335-67-1,DTXSID8031865,PFAS
+PFOS,YFSUTJLHUFNCNZ,C8HF17O3S,499.9375,environmental_pollutant,pfas_or_fluorinated_pollutant,1763-23-1,DTXSID3031864,PFAS
+PFHxS,QZHDEAJFRJCDMF,C6HF13O3S,399.9439,environmental_pollutant,pfas_or_fluorinated_pollutant,355-46-4,DTXSID7040150,PFAS
+PFNA,UZUFPBIDKMEQEQ,C9HF17O2,463.9705,environmental_pollutant,pfas_or_fluorinated_pollutant,375-95-1,DTXSID8031863,PFAS
+PFDA,EXJROZXHMYKZOM,C10HF19O2,513.9673,environmental_pollutant,pfas_or_fluorinated_pollutant,335-76-2,DTXSID3031860,PFAS
+PFBS,JGTNAGYHADQMCM,C4HF9O3S,299.9503,environmental_pollutant,pfas_or_fluorinated_pollutant,375-73-5,DTXSID5030030,PFAS
+PFHxA,PXUULQAPEKKVAH,C6HF11O2,313.9801,environmental_pollutant,pfas_or_fluorinated_pollutant,307-24-4,DTXSID3031862,PFAS
+PFBA,YPJUNDFVDDCYIH,C4HF7O2,213.9865,environmental_pollutant,pfas_or_fluorinated_pollutant,375-22-4,DTXSID4059916,PFAS
+GenX,BMRNUNFKYXKNKV,C6HF11O3,329.9750,environmental_pollutant,pfas_or_fluorinated_pollutant,13252-13-6,DTXSID70880215,PFAS
+Bisphenol A,IISBACLAFKSPIT,C15H16O2,228.1150,environmental_pollutant,plasticizer_or_plastic_additive,80-05-7,DTXSID7020182,Bisphenol
+Bisphenol S,VPWNQTHUCYMVMZ,C12H10O4S,250.0300,environmental_pollutant,plasticizer_or_plastic_additive,80-09-1,DTXSID3022409,Bisphenol
+Bisphenol F,PXKMYGSVJIXZNP,C13H12O2,200.0837,environmental_pollutant,plasticizer_or_plastic_additive,620-92-8,DTXSID5024604,Bisphenol
+DEHP,BJQHLKABXJIVAM,C24H38O4,390.2770,environmental_pollutant,plasticizer_or_plastic_additive,117-81-7,DTXSID5020607,Phthalate
+MEHP,DJLZFUGGMBFKBJ,C16H22O4,278.1518,environmental_pollutant,plasticizer_or_plastic_additive,4376-20-9,DTXSID7022526,Phthalate
+DBP,DOIRQSBPFJWKBE,C16H22O4,278.1518,environmental_pollutant,plasticizer_or_plastic_additive,84-74-2,DTXSID2021781,Phthalate
+MBP,YICXRSFZKJJZPK,C12H14O4,222.0892,environmental_pollutant,plasticizer_or_plastic_additive,131-70-4,DTXSID3021863,Phthalate
+MEP,OSYROUVSNGZLRF,C10H10O4,194.0579,environmental_pollutant,plasticizer_or_plastic_additive,2306-33-4,DTXSID9022528,Phthalate
+DEP,FLKPEMZAWSBBPW,C12H14O4,222.0892,environmental_pollutant,plasticizer_or_plastic_additive,84-66-2,DTXSID7021780,Phthalate
+Benzophenone-3,DXGLGDHPHMLXJC,C14H12O3,228.0786,environmental_pollutant,plasticizer_or_plastic_additive,131-57-7,DTXSID3022405,UV Filter
+Tributyl phosphate,STCOOQWBFONSKY,C12H27O4P,266.1647,environmental_pollutant,flame_retardant,126-73-8,DTXSID3021986,OPFR
+Triphenyl phosphate,XZZNDPSIHUTPAR,C18H15O4P,326.0708,environmental_pollutant,flame_retardant,115-86-6,DTXSID1021952,OPFR
+TCEP,HFSFCIZQJJOIWS,C6H12Cl3O4P,283.9539,environmental_pollutant,flame_retardant,115-96-8,DTXSID5021411,OPFR
+TCIPP,KVWUYALZNRUDSH,C9H18Cl3O4P,326.0008,environmental_pollutant,flame_retardant,13674-84-5,DTXSID5026259,OPFR
+TDCIPP,ASLWPAWFJZFCKF,C9H15Cl6O4P,427.8839,environmental_pollutant,flame_retardant,13674-87-8,DTXSID0026260,OPFR
+BDP,WCSKPKLMRNQJQN,C18H15O4P,326.0708,environmental_pollutant,flame_retardant,5945-33-5,DTXSID5029166,OPFR
+Atrazine,MXWJVTOOROXGIU,C8H14ClN5,215.0938,environmental_pollutant,pesticide,1912-24-9,DTXSID9020112,Pesticide
+Simazine,ODLPOOIJXNYZJV,C7H12ClN5,201.0781,environmental_pollutant,pesticide,122-34-9,DTXSID4021268,Pesticide
+Chlorpyrifos,SBPBAQFWLVIOKP,C9H11Cl3NO3PS,348.9263,environmental_pollutant,pesticide,2921-88-2,DTXSID4020458,Pesticide
+Imidacloprid,YWTYJOPNNQFBPC,C9H10ClN5O2,255.0523,environmental_pollutant,pesticide,138261-41-3,DTXSID5032442,Pesticide
+Acetamiprid,WCXDHFDTOYPNIE,C10H11ClN4,222.0672,environmental_pollutant,pesticide,135410-20-7,DTXSID0034304,Pesticide
+Glyphosate,XDDAORKBJWWYJS,C3H8NO5P,169.0140,environmental_pollutant,pesticide,1071-83-6,DTXSID1024122,Pesticide
+Malathion,JXSJBGJRVPCRCB,C10H19O6PS2,330.0361,environmental_pollutant,pesticide,121-75-5,DTXSID4020791,Pesticide
+Diazinon,FHIVAFMUCKRCAM,C12H21N2O3PS,304.1010,environmental_pollutant,pesticide,333-41-5,DTXSID9020407,Pesticide
+Carbaryl,CVXBEEMKQHEXEN,C12H11NO2,201.0790,environmental_pollutant,pesticide,63-25-2,DTXSID9020247,Pesticide
+Diuron,XMTQQYYKAHVGBJ,C9H10Cl2N2O,232.0170,environmental_pollutant,pesticide,330-54-1,DTXSID0020446,Pesticide
+Methylparaben,LXCFILQIKPOHDA,C8H8O3,152.0473,environmental_pollutant,paraben_or_preservative,99-76-3,DTXSID4022529,Paraben
+Ethylparaben,NWBJYWHLCVSVIJ,C9H10O3,166.0630,environmental_pollutant,paraben_or_preservative,120-47-8,DTXSID9022524,Paraben
+Propylparaben,QELSKZZBTMNZEB,C10H12O3,180.0786,environmental_pollutant,paraben_or_preservative,94-13-3,DTXSID4022527,Paraben
+Butylparaben,QZMZWEBPTGBRMN,C11H14O3,194.0943,environmental_pollutant,paraben_or_preservative,94-26-8,DTXSID3020209,Paraben
+Triclosan,XEFQLINVKFYRCS,C12H7Cl3O2,287.9512,pharmaceutical_ppcp,pharmaceutical_or_personal_care_product,3380-34-5,DTXSID5032498,PPCP
+6PPD,WURBVZBTWMNKLZ,C18H24N2,268.1939,environmental_pollutant,industrial_chemical,793-24-8,DTXSID9025114,Rubber Additive
+6PPD-quinone,XOBQIVZQVJQYBZ,C18H22N2O2,298.1681,environmental_pollutant,industrial_chemical,2754428-18-5,DTXSID101029758,Rubber Additive
+Benzotriazole,QRZGOADCNDRRDO,C6H5N3,119.0483,environmental_pollutant,industrial_chemical,95-14-7,DTXSID2021492,Corrosion Inhibitor
+Benzothiazole,IOJUPLGTWVMSFF,C7H5NS,135.0143,environmental_pollutant,industrial_chemical,95-16-9,DTXSID1024587,Industrial
+1-Hydroxypyrene,BIJNHUAPTQVVNQ,C16H10O,218.0732,environmental_pollutant,pah_or_combustion_product,5315-79-7,DTXSID4036922,PAH Metabolite
+Benzo[a]pyrene,FMMWHPNWAFZXNH,C20H12,252.0939,environmental_pollutant,pah_or_combustion_product,50-32-8,DTXSID2020139,PAH
+Phenanthrene,YNPNZTXNASCQKK,C14H10,178.0783,environmental_pollutant,pah_or_combustion_product,85-01-8,DTXSID6021125,PAH
+Fluoranthene,GVEPBJHOBDJJJI,C16H10,202.0783,environmental_pollutant,pah_or_combustion_product,206-44-0,DTXSID3020637,PAH
+Pyrene,BBEAQIROQSPTKN,C16H10,202.0783,environmental_pollutant,pah_or_combustion_product,129-00-0,DTXSID3024289,PAH
+Sulfamethoxazole,JLKIGFTWXXRPMT,C10H11N3O3S,253.0521,pharmaceutical_ppcp,pharmaceutical_or_personal_care_product,723-46-6,DTXSID8026064,Antibiotic
+Ciprofloxacin,MYSWGUAQZAJSOK,C17H18FN3O3,331.1332,pharmaceutical_ppcp,pharmaceutical_or_personal_care_product,85721-33-1,DTXSID8037753,Antibiotic
+Acetaminophen,RZVAJINKPMORJF,C8H9NO2,151.0633,pharmaceutical_ppcp,pharmaceutical_or_personal_care_product,103-90-2,DTXSID2020006,Pharmaceutical
+Ibuprofen,HEFNNWSXXWATRW,C13H18O2,206.1307,pharmaceutical_ppcp,pharmaceutical_or_personal_care_product,15687-27-1,DTXSID5020732,Pharmaceutical
+Carbamazepine,FFGPTBGBLSHEPO,C15H12N2O,236.0950,pharmaceutical_ppcp,pharmaceutical_or_personal_care_product,298-46-4,DTXSID4022731,Pharmaceutical
+Caffeine,RYYVLZVUVIJVGH,C8H10N4O2,194.0804,dietary_lifestyle,dietary_marker,58-08-2,DTXSID0020232,Dietary
+Cotinine,UIKROCXWUNQKPI,C10H12N2O,176.0950,dietary_lifestyle,tobacco_exposure,486-56-6,DTXSID6020357,Tobacco Biomarker
+Theobromine,YAPQBXQYLJRXSA,C7H8N4O2,180.0647,dietary_lifestyle,dietary_marker,83-67-0,DTXSID4023648,Dietary
+Paraxanthine,QUNWUDVFRNGTCO,C7H8N4O2,180.0647,dietary_lifestyle,dietary_marker,611-59-6,DTXSID1047400,Dietary
+Trimethylamine N-oxide,UYPYRKYUKCHHIB,C3H9NO,75.0684,microbial_cometabolite,gut_microbial,1184-78-7,DTXSID6045210,Microbial
+Indoxyl sulfate,BXNJHAXVSOCGBA,C8H7NO4S,213.0096,microbial_cometabolite,gut_microbial,487-94-5,DTXSID3045385,Microbial
+p-Cresol sulfate,WGNAKAYWFXWFRT,C7H8O4S,188.0143,microbial_cometabolite,gut_microbial,3233-58-7,DTXSID70186049,Microbial
+Hippuric acid,QIAFHMIDEKKPCH,C9H9NO3,179.0582,microbial_cometabolite,gut_microbial,495-69-2,DTXSID4025402,Microbial
+Phenylacetylglutamine,JTGVSMMXGNYZKT,C13H16N2O4,264.1110,microbial_cometabolite,gut_microbial,28047-15-6,DTXSID40182297,Microbial
+Deoxycholic acid,KXGVEGMKQFWNSR,C24H40O4,392.2927,microbial_cometabolite,gut_microbial,83-44-3,DTXSID6044800,Microbial
+Lithocholic acid,SMEROWZSTRWXGI,C24H40O3,376.2977,microbial_cometabolite,gut_microbial,434-13-9,DTXSID8022474,Microbial

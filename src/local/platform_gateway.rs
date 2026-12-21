@@ -1225,6 +1225,76 @@ pub(crate) fn merge_state_into_config(
     Ok(())
 }
 
+/// Preferred `(base_url, api_key, model)` for the metabolomics Python engine's
+/// OpenAI-compatible client, honoring `model_config.model` when it references
+/// an enabled gateway provider.
+pub(crate) fn metabolomics_llm_env() -> Option<(String, String, String)> {
+    let state = read_state().ok()??;
+    metabolomics_llm_env_from_state(&state)
+}
+
+fn metabolomics_llm_env_from_state(
+    state: &PlatformGatewayState,
+) -> Option<(String, String, String)> {
+    if !state.gateway_enabled || state.token.trim().is_empty() {
+        return None;
+    }
+    let providers = state.model_config.get("provider")?.as_object()?;
+    if let Some(preferred) = state.model_config.get("model").and_then(Value::as_str) {
+        if let Some((prov_id, model_id)) = preferred.split_once('/') {
+            let prov_id = prov_id.trim();
+            let model_id = model_id.trim();
+            if prov_id != "opencode" && !model_id.is_empty() {
+                if let Some(entry) = providers.get(prov_id) {
+                    let in_models = entry
+                        .get("models")
+                        .and_then(Value::as_object)
+                        .is_some_and(|m| m.contains_key(model_id));
+                    let in_whitelist = entry
+                        .get("whitelist")
+                        .and_then(Value::as_array)
+                        .is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some(model_id)));
+                    if in_models || in_whitelist {
+                        let raw_base = entry.pointer("/options/baseURL").and_then(Value::as_str);
+                        let base_url = rewrite_gateway_url(&state.account_url, raw_base);
+                        return Some((
+                            base_url.trim_end_matches('/').to_string(),
+                            state.token.clone(),
+                            model_id.to_string(),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    for (id, entry) in providers {
+        if id == "opencode" {
+            continue;
+        }
+        let Some(model) = entry
+            .get("whitelist")
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.iter().find_map(Value::as_str))
+            .or_else(|| {
+                entry
+                    .get("models")
+                    .and_then(Value::as_object)
+                    .and_then(|m| m.keys().next().map(String::as_str))
+            })
+        else {
+            continue;
+        };
+        let raw_base = entry.pointer("/options/baseURL").and_then(Value::as_str);
+        let base_url = rewrite_gateway_url(&state.account_url, raw_base);
+        return Some((
+            base_url.trim_end_matches('/').to_string(),
+            state.token.clone(),
+            model.to_string(),
+        ));
+    }
+    None
+}
+
 /// First available platform gateway `(provider, base_url, api_key, model)` for
 /// local Discover AI briefs & helper LLM tools.
 pub(crate) fn first_llm_config() -> Option<(String, String, String, String)> {
@@ -1535,5 +1605,51 @@ mod tests {
         server.abort();
         let _ = remove_local_credentials();
         let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn metabolomics_llm_env_prefers_default_model_and_falls_back() {
+        let mut state = PlatformGatewayState {
+            account_url: "https://mobilesci.example.org".into(),
+            token: "tok-secret-123456".into(),
+            refresh_token: None,
+            expires_at: None,
+            node_id: None,
+            user: GatewayUser {
+                id: "u1".into(),
+                email: "u@example.org".into(),
+                name: "U".into(),
+                is_admin: false,
+            },
+            deep_literature_url: None,
+            gateway_enabled: true,
+            model_config: json!({
+                "model": "mobilesci/qwen-plus",
+                "provider": {
+                    "mobilesci": {
+                        "options": { "baseURL": "/api/platform/model-gateway/v1" },
+                        "whitelist": ["qwen-turbo", "qwen-plus"],
+                        "models": { "qwen-turbo": {}, "qwen-plus": {} }
+                    }
+                }
+            }),
+            synced_at_ms: 1,
+            offline: false,
+            last_error: None,
+        };
+        let (base, key, model) = metabolomics_llm_env_from_state(&state).expect("gateway env");
+        assert_eq!(
+            base,
+            "https://mobilesci.example.org/api/platform/model-gateway/v1"
+        );
+        assert_eq!(key, "tok-secret-123456");
+        assert_eq!(model, "qwen-plus");
+
+        state.model_config["model"] = json!("mobilesci/missing-model");
+        let (_, _, fallback_model) = metabolomics_llm_env_from_state(&state).expect("fallback env");
+        assert_eq!(fallback_model, "qwen-turbo");
+
+        state.gateway_enabled = false;
+        assert!(metabolomics_llm_env_from_state(&state).is_none());
     }
 }

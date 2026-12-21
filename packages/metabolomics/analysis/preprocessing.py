@@ -34,7 +34,7 @@ class QCConfig:
     def __post_init__(self) -> None:
         choices = {"area_type": {"zero", "baseline"}, "qc_mode": {"required", "no_qc"},
                    "drift_correction": {"none", "lowess"},
-                   "normalization_method": {"none", "median"},
+                   "normalization_method": {"none", "median", "pqn"},
                    "imputation_method": {"none", "half_min", "median"},
                    "replicate_aggregation_method": {"auto", "none", "median", "mean"}}
         for key, allowed in choices.items():
@@ -396,6 +396,21 @@ def run_qc_preprocessing(
                            config.technical_detection_rate).iloc[0].median()
         factors.loc[medians.index] = medians / reference
         adjusted = adjusted.divide(factors, axis=1)
+    elif config.normalization_method == "pqn" and pre.any():
+        non_blank_ids = meta.loc[~meta.sample_type.eq("blank"), "sample_id"].tolist()
+        ref_spectrum = _units(adjusted.loc[pre], bio, method, config.technical_detection_rate).median(axis=1)
+        usable_ref = ref_spectrum.notna() & ref_spectrum.gt(0)
+        if not usable_ref.any():
+            raise ValueError("PQN normalization has no positive reference features; review QC filtering.")
+        ref_vals = ref_spectrum.loc[usable_ref]
+        for sid in non_blank_ids:
+            quotients = adjusted.loc[ref_vals.index, sid] / ref_vals
+            quotients = quotients.replace([np.inf, -np.inf], np.nan).dropna()
+            quotients = quotients[quotients.gt(0)]
+            if quotients.empty:
+                raise ValueError(f"PQN normalization found no valid positive quotients for sample {sid}.")
+            factors.loc[sid] = float(quotients.median())
+        adjusted = adjusted.divide(factors, axis=1)
     after_rsd = []
     for _, members in batch_sets:
         if members.sample_type.eq("sample").any():
@@ -496,11 +511,25 @@ def run_qc_preprocessing(
                "removed_features": len(raw) - len(retained), "biological_measurements": len(bio),
                "biological_units": len(analysis_meta), "qc_samples": len(qcs), "blank_samples": len(blanks),
                "groups": list(analysis_meta.group.unique()), "flagged_samples": flagged}
+    blank_summary = {
+        "blank_samples": len(blanks),
+        "blank_filter_status": checks["blank_filter"],
+        "features_passing_blank": int(metrics.pass_blank.sum()),
+        "features_failing_blank": int((~metrics.pass_blank).sum()),
+        "blank_ratio_threshold": config.blank_ratio_threshold,
+    }
+    drift_summary = {
+        "method": config.drift_correction,
+        "status": checks["drift_correction"],
+        "features_evaluated": int(len(drift_audit)),
+        "features_corrected": int((drift_audit["status"] == "corrected").sum()) if not drift_audit.empty and "status" in drift_audit.columns else 0,
+    }
     report = {"schema_version": 2, "success": True, "pipeline": "metabolomics_qc",
               "status": "completed" if ready else "incomplete", "ready_for_statistics": ready,
               "quality_status": "not_evaluated_no_qc" if no_qc else "complete" if blank_complete and batch_ok else "incomplete",
               "interpretation_scope": "exploratory" if no_qc else "standard",
               "summary": summary, "checks": checks, "config": asdict(config),
+              "blank_summary": blank_summary, "drift_summary": drift_summary,
               "processing": {"quantification_type": "peak_area", "area_type": config.area_type,
                              "area_unit": "intensity * second", "data_scale": "log2", "log_transform": True,
                              "log_pseudocount": 0., "normalization": config.normalization_method,

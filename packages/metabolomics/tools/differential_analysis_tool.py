@@ -135,6 +135,7 @@ def run_differential_pipeline(
     min_subjects: int | None = None,
     qc_dir: str | Path | None = None,
     allow_legacy: bool | None = None,
+    covariates: list[str] | tuple[str, ...] | None = None,
 ) -> DifferentialArtifacts:
     """执行 M06 两组比较或三时间点整体检验，并保存人员匹配清单。"""
     settings = (
@@ -149,6 +150,7 @@ def run_differential_pipeline(
         "groups": groups,
         "min_subjects": min_subjects,
         "allow_legacy": allow_legacy,
+        "covariates": tuple(covariates) if covariates is not None else None,
     }.items():
         if value is not None:
             settings[name] = value

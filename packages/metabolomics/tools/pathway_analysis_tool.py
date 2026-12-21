@@ -21,14 +21,16 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from analysis.pathway import (PathwayConfig, RESULT_COLUMNS, audit_backend, mapping_template,
-                              prepare_compounds, validate_summary)
+                              prepare_compounds, run_python_ora_enrichment, validate_summary)
 from storage_paths import resolve_database_path, resolve_path, resolve_output_path, safe_replace
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 OUTPUTS_ROOT = PROJECT_ROOT / "outputs"
 DEFAULT_LIBRARY_ROOT = resolve_database_path("pathway/metaboanalyst")
+DEFAULT_KEGG_REST_ROOT = resolve_database_path("pathway/kegg_rest")
 SUMMARY_TABLES = ("feature_evidence", "metabolite_feature_map", "metabolite_changes")
 LIBRARY_BASE = "https://www.metaboanalyst.ca/resources/libs/"
+KEGG_REST_BASE = "https://rest.kegg.jp/"
 
 
 @dataclass(frozen=True)
@@ -106,6 +108,85 @@ def download_library_snapshot(organism: str, output_dir: str | Path) -> Path:
     return destination
 
 
+def download_kegg_pathway_snapshot(organism: str, output_dir: str | Path, *, allow_database_dir: bool = False) -> Path:
+    """Freeze KEGG REST organism pathway-to-compound links as a hashed CSV snapshot."""
+    if not re.fullmatch(r"[a-z][a-z0-9]{1,9}", organism):
+        raise ValueError("Invalid organism code.")
+    if allow_database_dir:
+        destination = Path(output_dir).expanduser().resolve()
+    else:
+        destination = resolve_output_path(output_dir)
+    list_resp = requests.get(f"{KEGG_REST_BASE}list/pathway/{organism}", timeout=(15, 60))
+    list_resp.raise_for_status()
+    pathway_names: dict[str, str] = {}
+    for line in list_resp.text.splitlines():
+        if "\t" not in line:
+            continue
+        pid, pname = line.split("\t", 1)
+        clean_pid = pid.strip().removeprefix("path:")
+        clean_name = re.sub(r"\s*-\s*[^-]+$", "", pname.strip()) if " - " in pname else pname.strip()
+        if clean_pid:
+            pathway_names[clean_pid] = clean_name
+    cpd_resp = requests.get(f"{KEGG_REST_BASE}link/pathway/cpd", timeout=(15, 60))
+    cpd_resp.raise_for_status()
+    rows: list[dict[str, str]] = []
+    seen_pairs: set[tuple[str, str]] = set()
+    org_map_suffixes = {pid.removeprefix(organism): pid for pid in pathway_names if pid.startswith(organism)}
+    for line in cpd_resp.text.splitlines():
+        if "\t" not in line:
+            continue
+        cpd_raw, map_raw = line.split("\t", 1)
+        cid = cpd_raw.strip().removeprefix("cpd:")
+        map_id = map_raw.strip().removeprefix("path:")
+        if not re.fullmatch(r"C\d{5}", cid):
+            continue
+        suffix = map_id.removeprefix("map")
+        org_pid = org_map_suffixes.get(suffix)
+        if not org_pid or (org_pid, cid) in seen_pairs:
+            continue
+        seen_pairs.add((org_pid, cid))
+        rows.append({"pathway_id": org_pid, "pathway_name": pathway_names[org_pid], "kegg_id": cid})
+    if not rows:
+        raise ValueError(f"No compound-pathway links found for organism={organism}.")
+    destination.mkdir(parents=True, exist_ok=True)
+    csv_path = destination / "pathway_membership.csv"
+    pd.DataFrame(rows).sort_values(["pathway_id", "kegg_id"]).to_csv(csv_path, index=False, encoding="utf-8-sig")
+    manifest = {
+        "provider": "KEGG REST",
+        "organism": organism,
+        "library_version": "current",
+        "retrieved_at": datetime.now(timezone.utc).isoformat(),
+        "pathway_count": len({r["pathway_id"] for r in rows}),
+        "compound_count": len({r["kegg_id"] for r in rows}),
+        "link_count": len(rows),
+        "files": {
+            "pathway_membership.csv": {
+                **{**_fingerprint(csv_path), "path": "pathway_membership.csv"},
+                "list_url": f"{KEGG_REST_BASE}list/pathway/{organism}",
+                "link_url": f"{KEGG_REST_BASE}link/pathway/cpd",
+            }
+        },
+    }
+    (destination / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    return destination
+
+
+def _stage_python_ora_library(directory: Path, raw_dir: Path, organism: str) -> tuple[pd.DataFrame, dict[str, Any]]:
+    if not (directory / "manifest.json").is_file():
+        raise FileNotFoundError(
+            f"KEGG REST pathway snapshot not found: {directory}. Run prepare_pathway_library or pass --library-dir."
+        )
+    manifest = _json(directory / "manifest.json")
+    if manifest.get("organism") != organism or manifest.get("library_version") != "current":
+        raise ValueError("KEGG REST snapshot does not match the organism/current library request.")
+    csv_path = directory / "pathway_membership.csv"
+    if _fingerprint(csv_path)["sha256"] != manifest["files"]["pathway_membership.csv"]["sha256"]:
+        raise ValueError("KEGG REST snapshot hash mismatch: pathway_membership.csv")
+    shutil.copyfile(csv_path, raw_dir / "library_membership.csv")
+    shutil.copyfile(directory / "manifest.json", raw_dir / "library_manifest.json")
+    return _csv(csv_path), manifest
+
+
 def _stage_library(directory: Path, raw_dir: Path, organism: str) -> dict[str, Any]:
     if not (directory / "manifest.json").is_file():
         raise FileNotFoundError(f"Local library snapshot not found: {directory}. Provide --library-dir with a valid snapshot.")
@@ -169,7 +250,7 @@ query sets and preparation-only runs have explicit non-completed statuses.
 """
     config = config or PathwayConfig()
     if config.backend == "api" and library_dir is not None:
-        raise ValueError("library_dir is only used by backend=local.")
+        raise ValueError("library_dir is only used by backend=local or backend=python_ora.")
     if not isinstance(organism, str) or not re.fullmatch(r"[a-z][a-z0-9]{1,9}", organism):
         raise ValueError("Explicit organism code required, e.g. hsa.")
     if not isinstance(prepare_only, bool):
@@ -192,6 +273,7 @@ query sets and preparation-only runs have explicit non-completed statuses.
         "ORA/impact do not establish pathway activation, inhibition or exposure causality.",
         "BH scope is this comparison's complete filtered pathway family, not all comparisons jointly.",
         ("KEGG analysis uses the remote API; its database snapshot is not frozen." if config.backend == "api" else
+         "Pure-Python hypergeometric ORA (backend=python_ora) has no R/MetaboAnalystR topology impact (impact=0.0); exploratory without topology." if config.backend == "python_ora" else
          "KEGG analysis uses a hashed MetaboAnalyst library snapshot; its retrieval date is not a provider release date."),
     ]
     if not config.require_qc_enabled:
@@ -206,12 +288,17 @@ query sets and preparation-only runs have explicit non-completed statuses.
     report: dict[str, Any] = {"schema_version": 1, "pipeline": "pathway_analysis", "success": False,
         "analysis_completed": False, "status": "running", "organism": organism, "comparison": comparison,
         "created_at": datetime.now(timezone.utc).isoformat(), "config": asdict(config), "method": "hyperg",
-        "topology": "rbc", "inputs": fingerprints, "summary": summary, "warnings": warnings,
+        "topology": "none" if config.backend == "python_ora" else "rbc",
+        "inputs": fingerprints, "summary": summary, "warnings": warnings,
         "python_version": sys.version.split()[0], "pandas_version": pd.__version__,
         "source_statistical_unit": "feature", "counting_unit": "unique_approved_kegg_compound_id",
         "fdr_scope": "all_background_supported_pathways_within_this_comparison",
         "source_summary": source_report,
-        "interpretation_scope": "exploratory" if config.allow_tentative_annotations or not config.require_qc_enabled else "standard"}
+        "interpretation_scope": (
+            "exploratory_no_topology" if config.backend == "python_ora"
+            else "exploratory" if config.allow_tentative_annotations or not config.require_qc_enabled
+            else "standard"
+        )}
     report_path = destination / "analysis_report.json"
     artifacts["analysis_report"] = report_path
 
@@ -244,20 +331,69 @@ query sets and preparation-only runs have explicit non-completed statuses.
                    "backend": config.backend,
                    "expected_package_version": config.expected_r_package_version,
                    "background_file": "background_requested.txt", "query_file": "query_requested.txt"}
+        python_ora_library: pd.DataFrame | None = None
         if config.backend == "local":
             snapshot = _path(library_dir) if library_dir is not None else DEFAULT_LIBRARY_ROOT / organism / config.library_version
             report["library_directory"] = str(snapshot)
             report["library_snapshot"] = _stage_library(snapshot, raw_dir, organism)
             request["library_file"] = f"{organism}.qs"
+        elif config.backend == "python_ora":
+            snapshot = _path(library_dir) if library_dir is not None else DEFAULT_KEGG_REST_ROOT / organism / config.library_version
+            report["library_directory"] = str(snapshot)
+            python_ora_library, manifest_info = _stage_python_ora_library(snapshot, raw_dir, organism)
+            report["library_snapshot"] = manifest_info
         (raw_dir / "request.json").write_text(json.dumps(request, indent=2), encoding="utf-8")
-        report["r_script"] = _fingerprint(PROJECT_ROOT / "scripts/metaboanalyst_pathway.R")
+        report["r_script"] = _fingerprint(PROJECT_ROOT / "scripts/metaboanalyst_pathway.R") if config.backend != "python_ora" else None
         if prepare_only:
             return finish("prepared", True)
         if compounds.empty or summary["requested_query_compounds"] < 3:
             save_table("pathway_results", pd.DataFrame(columns=RESULT_COLUMNS))
             status = "no_eligible_compounds" if compounds.empty else ("no_query_compounds" if summary["requested_query_compounds"] == 0 else "insufficient_query_compounds")
-            warnings.append("R was not invoked; effective library background and pathway results are unavailable.")
+            warnings.append("Enrichment was not invoked; effective library background and pathway results are unavailable.")
             return finish(status, True)
+        if config.backend == "python_ora":
+            assert python_ora_library is not None
+            try:
+                results, members, background, filtered_membership, ora_results = run_python_ora_enrichment(
+                    compounds, python_ora_library, comparison, organism, config
+                )
+            except ValueError as exc:
+                if "Insufficient pathway/query coverage" in str(exc):
+                    warnings.append(str(exc))
+                    return finish("insufficient_library_coverage", True)
+                raise
+            (raw_dir / "background_accepted.txt").write_text(
+                "\n".join(sorted(set(background["kegg_id"]))) + "\n", encoding="utf-8"
+            )
+            filtered_membership.to_csv(raw_dir / "pathway_membership.csv", index=False, encoding="utf-8-sig")
+            ora_results.to_csv(raw_dir / "ora_results.csv", index=False, encoding="utf-8-sig")
+            backend = {
+                "success": True,
+                "backend": "python_ora",
+                "execution_mode": "python_ora",
+                "is_mock": False,
+                "status": "completed",
+                "organism": organism,
+                "library_version": config.library_version,
+                "background_filter_enabled": True,
+                "effective_background_count": len(background),
+                "tested_pathway_count": len(results),
+                "topology": "none",
+            }
+            (raw_dir / "backend_report.json").write_text(json.dumps(backend, ensure_ascii=False, indent=2), encoding="utf-8")
+            report["backend"] = backend
+            report["is_mock"] = False
+            audit["in_backend_background"] = audit.eligible & audit.kegg_id.isin(set(background.kegg_id))
+            audit.loc[audit.eligible & ~audit.in_backend_background, "selection_reason"] = "not_in_effective_backend_background"
+            save_table("compound_selection_audit", audit)
+            save_table("background_compounds", background)
+            save_table("query_compounds", background[background.significant])
+            save_table("pathway_members", members)
+            save_table("pathway_results", results)
+            summary.update(background_size=len(background), query_size=int(background.significant.sum()),
+                           tested_pathways=len(results), significant_pathways=int(results.significant.sum()))
+            report["backend_artifact_hashes"] = [_fingerprint(path) for path in raw_dir.iterdir() if path.is_file()]
+            return finish("completed" if summary["significant_pathways"] else "completed_no_significant_pathways", True, True)
         backend = _run_r(raw_dir, config, rscript_path)
         report["backend"] = backend
         report["is_mock"] = backend.get("is_mock") is True
@@ -322,8 +458,8 @@ def main() -> None:
     parser.add_argument("--output-dir", required=True, help="New directory below outputs/; existing runs are never overwritten")
     parser.add_argument("--config-json")
     parser.add_argument("--rscript-path")
-    parser.add_argument("--backend", choices=["api", "local"], help="Execution mode (default: local); no automatic fallback")
-    parser.add_argument("--library-dir", help="Override local snapshot directory (default: database/pathway/metaboanalyst/<organism>/current)")
+    parser.add_argument("--backend", choices=["api", "local", "python_ora"], help="Execution mode (default: local); no automatic fallback")
+    parser.add_argument("--library-dir", help="Override local snapshot directory (default: database/pathway/metaboanalyst/<organism>/current or kegg_rest/<organism>/current)")
     parser.add_argument("--prepare-only", action="store_true")
     parser.add_argument("--write-mapping-template", action="store_true")
     parser.add_argument("--auto-fill-kegg", action="store_true", help="Fill exact KEGG candidates; use with --write-mapping-template")

@@ -12,6 +12,7 @@ from uuid import uuid4
 import pandas as pd
 
 from analysis.evidence_binding import IDENTITY_COLUMNS
+from analysis.mechanism import KNOWLEDGE_COLUMNS
 from analysis.pathway import MAPPING_COLUMNS, boolean_column
 from storage_paths import get_output_root, portable_path, resolve_output_path, safe_replace
 from tools.sample_metadata_tool import (
@@ -29,13 +30,18 @@ class ReviewConflict(ValueError):
 
 ALLOWED_MAPPING_STATUSES = ["pending", "approved", "unmatched", "ambiguous", "rejected", "excluded"]
 ALLOWED_IDENTITY_STATUSES = ["pending", "approved", "ambiguous", "rejected", "excluded"]
+ALLOWED_KNOWLEDGE_STATUSES = ["needs_review", "pending", "approved", "rejected", "excluded"]
+ALLOWED_STANCES = {"supports", "contradicts", "uncertain"}
+ALLOWED_EXPECTED_DIRECTIONS = {"up", "down", "any", "not_applicable"}
 RESOLVED_ROW_STATUSES = {"approved", "excluded", "rejected"}
 KEGG_COMPOUND_RE = r"C\d{5}"
+KNOWLEDGE_ID_RE = r"K[A-Za-z0-9_-]+"
 
 LABELS = {
     "metadata": "样本分组审核",
     "pathway": "通路映射审核",
     "identity": "身份映射审核",
+    "knowledge": "机制知识审核",
 }
 EDITABLE = {
     "metadata": ASSIGNABLE,
@@ -48,6 +54,14 @@ EDITABLE = {
         "evidence",
         "role",
         "knowledge_entity_id",
+    },
+    "knowledge": {
+        "expected_direction",
+        "stance",
+        "process_label",
+        "relation_label",
+        "source_group_id",
+        "review_status",
     },
 }
 
@@ -76,6 +90,8 @@ def review_kind(path: Path) -> str | None:
             return "metadata"
     if set(MAPPING_COLUMNS).issubset(columns):
         return "pathway"
+    if set(KNOWLEDGE_COLUMNS).issubset(columns):
+        return "knowledge"
     if set(IDENTITY_COLUMNS).issubset(columns):
         return "identity"
     return None
@@ -115,6 +131,27 @@ def _valid_candidate_indices(kind: str, table: pd.DataFrame) -> list[int]:
             & table["annotation_basis"].astype(str).str.strip().ne("")
         )
         return [int(idx) for idx in table.index[unresolved & filled]]
+    if kind == "knowledge":
+        required = {
+            "knowledge_id", "process_id", "process_label", "entity_id",
+            "identity_id", "source_id", "evidence_text", "stance",
+            "expected_direction", "review_status",
+        }
+        if not required.issubset(table):
+            return []
+        unresolved = ~table["review_status"].astype(str).str.strip().isin(RESOLVED_ROW_STATUSES)
+        valid_id = table["knowledge_id"].astype(str).str.strip().str.fullmatch(KNOWLEDGE_ID_RE)
+        valid_stance = table["stance"].astype(str).str.strip().isin(ALLOWED_STANCES)
+        valid_dir = table["expected_direction"].astype(str).str.strip().isin(ALLOWED_EXPECTED_DIRECTIONS)
+        filled = (
+            table["process_id"].astype(str).str.strip().ne("")
+            & table["process_label"].astype(str).str.strip().ne("")
+            & table["entity_id"].astype(str).str.strip().ne("")
+            & table["identity_id"].astype(str).str.strip().ne("")
+            & table["source_id"].astype(str).str.strip().ne("")
+            & table["evidence_text"].astype(str).str.strip().ne("")
+        )
+        return [int(idx) for idx in table.index[unresolved & valid_id & valid_stance & valid_dir & filled]]
     return []
 
 
@@ -296,7 +333,7 @@ def save_draft(path: Path, expected: str, edits: list[dict[str, Any]]) -> dict[s
             if column not in table or column not in EDITABLE[kind]:
                 raise ValueError(f"来源字段不能修改：{column}")
             table.at[row, column] = value
-        if kind in {"pathway", "identity"}:
+        if kind in {"pathway", "identity", "knowledge"}:
             status_col = "mapping_status" if kind == "pathway" else "review_status"
             if table.at[row, status_col] == "approved":
                 table.at[row, status_col] = "pending"
@@ -377,16 +414,17 @@ def approve(
         table.at[row, status_col] = "approved"
         table.at[row, "reviewer"] = reviewer_text
         table.at[row, "reviewed_at"] = now_iso
-        if not table.at[row, "evidence"].strip():
+        if "evidence" in table.columns and not table.at[row, "evidence"].strip():
             table.at[row, "evidence"] = evidence_text
     for row in sorted(exclude_set):
         table.at[row, status_col] = "excluded"
         table.at[row, "reviewer"] = reviewer_text
         table.at[row, "reviewed_at"] = now_iso
-        if not table.at[row, "evidence"].strip():
+        if "evidence" in table.columns and not table.at[row, "evidence"].strip():
             table.at[row, "evidence"] = f"{evidence_text}（未入选或未匹配行标记排除）"
     approved = table[status_col].eq("approved")
-    for column in ("reviewer", "reviewed_at", "evidence"):
+    required_audit_cols = ("reviewer", "reviewed_at", "evidence") if "evidence" in table.columns else ("reviewer", "reviewed_at")
+    for column in required_audit_cols:
         if table.loc[approved, column].str.strip().eq("").any():
             raise ValueError(f"批准行缺少 {column}。")
     if kind == "pathway":
@@ -397,6 +435,22 @@ def approve(
         if not table.loc[approved, "kegg_id"].str.fullmatch(KEGG_COMPOUND_RE).all():
             raise ValueError("批准的通路映射必须填写规范 KEGG ID：C 后跟五位数字。")
         boolean_column(table.compound_representative, "compound_representative")
+    elif kind == "knowledge":
+        if table.knowledge_id.duplicated().any() or not table.knowledge_id.str.fullmatch(KNOWLEDGE_ID_RE).all():
+            raise ValueError("knowledge_id 必须以 K 开头且唯一。")
+        if not table.review_status.isin(ALLOWED_KNOWLEDGE_STATUSES).all():
+            raise ValueError("机制知识审核状态无效。")
+        if not table.loc[approved, "stance"].isin(ALLOWED_STANCES).all():
+            raise ValueError("批准的机制知识 stance 必须为 supports/contradicts/uncertain。")
+        if not table.loc[approved, "expected_direction"].isin(ALLOWED_EXPECTED_DIRECTIONS).all():
+            raise ValueError("批准的机制知识 expected_direction 无效。")
+        if not table.loc[approved, "entity_type"].isin(["feature", "pathway"]).all():
+            raise ValueError("机制知识 entity_type 只支持 feature/pathway。")
+        for column in ("process_id", "process_label", "entity_id", "identity_id", "source_id", "source_group_id", "evidence_text"):
+            if table.loc[approved, column].str.strip().eq("").any():
+                raise ValueError(f"批准机制知识必须填写 {column}。")
+        if table.loc[approved].groupby("source_id").source_group_id.nunique().gt(1).any():
+            raise ValueError("同一来源不能被分配到多个独立来源组。")
     else:
         keys = ["analysis_id", "entity_id"] + (["kind"] if "kind" in table else [])
         if table.duplicated(keys).any():

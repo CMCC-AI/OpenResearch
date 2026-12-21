@@ -49,15 +49,17 @@ def clean_table(table: pd.DataFrame, columns: list[str], label: str, *, allow_bl
     for col in set(columns) - (allow_blank or set()):
         if result[col].eq("").any():
             raise ValueError(f"{label} {col} 不得为空。")
-    if not result.empty and pd.to_datetime(result.reviewed_at, errors="coerce", utc=True).isna().any():
-        raise ValueError(f"{label} reviewed_at 日期无效。")
+    if not result.empty:
+        reviewed_mask = result.reviewed_at.ne("") if "review_status" not in result else result.review_status.eq("approved")
+        if reviewed_mask.any() and pd.to_datetime(result.loc[reviewed_mask, "reviewed_at"], errors="coerce", utc=True).isna().any():
+            raise ValueError(f"{label} reviewed_at 日期无效。")
     return result
 
 
 def validate_inputs(identities: pd.DataFrame, knowledge: pd.DataFrame, spec: MechanismInput,
                     evidence: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     identities = clean_table(identities, IDENTITY_COLUMNS, "身份表", allow_blank={"identity_id", "identity_label"})
-    knowledge = clean_table(knowledge, KNOWLEDGE_COLUMNS, "机制知识表")
+    knowledge = clean_table(knowledge, KNOWLEDGE_COLUMNS, "机制知识表", allow_blank={"reviewer", "reviewed_at"})
     feature_keys = set(zip(evidence.loc[evidence.kind.eq("feature"), "analysis_id"], evidence.loc[evidence.kind.eq("feature"), "entity_id"]))
     if identities.duplicated(["analysis_id", "entity_id"]).any():
         raise ValueError("同一分析/特征只能有一项身份审核；歧义请标记 ambiguous。")
@@ -73,8 +75,15 @@ def validate_inputs(identities: pd.DataFrame, knowledge: pd.DataFrame, spec: Mec
         raise ValueError("身份表 annotation_basis 无效。")
     if not knowledge.knowledge_id.str.fullmatch(r"K[A-Za-z0-9_-]+").all() or knowledge.knowledge_id.duplicated().any():
         raise ValueError("knowledge_id 必须以 K 开头且唯一。")
-    if not knowledge.review_status.eq("approved").all():
-        raise ValueError("机制知识必须由实际审核人标记 approved。")
+    if not knowledge.review_status.isin(["approved", "excluded", "rejected"]).all():
+        raise ValueError("机制知识必须由实际审核人完成审核（不能含 pending/needs_review）。")
+    knowledge = knowledge.loc[knowledge.review_status.eq("approved")].copy().reset_index(drop=True)
+    if not knowledge.empty and (
+        knowledge.reviewer.eq("").any()
+        or knowledge.reviewed_at.eq("").any()
+        or pd.to_datetime(knowledge.reviewed_at, errors="coerce", utc=True).isna().any()
+    ):
+        raise ValueError("已批准的机制知识必须填写 reviewer 和有效的 reviewed_at。")
     if not knowledge.entity_type.isin(["feature", "pathway"]).all():
         raise ValueError("机制知识 entity_type 只支持 feature/pathway。")
     if not knowledge.expected_direction.isin(["up", "down", "any", "not_applicable"]).all():

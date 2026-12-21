@@ -1,0 +1,18 @@
+{
+  "provider": "KEGG REST",
+  "organism": "hsa",
+  "library_version": "current",
+  "retrieved_at": "2026-12-21T07:47:59.240700+00:00",
+  "pathway_count": 306,
+  "compound_count": 4743,
+  "link_count": 10695,
+  "files": {
+    "pathway_membership.csv": {
+      "path": "pathway_membership.csv",
+      "sha256": "ab8a435eaba1398bee634a0955df14b6184a97a8e7d57d53219517253d6f4505",
+      "bytes": 447902,
+      "list_url": "https://rest.kegg.jp/list/pathway/hsa",
+      "link_url": "https://rest.kegg.jp/link/pathway/cpd"
+    }
+  }
+}

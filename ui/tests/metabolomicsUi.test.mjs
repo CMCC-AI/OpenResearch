@@ -211,4 +211,9 @@ test("MetabolomicsWorkbench and ReviewPanel support bulk exclude and interactive
   assert.ok(reviewSource.includes("全选全表有效候选"));
   assert.ok(reviewSource.includes("exclude_unmatched"));
   assert.ok(reviewSource.includes('"excluded"'));
+  assert.ok(reviewSource.includes("审核状态筛选"));
+  assert.ok(reviewSource.includes("evidence_text"));
+  const drawerSource = readFileSync(new URL("../src/product/MetabolomicsDrawer.tsx", import.meta.url), "utf8");
+  assert.ok(drawerSource.includes("生成交付包 (ZIP)"));
+  assert.ok(drawerSource.includes("发表级科研图表"));
 });

@@ -136,6 +136,23 @@ def check_environment() -> dict[str, Any]:
         for name in REQUIRED_MSP_FILES
     }
     hsa_pathway_dir = resolve_database_path("pathway/metaboanalyst/hsa/current")
+    kegg_rest_root = resolve_database_path("pathway/kegg_rest")
+    ma_root = resolve_database_path("pathway/metaboanalyst")
+    available_organisms: set[str] = set()
+    for scan_root, marker in ((ma_root, "manifest.json"), (kegg_rest_root, "pathway_membership.csv")):
+        if scan_root.is_dir():
+            for org_dir in scan_root.iterdir():
+                if org_dir.is_dir() and (org_dir / "current" / marker).is_file():
+                    available_organisms.add(org_dir.name)
+    python_ora_ready = (kegg_rest_root / "hsa" / "current" / "pathway_membership.csv").is_file() or bool(available_organisms)
+    llm_key = (os.environ.get("ORX_METABOLOMICS_API_KEY") or os.environ.get("OPENAI_API_KEY") or "").strip()
+    llm_base = (os.environ.get("ORX_METABOLOMICS_BASE_URL") or os.environ.get("OPENAI_BASE_URL") or "").strip()
+    llm_model = (os.environ.get("ORX_METABOLOMICS_MODEL") or os.environ.get("MODEL_NAME") or "").strip()
+    llm_source = (
+        "orx_metabolomics_env" if os.environ.get("ORX_METABOLOMICS_API_KEY")
+        else "openai_env" if os.environ.get("OPENAI_API_KEY")
+        else "unconfigured"
+    )
 
     return {
         "architecture": platform.machine(),
@@ -182,6 +199,13 @@ def check_environment() -> dict[str, Any]:
             "metaboAnalystRVersion": ma_version,
             "metaboAnalystRVersionWarning": ma_warning,
             "hsaLibraryReady": hsa_pathway_dir.is_dir(),
+            "pythonOraReady": python_ora_ready,
+            "availableOrganisms": sorted(available_organisms),
+        },
+        "llm": {
+            "configured": bool(llm_key and llm_base and llm_model),
+            "model": llm_model or None,
+            "source": llm_source,
         },
         "paths": {
             "projectRoot": str(get_project_root()),
@@ -562,7 +586,9 @@ def workspace_status() -> dict[str, Any]:
     pathway_reviews = [r for r in pending_reviews if r["kind"] == "pathway"]
     pathway_reviewed = bool(pathway_reviews) and all(r["alreadyApproved"] for r in pathway_reviews)
     identity_reviews = [r for r in pending_reviews if r["kind"] == "identity"]
-    identity_reviewed = bool(identity_reviews) and all(r["alreadyApproved"] for r in identity_reviews)
+    knowledge_reviews = [r for r in pending_reviews if r["kind"] == "knowledge"]
+    mech_reviews = identity_reviews + knowledge_reviews
+    identity_reviewed = bool(mech_reviews) and all(r["alreadyApproved"] for r in mech_reviews)
 
     msdial_stage = _inspect_msdial_stage(out / "msdial")
     stages = [
@@ -590,9 +616,9 @@ def workspace_status() -> dict[str, Any]:
             "mechanism",
             "7. 环境筛查与机制",
             out / "mechanism" if (out / "mechanism").is_dir() else out / "evidence_chains",
-            requires_review=bool(identity_reviews),
+            requires_review=bool(mech_reviews),
             reviewed=identity_reviewed,
-            ready_hint="候选证据链与身份映射",
+            ready_hint="候选证据链、身份与机制知识审核",
         ),
         _stage_entry("report", "8. 中文科学报告", out / "report"),
     ]
@@ -621,9 +647,9 @@ def workspace_status() -> dict[str, Any]:
             suffix = path.suffix.lower()
             if "raw_results" in parts or head in {"_logs", "_manifests", "curated_mzml"} or _is_noisy(path, rel):
                 tier = 90
-            elif head in {"report", "supplemental"} or suffix in {".md", ".png", ".svg", ".pdf"}:
+            elif head in {"report", "supplemental", "figures", "delivery"} or suffix in {".md", ".png", ".svg", ".pdf", ".zip"}:
                 tier = 0
-            elif head in {"mechanism", "pathway", "pathway_mapping", "environmental_screening", "metabolite_summary"}:
+            elif head in {"mechanism", "mechanism_review", "exposome_integration", "pathway", "pathway_mapping", "environmental_screening", "metabolite_summary"}:
                 tier = 10
             elif head in {"differential", "qc", "metadata"}:
                 tier = 20

@@ -11,6 +11,13 @@ from analysis.pathway import MAPPING_COLUMNS
 
 
 INCHIKEY = re.compile(r"[A-Z]{14}-[A-Z]{10}-[A-Z]")
+INCHIKEY_CONNECTIVITY = re.compile(r"^[A-Z]{14}$")
+SALT_OR_ADDUCT_SUFFIX_RE = re.compile(
+    r"(?:\s+(?:dihydrochloride|hydrochloride|hcl|disodium salt|sodium salt|potassium salt|acetate salt|trifluoroacetate|sulfate salt|hemisulfate)"
+    r"|\s*\[M[+-][^]]*\][+-]?"
+    r"|\s*\((?:pos|neg|positive|negative)\))$",
+    flags=re.IGNORECASE,
+)
 MSDIAL_PREFIX_RE = re.compile(
     r"^(?:low\s*score|no\s*ms2|no\s*ms/ms|without\s*ms2|w/o\s*ms2|ms1\s*match|likely|putative)\s*:\s*",
     flags=re.IGNORECASE,
@@ -69,6 +76,25 @@ def inchikey(value: str) -> str:
     return re.sub(r"^inchikey\s*=\s*", "", value.strip(), flags=re.I).upper()
 
 
+def inchikey_connectivity(value: str) -> str:
+    """Return the 14-char connectivity block of a valid full InChIKey."""
+    key = inchikey(value)
+    if INCHIKEY.fullmatch(key):
+        return key[:14]
+    return ""
+
+
+def strip_salt_or_adduct(name: str) -> str:
+    """Strip common non-structural salt/adduct suffixes without fuzzy matching."""
+    cleaned = unicodedata.normalize("NFC", name).strip()
+    while True:
+        updated = SALT_OR_ADDUCT_SUFFIX_RE.sub("", cleaned).strip()
+        if updated == cleaned:
+            break
+        cleaned = updated
+    return cleaned
+
+
 def validate_reference(table: pd.DataFrame) -> pd.DataFrame:
     if not table.columns.is_unique or not {"kegg_id", "compound_name"}.issubset(table):
         raise ValueError("KEGG reference requires kegg_id and compound_name columns (one alias per row).")
@@ -109,8 +135,10 @@ def fill_kegg_mapping(
             result[column] = ""
     reference = validate_reference(reference)
     reference["_name_key"] = reference.compound_name.map(name_key)
+    reference["_conn_key"] = reference.inchikey.map(inchikey_connectivity)
     names = reference.groupby("_name_key", sort=False).groups
     keys = reference.loc[reference.inchikey.ne("")].groupby("inchikey", sort=False).groups
+    conn_keys = reference.loc[reference._conn_key.ne("")].groupby("_conn_key", sort=False).groups
     ids = reference.groupby("kegg_id", sort=False).groups
     preferred = {str(kid).strip().upper() for kid in (preferred_kegg_ids or set()) if re.fullmatch(r"C\d{5}", str(kid).strip())}
     audits, outcomes = [], []
@@ -141,6 +169,11 @@ def fill_kegg_mapping(
                 if conjugate_key in names:
                     name_hits = reference.loc[names.get(conjugate_key, [])].copy()
                     name_method = "exact_conjugate_name"
+            if name_hits.empty:
+                desalted = name_key(strip_salt_or_adduct(cleaned_name))
+                if desalted and desalted != query_name and desalted in names:
+                    name_hits = reference.loc[names.get(desalted, [])].copy()
+                    name_method = "exact_desalted_name"
             # When an unprefixed MS-DIAL amino acid/metabolite hits either nothing
             # in the target organism library or multiple stereoisomers (e.g. generic
             # C16436 Valine vs pathway L-Valine C00183), test exact L-<name> only
@@ -158,31 +191,57 @@ def fill_kegg_mapping(
                     name_hits = pd.concat([name_hits, l_pref], ignore_index=True) if not name_hits.empty else l_pref.copy()
                     name_method = "exact_l_isomer_preferred"
         key_hits = reference.loc[keys.get(query_key, [])].copy() if full_key else empty.copy()
+        conn_hits = empty.copy()
+        used_connectivity_fallback = False
+        if key_hits.empty and name_hits.empty and full_key:
+            q_conn = query_key[:14]
+            if q_conn in conn_keys:
+                conn_hits = reference.loc[conn_keys.get(q_conn, [])].copy()
+                if preferred and conn_hits.kegg_id.nunique() > 1:
+                    c_pref = conn_hits[conn_hits.kegg_id.isin(preferred)]
+                    if c_pref.kegg_id.nunique() == 1:
+                        conn_hits = c_pref.copy()
+                used_connectivity_fallback = not conn_hits.empty
         name_ids = set(name_hits.kegg_id)
         if preferred and len(name_ids) > 1:
             pref_ids = name_ids.intersection(preferred)
             if len(pref_ids) == 1:
                 name_ids = pref_ids
         key_ids = set(key_hits.kegg_id)
+        conn_ids = set(conn_hits.kegg_id)
         conflict = bool(key_ids and name_ids and not key_ids.intersection(name_ids))
         # A supplied full key must not be silently replaced by a conflicting name.
-        conflict |= bool(full_key and not key_ids and name_hits.inchikey.ne("").any())
-        chosen = key_ids or name_ids
-        method = "exact_inchikey" if key_ids else name_method if name_ids else "none"
-        structure = "exact_full_inchikey" if key_ids else "not_verified" if query_key else "not_supplied"
+        conflict |= bool(full_key and not key_ids and not used_connectivity_fallback and name_hits.inchikey.ne("").any())
+        chosen = key_ids or name_ids or conn_ids
+        method = (
+            "exact_inchikey" if key_ids
+            else name_method if name_ids
+            else "inchikey_connectivity_block" if conn_ids
+            else "none"
+        )
+        structure = (
+            "exact_full_inchikey" if key_ids
+            else "connectivity_block_only_stereo_review_required" if conn_ids
+            else "not_verified" if query_key
+            else "not_supplied"
+        )
         if conflict:
             chosen, method, structure = key_ids | name_ids, "identity_conflict", "conflict"
         status = "conflict" if conflict else "ambiguous" if len(chosen) > 1 else "matched" if chosen else "unmatched"
         outcomes.append(status)
         result.at[index, "mapping_status"] = "ambiguous" if status in {"conflict", "ambiguous"} else "pending" if chosen else "unmatched"
         result.at[index, "kegg_id"] = next(iter(chosen)) if status == "matched" else ""
-        candidate_list = "|".join(sorted(set(name_hits.kegg_id) | chosen))
+        candidate_list = "|".join(sorted(set(name_hits.kegg_id) | set(conn_hits.kegg_id) | chosen))
         for column, value in zip(MATCH_COLUMNS, [method, status, candidate_list, structure, source]):
             result.at[index, column] = value
         note = (f"Automatic candidate lookup: {method}; {status}; IDs={','.join(sorted(chosen)) or 'none'}; "
                 f"structure_check={structure}; {source}. Human review required.")
         result.at[index, "evidence"] = "; ".join(filter(None, [row.evidence.strip(), note]))
-        hits = pd.concat([name_hits.assign(hit_basis=name_method), key_hits.assign(hit_basis="exact_inchikey")])
+        hits = pd.concat([
+            name_hits.assign(hit_basis=name_method),
+            key_hits.assign(hit_basis="exact_inchikey"),
+            conn_hits.assign(hit_basis="inchikey_connectivity_block"),
+        ])
         if hits.empty:
             audits.append([row.candidate_id, "", "", "", "none", method, status, False, structure, source])
         else:

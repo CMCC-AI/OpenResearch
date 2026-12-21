@@ -193,7 +193,8 @@ def _load_pathway(sources: ReportSources, entry: ReportAnalysis, comparison: str
     if not required.issubset(verified):
         raise ValueError("通路后台核心文件缺少哈希。")
     backend = sources.json(raw / "backend_report.json")
-    if (backend.get("success") is not True or backend.get("backend") != "MetaboAnalystR"
+    expected_backend_name = "python_ora" if config.backend == "python_ora" else "MetaboAnalystR"
+    if (backend.get("success") is not True or backend.get("backend") != expected_backend_name
             or backend.get("is_mock") is True or backend.get("execution_mode") != config.backend):
         raise ValueError("通路后台模式无效或为 mock。")
     accepted = set((raw / "background_accepted.txt").read_text("utf-8").splitlines())
@@ -286,7 +287,7 @@ def build_analysis_bundle(sources: ReportSources, manifest: ReportInput, allow_l
         columns = [col for col in table if col in {"feature_id", "Metabolite name", "log2fc", "fold_change", "p_value", "fdr_bh", "significant",
                    "test_status", "ci_lower_log2fc", "ci_upper_log2fc", "n_pairs", "n_subjects", "annotation_basis", "quality_flags",
                    "partial_eta_squared", "f_statistic", "p_gg", "qc_filter_status", "review_reason", "imputed_fraction_selected_visits"}
-                   or col in {"hedges_g", "cohen_dz", "standard_error", "paired_t", "paired_df", "welch_t", "welch_df",
+                   or col in {"hedges_g", "cohen_dz", "standard_error", "paired_t", "paired_df", "welch_t", "welch_df", "ols_t", "ols_df",
                               "df_time", "df_error", "epsilon_gg", "df_time_gg", "df_error_gg", "p_uncorrected",
                               "n_reference", "n_target", "n_subjects_missing_feature", "n_pairs_before_imputation",
                               "negative_area_count", "gap_filled_fraction", "abnormal_gap_fill_count", "qc_rsd_percent"}

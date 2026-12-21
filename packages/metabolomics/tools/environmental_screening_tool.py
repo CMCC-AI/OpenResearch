@@ -27,6 +27,18 @@ DEFAULT_MSP_LIBRARIES: dict[str, Path] = {
     "pos": Path("database/msdial_lib/MSMS-Pos-GNPS.msp"),
     "neg": Path("database/msdial_lib/MSMS-Neg-GNPS.msp"),
 }
+DEFAULT_SUSPECT_CATALOG = Path("database/curated_exposome_suspects.csv")
+SUSPECT_COLUMNS = [
+    "compound_name",
+    "inchikey_14",
+    "formula",
+    "exact_mass",
+    "source_domain",
+    "environmental_category",
+    "cas_rn",
+    "comptox_dtxsid",
+    "norman_class",
+]
 
 LIBRARY_COLUMNS = [
     "library_name",
@@ -521,6 +533,96 @@ def _summarize_library_records(records: list[dict[str, object]]) -> dict[str, ob
     }
 
 
+def load_suspect_catalog(path: str | Path | None = None) -> pd.DataFrame:
+    """Load the curated exposome suspect reference table (InChIKey-14 + name + exact mass/formula)."""
+    if path is not None:
+        target = resolve_path(path)
+    else:
+        target = resolve_database_path(DEFAULT_SUSPECT_CATALOG.relative_to("database"))
+    if not target.is_file():
+        return pd.DataFrame(columns=SUSPECT_COLUMNS)
+    df = pd.read_csv(target, dtype=str, keep_default_na=False, encoding="utf-8-sig")
+    for col in SUSPECT_COLUMNS:
+        if col not in df.columns:
+            df[col] = ""
+    df["__name_norm"] = df["compound_name"].map(normalize_compound_name)
+    df["__ik14"] = df["inchikey_14"].astype(str).str.strip().str.upper().str[:14]
+    df["__formula"] = df["formula"].astype(str).str.strip()
+    df["__exact_mass"] = pd.to_numeric(df["exact_mass"], errors="coerce")
+    return df
+
+
+def _match_suspect_row(
+    row: dict[str, object],
+    suspect_by_ik14: dict[str, dict[str, object]],
+    suspect_by_name: dict[str, dict[str, object]],
+    suspect_by_formula: dict[str, list[dict[str, object]]],
+    mass_tolerance_ppm: float = 10.0,
+) -> tuple[dict[str, object] | None, str]:
+    ik = str(row.get("__normalized_inchikey", "") or "")
+    ik14 = ik[:14] if len(ik) >= 14 else ""
+    if ik14 and ik14 in suspect_by_ik14:
+        return suspect_by_ik14[ik14], "inchikey_14"
+    name_norm = str(row.get("__normalized_name", "") or "")
+    if name_norm and name_norm in suspect_by_name:
+        return suspect_by_name[name_norm], "normalized_name"
+    formula = _clean_text(row.get("Formula", ""))
+    if formula and formula in suspect_by_formula:
+        mz_raw = row.get("Average Mz") or row.get("Precursor m/z") or row.get("m/z")
+        mz = pd.to_numeric(mz_raw, errors="coerce")
+        if pd.notna(mz) and mz > 0:
+            for cand in suspect_by_formula[formula]:
+                em = cand.get("__exact_mass")
+                if pd.notna(em) and em > 0:
+                    ppm = abs(float(mz) - float(em)) / float(em) * 1e6
+                    if ppm <= mass_tolerance_ppm:
+                        return cand, "formula_exact_mass"
+    return None, ""
+
+
+def _assign_schymanski_level(
+    *,
+    has_name: bool,
+    has_formula: bool,
+    has_msms: bool,
+    library_match_type: str,
+    suspect_match: bool,
+    is_candidate: bool,
+    has_mz: bool,
+) -> str:
+    """Assign Schymanski et al. (2014) confidence level (never Level 1 without reference standard)."""
+    if has_msms and library_match_type in {"inchikey", "smiles"}:
+        return "Level 2a"
+    if has_msms and (library_match_type == "name" or suspect_match):
+        return "Level 2b"
+    if is_candidate or suspect_match or has_name:
+        return "Level 3"
+    if has_formula:
+        return "Level 4"
+    if has_mz:
+        return "Level 5"
+    return "unclassified"
+
+
+def _assign_source_domain(
+    *,
+    suspect_hit: dict[str, object] | None,
+    categories: list[str],
+    has_name: bool,
+) -> str:
+    if suspect_hit is not None:
+        dom = _clean_text(suspect_hit.get("source_domain", ""))
+        if dom:
+            return dom
+    if categories:
+        if any(c == "pharmaceutical_or_personal_care_product" for c in categories):
+            return "pharmaceutical_ppcp"
+        return "environmental_pollutant"
+    if has_name:
+        return "endogenous_metabolite"
+    return "unknown"
+
+
 def _assign_confidence(
     is_candidate: bool,
     has_keyword_evidence: bool,
@@ -541,8 +643,11 @@ def screen_annotation_table(
     library_table: pd.DataFrame,
     ion_mode: str | None = None,
     include_structural_alerts: bool = True,
+    *,
+    suspect_catalog: pd.DataFrame | None = None,
+    mass_tolerance_ppm: float = 10.0,
 ) -> pd.DataFrame:
-    """Screen one MS-DIAL annotation table against parsed MSP metadata."""
+    """Screen one MS-DIAL annotation table against parsed MSP metadata and suspect catalog."""
     annotations = annotation_table.copy()
     annotations.columns = [str(column).strip() for column in annotations.columns]
 
@@ -570,6 +675,22 @@ def screen_annotation_table(
         "name": _build_library_index(library, "library_name_normalized"),
     }
 
+    suspects = suspect_catalog if suspect_catalog is not None else load_suspect_catalog()
+    suspect_by_ik14: dict[str, dict[str, object]] = {}
+    suspect_by_name: dict[str, dict[str, object]] = {}
+    suspect_by_formula: dict[str, list[dict[str, object]]] = {}
+    if not suspects.empty:
+        for srec in suspects.to_dict("records"):
+            ik14 = str(srec.get("__ik14", "") or "")
+            if ik14 and ik14 not in suspect_by_ik14:
+                suspect_by_ik14[ik14] = srec
+            nm = str(srec.get("__name_norm", "") or "")
+            if nm and nm not in suspect_by_name:
+                suspect_by_name[nm] = srec
+            fm = str(srec.get("__formula", "") or "")
+            if fm:
+                suspect_by_formula.setdefault(fm, []).append(srec)
+
     screening_rows: list[dict[str, object]] = []
     for row in annotations.to_dict("records"):
         library_match_type = ""
@@ -592,14 +713,50 @@ def screen_annotation_table(
         categories, evidence, has_keyword_evidence, structural_alerts = _classify_environmental_candidate(
             row, library_summary, include_structural_alerts
         )
-        is_candidate = bool(categories)
+        suspect_hit, suspect_basis = _match_suspect_row(
+            row, suspect_by_ik14, suspect_by_name, suspect_by_formula, mass_tolerance_ppm
+        )
+        if suspect_hit is not None:
+            s_cat = _clean_text(suspect_hit.get("environmental_category", ""))
+            if s_cat and s_cat not in categories:
+                categories.append(s_cat)
+            evidence.append(
+                f"suspect catalog ({suspect_basis}): {_clean_text(suspect_hit.get('compound_name', ''))}"
+            )
+            has_keyword_evidence = True
+
+        source_domain = _assign_source_domain(
+            suspect_hit=suspect_hit,
+            categories=categories,
+            has_name=bool(_clean_text(row.get("clean_metabolite_name", ""))),
+        )
+        is_candidate = bool(categories) or source_domain in {"environmental_pollutant", "pharmaceutical_ppcp"}
         msms_evidence = _has_msms_evidence(row)
+        has_name = bool(_clean_text(row.get("clean_metabolite_name", "")))
+        has_formula = bool(_clean_text(row.get("Formula", "")) or _clean_text(library_summary.get("library_formulas", "")))
+        mz_raw = row.get("Average Mz") or row.get("Precursor m/z") or row.get("m/z")
+        has_mz = pd.notna(pd.to_numeric(mz_raw, errors="coerce"))
+        schymanski = _assign_schymanski_level(
+            has_name=has_name,
+            has_formula=has_formula,
+            has_msms=msms_evidence,
+            library_match_type=library_match_type,
+            suspect_match=suspect_hit is not None,
+            is_candidate=is_candidate,
+            has_mz=has_mz,
+        )
         if structural_alerts:
             evidence.append(f"structural alert(s): {', '.join(structural_alerts)}")
         screening_rows.append(
             {
                 "library_match_type": library_match_type,
                 **library_summary,
+                "suspect_list_match": suspect_hit is not None,
+                "suspect_match_basis": suspect_basis,
+                "source_domain": source_domain,
+                "schymanski_level": schymanski,
+                "cas_rn": _clean_text(suspect_hit.get("cas_rn", "")) if suspect_hit else "",
+                "comptox_dtxsid": _clean_text(suspect_hit.get("comptox_dtxsid", "")) if suspect_hit else "",
                 "is_environmental_candidate": is_candidate,
                 "environmental_category": combine_unique_values(categories),
                 "structural_alerts": combine_unique_values(structural_alerts),
@@ -692,6 +849,30 @@ def _summarize_source_classification(screened: pd.DataFrame) -> pd.DataFrame:
                 "msms_confirmed_compounds": int(c_dedup["_msms_ok"].sum()),
             }
         )
+    if "source_domain" in screened.columns:
+        for domain, grp in named.groupby("source_domain", sort=True):
+            d_grp = dedup[dedup["source_domain"] == domain]
+            rows.append(
+                {
+                    "category": f"domain:{domain}",
+                    "label": f"来源域: {domain}",
+                    "feature_count": int(len(grp)),
+                    "dedup_compound_count": int(len(d_grp)),
+                    "msms_confirmed_compounds": int(d_grp["_msms_ok"].sum()) if not d_grp.empty else 0,
+                }
+            )
+    if "schymanski_level" in screened.columns:
+        for level, grp in named.groupby("schymanski_level", sort=True):
+            d_grp = dedup[dedup["schymanski_level"] == level]
+            rows.append(
+                {
+                    "category": f"schymanski:{level}",
+                    "label": f"Schymanski {level}",
+                    "feature_count": int(len(grp)),
+                    "dedup_compound_count": int(len(d_grp)),
+                    "msms_confirmed_compounds": int(d_grp["_msms_ok"].sum()) if not d_grp.empty else 0,
+                }
+            )
     return pd.DataFrame(rows)
 
 
@@ -853,18 +1034,31 @@ def run_environmental_screening(
     area_matrix: str | Path | None = None,
     sample_metadata: str | Path | None = None,
     group_order: Sequence[str] | None = None,
+    *,
+    suspect_list_csv: str | Path | None = None,
+    allow_without_msp: bool = False,
+    mass_tolerance_ppm: float = 10.0,
 ) -> EnvironmentalScreeningResult:
     """Run screening and write both full, candidate-only, source-summary, and optional time-trend CSV outputs."""
     annotations = read_annotation_table(annotation_table)
-    library_paths, selected_ion_mode = _select_libraries(annotations, ion_mode, msp_libraries)
-    libraries = [read_msp_library(path) for path in library_paths]
+    if allow_without_msp and not msp_libraries:
+        selected_ion_mode = _normalize_ion_mode(ion_mode) or infer_ion_mode(annotations)
+        libraries = []
+        if selected_ion_mode and resolve_database_path(DEFAULT_MSP_LIBRARIES[selected_ion_mode].relative_to("database")).is_file():
+            libraries = [read_msp_library(DEFAULT_MSP_LIBRARIES[selected_ion_mode])]
+    else:
+        library_paths, selected_ion_mode = _select_libraries(annotations, ion_mode, msp_libraries)
+        libraries = [read_msp_library(path) for path in library_paths]
     library_table = pd.concat(libraries, ignore_index=True) if libraries else pd.DataFrame(columns=LIBRARY_COLUMNS)
+    suspect_catalog = load_suspect_catalog(suspect_list_csv)
 
     screened = screen_annotation_table(
         annotations,
         library_table,
         ion_mode=selected_ion_mode,
         include_structural_alerts=include_structural_alerts,
+        suspect_catalog=suspect_catalog,
+        mass_tolerance_ppm=mass_tolerance_ppm,
     )
     candidates = screened[screened["is_environmental_candidate"]].copy()
 

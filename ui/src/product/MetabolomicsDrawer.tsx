@@ -28,6 +28,7 @@ import {
 import type { LocalServiceManifest } from "../api";
 import {
   metabolomicsArtifactFileUrl,
+  runMetabolomicsTool,
   type MetabolomicsArtifactItem,
   type MetabolomicsArtifactPreview,
   type MetabolomicsEnvironment,
@@ -61,16 +62,20 @@ const ARTIFACT_CATEGORY_LABELS: { id: ArtifactCategory; label: string }[] = [
 const ARTIFACT_GROUP_META: Record<string, { label: string; order: number; defaultOpen?: boolean }> = {
   report: { label: "报告与总结", order: 1, defaultOpen: true },
   supplemental: { label: "补充分析", order: 2, defaultOpen: true },
-  pathway: { label: "通路富集", order: 3 },
-  pathway_mapping: { label: "KEGG 通路映射", order: 4 },
-  differential: { label: "差异分析", order: 5 },
-  qc: { label: "质控 QC", order: 6 },
-  metabolite_summary: { label: "代谢物汇总", order: 7 },
-  environmental_screening: { label: "环境筛查", order: 8 },
-  mechanism: { label: "机制分析", order: 9 },
-  metadata: { label: "样本分组", order: 10 },
-  msdial: { label: "MS-DIAL 注释", order: 11 },
-  msconvert: { label: "格式转码", order: 12 },
+  figures: { label: "发表级科研图表", order: 3, defaultOpen: true },
+  delivery: { label: "科研交付打包", order: 4, defaultOpen: true },
+  pathway: { label: "通路富集", order: 5 },
+  pathway_mapping: { label: "KEGG 通路映射", order: 6 },
+  differential: { label: "差异分析", order: 7 },
+  qc: { label: "质控 QC", order: 8 },
+  metabolite_summary: { label: "代谢物汇总", order: 9 },
+  environmental_screening: { label: "环境筛查", order: 10 },
+  exposome_integration: { label: "暴露-代谢关联与 AOP", order: 11 },
+  mechanism_review: { label: "机制知识审核", order: 12 },
+  mechanism: { label: "机制分析", order: 13 },
+  metadata: { label: "样本分组", order: 14 },
+  msdial: { label: "MS-DIAL 注释", order: 15 },
+  msconvert: { label: "格式转码", order: 16 },
 };
 
 function classifyArtifact(item: MetabolomicsArtifactItem): Exclude<ArtifactCategory, "all"> {
@@ -263,6 +268,8 @@ export function MetabolomicsDrawer({
   const [artifactQuery, setArtifactQuery] = useState("");
   const [artifactCategory, setArtifactCategory] = useState<ArtifactCategory>("all");
   const [groupOpenOverrides, setGroupOpenOverrides] = useState<Record<string, boolean>>({});
+  const [bundleBusy, setBundleBusy] = useState(false);
+  const [bundleNotice, setBundleNotice] = useState<{ kind: "ok" | "err"; text: string; path?: string } | null>(null);
   const runningJobsCount = jobs.filter((j) => j.status === "running" || j.status === "queued").length;
   const drawerTabs: { id: MetabolomicsDrawerTab; label: string; count?: number; warn?: boolean }[] = [
     { id: "data", label: "数据与工具", count: runningJobsCount || workspace?.mounts.length || undefined },
@@ -817,29 +824,83 @@ export function MetabolomicsDrawer({
                         </button>
                       )}
                     </div>
-                    <div className="flex flex-wrap gap-1.5" role="group" aria-label="产物类型筛选">
-                      {ARTIFACT_CATEGORY_LABELS.map((cat) => {
-                        const active = artifactCategory === cat.id;
-                        const count = categoryCounts[cat.id];
-                        if (cat.id !== "all" && count === 0) return null;
-                        return (
-                          <button
-                            key={cat.id}
-                            type="button"
-                            onClick={() => setArtifactCategory(cat.id)}
-                            aria-pressed={active}
-                            className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
-                              active
-                                ? "border-primary bg-primary-subtle font-medium text-text"
-                                : "border-border-variant bg-surface/50 text-subtext hover:border-border-strong hover:text-text"
-                            }`}
-                          >
-                            <span>{cat.label}</span>
-                            <span className="tabular-nums text-muted">{count}</span>
-                          </button>
-                        );
-                      })}
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex flex-wrap gap-1.5" role="group" aria-label="产物类型筛选">
+                        {ARTIFACT_CATEGORY_LABELS.map((cat) => {
+                          const active = artifactCategory === cat.id;
+                          const count = categoryCounts[cat.id];
+                          if (cat.id !== "all" && count === 0) return null;
+                          return (
+                            <button
+                              key={cat.id}
+                              type="button"
+                              onClick={() => setArtifactCategory(cat.id)}
+                              aria-pressed={active}
+                              className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
+                                active
+                                  ? "border-primary bg-primary-subtle font-medium text-text"
+                                  : "border-border-variant bg-surface/50 text-subtext hover:border-border-strong hover:text-text"
+                              }`}
+                            >
+                              <span>{cat.label}</span>
+                              <span className="tabular-nums text-muted">{count}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {selectedProjectId && (
+                        <Button
+                          size="small"
+                          variant="default"
+                          disabled={bundleBusy}
+                          onClick={async () => {
+                            if (!selectedProjectId || bundleBusy) return;
+                            setBundleBusy(true);
+                            setBundleNotice(null);
+                            try {
+                              const res = await runMetabolomicsTool(selectedProjectId, "export_delivery_bundle", {});
+                              const artifacts = res.artifacts as Record<string, unknown> | undefined;
+                              const zipPath = typeof artifacts?.delivery_zip === "string" ? artifacts.delivery_zip : undefined;
+                              setBundleNotice({
+                                kind: "ok",
+                                text: typeof res.message === "string" ? res.message : "科研交付包已生成。",
+                                path: zipPath,
+                              });
+                              onRefresh();
+                            } catch (cause) {
+                              setBundleNotice({
+                                kind: "err",
+                                text: cause instanceof Error ? cause.message : "生成交付包失败",
+                              });
+                            } finally {
+                              setBundleBusy(false);
+                            }
+                          }}
+                        >
+                          {bundleBusy ? "打包中…" : "生成交付包 (ZIP)"}
+                        </Button>
+                      )}
                     </div>
+                    {bundleNotice && (
+                      <div
+                        className={`flex flex-wrap items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs ${
+                          bundleNotice.kind === "ok"
+                            ? "bg-accent-green-subtle text-accent-green"
+                            : "bg-accent-red-subtle text-accent-red"
+                        }`}
+                      >
+                        <span>{bundleNotice.text}</span>
+                        {bundleNotice.kind === "ok" && bundleNotice.path && selectedProjectId && (
+                          <a
+                            href={metabolomicsArtifactFileUrl(selectedProjectId, bundleNotice.path)}
+                            download
+                            className="font-medium underline"
+                          >
+                            下载 ZIP
+                          </a>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {groups.length === 0 ? (

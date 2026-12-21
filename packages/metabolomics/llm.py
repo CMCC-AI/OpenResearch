@@ -50,8 +50,9 @@ def load_model_config() -> ModelConfig:
     ).strip()
     if not api_key or not base_url or not model_name:
         raise ValueError(
-            "未配置代谢组学语义辅助模型（需要 OPENAI_API_KEY / OPENAI_BASE_URL / MODEL_NAME，"
-            "或使用离线模式 / 显式规则参数）。"
+            "未配置代谢组学语义辅助模型：请先在 MobileSci 客户端登录以自动注入平台模型网关，"
+            "或显式设置 ORX_METABOLOMICS_API_KEY / ORX_METABOLOMICS_BASE_URL / ORX_METABOLOMICS_MODEL"
+            "（兼容 OPENAI_API_KEY / OPENAI_BASE_URL / MODEL_NAME），也可使用离线模板/规则参数。"
         )
     return ModelConfig(
         api_key=api_key,

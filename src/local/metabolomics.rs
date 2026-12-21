@@ -158,10 +158,49 @@ pub fn resolve_python_executable(package_dir: &Path) -> String {
     "python3".to_string()
 }
 
+fn resolve_gateway_llm_env_if_unset(
+    existing_overrides: &[(&str, String)],
+    env_lookup: impl Fn(&str) -> Option<String>,
+    gateway_config: impl FnOnce() -> Option<(String, String, String)>,
+) -> Vec<(&'static str, String)> {
+    let has_key = |name: &str| {
+        existing_overrides
+            .iter()
+            .any(|(k, v)| *k == name && !v.trim().is_empty())
+            || env_lookup(name).is_some_and(|v| !v.trim().is_empty())
+    };
+    if has_key("ORX_METABOLOMICS_API_KEY") || has_key("OPENAI_API_KEY") {
+        return Vec::new();
+    }
+    let Some((base_url, api_key, model)) = gateway_config() else {
+        return Vec::new();
+    };
+    if base_url.trim().is_empty() || api_key.trim().is_empty() || model.trim().is_empty() {
+        return Vec::new();
+    }
+    vec![
+        ("ORX_METABOLOMICS_BASE_URL", base_url),
+        ("ORX_METABOLOMICS_API_KEY", api_key),
+        ("ORX_METABOLOMICS_MODEL", model),
+    ]
+}
+
+fn gateway_llm_env_overrides(existing_overrides: &[(&str, String)]) -> Vec<(&'static str, String)> {
+    resolve_gateway_llm_env_if_unset(
+        existing_overrides,
+        |name| std::env::var(name).ok(),
+        crate::local::platform_gateway::metabolomics_llm_env,
+    )
+}
+
 pub(crate) fn apply_python_runtime_env(cmd: &mut std::process::Command) {
     cmd.env("PYTHONUTF8", "1");
     cmd.env("PYTHONIOENCODING", "utf-8");
-    for (k, v) in crate::local::discovery::resolved_env_overrides() {
+    let overrides = crate::local::discovery::resolved_env_overrides();
+    for (k, v) in &overrides {
+        cmd.env(k, v);
+    }
+    for (k, v) in gateway_llm_env_overrides(&overrides) {
         cmd.env(k, v);
     }
 }
@@ -184,7 +223,19 @@ pub(crate) fn record_recent_run(project: &LocalProject, tool_name: &str, result:
 }
 
 pub fn is_long_running_tool(tool: &str) -> bool {
-    matches!(tool, "convert_raw_data" | "run_msdial_annotation")
+    matches!(
+        tool,
+        "convert_raw_data"
+            | "run_msdial_annotation"
+            | "run_metabolomics_qc"
+            | "run_metabolomics_differential_analysis"
+            | "run_metabolomics_pathway_analysis"
+            | "retrieve_mechanism_knowledge"
+            | "extract_mechanism_relations"
+            | "analyze_exposome_integration"
+            | "generate_metabolomics_figures"
+            | "export_delivery_bundle"
+    )
 }
 
 pub fn project_has_metabolomics_workspace(project: &LocalProject) -> bool {
@@ -382,12 +433,14 @@ pub(crate) fn build_engine_command(
             docker.arg("-v").arg(format!("{}:{target}:ro", mount.path));
             container_roots.push(target);
         }
+        docker.arg("-e").arg(format!(
+            "METABOLOMICS_INPUT_ROOTS={}",
+            container_roots.join(";")
+        ));
+        for (k, v) in gateway_llm_env_overrides(&[]) {
+            docker.arg("-e").arg(format!("{k}={v}"));
+        }
         docker
-            .arg("-e")
-            .arg(format!(
-                "METABOLOMICS_INPUT_ROOTS={}",
-                container_roots.join(";")
-            ))
             .arg(analysis_container_image())
             .arg("python3")
             .arg("/opt/orx-metabolomics/orx_metabolomics.py");
@@ -614,13 +667,38 @@ fn overlay_active_jobs_onto_stages(
             continue;
         };
         let stage_id = stage_obj.get("id").and_then(Value::as_str).unwrap_or("");
-        let matching_tool = match stage_id {
-            "msconvert" => Some("convert_raw_data"),
-            "msdial" => Some("run_msdial_annotation"),
+        let active_job = match stage_id {
+            "msconvert" => active_jobs
+                .iter()
+                .find(|j| j.tool_name == "convert_raw_data"),
+            "msdial" => active_jobs
+                .iter()
+                .find(|j| j.tool_name == "run_msdial_annotation"),
+            "qc" => active_jobs
+                .iter()
+                .find(|j| j.tool_name == "run_metabolomics_qc"),
+            "differential" => active_jobs
+                .iter()
+                .find(|j| j.tool_name == "run_metabolomics_differential_analysis"),
+            "pathway" => active_jobs
+                .iter()
+                .find(|j| j.tool_name == "run_metabolomics_pathway_analysis"),
+            "mechanism" => active_jobs.iter().find(|j| {
+                matches!(
+                    j.tool_name.as_str(),
+                    "retrieve_mechanism_knowledge"
+                        | "extract_mechanism_relations"
+                        | "analyze_exposome_integration"
+                )
+            }),
+            "report" => active_jobs.iter().find(|j| {
+                matches!(
+                    j.tool_name.as_str(),
+                    "generate_metabolomics_figures" | "export_delivery_bundle"
+                )
+            }),
             _ => None,
         };
-        let active_job =
-            matching_tool.and_then(|tool| active_jobs.iter().find(|j| j.tool_name == tool));
         if let Some(job) = active_job {
             stage_obj.insert("status".into(), json!("running"));
             let existing_detail = stage_obj
@@ -918,5 +996,83 @@ mod tests {
         assert!(after_unmount.mounts.is_empty());
 
         std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn gateway_llm_env_injects_only_when_explicit_keys_are_unset() {
+        let injected = resolve_gateway_llm_env_if_unset(
+            &[],
+            |_| None,
+            || {
+                Some((
+                    "https://gw.example.org/v1".into(),
+                    "gw-tok".into(),
+                    "qwen-plus".into(),
+                ))
+            },
+        );
+        assert_eq!(injected.len(), 3);
+        assert_eq!(
+            injected[0],
+            (
+                "ORX_METABOLOMICS_BASE_URL",
+                "https://gw.example.org/v1".into()
+            )
+        );
+        assert_eq!(injected[1], ("ORX_METABOLOMICS_API_KEY", "gw-tok".into()));
+        assert_eq!(injected[2], ("ORX_METABOLOMICS_MODEL", "qwen-plus".into()));
+
+        let skipped_env = resolve_gateway_llm_env_if_unset(
+            &[],
+            |k| (k == "OPENAI_API_KEY").then(|| "sk-user".into()),
+            || panic!("should not query gateway when explicit env is set"),
+        );
+        assert!(skipped_env.is_empty());
+
+        let skipped_override = resolve_gateway_llm_env_if_unset(
+            &[("ORX_METABOLOMICS_API_KEY", "override-key".into())],
+            |_| None,
+            || panic!("should not query gateway when override is set"),
+        );
+        assert!(skipped_override.is_empty());
+    }
+
+    #[test]
+    fn long_running_tools_and_stage_overlay_cover_downstream_stages() {
+        assert!(is_long_running_tool("run_metabolomics_pathway_analysis"));
+        assert!(is_long_running_tool("analyze_exposome_integration"));
+        assert!(is_long_running_tool("generate_metabolomics_figures"));
+        assert!(is_long_running_tool("export_delivery_bundle"));
+        let mut stages = vec![
+            json!({ "id": "qc", "status": "pending", "detail": null }),
+            json!({ "id": "pathway", "status": "pending", "detail": null }),
+            json!({ "id": "mechanism", "status": "pending", "detail": null }),
+            json!({ "id": "report", "status": "pending", "detail": null }),
+        ];
+        let job = crate::store::local_jobs::LocalJobRecord {
+            id: "j1".into(),
+            project_id: "p1".into(),
+            owner_user_id: None,
+            kind: "metabolomics".into(),
+            tool_name: "analyze_exposome_integration".into(),
+            arguments_json: "{}".into(),
+            status: "running".into(),
+            phase: Some("running".into()),
+            current_item: None,
+            progress_percent: None,
+            message: Some("计算暴露-代谢关联".into()),
+            pid: None,
+            log_path: None,
+            result_json: None,
+            error_text: None,
+            created_at: 1,
+            started_at: Some(1),
+            updated_at: 1,
+            finished_at: None,
+        };
+        overlay_active_jobs_onto_stages(&mut stages, &[job]);
+        assert_eq!(stages[2]["status"], "running");
+        assert_eq!(stages[2]["detail"], "计算暴露-代谢关联");
+        assert_eq!(stages[0]["status"], "pending");
     }
 }

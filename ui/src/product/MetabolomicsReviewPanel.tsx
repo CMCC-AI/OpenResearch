@@ -95,8 +95,12 @@ function CellEditor({
       : column === "mapping_status"
         ? ["pending", "unmatched", "ambiguous", "rejected", "excluded", "approved"]
         : column === "review_status"
-          ? ["pending", "ambiguous", "rejected", "excluded", "approved"]
-          : null;
+          ? ["needs_review", "pending", "ambiguous", "rejected", "excluded", "approved"]
+          : column === "stance"
+            ? ["supports", "contradicts", "uncertain"]
+            : column === "expected_direction"
+              ? ["up", "down", "any", "not_applicable"]
+              : null;
 
   if (choices) {
     return (
@@ -274,9 +278,24 @@ function ReviewTableEditor({
   const [incompleteReason, setIncompleteReason] = useState("");
   const [overwrite, setOverwrite] = useState(false);
   const [excludeUnmatched, setExcludeUnmatched] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "approved" | "excluded">("all");
 
   const dirty = Object.keys(edits).length > 0;
   const validCandidateRows = doc?.validCandidateRows ?? [];
+  const statusColumnIndex = doc
+    ? doc.columns.indexOf(doc.kind === "pathway" ? "mapping_status" : "review_status")
+    : -1;
+  const visibleRows = doc
+    ? doc.rows
+        .map((row, idx) => ({ row, rowIndex: offset + idx }))
+        .filter(({ row }) => {
+          if (doc.kind === "metadata" || statusFilter === "all" || statusColumnIndex < 0) return true;
+          const st = (row[statusColumnIndex] ?? "").trim().toLowerCase();
+          if (statusFilter === "approved") return st === "approved";
+          if (statusFilter === "excluded") return st === "excluded" || st === "rejected";
+          return st !== "approved" && st !== "excluded" && st !== "rejected";
+        })
+    : [];
 
   useEffect(() => {
     setExcludeUnmatched(doc?.kind === "pathway");
@@ -407,24 +426,50 @@ function ReviewTableEditor({
 
           {doc.kind !== "metadata" && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-variant bg-surface/60 px-3 py-2 text-xs">
-              <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-text">
-                <input
-                  type="checkbox"
-                  checked={doc.rows.length > 0 && doc.rows.every((_, idx) => selectedRows.has(offset + idx))}
-                  onChange={(event) => {
-                    setSelectedRows((current) => {
-                      const next = new Set(current);
-                      doc.rows.forEach((_, idx) => {
-                        if (event.target.checked) next.add(offset + idx);
-                        else next.delete(offset + idx);
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1" role="group" aria-label="审核状态筛选">
+                  {(
+                    [
+                      { id: "all", label: "全部" },
+                      { id: "pending", label: "待审核" },
+                      { id: "approved", label: "已批准" },
+                      { id: "excluded", label: "已排除" },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setStatusFilter(tab.id)}
+                      aria-pressed={statusFilter === tab.id}
+                      className={`cursor-pointer rounded-full border px-2 py-0.5 text-xs transition-colors ${
+                        statusFilter === tab.id
+                          ? "border-primary bg-primary-subtle font-medium text-text"
+                          : "border-border-variant bg-background text-subtext hover:text-text"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+                <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-text">
+                  <input
+                    type="checkbox"
+                    checked={doc.rows.length > 0 && doc.rows.every((_, idx) => selectedRows.has(offset + idx))}
+                    onChange={(event) => {
+                      setSelectedRows((current) => {
+                        const next = new Set(current);
+                        doc.rows.forEach((_, idx) => {
+                          if (event.target.checked) next.add(offset + idx);
+                          else next.delete(offset + idx);
+                        });
+                        return next;
                       });
-                      return next;
-                    });
-                    setAcknowledged(false);
-                  }}
-                />
-                <span>全选本页待批准映射行（当前已选 {selectedRows.size} 行）</span>
-              </label>
+                      setAcknowledged(false);
+                    }}
+                  />
+                  <span>全选本页待批准映射行（当前已选 {selectedRows.size} 行）</span>
+                </label>
+              </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 {validCandidateRows.length > 0 && (
                   <Button
@@ -473,9 +518,7 @@ function ReviewTableEditor({
                 </tr>
               </thead>
               <tbody className="divide-y divide-divider-faint">
-                {doc.rows.map((row, idx) => {
-                  const rowIndex = offset + idx;
-                  return (
+                {visibleRows.map(({ row, rowIndex }) => (
                     <tr key={rowIndex} className="hover:bg-surface/40">
                       {doc.kind !== "metadata" && (
                         <td className="px-2.5 py-1.5">
@@ -504,6 +547,10 @@ function ReviewTableEditor({
                               value={edits[rowIndex]?.[column] ?? row[cellIdx]}
                               onChange={(val) => updateCell(rowIndex, column, val)}
                             />
+                          ) : column === "evidence_text" || column === "source_locator" ? (
+                            <span className="block max-w-sm whitespace-normal break-words leading-relaxed text-subtext">
+                              {row[cellIdx]}
+                            </span>
                           ) : (
                             <span className="block max-w-48 truncate text-subtext" title={row[cellIdx]}>
                               {row[cellIdx]}
@@ -512,8 +559,7 @@ function ReviewTableEditor({
                         </td>
                       ))}
                     </tr>
-                  );
-                })}
+                ))}
               </tbody>
             </table>
           </div>

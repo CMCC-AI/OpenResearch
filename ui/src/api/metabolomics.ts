@@ -71,7 +71,7 @@ export interface MetabolomicsStage {
 
 export interface MetabolomicsReviewSummary {
   id: string;
-  kind: "metadata" | "pathway" | "identity";
+  kind: "metadata" | "pathway" | "identity" | "knowledge";
   title: string;
   name: string;
   path: string;

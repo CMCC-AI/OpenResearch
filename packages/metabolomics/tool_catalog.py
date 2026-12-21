@@ -456,6 +456,7 @@ class DifferentialArgs(StrictModel):
     min_subjects: int | None = None
     qc_dir: str | None = None
     allow_legacy: bool | None = None
+    covariates: list[str] | None = None
 
 
 def tool_run_metabolomics_differential_analysis(args: DifferentialArgs) -> dict[str, object]:
@@ -486,6 +487,7 @@ def tool_run_metabolomics_differential_analysis(args: DifferentialArgs) -> dict[
             min_subjects=args.min_subjects,
             qc_dir=resolve_input_path(args.qc_dir) if args.qc_dir is not None else None,
             allow_legacy=args.allow_legacy,
+            covariates=args.covariates,
         )
         return {
             "success": True,
@@ -580,6 +582,7 @@ class PreparePathwayArgs(StrictModel):
     auto_fill: bool = False
     reference_csv: str | None = None
     mapping_csv: str | None = None
+    organism: str = "hsa"
 
 
 def tool_prepare_pathway_mapping(args: PreparePathwayArgs) -> dict[str, object]:
@@ -591,6 +594,7 @@ def tool_prepare_pathway_mapping(args: PreparePathwayArgs) -> dict[str, object]:
                 resolve_output_path(args.output_dir),
                 reference_csv=resolve_input_path(args.reference_csv) if args.reference_csv else None,
                 mapping_csv=resolve_input_path(args.mapping_csv) if args.mapping_csv else None,
+                organism=args.organism,
             )
             return {
                 "success": True,
@@ -630,7 +634,7 @@ class PathwayArgs(StrictModel):
     pathway_fdr: float = 0.05
     require_qc_enabled: bool = True
     library_version: Literal["current", "v2018"] = "current"
-    backend: Literal["api", "local"] = "local"
+    backend: Literal["api", "local", "python_ora"] = "local"
     library_dir: str | None = None
     allow_tentative_annotations: bool = False
 
@@ -680,6 +684,9 @@ class ScreeningArgs(StrictModel):
     area_matrix: str | None = None
     sample_metadata: str | None = None
     group_order: list[str] | None = None
+    suspect_list_csv: str | None = None
+    allow_without_msp: bool = False
+    mass_tolerance_ppm: float = 10.0
 
 
 def tool_screen_environmental_candidates(args: ScreeningArgs) -> dict[str, object]:
@@ -702,6 +709,9 @@ def tool_screen_environmental_candidates(args: ScreeningArgs) -> dict[str, objec
             area_matrix=area_matrix,
             sample_metadata=sample_metadata,
             group_order=args.group_order,
+            suspect_list_csv=resolve_input_path(args.suspect_list_csv) if args.suspect_list_csv else None,
+            allow_without_msp=args.allow_without_msp,
+            mass_tolerance_ppm=args.mass_tolerance_ppm,
         )
         screened_table = Path(result.screened_table)
         candidate_table = Path(result.candidate_table)
@@ -888,6 +898,172 @@ def tool_build_mechanism_evidence_chains(args: ChainArgs) -> dict[str, object]:
         return _failure("build_mechanism_evidence_chains", exc)
 
 
+class PreparePathwayLibraryArgs(StrictModel):
+    organism: str = "hsa"
+    source: Literal["kegg_rest", "metaboanalyst"] = "kegg_rest"
+    output_dir: str | None = None
+
+
+def tool_prepare_pathway_library(args: PreparePathwayLibraryArgs) -> dict[str, object]:
+    name = "prepare_pathway_library"
+    try:
+        from storage_paths import get_database_root
+        from tools.pathway_analysis_tool import download_kegg_pathway_snapshot, download_library_snapshot
+
+        org = args.organism.strip().lower()
+        if args.output_dir:
+            out_dir = resolve_output_path(args.output_dir)
+            allow_db = False
+        else:
+            out_dir = get_database_root() / "pathway" / args.source / org / "current"
+            allow_db = True
+        if args.source == "kegg_rest":
+            saved = download_kegg_pathway_snapshot(org, out_dir, allow_database_dir=allow_db)
+        else:
+            saved = download_library_snapshot(org, out_dir)
+        return {
+            "success": True,
+            "tool_name": name,
+            "status": "completed",
+            "message": f"已下载 {org} ({args.source}) 通路库快照：{saved}",
+            "summary": {"organism": org, "source": args.source},
+            "artifacts": {"library_dir": str(saved)},
+            "warnings": [],
+        }
+    except EXPECTED_TOOL_ERRORS as exc:
+        return _failure(name, exc)
+
+
+class DraftKnowledgeArgs(StrictModel):
+    extraction_dir: str
+    analysis_id: str
+    organism: str
+    sample_type: str
+    output_dir: str = "outputs/mechanism_review"
+    identity_csv: str | None = None
+    pathway_members_csv: str | None = None
+    max_rows: int = 200
+
+
+def tool_draft_mechanism_knowledge(args: DraftKnowledgeArgs) -> dict[str, object]:
+    name = "draft_mechanism_knowledge"
+    try:
+        from tools.knowledge_draft_tool import draft_mechanism_knowledge
+
+        return {
+            **draft_mechanism_knowledge(
+                args.extraction_dir,
+                args.analysis_id,
+                args.organism,
+                args.sample_type,
+                args.output_dir,
+                identity_csv=args.identity_csv,
+                pathway_members_csv=args.pathway_members_csv,
+                max_rows=args.max_rows,
+            ),
+            "tool_name": name,
+        }
+    except EXPECTED_TOOL_ERRORS as exc:
+        return _failure(name, exc)
+
+
+class ExposomeIntegrationArgs(StrictModel):
+    pollutant_candidates: str
+    pollutant_area_matrix: str
+    qc_matrix: str
+    sample_metadata: str
+    output_dir: str = "outputs/exposome_integration"
+    differential_results: str | None = None
+    pathway_members: str | None = None
+    ctd_relations: str | None = None
+    covariates: list[str] | None = None
+    min_pollutant_detection_rate: float = 0.2
+    min_samples: int = 5
+    fdr_threshold: float = 0.05
+    max_metabolites: int = 100
+
+
+def tool_analyze_exposome_integration(args: ExposomeIntegrationArgs) -> dict[str, object]:
+    name = "analyze_exposome_integration"
+    try:
+        from tools.exposome_integration_tool import run_exposome_integration
+
+        return {
+            **run_exposome_integration(
+                args.pollutant_candidates,
+                args.pollutant_area_matrix,
+                args.qc_matrix,
+                args.sample_metadata,
+                args.output_dir,
+                differential_results=args.differential_results,
+                pathway_members=args.pathway_members,
+                ctd_relations=args.ctd_relations,
+                covariates=args.covariates,
+                min_pollutant_detection_rate=args.min_pollutant_detection_rate,
+                min_samples=args.min_samples,
+                fdr_threshold=args.fdr_threshold,
+                max_metabolites=args.max_metabolites,
+            ),
+            "tool_name": name,
+        }
+    except EXPECTED_TOOL_ERRORS as exc:
+        return _failure(name, exc)
+
+
+class GenerateFiguresArgs(StrictModel):
+    output_dir: str = "outputs/figures"
+    dpi: int = 300
+    qc_pca_csv: str | None = None
+    differential_results_csv: str | None = None
+    source_summary_csv: str | None = None
+    pathway_results_csv: str | None = None
+    exposome_corr_csv: str | None = None
+
+
+def tool_generate_metabolomics_figures(args: GenerateFiguresArgs) -> dict[str, object]:
+    name = "generate_metabolomics_figures"
+    try:
+        from tools.figure_export_tool import generate_metabolomics_figures
+
+        return {
+            **generate_metabolomics_figures(
+                args.output_dir,
+                dpi=args.dpi,
+                qc_pca_csv=args.qc_pca_csv,
+                differential_results_csv=args.differential_results_csv,
+                source_summary_csv=args.source_summary_csv,
+                pathway_results_csv=args.pathway_results_csv,
+                exposome_corr_csv=args.exposome_corr_csv,
+            ),
+            "tool_name": name,
+        }
+    except EXPECTED_TOOL_ERRORS as exc:
+        return _failure(name, exc)
+
+
+class DeliveryBundleArgs(StrictModel):
+    output_dir: str = "outputs/delivery"
+    bundle_name: str | None = None
+    include_audit_revisions: bool = True
+
+
+def tool_export_delivery_bundle(args: DeliveryBundleArgs) -> dict[str, object]:
+    name = "export_delivery_bundle"
+    try:
+        from tools.delivery_bundle_tool import export_delivery_bundle
+
+        return {
+            **export_delivery_bundle(
+                args.output_dir,
+                bundle_name=args.bundle_name,
+                include_audit_revisions=args.include_audit_revisions,
+            ),
+            "tool_name": name,
+        }
+    except EXPECTED_TOOL_ERRORS as exc:
+        return _failure(name, exc)
+
+
 @dataclass(frozen=True)
 class ToolSpec:
     name: str
@@ -998,6 +1174,36 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         "汇集差异分析、通路、机制与证据链输出中文科学报告与可追溯附表。",
         ReportArgs,
         tool_generate_scientific_report,
+    ),
+    ToolSpec(
+        "prepare_pathway_library",
+        "下载并冻结多物种 KEGG REST 或 MetaboAnalyst 通路库快照（含 SHA-256 校验清单）。",
+        PreparePathwayLibraryArgs,
+        tool_prepare_pathway_library,
+    ),
+    ToolSpec(
+        "draft_mechanism_knowledge",
+        "将 PubMed/CTD 抽取关系转换为待人工审核的 knowledge.csv 草稿（全部为 needs_review，绝不自动批准）。",
+        DraftKnowledgeArgs,
+        tool_draft_mechanism_knowledge,
+    ),
+    ToolSpec(
+        "analyze_exposome_integration",
+        "计算环境污染物与内源差异代谢物/通路活性的 Spearman（或协变量偏秩）相关，并关联 CTD AOP 候选链。",
+        ExposomeIntegrationArgs,
+        tool_analyze_exposome_integration,
+    ),
+    ToolSpec(
+        "generate_metabolomics_figures",
+        "无头生成发表级 300 DPI PNG 与矢量 SVG 科研图表（PCA、火山图、来源构成、KEGG 气泡图、暴露-代谢热图）。",
+        GenerateFiguresArgs,
+        tool_generate_metabolomics_figures,
+    ),
+    ToolSpec(
+        "export_delivery_bundle",
+        "打包报告、图表、结果表与审核日志为可追溯 ZIP 交付包（内含 MANIFEST.json SHA-256 清单）。",
+        DeliveryBundleArgs,
+        tool_export_delivery_bundle,
     ),
 )
 
