@@ -402,6 +402,36 @@
   top: calc(4rem + 2.5rem);
 }
 
+/* macOS full-size content view: native traffic lights occupy x: 9–68px, y: 9–22px
+   in the 28px top titlebar strip. Clear the floating sidebar card below 2rem (32px)
+   across wide, narrow, collapsed, and admin layouts instead of padding inside it. */
+.mac-titlebar .product-sidebar {
+  margin-top: 2rem;
+}
+
+@media (max-width: 820px) {
+  .mac-titlebar .product-sidebar:not([data-mobile-open="true"]) {
+    margin-bottom: 0.5rem;
+    margin-inline-start: 0.5rem;
+    border-radius: 1rem;
+  }
+
+  .mac-titlebar .product-sidebar[data-mobile-open="true"] {
+    top: 2rem;
+    margin-top: 0;
+  }
+}
+
+/* When a top-level status banner in App.tsx already sits at y=0 (with mac-titlebar:ps-20),
+   the workspace body starts below the traffic lights, so restore normal top margin. */
+.mac-titlebar .app:has(> .offline-banner, > .update-banner, > [role="alert"]) > .workspace-body > .product-sidebar {
+  margin-top: 0.625rem;
+}
+
+.mac-titlebar .product-landing .site-header {
+  top: 2rem;
+}
+
 .code-source-text,
 .openresearch-diff .diff-line {
   @apply font-mono text-sm leading-[1.55] [tab-size:4];

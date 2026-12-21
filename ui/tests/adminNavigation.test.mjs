@@ -185,3 +185,18 @@ test("admin pages skip cookie API queries and render web-portal notices for desk
   assert.ok(adminQueries.length >= 4);
   assert.ok(adminQueries.every((options) => options.enabled === false));
 });
+
+test("macOS titlebar clears floating sidebar card instead of padding inside it", () => {
+  const { ProductSidebar, ProductSidebarResizer } = loadProductNav({ id: "researcher" });
+  const sidebarHtml = renderToStaticMarkup(React.createElement(ProductSidebar));
+  assert.ok(!sidebarHtml.includes("mac-titlebar:pt-10"));
+  assert.ok(sidebarHtml.includes("win-titlebar:pt-10"));
+
+  const resizerHtml = renderToStaticMarkup(React.createElement(ProductSidebarResizer, { width: 280, onPointerDown: () => {} }));
+  assert.ok(resizerHtml.includes("mac-titlebar:top-8"));
+
+  const appCss = readFileSync(new URL("../src/app.css", import.meta.url), "utf8");
+  assert.match(appCss, /\.mac-titlebar \.product-sidebar\s*\{[^}]*margin-top:\s*2rem;/);
+  assert.match(appCss, /\.mac-titlebar \.product-sidebar\[data-mobile-open="true"\]\s*\{[^}]*top:\s*2rem;[^}]*margin-top:\s*0;/);
+  assert.match(appCss, /\.mac-titlebar \.app:has\(> \.offline-banner, > \.update-banner, > \[role="alert"\]\) > \.workspace-body > \.product-sidebar\s*\{[^}]*margin-top:\s*0\.625rem;/);
+});
