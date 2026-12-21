@@ -1,6 +1,4 @@
 import { useState, type FormEvent } from "react";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import {
   CheckCircle2,
   ChevronDown,
@@ -37,6 +35,7 @@ import {
   type MetabolomicsToolSpec,
   type MetabolomicsWorkspace,
 } from "../api/metabolomics";
+import { Md } from "../components/Md";
 import { Button, Spinner } from "../components/ui";
 import { MetabolomicsReviewPanel } from "./MetabolomicsReviewPanel";
 import type { MetabolomicsDrawerTab } from "./metabolomicsCatalog";
@@ -100,11 +99,14 @@ function artifactGroupInfo(item: MetabolomicsArtifactItem): { key: string; label
   };
 }
 
-const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".svg", ".webp"]);
-
 function resolveRelativeArtifactPath(baseFilePath: string, rawTarget: string): string | null {
-  const cleaned = rawTarget.trim().split("#")[0]?.split("?")[0] ?? "";
+  let cleaned = rawTarget.trim().split("#")[0]?.split("?")[0] ?? "";
   if (!cleaned || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(cleaned)) return null;
+  try {
+    cleaned = decodeURIComponent(cleaned.replace(/%(?![0-9a-f]{2})/gi, "%25"));
+  } catch {
+    return null;
+  }
   const normalizedBase = baseFilePath.replaceAll("\\", "/");
   const baseParts = normalizedBase.split("/").filter(Boolean);
   baseParts.pop();
@@ -122,137 +124,66 @@ function resolveRelativeArtifactPath(baseFilePath: string, rawTarget: string): s
   return stack.length > 0 ? stack.join("/") : null;
 }
 
-function artifactDir(path: string): string {
-  const parts = path.replaceAll("\\", "/").split("/").filter(Boolean);
-  parts.pop();
-  return parts.join("/");
-}
-
-function artifactStem(path: string): string {
-  const base = path.replaceAll("\\", "/").split("/").pop() ?? path;
-  const dot = base.lastIndexOf(".");
-  return (dot > 0 ? base.slice(0, dot) : base).toLowerCase();
-}
-
-function collectRelatedCharts(
-  currentArtifact: MetabolomicsArtifactItem,
-  markdownText: string,
-  allArtifacts: MetabolomicsArtifactItem[],
-): MetabolomicsArtifactItem[] {
-  const images = allArtifacts.filter((item) => IMAGE_EXTENSIONS.has(item.extension.toLowerCase()));
-  if (images.length === 0) return [];
-  const dir = artifactDir(currentArtifact.path);
-  const sameDir = images.filter((item) => artifactDir(item.path) === dir);
-  const groupKey = artifactGroupInfo(currentArtifact).key;
-  const pool =
-    sameDir.length > 0
-      ? sameDir
-      : groupKey === "report"
-        ? images.filter((item) => {
-            const gk = artifactGroupInfo(item).key;
-            return gk === "supplemental" || gk === "qc" || gk === "pathway" || gk === "differential";
-          })
-        : [];
-  if (pool.length === 0) return [];
-
-  const extRank = (ext: string) => {
-    const e = ext.toLowerCase();
-    return e === ".png" ? 0 : e === ".jpg" || e === ".jpeg" ? 1 : e === ".webp" ? 2 : 3;
-  };
-  const deduped = new Map<string, MetabolomicsArtifactItem>();
-  for (const item of pool) {
-    const key = `${artifactDir(item.path)}/${artifactStem(item.path)}`;
-    const prev = deduped.get(key);
-    if (!prev || extRank(item.extension) < extRank(prev.extension)) {
-      deduped.set(key, item);
-    }
-  }
-  const mdLower = markdownText.toLowerCase();
-  const hasInlineImage = (item: MetabolomicsArtifactItem) => {
-    const nameLower = item.name.toLowerCase();
-    return new RegExp(`!\\[[^\\]]*\\]\\([^)]*${nameLower.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i").test(mdLower);
-  };
-  return Array.from(deduped.values())
-    .filter((item) => !hasInlineImage(item))
-    .slice(0, 6);
-}
-
-function MetabolomicsMarkdownPreview({
+function MetabolomicsArtifactMarkdown({
   text,
   projectId,
   basePath,
   artifacts,
   onSelectArtifact,
+  truncated = false,
 }: {
   text: string;
   projectId: string;
   basePath?: string;
   artifacts?: MetabolomicsArtifactItem[];
   onSelectArtifact?: (item: MetabolomicsArtifactItem) => void;
+  truncated?: boolean;
 }) {
-  const resolveUrl = (raw?: string): string | null => {
-    if (!raw) return null;
-    if (/^https?:\/\//i.test(raw)) return raw;
+  const resolveRel = (raw: string): string | null => {
     if (!basePath) return null;
-    const rel = resolveRelativeArtifactPath(basePath, raw);
-    if (!rel) return null;
-    return metabolomicsArtifactFileUrl(projectId, rel);
+    return resolveRelativeArtifactPath(basePath, raw);
   };
-  const resolveArtifact = (raw?: string): MetabolomicsArtifactItem | null => {
-    if (!raw || !basePath || !artifacts?.length) return null;
-    const rel = resolveRelativeArtifactPath(basePath, raw);
-    if (!rel) return null;
-    const norm = rel.toLowerCase();
-    return artifacts.find((a) => a.path.replaceAll("\\", "/").toLowerCase() === norm) ?? null;
+  const resolveImageSrc = (src: string) => {
+    const trimmed = src.trim();
+    if (/^(https?:)?\/\//i.test(trimmed)) return [{ url: trimmed, resolveAsset: () => null }];
+    const rel = resolveRel(trimmed);
+    if (!rel) return [];
+    return [{ url: metabolomicsArtifactFileUrl(projectId, rel), resolveAsset: () => null }];
   };
+  const handleOpenFile = onSelectArtifact
+    ? (path: string) => {
+        const norm = path.replaceAll("\\", "/").toLowerCase();
+        const matched = artifacts?.find((a) => a.path.replaceAll("\\", "/").toLowerCase() === norm);
+        if (matched) {
+          onSelectArtifact(matched);
+          return;
+        }
+        const name = path.split("/").pop() || path;
+        const dotAt = name.lastIndexOf(".");
+        onSelectArtifact({
+          id: `link:${path}`,
+          name,
+          path,
+          extension: dotAt >= 0 ? name.slice(dotAt).toLowerCase() : "",
+          size: 0,
+          updatedAt: Date.now(),
+        });
+      }
+    : undefined;
   return (
-    <article className="md min-w-0 max-h-128 overflow-y-auto rounded-xl border border-border-variant bg-background p-4 text-xs leading-relaxed text-text wrap-anywhere [&_h1]:mt-0 [&_h1]:mb-2.5 [&_h1]:border-b [&_h1]:border-border-variant [&_h1]:pb-1.5 [&_h1]:text-base [&_h1]:font-semibold [&_h1]:text-text [&_h2]:mt-4 [&_h2]:mb-2 [&_h2]:border-b [&_h2]:border-divider-faint [&_h2]:pb-1 [&_h2]:text-sm [&_h2]:font-semibold [&_h2]:text-text [&_h3]:mt-3 [&_h3]:mb-1.5 [&_h3]:text-xs [&_h3]:font-semibold [&_h3]:text-text [&_p]:my-2 [&_strong]:font-semibold [&_strong]:text-text [&_ul]:my-1.5 [&_ul]:list-disc [&_ul]:space-y-1 [&_ul]:ps-5 [&_ol]:my-1.5 [&_ol]:list-decimal [&_ol]:space-y-1 [&_ol]:ps-5 [&_li::marker]:text-primary [&_code]:rounded [&_code]:border [&_code]:border-border-variant [&_code]:bg-surface [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_code]:text-primary [&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:border [&_pre]:border-border-variant [&_pre]:bg-surface [&_pre]:p-2.5 [&_pre]:font-mono [&_pre]:text-xs [&_pre]:text-text [&_pre_code]:border-0 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_pre_code]:text-inherit [&_blockquote]:my-2 [&_blockquote]:rounded-r-lg [&_blockquote]:border-s-2 [&_blockquote]:border-primary/50 [&_blockquote]:bg-surface/60 [&_blockquote]:px-3 [&_blockquote]:py-1.5 [&_blockquote]:text-subtext [&_table]:my-2.5 [&_table]:block [&_table]:w-full [&_table]:overflow-x-auto [&_table]:border-collapse [&_table]:rounded-lg [&_table]:border [&_table]:border-border-variant [&_thead_th]:border-b [&_thead_th]:border-border-variant [&_thead_th]:bg-surface [&_thead_th]:px-2.5 [&_thead_th]:py-1.5 [&_thead_th]:text-left [&_thead_th]:font-medium [&_thead_th]:whitespace-nowrap [&_thead_th]:text-text [&_tbody_td]:border-b [&_tbody_td]:border-divider-faint [&_tbody_td]:px-2.5 [&_tbody_td]:py-1.5 [&_tbody_td]:text-text [&_tbody_tr:last-child_td]:border-b-0 [&_tbody_tr:hover_td]:bg-surface/60 [&_hr]:my-3 [&_hr]:border-divider-faint">
-      <Markdown
-        remarkPlugins={[remarkGfm]}
-        components={{
-          img: ({ src, alt }) => {
-            const url = resolveUrl(typeof src === "string" ? src : undefined);
-            if (!url) return alt ? <span className="text-muted">[{alt}]</span> : null;
-            return (
-              <figure className="my-3 rounded-xl border border-border-variant bg-surface/40 p-2">
-                <a href={url} target="_blank" rel="noopener noreferrer" className="block">
-                  <img src={url} alt={alt ?? ""} loading="lazy" className="mx-auto max-h-96 max-w-full rounded-lg object-contain" />
-                </a>
-                {alt && <figcaption className="mt-1.5 text-center text-xs text-subtext">{alt}</figcaption>}
-              </figure>
-            );
-          },
-          a: ({ href, children }) => {
-            const raw = typeof href === "string" ? href : "";
-            const matched = resolveArtifact(raw);
-            if (matched && onSelectArtifact) {
-              return (
-                <button
-                  type="button"
-                  onClick={() => onSelectArtifact(matched)}
-                  className="cursor-pointer border-0 bg-transparent p-0 font-inherit text-primary underline hover:opacity-80"
-                >
-                  {children}
-                </button>
-              );
-            }
-            const url = raw.startsWith("#") ? raw : resolveUrl(raw);
-            if (!url) return <span>{children}</span>;
-            return (
-              <a
-                href={url}
-                {...(raw.startsWith("#") ? {} : { target: "_blank", rel: "noopener noreferrer" })}
-                className="text-primary underline hover:opacity-80"
-              >
-                {children}
-              </a>
-            );
-          },
-        }}
-      >
-        {text}
-      </Markdown>
-    </article>
+    <div className="file-view-md min-w-0 rounded-xl border border-border-variant bg-background px-5 py-4 [&_.md]:text-base [&_.md_h1]:mt-4.5 [&_.md_h1]:mb-2 [&_.md_h1]:text-2xl [&_.md_h2]:mt-4 [&_.md_h2]:mb-2 [&_.md_h2]:text-xl [&_.md_h3]:text-lg">
+      <Md
+        text={text}
+        resolveFilePath={basePath ? resolveRel : undefined}
+        resolveImageSrc={resolveImageSrc}
+        onOpenFile={handleOpenFile}
+      />
+      {truncated && (
+        <p className="m-0 mt-3 border-t border-divider-faint pt-2 text-xs text-muted">
+          当前文档超过在线预览上限（60,000 字符），完整内容请点击右上角下载后查看。
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -905,7 +836,7 @@ export function MetabolomicsDrawer({
                   />
                 )}
                 {!externalArtifact.loading && !externalArtifact.error && externalArtifact.kind === "markdown" && (
-                  <MetabolomicsMarkdownPreview
+                  <MetabolomicsArtifactMarkdown
                     text={externalArtifact.text || ""}
                     projectId={selectedProjectId}
                     basePath={externalArtifact.path}
@@ -1602,58 +1533,15 @@ function ArtifactPreviewBody({
         </pre>
       );
     }
-    const relatedCharts = currentArtifact
-      ? collectRelatedCharts(currentArtifact, preview.text, allArtifacts)
-      : [];
     return (
-      <div className="flex flex-col gap-3">
-        <MetabolomicsMarkdownPreview
-          text={preview.text}
-          projectId={projectId}
-          basePath={currentArtifact?.path}
-          artifacts={allArtifacts}
-          onSelectArtifact={onSelectArtifact}
-        />
-        {relatedCharts.length > 0 && (
-          <section className="flex flex-col gap-2 rounded-xl border border-border-variant bg-surface/40 p-3">
-            <div className="text-xs font-semibold text-text">关联图表（{relatedCharts.length}）</div>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              {relatedCharts.map((chart) => {
-                const url = metabolomicsArtifactFileUrl(projectId, chart.path);
-                return (
-                  <figure
-                    key={chart.id}
-                    className="m-0 flex flex-col gap-1.5 overflow-hidden rounded-lg border border-border-variant bg-background p-2"
-                  >
-                    <a href={url} target="_blank" rel="noopener noreferrer" className="flex justify-center">
-                      <img
-                        src={url}
-                        alt={chart.name}
-                        loading="lazy"
-                        className="max-h-52 max-w-full rounded object-contain"
-                      />
-                    </a>
-                    <figcaption className="flex items-center justify-between gap-2 text-xs text-subtext">
-                      <span className="truncate" title={chart.path}>
-                        {chart.name}
-                      </span>
-                      {onSelectArtifact && (
-                        <button
-                          type="button"
-                          onClick={() => onSelectArtifact(chart)}
-                          className="shrink-0 cursor-pointer border-0 bg-transparent p-0 text-xs text-primary underline hover:opacity-80"
-                        >
-                          查看
-                        </button>
-                      )}
-                    </figcaption>
-                  </figure>
-                );
-              })}
-            </div>
-          </section>
-        )}
-      </div>
+      <MetabolomicsArtifactMarkdown
+        text={preview.text}
+        projectId={projectId}
+        basePath={currentArtifact?.path}
+        artifacts={allArtifacts}
+        onSelectArtifact={onSelectArtifact}
+        truncated={preview.truncated}
+      />
     );
   }
   if (preview.kind === "image") {

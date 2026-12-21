@@ -782,6 +782,83 @@ class MetabolomicsCoreTest(unittest.TestCase):
         self.assertIn("无通路达到预设 FDR 显著性阈值", md)
         self.assertIn("hsa00280", md)
 
+    def test_report_embeds_figures_inline_and_avoids_html_apostrophe_entity(self):
+        from analysis.reporting import render_report, text_cell, text_prose
+        import pandas as pd
+
+        self.assertEqual(text_prose("comparison's scope & <tag>"), "comparison's scope & &lt;tag&gt;")
+        self.assertEqual(text_cell("a | b's"), r"a \| b's")
+        self.assertNotIn("&#x27;", text_prose("comparison's"))
+
+        data = {
+            "created_at": "2026-12-21T00:00:00+00:00",
+            "study": {
+                "title": "Inline Figure Report",
+                "research_question": "Test study's question",
+                "organism": "Homo sapiens",
+                "sample_type": "plasma",
+                "design": "longitudinal",
+                "exposure_context": "test",
+                "disease_context": "test",
+            },
+            "analyses": [
+                {
+                    "analysis_id": "pos",
+                    "ion_mode": "pos",
+                    "comparison": "overall",
+                    "design": "repeated_measures",
+                    "comparison_definition": {"groups": ["A", "B", "C"]},
+                    "sample_counts": {"A": 10, "B": 10, "C": 10},
+                    "summary": {},
+                    "statistics": {},
+                    "thresholds": {},
+                    "input_provenance": {},
+                    "figures": [
+                        {
+                            "path": "../qc/pos/qc_diagnostics.png",
+                            "title": "pos QC 诊断图",
+                            "caption": "图：pos QC 诊断",
+                            "section": "qc",
+                            "analysis_id": "pos",
+                        }
+                    ],
+                }
+            ],
+            "summary": None,
+            "pathways": [],
+            "claims": [],
+            "figures": [
+                {
+                    "path": "../qc/pos/qc_diagnostics.png",
+                    "title": "pos QC 诊断图",
+                    "caption": "图：pos QC 诊断",
+                    "section": "qc",
+                    "analysis_id": "pos",
+                },
+                {
+                    "path": "../supplemental/supplemental_overview.png",
+                    "title": "补充分析汇总图",
+                    "caption": "图：补充分析汇总",
+                    "section": "supplemental",
+                },
+            ],
+            "warnings": ["BH scope is this comparison's complete family."],
+        }
+        tables = {
+            "analysis_overview": pd.DataFrame(
+                columns=["analysis_id", "ion_mode", "comparison", "design", "input_features", "significant_features", "quantification_type", "area_type"]
+            ),
+            "evidence": pd.DataFrame(columns=["analysis_id", "kind", "significant", "fdr", "p_value", "entity_id"]),
+            "pathway_findings": pd.DataFrame(),
+            "knowledge_evidence": pd.DataFrame(),
+        }
+        md = render_report(data, tables, 20)
+        self.assertIn('![pos QC 诊断图](../qc/pos/qc_diagnostics.png "图：pos QC 诊断")', md)
+        self.assertIn("## 可视化图表", md)
+        self.assertIn('![补充分析汇总图](../supplemental/supplemental_overview.png "图：补充分析汇总")', md)
+        self.assertIn("comparison's complete family.", md)
+        self.assertNotIn("&#x27;", md)
+
 
 if __name__ == "__main__":
     unittest.main()

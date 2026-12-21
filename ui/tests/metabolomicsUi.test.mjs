@@ -16,10 +16,21 @@ function loadDrawer() {
   const exports = {};
   const icons = new Proxy({}, { get: () => () => null });
   const mocks = {
-    "react-markdown": Object.assign(() => null, { default: ({ children }) => React.createElement("div", null, children) }),
-    "remark-gfm": Object.assign(() => null, { default: () => null }),
+    "../components/Md": {
+      Md: ({ text, resolveImageSrc }) => {
+        const match = /!\[[^\]]*\]\(([^"\s)]+)/.exec(text ?? "");
+        const resolved = match && resolveImageSrc ? resolveImageSrc(match[1]) : [];
+        return React.createElement(
+          "div",
+          { className: "md", "data-resolved-img": resolved[0]?.url ?? "" },
+          text,
+        );
+      },
+    },
     "lucide-react": icons,
-    "../api/metabolomics": { metabolomicsArtifactFileUrl: () => "/artifact" },
+    "../api/metabolomics": {
+      metabolomicsArtifactFileUrl: (_projectId, path) => `/artifact?path=${encodeURIComponent(path)}`,
+    },
     "../components/ui": {
       Button: ({ children, ...props }) => React.createElement("button", props, children),
       Spinner: () => React.createElement("span", null, "spinner"),
@@ -206,17 +217,17 @@ test("MetabolomicsDrawer renders wide toggle, artifacts cloud archive feedback, 
       activeTab: "artifacts",
       selectedArtifact: {
         id: "sup-md",
-        name: "supplemental_analysis.md",
-        path: "outputs/supplemental/supplemental_analysis.md",
+        name: "scientific_report.md",
+        path: "outputs/report/scientific_report.md",
         extension: ".md",
-        size: 4791,
+        size: 17800,
         updatedAt: 100,
       },
       artifactPreview: {
         kind: "text",
         format: "markdown",
         truncated: false,
-        text: "## 汇总图\n\n`supplemental_overview.svg|png|pdf`",
+        text: "## 方法与样本\n\n![pos QC 诊断图](../qc/pos/qc_diagnostics.png \"图：pos QC 诊断\")",
       },
       workspace: {
         projectId: "proj-1",
@@ -257,9 +268,10 @@ test("MetabolomicsDrawer renders wide toggle, artifacts cloud archive feedback, 
       },
     }),
   );
-  assert.ok(mdPreviewHtml.includes("关联图表（1）"));
-  assert.ok(mdPreviewHtml.includes("supplemental_overview.png"));
-  assert.ok(mdPreviewHtml.includes("md min-w-0"));
+  assert.ok(!mdPreviewHtml.includes("关联图表"));
+  assert.ok(mdPreviewHtml.includes("file-view-md"));
+  assert.ok(mdPreviewHtml.includes('class="md"'));
+  assert.ok(mdPreviewHtml.includes(encodeURIComponent("outputs/qc/pos/qc_diagnostics.png")));
 });
 
 test("MetabolomicsWorkbench and ReviewPanel support bulk exclude and interactive file/image previews", () => {

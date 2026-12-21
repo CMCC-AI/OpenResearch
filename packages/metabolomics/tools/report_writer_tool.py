@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 from typing import Any, Literal
@@ -100,6 +101,105 @@ def _same_table(actual: pd.DataFrame, expected: pd.DataFrame, keys: list[str], l
                                       check_dtype=False, rtol=1e-9, atol=0)
     except AssertionError as exc:
         raise ValueError(f"{label} 与已核验数据不一致。") from exc
+
+
+def _collect_report_figures(destination: Path, manifest: ReportInput, data: dict[str, Any],
+                            sources: ReportSources) -> list[dict[str, Any]]:
+    collected: list[dict[str, Any]] = []
+    seen: set[Path] = set()
+
+    def register(fig_path: Path, section: str, title: str, caption: str,
+                 analysis_id: str | None = None) -> dict[str, Any] | None:
+        try:
+            resolved = fig_path.resolve()
+        except OSError:
+            return None
+        if not resolved.is_file() or resolved.is_relative_to(destination.resolve()):
+            return None
+        if resolved in seen:
+            return None
+        seen.add(resolved)
+        rel = os.path.relpath(resolved, destination.resolve()).replace("\\", "/")
+        item: dict[str, Any] = {
+            "path": rel,
+            "title": title,
+            "caption": caption,
+            "section": section,
+            "sha256": file_hash(resolved),
+            "bytes": resolved.stat().st_size,
+        }
+        if analysis_id:
+            item["analysis_id"] = analysis_id
+        collected.append(item)
+        return item
+
+    # 1. Per-analysis QC diagnostic plots bound to each verified M05 qc_report.
+    for entry, analysis in zip(manifest.analyses, data.get("analyses", [])):
+        diff_dir = resolve_input_path(entry.differential_dir)
+        qc_report_entry = None
+        diff_report_path = diff_dir / "differential_report.json"
+        if diff_report_path in sources.files:
+            try:
+                diff_report = json.loads(diff_report_path.read_text("utf-8-sig"))
+                qc_report_entry = (diff_report.get("inputs") or {}).get("qc_report")
+            except (OSError, ValueError):
+                qc_report_entry = None
+        qc_plot: Path | None = None
+        if isinstance(qc_report_entry, dict) and qc_report_entry.get("path"):
+            try:
+                candidate = resolve_input_path(qc_report_entry["path"]).parent / "qc_diagnostics.png"
+                if candidate.is_file():
+                    qc_plot = candidate
+            except (ValueError, OSError):
+                qc_plot = None
+        if qc_plot is not None:
+            item = register(
+                qc_plot,
+                section="qc",
+                title=f"{entry.analysis_id} QC 诊断图",
+                caption=f"图：{entry.analysis_id}（{entry.ion_mode}）质控诊断（QC RSD 分布、PCA 与样本检出/缺失概览）。",
+                analysis_id=entry.analysis_id,
+            )
+            if item is not None:
+                analysis["figures"] = [item]
+
+    # 2. Pathway-level plots sitting beside verified pathway directories.
+    for entry in manifest.analyses:
+        if not entry.pathway_dir:
+            continue
+        pdir = resolve_input_path(entry.pathway_dir)
+        if pdir.is_dir():
+            for png in sorted(pdir.glob("*.png")):
+                register(
+                    png,
+                    section="pathway",
+                    title=f"{entry.analysis_id} 通路富集图：{png.stem}",
+                    caption=f"图：{entry.analysis_id} 通路富集结果可视化（{png.name}）。",
+                    analysis_id=entry.analysis_id,
+                )
+
+    # 3. Publication figures exported under sibling outputs/figures/.
+    figures_dir = destination.parent / "figures"
+    if figures_dir.is_dir():
+        for png in sorted(figures_dir.glob("*.png")):
+            register(
+                png,
+                section="figures",
+                title=png.stem,
+                caption=f"图：{png.stem}（发表级科研图表，源文件 {png.name}）。",
+            )
+
+    # 4. Supplemental descriptive overview plot under sibling outputs/supplemental/.
+    sup_overview = destination.parent / "supplemental" / "supplemental_overview.png"
+    if sup_overview.is_file():
+        register(
+            sup_overview,
+            section="supplemental",
+            title="补充分析汇总图",
+            caption="图：补充分析汇总（描述性去重化合物来源分类与 MS/MS 确认污染物时间趋势；非正式因果推断）。",
+        )
+
+    return collected
 
 
 def _load_summary(sources: ReportSources, directory: str,
@@ -384,6 +484,9 @@ def run_report_pipeline(manifest_path: str | Path | None = None, output_dir: str
                              "analysis_id": item["analysis_id"], "entity_id": item["entity_id"], "source_id": item.get("source_id", "")})
         tables["claim_evidence_map"] = pd.DataFrame(rows, columns=tables["claim_evidence_map"].columns)
     data["narrative"] = narrative_metadata
+    figures = _collect_report_figures(destination, manifest, data, sources)
+    if figures:
+        data["figures"] = figures
     data["tables"] = {name: records(table) for name, table in tables.items()}
     markdown = render_report(data, tables, top_n)
     if "evidence_chains" in data:
@@ -392,12 +495,15 @@ def run_report_pipeline(manifest_path: str | Path | None = None, output_dir: str
     sources.verify()
     summary = {"analyses": len(manifest.analyses), "feature_evidence_rows": int(tables["evidence"].kind.eq("feature").sum()),
                "pathway_analyses": len(data["pathways"]), "hypotheses": len(data["claims"]), "review_status": "needs_review"}
+    if figures:
+        summary["figures"] = len(figures)
     if "evidence_chains" in data:
         summary["candidate_chains"] = data["evidence_chains"]["summary"]["candidate_chains"]
     completion = {"schema_version": 1, "pipeline": "scientific_report", "success": True, "status": "completed",
                   "review_status": "needs_review", "created_at": datetime.now(timezone.utc).isoformat(),
                   "config": {"narrative_mode": narrative_mode, "top_n": top_n, "allow_legacy": allow_legacy},
                   "report_input": manifest.model_dump(), "inputs": list(sources.files.values()), "summary": summary,
+                  "figures": figures,
                   "warnings": data["warnings"], "narrative": narrative_metadata,
                   "software": {"python": sys.version.split()[0], "pandas": pd.__version__}, "output_hashes": {}}
     completion["generator_hashes"] = {portable_path(path): file_hash(path) for path in

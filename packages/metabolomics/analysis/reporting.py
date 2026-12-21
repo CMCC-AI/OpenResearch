@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from typing import Any, Literal
 import hashlib
-import html
 import json
 import math
 
@@ -191,12 +190,36 @@ def records(table: pd.DataFrame) -> list[dict[str, Any]]:
     return json.loads(table.to_json(orient="records", force_ascii=False, double_precision=15))
 
 
+def _escape_md_inline(value: Any) -> str:
+    return str(value).replace("\r", "").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def text_prose(value: Any) -> str:
+    if value is None or (not isinstance(value, (dict, list)) and pd.isna(value)):
+        return "—"
+    if isinstance(value, float):
+        value = f"{value:.6g}"
+    return _escape_md_inline(value)
+
+
 def text_cell(value: Any) -> str:
     if value is None or (not isinstance(value, (dict, list)) and pd.isna(value)):
         return "—"
     if isinstance(value, float):
         value = f"{value:.6g}"
-    return html.escape(str(value)).replace("|", "&#124;").replace("\n", "<br>").replace("\r", "")
+    return _escape_md_inline(value).replace("|", r"\|").replace("\n", "<br>")
+
+
+def _markdown_figure_lines(figures: list[dict[str, Any]]) -> list[str]:
+    lines: list[str] = []
+    for fig in figures:
+        path = str(fig.get("path") or "").strip().replace("\\", "/")
+        if not path:
+            continue
+        alt = str(fig.get("title") or path).replace("[", "").replace("]", "").replace("\n", " ").strip()
+        caption = str(fig.get("caption") or alt).replace('"', r'\"').replace("\n", " ").strip()
+        lines += [f'![{alt}]({path} "{caption}")', ""]
+    return lines
 
 
 def markdown_table(table: pd.DataFrame, columns: list[str], limit: int | None = None) -> str:
@@ -229,16 +252,16 @@ def field_table(values: dict[str, Any], labels: dict[str, str]) -> str:
 
 def render_report(data: dict[str, Any], tables: dict[str, pd.DataFrame], top_n: int) -> str:
     study = data["study"]
-    lines = [f"# {text_cell(study['title'])}", "", "状态：科学报告草稿，待研究者审核。", "",
-             f"生成时间（UTC）：{text_cell(data['created_at'])}", "", "## 摘要", "",
+    lines = [f"# {text_prose(study['title'])}", "", "状态：科学报告草稿，待研究者审核。", "",
+             f"生成时间（UTC）：{text_prose(data['created_at'])}", "", "## 摘要", "",
              f"本报告整理 {len(data['analyses'])} 项独立呈现的分析及 {len(data['pathways'])} 项正式通路结果，数值均沿用上游结果。", ""]
     for item in records(tables["analysis_overview"]):
-        lines += [f"- {text_cell(item['analysis_id'])}：{item['input_features']} 个输入特征，{item['significant_features']} 个达到源统计阈值。"]
+        lines += [f"- {text_prose(item['analysis_id'])}：{item['input_features']} 个输入特征，{item['significant_features']} 个达到源统计阈值。"]
     lines += ["", "本研究数据支持的观察与待验证解释分开呈现；本报告未建立暴露、通路或疾病之间的因果链。", "",
-             "## 研究问题与背景", "", text_cell(study["research_question"]), "",
-             f"物种：{text_cell(study['organism'])}；样本类型：{text_cell(study['sample_type'])}；研究设计：{ {'independent': '独立组', 'paired': '配对', 'longitudinal': '纵向'}[study['design']]}。", "",
-             f"用户提供的暴露背景：{text_cell(study['exposure_context'])}。", "",
-             f"用户提供的疾病背景：{text_cell(study['disease_context'])}。", "",
+             "## 研究问题与背景", "", text_prose(study["research_question"]), "",
+             f"物种：{text_prose(study['organism'])}；样本类型：{text_prose(study['sample_type'])}；研究设计：{ {'independent': '独立组', 'paired': '配对', 'longitudinal': '纵向'}[study['design']]}。", "",
+             f"用户提供的暴露背景：{text_prose(study['exposure_context'])}。", "",
+             f"用户提供的疾病背景：{text_prose(study['disease_context'])}。", "",
              "背景为输入描述，本报告不据此判定实测暴露、疾病诊断或因果关系。", "",
              "## 分析概览", "", markdown_table(tables["analysis_overview"], ["analysis_id", "ion_mode", "comparison", "design", "input_features", "significant_features", "quantification_type", "area_type"]), "",
              "各分析分别统计；不汇总为独立或已确证代谢物总数。", ""]
@@ -252,7 +275,7 @@ def render_report(data: dict[str, Any], tables: dict[str, pd.DataFrame], top_n: 
         comparison = analysis["comparison_definition"]
         definition = ("整体时间检验，时间点顺序：" + " → ".join(comparison["groups"]) if analysis["design"] == "repeated_measures"
                       else f"目标组 {comparison['target_group']} 相对于参照组 {comparison['reference_group']}")
-        lines += [f"### {analysis['analysis_id']}", "", text_cell(definition) + "。", "",
+        lines += [f"### {analysis['analysis_id']}", "", text_prose(definition) + "。", "",
                   markdown_table(pd.DataFrame([{"group": group, "measurement_count": count} for group, count in analysis["sample_counts"].items()]),
                                  ["group", "measurement_count"]), "",
                   "上表沿用源报告的组别测定计数；配对/整体分析的测定数不等同于独立人员数。", "",
@@ -272,6 +295,8 @@ def render_report(data: dict[str, Any], tables: dict[str, pd.DataFrame], top_n: 
                               "imputation": "缺失值处理", "replicate_aggregation": "重复聚合", "drift_correction": "漂移校正",
                               "qc_quality_status": "源 QC 完整性状态"}), "",
                   "批次、进样顺序、配对及其他设计限制见下文逐项列出的源警告；完整诊断记录见结构化 JSON。", ""]
+        if analysis.get("figures"):
+            lines += _markdown_figure_lines(analysis["figures"])
     lines += ["## 差异特征结果", "", f"各分析分别按源 FDR、P、feature ID 排序，正文最多显示 {top_n} 项显著特征；完整结果见 differential_findings.csv。", ""]
     for analysis in data["analyses"]:
         aid = analysis["analysis_id"]
@@ -284,7 +309,7 @@ def render_report(data: dict[str, Any], tables: dict[str, pd.DataFrame], top_n: 
         lines += ["未提供正式完成的通路结果；本报告未进行通路层面解释。", ""]
     for item in data["pathways"]:
         aid = item["analysis_id"]
-        lines += [f"### {aid}", "", f"后端：{text_cell(item['backend'])}；物种：{text_cell(item['organism'])}；状态：{text_cell(item['status'])}。", "",
+        lines += [f"### {aid}", "", f"后端：{text_prose(item['backend'])}；物种：{text_prose(item['organism'])}；状态：{text_prose(item['status'])}。", "",
                   field_table(item["summary"], {"background_size": "有效背景化合物数", "query_size": "有效查询化合物数",
                               "tested_pathways": "实际检验通路数", "significant_pathways": "显著通路数"}), ""]
         tested_table = tables["pathway_findings"].loc[lambda t: t.analysis_id.eq(aid)]
@@ -297,6 +322,10 @@ def render_report(data: dict[str, Any], tables: dict[str, pd.DataFrame], top_n: 
             nom_table = tested_table.sort_values(["p_value", "pathway_fdr_bh", "pathway_id"], kind="stable")
             lines += [f"无通路达到预设 FDR 显著性阈值；下表列示按名义 P 值排序的前 {top_n} 条受检通路（仅供探索性核查，不构成富集显著证据；完整通路族见附表）：", "",
                       markdown_table(nom_table, pathway_cols, top_n), ""]
+    extra_figures = [fig for fig in data.get("figures", []) if fig.get("section") != "qc"]
+    if extra_figures:
+        lines += ["## 可视化图表", "", "以下图表直接引用项目输出目录中的真实图像文件，本地 Markdown 阅读器与工作台预览均按相对路径同步呈现。", ""]
+        lines += _markdown_figure_lines(extra_figures)
     lines += ["## 生物学解释与机制假说", "", "数据观察、外部知识和模型假说分开保存；以下内容不代表已证明的机制。", ""]
     if data.get("evidence_chains"):
         lines += [f"已导入 {data['evidence_chains']['summary']['candidate_chains']} 条待审核候选证据链；路径、数据关联、冲突和验证建议见下文候选证据链节。", ""]
@@ -304,14 +333,14 @@ def render_report(data: dict[str, Any], tables: dict[str, pd.DataFrame], top_n: 
         lines += [("机制模块本次未生成合格假说；已保留候选、身份审核和证据缺口，请先解决这些限制。" if data.get("mechanism") else
                    "未生成新的机制假说。请补充与当前物种、样本和实体匹配的已审核知识证据；随后可显式启用 Qwen 草稿生成。"), ""]
     for claim in data["claims"]:
-        lines += [f"### {text_cell(claim['claim_id'])}：{text_cell(claim['title'])}", "", "类型：待验证假说；状态：待人工审核。", "",
-                  text_cell(claim["interpretation"]), "", "证据 ID：" + ", ".join(claim["evidence_ids"]), "",
-                  "替代解释与局限：" + text_cell("；".join(claim["limitations"])), "",
-                  "建议验证：" + text_cell("；".join(claim["validation_suggestions"])), ""]
+        lines += [f"### {text_prose(claim['claim_id'])}：{text_prose(claim['title'])}", "", "类型：待验证假说；状态：待人工审核。", "",
+                  text_prose(claim["interpretation"]), "", "证据 ID：" + ", ".join(claim["evidence_ids"]), "",
+                  "替代解释与局限：" + text_prose("；".join(claim["limitations"])), "",
+                  "建议验证：" + text_prose("；".join(claim["validation_suggestions"])), ""]
         if "alternative_explanations" in claim:
-            lines += ["替代解释：" + text_cell("；".join(claim["alternative_explanations"])), "",
-                      "验证预测（尚未验证）：" + text_cell(claim["validation_prediction"]), "",
-                      "缺失环节：" + text_cell("；".join(claim["evidence_gaps"])), "",
+            lines += ["替代解释：" + text_prose("；".join(claim["alternative_explanations"])), "",
+                      "验证预测（尚未验证）：" + text_prose(claim["validation_prediction"]), "",
+                      "缺失环节：" + text_prose("；".join(claim["evidence_gaps"])), "",
                       "冲突证据 ID：" + (", ".join(claim["contradicting_evidence_ids"]) or "当前输入中未列出；不等于不存在反对证据。"), "",
                       "证据维度（人工声明的来源组不代表已证实独立）：", "",
                       field_table(claim["evidence_dimensions"], {"supporting_identities": "支持的唯一身份数",
@@ -327,7 +356,7 @@ def render_report(data: dict[str, Any], tables: dict[str, pd.DataFrame], top_n: 
     lines += ["## 已审核知识来源", "", "审核声明来自输入表；软件检查引用和上下文，不独立证明文献内容真实或适用。", "",
               markdown_table(tables["knowledge_evidence"], ["knowledge_id", "data_evidence_id", "source_id", "source_locator", "evidence_text", "reviewer", "reviewed_at"]), "",
               "## 局限性与证据缺口", ""]
-    lines += [f"- {text_cell(w)}" for w in data["warnings"]]
+    lines += [f"- {text_prose(w)}" for w in data["warnings"]]
     lines += ["", "## 下一步验证", "", "- 审核关键差异特征的 EIC、积分边界、补峰、检出和插补证据。",
               "- 用适用的标准品或靶向方法核实关键候选身份与相对丰度变化。",
               "- 根据证据缺口设计可区分替代解释的验证；未提供暴露/疾病证据时先补充背景及相应测量。", "",
