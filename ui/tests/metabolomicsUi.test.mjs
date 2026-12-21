@@ -352,9 +352,9 @@ test("MetabolomicsWorkbench and ReviewPanel support bulk exclude and interactive
   assert.ok(wbSource.includes("<Message"));
   assert.ok(!wbSource.includes("function MessagePartView"));
   assert.ok(wbSource.includes("win-titlebar:pe-38"));
-  assert.ok(wbSource.includes("收起右侧栏"));
-  assert.ok(wbSource.includes("展开右侧栏"));
-  assert.ok(!wbSource.includes("产物报告"));
+  assert.ok(wbSource.includes("workspace-tools-card"));
+  assert.ok(wbSource.includes("floatingCardVisible"));
+  assert.ok(wbSource.includes("数据与工具"));
   assert.ok(wbSource.includes("onOpenFile={handleOpenWorkbenchFile}"));
   assert.ok(wbSource.includes("resolveImageSrc={resolveWorkbenchImageSrc}"));
   assert.ok(reviewSource.includes("全选全表有效候选"));

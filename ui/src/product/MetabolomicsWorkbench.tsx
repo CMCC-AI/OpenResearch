@@ -6,6 +6,7 @@ import {
   Check,
   ChevronDown,
   CornerDownLeft,
+  Cpu,
   FileText,
   FileUp,
   FlaskConical,
@@ -13,7 +14,7 @@ import {
   FolderUp,
   HardDrive,
   Laptop,
-  PanelRight,
+  Package,
   Plus,
   ShieldAlert,
   Square,
@@ -405,10 +406,14 @@ export function MetabolomicsWorkbench() {
   const [activeCategoryId, setActiveCategoryId] = useState<string>(METABOLOMICS_CATEGORIES[0].id);
   const [selectedChipId, setSelectedChipId] = useState<string | null>(null);
   const [drawerTab, setDrawerTab] = useState<MetabolomicsDrawerTab | null>(null);
-  const lastDrawerTabRef = useRef<MetabolomicsDrawerTab>("data");
+  const [workspaceWide, setWorkspaceWide] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1448 : true,
+  );
   useEffect(() => {
-    if (drawerTab) lastDrawerTabRef.current = drawerTab;
-  }, [drawerTab]);
+    const onResize = () => setWorkspaceWide(window.innerWidth >= 1448);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
   const [creatingProject, setCreatingProject] = useState(false);
   const [archivingSummary, setArchivingSummary] = useState(false);
   const [archiveFeedback, setArchiveFeedback] = useState<{
@@ -1180,6 +1185,7 @@ export function MetabolomicsWorkbench() {
     () => (workspace?.reviews ?? []).filter((r) => !r.alreadyApproved && r.pendingCount > 0).length,
     [workspace?.reviews],
   );
+  const totalArtifactCount = (workspace?.artifacts.length ?? 0) + workspaceArtifacts.length;
   const runningJobsCount = useMemo(
     () => (jobsQuery.data ?? []).filter((j) => j.status === "running" || j.status === "queued").length,
     [jobsQuery.data],
@@ -1192,8 +1198,44 @@ export function MetabolomicsWorkbench() {
     METABOLOMICS_CATEGORIES.find((c) => c.id === activeCategoryId) ?? METABOLOMICS_CATEGORIES[0];
   const toggleDrawer = (tab: MetabolomicsDrawerTab) =>
     setDrawerTab((current) => (current === tab ? null : tab));
-  const toggleRightSidebar = () =>
-    setDrawerTab((current) => (current ? null : lastDrawerTabRef.current));
+  const floatingCardVisible = drawerTab === null && workspaceWide;
+
+  const drawerNavItems: {
+    id: MetabolomicsDrawerTab;
+    label: string;
+    Icon: typeof HardDrive;
+    badge?: string | number;
+    warn?: boolean;
+    live?: boolean;
+  }[] = [
+    {
+      id: "data",
+      label: "数据与工具",
+      Icon: HardDrive,
+      badge: runningJobsCount > 0 ? `运行中 ${runningJobsCount}` : (workspace?.mounts.length ?? 0) > 0 ? workspace!.mounts.length : undefined,
+      live: runningJobsCount > 0,
+    },
+    {
+      id: "reviews",
+      label: "科研审核",
+      Icon: ShieldAlert,
+      badge: pendingReviewsCount > 0 ? pendingReviewsCount : undefined,
+      warn: pendingReviewsCount > 0,
+    },
+    {
+      id: "artifacts",
+      label: "产物报告",
+      Icon: Package,
+      badge: totalArtifactCount > 0 ? totalArtifactCount : undefined,
+    },
+    {
+      id: "env",
+      label: "环境配置",
+      Icon: Cpu,
+      badge: mspMissing ? "MSP 未绑定" : env?.architecture,
+      warn: mspMissing,
+    },
+  ];
 
   const renderComposer = (compact: boolean) => (
     <div className="w-full">
@@ -1494,7 +1536,7 @@ export function MetabolomicsWorkbench() {
 
   return (
     <PlatformFrame projectId={selectedProjectId || undefined}>
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-canvas">
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-canvas">
         {/* 顶部栏：与通用会话页头对齐，Windows 无边框窗口预留右侧标题栏按钮安全区 */}
         <header
           className={`flex h-16 shrink-0 items-center justify-between gap-4 bg-canvas px-4 sm:px-6 win-titlebar:pe-38 ${
@@ -1523,41 +1565,90 @@ export function MetabolomicsWorkbench() {
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            {sessionId && selectedProjectId && (
-              <Link
-                to="/projects/$projectId/tasks/$sessionId"
-                params={{ projectId: selectedProjectId, sessionId }}
-                title="在通用工作区打开完整会话（含文件树与终端）"
-                className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-border-variant bg-background px-2.5 text-xs text-subtext no-underline transition-colors hover:border-primary hover:text-primary"
-              >
-                <span>完整会话</span>
-                <ArrowUpRight size={13} aria-hidden="true" />
-              </Link>
-            )}
-
-            <IconButton
-              type="button"
-              active={drawerTab !== null}
-              className="relative text-text [&.active]:text-text"
-              data-tip={drawerTab ? "收起右侧栏" : "展开右侧栏"}
-              data-tip-align="end"
-              aria-label={drawerTab ? "收起右侧栏" : "展开右侧栏"}
-              aria-pressed={drawerTab !== null}
-              onClick={toggleRightSidebar}
-            >
-              <PanelRight size={16} aria-hidden="true" />
-              {drawerTab === null && (runningJobsCount > 0 || pendingReviewsCount > 0 || mspMissing) && (
-                <span
-                  aria-hidden="true"
-                  className={`absolute top-1 end-1 h-2 w-2 rounded-full ${
-                    runningJobsCount > 0 ? "bg-primary" : "bg-accent-amber"
-                  }`}
-                />
+          {!floatingCardVisible && (
+            <nav aria-label="工作区工具" className="flex shrink-0 items-center justify-end gap-2">
+              {drawerNavItems.map(({ id, label, Icon, warn, live }) => (
+                <IconButton
+                  key={id}
+                  type="button"
+                  active={drawerTab === id}
+                  className="relative text-text [&.active]:text-text"
+                  data-tip={label}
+                  data-tip-align="end"
+                  aria-label={label}
+                  aria-pressed={drawerTab === id}
+                  onClick={() => toggleDrawer(id)}
+                >
+                  <Icon size={15} aria-hidden="true" />
+                  {(warn || live) && (
+                    <span
+                      aria-hidden="true"
+                      className={`absolute top-1 end-1 h-1.5 w-1.5 rounded-full ${
+                        live ? "bg-primary" : "bg-accent-amber"
+                      }`}
+                    />
+                  )}
+                </IconButton>
+              ))}
+              {sessionId && selectedProjectId && (
+                <Link
+                  to="/projects/$projectId/tasks/$sessionId"
+                  params={{ projectId: selectedProjectId, sessionId }}
+                  title="在通用工作区打开完整会话（含文件树与终端）"
+                  aria-label="在通用工作区打开完整会话"
+                  className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-border-variant bg-background px-2 text-xs text-subtext no-underline transition-colors hover:border-primary hover:text-primary"
+                >
+                  <span>完整会话</span>
+                  <ArrowUpRight size={13} aria-hidden="true" />
+                </Link>
               )}
-            </IconButton>
-          </div>
+            </nav>
+          )}
         </header>
+
+        {floatingCardVisible && (
+          <div className="workspace-tools absolute end-3.5 top-20 z-30 win-titlebar:top-24">
+            <nav
+              aria-label="工作区工具"
+              className="workspace-tools-card flex w-60 flex-col gap-0.5 rounded-xl border border-border bg-background px-1.5 py-2 shadow-elevated"
+            >
+              <h2 className="m-0 px-2 pt-1 pb-2 text-sm font-normal text-subtext">工作区</h2>
+              {drawerNavItems.map(({ id, label, Icon, badge, warn, live }) => (
+                <MenuItem key={id} className="min-h-7 py-1" onClick={() => setDrawerTab(id)}>
+                  <span className="flex min-w-0 items-center gap-4">
+                    <Icon size={15} className="shrink-0" aria-hidden="true" />
+                    <span className="truncate">{label}</span>
+                  </span>
+                  {badge !== undefined && (
+                    <span
+                      className={`shrink-0 text-xs tabular-nums ${
+                        live ? "text-primary" : warn ? "text-accent-amber" : "text-muted"
+                      }`}
+                    >
+                      {badge}
+                    </span>
+                  )}
+                </MenuItem>
+              ))}
+              {sessionId && selectedProjectId && (
+                <div className="mt-2 border-t border-border/50 pt-3">
+                  <h2 className="m-0 px-2 pt-1 pb-2 text-sm font-normal text-subtext">当前会话</h2>
+                  <Link
+                    to="/projects/$projectId/tasks/$sessionId"
+                    params={{ projectId: selectedProjectId, sessionId }}
+                    title="在通用工作区打开完整会话（含文件树与终端）"
+                    className="flex min-h-7 items-center justify-between gap-2 rounded-lg px-2 py-1 text-sm text-text no-underline transition-colors hover:bg-surface"
+                  >
+                    <span className="flex items-center gap-4">
+                      <ArrowUpRight size={15} className="shrink-0" aria-hidden="true" />
+                      <span>完整会话</span>
+                    </span>
+                  </Link>
+                </div>
+              )}
+            </nav>
+          </div>
+        )}
 
         {/* 主体区域：中心主对话栏 + 可选右侧滑出检查面板 */}
         <div className="flex min-h-0 flex-1 overflow-hidden">
