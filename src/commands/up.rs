@@ -1119,6 +1119,22 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
             "/api/platform-gateway/devices/{id}",
             axum::routing::delete(harnesses::revoke_platform_gateway_device),
         )
+        .route(
+            "/api/platform-gateway/cases",
+            get(harnesses::platform_gateway_cases),
+        )
+        .route(
+            "/api/platform-gateway/cases/{id}",
+            get(harnesses::platform_gateway_case_detail),
+        )
+        .route(
+            "/api/platform-gateway/cases/{id}/assets",
+            get(harnesses::platform_gateway_case_asset),
+        )
+        .route(
+            "/api/platform-gateway/cases/{id}/files/{file_id}",
+            get(harnesses::platform_gateway_case_file),
+        )
         .route("/api/local-service/manifest", get(local_service::manifest))
         .route("/api/local-service/scan", post(local_service::rescan))
         .route(

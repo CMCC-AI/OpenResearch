@@ -821,3 +821,187 @@ test("admin cover upload stores hashed cover image, updates case cover, and reje
     { status: 415 },
   );
 });
+
+test("localClient exposes read-only published cases via Bearer auth only", async () => {
+  const caseId = "11111111-1111-4111-8111-111111111111";
+  const fileId = "22222222-2222-4222-8222-222222222222";
+  const assetName = `cover-${"a".repeat(64)}.png`;
+  const queries = [];
+  const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const bigText = "研究".repeat(1500);
+  const route = featuredCaseRoutes({
+    config: {
+      origin: new URL("http://localhost:5300"),
+      appOrigin: "http://localhost:5201",
+    },
+    pool: {
+      query: async (sql, params) => {
+        queries.push({ sql, params });
+        if (sql.includes("ORDER BY sort_order")) {
+          return { rows: [{ id: caseId, title: "公开案例", status: "published" }] };
+        }
+        if (sql.includes("FROM featured_case_files f JOIN featured_cases c") && sql.includes("f.name=$2")) {
+          return { rows: [{ content: pngBytes, size: pngBytes.length, sha256: "a".repeat(64) }] };
+        }
+        if (sql.includes("FROM featured_case_files f JOIN featured_cases c") && sql.includes("f.id=$2")) {
+          return { rows: [{ name: "report.txt", size: 4, sha256: "b".repeat(64), content: Buffer.from("data") }] };
+        }
+        if (sql.includes("SELECT id,name,size,sha256 FROM featured_case_files")) {
+          return { rows: [] };
+        }
+        if (sql.includes("FROM featured_cases WHERE id=$1")) {
+          return { rows: [{ id: caseId, title: "公开案例", summary: bigText, status: "published" }] };
+        }
+        return { rows: [] };
+      },
+    },
+    session: async () => {
+      throw new Error("cookie session must not be called");
+    },
+    json: (res, data, status = 200) => {
+      res.result = { data, status };
+    },
+    audit: async () => {},
+    limit: async () => {},
+  });
+  const authenticateBearer = async (req) => {
+    if (req.headers.origin) {
+      const err = new Error("本地客户端接口不接受浏览器来源");
+      err.status = 403;
+      throw err;
+    }
+    if (req.headers.authorization !== "Bearer valid") {
+      const err = new Error("本地客户端令牌无效");
+      err.status = 401;
+      throw err;
+    }
+    return { user_id: "user-1", is_admin: false };
+  };
+  const makeRes = () => {
+    const headers = new Map();
+    const res = {
+      headers,
+      status: null,
+      body: null,
+      setHeader(k, v) {
+        headers.set(k.toLowerCase(), v);
+      },
+      writeHead(status, h = {}) {
+        res.status = status;
+        for (const [k, v] of Object.entries(h)) headers.set(k.toLowerCase(), v);
+      },
+      end(body) {
+        res.body = body;
+      },
+    };
+    return res;
+  };
+
+  assert.equal(
+    await route.localClient({ method: "GET", headers: {} }, makeRes(), "/api/platform/admin/cases", authenticateBearer),
+    false,
+  );
+  await assert.rejects(
+    route.localClient(
+      { method: "GET", headers: { origin: "http://127.0.0.1:4791", authorization: "Bearer valid" } },
+      makeRes(),
+      "/api/platform/local-client/cases",
+      authenticateBearer,
+    ),
+    { status: 403 },
+  );
+  await assert.rejects(
+    route.localClient(
+      { method: "POST", headers: { authorization: "Bearer valid" } },
+      makeRes(),
+      "/api/platform/local-client/cases",
+      authenticateBearer,
+    ),
+    { status: 405 },
+  );
+  await assert.rejects(
+    route.localClient(
+      { method: "GET", headers: { authorization: "Bearer valid" } },
+      makeRes(),
+      "/api/platform/local-client/cases/not-a-uuid",
+      authenticateBearer,
+    ),
+    { status: 404 },
+  );
+
+  const listRes = makeRes();
+  assert.equal(
+    await route.localClient(
+      { method: "GET", headers: { authorization: "Bearer valid" } },
+      listRes,
+      "/api/platform/local-client/cases",
+      authenticateBearer,
+    ),
+    true,
+  );
+  assert.equal(listRes.result.data.cases[0].id, caseId);
+  assert.match(queries[0].sql, /WHERE status='published'/);
+  assert.doesNotMatch(queries[0].sql, /source_project_id/);
+
+  const detailRes = makeRes();
+  await route.localClient(
+    {
+      method: "GET",
+      url: `/api/platform/local-client/cases/${caseId}`,
+      headers: { authorization: "Bearer valid", "accept-encoding": "gzip" },
+    },
+    detailRes,
+    `/api/platform/local-client/cases/${caseId}`,
+    authenticateBearer,
+  );
+  assert.equal(detailRes.status, 200);
+  assert.equal(detailRes.headers.get("content-encoding"), "gzip");
+  assert.equal(detailRes.headers.get("vary"), "Accept-Encoding");
+  assert.equal(JSON.parse(gunzipSync(detailRes.body).toString("utf8")).id, caseId);
+
+  const assetRes = makeRes();
+  await route.localClient(
+    {
+      method: "HEAD",
+      url: `/api/platform/local-client/cases/${caseId}/assets?name=${assetName}`,
+      headers: { authorization: "Bearer valid" },
+    },
+    assetRes,
+    `/api/platform/local-client/cases/${caseId}/assets`,
+    authenticateBearer,
+  );
+  assert.equal(assetRes.status, 200);
+  assert.equal(assetRes.headers.get("content-type"), "image/png");
+  assert.equal(assetRes.body, undefined);
+
+  const rangeRes = makeRes();
+  await route.localClient(
+    {
+      method: "GET",
+      url: `/api/platform/local-client/cases/${caseId}/assets?name=${assetName}`,
+      headers: { authorization: "Bearer valid", range: "bytes=0-3" },
+    },
+    rangeRes,
+    `/api/platform/local-client/cases/${caseId}/assets`,
+    authenticateBearer,
+  );
+  assert.equal(rangeRes.status, 206);
+  assert.equal(rangeRes.headers.get("content-range"), `bytes 0-3/${pngBytes.length}`);
+  assert.deepEqual(rangeRes.body, pngBytes.subarray(0, 4));
+
+  const fileRes = makeRes();
+  await route.localClient(
+    {
+      method: "GET",
+      url: `/api/platform/local-client/cases/${caseId}/files/${fileId}`,
+      headers: { authorization: "Bearer valid" },
+    },
+    fileRes,
+    `/api/platform/local-client/cases/${caseId}/files/${fileId}`,
+    authenticateBearer,
+  );
+  assert.equal(fileRes.status, 200);
+  assert.match(fileRes.headers.get("content-disposition"), /^attachment;/);
+  assert.deepEqual(fileRes.body, Buffer.from("data"));
+  assert.ok(queries.filter((q) => q.sql.includes("featured_cases")).every((q) => q.sql.includes("status='published'")));
+});

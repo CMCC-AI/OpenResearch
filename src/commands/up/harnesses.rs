@@ -1016,6 +1016,196 @@ pub(super) async fn revoke_platform_gateway_device(
     Ok(Json(data))
 }
 
+#[derive(Deserialize)]
+pub(super) struct CaseDetailQuery {
+    meta: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct CaseAssetQuery {
+    name: Option<String>,
+}
+
+fn case_proxy_error_response(err: crate::error::Error) -> Response {
+    let msg = err.to_string();
+    let status = if msg.contains("尚未连接云端账号") {
+        StatusCode::UNAUTHORIZED
+    } else {
+        StatusCode::BAD_GATEWAY
+    };
+    (status, Json(json!({ "error": msg }))).into_response()
+}
+
+fn stream_case_proxy_response(upstream: reqwest::Response, is_head: bool) -> Response {
+    let status =
+        StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let mut builder = Response::builder().status(status);
+    let upstream_headers = upstream.headers();
+    for name in [
+        "content-type",
+        "content-length",
+        "content-encoding",
+        "content-range",
+        "accept-ranges",
+        "content-disposition",
+        "content-security-policy",
+        "x-content-type-options",
+        "x-openresearch-presentation",
+        "x-case-json-bytes",
+    ] {
+        if let Some(value) = upstream_headers.get(name) {
+            builder = builder.header(name, value);
+        }
+    }
+    builder = builder.header("cache-control", "private, no-store");
+    let body = if is_head {
+        axum::body::Body::empty()
+    } else {
+        axum::body::Body::from_stream(upstream.bytes_stream())
+    };
+    builder
+        .body(body)
+        .unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response())
+}
+
+pub(super) async fn platform_gateway_cases(headers: HeaderMap) -> Response {
+    if let Err(err) = require_loopback_get_origin(&headers) {
+        return err.into_response();
+    }
+    match local::platform_gateway::proxy_public_case_request(
+        reqwest::Method::GET,
+        "/api/platform/local-client/cases",
+        None,
+        None,
+    )
+    .await
+    {
+        Ok(upstream) => stream_case_proxy_response(upstream, false),
+        Err(err) => case_proxy_error_response(err),
+    }
+}
+
+pub(super) async fn platform_gateway_case_detail(
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(query): Query<CaseDetailQuery>,
+) -> Response {
+    if let Err(err) = require_loopback_get_origin(&headers) {
+        return err.into_response();
+    }
+    if !local::platform_gateway::is_valid_uuid(&id) {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "案例不存在或尚未发布" })),
+        )
+            .into_response();
+    }
+    let meta_only = query.meta.as_deref() == Some("1");
+    let path_suffix = if meta_only {
+        format!("/api/platform/local-client/cases/{id}?meta=1")
+    } else {
+        format!("/api/platform/local-client/cases/{id}")
+    };
+    let accept_encoding = if !meta_only
+        && headers
+            .get(axum::http::header::ACCEPT_ENCODING)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.to_ascii_lowercase().contains("gzip"))
+    {
+        Some("gzip")
+    } else {
+        None
+    };
+    match local::platform_gateway::proxy_public_case_request(
+        reqwest::Method::GET,
+        &path_suffix,
+        accept_encoding,
+        None,
+    )
+    .await
+    {
+        Ok(upstream) => stream_case_proxy_response(upstream, false),
+        Err(err) => case_proxy_error_response(err),
+    }
+}
+
+pub(super) async fn platform_gateway_case_asset(
+    method: axum::http::Method,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(query): Query<CaseAssetQuery>,
+) -> Response {
+    if let Err(err) = require_loopback_get_origin(&headers) {
+        return err.into_response();
+    }
+    let Some(name) = query.name.as_deref() else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "案例文件不存在或案例已下架" })),
+        )
+            .into_response();
+    };
+    if !local::platform_gateway::is_valid_uuid(&id)
+        || !local::platform_gateway::is_valid_case_asset_name(name)
+    {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "案例文件不存在或案例已下架" })),
+        )
+            .into_response();
+    }
+    let is_head = method == axum::http::Method::HEAD;
+    let req_method = if is_head {
+        reqwest::Method::HEAD
+    } else {
+        reqwest::Method::GET
+    };
+    let range = headers
+        .get(axum::http::header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| !is_head && local::platform_gateway::is_valid_range_header(v));
+    let path_suffix = format!(
+        "/api/platform/local-client/cases/{id}/assets?name={}",
+        urlencoding::encode(name)
+    );
+    match local::platform_gateway::proxy_public_case_request(req_method, &path_suffix, None, range)
+        .await
+    {
+        Ok(upstream) => stream_case_proxy_response(upstream, is_head),
+        Err(err) => case_proxy_error_response(err),
+    }
+}
+
+pub(super) async fn platform_gateway_case_file(
+    headers: HeaderMap,
+    Path((id, file_id)): Path<(String, String)>,
+) -> Response {
+    if let Err(err) = require_loopback_get_origin(&headers) {
+        return err.into_response();
+    }
+    if !local::platform_gateway::is_valid_uuid(&id)
+        || !local::platform_gateway::is_valid_uuid(&file_id)
+    {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "成果文件不存在或案例已下架" })),
+        )
+            .into_response();
+    }
+    let path_suffix = format!("/api/platform/local-client/cases/{id}/files/{file_id}");
+    match local::platform_gateway::proxy_public_case_request(
+        reqwest::Method::GET,
+        &path_suffix,
+        None,
+        None,
+    )
+    .await
+    {
+        Ok(upstream) => stream_case_proxy_response(upstream, false),
+        Err(err) => case_proxy_error_response(err),
+    }
+}
+
 pub(super) async fn authorize_platform_gateway(
     headers: HeaderMap,
     Json(req): Json<AuthorizePlatformGatewayReq>,

@@ -58,8 +58,15 @@ export function subscribeCaseLoadProgress(key: string | undefined, listener: () 
   };
 }
 
+export function casesApiUrl(base: string, path: string): string {
+  const trimmed = base.replace(/\/$/, "");
+  return trimmed.endsWith("/api/platform-gateway")
+    ? `${trimmed}/${path}`
+    : `${trimmed}/api/platform/${path}`;
+}
+
 export async function caseRequest<T>(base: string, path: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(`${base}/api/platform/${path}`, { ...init, credentials: "include", cache: "no-store" });
+  const response = await fetch(casesApiUrl(base, path), { ...init, credentials: "include", cache: "no-store" });
   if (!response.ok) {
     const value = await response.json().catch(() => null) as { error?: string } | null;
     throw new Error(value?.error || `请求失败（${response.status}）`);
@@ -79,7 +86,7 @@ export async function caseDetailRequest(
   const { signal, progressKey } = options;
   setCaseLoadProgress(progressKey, { phase: "connecting", loadedBytes: 0, totalBytes: null });
   try {
-    const response = await fetch(`${base}/api/platform/${path}`, { credentials: "include", cache: "no-store", signal });
+    const response = await fetch(casesApiUrl(base, path), { credentials: "include", cache: "no-store", signal });
     if (!response.ok) {
       const value = await response.json().catch(() => null) as { error?: string } | null;
       throw new Error(value?.error || `请求失败（${response.status}）`);
@@ -191,7 +198,7 @@ export async function sourceFile(url: string): Promise<Blob> {
 }
 
 export async function caseFileBlob(base: string, caseId: string, fileId: string, admin: boolean) {
-  const response = await fetch(`${base}/api/platform/${admin ? "admin/cases" : "cases"}/${encodeURIComponent(caseId)}/files/${encodeURIComponent(fileId)}`, { credentials: "include", cache: "no-store" });
+  const response = await fetch(casesApiUrl(base, `${admin ? "admin/cases" : "cases"}/${encodeURIComponent(caseId)}/files/${encodeURIComponent(fileId)}`), { credentials: "include", cache: "no-store" });
   if (!response.ok) throw new Error(`文件不可访问，案例可能已下架（${response.status}）`);
   return response.blob();
 }

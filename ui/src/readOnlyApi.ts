@@ -32,7 +32,9 @@ export function createReadOnlyProjectApi({ id, base, admin, workspace }: { id: s
       id, projectId: workspace.projectId, sessionId: workspace.sessionId,
       asset(url) {
         const name = workspace.assets[canonicalRequest(url)];
-        return name ? `${base}/api/platform/${admin ? "admin/cases" : "cases"}/${encodeURIComponent(id)}/assets?name=${encodeURIComponent(name)}` : `${base}/api/platform/${admin ? "admin/cases" : "cases"}/${encodeURIComponent(id)}/assets?name=missing`;
+        const trimmed = base.replace(/\/$/, "");
+        const prefix = trimmed.endsWith("/api/platform-gateway") ? trimmed : `${trimmed}/api/platform`;
+        return name ? `${prefix}/${admin ? "admin/cases" : "cases"}/${encodeURIComponent(id)}/assets?name=${encodeURIComponent(name)}` : `${prefix}/${admin ? "admin/cases" : "cases"}/${encodeURIComponent(id)}/assets?name=missing`;
       },
       async read(url, init) {
         init?.signal?.throwIfAborted();

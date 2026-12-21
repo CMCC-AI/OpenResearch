@@ -342,6 +342,7 @@ export function localClientRoutes({
   }
 
   return {
+    authenticateBearer,
     async handleBrowserSessionLocalToken(req, res, path, s) {
       if (path !== "/api/platform/local-client/token") return false;
       if (req.method === "POST") {

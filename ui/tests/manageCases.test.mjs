@@ -4,6 +4,20 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 import * as jsx from "react/jsx-runtime";
 
+function loadWebPortalNotice() {
+  const output = ts.transpileModule(readFileSync(new URL("../src/product/WebPortalNotice.tsx", import.meta.url), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  const exports = {};
+  const deps = {
+    "react/jsx-runtime": jsx,
+    "@tanstack/react-router": { Link: "a" },
+    "lucide-react": { ExternalLink: "span" },
+  };
+  new Function("require", "exports", output)((id) => { assert.ok(id in deps, id); return deps[id]; }, exports);
+  return exports;
+}
+
 function page({ projects = [], projectState = "success", status = "draft", research = true, failure = null, sessions = [], extraCases = [], sourceSessionId, sessionSource = "cookie", accountUrl = "", initialProject = "gone" } = {}) {
   const item = { id: "saved", source_project_id: "gone", title: "历史项目", status, revision: 7, created_at: "2026-01-01" };
   if (sourceSessionId) item.source_session_id = sourceSessionId;
@@ -64,11 +78,25 @@ function page({ projects = [], projectState = "success", status = "draft", resea
       caseWrite: async (...args) => { calls.push(["write", ...args]); if (failure) throw new Error(failure); },
       uploadCaseCover: async (...args) => { calls.push(["cover", ...args]); return { ok: true, cover: "asset:cover-abc.png", name: "cover-abc.png" }; },
     },
+    "./WebPortalNotice": loadWebPortalNotice(),
   };
+  const webPortalNotice = loadWebPortalNotice();
+  dependencies["./WebPortalNotice"] = { WebPortalNotice: (props) => webPortalNotice.WebPortalNotice(props) };
   new Function("require", "exports", output)((id) => { assert.ok(id in dependencies, id); return dependencies[id]; }, exports);
-  function render() { cursor = 0; return exports.ManageCasesPage({ initialProject }); }
-  function nodes(value) { return Array.isArray(value) ? value.flatMap(nodes) : value?.props ? [value, ...nodes(value.props.children)] : []; }
-  function text(value) { return Array.isArray(value) ? value.map(text).join("") : value?.props ? text(value.props.children) : typeof value === "string" ? value : ""; }
+  function expand(value) {
+    if (Array.isArray(value)) return value.map(expand);
+    if (value && typeof value.type === "function") return expand(value.type(value.props));
+    return value;
+  }
+  function render() { cursor = 0; return expand(exports.ManageCasesPage({ initialProject })); }
+  function nodes(value) {
+    const resolved = value && typeof value.type === "function" ? value.type(value.props) : value;
+    return Array.isArray(resolved) ? resolved.flatMap(nodes) : resolved?.props ? [resolved, ...nodes(resolved.props.children)] : [];
+  }
+  function text(value) {
+    const resolved = value && typeof value.type === "function" ? value.type(value.props) : value;
+    return Array.isArray(resolved) ? resolved.map(text).join("") : resolved?.props ? text(resolved.props.children) : typeof resolved === "string" ? resolved : "";
+  }
   const button = (label) => nodes(render()).find((node) => node.type === "button" && text(node) === label);
   return { render, nodes, text, button, calls, invalidations, queryOptions };
 }

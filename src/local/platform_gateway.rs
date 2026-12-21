@@ -258,6 +258,67 @@ fn build_client(origin: &str) -> Result<reqwest::Client> {
         .map_err(|e| anyhow!("无法创建平台网关 HTTP 客户端：{e}"))
 }
 
+fn build_streaming_client(origin: &str) -> Result<reqwest::Client> {
+    let url = reqwest::Url::parse(origin).map_err(|_| anyhow!("账号服务地址无效"))?;
+    let mut builder = crate::net::remote_client()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(120));
+    if is_loopback_origin(&url) {
+        builder = builder.no_proxy();
+    }
+    builder
+        .build()
+        .map_err(|e| anyhow!("无法创建平台网关流式 HTTP 客户端：{e}"))
+}
+
+pub fn is_valid_uuid(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() != 36 {
+        return false;
+    }
+    for (i, b) in bytes.iter().enumerate() {
+        if matches!(i, 8 | 13 | 18 | 23) {
+            if *b != b'-' {
+                return false;
+            }
+        } else if !b.is_ascii_hexdigit() {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn is_valid_case_asset_name(name: &str) -> bool {
+    let rest = name
+        .strip_prefix("native-")
+        .or_else(|| name.strip_prefix("NATIVE-"))
+        .or_else(|| name.strip_prefix("cover-"))
+        .or_else(|| name.strip_prefix("COVER-"));
+    let Some(rest) = rest else {
+        return false;
+    };
+    let Some((digest, ext)) = rest.split_once('.') else {
+        return false;
+    };
+    digest.len() == 64
+        && digest.bytes().all(|b| b.is_ascii_hexdigit())
+        && (1..=10).contains(&ext.len())
+        && ext.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+pub fn is_valid_range_header(value: &str) -> bool {
+    let Some(spec) = value.strip_prefix("bytes=") else {
+        return false;
+    };
+    let Some((start, end)) = spec.split_once('-') else {
+        return false;
+    };
+    !start.is_empty()
+        && start.bytes().all(|b| b.is_ascii_digit())
+        && end.bytes().all(|b| b.is_ascii_digit())
+}
+
 fn random_base64url_43() -> String {
     let mut entropy = [0u8; 48];
     entropy[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
@@ -813,22 +874,28 @@ pub async fn refresh() -> Result<PlatformGatewayStatus> {
     Ok(status_from_state(Some(&state)))
 }
 
-async fn send_authed_json(
+async fn send_authed_response(
+    client: &reqwest::Client,
+    origin: &str,
+    state: &mut PlatformGatewayState,
     method: reqwest::Method,
     path_suffix: &str,
     body: Option<Value>,
-) -> Result<Value> {
-    let Some(mut state) = read_state()? else {
-        return Err(anyhow!("尚未连接云端账号"));
-    };
-    let origin = normalize_account_origin(&state.account_url)?;
-    let client = build_client(&origin)?;
+    accept_encoding: Option<&str>,
+    range: Option<&str>,
+) -> Result<reqwest::Response> {
     let url = format!("{origin}{path_suffix}");
 
     let exec = |token: &str| {
         let mut req = client.request(method.clone(), &url).bearer_auth(token);
         if let Some(payload) = &body {
             req = req.json(payload);
+        }
+        if let Some(enc) = accept_encoding {
+            req = req.header(reqwest::header::ACCEPT_ENCODING, enc);
+        }
+        if let Some(range_val) = range {
+            req = req.header(reqwest::header::RANGE, range_val);
         }
         req.send()
     };
@@ -839,7 +906,7 @@ async fn send_authed_json(
 
     if response.status() == reqwest::StatusCode::UNAUTHORIZED {
         if let Some(rt) = state.refresh_token.clone() {
-            match try_refresh_tokens(&origin, &rt).await {
+            match try_refresh_tokens(origin, &rt).await {
                 Ok((new_token, new_rt, expires_at)) => {
                     state.token = new_token;
                     if new_rt.is_some() {
@@ -850,7 +917,7 @@ async fn send_authed_json(
                     }
                     state.offline = false;
                     state.last_error = None;
-                    let _ = save_state(&state);
+                    let _ = save_state(state);
                     response = exec(&state.token)
                         .await
                         .map_err(|e| anyhow!("无法连接云端服务：{e}"))?;
@@ -858,13 +925,38 @@ async fn send_authed_json(
                 Err(RemoteCallError::Transient(msg)) => {
                     state.offline = true;
                     state.last_error = Some(msg.clone());
-                    let _ = save_state(&state);
+                    let _ = save_state(state);
                     return Err(anyhow!("{msg}"));
                 }
                 Err(RemoteCallError::Unauthorized(_)) => {}
             }
         }
     }
+
+    Ok(response)
+}
+
+async fn send_authed_json(
+    method: reqwest::Method,
+    path_suffix: &str,
+    body: Option<Value>,
+) -> Result<Value> {
+    let Some(mut state) = read_state()? else {
+        return Err(anyhow!("尚未连接云端账号"));
+    };
+    let origin = normalize_account_origin(&state.account_url)?;
+    let client = build_client(&origin)?;
+    let response = send_authed_response(
+        &client,
+        &origin,
+        &mut state,
+        method,
+        path_suffix,
+        body,
+        None,
+        None,
+    )
+    .await?;
 
     if !response.status().is_success() {
         let status = response.status();
@@ -883,6 +975,34 @@ async fn send_authed_json(
         .json()
         .await
         .map_err(|e| anyhow!("云端响应 JSON 无效：{e}"))
+}
+
+pub async fn proxy_public_case_request(
+    method: reqwest::Method,
+    path_suffix: &str,
+    accept_encoding: Option<&str>,
+    range: Option<&str>,
+) -> Result<reqwest::Response> {
+    let Some(mut state) = read_state()? else {
+        return Err(anyhow!("尚未连接云端账号"));
+    };
+    let origin = normalize_account_origin(&state.account_url)?;
+    let client = build_streaming_client(&origin)?;
+    let response = send_authed_response(
+        &client,
+        &origin,
+        &mut state,
+        method,
+        path_suffix,
+        None,
+        accept_encoding,
+        range,
+    )
+    .await?;
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+        let _ = remove_local_credentials();
+    }
+    Ok(response)
 }
 
 pub async fn fetch_quota() -> Result<Value> {
@@ -1651,5 +1771,32 @@ mod tests {
 
         state.gateway_enabled = false;
         assert!(metabolomics_llm_env_from_state(&state).is_none());
+    }
+
+    #[test]
+    fn case_proxy_validators_reject_invalid_ids_names_and_ranges() {
+        let uuid = "11111111-1111-4111-8111-111111111111";
+        assert!(is_valid_uuid(uuid));
+        assert!(!is_valid_uuid("not-a-uuid"));
+        assert!(!is_valid_uuid("../admin/cases"));
+
+        let good_asset = format!("cover-{}.png", "a".repeat(64));
+        assert!(is_valid_case_asset_name(&good_asset));
+        assert!(is_valid_case_asset_name(&format!(
+            "native-{}.pdf",
+            "0".repeat(64)
+        )));
+        assert!(!is_valid_case_asset_name("../secret.png"));
+        assert!(!is_valid_case_asset_name("cover-short.png"));
+        assert!(!is_valid_case_asset_name(&format!(
+            "other-{}.png",
+            "a".repeat(64)
+        )));
+
+        assert!(is_valid_range_header("bytes=0-1023"));
+        assert!(is_valid_range_header("bytes=128-"));
+        assert!(!is_valid_range_header("items=0-1"));
+        assert!(!is_valid_range_header("bytes=0-1,2-3"));
+        assert!(!is_valid_range_header("bytes=-500"));
     }
 }

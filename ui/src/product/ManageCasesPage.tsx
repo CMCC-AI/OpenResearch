@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ExternalLink } from "lucide-react";
 import { listProjects, listChatSessions, fmtBytes, type ArtifactEntry } from "../api";
 import { Button } from "../components/ui";
 import { useAuthSession } from "./AuthSession";
@@ -18,6 +17,7 @@ import {
   type CaseCoverTagId,
 } from "./caseCovers";
 import { caseRequest, caseWrite, uploadCaseCover, type FeaturedCase } from "./featuredCasesApi";
+import { WebPortalNotice } from "./WebPortalNotice";
 
 const CASE_CATEGORY_PRESETS = CASE_COVER_TAGS.map((tag) => tag.categoryPreset);
 const IMAGE_ARTIFACT_RE = /\.(png|jpe?g|webp|svg)$/i;
@@ -235,18 +235,6 @@ function defaultCaseSummary(title: string) {
   return title ? `围绕「${title}」的完整研究过程与公开成果记录。` : "";
 }
 
-function buildWebPortalUrl(rawBase: string, path: string): string | null {
-  const trimmed = rawBase.trim();
-  if (!trimmed) return null;
-  try {
-    const url = new URL(path, trimmed);
-    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-    return url.href;
-  } catch {
-    return null;
-  }
-}
-
 export function ManageCasesPage({ initialProject = "" }: { initialProject?: string }) {
   const base = useCasesBase();
   const { user, accountUrl, sessionSource, canAccessResearch } = useAuthSession();
@@ -350,9 +338,6 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
   }
 
   if (webAdminOnly) {
-    const portalBase = accountUrl || base;
-    const webAdminCasesUrl = buildWebPortalUrl(portalBase, "/admin/cases");
-    const webPortalHomeUrl = buildWebPortalUrl(portalBase, "/");
     return (
       <main className="min-h-0 flex-1 overflow-y-auto px-6 py-7 max-md:px-4">
         <div className="mx-auto flex max-w-290 flex-col gap-6">
@@ -363,72 +348,18 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
             </p>
           </header>
 
-          <section
-            aria-labelledby="web-case-admin-title"
-            className="flex flex-col gap-4 rounded-xl border border-border bg-background p-6 shadow-xs"
-          >
-            <div className="flex flex-col gap-2">
-              <h2 id="web-case-admin-title" className="m-0 text-base font-semibold text-text">
-                请在网页管理后台操作
-              </h2>
-              <p className="m-0 text-sm leading-relaxed text-subtext">
-                当前桌面客户端通过本机令牌登录，出于安全边界暂不直接调用平台案例管理接口（该接口仅允许网页端同源会话访问）。请使用系统浏览器打开平台网页管理后台进行发布、编辑或下架。
-              </p>
-              {initialProject && (
-                <p role="note" className="m-0 rounded-lg border border-border-variant bg-surface/60 px-3 py-2 text-xs text-subtext">
-                  本机项目留在当前电脑，不会自动同步到云端；如需发布为精选案例，请在云端网页空间创建或上传对应项目后再操作。
-                </p>
-              )}
-              <p className="m-0 text-xs text-muted">
-                当前平台地址：{webPortalHomeUrl ? webPortalHomeUrl.replace(/\/$/, "") : "未配置"}。若平台部署在 <code className="font-mono">/mobilesci</code> 等子路径下，请先点击“打开平台首页”登录后再进入“系统管理 → 精选案例管理”。
-                {!webAdminCasesUrl && (
-                  <>
-                    {" "}
-                    <Link to="/settings/account" className="text-primary no-underline hover:underline">
-                      前往设置平台地址
-                    </Link>
-                  </>
-                )}
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              {webAdminCasesUrl && (
-                <a
-                  href={webAdminCasesUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-medium text-background no-underline transition-colors hover:bg-primary-hover"
-                >
-                  <span>在浏览器中打开案例管理</span>
-                  <ExternalLink size={14} aria-hidden="true" />
-                </a>
-              )}
-              {webPortalHomeUrl && (
-                <a
-                  href={webPortalHomeUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-background px-4 text-sm font-medium text-text no-underline transition-colors hover:bg-surface"
-                >
-                  <span>打开平台首页</span>
-                  <ExternalLink size={14} aria-hidden="true" />
-                </a>
-              )}
-              <Link
-                to="/settings/account"
-                className="inline-flex h-9 items-center rounded-lg border border-border-variant px-3 text-sm text-subtext no-underline transition-colors hover:bg-surface hover:text-text"
-              >
-                核对平台地址
-              </Link>
-              <Link
-                to="/cases"
-                className="inline-flex h-9 items-center px-2 text-sm text-primary no-underline hover:underline"
-              >
-                返回案例集
-              </Link>
-            </div>
-          </section>
+          <WebPortalNotice
+            accountUrl={accountUrl || base}
+            targetPath="/admin/cases"
+            headingId="web-case-admin-title"
+            description="当前桌面客户端通过本机令牌登录，出于安全边界暂不直接调用平台案例管理接口（该接口仅允许网页端同源会话访问）。请使用系统浏览器打开平台网页管理后台进行发布、编辑或下架。"
+            openLabel="在浏览器中打开案例管理"
+            note={
+              initialProject
+                ? "本机项目留在当前电脑，不会自动同步到云端；如需发布为精选案例，请在云端网页空间创建或上传对应项目后再操作。"
+                : undefined
+            }
+          />
         </div>
       </main>
     );

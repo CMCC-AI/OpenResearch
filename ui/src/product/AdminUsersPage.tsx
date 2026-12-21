@@ -20,6 +20,7 @@ import { Badge, Button, Input } from "../components/ui";
 import { useAuthSession } from "./AuthSession";
 import { useCasesBase } from "./FeaturedCases";
 import { caseRequest, caseWrite } from "./featuredCasesApi";
+import { WebPortalNotice } from "./WebPortalNotice";
 
 export const USER_NOTE_MAX_LENGTH = 500;
 
@@ -67,7 +68,8 @@ export function normalizeUserNote(value: string | null | undefined): string | nu
 
 export function AdminUsersPage() {
   const base = useCasesBase();
-  const { user, logout } = useAuthSession();
+  const { user, accountUrl, sessionSource, logout } = useAuthSession();
+  const webAdminOnly = sessionSource === "gateway";
   const queryClient = useQueryClient();
   const [action, setAction] = useState<"password" | "role" | "delete">("password");
   const [isAdmin, setIsAdmin] = useState(false);
@@ -140,7 +142,7 @@ export function AdminUsersPage() {
         base,
         `admin/users?page=${page}&q=${encodeURIComponent(query)}`,
       ),
-    enabled: Boolean(base && user?.isAdmin),
+    enabled: Boolean(!webAdminOnly && base && user?.isAdmin),
     retry: false,
   });
 
@@ -148,7 +150,7 @@ export function AdminUsersPage() {
     queryKey: ["admin-user-detail", base, user?.id, detailTarget?.id],
     queryFn: () =>
       caseRequest<ManagedUser>(base, `admin/users/${detailTarget!.id}`),
-    enabled: Boolean(base && user?.isAdmin && detailTarget?.id),
+    enabled: Boolean(!webAdminOnly && base && user?.isAdmin && detailTarget?.id),
     retry: false,
   });
 
@@ -246,6 +248,28 @@ export function AdminUsersPage() {
         { label: "系统管理员", value: data.summary.admins, Icon: ShieldCheck, tone: "bg-accent-blue-subtle text-accent-blue" },
       ]
     : [];
+
+  if (webAdminOnly) {
+    return (
+      <main className="min-h-0 flex-1 overflow-y-auto px-6 py-7 max-md:px-4">
+        <div className="mx-auto flex max-w-290 flex-col gap-6">
+          <header className="flex flex-col gap-1">
+            <h1 className="m-0 text-2xl font-semibold tracking-tight text-text">用户管理</h1>
+            <p className="m-0 text-sm text-subtext">
+              查看账号状态、管理角色权限、重置密码及维护备注信息。
+            </p>
+          </header>
+          <WebPortalNotice
+            accountUrl={accountUrl || base}
+            targetPath="/admin/users"
+            headingId="web-users-admin-title"
+            description="当前桌面客户端通过本机令牌登录，出于安全边界暂不直接调用平台用户管理接口（该接口仅允许网页端同源会话访问）。请使用系统浏览器打开平台网页管理后台进行操作。"
+            openLabel="在浏览器中打开用户管理"
+          />
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="min-h-0 flex-1 overflow-y-auto px-6 py-7 max-md:px-4">

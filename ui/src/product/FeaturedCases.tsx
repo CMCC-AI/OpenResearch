@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { isCancelledError, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowRight, BookOpen, ChevronRight, Search, SlidersHorizontal, X } from "lucide-react";
+import { appHref } from "../appBasePath";
 import { ReadOnlyProject } from "./ReadOnlyProject";
 import { useAuthSession } from "./AuthSession";
 import { isCloudWorkspace } from "./CloudWorkspace";
@@ -24,6 +25,25 @@ import {
 export function useCasesBase() {
   const { accountUrl } = useAuthSession();
   return isCloudWorkspace() ? location.origin : accountUrl;
+}
+
+export function usePublicCasesBase() {
+  const { accountUrl, sessionSource } = useAuthSession();
+  if (isCloudWorkspace()) return location.origin;
+  if (sessionSource === "gateway") return appHref("/api/platform-gateway");
+  return accountUrl;
+}
+
+function buildWebCasePreviewUrl(rawBase: string, caseId: string): string | null {
+  const trimmed = rawBase.trim();
+  if (!trimmed) return null;
+  try {
+    const url = new URL(`/cases/${encodeURIComponent(caseId)}?preview=1`, trimmed);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    return url.href;
+  } catch {
+    return null;
+  }
 }
 
 function caseProgressKey(base: string, caseId: string, admin: boolean) {
@@ -232,7 +252,7 @@ function CasesGridSkeleton({ fullPage }: { fullPage: boolean }) {
 }
 
 export function ResearchCases({ fullPage = false }: { fullPage?: boolean }) {
-  const base = useCasesBase();
+  const base = usePublicCasesBase();
   const { user } = useAuthSession();
   const navigate = useNavigate();
   const query = useQuery({ queryKey: ["featured-cases", base, user?.id], queryFn: () => caseRequest<{ cases: FeaturedCase[] }>(base, "cases"), enabled: Boolean(base && user), staleTime: 10000, refetchInterval: 30000 });
@@ -528,26 +548,32 @@ export function CasesPage() {
 }
 
 export function CaseTranscript({ detail, admin = false, fullPage = false }: { detail: FeaturedCaseDetail; admin?: boolean; fullPage?: boolean }) {
-  const base = useCasesBase();
+  const publicBase = usePublicCasesBase();
+  const adminBase = useCasesBase();
+  const base = admin ? adminBase : publicBase;
   const { user } = useAuthSession();
   if (detail.snapshot.workspace) return <div className={admin && !fullPage ? "case-content-enter h-192 overflow-hidden rounded-xl border border-border" : "case-content-enter h-full min-h-0"}><ReadOnlyProject key={detail.id} id={detail.id} base={base} admin={admin} workspace={detail.snapshot.workspace} /></div>;
   return <main className="case-content-enter flex h-full flex-col items-start justify-center gap-4 p-8"><h1 className="m-0 text-xl font-semibold">{detail.title}</h1><p className="text-sm text-subtext">这个案例保存的是旧版文本记录。可以在案例管理中选择主对话及需要公开的成果，生成新的对话案例。</p>{user?.isAdmin && <Link to="/admin/cases" search={{ project: detail.source_project_id || undefined }} className="text-sm text-primary">选择对话和公开成果</Link>}</main>;
 }
 
 export function CaseDetailPage({ caseId, adminPreview = false }: { caseId: string; adminPreview?: boolean }) {
-  const base = useCasesBase();
-  const { user } = useAuthSession();
+  const publicBase = usePublicCasesBase();
+  const adminBase = useCasesBase();
+  const { user, accountUrl, sessionSource } = useAuthSession();
   const admin = Boolean(adminPreview && user?.isAdmin);
+  const gatewayAdminPreview = admin && sessionSource === "gateway";
+  const base = admin ? adminBase : publicBase;
   const progress = useCaseProgress(base, caseId, admin);
   const cachedCases = queryClient.getQueryData<{ cases: FeaturedCase[] }>(["featured-cases", base, user?.id])?.cases;
   const previewCase = cachedCases?.find((item) => item.id === caseId);
-  const detail = useQuery(caseDetailQuery(base, user?.id, caseId, admin));
+  const detailQueryOptions = caseDetailQuery(base, user?.id, caseId, admin);
+  const detail = useQuery({ ...detailQueryOptions, enabled: !gatewayAdminPreview && detailQueryOptions.enabled });
   const statusQuery = useQuery({
     queryKey: ["featured-case-status", base, user?.id, caseId, admin],
     queryFn: ({ signal }) => caseDetailMeta
       ? caseDetailMeta(base, caseId, admin, signal)
       : caseRequest<FeaturedCase>(base, `${admin ? "admin/cases" : "cases"}/${encodeURIComponent(caseId)}`, { signal }),
-    enabled: Boolean(base && user && detail.data),
+    enabled: !gatewayAdminPreview && Boolean(base && user && detail.data),
     retry: false,
     refetchInterval: 30000,
   });
@@ -556,6 +582,38 @@ export function CaseDetailPage({ caseId, adminPreview = false }: { caseId: strin
       void detail.refetch();
     }
   }, [statusQuery.data?.revision, detail.data?.revision, detail.isFetching, detail.refetch]);
+
+  if (gatewayAdminPreview) {
+    const previewUrl = buildWebCasePreviewUrl(accountUrl || adminBase, caseId);
+    return (
+      <PlatformFrame title="案例草稿预览">
+        <main className="min-h-0 flex-1 overflow-y-auto px-7 py-8 [@media((max-width:_960px))]:px-5 max-sm:px-4">
+          <div className="mx-auto max-w-280">
+            <Link to="/cases" className="mb-6 inline-block text-sm text-primary no-underline hover:underline">← 返回精选案例</Link>
+            <section className="flex flex-col gap-3 rounded-xl border border-border-variant bg-background p-6">
+              <h1 className="m-0 text-lg font-medium text-text">请在网页管理后台预览案例草稿</h1>
+              <p className="m-0 text-sm text-subtext">
+                本地桌面客户端仅代理已发布的精选案例；未发布的案例草稿需在网页管理后台登录后查看。
+              </p>
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                {previewUrl && (
+                  <a
+                    href={previewUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex h-9 items-center rounded-lg bg-primary px-4 text-sm font-medium text-background no-underline transition-colors hover:bg-primary-hover"
+                  >
+                    在浏览器中打开预览
+                  </a>
+                )}
+                <Link to="/cases" className="text-sm text-subtext no-underline hover:text-primary">返回精选案例</Link>
+              </div>
+            </section>
+          </div>
+        </main>
+      </PlatformFrame>
+    );
+  }
 
   const activeError = detail.error ?? (detail.data ? statusQuery.error : null);
   if (detail.data && !activeError) return <CaseTranscript detail={detail.data} admin={admin} fullPage />;

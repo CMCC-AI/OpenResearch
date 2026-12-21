@@ -216,7 +216,9 @@ export function resolveCaseCoverSrc(
   }
   if (cover?.startsWith("asset:") && base) {
     const assetName = cover.slice("asset:".length);
-    return `${base}/api/platform/${admin ? "admin/cases" : "cases"}/${encodeURIComponent(item.id)}/assets?name=${encodeURIComponent(assetName)}`;
+    const trimmed = base.replace(/\/$/, "");
+    const prefix = trimmed.endsWith("/api/platform-gateway") ? trimmed : `${trimmed}/api/platform`;
+    return `${prefix}/${admin ? "admin/cases" : "cases"}/${encodeURIComponent(item.id)}/assets?name=${encodeURIComponent(assetName)}`;
   }
   return pickAutoCaseCover(item, index);
 }

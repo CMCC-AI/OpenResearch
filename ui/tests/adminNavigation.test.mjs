@@ -123,3 +123,65 @@ test("ProductSidebar renders metabolomics workbench link and marks only it activ
   assert.match(html, /href="\/apps\/metabolomics\?project=meta-1" title="代谢组学工作台" aria-label="代谢组学工作台" aria-current="page"/);
   assert.doesNotMatch(html, /aria-label="学科广场" aria-current="page"/);
 });
+
+test("admin pages skip cookie API queries and render web-portal notices for desktop gateway sessions", () => {
+  const transpile = (path, mocks) => {
+    const code = ts.transpileModule(readFileSync(new URL(path, import.meta.url), "utf8"), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+    }).outputText;
+    const exports = {};
+    new Function("require", "exports", code)((id) => (id in mocks ? mocks[id] : require(id)), exports);
+    return exports;
+  };
+  const router = { Link: ({ to, children, ...props }) => React.createElement("a", { href: to, ...props }, children) };
+  const notice = transpile("../src/product/WebPortalNotice.tsx", { "@tanstack/react-router": router });
+  const queryCalls = [];
+  const rq = {
+    useQuery: (options) => {
+      queryCalls.push(options);
+      return { data: undefined, isPending: false, isError: false, error: null, refetch: async () => {} };
+    },
+    useQueryClient: () => ({ invalidateQueries: async () => {}, setQueryData() {} }),
+  };
+  const common = {
+    "@tanstack/react-query": rq,
+    "@tanstack/react-router": router,
+    "../components/ui": { Badge: "span", Button: "button", Input: "input" },
+    "./AuthSession": {
+      useAuthSession: () => ({
+        user: { id: "admin", isAdmin: true },
+        accountUrl: "https://platform.example.com",
+        sessionSource: "gateway",
+        logout: async () => {},
+      }),
+    },
+    "./FeaturedCases": { useCasesBase: () => "https://platform.example.com" },
+    "./featuredCasesApi": { caseRequest: async () => { throw Error("must not fetch"); }, caseWrite: async () => { throw Error("must not write"); } },
+    "./WebPortalNotice": notice,
+  };
+
+  const users = transpile("../src/product/AdminUsersPage.tsx", common);
+  const usersHtml = renderToStaticMarkup(React.createElement(users.AdminUsersPage));
+  assert.match(usersHtml, /https:\/\/platform\.example\.com\/admin\/users/);
+
+  const quotas = transpile("../src/product/AdminTokenQuotasPage.tsx", {
+    ...common,
+    "./PersonalSettingsPage": { QuotaUsage: () => null },
+    "./tokenQuotaApi": { quotaRequestKey: () => "k", reconcileQuota: async () => {}, saveQuota: async () => {}, userQuota: async () => { throw Error("must not fetch"); } },
+  });
+  const quotasHtml = renderToStaticMarkup(React.createElement(quotas.AdminTokenQuotasPage, { initialEmail: "a@example.com" }));
+  assert.match(quotasHtml, /https:\/\/platform\.example\.com\/admin\/quotas/);
+
+  const opencode = transpile("../src/product/AdminOpenCodePage.tsx", {
+    ...common,
+    "./AdminQuotaModels": { AdminQuotaModels: () => null },
+    "../api": { getDiscoverLlmSettings: async () => ({}), saveDiscoverLlmSettings: async () => ({}), testDiscoverLlmSettings: async () => ({}) },
+  });
+  const opencodeHtml = renderToStaticMarkup(React.createElement(opencode.AdminOpenCodePage));
+  assert.match(opencodeHtml, /https:\/\/platform\.example\.com\/admin\/opencode/);
+  assert.match(opencodeHtml, /本机论文发现模型设置仍可直接使用/);
+
+  const adminQueries = queryCalls.filter((options) => String(options.queryKey?.[0] || "").startsWith("admin-"));
+  assert.ok(adminQueries.length >= 4);
+  assert.ok(adminQueries.every((options) => options.enabled === false));
+});

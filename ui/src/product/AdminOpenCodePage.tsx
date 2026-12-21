@@ -9,8 +9,10 @@ import {
   type DiscoverLlmTestResult,
 } from "../api";
 import { Button, Input } from "../components/ui";
+import { useAuthSession } from "./AuthSession";
 import { useCasesBase } from "./FeaturedCases";
 import { caseRequest, caseWrite } from "./featuredCasesApi";
+import { WebPortalNotice } from "./WebPortalNotice";
 
 interface Provider {
   id: string;
@@ -512,10 +514,13 @@ function DiscoverLlmCard() {
 }
 
 export function AdminOpenCodePage() {
+  const { accountUrl, sessionSource } = useAuthSession();
   const base = useCasesBase();
+  const webAdminOnly = sessionSource === "gateway";
   const query = useQuery({
     queryKey: ["admin-opencode", base],
     queryFn: () => caseRequest<Settings | QuotaModels>(base, "admin/opencode"),
+    enabled: !webAdminOnly && Boolean(base),
     retry: false,
   });
 
@@ -529,7 +534,15 @@ export function AdminOpenCodePage() {
           </p>
         </header>
 
-        {query.isPending ? (
+        {webAdminOnly ? (
+          <WebPortalNotice
+            accountUrl={accountUrl || base}
+            targetPath="/admin/opencode"
+            headingId="web-opencode-admin-title"
+            description="当前桌面客户端通过本机令牌登录，出于安全边界暂不直接调用平台模型配置接口（该接口仅允许网页端同源会话访问）。请使用系统浏览器打开平台网页管理后台配置网关模型；下方的本机论文发现模型设置仍可直接使用。"
+            openLabel="在浏览器中打开大模型接入"
+          />
+        ) : query.isPending ? (
           <p role="status" className="text-sm text-subtext">
             正在读取配置…
           </p>

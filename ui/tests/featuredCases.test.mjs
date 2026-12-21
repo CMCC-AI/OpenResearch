@@ -31,18 +31,19 @@ const markdown = load("../src/components/Md.tsx", {
   "./ImageCarousel": {ImageCarousel:({children})=>children,ImageCarouselContext:React.createContext(null)},
   "../imageZoom": {}, "../markdownTarget": markdownTarget,
 });
-function components(rows=[detail],admin=false,queryResult=null,progressSnapshot=null,cachedList=rows) {
+function components(rows=[detail],admin=false,queryResult=null,progressSnapshot=null,cachedList=rows,sessionSource="cookie",accountUrl="http://localhost:5300") {
   const clientStub = {
     getQueryData: () => ({ cases: cachedList }),
     prefetchQuery: async () => {},
   };
   const caseCovers = load("../src/product/caseCovers.ts", {});
   return load("../src/product/FeaturedCases.tsx",{
-    "@tanstack/react-query":{isCancelledError:()=>false,useQuery:()=>queryResult??({data:{cases:rows},isPending:false,isFetching:false,error:null,refetch:async()=>{}})},
+    "@tanstack/react-query":{isCancelledError:()=>false,useQuery:(options)=>queryResult??({data:{cases:rows},isPending:false,isFetching:false,error:null,refetch:async()=>{},__options:options})},
     "@tanstack/react-router":{Link:({to,params,children,...props})=>React.createElement("a",{...props,href:params?`/cases/${params.caseId}`:to},children),useNavigate:()=>async()=>{}},
+    "../appBasePath":{appHref:(p)=>p},
     "./ReadOnlyProject":{ReadOnlyProject:(props)=>{mountedWorkspace=props;return React.createElement("div",{"data-project-workspace":"readonly"},props.id)}},
     "./captureNativeProject":{captureNativeProject:async()=>{throw Error("No live source reads during render")}},
-    "./AuthSession":{useAuthSession:()=>({accountUrl:"http://localhost:5300",user:{id:"reader",isAdmin:admin}})},
+    "./AuthSession":{useAuthSession:()=>({accountUrl,sessionSource,user:{id:"reader",isAdmin:admin}})},
     "./CloudWorkspace":{isCloudWorkspace:()=>false},
     "./ProductNav":{PlatformFrame:({children})=>children},
     "./caseCovers": caseCovers,
@@ -266,4 +267,44 @@ test("caseCovers catalog provides 60 unique presets across 6 tags with dual styl
   const autoRepro2 = caseCovers.pickAutoCaseCover({ id: "case-a", category: "实验复现", title: "复现实验" }, 4);
   assert.ok(reproSrcs.has(autoRepro1));
   assert.equal(autoRepro1, autoRepro2);
+});
+
+test("gateway sessions route public cases, covers, and read-only assets through local proxy and guide draft previews to web", async () => {
+  const api = load("../src/product/featuredCasesApi.ts", {
+    "../appBasePath": { appHref: (p) => p },
+    "./caseSnapshot": { snapshotMessages },
+    "../api": {},
+  });
+  assert.equal(api.casesApiUrl("https://platform.example.com", "cases"), "https://platform.example.com/api/platform/cases");
+  assert.equal(api.casesApiUrl("/api/platform-gateway", "cases"), "/api/platform-gateway/cases");
+  assert.equal(api.casesApiUrl("/mobilesci/api/platform-gateway", "cases/c1"), "/mobilesci/api/platform-gateway/cases/c1");
+
+  const caseCovers = load("../src/product/caseCovers.ts", {});
+  const assetName = `cover-${"a".repeat(64)}.png`;
+  assert.equal(
+    caseCovers.resolveCaseCoverSrc("/api/platform-gateway", { id: "c1", cover: `asset:${assetName}` }, 0, false),
+    `/api/platform-gateway/cases/c1/assets?name=${encodeURIComponent(assetName)}`,
+  );
+
+  const readOnly = load("../src/readOnlyApi.ts", {
+    "./runtimeRequest.ts": { runtimeFetch: async () => { throw Error("unused"); } },
+  });
+  const ro = readOnly.createReadOnlyProjectApi({
+    id: "c1",
+    base: "/api/platform-gateway",
+    admin: false,
+    workspace: { version: 1, projectId: "p1", sessionId: "s1", responses: {}, assets: { "/api/file?path=a.png": assetName } },
+  });
+  assert.equal(
+    ro.asset("/api/file?path=a.png"),
+    `/api/platform-gateway/cases/c1/assets?name=${encodeURIComponent(assetName)}`,
+  );
+
+  const gw = components([{ ...detail, cover: `asset:${assetName}` }], true, null, null, [detail], "gateway", "https://platform.example.com");
+  const listHtml = renderToStaticMarkup(React.createElement(gw.ResearchCases));
+  assert.ok(listHtml.includes(`/api/platform-gateway/cases/${detail.id}/assets?name=${encodeURIComponent(assetName)}`));
+
+  const previewHtml = renderToStaticMarkup(React.createElement(gw.CaseDetailPage, { caseId: detail.id, adminPreview: true }));
+  assert.match(previewHtml, /请在网页管理后台预览案例草稿/);
+  assert.ok(previewHtml.includes(`https://platform.example.com/cases/${detail.id}?preview=1`));
 });

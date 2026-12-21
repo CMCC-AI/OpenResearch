@@ -1029,6 +1029,15 @@ export async function createPlatform(
           accountUrl: config.origin.origin,
         });
       if (await localClient.handleDirect(req, res, path)) return;
+      if (
+        await featuredCases.localClient(
+          req,
+          res,
+          path,
+          localClient.authenticateBearer,
+        )
+      )
+        return;
       if (!path.startsWith("/api/platform/")) {
         check(req.method === "GET" || req.method === "HEAD", 405);
         if (config.sharedOriginSpaces) {

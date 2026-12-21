@@ -91,3 +91,69 @@ test("AccountMenu exposes cloud history entry on cloud hosts as well", () => {
     globalThis.location = prevLocation;
   }
 });
+
+test("PersonalSettingsPage skips direct password and quota cookie calls on desktop gateway sessions", async () => {
+  const router = { Link: ({ to, children, ...props }) => React.createElement("a", { href: to, ...props }, children) };
+  const notice = load("product/WebPortalNotice.tsx", { "@tanstack/react-router": router });
+  const queries = [];
+  let ownQuotaCalled = 0;
+  let gatewayQuotaCalled = 0;
+  const { PersonalSettingsPage } = load("product/PersonalSettingsPage.tsx", {
+    "./FeaturedCases": { useCasesBase: () => "https://platform.example.com" },
+    "@tanstack/react-router": router,
+    "@tanstack/react-query": {
+      useQuery: (options) => {
+        queries.push(options);
+        return { data: undefined, isPending: false, isError: false, error: null, refetch: async () => {} };
+      },
+      useQueryClient: () => ({ invalidateQueries: async () => {} }),
+    },
+    "../api": {
+      authorizePlatformGateway: async () => ({}),
+      claimUnownedProjects: async () => ({}),
+      deleteCloudHistoryIndex: async () => {},
+      deletePlatformGatewayHistory: async () => {},
+      disconnectPlatformGateway: async () => {},
+      getCloudHistoryIndex: async () => [],
+      getLocalServiceManifest: async () => ({}),
+      getPlatformGateway: async () => ({}),
+      getPlatformGatewayDevices: async () => [],
+      getPlatformGatewayHistory: async () => [],
+      getPlatformGatewayQuota: async () => { gatewayQuotaCalled += 1; return { enabled: false }; },
+      refreshPlatformGateway: async () => ({}),
+      revokePlatformGatewayDevice: async () => ({}),
+      updatePlatformAccountUrl: async () => ({}),
+    },
+    "../components/ui": { Button: ({ children, ...props }) => React.createElement("button", props, children), showAlert: () => {} },
+    "../components/LocalEngineBanner": { LocalEngineBanner: () => null },
+    "../queries/client": { workspaceKey: (...parts) => parts },
+    "../queries/settings": { getHarnessesQuery: () => ({ queryKey: ["harnesses"] }) },
+    "../RemoteRuntime": { useRuntime: () => ({ kind: "local", version: "0.2.30" }) },
+    "./AuthSession": {
+      useAuthSession: () => ({
+        user: { id: "u1", name: "Alice", email: "alice@example.com" },
+        accountUrl: "https://platform.example.com",
+        sessionSource: "gateway",
+        canAccessResearch: true,
+        logout: async () => {},
+      }),
+    },
+    "./CloudWorkspace": { isCloudHostEnvironment: () => false },
+    "./ProductNav": { PlatformFrame: ({ children }) => children },
+    "./featuredCasesApi": { caseWrite: async () => { throw Error("must not write password"); } },
+    "./tokenQuotaApi": { ownQuota: async () => { ownQuotaCalled += 1; throw Error("must not call cookie quota"); } },
+    "./WebPortalNotice": notice,
+  });
+
+  const accountHtml = renderToStaticMarkup(React.createElement(PersonalSettingsPage, { section: "account" }));
+  assert.match(accountHtml, /在浏览器中修改密码/);
+  assert.ok(accountHtml.includes("https://platform.example.com/settings/account"));
+  assert.equal(accountHtml.includes('type="password"'), false);
+
+  renderToStaticMarkup(React.createElement(PersonalSettingsPage, { section: "quota" }));
+  const quotaQuery = queries.find((q) => q.queryKey?.[0] === "token-quota");
+  assert.ok(quotaQuery);
+  await quotaQuery.queryFn();
+  assert.equal(ownQuotaCalled, 0);
+  assert.equal(gatewayQuotaCalled, 1);
+});

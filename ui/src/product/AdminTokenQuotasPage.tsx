@@ -12,6 +12,7 @@ import {
   userQuota,
   type ManagedQuota,
 } from "./tokenQuotaApi";
+import { WebPortalNotice } from "./WebPortalNotice";
 
 function QuotaEditor({
   base,
@@ -290,8 +291,9 @@ export function AdminTokenQuotasPage({
 }: {
   initialEmail?: string;
 }) {
-  const { user } = useAuthSession();
+  const { user, accountUrl: authAccountUrl, sessionSource } = useAuthSession();
   const accountUrl = useCasesBase();
+  const webAdminOnly = sessionSource === "gateway";
   const [email, setEmail] = useState(initialEmail);
   const [selected, setSelected] = useState(initialEmail);
 
@@ -303,9 +305,31 @@ export function AdminTokenQuotasPage({
   const result = useQuery({
     queryKey: ["admin-token-quota", accountUrl, user?.id, selected],
     queryFn: () => userQuota(accountUrl, selected),
-    enabled: !!selected && user?.isAdmin === true,
+    enabled: !webAdminOnly && !!selected && user?.isAdmin === true,
     retry: false,
   });
+
+  if (webAdminOnly) {
+    return (
+      <main className="min-h-0 flex-1 overflow-y-auto px-6 py-7 max-md:px-4">
+        <div className="mx-auto flex max-w-290 flex-col gap-6">
+          <header className="flex flex-col gap-1">
+            <h1 className="m-0 text-2xl font-semibold tracking-tight text-text">Token 额度</h1>
+            <p className="m-0 text-sm text-subtext">
+              按用户邮箱查询并配置每月 Token 额度，核对待确认的模型请求用量。
+            </p>
+          </header>
+          <WebPortalNotice
+            accountUrl={authAccountUrl || accountUrl}
+            targetPath="/admin/quotas"
+            headingId="web-quotas-admin-title"
+            description="当前桌面客户端通过本机令牌登录，出于安全边界暂不直接调用平台额度管理接口（该接口仅允许网页端同源会话访问）。请使用系统浏览器打开平台网页管理后台进行操作。"
+            openLabel="在浏览器中打开额度管理"
+          />
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="min-h-0 flex-1 overflow-y-auto px-6 py-7 max-md:px-4">

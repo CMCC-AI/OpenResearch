@@ -52,96 +52,22 @@ export function featuredCaseRoutes({
   audit,
   limit,
 }) {
-  return async (req, res, path, workspace) => {
-    const admin =
-      path === "/api/platform/admin/cases" ||
-      path.startsWith("/api/platform/admin/cases/");
-    const prefix = admin ? "/api/platform/admin/cases" : "/api/platform/cases";
-    if (!admin && path !== prefix && !path.startsWith(prefix + "/"))
-      return false;
-    const origin =
-      req.headers.origin === config.origin.origin
-        ? config.origin.origin
-        : workspace
-          ? workspaceOrigin(config, workspace)
-          : config.appOrigin;
-    browserSessionOrigin(req, origin);
-    res.setHeader("access-control-allow-origin", origin);
-    res.setHeader("access-control-allow-credentials", "true");
-    res.setHeader("vary", "Origin");
-    res.setHeader(
-      "access-control-expose-headers",
-      "content-length,content-range,accept-ranges,x-openresearch-presentation,x-case-json-bytes",
+  async function handleList(res, admin) {
+    const result = await pool.query(
+      `SELECT ${fields}${admin ? ",source_project_id,snapshot #>> '{workspace,sourceSessionId}' AS source_session_id" : ""} FROM featured_cases ${admin ? "" : "WHERE status='published'"} ORDER BY sort_order,published_at DESC NULLS LAST,created_at DESC LIMIT 200`,
     );
-    res.setHeader("cache-control", "private, no-store");
-    if (req.method === "OPTIONS") {
-      res.setHeader(
-        "access-control-allow-methods",
-        "GET, HEAD, POST, DELETE, OPTIONS",
-      );
-      res.setHeader("access-control-allow-headers", "content-type,range");
-      res.writeHead(204);
-      res.end();
-      return true;
-    }
-    const authorize = async () => {
-      const user = await session(req);
-      if (admin) check(user.is_admin, 403, "仅系统管理员可发布精选案例");
-      return user;
-    };
-    const user = await authorize();
-    await limit(`cases:${user.user_id}`, admin ? 600 : 300, 60);
-    if (!admin)
-      check(
-        req.method === "GET" ||
-          (req.method === "HEAD" && path.endsWith("/assets")),
-        405,
-      );
-    const suffix = path.slice(prefix.length).split("/").filter(Boolean);
-    check(suffix.length <= 3, 404);
-    if (suffix.length === 0) {
-      if (req.method === "GET") {
-        const result = await pool.query(
-          `SELECT ${fields}${admin ? ",source_project_id,snapshot #>> '{workspace,sourceSessionId}' AS source_session_id" : ""} FROM featured_cases ${admin ? "" : "WHERE status='published'"} ORDER BY sort_order,published_at DESC NULLS LAST,created_at DESC LIMIT 200`,
-        );
-        json(res, { cases: result.rows });
-        return true;
-      }
-      check(admin && req.method === "POST", 405);
-      const value = await caseInput(req);
-      const snapshot = normalizeCase(value.snapshot);
-      check(
-        Number.isSafeInteger(value.expectedFileCount) &&
-          value.expectedFileCount >= 0 &&
-          value.expectedFileCount <= (value.snapshot.workspace ? 2000 : 200),
-      );
-      const source = text(value.sourceProjectId, 100);
-      const cover = normalizeCover(value.cover);
-      const caseId = id();
-      await authorize();
-      await transaction(pool, async (db) => {
-        await db.query(
-          `INSERT INTO featured_cases(id,created_by,source_project_id,title,summary,category,snapshot,expected_file_count,cover) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-          [
-            caseId,
-            user.user_id,
-            source,
-            text(value.title, 200),
-            text(value.summary, 4000),
-            text(value.category, 80),
-            jsonbString(snapshot),
-            value.expectedFileCount,
-            cover,
-          ],
-        );
-        await audit(db, user.user_id, null, "case.draft", caseId);
-      });
-      json(res, { id: caseId }, 201);
-      return true;
-    }
-    const [caseId, action, fileId] = suffix;
-    check(uuid(caseId), 404);
-    check(!fileId || action === "files", 404);
+    json(res, { cases: result.rows });
+    return true;
+  }
+  async function handleRead(
+    req,
+    res,
+    caseId,
+    action,
+    fileId,
+    admin,
+    isLocalClient = false,
+  ) {
     if (action === "assets" && !fileId) {
       check(req.method === "GET" || req.method === "HEAD", 405);
       const name = new URL(req.url, config.origin).searchParams.get("name");
@@ -221,6 +147,167 @@ export function featuredCaseRoutes({
       res.end(req.method === "HEAD" ? undefined : content);
       return true;
     }
+    if (action === "files" && fileId) {
+      check(uuid(fileId) && req.method === "GET", 404);
+      const result = await pool.query(
+        `SELECT f.name,f.size,f.sha256,f.content FROM featured_case_files f JOIN featured_cases c ON c.id=f.case_id WHERE c.id=$1 AND f.id=$2 ${admin ? "" : "AND c.status='published'"}`,
+        [caseId, fileId],
+      );
+      const file = result.rows[0];
+      check(file, 404, "成果文件不存在或案例已下架");
+      const name = encodeURIComponent(file.name).replace(
+        /['()*]/g,
+        (char) => "%" + char.charCodeAt(0).toString(16),
+      );
+      res.writeHead(200, {
+        ...SECURITY_HEADERS,
+        "content-type": "application/octet-stream",
+        "content-disposition": `attachment; filename="research-artifact"; filename*=UTF-8''${name}`,
+        "content-length": file.size,
+        "content-security-policy": "sandbox; default-src 'none'",
+      });
+      res.end(file.content);
+      return true;
+    }
+    if (!action && req.method === "GET") {
+      const metaOnly =
+        Boolean(req.url) &&
+        new URL(req.url, config.origin).searchParams.get("meta") === "1";
+      if (metaOnly) {
+        const result = await pool.query(
+          `SELECT ${fields}${admin ? ",source_project_id,expected_file_count,snapshot #>> '{workspace,sourceSessionId}' AS source_session_id" : ""} FROM featured_cases WHERE id=$1 ${admin ? "" : "AND status='published'"}`,
+          [caseId],
+        );
+        check(result.rows[0], 404, "案例不存在或尚未发布");
+        json(res, result.rows[0]);
+        return true;
+      }
+      const result = await pool.query(
+        `SELECT ${fields},snapshot${admin ? ",source_project_id,expected_file_count,snapshot #>> '{workspace,sourceSessionId}' AS source_session_id" : ""} FROM featured_cases WHERE id=$1 ${admin ? "" : "AND status='published'"}`,
+        [caseId],
+      );
+      check(result.rows[0], 404, "案例不存在或尚未发布");
+      const files = await pool.query(
+        "SELECT id,name,size,sha256 FROM featured_case_files WHERE case_id=$1 ORDER BY name,id",
+        [caseId],
+      );
+      const payload = { ...result.rows[0], files: files.rows };
+      const acceptsGzip = String(req.headers?.["accept-encoding"] ?? "")
+        .toLowerCase()
+        .includes("gzip");
+      if (
+        acceptsGzip &&
+        typeof res.writeHead === "function" &&
+        typeof res.end === "function"
+      ) {
+        const raw = Buffer.from(JSON.stringify(payload), "utf8");
+        if (raw.length >= 2048) {
+          const compressed = await gzipAsync(raw);
+          res.setHeader(
+            "vary",
+            isLocalClient ? "Accept-Encoding" : "Origin, Accept-Encoding",
+          );
+          res.writeHead(200, {
+            ...SECURITY_HEADERS,
+            "content-type": "application/json; charset=utf-8",
+            "content-encoding": "gzip",
+            "content-length": compressed.length,
+            "x-case-json-bytes": String(raw.length),
+          });
+          res.end(compressed);
+          return true;
+        }
+      }
+      json(res, payload);
+      return true;
+    }
+    return false;
+  }
+  const handler = async (req, res, path, workspace) => {
+    const admin =
+      path === "/api/platform/admin/cases" ||
+      path.startsWith("/api/platform/admin/cases/");
+    const prefix = admin ? "/api/platform/admin/cases" : "/api/platform/cases";
+    if (!admin && path !== prefix && !path.startsWith(prefix + "/"))
+      return false;
+    const origin =
+      req.headers.origin === config.origin.origin
+        ? config.origin.origin
+        : workspace
+          ? workspaceOrigin(config, workspace)
+          : config.appOrigin;
+    browserSessionOrigin(req, origin);
+    res.setHeader("access-control-allow-origin", origin);
+    res.setHeader("access-control-allow-credentials", "true");
+    res.setHeader("vary", "Origin");
+    res.setHeader(
+      "access-control-expose-headers",
+      "content-length,content-range,accept-ranges,x-openresearch-presentation,x-case-json-bytes",
+    );
+    res.setHeader("cache-control", "private, no-store");
+    if (req.method === "OPTIONS") {
+      res.setHeader(
+        "access-control-allow-methods",
+        "GET, HEAD, POST, DELETE, OPTIONS",
+      );
+      res.setHeader("access-control-allow-headers", "content-type,range");
+      res.writeHead(204);
+      res.end();
+      return true;
+    }
+    const authorize = async () => {
+      const user = await session(req);
+      if (admin) check(user.is_admin, 403, "仅系统管理员可发布精选案例");
+      return user;
+    };
+    const user = await authorize();
+    await limit(`cases:${user.user_id}`, admin ? 600 : 300, 60);
+    if (!admin)
+      check(
+        req.method === "GET" ||
+          (req.method === "HEAD" && path.endsWith("/assets")),
+        405,
+      );
+    const suffix = path.slice(prefix.length).split("/").filter(Boolean);
+    check(suffix.length <= 3, 404);
+    if (suffix.length === 0) {
+      if (req.method === "GET") return await handleList(res, admin);
+      check(admin && req.method === "POST", 405);
+      const value = await caseInput(req);
+      const snapshot = normalizeCase(value.snapshot);
+      check(
+        Number.isSafeInteger(value.expectedFileCount) &&
+          value.expectedFileCount >= 0 &&
+          value.expectedFileCount <= (value.snapshot.workspace ? 2000 : 200),
+      );
+      const source = text(value.sourceProjectId, 100);
+      const cover = normalizeCover(value.cover);
+      const caseId = id();
+      await authorize();
+      await transaction(pool, async (db) => {
+        await db.query(
+          `INSERT INTO featured_cases(id,created_by,source_project_id,title,summary,category,snapshot,expected_file_count,cover) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+          [
+            caseId,
+            user.user_id,
+            source,
+            text(value.title, 200),
+            text(value.summary, 4000),
+            text(value.category, 80),
+            jsonbString(snapshot),
+            value.expectedFileCount,
+            cover,
+          ],
+        );
+        await audit(db, user.user_id, null, "case.draft", caseId);
+      });
+      json(res, { id: caseId }, 201);
+      return true;
+    }
+    const [caseId, action, fileId] = suffix;
+    check(uuid(caseId), 404);
+    check(!fileId || action === "files", 404);
+    if (await handleRead(req, res, caseId, action, fileId, admin)) return true;
     if (action === "native" && !fileId) {
       check(admin && req.method === "POST", 405);
       const value = await caseInput(req, 768 * 1024 * 1024);
@@ -329,78 +416,6 @@ export function featuredCaseRoutes({
         await audit(db, user.user_id, null, "case.native", caseId);
       });
       json(res, { ok: true });
-      return true;
-    }
-    if (action === "files" && fileId) {
-      check(uuid(fileId) && req.method === "GET", 404);
-      const result = await pool.query(
-        `SELECT f.name,f.size,f.sha256,f.content FROM featured_case_files f JOIN featured_cases c ON c.id=f.case_id WHERE c.id=$1 AND f.id=$2 ${admin ? "" : "AND c.status='published'"}`,
-        [caseId, fileId],
-      );
-      const file = result.rows[0];
-      check(file, 404, "成果文件不存在或案例已下架");
-      const name = encodeURIComponent(file.name).replace(
-        /['()*]/g,
-        (char) => "%" + char.charCodeAt(0).toString(16),
-      );
-      res.writeHead(200, {
-        ...SECURITY_HEADERS,
-        "content-type": "application/octet-stream",
-        "content-disposition": `attachment; filename="research-artifact"; filename*=UTF-8''${name}`,
-        "content-length": file.size,
-        "content-security-policy": "sandbox; default-src 'none'",
-      });
-      res.end(file.content);
-      return true;
-    }
-    if (!action && req.method === "GET") {
-      const metaOnly =
-        Boolean(req.url) &&
-        new URL(req.url, config.origin).searchParams.get("meta") === "1";
-      if (metaOnly) {
-        const result = await pool.query(
-          `SELECT ${fields}${admin ? ",source_project_id,expected_file_count,snapshot #>> '{workspace,sourceSessionId}' AS source_session_id" : ""} FROM featured_cases WHERE id=$1 ${admin ? "" : "AND status='published'"}`,
-          [caseId],
-        );
-        check(result.rows[0], 404, "案例不存在或尚未发布");
-        json(res, result.rows[0]);
-        return true;
-      }
-      const result = await pool.query(
-        `SELECT ${fields},snapshot${admin ? ",source_project_id,expected_file_count,snapshot #>> '{workspace,sourceSessionId}' AS source_session_id" : ""} FROM featured_cases WHERE id=$1 ${admin ? "" : "AND status='published'"}`,
-        [caseId],
-      );
-      check(result.rows[0], 404, "案例不存在或尚未发布");
-      const files = await pool.query(
-        "SELECT id,name,size,sha256 FROM featured_case_files WHERE case_id=$1 ORDER BY name,id",
-        [caseId],
-      );
-      const payload = { ...result.rows[0], files: files.rows };
-      const acceptsGzip = String(req.headers?.["accept-encoding"] ?? "")
-        .toLowerCase()
-        .includes("gzip");
-      if (
-        acceptsGzip &&
-        typeof res.writeHead === "function" &&
-        typeof res.end === "function"
-      ) {
-        const raw = Buffer.from(JSON.stringify(payload), "utf8");
-        if (raw.length >= 2048) {
-          const compressed = await gzipAsync(raw);
-          res.setHeader("vary", "Origin, Accept-Encoding");
-          res.writeHead(200, {
-            ...SECURITY_HEADERS,
-            ...SECURITY_HEADERS,
-            "content-type": "application/json; charset=utf-8",
-            "content-encoding": "gzip",
-            "content-length": compressed.length,
-            "x-case-json-bytes": String(raw.length),
-          });
-          res.end(compressed);
-          return true;
-        }
-      }
-      json(res, payload);
       return true;
     }
     check(admin, 405);
@@ -618,4 +633,34 @@ export function featuredCaseRoutes({
     json(res, { ok: true });
     return true;
   };
+  handler.localClient = async (req, res, path, authenticateBearer) => {
+    const prefix = "/api/platform/local-client/cases";
+    if (path !== prefix && !path.startsWith(prefix + "/")) return false;
+    res.setHeader("cache-control", "private, no-store");
+    const user = await authenticateBearer(req);
+    await limit(`cases:${user.user_id}`, 300, 60);
+    check(
+      req.method === "GET" ||
+        (req.method === "HEAD" && path.endsWith("/assets")),
+      405,
+    );
+    const suffix = path.slice(prefix.length).split("/").filter(Boolean);
+    check(suffix.length <= 3, 404);
+    if (suffix.length === 0) return await handleList(res, false);
+    const [caseId, action, fileId] = suffix;
+    check(uuid(caseId), 404);
+    check(!fileId || action === "files", 404);
+    const handled = await handleRead(
+      req,
+      res,
+      caseId,
+      action,
+      fileId,
+      false,
+      true,
+    );
+    check(handled, 405);
+    return true;
+  };
+  return handler;
 }
