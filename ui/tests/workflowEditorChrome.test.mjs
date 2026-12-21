@@ -122,6 +122,8 @@ function harness({ projectId, sessionId = null, nameSlot = null, savedDraft = nu
 test("editor opens with the default name and drops the removed chrome", () => {
   const { render, calls } = harness().openEditor(null);
   const tree = render();
+  const toolbar = tree.find(node => node.type === "header");
+  assert.ok(!String(toolbar.props.className).includes("win-titlebar:pt-"), "工具栏已有全局页头护航，不再额外叠加 win-titlebar 顶距");
   const nameInput = tree.find(node => node.type === "input" && node.props["aria-label"] === "工作流名称");
   assert.equal(nameInput.props.value, "未命名工作流");
   const text = JSON.stringify(tree);

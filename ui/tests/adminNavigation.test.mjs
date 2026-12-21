@@ -206,3 +206,23 @@ test("macOS and Windows titlebars clear floating sidebar and header controls", (
   assert.match(appCss, /\.mac-titlebar \.app:has\(> \.offline-banner, > \.update-banner, > \[role="alert"\]\) > \.workspace-body > \.product-sidebar\s*\{[^}]*margin-top:\s*0\.625rem;/);
   assert.match(appCss, /\.win-titlebar \.product-landing \.site-header\s*\{[^}]*top:\s*2\.25rem;/);
 });
+
+test("workflows route renders the shared top header bar clearing Windows caption controls", () => {
+  const { PlatformFrame } = loadProductNav({ id: "researcher" }, true, "/mobilesci/workflows");
+  const code = ts.transpileModule(readFileSync(new URL("../src/routes/workflows.tsx", import.meta.url), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  const exports = {};
+  const mocks = {
+    "@tanstack/react-router": {
+      createFileRoute: () => (options) => ({ options, useSearch: () => ({}) }),
+      useNavigate: () => () => {},
+    },
+    "../product/ProductNav": { PlatformFrame },
+    "../workflow/WorkflowStudio": { WorkflowStudio: () => null },
+  };
+  new Function("require", "exports", code)((id) => (id in mocks ? mocks[id] : require(id)), exports);
+  const html = renderToStaticMarkup(React.createElement(exports.Route.options.component));
+  assert.match(html, /class="product-header [^"]*win-titlebar:pe-38"/);
+  assert.match(html, /<div class="product-header-title [^"]*">我的工作流<\/div>/);
+});

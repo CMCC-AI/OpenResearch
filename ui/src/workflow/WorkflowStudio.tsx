@@ -375,7 +375,7 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
 
   return <>
     <div className="flex h-full min-h-0 flex-col bg-background">
-      <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-4 py-2 win-titlebar:pt-9">
+      <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-4 py-2">
         <div className="flex items-center gap-1" role="group" aria-label="工作流资源">
           {onBack && <Button variant="ghost" disabled={busy} onClick={() => void back()}><ArrowLeft size={15} />返回工作流库</Button>}
           {/* 入口只属于编排页，排在资源标签页之前；切到其他标签页时不占位。 */}
