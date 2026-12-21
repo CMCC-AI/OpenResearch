@@ -62,6 +62,7 @@ export const Transcript = memo(function Transcript({
   recoveringTurnId,
   onRecover,
   skills,
+  focusGuest,
 }: {
   /** The branch on screen, oldest first. */
   messages: ChatMessage[];
@@ -97,6 +98,8 @@ export const Transcript = memo(function Transcript({
   recoveringTurnId?: string | null;
   onRecover?: (turnId: string, action: "retry" | "continue") => void;
   skills?: SkillInfo[];
+  /** 外部定位一条来宾发言（总览「在对话中查看」）：`visit` 每次请求自增，行就绪后滚到视口中部并短暂闪示。 */
+  focusGuest?: { rowId: string; visit: number } | null;
 }) {
   useLocale();
   const activePermissionId = firstPendingPermission(messages)?.id ?? null;
@@ -231,6 +234,24 @@ export const Transcript = memo(function Transcript({
     document.addEventListener("selectionchange", retainSelection);
     return () => document.removeEventListener("selectionchange", retainSelection);
   }, [scrollRef]);
+  // 外部定位来宾发言（总览「在对话中查看」）：解除滚底钉住，滚到视口中部，行本体短暂描边闪示。
+  // 滚动放进 rAF：virtualizer 的 scrollToIndex 会同步 flushSync，在 effect 里直接调会触发 React 警告。
+  const [flashGuest, setFlashGuest] = useState<string | null>(null);
+  const focusVisit = focusGuest?.visit ?? 0;
+  const focusRowId = focusGuest?.rowId ?? null;
+  useEffect(() => {
+    if (!focusRowId || focusVisit === 0) return;
+    const index = rowIndexOf.get(focusRowId);
+    if (index === undefined) return; // 行还没就绪（消息仍在载入）：rows 变化后 effect 重跑。
+    stickToBottom.current = false;
+    virtualizer.setOptions({ ...virtualizer.options, anchorTo: "start" });
+    const frame = requestAnimationFrame(() => {
+      virtualizer.scrollToIndex(index, { align: "center" });
+      setFlashGuest(focusRowId);
+    });
+    const timer = window.setTimeout(() => setFlashGuest(null), 1600);
+    return () => { cancelAnimationFrame(frame); window.clearTimeout(timer); };
+  }, [focusVisit, focusRowId, rowIndexOf, virtualizer, stickToBottom]);
   const activeMessage = visibleMessages.at(-1);
   // A later agent turn takes a failed turn's place; shell exchanges and local send errors start none.
   let latestTurnRow = visibleMessages.length - 1;
@@ -267,7 +288,7 @@ export const Transcript = memo(function Transcript({
               data-index={item.index}
               data-transcript-guest={row.id}
               ref={virtualizer.measureElement}
-              className="absolute left-0 w-full pb-4"
+              className={`absolute left-0 w-full pb-4 transition-shadow${row.id === flashGuest ? " rounded-lg ring-2 ring-primary" : ""}`}
               style={{ top: item.start }}
               {...rowEvents}
             >

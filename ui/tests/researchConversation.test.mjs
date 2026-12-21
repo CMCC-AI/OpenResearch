@@ -10,9 +10,11 @@ import { researchTimelineActive } from "../src/researchTimeline.ts";
 import { activePath } from "../src/transcriptTree.ts";
 import { sha256Hex } from "../src/product/sha256.ts";
 import { createLiteratureDraft } from "../src/workflow/model.ts";
+import { formatTaskTiming } from "../src/taskTiming.ts";
+import * as useNowModule from "../src/useNow.ts";
 const require = createRequire(import.meta.url);
 const code = ts.transpileModule(readFileSync(new URL("../src/components/ResearchConversation.tsx", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
-const message = (id, role, text, parentId = null) => ({ id, role, parts: [{ id: `${id}-part`, type: "text", text }], parentId, createdAt: 1 });
+const message = (id, role, text, parentId = null, createdAt = 1) => ({ id, role, parts: [{ id: `${id}-part`, type: "text", text }], parentId, createdAt });
 /** 默认是专家团对话（未绑定工作流），主对话沿用任务清单；`workflow` 为真时按群聊时间线展示。 */
 function fixture({ workflow = false } = {}) {
   const tasks = createLiteratureDraft().tasks.map(task => ({ ...task, state: "pending", sessionId: null, summary: null, artifacts: [], runIds: [] }));
@@ -28,6 +30,7 @@ function load({ histories = {}, file = { content: "Report", binary: false, trunc
     "../queries/client": { workspaceKey: (...parts) => parts, queryClient: { invalidateQueries() {} } },
     "../queries/chatStore": { useChatState: (_, id) => [{ messagesBySession: { [id]: histories[id] ?? [] }, activeLeafBySession: { [id]: histories[id]?.at(-1)?.id }, busySessions: new Set([id]) }, () => {}, { isPending: false }] },
     "../transcriptTree": { activePath }, "../research": research, "../researchTimeline": { researchTimelineActive },
+    "../taskTiming": { formatTaskTiming }, "../useNow": useNowModule,
     "../workflow/agentAvatar": { agentAvatarSrc: id => `/avatars/${id}.png` },
     "../product/sha256": { sha256Hex },
     "./ReadOnlyWorkspace": { useReadOnlyWorkspace: () => null }, "./ResearchPanel": { ResearchPanel: ({ placement, sessionId, records }) => React.createElement("div", { "data-confirmation-placement": placement, "data-records": records }, sessionId) },
@@ -249,6 +252,33 @@ test("a running expert shows one live line and opens its transcript when it asks
   assert.match(app.speech(asking, study), /data-expert-message-id="q-work"/);
   // 还没有任何说明时给一句兜底，行高不跳。
   assert.match(app.speech({ ...task, sessionId: "expert-quiet" }, study), /正在执行…/);
+});
+
+test("a running expert also says how long it has been at it and when it last spoke", () => {
+  const now = Date.now();
+  const histories = {
+    "expert-a": [message("a-user", "user", "PRIVATE_DISPATCH", null, now - 2 * 60_000), { ...message("a-work", "assistant", "", "a-user", now - 2 * 60_000), parts: [{ id: "p1", type: "text", text: "正在核对第 3 篇文献" }] }],
+  };
+  const app = load({ histories });
+  const study = fixture({ workflow: true }), task = study.plans[0].tasks[0];
+  // 运行中把「跑多久、最近何时开口」说清楚：卡住时一眼可辨。
+  assert.match(app.speech(task, study, { startedAt: now - 5 * 60_000 }), /已运行 5 分钟 · 最近输出 2 分钟前/);
+  // 一句都没说时明说「暂无输出」，不猜。
+  assert.match(app.speech({ ...task, sessionId: "expert-quiet" }, study, { startedAt: now - 3 * 60_000 }), /已运行 3 分钟 · 暂无输出/);
+  // 完成后与拿不到时刻时都不再报时长。
+  assert.doesNotMatch(app.speech({ ...task, state: "completed" }, study, { startedAt: now - 5 * 60_000 }), /已运行/);
+  assert.doesNotMatch(app.speech(task, study), /已运行/);
+});
+
+test("an expert row offers a way back to its node in the workflow overview", () => {
+  const app = load(), study = fixture({ workflow: true });
+  const task = study.plans[0].tasks[0];
+  const html = app.speech(task, study, { onInspectInWorkflow: () => {} });
+  assert.match(html, /在流程中查看/);
+  // 行上带着任务 id：右侧总览按它定位节点。
+  assert.match(html, new RegExp(`data-expert-task-id="${task.id}"`));
+  // 没给入口时不占一行。
+  assert.doesNotMatch(app.speech(task, study), /在流程中查看/);
 });
 
 test("a route decision speaks with the branch it chose and why", () => {

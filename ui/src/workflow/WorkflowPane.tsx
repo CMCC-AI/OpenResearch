@@ -3,13 +3,15 @@
 // 窄侧栏放不下编辑画布的大卡片，这里每个节点是一张固定的紧凑卡片（名称加一句说明），按执行先后自上而下排列，
 // 连线长度随可用高度伸缩；点击节点在下方看详情，进度与图例和专家团面板保持同一套。
 // 主对话按群聊时间线展示后，确认记录和「停止该专家」也收在这个页签里。
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowDown, CircleStop, Diamond, Workflow as WorkflowIcon } from "lucide-react";
 import { appHref } from "../appBasePath";
 import { getResearchStudy, getWorkflow, interruptChat, listWorkflowAgents } from "../api";
 import { workspaceKey } from "../queries/client";
 import { researchHasRecords, researchProgress, researchTaskStatus, type ResearchTask, type WorkflowState } from "../research";
+import { formatTaskTiming } from "../taskTiming";
+import { useNow } from "../useNow";
 import { Button } from "../components/ui";
 import { ResearchPanel } from "../components/ResearchPanel";
 import { ErrorState } from "../components/ErrorState";
@@ -37,12 +39,18 @@ function StopExpert({ sessionId, onDone }: { sessionId: string; onDone: () => vo
   </div>;
 }
 
-export function WorkflowPane({ sessionId, onOpenSession, onOpenStudio }: {
+export function WorkflowPane({ sessionId, sessions, onOpenSession, onOpenStudio, onInspectInChat, focusTask }: {
   sessionId: string | null;
+  /** 项目下的聊天会话列表（App 已加载，直接透传）：用专家会话的创建时刻算「已运行多久」。 */
+  sessions?: readonly { id: string; createdAt: number }[];
   /** 点击专家任务节点后，在主对话打开它的执行会话。 */
   onOpenSession?: (id: string) => void;
   /** 侧栏只读；编辑回工作室。 */
   onOpenStudio: () => void;
+  /** 节点详情里「在对话中查看」：把这条任务定位到主对话时间线。 */
+  onInspectInChat?: (taskId: string) => void;
+  /** 外部定位一个节点（时间线「在流程中查看」）：选中它、滚到可视区；`visit` 每次请求自增。 */
+  focusTask?: { taskId: string; visit: number } | null;
 }) {
   const studyQuery = useQuery({ queryKey: workspaceKey("researchStudy", sessionId), queryFn: ({ signal }) => getResearchStudy(sessionId!, signal), enabled: Boolean(sessionId), refetchInterval: (query) => ["active", "paused"].includes(query.state.data?.study?.status ?? "") ? 2500 : false });
   const study = studyQuery.data?.study ?? null;
@@ -60,10 +68,34 @@ export function WorkflowPane({ sessionId, onOpenSession, onOpenStudio }: {
   const [recordsOpen, setRecordsOpen] = useState(false);
   const overview = useRef<WorkflowOverviewHandle>(null);
 
+  // 外部定位（时间线「在流程中查看」）：选中该节点、展开详情并滚到可视区；布局未就绪时 locate 自行挂起。
+  const focusVisit = focusTask?.visit ?? 0;
+  const focusTaskId = focusTask?.taskId ?? null;
+  useEffect(() => {
+    if (!focusTaskId || focusVisit === 0) return;
+    setRecordsOpen(false);
+    setSelected(focusTaskId);
+    overview.current?.locate(focusTaskId);
+  }, [focusVisit, focusTaskId]);
+
   const agentNames = useMemo(() => new Map((agentsQuery.data ?? []).map((agent) => [agent.id, agent.name])), [agentsQuery.data]);
   // 分流条件只存在于草稿；计划任务只保留分支标记等执行字段，说明文案优先读草稿定义。
   const definitions = useMemo(() => new Map((draft?.tasks ?? []).map((task) => [task.id, task])), [draft]);
   const definitionOf = (task: ResearchTask) => definitions.get(task.id) ?? task;
+
+  // 运行中节点的耗时感：专家/分流用会话创建时刻，实验用最早一次运行的创建时刻。
+  // 总览不加载专家消息，「最近输出」留给聊天里的发言行，这里只报时长；只在有任务运行时开表。
+  const runs = studyQuery.data?.runs ?? [];
+  const sessionStart = useMemo(() => new Map((sessions ?? []).map((session) => [session.id, session.createdAt])), [sessions]);
+  const hasRunning = useMemo(() => (study ? tasks.some((task) => researchTaskStatus(study, task).state === "running") : false), [study, tasks]);
+  const now = useNow(30000, hasRunning);
+  const runningTiming = useCallback((task: ResearchTask, state: WorkflowState): string | null => {
+    if (state !== "running") return null;
+    const startedAt = task.kind === "experiment"
+      ? runs.filter((run) => task.runIds.includes(run.id)).map((run) => run.createdAt).sort((a, b) => a - b)[0]
+      : task.sessionId ? sessionStart.get(task.sessionId) : undefined;
+    return startedAt === undefined ? null : formatTaskTiming({ startedAt, now, lastOutputAt: undefined });
+  }, [runs, sessionStart, now]);
 
   // 连线与系统节点（研究开始、任务后人工确认、研究结束、研究交付）和编辑画布取自同一份图结构。
   const graph = useMemo(() => (study && tasks.length ? buildWorkflowGraph(tasks, draft?.positions ?? {}, { fixedChain: "always" }) : null), [study, tasks, draft?.positions]);
@@ -101,32 +133,33 @@ export function WorkflowPane({ sessionId, onOpenSession, onOpenStudio }: {
       ...orderedTasks.flatMap((task): WorkflowOverviewNode[] => {
         const status = researchTaskStatus(study, task);
         const checkpoint = checkpoints.get(task.id);
+        const timing = runningTiming(task, status.state);
         // 专家任务用专家名当标题、任务简报当说明；其余节点没有短名字，标题退回任务说明，第二行说明它是干什么的。
         if (task.kind === "route") {
           const title = task.brief || "条件分流";
           const options = tasks.filter((candidate) => candidate.dependsOn.includes(task.id));
           const names = options.map((candidate) => candidate.brief.trim() || candidate.id).join(" / ");
           return [
-            { id: task.id, kind: "route", title, hint: `选项 · ${names || "还没连下游任务"}`, state: status.state, detail: `${title} · ${routeConditionText(definitionOf(task))} · ${status.label}` },
+            { id: task.id, kind: "route", title, hint: `选项 · ${names || "还没连下游任务"}`, state: status.state, detail: [title, routeConditionText(definitionOf(task)), status.label, timing].filter(Boolean).join(" · ") },
             ...(checkpoint ? [checkpoint] : []),
           ];
         }
         if (task.kind === "experiment" || task.kind === "human") {
           const title = task.brief || (task.kind === "experiment" ? "实验节点" : "人工任务");
           return [
-            { id: task.id, kind: task.kind, title, hint: task.kind === "experiment" ? "你确认后自动开跑" : "等你提交后继续", state: status.state, detail: `${title} · ${status.label}` },
+            { id: task.id, kind: task.kind, title, hint: task.kind === "experiment" ? "你确认后自动开跑" : "等你提交后继续", state: status.state, detail: [title, status.label, timing].filter(Boolean).join(" · ") },
             ...(checkpoint ? [checkpoint] : []),
           ];
         }
         const title = task.agent?.name ?? agentNames.get(task.role) ?? task.brief ?? task.role;
         return [
-          { id: task.id, kind: "agent", title, hint: task.brief && task.brief !== title ? task.brief : undefined, state: status.state, detail: `${task.brief || title} · ${status.label}` },
+          { id: task.id, kind: "agent", title, hint: task.brief && task.brief !== title ? task.brief : undefined, state: status.state, detail: [task.brief || title, status.label, timing].filter(Boolean).join(" · ") },
           ...(checkpoint ? [checkpoint] : []),
         ];
       }),
       ...closing,
     ];
-  }, [graph, study, orderedTasks, agentNames, definitions]);
+  }, [graph, study, orderedTasks, agentNames, definitions, sessionStart, now, runningTiming]);
 
   const overviewEdges = useMemo<WorkflowOverviewEdge[]>(() => {
     if (!graph || !study) return [];
@@ -192,7 +225,7 @@ export function WorkflowPane({ sessionId, onOpenSession, onOpenStudio }: {
       </div>
       <section hidden={!selected && !hasRecords} className="max-h-72 shrink-0 overflow-y-auto border-t border-border" aria-label="节点详情">
         {selected && !recordsOpen && (systemSelection ? <div className="flex flex-col items-start gap-2 p-3 text-sm"><strong>{systemSelection.title} · {systemSelection.label}</strong><p className="m-0 text-subtext">{systemSelection.description}</p></div>
-          : selectedTask && study ? <div className="p-3"><TaskDetails study={study} task={selectedTask} runs={studyQuery.data?.runs ?? []} onOpenSession={onOpenSession} />{selectedTask.state === "running" && selectedTask.sessionId && !readOnly && <StopExpert sessionId={selectedTask.sessionId} onDone={() => void studyQuery.refetch()} />}</div> : null)}
+          : selectedTask && study ? <div className="p-3"><TaskDetails study={study} task={selectedTask} runs={studyQuery.data?.runs ?? []} onOpenSession={onOpenSession} onInspectInChat={onInspectInChat} />{selectedTask.state === "running" && selectedTask.sessionId && !readOnly && <StopExpert sessionId={selectedTask.sessionId} onDone={() => void studyQuery.refetch()} />}</div> : null)}
         <ResearchPanel placement="records" sessionId={sessionId} disabled={false} recordsOpen={recordsOpen} onRecordsToggle={setRecordsOpen} />
       </section>
     </>}

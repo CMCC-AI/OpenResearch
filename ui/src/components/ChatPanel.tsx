@@ -172,6 +172,8 @@ export function deriveComposerSelection(
 export function ChatPanel({
   onOpenResearch,
   onOpenWorkflow,
+  onInspectInWorkflow,
+  focusGuest,
   projectId,
   projectName,
   contentLoading = false,
@@ -935,13 +937,16 @@ export function ChatPanel({
   const openExpertSessionRef = useRef(openSpawnedSession);
   openExpertSessionRef.current = openSpawnedSession;
   const openExpertSession = useCallback((id: string) => { void openExpertSessionRef.current(id); }, []);
+  const inspectInWorkflowRef = useRef(onInspectInWorkflow);
+  inspectInWorkflowRef.current = onInspectInWorkflow;
+  const inspectInWorkflow = useCallback((taskId: string) => inspectInWorkflowRef.current?.(taskId), []);
   const renderTimelineGuest = useCallback((guest: TranscriptGuest) => {
     const entry = guest as ExpertTimelineEntry;
     const task = timelineTasks.get(entry.taskId);
     // 任务重试换了会话或计划换了版本后，这一行会随发言列表更新；这里只兜底，不渲染旧会话。
     if (!timelineStudy || !task || task.sessionId !== entry.sessionId) return null;
-    return <ExpertSpeechRow projectId={projectId} study={timelineStudy} task={task} renderMessage={renderExpertMessage} onOpenSession={openExpertSession} />;
-  }, [projectId, timelineStudy, timelineTasks, renderExpertMessage, openExpertSession]);
+    return <ExpertSpeechRow projectId={projectId} study={timelineStudy} task={task} renderMessage={renderExpertMessage} onOpenSession={openExpertSession} onInspectInWorkflow={inspectInWorkflow} startedAt={entry.at} />;
+  }, [projectId, timelineStudy, timelineTasks, renderExpertMessage, openExpertSession, inspectInWorkflow]);
   const dockedPromptIds = useMemo(() => {
     const ids = new Set<string>();
     if (researchBound) {
@@ -1574,6 +1579,7 @@ export function ChatPanel({
                     recoveringTurnId={recoveringTurnId}
                     onRecover={readOnly ? undefined : recoverFailedTurn}
                     skills={transcriptSkills}
+                    focusGuest={focusGuest}
                   />
                 </DockedPromptsContext.Provider>
                 {conversationStudy && conversationStatus?.kind !== "complete" && (

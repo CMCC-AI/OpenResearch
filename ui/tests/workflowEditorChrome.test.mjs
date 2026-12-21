@@ -261,6 +261,35 @@ test("generating over an existing flow asks before starting and keeps the workfl
   delete globalThis.window;
 });
 
+test("landing a generation over existing work offers a persistent way back", async () => {
+  globalThis.window = { confirm: () => true };
+  const h = harness();
+  const { render } = h.openEditor(null);
+  render().find(node => node.type === "WorkflowCanvas").props.onChange({ ...validDraft, name: "我的流程" });
+  promptOf(render).props.onGenerate("换一版");
+  render();
+  await h.hook().onGenerated(generated);
+  // 落稿后浮条常驻：不设定时器，等用户自己拿主意。
+  const undoButton = () => render().find(node => node.type === "button" && node.props.children === "回到上一版");
+  assert.ok(undoButton(), "替换旧画布后应出现「回到上一版」");
+  assert.ok(render().find(node => node.type === "button" && node.props.children === "知道了"), "浮条应带手动关闭");
+  undoButton().props.onClick();
+  // 整份换回旧画布；撤销本身算一次编辑，照常自动保存。
+  assert.deepEqual(h.calls, [["schedule"], ["start", "换一版"], ["schedule"], ["schedule"]]);
+  assert.equal(canvasDraft(render).name, "我的流程");
+  assert.deepEqual(canvasDraft(render).tasks.map(task => task.id), ["t1"]);
+  // 撤销后快照作废，浮条退场。
+  assert.equal(undoButton(), undefined);
+  // 空画布上的首次生成没有可丢内容，不出浮条。
+  const blank = harness();
+  const { render: renderBlank } = blank.openEditor(null);
+  promptOf(renderBlank).props.onGenerate("来一条流程");
+  renderBlank();
+  await blank.hook().onGenerated(generated);
+  assert.equal(renderBlank().find(node => node.type === "button" && node.props.children === "回到上一版"), undefined);
+  delete globalThis.window;
+});
+
 test("a failed generation reports the reason without touching the canvas", () => {
   const h = harness();
   const { render } = h.openEditor(null);

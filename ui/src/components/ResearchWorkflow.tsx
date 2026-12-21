@@ -134,7 +134,7 @@ export function ResearchWorkflowDialog({ study, runs, decisionCards, actions, on
     </div>;
   return embedded ? content : createPortal(<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3 sm:p-6" onClick={onClose}>{content}</div>, document.body);
 }
-export function TaskDetails({ study, task, runs, onOpenSession }: { study: ResearchStudy; task: ResearchTask; runs: { id: string; status: string; cancelRequested?: boolean }[]; onOpenSession?: (sessionId: string) => void }) {
+export function TaskDetails({ study, task, runs, onOpenSession, onInspectInChat }: { study: ResearchStudy; task: ResearchTask; runs: { id: string; status: string; cancelRequested?: boolean }[]; onOpenSession?: (sessionId: string) => void; /** 在主对话时间线里定位这条任务的发言。 */ onInspectInChat?: (taskId: string) => void }) {
   const readOnly = useReadOnlyWorkspace();
   const status = researchTaskStatus(study, task);
   const planTasks = study.plans.at(-1)?.tasks ?? [];
@@ -181,7 +181,10 @@ export function TaskDetails({ study, task, runs, onOpenSession }: { study: Resea
       </div> : <Button size="small" variant="ghost" className="self-start" onClick={() => setConfirmReopen(true)}>修改这一步</Button>}
       {reopenError && <p role="alert" className="m-0 text-xs text-accent-red">撤回失败：{reopenError}</p>}
     </div>}
-    {task.sessionId && onOpenSession && <Button size="small" className="mt-3" onClick={() => onOpenSession(task.sessionId!)}>{task.kind === "route" ? "查看判断对话" : "查看专家对话"}</Button>}
+    {(task.sessionId && onOpenSession) || onInspectInChat ? <div className="mt-3 flex flex-wrap gap-2">
+      {task.sessionId && onOpenSession && <Button size="small" onClick={() => onOpenSession(task.sessionId!)}>{task.kind === "route" ? "查看判断对话" : "查看专家对话"}</Button>}
+      {onInspectInChat && <Button size="small" variant="ghost" onClick={() => onInspectInChat(task.id)}>在对话中查看</Button>}
+    </div> : null}
     {task.artifacts.length > 0 && <ul className="mt-3 flex flex-col gap-1 text-xs text-accent-green" aria-label="已交付产物">{task.artifacts.map((artifact) => <li key={artifact.path} className="break-all">{artifact.path} · {artifact.bytes} 字节</li>)}</ul>}
     {task.summary && <p className="mt-2 whitespace-pre-wrap">{task.summary}</p>}
     {(() => {

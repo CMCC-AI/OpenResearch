@@ -9,6 +9,8 @@ import * as overview from "../src/workflow/overview.ts";
 import * as research from "../src/research.ts";
 import * as graph from "../src/workflow/graph.ts";
 import * as canvasText from "../src/workflow/canvasText.ts";
+import * as taskTiming from "../src/taskTiming.ts";
+import * as useNowModule from "../src/useNow.ts";
 
 const require = createRequire(import.meta.url);
 const compile = (file) => ts.transpileModule(readFileSync(new URL(file, import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
@@ -103,6 +105,7 @@ test("the pane hands the overview the plan's nodes and links with runtime state,
     "../queries/client": { workspaceKey: (...parts) => parts },
     "../appBasePath": { appHref: (path) => path },
     "../research": research, "./graph": graph, "./canvasText": canvasText,
+    "../taskTiming": taskTiming, "../useNow": useNowModule,
     "../components/ui": { Button: ({ variant: _variant, size: _size, active: _active, ...props }) => React.createElement("button", { type: "button", ...props }) },
     "../components/ResearchWorkflow": { TaskDetails: () => null },
     "../components/ReadOnlyWorkspace": { useReadOnlyWorkspace: () => null },
@@ -164,6 +167,7 @@ test("without a saved draft the pane still lists the plan's nodes in plan order 
     "@tanstack/react-query": { useQuery: (options) => ({ data: options.queryKey[0] === "researchStudy" ? { study, runs: [] } : options.queryKey[0] === "workflowAgents" ? agents : undefined, isSuccess: true, isPending: false }) },
     "../api": { interruptChat() {} }, "../queries/client": { workspaceKey: (...parts) => parts }, "../appBasePath": { appHref: (path) => path },
     "../research": research, "./graph": graph, "./canvasText": canvasText,
+    "../taskTiming": taskTiming, "../useNow": useNowModule,
     "../components/ui": { Button: ({ variant: _variant, size: _size, active: _active, ...props }) => React.createElement("button", { type: "button", ...props }) },
     "../components/ResearchWorkflow": { TaskDetails: () => null },
     "../components/ReadOnlyWorkspace": { useReadOnlyWorkspace: () => null },
@@ -176,6 +180,43 @@ test("without a saved draft the pane still lists the plan's nodes in plan order 
   assert.match(markup, /原工作流已被删除/);
   assert.deepEqual(seen[0].nodes.filter((entry) => !entry.id.startsWith(":system:")).map((entry) => entry.id), ["search", "route", "yes", "no", "human", "exp"], "没有画布坐标时同一层按计划顺序排");
   assert.equal(seen[0].nodes.find((entry) => entry.id === "yes").title, "证据写作专家");
+});
+
+test("running nodes carry an elapsed line: experts by session start, experiments by earliest run", () => {
+  const { study, draft, agents } = fixture();
+  study.plans[0].tasks.find((task) => task.id === "yes").sessionId = "expert-yes";
+  const exp = study.plans[0].tasks.find((task) => task.id === "exp");
+  exp.state = "running";
+  exp.runIds = ["r1", "r2"];
+  const seen = [];
+  const data = { researchStudy: { study, runs: [{ id: "r1", createdAt: Date.now() - 5 * 60_000 }, { id: "r2", createdAt: Date.now() - 2 * 60_000 }] }, workflowDraft: draft, workflowAgents: agents };
+  const { WorkflowPane } = load("../src/workflow/WorkflowPane.tsx", {
+    "@tanstack/react-query": { useQuery: (options) => ({ data: data[options.queryKey[0]], isSuccess: true, isPending: false }) },
+    "../api": { getResearchStudy() {}, getWorkflow() {}, listWorkflowAgents() {}, interruptChat() {} },
+    "../queries/client": { workspaceKey: (...parts) => parts },
+    "../appBasePath": { appHref: (path) => path },
+    "../research": research, "./graph": graph, "./canvasText": canvasText,
+    "../taskTiming": taskTiming, "../useNow": useNowModule,
+    "../components/ui": { Button: ({ variant: _variant, size: _size, active: _active, ...props }) => React.createElement("button", { type: "button", ...props }) },
+    "../components/ResearchWorkflow": { TaskDetails: () => null },
+    "../components/ReadOnlyWorkspace": { useReadOnlyWorkspace: () => null },
+    "../components/ResearchPanel": { ResearchPanel: ({ placement }) => React.createElement("div", { "data-pane-records": placement }) },
+    "../components/ErrorState": { ErrorState: "ErrorState" },
+    "./WorkflowOverview": { WorkflowOverview: (props) => { seen.push(props); return null; } },
+    "../components/ResearchTeamDag.css": {},
+  });
+  const render = (sessions) => {
+    seen.length = 0;
+    renderToStaticMarkup(React.createElement(WorkflowPane, { sessionId: "session", sessions, onOpenStudio() {} }));
+    return seen[0];
+  };
+  const withSessions = render([{ id: "expert-yes", createdAt: Date.now() - 12 * 60_000 }]);
+  assert.match(withSessions.nodes.find((entry) => entry.id === "yes").detail, /已运行 12 分钟$/, "专家节点按会话创建时刻报时长");
+  assert.match(withSessions.nodes.find((entry) => entry.id === "exp").detail, /已运行 5 分钟$/, "实验节点按最早一次运行报时长");
+  assert.doesNotMatch(withSessions.nodes.find((entry) => entry.id === "yes").detail, /最近输出/, "总览不加载专家消息，不冒充「最近输出」");
+  const without = render(undefined);
+  assert.doesNotMatch(without.nodes.find((entry) => entry.id === "yes").detail, /已运行/, "拿不到会话时刻就不报时长");
+  assert.match(without.nodes.find((entry) => entry.id === "exp").detail, /已运行 5 分钟$/, "实验时长来自 runs，不依赖 sessions");
 });
 
 test("a cross-row dependency is one continuous wire and only target-bound wires animate", () => {

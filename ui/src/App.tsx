@@ -1,6 +1,7 @@
 import { useSessionNavigation } from "./useSessionNavigation";
 import { MaterialNavigationContext } from "./materialNavigation";
 import { mainSessionId } from "./researchSessions";
+import { expertGuestRowId } from "./researchTimeline";
 import { lazy, Suspense } from "react";
 import { useReadOnlyWorkspace } from "./components/ReadOnlyWorkspace";
 import { readHarnesses } from "./queries/settings";
@@ -302,6 +303,11 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const visitKey = `${location.href}\n${JSON.stringify(pane ?? null)}\n${lineJump}`;
   const lineVisit = useRef({ key: "", value: 0 });
   if (lineVisit.current.key !== visitKey) lineVisit.current = { key: visitKey, value: lineVisit.current.value + 1 };
+  // 总览↔时间线互跳的定位请求：visit 自增让同一目标可重复触发（沿用 lineJump 的父命令子滚动模式）。
+  const [chatFocusGuest, setChatFocusGuest] = useState<{ rowId: string; visit: number } | null>(null);
+  const [workflowFocusTask, setWorkflowFocusTask] = useState<{ taskId: string; visit: number } | null>(null);
+  const chatFocusVisit = useRef(0);
+  const workflowFocusVisit = useRef(0);
   const rightTab = useMemo<RightTab>(() => {
     const tab = pane ? paneTab(pane) : "experiments";
     return typeof tab === "object" && "path" in tab && tab.line && consumedLine !== lineVisit.current.value
@@ -1007,6 +1013,21 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     setWorkflowTabOpen(true);
     selectRightTab("workflow");
   }, [selectRightTab]);
+
+  // 总览节点 → 主对话时间线：不在主会话就先切回（ preservePane 保住右侧工作流页签），
+  // 再命令 Transcript 滚到那一行。切回主会话会重挂 Transcript，focus 请求在挂载后消费。
+  const inspectTaskInChat = useCallback((taskId: string) => {
+    const mainId = researchSessionId;
+    if (!mainId) return;
+    if (activeSessionId !== mainId) onActiveSessionChange(mainId, { preservePane: true });
+    setChatFocusGuest({ rowId: expertGuestRowId(taskId, mainId), visit: ++chatFocusVisit.current });
+  }, [activeSessionId, researchSessionId, onActiveSessionChange]);
+
+  // 时间线发言 → 右侧总览：打开工作流页签并定位该节点。
+  const inspectRowInWorkflow = useCallback((taskId: string) => {
+    setWorkflowFocusTask({ taskId, visit: ++workflowFocusVisit.current });
+    openWorkflowTab();
+  }, [openWorkflowTab]);
 
   const openArtifactsTab = useCallback(() => {
     setArtifactsTabOpen(true);
@@ -1858,6 +1879,8 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
             experimentName={experimentName}
             onOpenResearch={openResearchTab}
             onOpenWorkflow={openWorkflowTab}
+            onInspectInWorkflow={inspectRowInWorkflow}
+            focusGuest={chatFocusGuest}
             onOpenPlan={openPlanTab}
             onOpenSubagent={openSubagentTab}
             onOpenSideChat={readOnly ? undefined : (parentSessionId, question) => void startSideChat(parentSessionId, question)}
@@ -1983,7 +2006,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
             ) : rightTab === "research" ? (
               <TabBody><Suspense fallback={<p role="status" className="p-4 text-sm text-subtext">正在打开研究确认…</p>}><ResearchPanel key={researchSessionId ?? "preview"} placement="pane" sessionId={researchSessionId} disabled={false} onOpenSession={(id) => onActiveSessionChange(id, { preservePane: true })} /></Suspense></TabBody>
             ) : rightTab === "workflow" ? (
-              <TabBody><Suspense fallback={<p role="status" className="p-4 text-sm text-subtext">正在打开工作流…</p>}><WorkflowPane key={researchSessionId ?? "preview"} sessionId={researchSessionId} onOpenSession={(id) => onActiveSessionChange(id, { preservePane: true })} onOpenStudio={() => selectMainView("workflows")} /></Suspense></TabBody>
+              <TabBody><Suspense fallback={<p role="status" className="p-4 text-sm text-subtext">正在打开工作流…</p>}><WorkflowPane key={researchSessionId ?? "preview"} sessionId={researchSessionId} sessions={sessionsQuery.data ?? []} onOpenSession={(id) => onActiveSessionChange(id, { preservePane: true })} onOpenStudio={() => selectMainView("workflows")} onInspectInChat={inspectTaskInChat} focusTask={workflowFocusTask} /></Suspense></TabBody>
             ) : rightTab === "artifacts" ? (
               <TabBody>
                 {activeProject && (

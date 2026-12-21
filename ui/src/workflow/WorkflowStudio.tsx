@@ -146,6 +146,9 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
   const [draft, setDraft] = useState<WorkflowDraftInput>(() => initialDraft ?? createBlankDraft());
   // 重挂载画布用：换掉整份流程后按新坐标重新自适应视野，而不是停在旧画布的缩放与位置。
   const [canvasVersion, setCanvasVersion] = useState(0);
+  // AI 生成落稿前的整份旧画布：替换会盖掉用户内容，浮条留一次「回到上一版」。
+  // 快照只在内存里，手动编辑或换页后就地作废，不做跨导航持久化。
+  const [generationSnapshot, setGenerationSnapshot] = useState<WorkflowDraftInput | null>(null);
   const [hydrated, setHydrated] = useState(id === null);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -214,6 +217,8 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
     setDirty(true);
     setIssues(validateWorkflowDraft(next, agents));
     ensureSaver().schedule();
+    // 手动编辑视为接受当前画布：生成前的快照就此作废，撤销条退场。
+    setGenerationSnapshot(null);
   }
 
   // 生成会整份替换画布：已有内容先让用户确认，名字只在空白画布或默认名下才跟随生成稿。
@@ -223,6 +228,9 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
   async function applyGenerated(generated: WorkflowDraftInput, confirmed = false): Promise<boolean> {
     if (!confirmed && draft.tasks.length > 0 && !window.confirm("生成后会替换画布上现有内容，继续？")) return false;
     const keepName = draft.tasks.length > 0 && Boolean(draft.name.trim()) && draft.name !== DEFAULT_WORKFLOW_NAME;
+    // 快照在确认之后、排版等待之前取：生成要跑几秒，取晚了可能拿到编辑中的新状态。
+    // 空画布没有可丢的内容，不留快照也不出浮条。
+    const previous = draft.tasks.length > 0 ? draft : null;
     const layout = await tidyWorkflowLayout({ tasks: generated.tasks }).catch((cause: unknown) => {
       console.error("生成稿整理布局失败，退回分层网格", cause);
       return null;
@@ -230,7 +238,16 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
     setCanvasVersion((version) => version + 1);
     const next = keepName ? { ...generated, name: draft.name } : generated;
     change(layout ? { ...next, positions: { ...next.positions, ...layout.positions } } : next);
+    if (previous) setGenerationSnapshot(previous);
     return true;
+  }
+
+  /** 回到生成前的画布：整份换回快照并重挂画布，按旧坐标重新自适应视野。撤销本身算一次编辑，照常自动保存。 */
+  function undoGeneration() {
+    const snapshot = generationSnapshot;
+    if (!snapshot) return;
+    change(snapshot);
+    setCanvasVersion((version) => version + 1);
   }
 
   /** AI 排流程开始：确认替换放在生成之前，随后的节点逐个落到预览画布上。 */
@@ -411,6 +428,14 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
           {generation.thinking && <div className="flex max-w-[min(36rem,80vw)] justify-end overflow-hidden rounded-full border border-border bg-background/90 px-3 py-1 shadow-sm">
             <span aria-hidden="true" className="whitespace-nowrap text-xs text-subtext">{generation.thinking}</span>
           </div>}
+        </div>}
+        {/* 生成替换不可逆地盖掉了旧画布：浮条常驻到用户动手（撤销/知道了/任何手动编辑），不自动消失。 */}
+        {!generation.running && generationSnapshot && <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center px-4">
+          <div role="status" aria-label="画布已替换为生成稿" className="pointer-events-auto flex flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-full border border-border bg-background px-4 py-2 text-sm shadow-dropdown">
+            <span>已生成，画布已替换</span>
+            <button type="button" className="text-primary underline-offset-2 hover:underline" onClick={undoGeneration}>回到上一版</button>
+            <button type="button" className="text-subtext transition-colors hover:text-text" onClick={() => setGenerationSnapshot(null)}>知道了</button>
+          </div>
         </div>}
       </div>}
       {nameSlot && createPortal(<><span aria-hidden="true" className="shrink-0">/</span>{nameInput}</>, nameSlot)}

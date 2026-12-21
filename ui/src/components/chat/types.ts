@@ -49,6 +49,10 @@ export interface ChatPanelProps {
   onOpenResearch?: () => void;
   /** 打开工作流画布侧栏；工作流对话的状态条点击跳这里，不再落回专家团面板。 */
   onOpenWorkflow?: () => void;
+  /** 时间线专家发言行「在流程中查看」：打开右侧总览并定位该节点。 */
+  onInspectInWorkflow?: (taskId: string) => void;
+  /** 外部定位时间线里的来宾发言行（总览「在对话中查看」）；`visit` 每次请求自增，触发滚动与闪示。 */
+  focusGuest?: { rowId: string; visit: number } | null;
   onOpenPlan?: (
     plan: string,
     sessionId: string,
