@@ -34,6 +34,14 @@ ALLOWED_KNOWLEDGE_STATUSES = ["needs_review", "pending", "approved", "rejected",
 ALLOWED_STANCES = {"supports", "contradicts", "uncertain"}
 ALLOWED_EXPECTED_DIRECTIONS = {"up", "down", "any", "not_applicable"}
 RESOLVED_ROW_STATUSES = {"approved", "excluded", "rejected"}
+METADATA_APPROVE_OPTIONS = {
+    "analysis_design",
+    "groups",
+    "overwrite",
+    "confirmed_exclusions",
+    "allow_incomplete",
+    "incomplete_reason",
+}
 KEGG_COMPOUND_RE = r"C\d{5}"
 KNOWLEDGE_ID_RE = r"K[A-Za-z0-9_-]+"
 
@@ -372,8 +380,9 @@ def approve(
         raise ValueError("审核通过必须填写实际审核人和审核依据。")
     if kind == "metadata":
         event = audit_event(path, before, "approve", reviewer.strip(), evidence.strip())
+        metadata_options = {key: value for key, value in options.items() if key in METADATA_APPROVE_OPTIONS}
         try:
-            result = approve_sample_metadata(path.parent, reviewer, evidence, **options)
+            result = approve_sample_metadata(path.parent, reviewer, evidence, **metadata_options)
             event["artifacts"] = result["artifacts"]
         except Exception:
             finish_event(event, path, "rejected")

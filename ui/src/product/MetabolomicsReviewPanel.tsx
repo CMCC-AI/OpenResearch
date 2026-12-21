@@ -358,15 +358,19 @@ function ReviewTableEditor({
           evidence,
           selectedRows: [...selectedRows],
           resumeSession: hasSession && resumeSession,
-          options: {
-            ...(design ? { analysis_design: design } : {}),
-            ...(groups.trim() ? { groups: groups.split(/[,，]/).map((s) => s.trim()).filter(Boolean) } : {}),
-            confirmed_exclusions: exclusions.split(/[,，\n]/).map((s) => s.trim()).filter(Boolean),
-            allow_incomplete: allowIncomplete,
-            incomplete_reason: incompleteReason,
-            overwrite,
-            exclude_unmatched: excludeUnmatched,
-          },
+          options:
+            doc.kind === "metadata"
+              ? {
+                  ...(design ? { analysis_design: design } : {}),
+                  ...(groups.trim() ? { groups: groups.split(/[,，]/).map((s) => s.trim()).filter(Boolean) } : {}),
+                  confirmed_exclusions: exclusions.split(/[,，\n]/).map((s) => s.trim()).filter(Boolean),
+                  allow_incomplete: allowIncomplete,
+                  incomplete_reason: incompleteReason,
+                  overwrite,
+                }
+              : {
+                  exclude_unmatched: excludeUnmatched,
+                },
         });
       }
       setEdits({});

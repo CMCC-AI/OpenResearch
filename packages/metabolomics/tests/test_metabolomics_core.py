@@ -194,7 +194,7 @@ class MetabolomicsCoreTest(unittest.TestCase):
             reviewer="Dr. Tester",
             evidence="Reviewed paired groups and QC/Blank samples",
             selected_rows=[],
-            options={"confirmed_exclusions": []},
+            options={"confirmed_exclusions": [], "exclude_unmatched": False},
         )
         doc3 = reviews.document(target)
         self.assertTrue(doc3["alreadyApproved"])
