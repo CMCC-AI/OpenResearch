@@ -144,9 +144,18 @@ function GateCard({ decision, taskNames, deliveryGateName, disabled, onDecide, r
   } = {};
   try { const parsed: unknown = JSON.parse(decision.scope); if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) scope = parsed; } catch { /* old text scopes remain readable */ }
   // 界面上只出现中文名：任务确认带专家名，其余门用预定义名称，G 编码留在数据里。
+  // 运行授权固定是 G2/G3 两张同 scope 的卡：按钮和说明必须分开，避免用户把两张卡当成同一项重复点。
   const taskApproval = decision.gate.startsWith("G5:");
   const taskId = scope.taskId ?? (taskApproval ? decision.gate.slice(3) : null);
-  const gateLabel = taskApproval ? `任务确认 · ${taskId ? taskNames.get(taskId) ?? taskId : "任务"}` : decision.gate === "G3" && !scope.command ? "实验方案确认" : gateNames[decision.gate] ?? decision.gate;
+  const resourceApproval = decision.gate === "G2" && Boolean(scope.command);
+  const runApproval = decision.gate === "G3" && Boolean(scope.command);
+  const gateLabel = taskApproval
+    ? `任务确认 · ${taskId ? taskNames.get(taskId) ?? taskId : "任务"}`
+    : resourceApproval ? "实验资源与权限"
+      : runApproval ? "实验运行确认"
+        : decision.gate === "G3" ? "实验方案确认"
+          : gateNames[decision.gate] ?? decision.gate;
+  const primaryLabel = resourceApproval ? "批准资源与权限" : runApproval ? "批准并开跑" : decision.gate === "G3" ? "批准实验方案" : "批准当前版本";
   const scopeTasks: ResearchScopeTask[] = Array.isArray(scope.plan?.tasks) ? scope.plan.tasks : [];
   const planSummary = scope.summary ?? scope.plan?.summary;
   const showPlanSummary = Boolean(planSummary) && !(scopeTasks.length > 0 && isTemplatePlanSummary(planSummary));
@@ -180,6 +189,8 @@ function GateCard({ decision, taskNames, deliveryGateName, disabled, onDecide, r
       <pre className="m-0 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-surface p-2 font-mono text-xs text-text">{scope.command}</pre>
     </div>}
     {taskApproval && <p className="m-0 text-xs leading-relaxed text-subtext">该任务已通过产物验收；批准后它的下游任务才会开始。拒绝则下游保持暂停，需修订计划后重新执行。</p>}
+    {resourceApproval && <p className="m-0 text-xs leading-relaxed text-subtext">这是实验授权的第一项：确认本次实验的资源与权限。只批资源不会开跑；「实验运行确认」完成后才会按上方命令执行。</p>}
+    {runApproval && <p className="m-0 text-xs leading-relaxed text-subtext">这是实验授权的第二项：按上方命令真实执行实验；需与「资源与权限」授权一同完成才会开跑。</p>}
     {decision.gate === "G3" && !scope.command && <p className="m-0 text-xs leading-relaxed text-subtext">确认实验方案的假设、指标、基线、预算与停止条件；此项确认不授权运行实验。</p>}
     {(() => {
       const artifacts = scopeTasks.flatMap((task) => task.artifacts ?? []);
@@ -197,7 +208,7 @@ function GateCard({ decision, taskNames, deliveryGateName, disabled, onDecide, r
     })()}
     {decision.status === "pending" && !readOnly ? <div className="flex flex-wrap items-center gap-2 pt-1">
       <input aria-label={`${gateLabel} 决策说明`} placeholder="说明或调整意见（可选）" value={reason} onChange={(e) => setReason(e.target.value)} className="h-9 min-w-40 flex-1 rounded-lg border border-border-variant bg-background px-3 text-sm" />
-      <Button size="small" variant="primary" disabled={disabled} onClick={() => void onDecide(true, reason)}>批准当前版本</Button>
+      <Button size="small" variant="primary" disabled={disabled} onClick={() => void onDecide(true, reason)}>{primaryLabel}</Button>
       <Button size="small" variant="ghost" disabled={disabled} onClick={() => void onDecide(false, reason)}>拒绝并反馈</Button>
     </div> : decision.reason && <p className="m-0 text-xs text-subtext">{decision.reason}</p>}
   </section>;

@@ -128,6 +128,7 @@ import { ComposerBoxBanners, DemoComposerHint } from "./chat/ComposerBanners";
 import { firstPendingPermission, renderParts } from "./chat/MessageParts";
 import { DockedPromptsContext, PromptCard } from "./chat/PromptCard";
 import { QueuedMessagesBar } from "./chat/QueuedMessagesBar";
+import { MaterialScopeContext } from "../materialNavigation";
 import { Transcript } from "./chat/Transcript";
 import { type ChatPanelProps } from "./chat/types";
 import { useChatComposerControls } from "./chat/useChatComposerControls";
@@ -915,6 +916,11 @@ export function ChatPanel({
   const researchBound = Boolean(conversationStudy);
   // 群聊时间线：已绑定工作流的对话把专家发言按时间插进主对话；只读案例页、专家团对话和普通对话保持原样。
   const timelineStudy = !readOnly && researchTimelineActive(conversationStudy) ? conversationStudy : null;
+  // 材料范围以当前计划登记时的清单为准；后上传的材料在 MaterialChip 上当场提示范围外。
+  const materialScope = useMemo(
+    () => (conversationStudy ? { registeredIds: conversationStudy.plans.at(-1)?.materialIds ?? undefined } : null),
+    [conversationStudy],
+  );
   // 专家消息的渲染选项每次都取最新闭包，对外保持同一个函数引用：时间线按引用判断要不要重渲染，打字不该惊动它。
   const renderExpertMessageRef = useRef<(message: ChatMessage, sessionId: string, running: boolean) => ReturnType<typeof renderParts>>(() => []);
   renderExpertMessageRef.current = (message, sessionId, running) => renderParts(message.parts, {
@@ -1549,6 +1555,7 @@ export function ChatPanel({
           >
             <div className="chat-thread-inner max-w-readable my-0 mx-auto pt-4 px-4 pb-8 flex flex-col gap-4" ref={threadInnerRef}>
               <ChatImageScope projectId={projectId} sessionId={activeId}>
+                <MaterialScopeContext.Provider value={materialScope}>
                 <DockedPromptsContext.Provider value={dockedPartIds}>
                   <Transcript
                     key={activeId}
@@ -1582,6 +1589,7 @@ export function ChatPanel({
                     focusGuest={focusGuest}
                   />
                 </DockedPromptsContext.Provider>
+                </MaterialScopeContext.Provider>
                 {conversationStudy && conversationStatus?.kind !== "complete" && (
                   <ResearchConversation
                     key={conversationStudy.id}

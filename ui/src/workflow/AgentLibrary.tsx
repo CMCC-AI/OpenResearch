@@ -347,7 +347,7 @@ function AgentDraftSection({ open, busy, intent, operators, onToggle, onIntentCh
 
 /** 右侧抽屉外壳：Agents 列表留在左侧照常可看，新建/编辑与 AI 生成过程都在这块面板里完成，
  * 不再把整个内容区换成一张表单页。 */
-export function AgentFormDrawer({ selected, form, typed, busy, drafting, draftStage, draftStartedAt, now, draftFields, mcpServers, userSkills, operators = [], operatorBaseUrl, draftPanel, onFormChange, onClose, onSave, onDelete }: {
+export function AgentFormDrawer({ selected, form, typed, busy, drafting, draftStage, draftStartedAt, now, draftFields, mcpServers, userSkills, operators = [], operatorBaseUrl, draftPanel, onFormChange, onClose, onSave, onDelete, onStopDraft }: {
   selected: WorkflowAgent | null;
   form: WorkflowAgentInput;
   typed: { name: string; description: string; prompt: string } | null;
@@ -368,6 +368,7 @@ export function AgentFormDrawer({ selected, form, typed, busy, drafting, draftSt
   onClose: () => void;
   onSave: () => void;
   onDelete: () => void;
+  onStopDraft?: () => void;
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -392,7 +393,7 @@ export function AgentFormDrawer({ selected, form, typed, busy, drafting, draftSt
           <h2 id={titleId} className="m-0 text-base font-normal text-text">{title}</h2>
           <p className="mb-0 mt-1 text-xs leading-relaxed text-subtext">{hint}</p>
         </div>
-        <IconButton aria-label="关闭" title="关闭" disabled={busy || drafting} onClick={onClose}><X size={16} /></IconButton>
+        <IconButton aria-label="关闭" title="关闭" disabled={busy} onClick={onClose}><X size={16} /></IconButton>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
         {drafting
@@ -402,6 +403,10 @@ export function AgentFormDrawer({ selected, form, typed, busy, drafting, draftSt
               <AgentForm form={form} typed={typed} mcpServers={mcpServers} userSkills={userSkills} operators={operators} operatorBaseUrl={operatorBaseUrl} onFormChange={onFormChange} />
             </div>}
       </div>
+      {drafting && onStopDraft && <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border px-5 py-3">
+        <span className="text-xs text-subtext">不想等了可以停下，已写的一句话会保留。</span>
+        <Button variant="ghost" onClick={onStopDraft}>停止生成</Button>
+      </footer>}
       {!drafting && <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border px-5 py-3">
         <div>{selected && !selected.builtIn && <Button variant="danger" disabled={busy} onClick={onDelete}><Trash2 size={14} />删除</Button>}</div>
         <div className="flex items-center gap-2">
@@ -449,6 +454,8 @@ export function AgentLibrary({ agents, mcpServers = [], userSkills = [], operato
   const [draftOpen, setDraftOpen] = useState(false);
   const [draftIntent, setDraftIntent] = useState("");
   const [draftBusy, setDraftBusy] = useState(false);
+  // 「AI 帮我建」在途请求：停止生成或关闭抽屉时中断；迟到的响应不得再落表单。
+  const draftAbortRef = useRef<AbortController | null>(null);
   // 生成过程的过程视图：requestId 匹配本页请求，stage 推进状态行，startedAt 用于撰写计时；
   // draftStream 收正文快照（约 150ms 一次），增量解析成「填单」预览。
   const [draftRequestId, setDraftRequestId] = useState<string | null>(null);
@@ -549,11 +556,15 @@ export function AgentLibrary({ agents, mcpServers = [], userSkills = [], operato
   }
 
   function closeForm() {
+    draftAbortRef.current?.abort();
     setDraft(null);
     setTyping(null);
     setSelectedId(null);
     setFormOpen(false);
   }
+
+  // 卸载时同样中断在途生成，避免结果落到已离开的页面。
+  useEffect(() => () => draftAbortRef.current?.abort(), []);
 
   // 流式「填单」预览的字段：只在生成中解析，其余时刻不参与渲染。
   const draftFields = draftBusy && draftStream !== null ? agentDraftStreamFields(draftStream) : null;
@@ -572,6 +583,8 @@ export function AgentLibrary({ agents, mcpServers = [], userSkills = [], operato
     setDraftOpen(false);
     setSelectedId(null);
     setFormOpen(true);
+    const controller = new AbortController();
+    draftAbortRef.current = controller;
     try {
       // 旧后端不回 operators 字段：按没挑中算，别让整个生成流程崩掉。
       const { agent, operators: operatorIds = [] } = await generateWorkflowAgentDraft({
@@ -580,7 +593,9 @@ export function AgentLibrary({ agents, mcpServers = [], userSkills = [], operato
         requestId,
         // 算子目录整份随行：模型按这句话挑真正用得上的，编造的 id 后端就地丢弃。
         operators: operators.map((op) => ({ id: op.id, name: op.name, summary: op.summary })),
-      });
+      }, controller.signal);
+      // 已停止或抽屉已关：迟到的草稿不落表单。
+      if (controller.signal.aborted) return;
       // 挑中的算子由前端补上准确的拉取运行说明（URL 只有浏览器一侧知道）；
       // 提示词里已提到该脚本的（如从算子库带话过来）不重复追加。
       const picked = operators.filter((op) => operatorIds.includes(op.id) && !agent.prompt.includes(op.scriptPath));
@@ -598,12 +613,21 @@ export function AgentLibrary({ agents, mcpServers = [], userSkills = [], operato
         setTyping({ target: drafted, shown: 0 });
       }
     } catch (error) {
+      // 用户主动停止：不弹错误，展开 AI 面板保留已写的一句话；抽屉已关则保持关闭。
+      if (controller.signal.aborted) {
+        if (draftAbortRef.current === controller) setDraftOpen(true);
+        return;
+      }
       // 生成失败停在抽屉里：展开 AI 面板保留已写的一句话，改完就能重试。
       setDraftOpen(true);
       showAlert(error instanceof Error ? error.message : String(error), "error");
     } finally {
-      setDraftBusy(false);
-      setDraftRequestId(null);
+      // 只有当前在途请求才收尾；关闭后重新发起的请求不被旧请求的 finally 顶掉。
+      if (draftAbortRef.current === controller) {
+        draftAbortRef.current = null;
+        setDraftBusy(false);
+        setDraftRequestId(null);
+      }
     }
   }
 
@@ -642,9 +666,9 @@ export function AgentLibrary({ agents, mcpServers = [], userSkills = [], operato
     }
   }
 
-  // 生成中或保存中不允许收起抽屉：请求还在飞，关掉会让草稿/结果落到已经卸载的表单上。
+  // 保存中不允许收起抽屉；生成中允许关闭，closeForm 会中断请求并保留已写的一句话。
   function requestClose() {
-    if (draftBusy || busy) return;
+    if (busy) return;
     closeForm();
   }
 
@@ -713,6 +737,7 @@ export function AgentLibrary({ agents, mcpServers = [], userSkills = [], operato
       onClose={requestClose}
       onSave={() => void save()}
       onDelete={() => selected && void remove(selected)}
+      onStopDraft={() => draftAbortRef.current?.abort()}
     />}
     {detail && createPortal(
       <div className="fixed inset-0 z-200 flex items-center justify-center bg-modal-backdrop p-5" onClick={(event) => { if (event.target === event.currentTarget) setDetailId(null); }}>

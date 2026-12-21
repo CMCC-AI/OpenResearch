@@ -10,7 +10,7 @@ import * as research from "../src/research.ts";
 const require = createRequire(import.meta.url);
 const file = ts.createSourceFile("ResearchPanel.tsx", readFileSync(new URL("../src/components/ResearchPanel.tsx", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const declarations = file.statements.filter(ts.isFunctionDeclaration).map(node => node.getText(file).replace(/^export /, "")).join("\n");
-const code = ts.transpileModule(`${declarations}\nexports.Panel = ResearchPanel;`, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
+const code = ts.transpileModule(`${declarations}\nexports.Panel = ResearchPanel; exports.GateCard = GateCard;`, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
 // 结束本轮研究已抽到独立组件；测试同样按源码函数拼接，保持对结束流程的端到端断言。
 const endFile = ts.createSourceFile("EndResearchControl.tsx", readFileSync(new URL("../src/components/EndResearchControl.tsx", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const endDeclarations = endFile.statements.filter(ts.isFunctionDeclaration).map(node => node.getText(endFile).replace(/^export /, "")).join("\n");
@@ -39,7 +39,8 @@ function setup({ status = "active", readOnly = false, failure = null, disabled =
   const exports = {};
   new Function(...Object.keys(bindings), "exports", code)(...Object.values(bindings), exports);
   const html = renderToStaticMarkup(React.createElement(exports.Panel, { sessionId: "lead", placement, disabled, records }));
-  return { html, buttons, calls, errors, drafts, get refetches() { return refetches; } };
+  const renderGate = (decision) => renderToStaticMarkup(React.createElement(exports.GateCard, { decision, taskNames: new Map(), deliveryGateName: "G4", disabled: false, onDecide: async () => {} }));
+  return { html, buttons, calls, errors, drafts, renderGate, get refetches() { return refetches; } };
 }
 
 test("research panel explicitly ends the displayed version and refetches persisted status", async () => {
@@ -189,4 +190,24 @@ test("proposal plan delivery shows registered conclusions and the actual files, 
   assert.doesNotMatch(app.html, /查看任务安排/);
   assert.doesNotMatch(app.html, /本次交付覆盖/);
   assert.doesNotMatch(app.html, /列出三条观察/);
+});
+
+test("run authorization separates resource approval from actually starting the experiment", () => {
+  const app = setup();
+  const scope = JSON.stringify({ command: "orx run exp-1", options: { backend: "local", host: "本机" } });
+  const base = { id: "d", version: 7, scope, scopeHash: "hash", status: "pending", reason: null };
+  const g2 = app.renderGate({ ...base, id: "g2", gate: "G2" });
+  assert.match(g2, /实验资源与权限/);
+  assert.match(g2, /批准资源与权限/);
+  assert.match(g2, /只批资源不会开跑/);
+  const g3 = app.renderGate({ ...base, id: "g3", gate: "G3" });
+  assert.match(g3, /实验运行确认/);
+  assert.match(g3, /批准并开跑/);
+  assert.match(g3, /需与「资源与权限」授权一同完成才会开跑/);
+  assert.match(g3, /orx run exp-1/, "第二张卡仍展示真实命令");
+  // 方案评审（无运行命令）保持另一套语义：只批方案，不授权运行。
+  const proposal = app.renderGate({ ...base, id: "g3-plan", gate: "G3", scope: JSON.stringify({ summary: "方案" }) });
+  assert.match(proposal, /实验方案确认/);
+  assert.match(proposal, /批准实验方案/);
+  assert.match(proposal, /此项确认不授权运行实验/);
 });

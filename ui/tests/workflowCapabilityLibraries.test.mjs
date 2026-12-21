@@ -238,6 +238,12 @@ test("creating or editing an Agent happens in a right-side drawer", () => {
   assert.match(drafting, /整理可用的专家、工具和技能/);
   assert.doesNotMatch(drafting, />创建 Agent</);
   assert.doesNotMatch(drafting, />取消</);
+  // 生成中有明确的「停止生成」出口，关闭按钮也不再锁死（关闭即中断请求）。
+  const stoppable = renderToStaticMarkup(React.createElement(AgentFormDrawer, { ...base, drafting: true, onStopDraft() {} }));
+  assert.match(stoppable, /停止生成/);
+  assert.match(stoppable, /已写的一句话会保留/);
+  assert.match(stoppable, /aria-label="关闭"/);
+  assert.doesNotMatch(stoppable, /aria-label="关闭"[^>]*disabled=""/);
 });
 
 test("Agents library stays on screen when the create drawer is open", () => {
