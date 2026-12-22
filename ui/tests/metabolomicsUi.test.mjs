@@ -374,4 +374,5 @@ test("MetabolomicsWorkbench and ReviewPanel support bulk exclude and interactive
   assert.ok(reviewSource.includes("暂无候选"));
   assert.ok(reviewSource.includes("doc.total === 0"));
   assert.ok(reviewSource.includes('doc.kind === "metadata"'));
+  assert.ok(reviewSource.includes("请填写一句实际科研理由"));
 });

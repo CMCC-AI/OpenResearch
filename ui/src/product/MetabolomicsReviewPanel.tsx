@@ -352,6 +352,11 @@ function ReviewTableEditor({
       } else if (kind === "validate") {
         next = await validateMetabolomicsReview(projectId, fileId, doc.sha256);
       } else {
+        if (doc.kind === "metadata" && allowIncomplete && !incompleteReason.trim()) {
+          setError("已勾选「经核对，接受校验报告列出的不完整实验设计」，请先在下方的「实际科研理由」输入框填写说明后再签字。");
+          setBusy(false);
+          return;
+        }
         next = await approveMetabolomicsReview(projectId, fileId, {
           sha256: doc.sha256,
           reviewer,
@@ -673,7 +678,7 @@ function ReviewTableEditor({
                   </label>
                 </div>
                 <label className="mt-3 flex flex-col gap-1 text-subtext">
-                  <span>明确确认的排除 sample_id（逗号分隔，须覆盖所有 include=false 行）</span>
+                  <span>明确确认的排除样本（逗号分隔，须包含所有待排除样本）</span>
                   <div className="flex gap-2">
                     <input
                       value={exclusions}
@@ -711,15 +716,26 @@ function ReviewTableEditor({
                     <span>经核对，接受校验报告列出的不完整实验设计</span>
                   </label>
                   {allowIncomplete && (
-                    <input
-                      value={incompleteReason}
-                      placeholder="请填写接受不完整设计的实际科研理由"
-                      onChange={(e) => {
-                        setIncompleteReason(e.target.value);
-                        setAcknowledged(false);
-                      }}
-                      className="w-full rounded-lg border border-border-variant bg-surface px-2.5 py-1.5 text-text"
-                    />
+                    <div className="space-y-1">
+                      <input
+                        value={incompleteReason}
+                        placeholder="请填写接受不完整设计的实际科研理由（必填）"
+                        onChange={(e) => {
+                          setIncompleteReason(e.target.value);
+                          setAcknowledged(false);
+                        }}
+                        className={`w-full rounded-lg border bg-surface px-2.5 py-1.5 text-text focus:outline-none ${
+                          incompleteReason.trim()
+                            ? "border-border-variant focus:border-primary"
+                            : "border-accent-amber focus:border-accent-amber"
+                        }`}
+                      />
+                      {!incompleteReason.trim() && (
+                        <p className="m-0 text-xs text-accent-amber">
+                          请填写一句实际科研理由（例如：缺失组合为实际失访或未采集），否则无法签字批准。
+                        </p>
+                      )}
+                    </div>
                   )}
                   {doc.alreadyApproved && (
                     <label className="flex cursor-pointer items-center gap-2 text-accent-amber">

@@ -555,7 +555,7 @@ def approve_sample_metadata(metadata_dir: str | Path, reviewer: str, evidence: s
                             overwrite: bool = False, confirmed_exclusions: list[str] | None = None,
                             allow_incomplete: bool = False, incomplete_reason: str = "") -> dict[str, Any]:
     if not reviewer.strip() or not evidence.strip():
-        raise ValueError("审核必须填写 reviewer 和 evidence。")
+        raise ValueError("请先填写「实际审核人」和「审核依据」后再提交。")
     directory = resolve_output_path(metadata_dir)
     report = json.loads((directory / PREPARATION_FILE).read_text("utf-8"))
     if report.get("pipeline") != "sample_metadata_preparation" or report.get("status") != "needs_review":
@@ -574,14 +574,14 @@ def approve_sample_metadata(metadata_dir: str | Path, reviewer: str, evidence: s
         raise ValueError("分组表校验未通过：" + json.dumps({"errors": validation["errors"], "rows": validation["row_errors"][:10]}, ensure_ascii=False))
     # 新版默认排除不等于人工已确认；旧版手动排除行为保持兼容。
     if report.get("schema_version", 1) >= 2 and set(confirmed_exclusions or []) != set(validation["excluded_sample_ids"]):
-        raise ValueError("请用 confirmed_exclusions 明确确认全部排除文件；名单应与 include=false 行完全一致。")
+        raise ValueError("请在「明确确认的排除样本」中完整确认所有待排除文件（可点击右侧「载入待排除名单」一键填充）。")
     if validation["design_issues"] and not (allow_incomplete and incomplete_reason.strip()):
-        raise ValueError("存在缺失组合或数量差异；请核对 validation 报告。确需保留不完整设计时显式设置 allow_incomplete 并填写 incomplete_reason。")
+        raise ValueError("存在缺失组合或数量差异，请先核对上方「样本校验结果」。若确认保留当前不完整设计，请勾选「经核对，接受校验报告列出的不完整实验设计」，并在下方填写「接受不完整设计的实际科研理由」。")
     clean = checked[[*METADATA_COLUMNS, "ion_mode"]].fillna("")
     approved = directory / APPROVED_FILE
     review_path = directory / REVIEW_FILE
     if not overwrite and (approved.exists() or review_path.exists()):
-        raise FileExistsError("已有审核结果；重新审核请显式指定 overwrite。")
+        raise FileExistsError("当前样本表已有审核批准记录。如需重新审核并覆盖，请展开「研究设计、排除样本名单与重审选项」并勾选「明确重新审核并覆盖已发布的批准表」。")
     stage = directory / f".approved-{uuid4().hex}.csv"
     mode_files: dict[str, str] = {}
     try:

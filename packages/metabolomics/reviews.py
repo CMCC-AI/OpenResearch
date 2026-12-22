@@ -396,13 +396,13 @@ def approve(
         not isinstance(index, int) or isinstance(index, bool) or index < 0 or index >= len(table)
         for index in raw_exclude
     ):
-        raise ValueError("exclude_rows 行号无效。")
+        raise ValueError("待排除行号列表无效，请刷新页面后重试。")
     exclude_set = set(raw_exclude)
     if selected_rows and (
         len(set(selected_rows)) != len(selected_rows)
         or any(index < 0 or index >= len(table) for index in selected_rows)
     ):
-        raise ValueError("selected_rows 包含无效或重复行号。")
+        raise ValueError("所选行号无效或存在重复，请刷新页面后重试。")
     selected_set = set(selected_rows)
     if selected_set & exclude_set:
         raise ValueError("同一行不能同时批准和排除。")
@@ -450,11 +450,11 @@ def approve(
         if not table.review_status.isin(ALLOWED_KNOWLEDGE_STATUSES).all():
             raise ValueError("机制知识审核状态无效。")
         if not table.loc[approved, "stance"].isin(ALLOWED_STANCES).all():
-            raise ValueError("批准的机制知识 stance 必须为 supports/contradicts/uncertain。")
+            raise ValueError("批准的机制知识立场（stance）仅支持：supports（支持）、contradicts（反驳）、uncertain（不确定）。")
         if not table.loc[approved, "expected_direction"].isin(ALLOWED_EXPECTED_DIRECTIONS).all():
-            raise ValueError("批准的机制知识 expected_direction 无效。")
+            raise ValueError("批准的机制知识预期方向（expected_direction）取值无效。")
         if not table.loc[approved, "entity_type"].isin(["feature", "pathway"]).all():
-            raise ValueError("机制知识 entity_type 只支持 feature/pathway。")
+            raise ValueError("机制知识实体类型（entity_type）仅支持 feature（特征）或 pathway（通路）。")
         for column in ("process_id", "process_label", "entity_id", "identity_id", "source_id", "source_group_id", "evidence_text"):
             if table.loc[approved, column].str.strip().eq("").any():
                 raise ValueError(f"批准机制知识必须填写 {column}。")
