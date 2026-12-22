@@ -123,6 +123,7 @@ export interface MetabolomicsWorkspace {
   reviews: MetabolomicsReviewSummary[];
   artifacts: MetabolomicsArtifactItem[];
   recentRuns: { toolName: string; at: number; status: string; success: boolean; message: string }[];
+  activeJobs?: MetabolomicsJobRecord[];
 }
 
 export interface MetabolomicsToolSpec {

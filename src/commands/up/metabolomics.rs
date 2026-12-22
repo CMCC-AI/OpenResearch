@@ -196,6 +196,7 @@ pub(super) async fn enqueue_job(
             req.ignore_space_warning,
         )
         .map_err(bad_request)?;
+    engine::invalidate_workspace_status_cache(&id);
     Ok((StatusCode::ACCEPTED, Json(json!({ "job": job }))))
 }
 
@@ -228,13 +229,17 @@ pub(super) async fn cancel_job(
     headers: HeaderMap,
 ) -> ApiResult {
     require_same_origin(&headers)?;
-    let _ = blocking_task(move || load_project(&id))
-        .await
-        .map_err(ApiError::from)??;
+    let _ = blocking_task({
+        let id = id.clone();
+        move || load_project(&id)
+    })
+    .await
+    .map_err(ApiError::from)??;
     let job = state
         .metabolomics_jobs
         .cancel_job(&state.chat, &job_id)
         .map_err(bad_request)?;
+    engine::invalidate_workspace_status_cache(&id);
     Ok(Json(json!({ "job": job })))
 }
 

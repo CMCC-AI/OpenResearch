@@ -1,9 +1,11 @@
 //! Metabolomics domain engine bridge — invokes `packages/metabolomics` deterministically
 //! inside an OpenResearch project's managed workspace (local Python/R or `x86_64` Docker container).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -14,6 +16,50 @@ use crate::store::{now_ms, Store};
 
 const WORKBENCH_STATE_FILE: &str = ".metabolomics-workbench.json";
 const DEFAULT_ANALYSIS_IMAGE: &str = "mobilesci-metabolomics-analysis:latest";
+const WORKSPACE_STATUS_CACHE_TTL: Duration = Duration::from_secs(4);
+
+#[derive(Default)]
+struct WorkspaceStatusCache {
+    locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    entries: Mutex<HashMap<String, (Instant, Value)>>,
+}
+
+impl WorkspaceStatusCache {
+    fn lock_for(&self, project_id: &str) -> Arc<Mutex<()>> {
+        let mut locks = self.locks.lock().unwrap_or_else(|e| e.into_inner());
+        locks
+            .entry(project_id.to_string())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
+    }
+
+    fn get_fresh(&self, project_id: &str) -> Option<Value> {
+        let entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        entries
+            .get(project_id)
+            .filter(|(ts, _)| ts.elapsed() < WORKSPACE_STATUS_CACHE_TTL)
+            .map(|(_, val)| val.clone())
+    }
+
+    fn insert(&self, project_id: &str, value: Value) {
+        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        entries.insert(project_id.to_string(), (Instant::now(), value));
+    }
+
+    fn invalidate(&self, project_id: &str) {
+        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        entries.remove(project_id);
+    }
+}
+
+fn workspace_status_cache() -> &'static WorkspaceStatusCache {
+    static CACHE: OnceLock<WorkspaceStatusCache> = OnceLock::new();
+    CACHE.get_or_init(WorkspaceStatusCache::default)
+}
+
+pub fn invalidate_workspace_status_cache(project_id: &str) {
+    workspace_status_cache().invalidate(project_id);
+}
 
 pub(crate) const CURATED_OUTPUT_ARTIFACT_SUBDIRS: &[&str] = &[
     "report",
@@ -629,6 +675,7 @@ pub fn mount_dataset(
         },
     );
     save_workbench_state(project, &mut state)?;
+    invalidate_workspace_status_cache(&project.id);
     Ok(state)
 }
 
@@ -643,6 +690,7 @@ pub fn unmount_dataset(project: &LocalProject, path: &str) -> Result<WorkbenchSt
         }
     }
     save_workbench_state(project, &mut state)?;
+    invalidate_workspace_status_cache(&project.id);
     Ok(state)
 }
 
@@ -650,6 +698,7 @@ pub fn bind_session(project: &LocalProject, session_id: &str) -> Result<Workbenc
     let mut state = load_workbench_state(project)?;
     state.session_id = Some(session_id.to_string());
     save_workbench_state(project, &mut state)?;
+    invalidate_workspace_status_cache(&project.id);
     Ok(state)
 }
 
@@ -673,6 +722,17 @@ pub fn resolve_valid_session_id(
 }
 
 pub fn workspace_status(project: &LocalProject) -> Result<Value> {
+    let cache = workspace_status_cache();
+    if let Some(cached) = cache.get_fresh(&project.id) {
+        return Ok(cached);
+    }
+    // Single-flight lock per project prevents overlapping Python `workspace-status`
+    // subprocess storms when a call takes longer than the frontend poll interval.
+    let project_lock = cache.lock_for(&project.id);
+    let _guard = project_lock.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(cached) = cache.get_fresh(&project.id) {
+        return Ok(cached);
+    }
     let mut state = load_workbench_state(project)?;
     let mut status = run_engine_cli(
         Some(project),
@@ -713,6 +773,7 @@ pub fn workspace_status(project: &LocalProject) -> Result<Value> {
         obj.insert("recentRuns".into(), json!(state.recent_runs));
         obj.insert("activeJobs".into(), json!(active_jobs));
     }
+    cache.insert(&project.id, status.clone());
     Ok(status)
 }
 

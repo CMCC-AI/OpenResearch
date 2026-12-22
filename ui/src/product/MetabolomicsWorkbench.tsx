@@ -491,7 +491,13 @@ export function MetabolomicsWorkbench() {
     queryKey: workspaceKey("metabolomicsWorkspace", selectedProjectId),
     queryFn: ({ signal }) => getMetabolomicsWorkspace(selectedProjectId, signal),
     enabled: Boolean(selectedProjectId),
-    refetchInterval: 8_000,
+    refetchIntervalInBackground: false,
+    refetchInterval: (query) => {
+      const hasActive = query.state.data?.activeJobs?.some(
+        (j) => j.status === "running" || j.status === "queued",
+      );
+      return hasActive ? 15_000 : 12_000;
+    },
   });
 
   const projectArtifactsQuery = useQuery({
@@ -515,7 +521,13 @@ export function MetabolomicsWorkbench() {
     queryKey: workspaceKey("metabolomicsJobs", selectedProjectId),
     queryFn: ({ signal }) => listMetabolomicsJobs(selectedProjectId, signal),
     enabled: Boolean(selectedProjectId) && isDesktopLocal,
-    refetchInterval: 4_000,
+    refetchIntervalInBackground: false,
+    refetchInterval: (query) => {
+      const hasActive = query.state.data?.some(
+        (j) => j.status === "running" || j.status === "queued",
+      );
+      return hasActive ? 6_000 : 15_000;
+    },
   });
 
   const cloudNodesQuery = useQuery({
@@ -545,6 +557,7 @@ export function MetabolomicsWorkbench() {
     queryKey: workspaceKey("metabolomicsSession", sessionId ?? ""),
     queryFn: () => getChatSession(sessionId!),
     enabled: Boolean(sessionId),
+    refetchIntervalInBackground: false,
     refetchInterval: 4_000,
   });
 
