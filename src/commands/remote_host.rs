@@ -31,7 +31,10 @@ use crate::{RemoteHostArgs, RemoteHostCommand};
 pub(crate) const CONTROL_PROTOCOL: u32 = 1;
 pub(crate) const HOST_MARKER: &str = "ORX_REMOTE_HOST=";
 pub(crate) const ATTACHED_MARKER: &str = "ORX_REMOTE_ATTACHED=1";
-pub(crate) const HOST_NOT_RESPONDING: &str = "The persistent OpenResearch host is not responding.";
+pub(crate) const HOST_NOT_RESPONDING: &str = "The persistent MobileSci host is not responding.";
+pub(crate) const EXPECTED_HOST_NOT_RUNNING: &str =
+    "The expected MobileSci host is no longer running.";
+pub(crate) const DIFFERENT_HOST_RUNNING_PREFIX: &str = "A different MobileSci host is running";
 
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(5);
 const START_TIMEOUT: Duration = Duration::from_secs(60);
@@ -200,7 +203,7 @@ impl DashboardLock {
                         let _guard = lock.try_read().map_err(|error| {
                             if is_lock_conflict(&error) {
                                 anyhow!(
-                                    "A persistent OpenResearch host is already using this database."
+                                    "A persistent MobileSci host is already using this database."
                                 )
                             } else {
                                 lock_error(&path, error)
@@ -213,7 +216,7 @@ impl DashboardLock {
                         let _guard = lock.try_write().map_err(|error| {
                             if is_lock_conflict(&error) {
                                 anyhow!(
-                                    "Another OpenResearch dashboard is already using this database."
+                                    "Another MobileSci dashboard is already using this database."
                                 )
                             } else {
                                 lock_error(&path, error)
@@ -390,7 +393,7 @@ async fn handle_control(
                 write_response(
                     reader.get_mut(),
                     &ControlResponse::Error {
-                        error: "The remote OpenResearch host is stopping.".into(),
+                        error: "The remote MobileSci host is stopping.".into(),
                     },
                 )
                 .await?;
@@ -400,7 +403,7 @@ async fn handle_control(
                 write_response(
                     reader.get_mut(),
                     &ControlResponse::Error {
-                        error: "The remote OpenResearch host changed. Retry the connection.".into(),
+                        error: "The remote MobileSci host changed. Retry the connection.".into(),
                     },
                 )
                 .await?;
@@ -439,7 +442,7 @@ async fn handle_control(
                 write_response(
                     reader.get_mut(),
                     &ControlResponse::Error {
-                        error: "The remote OpenResearch host is already stopping.".into(),
+                        error: "The remote MobileSci host is already stopping.".into(),
                     },
                 )
                 .await?;
@@ -466,7 +469,7 @@ async fn handle_control(
                 write_response(
                     reader.get_mut(),
                     &ControlResponse::Error {
-                        error: "The remote OpenResearch host is already stopping.".into(),
+                        error: "The remote MobileSci host is already stopping.".into(),
                     },
                 )
                 .await?;
@@ -524,7 +527,7 @@ async fn ensure(expected_instance: Option<String>) -> Result<()> {
         LiveHost::Stopping(descriptor) if expected_instance.is_some() => {
             verify_expected(&descriptor, expected_instance.as_deref())?;
             return Err(anyhow!(
-                "The expected OpenResearch host is stopping. Retry after it exits."
+                "The expected MobileSci host is stopping. Retry after it exits."
             ));
         }
         LiveHost::Stopping(_) | LiveHost::Missing => {}
@@ -532,7 +535,7 @@ async fn ensure(expected_instance: Option<String>) -> Result<()> {
     if expected_instance.is_some() {
         ensure_server_lock_free(&data_dir)?;
         return Err(anyhow!(
-            "The expected OpenResearch host is no longer running. Start a new host explicitly."
+            "{EXPECTED_HOST_NOT_RUNNING} Start a new host explicitly."
         ));
     }
 
@@ -551,7 +554,7 @@ async fn ensure(expected_instance: Option<String>) -> Result<()> {
             }
             if let Some(status) = child.try_wait()? {
                 return Err(anyhow!(
-                    "The persistent OpenResearch host exited ({status}). See {}.",
+                    "The persistent MobileSci host exited ({status}). See {}.",
                     log_path.display()
                 ));
             }
@@ -561,7 +564,7 @@ async fn ensure(expected_instance: Option<String>) -> Result<()> {
     .await
     .map_err(|_| {
         anyhow!(
-            "Timed out starting the persistent OpenResearch host. See {}.",
+            "Timed out starting the persistent MobileSci host. See {}.",
             log_path.display()
         )
     })??;
@@ -693,7 +696,7 @@ async fn wait_for_server_lock_free(data_dir: &Path) -> Result<()> {
         }
     })
     .await
-    .map_err(|_| anyhow!("Timed out waiting for the previous OpenResearch host to stop."))?
+    .map_err(|_| anyhow!("Timed out waiting for the previous MobileSci host to stop."))?
 }
 
 #[cfg(unix)]
@@ -766,7 +769,7 @@ fn validate_token(token: &str) -> Result<()> {
 fn verify_expected(descriptor: &HostDescriptor, expected: Option<&str>) -> Result<()> {
     if expected.is_some_and(|expected| expected != descriptor.instance_id) {
         return Err(anyhow!(
-            "A different OpenResearch host is running on {}. Start a new connection explicitly.",
+            "{DIFFERENT_HOST_RUNNING_PREFIX} on {}. Start a new connection explicitly.",
             descriptor.hostname
         ));
     }
@@ -812,7 +815,7 @@ fn spawn_detached_host(data_dir: &Path) -> Result<(std::process::Child, PathBuf)
         .stdout(Stdio::from(log.try_clone()?))
         .stderr(Stdio::from(log))
         .spawn()
-        .map_err(|error| anyhow!("Could not start the persistent OpenResearch host: {error}"))?;
+        .map_err(|error| anyhow!("Could not start the persistent MobileSci host: {error}"))?;
     Ok((child, log_path))
 }
 
@@ -844,7 +847,7 @@ fn ensure_server_lock_free(data_dir: &Path) -> Result<()> {
             .map(|descriptor| descriptor.hostname)
             .unwrap_or_else(|| "the remote machine".into());
         anyhow!(
-            "Another OpenResearch dashboard is using this database on {host}. Stop it before starting a persistent host."
+            "Another MobileSci dashboard is using this database on {host}. Stop it before starting a persistent host."
         )
     })
 }
@@ -871,14 +874,14 @@ fn open_lock(path: &Path) -> Result<fd_lock::RwLock<File>> {
     let file = options.open(path)?;
     let metadata = file.metadata()?;
     if !metadata.is_file() {
-        return Err(anyhow!("Unsafe OpenResearch dashboard lock."));
+        return Err(anyhow!("Unsafe MobileSci dashboard lock."));
     }
     // Windows has no uid or mode to check, so a lock under an ORX_DATA_DIR the
     // user shares with someone else is guarded by its ACL alone.
     #[cfg(unix)]
     {
         if metadata_uid(&metadata) != effective_uid() {
-            return Err(anyhow!("Unsafe OpenResearch dashboard lock."));
+            return Err(anyhow!("Unsafe MobileSci dashboard lock."));
         }
         set_mode(path, 0o600)?;
     }
@@ -936,7 +939,7 @@ fn shared_path(data_dir: &Path, extension: &str) -> Result<PathBuf> {
     let normalized = normalize_lock_key(data_dir)?;
     let parent = normalized
         .parent()
-        .ok_or_else(|| anyhow!("OpenResearch data directory must have a parent."))?;
+        .ok_or_else(|| anyhow!("MobileSci data directory must have a parent."))?;
     let hash = Sha256::digest(normalized.as_os_str().as_encoded_bytes());
     let name = hash
         .iter()
@@ -980,11 +983,11 @@ fn normalize_lock_key(path: &Path) -> Result<PathBuf> {
         missing.push(
             current
                 .file_name()
-                .ok_or_else(|| anyhow!("OpenResearch data directory must have a name."))?,
+                .ok_or_else(|| anyhow!("MobileSci data directory must have a name."))?,
         );
         current = current
             .parent()
-            .ok_or_else(|| anyhow!("OpenResearch data directory must have a parent."))?;
+            .ok_or_else(|| anyhow!("MobileSci data directory must have a parent."))?;
     }
     let mut normalized = crate::paths::canonicalize(current)?;
     for component in missing.into_iter().rev() {

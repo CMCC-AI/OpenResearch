@@ -1428,6 +1428,16 @@ mod tests {
             Path::new(EXE),
             Some(OsStr::new("/Applications/MobileSci.app/Contents/MacOS/orx"))
         ));
+        assert!(!is_bundle_exe_launch(
+            Path::new(EXE),
+            Some(OsStr::new("msci"))
+        ));
+        assert!(!is_bundle_exe_launch(
+            Path::new(EXE),
+            Some(OsStr::new(
+                "/Applications/MobileSci.app/Contents/MacOS/msci"
+            ))
+        ));
     }
 
     #[test]

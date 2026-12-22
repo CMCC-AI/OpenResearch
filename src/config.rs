@@ -210,6 +210,12 @@ pub struct Credentials {
 }
 
 pub(crate) fn config_dir() -> PathBuf {
+    if let Some(dir) = crate::local::shell_env::var(crate::product::CONFIG_DIR_ENV)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+    {
+        return dir;
+    }
     let base = crate::local::shell_env::var("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
@@ -663,5 +669,29 @@ mod tests {
             "https://api.semanticscholar.org/graph/v1"
         );
         assert_eq!(core_api_url(), "https://api.core.ac.uk/v3");
+    }
+
+    #[test]
+    fn mobilesci_config_dir_overrides_xdg_config_home() {
+        if crate::test_support::run_isolated(
+            "config::tests::mobilesci_config_dir_overrides_xdg_config_home",
+            &["MOBILESCI_CONFIG_DIR", "XDG_CONFIG_HOME"],
+        ) {
+            return;
+        }
+        let temp = std::env::temp_dir().join(format!("msci-cfg-{}", uuid::Uuid::new_v4()));
+        let xdg = temp.join("xdg");
+        let explicit = temp.join("explicit");
+        std::env::set_var("XDG_CONFIG_HOME", &xdg);
+        std::env::remove_var("MOBILESCI_CONFIG_DIR");
+        assert_eq!(config_dir(), xdg.join(crate::product::DIR_SLUG));
+        assert_eq!(
+            synced_env_path(),
+            xdg.join(crate::product::DIR_SLUG).join("env")
+        );
+
+        std::env::set_var("MOBILESCI_CONFIG_DIR", &explicit);
+        assert_eq!(config_dir(), explicit);
+        assert_eq!(synced_env_path(), explicit.join("env"));
     }
 }

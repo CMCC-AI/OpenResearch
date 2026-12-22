@@ -55,8 +55,9 @@ pub fn clone_path(owner: &str, repo: &str) -> PathBuf {
 }
 
 pub(crate) fn legacy_cache_root() -> PathBuf {
-    crate::local::shell_env::var("ORX_CACHE_DIR")
+    crate::local::shell_env::var(crate::product::CACHE_DIR_ENV)
         .filter(|path| !path.is_empty())
+        .or_else(|| std::env::var_os("ORX_CACHE_DIR").filter(|path| !path.is_empty()))
         .map(PathBuf::from)
         .or_else(crate::config::settings_cache_dir)
         .unwrap_or_else(|| {

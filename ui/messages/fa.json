@@ -1031,7 +1031,7 @@
   "settings_use_existing_github_repository": "اگر حساب متصل اجازهٔ نوشتن داشته باشد، شاخه‌های آزمایش خودکار به این مخزن پوش می‌شوند. در غیر این صورت MobileSci یک مخزن خصوصی جداگانه برای همکاری می‌سازد.",
   "settings_create_private_github_repository": "یک مخزن خصوصی بسازید و شاخه‌های آزمایش را برای مشاهدهٔ همکاران به‌طور خودکار پوش کنید.",
   "settings_make_default": "پیش‌فرض شود",
-  "storage_source_env": "متغیر محیطی ORX_DATA_DIR",
+  "storage_source_env": "متغیر محیطی MOBILESCI_DATA_DIR / ORX_DATA_DIR",
   "storage_source_saved": "تنظیم ذخیره‌شدهٔ شما",
   "storage_source_xdg": "XDG_DATA_HOME",
   "storage_source_default": "محل پیش‌فرض",

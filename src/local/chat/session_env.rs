@@ -184,6 +184,7 @@ pub fn set_chat_session_env(
     let data_dir = crate::commands::remote_host::canonical_data_dir().map_err(|error| {
         anyhow!("The agent could not be given this dashboard's data directory: {error:#}")
     })?;
+    cmd.env(crate::product::DATA_DIR_ENV, &data_dir);
     cmd.env("ORX_DATA_DIR", data_dir);
     cmd.env(LOCAL_SESSION_ENV, "1");
     // Never let a child inherit a port owned by some outer orx up process.
@@ -408,7 +409,13 @@ mod session_env_tests {
     fn agents_open_the_dashboards_store() {
         if crate::test_support::run_isolated(
             "local::chat::session_env::session_env_tests::agents_open_the_dashboards_store",
-            &["ORX_DATA_DIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME"],
+            &[
+                "MOBILESCI_DATA_DIR",
+                "MOBILESCI_CONFIG_DIR",
+                "ORX_DATA_DIR",
+                "XDG_DATA_HOME",
+                "XDG_CONFIG_HOME",
+            ],
         ) {
             return;
         }
@@ -422,13 +429,19 @@ mod session_env_tests {
         let mut cmd = tokio::process::Command::new("agent");
         super::prepare_env(&mut cmd);
         super::set_chat_session_env(&mut cmd, "session", "claude", None).unwrap();
-        let pinned = cmd
+        let served = crate::commands::remote_host::canonical_data_dir().unwrap();
+        let pinned_orx = cmd
             .as_std()
             .get_envs()
             .find(|(key, _)| *key == "ORX_DATA_DIR")
             .and_then(|(_, value)| value);
-        let served = crate::commands::remote_host::canonical_data_dir().unwrap();
-        assert_eq!(pinned, Some(served.as_os_str()));
+        let pinned_msci = cmd
+            .as_std()
+            .get_envs()
+            .find(|(key, _)| *key == crate::product::DATA_DIR_ENV)
+            .and_then(|(_, value)| value);
+        assert_eq!(pinned_orx, Some(served.as_os_str()));
+        assert_eq!(pinned_msci, Some(served.as_os_str()));
         let _ = std::fs::remove_dir_all(&home);
     }
 

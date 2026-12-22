@@ -35,12 +35,13 @@ pub(super) struct DataDirReq {
 /// Reject a mutation when `$ORX_DATA_DIR` is forcing the path — the config value
 /// would be shadowed, so honoring the request would silently do nothing.
 pub(super) fn ensure_not_env_forced() -> std::result::Result<(), ApiError> {
-    if crate::store::data_dir_source() == crate::store::DataDirSource::Env {
+    if let Some((_, var)) = crate::store::env_data_dir() {
         return Err(ApiError(
             StatusCode::CONFLICT,
-            "The data directory is pinned by the ORX_DATA_DIR environment \
-             variable, which overrides this setting. Unset it to choose a path here."
-                .into(),
+            format!(
+                "The data directory is pinned by the {var} environment \
+                 variable, which overrides this setting. Unset it to choose a path here."
+            ),
         ));
     }
     Ok(())

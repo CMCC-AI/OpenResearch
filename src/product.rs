@@ -13,6 +13,22 @@
 /// Directory slug used under XDG config/data/cache roots.
 pub const DIR_SLUG: &str = "mobilesci";
 
+/// Independent terminal CLI command name linked by `install-cli`.
+/// Keeps `Contents/MacOS/orx` as an internal agent alias without colliding
+/// with OpenResearch's `~/.local/bin/orx`.
+pub const CLI_BIN_NAME: &str = "msci";
+
+/// Primary MobileSci data-dir environment variable (takes precedence over
+/// process-only `ORX_DATA_DIR` compatibility fallback).
+pub const DATA_DIR_ENV: &str = "MOBILESCI_DATA_DIR";
+
+/// Primary MobileSci cache-dir environment variable (takes precedence over
+/// process-only `ORX_CACHE_DIR` compatibility fallback).
+pub const CACHE_DIR_ENV: &str = "MOBILESCI_CACHE_DIR";
+
+/// Primary MobileSci config-dir environment variable (overrides `XDG_CONFIG_HOME/mobilesci`).
+pub const CONFIG_DIR_ENV: &str = "MOBILESCI_CONFIG_DIR";
+
 /// Default loopback port for the desktop GUI app.
 /// Distinct from CLI/hosted `orx up` (`4791`) and upstream OpenResearch (`4792`).
 #[cfg(desktop_app)]
@@ -66,6 +82,10 @@ mod tests {
     #[test]
     fn local_namespace_is_decoupled_from_openresearch() {
         assert_eq!(DIR_SLUG, "mobilesci");
+        assert_eq!(CLI_BIN_NAME, "msci");
+        assert!(DATA_DIR_ENV.starts_with("MOBILESCI_"));
+        assert!(CACHE_DIR_ENV.starts_with("MOBILESCI_"));
+        assert!(CONFIG_DIR_ENV.starts_with("MOBILESCI_"));
         for name in [
             BACKEND_LOCK_FILE,
             NATIVE_LINKS_LOCK_FILE,

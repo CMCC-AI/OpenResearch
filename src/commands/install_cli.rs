@@ -27,11 +27,12 @@ pub struct Installed {
     pub already_current: bool,
 }
 
-/// Link `orx` into `~/.local/bin`, pointing at the running app bundle.
+/// Link `msci` into `~/.local/bin`, pointing at the running app bundle.
 ///
 /// `force` overwrites a file that is already there and isn't ours — the one case
 /// where the right answer depends on what the user meant.
 pub fn install(force: bool) -> Result<Installed> {
+    let cli = crate::product::CLI_BIN_NAME;
     let target = bundle_cli_path()?;
     // A bundle missing its alias would otherwise yield a dangling link reported
     // as success.
@@ -44,7 +45,7 @@ pub fn install(force: bool) -> Result<Installed> {
     let dir = local_bin();
     std::fs::create_dir_all(&dir)
         .map_err(|e| anyhow!("Could not create {}: {}", dir.display(), e))?;
-    let link = dir.join("orx");
+    let link = dir.join(cli);
 
     // Already ours and pointing at this bundle: nothing to do, and nothing below
     // should be able to turn that into an error.
@@ -57,13 +58,13 @@ pub fn install(force: bool) -> Result<Installed> {
         });
     }
 
-    // Shadowing an existing orx would freeze the user on whichever copy PATH
+    // Shadowing an existing msci would freeze the user on whichever copy PATH
     // happens to resolve first — and if that one self-updates, on a version
     // neither install controls.
-    if let Some(existing) = other_orx_on_path(&link) {
+    if let Some(existing) = other_cli_on_path(&link) {
         if !force {
             return Err(anyhow!(
-                "orx is already on your PATH at {}.\nLinking the app's binary would leave two \
+                "{cli} is already on your PATH at {}.\nLinking the app's binary would leave two \
                  copies competing, on possibly different versions.\nRe-run with --force to give \
                  the app's copy precedence anyway.",
                 existing.display()
@@ -116,7 +117,11 @@ pub fn install(force: bool) -> Result<Installed> {
 pub async fn run(args: crate::InstallCliArgs) -> Result<()> {
     let installed = install(args.force)?;
     if installed.already_current {
-        println!("orx is already linked at {}.", installed.link.display());
+        println!(
+            "{} is already linked at {}.",
+            crate::product::CLI_BIN_NAME,
+            installed.link.display()
+        );
     } else {
         println!(
             "✓ Linked {} -> {}",
@@ -135,16 +140,20 @@ pub async fn run(args: crate::InstallCliArgs) -> Result<()> {
     Ok(())
 }
 
-/// The bundle's `orx` alias. Deliberately the alias and not the bundle
+/// The bundle's `msci` alias. Deliberately the alias and not the bundle
 /// executable: `argv[0]` decides whether a launch is the GUI app or the CLI
-/// (see `commands::app::is_bundle_exe_launch`), so a link named `orx` pointing
-/// at `orx` keeps a bare `orx` in a terminal a plain CLI.
+/// (see `commands::app::is_bundle_exe_launch`), so a link named `msci` pointing
+/// at `msci` keeps a bare `msci` in a terminal a plain CLI without colliding
+/// with OpenResearch's `~/.local/bin/orx`.
 fn bundle_cli_path() -> Result<PathBuf> {
     match updates::current_channel()? {
-        InstallChannel::AppBundle(root) => Ok(root.join("Contents/MacOS/orx")),
+        InstallChannel::AppBundle(root) => Ok(root
+            .join("Contents/MacOS")
+            .join(crate::product::CLI_BIN_NAME)),
         channel => Err(anyhow!(
-            "`orx install-cli` links the macOS app's binary onto your PATH, but this orx is a \
+            "`{} install-cli` links the macOS app's binary onto your PATH, but this binary is a \
              {} install that is already on it.",
+            crate::product::CLI_BIN_NAME,
             channel.as_str()
         )),
     }
@@ -164,15 +173,15 @@ fn dir_on_path(dir: &Path) -> bool {
     std::env::split_paths(&paths).any(|entry| entry == dir)
 }
 
-/// An `orx` on PATH that isn't the link we manage, if any. Compared after
+/// A `msci` on PATH that isn't the link we manage, if any. Compared after
 /// canonicalization so a PATH entry that is itself a symlink to the link's
 /// directory (`~/bin` -> `~/.local/bin`) isn't mistaken for a rival install.
-fn other_orx_on_path(link: &Path) -> Option<PathBuf> {
+fn other_cli_on_path(link: &Path) -> Option<PathBuf> {
     let paths = crate::local::shell_env::search_path()?;
     let link_real = crate::paths::canonicalize(link);
     std::env::split_paths(&paths)
         .filter(|dir| !dir.as_os_str().is_empty())
-        .filter_map(|dir| crate::local::shell_env::find_in_dir(&dir, "orx"))
+        .filter_map(|dir| crate::local::shell_env::find_in_dir(&dir, crate::product::CLI_BIN_NAME))
         .find(
             |candidate| match (crate::paths::canonicalize(candidate), &link_real) {
                 (Ok(candidate), Ok(link)) => &candidate != link,

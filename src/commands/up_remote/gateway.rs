@@ -250,7 +250,7 @@ pub(super) async fn gateway_stop_host(
         )
         .await?;
         parse_control_response(&output)
-            .ok_or_else(|| anyhow!("The remote OpenResearch host returned an invalid response."))
+            .ok_or_else(|| anyhow!("The remote MobileSci host returned an invalid response."))
     }
     .await;
     match result {
@@ -286,7 +286,7 @@ pub(super) async fn gateway_stop_host(
         Ok(ControlResponse::Error { error }) => gateway_error(StatusCode::CONFLICT, error),
         Ok(_) => gateway_error(
             StatusCode::BAD_GATEWAY,
-            "Unexpected remote OpenResearch stop response.".into(),
+            "Unexpected remote MobileSci stop response.".into(),
         ),
         Err(error) => gateway_error(StatusCode::BAD_GATEWAY, error.to_string()),
     }
@@ -304,11 +304,11 @@ pub(super) async fn remote_stop_context(
     let paths = remote_install_paths(&session.target, &host).await?;
     let remote_orx = find_remote_orx(&session.target, &host)
         .await?
-        .ok_or_else(|| anyhow!("OpenResearch is no longer installed on '{host}'."))?;
+        .ok_or_else(|| anyhow!("MobileSci is no longer installed on '{host}'."))?;
     let (descriptor, preview) =
         remote_host_control_status(&session.target, &remote_orx.path, &paths)
             .await?
-            .ok_or_else(|| anyhow!("The persistent OpenResearch host is not running."))?;
+            .ok_or_else(|| anyhow!("The persistent MobileSci host is not running."))?;
     Ok((descriptor, preview, remote_orx, paths))
 }
 
@@ -325,7 +325,7 @@ pub(super) async fn gateway_fallback(
         let Some(route) = session.route.read().await.clone() else {
             return gateway_error(
                 StatusCode::SERVICE_UNAVAILABLE,
-                "The remote OpenResearch connection is unavailable.".into(),
+                "The remote MobileSci connection is unavailable.".into(),
             );
         };
         return proxy_request(

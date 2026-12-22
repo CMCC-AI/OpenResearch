@@ -63,6 +63,9 @@ chmod +x "$CONTENTS/MacOS/MobileSci"
 # not a copy: `launched_as_app_bundle` tells CLI from GUI by comparing argv[0]
 # against the *resolved* executable name, and a copy would defeat that.
 ln -sf MobileSci "$CONTENTS/MacOS/orx"
+# Independent terminal CLI name so installing MobileSci onto PATH does not
+# collide with OpenResearch's `~/.local/bin/orx`.
+ln -sf MobileSci "$CONTENTS/MacOS/msci"
 iconutil -c icns "$ICONSET" -o "$CONTENTS/Resources/AppIcon.icns"
 sed "s/__VERSION__/$VERSION/g" "$ROOT/macos/Info.plist" > "$CONTENTS/Info.plist"
 printf 'APPL????' > "$CONTENTS/PkgInfo"

@@ -97,6 +97,9 @@ test('slot environment isolates data, cache, config, and build artifacts', () =>
     configDir: '/dev/slot-3-config',
     cargoTargetDir: '/dev/cargo-target',
   }), {
+    MOBILESCI_DATA_DIR: '/dev/slot-3',
+    MOBILESCI_CACHE_DIR: '/dev/slot-3/cache',
+    MOBILESCI_CONFIG_DIR: path.join('/dev/slot-3-config', 'mobilesci'),
     ORX_DATA_DIR: '/dev/slot-3',
     ORX_CACHE_DIR: '/dev/slot-3/cache',
     XDG_CONFIG_HOME: '/dev/slot-3-config',
@@ -138,6 +141,11 @@ test('copy source follows persisted settings before XDG defaults', () => {
     assert.equal(resolveLiveDataDir({ XDG_CONFIG_HOME: path.join(root, 'missing'), XDG_DATA_HOME: path.join(root, 'xdg-data'), ORX_DATA_DIR: '/another/dev-slot' }, root), path.join(root, 'xdg-data', 'mobilesci'))
     writeFileSync(path.join(configHome, 'mobilesci', 'settings.json'), '{broken')
     assert.equal(resolveLiveDataDir({ XDG_CONFIG_HOME: configHome, XDG_DATA_HOME: path.join(root, 'xdg-data') }, root), path.join(root, 'xdg-data', 'mobilesci'))
+    const explicitConfig = path.join(root, 'explicit-mobilesci')
+    const explicitData = path.join(root, 'explicit-data')
+    mkdirSync(explicitConfig, { recursive: true })
+    writeFileSync(path.join(explicitConfig, 'settings.json'), JSON.stringify({ dataDir: explicitData }))
+    assert.equal(resolveLiveDataDir({ MOBILESCI_CONFIG_DIR: explicitConfig, XDG_CONFIG_HOME: configHome, XDG_DATA_HOME: path.join(root, 'xdg-data') }, root), explicitData)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

@@ -35,15 +35,15 @@ use crate::error::{anyhow, Context, Result};
 
 pub fn data_dir() -> PathBuf {
     // Resolution order (most to least authoritative):
-    //   1. $ORX_DATA_DIR — explicit imperative override (launch.json, tests,
-    //      the Codex sandbox pin). Stays on top so a forced path always wins.
+    //   1. $MOBILESCI_DATA_DIR (shell_env/process) or process-only $ORX_DATA_DIR
+    //      — explicit imperative override (launch.json, tests, Docker, Codex pin).
     //   2. persisted user choice (config_dir()/settings.json `dataDir`) — set
     //      from the UI's Storage settings. Read fresh every call (no cache) so a
     //      just-completed data-dir move is picked up by the next Store::open().
     //   3. $XDG_DATA_HOME/mobilesci — ambient system default *base*; an
     //      explicit UI choice rightly beats it, so it sits below (2).
     //   4. ~/.local/share/mobilesci — hardcoded default.
-    if let Some(dir) = env_path("ORX_DATA_DIR") {
+    if let Some((dir, _)) = env_data_dir() {
         return dir;
     }
     if let Some(dir) = crate::config::settings_data_dir() {
@@ -154,11 +154,31 @@ fn acquire_data_dir_move_lock(path: PathBuf) -> Result<DataDirMoveLock> {
 }
 
 /// Read an env var as a path, treating unset **and empty** the same (an empty
-/// `export ORX_DATA_DIR=` is a shell footgun that must not resolve to `""`).
+/// `export MOBILESCI_DATA_DIR=` is a shell footgun that must not resolve to `""`).
 fn env_path(key: &str) -> Option<PathBuf> {
     crate::local::shell_env::var(key)
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
+}
+
+/// Process-only env var lookup (does NOT consult login-shell hydration so
+/// OpenResearch exports in `~/.zshrc` cannot bleed into Finder-launched MobileSci).
+fn process_env_path(key: &str) -> Option<PathBuf> {
+    std::env::var_os(key)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Resolve an explicit data-dir environment override and the variable that set it.
+/// `MOBILESCI_DATA_DIR` (shell + process) takes precedence over process-only `ORX_DATA_DIR`.
+pub(crate) fn env_data_dir() -> Option<(PathBuf, &'static str)> {
+    if let Some(dir) = env_path(crate::product::DATA_DIR_ENV) {
+        return Some((dir, crate::product::DATA_DIR_ENV));
+    }
+    if let Some(dir) = process_env_path("ORX_DATA_DIR") {
+        return Some((dir, "ORX_DATA_DIR"));
+    }
+    None
 }
 
 /// `$XDG_DATA_HOME/mobilesci` else `~/.local/share/mobilesci` — the tail
@@ -178,7 +198,7 @@ fn xdg_default_data_dir() -> PathBuf {
 /// "(default)" path and offer resetting to it. `$ORX_DATA_DIR` still wins, since
 /// it's a forced override.
 pub fn default_data_dir() -> PathBuf {
-    if let Some(dir) = env_path("ORX_DATA_DIR") {
+    if let Some((dir, _)) = env_data_dir() {
         return dir;
     }
     xdg_default_data_dir()
@@ -201,7 +221,7 @@ pub enum DataDirSource {
 
 /// Classify the current `data_dir()` resolution for the Storage settings UI.
 pub fn data_dir_source() -> DataDirSource {
-    if env_path("ORX_DATA_DIR").is_some() {
+    if env_data_dir().is_some() {
         return DataDirSource::Env;
     }
     if crate::config::settings_data_dir().is_some() {

@@ -151,6 +151,46 @@ fn lifecycle_lock_uses_legacy_when_dedicated_dir_cannot_be_created() {
 }
 
 #[test]
+fn data_dir_prefers_mobilesci_env_over_orx_env() {
+    if crate::test_support::run_isolated(
+        "store::tests::data_dir_prefers_mobilesci_env_over_orx_env",
+        &[
+            "MOBILESCI_DATA_DIR",
+            "ORX_DATA_DIR",
+            "XDG_DATA_HOME",
+            "XDG_CONFIG_HOME",
+            "MOBILESCI_CONFIG_DIR",
+        ],
+    ) {
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("msci-data-env-{}", uuid::Uuid::new_v4()));
+    let xdg_data = root.join("xdg-data");
+    let xdg_cfg = root.join("xdg-cfg");
+    let orx_dir = root.join("orx");
+    let msci_dir = root.join("msci");
+    std::env::set_var("XDG_DATA_HOME", &xdg_data);
+    std::env::set_var("XDG_CONFIG_HOME", &xdg_cfg);
+    std::env::remove_var("MOBILESCI_CONFIG_DIR");
+    std::env::remove_var("ORX_DATA_DIR");
+    std::env::remove_var("MOBILESCI_DATA_DIR");
+
+    assert_eq!(data_dir(), xdg_data.join(crate::product::DIR_SLUG));
+    assert_eq!(data_dir_source(), DataDirSource::Xdg);
+
+    std::env::set_var("ORX_DATA_DIR", &orx_dir);
+    assert_eq!(data_dir(), orx_dir);
+    assert_eq!(env_data_dir(), Some((orx_dir.clone(), "ORX_DATA_DIR")));
+
+    std::env::set_var("MOBILESCI_DATA_DIR", &msci_dir);
+    assert_eq!(data_dir(), msci_dir);
+    assert_eq!(
+        env_data_dir(),
+        Some((msci_dir.clone(), crate::product::DATA_DIR_ENV))
+    );
+}
+
+#[test]
 fn human_bytes_scales() {
     assert_eq!(human_bytes(512), "512 B");
     assert_eq!(human_bytes(2048), "2.0 KB");

@@ -238,7 +238,7 @@ pub(super) async fn setup(target: &SshTarget) -> Result<()> {
         .lines()
         .find_map(|line| line.strip_prefix("controlpath "));
     if selected != expected.to_str() {
-        return Err(anyhow!("your existing SSH settings do not select OpenResearch's connection for {}; reconnect if the master expired, or adjust your ControlPath manually", target.dest));
+        return Err(anyhow!("your existing SSH settings do not select MobileSci's connection for {}; reconnect if the master expired, or adjust your ControlPath manually", target.dest));
     }
     Ok(())
 }

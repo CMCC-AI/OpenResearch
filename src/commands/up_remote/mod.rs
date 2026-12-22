@@ -357,7 +357,7 @@ async fn prepare_remote_session(session: Arc<RemoteSession>, generation: u64) {
             &session,
             generation,
             RemoteSessionStatus::Disconnected,
-            Some("Timed out preparing the remote OpenResearch host.".into()),
+            Some("Timed out preparing the remote MobileSci host.".into()),
         )
         .await;
     }
@@ -456,7 +456,8 @@ async fn prepare_remote_session_inner(session: Arc<RemoteSession>, generation: u
                 info.status = RemoteSessionStatus::Disconnected;
                 info.can_start_new_host = true;
                 info.error = Some(format!(
-                    "A different OpenResearch host is running on {}. Start a new connection explicitly.",
+                    "{} on {}. Start a new connection explicitly.",
+                    crate::commands::remote_host::DIFFERENT_HOST_RUNNING_PREFIX,
                     descriptor.hostname
                 ));
             })
@@ -484,7 +485,7 @@ async fn prepare_remote_session_inner(session: Arc<RemoteSession>, generation: u
             update_paths.binary = remote_orx.path.clone();
             let message = protocol
                 .filter(|protocol| *protocol > DASHBOARD_PROTOCOL)
-                .map(|_| "This remote OpenResearch is newer than the local app. Update OpenResearch locally, then reconnect.".to_string())
+                .map(|_| "This remote MobileSci is newer than the local app. Update MobileSci locally, then reconnect.".to_string())
                 .or_else(|| (crate::telemetry::build_channel() != "production").then(|| {
                     "This development build cannot install an unreleased public version. Build this branch for the remote machine and replace the binary at the path shown below."
                         .to_string()
@@ -526,7 +527,7 @@ async fn prepare_remote_session_inner(session: Arc<RemoteSession>, generation: u
             &session,
             generation,
             RemoteSessionStatus::Disconnected,
-            Some("The running OpenResearch host uses an incompatible control protocol.".into()),
+            Some("The running MobileSci host uses an incompatible control protocol.".into()),
         )
         .await;
         return;
@@ -543,8 +544,8 @@ async fn prepare_remote_session_inner(session: Arc<RemoteSession>, generation: u
     if protocol != Some(DASHBOARD_PROTOCOL) {
         let message = protocol
             .filter(|protocol| *protocol > DASHBOARD_PROTOCOL)
-            .map(|_| "This remote OpenResearch is newer than the local app. Update OpenResearch locally, then reconnect.".to_string())
-            .or_else(|| Some("The running OpenResearch host uses an older dashboard protocol. Stop it before updating the remote binary.".to_string()));
+            .map(|_| "This remote MobileSci is newer than the local app. Update MobileSci locally, then reconnect.".to_string())
+            .or_else(|| Some("The running MobileSci host uses an older dashboard protocol. Stop it before updating the remote binary.".to_string()));
         update_session_if_current(&session, generation, |info| {
             info.status = RemoteSessionStatus::NeedsUpdate;
             info.error = message;
@@ -595,12 +596,12 @@ async fn install_and_connect(
     }
     if remote_protocol.is_some_and(|protocol| protocol > DASHBOARD_PROTOCOL) {
         return Err(anyhow!(
-            "This remote OpenResearch is newer than the local app. Update OpenResearch locally, then reconnect."
+            "This remote MobileSci is newer than the local app. Update MobileSci locally, then reconnect."
         ));
     }
     let update_binary = if previous == RemoteSessionStatus::NeedsUpdate {
         Some(update_binary.ok_or_else(|| {
-            anyhow!("Stop the running OpenResearch host before updating its binary.")
+            anyhow!("Stop the running MobileSci host before updating its binary.")
         })?)
     } else {
         None
@@ -626,7 +627,7 @@ async fn install_and_connect(
         Ok::<_, crate::error::Error>((paths, remote_orx, protocol))
     })
     .await
-    .map_err(|_| anyhow!("Timed out installing OpenResearch on '{host}'."))
+    .map_err(|_| anyhow!("Timed out installing MobileSci on '{host}'."))
     .and_then(|result| result);
     let (paths, remote_orx, protocol) = match result {
         Ok(result) => result,
@@ -940,7 +941,7 @@ async fn connect_once(
         let _ = child.start_kill();
         let _ = child.wait().await;
         return ConnectionEnd::Terminal(
-            "Could not authenticate the remote OpenResearch process.".into(),
+            "Could not authenticate the remote MobileSci process.".into(),
         );
     }
     let stdout = match child.stdout.take() {
@@ -948,7 +949,7 @@ async fn connect_once(
         None => {
             let _ = child.start_kill();
             let _ = child.wait().await;
-            return ConnectionEnd::Terminal("Could not read remote OpenResearch startup.".into());
+            return ConnectionEnd::Terminal("Could not read remote MobileSci startup.".into());
         }
     };
     let mut reader = tokio::io::BufReader::new(stdout);
@@ -1082,8 +1083,8 @@ fn retryable_ssh_transport_error(error: &str) -> bool {
 
 fn can_start_new_host(error: &str, expected_instance: bool) -> bool {
     expected_instance
-        && (error.contains("The expected OpenResearch host is no longer running.")
-            || error.contains("A different OpenResearch host is running"))
+        && (error.contains(crate::commands::remote_host::EXPECTED_HOST_NOT_RUNNING)
+            || error.contains(crate::commands::remote_host::DIFFERENT_HOST_RUNNING_PREFIX))
 }
 
 fn reserve_loopback_port() -> Result<u16> {
@@ -1107,7 +1108,7 @@ async fn authenticated_health(
     .await
     .map_err(|elapsed| {
         crate::error::Error::new(elapsed)
-            .context("Timed out checking the remote OpenResearch process.")
+            .context("Timed out checking the remote MobileSci process.")
     })??;
     let health = response.json::<serde_json::Value>().await?;
     if health.get("ok").and_then(serde_json::Value::as_bool) != Some(true)
@@ -1121,7 +1122,7 @@ async fn authenticated_health(
             != Some(expected.instance_id.as_str())
     {
         return Err(anyhow!(
-            "The remote OpenResearch health response is incompatible."
+            "The remote MobileSci health response is incompatible."
         ));
     }
     Ok(())
@@ -1155,13 +1156,13 @@ pub async fn run(host: &str, args: UpArgs) -> Result<()> {
             RemoteSessionStatus::Connected => break current,
             RemoteSessionStatus::NeedsInstall => {
                 return Err(anyhow!(
-                    "OpenResearch is not installed for {} on {host}. Open the local dashboard to install it with configurable paths.",
+                    "MobileSci is not installed for {} on {host}. Open the local dashboard to install it with configurable paths.",
                     current.user.as_deref().unwrap_or("the selected user")
                 ));
             }
             RemoteSessionStatus::NeedsUpdate => {
                 return Err(anyhow!(
-                    "OpenResearch on {host} does not support dashboard protocol {DASHBOARD_PROTOCOL}. Update it from the local dashboard."
+                    "MobileSci on {host} does not support dashboard protocol {DASHBOARD_PROTOCOL}. Update it from the local dashboard."
                 ));
             }
             RemoteSessionStatus::Disconnected => {

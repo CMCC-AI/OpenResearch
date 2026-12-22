@@ -1037,7 +1037,7 @@
   "settings_use_existing_github_repository": "जब आपका कनेक्टेड खाता इसमें लिख सकता है तो ऑटोमैटिक प्रयोग-ब्रांच पुश के लिए इस रिपॉज़िटरी का इस्तेमाल करें। नहीं तो, MobileSci सहयोग के लिए एक अलग निजी रिपॉज़िटरी बनाता है।",
   "settings_create_private_github_repository": "एक निजी रिपॉज़िटरी बनाएं और सहयोगी दृश्यता के लिए प्रयोग ब्रांच अपने आप पुश करें।",
   "settings_make_default": "डिफ़ॉल्ट बनाएं",
-  "storage_source_env": "ORX_DATA_DIR एनवायरनमेंट वेरिएबल",
+  "storage_source_env": "MOBILESCI_DATA_DIR / ORX_DATA_DIR एनवायरनमेंट वेरिएबल",
   "storage_source_saved": "आपकी सेव की गई सेटिंग",
   "storage_source_xdg": "XDG_DATA_HOME",
   "storage_source_default": "डिफ़ॉल्ट स्थान",

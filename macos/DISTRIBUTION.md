@@ -183,18 +183,17 @@ both must be safe to have at once:
   server recovering the same active run exits instead of double-driving it.
 - **Lifecycle lock** — app mode takes the same read lock `dispatch` takes for
   `orx up`, so `orx delete` refuses to wipe the store under a running app.
-- **`orx` on the agent's PATH** — the bundle ships `Contents/MacOS/orx`, a
-  symlink to the executable, and `chat::prepare_env` prepends that directory,
-  which `chat::PATH_GUARD` re-fronts from the session's shell hooks once the
-  user's own startup files (and `path_helper`) have had their say. Agents
-  shelling out to `orx` therefore get *this* build rather than whatever
-  CLI version happens to be installed, and a DMG-only user needs no CLI at all.
-  Invoked under that name the binary stays a plain CLI — see
-  `launched_as_app_bundle`.
+- **Terminal CLI (`msci`) vs. agent alias (`orx`)** — the bundle ships
+  `Contents/MacOS/msci` (linked to `~/.local/bin/msci` by `install-cli`, so it
+  does not collide with OpenResearch's `~/.local/bin/orx`) alongside
+  `Contents/MacOS/orx` (kept for internal agent compatibility via
+  `chat::prepare_env` and `chat::PATH_GUARD`). Invoked under either name the
+  binary stays a plain CLI — see `launched_as_app_bundle`.
 
-- **Directories** — `ORX_DATA_DIR`, `XDG_DATA_HOME`, and `XDG_CONFIG_HOME` are
-  imported by the same startup probe when it answers within the startup wait
-  (`local::shell_env::IMPORTED`), so a rc
-  file that redirects the store moves the app with it. Otherwise the app would
-  read the default database while the CLI read the user's, and the lock above
-  would guard a file neither shares.
+- **Directories & environment isolation** — `MOBILESCI_DATA_DIR`,
+  `MOBILESCI_CACHE_DIR`, `MOBILESCI_CONFIG_DIR`, `XDG_DATA_HOME`, and
+  `XDG_CONFIG_HOME` are imported by the startup probe
+  (`local::shell_env::IMPORTED`). Process-level `ORX_DATA_DIR` / `ORX_CACHE_DIR`
+  remain accepted as lower-priority fallbacks for containers, tests, and dev
+  slots, but are deliberately *not* imported from the user's login shell so
+  OpenResearch exports in `~/.zshrc` cannot redirect MobileSci.

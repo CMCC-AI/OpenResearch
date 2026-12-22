@@ -185,7 +185,7 @@ pub(super) async fn restart_after_update(State(state): State<AppState>) -> ApiRe
     if !began {
         return Err(ApiError(
             StatusCode::CONFLICT,
-            "OpenResearch is busy: a chat turn, queued message, approval, open terminal, \
+            "MobileSci is busy: a chat turn, queued message, approval, open terminal, \
              remote session, or request is still in progress. Try again once it finishes."
                 .into(),
         ));

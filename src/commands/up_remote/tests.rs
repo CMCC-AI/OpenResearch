@@ -84,7 +84,7 @@ fn reconnect_retries_transport_but_not_authentication_failures() {
         "ssh ini failed (exit 1): expected host is no longer running"
     ));
     assert!(retryable_ssh_transport_error(
-        "ssh ini failed (exit 1): orx remote-host: The persistent OpenResearch host is not responding. Try again in a moment."
+        "ssh ini failed (exit 1): orx remote-host: The persistent MobileSci host is not responding. Try again in a moment."
     ));
 }
 
@@ -114,7 +114,7 @@ async fn a_busy_host_is_asked_again_before_it_is_reported() {
         calls += 1;
         async move {
             Err::<(), _>(anyhow!(
-                "The expected OpenResearch host is no longer running."
+                crate::commands::remote_host::EXPECTED_HOST_NOT_RUNNING
             ))
         }
     })
@@ -126,15 +126,21 @@ async fn a_busy_host_is_asked_again_before_it_is_reported() {
 #[test]
 fn missing_or_replaced_expected_host_can_be_restarted() {
     assert!(can_start_new_host(
-        "The expected OpenResearch host is no longer running.",
+        crate::commands::remote_host::EXPECTED_HOST_NOT_RUNNING,
         true
     ));
     assert!(can_start_new_host(
-        "A different OpenResearch host is running on node-2.",
+        &format!(
+            "{} on node-2.",
+            crate::commands::remote_host::DIFFERENT_HOST_RUNNING_PREFIX
+        ),
         true
     ));
     assert!(!can_start_new_host(
-        "A different OpenResearch host is running on node-2.",
+        &format!(
+            "{} on node-2.",
+            crate::commands::remote_host::DIFFERENT_HOST_RUNNING_PREFIX
+        ),
         false
     ));
 }

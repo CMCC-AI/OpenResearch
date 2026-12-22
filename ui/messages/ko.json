@@ -1037,7 +1037,7 @@
   "settings_use_existing_github_repository": "연결된 계정에 쓰기 권한이 있으면 이 저장소로 실험 브랜치를 자동 푸시합니다. 그렇지 않으면 MobileSci가 공동 작업을 위한 별도 비공개 저장소를 생성합니다.",
   "settings_create_private_github_repository": "비공개 저장소를 생성하고 공동 작업자가 볼 수 있도록 실험 브랜치를 자동 푸시합니다.",
   "settings_make_default": "기본값으로 설정",
-  "storage_source_env": "ORX_DATA_DIR 환경 변수",
+  "storage_source_env": "MOBILESCI_DATA_DIR / ORX_DATA_DIR 환경 변수",
   "storage_source_saved": "저장한 설정",
   "storage_source_xdg": "XDG_DATA_HOME",
   "storage_source_default": "기본 위치",

@@ -125,6 +125,9 @@ function pathsFor(info, slot = null) {
 
 export function slotEnvironment(slotPaths) {
   return {
+    MOBILESCI_DATA_DIR: slotPaths.dataDir,
+    MOBILESCI_CACHE_DIR: slotPaths.cacheDir,
+    MOBILESCI_CONFIG_DIR: path.join(slotPaths.configDir, 'mobilesci'),
     ORX_DATA_DIR: slotPaths.dataDir,
     ORX_CACHE_DIR: slotPaths.cacheDir,
     XDG_CONFIG_HOME: slotPaths.configDir,
@@ -232,9 +235,10 @@ async function acquireLifecycleLock(info) {
 
 export function resolveLiveDataDir(environment = process.env, home = os.homedir()) {
   const configHome = environment.XDG_CONFIG_HOME || path.join(home, '.config')
+  const configDir = environment.MOBILESCI_CONFIG_DIR || path.join(configHome, 'mobilesci')
   let settings = null
   try {
-    settings = readJson(path.join(configHome, 'mobilesci', 'settings.json'))
+    settings = readJson(path.join(configDir, 'settings.json'))
   } catch {
     settings = null
   }

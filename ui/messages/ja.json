@@ -1037,7 +1037,7 @@
   "settings_use_existing_github_repository": "接続したアカウントに書き込み権限があれば、このリポジトリへ実験ブランチを自動でプッシュします。それ以外の場合、MobileSci は共同作業用に別の非公開リポジトリを作成します。",
   "settings_create_private_github_repository": "非公開リポジトリを作成し、共同作業者が確認できるように実験ブランチを自動でプッシュします。",
   "settings_make_default": "既定に設定",
-  "storage_source_env": "ORX_DATA_DIR 環境変数",
+  "storage_source_env": "MOBILESCI_DATA_DIR / ORX_DATA_DIR 環境変数",
   "storage_source_saved": "保存済みの設定",
   "storage_source_xdg": "XDG_DATA_HOME",
   "storage_source_default": "既定の場所",

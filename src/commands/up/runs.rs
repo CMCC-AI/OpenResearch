@@ -299,9 +299,10 @@ pub(super) fn require_caller_config_dir(
     let base = own.parent().unwrap_or(own);
     Err(anyhow!(
         "This command uses the compute settings in {}, but orx up launches runs with \
-         the settings in {}. Set XDG_CONFIG_HOME to {} and re-run, or restart orx up \
-         from this environment.",
+         the settings in {}. Set MOBILESCI_CONFIG_DIR to {} (or XDG_CONFIG_HOME to {}) \
+         and re-run, or restart orx up from this environment.",
         caller.display(),
+        own.display(),
         own.display(),
         base.display()
     ))

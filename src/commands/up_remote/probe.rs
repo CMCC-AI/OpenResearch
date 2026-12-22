@@ -209,9 +209,9 @@ pub(super) fn remote_orx_rejection_message(host: &str, rejection: &RemoteOrxReje
         .collect::<Vec<_>>()
         .join(" ");
     format!(
-        "An `orx` binary exists on '{host}' at {path}, but OpenResearch will not run it: {problems}. \
+        "An `orx` binary exists on '{host}' at {path}, but MobileSci will not run it: {problems}. \
          Inspect it over SSH with `ls -ld {inspect}` and repair the permissions or ownership yourself \
-         (for example `chmod go-w` on writable paths); OpenResearch does not modify an intentionally shared directory.",
+         (for example `chmod go-w` on writable paths); MobileSci does not modify an intentionally shared directory.",
         path = rejection.path,
     )
 }
@@ -284,12 +284,12 @@ pub(super) fn posix_parent(parent: &str) -> String {
 }
 
 pub(super) fn validated_roots(paths: &RemoteInstallPaths) -> Result<(String, String, String)> {
-    let bin = storage_root(&paths.binary, "orx", "OpenResearch binary")?;
+    let bin = storage_root(&paths.binary, "orx", "MobileSci binary")?;
     let (cargo, last) = bin
         .rsplit_once('/')
-        .ok_or_else(|| anyhow!("OpenResearch binary has no install directory"))?;
+        .ok_or_else(|| anyhow!("MobileSci binary has no install directory"))?;
     if last != "bin" {
-        return Err(anyhow!("OpenResearch binary must end in /bin/orx"));
+        return Err(anyhow!("MobileSci binary must end in /bin/orx"));
     }
     let cargo = posix_parent(cargo);
     let data = storage_root(&paths.database, "orx.db", "Database")?;
@@ -308,11 +308,11 @@ pub(super) async fn read_remote_settings(
     ));
     let raw = crate::jobs::ssh::ssh_run(target, &command, None)
         .await
-        .map_err(|error| anyhow!("Could not read OpenResearch settings on '{host}': {error}"))?;
+        .map_err(|error| anyhow!("Could not read MobileSci settings on '{host}': {error}"))?;
     let settings: serde_json::Value = serde_json::from_str(&raw)
-        .map_err(|error| anyhow!("OpenResearch settings on '{host}' are invalid: {error}"))?;
+        .map_err(|error| anyhow!("MobileSci settings on '{host}' are invalid: {error}"))?;
     if !settings.is_object() {
-        return Err(anyhow!("OpenResearch settings on '{host}' are invalid."));
+        return Err(anyhow!("MobileSci settings on '{host}' are invalid."));
     }
     Ok(settings)
 }
@@ -335,7 +335,7 @@ pub(super) async fn write_remote_json(
     ));
     crate::jobs::ssh::ssh_run(target, &command, Some(&body))
         .await
-        .map_err(|error| anyhow!("Could not save OpenResearch settings on '{host}': {error}"))?;
+        .map_err(|error| anyhow!("Could not save MobileSci settings on '{host}': {error}"))?;
     Ok(())
 }
 
@@ -348,7 +348,7 @@ pub(crate) async fn save_remote_install_paths(
     let mut settings = read_remote_settings(target, host, &paths.settings).await?;
     let object = settings
         .as_object_mut()
-        .ok_or_else(|| anyhow!("OpenResearch settings on '{host}' are invalid."))?;
+        .ok_or_else(|| anyhow!("MobileSci settings on '{host}' are invalid."))?;
     object.insert("orxBinaryPath".into(), paths.binary.clone().into());
     object.insert("dataDir".into(), data.clone().into());
     object.insert("cacheDir".into(), cache.clone().into());
@@ -363,12 +363,12 @@ pub(crate) async fn remote_install_paths(
     let probe = remote_login_orx_cmd(&format!(
         "abs_path() {{ case \"$1\" in /*) printf '%s' \"$1\" ;; *) printf '%s/%s' \"$HOME\" \"$1\" ;; esac; }}; \
          cargo_root=${{CARGO_HOME:-$HOME/.cargo}}; \
-         data_root=${{ORX_DATA_DIR:-${{XDG_DATA_HOME:-$HOME/.local/share}}/{slug}}}; \
-         cache_root=${{ORX_CACHE_DIR:-$HOME/.cache/{slug}}}; \
-         settings_root=${{XDG_CONFIG_HOME:-$HOME/.config}}; \
-         printf '{}%s\n{}%s/bin/orx\n{}%s/orx.db\n{}%s/repos\n{}%s/{slug}/settings.json\n' \
+         data_root=${{MOBILESCI_DATA_DIR:-${{ORX_DATA_DIR:-${{XDG_DATA_HOME:-$HOME/.local/share}}/{slug}}}}}; \
+         cache_root=${{MOBILESCI_CACHE_DIR:-${{ORX_CACHE_DIR:-$HOME/.cache/{slug}}}}}; \
+         settings_dir=${{MOBILESCI_CONFIG_DIR:-${{XDG_CONFIG_HOME:-$HOME/.config}}/{slug}}}; \
+         printf '{}%s\n{}%s/bin/orx\n{}%s/orx.db\n{}%s/repos\n{}%s/settings.json\n' \
          \"$(id -un)\" \"$(abs_path \"$cargo_root\")\" \"$(abs_path \"$data_root\")\" \
-         \"$(abs_path \"$cache_root\")\" \"$(abs_path \"$settings_root\")\"",
+         \"$(abs_path \"$cache_root\")\" \"$(abs_path \"$settings_dir\")\"",
         REMOTE_USER_MARKER,
         REMOTE_INSTALL_PATH_MARKER,
         REMOTE_DATABASE_PATH_MARKER,
@@ -377,9 +377,9 @@ pub(crate) async fn remote_install_paths(
     ));
     let output = crate::jobs::ssh::ssh_run(target, &probe, None)
         .await
-        .map_err(|error| anyhow!("Can't resolve OpenResearch paths on '{host}': {error}"))?;
+        .map_err(|error| anyhow!("Can't resolve MobileSci paths on '{host}': {error}"))?;
     let paths = parse_remote_install_paths(&output)
-        .ok_or_else(|| anyhow!("Could not resolve OpenResearch paths on '{host}'."))?;
+        .ok_or_else(|| anyhow!("Could not resolve MobileSci paths on '{host}'."))?;
     let settings = read_remote_settings(target, host, &paths.settings).await?;
     Ok(apply_remote_settings(paths, &settings))
 }
@@ -497,7 +497,7 @@ pub(super) async fn probe_remote_orx_path(
     )));
     let output = crate::jobs::ssh::ssh_run(target, &probe, None)
         .await
-        .map_err(|error| anyhow!("Can't check OpenResearch on '{host}': {error}"))?;
+        .map_err(|error| anyhow!("Can't check MobileSci on '{host}': {error}"))?;
     Ok(classify_probe_output(&output))
 }
 
@@ -513,7 +513,7 @@ pub(crate) async fn install_remote_orx(
     let command = remote_login_orx_cmd(&format!("export CARGO_HOME={cargo}; {installer}"));
     crate::jobs::ssh::ssh_run(target, &command, None)
         .await
-        .map_err(|error| anyhow!("Could not install OpenResearch on '{host}': {error}"))?;
+        .map_err(|error| anyhow!("Could not install MobileSci on '{host}': {error}"))?;
     match probe_remote_orx_path(target, host, &paths.binary).await? {
         RemoteOrxProbe::Trusted(orx) => Ok(orx),
         RemoteOrxProbe::Rejected(rejection) => Err(remote_orx_rejection_error(host, &rejection)),
@@ -706,7 +706,7 @@ pub(super) async fn ensure_remote_host(
         .lines()
         .find_map(|line| line.strip_prefix(HOST_MARKER))
         .and_then(|json| serde_json::from_str(json).ok())
-        .ok_or_else(|| anyhow!("The remote OpenResearch host returned an invalid descriptor."))
+        .ok_or_else(|| anyhow!("The remote MobileSci host returned an invalid descriptor."))
 }
 
 /// A host that misses one control timeout is busy, not gone: ask again before reporting it.
@@ -755,9 +755,7 @@ pub(super) async fn remote_dashboard_protocol(
     ));
     let output = crate::jobs::ssh::ssh_run(target, &command, None)
         .await
-        .map_err(|error| {
-            anyhow!("Could not check OpenResearch compatibility on '{host}': {error}")
-        })?;
+        .map_err(|error| anyhow!("Could not check MobileSci compatibility on '{host}': {error}"))?;
     Ok(output.lines().find_map(|line| {
         line.strip_prefix("ORX_DASHBOARD_PROTOCOL=")
             .and_then(|value| value.parse().ok())

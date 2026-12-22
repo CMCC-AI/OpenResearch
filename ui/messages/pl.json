@@ -1037,7 +1037,7 @@
   "settings_use_existing_github_repository": "Użyj tego repozytorium do automatycznego wysyłania gałęzi eksperymentów, jeśli połączone konto może w nim zapisywać. W przeciwnym razie MobileSci utworzy osobne prywatne repozytorium do współpracy.",
   "settings_create_private_github_repository": "Utwórz prywatne repozytorium i automatycznie wysyłaj gałęzie eksperymentów, aby współpracownicy mogli je przeglądać.",
   "settings_make_default": "Ustaw jako domyślne",
-  "storage_source_env": "Zmienna środowiskowa ORX_DATA_DIR",
+  "storage_source_env": "Zmienna środowiskowa MOBILESCI_DATA_DIR / ORX_DATA_DIR",
   "storage_source_saved": "zapisane ustawienie",
   "storage_source_xdg": "XDG_DATA_HOME",
   "storage_source_default": "domyślna lokalizacja",
