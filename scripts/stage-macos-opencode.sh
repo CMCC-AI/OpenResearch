@@ -2,10 +2,10 @@
 # Stages the pinned private OpenCode runtime and offline @opencode/plugin cache
 # for bundling into dist/MobileSci.app/Contents/Resources/runtime/opencode.
 #
-# Usage: scripts/stage-macos-opencode.sh [--version 2.4.3] [--arch arm64|x64] [--out-dir macos-opencode-staging] [--skip-plugin-cache]
+# Usage: scripts/stage-macos-opencode.sh [--version 2.6.6] [--arch arm64|x64] [--out-dir macos-opencode-staging] [--skip-plugin-cache]
 set -euo pipefail
 
-VERSION="2.4.3"
+VERSION="2.6.6"
 REGISTRY="https://registry.npmjs.org"
 UNAME_ARCH="$(uname -m)"
 if [[ "$UNAME_ARCH" == "arm64" ]]; then

@@ -687,7 +687,7 @@ mod tests {
         std::fs::create_dir_all(root.join("bin")).unwrap();
         std::fs::write(
             root.join("package.json"),
-            r#"{"name":"mobilesci-bundled-opencode","dependencies":{"@opencode/cli":"2.4.3"}}"#,
+            r#"{"name":"mobilesci-bundled-opencode","dependencies":{"@opencode/cli":"2.6.6"}}"#,
         )
         .unwrap();
         let bin = root.join("bin").join(if cfg!(windows) {
@@ -697,7 +697,7 @@ mod tests {
         });
         std::fs::write(&bin, b"stub").unwrap();
         let resolved = resolve_binary_from_pin(&bin).expect("bundled pin should resolve");
-        assert_eq!(resolved.version, "2.4.3");
+        assert_eq!(resolved.version, "2.6.6");
         assert_eq!(resolved.path, bin);
     }
 }

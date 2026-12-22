@@ -48,11 +48,11 @@ RUN cargo build --release --locked
 
 FROM executor-runtime
 USER root
-ARG OPENCODE_VERSION=2.4.3
+ARG OPENCODE_VERSION=2.6.6
 ARG NPM_REGISTRY=https://registry.npmjs.org
 # Keep the plugin tarball and its dependencies outside HOME (persisted volumes
 # hide image HOME contents). The entrypoint merges this cache as the runtime user.
-RUN npm install --global --cache /tmp/npm-build-cache --registry=${NPM_REGISTRY} @opencode/cli@${OPENCODE_VERSION} && opencode --version && \
+RUN npm install --global --cache /tmp/npm-build-cache --registry=${NPM_REGISTRY} @opencode/cli@${OPENCODE_VERSION} && \
     npm install --prefix /opt/opencode-plugin --cache /opt/opencode-npm-cache \
       --registry=${NPM_REGISTRY} --ignore-scripts --no-audit --no-fund @opencode/plugin@${OPENCODE_VERSION} && \
     rm -rf /tmp/npm-build-cache && \
@@ -67,7 +67,7 @@ COPY LICENSE /usr/share/doc/openresearch/LICENSE
 RUN mkdir -p /home/node/research /home/node/.runner-state /home/node/.config/opencode /home/node/.local/share /home/node/.local/state /home/node/.cache && chown -R node:node /home/node
 RUN orx-prepare-executor
 USER node
-RUN orx-check-executor-tools
+RUN opencode --version && orx-check-executor-tools
 ENV ORX_DATA_DIR=/home/node/research/state RUNNER_STATE_DIR=/home/node/.runner-state RUNNER_ISOLATION_ACK=dedicated-workspace ORX_UPSTREAM=http://127.0.0.1:4791 ORX_HOSTED_MODE=1
 ENV HOME=/home/node XDG_CONFIG_HOME=/home/node/.config XDG_DATA_HOME=/home/node/.local/share XDG_STATE_HOME=/home/node/.local/state XDG_CACHE_HOME=/home/node/.cache OPENCODE_DISABLE_AUTOUPDATE=1
 CMD ["node", "src/executor-entry.mjs"]

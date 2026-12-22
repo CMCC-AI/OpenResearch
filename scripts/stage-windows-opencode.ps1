@@ -1,9 +1,9 @@
 # Stages the pinned private OpenCode runtime and offline @opencode/plugin cache
 # for Inno Setup (/DOpenCodeDir=...).
-# Usage: pwsh scripts/stage-windows-opencode.ps1 [-Version 2.4.3] [-OutDir windows-opencode-staging]
+# Usage: pwsh scripts/stage-windows-opencode.ps1 [-Version 2.6.6] [-OutDir windows-opencode-staging]
 
 param(
-    [string]$Version = "2.4.3",
+    [string]$Version = "2.6.6",
     [string]$Registry = "https://registry.npmjs.org",
     [string]$Arch = "x64-baseline",
     [string]$OutDir = "windows-opencode-staging",

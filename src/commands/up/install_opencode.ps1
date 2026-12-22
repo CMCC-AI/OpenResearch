@@ -10,7 +10,7 @@ $asset = switch ($arch) {
     'Arm64' { 'arm64' }
     default { throw "Local AI engine has no Windows build for $arch processors." }
 }
-$version = '2.4.3'
+$version = '2.6.6'
 $registry = if ($env:ORX_NPM_REGISTRY) { $env:ORX_NPM_REGISTRY.TrimEnd('/') } else { 'https://registry.npmjs.org' }
 $temp = Join-Path ([System.IO.Path]::GetTempPath()) ([System.IO.Path]::GetRandomFileName())
 $opencodeRoot = Join-Path $env:USERPROFILE '.opencode'

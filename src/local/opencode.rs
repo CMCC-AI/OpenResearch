@@ -46,7 +46,7 @@ pub(crate) struct ResolvedRuntime {
     pub store: NativeStore,
 }
 
-pub const BUNDLED_OPENCODE_VERSION: &str = "2.4.3";
+pub const BUNDLED_OPENCODE_VERSION: &str = "2.6.6";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum BundledOpenCodeState {
@@ -1134,7 +1134,7 @@ impl AgentHost {
     pub(crate) async fn serve_for_test(&self, session_id: &str, port: u16, root: &Path) {
         use std::os::unix::fs::PermissionsExt;
         let bin_path = root.join("opencode");
-        std::fs::write(&bin_path, "#!/bin/sh\necho 2.4.3\n").unwrap();
+        std::fs::write(&bin_path, "#!/bin/sh\necho 2.6.6\n").unwrap();
         std::fs::set_permissions(&bin_path, std::fs::Permissions::from_mode(0o700)).unwrap();
         let binary = resolve_binary_at(bin_path).await.unwrap();
         let mut cmd = Command::new("sleep");
