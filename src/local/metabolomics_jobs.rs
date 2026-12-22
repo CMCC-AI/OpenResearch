@@ -94,18 +94,23 @@ fn total_physical_memory_bytes() -> Option<u64> {
     None
 }
 
+fn env_concurrency_override(primary: &str, legacy: &str) -> Option<String> {
+    std::env::var(primary)
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| std::env::var(legacy).ok().filter(|v| !v.trim().is_empty()))
+}
+
 fn msdial_max_concurrency() -> usize {
-    compute_msdial_max_concurrency(
-        std::env::var("ORX_MSDIAL_MAX_CONCURRENCY").ok().as_deref(),
-        total_physical_memory_bytes(),
-    )
+    let override_val =
+        env_concurrency_override("MOBILESCI_MSDIAL_MAX_CONCURRENCY", "ORX_MSDIAL_MAX_CONCURRENCY");
+    compute_msdial_max_concurrency(override_val.as_deref(), total_physical_memory_bytes())
 }
 
 fn convert_max_concurrency() -> usize {
-    parse_positive_concurrency(
-        std::env::var("ORX_CONVERT_MAX_CONCURRENCY").ok().as_deref(),
-        DEFAULT_CONVERT_MAX_CONCURRENCY,
-    )
+    let override_val =
+        env_concurrency_override("MOBILESCI_CONVERT_MAX_CONCURRENCY", "ORX_CONVERT_MAX_CONCURRENCY");
+    parse_positive_concurrency(override_val.as_deref(), DEFAULT_CONVERT_MAX_CONCURRENCY)
 }
 
 #[cfg(unix)]
