@@ -354,6 +354,8 @@ test("MetabolomicsWorkbench and ReviewPanel support bulk exclude and interactive
   assert.ok(wbSource.includes("win-titlebar:pe-38"));
   assert.ok(wbSource.includes("workspace-tools-card"));
   assert.ok(wbSource.includes("floatingCardVisible"));
+  assert.ok(wbSource.includes("workspace-tools absolute end-3.5 top-4 z-30"));
+  assert.ok(wbSource.indexOf("在本地客户端打开") < wbSource.indexOf("workspace-tools-card"));
   assert.ok(wbSource.includes("数据与工具"));
   assert.ok(wbSource.includes("onOpenFile={handleOpenWorkbenchFile}"));
   assert.ok(wbSource.includes("resolveImageSrc={resolveWorkbenchImageSrc}"));

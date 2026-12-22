@@ -1682,125 +1682,127 @@ export function MetabolomicsWorkbench() {
           )}
         </header>
 
-        {floatingCardVisible && (
-          <div className="workspace-tools absolute end-3.5 top-20 z-30 win-titlebar:top-24">
-            <nav
-              aria-label="工作区工具"
-              className="workspace-tools-card flex w-60 flex-col gap-0.5 rounded-xl border border-border bg-background px-1.5 py-2 shadow-elevated"
-            >
-              <h2 className="m-0 px-2 pt-1 pb-2 text-sm font-normal text-subtext">工作区</h2>
-              {drawerNavItems.map(({ id, label, Icon, badge, warn, live }) => (
-                <MenuItem key={id} className="min-h-7 py-1" onClick={() => setDrawerTab(id)}>
-                  <span className="flex min-w-0 items-center gap-4">
-                    <Icon size={15} className="shrink-0" aria-hidden="true" />
-                    <span className="truncate">{label}</span>
+        {/* 顶部通栏提示置于主体容器之外，确保右侧悬浮「工作区」卡片永不遮挡横幅按钮 */}
+        <LocalEngineBanner />
+        {isCloudHost && auth?.user && (() => {
+          const onlineNodes = (cloudNodesQuery.data ?? []).filter((node) => node.online);
+          const primaryNode = onlineNodes[0] ?? null;
+          const matchedLocalProject =
+            selectedProjectId && primaryNode?.projectsSummary.some((p) => p.id === selectedProjectId)
+              ? selectedProjectId
+              : null;
+          const deeplinkHref = matchedLocalProject
+            ? `mobilesci://open?app=metabolomics&project=${encodeURIComponent(matchedLocalProject)}`
+            : "mobilesci://open?app=metabolomics";
+          const totalActiveJobs = onlineNodes.reduce((sum, node) => sum + node.activeJobs.length, 0);
+          return (
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-variant bg-surface px-4 py-2 text-xs text-subtext">
+              <div className="flex flex-wrap items-center gap-2">
+                <Laptop
+                  size={14}
+                  className={onlineNodes.length > 0 ? "text-accent-green" : "text-muted"}
+                  aria-hidden="true"
+                />
+                {onlineNodes.length > 0 ? (
+                  <>
+                    <span className="font-medium text-text">
+                      本地节点在线：{onlineNodes.map((n) => `${n.deviceName} (${n.os})`).join("、")}
+                    </span>
+                    {primaryNode?.capabilities.software
+                      ?.filter((sw) => sw.id === "msconvert" || sw.id === "msdial")
+                      .map((sw) => (
+                        <span
+                          key={sw.id}
+                          className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+                            sw.ready
+                              ? "bg-accent-green-subtle text-accent-green"
+                              : "border border-border-variant bg-background text-muted"
+                          }`}
+                        >
+                          {sw.name} {sw.ready ? "就绪" : "未就绪"}
+                        </span>
+                      ))}
+                    {totalActiveJobs > 0 && (
+                      <span className="rounded-full bg-accent-amber-subtle px-2 py-0.5 text-xs font-medium text-accent-amber">
+                        运行中任务 {totalActiveJobs}
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <span>
+                    数十 GB 质谱原始数据与 Windows ProteoWizard / MS-DIAL 需在本机桌面客户端运行
                   </span>
-                  {badge !== undefined && (
-                    <span
-                      className={`shrink-0 text-xs tabular-nums ${
-                        live ? "text-primary" : warn ? "text-accent-amber" : "text-muted"
-                      }`}
-                    >
-                      {badge}
-                    </span>
-                  )}
-                </MenuItem>
-              ))}
-              {sessionId && selectedProjectId && (
-                <div className="mt-2 border-t border-border/50 pt-3">
-                  <h2 className="m-0 px-2 pt-1 pb-2 text-sm font-normal text-subtext">当前会话</h2>
-                  <Link
-                    to="/projects/$projectId/tasks/$sessionId"
-                    params={{ projectId: selectedProjectId, sessionId }}
-                    title="在通用工作区打开完整会话（含文件树与终端）"
-                    className="flex min-h-7 items-center justify-between gap-2 rounded-lg px-2 py-1 text-sm text-text no-underline transition-colors hover:bg-surface"
-                  >
-                    <span className="flex items-center gap-4">
-                      <ArrowUpRight size={15} className="shrink-0" aria-hidden="true" />
-                      <span>完整会话</span>
-                    </span>
-                  </Link>
-                </div>
-              )}
-            </nav>
+                )}
+              </div>
+              <a
+                href={deeplinkHref}
+                className="inline-flex items-center gap-1 rounded-lg border border-border-variant bg-background px-2.5 py-1 text-xs font-medium text-primary no-underline transition-colors hover:border-primary"
+              >
+                <span>在本地客户端打开</span>
+                <ArrowUpRight size={12} aria-hidden="true" />
+              </a>
+            </div>
+          );
+        })()}
+        {projectsErrorMessage && (
+          <div
+            role="alert"
+            className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-accent-red/30 bg-surface px-4 py-2 text-xs text-text"
+          >
+            <span className="min-w-0 flex-1">项目列表读取失败：{projectsErrorMessage}</span>
+            <Button size="small" variant="default" onClick={() => void projectsQuery.refetch()}>
+              重试
+            </Button>
           </div>
         )}
 
         {/* 主体区域：中心主对话栏 + 可选右侧滑出检查面板 */}
-        <div className="flex min-h-0 flex-1 overflow-hidden">
-          <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <LocalEngineBanner />
-            {isCloudHost && auth?.user && (() => {
-              const onlineNodes = (cloudNodesQuery.data ?? []).filter((node) => node.online);
-              const primaryNode = onlineNodes[0] ?? null;
-              const matchedLocalProject =
-                selectedProjectId && primaryNode?.projectsSummary.some((p) => p.id === selectedProjectId)
-                  ? selectedProjectId
-                  : null;
-              const deeplinkHref = matchedLocalProject
-                ? `mobilesci://open?app=metabolomics&project=${encodeURIComponent(matchedLocalProject)}`
-                : "mobilesci://open?app=metabolomics";
-              const totalActiveJobs = onlineNodes.reduce((sum, node) => sum + node.activeJobs.length, 0);
-              return (
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-variant bg-surface px-4 py-2 text-xs text-subtext">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Laptop
-                      size={14}
-                      className={onlineNodes.length > 0 ? "text-accent-green" : "text-muted"}
-                      aria-hidden="true"
-                    />
-                    {onlineNodes.length > 0 ? (
-                      <>
-                        <span className="font-medium text-text">
-                          本地节点在线：{onlineNodes.map((n) => `${n.deviceName} (${n.os})`).join("、")}
-                        </span>
-                        {primaryNode?.capabilities.software
-                          ?.filter((sw) => sw.id === "msconvert" || sw.id === "msdial")
-                          .map((sw) => (
-                            <span
-                              key={sw.id}
-                              className={`rounded-full px-2 py-0.5 text-xs font-medium ${
-                                sw.ready
-                                  ? "bg-accent-green-subtle text-accent-green"
-                                  : "border border-border-variant bg-background text-muted"
-                              }`}
-                            >
-                              {sw.name} {sw.ready ? "就绪" : "未就绪"}
-                            </span>
-                          ))}
-                        {totalActiveJobs > 0 && (
-                          <span className="rounded-full bg-accent-amber-subtle px-2 py-0.5 text-xs font-medium text-accent-amber">
-                            运行中任务 {totalActiveJobs}
-                          </span>
-                        )}
-                      </>
-                    ) : (
-                      <span>
-                        数十 GB 质谱原始数据与 Windows ProteoWizard / MS-DIAL 需在本机桌面客户端运行
+        <div className="relative flex min-h-0 flex-1 overflow-hidden">
+          {floatingCardVisible && (
+            <div className="workspace-tools absolute end-3.5 top-4 z-30">
+              <nav
+                aria-label="工作区工具"
+                className="workspace-tools-card flex w-60 flex-col gap-0.5 rounded-xl border border-border bg-background px-1.5 py-2 shadow-elevated"
+              >
+                <h2 className="m-0 px-2 pt-1 pb-2 text-sm font-normal text-subtext">工作区</h2>
+                {drawerNavItems.map(({ id, label, Icon, badge, warn, live }) => (
+                  <MenuItem key={id} className="min-h-7 py-1" onClick={() => setDrawerTab(id)}>
+                    <span className="flex min-w-0 items-center gap-4">
+                      <Icon size={15} className="shrink-0" aria-hidden="true" />
+                      <span className="truncate">{label}</span>
+                    </span>
+                    {badge !== undefined && (
+                      <span
+                        className={`shrink-0 text-xs tabular-nums ${
+                          live ? "text-primary" : warn ? "text-accent-amber" : "text-muted"
+                        }`}
+                      >
+                        {badge}
                       </span>
                     )}
+                  </MenuItem>
+                ))}
+                {sessionId && selectedProjectId && (
+                  <div className="mt-2 border-t border-border/50 pt-3">
+                    <h2 className="m-0 px-2 pt-1 pb-2 text-sm font-normal text-subtext">当前会话</h2>
+                    <Link
+                      to="/projects/$projectId/tasks/$sessionId"
+                      params={{ projectId: selectedProjectId, sessionId }}
+                      title="在通用工作区打开完整会话（含文件树与终端）"
+                      className="flex min-h-7 items-center justify-between gap-2 rounded-lg px-2 py-1 text-sm text-text no-underline transition-colors hover:bg-surface"
+                    >
+                      <span className="flex items-center gap-4">
+                        <ArrowUpRight size={15} className="shrink-0" aria-hidden="true" />
+                        <span>完整会话</span>
+                      </span>
+                    </Link>
                   </div>
-                  <a
-                    href={deeplinkHref}
-                    className="inline-flex items-center gap-1 rounded-lg border border-border-variant bg-background px-2.5 py-1 text-xs font-medium text-primary no-underline transition-colors hover:border-primary"
-                  >
-                    <span>在本地客户端打开</span>
-                    <ArrowUpRight size={12} aria-hidden="true" />
-                  </a>
-                </div>
-              );
-            })()}
-            {projectsErrorMessage && (
-              <div
-                role="alert"
-                className="flex flex-wrap items-center justify-between gap-2 border-b border-accent-red/30 bg-surface px-4 py-2 text-xs text-text"
-              >
-                <span className="min-w-0 flex-1">项目列表读取失败：{projectsErrorMessage}</span>
-                <Button size="small" variant="default" onClick={() => void projectsQuery.refetch()}>
-                  重试
-                </Button>
-              </div>
-            )}
+                )}
+              </nav>
+            </div>
+          )}
+
+          <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {workspaceErrorMessage ? (
               <div className="flex flex-1 flex-col items-center justify-center px-6 py-10">
                 <div
