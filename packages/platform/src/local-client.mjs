@@ -5,7 +5,15 @@ import {
   upsertHistoryIndex,
 } from "./history-index.mjs";
 import { ensurePersonalSpace } from "./personal-spaces.mjs";
-import { HttpError, check, hash, id, pkce, sameOrigin, token } from "./security.mjs";
+import {
+  HttpError,
+  check,
+  hash,
+  id,
+  pkce,
+  sameOrigin,
+  token,
+} from "./security.mjs";
 
 const MAX_LOCAL_TOKENS_PER_USER = 10;
 const BASE64URL_43 = /^[A-Za-z0-9_-]{43}$/;
@@ -211,6 +219,133 @@ export async function issueLocalClientToken(
     expiresAt: expiresAt.toISOString(),
     workspaceId,
   };
+}
+
+export async function upsertLocalNodeHeartbeat(pool, identity, hb) {
+  const capabilitiesJson = JSON.stringify(hb.capabilities);
+  const projectsSummaryJson = JSON.stringify(hb.projectsSummary);
+  const activeJobsJson = JSON.stringify(hb.activeJobs);
+
+  const updateByToken = (db) =>
+    db.query(
+      `UPDATE local_nodes
+       SET device_name = $1,
+           os = $2,
+           arch = $3,
+           app_version = $4,
+           capabilities_json = $5::jsonb,
+           projects_summary_json = $6::jsonb,
+           active_jobs_json = $7::jsonb,
+           last_heartbeat_at = now(),
+           updated_at = now()
+       WHERE token_id = $8 AND user_id = $9
+       RETURNING id`,
+      [
+        hb.deviceName,
+        hb.os,
+        hb.arch,
+        hb.appVersion,
+        capabilitiesJson,
+        projectsSummaryJson,
+        activeJobsJson,
+        identity.token_id,
+        identity.user_id,
+      ],
+    );
+
+  // Fast path: repeat heartbeat on an already-bound token needs no transaction.
+  const existingToken = await updateByToken(pool);
+  if (existingToken.rows[0]?.id) {
+    return existingToken.rows[0].id;
+  }
+
+  // Slow path: first heartbeat for this token — safely rebind same-user machine
+  // nodeId or allocate a fresh UUID if another user already owns that nodeId.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      return await transaction(pool, async (db) => {
+        const bound = await updateByToken(db);
+        if (bound.rows[0]?.id) {
+          return bound.rows[0].id;
+        }
+        const { rows: existingRows } = await db.query(
+          "SELECT id, user_id FROM local_nodes WHERE id = $1 FOR UPDATE",
+          [hb.nodeId],
+        );
+        const existing = existingRows[0];
+        if (existing && existing.user_id === identity.user_id) {
+          const rebound = await db.query(
+            `UPDATE local_nodes
+             SET token_id = $1,
+                 device_name = $2,
+                 os = $3,
+                 arch = $4,
+                 app_version = $5,
+                 capabilities_json = $6::jsonb,
+                 projects_summary_json = $7::jsonb,
+                 active_jobs_json = $8::jsonb,
+                 last_heartbeat_at = now(),
+                 updated_at = now()
+             WHERE id = $9 AND user_id = $10
+             RETURNING id`,
+            [
+              identity.token_id,
+              hb.deviceName,
+              hb.os,
+              hb.arch,
+              hb.appVersion,
+              capabilitiesJson,
+              projectsSummaryJson,
+              activeJobsJson,
+              hb.nodeId,
+              identity.user_id,
+            ],
+          );
+          if (rebound.rows[0]?.id) {
+            return rebound.rows[0].id;
+          }
+        }
+        const targetNodeId = existing ? id() : hb.nodeId;
+        const { rows } = await db.query(
+          `INSERT INTO local_nodes(
+             id, user_id, token_id, device_name, os, arch, app_version,
+             capabilities_json, projects_summary_json, active_jobs_json, last_heartbeat_at, updated_at
+           )
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10::jsonb,now(),now())
+           ON CONFLICT (token_id) DO UPDATE SET
+             device_name = EXCLUDED.device_name,
+             os = EXCLUDED.os,
+             arch = EXCLUDED.arch,
+             app_version = EXCLUDED.app_version,
+             capabilities_json = EXCLUDED.capabilities_json,
+             projects_summary_json = EXCLUDED.projects_summary_json,
+             active_jobs_json = EXCLUDED.active_jobs_json,
+             last_heartbeat_at = now(),
+             updated_at = now()
+           RETURNING id`,
+          [
+            targetNodeId,
+            identity.user_id,
+            identity.token_id,
+            hb.deviceName,
+            hb.os,
+            hb.arch,
+            hb.appVersion,
+            capabilitiesJson,
+            projectsSummaryJson,
+            activeJobsJson,
+          ],
+        );
+        return rows[0]?.id || targetNodeId;
+      });
+    } catch (error) {
+      if (attempt === 0 && error?.code === "23505") {
+        continue;
+      }
+      throw error;
+    }
+  }
+  throw new Error("Heartbeat upsert retry limit exceeded");
 }
 
 export async function listLocalNodesForUser(pool, userId) {
@@ -586,37 +721,8 @@ export function localClientRoutes({
         await limit(`local-hb:${identity.user_id}`, 120, 60);
         const b = await input(req);
         const hb = sanitizeHeartbeatPayload(b);
-        const { rows } = await pool.query(
-          `INSERT INTO local_nodes(
-             id, user_id, token_id, device_name, os, arch, app_version,
-             capabilities_json, projects_summary_json, active_jobs_json, last_heartbeat_at, updated_at
-           )
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10::jsonb,now(),now())
-           ON CONFLICT (token_id) DO UPDATE SET
-             device_name = EXCLUDED.device_name,
-             os = EXCLUDED.os,
-             arch = EXCLUDED.arch,
-             app_version = EXCLUDED.app_version,
-             capabilities_json = EXCLUDED.capabilities_json,
-             projects_summary_json = EXCLUDED.projects_summary_json,
-             active_jobs_json = EXCLUDED.active_jobs_json,
-             last_heartbeat_at = now(),
-             updated_at = now()
-           RETURNING id`,
-          [
-            hb.nodeId,
-            identity.user_id,
-            identity.token_id,
-            hb.deviceName,
-            hb.os,
-            hb.arch,
-            hb.appVersion,
-            JSON.stringify(hb.capabilities),
-            JSON.stringify(hb.projectsSummary),
-            JSON.stringify(hb.activeJobs),
-          ],
-        );
-        json(res, { ok: true, nodeId: rows[0]?.id || hb.nodeId });
+        const nodeId = await upsertLocalNodeHeartbeat(pool, identity, hb);
+        json(res, { ok: true, nodeId });
         return true;
       }
 
