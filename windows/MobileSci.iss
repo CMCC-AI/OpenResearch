@@ -21,11 +21,10 @@
 #define AppUserModelID "MobileSci.Desktop"
 
 [Setup]
-; Never change: Windows tells installs of the same app apart by this id.
-; Keeping this id lets MobileSci-Setup upgrade earlier preview installs in place
-; without creating duplicate Apps & Features entries; UsePreviousAppDir=no
-; migrates the install directory to {localappdata}\Programs\MobileSci.
-AppId={{E9099BE3-5087-4A2A-9296-4DC836929049}
+; Exclusive to MobileSci (distinct from upstream OpenResearch's AppId).
+; Never change after shipping: Windows tells installs of the same app apart by this id.
+; UsePreviousAppDir=no migrates the install directory to {localappdata}\Programs\MobileSci.
+AppId={{8F4B2C91-3D7E-4B18-A6E5-2C9D7F104E3B}
 UsePreviousAppDir=no
 AppName=MobileSci
 AppVersion={#AppVersion}
@@ -45,7 +44,7 @@ UninstallDisplayIcon={app}\MobileSci.exe
 UninstallDisplayName=MobileSci
 ; The app's single-instance mutex (src/commands/app.rs): replacing files under a
 ; running app would kill it without its quit path, which stops the agents.
-AppMutex=Local\MobileSciApp,Local\OpenResearchApp
+AppMutex=Local\MobileSciApp
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -85,7 +84,7 @@ Filename: "{app}\MobileSci.exe"; Description: "{cm:LaunchProgram,MobileSci}"; Fl
 Type: filesandordirs; Name: "{app}\orx.exe.WebView2"
 Type: files; Name: "{app}\orx.exe.*.old"
 Type: filesandordirs; Name: "{app}\.orx-update-*"
-Type: files; Name: "{app}\.orx-backend.lock"
+Type: files; Name: "{app}\.mobilesci-backend.lock"
 Type: files; Name: "{app}\account-url.txt"
 #ifdef MetabolomicsDir
 Type: filesandordirs; Name: "{app}\metabolomics"

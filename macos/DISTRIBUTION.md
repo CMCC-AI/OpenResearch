@@ -166,7 +166,7 @@ environment. It is best-effort: startup waits up to 5s, and a later answer
 logged. To see it, run the bundled binary from a terminal:
 
 ```bash
-/Applications/OpenResearch.app/Contents/MacOS/OpenResearch
+/Applications/MobileSci.app/Contents/MacOS/MobileSci
 ```
 
 ## Coexisting with a CLI install
@@ -174,9 +174,10 @@ logged. To see it, run the bundled binary from a terminal:
 The app and a `curl`-installed `orx` share one data dir and one config dir, so
 both must be safe to have at once:
 
-- **Ports** — the app binds loopback port 4792 rather than `orx up`'s 4791,
-  falling back to an ephemeral port when 4792 is taken. Keeping it fixed keeps
-  the window's origin, and so its localStorage, stable across launches.
+- **Ports** — the app binds loopback port 4793 (distinct from `orx up`'s 4791
+  and upstream OpenResearch's 4792), falling back to an ephemeral port when
+  4793 is taken. Keeping it fixed keeps the window's origin, and so its
+  localStorage, stable across launches.
 - **Store** — SQLite in WAL with a 5s busy timeout; concurrent readers/writers
   are expected. Run supervisors hold a per-run exclusive lock, so a second
   server recovering the same active run exits instead of double-driving it.

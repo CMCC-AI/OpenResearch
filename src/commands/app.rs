@@ -122,7 +122,7 @@ fn desktop_entry(appimage: &str, icon: &str) -> String {
 }
 
 #[cfg(desktop_app)]
-const APP_PORT: u16 = 4792;
+const APP_PORT: u16 = crate::product::DESKTOP_APP_PORT;
 
 pub(crate) fn parse_deeplink_route(raw: &str) -> Option<String> {
     let url = reqwest::Url::parse(raw.trim()).ok()?;
@@ -264,7 +264,7 @@ pub async fn run() {
             std::net::TcpListener::bind(("127.0.0.1", 0))
                 .and_then(|l| l.local_addr())
                 .map(|a| a.port())
-                .unwrap_or(4791)
+                .unwrap_or(APP_PORT)
         });
     #[cfg(target_os = "macos")]
     imp::run_event_loop(port);
@@ -315,7 +315,7 @@ pub(crate) async fn hydrate_shell_env() {
         Ok(out) => adopt_probe(out, &shell, &marker, false),
         Err(_) => {
             eprintln!(
-                "openresearch app: {shell:?} did not answer within 5s; using the inherited \
+                "mobilesci app: {shell:?} did not answer within 5s; using the inherited \
                  environment (a later answer supplies PATH)"
             );
             tokio::spawn(async move { adopt_probe(answer.await, &shell, &marker, true) });
@@ -337,20 +337,20 @@ fn adopt_probe(
         Ok(Ok(Ok(out))) => out,
         Ok(Ok(Err(err))) => {
             eprintln!(
-                "openresearch app: could not run {shell:?}: {err}; using the inherited environment"
+                "mobilesci app: could not run {shell:?}: {err}; using the inherited environment"
             );
             return;
         }
         Ok(Err(_)) => {
             eprintln!(
-                "openresearch app: {shell:?} did not answer within 60s; using the inherited \
+                "mobilesci app: {shell:?} did not answer within 60s; using the inherited \
                  environment"
             );
             return;
         }
         Err(err) => {
             eprintln!(
-                "openresearch app: probing {shell:?} failed: {err}; using the inherited \
+                "mobilesci app: probing {shell:?} failed: {err}; using the inherited \
                  environment"
             );
             return;
@@ -370,14 +370,14 @@ fn adopt_probe(
                 .filter_map(|key| Some(format!("{key}={:?}", vars.get(key)?)))
                 .collect();
             eprintln!(
-                "openresearch app: adopted the shell environment{}: {}",
+                "mobilesci app: adopted the shell environment{}: {}",
                 if late { " late (PATH only)" } else { "" },
                 adopted.join(" ")
             );
             crate::local::shell_env::set(vars);
         }
         None => eprintln!(
-            "openresearch app: the environment probe returned nothing usable; using the inherited \
+            "mobilesci app: the environment probe returned nothing usable; using the inherited \
              environment. shell stderr: {}",
             String::from_utf8_lossy(&out.stderr).trim()
         ),
@@ -420,8 +420,8 @@ mod instance {
     use windows_sys::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
 
     // Also the installer's AppMutex (windows/MobileSci.iss).
-    const MUTEX: &str = r"Local\MobileSciApp";
-    const FOCUS_EVENT: &str = r"Local\MobileSciAppFocus";
+    const MUTEX: &str = crate::product::WINDOWS_INSTANCE_MUTEX;
+    const FOCUS_EVENT: &str = crate::product::WINDOWS_FOCUS_EVENT;
 
     /// Signalled by each later launch.
     pub(super) struct FocusRequests(HANDLE);
@@ -492,12 +492,15 @@ mod instance {
             .map(PathBuf::from)
             .filter(|dir| dir.is_absolute() && is_private(dir));
         if let Some(dir) = runtime {
-            return Some((dir, "openresearch-app".to_string()));
+            return Some((dir, crate::product::LINUX_INSTANCE_NAME.to_string()));
         }
         // A home on NFS is shared across machines, and so would be a lock in it.
         let host = std::fs::read_to_string("/proc/sys/kernel/hostname").ok()?;
-        let dir = dirs::cache_dir()?.join("openresearch");
-        Some((dir, format!("openresearch-app-{}", host.trim())))
+        let dir = dirs::cache_dir()?.join(crate::product::DIR_SLUG);
+        Some((
+            dir,
+            format!("{}-{}", crate::product::LINUX_INSTANCE_NAME, host.trim()),
+        ))
     }
 
     /// Owned by this user and writable by no one else, as the XDG spec requires
@@ -514,7 +517,7 @@ mod instance {
     pub(super) fn claim() -> Option<FocusRequests> {
         let Some((dir, name)) = claim_paths() else {
             eprintln!(
-                "openresearch app: found no private directory for the app lock; a second \
+                "mobilesci app: found no private directory for the app lock; a second \
                  launch will open another window"
             );
             return Some(FocusRequests(None));
@@ -539,7 +542,7 @@ mod instance {
             Ok(None) => return None,
             Err(error) => {
                 eprintln!(
-                    "openresearch app: could not lock {}: {error}; two launches at once may \
+                    "mobilesci app: could not lock {}: {error}; two launches at once may \
                      both open a window",
                     lock_path.display()
                 );
@@ -563,7 +566,7 @@ mod instance {
             // waiting on a socket that will never answer.
             Err(error) => {
                 eprintln!(
-                    "openresearch app: could not bind {}: {error}; a second launch will open \
+                    "mobilesci app: could not bind {}: {error}; a second launch will open \
                      another window",
                     socket.display()
                 );
@@ -593,7 +596,7 @@ mod instance {
             }
             if Instant::now() >= deadline {
                 eprintln!(
-                    "openresearch app: OpenResearch is already running but did not answer at {}",
+                    "mobilesci app: MobileSci is already running but did not answer at {}",
                     socket.display()
                 );
                 return Ok(None);
@@ -751,7 +754,7 @@ mod imp {
             match crate::commands::up::run(args).await {
                 Ok(()) => std::process::exit(0),
                 Err(err) => {
-                    eprintln!("openresearch app: dashboard server exited: {err}");
+                    eprintln!("mobilesci app: dashboard server exited: {err}");
                     crate::show_error_dialog(&format!("The dashboard server stopped: {err}"));
                     std::process::exit(1);
                 }
@@ -990,7 +993,7 @@ mod imp {
             Event::UserEvent(UserEvent::LoadTimedOut)
                 if matches!(quit, Quit::No) && !shown.replace(true) =>
             {
-                eprintln!("openresearch app: the dashboard has not finished loading; showing the window anyway");
+                eprintln!("mobilesci app: the dashboard has not finished loading; showing the window anyway");
                 window.set_visible(true);
                 window.set_focus();
             }
@@ -1438,14 +1441,14 @@ mod tests {
 
     #[test]
     fn only_dashboard_pages_count_as_the_dashboard() {
-        let origin = "http://127.0.0.1:4792";
-        assert!(is_dashboard_url("http://127.0.0.1:4792", origin));
+        let origin = "http://127.0.0.1:4793";
+        assert!(is_dashboard_url("http://127.0.0.1:4793", origin));
         assert!(is_dashboard_url(
-            "http://127.0.0.1:4792/remote-launch",
+            "http://127.0.0.1:4793/remote-launch",
             origin
         ));
         assert!(!is_dashboard_url("about:blank", origin));
-        assert!(!is_dashboard_url("http://127.0.0.1:47920/", origin));
+        assert!(!is_dashboard_url("http://127.0.0.1:47930/", origin));
         assert!(!is_dashboard_url("https://github.com/alphaXiv", origin));
         assert!(!is_dashboard_url(
             "https://www.overleaf.com/project",
@@ -1456,7 +1459,7 @@ mod tests {
     #[test]
     fn only_web_and_mail_links_reach_the_system_browser() {
         assert!(opens_in_browser("https://github.com/alphaXiv"));
-        assert!(opens_in_browser("http://127.0.0.1:4792/api/artifacts/raw"));
+        assert!(opens_in_browser("http://127.0.0.1:4793/api/artifacts/raw"));
         assert!(opens_in_browser("mailto:team@example.com"));
         assert!(!opens_in_browser("ssh://attacker.example"));
         assert!(!opens_in_browser("vscode://file/etc/passwd"));

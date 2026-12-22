@@ -76,7 +76,7 @@ fn product_orx_up_ignores_installed_official_updates() {
     .unwrap();
     std::fs::set_permissions(&next, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::rename(&next, &orx).unwrap();
-    let config = root.join("config/openresearch");
+    let config = root.join("config/mobilesci");
     std::fs::create_dir_all(&config).unwrap();
     std::fs::write(
         config.join("update-check-unknown.json"),

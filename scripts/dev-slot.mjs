@@ -234,13 +234,13 @@ export function resolveLiveDataDir(environment = process.env, home = os.homedir(
   const configHome = environment.XDG_CONFIG_HOME || path.join(home, '.config')
   let settings = null
   try {
-    settings = readJson(path.join(configHome, 'openresearch', 'settings.json'))
+    settings = readJson(path.join(configHome, 'mobilesci', 'settings.json'))
   } catch {
     settings = null
   }
   if (typeof settings?.dataDir === 'string' && settings.dataDir.length > 0) return settings.dataDir
   const dataHome = environment.XDG_DATA_HOME || path.join(home, '.local', 'share')
-  return path.join(dataHome, 'openresearch')
+  return path.join(dataHome, 'mobilesci')
 }
 
 export function sqliteBackupCommand(destination) {

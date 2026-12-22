@@ -1,8 +1,8 @@
 //! Credential storage, XDG paths, and the default API URL.
 //!
 //! Credentials live at
-//! `$XDG_CONFIG_HOME/openresearch/credentials.json` (falling back to
-//! `~/.config/openresearch/credentials.json`), written owner-only (mode 0600).
+//! `$XDG_CONFIG_HOME/mobilesci/credentials.json` (falling back to
+//! `~/.config/mobilesci/credentials.json`), written owner-only (mode 0600).
 
 use std::path::PathBuf;
 
@@ -217,7 +217,11 @@ pub(crate) fn config_dir() -> PathBuf {
                 .unwrap_or_else(|| PathBuf::from("."))
                 .join(".config")
         });
-    base.join("openresearch")
+    base.join(crate::product::DIR_SLUG)
+}
+
+pub(crate) fn synced_env_path() -> PathBuf {
+    config_dir().join("env")
 }
 
 fn credentials_path() -> PathBuf {
@@ -454,14 +458,14 @@ pub fn set_github_default_prompt_seen(seen: bool) -> Result<()> {
     Ok(())
 }
 
-/// Look up a var from the box's synced env file (`~/.openresearch/env`, written
-/// by the api's env sync). Needed because non-interactive shells never source
-/// it via .bashrc (Ubuntu's interactive guard returns first), so an agent's
-/// `orx` can't rely on the process environment alone. Parses only the exact
-/// format the api writes: `export KEY='value'` with `\` doubled and `'`
+/// Look up a var from the synced env file (`$XDG_CONFIG_HOME/mobilesci/env`,
+/// defaulting to `~/.config/mobilesci/env`). Needed because non-interactive
+/// shells never source it via .bashrc (Ubuntu's interactive guard returns first),
+/// so an agent's `orx` can't rely on the process environment alone. Parses only
+/// the exact format the api writes: `export KEY='value'` with `\` doubled and `'`
 /// written as `'\''`.
 pub fn synced_env_var(key: &str) -> Option<String> {
-    let path = dirs::home_dir()?.join(".openresearch").join("env");
+    let path = synced_env_path();
     let content = std::fs::read_to_string(path).ok()?;
     let prefix = format!("export {key}='");
     for line in content.lines() {
@@ -483,9 +487,7 @@ pub fn synced_env_var(key: &str) -> Option<String> {
 /// All vars in the synced env file, in file order (same format as
 /// `synced_env_var`). Malformed lines are skipped.
 pub fn list_synced_env() -> Vec<(String, String)> {
-    let Some(path) = dirs::home_dir().map(|h| h.join(".openresearch").join("env")) else {
-        return Vec::new();
-    };
+    let path = synced_env_path();
     let Ok(content) = std::fs::read_to_string(path) else {
         return Vec::new();
     };
@@ -510,9 +512,7 @@ pub fn list_synced_env() -> Vec<(String, String)> {
 
 /// Drop `key`'s line from the synced env file. Missing file/key is a no-op.
 pub fn remove_synced_env_var(key: &str) -> Result<()> {
-    let Some(path) = dirs::home_dir().map(|h| h.join(".openresearch").join("env")) else {
-        return Ok(());
-    };
+    let path = synced_env_path();
     let Ok(existing) = std::fs::read_to_string(&path) else {
         return Ok(());
     };
@@ -530,7 +530,7 @@ pub fn remove_synced_env_var(key: &str) -> Result<()> {
     Ok(())
 }
 
-/// Write `export KEY='value'` into `~/.openresearch/env` (the exact format
+/// Write `export KEY='value'` into `synced_env_path()` (the exact format
 /// `synced_env_var` parses), replacing an existing line for `key` and keeping
 /// every other line. File is owner-only (0600) on create and rewrite.
 pub fn write_synced_env_var(key: &str, value: &str) -> Result<()> {
@@ -538,12 +538,10 @@ pub fn write_synced_env_var(key: &str, value: &str) -> Result<()> {
 }
 
 pub fn write_synced_env_vars(values: &[(&str, &str)]) -> Result<()> {
-    use anyhow::anyhow;
-    let dir = dirs::home_dir()
-        .ok_or_else(|| anyhow!("no home directory"))?
-        .join(".openresearch");
-    std::fs::create_dir_all(&dir)?;
-    let path = dir.join("env");
+    let path = synced_env_path();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
     let existing = std::fs::read_to_string(&path).unwrap_or_default();
     let mut lines: Vec<String> = existing.lines().map(str::to_string).collect();
     for (key, value) in values {

@@ -30,6 +30,7 @@ mod net;
 mod output;
 mod paths;
 mod plane;
+mod product;
 mod remote;
 mod scientific_metrics;
 mod store;

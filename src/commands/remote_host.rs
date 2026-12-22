@@ -916,7 +916,11 @@ fn control_socket_path(data_dir: &Path) -> Result<PathBuf> {
 
 #[cfg(unix)]
 fn runtime_path(data_dir: &Path, extension: &str) -> Result<PathBuf> {
-    let root = PathBuf::from(format!("/tmp/orx-{}", effective_uid()));
+    let root = PathBuf::from(format!(
+        "/tmp/{}{}",
+        crate::product::REMOTE_RUNTIME_DIR_PREFIX,
+        effective_uid()
+    ));
     ensure_private_dir(&root)?;
     let lock_key = normalize_lock_key(data_dir)?;
     let hash = Sha256::digest(lock_key.as_os_str().as_encoded_bytes());
@@ -939,7 +943,7 @@ fn shared_path(data_dir: &Path, extension: &str) -> Result<PathBuf> {
         .take(16)
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
-    let prefix = format!(".orx-remote-{name}");
+    let prefix = format!("{}{name}", crate::product::REMOTE_LOCK_PREFIX);
     let inside = normalized.join(format!("{prefix}.{extension}"));
     let sibling_lock = parent.join(format!("{prefix}.lock"));
     let use_inside = !sibling_lock.exists()
@@ -1069,7 +1073,7 @@ mod tests {
         assert!(auth.matches_callback(&digest("callback")));
     }
 
-    // Asserts the /tmp/orx-<uid> runtime layout, which is unix's alone.
+    // Asserts the /tmp/<REMOTE_RUNTIME_DIR_PREFIX><uid> runtime layout, which is unix's alone.
     #[cfg(unix)]
     #[test]
     fn server_lock_is_shared_but_control_socket_is_node_local() {
@@ -1079,9 +1083,11 @@ mod tests {
             shared_path(&data_dir, "lock").unwrap().parent(),
             Some(parent.as_path())
         );
-        assert!(control_socket_path(&data_dir)
-            .unwrap()
-            .starts_with(format!("/tmp/orx-{}", effective_uid())));
+        assert!(control_socket_path(&data_dir).unwrap().starts_with(format!(
+            "/tmp/{}{}",
+            crate::product::REMOTE_RUNTIME_DIR_PREFIX,
+            effective_uid()
+        )));
     }
 
     #[cfg(unix)]

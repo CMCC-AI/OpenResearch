@@ -416,7 +416,7 @@ mod session_env_tests {
         std::env::set_var("HOME", &home);
         std::env::set_var("XDG_DATA_HOME", home.join("share"));
         std::env::set_var("XDG_CONFIG_HOME", home.join("config"));
-        let synced = home.join(".openresearch/env");
+        let synced = crate::config::synced_env_path();
         std::fs::create_dir_all(synced.parent().unwrap()).unwrap();
         std::fs::write(&synced, "export ORX_DATA_DIR='/elsewhere'\n").unwrap();
         let mut cmd = tokio::process::Command::new("agent");

@@ -1073,7 +1073,7 @@ fn backend_lock_path() -> Option<PathBuf> {
     Some(target.parent()?.join(BACKEND_LOCK))
 }
 
-const BACKEND_LOCK: &str = ".orx-backend.lock";
+const BACKEND_LOCK: &str = crate::product::BACKEND_LOCK_FILE;
 
 /// Where the backends of the copy `target` replaces hold their lock, which with
 /// `--force` need not be the copy running the updater.
@@ -1863,12 +1863,12 @@ mod tests {
         });
         assert_eq!(
             target_lock_path(&target),
-            Some(prefix.join(".orx-backend.lock"))
+            Some(prefix.join(crate::product::BACKEND_LOCK_FILE))
         );
         std::fs::create_dir_all(prefix.join("bin")).unwrap();
         assert_eq!(
             target_lock_path(&target),
-            Some(prefix.join("bin").join(".orx-backend.lock"))
+            Some(prefix.join("bin").join(crate::product::BACKEND_LOCK_FILE))
         );
         std::fs::remove_dir_all(&prefix).unwrap();
     }

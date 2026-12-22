@@ -269,7 +269,7 @@ function normalizeWorkbenchTarget(
   if (underRepo) return underRepo;
   const underArtifacts = stripPrefix(target, artifactsDir);
   if (underArtifacts) return `artifacts/${underArtifacts}`;
-  const expFilesMatch = target.match(/\/\.local\/share\/openresearch\/files\/experiment\/(.+)$/i)
+  const expFilesMatch = target.match(/\/\.local\/share\/(?:mobilesci|openresearch)\/files\/experiment\/(.+)$/i)
     ?? target.match(/\/files\/[^/]+\/(.+)$/);
   if (expFilesMatch && !target.startsWith("outputs/")) {
     return `artifacts/${expFilesMatch[1]}`;

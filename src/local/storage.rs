@@ -30,7 +30,7 @@ pub async fn prepare() -> Result<()> {
             return Ok(());
         }
         let _guard = lock.try_write().map_err(|_| {
-            anyhow!("Repository storage needs to move. Close other OpenResearch processes and retry; no live files were moved.")
+            anyhow!("Repository storage needs to move. Close other MobileSci processes and retry; no live files were moved.")
         })?;
         migrate(&source, &target, false)
     })

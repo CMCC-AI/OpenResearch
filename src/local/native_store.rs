@@ -411,7 +411,7 @@ fn prepare_links(root: &Path, lock_root: &Path, sources: &[PathBuf]) -> Result<(
                     .create(true)
                     .truncate(false)
                     .write(true)
-                    .open(lock_root.join(".openresearch-native-links.lock"))?,
+                    .open(lock_root.join(crate::product::NATIVE_LINKS_LOCK_FILE))?,
             ))
         })
         .transpose()?;

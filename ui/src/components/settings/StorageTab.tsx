@@ -201,7 +201,7 @@ function LocalStorageTab() {
                     setPath(e.target.value);
                     setValidation(null);
                   }}
-                  placeholder="/absolute/path/to/openresearch"
+                  placeholder="/absolute/path/to/mobilesci"
                   autoComplete="off"
                   spellCheck={false}
                   disabled={move.kind === "moving"}

@@ -359,13 +359,14 @@ pub(crate) async fn remote_install_paths(
     target: &SshTarget,
     host: &str,
 ) -> Result<RemoteInstallPaths> {
+    let slug = crate::product::DIR_SLUG;
     let probe = remote_login_orx_cmd(&format!(
         "abs_path() {{ case \"$1\" in /*) printf '%s' \"$1\" ;; *) printf '%s/%s' \"$HOME\" \"$1\" ;; esac; }}; \
          cargo_root=${{CARGO_HOME:-$HOME/.cargo}}; \
-         data_root=${{ORX_DATA_DIR:-${{XDG_DATA_HOME:-$HOME/.local/share}}/openresearch}}; \
-         cache_root=${{ORX_CACHE_DIR:-$HOME/.cache/openresearch}}; \
+         data_root=${{ORX_DATA_DIR:-${{XDG_DATA_HOME:-$HOME/.local/share}}/{slug}}}; \
+         cache_root=${{ORX_CACHE_DIR:-$HOME/.cache/{slug}}}; \
          settings_root=${{XDG_CONFIG_HOME:-$HOME/.config}}; \
-         printf '{}%s\n{}%s/bin/orx\n{}%s/orx.db\n{}%s/repos\n{}%s/openresearch/settings.json\n' \
+         printf '{}%s\n{}%s/bin/orx\n{}%s/orx.db\n{}%s/repos\n{}%s/{slug}/settings.json\n' \
          \"$(id -un)\" \"$(abs_path \"$cargo_root\")\" \"$(abs_path \"$data_root\")\" \
          \"$(abs_path \"$cache_root\")\" \"$(abs_path \"$settings_root\")\"",
         REMOTE_USER_MARKER,

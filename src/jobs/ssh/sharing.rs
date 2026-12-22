@@ -9,8 +9,8 @@ use tokio::process::Command;
 use super::{control_dir, control_dir_for, resolved_control_path, sh_quote, SshTarget};
 use crate::error::{anyhow, Result};
 
-const INCLUDE: &str = "Include openresearch_config\n";
-const FOOTER: &str = "\nHost *\nInclude openresearch_config\n";
+const INCLUDE: &str = "Include mobilesci_config\n";
+const FOOTER: &str = "\nHost *\nInclude mobilesci_config\n";
 
 fn supports_sharing(version: &str) -> bool {
     let Some(version) = version.trim().strip_prefix("OpenSSH_") else {
@@ -38,7 +38,7 @@ fn entry_id(entry: &Publication) -> String {
 }
 
 fn fragment(default_dir: &Path, entries: &BTreeMap<String, Publication>) -> String {
-    let mut contents = "# Managed by OpenResearch. Reuse existing connections only.\n".to_owned();
+    let mut contents = "# Managed by MobileSci. Reuse existing connections only.\n".to_owned();
     for entry in entries.values() {
         let id = entry_id(entry);
         let scoped = format!("${{ORX_SSH_CONTROL_DIR}}/{}", entry.socket_name);
@@ -48,8 +48,10 @@ fn fragment(default_dir: &Path, entries: &BTreeMap<String, Publication>) -> Stri
             ("default", ordinary.to_string_lossy().into_owned()),
         ] {
             contents.push_str(&format!(
-                "Match final originalhost {} exec \"/bin/sh ~/.ssh/openresearch_match {id} {mode} %C\"\n  ControlPath {}\n",
-                config_quote(&entry.host), config_quote(&path)
+                "Match final originalhost {} exec \"/bin/sh ~/.ssh/{} {id} {mode} %C\"\n  ControlPath {}\n",
+                config_quote(&entry.host),
+                crate::product::SSH_MANAGED_MATCH_FILE,
+                config_quote(&path)
             ));
         }
     }
@@ -99,7 +101,7 @@ fn install(ssh_dir: &Path, default_dir: &Path, publication: Option<Publication>)
         .create(true)
         .truncate(false)
         .mode(0o600)
-        .open(ssh_dir.join(".orx-config.lock"))?;
+        .open(ssh_dir.join(crate::product::SSH_CONFIG_LOCK_FILE))?;
     let mut lock = fd_lock::RwLock::new(file);
     let started = std::time::Instant::now();
     let _guard = loop {
@@ -119,9 +121,9 @@ fn install(ssh_dir: &Path, default_dir: &Path, publication: Option<Publication>)
         }
     };
     let user_config = ssh_dir.join("config");
-    let managed_config = ssh_dir.join("openresearch_config");
-    let managed_predicate = ssh_dir.join("openresearch_match");
-    let registry = ssh_dir.join("openresearch_connections.json");
+    let managed_config = ssh_dir.join(crate::product::SSH_MANAGED_CONFIG_FILE);
+    let managed_predicate = ssh_dir.join(crate::product::SSH_MANAGED_MATCH_FILE);
+    let registry = ssh_dir.join(crate::product::SSH_CONNECTIONS_REGISTRY_FILE);
     for path in [&managed_config, &managed_predicate, &registry] {
         if std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_symlink()) {
             return Err(anyhow!(
@@ -209,7 +211,7 @@ pub(super) async fn setup(target: &SshTarget) -> Result<()> {
     }
     let home = dirs::home_dir().ok_or_else(|| anyhow!("could not locate your home directory"))?;
     let ssh_dir = home.join(".ssh");
-    let default_dir = control_dir_for(&home.join(".config/openresearch"));
+    let default_dir = control_dir_for(&home.join(".config").join(crate::product::DIR_SLUG));
     let publication = super::prepared::prepare(target, false).await?.publication;
     tokio::task::spawn_blocking(move || install(&ssh_dir, &default_dir, Some(publication)))
         .await??;
@@ -266,7 +268,9 @@ mod tests {
         let config = temp.path().join("config");
         std::fs::create_dir(temp.path().join(".ssh")).unwrap();
         std::fs::write(
-            temp.path().join(".ssh/openresearch_match"),
+            temp.path()
+                .join(".ssh")
+                .join(crate::product::SSH_MANAGED_MATCH_FILE),
             predicate(&prod, &BTreeMap::new()),
         )
         .unwrap();
@@ -312,7 +316,9 @@ mod tests {
         }
         std::fs::write(&managed, fragment(&prod, &entries)).unwrap();
         std::fs::write(
-            temp.path().join(".ssh/openresearch_match"),
+            temp.path()
+                .join(".ssh")
+                .join(crate::product::SSH_MANAGED_MATCH_FILE),
             predicate(&prod, &entries),
         )
         .unwrap();
@@ -457,7 +463,7 @@ mod tests {
         assert!(install(&ssh_dir, Path::new("/tmp/default"), None).is_err());
         assert_eq!(std::fs::read(&real).unwrap(), original);
         assert_eq!(
-            std::fs::read(ssh_dir.join("openresearch_config")).unwrap(),
+            std::fs::read(ssh_dir.join(crate::product::SSH_MANAGED_CONFIG_FILE)).unwrap(),
             fragment(Path::new("/tmp/default"), &BTreeMap::new()).as_bytes()
         );
     }

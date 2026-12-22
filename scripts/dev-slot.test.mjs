@@ -132,12 +132,12 @@ test('copy source follows persisted settings before XDG defaults', () => {
   try {
     const configHome = path.join(root, 'config')
     const configured = path.join(root, 'configured-data')
-    mkdirSync(path.join(configHome, 'openresearch'), { recursive: true })
-    writeFileSync(path.join(configHome, 'openresearch', 'settings.json'), JSON.stringify({ dataDir: configured }))
+    mkdirSync(path.join(configHome, 'mobilesci'), { recursive: true })
+    writeFileSync(path.join(configHome, 'mobilesci', 'settings.json'), JSON.stringify({ dataDir: configured }))
     assert.equal(resolveLiveDataDir({ XDG_CONFIG_HOME: configHome, XDG_DATA_HOME: path.join(root, 'xdg-data'), ORX_DATA_DIR: '/another/dev-slot' }, root), configured)
-    assert.equal(resolveLiveDataDir({ XDG_CONFIG_HOME: path.join(root, 'missing'), XDG_DATA_HOME: path.join(root, 'xdg-data'), ORX_DATA_DIR: '/another/dev-slot' }, root), path.join(root, 'xdg-data', 'openresearch'))
-    writeFileSync(path.join(configHome, 'openresearch', 'settings.json'), '{broken')
-    assert.equal(resolveLiveDataDir({ XDG_CONFIG_HOME: configHome, XDG_DATA_HOME: path.join(root, 'xdg-data') }, root), path.join(root, 'xdg-data', 'openresearch'))
+    assert.equal(resolveLiveDataDir({ XDG_CONFIG_HOME: path.join(root, 'missing'), XDG_DATA_HOME: path.join(root, 'xdg-data'), ORX_DATA_DIR: '/another/dev-slot' }, root), path.join(root, 'xdg-data', 'mobilesci'))
+    writeFileSync(path.join(configHome, 'mobilesci', 'settings.json'), '{broken')
+    assert.equal(resolveLiveDataDir({ XDG_CONFIG_HOME: configHome, XDG_DATA_HOME: path.join(root, 'xdg-data') }, root), path.join(root, 'xdg-data', 'mobilesci'))
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

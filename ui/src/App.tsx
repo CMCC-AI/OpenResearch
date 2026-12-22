@@ -216,8 +216,8 @@ function parseFilePath(
     // migrated to files/ in place, so it never appears in a live path.)
     const slugPat = slug ? escapeRegExp(slug) : "[^/]+";
     const fd = path.match(new RegExp(`/files/${slugPat}/(.+)$`));
-    const wt = fd ? null : path.match(/\/openresearch\/worktrees\/[^/]+\/([^/]+)\/(.+)$/);
-    const hub = fd || wt ? null : path.match(/\/openresearch\/repos\/[^/]+\/[^/]+\/(.+)$/);
+    const wt = fd ? null : path.match(/\/(?:mobilesci|openresearch)\/worktrees\/[^/]+\/([^/]+)\/(.+)$/);
+    const hub = fd || wt ? null : path.match(/\/(?:mobilesci|openresearch)\/repos\/[^/]+\/[^/]+\/(.+)$/);
     if (fd) {
       return { path: fd[1], source: "artifacts" };
     } else if (wt) {
