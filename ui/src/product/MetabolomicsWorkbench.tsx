@@ -386,23 +386,53 @@ function ProjectSelectorButton({
   );
 }
 
+const METABOLOMICS_PROJECT_STORAGE_KEY = "orx-metabolomics-project-id";
+
+function metabolomicsProjectStorageKey(userId?: string | null): string {
+  const trimmed = userId?.trim();
+  return trimmed
+    ? `${METABOLOMICS_PROJECT_STORAGE_KEY}:${trimmed}`
+    : `${METABOLOMICS_PROJECT_STORAGE_KEY}:anonymous`;
+}
+
+function readStoredProjectId(userId?: string | null): string {
+  try {
+    return localStorage.getItem(metabolomicsProjectStorageKey(userId)) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function clearStoredProjectId(userId?: string | null): void {
+  try {
+    localStorage.removeItem(metabolomicsProjectStorageKey(userId));
+    localStorage.removeItem(METABOLOMICS_PROJECT_STORAGE_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
 export function MetabolomicsWorkbench() {
   const qc = useQueryClient();
   const runtime = useRuntime();
   const auth = useOptionalAuthSession();
+  const activeUserId = auth?.user?.id ?? null;
   const isCloudHost = isCloudHostEnvironment(auth?.accountUrl, runtime.version);
   const isDesktopLocal = !isCloudHost && runtime.kind === "local";
   const routeSearch = useSearch({ from: "/apps/metabolomics" });
-  const [selectedProjectId, setSelectedProjectId] = useState<string>(() => {
+  const explicitUrlProjectId = useMemo(() => {
     if (routeSearch.project) return routeSearch.project;
     try {
-      const fromUrl = new URLSearchParams(window.location.search).get("project");
-      if (fromUrl) return fromUrl;
-      return localStorage.getItem("orx-metabolomics-project-id") ?? "";
+      return new URLSearchParams(window.location.search).get("project") ?? "";
     } catch {
       return "";
     }
+  }, [routeSearch.project]);
+  const [selectedProjectId, setSelectedProjectId] = useState<string>(() => {
+    if (explicitUrlProjectId) return explicitUrlProjectId;
+    return readStoredProjectId(activeUserId);
   });
+  const prevUserIdRef = useRef<string | null>(activeUserId);
   const [activeCategoryId, setActiveCategoryId] = useState<string>(METABOLOMICS_CATEGORIES[0].id);
   const [selectedChipId, setSelectedChipId] = useState<string | null>(null);
   const [drawerTab, setDrawerTab] = useState<MetabolomicsDrawerTab | null>(null);
@@ -444,36 +474,69 @@ export function MetabolomicsWorkbench() {
     [projectsQuery.data],
   );
 
+  const selectedProjectOwned = Boolean(
+    selectedProjectId && researchProjects.some((p) => p.id === selectedProjectId),
+  );
+  const canQueryWorkspace = Boolean(
+    selectedProjectId &&
+      (selectedProjectOwned ||
+        (Boolean(explicitUrlProjectId) && selectedProjectId === explicitUrlProjectId) ||
+        projectsQuery.isError),
+  );
+
   useEffect(() => {
-    if (!researchProjects.length) return;
-    if (routeSearch.project && researchProjects.some((p) => p.id === routeSearch.project)) {
-      if (selectedProjectId !== routeSearch.project) {
-        setSelectedProjectId(routeSearch.project);
+    if (prevUserIdRef.current === activeUserId) return;
+    prevUserIdRef.current = activeUserId;
+    if (explicitUrlProjectId) {
+      setSelectedProjectId(explicitUrlProjectId);
+    } else {
+      setSelectedProjectId(readStoredProjectId(activeUserId));
+    }
+    void qc.invalidateQueries({ queryKey: workspaceKey("listProjects") });
+  }, [activeUserId, explicitUrlProjectId, qc]);
+
+  useEffect(() => {
+    if (!projectsQuery.isSuccess) return;
+    if (explicitUrlProjectId) {
+      if (
+        researchProjects.some((p) => p.id === explicitUrlProjectId) &&
+        selectedProjectId !== explicitUrlProjectId
+      ) {
+        setSelectedProjectId(explicitUrlProjectId);
       }
       return;
     }
-    try {
-      const fromUrl = new URLSearchParams(window.location.search).get("project");
-      if (fromUrl && researchProjects.some((p) => p.id === fromUrl) && selectedProjectId !== fromUrl) {
-        setSelectedProjectId(fromUrl);
-        return;
+    if (!researchProjects.length) {
+      if (selectedProjectId) {
+        setSelectedProjectId("");
       }
-    } catch {
-      /* ignore */
+      clearStoredProjectId(activeUserId);
+      return;
     }
     if (!selectedProjectId || !researchProjects.some((p) => p.id === selectedProjectId)) {
       setSelectedProjectId(researchProjects[0].id);
     }
-  }, [researchProjects, selectedProjectId, routeSearch.project]);
+  }, [
+    activeUserId,
+    explicitUrlProjectId,
+    projectsQuery.isSuccess,
+    researchProjects,
+    selectedProjectId,
+  ]);
 
   useEffect(() => {
-    if (!selectedProjectId) return;
+    if (!selectedProjectId) {
+      clearStoredProjectId(activeUserId);
+      return;
+    }
+    if (!projectsQuery.isSuccess || !selectedProjectOwned) return;
     try {
-      localStorage.setItem("orx-metabolomics-project-id", selectedProjectId);
+      localStorage.setItem(metabolomicsProjectStorageKey(activeUserId), selectedProjectId);
+      localStorage.removeItem(METABOLOMICS_PROJECT_STORAGE_KEY);
     } catch {
       /* ignore */
     }
-  }, [selectedProjectId]);
+  }, [activeUserId, projectsQuery.isSuccess, selectedProjectId, selectedProjectOwned]);
 
   const envQuery = useQuery({
     queryKey: ["metabolomics", "environment"],
@@ -490,7 +553,7 @@ export function MetabolomicsWorkbench() {
   const workspaceQuery = useQuery({
     queryKey: workspaceKey("metabolomicsWorkspace", selectedProjectId),
     queryFn: ({ signal }) => getMetabolomicsWorkspace(selectedProjectId, signal),
-    enabled: Boolean(selectedProjectId),
+    enabled: canQueryWorkspace,
     refetchIntervalInBackground: false,
     refetchInterval: (query) => {
       const hasActive = query.state.data?.activeJobs?.some(
@@ -502,7 +565,7 @@ export function MetabolomicsWorkbench() {
 
   const projectArtifactsQuery = useQuery({
     ...getArtifactsQuery(selectedProjectId),
-    enabled: Boolean(selectedProjectId),
+    enabled: canQueryWorkspace,
   });
 
   const workspaceArtifacts = useMemo(
@@ -520,7 +583,7 @@ export function MetabolomicsWorkbench() {
   const jobsQuery = useQuery({
     queryKey: workspaceKey("metabolomicsJobs", selectedProjectId),
     queryFn: ({ signal }) => listMetabolomicsJobs(selectedProjectId, signal),
-    enabled: Boolean(selectedProjectId) && isDesktopLocal,
+    enabled: canQueryWorkspace && isDesktopLocal,
     refetchIntervalInBackground: false,
     refetchInterval: (query) => {
       const hasActive = query.state.data?.some(
@@ -1767,11 +1830,7 @@ export function MetabolomicsWorkbench() {
                       variant="default"
                       onClick={() => {
                         setSelectedProjectId("");
-                        try {
-                          localStorage.removeItem("orx-metabolomics-project-id");
-                        } catch {
-                          /* ignore */
-                        }
+                        clearStoredProjectId(activeUserId);
                       }}
                     >
                       返回工作台首页

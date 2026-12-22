@@ -1,0 +1,1 @@
+import{av as r}from"./index-Cf-r4cKt.js";const t=()=>"Advanced",a=()=>"高级",c=()=>"پیشرفته",o=()=>"متقدم",_=()=>"Avanzado",d=()=>"उन्नत",u=()=>"고급",s=()=>"詳細",p=()=>"Zaawansowane",j=((v={},n={})=>{const e=n.locale??r();return e==="zh-CN"?a():e==="fa"?c():e==="ar"?o():e==="es"?_():e==="hi"?d():e==="ko"?u():e==="ja"?s():e==="pl"?p():t()});export{j as n};
