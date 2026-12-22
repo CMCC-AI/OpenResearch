@@ -1003,7 +1003,7 @@ pub(super) fn parse_llm_cluster_assignments(
 }
 
 async fn cluster_papers_with_llm(
-    cfg: &BriefLlmConfig,
+    entry: &DiscoverModelEntry,
     query: Option<&str>,
     papers: &[crate::client::LitHit],
 ) -> Option<Vec<(String, Vec<usize>)>> {
@@ -1034,29 +1034,17 @@ async fn cluster_papers_with_llm(
         listing.join("\n")
     );
 
-    let endpoint = format!("{}/chat/completions", cfg.base_url);
-    let payload = build_chat_completions_payload(
-        &cfg.model,
-        json!([
-            { "role": "system", "content": "你是学术文献主题聚类助手，只返回合法 JSON。" },
-            { "role": "user", "content": prompt }
-        ]),
-        false,
-        None,
-        cfg.supports_temperature.then_some(0.1),
-    );
-    let res = apply_optional_bearer(crate::client::http().post(&endpoint), &cfg.api_key)
-        .timeout(LLM_JSON_TIMEOUT)
-        .json(&payload)
-        .send()
-        .await
-        .ok()?;
-    if !res.status().is_success() {
-        return None;
-    }
-    let body: Value = res.json().await.ok()?;
-    let content = body["choices"][0]["message"]["content"].as_str()?;
-    parse_llm_cluster_assignments(content, papers.len())
+    let content = call_discover_llm_text(
+        entry,
+        "你是学术文献主题聚类助手，只返回合法 JSON。",
+        &prompt,
+        LLM_JSON_TIMEOUT,
+        Some(0.1),
+        "主题聚类请求",
+    )
+    .await
+    .ok()?;
+    parse_llm_cluster_assignments(&content, papers.len())
 }
 
 #[allow(dead_code)]
@@ -1287,20 +1275,23 @@ pub(super) struct ClusterPapersReq {
     papers: Vec<crate::client::LitHit>,
     #[serde(default)]
     query: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
 }
 
 pub(super) async fn cluster_papers_api(Json(req): Json<ClusterPapersReq>) -> ApiResult {
-    let Some(cfg) = resolve_brief_llm_config() else {
+    let Some(entry) = resolve_discover_target(req.model.as_deref(), false)? else {
         return Ok(Json(json!({
             "configured": false,
             "clusters": [],
         })));
     };
-    let Some(assignments) = cluster_papers_with_llm(&cfg, req.query.as_deref(), &req.papers).await
+    let Some(assignments) =
+        cluster_papers_with_llm(&entry, req.query.as_deref(), &req.papers).await
     else {
         return Ok(Json(json!({
             "configured": true,
-            "model": cfg.model,
+            "model": entry.model,
             "clusters": [],
         })));
     };
@@ -1323,7 +1314,7 @@ pub(super) async fn cluster_papers_api(Json(req): Json<ClusterPapersReq>) -> Api
         .collect();
     Ok(Json(json!({
         "configured": true,
-        "model": cfg.model,
+        "model": entry.model,
         "clusters": clusters,
     })))
 }
@@ -1345,17 +1336,19 @@ pub(super) struct BatchTldrReq {
     #[serde(default)]
     query: Option<String>,
     papers: Vec<BatchTldrItem>,
+    #[serde(default)]
+    model: Option<String>,
 }
 
 pub(super) async fn batch_tldr_api(Json(req): Json<BatchTldrReq>) -> ApiResult {
     if req.papers.is_empty() {
         return Ok(Json(json!({ "configured": true, "items": {} })));
     }
-    let Some(cfg) = resolve_brief_llm_config() else {
+    let Some(entry) = resolve_discover_target(req.model.as_deref(), true)? else {
         return Ok(Json(json!({
             "configured": false,
             "items": {},
-            "message": "尚未配置论文发现大模型，请前往「系统管理员 → 大模型接入」配置后使用。",
+            "message": "尚未接入可用大模型，请前往「系统管理员 → 大模型接入」配置后使用。",
         })));
     };
     let batch: Vec<&BatchTldrItem> = req.papers.iter().take(10).collect();
@@ -1388,37 +1381,17 @@ pub(super) async fn batch_tldr_api(Json(req): Json<BatchTldrReq>) -> ApiResult {
         batch.len(),
         listing.join("\n\n")
     );
-    let endpoint = format!("{}/chat/completions", cfg.base_url);
-    let payload = build_chat_completions_payload(
-        &cfg.model,
-        json!([
-            { "role": "system", "content": "你是学术文献结构化摘要助手，只返回合法 JSON。" },
-            { "role": "user", "content": prompt }
-        ]),
-        false,
-        None,
-        cfg.supports_temperature.then_some(0.1),
-    );
-    let res = apply_optional_bearer(crate::client::http().post(&endpoint), &cfg.api_key)
-        .timeout(LLM_JSON_TIMEOUT)
-        .json(&payload)
-        .send()
-        .await
-        .map_err(|e| bad_request(summarize_llm_request_error("批量 TL;DR 请求", &e)))?;
-    if !res.status().is_success() {
-        return Err(bad_request(format!(
-            "模型接口返回错误 ({})",
-            res.status().as_u16()
-        )));
-    }
-    let body: Value = res
-        .json()
-        .await
-        .map_err(|e| bad_request(summarize_llm_parse_error("批量 TL;DR 响应", &e)))?;
-    let content = body["choices"][0]["message"]["content"]
-        .as_str()
-        .unwrap_or("");
-    let parsed = serde_json::from_str::<Value>(extract_json_object(content)).unwrap_or(Value::Null);
+    let content = call_discover_llm_text(
+        &entry,
+        "你是学术文献结构化摘要助手，只返回合法 JSON。",
+        &prompt,
+        LLM_JSON_TIMEOUT,
+        Some(0.1),
+        "批量 TL;DR 请求",
+    )
+    .await?;
+    let parsed =
+        serde_json::from_str::<Value>(extract_json_object(&content)).unwrap_or(Value::Null);
     let mut items_map = serde_json::Map::new();
     if let Some(arr) = parsed["items"].as_array() {
         for entry in arr {
@@ -1431,7 +1404,7 @@ pub(super) async fn batch_tldr_api(Json(req): Json<BatchTldrReq>) -> ApiResult {
     }
     Ok(Json(json!({
         "configured": true,
-        "model": cfg.model,
+        "model": entry.model,
         "items": Value::Object(items_map),
     })))
 }
@@ -1442,6 +1415,8 @@ pub(super) struct RewriteQueryReq {
     query: String,
     #[serde(default)]
     scope: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
 }
 
 fn deterministic_query_rewrite(query: &str) -> Value {
@@ -1474,7 +1449,7 @@ pub(super) async fn rewrite_query_api(Json(req): Json<RewriteQueryReq>) -> ApiRe
     if trimmed.is_empty() {
         return Err(bad_request("query is required"));
     }
-    let Some(cfg) = resolve_brief_llm_config() else {
+    let Some(entry) = resolve_discover_target(req.model.as_deref(), false)? else {
         return Ok(Json(deterministic_query_rewrite(trimmed)));
     };
     let scope_hint = req.scope.as_deref().unwrap_or("all");
@@ -1492,35 +1467,19 @@ pub(super) async fn rewrite_query_api(Json(req): Json<RewriteQueryReq>) -> ApiRe
           \"keywords\": [\"关键词1\", \"关键词2\", \"关键词3\", \"关键词4\"]\n\
         }}"
     );
-    let endpoint = format!("{}/chat/completions", cfg.base_url);
-    let payload = build_chat_completions_payload(
-        &cfg.model,
-        json!([
-            { "role": "system", "content": "你是学术检索式优化专家，只返回合法 JSON。" },
-            { "role": "user", "content": prompt }
-        ]),
-        false,
-        None,
-        cfg.supports_temperature.then_some(0.1),
-    );
-    let res = apply_optional_bearer(crate::client::http().post(&endpoint), &cfg.api_key)
-        .timeout(LLM_FAST_TIMEOUT)
-        .json(&payload)
-        .send()
-        .await;
-    let Ok(res) = res else {
+    let Ok(content) = call_discover_llm_text(
+        &entry,
+        "你是学术检索式优化专家，只返回合法 JSON。",
+        &prompt,
+        LLM_FAST_TIMEOUT,
+        Some(0.1),
+        "检索式改写请求",
+    )
+    .await
+    else {
         return Ok(Json(deterministic_query_rewrite(trimmed)));
     };
-    if !res.status().is_success() {
-        return Ok(Json(deterministic_query_rewrite(trimmed)));
-    }
-    let Ok(body) = res.json::<Value>().await else {
-        return Ok(Json(deterministic_query_rewrite(trimmed)));
-    };
-    let content = body["choices"][0]["message"]["content"]
-        .as_str()
-        .unwrap_or("");
-    let Ok(parsed) = serde_json::from_str::<Value>(extract_json_object(content)) else {
+    let Ok(parsed) = serde_json::from_str::<Value>(extract_json_object(&content)) else {
         return Ok(Json(deterministic_query_rewrite(trimmed)));
     };
     let needs_rewrite = parsed["needsRewrite"].as_bool().unwrap_or(false);
@@ -1552,7 +1511,7 @@ pub(super) async fn rewrite_query_api(Json(req): Json<RewriteQueryReq>) -> ApiRe
         .unwrap_or_default();
     Ok(Json(json!({
         "configured": true,
-        "model": cfg.model,
+        "model": entry.model,
         "needsRewrite": needs_rewrite,
         "reason": parsed["reason"].as_str().unwrap_or("").trim(),
         "englishQuery": english_query,
@@ -1584,15 +1543,6 @@ pub(super) async fn snowball_api(Query(q): Query<SnowballQ>) -> ApiResult {
     .await
     .map_err(bad_request)?;
     Ok(Json(json!(result)))
-}
-
-struct BriefLlmConfig {
-    origin: &'static str,
-    provider: String,
-    base_url: String,
-    api_key: String,
-    model: String,
-    supports_temperature: bool,
 }
 
 fn build_chat_completions_payload(
@@ -1670,77 +1620,283 @@ fn env_or_synced(key: &str) -> Option<String> {
         })
 }
 
-fn parse_opencode_llm_config(config: &Value) -> Option<BriefLlmConfig> {
-    let providers = config.get("provider")?.as_object()?;
-    let default_model_str = config.get("model").and_then(Value::as_str).unwrap_or("");
-    let (preferred_provider, preferred_model) = default_model_str
-        .split_once('/')
-        .map(|(p, m)| (Some(p), Some(m)))
-        .unwrap_or((None, None));
+#[derive(Clone, Debug)]
+enum DiscoverLlmTransport {
+    DirectHttp {
+        base_url: String,
+        api_key: String,
+        model: String,
+        supports_temperature: bool,
+    },
+    OpenCodeHarness {
+        full_model: String,
+    },
+}
 
-    let extract_from =
-        |pid: &str, pval: &Value, model_hint: Option<&str>| -> Option<BriefLlmConfig> {
-            let npm = pval.get("npm").and_then(Value::as_str).unwrap_or("");
-            if npm == "@ai-sdk/anthropic" || npm == "@ai-sdk/google" {
-                return None;
+#[derive(Clone, Debug)]
+struct DiscoverModelEntry {
+    id: String,
+    provider: String,
+    provider_name: String,
+    model: String,
+    label: String,
+    origin: &'static str,
+    is_free: bool,
+    transport: DiscoverLlmTransport,
+}
+
+#[derive(Clone, Debug, Default)]
+struct DiscoverCatalog {
+    models: Vec<DiscoverModelEntry>,
+    platform_default_model: Option<String>,
+    discover_default_model: Option<String>,
+}
+
+impl DiscoverCatalog {
+    fn effective_default_id(&self) -> Option<&str> {
+        self.discover_default_model
+            .as_deref()
+            .filter(|id| self.models.iter().any(|m| m.id == *id))
+            .or_else(|| {
+                self.platform_default_model
+                    .as_deref()
+                    .filter(|id| self.models.iter().any(|m| m.id == *id))
+            })
+            .or_else(|| self.models.first().map(|m| m.id.as_str()))
+    }
+
+    fn default_entry(&self) -> Option<DiscoverModelEntry> {
+        let id = self.effective_default_id()?;
+        self.models.iter().find(|m| m.id == id).cloned()
+    }
+}
+
+fn push_unique_model(
+    models: &mut Vec<DiscoverModelEntry>,
+    seen: &mut HashSet<String>,
+    entry: DiscoverModelEntry,
+) {
+    if seen.insert(entry.id.clone()) {
+        models.push(entry);
+    }
+}
+
+fn collect_opencode_models(
+    config: &Value,
+    discover_default_from_file: Option<String>,
+) -> (Vec<DiscoverModelEntry>, Option<String>, Option<String>) {
+    let Some(providers) = config.get("provider").and_then(Value::as_object) else {
+        return (Vec::new(), None, None);
+    };
+    let disabled: HashSet<&str> = config
+        .get("disabled_providers")
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let ordered_ids: Vec<String> = config
+        .get("enabled_providers")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .filter(|list: &Vec<String>| !list.is_empty())
+        .unwrap_or_else(|| providers.keys().cloned().collect());
+
+    let mut models = Vec::new();
+    let mut seen = HashSet::new();
+    for pid in ordered_ids {
+        if disabled.contains(pid.as_str()) {
+            continue;
+        }
+        let Some(pval) = providers.get(&pid) else {
+            continue;
+        };
+        if pid == "opencode" {
+            if let Some(whitelist) = pval.get("whitelist").and_then(Value::as_array) {
+                for mid in whitelist.iter().filter_map(Value::as_str) {
+                    let mid = mid.trim();
+                    if mid.is_empty() {
+                        continue;
+                    }
+                    let full_id = format!("opencode/{mid}");
+                    let label = pval
+                        .get("models")
+                        .and_then(|m| m.get(mid))
+                        .and_then(|m| m.get("name"))
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(mid)
+                        .to_string();
+                    push_unique_model(
+                        &mut models,
+                        &mut seen,
+                        DiscoverModelEntry {
+                            id: full_id.clone(),
+                            provider: "opencode".to_string(),
+                            provider_name: "免费模型".to_string(),
+                            model: mid.to_string(),
+                            label,
+                            origin: "opencode",
+                            is_free: true,
+                            transport: DiscoverLlmTransport::OpenCodeHarness {
+                                full_model: full_id,
+                            },
+                        },
+                    );
+                }
             }
-            let base_url = pval
-                .pointer("/options/baseURL")
+            continue;
+        }
+        let npm = pval.get("npm").and_then(Value::as_str).unwrap_or("");
+        let provider_name = pval
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&pid)
+            .to_string();
+        let models_obj = pval.get("models").and_then(Value::as_object);
+        let model_ids: Vec<String> = pval
+            .get("whitelist")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .filter(|list: &Vec<String>| !list.is_empty())
+            .or_else(|| models_obj.map(|obj| obj.keys().cloned().collect()))
+            .unwrap_or_default();
+        if model_ids.is_empty() {
+            continue;
+        }
+        if npm == "@ai-sdk/anthropic" || npm == "@ai-sdk/google" {
+            for mid in model_ids {
+                let full_id = format!("{pid}/{mid}");
+                let label = models_obj
+                    .and_then(|obj| obj.get(&mid))
+                    .and_then(|m| m.get("name"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&mid)
+                    .to_string();
+                push_unique_model(
+                    &mut models,
+                    &mut seen,
+                    DiscoverModelEntry {
+                        id: full_id.clone(),
+                        provider: pid.clone(),
+                        provider_name: provider_name.clone(),
+                        model: mid,
+                        label,
+                        origin: "opencode",
+                        is_free: false,
+                        transport: DiscoverLlmTransport::OpenCodeHarness {
+                            full_model: full_id,
+                        },
+                    },
+                );
+            }
+            continue;
+        }
+        let Some(base_url) = pval
+            .pointer("/options/baseURL")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+            .map(|s| normalize_brief_base_url(s.trim_end_matches('/').to_string()))
+        else {
+            continue;
+        };
+        let api_key = pval
+            .pointer("/options/apiKey")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.contains('{'))
+            .unwrap_or("")
+            .to_string();
+        for mid in model_ids {
+            let full_id = format!("{pid}/{mid}");
+            let meta = models_obj.and_then(|obj| obj.get(&mid));
+            let label = meta
+                .and_then(|m| m.get("name"))
                 .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| s.starts_with("http://") || s.starts_with("https://"))?
-                .trim_end_matches('/')
-                .to_string();
-            let api_key = pval
-                .pointer("/options/apiKey")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty() && !s.contains('{'))
-                .unwrap_or("")
-                .to_string();
-            let model = model_hint
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .map(str::to_string)
-                .or_else(|| {
-                    pval.get("models")
-                        .and_then(Value::as_object)
-                        .and_then(|m| m.keys().next().cloned())
-                })?;
-            let supports_temperature = pval
-                .get("models")
-                .and_then(|m| m.get(&model))
+                .unwrap_or(&mid)
+                .to_string();
+            let supports_temperature = meta
                 .and_then(|m| m.get("temperature"))
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
-            let base_url = normalize_brief_base_url(base_url);
-            Some(BriefLlmConfig {
-                origin: "opencode",
-                provider: pid.to_string(),
-                base_url,
-                api_key,
-                model,
-                supports_temperature,
-            })
-        };
+            push_unique_model(
+                &mut models,
+                &mut seen,
+                DiscoverModelEntry {
+                    id: full_id,
+                    provider: pid.clone(),
+                    provider_name: provider_name.clone(),
+                    model: mid.clone(),
+                    label,
+                    origin: "opencode",
+                    is_free: false,
+                    transport: DiscoverLlmTransport::DirectHttp {
+                        base_url: base_url.clone(),
+                        api_key: api_key.clone(),
+                        model: mid,
+                        supports_temperature,
+                    },
+                },
+            );
+        }
+    }
+    let platform_default = config
+        .get("model")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && seen.contains(*s))
+        .map(str::to_string);
+    let discover_default = discover_default_from_file
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && seen.contains(s.as_str()));
+    (models, platform_default, discover_default)
+}
 
-    if let Some(pid) = preferred_provider {
-        if let Some(pval) = providers.get(pid) {
-            if let Some(cfg) = extract_from(pid, pval, preferred_model) {
-                return Some(cfg);
+fn read_discover_default_model_file() -> Option<String> {
+    let mut paths = vec![crate::local::harness::xdg_config_home()
+        .join("opencode")
+        .join("discover-model.json")];
+    if let Some(custom_dir) = crate::local::shell_env::var("OPENCODE_CONFIG_DIR") {
+        let p = std::path::PathBuf::from(custom_dir).join("discover-model.json");
+        if !paths.contains(&p) {
+            paths.push(p);
+        }
+    }
+    let mut found = None;
+    for path in paths {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            if let Ok(val) = serde_json::from_str::<Value>(&text) {
+                found = val
+                    .get("defaultModel")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
             }
         }
     }
-
-    for (pid, pval) in providers {
-        if let Some(cfg) = extract_from(pid, pval, None) {
-            return Some(cfg);
-        }
-    }
-    None
+    found
 }
 
-fn read_opencode_llm_config() -> Option<BriefLlmConfig> {
+fn read_merged_opencode_config() -> Value {
     let global = crate::local::harness::xdg_config_home()
         .join("opencode")
         .join("opencode.json");
@@ -1772,132 +1928,266 @@ fn read_opencode_llm_config() -> Option<BriefLlmConfig> {
             }
         }
     }
-    parse_opencode_llm_config(&Value::Object(merged))
+    Value::Object(merged)
 }
 
-fn read_platform_gateway_llm_config() -> Option<BriefLlmConfig> {
-    let (provider, base_url, api_key, model) = crate::local::platform_gateway::first_llm_config()?;
-    Some(BriefLlmConfig {
-        origin: "platform-gateway",
-        provider,
-        base_url,
-        api_key,
-        model,
-        supports_temperature: true,
-    })
-}
+fn build_discover_catalog() -> DiscoverCatalog {
+    let mut models = Vec::new();
+    let mut seen = HashSet::new();
+    let mut platform_default_model: Option<String> = None;
+    let mut discover_default_model: Option<String> = None;
 
-fn read_local_models_llm_config() -> Option<BriefLlmConfig> {
-    let connections = crate::local::local_models::read().ok()?;
-    for (id, conn) in connections {
-        let base_url = conn.base_url.trim().trim_end_matches('/').to_string();
-        if base_url.is_empty() {
-            continue;
+    // 1. Desktop logged-in platform gateway models + free models
+    if let Some(gw) = crate::local::platform_gateway::discover_catalog() {
+        for item in gw.models {
+            let transport = match item.base_url {
+                Some(base_url) => DiscoverLlmTransport::DirectHttp {
+                    base_url,
+                    api_key: item.api_key,
+                    model: item.model.clone(),
+                    supports_temperature: item.supports_temperature,
+                },
+                None => DiscoverLlmTransport::OpenCodeHarness {
+                    full_model: item.id.clone(),
+                },
+            };
+            push_unique_model(
+                &mut models,
+                &mut seen,
+                DiscoverModelEntry {
+                    id: item.id,
+                    provider: item.provider,
+                    provider_name: item.provider_name,
+                    model: item.model,
+                    label: item.label,
+                    origin: "platform-gateway",
+                    is_free: item.is_free,
+                    transport,
+                },
+            );
         }
-        let Some(model) = conn.models.keys().next().cloned() else {
-            continue;
-        };
-        return Some(BriefLlmConfig {
-            origin: "local-models",
-            provider: id,
-            base_url,
-            api_key: conn.api_key.trim().to_string(),
-            model,
-            supports_temperature: true,
-        });
+        if platform_default_model.is_none() {
+            platform_default_model = gw.default_model;
+        }
+        if discover_default_model.is_none() {
+            discover_default_model = gw.discover_default_model;
+        }
     }
-    None
+
+    // 2. Managed executor / local OpenCode config + discover-model.json
+    let merged_oc = read_merged_opencode_config();
+    let (oc_models, oc_platform_default, oc_discover_default) =
+        collect_opencode_models(&merged_oc, read_discover_default_model_file());
+    for entry in oc_models {
+        push_unique_model(&mut models, &mut seen, entry);
+    }
+    if platform_default_model.is_none() {
+        platform_default_model = oc_platform_default;
+    }
+    if discover_default_model.is_none() {
+        discover_default_model = oc_discover_default;
+    }
+
+    // 3. Local inference connections (local-models.json)
+    if let Ok(connections) = crate::local::local_models::read() {
+        for (id, conn) in connections {
+            let base_url = conn.base_url.trim().trim_end_matches('/').to_string();
+            if base_url.is_empty() {
+                continue;
+            }
+            for model in conn.models.keys() {
+                let full_id = format!("{id}/{model}");
+                push_unique_model(
+                    &mut models,
+                    &mut seen,
+                    DiscoverModelEntry {
+                        id: full_id,
+                        provider: id.clone(),
+                        provider_name: conn.name.clone(),
+                        model: model.clone(),
+                        label: model.clone(),
+                        origin: "local-models",
+                        is_free: false,
+                        transport: DiscoverLlmTransport::DirectHttp {
+                            base_url: base_url.clone(),
+                            api_key: conn.api_key.trim().to_string(),
+                            model: model.clone(),
+                            supports_temperature: true,
+                        },
+                    },
+                );
+            }
+        }
+    }
+
+    // 4. Standard provider env vars only if no connected models exist
+    if models.is_empty() {
+        let env_candidates: [(&str, &str, &str, &str, &str); 4] = [
+            (
+                "OPENAI_API_KEY",
+                "openai",
+                "OpenAI",
+                "https://api.openai.com/v1",
+                "gpt-4o-mini",
+            ),
+            (
+                "OPENROUTER_API_KEY",
+                "openrouter",
+                "OpenRouter",
+                "https://openrouter.ai/api/v1",
+                "openai/gpt-4o-mini",
+            ),
+            (
+                "DEEPSEEK_API_KEY",
+                "deepseek",
+                "DeepSeek",
+                "https://api.deepseek.com/v1",
+                "deepseek-chat",
+            ),
+            (
+                "DASHSCOPE_API_KEY",
+                "dashscope",
+                "DashScope",
+                "https://dashscope.aliyuncs.com/compatible-mode/v1",
+                "qwen-plus",
+            ),
+        ];
+        for (key_var, provider, provider_name, default_base, model) in env_candidates {
+            if let Some(key) = env_or_synced(key_var) {
+                let base_url = if provider == "openai" {
+                    env_or_synced("OPENAI_BASE_URL")
+                        .unwrap_or_else(|| default_base.to_string())
+                        .trim_end_matches('/')
+                        .to_string()
+                } else {
+                    default_base.to_string()
+                };
+                push_unique_model(
+                    &mut models,
+                    &mut seen,
+                    DiscoverModelEntry {
+                        id: format!("{provider}/{model}"),
+                        provider: provider.to_string(),
+                        provider_name: provider_name.to_string(),
+                        model: model.to_string(),
+                        label: model.to_string(),
+                        origin: "env",
+                        is_free: false,
+                        transport: DiscoverLlmTransport::DirectHttp {
+                            base_url,
+                            api_key: key,
+                            model: model.to_string(),
+                            supports_temperature: true,
+                        },
+                    },
+                );
+            }
+        }
+    }
+
+    DiscoverCatalog {
+        models,
+        platform_default_model: platform_default_model.filter(|id| seen.contains(id)),
+        discover_default_model: discover_default_model.filter(|id| seen.contains(id)),
+    }
 }
 
-fn resolve_brief_llm_config() -> Option<BriefLlmConfig> {
-    let custom_model = env_or_synced("ORX_BRIEF_MODEL");
-    let custom_base = env_or_synced("ORX_BRIEF_BASE_URL");
-    let custom_key = env_or_synced("ORX_BRIEF_API_KEY");
+fn resolve_discover_target_in_catalog(
+    catalog: &DiscoverCatalog,
+    requested: Option<&str>,
+    strict: bool,
+) -> std::result::Result<Option<DiscoverModelEntry>, ApiError> {
+    if let Some(req_id) = requested.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(found) = catalog.models.iter().find(|m| m.id == req_id) {
+            return Ok(Some(found.clone()));
+        }
+        if strict {
+            return Err(bad_request("所选模型当前不可用，请切换其他已接入模型"));
+        }
+    }
+    Ok(catalog.default_entry())
+}
 
-    // Tier 1: Dedicated Paper Discovery LLM config (works with or without API key for internal gateways)
-    if let (Some(base), Some(model)) = (custom_base.as_ref(), custom_model.as_ref()) {
-        return Some(BriefLlmConfig {
-            origin: "dedicated",
-            provider: "dedicated".to_string(),
-            base_url: base.trim_end_matches('/').to_string(),
-            api_key: custom_key.unwrap_or_default(),
-            model: model.clone(),
-            supports_temperature: true,
-        });
-    }
-    if let Some(key) = custom_key {
-        return Some(BriefLlmConfig {
-            origin: "dedicated",
-            provider: "dedicated".to_string(),
-            base_url: custom_base
-                .or_else(|| env_or_synced("OPENAI_BASE_URL"))
-                .unwrap_or_else(|| "https://api.openai.com/v1".to_string())
-                .trim_end_matches('/')
-                .to_string(),
-            api_key: key,
-            model: custom_model.unwrap_or_else(|| "gpt-4o-mini".to_string()),
-            supports_temperature: true,
-        });
-    }
+fn resolve_discover_target(
+    requested: Option<&str>,
+    strict: bool,
+) -> std::result::Result<Option<DiscoverModelEntry>, ApiError> {
+    let catalog = build_discover_catalog();
+    resolve_discover_target_in_catalog(&catalog, requested, strict)
+}
 
-    // Tier 2: Platform Admin OpenCode config (opencode.json)
-    if let Some(cfg) = read_opencode_llm_config() {
-        return Some(cfg);
+async fn call_discover_llm_text(
+    entry: &DiscoverModelEntry,
+    system: &str,
+    user_prompt: &str,
+    timeout: Duration,
+    temperature: Option<f64>,
+    action: &str,
+) -> std::result::Result<String, ApiError> {
+    match &entry.transport {
+        DiscoverLlmTransport::DirectHttp {
+            base_url,
+            api_key,
+            model,
+            supports_temperature,
+        } => {
+            let endpoint = format!("{base_url}/chat/completions");
+            let payload = build_chat_completions_payload(
+                model,
+                json!([
+                    { "role": "system", "content": system },
+                    { "role": "user", "content": user_prompt }
+                ]),
+                false,
+                None,
+                supports_temperature.then_some(temperature).flatten(),
+            );
+            let res = apply_optional_bearer(crate::client::http().post(&endpoint), api_key)
+                .timeout(timeout)
+                .json(&payload)
+                .send()
+                .await
+                .map_err(|e| bad_request(summarize_llm_request_error(action, &e)))?;
+            if !res.status().is_success() {
+                if res.status() == reqwest::StatusCode::PAYMENT_REQUIRED {
+                    return Err(bad_request(
+                        "Token 额度不足，请切换至免费模型或联系管理员调整额度",
+                    ));
+                }
+                return Err(bad_request(format!(
+                    "模型接口返回错误 ({})",
+                    res.status().as_u16()
+                )));
+            }
+            let body: Value = res
+                .json()
+                .await
+                .map_err(|e| bad_request(summarize_llm_parse_error(action, &e)))?;
+            Ok(body["choices"][0]["message"]["content"]
+                .as_str()
+                .unwrap_or("")
+                .to_string())
+        }
+        DiscoverLlmTransport::OpenCodeHarness { full_model } => {
+            let Some(harness) = crate::local::harness::chat_harness("opencode") else {
+                return Err(bad_request("当前环境未就绪内置模型引擎，无法调用所选模型"));
+            };
+            harness
+                .one_shot(crate::local::harness::OneShot {
+                    system,
+                    prompt: user_prompt,
+                    quality: crate::local::harness::OneShotQuality::Standard,
+                    model: Some(full_model),
+                    reasoning: None,
+                    timeout,
+                })
+                .await
+                .map_err(|e| {
+                    eprintln!("orx up: {action} (harness {full_model}) 失败: {e}");
+                    bad_request(format!("{action}失败：{e}"))
+                })
+        }
     }
-
-    // Tier 3: Connected MobileSci platform quota gateway / local inference models
-    if let Some(cfg) = read_platform_gateway_llm_config() {
-        return Some(cfg);
-    }
-    if let Some(cfg) = read_local_models_llm_config() {
-        return Some(cfg);
-    }
-
-    // Tier 4: Standard provider environment variables
-    if let Some(key) = env_or_synced("OPENAI_API_KEY") {
-        return Some(BriefLlmConfig {
-            origin: "env",
-            provider: "openai".to_string(),
-            base_url: env_or_synced("OPENAI_BASE_URL")
-                .unwrap_or_else(|| "https://api.openai.com/v1".to_string())
-                .trim_end_matches('/')
-                .to_string(),
-            api_key: key,
-            model: custom_model.unwrap_or_else(|| "gpt-4o-mini".to_string()),
-            supports_temperature: true,
-        });
-    }
-    if let Some(key) = env_or_synced("OPENROUTER_API_KEY") {
-        return Some(BriefLlmConfig {
-            origin: "env",
-            provider: "openrouter".to_string(),
-            base_url: "https://openrouter.ai/api/v1".to_string(),
-            api_key: key,
-            model: custom_model.unwrap_or_else(|| "openai/gpt-4o-mini".to_string()),
-            supports_temperature: true,
-        });
-    }
-    if let Some(key) = env_or_synced("DEEPSEEK_API_KEY") {
-        return Some(BriefLlmConfig {
-            origin: "env",
-            provider: "deepseek".to_string(),
-            base_url: "https://api.deepseek.com/v1".to_string(),
-            api_key: key,
-            model: custom_model.unwrap_or_else(|| "deepseek-chat".to_string()),
-            supports_temperature: true,
-        });
-    }
-    if let Some(key) = env_or_synced("DASHSCOPE_API_KEY") {
-        return Some(BriefLlmConfig {
-            origin: "env",
-            provider: "dashscope".to_string(),
-            base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1".to_string(),
-            api_key: key,
-            model: custom_model.unwrap_or_else(|| "qwen-plus".to_string()),
-            supports_temperature: true,
-        });
-    }
-    None
 }
 
 /// Rewrites `host.docker.internal` to `127.0.0.1` when running on a host where
@@ -1958,32 +2248,47 @@ fn apply_optional_bearer(req: reqwest::RequestBuilder, api_key: &str) -> reqwest
 }
 
 fn discover_llm_settings_json() -> Value {
-    let base_url = env_or_synced("ORX_BRIEF_BASE_URL").unwrap_or_default();
-    let model = env_or_synced("ORX_BRIEF_MODEL").unwrap_or_default();
-    let key = env_or_synced("ORX_BRIEF_API_KEY").unwrap_or_default();
-    let effective = resolve_brief_llm_config();
+    let catalog = build_discover_catalog();
+    let default_id = catalog.effective_default_id().map(str::to_string);
+    let effective = catalog.default_entry();
+    let models_json: Vec<Value> = catalog
+        .models
+        .iter()
+        .map(|m| {
+            json!({
+                "id": m.id,
+                "provider": m.provider,
+                "providerName": m.provider_name,
+                "model": m.model,
+                "label": m.label,
+                "origin": m.origin,
+                "isFree": m.is_free,
+                "isDefault": default_id.as_deref() == Some(m.id.as_str()),
+                "isDiscoverDefault": catalog.discover_default_model.as_deref() == Some(m.id.as_str()),
+            })
+        })
+        .collect();
     json!({
-        "dedicated": {
-            "configured": !base_url.is_empty() && !model.is_empty(),
-            "baseUrl": base_url,
-            "model": model,
-            "hasApiKey": !key.is_empty(),
-            "maskedApiKey": (!key.is_empty()).then(|| mask_token(&key)),
-        },
+        "defaultModel": default_id,
+        "platformDefaultModel": catalog.platform_default_model,
+        "discoverDefaultModel": catalog.discover_default_model,
+        "models": models_json,
         "effective": match effective {
-            Some(cfg) => json!({
+            Some(entry) => json!({
                 "configured": true,
-                "origin": cfg.origin,
-                "provider": cfg.provider,
-                "baseUrl": cfg.base_url,
-                "model": cfg.model,
+                "origin": entry.origin,
+                "provider": entry.provider,
+                "model": entry.model,
+                "modelId": entry.id,
+                "label": entry.label,
             }),
             None => json!({
                 "configured": false,
                 "origin": Value::Null,
                 "provider": Value::Null,
-                "baseUrl": Value::Null,
                 "model": Value::Null,
+                "modelId": Value::Null,
+                "label": Value::Null,
             }),
         }
     })
@@ -1993,160 +2298,6 @@ pub(super) async fn discover_llm_settings() -> ApiResult {
     tokio::task::spawn_blocking(|| Ok(Json(discover_llm_settings_json())))
         .await
         .map_err(|e| ApiError::from(anyhow!("discover-llm task failed: {e}")))?
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct SetDiscoverLlmReq {
-    #[serde(default)]
-    base_url: String,
-    #[serde(default)]
-    model: String,
-    #[serde(default)]
-    api_key: Option<String>,
-    #[serde(default)]
-    clear_api_key: bool,
-    #[serde(default)]
-    clear_all: bool,
-}
-
-pub(super) async fn set_discover_llm_settings(Json(req): Json<SetDiscoverLlmReq>) -> ApiResult {
-    tokio::task::spawn_blocking(move || {
-        if req.clear_all {
-            crate::config::remove_synced_env_var("ORX_BRIEF_BASE_URL")
-                .map_err(|e| ApiError::from(anyhow!("failed to clear base URL: {e}")))?;
-            crate::config::remove_synced_env_var("ORX_BRIEF_MODEL")
-                .map_err(|e| ApiError::from(anyhow!("failed to clear model: {e}")))?;
-            crate::config::remove_synced_env_var("ORX_BRIEF_API_KEY")
-                .map_err(|e| ApiError::from(anyhow!("failed to clear API key: {e}")))?;
-            return Ok(Json(discover_llm_settings_json()));
-        }
-
-        let base_url = req.base_url.trim().trim_end_matches('/').to_string();
-        let model = req.model.trim().to_string();
-        if !(base_url.starts_with("http://") || base_url.starts_with("https://")) {
-            return Err(bad_request("Base URL 必须以 http:// 或 https:// 开头"));
-        }
-        if model.is_empty() {
-            return Err(bad_request("Model ID 不能为空"));
-        }
-
-        let mut pairs: Vec<(&str, String)> =
-            vec![("ORX_BRIEF_BASE_URL", base_url), ("ORX_BRIEF_MODEL", model)];
-        if req.clear_api_key {
-            crate::config::remove_synced_env_var("ORX_BRIEF_API_KEY")
-                .map_err(|e| ApiError::from(anyhow!("failed to clear API key: {e}")))?;
-        } else if let Some(key) = req
-            .api_key
-            .as_deref()
-            .map(str::trim)
-            .filter(|k| !k.is_empty())
-        {
-            pairs.push(("ORX_BRIEF_API_KEY", key.to_string()));
-        }
-
-        let refs: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        crate::config::write_synced_env_vars(&refs)
-            .map_err(|e| ApiError::from(anyhow!("保存论文发现模型配置失败: {e}")))?;
-        Ok(Json(discover_llm_settings_json()))
-    })
-    .await
-    .map_err(|e| ApiError::from(anyhow!("discover-llm save failed: {e}")))?
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct TestDiscoverLlmReq {
-    #[serde(default)]
-    base_url: Option<String>,
-    #[serde(default)]
-    model: Option<String>,
-    #[serde(default)]
-    api_key: Option<String>,
-}
-
-pub(super) async fn test_discover_llm_settings(Json(req): Json<TestDiscoverLlmReq>) -> ApiResult {
-    let fallback = resolve_brief_llm_config();
-    let base_url = req
-        .base_url
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| s.trim_end_matches('/').to_string())
-        .or_else(|| fallback.as_ref().map(|c| c.base_url.clone()))
-        .ok_or_else(|| bad_request("请先填写 Base URL 与 Model ID，或保存配置后再测试"))?;
-    let model = req
-        .model
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .or_else(|| fallback.as_ref().map(|c| c.model.clone()))
-        .ok_or_else(|| bad_request("请先填写 Model ID"))?;
-    let api_key = req
-        .api_key
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .or_else(|| env_or_synced("ORX_BRIEF_API_KEY"))
-        .or_else(|| fallback.as_ref().map(|c| c.api_key.clone()))
-        .unwrap_or_default();
-
-    let supports_temperature = fallback
-        .as_ref()
-        .filter(|c| c.model == model)
-        .map(|c| c.supports_temperature)
-        .unwrap_or(true);
-
-    let endpoint = format!("{base_url}/chat/completions");
-    let started = std::time::Instant::now();
-    let payload = build_chat_completions_payload(
-        &model,
-        json!([{ "role": "user", "content": "Reply OK" }]),
-        false,
-        Some(16),
-        supports_temperature.then_some(0.0),
-    );
-    let req_builder = apply_optional_bearer(crate::client::http().post(&endpoint), &api_key)
-        .timeout(LLM_FAST_TIMEOUT)
-        .json(&payload);
-
-    match req_builder.send().await {
-        Ok(res) if res.status().is_success() => {
-            let duration_ms = started.elapsed().as_millis() as u64;
-            Ok(Json(json!({
-                "ok": true,
-                "message": "模型连通性验证成功，可用于研究简报、中文速读与图谱语义增强",
-                "durationMs": duration_ms,
-                "model": model,
-                "baseUrl": base_url,
-            })))
-        }
-        Ok(res) => {
-            let status = res.status().as_u16();
-            let text = res.text().await.unwrap_or_default();
-            let snippet: String = text.chars().take(180).collect();
-            let duration_ms = started.elapsed().as_millis() as u64;
-            Ok(Json(json!({
-                "ok": false,
-                "message": format!("接口返回 HTTP {status}: {snippet}"),
-                "durationMs": duration_ms,
-                "model": model,
-                "baseUrl": base_url,
-            })))
-        }
-        Err(err) => {
-            let duration_ms = started.elapsed().as_millis() as u64;
-            Ok(Json(json!({
-                "ok": false,
-                "message": format!("连接模型服务失败: {err}"),
-                "durationMs": duration_ms,
-                "model": model,
-                "baseUrl": base_url,
-            })))
-        }
-    }
 }
 
 fn build_deterministic_fallback_markdown(
@@ -2209,7 +2360,7 @@ fn build_deterministic_fallback_markdown(
     }
     lines.push(String::new());
     let hint = reason.unwrap_or(
-        "当前环境未配置直连模型 Key，已自动生成结构化统计简报；在「设置 → 环境变量」中配置 `OPENAI_API_KEY`、`DEEPSEEK_API_KEY` 或 `OPENROUTER_API_KEY` 即可启用 AI 深度综述结论。",
+        "当前环境未接入可用大模型，已自动生成结构化统计简报；请前往「系统管理员 → 大模型接入」配置平台模型后启用 AI 深度综述结论。",
     );
     lines.push(format!("> {hint}"));
     lines.join("\n")
@@ -2220,6 +2371,8 @@ fn build_deterministic_fallback_markdown(
 pub(super) struct DiscoverBriefReq {
     query: String,
     papers: Vec<crate::client::LitHit>,
+    #[serde(default)]
+    model: Option<String>,
 }
 
 pub(super) async fn discover_brief_stream_api(
@@ -2235,7 +2388,7 @@ pub(super) async fn discover_brief_stream_api(
     }
 
     let (_, summary, _) = build_paper_graph(&req.papers);
-    let llm_config = resolve_brief_llm_config();
+    let llm_entry = resolve_discover_target(req.model.as_deref(), true)?;
     let papers = req.papers;
 
     let (tx, rx) = mpsc::channel::<Event>(64);
@@ -2255,10 +2408,12 @@ pub(super) async fn discover_brief_stream_api(
             .collect();
 
         let meta_payload = json!({
-            "configured": llm_config.is_some(),
-            "origin": llm_config.as_ref().map(|c| c.origin),
-            "provider": llm_config.as_ref().map(|c| c.provider.as_str()),
-            "model": llm_config.as_ref().map(|c| c.model.as_str()),
+            "configured": llm_entry.is_some(),
+            "origin": llm_entry.as_ref().map(|c| c.origin),
+            "provider": llm_entry.as_ref().map(|c| c.provider.as_str()),
+            "model": llm_entry.as_ref().map(|c| c.model.as_str()),
+            "modelId": llm_entry.as_ref().map(|c| c.id.as_str()),
+            "label": llm_entry.as_ref().map(|c| c.label.as_str()),
             "summary": summary,
             "citedPapers": cited_papers,
         });
@@ -2274,7 +2429,7 @@ pub(super) async fn discover_brief_stream_api(
             return;
         }
 
-        let Some(cfg) = llm_config else {
+        let Some(entry) = llm_entry else {
             let fallback = build_deterministic_fallback_markdown(&query, &papers, &summary, None);
             let _ = tx
                 .send(
@@ -2334,102 +2489,217 @@ pub(super) async fn discover_brief_stream_api(
             论文列表：\n{}",
             context_lines.join("\n\n")
         );
+        let system = "你是一位严谨的科研文献分析专家，擅长从多篇论文摘要中提炼研究脉络与结论，并严格标注 [n] 引用。";
 
-        let client = llm_stream_http();
-        let endpoint = format!("{}/chat/completions", cfg.base_url);
-        let payload = build_chat_completions_payload(
-            &cfg.model,
-            json!([
-                { "role": "system", "content": "你是一位严谨的科研文献分析专家，擅长从多篇论文摘要中提炼研究脉络与结论，并严格标注 [n] 引用。" },
-                { "role": "user", "content": prompt }
-            ]),
-            true,
-            None,
-            cfg.supports_temperature.then_some(0.2),
-        );
-        let req_res = apply_optional_bearer(client.post(&endpoint), &cfg.api_key)
-            .json(&payload)
-            .send()
-            .await;
-
-        let Ok(res) = req_res else {
-            send_deterministic_brief_fallback(
-                &tx,
-                &query,
-                &papers,
-                &summary,
-                "模型接口连接失败，已自动切换为确定性统计简报。",
-            )
-            .await;
-            return;
-        };
-
-        if !res.status().is_success() {
-            let status = res.status().as_u16();
-            send_deterministic_brief_fallback(
-                &tx,
-                &query,
-                &papers,
-                &summary,
-                &format!("模型接口返回状态 {status}，已自动切换为确定性统计简报。"),
-            )
-            .await;
-            return;
-        }
-
-        let mut stream = res.bytes_stream();
-        let mut buf = String::new();
         let mut emitted_content = false;
-        while let Some(chunk_res) = stream.next().await {
-            let Ok(bytes) = chunk_res else {
-                break;
-            };
-            buf.push_str(&String::from_utf8_lossy(&bytes).replace("\r\n", "\n"));
-            while let Some(pos) = buf.find('\n') {
-                let line = buf[..pos].trim().to_string();
-                buf.drain(..=pos);
-                if !line.starts_with("data:") {
-                    continue;
-                }
-                let data = line.trim_start_matches("data:").trim();
-                if data == "[DONE]" {
-                    if !emitted_content {
-                        send_deterministic_brief_fallback(
-                            &tx,
-                            &query,
-                            &papers,
-                            &summary,
-                            "模型未返回有效简报正文，已自动切换为确定性统计简报。",
+        match &entry.transport {
+            DiscoverLlmTransport::DirectHttp {
+                base_url,
+                api_key,
+                model,
+                supports_temperature,
+            } => {
+                let client = llm_stream_http();
+                let endpoint = format!("{base_url}/chat/completions");
+                let payload = build_chat_completions_payload(
+                    model,
+                    json!([
+                        { "role": "system", "content": system },
+                        { "role": "user", "content": prompt }
+                    ]),
+                    true,
+                    None,
+                    supports_temperature.then_some(0.2),
+                );
+                let req_res = apply_optional_bearer(client.post(&endpoint), api_key)
+                    .json(&payload)
+                    .send()
+                    .await;
+
+                let Ok(res) = req_res else {
+                    send_deterministic_brief_fallback(
+                        &tx,
+                        &query,
+                        &papers,
+                        &summary,
+                        "模型接口连接失败，已自动切换为确定性统计简报。",
+                    )
+                    .await;
+                    return;
+                };
+
+                if !res.status().is_success() {
+                    let status = res.status();
+                    let reason = if status == reqwest::StatusCode::PAYMENT_REQUIRED {
+                        "Token 额度不足，无法生成 AI 研究简报，可切换至免费模型或联系管理员调整额度。"
+                            .to_string()
+                    } else {
+                        format!(
+                            "模型接口返回状态 {}，已自动切换为确定性统计简报。",
+                            status.as_u16()
                         )
-                        .await;
-                        return;
-                    }
-                    let _ = tx
-                        .send(
-                            Event::default()
-                                .event("done")
-                                .data(json!({ "mode": "llm" }).to_string()),
-                        )
+                    };
+                    send_deterministic_brief_fallback(&tx, &query, &papers, &summary, &reason)
                         .await;
                     return;
                 }
-                if let Ok(parsed) = serde_json::from_str::<Value>(data) {
-                    if let Some(content) = parsed["choices"][0]["delta"]["content"].as_str() {
-                        if !content.is_empty() {
-                            emitted_content = true;
-                            if tx
+
+                let mut stream = res.bytes_stream();
+                let mut buf = String::new();
+                while let Some(chunk_res) = stream.next().await {
+                    let Ok(bytes) = chunk_res else {
+                        break;
+                    };
+                    buf.push_str(&String::from_utf8_lossy(&bytes).replace("\r\n", "\n"));
+                    while let Some(pos) = buf.find('\n') {
+                        let line = buf[..pos].trim().to_string();
+                        buf.drain(..=pos);
+                        if !line.starts_with("data:") {
+                            continue;
+                        }
+                        let data = line.trim_start_matches("data:").trim();
+                        if data == "[DONE]" {
+                            if !emitted_content {
+                                send_deterministic_brief_fallback(
+                                    &tx,
+                                    &query,
+                                    &papers,
+                                    &summary,
+                                    "模型未返回有效简报正文，已自动切换为确定性统计简报。",
+                                )
+                                .await;
+                                return;
+                            }
+                            let _ = tx
                                 .send(
                                     Event::default()
-                                        .event("delta")
-                                        .data(json!({ "text": content }).to_string()),
+                                        .event("done")
+                                        .data(json!({ "mode": "llm" }).to_string()),
                                 )
-                                .await
-                                .is_err()
+                                .await;
+                            return;
+                        }
+                        if let Ok(parsed) = serde_json::from_str::<Value>(data) {
+                            if let Some(content) = parsed["choices"][0]["delta"]["content"].as_str()
                             {
-                                return;
+                                if !content.is_empty() {
+                                    emitted_content = true;
+                                    if tx
+                                        .send(
+                                            Event::default()
+                                                .event("delta")
+                                                .data(json!({ "text": content }).to_string()),
+                                        )
+                                        .await
+                                        .is_err()
+                                    {
+                                        return;
+                                    }
+                                }
                             }
                         }
                     }
+                }
+            }
+            DiscoverLlmTransport::OpenCodeHarness { full_model } => {
+                let Some(harness) = crate::local::harness::chat_harness("opencode") else {
+                    send_deterministic_brief_fallback(
+                        &tx,
+                        &query,
+                        &papers,
+                        &summary,
+                        "内置模型引擎未就绪，已自动切换为确定性统计简报。",
+                    )
+                    .await;
+                    return;
+                };
+                let (delta_tx, mut delta_rx) = mpsc::unbounded_channel::<String>();
+                let sent_len = std::sync::Arc::new(std::sync::Mutex::new(0usize));
+                let sent_len_cb = sent_len.clone();
+                let cancel = tokio_util::sync::CancellationToken::new();
+                let cancel_watch = cancel.clone();
+                let tx_forward = tx.clone();
+                let forward_task = tokio::spawn(async move {
+                    let mut emitted = false;
+                    loop {
+                        tokio::select! {
+                            _ = tx_forward.closed() => {
+                                cancel_watch.cancel();
+                                break;
+                            }
+                            next = delta_rx.recv() => {
+                                let Some(chunk) = next else {
+                                    break;
+                                };
+                                if chunk.is_empty() {
+                                    continue;
+                                }
+                                emitted = true;
+                                if tx_forward
+                                    .send(
+                                        Event::default()
+                                            .event("delta")
+                                            .data(json!({ "text": chunk }).to_string()),
+                                    )
+                                    .await
+                                    .is_err()
+                                {
+                                    cancel_watch.cancel();
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    emitted
+                });
+                let sink = crate::local::harness::OneShotSink {
+                    on_text: std::sync::Arc::new(move |full: &str| {
+                        let Ok(mut sent) = sent_len_cb.lock() else {
+                            return;
+                        };
+                        if full.len() <= *sent || !full.is_char_boundary(*sent) {
+                            return;
+                        }
+                        let delta = &full[*sent..];
+                        if !delta.is_empty() {
+                            *sent = full.len();
+                            let _ = delta_tx.send(delta.to_string());
+                        }
+                    }),
+                    on_reasoning: None,
+                    done_when: None,
+                    cancel: Some(cancel.clone()),
+                };
+                let stream_res = harness
+                    .one_shot_streaming(
+                        crate::local::harness::OneShot {
+                            system,
+                            prompt: &prompt,
+                            quality: crate::local::harness::OneShotQuality::Standard,
+                            model: Some(full_model),
+                            reasoning: None,
+                            timeout: LLM_HEAVY_TIMEOUT,
+                        },
+                        sink,
+                    )
+                    .await;
+                let forwarded = forward_task.await.unwrap_or(false);
+                if cancel.is_cancelled() {
+                    return;
+                }
+                if forwarded {
+                    emitted_content = true;
+                } else if let Err(err) = stream_res {
+                    eprintln!("orx up: 简报流式生成 ({full_model}) 失败: {err}");
+                    send_deterministic_brief_fallback(
+                        &tx,
+                        &query,
+                        &papers,
+                        &summary,
+                        "模型生成简报失败，已自动切换为确定性统计简报。",
+                    )
+                    .await;
+                    return;
                 }
             }
         }
@@ -2467,21 +2737,21 @@ pub(super) struct QuickSummaryReq {
     abstract_text: String,
     #[serde(default)]
     tldr: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
 }
 
 pub(super) async fn quick_summary_api(Json(req): Json<QuickSummaryReq>) -> ApiResult {
     if req.title.trim().is_empty() {
         return Err(bad_request("title is required"));
     }
-    let Some(cfg) = resolve_brief_llm_config() else {
+    let Some(entry) = resolve_discover_target(req.model.as_deref(), true)? else {
         return Ok(Json(json!({
             "configured": false,
-            "message": "未检测到可用的模型配置，请前往「系统管理员 → 大模型接入」配置论文发现专用模型。",
+            "message": "未检测到可用的模型配置，请前往「系统管理员 → 大模型接入」配置平台模型。",
         })));
     };
 
-    let endpoint = format!("{}/chat/completions", cfg.base_url);
-    let client = crate::client::http();
     let user_content = format!(
         "请阅读以下论文标题与摘要，输出严格的 JSON 对象（不要加 markdown 代码块），包含三个字段：\n\
         - \"zhTldr\": 一句话中文核心贡献（不超过40字）\n\
@@ -2493,37 +2763,16 @@ pub(super) async fn quick_summary_api(Json(req): Json<QuickSummaryReq>) -> ApiRe
         req.abstract_text.chars().take(2000).collect::<String>()
     );
 
-    let payload = build_chat_completions_payload(
-        &cfg.model,
-        json!([
-            { "role": "system", "content": "你是严谨的学术论文速读助手，只返回合法 JSON。" },
-            { "role": "user", "content": user_content }
-        ]),
-        false,
-        None,
-        cfg.supports_temperature.then_some(0.1),
-    );
-    let res = apply_optional_bearer(client.post(&endpoint), &cfg.api_key)
-        .timeout(LLM_JSON_TIMEOUT)
-        .json(&payload)
-        .send()
-        .await
-        .map_err(|e| bad_request(summarize_llm_request_error("模型请求", &e)))?;
-
-    if !res.status().is_success() {
-        return Err(bad_request(format!(
-            "模型接口返回错误 ({})",
-            res.status().as_u16()
-        )));
-    }
-    let body = res
-        .json::<Value>()
-        .await
-        .map_err(|e| bad_request(summarize_llm_parse_error("模型响应", &e)))?;
-    let content = body["choices"][0]["message"]["content"]
-        .as_str()
-        .unwrap_or("")
-        .trim();
+    let content = call_discover_llm_text(
+        &entry,
+        "你是严谨的学术论文速读助手，只返回合法 JSON。",
+        &user_content,
+        LLM_JSON_TIMEOUT,
+        Some(0.1),
+        "模型请求",
+    )
+    .await?;
+    let content = content.trim();
     let cleaned = content
         .strip_prefix("```json")
         .or_else(|| content.strip_prefix("```"))
@@ -2555,13 +2804,15 @@ pub(super) async fn quick_summary_api(Json(req): Json<QuickSummaryReq>) -> ApiRe
 pub(super) struct EnrichGraphReq {
     query: String,
     papers: Vec<crate::client::LitHit>,
+    #[serde(default)]
+    model: Option<String>,
 }
 
 pub(super) async fn enrich_graph_api(Json(req): Json<EnrichGraphReq>) -> ApiResult {
-    let Some(cfg) = resolve_brief_llm_config() else {
+    let Some(entry) = resolve_discover_target(req.model.as_deref(), true)? else {
         return Ok(Json(json!({
             "configured": false,
-            "message": "尚未配置论文发现大模型，请前往「系统管理员 → 大模型接入」配置专用模型后启用 AI 语义关系抽取。",
+            "message": "尚未接入可用大模型，请前往「系统管理员 → 大模型接入」配置后启用 AI 语义关系抽取。",
             "nodes": [],
             "edges": [],
         })));
@@ -2569,7 +2820,7 @@ pub(super) async fn enrich_graph_api(Json(req): Json<EnrichGraphReq>) -> ApiResu
     if req.papers.is_empty() {
         return Ok(Json(json!({
             "configured": true,
-            "model": cfg.model,
+            "model": entry.model,
             "nodes": [],
             "edges": [],
         })));
@@ -2593,38 +2844,16 @@ pub(super) async fn enrich_graph_api(Json(req): Json<EnrichGraphReq>) -> ApiResu
         listing.join("\n")
     );
 
-    let endpoint = format!("{}/chat/completions", cfg.base_url);
-    let payload = build_chat_completions_payload(
-        &cfg.model,
-        json!([
-            { "role": "system", "content": "你是严谨的科研知识图谱抽取助手，只返回合法 JSON。" },
-            { "role": "user", "content": prompt }
-        ]),
-        false,
-        None,
-        cfg.supports_temperature.then_some(0.1),
-    );
-    let res = apply_optional_bearer(crate::client::http().post(&endpoint), &cfg.api_key)
-        .timeout(LLM_HEAVY_TIMEOUT)
-        .json(&payload)
-        .send()
-        .await
-        .map_err(|e| bad_request(summarize_llm_request_error("AI 图谱增强请求", &e)))?;
-
-    if !res.status().is_success() {
-        return Err(bad_request(format!(
-            "AI 图谱增强接口返回错误 ({})",
-            res.status().as_u16()
-        )));
-    }
-    let body = res
-        .json::<Value>()
-        .await
-        .map_err(|e| bad_request(summarize_llm_parse_error("图谱增强响应", &e)))?;
-    let content = body["choices"][0]["message"]["content"]
-        .as_str()
-        .unwrap_or("")
-        .trim();
+    let content = call_discover_llm_text(
+        &entry,
+        "你是严谨的科研知识图谱抽取助手，只返回合法 JSON。",
+        &prompt,
+        LLM_HEAVY_TIMEOUT,
+        Some(0.1),
+        "AI 图谱增强请求",
+    )
+    .await?;
+    let content = content.trim();
     let cleaned = content
         .strip_prefix("```json")
         .or_else(|| content.strip_prefix("```"))
@@ -2756,7 +2985,7 @@ pub(super) async fn enrich_graph_api(Json(req): Json<EnrichGraphReq>) -> ApiResu
 
     Ok(Json(json!({
         "configured": true,
-        "model": cfg.model,
+        "model": entry.model,
         "nodes": new_nodes,
         "edges": new_edges,
     })))
@@ -2768,6 +2997,8 @@ pub(super) struct ComparePapersReq {
     #[serde(default)]
     query: Option<String>,
     papers: Vec<crate::client::LitHit>,
+    #[serde(default)]
+    model: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2863,14 +3094,14 @@ pub(super) async fn compare_papers_api(Json(req): Json<ComparePapersReq>) -> Api
     }
 
     let fallback_rows = deterministic_compare_rows(&papers);
-    let Some(cfg) = resolve_brief_llm_config() else {
+    let Some(entry) = resolve_discover_target(req.model.as_deref(), true)? else {
         let md = build_compare_markdown(
             &fallback_rows,
             "尚未接入大模型，当前展示基于论文元数据的基础对照表。",
         );
         return Ok(Json(json!({
             "configured": false,
-            "message": "尚未配置论文发现大模型，请前往「系统管理员 → 大模型接入」配置后获取 AI 深度横向对比分析。",
+            "message": "尚未接入可用大模型，请前往「系统管理员 → 大模型接入」配置后获取 AI 深度横向对比分析。",
             "rows": fallback_rows,
             "synthesis": "",
             "markdown": md,
@@ -2926,40 +3157,17 @@ pub(super) async fn compare_papers_api(Json(req): Json<ComparePapersReq>) -> Api
         listing.join("\n\n")
     );
 
-    let endpoint = format!("{}/chat/completions", cfg.base_url);
-    let payload = build_chat_completions_payload(
-        &cfg.model,
-        json!([
-            { "role": "system", "content": "你是严谨的科研文献横向评测助手，只输出合法 JSON。" },
-            { "role": "user", "content": prompt }
-        ]),
-        false,
-        None,
-        cfg.supports_temperature.then_some(0.15),
-    );
-
-    let res = apply_optional_bearer(crate::client::http().post(&endpoint), &cfg.api_key)
-        .timeout(LLM_HEAVY_TIMEOUT)
-        .json(&payload)
-        .send()
-        .await
-        .map_err(|e| bad_request(summarize_llm_request_error("AI 横向对比请求", &e)))?;
-
-    if !res.status().is_success() {
-        return Err(bad_request(format!(
-            "AI 横向对比接口返回错误 ({})",
-            res.status().as_u16()
-        )));
-    }
-    let body: Value = res
-        .json()
-        .await
-        .map_err(|e| bad_request(summarize_llm_parse_error("对比响应", &e)))?;
-    let content = body["choices"][0]["message"]["content"]
-        .as_str()
-        .unwrap_or("");
+    let content = call_discover_llm_text(
+        &entry,
+        "你是严谨的科研文献横向评测助手，只输出合法 JSON。",
+        &prompt,
+        LLM_HEAVY_TIMEOUT,
+        Some(0.15),
+        "AI 横向对比请求",
+    )
+    .await?;
     let parsed: Value =
-        serde_json::from_str(strip_json_fence(content)).unwrap_or_else(|_| json!({}));
+        serde_json::from_str(strip_json_fence(&content)).unwrap_or_else(|_| json!({}));
 
     let mut rows = Vec::new();
     if let Some(arr) = parsed["rows"].as_array() {
@@ -2998,7 +3206,7 @@ pub(super) async fn compare_papers_api(Json(req): Json<ComparePapersReq>) -> Api
 
     Ok(Json(json!({
         "configured": true,
-        "model": cfg.model,
+        "model": entry.model,
         "rows": rows,
         "synthesis": synthesis,
         "markdown": markdown,
@@ -3211,9 +3419,11 @@ mod tests {
     }
 
     #[test]
-    fn parses_opencode_llm_config_and_skips_non_openai_providers() {
+    fn collects_opencode_models_respecting_enabled_disabled_and_free_providers() {
         let cfg = serde_json::json!({
-            "model": "anthropic/claude-sonnet",
+            "enabled_providers": ["deepseek", "opencode", "anthropic"],
+            "disabled_providers": ["anthropic"],
+            "model": "deepseek/deepseek-chat",
             "provider": {
                 "anthropic": {
                     "npm": "@ai-sdk/anthropic",
@@ -3223,22 +3433,55 @@ mod tests {
                 "deepseek": {
                     "npm": "@ai-sdk/openai-compatible",
                     "options": { "baseURL": "https://api.deepseek.com/v1/", "apiKey": "sk-ds" },
-                    "models": { "deepseek-chat": {} }
+                    "whitelist": ["deepseek-chat"],
+                    "models": { "deepseek-chat": { "name": "DeepSeek V3" } }
+                },
+                "opencode": {
+                    "whitelist": ["hy4-flash-free"]
                 }
             }
         });
-        let resolved = super::parse_opencode_llm_config(&cfg)
-            .expect("should fall back to openai-compatible provider");
-        assert_eq!(resolved.origin, "opencode");
-        assert_eq!(resolved.provider, "deepseek");
-        assert_eq!(resolved.base_url, "https://api.deepseek.com/v1");
-        assert_eq!(resolved.api_key, "sk-ds");
-        assert_eq!(resolved.model, "deepseek-chat");
-        assert!(resolved.supports_temperature);
+        let (models, platform_default, discover_default) =
+            super::collect_opencode_models(&cfg, Some("opencode/hy4-flash-free".to_string()));
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0].id, "deepseek/deepseek-chat");
+        assert_eq!(models[0].label, "DeepSeek V3");
+        assert!(!models[0].is_free);
+        assert_eq!(models[1].id, "opencode/hy4-flash-free");
+        assert!(models[1].is_free);
+        assert_eq!(platform_default.as_deref(), Some("deepseek/deepseek-chat"));
+        assert_eq!(discover_default.as_deref(), Some("opencode/hy4-flash-free"));
+
+        let catalog = super::DiscoverCatalog {
+            models,
+            platform_default_model: platform_default,
+            discover_default_model: discover_default,
+        };
+        assert_eq!(
+            catalog.effective_default_id(),
+            Some("opencode/hy4-flash-free")
+        );
+        let explicit = super::resolve_discover_target_in_catalog(
+            &catalog,
+            Some("deepseek/deepseek-chat"),
+            true,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(explicit.id, "deepseek/deepseek-chat");
+        assert!(
+            super::resolve_discover_target_in_catalog(&catalog, Some("missing/model"), true)
+                .is_err()
+        );
+        let fallback =
+            super::resolve_discover_target_in_catalog(&catalog, Some("missing/model"), false)
+                .unwrap()
+                .unwrap();
+        assert_eq!(fallback.id, "opencode/hy4-flash-free");
     }
 
     #[test]
-    fn parses_opencode_llm_config_disables_temperature_when_model_forbids_it() {
+    fn collects_opencode_models_disables_temperature_and_ignores_stale_discover_default() {
         let cfg = serde_json::json!({
             "model": "moonshotai-cn/kimi-k3",
             "provider": {
@@ -3256,16 +3499,27 @@ mod tests {
                 }
             }
         });
-        let resolved = super::parse_opencode_llm_config(&cfg).expect("should resolve");
-        assert_eq!(resolved.model, "kimi-k3");
-        assert!(!resolved.supports_temperature);
+        let (models, platform_default, discover_default) =
+            super::collect_opencode_models(&cfg, Some("stale/removed-model".to_string()));
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].id, "moonshotai-cn/kimi-k3");
+        assert_eq!(platform_default.as_deref(), Some("moonshotai-cn/kimi-k3"));
+        assert!(discover_default.is_none());
+        let supports_temperature = match &models[0].transport {
+            super::DiscoverLlmTransport::DirectHttp {
+                supports_temperature,
+                ..
+            } => *supports_temperature,
+            _ => panic!("expected DirectHttp transport"),
+        };
+        assert!(!supports_temperature);
 
         let payload = super::build_chat_completions_payload(
-            &resolved.model,
+            &models[0].model,
             serde_json::json!([{ "role": "user", "content": "hi" }]),
             true,
             None,
-            resolved.supports_temperature.then_some(0.2),
+            supports_temperature.then_some(0.2),
         );
         assert!(payload.get("temperature").is_none());
         assert_eq!(payload.get("stream"), Some(&serde_json::json!(true)));

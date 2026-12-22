@@ -73,6 +73,11 @@ export async function loadQuotaDocument(file, options = {}) {
     opencodeFreeModels: Array.isArray(document.opencodeFreeModels)
       ? document.opencodeFreeModels
       : [],
+    discoverDefaultModel:
+      typeof document.discoverDefaultModel === "string" &&
+      document.discoverDefaultModel.trim()
+        ? document.discoverDefaultModel.trim()
+        : null,
   };
 }
 export function validateQuotaModels(document, { allowEmpty = false } = {}) {
@@ -280,6 +285,28 @@ export function validateQuotaModels(document, { allowEmpty = false } = {}) {
       "OpenCode 免费模型目录缓存无效",
     );
   }
+  if (
+    document.discoverDefaultModel !== undefined &&
+    document.discoverDefaultModel !== null
+  ) {
+    check(
+      typeof document.discoverDefaultModel === "string",
+      503,
+      "论文发现默认模型配置无效",
+    );
+    const ref = document.discoverDefaultModel.trim();
+    const parts = ref.split("/");
+    check(
+      parts.length === 2 &&
+        /^[a-zA-Z0-9_-]{1,100}$/.test(parts[0]) &&
+        /^[a-zA-Z0-9_.:-]{1,120}$/.test(parts[1]) &&
+        !parts.some((p) =>
+          ["__proto__", "prototype", "constructor"].includes(p),
+        ),
+      503,
+      "论文发现默认模型配置无效",
+    );
+  }
   return document.models;
 }
 export function nativeUsage(value) {
@@ -304,6 +331,7 @@ export function publicModelConfig(
   base,
   secret,
   opencodeFreeModels = [],
+  discoverDefaultModel = null,
 ) {
   const groups = new Map();
   for (const model of models) {
@@ -344,10 +372,22 @@ export function publicModelConfig(
     models.length > 0
       ? `${models[0].providerId || "mobilesci"}/${models[0].id}`
       : `opencode/${opencodeFreeModels[0]}`;
+  const validDiscoverDefault =
+    typeof discoverDefaultModel === "string" &&
+    discoverDefaultModel.trim().length > 0 &&
+    (models.some(
+      (m) => `${m.providerId || "mobilesci"}/${m.id}` === discoverDefaultModel,
+    ) ||
+      (Array.isArray(opencodeFreeModels) &&
+        discoverDefaultModel.startsWith("opencode/") &&
+        opencodeFreeModels.includes(
+          discoverDefaultModel.slice("opencode/".length),
+        )));
   return {
     enabled_providers: [...groups.keys()],
     model: selected,
     small_model: selected,
+    discover_model: validDiscoverDefault ? discoverDefaultModel : selected,
     provider: Object.fromEntries(groups),
   };
 }
@@ -423,15 +463,22 @@ export function modelGateway({
     check(settings.enabled, 404, "Token 配额模型网关未启用");
     const user = await identity(req);
     await limit(`model-gateway:${user.user_id}`, 120, 60);
-    const { models, opencodeFreeModels } = await loadQuotaDocument(
-      settings.modelsFile,
-    );
+    const { models, opencodeFreeModels, discoverDefaultModel } =
+      await loadQuotaDocument(settings.modelsFile);
     const send = (value) => {
       res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
       res.end(JSON.stringify(value));
     };
     if (path === configPath && req.method === "GET") {
-      send(publicModelConfig(models, "", user.secret, opencodeFreeModels));
+      send(
+        publicModelConfig(
+          models,
+          "",
+          user.secret,
+          opencodeFreeModels,
+          discoverDefaultModel,
+        ),
+      );
       return true;
     }
     if (path === prefix + "/models" && req.method === "GET") {

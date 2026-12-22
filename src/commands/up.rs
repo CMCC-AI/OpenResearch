@@ -1043,11 +1043,7 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
         )
         .route(
             "/api/settings/discover-llm",
-            get(paper_intel::discover_llm_settings).post(paper_intel::set_discover_llm_settings),
-        )
-        .route(
-            "/api/settings/discover-llm/test",
-            post(paper_intel::test_discover_llm_settings),
+            get(paper_intel::discover_llm_settings),
         )
         .route("/api/harnesses", get(harnesses::list_harnesses))
         .route(

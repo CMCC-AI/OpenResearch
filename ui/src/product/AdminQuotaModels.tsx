@@ -77,7 +77,15 @@ function isQuotaModelsResponse(value: unknown): value is QuotaModels {
   return Boolean(value && typeof value === "object" && "models" in value && Array.isArray((value as QuotaModels).models));
 }
 
-export function AdminQuotaModels({ settings, base }: { settings: QuotaModels; base: string }) {
+export function AdminQuotaModels({
+  settings,
+  base,
+  onModelsChanged,
+}: {
+  settings: QuotaModels;
+  base: string;
+  onModelsChanged?: () => void;
+}) {
   const [saved, setSaved] = useState<QuotaModels>(settings);
   const [sessionProviders, setSessionProviders] = useState<Record<string, SessionProviderState>>({});
   const [tab, setTab] = useState<ActiveTab>(settings.models.length > 0 ? "models" : "providers");
@@ -226,6 +234,7 @@ export function AdminQuotaModels({ settings, base }: { settings: QuotaModels; ba
         setSaved((prev) => ({ ...prev, opencodeFreeModels: normalized }));
       }
       setMessage(successMessage);
+      onModelsChanged?.();
     } catch (cause) {
       const msg = cause instanceof Error ? cause.message : "保存免费模型配置失败";
       if (msg.includes("不支持的模型配置操作")) {
@@ -330,6 +339,7 @@ export function AdminQuotaModels({ settings, base }: { settings: QuotaModels; ba
           ? `已连接 ${connectDraft.name.trim() || id}，并探测到 ${discoveredModels.length} 个可用模型。请在下方勾选需要向用户开放的模型。`
           : `已连接 ${connectDraft.name.trim() || id}。请在下方展开并启用需要向用户开放的模型（平台至少保留一个启用模型）。`,
       );
+      onModelsChanged?.();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "连接供应商失败，请重试");
     } finally {
@@ -419,6 +429,7 @@ export function AdminQuotaModels({ settings, base }: { settings: QuotaModels; ba
         return next;
       });
       setMessage(`已断开 ${provider.name}，其下属模型已停止接受新调用。`);
+      onModelsChanged?.();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "断开供应商失败");
     } finally {
@@ -467,6 +478,7 @@ export function AdminQuotaModels({ settings, base }: { settings: QuotaModels; ba
     setModelEditor(null);
     setCustomModelDraft(null);
     setMessage("网关模型清单已保存，后续调用使用新配置；私人空间下次唤醒时刷新可用模型，用户额度与历史账本不变。");
+    onModelsChanged?.();
   }
 
   async function toggleModel(provider: ResolvedProvider, item: ResolvedProviderModel) {
@@ -485,6 +497,7 @@ export function AdminQuotaModels({ settings, base }: { settings: QuotaModels; ba
         });
         setSaved(result);
         setMessage(`已关闭模型「${item.name}」，该模型已停止接受新调用。`);
+        onModelsChanged?.();
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : "关闭模型失败");
       } finally {
@@ -535,8 +548,32 @@ export function AdminQuotaModels({ settings, base }: { settings: QuotaModels; ba
       });
       setSaved(result);
       setMessage(`已将「${model.name || model.id}」设为平台默认模型。`);
+      onModelsChanged?.();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "设置默认模型失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function setDiscoverDefaultModel(modelRef: string) {
+    setBusy(true);
+    clearFeedback();
+    try {
+      const result = await caseWrite<QuotaModels>(base, "admin/opencode", {
+        action: "setDiscoverDefaultModel",
+        model: modelRef || null,
+        revision: saved.revision,
+      });
+      setSaved(result);
+      setMessage(
+        modelRef
+          ? `已将论文发现默认模型设为「${modelRef}」。`
+          : "已将论文发现默认模型恢复为跟随平台默认模型。",
+      );
+      onModelsChanged?.();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "设置论文发现默认模型失败");
     } finally {
       setBusy(false);
     }
@@ -661,6 +698,53 @@ export function AdminQuotaModels({ settings, base }: { settings: QuotaModels; ba
             <Gift size={16} />
           </span>
         </div>
+      </section>
+
+      <section
+        aria-label="论文发现默认模型"
+        className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-background p-4 shadow-xs"
+      >
+        <div className="min-w-0 flex-1">
+          <h2 className="m-0 text-sm font-semibold text-text">论文发现默认模型</h2>
+          <p className="mt-1 mb-0 text-xs text-subtext">
+            「论文发现」的研究简报、中文速读、语义聚类与横向对比默认使用此模型；用户也可在论文发现页自行切换其他已开放模型。
+          </p>
+        </div>
+        <select
+          aria-label="论文发现默认模型"
+          disabled={busy}
+          value={saved.discoverDefaultModel ?? ""}
+          onChange={(event) => void setDiscoverDefaultModel(event.target.value)}
+          className="h-9 min-w-64 rounded-md border border-border bg-background px-2.5 text-sm text-text disabled:opacity-50"
+        >
+          <option value="">
+            跟随平台默认模型（当前：{defaultModel?.name || defaultModel?.id || "未配置"}）
+          </option>
+          {saved.models.length > 0 && (
+            <optgroup label="已开放网关模型">
+              {saved.models.map((model) => {
+                const ref = `${model.providerId || "mobilesci"}/${model.id}`;
+                return (
+                  <option key={ref} value={ref}>
+                    {model.name || model.id}（{model.providerName || model.providerId || "平台网关"}）
+                  </option>
+                );
+              })}
+            </optgroup>
+          )}
+          {enabledFreeModels.length > 0 && (
+            <optgroup label="免费模型（免额度）">
+              {enabledFreeModels.map((model) => {
+                const ref = `opencode/${model.id}`;
+                return (
+                  <option key={ref} value={ref}>
+                    {model.name}（免费）
+                  </option>
+                );
+              })}
+            </optgroup>
+          )}
+        </select>
       </section>
 
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-1">
@@ -991,6 +1075,9 @@ export function AdminQuotaModels({ settings, base }: { settings: QuotaModels; ba
                                     <div className="flex flex-wrap items-center gap-2">
                                       <span className="text-sm font-medium text-text">{item.name}</span>
                                       {item.isDefault && <Badge size="small" variant="success">默认模型</Badge>}
+                                      {item.enabled && item.savedModel && saved.discoverDefaultModel === `${provider.id}/${item.savedModel.id}` && (
+                                        <Badge size="small">论文发现默认</Badge>
+                                      )}
                                       {!item.enabled && item.source === "catalog" && <Badge size="small">内置目录</Badge>}
                                       {!item.enabled && item.source === "discovered" && (
                                         item.needsLimitConfirmation ? (
@@ -1255,6 +1342,9 @@ export function AdminQuotaModels({ settings, base }: { settings: QuotaModels; ba
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-medium text-text">{item.name}</span>
                     <Badge size="small" variant="success">免费 · 不限额度</Badge>
+                    {item.enabled && saved.discoverDefaultModel === `opencode/${item.id}` && (
+                      <Badge size="small">论文发现默认</Badge>
+                    )}
                     {item.isCustom && <Badge size="small">自定义</Badge>}
                   </div>
                   <div className="flex flex-wrap items-center gap-2 text-xs text-subtext">

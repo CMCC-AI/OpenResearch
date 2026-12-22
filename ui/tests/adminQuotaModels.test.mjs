@@ -100,6 +100,7 @@ test("AdminQuotaModels renders OpenCode-style provider/model tabs and switch tog
     enabled: true,
     backend: "quota",
     revision: "rev-1",
+    discoverDefaultModel: "moonshotai-cn/kimi-k2.6",
     models: [
       {
         id: "kimi-k2.6",
@@ -121,6 +122,8 @@ test("AdminQuotaModels renders OpenCode-style provider/model tabs and switch tog
   assert.doesNotMatch(html, /OpenCode/);
   assert.match(html, /Kimi \/ Moonshot/);
   assert.match(html, /默认模型/);
+  assert.match(html, /论文发现默认模型/);
+  assert.match(html, /论文发现默认/);
   assert.match(html, /role="switch"/);
   assert.match(html, /aria-checked="true"/);
   assert.match(html, /aria-checked="false"/);

@@ -397,6 +397,7 @@ export function PaperGraphView({
   briefText = "",
   batchTldrMap = {},
   scope = "all",
+  selectedModel = null,
   onGraphExtrasChange,
   onSelectPaperIndex,
   onDeepRead,
@@ -414,6 +415,7 @@ export function PaperGraphView({
   briefText?: string;
   batchTldrMap?: Record<string, string>;
   scope?: DiscoveryScope;
+  selectedModel?: string | null;
   onGraphExtrasChange?: (
     updater:
       | DiscoverGraphExtrasSnapshot
@@ -765,7 +767,7 @@ export function PaperGraphView({
     setEnrichLoading(true);
     setAiStatus(null);
     try {
-      const res = await enrichPaperGraph(query, papers);
+      const res = await enrichPaperGraph(query, papers, undefined, selectedModel ?? undefined);
       if (!res.configured) {
         setAiStatus({
           text: res.message || "尚未配置论文发现模型，请前往系统管理员完成大模型接入。",
@@ -791,7 +793,7 @@ export function PaperGraphView({
     } finally {
       setEnrichLoading(false);
     }
-  }, [enrichLoading, papers, query, updateExtras]);
+  }, [enrichLoading, papers, query, selectedModel, updateExtras]);
 
   useEffect(() => {
     if (!exportOpen) return;

@@ -53,6 +53,7 @@ import {
   rewriteDiscoverQuery,
   saveServerDiscoverHistory,
   streamDiscoverPapers,
+  updateUiState,
   type AnchorHighlight,
   type BuildGraphResponse,
   type DiscoveryScope,
@@ -72,6 +73,7 @@ import { stageComposerDraft } from "../composerStash";
 import { literatureSources, externalLiteratureSources } from "../literatureSources";
 import { pendingMaterials, prepareMaterialAttachments } from "../materialUploads";
 import { getWorkspaceGeneration } from "../queries/client";
+import { getUiStateQuery } from "../queries/projects";
 import { useOptionalAuthSession } from "./AuthSession";
 import { deepLiteratureUrl } from "./LiteraturePage";
 import { PlatformFrame } from "./ProductNav";
@@ -315,6 +317,7 @@ function PaperCard({
   batchTldrText,
   batchTldrLoading = false,
   cachedSummary = null,
+  selectedModel = null,
   onSummaryLoaded,
   onToggleSelect,
   onSaveToProject,
@@ -330,6 +333,7 @@ function PaperCard({
   batchTldrText?: string;
   batchTldrLoading?: boolean;
   cachedSummary?: QuickSummaryResponse | null;
+  selectedModel?: string | null;
   onSummaryLoaded?: (res: QuickSummaryResponse) => void;
   onToggleSelect?: () => void;
   onSaveToProject?: () => void;
@@ -396,6 +400,7 @@ function PaperCard({
         title: paper.title,
         abstractText: paper.abstract,
         tldr: paper.tldr,
+        model: selectedModel ?? undefined,
       });
       setSummaryData(res);
       setShowZhAbstract(true);
@@ -858,7 +863,34 @@ export function DiscoverPage() {
     queryFn: ({ signal }) => getDiscoverLlmSettings(signal),
     retry: 2,
     retryDelay: 2000,
+    staleTime: 10_000,
   });
+  const uiStateQuery = useQuery(getUiStateQuery());
+  const selectedDiscoverModel = useMemo(() => {
+    const preferred = uiStateQuery.data?.discoverModel;
+    if (!preferred) return null;
+    const models = llmSettingsQuery.data?.models;
+    if (!models || models.length === 0) return null;
+    return models.some((m) => m.id === preferred) ? preferred : null;
+  }, [uiStateQuery.data?.discoverModel, llmSettingsQuery.data?.models]);
+  const selectedDiscoverModelRef = useRef<string | null>(selectedDiscoverModel);
+  selectedDiscoverModelRef.current = selectedDiscoverModel;
+  const handleSelectDiscoverModel = useCallback(
+    (nextModel: string | null) => {
+      const qKey = getUiStateQuery().queryKey;
+      queryClient.setQueryData(qKey, (prev: typeof uiStateQuery.data) =>
+        prev ? { ...prev, discoverModel: nextModel } : prev,
+      );
+      void updateUiState({ discoverModel: nextModel ?? "" })
+        .then((saved) => {
+          queryClient.setQueryData(qKey, saved);
+        })
+        .catch(() => {
+          void queryClient.invalidateQueries({ queryKey: qKey });
+        });
+    },
+    [queryClient],
+  );
   const projectsQuery = useQuery({
     queryKey: ["projects"],
     queryFn: ({ signal }) => listProjects(signal),
@@ -1353,7 +1385,12 @@ export function DiscoverPage() {
     const controller = new AbortController();
     setRewriteDismissed(false);
     setRewriteLoading(true);
-    rewriteDiscoverQuery(query, scope, controller.signal)
+    rewriteDiscoverQuery(
+      query,
+      scope,
+      controller.signal,
+      selectedDiscoverModelRef.current ?? undefined,
+    )
       .then((res) => {
         setRewriteSuggestion(res);
         setRewriteEditedText(res.booleanQuery || res.englishQuery || query);
@@ -1386,7 +1423,12 @@ export function DiscoverPage() {
         setGraphLoading(false);
 
         if (corePapers.length >= 3) {
-          fetchSemanticClusters(corePapers, query, controller.signal)
+          fetchSemanticClusters(
+            corePapers,
+            query,
+            controller.signal,
+            selectedDiscoverModelRef.current ?? undefined,
+          )
             .then((clusterRes) => {
               if (clusterRes.configured && clusterRes.clusters.length > 0) {
                 setGraphData((prev) =>
@@ -1440,6 +1482,7 @@ export function DiscoverPage() {
       })),
       query,
       controller.signal,
+      selectedDiscoverModelRef.current ?? undefined,
     )
       .then((res) => {
         if (!res.configured) {
@@ -1853,7 +1896,12 @@ export function DiscoverPage() {
     if (qText.length < 2 || rewriteLoading) return;
     setRewriteDismissed(false);
     setRewriteLoading(true);
-    rewriteDiscoverQuery(qText, scope)
+    rewriteDiscoverQuery(
+      qText,
+      scope,
+      undefined,
+      selectedDiscoverModelRef.current ?? undefined,
+    )
       .then((res) => {
         setRewriteSuggestion({ ...res, needsRewrite: true });
         setRewriteEditedText(res.booleanQuery || res.englishQuery || qText);
@@ -2925,7 +2973,10 @@ export function DiscoverPage() {
               query={query}
               papers={corePapers}
               summary={graphData?.summary ?? null}
-              llmStatus={llmSettingsQuery.data?.effective ?? null}
+              llmSettings={llmSettingsQuery.data ?? null}
+              selectedModel={selectedDiscoverModel}
+              onSelectModel={handleSelectDiscoverModel}
+              isAdmin={Boolean(auth?.user?.isAdmin)}
               clusteringLoading={clusteringLoading}
               activeClusterId={activeClusterId}
               savingBrief={savingBrief}
@@ -3100,6 +3151,7 @@ export function DiscoverPage() {
                   briefText={briefState.briefText}
                   batchTldrMap={batchTldrMap}
                   scope={scope}
+                  selectedModel={selectedDiscoverModel}
                   onGraphExtrasChange={setGraphExtras}
                   onSelectPaperIndex={jumpToPaper}
                   onDeepRead={handleDeepRead}
@@ -3125,6 +3177,7 @@ export function DiscoverPage() {
                           batchTldrText={batchTldrMap[key]}
                           batchTldrLoading={Boolean(batchTldrLoadingKeys[key])}
                           cachedSummary={quickSummaryMap[key] ?? null}
+                          selectedModel={selectedDiscoverModel}
                           onSummaryLoaded={(res) =>
                             setQuickSummaryMap((prev) => ({ ...prev, [key]: res }))
                           }
@@ -3169,6 +3222,7 @@ export function DiscoverPage() {
                                 selected={selectedKeys.has(key)}
                                 savingToProject={savingKey === key}
                                 cachedSummary={quickSummaryMap[key] ?? null}
+                                selectedModel={selectedDiscoverModel}
                                 onSummaryLoaded={(res) =>
                                   setQuickSummaryMap((prev) => ({ ...prev, [key]: res }))
                                 }
@@ -3382,6 +3436,7 @@ export function DiscoverPage() {
                       briefText={briefState.briefText}
                       batchTldrMap={batchTldrMap}
                       scope={scope}
+                      selectedModel={selectedDiscoverModel}
                       onGraphExtrasChange={setGraphExtras}
                       onSelectPaperIndex={jumpToPaper}
                       onDeepRead={handleDeepRead}
@@ -3487,6 +3542,7 @@ export function DiscoverPage() {
             query={query}
             papers={selectedPapers}
             hasTargetProject={Boolean(resolvedProjectId)}
+            selectedModel={selectedDiscoverModel}
             onClose={() => setCompareModalOpen(false)}
             onSaveMarkdownToProject={handleSaveCompareMatrix}
             onContinueInChat={(markdown) =>

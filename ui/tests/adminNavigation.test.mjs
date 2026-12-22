@@ -177,10 +177,11 @@ test("admin pages route desktop gateway sessions through local proxy and keep qu
   const opencode = transpile("../src/product/AdminOpenCodePage.tsx", {
     ...common,
     "./AdminQuotaModels": { AdminQuotaModels: () => null },
-    "../api": { getDiscoverLlmSettings: async () => ({}), saveDiscoverLlmSettings: async () => ({}), testDiscoverLlmSettings: async () => ({}) },
+    "../api": { refreshPlatformGateway: async () => ({}) },
   });
   const opencodeHtml = renderToStaticMarkup(React.createElement(opencode.AdminOpenCodePage));
   assert.doesNotMatch(opencodeHtml, /请在网页管理后台操作/);
+  assert.doesNotMatch(opencodeHtml, /论文发现专用大模型/);
   assert.match(opencodeHtml, /正在读取配置/);
 
   const adminQueries = queryCalls.filter((options) => String(options.queryKey?.[0] || "").startsWith("admin-"));

@@ -147,6 +147,8 @@ export interface UiState {
   opencodeReviewModel?: string | null;
   /** The `provider/model` one-sentence drafts run on; null is the chat's own. */
   draftModel?: string | null;
+  /** The `provider/model` paper discovery AI features run on; null follows the configured default. */
+  discoverModel?: string | null;
 }
 
 export const getUiState = (signal?: AbortSignal, personal = false) =>
@@ -182,6 +184,7 @@ export const updateUiState = (body: {
   preferredAutonomy?: Autonomy;
   opencodeReviewModel?: string;
   draftModel?: string;
+  discoverModel?: string;
 }) => post<UiState>("/api/settings/ui-state", body);
 
 export const completeOnboarding = (selection: OnboardingSelection, profile: Profile) =>
@@ -560,8 +563,19 @@ export interface EnrichGraphResponse {
   edges: GraphEdge[];
 }
 
-export const enrichPaperGraph = (query: string, papers: LiteratureHit[], signal?: AbortSignal) =>
-  post<EnrichGraphResponse>("/api/papers/graph/enrich", { query, papers }, false, false, signal);
+export const enrichPaperGraph = (
+  query: string,
+  papers: LiteratureHit[],
+  signal?: AbortSignal,
+  model?: string,
+) =>
+  post<EnrichGraphResponse>(
+    "/api/papers/graph/enrich",
+    model ? { query, papers, model } : { query, papers },
+    false,
+    false,
+    signal,
+  );
 
 export interface SnowballResponse {
   workId: string | null;
@@ -588,6 +602,8 @@ export interface BriefMetaEvent {
   origin?: string;
   provider?: string;
   model?: string;
+  modelId?: string;
+  label?: string;
   summary: DeterministicBrief;
   citedPapers: { index: number; source: LiteratureSource; id: string; title: string }[];
 }
@@ -595,6 +611,7 @@ export interface BriefMetaEvent {
 export async function streamDiscoverBrief({
   query,
   papers,
+  model,
   signal,
   onMeta,
   onDelta,
@@ -602,6 +619,7 @@ export async function streamDiscoverBrief({
 }: {
   query: string;
   papers: LiteratureHit[];
+  model?: string;
   signal?: AbortSignal;
   onMeta?: (meta: BriefMetaEvent) => void;
   onDelta?: (text: string) => void;
@@ -611,7 +629,7 @@ export async function streamDiscoverBrief({
     method: "POST",
     signal,
     headers: { "content-type": "application/json", accept: "text/event-stream" },
-    body: JSON.stringify({ query, papers }),
+    body: JSON.stringify(model ? { query, papers, model } : { query, papers }),
   });
   if (!response.ok || !response.body) {
     const fallback = await json<{ error?: string }>(response).catch(() => null);
@@ -666,7 +684,7 @@ export interface QuickSummaryResponse {
 }
 
 export const fetchPaperQuickSummary = (
-  body: { title: string; abstractText: string; tldr?: string },
+  body: { title: string; abstractText: string; tldr?: string; model?: string },
   signal?: AbortSignal,
 ) => post<QuickSummaryResponse>("/api/papers/quick-summary", body, false, false, signal);
 
@@ -687,7 +705,15 @@ export const fetchSemanticClusters = (
   papers: LiteratureHit[],
   query?: string,
   signal?: AbortSignal,
-) => post<SemanticClustersResponse>("/api/papers/clusters", { papers, query }, false, false, signal);
+  model?: string,
+) =>
+  post<SemanticClustersResponse>(
+    "/api/papers/clusters",
+    model ? { papers, query, model } : { papers, query },
+    false,
+    false,
+    signal,
+  );
 
 export interface BatchTldrResponse {
   configured: boolean;
@@ -700,7 +726,15 @@ export const fetchBatchPaperTldr = (
   papers: { key: string; title: string; abstractText: string; tldr?: string }[],
   query?: string,
   signal?: AbortSignal,
-) => post<BatchTldrResponse>("/api/papers/batch-tldr", { papers, query }, false, false, signal);
+  model?: string,
+) =>
+  post<BatchTldrResponse>(
+    "/api/papers/batch-tldr",
+    model ? { papers, query, model } : { papers, query },
+    false,
+    false,
+    signal,
+  );
 
 export interface RewriteQueryResponse {
   configured: boolean;
@@ -717,7 +751,15 @@ export const rewriteDiscoverQuery = (
   query: string,
   scope?: DiscoveryScope,
   signal?: AbortSignal,
-) => post<RewriteQueryResponse>("/api/papers/rewrite-query", { query, scope }, false, false, signal);
+  model?: string,
+) =>
+  post<RewriteQueryResponse>(
+    "/api/papers/rewrite-query",
+    model ? { query, scope, model } : { query, scope },
+    false,
+    false,
+    signal,
+  );
 
 export interface ComparePaperRow {
   paperIndex: number;
@@ -742,7 +784,15 @@ export const comparePapers = (
   query: string,
   papers: LiteratureHit[],
   signal?: AbortSignal,
-) => post<ComparePapersResponse>("/api/papers/compare", { query, papers }, false, false, signal);
+  model?: string,
+) =>
+  post<ComparePapersResponse>(
+    "/api/papers/compare",
+    model ? { query, papers, model } : { query, papers },
+    false,
+    false,
+    signal,
+  );
 
 export const fetchServerDiscoverHistory = (
   ownerKey: string,
@@ -814,47 +864,35 @@ export const clearServerDiscoverHistory = async (ownerKey: string): Promise<void
   }
 };
 
-export interface DiscoverLlmSettings {
-  dedicated: {
-    configured: boolean;
-    baseUrl: string;
-    model: string;
-    hasApiKey: boolean;
-    maskedApiKey?: string | null;
-  };
-  effective: {
-    configured: boolean;
-    origin: "dedicated" | "opencode" | "local-models" | "env" | null;
-    provider: string | null;
-    baseUrl: string | null;
-    model: string | null;
-  };
+export interface DiscoverModelOption {
+  id: string;
+  provider: string;
+  providerName: string;
+  model: string;
+  label: string;
+  origin: "platform-gateway" | "opencode" | "local-models" | "env";
+  isFree: boolean;
+  isDefault: boolean;
+  isDiscoverDefault: boolean;
 }
 
-export interface DiscoverLlmTestResult {
-  ok: boolean;
-  message: string;
-  durationMs: number;
-  model: string;
-  baseUrl: string;
+export interface DiscoverLlmSettings {
+  defaultModel: string | null;
+  platformDefaultModel: string | null;
+  discoverDefaultModel: string | null;
+  models: DiscoverModelOption[];
+  effective: {
+    configured: boolean;
+    origin: "platform-gateway" | "opencode" | "local-models" | "env" | null;
+    provider: string | null;
+    model: string | null;
+    modelId: string | null;
+    label: string | null;
+  };
 }
 
 export const getDiscoverLlmSettings = (signal?: AbortSignal) =>
   get<DiscoverLlmSettings>("/api/settings/discover-llm", signal);
-
-export const saveDiscoverLlmSettings = (body: {
-  baseUrl: string;
-  model: string;
-  apiKey?: string;
-  clearApiKey?: boolean;
-  clearAll?: boolean;
-}) => post<DiscoverLlmSettings>("/api/settings/discover-llm", body);
-
-export const testDiscoverLlmSettings = (body?: {
-  baseUrl?: string;
-  model?: string;
-  apiKey?: string;
-}) => post<DiscoverLlmTestResult>("/api/settings/discover-llm/test", body ?? {});
 
 export interface DeepLiteratureStatus {
   connected: boolean;

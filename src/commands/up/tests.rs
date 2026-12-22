@@ -104,6 +104,7 @@ fn new_chat_uses_saved_preferences_and_normalizes_model_settings() {
         preferred_autonomy: Some(Autonomy::Copilot),
         opencode_review_model: None,
         draft_model: None,
+        discover_model: None,
         preferred_agent: Some(StoredAgentSelection {
             harness: "codex".into(),
             model: Some("custom-model".into()),
@@ -135,6 +136,7 @@ fn new_chat_falls_back_only_when_no_preference_exists() {
         preferred_autonomy: None,
         opencode_review_model: None,
         draft_model: None,
+        discover_model: None,
         preferred_agent: None,
     };
     let catalog = json!({"harnesses": [{"id":"claude-code", "agentReady":true,
@@ -442,6 +444,7 @@ async fn workspace_requests_validate_metadata_and_allow_independent_preferences(
         preferred_autonomy: None,
         opencode_review_model: None,
         draft_model: None,
+        discover_model: None,
     }))
     .await;
     assert_eq!(result.err().unwrap().0, StatusCode::BAD_REQUEST);
@@ -463,6 +466,7 @@ async fn draft_model_preference_must_be_provider_model() {
         preferred_autonomy: None,
         opencode_review_model: None,
         draft_model: Some("glm-5.3".into()),
+        discover_model: None,
     }))
     .await;
     assert_eq!(result.err().unwrap().0, StatusCode::BAD_REQUEST);
@@ -473,6 +477,33 @@ async fn draft_model_preference_must_be_provider_model() {
         preferred_autonomy: None,
         opencode_review_model: None,
         draft_model: Some("zhipu-coding/".into()),
+        discover_model: None,
+    }))
+    .await;
+    assert_eq!(result.err().unwrap().0, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn discover_model_preference_must_be_provider_model() {
+    let result = set_ui_state(Json(SetUiStateReq {
+        tour_completed: None,
+        preferred_agent: None,
+        workspace: None,
+        preferred_autonomy: None,
+        opencode_review_model: None,
+        draft_model: None,
+        discover_model: Some("deepseek-flash".into()),
+    }))
+    .await;
+    assert_eq!(result.err().unwrap().0, StatusCode::BAD_REQUEST);
+    let result = set_ui_state(Json(SetUiStateReq {
+        tour_completed: None,
+        preferred_agent: None,
+        workspace: None,
+        preferred_autonomy: None,
+        opencode_review_model: None,
+        draft_model: None,
+        discover_model: Some("deepseek/".into()),
     }))
     .await;
     assert_eq!(result.err().unwrap().0, StatusCode::BAD_REQUEST);

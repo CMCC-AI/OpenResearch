@@ -34,6 +34,7 @@ export interface QuotaModels {
   models: QuotaModel[];
   opencodeFreeModels?: string[];
   availableOpenCodeFreeModels?: OpenCodeFreeModelPreset[];
+  discoverDefaultModel?: string | null;
 }
 
 export interface CatalogModelPreset {

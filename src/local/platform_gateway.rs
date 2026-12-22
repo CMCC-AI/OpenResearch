@@ -1594,38 +1594,161 @@ fn metabolomics_llm_env_from_state(
     None
 }
 
-/// First available platform gateway `(provider, base_url, api_key, model)` for
-/// local Discover AI briefs & helper LLM tools.
-pub(crate) fn first_llm_config() -> Option<(String, String, String, String)> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PlatformDiscoverModel {
+    pub id: String,
+    pub provider: String,
+    pub provider_name: String,
+    pub model: String,
+    pub label: String,
+    pub base_url: Option<String>,
+    pub api_key: String,
+    pub supports_temperature: bool,
+    pub is_free: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PlatformDiscoverCatalog {
+    pub default_model: Option<String>,
+    pub discover_default_model: Option<String>,
+    pub models: Vec<PlatformDiscoverModel>,
+}
+
+/// Connected platform models (including enabled free models) and default routing
+/// for local paper discovery AI features.
+pub(crate) fn discover_catalog() -> Option<PlatformDiscoverCatalog> {
     let state = read_state().ok()??;
-    if !state.gateway_enabled {
+    discover_catalog_from_state(&state)
+}
+
+fn discover_catalog_from_state(state: &PlatformGatewayState) -> Option<PlatformDiscoverCatalog> {
+    if !state.gateway_enabled || state.token.trim().is_empty() {
         return None;
     }
     let providers = state.model_config.get("provider")?.as_object()?;
-    for (id, entry) in providers {
-        if id == "opencode" {
+    let ordered_ids: Vec<String> = state
+        .model_config
+        .get("enabled_providers")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .filter(|list: &Vec<String>| !list.is_empty())
+        .unwrap_or_else(|| providers.keys().cloned().collect());
+
+    let mut models = Vec::new();
+    let mut seen = BTreeSet::new();
+    for prov_id in ordered_ids {
+        let Some(entry) = providers.get(&prov_id) else {
+            continue;
+        };
+        if prov_id == "opencode" {
+            if let Some(whitelist) = entry.get("whitelist").and_then(Value::as_array) {
+                for mid in whitelist.iter().filter_map(Value::as_str) {
+                    let mid = mid.trim();
+                    if mid.is_empty() {
+                        continue;
+                    }
+                    let full_id = format!("opencode/{mid}");
+                    if !seen.insert(full_id.clone()) {
+                        continue;
+                    }
+                    models.push(PlatformDiscoverModel {
+                        id: full_id,
+                        provider: "opencode".to_string(),
+                        provider_name: "免费模型".to_string(),
+                        model: mid.to_string(),
+                        label: mid.to_string(),
+                        base_url: None,
+                        api_key: String::new(),
+                        supports_temperature: true,
+                        is_free: true,
+                    });
+                }
+            }
             continue;
         }
-        let model = entry
+        let provider_name = entry
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&prov_id)
+            .to_string();
+        let raw_base = entry.pointer("/options/baseURL").and_then(Value::as_str);
+        let base_url = rewrite_gateway_url(&state.account_url, raw_base)
+            .trim_end_matches('/')
+            .to_string();
+        let models_obj = entry.get("models").and_then(Value::as_object);
+        let model_ids: Vec<String> = entry
             .get("whitelist")
             .and_then(Value::as_array)
-            .and_then(|arr| arr.iter().find_map(Value::as_str))
-            .or_else(|| {
-                entry
-                    .get("models")
-                    .and_then(Value::as_object)
-                    .and_then(|m| m.keys().next().map(String::as_str))
-            })?;
-        let raw_base = entry.pointer("/options/baseURL").and_then(Value::as_str);
-        let base_url = rewrite_gateway_url(&state.account_url, raw_base);
-        return Some((
-            id.clone(),
-            base_url.trim_end_matches('/').to_string(),
-            state.token.clone(),
-            model.to_string(),
-        ));
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .filter(|list: &Vec<String>| !list.is_empty())
+            .or_else(|| models_obj.map(|obj| obj.keys().cloned().collect()))
+            .unwrap_or_default();
+        for mid in model_ids {
+            let full_id = format!("{prov_id}/{mid}");
+            if !seen.insert(full_id.clone()) {
+                continue;
+            }
+            let meta = models_obj.and_then(|obj| obj.get(&mid));
+            let label = meta
+                .and_then(|m| m.get("name"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&mid)
+                .to_string();
+            let supports_temperature = meta
+                .and_then(|m| m.get("temperature"))
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            models.push(PlatformDiscoverModel {
+                id: full_id,
+                provider: prov_id.clone(),
+                provider_name: provider_name.clone(),
+                model: mid,
+                label,
+                base_url: Some(base_url.clone()),
+                api_key: state.token.clone(),
+                supports_temperature,
+                is_free: false,
+            });
+        }
     }
-    None
+    if models.is_empty() {
+        return None;
+    }
+    let default_model = state
+        .model_config
+        .get("model")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let discover_default_model = state
+        .model_config
+        .get("discover_model")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    Some(PlatformDiscoverCatalog {
+        default_model,
+        discover_default_model,
+        models,
+    })
 }
 
 #[cfg(test)]
@@ -1950,6 +2073,67 @@ mod tests {
 
         state.gateway_enabled = false;
         assert!(metabolomics_llm_env_from_state(&state).is_none());
+    }
+
+    #[test]
+    fn discover_catalog_lists_gateway_and_free_models_with_defaults() {
+        let state = PlatformGatewayState {
+            account_url: "https://mobilesci.example.org".into(),
+            token: "tok-secret-123456".into(),
+            refresh_token: None,
+            expires_at: None,
+            node_id: None,
+            user: GatewayUser {
+                id: "u1".into(),
+                email: "u@example.org".into(),
+                name: "U".into(),
+                is_admin: false,
+            },
+            deep_literature_url: None,
+            gateway_enabled: true,
+            model_config: json!({
+                "enabled_providers": ["moonshotai-cn", "opencode"],
+                "model": "moonshotai-cn/kimi-k3",
+                "discover_model": "opencode/hy4-flash-free",
+                "provider": {
+                    "moonshotai-cn": {
+                        "name": "Moonshot",
+                        "options": { "baseURL": "/api/platform/model-gateway/v1" },
+                        "whitelist": ["kimi-k3"],
+                        "models": {
+                            "kimi-k3": {
+                                "name": "Kimi K3",
+                                "temperature": false
+                            }
+                        }
+                    },
+                    "opencode": {
+                        "whitelist": ["hy4-flash-free"]
+                    }
+                }
+            }),
+            synced_at_ms: 1,
+            offline: false,
+            last_error: None,
+        };
+        let cat = discover_catalog_from_state(&state).expect("catalog");
+        assert_eq!(cat.default_model.as_deref(), Some("moonshotai-cn/kimi-k3"));
+        assert_eq!(
+            cat.discover_default_model.as_deref(),
+            Some("opencode/hy4-flash-free")
+        );
+        assert_eq!(cat.models.len(), 2);
+        assert_eq!(cat.models[0].id, "moonshotai-cn/kimi-k3");
+        assert_eq!(cat.models[0].label, "Kimi K3");
+        assert!(!cat.models[0].supports_temperature);
+        assert!(!cat.models[0].is_free);
+        assert_eq!(
+            cat.models[0].base_url.as_deref(),
+            Some("https://mobilesci.example.org/api/platform/model-gateway/v1")
+        );
+        assert_eq!(cat.models[1].id, "opencode/hy4-flash-free");
+        assert!(cat.models[1].is_free);
+        assert!(cat.models[1].base_url.is_none());
     }
 
     #[test]

@@ -4,7 +4,10 @@ import { mkdtemp, readFile, writeFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
-import { quotaModelSettings } from "../src/quota-model-settings.mjs";
+import {
+  quotaModelSettings,
+  normalizeDiscoverModelPreference,
+} from "../src/quota-model-settings.mjs";
 import { loadQuotaModels, publicModelConfig } from "../src/model-gateway.mjs";
 import { configuration, createPlatform } from "../src/server.mjs";
 import { hash } from "../src/security.mjs";
@@ -252,7 +255,10 @@ test("quota provider connection, sibling key inheritance, model probing and prov
                       attachment: true,
                       reasoning: true,
                       tool_call: true,
-                      modalities: { input: ["text", "image"], output: ["text"] },
+                      modalities: {
+                        input: ["text", "image"],
+                        output: ["text"],
+                      },
                       limit: { context: 1048576, output: 393216 },
                     },
                   },
@@ -317,7 +323,10 @@ test("quota provider connection, sibling key inheritance, model probing and prov
     );
     assert.equal(providerCalls.length, 1);
     assert.equal(providerCalls[0].url, "https://example.invalid/v1/models");
-    assert.equal(providerCalls[0].headers.authorization, `Bearer ${model.apiKey}`);
+    assert.equal(
+      providerCalls[0].headers.authorization,
+      `Bearer ${model.apiKey}`,
+    );
 
     // Probe models enriches missing contextTokens/capabilities from models.dev
     const enriched = await settings.probeModels({
@@ -412,7 +421,145 @@ test("quota settings allow connecting a first provider from an empty catalog bef
     assert.deepEqual(publicCfg.provider.opencode, {
       whitelist: ["big-pickle", "beam-free"],
     });
+    assert.equal(publicCfg.discover_model, "deepseek/deepseek-chat");
+
+    // Set discover default to an enabled free model
+    state = await settings.setDiscoverDefaultModel({
+      model: "opencode/big-pickle",
+      revision: state.revision,
+    });
+    assert.equal(state.discoverDefaultModel, "opencode/big-pickle");
+    const docAfterFree = await loadQuotaDocument(file);
+    assert.equal(
+      publicModelConfig(
+        docAfterFree.models,
+        "",
+        "runner-secret",
+        docAfterFree.opencodeFreeModels,
+        docAfterFree.discoverDefaultModel,
+      ).discover_model,
+      "opencode/big-pickle",
+    );
+
+    // Reject unknown or disabled models
+    await assert.rejects(
+      settings.setDiscoverDefaultModel({
+        model: "opencode/not-enabled-free",
+        revision: state.revision,
+      }),
+      { status: 400 },
+    );
+    await assert.rejects(
+      settings.setDiscoverDefaultModel({
+        model: "invalid-format",
+        revision: state.revision,
+      }),
+      { status: 400 },
+    );
+
+    // Hiding the selected free model auto-clears discoverDefaultModel
+    state = await settings.setOpenCodeFreeModels({
+      models: ["beam-free"],
+      revision: state.revision,
+    });
+    assert.equal(state.discoverDefaultModel, null);
+
+    // Set discover default to a gateway model, then clear explicitly
+    state = await settings.setDiscoverDefaultModel({
+      model: "deepseek/deepseek-chat",
+      revision: state.revision,
+    });
+    assert.equal(state.discoverDefaultModel, "deepseek/deepseek-chat");
+    state = await settings.setDiscoverDefaultModel({
+      model: null,
+      revision: state.revision,
+    });
+    assert.equal(state.discoverDefaultModel, null);
+
+    // Add second gateway model, select it as discover default, and verify remove prunes it
+    state = await settings.save({
+      id: "deepseek-reasoner",
+      name: "DeepSeek R1",
+      providerId: "deepseek",
+      providerName: "DeepSeek",
+      model: "deepseek-reasoner",
+      baseUrl: "https://api.deepseek.com/v1",
+      apiKey: "",
+      contextTokens: 65536,
+      maxOutputTokens: 8192,
+      revision: state.revision,
+    });
+    state = await settings.setDiscoverDefaultModel({
+      model: "deepseek/deepseek-reasoner",
+      revision: state.revision,
+    });
+    assert.equal(state.discoverDefaultModel, "deepseek/deepseek-reasoner");
+    state = await settings.remove({
+      id: "deepseek-reasoner",
+      revision: state.revision,
+    });
+    assert.equal(state.discoverDefaultModel, null);
+
+    // Connect a second provider, select its model as discover default, verify disconnectProvider prunes it
+    state = await settings.connectProvider({
+      providerId: "moonshotai-cn",
+      providerName: "Moonshot",
+      baseUrl: "https://api.moonshot.cn/v1",
+      apiKey: "secret-kimi-key",
+      revision: state.revision,
+    });
+    state = await settings.save({
+      id: "kimi-k3",
+      name: "Kimi K3",
+      providerId: "moonshotai-cn",
+      providerName: "Moonshot",
+      model: "kimi-k3",
+      baseUrl: "https://api.moonshot.cn/v1",
+      apiKey: "",
+      contextTokens: 131072,
+      maxOutputTokens: 8192,
+      revision: state.revision,
+    });
+    state = await settings.setDiscoverDefaultModel({
+      model: "moonshotai-cn/kimi-k3",
+      revision: state.revision,
+    });
+    assert.equal(state.discoverDefaultModel, "moonshotai-cn/kimi-k3");
+    state = await settings.disconnectProvider({
+      providerId: "moonshotai-cn",
+      revision: state.revision,
+    });
+    assert.equal(state.discoverDefaultModel, null);
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("normalizeDiscoverModelPreference validates provider/model refs and clearing", () => {
+  assert.equal(
+    normalizeDiscoverModelPreference("moonshotai-cn/kimi-k3"),
+    "moonshotai-cn/kimi-k3",
+  );
+  assert.equal(
+    normalizeDiscoverModelPreference("  deepseek/deepseek-reasoner  "),
+    "deepseek/deepseek-reasoner",
+  );
+  assert.equal(normalizeDiscoverModelPreference(""), null);
+  assert.equal(normalizeDiscoverModelPreference("   "), null);
+  assert.equal(normalizeDiscoverModelPreference(null), null);
+
+  for (const invalid of [
+    undefined,
+    123,
+    {},
+    "deepseek-reasoner",
+    "/deepseek-reasoner",
+    "deepseek/",
+    "deep seek/model",
+    `deepseek/${"a".repeat(200)}`,
+  ]) {
+    assert.throws(() => normalizeDiscoverModelPreference(invalid), {
+      status: 400,
+    });
   }
 });

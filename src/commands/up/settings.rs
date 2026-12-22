@@ -274,6 +274,8 @@ pub(super) struct SetUiStateReq {
     pub(super) opencode_review_model: Option<String>,
     /// `provider/model` for one-sentence drafts, or empty for the chat's own.
     pub(super) draft_model: Option<String>,
+    /// `provider/model` for paper discovery AI features, or empty for the configured default.
+    pub(super) discover_model: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -297,6 +299,10 @@ pub(super) async fn set_ui_state(Json(mut req): Json<SetUiStateReq>) -> ApiResul
     let draft_model = validated_model_ref(
         req.draft_model.take(),
         "The draft model must be a model in provider/model form",
+    )?;
+    let discover_model = validated_model_ref(
+        req.discover_model.take(),
+        "论文发现模型必须为 provider/model 格式",
     )?;
     tokio::task::spawn_blocking(move || -> Result<Json<Value>> {
         let store = Store::open()?;
@@ -345,6 +351,9 @@ pub(super) async fn set_ui_state(Json(mut req): Json<SetUiStateReq>) -> ApiResul
         }
         if let Some(model) = draft_model {
             store.set_draft_model((!model.is_empty()).then_some(model.as_str()))?;
+        }
+        if let Some(model) = discover_model {
+            store.set_discover_model((!model.is_empty()).then_some(model.as_str()))?;
         }
         Ok(Json(json!(store.ui_state()?)))
     })

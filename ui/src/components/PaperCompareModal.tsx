@@ -21,6 +21,7 @@ export function PaperCompareModal({
   query,
   papers,
   hasTargetProject,
+  selectedModel = null,
   onClose,
   onSaveMarkdownToProject,
   onContinueInChat,
@@ -29,6 +30,7 @@ export function PaperCompareModal({
   query: string;
   papers: LiteratureHit[];
   hasTargetProject: boolean;
+  selectedModel?: string | null;
   onClose: () => void;
   onSaveMarkdownToProject: (markdown: string) => Promise<void> | void;
   onContinueInChat: (markdown: string) => void;
@@ -45,7 +47,7 @@ export function PaperCompareModal({
     setLoading(true);
     setError(null);
     setData(null);
-    comparePapers(query, papers.slice(0, 6), controller.signal)
+    comparePapers(query, papers.slice(0, 6), controller.signal, selectedModel ?? undefined)
       .then((res) => {
         setData(res);
         setLoading(false);
@@ -56,7 +58,7 @@ export function PaperCompareModal({
         setLoading(false);
       });
     return () => controller.abort();
-  }, [open, query, papers]);
+  }, [open, query, papers, selectedModel]);
 
   useEffect(() => {
     if (!open) return;

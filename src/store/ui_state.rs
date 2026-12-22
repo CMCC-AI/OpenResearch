@@ -13,7 +13,7 @@ impl Store {
             "SELECT onboarding_completed, tour_completed, preferred_harness,
                     preferred_model, preferred_service_tier,
                     preferred_permission_mode, preferred_reasoning_level, workspace_state_json,
-                    preferred_autonomy, opencode_review_model, draft_model
+                    preferred_autonomy, opencode_review_model, draft_model, discover_model
              FROM ui_state WHERE id = 1",
             [],
             |row| {
@@ -42,6 +42,7 @@ impl Store {
                         .and_then(Autonomy::from_id),
                     opencode_review_model: row.get(9)?,
                     draft_model: row.get(10)?,
+                    discover_model: row.get(11)?,
                 })
             },
         )?)
@@ -58,6 +59,14 @@ impl Store {
     pub fn set_draft_model(&self, model: Option<&str>) -> Result<()> {
         self.conn.execute(
             "UPDATE ui_state SET draft_model = ?1 WHERE id = 1",
+            params![model],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_discover_model(&self, model: Option<&str>) -> Result<()> {
+        self.conn.execute(
+            "UPDATE ui_state SET discover_model = ?1 WHERE id = 1",
             params![model],
         )?;
         Ok(())
@@ -158,4 +167,6 @@ pub struct StoredUiState {
     pub opencode_review_model: Option<String>,
     /// The `provider/model` the one-sentence draft generators run on; none means the chat's own.
     pub draft_model: Option<String>,
+    /// The `provider/model` paper discovery AI features run on; none means the configured default.
+    pub discover_model: Option<String>,
 }

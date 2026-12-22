@@ -4,6 +4,22 @@ import { check, HttpError } from "./security.mjs";
 import { validateQuotaModels } from "./model-gateway.mjs";
 
 const revision = (text) => createHash("sha256").update(text).digest("hex");
+export function normalizeDiscoverModelPreference(value) {
+  if (value === null) return null;
+  if (typeof value !== "string")
+    throw new HttpError(400, "论文发现模型格式无效");
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const slash = trimmed.indexOf("/");
+  if (
+    trimmed.length > 200 ||
+    /\s/.test(trimmed) ||
+    slash <= 0 ||
+    slash >= trimmed.length - 1
+  )
+    throw new HttpError(400, "论文发现模型格式无效");
+  return trimmed;
+}
 const MODELS_DEV_URL = "https://models.dev/api.json";
 const MODELS_DEV_CACHE_TTL_MS = 60 * 60 * 1000;
 const MODELS_DEV_PROVIDER_ALIASES = {
@@ -33,7 +49,9 @@ const CANONICAL_MODELS_DEV_PROVIDERS = [
 const pickPositiveInt = (...values) =>
   values.find((v) => Number.isSafeInteger(v) && v > 0);
 const normalizeModelKey = (id) => {
-  const trimmed = String(id || "").trim().toLowerCase();
+  const trimmed = String(id || "")
+    .trim()
+    .toLowerCase();
   const slash = trimmed.lastIndexOf("/");
   return slash >= 0 ? trimmed.slice(slash + 1) : trimmed;
 };
@@ -103,10 +121,16 @@ function mergeModelsDevEntry(meta, entry) {
     next.maxOutputTokens = limitOutput;
   }
   const opencode = { ...(next.opencode || {}) };
-  if (opencode.reasoning === undefined && typeof entry.reasoning === "boolean") {
+  if (
+    opencode.reasoning === undefined &&
+    typeof entry.reasoning === "boolean"
+  ) {
     opencode.reasoning = entry.reasoning;
   }
-  if (opencode.tool_call === undefined && typeof entry.tool_call === "boolean") {
+  if (
+    opencode.tool_call === undefined &&
+    typeof entry.tool_call === "boolean"
+  ) {
     opencode.tool_call = entry.tool_call;
   }
   if (
@@ -211,6 +235,35 @@ function validateBaseUrl(baseUrl) {
   );
   return baseUrl;
 }
+function isEnabledDiscoverModel(document, modelRef) {
+  if (typeof modelRef !== "string") return false;
+  const ref = modelRef.trim();
+  if (!ref) return false;
+  if (
+    Array.isArray(document.models) &&
+    document.models.some(
+      (m) => `${m.providerId || "mobilesci"}/${m.id}` === ref,
+    )
+  ) {
+    return true;
+  }
+  if (
+    ref.startsWith("opencode/") &&
+    Array.isArray(document.opencodeFreeModels) &&
+    document.opencodeFreeModels.includes(ref.slice("opencode/".length))
+  ) {
+    return true;
+  }
+  return false;
+}
+function pruneDiscoverDefaultModel(document) {
+  if (
+    document.discoverDefaultModel &&
+    !isEnabledDiscoverModel(document, document.discoverDefaultModel)
+  ) {
+    delete document.discoverDefaultModel;
+  }
+}
 export function quotaModelSettings(file, { fetcher = fetch } = {}) {
   let pending = Promise.resolve();
   let modelsDevCache = null;
@@ -298,6 +351,12 @@ export function quotaModelSettings(file, { fetcher = fetch } = {}) {
               state.document.availableOpenCodeFreeModels,
           }
         : {}),
+      discoverDefaultModel: isEnabledDiscoverModel(
+        state.document,
+        state.document.discoverDefaultModel,
+      )
+        ? state.document.discoverDefaultModel
+        : null,
       models: state.document.models.map((model) => ({
         ...Object.fromEntries(
           fields
@@ -385,6 +444,7 @@ export function quotaModelSettings(file, { fetcher = fetch } = {}) {
         ) {
           delete state.document.providers[providerId];
         }
+        pruneDiscoverDefaultModel(state.document);
       } else if (action === "setOpenCodeFreeModels") {
         check(
           Array.isArray(data.models) && data.models.length <= 100,
@@ -411,6 +471,39 @@ export function quotaModelSettings(file, { fetcher = fetch } = {}) {
           }
         }
         state.document.opencodeFreeModels = normalized;
+        pruneDiscoverDefaultModel(state.document);
+      } else if (action === "setDiscoverDefaultModel") {
+        if (
+          data.model === null ||
+          data.model === undefined ||
+          (typeof data.model === "string" && data.model.trim() === "")
+        ) {
+          delete state.document.discoverDefaultModel;
+        } else {
+          check(
+            typeof data.model === "string",
+            400,
+            "论文发现默认模型格式无效",
+          );
+          const ref = data.model.trim();
+          const parts = ref.split("/");
+          check(
+            parts.length === 2 &&
+              /^[a-zA-Z0-9_-]{1,100}$/.test(parts[0]) &&
+              /^[a-zA-Z0-9_.:-]{1,120}$/.test(parts[1]) &&
+              !parts.some((p) =>
+                ["__proto__", "prototype", "constructor"].includes(p),
+              ),
+            400,
+            "论文发现默认模型格式无效",
+          );
+          check(
+            isEnabledDiscoverModel(state.document, ref),
+            400,
+            "所选论文发现默认模型未启用",
+          );
+          state.document.discoverDefaultModel = ref;
+        }
       } else {
         const index = models.findIndex((m) => m.id === data.id);
         if (action === "remove" || action === "default") {
@@ -418,6 +511,7 @@ export function quotaModelSettings(file, { fetcher = fetch } = {}) {
           if (action === "remove") {
             check(models.length > 1, 400, "至少保留一个可用模型");
             models.splice(index, 1);
+            pruneDiscoverDefaultModel(state.document);
           } else models.unshift(...models.splice(index, 1));
         } else {
           check(
@@ -759,6 +853,9 @@ export function quotaModelSettings(file, { fetcher = fetch } = {}) {
     },
     setOpenCodeFreeModels(data, audit = async () => {}) {
       return update("setOpenCodeFreeModels", data, audit);
+    },
+    setDiscoverDefaultModel(data, audit = async () => {}) {
+      return update("setDiscoverDefaultModel", data, audit);
     },
     probeOpenCodeFreeModels,
     probeModels,

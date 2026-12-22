@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   BookOpen,
+  Check,
   ChevronDown,
   Compass,
   Download,
@@ -16,8 +17,11 @@ import {
   type AnchorHighlight,
   type DeterministicBrief,
   type DiscoverLlmSettings,
+  type DiscoverModelOption,
   type LiteratureHit,
 } from "../api";
+import { usePopover } from "./ModelPicker";
+import { ProviderLogo, resolveModelProvider } from "./ProviderLogo";
 import {
   EMPTY_BRIEF_SNAPSHOT,
   type DiscoverBriefSnapshot,
@@ -244,11 +248,156 @@ function BriefMarkdown({
   );
 }
 
+function DiscoverModelPicker({
+  llmSettings,
+  selectedModel,
+  disabled,
+  onSelectModel,
+}: {
+  llmSettings: DiscoverLlmSettings;
+  selectedModel: string | null;
+  disabled?: boolean;
+  onSelectModel: (modelId: string | null) => void;
+}) {
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const { open, setOpen, ref } = usePopover(triggerRef);
+
+  const defaultOption =
+    llmSettings.models.find((m) => m.id === llmSettings.defaultModel) ??
+    llmSettings.models[0] ??
+    null;
+  const activeOption = selectedModel
+    ? llmSettings.models.find((m) => m.id === selectedModel) ?? defaultOption
+    : defaultOption;
+
+  const groupedModels = useMemo(() => {
+    const groups: {
+      groupId: string;
+      label: string;
+      providerKey: ReturnType<typeof resolveModelProvider>["key"];
+      models: DiscoverModelOption[];
+    }[] = [];
+    const byId = new Map<string, (typeof groups)[number]>();
+    for (const model of llmSettings.models) {
+      const meta = resolveModelProvider(model.id);
+      let group = byId.get(meta.groupId);
+      if (!group) {
+        group = {
+          groupId: meta.groupId,
+          label: model.providerName || meta.label,
+          providerKey: meta.key,
+          models: [],
+        };
+        byId.set(meta.groupId, group);
+        groups.push(group);
+      }
+      group.models.push(model);
+    }
+    return groups;
+  }, [llmSettings.models]);
+
+  if (!activeOption) return null;
+
+  const activeProviderKey = resolveModelProvider(activeOption.id).key;
+  const activeLabel = activeOption.label || activeOption.model;
+
+  return (
+    <div className="relative">
+      <button
+        ref={triggerRef}
+        type="button"
+        disabled={disabled}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label="选择论文发现模型"
+        onClick={() => setOpen((v) => !v)}
+        className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border-variant bg-surface px-2.5 text-xs text-text transition-colors hover:border-primary disabled:opacity-50"
+      >
+        <ProviderLogo providerKey={activeProviderKey} size={13} />
+        <span className="max-w-36 truncate font-medium">{activeLabel}</span>
+        {selectedModel === null && <span className="text-muted">· 默认</span>}
+        <ChevronDown size={12} className="shrink-0 text-muted" />
+      </button>
+
+      {open && (
+        <div
+          ref={ref}
+          role="menu"
+          aria-label="论文发现可用模型"
+          className="absolute right-0 z-50 mt-1.5 max-h-80 w-64 overflow-y-auto rounded-xl border border-border bg-background p-1.5 shadow-modal"
+        >
+          <button
+            type="button"
+            role="menuitemradio"
+            aria-checked={selectedModel === null}
+            onClick={() => {
+              onSelectModel(null);
+              setOpen(false);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs text-text hover:bg-surface"
+          >
+            <div className="min-w-0 flex-1">
+              <div className="font-medium">默认模型</div>
+              <div className="truncate text-muted">
+                跟随默认 · {defaultOption?.label || defaultOption?.model}
+              </div>
+            </div>
+            {selectedModel === null && <Check size={13} className="shrink-0 text-primary" />}
+          </button>
+
+          <div className="my-1 border-t border-border-variant" />
+
+          {groupedModels.map((group) => (
+            <div key={group.groupId} className="mb-1 last:mb-0">
+              <div className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-subtext">
+                <ProviderLogo providerKey={group.providerKey} size={12} />
+                <span className="truncate">{group.label}</span>
+              </div>
+              {group.models.map((model) => {
+                const isSelected = selectedModel === model.id;
+                return (
+                  <button
+                    key={model.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={isSelected}
+                    onClick={() => {
+                      onSelectModel(model.id);
+                      setOpen(false);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-start text-xs text-text hover:bg-surface"
+                  >
+                    <span className="min-w-0 flex-1 truncate">{model.label || model.model}</span>
+                    {model.isDefault && (
+                      <span className="shrink-0 rounded bg-surface px-1 py-0.5 text-xs text-subtext">
+                        默认
+                      </span>
+                    )}
+                    {model.isFree && (
+                      <span className="shrink-0 rounded bg-accent-green-subtle px-1 py-0.5 text-xs text-accent-green">
+                        免费
+                      </span>
+                    )}
+                    {isSelected && <Check size={13} className="shrink-0 text-primary" />}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function DiscoverBriefPanel({
   query,
   papers,
   summary,
-  llmStatus,
+  llmSettings,
+  selectedModel = null,
+  onSelectModel,
+  isAdmin = false,
   clusteringLoading = false,
   activeClusterId,
   savingBrief = false,
@@ -263,7 +412,10 @@ export function DiscoverBriefPanel({
   query: string;
   papers: LiteratureHit[];
   summary: DeterministicBrief | null;
-  llmStatus?: DiscoverLlmSettings["effective"] | null;
+  llmSettings?: DiscoverLlmSettings | null;
+  selectedModel?: string | null;
+  onSelectModel?: (modelId: string | null) => void;
+  isAdmin?: boolean;
   clusteringLoading?: boolean;
   activeClusterId: string | null;
   savingBrief?: boolean;
@@ -352,6 +504,7 @@ export function DiscoverBriefPanel({
     streamDiscoverBrief({
       query,
       papers,
+      model: selectedModel ?? undefined,
       signal: controller.signal,
       onMeta: (meta) => updateBrief((prev) => ({ ...prev, briefMeta: meta })),
       onDelta: (delta) =>
@@ -419,21 +572,41 @@ export function DiscoverBriefPanel({
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {llmStatus && !llmStatus.configured && (
-            <Link
-              to="/admin/opencode"
-              className="rounded-full border border-accent-amber bg-accent-amber-subtle px-2.5 py-0.5 text-xs font-medium text-accent-amber no-underline hover:underline"
-            >
-              未配置模型
-            </Link>
+          {llmSettings && !llmSettings.effective.configured && (
+            isAdmin ? (
+              <Link
+                to="/admin/opencode"
+                className="rounded-full border border-accent-amber bg-accent-amber-subtle px-2.5 py-0.5 text-xs font-medium text-accent-amber no-underline hover:underline"
+              >
+                未配置模型
+              </Link>
+            ) : (
+              <span className="rounded-full border border-border-variant bg-surface px-2.5 py-0.5 text-xs font-medium text-subtext">
+                未配置模型
+              </span>
+            )
+          )}
+          {llmSettings && llmSettings.models.length > 0 && onSelectModel && (
+            <DiscoverModelPicker
+              llmSettings={llmSettings}
+              selectedModel={selectedModel}
+              disabled={briefLoading}
+              onSelectModel={onSelectModel}
+            />
           )}
           <button
             type="button"
             disabled={briefLoading}
             onClick={generateBrief}
             title={
-              llmStatus?.configured
-                ? `模型：${llmStatus.model || llmStatus.provider}`
+              llmSettings?.effective.configured
+                ? `模型：${
+                    (selectedModel
+                      ? llmSettings.models.find((m) => m.id === selectedModel)?.label
+                      : llmSettings.effective.label) ||
+                    llmSettings.effective.model ||
+                    llmSettings.effective.provider
+                  }`
                 : "生成研究简报"
             }
             className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-background disabled:opacity-60"
@@ -601,7 +774,7 @@ export function DiscoverBriefPanel({
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
             <span>
               {briefMeta?.configured && briefMode !== "deterministic"
-                ? `AI 研究简报（${briefMeta.provider} · ${briefMeta.model}，点击 [n] 跳转对应论文）`
+                ? `AI 研究简报（${briefMeta.label || briefMeta.model}，点击 [n] 跳转对应论文）`
                 : "结构化统计简报（点击 [n] 跳转对应论文）"}
             </span>
           </div>

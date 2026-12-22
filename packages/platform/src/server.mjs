@@ -9,7 +9,10 @@ import {
   ensurePersonalSpace,
   preparePersonalSpace,
 } from "./personal-spaces.mjs";
-import { quotaModelSettings } from "./quota-model-settings.mjs";
+import {
+  quotaModelSettings,
+  normalizeDiscoverModelPreference,
+} from "./quota-model-settings.mjs";
 import { opencodeSettings } from "./opencode-settings.mjs";
 import { accountRoutes } from "./accounts.mjs";
 import { localClientRoutes } from "./local-client.mjs";
@@ -476,6 +479,7 @@ export async function createPlatform(
               "probeModels",
               "setOpenCodeFreeModels",
               "probeOpenCodeFreeModels",
+              "setDiscoverDefaultModel",
             ]
           : ["disconnect", "verify"]
         ).includes(settings.action),
@@ -513,10 +517,12 @@ export async function createPlatform(
         config.tokenQuota.enabled
           ? settings.id ||
               settings.providerId ||
-              (settings.action === "setOpenCodeFreeModels" ||
-              settings.action === "probeOpenCodeFreeModels"
-                ? "opencode"
-                : undefined)
+              (settings.action === "setDiscoverDefaultModel"
+                ? settings.model || "default"
+                : settings.action === "setOpenCodeFreeModels" ||
+                    settings.action === "probeOpenCodeFreeModels"
+                  ? "opencode"
+                  : undefined)
           : settings.providerId,
       );
     });
@@ -734,14 +740,22 @@ export async function createPlatform(
             sameOrigin(req, workspaceOrigin(config, workspace));
             const data = await input(req);
             check(data && typeof data === "object" && !Array.isArray(data));
-            if (global)
+            if (global) {
               check(
                 Object.keys(data).every((key) =>
-                  ["workspace", "tourCompleted", "preferredAgent"].includes(
-                    key,
-                  ),
+                  [
+                    "workspace",
+                    "tourCompleted",
+                    "preferredAgent",
+                    "discoverModel",
+                  ].includes(key),
                 ),
               );
+              if (Object.prototype.hasOwnProperty.call(data, "discoverModel"))
+                data.discoverModel = normalizeDiscoverModelPreference(
+                  data.discoverModel,
+                );
+            }
             await pool.query(
               `INSERT INTO workspace_preferences VALUES($1,$2,$3,$4) ON CONFLICT(workspace_id,user_id,key) DO UPDATE SET data=CASE WHEN $5 THEN workspace_preferences.data || excluded.data ELSE excluded.data END`,
               [workspace, s.user_id, path, JSON.stringify(data), global],
@@ -759,6 +773,7 @@ export async function createPlatform(
                   onboardingCompleted: true,
                   tourCompleted: false,
                   preferredAgent: null,
+                  discoverModel: null,
                   ...result.rows[0]?.data,
                 }
               : result.rows[0]?.data || null,

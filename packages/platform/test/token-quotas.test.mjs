@@ -251,6 +251,11 @@ test("quota model configuration preserves native providers, reasoning and multim
     const generated = JSON.parse(
       await readFile(join(home, ".config/opencode/opencode.json")),
     );
+    assert.equal(generated.discover_model, undefined);
+    const discoverCfg = JSON.parse(
+      await readFile(join(home, ".config/opencode/discover-model.json")),
+    );
+    assert.deepEqual(discoverCfg, { defaultModel: "moonshotai-cn/kimi-k2.6" });
     for (const provider of Object.values(generated.provider)) {
       for (const model of Object.values(provider.models))
         assert.equal(

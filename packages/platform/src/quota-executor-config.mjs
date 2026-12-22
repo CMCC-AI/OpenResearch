@@ -116,6 +116,11 @@ export async function prepareQuotaExecutor({
       apiKey: secret,
     };
   }
+  const discoverModel =
+    typeof config.discover_model === "string" && config.discover_model.trim()
+      ? config.discover_model.trim()
+      : null;
+  delete config.discover_model;
   const directory = join(home, ".config/opencode");
   await mkdir(directory, { recursive: true, mode: 0o700 });
   if (!managed) await freshHome(home);
@@ -135,6 +140,20 @@ export async function prepareQuotaExecutor({
     }
   } finally {
     await unlink(temporary).catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+  }
+  const discoverTarget = join(directory, "discover-model.json"),
+    discoverTemp = discoverTarget + "." + randomUUID() + ".tmp";
+  await writeFile(
+    discoverTemp,
+    JSON.stringify({ defaultModel: discoverModel }) + "\n",
+    { mode: 0o600, flag: "wx" },
+  );
+  try {
+    await rename(discoverTemp, discoverTarget);
+  } finally {
+    await unlink(discoverTemp).catch((error) => {
       if (error.code !== "ENOENT") throw error;
     });
   }

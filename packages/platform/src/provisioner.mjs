@@ -150,9 +150,6 @@ const SYNCED_RUNTIME_ENV_KEYS = [
   "HTTP_PROXY",
   "HTTPS_PROXY",
   "NO_PROXY",
-  "ORX_BRIEF_BASE_URL",
-  "ORX_BRIEF_API_KEY",
-  "ORX_BRIEF_MODEL",
 ];
 
 function parseEnvMap(envList) {
@@ -274,15 +271,6 @@ export function runtimeConfig(workspace, env) {
         : []),
       ...(env.MANAGED_HTTP_PROXY || env.MANAGED_HTTPS_PROXY
         ? ["NODE_USE_ENV_PROXY=1"]
-        : []),
-      ...(env.ORX_BRIEF_BASE_URL
-        ? [`ORX_BRIEF_BASE_URL=${env.ORX_BRIEF_BASE_URL}`]
-        : []),
-      ...(env.ORX_BRIEF_API_KEY
-        ? [`ORX_BRIEF_API_KEY=${env.ORX_BRIEF_API_KEY}`]
-        : []),
-      ...(env.ORX_BRIEF_MODEL
-        ? [`ORX_BRIEF_MODEL=${env.ORX_BRIEF_MODEL}`]
         : []),
       ...PASSTHROUGH_LITERATURE_ENV_KEYS.flatMap((key) => {
         const value = typeof env[key] === "string" ? env[key].trim() : "";

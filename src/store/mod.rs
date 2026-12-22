@@ -791,6 +791,11 @@ impl Store {
             "workflow-draft-model-v1",
             &["ALTER TABLE ui_state ADD COLUMN draft_model TEXT"],
         )?;
+        schema::migrate_columns(
+            &conn,
+            "discover-model-v1",
+            &["ALTER TABLE ui_state ADD COLUMN discover_model TEXT"],
+        )?;
         phase("columns");
         conn.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_chat_invocation_identities AFTER DELETE ON chat_sessions BEGIN DELETE FROM native_invocation_identities WHERE session_id = OLD.id; END;")?;
         // Legacy tool failures cannot identify the missing dependency, so require one fresh check.
