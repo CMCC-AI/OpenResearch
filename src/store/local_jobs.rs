@@ -99,6 +99,21 @@ impl Store {
         Ok(())
     }
 
+    pub fn mark_local_job_running(&self, id: &str, message: Option<&str>) -> Result<bool> {
+        let now = now_ms();
+        let changed = self.conn.execute(
+            "UPDATE local_jobs
+             SET status = 'running',
+                 phase = 'starting',
+                 message = COALESCE(?2, message),
+                 started_at = ?3,
+                 updated_at = ?3
+             WHERE id = ?1 AND status = 'queued'",
+            params![id, message, now],
+        )?;
+        Ok(changed > 0)
+    }
+
     pub fn update_local_job_progress(
         &self,
         id: &str,

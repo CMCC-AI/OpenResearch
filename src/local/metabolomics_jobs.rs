@@ -20,6 +20,21 @@ use crate::store::local_jobs::LocalJobRecord;
 use crate::store::{now_ms, Store};
 
 const MIN_OUTPUT_FREE_BYTES: u64 = 1024 * 1024 * 1024; // 1 GiB minimum guard
+const DEFAULT_MSDIAL_MAX_CONCURRENCY: usize = 1;
+
+fn is_memory_heavy_tool(tool_name: &str) -> bool {
+    tool_name == "run_msdial_annotation"
+}
+
+fn parse_msdial_max_concurrency(raw: Option<&str>) -> usize {
+    raw.and_then(|s| s.trim().parse::<usize>().ok())
+        .filter(|&n| n >= 1)
+        .unwrap_or(DEFAULT_MSDIAL_MAX_CONCURRENCY)
+}
+
+fn msdial_max_concurrency() -> usize {
+    parse_msdial_max_concurrency(std::env::var("ORX_MSDIAL_MAX_CONCURRENCY").ok().as_deref())
+}
 
 #[cfg(unix)]
 type JobHandle = i32; // pgid
@@ -40,6 +55,9 @@ impl Drop for WindowsJobGuard {
 #[derive(Clone)]
 pub struct MetabolomicsJobManager {
     running: Arc<Mutex<HashMap<String, RunningHandle>>>,
+    /// Caps concurrent memory-heavy MS-DIAL jobs (default 1) so parallel
+    /// POS/NEG submissions queue cleanly instead of thrashing host RAM.
+    msdial_semaphore: Arc<tokio::sync::Semaphore>,
 }
 
 #[derive(Clone)]
@@ -59,6 +77,7 @@ impl MetabolomicsJobManager {
     pub fn new() -> Self {
         Self {
             running: Arc::new(Mutex::new(HashMap::new())),
+            msdial_semaphore: Arc::new(tokio::sync::Semaphore::new(msdial_max_concurrency())),
         }
     }
 
@@ -122,6 +141,8 @@ impl MetabolomicsJobManager {
         let log_path = logs_dir.join(format!("{job_id}.log"));
 
         let now = now_ms();
+        let should_queue =
+            is_memory_heavy_tool(&tool_name) && self.msdial_semaphore.available_permits() == 0;
         let record = LocalJobRecord {
             id: job_id.clone(),
             project_id: project.id.clone(),
@@ -129,17 +150,21 @@ impl MetabolomicsJobManager {
             kind: "metabolomics".to_string(),
             tool_name: tool_name.clone(),
             arguments_json: serde_json::to_string(&arguments)?,
-            status: "running".to_string(),
-            phase: Some("starting".to_string()),
+            status: if should_queue { "queued" } else { "running" }.to_string(),
+            phase: Some(if should_queue { "queued" } else { "starting" }.to_string()),
             current_item: None,
             progress_percent: None,
-            message: Some(format!("已入队启动 {tool_name}")),
+            message: Some(if should_queue {
+                "排队中：等待前一 MS-DIAL 任务完成后自动启动（避免内存耗尽）".to_string()
+            } else {
+                format!("已入队启动 {tool_name}")
+            }),
             pid: None,
             log_path: Some(log_path.to_string_lossy().into_owned()),
             result_json: None,
             error_text: None,
             created_at: now,
-            started_at: Some(now),
+            started_at: if should_queue { None } else { Some(now) },
             updated_at: now,
             finished_at: None,
         };
@@ -169,6 +194,39 @@ impl MetabolomicsJobManager {
         let job_id = record.id.clone();
         let tool_name = record.tool_name.clone();
         let args_json = record.arguments_json.clone();
+
+        let _heavy_permit = if is_memory_heavy_tool(&tool_name) {
+            match self.msdial_semaphore.clone().acquire_owned().await {
+                Ok(permit) => Some(permit),
+                Err(_) => return,
+            }
+        } else {
+            None
+        };
+
+        if let Ok(store) = Store::open() {
+            match store.get_local_job(&job_id) {
+                Ok(Some(current)) if current.status == "queued" => {
+                    let msg = format!("轮到执行，正在启动 {tool_name}");
+                    if store
+                        .mark_local_job_running(&job_id, Some(&msg))
+                        .unwrap_or(false)
+                    {
+                        if let Ok(Some(updated)) = store.get_local_job(&job_id) {
+                            emit_job_event(&chat, &updated);
+                        }
+                    } else {
+                        return;
+                    }
+                }
+                Ok(Some(current)) if current.status != "running" => {
+                    return;
+                }
+                Ok(None) => return,
+                _ => {}
+            }
+        }
+
         let manager = self.clone();
         let proj_clone = project.clone();
         let chat_clone = chat.clone();
@@ -744,5 +802,16 @@ Reading data...\n";
         assert!(text.contains("导出并核验标准结果"), "got: {text}");
 
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn memory_heavy_tool_and_concurrency_parsing() {
+        assert!(is_memory_heavy_tool("run_msdial_annotation"));
+        assert!(!is_memory_heavy_tool("prepare_sample_metadata"));
+        assert!(!is_memory_heavy_tool("run_metabolomics_qc"));
+        assert_eq!(parse_msdial_max_concurrency(None), 1);
+        assert_eq!(parse_msdial_max_concurrency(Some("0")), 1);
+        assert_eq!(parse_msdial_max_concurrency(Some("invalid")), 1);
+        assert_eq!(parse_msdial_max_concurrency(Some("2")), 2);
     }
 }
