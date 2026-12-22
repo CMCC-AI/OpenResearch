@@ -855,7 +855,25 @@ export function MetabolomicsDrawer({
               </div>
             </details>
 
-            {jobs.length > 0 && (
+            {jobs.length > 0 && (() => {
+              const queuedOrder = new Map<string, number>();
+              jobs
+                .filter((j) => j.status === "queued")
+                .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+                .forEach((j, idx) => queuedOrder.set(j.id, idx + 1));
+              const statusLabel = (job: MetabolomicsJobRecord): string => {
+                if (job.status === "queued") {
+                  const pos = queuedOrder.get(job.id);
+                  return pos ? `排队第 ${pos} 位` : "排队中";
+                }
+                if (job.status === "running") return "运行中";
+                if (job.status === "completed") return "已完成";
+                if (job.status === "failed") return "失败";
+                if (job.status === "cancelled") return "已取消";
+                if (job.status === "interrupted") return "已中断";
+                return job.status;
+              };
+              return (
               <section className="flex flex-col gap-2 border-t border-divider-faint pt-4">
                 <div className="text-xs font-semibold text-text">后台异步任务（{jobs.length}）</div>
                 <div className="space-y-2">
@@ -869,15 +887,19 @@ export function MetabolomicsDrawer({
                         <div className="flex items-center justify-between gap-2">
                           <span className="truncate font-medium text-text">{job.toolName}</span>
                           <span
-                            className={`rounded-full px-2 py-0.5 text-xs ${
-                              active
+                            className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${
+                              job.status === "running"
                                 ? "bg-accent-blue-subtle text-primary"
-                                : job.status === "completed"
-                                  ? "bg-accent-green-subtle text-accent-green"
-                                  : "bg-accent-amber-subtle text-accent-amber"
+                                : job.status === "queued"
+                                  ? "bg-background text-subtext"
+                                  : job.status === "completed"
+                                    ? "bg-accent-green-subtle text-accent-green"
+                                    : job.status === "failed"
+                                      ? "bg-accent-red-subtle text-accent-red"
+                                      : "bg-accent-amber-subtle text-accent-amber"
                             }`}
                           >
-                            {job.status}
+                            {statusLabel(job)}
                           </span>
                         </div>
                         {job.phase && (
@@ -891,7 +913,7 @@ export function MetabolomicsDrawer({
                           <div className="mt-2 flex justify-end">
                             <Button size="small" onClick={() => void onCancelJob(job.id)}>
                               <Square size={11} />
-                              停止任务树
+                              {job.status === "queued" ? "取消排队" : "停止任务树"}
                             </Button>
                           </div>
                         )}
@@ -900,7 +922,8 @@ export function MetabolomicsDrawer({
                   })}
                 </div>
               </section>
-            )}
+              );
+            })()}
 
             {renderArchiveSection()}
           </div>

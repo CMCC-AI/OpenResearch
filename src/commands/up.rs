@@ -207,11 +207,12 @@ pub async fn run(args: UpArgs) -> Result<()> {
         data_dir_move_in_progress.clone(),
         data_dir_gate.clone(),
     ));
+    let chat = Arc::new(ChatHost::new(agent.clone(), codex.clone(), claude.clone()));
     let metabolomics_jobs = local::metabolomics_jobs::MetabolomicsJobManager::new();
-    metabolomics_jobs.reconcile_on_startup();
+    metabolomics_jobs.reconcile_on_startup(chat.clone());
     let state = AppState {
         agent: agent.clone(),
-        chat: Arc::new(ChatHost::new(agent.clone(), codex.clone(), claude.clone())),
+        chat,
         claude: claude.clone(),
         harnesses: Arc::new(tokio::sync::Mutex::new(None)),
         project_lifecycle: Arc::new(ProjectLifecycle::default()),

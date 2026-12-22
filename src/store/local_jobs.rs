@@ -192,8 +192,18 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
+    pub fn list_queued_local_jobs(&self) -> Result<Vec<LocalJobRecord>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {JOB_COLS} FROM local_jobs WHERE status = 'queued' ORDER BY created_at ASC, id ASC"
+        ))?;
+        let rows = stmt.query_map([], LocalJobRecord::from_row)?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
     pub fn mark_orphaned_local_jobs_interrupted(&self) -> Result<usize> {
         let now = now_ms();
+        // Only jobs that were actually running lost their process on restart.
+        // Jobs still in 'queued' never spawned a child process and are resumed in FIFO order.
         let count = self.conn.execute(
             "UPDATE local_jobs
              SET status = 'interrupted',
@@ -202,7 +212,7 @@ impl Store {
                  pid = NULL,
                  updated_at = ?1,
                  finished_at = ?1
-             WHERE status IN ('queued', 'running')",
+             WHERE status = 'running'",
             params![now],
         )?;
         Ok(count)

@@ -20,20 +20,92 @@ use crate::store::local_jobs::LocalJobRecord;
 use crate::store::{now_ms, Store};
 
 const MIN_OUTPUT_FREE_BYTES: u64 = 1024 * 1024 * 1024; // 1 GiB minimum guard
-const DEFAULT_MSDIAL_MAX_CONCURRENCY: usize = 1;
+const GIB: u64 = 1024 * 1024 * 1024;
+const MSDIAL_BYTES_PER_SLOT: u64 = 24 * GIB;
+const MSDIAL_OS_HEADROOM_BYTES: u64 = 8 * GIB;
+const MAX_AUTO_MSDIAL_CONCURRENCY: usize = 4;
+const DEFAULT_CONVERT_MAX_CONCURRENCY: usize = 1;
 
-fn is_memory_heavy_tool(tool_name: &str) -> bool {
-    tool_name == "run_msdial_annotation"
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ResourceLane {
+    /// RAM-bound peak picking / alignment / gap-filling (`run_msdial_annotation`).
+    MsdialRam,
+    /// Disk I/O-bound raw-to-mzML conversion (`convert_raw_data`).
+    ConvertIo,
+    /// Fast / low-memory tasks that always run in parallel.
+    Lightweight,
 }
 
-fn parse_msdial_max_concurrency(raw: Option<&str>) -> usize {
+fn lane_for_tool(tool_name: &str) -> ResourceLane {
+    match tool_name {
+        "run_msdial_annotation" => ResourceLane::MsdialRam,
+        "convert_raw_data" => ResourceLane::ConvertIo,
+        _ => ResourceLane::Lightweight,
+    }
+}
+
+fn parse_positive_concurrency(raw: Option<&str>, fallback: usize) -> usize {
     raw.and_then(|s| s.trim().parse::<usize>().ok())
         .filter(|&n| n >= 1)
-        .unwrap_or(DEFAULT_MSDIAL_MAX_CONCURRENCY)
+        .unwrap_or(fallback)
+}
+
+fn compute_msdial_max_concurrency(env_override: Option<&str>, total_ram_bytes: Option<u64>) -> usize {
+    if let Some(n) = env_override.and_then(|s| s.trim().parse::<usize>().ok()).filter(|&n| n >= 1) {
+        return n;
+    }
+    let Some(total) = total_ram_bytes else {
+        return 1;
+    };
+    let usable = total.saturating_sub(MSDIAL_OS_HEADROOM_BYTES);
+    let slots = (usable / MSDIAL_BYTES_PER_SLOT) as usize;
+    slots.clamp(1, MAX_AUTO_MSDIAL_CONCURRENCY)
+}
+
+#[cfg(windows)]
+fn total_physical_memory_bytes() -> Option<u64> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    unsafe {
+        let mut status: MEMORYSTATUSEX = std::mem::zeroed();
+        status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+        if GlobalMemoryStatusEx(&mut status) != 0 && status.ullTotalPhys > 0 {
+            Some(status.ullTotalPhys)
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(unix)]
+fn total_physical_memory_bytes() -> Option<u64> {
+    unsafe {
+        let pages = libc::sysconf(libc::_SC_PHYS_PAGES);
+        let page_size = libc::sysconf(libc::_SC_PAGE_SIZE);
+        if pages > 0 && page_size > 0 {
+            Some((pages as u64).saturating_mul(page_size as u64))
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(not(any(windows, unix)))]
+fn total_physical_memory_bytes() -> Option<u64> {
+    None
 }
 
 fn msdial_max_concurrency() -> usize {
-    parse_msdial_max_concurrency(std::env::var("ORX_MSDIAL_MAX_CONCURRENCY").ok().as_deref())
+    compute_msdial_max_concurrency(
+        std::env::var("ORX_MSDIAL_MAX_CONCURRENCY").ok().as_deref(),
+        total_physical_memory_bytes(),
+    )
+}
+
+fn convert_max_concurrency() -> usize {
+    parse_positive_concurrency(
+        std::env::var("ORX_CONVERT_MAX_CONCURRENCY").ok().as_deref(),
+        DEFAULT_CONVERT_MAX_CONCURRENCY,
+    )
 }
 
 #[cfg(unix)]
@@ -55,9 +127,11 @@ impl Drop for WindowsJobGuard {
 #[derive(Clone)]
 pub struct MetabolomicsJobManager {
     running: Arc<Mutex<HashMap<String, RunningHandle>>>,
-    /// Caps concurrent memory-heavy MS-DIAL jobs (default 1) so parallel
-    /// POS/NEG submissions queue cleanly instead of thrashing host RAM.
+    /// Caps concurrent RAM-bound MS-DIAL jobs (auto-sized from host physical RAM)
+    /// so parallel POS/NEG submissions queue cleanly instead of thrashing RAM.
     msdial_semaphore: Arc<tokio::sync::Semaphore>,
+    /// Caps concurrent disk I/O-bound raw conversion jobs independently from MS-DIAL.
+    convert_semaphore: Arc<tokio::sync::Semaphore>,
 }
 
 #[derive(Clone)]
@@ -78,12 +152,54 @@ impl MetabolomicsJobManager {
         Self {
             running: Arc::new(Mutex::new(HashMap::new())),
             msdial_semaphore: Arc::new(tokio::sync::Semaphore::new(msdial_max_concurrency())),
+            convert_semaphore: Arc::new(tokio::sync::Semaphore::new(convert_max_concurrency())),
         }
     }
 
-    pub fn reconcile_on_startup(&self) {
-        if let Ok(store) = Store::open() {
-            let _ = store.mark_orphaned_local_jobs_interrupted();
+    fn semaphore_for(&self, lane: ResourceLane) -> Option<Arc<tokio::sync::Semaphore>> {
+        match lane {
+            ResourceLane::MsdialRam => Some(self.msdial_semaphore.clone()),
+            ResourceLane::ConvertIo => Some(self.convert_semaphore.clone()),
+            ResourceLane::Lightweight => None,
+        }
+    }
+
+    pub fn reconcile_on_startup(&self, chat: Arc<ChatHost>) {
+        let Ok(store) = Store::open() else {
+            return;
+        };
+        let _ = store.mark_orphaned_local_jobs_interrupted();
+        let Ok(queued) = store.list_queued_local_jobs() else {
+            return;
+        };
+        for record in queued {
+            let Some(project) = store.get_local_project(&record.project_id).ok().flatten() else {
+                let _ = store.finish_local_job(
+                    &record.id,
+                    "cancelled",
+                    Some("cancelled"),
+                    Some("项目已不存在，已跳过重启续排任务"),
+                    None,
+                    None,
+                );
+                continue;
+            };
+            let log_path = record
+                .log_path
+                .as_deref()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    project_outputs_dir(&project)
+                        .join("job-logs")
+                        .join(format!("{}.log", record.id))
+                });
+            let manager = self.clone();
+            let chat_clone = chat.clone();
+            tokio::spawn(async move {
+                manager
+                    .execute_job_task(chat_clone, project, record, log_path)
+                    .await;
+            });
         }
     }
 
@@ -141,8 +257,15 @@ impl MetabolomicsJobManager {
         let log_path = logs_dir.join(format!("{job_id}.log"));
 
         let now = now_ms();
-        let should_queue =
-            is_memory_heavy_tool(&tool_name) && self.msdial_semaphore.available_permits() == 0;
+        let lane = lane_for_tool(&tool_name);
+        let should_queue = self
+            .semaphore_for(lane)
+            .is_some_and(|sem| sem.available_permits() == 0);
+        let queued_message = match lane {
+            ResourceLane::MsdialRam => "排队中：等待前一 MS-DIAL 任务完成后自动启动（避免内存耗尽）",
+            ResourceLane::ConvertIo => "排队中：等待前一转码任务完成后自动启动（避免磁盘争抢）",
+            ResourceLane::Lightweight => "排队中",
+        };
         let record = LocalJobRecord {
             id: job_id.clone(),
             project_id: project.id.clone(),
@@ -155,7 +278,7 @@ impl MetabolomicsJobManager {
             current_item: None,
             progress_percent: None,
             message: Some(if should_queue {
-                "排队中：等待前一 MS-DIAL 任务完成后自动启动（避免内存耗尽）".to_string()
+                queued_message.to_string()
             } else {
                 format!("已入队启动 {tool_name}")
             }),
@@ -195,8 +318,8 @@ impl MetabolomicsJobManager {
         let tool_name = record.tool_name.clone();
         let args_json = record.arguments_json.clone();
 
-        let _heavy_permit = if is_memory_heavy_tool(&tool_name) {
-            match self.msdial_semaphore.clone().acquire_owned().await {
+        let _lane_permit = if let Some(sem) = self.semaphore_for(lane_for_tool(&tool_name)) {
+            match sem.acquire_owned().await {
                 Ok(permit) => Some(permit),
                 Err(_) => return,
             }
@@ -805,13 +928,83 @@ Reading data...\n";
     }
 
     #[test]
-    fn memory_heavy_tool_and_concurrency_parsing() {
-        assert!(is_memory_heavy_tool("run_msdial_annotation"));
-        assert!(!is_memory_heavy_tool("prepare_sample_metadata"));
-        assert!(!is_memory_heavy_tool("run_metabolomics_qc"));
-        assert_eq!(parse_msdial_max_concurrency(None), 1);
-        assert_eq!(parse_msdial_max_concurrency(Some("0")), 1);
-        assert_eq!(parse_msdial_max_concurrency(Some("invalid")), 1);
-        assert_eq!(parse_msdial_max_concurrency(Some("2")), 2);
+    fn resource_lanes_and_ram_aware_concurrency() {
+        assert_eq!(lane_for_tool("run_msdial_annotation"), ResourceLane::MsdialRam);
+        assert_eq!(lane_for_tool("convert_raw_data"), ResourceLane::ConvertIo);
+        assert_eq!(lane_for_tool("prepare_sample_metadata"), ResourceLane::Lightweight);
+        assert_eq!(lane_for_tool("run_metabolomics_qc"), ResourceLane::Lightweight);
+
+        assert_eq!(compute_msdial_max_concurrency(None, None), 1);
+        assert_eq!(compute_msdial_max_concurrency(None, Some(16 * GIB)), 1);
+        assert_eq!(compute_msdial_max_concurrency(None, Some(30 * GIB)), 1);
+        assert_eq!(compute_msdial_max_concurrency(None, Some(48 * GIB)), 1);
+        assert_eq!(compute_msdial_max_concurrency(None, Some(56 * GIB)), 2);
+        assert_eq!(compute_msdial_max_concurrency(None, Some(64 * GIB)), 2);
+        assert_eq!(compute_msdial_max_concurrency(None, Some(80 * GIB)), 3);
+        assert_eq!(compute_msdial_max_concurrency(None, Some(256 * GIB)), 4);
+        assert_eq!(compute_msdial_max_concurrency(Some("0"), Some(64 * GIB)), 2);
+        assert_eq!(compute_msdial_max_concurrency(Some("invalid"), Some(32 * GIB)), 1);
+        assert_eq!(compute_msdial_max_concurrency(Some("3"), Some(32 * GIB)), 3);
+
+        assert_eq!(parse_positive_concurrency(None, 1), 1);
+        assert_eq!(parse_positive_concurrency(Some("0"), 1), 1);
+        assert_eq!(parse_positive_concurrency(Some("2"), 1), 2);
+    }
+
+    #[test]
+    fn startup_reconcile_interrupts_only_running_and_preserves_queued() {
+        let dir = std::env::temp_dir().join(format!("orx-queue-store-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open_at(dir.clone()).unwrap();
+        let proj = LocalProject {
+            id: "p1".into(),
+            name: "Meta".into(),
+            slug: "p1".into(),
+            github_owner: String::new(),
+            github_repo: String::new(),
+            github_sync_enabled: false,
+            baseline_branch: "main".into(),
+            repo_path: dir.to_string_lossy().into_owned(),
+            run_command: None,
+            paper_id: None,
+            created_at: 1,
+            updated_at: 1,
+        };
+        store.create_local_project(&proj).unwrap();
+        let now = now_ms();
+        let make_job = |id: &str, status: &str, created_at: i64| LocalJobRecord {
+            id: id.to_string(),
+            project_id: proj.id.clone(),
+            owner_user_id: None,
+            kind: "metabolomics".to_string(),
+            tool_name: "run_msdial_annotation".to_string(),
+            arguments_json: "{}".to_string(),
+            status: status.to_string(),
+            phase: Some(status.to_string()),
+            current_item: None,
+            progress_percent: None,
+            message: None,
+            pid: None,
+            log_path: None,
+            result_json: None,
+            error_text: None,
+            created_at,
+            started_at: (status == "running").then_some(created_at),
+            updated_at: created_at,
+            finished_at: None,
+        };
+        store.insert_local_job(&make_job("j_run", "running", now - 300)).unwrap();
+        store.insert_local_job(&make_job("j_q2", "queued", now - 100)).unwrap();
+        store.insert_local_job(&make_job("j_q1", "queued", now - 200)).unwrap();
+
+        let interrupted = store.mark_orphaned_local_jobs_interrupted().unwrap();
+        assert_eq!(interrupted, 1);
+        assert_eq!(store.get_local_job("j_run").unwrap().unwrap().status, "interrupted");
+
+        let queued = store.list_queued_local_jobs().unwrap();
+        let ids: Vec<_> = queued.iter().map(|j| j.id.as_str()).collect();
+        assert_eq!(ids, vec!["j_q1", "j_q2"]);
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
