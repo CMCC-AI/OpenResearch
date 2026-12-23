@@ -7,8 +7,8 @@ use std::path::Path;
 use crate::client::{fetch_pdf_from_url, paper_pdf_url, LitHit};
 use crate::error::Result;
 use crate::local::materials::{self, Package};
+use crate::store::extractions::EXTRACTION_PROJECT_ID;
 
-const EXTRACTION_PROJECT_PREFIX: &str = "extraction";
 const PAPER_FILE_PATH: &str = "paper.pdf";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,10 +37,10 @@ pub struct IngestOutcome {
     pub skipped_no_pdf: Vec<(String, String)>,
 }
 
-/// 给抽取任务名下的材料包一个命名空间，与真实项目隔离：这些包由
-/// 系统拉取，不从项目页面上传，HTTP 层的项目校验也不认识它。
-pub(crate) fn material_project(run_id: &str) -> String {
-    format!("{EXTRACTION_PROJECT_PREFIX}:{}", run_id.trim())
+/// 抽取材料包挂在固定的系统项目下。必须是 local_projects 里的真实行：
+/// 阅读回执表对 project_id 有外键，伪命名空间会让按页读全部失败。
+pub(crate) fn material_project() -> &'static str {
+    EXTRACTION_PROJECT_ID
 }
 
 /// 优先 arXiv（直链稳定），其次 open-access 地址。oa 链接不猜后缀——
@@ -69,7 +69,7 @@ pub(crate) fn ingest_pdf_bytes_at(
     title: &str,
     bytes: &[u8],
 ) -> Result<IngestedPaper> {
-    let project = material_project(run_id);
+    let project = material_project();
     let package: Package = materials::create_at(root, &project)?;
     let ingested = (|| -> Result<IngestedPaper> {
         materials::upload_at(root, &package.id, &project, PAPER_FILE_PATH, bytes)?;
@@ -461,7 +461,9 @@ pub(crate) async fn load_package_pages(
         let mut lines = Vec::new();
         let mut offset = 1usize;
         loop {
-            let value = materials::read_recorded(
+            // 页码超界时 pdftotext 直接报错（"Wrong page range"）而不是返空，
+            // 所以第 1 页之后任何读取错误都视为文档已翻完；第 1 页出错才是真故障。
+            let value = match materials::read_recorded(
                 store,
                 context.clone(),
                 materials::ReadRequest {
@@ -472,7 +474,12 @@ pub(crate) async fn load_package_pages(
                     page: Some(page_no),
                 },
             )
-            .await?;
+            .await
+            {
+                Ok(value) => value,
+                Err(_) if page_no > 1 && offset == 1 => break,
+                Err(error) => return Err(error),
+            };
             let content = value
                 .get("content")
                 .and_then(serde_json::Value::as_str)
@@ -533,7 +540,7 @@ where
     let pages = load_package_pages(
         store,
         &paper.package_id,
-        &material_project(run_id),
+        material_project(),
         &paper.source_id,
     )
     .await?;
@@ -694,8 +701,7 @@ mod tests {
         assert_eq!(ingested.file_path, "paper.pdf");
         assert!(!ingested.package_id.is_empty());
 
-        let package =
-            materials::read_at(&root, &ingested.package_id, &material_project("run-1")).unwrap();
+        let package = materials::read_at(&root, &ingested.package_id, &material_project()).unwrap();
         assert!(package.ready);
         assert_eq!(package.files.len(), 1);
         assert_eq!(package.files[0].format, "pdf");
@@ -733,7 +739,7 @@ mod tests {
         // 成功的论文确实落包在传入的（测试）根下。
         let pkg = outcome.ingested[0].package_id.clone();
         assert!(
-            materials::read_at(&root, &pkg, &material_project("run-2"))
+            materials::read_at(&root, &pkg, &material_project())
                 .unwrap()
                 .ready
         );

@@ -24,6 +24,11 @@ const EXTRACTION_VERIFY_STATUSES: [&str; 2] =
 const MAX_QUERY_CHARS: usize = 1024;
 const MAX_EXCERPT_CHARS: usize = 8192;
 
+/// 抽取材料包与阅读回执共用的系统项目 id。阅读回执表对 project_id 有
+/// 指向 local_projects 的外键，所以这里必须是真实存在的项目行，
+/// `ensure_extraction_project` 负责幂等补齐。
+pub const EXTRACTION_PROJECT_ID: &str = "extraction";
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtractionRun {
@@ -174,6 +179,34 @@ fn validate_record(record: &NewExtractionRecord) -> Result<()> {
 }
 
 impl Store {
+    /// 阅读回执表对 project_id 有外键，抽取材料包必须挂在真实项目行下；
+    /// 幂等创建，已存在时什么都不做。
+    pub fn ensure_extraction_project(&self) -> Result<()> {
+        if self.get_local_project(EXTRACTION_PROJECT_ID)?.is_some() {
+            return Ok(());
+        }
+        let now = super::now_ms();
+        self.conn.execute(
+            "INSERT OR IGNORE INTO local_projects (
+                id, name, slug, github_owner, github_repo,
+                github_sync_enabled, baseline_branch, repo_path,
+                created_at, updated_at
+             )
+             VALUES (?1, ?2, ?3, '', '', 0, 'main', ?4, ?5, ?5)",
+            params![
+                EXTRACTION_PROJECT_ID,
+                "论文证据表",
+                EXTRACTION_PROJECT_ID,
+                crate::store::data_dir()
+                    .join("materials")
+                    .display()
+                    .to_string(),
+                now,
+            ],
+        )?;
+        Ok(())
+    }
+
     pub fn create_extraction_run(&self, input: &CreateExtractionRunInput) -> Result<ExtractionRun> {
         let id = input.id.trim();
         let query = input.query.trim();
@@ -476,6 +509,32 @@ mod tests {
             excerpt: "S-3 Moon Light Swimming Pool 31°2′18″N 6".to_string(),
             verify_status: verify.to_string(),
         }
+    }
+
+    #[test]
+    fn ensure_extraction_project_is_idempotent() {
+        let dir = TestDir::new();
+        let store = Store::open_at(dir.path().to_path_buf()).unwrap();
+        assert!(store
+            .get_local_project(EXTRACTION_PROJECT_ID)
+            .unwrap()
+            .is_none());
+        store.ensure_extraction_project().unwrap();
+        let project = store
+            .get_local_project(EXTRACTION_PROJECT_ID)
+            .unwrap()
+            .unwrap();
+        assert_eq!(project.name, "论文证据表");
+        store.ensure_extraction_project().unwrap();
+        assert_eq!(
+            store
+                .list_local_projects()
+                .unwrap()
+                .iter()
+                .filter(|p| p.id == EXTRACTION_PROJECT_ID)
+                .count(),
+            1
+        );
     }
 
     #[test]
