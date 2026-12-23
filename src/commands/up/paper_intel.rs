@@ -1586,13 +1586,13 @@ pub(super) async fn snowball_api(Query(q): Query<SnowballQ>) -> ApiResult {
     Ok(Json(json!(result)))
 }
 
-struct BriefLlmConfig {
-    origin: &'static str,
-    provider: String,
-    base_url: String,
-    api_key: String,
-    model: String,
-    supports_temperature: bool,
+pub(crate) struct BriefLlmConfig {
+    pub(crate) origin: &'static str,
+    pub(crate) provider: String,
+    pub(crate) base_url: String,
+    pub(crate) api_key: String,
+    pub(crate) model: String,
+    pub(crate) supports_temperature: bool,
 }
 
 fn build_chat_completions_payload(
@@ -1756,7 +1756,7 @@ fn read_local_models_llm_config() -> Option<BriefLlmConfig> {
     None
 }
 
-fn resolve_brief_llm_config() -> Option<BriefLlmConfig> {
+pub(crate) fn resolve_brief_llm_config() -> Option<BriefLlmConfig> {
     let custom_model = env_or_synced("ORX_BRIEF_MODEL");
     let custom_base = env_or_synced("ORX_BRIEF_BASE_URL");
     let custom_key = env_or_synced("ORX_BRIEF_API_KEY");
