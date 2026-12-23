@@ -245,6 +245,18 @@ async fn run_pipeline(
         Ok(store) => store,
         Err(_) => return,
     };
+    // 阅读回执表对 project_id 有外键：抽取材料包挂在真实项目行下，先幂等补齐。
+    if let Err(error) = store.ensure_extraction_project() {
+        let _ = store.update_extraction_run_status(
+            owner,
+            run_id,
+            EXTRACTION_RUN_STATUS_FAILED,
+            &format!("证据表项目初始化失败: {error}"),
+            0,
+            now_ms(),
+        );
+        return;
+    }
     let fail = |message: &str| {
         let _ = store.update_extraction_run_status(
             owner,
@@ -348,20 +360,26 @@ async fn run_pipeline(
                 let count = records.len();
                 match store.insert_extraction_records(owner, run_id, &records, now_ms()) {
                     Ok(_) => record_total += count,
-                    Err(error) => failures.push(IngestFailure {
-                        source: paper.source.clone(),
-                        paper_id: paper.paper_id.clone(),
-                        title: paper.title.clone(),
-                        error: format!("结果写入失败: {error}"),
-                    }),
+                    Err(error) => {
+                        eprintln!("[extraction] {run_id} {} 写入失败: {error}", paper.paper_id);
+                        failures.push(IngestFailure {
+                            source: paper.source.clone(),
+                            paper_id: paper.paper_id.clone(),
+                            title: paper.title.clone(),
+                            error: format!("结果写入失败: {error}"),
+                        });
+                    }
                 }
             }
-            Err(error) => failures.push(IngestFailure {
-                source: paper.source.clone(),
-                paper_id: paper.paper_id.clone(),
-                title: paper.title.clone(),
-                error: error.to_string(),
-            }),
+            Err(error) => {
+                eprintln!("[extraction] {run_id} {} 抽取失败: {error}", paper.paper_id);
+                failures.push(IngestFailure {
+                    source: paper.source.clone(),
+                    paper_id: paper.paper_id.clone(),
+                    title: paper.title.clone(),
+                    error: error.to_string(),
+                });
+            }
         }
     }
 
@@ -371,12 +389,12 @@ async fn run_pipeline(
             .iter()
             .map(|failure| format!("{}:{} {}", failure.source, failure.paper_id, failure.error))
             .collect();
-        parts.truncate(5);
+        parts.truncate(20);
         let mut text = format!("{} 篇未抽取（{}）", failures.len(), parts.join("；"));
-        if failures.len() > 5 {
+        if failures.len() > 20 {
             text.push_str("；…");
         }
-        error_text = text.chars().take(600).collect();
+        error_text = text.chars().take(1600).collect();
     } else if record_total == 0 {
         error_text = "论文已读取但没有抽到任何观测记录".to_string();
     }
