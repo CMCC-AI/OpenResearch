@@ -65,6 +65,7 @@ import {
   type RewriteQueryResponse,
 } from "../api";
 import { DiscoverBriefPanel } from "../components/DiscoverBriefPanel";
+import { ExtractionPanel } from "../components/ExtractionPanel";
 import { DiscoverEmptyRadar } from "../components/DiscoverEmptyRadar";
 import { LitSourceLogo, LIT_SOURCE_NAME, litSourceLabel, paperUrl } from "../components/LitSourceLogo";
 import { MathText } from "../components/MathText";
@@ -1851,6 +1852,14 @@ export function DiscoverPage() {
     ],
   );
 
+  // 证据表发起前确保当前检索快照已落库（服务端按 historyId 找论文名单）。
+  const ensureSnapshotSaved = useCallback(async (): Promise<string> => {
+    const snap = buildSnapshotPayload(mainScrollRef.current?.scrollTop ?? 0);
+    const meta = buildDiscoverHistoryMeta(snap);
+    await saveServerDiscoverHistory(ownerKey, meta, snap).catch(() => undefined);
+    return meta.id;
+  }, [ownerKey, buildSnapshotPayload]);
+
   useEffect(() => {
     if (!hasActiveSearch) return;
     const scrollTop =
@@ -3145,6 +3154,17 @@ export function DiscoverPage() {
               onFollowUpBrief={handleFollowUpBrief}
               onSaveBriefToProject={(q, text) => void handleSaveBriefToProject(q, text)}
               onCreateProjectFromDiscover={openCreateProjectModal}
+            />
+          )}
+
+          {hasActiveSearch && (
+            <ExtractionPanel
+              ownerKey={ownerKey}
+              query={query}
+              paperCount={corePapers.length}
+              snapshotId={buildDiscoverHistoryId(query, scope, source)}
+              llmConfigured={llmSettingsQuery.data?.effective?.configured ?? false}
+              ensureSnapshotSaved={ensureSnapshotSaved}
             />
           )}
 
