@@ -1621,7 +1621,7 @@ fn env_or_synced(key: &str) -> Option<String> {
 }
 
 #[derive(Clone, Debug)]
-enum DiscoverLlmTransport {
+pub(crate) enum DiscoverLlmTransport {
     DirectHttp {
         base_url: String,
         api_key: String,
@@ -1634,7 +1634,7 @@ enum DiscoverLlmTransport {
 }
 
 #[derive(Clone, Debug)]
-struct DiscoverModelEntry {
+pub(crate) struct DiscoverModelEntry {
     id: String,
     provider: String,
     provider_name: String,
@@ -1642,7 +1642,7 @@ struct DiscoverModelEntry {
     label: String,
     origin: &'static str,
     is_free: bool,
-    transport: DiscoverLlmTransport,
+    pub(crate) transport: DiscoverLlmTransport,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -2108,7 +2108,7 @@ fn resolve_discover_target_in_catalog(
     Ok(catalog.default_entry())
 }
 
-fn resolve_discover_target(
+pub(crate) fn resolve_discover_target(
     requested: Option<&str>,
     strict: bool,
 ) -> std::result::Result<Option<DiscoverModelEntry>, ApiError> {

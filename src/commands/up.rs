@@ -55,6 +55,7 @@ mod chat;
 pub(crate) mod compute_settings;
 mod data_dir;
 mod event_stream;
+mod extractions;
 mod files;
 mod guards;
 mod harness_setup;
@@ -817,6 +818,18 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
             "/api/papers/history/item",
             get(paper_intel::get_discover_history_item_api)
                 .delete(paper_intel::delete_discover_history_item_api),
+        )
+        .route(
+            "/api/extractions",
+            post(extractions::create_extraction_api).get(extractions::list_extractions_api),
+        )
+        .route(
+            "/api/extractions/item",
+            get(extractions::get_extraction_api).delete(extractions::delete_extraction_api),
+        )
+        .route(
+            "/api/extractions/records",
+            get(extractions::list_extraction_records_api),
         )
         .route(
             "/api/deep-literature/status",
