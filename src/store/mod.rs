@@ -9,6 +9,7 @@
 //! `~/.local/share/openresearch`.
 
 pub(crate) mod discover_history;
+pub(crate) mod extractions;
 pub(crate) mod input_sets;
 pub(crate) mod material_reads;
 pub(crate) mod mcp;
@@ -817,6 +818,7 @@ impl Store {
         skills::migrate(&conn)?;
         discover_history::migrate(&conn)?;
         radar::migrate(&conn)?;
+        extractions::migrate(&conn)?;
         migrate_chat_spawns(&conn)?;
         phase("research-and-spawns");
         conn.execute(
