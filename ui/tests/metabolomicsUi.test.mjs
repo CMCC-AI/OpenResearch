@@ -382,4 +382,9 @@ test("MetabolomicsWorkbench and ReviewPanel support bulk exclude and interactive
   const routeSource = readFileSync(new URL("../src/routes/apps.metabolomics.tsx", import.meta.url), "utf8");
   assert.ok(appSource.includes("session: activeSessionId ?? undefined"));
   assert.ok(routeSource.includes("session?: string"));
+  const navSource = readFileSync(new URL("../src/components/ResearchNavigation.tsx", import.meta.url), "utf8");
+  const routingSource = readFileSync(new URL("../src/product/workbenchRouting.ts", import.meta.url), "utf8");
+  assert.ok(navSource.includes("workbenchRouteForSession(session)"));
+  assert.ok(routingSource.includes('route: "/apps/metabolomics"'));
+  assert.ok(routingSource.includes("WORKBENCH_ROUTES"));
 });

@@ -156,7 +156,7 @@ test("the original sidebar renders project menus and new-chat controls while a c
       return React.createElement("span", {}, props.session.title);
     } },
     "../paraglide/messages.js": { m: messages }, "../researchSessions": { isSidebarSession: () => true },
-    "../product/AuthSession": { useOptionalAuthSession: () => ({ user: {} }) }, "../sidebarSnapshot": sidebarSnapshot, "./ui": ui,
+    "../product/AuthSession": { useOptionalAuthSession: () => ({ user: {} }) }, "../product/workbenchRouting": { workbenchRouteForSession: () => null }, "../sidebarSnapshot": sidebarSnapshot, "./ui": ui,
     "../deleteSession": { deleteSessionEndingResearch: async () => {}, researchBlocksSessionDelete: () => false },
   });
   const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
@@ -271,7 +271,7 @@ test("the real home SessionRow opens the personal session with its saved pane",a
     "../queries/projects":f.projects,"../queries/chat":f.chats,"../locale":{useLocale:()=>"en"},
     "../workspaceState":workspace,"../useSessionNavigation":{useSessionNavigation:personal=>{assert.equal(personal,true);return n.nav;}},
     "../api":f.api,"./ProjectInfoCard":{ProjectInfoCard:()=>null},"./NativeSidebarRows":{...unusedGroupControls,SessionFilterMenu:()=>null,SessionRow:props=>{open=props.onOpen;return React.createElement("span",{},props.session.title);}},
-    "../paraglide/messages.js":{m:messages},"../researchSessions":{isSidebarSession:()=>true},"../product/AuthSession":{useOptionalAuthSession:()=>({user:{}})},
+    "../paraglide/messages.js":{m:messages},"../researchSessions":{isSidebarSession:()=>true},"../product/AuthSession":{useOptionalAuthSession:()=>({user:{}})}, "../product/workbenchRouting":{workbenchRouteForSession:()=>null},
     "../sidebarSnapshot":sidebarSnapshot,
     "./ui":{Button:({children})=>children,IconButton:({children})=>children,showAlert:()=>{}},
     "../deleteSession":{deleteSessionEndingResearch:async()=>{},researchBlocksSessionDelete:()=>false},
@@ -314,7 +314,7 @@ test("navigation renders a skeleton before cached projects arrive and shows wake
     "./ProjectInfoCard": { ProjectInfoCard: ({ project: p }) => React.createElement("span", {}, p.name) },
     "./NativeSidebarRows": { ...unusedGroupControls, SessionFilterMenu: () => null, SessionRow: ({ session }) => React.createElement("span", {}, session.title) },
     "../paraglide/messages.js": { m: messages }, "../researchSessions": { isSidebarSession: () => true },
-    "../product/AuthSession": { useOptionalAuthSession: () => ({ user: { id: "u1" } }) }, "../sidebarSnapshot": sidebarSnapshot,
+    "../product/AuthSession": { useOptionalAuthSession: () => ({ user: { id: "u1" } }) }, "../product/workbenchRouting": { workbenchRouteForSession: () => null }, "../sidebarSnapshot": sidebarSnapshot,
     "./ui": { Button: ({ children }) => children, IconButton: ({ children }) => children, showAlert: () => {} },
     "../deleteSession": { deleteSessionEndingResearch: async () => {}, researchBlocksSessionDelete: () => false },
   });
@@ -351,7 +351,7 @@ test("project navigation hides onFeature for desktop gateway admin sessions", as
     "./ProjectInfoCard": { ProjectInfoCard: ({ onFeature }) => { seen.push(Boolean(onFeature)); return null; } },
     "./NativeSidebarRows": { ...unusedGroupControls, SessionFilterMenu: () => null, SessionRow: () => null },
     "../paraglide/messages.js": { m: messages }, "../researchSessions": { isSidebarSession: () => true },
-    "../product/AuthSession": { useOptionalAuthSession: () => ({ user: { id: "admin", isAdmin: true }, sessionSource }) },
+    "../product/AuthSession": { useOptionalAuthSession: () => ({ user: { id: "admin", isAdmin: true }, sessionSource }) }, "../product/workbenchRouting": { workbenchRouteForSession: () => null },
     "../sidebarSnapshot": sidebarSnapshot,
     "./ui": { Button: ({ children }) => children, IconButton: ({ children }) => children, showAlert: () => {} },
     "../deleteSession": { deleteSessionEndingResearch: async () => {}, researchBlocksSessionDelete: () => false },

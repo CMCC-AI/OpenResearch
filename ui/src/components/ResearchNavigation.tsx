@@ -15,6 +15,7 @@ import { QuickChatGroupControls, SessionFilterMenu, SessionRow, useCollapsedSide
 import { m } from "../paraglide/messages.js";
 import { isSidebarSession } from "../researchSessions";
 import { useOptionalAuthSession } from "../product/AuthSession";
+import { workbenchRouteForSession } from "../product/workbenchRouting";
 import { readSidebarProjectsSnapshot, readSidebarSessionsSnapshot, writeSidebarProjectsSnapshot, writeSidebarSessionsSnapshot } from "../sidebarSnapshot";
 import { IconButton, Button, dismissAlert, showAlert } from "./ui";
 
@@ -107,7 +108,14 @@ export function ResearchProjectNavigation({ enabled }: { enabled: boolean }) {
   }
   const matching = (rows: ChatSession[]) => rows.filter((session) => isSidebarSession(session) && (filter === "all" || (filter === "archived" ? session.archived : !session.archived))).sort((a, b) => b.updatedAt - a.updatedAt);
   const renderSession = (session: ChatSession) => <SessionRow key={session.id} session={session} active={false} unread={false} busy={session.busy} waiting={false} revealTitle={undefined}
-    onOpen={() => sessionNavigation.open(session.projectId, session.id, (pane) => { void navigate({ href: taskLocation(session.projectId, session.id, pane) }); })}
+    onOpen={() => {
+      const workbench = workbenchRouteForSession(session);
+      if (workbench) {
+        void navigate({ to: workbench.to, search: workbench.search });
+        return;
+      }
+      sessionNavigation.open(session.projectId, session.id, (pane) => { void navigate({ href: taskLocation(session.projectId, session.id, pane) }); });
+    }}
     onRename={(title) => void act(() => renameChatSession(session.id, title, true), session)}
     onSetArchived={(archived) => void act(() => setChatSessionArchived(session.id, archived, true), session)}
     onDelete={() => void removeSession(session)} />;
