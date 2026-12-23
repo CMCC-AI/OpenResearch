@@ -133,7 +133,7 @@ fn dir_at(root: &Path, id: &str) -> Result<PathBuf> {
 pub fn package_dir(id: &str) -> Result<PathBuf> {
     dir_at(&root(), id)
 }
-fn read_at(root: &Path, id: &str, project: &str) -> Result<Package> {
+pub(crate) fn read_at(root: &Path, id: &str, project: &str) -> Result<Package> {
     let package: Package =
         serde_json::from_slice(&fs::read(dir_at(root, id)?.join("manifest.json"))?)?;
     if package.id != id || package.project_id != project {
@@ -170,7 +170,7 @@ fn write_manifest(dir: &Path, package: &Package) -> Result<()> {
     }
     result
 }
-fn create_at(root: &Path, project: &str) -> Result<Package> {
+pub(crate) fn create_at(root: &Path, project: &str) -> Result<Package> {
     let mut capacity = storage::lock(root)?;
     let _capacity = capacity.write()?;
     storage::remaining(root)?;
@@ -208,6 +208,15 @@ fn create_at(root: &Path, project: &str) -> Result<Package> {
 }
 pub fn create(project: &str) -> Result<Package> {
     create_at(&root(), project)
+}
+/// Best-effort removal of a package that never finalized (e.g. its download
+/// succeeded but sealing failed); a finalized package must never pass here.
+pub(crate) fn discard_at(root: &Path, id: &str) -> Result<()> {
+    let dir = dir_at(root, id)?;
+    if dir.exists() {
+        fs::remove_dir_all(&dir)?;
+    }
+    Ok(())
 }
 fn safe_path(path: &str) -> bool {
     super::files::is_safe_rel_path(path)
@@ -624,7 +633,13 @@ fn commit_source_locked(
     Ok(())
 }
 
-fn upload_at(root: &Path, id: &str, project: &str, path: &str, bytes: &[u8]) -> Result<Package> {
+pub(crate) fn upload_at(
+    root: &Path,
+    id: &str,
+    project: &str,
+    path: &str,
+    bytes: &[u8],
+) -> Result<Package> {
     let mut capacity = storage::lock(root)?;
     let _capacity = capacity.write()?;
     let dir = dir_at(root, id)?;
@@ -984,7 +999,7 @@ fn notebook(bytes: &[u8]) -> Result<String> {
     }
     Ok(text)
 }
-fn finalize_at(root: &Path, id: &str, project: &str) -> Result<Package> {
+pub(crate) fn finalize_at(root: &Path, id: &str, project: &str) -> Result<Package> {
     let mut capacity = storage::lock(root)?;
     let _capacity = capacity.write()?;
     let dir = dir_at(root, id)?;

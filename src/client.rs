@@ -959,11 +959,11 @@ pub async fn resolve_paper(paper_id: &str) -> Result<ResolvedPaper> {
 
 /// A declared length past this is not a paper; arXiv's own submission limit is
 /// far below it.
-const MAX_PAPER_PDF_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_PAPER_PDF_BYTES: u64 = 64 * 1024 * 1024;
 
 /// `export.arxiv.org` is the host arXiv asks automated clients to use. Old-style
 /// ids (`hep-th/9901001`) carry a slash, so each segment is encoded separately.
-fn paper_pdf_url(paper_id: &str) -> String {
+pub(crate) fn paper_pdf_url(paper_id: &str) -> String {
     let path = versionless_id(paper_id)
         .split('/')
         .map(|segment| urlencoding::encode(segment).into_owned())
@@ -1003,16 +1003,34 @@ pub async fn fetch_paper_pdf(paper_id: &str) -> Result<Vec<u8>> {
         |e| service_transport_error("arXiv", &url, e),
     )
     .await?;
+    pdf_body(res, &url).await
+}
+
+/// Download a PDF from a full URL, for evidence-table ingestion of
+/// open-access papers that have no arXiv version. Same content-type and size
+/// guards as `fetch_paper_pdf`; publishers answer bad links with HTML, which
+/// this rejects like arXiv's soft 404s.
+pub(crate) async fn fetch_pdf_from_url(url: &str) -> Result<Vec<u8>> {
+    let res = public_get(
+        || paper_pdf_http().get(url),
+        "paper pdf",
+        |e| service_transport_error("paper pdf", url, e),
+    )
+    .await?;
+    pdf_body(res, url).await
+}
+
+async fn pdf_body(res: reqwest::Response, url: &str) -> Result<Vec<u8>> {
     let status = res.status();
     if !status.is_success() {
         let reason = status.canonical_reason().unwrap_or("");
         return Err(anyhow!(
-            "arXiv PDF download failed ({} {})",
+            "PDF download from {} failed ({} {})",
+            url,
             status.as_u16(),
             reason
         ));
     }
-    // arXiv answers some unknown ids with an HTML page rather than a 404.
     let is_pdf = res
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
@@ -1027,7 +1045,7 @@ pub async fn fetch_paper_pdf(paper_id: &str) -> Result<Vec<u8>> {
     {
         return Err(anyhow!("{} is too large to download", url));
     }
-    capped_body(res, MAX_PAPER_PDF_BYTES, &url).await
+    capped_body(res, MAX_PAPER_PDF_BYTES, url).await
 }
 
 /// Reads the body while enforcing `max` live: a response that never declares
