@@ -9,6 +9,7 @@
 //! `~/.local/share/mobilesci`.
 
 pub(crate) mod discover_history;
+pub(crate) mod extractions;
 pub(crate) mod input_sets;
 pub(crate) mod local_jobs;
 pub(crate) mod material_reads;
@@ -952,6 +953,7 @@ impl Store {
         skills::migrate(&conn)?;
         discover_history::migrate(&conn)?;
         radar::migrate(&conn)?;
+        extractions::migrate(&conn)?;
         migrate_chat_spawns(&conn)?;
         schema::run_numbered_migrations(&conn, schema::NUMBERED_MIGRATIONS)?;
         phase("research-and-spawns");
