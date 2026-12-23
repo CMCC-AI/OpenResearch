@@ -377,4 +377,9 @@ test("MetabolomicsWorkbench and ReviewPanel support bulk exclude and interactive
   assert.ok(reviewSource.includes("doc.total === 0"));
   assert.ok(reviewSource.includes('doc.kind === "metadata"'));
   assert.ok(reviewSource.includes("请填写一句实际科研理由"));
+  assert.ok(wbSource.includes("explicitUrlSessionId"));
+  const appSource = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  const routeSource = readFileSync(new URL("../src/routes/apps.metabolomics.tsx", import.meta.url), "utf8");
+  assert.ok(appSource.includes("session: activeSessionId ?? undefined"));
+  assert.ok(routeSource.includes("session?: string"));
 });

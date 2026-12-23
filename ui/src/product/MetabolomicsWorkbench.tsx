@@ -428,10 +428,36 @@ export function MetabolomicsWorkbench() {
       return "";
     }
   }, [routeSearch.project]);
+  const explicitUrlSessionId = useMemo(() => {
+    if (routeSearch.session) return routeSearch.session;
+    try {
+      return new URLSearchParams(window.location.search).get("session") ?? "";
+    } catch {
+      return "";
+    }
+  }, [routeSearch.session]);
   const [selectedProjectId, setSelectedProjectId] = useState<string>(() => {
     if (explicitUrlProjectId) return explicitUrlProjectId;
     return readStoredProjectId(activeUserId);
   });
+  const [activeSessionOverride, setActiveSessionOverride] = useState<string | null>(null);
+  const lastExplicitSessionRef = useRef<string>(explicitUrlSessionId);
+  useEffect(() => {
+    if (explicitUrlSessionId !== lastExplicitSessionRef.current) {
+      lastExplicitSessionRef.current = explicitUrlSessionId;
+      setActiveSessionOverride(null);
+    }
+  }, [explicitUrlSessionId]);
+  const prevProjectForSessionRef = useRef<string>(selectedProjectId);
+  useEffect(() => {
+    if (selectedProjectId !== prevProjectForSessionRef.current) {
+      const switchedFromOther = Boolean(prevProjectForSessionRef.current);
+      prevProjectForSessionRef.current = selectedProjectId;
+      if (switchedFromOther) {
+        setActiveSessionOverride("");
+      }
+    }
+  }, [selectedProjectId]);
   const prevUserIdRef = useRef<string | null>(activeUserId);
   const [activeCategoryId, setActiveCategoryId] = useState<string>(METABOLOMICS_CATEGORIES[0].id);
   const [selectedChipId, setSelectedChipId] = useState<string | null>(null);
@@ -601,7 +627,10 @@ export function MetabolomicsWorkbench() {
   });
 
   const workspace = workspaceQuery.data;
-  const sessionId = workspace?.sessionId ?? null;
+  const sessionId =
+    activeSessionOverride !== null
+      ? activeSessionOverride || workspace?.sessionId || null
+      : explicitUrlSessionId || workspace?.sessionId || null;
   const workspaceErrorMessage = workspaceQuery.isError
     ? workspaceQuery.error instanceof Error
       ? workspaceQuery.error.message
@@ -840,6 +869,7 @@ export function MetabolomicsWorkbench() {
         harness: selection?.harness,
         model: selection?.model ?? undefined,
       });
+      setActiveSessionOverride("");
       setPromptInput("");
       setAttachments([]);
       setSelectedChipId(null);
