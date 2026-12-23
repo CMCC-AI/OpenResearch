@@ -20,6 +20,7 @@ pub mod discovery;
 pub mod draft_support;
 pub mod example_pack;
 pub mod experiments;
+pub mod extraction;
 pub mod files;
 pub mod git;
 pub mod github;
