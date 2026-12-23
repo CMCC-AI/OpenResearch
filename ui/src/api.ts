@@ -801,6 +801,102 @@ export const deleteServerDiscoverHistory = async (
   return Array.isArray(data.items) ? data.items : [];
 };
 
+// ---- 论文证据表（内容级抽取） ----
+
+export interface ExtractionColumnDef {
+  key: string;
+  label: string;
+}
+
+export interface ExtractionRun {
+  id: string;
+  discoverHistoryId: string;
+  query: string;
+  columnsJson: string;
+  status: "pending" | "running" | "done" | "failed";
+  error: string;
+  paperCount: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ExtractionRecord {
+  id: string;
+  runId: string;
+  paperSource: string;
+  paperId: string;
+  paperTitle: string;
+  sample: string;
+  indicator: string;
+  valueRaw: string;
+  unitRaw: string;
+  medium: string;
+  method: string;
+  technique: string;
+  page: number;
+  lineStart: number;
+  lineEnd: number;
+  excerpt: string;
+  verifyStatus: "verified" | "unverified";
+  createdAt: number;
+}
+
+export const createExtraction = (
+  ownerKey: string,
+  discoverHistoryId: string,
+  query: string,
+  columns: ExtractionColumnDef[],
+) =>
+  post<ExtractionRun>(
+    "/api/extractions",
+    {
+      ownerKey,
+      discoverHistoryId,
+      query,
+      columnsJson: JSON.stringify(columns),
+    },
+    false,
+    false,
+  );
+
+export const listExtractions = (ownerKey: string, signal?: AbortSignal) =>
+  get<{ runs?: ExtractionRun[] }>(
+    `/api/extractions?${new URLSearchParams({ owner: ownerKey }).toString()}`,
+    signal,
+  ).then((r) => (Array.isArray(r.runs) ? r.runs : []));
+
+export const getExtraction = (ownerKey: string, id: string, signal?: AbortSignal) =>
+  get<ExtractionRun>(
+    `/api/extractions/item?${new URLSearchParams({ owner: ownerKey, id }).toString()}`,
+    signal,
+  );
+
+export const listExtractionRecords = (
+  ownerKey: string,
+  runId: string,
+  signal?: AbortSignal,
+) =>
+  get<{ records?: ExtractionRecord[] }>(
+    `/api/extractions/records?${new URLSearchParams({ owner: ownerKey, runId }).toString()}`,
+    signal,
+  ).then((r) => (Array.isArray(r.records) ? r.records : []));
+
+export const deleteExtraction = async (
+  ownerKey: string,
+  id: string,
+): Promise<boolean> => {
+  const res = await writeResponse(
+    `/api/extractions/item?${new URLSearchParams({ owner: ownerKey, id }).toString()}`,
+    { method: "DELETE" },
+    false,
+  );
+  if (!res.ok) {
+    throw new Error(`delete extraction failed (${res.status})`);
+  }
+  const data = (await res.json()) as { deleted?: boolean };
+  return data.deleted === true;
+};
+
 export const clearServerDiscoverHistory = async (ownerKey: string): Promise<void> => {
   const qs = new URLSearchParams({ owner: ownerKey }).toString();
   const res = await writeResponse(
