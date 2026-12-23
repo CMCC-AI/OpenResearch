@@ -10,6 +10,7 @@ import {
   Calendar,
   Check,
   ChevronDown,
+  ChevronRight,
   Code2,
   Copy,
   Database,
@@ -22,6 +23,7 @@ import {
   Languages,
   List,
   MessageSquarePlus,
+  MoreHorizontal,
   Network,
   Plus,
   Quote,
@@ -237,47 +239,110 @@ function mergeRetryPapers(
   return merged;
 }
 
-function DatabaseIntroductions() {
+function DatabaseIntroductions({ defaultExpanded = false }: { defaultExpanded?: boolean }) {
+  const [expanded, setExpanded] = useState(defaultExpanded);
+  useEffect(() => {
+    if (defaultExpanded) setExpanded(true);
+  }, [defaultExpanded]);
+  const totalCount = literatureSources.length + externalLiteratureSources.length;
+  const previewSources = literatureSources.slice(0, 6);
   return (
-    <section aria-labelledby="database-introduction-title" className="mt-7">
-      <h2 id="database-introduction-title" className="product-page-section-title m-0">学术数据源</h2>
-      <div className="mt-3 grid grid-cols-4 gap-2.5 max-xl:grid-cols-3 max-md:grid-cols-2 max-sm:grid-cols-1">
-        {literatureSources.map(({ id, name, description, url }) => (
-          <article key={id} aria-label={`${name} 数据源介绍`} className="flex min-w-0 items-center gap-3 rounded-xl border border-border-variant bg-background px-3 py-2.5">
-            <a
-              href={url}
-              target="_blank"
-              rel="noopener noreferrer"
-              title={`访问 ${name} 官网`}
-              aria-label={`访问 ${name} 官网`}
-              className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border border-border-variant bg-surface transition-colors hover:border-primary hover:bg-primary-subtle"
-            >
-              <LitSourceLogo source={id} size={18} decorative />
-            </a>
-            <div className="min-w-0 flex-1">
-              <h3 className="m-0 truncate text-sm font-medium text-text">{name}</h3>
-              <p title={description} className="mt-0.5 mb-0 truncate text-xs text-subtext">{description}</p>
+    <section aria-labelledby="database-introduction-title" className="mt-4">
+      <div className="rounded-xl border border-border-variant bg-background transition-colors">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls="database-sources-panel"
+          onClick={() => setExpanded((prev) => !prev)}
+          className="flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-start transition-colors hover:bg-surface/60 focus-visible:outline-2 focus-visible:outline-primary"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <Database size={14} className="shrink-0 text-primary" aria-hidden="true" />
+            <h2 id="database-introduction-title" className="m-0 shrink-0 text-xs font-medium text-text">学术数据源</h2>
+            <span className="truncate text-xs text-subtext">已接入 {totalCount} 个学术库</span>
+          </div>
+          <div className="flex shrink-0 items-center gap-3">
+            <div className="hidden items-center gap-1 md:flex" aria-hidden="true">
+              {previewSources.map((src) => (
+                <span
+                  key={src.id}
+                  className="inline-flex size-5 items-center justify-center rounded-md border border-border-variant bg-surface"
+                >
+                  <LitSourceLogo source={src.id} size={12} decorative />
+                </span>
+              ))}
+              {totalCount > previewSources.length && (
+                <span className="ms-0.5 text-xs tabular-nums text-muted">
+                  +{totalCount - previewSources.length}
+                </span>
+              )}
             </div>
-          </article>
-        ))}
-        {externalLiteratureSources.map(({ id, name, description, url }) => (
-          <article key={id} aria-label={`${name} 数据源介绍`} className="flex min-w-0 items-center gap-3 rounded-xl border border-border-variant bg-background px-3 py-2.5">
-            <a
-              href={url}
-              target="_blank"
-              rel="noopener noreferrer"
-              title={`访问 ${name} 官网`}
-              aria-label={`访问 ${name} 官网`}
-              className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border border-border-variant bg-surface transition-colors hover:border-primary hover:bg-primary-subtle"
-            >
-              <Database size={18} className="text-primary" aria-hidden="true" />
-            </a>
-            <div className="min-w-0 flex-1">
-              <h3 className="m-0 truncate text-sm font-medium text-text">{name}</h3>
-              <p title={description} className="mt-0.5 mb-0 truncate text-xs text-subtext">{description}</p>
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-primary">
+              <span>{expanded ? "收起" : "查看全部"}</span>
+              <ChevronDown
+                size={14}
+                aria-hidden="true"
+                className={`transition-transform duration-150 ${expanded ? "rotate-180" : ""}`}
+              />
+            </span>
+          </div>
+        </button>
+        {expanded && (
+          <div id="database-sources-panel" className="border-t border-border-variant p-3">
+            <div className="grid grid-cols-3 gap-2 max-lg:grid-cols-2 max-sm:grid-cols-1">
+              {literatureSources.map(({ id, name, description, url }) => (
+                <a
+                  key={id}
+                  href={url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={`访问 ${name} 官网`}
+                  className="group flex min-w-0 items-start gap-2.5 rounded-lg border border-border-variant bg-surface/40 px-2.5 py-2 text-text no-underline transition-colors hover:border-primary hover:bg-primary-subtle/40"
+                >
+                  <span className="mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-md border border-border-variant bg-background">
+                    <LitSourceLogo source={id} size={15} decorative />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1">
+                      <span className="truncate text-xs font-medium text-text group-hover:text-primary">{name}</span>
+                      <ExternalLink
+                        size={11}
+                        aria-hidden="true"
+                        className="shrink-0 text-muted opacity-0 transition-opacity group-hover:opacity-100"
+                      />
+                    </div>
+                    <p className="mt-0.5 mb-0 line-clamp-2 text-xs leading-relaxed text-subtext">{description}</p>
+                  </div>
+                </a>
+              ))}
+              {externalLiteratureSources.map(({ id, name, description, url }) => (
+                <a
+                  key={id}
+                  href={url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={`访问 ${name} 官网`}
+                  className="group flex min-w-0 items-start gap-2.5 rounded-lg border border-border-variant bg-surface/40 px-2.5 py-2 text-text no-underline transition-colors hover:border-primary hover:bg-primary-subtle/40"
+                >
+                  <span className="mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-md border border-border-variant bg-background">
+                    <Database size={15} className="text-primary" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1">
+                      <span className="truncate text-xs font-medium text-text group-hover:text-primary">{name}</span>
+                      <ExternalLink
+                        size={11}
+                        aria-hidden="true"
+                        className="shrink-0 text-muted opacity-0 transition-opacity group-hover:opacity-100"
+                      />
+                    </div>
+                    <p className="mt-0.5 mb-0 line-clamp-2 text-xs leading-relaxed text-subtext">{description}</p>
+                  </div>
+                </a>
+              ))}
             </div>
-          </article>
-        ))}
+          </div>
+        )}
       </div>
     </section>
   );
@@ -739,7 +804,12 @@ export function DiscoverPage() {
     () => initialSession?.brief ?? EMPTY_BRIEF_SNAPSHOT,
   );
   const [graphLoading, setGraphLoading] = useState(false);
+  const [graphError, setGraphError] = useState<string | null>(null);
+  const graphAbortRef = useRef<AbortController | null>(null);
   const [clusteringLoading, setClusteringLoading] = useState(false);
+  useEffect(() => () => {
+    graphAbortRef.current?.abort();
+  }, []);
   const [viewMode, setViewMode] = useState<ViewMode>(() => initialSession?.viewMode ?? "list");
   const [activeClusterId, setActiveClusterId] = useState<string | null>(
     () => initialSession?.activeClusterId ?? null,
@@ -764,7 +834,6 @@ export function DiscoverPage() {
   const [timeWindow, setTimeWindow] = useState<TimeWindow>(
     () => initialSession?.timeWindow ?? "all",
   );
-  const [sourcesDetailExpanded, setSourcesDetailExpanded] = useState(false);
   const [foldedExpanded, setFoldedExpanded] = useState(
     () => initialSession?.foldedExpanded ?? false,
   );
@@ -801,7 +870,6 @@ export function DiscoverPage() {
   const [historyList, setHistoryList] = useState<DiscoverHistoryMeta[]>(() =>
     listDiscoverHistory(ownerKey),
   );
-  const [historyPopoverOpen, setHistoryPopoverOpen] = useState(false);
   const [historyExpandedAll, setHistoryExpandedAll] = useState(false);
   const [restoringHistoryId, setRestoringHistoryId] = useState<string | null>(null);
 
@@ -819,14 +887,19 @@ export function DiscoverPage() {
 
   const [batchCopiedBibtex, setBatchCopiedBibtex] = useState(false);
   const [searchOptionsOpen, setSearchOptionsOpen] = useState(false);
-  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [scopeMenuOpen, setScopeMenuOpen] = useState(false);
+  const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
+  const [toolsMenuPage, setToolsMenuPage] = useState<"root" | "sources" | "export" | "history">("root");
   const [exportBusy, setExportBusy] = useState(false);
 
   const searchOptionsRef = useRef<HTMLDivElement | null>(null);
-  const sourcesPopoverRef = useRef<HTMLDivElement | null>(null);
-  const historyPopoverRef = useRef<HTMLDivElement | null>(null);
-  const exportMenuRef = useRef<HTMLDivElement | null>(null);
+  const scopeMenuRef = useRef<HTMLDivElement | null>(null);
+  const toolsMenuRef = useRef<HTMLDivElement | null>(null);
   const retryControllers = useRef<Partial<Record<LiteratureSource, AbortController>>>({});
+  const closeToolsMenu = useCallback(() => {
+    setToolsMenuOpen(false);
+    setToolsMenuPage("root");
+  }, []);
 
   const restoredSearchSigRef = useRef<string | null>(
     initialSession
@@ -956,7 +1029,7 @@ export function DiscoverPage() {
     if (trimmed.length < 2) return;
     clearRestoredGuards();
     pendingScrollTopRef.current = 0;
-    setHistoryPopoverOpen(false);
+    closeToolsMenu();
     setInput(trimmed);
     setQuery(trimmed);
     if (nextScope) setScope(nextScope);
@@ -1003,10 +1076,13 @@ export function DiscoverPage() {
       setIsStreaming(false);
       setStreamError(null);
       setHasCompleted(snap.hasCompleted);
+      graphAbortRef.current?.abort();
+      graphAbortRef.current = null;
       setGraphData(snap.graphData);
       setGraphExtras(snap.graphExtras ?? EMPTY_GRAPH_EXTRAS);
       setBriefState(snap.brief ?? EMPTY_BRIEF_SNAPSHOT);
       setGraphLoading(false);
+      setGraphError(null);
       setClusteringLoading(false);
       setViewMode(snap.viewMode ?? "list");
       setActiveClusterId(snap.activeClusterId ?? null);
@@ -1038,7 +1114,7 @@ export function DiscoverPage() {
     clearRestoredGuards();
     clearActiveDiscoverSession(ownerKey);
     pendingScrollTopRef.current = null;
-    setHistoryPopoverOpen(false);
+    closeToolsMenu();
     setShowDatabases(false);
     setInput("");
     setQuery("");
@@ -1077,7 +1153,7 @@ export function DiscoverPage() {
       }
       if (snap) {
         applySessionSnapshot(snap);
-        setHistoryPopoverOpen(false);
+        closeToolsMenu();
       } else {
         runSearchWithQuery(meta.query, meta.scope, meta.source);
       }
@@ -1103,7 +1179,7 @@ export function DiscoverPage() {
   const handleClearHistory = async () => {
     await clearDiscoverHistory(ownerKey);
     setHistoryList([]);
-    setHistoryPopoverOpen(false);
+    closeToolsMenu();
     void clearServerDiscoverHistory(ownerKey).catch(() => undefined);
   };
 
@@ -1274,9 +1350,13 @@ export function DiscoverPage() {
       setIsStreaming(false);
       setStreamError(null);
       setHasCompleted(false);
+      graphAbortRef.current?.abort();
+      graphAbortRef.current = null;
       setGraphData(null);
       setGraphExtras(EMPTY_GRAPH_EXTRAS);
       setBriefState(EMPTY_BRIEF_SNAPSHOT);
+      setGraphLoading(false);
+      setGraphError(null);
       setClusteringLoading(false);
       setRewriteSuggestion(null);
       setDrawerPaperIndex(null);
@@ -1296,10 +1376,15 @@ export function DiscoverPage() {
     setIsStreaming(true);
     setStreamError(null);
     setHasCompleted(false);
+    graphAbortRef.current?.abort();
+    graphAbortRef.current = null;
     setGraphData(null);
     setGraphExtras(EMPTY_GRAPH_EXTRAS);
     setBriefState(EMPTY_BRIEF_SNAPSHOT);
+    setGraphLoading(false);
+    setGraphError(null);
     setClusteringLoading(false);
+    setViewMode("list");
     setFilterSource(null);
     setActiveClusterId(null);
     setHighlightedPaperIndex(null);
@@ -1403,22 +1488,24 @@ export function DiscoverPage() {
     return () => controller.abort();
   }, [query, scope, searchNonce]);
 
-  useEffect(() => {
-    if (!hasCompleted || isStreaming || corePapers.length === 0) return;
+  const generateKnowledgeGraph = useCallback(() => {
+    if (corePapers.length === 0) return;
     const currentGraphSig = makeGraphSig(
       query,
       corePapers.length,
       corePapers[0]?.id ?? "",
     );
-    if (graphData && restoredGraphSigRef.current === currentGraphSig) {
-      return;
-    }
+    graphAbortRef.current?.abort();
     const controller = new AbortController();
+    graphAbortRef.current = controller;
+    setGraphError(null);
     setGraphLoading(true);
     setClusteringLoading(true);
 
     buildPaperGraph(corePapers, query, controller.signal)
       .then((res) => {
+        if (controller.signal.aborted) return;
+        restoredGraphSigRef.current = currentGraphSig;
         setGraphData(res);
         setGraphLoading(false);
 
@@ -1430,6 +1517,7 @@ export function DiscoverPage() {
             selectedDiscoverModelRef.current ?? undefined,
           )
             .then((clusterRes) => {
+              if (controller.signal.aborted) return;
               if (clusterRes.configured && clusterRes.clusters.length > 0) {
                 setGraphData((prev) =>
                   prev ? applySemanticClustersToGraph(prev, clusterRes.clusters, query) : prev,
@@ -1447,11 +1535,18 @@ export function DiscoverPage() {
       })
       .catch((err: unknown) => {
         if (err instanceof DOMException && err.name === "AbortError") return;
+        setGraphError(err instanceof Error ? err.message : "知识图谱生成失败，请稍后重试");
         setGraphLoading(false);
         setClusteringLoading(false);
       });
-    return () => controller.abort();
-  }, [hasCompleted, isStreaming, corePapers, query]);
+  }, [corePapers, query]);
+
+  const openKnowledgeGraph = useCallback(() => {
+    setViewMode("graph");
+    if (!graphData && !graphLoading && corePapers.length > 0) {
+      generateKnowledgeGraph();
+    }
+  }, [graphData, graphLoading, corePapers.length, generateKnowledgeGraph]);
 
   useEffect(() => {
     if (!showBatchTldr || corePapers.length === 0) return;
@@ -1664,17 +1759,10 @@ export function DiscoverPage() {
   );
 
   useEffect(() => {
-    if (!sourcesDetailExpanded && !searchOptionsOpen && !historyPopoverOpen && !exportMenuOpen) {
+    if (!searchOptionsOpen && !scopeMenuOpen && !toolsMenuOpen) {
       return;
     }
     const onPointerDown = (ev: PointerEvent) => {
-      if (
-        sourcesDetailExpanded
-        && sourcesPopoverRef.current
-        && !sourcesPopoverRef.current.contains(ev.target as Node)
-      ) {
-        setSourcesDetailExpanded(false);
-      }
       if (
         searchOptionsOpen
         && searchOptionsRef.current
@@ -1683,26 +1771,25 @@ export function DiscoverPage() {
         setSearchOptionsOpen(false);
       }
       if (
-        historyPopoverOpen
-        && historyPopoverRef.current
-        && !historyPopoverRef.current.contains(ev.target as Node)
+        scopeMenuOpen
+        && scopeMenuRef.current
+        && !scopeMenuRef.current.contains(ev.target as Node)
       ) {
-        setHistoryPopoverOpen(false);
+        setScopeMenuOpen(false);
       }
       if (
-        exportMenuOpen
-        && exportMenuRef.current
-        && !exportMenuRef.current.contains(ev.target as Node)
+        toolsMenuOpen
+        && toolsMenuRef.current
+        && !toolsMenuRef.current.contains(ev.target as Node)
       ) {
-        setExportMenuOpen(false);
+        closeToolsMenu();
       }
     };
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") {
-        setSourcesDetailExpanded(false);
         setSearchOptionsOpen(false);
-        setHistoryPopoverOpen(false);
-        setExportMenuOpen(false);
+        setScopeMenuOpen(false);
+        closeToolsMenu();
       }
     };
     window.addEventListener("pointerdown", onPointerDown);
@@ -1711,7 +1798,7 @@ export function DiscoverPage() {
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [sourcesDetailExpanded, searchOptionsOpen, historyPopoverOpen, exportMenuOpen]);
+  }, [searchOptionsOpen, scopeMenuOpen, toolsMenuOpen, closeToolsMenu]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -1958,7 +2045,7 @@ export function DiscoverPage() {
     format: "html" | "bundle" | "svg" | "png" | "bibtex",
   ) => {
     if (exportBusy || corePapers.length === 0) return;
-    setExportMenuOpen(false);
+    closeToolsMenu();
     const baseName = sanitizeExportFilename(query || "paper-discover", "paper-discover");
     const palette = resolveExportPalette();
     try {
@@ -2282,253 +2369,219 @@ export function DiscoverPage() {
                   </div>
                 )}
                 {hasActiveSearch && (
-                  <div className="flex flex-wrap items-center gap-1">
-                    {scopes.map((item) => (
+                  <div className="flex shrink-0 items-center gap-1">
+                    <div ref={scopeMenuRef} className="relative inline-flex items-center">
                       <button
-                        key={item.id}
                         type="button"
-                        onClick={() => changeActiveScope(item.id)}
-                        className={`rounded-md border px-2 py-1 text-xs ${
-                          scope === item.id
-                            ? "border-primary bg-primary-subtle font-medium text-primary"
-                            : "border-border-variant bg-surface text-subtext"
+                        aria-haspopup="menu"
+                        aria-expanded={scopeMenuOpen}
+                        onClick={() => {
+                          setScopeMenuOpen((v) => !v);
+                          closeToolsMenu();
+                        }}
+                        className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs transition-colors ${
+                          scopeMenuOpen
+                            ? "bg-surface font-medium text-text"
+                            : "text-subtext hover:bg-surface hover:text-text"
                         }`}
                       >
-                        {item.label}
+                        <span className="max-w-28 truncate">
+                          {scopes.find((item) => item.id === scope)?.label ?? "全学科"}
+                        </span>
+                        <ChevronDown
+                          size={12}
+                          className={scopeMenuOpen ? "rotate-180 transition-transform" : "transition-transform"}
+                        />
                       </button>
-                    ))}
-                    <button
-                      type="button"
-                      disabled={rewriteLoading}
-                      onClick={triggerManualRewrite}
-                      className="inline-flex items-center gap-1 rounded-md border border-border-variant bg-surface px-2 py-1 text-xs text-subtext hover:border-primary hover:text-primary disabled:opacity-50"
-                      title="生成并编辑中英双语布尔扩展检索式"
-                    >
-                      <Wand2 size={12} />
-                      {rewriteLoading ? "改写中…" : "检索式改写"}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={subscribingRadar}
-                      onClick={() => void handleSubscribeTopicRadar()}
-                      className="inline-flex items-center gap-1 rounded-md border border-border-variant bg-surface px-2.5 py-1 text-xs text-subtext hover:border-primary hover:text-primary disabled:opacity-50"
-                      title="保存当前研究主题为周期追踪工作流"
-                    >
-                      <BellPlus size={12} />
-                      {subscribingRadar ? "保存中…" : "订阅追踪"}
-                    </button>
-                    {historyList.length > 0 && (
-                      <div ref={historyPopoverRef} className="relative inline-flex items-center">
-                        <button
-                          type="button"
-                          aria-expanded={historyPopoverOpen}
-                          onClick={() => setHistoryPopoverOpen((v) => !v)}
-                          title="最近探索记录与快照切换"
-                          className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs transition-colors ${
-                            historyPopoverOpen
-                              ? "border-primary bg-primary-subtle font-medium text-primary"
-                              : "border-border-variant bg-surface text-subtext hover:border-primary hover:text-primary"
-                          }`}
+                      {scopeMenuOpen && (
+                        <div
+                          role="menu"
+                          aria-label="学科范围"
+                          className="absolute top-full right-0 z-30 mt-2 w-52 rounded-xl border border-border bg-background p-1.5 text-xs shadow-elevated"
                         >
-                          <History size={12} />
-                          <span>最近探索</span>
-                        </button>
-                        {historyPopoverOpen && (
-                          <div
-                            role="region"
-                            aria-label="最近探索历史"
-                            className="absolute top-full right-0 z-30 mt-2 w-88 max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-background p-2.5 text-xs shadow-elevated"
-                          >
-                            <div className="mb-2 flex items-center justify-between px-1">
-                              <span className="font-medium text-text">
-                                最近探索 ({historyList.length})
-                              </span>
+                          {scopes.map((item) => {
+                            const selected = scope === item.id;
+                            const count = disambiguationOptions.find((opt) => opt.scope === item.id)?.count;
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                role="menuitemradio"
+                                aria-checked={selected}
+                                onClick={() => {
+                                  changeActiveScope(item.id);
+                                  setScopeMenuOpen(false);
+                                }}
+                                className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-start text-text hover:bg-surface"
+                              >
+                                <span className={selected ? "font-medium text-primary" : ""}>{item.label}</span>
+                                <span className="flex shrink-0 items-center gap-1.5 tabular-nums text-muted">
+                                  {count !== undefined && <span>{count}</span>}
+                                  {selected && <Check size={13} className="text-primary" />}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                    <div ref={toolsMenuRef} className="relative inline-flex items-center">
+                      <button
+                        type="button"
+                        aria-label="更多检索工具"
+                        aria-haspopup="menu"
+                        aria-expanded={toolsMenuOpen}
+                        title="检索式改写、订阅追踪、导出与来源状态"
+                        onClick={() => {
+                          setScopeMenuOpen(false);
+                          if (toolsMenuOpen) closeToolsMenu();
+                          else {
+                            setToolsMenuPage("root");
+                            setToolsMenuOpen(true);
+                          }
+                        }}
+                        className={`relative inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs transition-colors ${
+                          toolsMenuOpen
+                            ? "bg-surface font-medium text-text"
+                            : "text-subtext hover:bg-surface hover:text-text"
+                        }`}
+                      >
+                        {isStreaming ? (
+                          <>
+                            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent-blue" aria-hidden="true" />
+                            <span className="tabular-nums text-subtext">
+                              {doneSourcesCount}/{activeSourcesOrder.length}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <MoreHorizontal size={15} />
+                            {errorCount > 0 && (
+                              <span
+                                className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-accent-amber"
+                                aria-hidden="true"
+                              />
+                            )}
+                          </>
+                        )}
+                      </button>
+                      {toolsMenuOpen && (
+                        <div
+                          role="menu"
+                          aria-label="更多检索工具"
+                          className="absolute top-full right-0 z-30 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-background p-1.5 text-xs shadow-elevated"
+                        >
+                          {toolsMenuPage === "root" && (
+                            <div className="flex flex-col gap-0.5">
                               <button
                                 type="button"
-                                onClick={() => void handleClearHistory()}
-                                className="text-muted hover:text-text"
+                                role="menuitem"
+                                disabled={rewriteLoading}
+                                onClick={() => {
+                                  triggerManualRewrite();
+                                  closeToolsMenu();
+                                }}
+                                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start text-text hover:bg-surface disabled:opacity-50"
                               >
-                                清空
+                                <Wand2 size={14} className="shrink-0 text-subtext" />
+                                <span className="flex-1">{rewriteLoading ? "改写中…" : "检索式改写"}</span>
                               </button>
-                            </div>
-                            <div className="max-h-80 space-y-1 overflow-y-auto">
-                              {historyList.map((item) => {
-                                const isCurrent =
-                                  buildDiscoverHistoryId(query, scope, source) === item.id;
-                                return (
-                                  <div
-                                    key={item.id}
-                                    className={`group flex items-start justify-between gap-2 rounded-lg border px-2.5 py-2 transition-colors ${
-                                      isCurrent
-                                        ? "border-primary bg-primary-subtle"
-                                        : "border-border-variant bg-surface hover:border-primary"
+                              <button
+                                type="button"
+                                role="menuitem"
+                                disabled={subscribingRadar}
+                                onClick={() => {
+                                  void handleSubscribeTopicRadar();
+                                  closeToolsMenu();
+                                }}
+                                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start text-text hover:bg-surface disabled:opacity-50"
+                              >
+                                <BellPlus size={14} className="shrink-0 text-subtext" />
+                                <span className="flex-1">{subscribingRadar ? "保存中…" : "订阅追踪"}</span>
+                              </button>
+                              {(activeSourcesOrder.length > 0 || (papers.length > 0 && !isStreaming) || historyList.length > 0) && (
+                                <div className="my-1 border-t border-border-variant" />
+                              )}
+                              {activeSourcesOrder.length > 0 && (
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => setToolsMenuPage("sources")}
+                                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start text-text hover:bg-surface"
+                                >
+                                  <span
+                                    className={`h-2 w-2 shrink-0 rounded-full ${
+                                      isStreaming
+                                        ? "animate-pulse bg-accent-blue"
+                                        : errorCount > 0
+                                          ? "bg-accent-amber"
+                                          : "bg-accent-green"
                                     }`}
-                                  >
-                                    <button
-                                      type="button"
-                                      disabled={restoringHistoryId === item.id}
-                                      onClick={() => void handleRestoreHistory(item)}
-                                      className="min-w-0 flex-1 bg-transparent p-0 text-left disabled:opacity-60"
-                                    >
-                                      <div className="truncate font-medium text-text">
-                                        {item.query}
-                                      </div>
-                                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted">
-                                        <span>{item.corePaperCount} 篇</span>
-                                        {item.scope !== "all" && (
-                                          <span>· {SCOPE_SHORT_LABEL[item.scope]}</span>
-                                        )}
-                                        {item.hasGraph && (
-                                          <span className="rounded bg-background px-1.5 py-0.5 text-subtext">
-                                            图谱
-                                          </span>
-                                        )}
-                                        {item.hasBrief && (
-                                          <span className="rounded bg-primary-subtle px-1.5 py-0.5 text-primary">
-                                            简报
-                                          </span>
-                                        )}
-                                        <span>{formatRelativeTimeZh(item.updatedAt)}</span>
-                                      </div>
-                                    </button>
-                                    <div className="flex shrink-0 items-center gap-0.5 pt-0.5">
-                                      <button
-                                        type="button"
-                                        title="重新联网检索"
-                                        aria-label={`重新检索 ${item.query}`}
-                                        onClick={() => handleRefreshHistory(item)}
-                                        className="rounded p-1 text-muted hover:bg-background hover:text-primary"
-                                      >
-                                        <RefreshCw size={12} />
-                                      </button>
-                                      <button
-                                        type="button"
-                                        title="删除此记录"
-                                        aria-label={`删除 ${item.query}`}
-                                        onClick={() => void handleDeleteHistory(item.id)}
-                                        className="rounded p-1 text-muted hover:bg-background hover:text-accent-red"
-                                      >
-                                        <X size={12} />
-                                      </button>
-                                    </div>
-                                  </div>
-                                );
-                              })}
+                                    aria-hidden="true"
+                                  />
+                                  <span className="flex-1">检索源状态</span>
+                                  <span className="tabular-nums text-muted">
+                                    {isStreaming
+                                      ? `${doneSourcesCount}/${activeSourcesOrder.length}`
+                                      : `${hitSources.length}/${activeSourcesOrder.length} 命中`}
+                                  </span>
+                                  <ChevronRight size={13} className="shrink-0 text-muted" />
+                                </button>
+                              )}
+                              {papers.length > 0 && !isStreaming && (
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  disabled={exportBusy}
+                                  onClick={() => setToolsMenuPage("export")}
+                                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start text-text hover:bg-surface disabled:opacity-50"
+                                >
+                                  <Download size={14} className="shrink-0 text-subtext" />
+                                  <span className="flex-1">{exportBusy ? "导出中…" : "一键导出"}</span>
+                                  <ChevronRight size={13} className="shrink-0 text-muted" />
+                                </button>
+                              )}
+                              {historyList.length > 0 && (
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => setToolsMenuPage("history")}
+                                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start text-text hover:bg-surface"
+                                >
+                                  <History size={14} className="shrink-0 text-subtext" />
+                                  <span className="flex-1">最近探索</span>
+                                  <span className="tabular-nums text-muted">{historyList.length}</span>
+                                  <ChevronRight size={13} className="shrink-0 text-muted" />
+                                </button>
+                              )}
                             </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                    {papers.length > 0 && !isStreaming && (
-                      <div ref={exportMenuRef} className="relative inline-flex items-center">
-                        <button
-                          type="button"
-                          disabled={exportBusy}
-                          aria-expanded={exportMenuOpen}
-                          onClick={() => setExportMenuOpen((v) => !v)}
-                          title="导出交互式 HTML、完整研究包、可点击 SVG/PNG 图谱或 BibTeX"
-                          className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs transition-colors disabled:opacity-50 ${
-                            exportMenuOpen
-                              ? "border-primary bg-primary-subtle font-medium text-primary"
-                              : "border-border-variant bg-surface text-subtext hover:border-primary hover:text-primary"
-                          }`}
-                        >
-                          <Download size={12} />
-                          <span>{exportBusy ? "导出中…" : "一键导出"}</span>
-                          <ChevronDown size={11} className={exportMenuOpen ? "rotate-180" : ""} />
-                        </button>
-                        {exportMenuOpen && (
-                          <div
-                            role="menu"
-                            aria-label="导出当前论文发现成果"
-                            className="absolute top-full right-0 z-30 mt-2 flex w-64 flex-col gap-0.5 rounded-xl border border-border bg-background p-1.5 text-xs shadow-elevated"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => void handleTopExport("html")}
-                              className="flex flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-surface"
-                            >
-                              <span className="font-medium text-text">交互式单文件 HTML</span>
-                              <span className="text-muted">离线保留图谱点击卡片、外链与简报</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void handleTopExport("bundle")}
-                              className="flex flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-surface"
-                            >
-                              <span className="font-medium text-text">完整研究包 Markdown</span>
-                              <span className="text-muted">简报 + Mermaid 图谱 + 论文 + BibTeX</span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={!graphData}
-                              onClick={() => void handleTopExport("svg")}
-                              className="flex flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-surface disabled:opacity-45"
-                            >
-                              <span className="font-medium text-text">知识图谱 SVG（可点击）</span>
-                              <span className="text-muted">矢量清晰，点击论文节点跳原文</span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={!graphData}
-                              onClick={() => void handleTopExport("png")}
-                              className="flex flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-surface disabled:opacity-45"
-                            >
-                              <span className="font-medium text-text">知识图谱 PNG（2x 高清）</span>
-                              <span className="text-muted">直接插入 PPT 或学术报告</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void handleTopExport("bibtex")}
-                              className="flex flex-col rounded-lg border-t border-border-variant px-2.5 pt-2 pb-1.5 text-left hover:bg-surface"
-                            >
-                              <span className="font-medium text-primary">核心文献 BibTeX (.bib)</span>
-                              <span className="text-muted">导出当前 {corePapers.length} 篇文献引用</span>
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                    {activeSourcesOrder.length > 0 && (
-                      <div ref={sourcesPopoverRef} className="relative inline-flex items-center">
-                        <button
-                          type="button"
-                          aria-expanded={sourcesDetailExpanded}
-                          onClick={() => setSourcesDetailExpanded((v) => !v)}
-                          title={[
-                            `${hitSources.length} 命中`,
-                            emptySources.length > 0 ? `${emptySources.length} 无命中` : null,
-                            errorCount > 0 ? `${errorCount} 异常` : null,
-                            disabledSources.length > 0 ? `${disabledSources.length} 未启用` : null,
-                          ]
-                            .filter(Boolean)
-                            .join(" / ")}
-                          className="inline-flex items-center gap-1.5 rounded-md border border-border-variant bg-surface px-2.5 py-1 text-xs text-subtext hover:border-primary hover:text-primary"
-                        >
-                          <span
-                            className={`h-2 w-2 rounded-full ${
-                              isStreaming
-                                ? "animate-pulse bg-accent-blue"
-                                : errorCount > 0
-                                  ? "bg-accent-amber"
-                                  : "bg-accent-green"
-                            }`}
-                          />
-                          <span>
-                            {isStreaming
-                              ? `${doneSourcesCount}/${activeSourcesOrder.length} 源`
-                              : `${hitSources.length}/${activeSourcesOrder.length} 源命中`}
-                          </span>
-                          <ChevronDown size={12} className={sourcesDetailExpanded ? "rotate-180" : ""} />
-                        </button>
-                        {sourcesDetailExpanded && (
-                          <div
-                            role="region"
-                            aria-label="各渠道检索状态"
-                            className="absolute top-full right-0 z-30 mt-2 w-96 max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-background p-3 text-xs shadow-elevated"
-                          >
-                            <div className="mb-2 flex items-center justify-between gap-2">
-                              <span className="text-subtext">
+                          )}
+                          {toolsMenuPage === "sources" && (
+                            <div className="p-1">
+                              <div className="mb-2 flex items-center justify-between gap-2 border-b border-border-variant pb-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setToolsMenuPage("root")}
+                                  className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-subtext hover:bg-surface hover:text-text"
+                                >
+                                  <ArrowLeft size={12} />
+                                  <span>返回</span>
+                                </button>
+                                <span className="font-medium text-text">检索源状态</span>
+                                {errorCount > 0 && !isStreaming ? (
+                                  <button
+                                    type="button"
+                                    onClick={retryAllFailed}
+                                    className="inline-flex items-center gap-1 rounded border border-border-variant bg-surface px-2 py-0.5 text-primary hover:border-primary"
+                                  >
+                                    <RefreshCw size={11} />
+                                    重试失败源
+                                  </button>
+                                ) : (
+                                  <span className="w-8" />
+                                )}
+                              </div>
+                              <div className="mb-2 text-subtext">
                                 {[
                                   `${hitSources.length} 命中`,
                                   emptySources.length > 0 ? `${emptySources.length} 无命中` : null,
@@ -2537,86 +2590,241 @@ export function DiscoverPage() {
                                 ]
                                   .filter(Boolean)
                                   .join(" · ")}
-                              </span>
-                              {errorCount > 0 && !isStreaming && (
-                                <button
-                                  type="button"
-                                  onClick={retryAllFailed}
-                                  className="inline-flex items-center gap-1 rounded border border-border-variant bg-surface px-2 py-0.5 text-primary hover:border-primary"
-                                >
-                                  <RefreshCw size={11} />
-                                  重试失败源
-                                </button>
-                              )}
-                            </div>
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              {activeSourcesOrder.map((src) => {
-                                const state = sourceStates[src] ?? { status: "loading", count: 0 };
-                                const isFiltered = filterSource === src;
-                                const dotClass =
-                                  state.status === "loading"
-                                    ? "bg-accent-blue animate-pulse"
-                                    : state.status === "ok"
-                                      ? "bg-accent-green"
-                                      : state.status === "error"
-                                        ? "bg-accent-red"
-                                        : "bg-muted";
-                                return (
-                                  <div
-                                    key={src}
-                                    title={state.error}
-                                    className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs ${
-                                      isFiltered
-                                        ? "border-primary bg-primary-subtle text-primary"
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {activeSourcesOrder.map((src) => {
+                                  const state = sourceStates[src] ?? { status: "loading", count: 0 };
+                                  const isFiltered = filterSource === src;
+                                  const dotClass =
+                                    state.status === "loading"
+                                      ? "bg-accent-blue animate-pulse"
+                                      : state.status === "ok"
+                                        ? "bg-accent-green"
                                         : state.status === "error"
-                                          ? "border-border-variant bg-accent-red-subtle text-accent-red"
-                                          : "border-border-variant bg-surface text-subtext"
-                                    }`}
-                                  >
-                                    <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} aria-hidden="true" />
-                                    <button
-                                      type="button"
-                                      disabled={state.status !== "ok" || state.count === 0}
-                                      onClick={() => setFilterSource((cur) => (cur === src ? null : src))}
-                                      className="inline-flex items-center gap-1 bg-transparent p-0 text-xs text-inherit disabled:cursor-default"
+                                          ? "bg-accent-red"
+                                          : "bg-muted";
+                                  return (
+                                    <div
+                                      key={src}
+                                      title={state.error}
+                                      className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs ${
+                                        isFiltered
+                                          ? "border-primary bg-primary-subtle text-primary"
+                                          : state.status === "error"
+                                            ? "border-border-variant bg-accent-red-subtle text-accent-red"
+                                            : "border-border-variant bg-surface text-subtext"
+                                      }`}
                                     >
-                                      <LitSourceLogo source={src} size={12} decorative />
-                                      <span>{LIT_SOURCE_NAME[src]}</span>
-                                      {state.status === "ok" && (
-                                        <span className="font-medium text-text">{state.count}</span>
-                                      )}
-                                      {state.status === "error" && <span>异常</span>}
-                                    </button>
-                                    {state.status === "error" && (
+                                      <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} aria-hidden="true" />
                                       <button
                                         type="button"
-                                        onClick={() => void retrySource(src)}
-                                        aria-label={`重试 ${LIT_SOURCE_NAME[src]}`}
-                                        className="ml-0.5 inline-flex items-center rounded-sm p-0.5 text-accent-red hover:bg-background"
+                                        disabled={state.status !== "ok" || state.count === 0}
+                                        onClick={() => setFilterSource((cur) => (cur === src ? null : src))}
+                                        className="inline-flex items-center gap-1 bg-transparent p-0 text-xs text-inherit disabled:cursor-default"
                                       >
-                                        <RefreshCw size={11} />
+                                        <LitSourceLogo source={src} size={12} decorative />
+                                        <span>{LIT_SOURCE_NAME[src]}</span>
+                                        {state.status === "ok" && (
+                                          <span className="font-medium text-text">{state.count}</span>
+                                        )}
+                                        {state.status === "error" && <span>异常</span>}
                                       </button>
-                                    )}
-                                  </div>
-                                );
-                              })}
+                                      {state.status === "error" && (
+                                        <button
+                                          type="button"
+                                          onClick={() => void retrySource(src)}
+                                          aria-label={`重试 ${LIT_SOURCE_NAME[src]}`}
+                                          className="ml-0.5 inline-flex items-center rounded-sm p-0.5 text-accent-red hover:bg-background"
+                                        >
+                                          <RefreshCw size={11} />
+                                        </button>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                              <div className="mt-2.5 flex items-center justify-end border-t border-border-variant pt-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setShowDatabases((open) => !open);
+                                    closeToolsMenu();
+                                  }}
+                                  className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
+                                >
+                                  {showDatabases ? "收起数据源介绍" : "数据源介绍"}
+                                </button>
+                              </div>
                             </div>
-                            <div className="mt-2.5 flex items-center justify-end border-t border-border-variant pt-2">
+                          )}
+                          {toolsMenuPage === "export" && (
+                            <div className="flex flex-col gap-0.5 p-1">
+                              <div className="mb-1 flex items-center justify-between border-b border-border-variant pb-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setToolsMenuPage("root")}
+                                  className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-subtext hover:bg-surface hover:text-text"
+                                >
+                                  <ArrowLeft size={12} />
+                                  <span>返回</span>
+                                </button>
+                                <span className="font-medium text-text">一键导出</span>
+                                <span className="w-8" />
+                              </div>
                               <button
                                 type="button"
                                 onClick={() => {
-                                  setShowDatabases((open) => !open);
-                                  setSourcesDetailExpanded(false);
+                                  closeToolsMenu();
+                                  void handleTopExport("html");
                                 }}
-                                className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
+                                className="flex flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-surface"
                               >
-                                {showDatabases ? "收起数据源介绍" : "数据源介绍"}
+                                <span className="font-medium text-text">交互式单文件 HTML</span>
+                                <span className="text-muted">离线保留图谱点击卡片、外链与简报</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  closeToolsMenu();
+                                  void handleTopExport("bundle");
+                                }}
+                                className="flex flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-surface"
+                              >
+                                <span className="font-medium text-text">完整研究包 Markdown</span>
+                                <span className="text-muted">简报 + Mermaid 图谱 + 论文 + BibTeX</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!graphData}
+                                onClick={() => {
+                                  closeToolsMenu();
+                                  void handleTopExport("svg");
+                                }}
+                                className="flex flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-surface disabled:opacity-45"
+                              >
+                                <span className="font-medium text-text">知识图谱 SVG（可点击）</span>
+                                <span className="text-muted">矢量清晰，点击论文节点跳原文</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!graphData}
+                                onClick={() => {
+                                  closeToolsMenu();
+                                  void handleTopExport("png");
+                                }}
+                                className="flex flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-surface disabled:opacity-45"
+                              >
+                                <span className="font-medium text-text">知识图谱 PNG（2x 高清）</span>
+                                <span className="text-muted">直接插入 PPT 或学术报告</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  closeToolsMenu();
+                                  void handleTopExport("bibtex");
+                                }}
+                                className="flex flex-col rounded-lg border-t border-border-variant px-2.5 pt-2 pb-1.5 text-left hover:bg-surface"
+                              >
+                                <span className="font-medium text-primary">核心文献 BibTeX (.bib)</span>
+                                <span className="text-muted">导出当前 {corePapers.length} 篇文献引用</span>
                               </button>
                             </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
+                          )}
+                          {toolsMenuPage === "history" && (
+                            <div className="p-1">
+                              <div className="mb-2 flex items-center justify-between border-b border-border-variant pb-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setToolsMenuPage("root")}
+                                  className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-subtext hover:bg-surface hover:text-text"
+                                >
+                                  <ArrowLeft size={12} />
+                                  <span>返回</span>
+                                </button>
+                                <span className="font-medium text-text">最近探索 ({historyList.length})</span>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleClearHistory()}
+                                  className="text-muted hover:text-text"
+                                >
+                                  清空
+                                </button>
+                              </div>
+                              <div className="max-h-72 space-y-1 overflow-y-auto">
+                                {historyList.map((item) => {
+                                  const isCurrent =
+                                    buildDiscoverHistoryId(query, scope, source) === item.id;
+                                  return (
+                                    <div
+                                      key={item.id}
+                                      className={`group flex items-start justify-between gap-2 rounded-lg border px-2.5 py-2 transition-colors ${
+                                        isCurrent
+                                          ? "border-primary bg-primary-subtle"
+                                          : "border-border-variant bg-surface hover:border-primary"
+                                      }`}
+                                    >
+                                      <button
+                                        type="button"
+                                        disabled={restoringHistoryId === item.id}
+                                        onClick={() => {
+                                          closeToolsMenu();
+                                          void handleRestoreHistory(item);
+                                        }}
+                                        className="min-w-0 flex-1 bg-transparent p-0 text-left disabled:opacity-60"
+                                      >
+                                        <div className="truncate font-medium text-text">
+                                          {item.query}
+                                        </div>
+                                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted">
+                                          <span>{item.corePaperCount} 篇</span>
+                                          {item.scope !== "all" && (
+                                            <span>· {SCOPE_SHORT_LABEL[item.scope]}</span>
+                                          )}
+                                          {item.hasGraph && (
+                                            <span className="rounded bg-background px-1.5 py-0.5 text-subtext">
+                                              图谱
+                                            </span>
+                                          )}
+                                          {item.hasBrief && (
+                                            <span className="rounded bg-primary-subtle px-1.5 py-0.5 text-primary">
+                                              简报
+                                            </span>
+                                          )}
+                                          <span>{formatRelativeTimeZh(item.updatedAt)}</span>
+                                        </div>
+                                      </button>
+                                      <div className="flex shrink-0 items-center gap-0.5 pt-0.5">
+                                        <button
+                                          type="button"
+                                          title="重新联网检索"
+                                          aria-label={`重新检索 ${item.query}`}
+                                          onClick={() => {
+                                            closeToolsMenu();
+                                            handleRefreshHistory(item);
+                                          }}
+                                          className="rounded p-1 text-muted hover:bg-background hover:text-primary"
+                                        >
+                                          <RefreshCw size={12} />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          title="删除此记录"
+                                          aria-label={`删除 ${item.query}`}
+                                          onClick={() => void handleDeleteHistory(item.id)}
+                                          className="rounded p-1 text-muted hover:bg-background hover:text-accent-red"
+                                        >
+                                          <X size={12} />
+                                        </button>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
                 <button
@@ -2720,12 +2928,21 @@ export function DiscoverPage() {
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      disabled={!graphData}
-                      onClick={() => setViewMode((v) => (v === "list" ? "graph" : "list"))}
+                      disabled={isStreaming || corePapers.length === 0}
+                      onClick={() => {
+                        if (viewMode === "list") openKnowledgeGraph();
+                        else setViewMode("list");
+                      }}
                       className="inline-flex items-center gap-1 rounded border border-border-variant bg-surface px-2 py-0.5 text-subtext hover:border-primary hover:text-primary disabled:opacity-50"
                     >
                       <Network size={12} />
-                      {viewMode === "list" ? "切换知识图谱" : "切回论文列表"}
+                      {viewMode === "list"
+                        ? graphLoading
+                          ? "构建图谱中…"
+                          : graphData
+                            ? "切换知识图谱"
+                            : "生成知识图谱"
+                        : "切回论文列表"}
                     </button>
                     {isScrolled && (
                       <button
@@ -2793,22 +3010,6 @@ export function DiscoverPage() {
                 </div>
               )}
             </section>
-          )}
-
-          {disambiguationOptions.length >= 2 && (
-            <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
-              <span className="text-muted">范围</span>
-              {disambiguationOptions.map((opt) => (
-                <button
-                  key={opt.scope}
-                  type="button"
-                  onClick={() => changeActiveScope(opt.scope)}
-                  className="inline-flex items-center gap-1 rounded-full border border-border-variant bg-surface px-2.5 py-0.5 text-subtext hover:border-primary hover:text-primary"
-                >
-                  {opt.label} ({opt.count})
-                </button>
-              ))}
-            </div>
           )}
 
           {!hasActiveSearch && historyList.length > 0 && (
@@ -2907,7 +3108,7 @@ export function DiscoverPage() {
             </section>
           )}
 
-          {(!hasActiveSearch || showDatabases) && <DatabaseIntroductions />}
+          {(!hasActiveSearch || showDatabases) && <DatabaseIntroductions defaultExpanded={showDatabases} />}
 
           {!hasActiveSearch && (
             <DiscoverEmptyRadar
@@ -3007,8 +3208,8 @@ export function DiscoverPage() {
                 </button>
                 <button
                   type="button"
-                  disabled={!graphData}
-                  onClick={() => setViewMode("graph")}
+                  disabled={isStreaming || corePapers.length === 0}
+                  onClick={openKnowledgeGraph}
                   className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 disabled:opacity-50 ${
                     viewMode === "graph"
                       ? "bg-primary font-medium text-background"
@@ -3016,7 +3217,7 @@ export function DiscoverPage() {
                   }`}
                 >
                   <Network size={14} />
-                  {graphLoading ? "构建图谱中…" : "知识图谱"}
+                  {graphLoading ? "构建图谱中…" : graphData ? "知识图谱" : "生成知识图谱"}
                 </button>
               </div>
             </div>
@@ -3140,26 +3341,66 @@ export function DiscoverPage() {
                 </div>
               )}
 
-              {viewMode === "graph" && graphData ? (
-                <PaperGraphView
-                  graph={graphData.graph}
-                  query={query}
-                  papers={corePapers}
-                  selectedKeys={selectedKeys}
-                  graphExtras={graphExtras}
-                  summary={graphData.summary}
-                  briefText={briefState.briefText}
-                  batchTldrMap={batchTldrMap}
-                  scope={scope}
-                  selectedModel={selectedDiscoverModel}
-                  onGraphExtrasChange={setGraphExtras}
-                  onSelectPaperIndex={jumpToPaper}
-                  onDeepRead={handleDeepRead}
-                  onSaveToProject={(paper) =>
-                    void handleSavePapersToProject([paper], paperSelectionKey(paper))
-                  }
-                  onToggleSelect={toggleSelectPaper}
-                />
+              {viewMode === "graph" ? (
+                graphData ? (
+                  <PaperGraphView
+                    graph={graphData.graph}
+                    query={query}
+                    papers={corePapers}
+                    selectedKeys={selectedKeys}
+                    graphExtras={graphExtras}
+                    summary={graphData.summary}
+                    briefText={briefState.briefText}
+                    batchTldrMap={batchTldrMap}
+                    scope={scope}
+                    selectedModel={selectedDiscoverModel}
+                    onGraphExtrasChange={setGraphExtras}
+                    onSelectPaperIndex={jumpToPaper}
+                    onDeepRead={handleDeepRead}
+                    onSaveToProject={(paper) =>
+                      void handleSavePapersToProject([paper], paperSelectionKey(paper))
+                    }
+                    onToggleSelect={toggleSelectPaper}
+                  />
+                ) : graphLoading ? (
+                  <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-border-variant bg-background px-6 py-16 text-center">
+                    <span className="h-6 w-6 animate-spin rounded-full border-2 border-border border-t-primary" />
+                    <p className="m-0 text-sm text-subtext">正在分析文献引用与主题关联，构建知识图谱…</p>
+                  </div>
+                ) : graphError ? (
+                  <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-accent-red/40 bg-accent-red-subtle/40 px-6 py-14 text-center">
+                    <p className="m-0 text-sm text-accent-red">{graphError}</p>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={generateKnowledgeGraph}
+                        className="rounded-lg bg-primary px-4 py-1.5 text-xs font-medium text-background hover:bg-primary-hover"
+                      >
+                        重试生成
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setViewMode("list")}
+                        className="rounded-lg border border-border-variant bg-background px-4 py-1.5 text-xs text-subtext hover:text-text"
+                      >
+                        返回论文列表
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-border-variant bg-background px-6 py-16 text-center">
+                    <Network size={28} className="text-muted" aria-hidden="true" />
+                    <p className="m-0 text-sm text-subtext">点击生成当前检索结果的知识图谱</p>
+                    <button
+                      type="button"
+                      disabled={isStreaming || corePapers.length === 0}
+                      onClick={generateKnowledgeGraph}
+                      className="rounded-lg bg-primary px-4 py-1.5 text-xs font-medium text-background hover:bg-primary-hover disabled:opacity-50"
+                    >
+                      生成知识图谱
+                    </button>
+                  </div>
+                )
               ) : (
                 <>
                   <div className="grid gap-3">
@@ -3373,10 +3614,13 @@ export function DiscoverPage() {
 
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-variant bg-surface px-5 py-2 text-xs">
                   <div className="inline-flex rounded-lg border border-border-variant bg-background p-0.5">
-                    {graphData && !papers[drawerPaperIndex].lowRelevance && (
+                    {!papers[drawerPaperIndex].lowRelevance && !isStreaming && corePapers.length > 0 && (
                       <button
                         type="button"
-                        onClick={() => setDrawerTab("graph")}
+                        onClick={() => {
+                          setDrawerTab("graph");
+                          if (!graphData && !graphLoading) generateKnowledgeGraph();
+                        }}
                         className={`rounded-md px-3 py-1 ${
                           drawerTab === "graph"
                             ? "bg-primary font-medium text-background"
@@ -3390,7 +3634,7 @@ export function DiscoverPage() {
                       type="button"
                       onClick={() => setDrawerTab("snowball")}
                       className={`rounded-md px-3 py-1 ${
-                        drawerTab === "snowball" || !graphData || papers[drawerPaperIndex].lowRelevance
+                        drawerTab === "snowball" || papers[drawerPaperIndex].lowRelevance || isStreaming || corePapers.length === 0
                           ? "bg-primary font-medium text-background"
                           : "text-subtext hover:text-text"
                       }`}
@@ -3423,28 +3667,58 @@ export function DiscoverPage() {
                 </div>
 
                 <div className="min-h-0 flex-1 overflow-y-auto p-5">
-                  {drawerTab === "graph" && graphData && !papers[drawerPaperIndex].lowRelevance ? (
-                    <PaperGraphView
-                      graph={graphData.graph}
-                      query={query}
-                      papers={corePapers}
-                      compact
-                      focusPaperIndex={drawerPaperIndex}
-                      selectedKeys={selectedKeys}
-                      graphExtras={graphExtras}
-                      summary={graphData.summary}
-                      briefText={briefState.briefText}
-                      batchTldrMap={batchTldrMap}
-                      scope={scope}
-                      selectedModel={selectedDiscoverModel}
-                      onGraphExtrasChange={setGraphExtras}
-                      onSelectPaperIndex={jumpToPaper}
-                      onDeepRead={handleDeepRead}
-                      onSaveToProject={(paper) =>
-                        void handleSavePapersToProject([paper], paperSelectionKey(paper))
-                      }
-                      onToggleSelect={toggleSelectPaper}
-                    />
+                  {drawerTab === "graph" && !papers[drawerPaperIndex].lowRelevance ? (
+                    graphData ? (
+                      <PaperGraphView
+                        graph={graphData.graph}
+                        query={query}
+                        papers={corePapers}
+                        compact
+                        focusPaperIndex={drawerPaperIndex}
+                        selectedKeys={selectedKeys}
+                        graphExtras={graphExtras}
+                        summary={graphData.summary}
+                        briefText={briefState.briefText}
+                        batchTldrMap={batchTldrMap}
+                        scope={scope}
+                        selectedModel={selectedDiscoverModel}
+                        onGraphExtrasChange={setGraphExtras}
+                        onSelectPaperIndex={jumpToPaper}
+                        onDeepRead={handleDeepRead}
+                        onSaveToProject={(paper) =>
+                          void handleSavePapersToProject([paper], paperSelectionKey(paper))
+                        }
+                        onToggleSelect={toggleSelectPaper}
+                      />
+                    ) : graphLoading ? (
+                      <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-border-variant bg-surface/40 px-4 py-12 text-center">
+                        <span className="h-5 w-5 animate-spin rounded-full border-2 border-border border-t-primary" />
+                        <p className="m-0 text-xs text-subtext">正在构建知识图谱…</p>
+                      </div>
+                    ) : graphError ? (
+                      <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-accent-red/40 bg-accent-red-subtle/40 px-4 py-12 text-center">
+                        <p className="m-0 text-xs text-accent-red">{graphError}</p>
+                        <button
+                          type="button"
+                          onClick={generateKnowledgeGraph}
+                          className="rounded-lg bg-primary px-3.5 py-1.5 text-xs font-medium text-background hover:bg-primary-hover"
+                        >
+                          重试生成
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-border-variant bg-surface/40 px-4 py-12 text-center">
+                        <p className="m-0 text-xs text-subtext">尚未生成知识图谱</p>
+                        <button
+                          type="button"
+                          disabled={isStreaming || corePapers.length === 0}
+                          onClick={generateKnowledgeGraph}
+                          className="rounded-lg bg-primary px-3.5 py-1.5 text-xs font-medium text-background hover:bg-primary-hover disabled:opacity-50"
+                        >
+                          生成知识图谱
+                        </button>
+                      </div>
+                    )
                   ) : (
                     <PaperSnowballPanel paper={papers[drawerPaperIndex]} />
                   )}

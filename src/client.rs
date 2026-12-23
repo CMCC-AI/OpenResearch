@@ -325,6 +325,11 @@ async fn request_no_content(
 /// `POST /feedback`. Accepted without a login; a token only attributes it.
 pub async fn submit_feedback(creds: Option<&Credentials>, body: &impl Serialize) -> Result<()> {
     let base = creds.map_or_else(crate::config::default_api_url, |c| c.api_url.clone());
+    if base.is_empty() {
+        return Err(anyhow!(
+            "MobileSci API URL is not configured. Set MOBILESCI_API_URL to enable feedback submission."
+        ));
+    }
     let mut req = http()
         .post(format!("{base}/feedback"))
         .timeout(std::time::Duration::from_secs(10))
@@ -769,6 +774,16 @@ pub async fn discover_alphaxiv_radar(
     limit: u32,
     published_after: Option<&str>,
 ) -> Result<Vec<LitHit>> {
+    discover_alphaxiv_radar_page(query, limit, published_after, None).await
+}
+
+/// Paginated / date-windowed alphaXiv keyword search for radar infinite scroll.
+pub async fn discover_alphaxiv_radar_page(
+    query: &str,
+    limit: u32,
+    published_after: Option<&str>,
+    published_before: Option<&str>,
+) -> Result<Vec<LitHit>> {
     let base = crate::config::alphaxiv_api_url();
     let url = paper_discovery_url(
         &base,
@@ -776,7 +791,7 @@ pub async fn discover_alphaxiv_radar(
         query,
         PaperDiscoveryOptions {
             published_after,
-            published_before: None,
+            published_before,
             prioritize: "recency",
         },
     )?;
@@ -1880,12 +1895,38 @@ fn openalex_radar_url(
     published_after: Option<&str>,
     source_filter: Option<&str>,
 ) -> Result<reqwest::Url> {
+    openalex_radar_url_paged(
+        base,
+        query,
+        mailto,
+        limit,
+        published_after,
+        None,
+        source_filter,
+        1,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn openalex_radar_url_paged(
+    base: &str,
+    query: &str,
+    mailto: Option<&str>,
+    limit: u32,
+    published_after: Option<&str>,
+    published_before: Option<&str>,
+    source_filter: Option<&str>,
+    page: u32,
+) -> Result<reqwest::Url> {
     let fetch_limit = limit.saturating_mul(3).clamp(12, 24);
     let mut url = reqwest::Url::parse(&format!("{base}/works"))?;
     {
         let mut params = url.query_pairs_mut();
         params.append_pair("search", query);
         params.append_pair("per_page", &fetch_limit.to_string());
+        if page > 1 {
+            params.append_pair("page", &page.to_string());
+        }
         if let Some(mailto) = mailto {
             params.append_pair("mailto", mailto);
         }
@@ -1897,6 +1938,9 @@ fn openalex_radar_url(
         }
         if let Some(date) = published_after {
             filters.push(format!("from_publication_date:{date}"));
+        }
+        if let Some(before) = published_before {
+            filters.push(format!("to_publication_date:{before}"));
         }
         if !filters.is_empty() {
             params.append_pair("filter", &filters.join(","));
@@ -2019,15 +2063,29 @@ pub async fn discover_openalex_radar(
     published_after: Option<&str>,
     source_filter: Option<&str>,
 ) -> Result<Vec<LitHit>> {
+    discover_openalex_radar_page(query, limit, published_after, None, source_filter, 1).await
+}
+
+/// Paginated OpenAlex (or bioRxiv via `source_filter`) query for radar infinite scroll.
+pub async fn discover_openalex_radar_page(
+    query: &str,
+    limit: u32,
+    published_after: Option<&str>,
+    published_before: Option<&str>,
+    source_filter: Option<&str>,
+    page: u32,
+) -> Result<Vec<LitHit>> {
     let base = crate::config::openalex_api_url();
     let mailto = crate::config::openalex_mailto();
-    let url = openalex_radar_url(
+    let url = openalex_radar_url_paged(
         &base,
         query,
         mailto.as_deref(),
         limit,
         published_after,
+        published_before,
         source_filter,
+        page.max(1),
     )?;
     let res = public_get_fast(
         || openalex_request(url.as_str()).timeout(RADAR_HTTP_TIMEOUT),
@@ -3547,6 +3605,16 @@ pub async fn discover_huggingface_radar(
     limit: u32,
     published_after: Option<&str>,
 ) -> Result<Vec<LitHit>> {
+    discover_huggingface_radar_page(query, limit, published_after, None).await
+}
+
+/// Date-windowed Hugging Face Papers query for radar infinite scroll.
+pub async fn discover_huggingface_radar_page(
+    query: &str,
+    limit: u32,
+    published_after: Option<&str>,
+    published_before: Option<&str>,
+) -> Result<Vec<LitHit>> {
     let base = crate::config::huggingface_api_url();
     let url = huggingface_discovery_url(&base, query)?;
     let res = public_get_fast(
@@ -3570,7 +3638,7 @@ pub async fn discover_huggingface_radar(
         HuggingFaceDiscoveryOptions {
             limit,
             published_after,
-            published_before: None,
+            published_before,
             prioritize: "recency",
         },
     ))
@@ -4357,18 +4425,39 @@ pub async fn discover_europepmc_radar(
     limit: u32,
     published_after: Option<&str>,
 ) -> Result<Vec<LitHit>> {
+    discover_europepmc_radar_page(query, limit, published_after, None, 1).await
+}
+
+/// Paginated / date-windowed Europe PMC query for radar infinite scroll.
+pub async fn discover_europepmc_radar_page(
+    query: &str,
+    limit: u32,
+    published_after: Option<&str>,
+    published_before: Option<&str>,
+    page: u32,
+) -> Result<Vec<LitHit>> {
     let base = crate::config::europepmc_api_url();
     let fetch_limit = limit.saturating_mul(3).clamp(12, 24);
-    let effective_query = match published_after {
-        Some(after) => format!("({query}) AND (FIRST_PDATE:[{after} TO 3000-12-31])"),
-        None => query.to_string(),
+    let effective_query = match (published_after, published_before) {
+        (Some(after), Some(before)) => {
+            format!("({query}) AND (FIRST_PDATE:[{after} TO {before}])")
+        }
+        (Some(after), None) => format!("({query}) AND (FIRST_PDATE:[{after} TO 3000-12-31])"),
+        (None, Some(before)) => format!("({query}) AND (FIRST_PDATE:[1900-01-01 TO {before}])"),
+        (None, None) => query.to_string(),
     };
     let mut url = reqwest::Url::parse(&format!("{base}/search"))?;
-    url.query_pairs_mut()
-        .append_pair("query", &effective_query)
-        .append_pair("format", "json")
-        .append_pair("resultType", "core")
-        .append_pair("pageSize", &fetch_limit.to_string());
+    {
+        let mut params = url.query_pairs_mut();
+        params
+            .append_pair("query", &effective_query)
+            .append_pair("format", "json")
+            .append_pair("resultType", "core")
+            .append_pair("pageSize", &fetch_limit.to_string());
+        if page > 1 {
+            params.append_pair("page", &page.to_string());
+        }
+    }
     let res = public_get_fast(
         || http().get(url.as_str()).timeout(RADAR_HTTP_TIMEOUT),
         "Europe PMC",
@@ -5184,6 +5273,17 @@ pub async fn discover_crossref_radar(
     limit: u32,
     published_after: Option<&str>,
 ) -> Result<Vec<LitHit>> {
+    discover_crossref_radar_page(query, limit, published_after, None, 1).await
+}
+
+/// Paginated Crossref query for radar infinite scroll.
+pub async fn discover_crossref_radar_page(
+    query: &str,
+    limit: u32,
+    published_after: Option<&str>,
+    published_before: Option<&str>,
+    page: u32,
+) -> Result<Vec<LitHit>> {
     let base = crate::config::crossref_api_url();
     let mailto = crate::config::crossref_mailto();
     let ua = crossref_user_agent(mailto.as_deref());
@@ -5193,6 +5293,10 @@ pub async fn discover_crossref_radar(
         let mut params = url.query_pairs_mut();
         params.append_pair("query.bibliographic", query);
         params.append_pair("rows", &fetch_limit.to_string());
+        if page > 1 {
+            let offset = (page - 1).saturating_mul(fetch_limit);
+            params.append_pair("offset", &offset.to_string());
+        }
         if let Some(mailto) = mailto.as_deref() {
             params.append_pair("mailto", mailto);
         }
@@ -5203,6 +5307,9 @@ pub async fn discover_crossref_radar(
         ];
         if let Some(after) = published_after {
             filters.push(format!("from-pub-date:{after}"));
+        }
+        if let Some(before) = published_before {
+            filters.push(format!("until-pub-date:{before}"));
         }
         params.append_pair("filter", &filters.join(","));
     }
@@ -7577,6 +7684,29 @@ mod tests {
         let large_pairs: std::collections::HashMap<String, String> =
             large.query_pairs().into_owned().collect();
         assert_eq!(large_pairs.get("per_page").map(String::as_str), Some("24"));
+    }
+
+    #[test]
+    fn openalex_radar_url_paged_sets_page_and_upper_bound() {
+        let url = super::openalex_radar_url_paged(
+            "https://api.openalex.org",
+            "coding agent",
+            None,
+            10,
+            Some("2025-01-01"),
+            Some("2026-06-30"),
+            None,
+            2,
+        )
+        .unwrap();
+        let pairs: std::collections::HashMap<String, String> =
+            url.query_pairs().into_owned().collect();
+        assert_eq!(pairs.get("page").map(String::as_str), Some("2"));
+        assert_eq!(pairs.get("per_page").map(String::as_str), Some("24"));
+        assert_eq!(
+            pairs.get("filter").map(String::as_str),
+            Some("from_publication_date:2025-01-01,to_publication_date:2026-06-30")
+        );
     }
 
     #[tokio::test]

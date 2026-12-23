@@ -4,12 +4,11 @@ import { useQuery } from "@tanstack/react-query";
 import { getResearchStudy, decideResearchGate } from "../api";
 import { requestComposerDraft } from "../workflow/conversation";
 import { workspaceKey } from "../queries/client";
-import { claimSupportLabel, currentDecisions, deliveryGate, expertRoles, isLogicalGate, isTemplatePlanSummary, researchConversationNotices, researchFileSize, researchHasRecords, researchProgress, researchModes, presetWorkflowModes, researchWorkflowMode, researchAttention, researchWorkflow, gateNames, type ResearchDecision, type ResearchMode, type ResearchScopeTask } from "../research";
+import { claimSupportLabel, currentDecisions, deliveryGate, expertRoles, isLogicalGate, isTemplatePlanSummary, researchConversationNotices, researchFileSize, researchHasRecords, researchProgress, researchModes, researchWorkflowMode, researchAttention, researchWorkflow, gateNames, type ResearchDecision, type ResearchMode, type ResearchScopeTask } from "../research";
 import { Button } from "./ui/Button";
 import { IconButton, MenuItem } from "./ui";
 import { ResearchStateErrorDialog } from "./ResearchOverviewDialog";
 import { Users, Workflow, ArrowRight, CheckCircle2, ChevronDown, CircleDot, XCircle } from "lucide-react";
-import { ResearchModulePreview } from "./ResearchModulePreview";
 import { ResearchTeamDagDialog } from "./ResearchTeamDag";
 import { EndResearchControl } from "./EndResearchControl";
 
@@ -109,14 +108,14 @@ export function ResearchPanel({ sessionId, onStartWorkflow, disabled, onOpenSess
     const entryLabel = workflowEntry ? "工作流" : "科研专家团";
     const pressActive = workflowEntry ? workflowActive : active;
     return <>
-      {expanded ? <MenuItem className="min-h-7 py-1" aria-label={workflowEntry ? "工作流流程与执行" : "科研专家团流程"} onClick={workflowEntry ? onOpenWorkflow : openResearch} disabled={Boolean(sessionId) && pending}><span className="flex min-w-0 flex-col gap-0.5"><span className="flex items-center gap-4"><Icon size={15} className="shrink-0 text-primary" />{entryLabel}</span><span className="truncate ps-[31px] text-menu text-subtext">{study ? researchAttention(study) : queryError ? "状态读取失败 · 点击重试" : readOnly ? "已结束 · 未保存流程" : "预设流程与执行"}</span></span></MenuItem> : <IconButton aria-label={workflowEntry ? "工作流流程与执行" : "科研专家团流程"} data-tip={workflowEntry ? "工作流 · 流程与执行" : "科研专家团 · 流程与执行"} aria-pressed={pressActive} active={pressActive} disabled={Boolean(sessionId) && pending} onClick={workflowEntry ? onOpenWorkflow : openResearch}><Icon size={15} /></IconButton>}
+      {expanded ? <MenuItem className="min-h-7 py-1" aria-label={workflowEntry ? "工作流流程与执行" : "科研专家团流程"} onClick={workflowEntry ? onOpenWorkflow : openResearch} disabled={Boolean(sessionId) && pending}><span className="flex min-w-0 flex-col gap-0.5"><span className="flex items-center gap-4"><Icon size={15} className="shrink-0 text-primary" />{entryLabel}</span><span className="truncate ps-[31px] text-menu text-subtext">{study ? researchAttention(study) : queryError ? "状态读取失败 · 点击重试" : readOnly ? "已结束 · 未保存流程" : "专家团流程与执行"}</span></span></MenuItem> : <IconButton aria-label={workflowEntry ? "工作流流程与执行" : "科研专家团流程"} data-tip={workflowEntry ? "工作流 · 流程与执行" : "科研专家团 · 流程与执行"} aria-pressed={pressActive} active={pressActive} disabled={Boolean(sessionId) && pending} onClick={workflowEntry ? onOpenWorkflow : openResearch}><Icon size={15} /></IconButton>}
       {dagDialog}
     </>;
   }
   return <section className={`mb-2 rounded-lg border text-sm ${study ? "border-primary bg-primary-subtle" : "border-border bg-background"}`} aria-label="当前研究流程">
     {!study ? readOnly ? null : <div className="p-3">
       <div className="flex flex-wrap items-center gap-2">
-        <details><summary className="cursor-pointer text-xs text-subtext">专家团模式</summary><div className="mt-2 flex flex-col gap-2"><Button size="small" disabled={disabled || working} onClick={() => void act(() => onStartWorkflow?.("team") ?? Promise.resolve())}>新建专家团对话 · 自动判断</Button>{presetWorkflowModes.map((mode) => <details key={mode} className="rounded-lg border border-border p-2"><summary className="cursor-pointer text-sm text-primary">{researchModes[mode]}</summary><div className="mt-2"><ResearchModulePreview mode={mode} /><Button size="small" className="mt-2" disabled={disabled || working} onClick={() => void act(() => onStartWorkflow?.(mode) ?? Promise.resolve())}>新建专家团对话 · {researchModes[mode]}</Button></div></details>)}</div></details>
+        <details><summary className="cursor-pointer text-xs text-subtext">专家团模式</summary><div className="mt-2 flex flex-col gap-2"><Button size="small" disabled={disabled || working} onClick={() => void act(() => onStartWorkflow?.("team") ?? Promise.resolve())}>新建专家团对话</Button></div></details>
       </div>
     </div> : <div className="p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">

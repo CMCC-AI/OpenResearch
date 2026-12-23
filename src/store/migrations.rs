@@ -69,7 +69,7 @@ pub(super) fn migrate_chat_spawns(conn: &Connection) -> Result<()> {
         )?;
         if leased {
             return Err(anyhow!(
-                "Stop the older OpenResearch process before migrating its pending agent chats."
+                "Stop the older MobileSci process before migrating its pending agent chats."
             ));
         }
         let parts = {

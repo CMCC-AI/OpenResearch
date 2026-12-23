@@ -14,8 +14,8 @@ use tokio::sync::watch;
 use super::papers::{assess_hit_relevance, dedupe_and_merge_hits};
 use super::{bad_request, now_ms, ApiError, ApiResult, AppState};
 use crate::client::{
-    discover_alphaxiv_radar, discover_crossref_radar, discover_europepmc_radar,
-    discover_huggingface_radar, discover_openalex_radar, LitHit, BIORXIV_SOURCE_ID,
+    discover_alphaxiv_radar_page, discover_crossref_radar_page, discover_europepmc_radar_page,
+    discover_huggingface_radar_page, discover_openalex_radar_page, LitHit, BIORXIV_SOURCE_ID,
 };
 use crate::error::Result;
 use crate::local::model::LocalProject;
@@ -32,8 +32,10 @@ pub(super) const RADAR_BG_SOFT_DEADLINE: Duration = Duration::from_secs(6);
 pub(super) const RADAR_BG_GRACE_AFTER_FIRST: Duration = Duration::from_millis(2_500);
 pub(super) const RADAR_BG_POST_SOFT_GRACE: Duration = Duration::from_millis(500);
 pub(super) const RADAR_BG_HARD_DEADLINE: Duration = Duration::from_secs(10);
-pub(super) const RADAR_PER_CHANNEL_LIMIT: usize = 10;
-pub(super) const RADAR_SOURCE_FETCH_LIMIT: u32 = 6;
+pub(super) const RADAR_PER_CHANNEL_LIMIT: usize = 24;
+pub(super) const RADAR_SOURCE_FETCH_LIMIT: u32 = 10;
+pub(super) const RADAR_PAGE_SIZE: usize = 10;
+pub(super) const RADAR_MAX_STORED_PER_CHANNEL: usize = 160;
 #[cfg(not(test))]
 pub(super) const RADAR_SCHEDULER_INTERVAL: Duration = Duration::from_secs(30 * 60);
 const RADAR_DISCIPLINE_DAYS_BACK: i64 = 540;
@@ -455,21 +457,40 @@ pub(super) fn radar_sources_for_scope(scope: &str, disabled: &[String]) -> Vec<&
     selected
 }
 
+#[derive(Debug, Clone)]
+pub(super) struct RadarFetchPageOptions {
+    pub published_after: Option<String>,
+    pub published_before: Option<String>,
+    pub page: u32,
+}
+
 async fn fetch_radar_source_live(
     source: &str,
     query: &str,
     limit: u32,
-    published_after: Option<&str>,
+    opts: &RadarFetchPageOptions,
 ) -> Result<Vec<LitHit>> {
+    let page = opts.page.max(1);
+    let after = if page >= 3 {
+        None
+    } else {
+        opts.published_after.as_deref()
+    };
+    let before = if page > 1 {
+        opts.published_before.as_deref()
+    } else {
+        None
+    };
     match source {
-        "huggingface" => discover_huggingface_radar(query, limit, published_after).await,
-        "openalex" => discover_openalex_radar(query, limit, published_after, None).await,
-        "alphaxiv" => discover_alphaxiv_radar(query, limit, published_after).await,
+        "huggingface" => discover_huggingface_radar_page(query, limit, after, before).await,
+        "openalex" => discover_openalex_radar_page(query, limit, after, None, None, page).await,
+        "alphaxiv" => discover_alphaxiv_radar_page(query, limit, after, before).await,
         "biorxiv" => {
-            discover_openalex_radar(query, limit, published_after, Some(BIORXIV_SOURCE_ID)).await
+            discover_openalex_radar_page(query, limit, after, None, Some(BIORXIV_SOURCE_ID), page)
+                .await
         }
-        "europepmc" => discover_europepmc_radar(query, limit, published_after).await,
-        "crossref" => discover_crossref_radar(query, limit, published_after).await,
+        "europepmc" => discover_europepmc_radar_page(query, limit, after, before, page).await,
+        "crossref" => discover_crossref_radar_page(query, limit, after, None, page).await,
         _ => Ok(Vec::new()),
     }
 }
@@ -671,6 +692,24 @@ fn paper_identity_key(paper: &LitHit) -> String {
     format!("{}:{}", paper.source, paper.id)
 }
 
+fn normalized_paper_title(title: &str) -> String {
+    title
+        .trim()
+        .to_ascii_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn oldest_published_before_date(papers: &[LitHit]) -> Option<String> {
+    let min_days = papers
+        .iter()
+        .filter_map(|p| parse_pub_date_days(p.publication_date.as_deref()))
+        .min()?;
+    let (y, m, d) = civil_from_days(min_days - 1);
+    Some(format!("{y:04}-{m:02}-{d:02}"))
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct RadarSearchTarget {
@@ -711,12 +750,16 @@ pub(super) struct RadarFeedResponse {
     pub entries: Vec<RadarFeedEntry>,
     pub sources_used: Vec<String>,
     pub last_error: Option<String>,
+    pub next_offset: usize,
+    pub has_more: bool,
 }
 
 #[derive(Debug, Deserialize)]
 pub(super) struct RadarFeedQuery {
     pub tab: Option<String>,
     pub force: Option<String>,
+    pub offset: Option<usize>,
+    pub limit: Option<usize>,
 }
 
 fn is_truthy(val: Option<&str>) -> bool {
@@ -751,7 +794,7 @@ type BoxedRadarFetcher = Arc<
             &'static str,
             String,
             u32,
-            Option<String>,
+            RadarFetchPageOptions,
         ) -> Pin<Box<dyn Future<Output = Result<Vec<LitHit>>> + Send>>
         + Send
         + Sync,
@@ -771,10 +814,8 @@ impl RadarManager {
         data_dir_move_in_progress: Arc<AtomicBool>,
         data_dir_gate: Arc<tokio::sync::Mutex<()>>,
     ) -> Self {
-        let fetcher: BoxedRadarFetcher = Arc::new(|source, query, limit, published_after| {
-            Box::pin(async move {
-                fetch_radar_source_live(source, &query, limit, published_after.as_deref()).await
-            })
+        let fetcher: BoxedRadarFetcher = Arc::new(|source, query, limit, opts| {
+            Box::pin(async move { fetch_radar_source_live(source, &query, limit, &opts).await })
         });
         Self {
             in_flight: Arc::new(Mutex::new(HashMap::new())),
@@ -915,7 +956,11 @@ impl RadarManager {
                     src,
                     query.clone(),
                     RADAR_SOURCE_FETCH_LIMIT,
-                    published_after.clone(),
+                    RadarFetchPageOptions {
+                        published_after: published_after.clone(),
+                        published_before: None,
+                        page: 1,
+                    },
                 )
             })
             .await;
@@ -938,6 +983,99 @@ impl RadarManager {
 
         self.clear_backoff(&spec.channel_key);
         self.persist_channel_success(spec, &picked, &contributing, now)
+            .await
+            .ok()
+    }
+
+    async fn fetch_more_for_channel(
+        self: &Arc<Self>,
+        spec: &RadarChannelSpec,
+        existing_papers: &[LitHit],
+        deadlines: FetchDeadlines,
+    ) -> Option<StoredRadarFeed> {
+        if existing_papers.len() >= RADAR_MAX_STORED_PER_CHANNEL {
+            return None;
+        }
+        let now = now_ms();
+        let next_page = (existing_papers.len() / RADAR_PAGE_SIZE).max(1) as u32 + 1;
+        let published_before = oldest_published_before_date(existing_papers);
+        let published_after = if next_page >= 3 {
+            None
+        } else {
+            spec.published_after_days
+                .map(|days| rolling_published_after(now, days))
+        };
+        let disabled = crate::config::disabled_lit_sources();
+        let sources = radar_sources_for_scope(&spec.scope, &disabled);
+        let fetcher = self.fetcher.clone();
+        let query = spec.query.clone();
+
+        let (raw_hits, contributing, _errors) =
+            fetch_channel_with_deadlines(sources, deadlines, move |src| {
+                fetcher(
+                    src,
+                    query.clone(),
+                    RADAR_SOURCE_FETCH_LIMIT,
+                    RadarFetchPageOptions {
+                        published_after: published_after.clone(),
+                        published_before: published_before.clone(),
+                        page: next_page,
+                    },
+                )
+            })
+            .await;
+
+        let merged = dedupe_and_merge_hits(raw_hits);
+        let ranked = rank_radar_hits(&merged, &spec.query, &spec.scope, now);
+        let diversified = pick_diverse_sources(ranked, RADAR_PER_CHANNEL_LIMIT);
+
+        let mut seen_ids: HashSet<String> =
+            existing_papers.iter().map(paper_identity_key).collect();
+        let mut seen_titles: HashSet<String> = existing_papers
+            .iter()
+            .map(|p| normalized_paper_title(&p.title))
+            .collect();
+
+        let mut new_items = Vec::new();
+        for paper in diversified {
+            let key = paper_identity_key(&paper);
+            let title_key = normalized_paper_title(&paper.title);
+            if seen_ids.contains(&key)
+                || (!title_key.is_empty() && seen_titles.contains(&title_key))
+            {
+                continue;
+            }
+            seen_ids.insert(key);
+            if !title_key.is_empty() {
+                seen_titles.insert(title_key);
+            }
+            new_items.push(paper);
+        }
+
+        if new_items.is_empty() {
+            return None;
+        }
+
+        let mut combined = existing_papers.to_vec();
+        combined.extend(new_items);
+        combined.truncate(RADAR_MAX_STORED_PER_CHANNEL);
+
+        let mut existing_sources: Vec<String> = self
+            .load_feeds_map(std::slice::from_ref(&spec.channel_key))
+            .await
+            .ok()
+            .and_then(|m| {
+                m.get(&spec.channel_key)
+                    .map(|f| parse_cached_sources(Some(f)))
+            })
+            .unwrap_or_default();
+        for src in contributing {
+            if !existing_sources.contains(&src) {
+                existing_sources.push(src);
+            }
+        }
+
+        self.persist_channel_success(spec, &combined, &existing_sources, now)
             .await
             .ok()
     }
@@ -1028,13 +1166,26 @@ impl RadarManager {
         }
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) async fn serve_feed(
         self: &Arc<Self>,
         tab_raw: &str,
         force: bool,
     ) -> std::result::Result<RadarFeedResponse, ApiError> {
+        self.serve_feed_page(tab_raw, force, 0, RADAR_PAGE_SIZE)
+            .await
+    }
+
+    pub(super) async fn serve_feed_page(
+        self: &Arc<Self>,
+        tab_raw: &str,
+        force: bool,
+        offset: usize,
+        limit: usize,
+    ) -> std::result::Result<RadarFeedResponse, ApiError> {
         let tab = tab_raw.trim();
         let tab = if tab.is_empty() { "all" } else { tab };
+        let limit = limit.clamp(1, 30);
 
         let custom_dir = self.custom_store_dir.clone();
         let projects = tokio::task::spawn_blocking(move || -> Result<Vec<LocalProject>> {
@@ -1096,10 +1247,12 @@ impl RadarManager {
                     entries: Vec::new(),
                     sources_used: Vec::new(),
                     last_error: None,
+                    next_offset: offset,
+                    has_more: false,
                 });
             };
             return self
-                .serve_single_channel(tab, spec, projects_meta, 8, force)
+                .serve_single_channel(tab, spec, projects_meta, offset, limit, force)
                 .await;
         }
 
@@ -1109,117 +1262,430 @@ impl RadarManager {
             };
             let spec = discipline_spec(preset);
             return self
-                .serve_single_channel(tab, spec, projects_meta, 8, force)
+                .serve_single_channel(tab, spec, projects_meta, offset, limit, force)
                 .await;
         }
 
-        // Default "all" tab: project[0] (if exists) + discipline:ai-agent
+        self.serve_all_feed(project_tabs, projects_meta, offset, limit, force)
+            .await
+    }
+
+    async fn serve_all_feed(
+        self: &Arc<Self>,
+        project_tabs: Vec<(LocalProject, RadarChannelSpec)>,
+        projects_meta: Vec<RadarProjectTab>,
+        offset: usize,
+        limit: usize,
+        force: bool,
+    ) -> std::result::Result<RadarFeedResponse, ApiError> {
         let ai_spec = discipline_spec(&DISCIPLINE_RADAR_PRESETS[0]);
         let primary_project = project_tabs.first().map(|(_, s)| s.clone());
-        let mut keys = vec![ai_spec.channel_key.clone()];
+
+        // Deterministic channel order for shift-free pagination across "all".
+        let mut all_channels: Vec<RadarChannelSpec> = Vec::new();
         if let Some(ref ps) = primary_project {
-            keys.push(ps.channel_key.clone());
+            all_channels.push(ps.clone());
+        }
+        all_channels.push(ai_spec.clone());
+        if let Some((_, secondary)) = project_tabs.get(1) {
+            if !all_channels
+                .iter()
+                .any(|c| c.channel_key == secondary.channel_key)
+            {
+                all_channels.push(secondary.clone());
+            }
+        }
+        for preset in DISCIPLINE_RADAR_PRESETS.iter().skip(1) {
+            let spec = discipline_spec(preset);
+            if !all_channels
+                .iter()
+                .any(|c| c.channel_key == spec.channel_key)
+            {
+                all_channels.push(spec);
+            }
         }
 
-        let mut cached_map = self.load_feeds_map(&keys).await?;
+        let all_keys: Vec<String> = all_channels.iter().map(|c| c.channel_key.clone()).collect();
+        let core_keys: Vec<String> = {
+            let mut k = vec![ai_spec.channel_key.clone()];
+            if let Some(ref ps) = primary_project {
+                k.push(ps.channel_key.clone());
+            }
+            k
+        };
+
+        let mut cached_map = self.load_feeds_map(&all_keys).await?;
         let now = now_ms();
 
-        let ai_papers = parse_cached_papers(cached_map.get(&ai_spec.channel_key));
-        let proj_papers = primary_project
-            .as_ref()
-            .map(|ps| parse_cached_papers(cached_map.get(&ps.channel_key)))
-            .unwrap_or_default();
+        if offset == 0 {
+            let ai_papers = parse_cached_papers(cached_map.get(&ai_spec.channel_key));
+            let proj_papers = primary_project
+                .as_ref()
+                .map(|ps| parse_cached_papers(cached_map.get(&ps.channel_key)))
+                .unwrap_or_default();
 
-        if force {
-            self.clear_backoff(&ai_spec.channel_key);
-            if let Some(ref ps) = primary_project {
-                self.clear_backoff(&ps.channel_key);
-            }
-            let (ai_res, proj_res) = match primary_project.clone() {
-                Some(ps) => {
-                    let (a, p) = tokio::join!(
-                        self.refresh_channel_fg(ai_spec.clone(), FetchDeadlines::FOREGROUND),
-                        self.refresh_channel_fg(ps, FetchDeadlines::FOREGROUND),
-                    );
-                    (a, Some(p))
+            if force {
+                self.clear_backoff(&ai_spec.channel_key);
+                if let Some(ref ps) = primary_project {
+                    self.clear_backoff(&ps.channel_key);
                 }
-                None => (
-                    self.refresh_channel_fg(ai_spec.clone(), FetchDeadlines::FOREGROUND)
-                        .await,
-                    None,
-                ),
-            };
-            let reload_needed = ai_res.is_none() || matches!(proj_res, Some(None));
-            if let Some(feed) = ai_res {
-                cached_map.insert(feed.channel_key.clone(), feed);
-            }
-            if let Some(Some(feed)) = proj_res {
-                cached_map.insert(feed.channel_key.clone(), feed);
-            }
-            if reload_needed {
-                cached_map = self.load_feeds_map(&keys).await?;
-            }
-            return Ok(self.assemble_all_response(
-                &ai_spec,
-                primary_project.as_ref(),
-                &cached_map,
-                projects_meta,
-                now_ms(),
-            ));
-        }
-
-        let has_any_cached = !ai_papers.is_empty() || !proj_papers.is_empty();
-        if has_any_cached {
-            let ai_stale = is_channel_stale(cached_map.get(&ai_spec.channel_key), now);
-            if ai_stale {
-                self.ensure_channel_bg(ai_spec.clone(), false);
-            }
-            if let Some(ref ps) = primary_project {
-                if is_channel_stale(cached_map.get(&ps.channel_key), now) {
-                    self.ensure_channel_bg(ps.clone(), false);
+                let (ai_res, proj_res) = match primary_project.clone() {
+                    Some(ps) => {
+                        let (a, p) = tokio::join!(
+                            self.refresh_channel_fg(ai_spec.clone(), FetchDeadlines::FOREGROUND),
+                            self.refresh_channel_fg(ps, FetchDeadlines::FOREGROUND),
+                        );
+                        (a, Some(p))
+                    }
+                    None => (
+                        self.refresh_channel_fg(ai_spec.clone(), FetchDeadlines::FOREGROUND)
+                            .await,
+                        None,
+                    ),
+                };
+                let reload_needed = ai_res.is_none() || matches!(proj_res, Some(None));
+                if let Some(feed) = ai_res {
+                    cached_map.insert(feed.channel_key.clone(), feed);
+                }
+                if let Some(Some(feed)) = proj_res {
+                    cached_map.insert(feed.channel_key.clone(), feed);
+                }
+                if reload_needed {
+                    cached_map = self.load_feeds_map(&all_keys).await?;
+                }
+            } else if !ai_papers.is_empty() || !proj_papers.is_empty() {
+                if is_channel_stale(cached_map.get(&ai_spec.channel_key), now) {
+                    self.ensure_channel_bg(ai_spec.clone(), false);
+                }
+                if let Some(ref ps) = primary_project {
+                    if is_channel_stale(cached_map.get(&ps.channel_key), now) {
+                        self.ensure_channel_bg(ps.clone(), false);
+                    }
+                }
+            } else {
+                // True cold start for "all": fetch synchronously with bounded FG deadlines
+                let (ai_res, proj_res) = match primary_project.clone() {
+                    Some(ps) => {
+                        let (a, p) = tokio::join!(
+                            self.refresh_channel_fg(ai_spec.clone(), FetchDeadlines::FOREGROUND),
+                            self.refresh_channel_fg(ps, FetchDeadlines::FOREGROUND),
+                        );
+                        (a, Some(p))
+                    }
+                    None => (
+                        self.refresh_channel_fg(ai_spec.clone(), FetchDeadlines::FOREGROUND)
+                            .await,
+                        None,
+                    ),
+                };
+                if let Some(feed) = ai_res {
+                    cached_map.insert(feed.channel_key.clone(), feed);
+                }
+                if let Some(Some(feed)) = proj_res {
+                    cached_map.insert(feed.channel_key.clone(), feed);
+                }
+                if ai_res_missing_and_proj_missing(&cached_map, &core_keys) {
+                    cached_map = self.load_feeds_map(&all_keys).await?;
                 }
             }
-            return Ok(self.assemble_all_response(
-                &ai_spec,
-                primary_project.as_ref(),
-                &cached_map,
-                projects_meta,
-                now,
-            ));
         }
 
-        // True cold start for "all": fetch synchronously with bounded FG deadlines
-        let (ai_res, proj_res) = match primary_project.clone() {
-            Some(ps) => {
-                let (a, p) = tokio::join!(
-                    self.refresh_channel_fg(ai_spec.clone(), FetchDeadlines::FOREGROUND),
-                    self.refresh_channel_fg(ps, FetchDeadlines::FOREGROUND),
-                );
-                (a, Some(p))
-            }
-            None => (
-                self.refresh_channel_fg(ai_spec.clone(), FetchDeadlines::FOREGROUND)
-                    .await,
-                None,
-            ),
-        };
-        if let Some(feed) = ai_res {
-            cached_map.insert(feed.channel_key.clone(), feed);
-        }
-        if let Some(Some(feed)) = proj_res {
-            cached_map.insert(feed.channel_key.clone(), feed);
-        }
-        // Re-read in case an error message was persisted
-        if ai_res_missing_and_proj_missing(&cached_map, &keys) {
-            cached_map = self.load_feeds_map(&keys).await?;
-        }
-        Ok(self.assemble_all_response(
+        let mut expanded = false;
+        let mut expansion_added = false;
+        let mut stream = self.build_all_stream(
             &ai_spec,
             primary_project.as_ref(),
+            &all_channels,
             &cached_map,
-            projects_meta,
-            now_ms(),
-        ))
+            now,
+        );
+
+        if offset > 0 && stream.len() < offset.saturating_add(limit) {
+            expanded = true;
+            let uncached: Vec<RadarChannelSpec> = all_channels
+                .iter()
+                .filter(|c| parse_cached_papers(cached_map.get(&c.channel_key)).is_empty())
+                .take(2)
+                .cloned()
+                .collect();
+
+            if !uncached.is_empty() {
+                if uncached.len() == 2 {
+                    let (r0, r1) = tokio::join!(
+                        self.refresh_channel_fg(uncached[0].clone(), FetchDeadlines::FOREGROUND),
+                        self.refresh_channel_fg(uncached[1].clone(), FetchDeadlines::FOREGROUND),
+                    );
+                    if let Some(feed) = r0 {
+                        expansion_added = true;
+                        cached_map.insert(feed.channel_key.clone(), feed);
+                    }
+                    if let Some(feed) = r1 {
+                        expansion_added = true;
+                        cached_map.insert(feed.channel_key.clone(), feed);
+                    }
+                } else if let Some(feed) = self
+                    .refresh_channel_fg(uncached[0].clone(), FetchDeadlines::FOREGROUND)
+                    .await
+                {
+                    expansion_added = true;
+                    cached_map.insert(feed.channel_key.clone(), feed);
+                }
+            } else if !all_channels.is_empty() {
+                let start = (offset / limit) % all_channels.len();
+                let mut targets = vec![all_channels[start].clone()];
+                if all_channels.len() > 1 {
+                    let second = (start + 1) % all_channels.len();
+                    targets.push(all_channels[second].clone());
+                }
+                if targets.len() == 2 {
+                    let p0 = parse_cached_papers(cached_map.get(&targets[0].channel_key));
+                    let p1 = parse_cached_papers(cached_map.get(&targets[1].channel_key));
+                    let (r0, r1) = tokio::join!(
+                        self.fetch_more_for_channel(&targets[0], &p0, FetchDeadlines::FOREGROUND),
+                        self.fetch_more_for_channel(&targets[1], &p1, FetchDeadlines::FOREGROUND),
+                    );
+                    if let Some(feed) = r0 {
+                        expansion_added = true;
+                        cached_map.insert(feed.channel_key.clone(), feed);
+                    }
+                    if let Some(feed) = r1 {
+                        expansion_added = true;
+                        cached_map.insert(feed.channel_key.clone(), feed);
+                    }
+                } else {
+                    let p0 = parse_cached_papers(cached_map.get(&targets[0].channel_key));
+                    if let Some(feed) = self
+                        .fetch_more_for_channel(&targets[0], &p0, FetchDeadlines::FOREGROUND)
+                        .await
+                    {
+                        expansion_added = true;
+                        cached_map.insert(feed.channel_key.clone(), feed);
+                    }
+                }
+            }
+
+            if expansion_added {
+                stream = self.build_all_stream(
+                    &ai_spec,
+                    primary_project.as_ref(),
+                    &all_channels,
+                    &cached_map,
+                    now_ms(),
+                );
+            }
+        }
+
+        let current_now = now_ms();
+        let total_stream = stream.len();
+        let page_entries: Vec<RadarFeedEntry> =
+            stream.into_iter().skip(offset).take(limit).collect();
+        let next_offset = offset + page_entries.len();
+
+        let has_uncached_remaining = all_channels
+            .iter()
+            .any(|c| parse_cached_papers(cached_map.get(&c.channel_key)).is_empty());
+        let can_expand_more = all_channels.iter().any(|c| {
+            parse_cached_papers(cached_map.get(&c.channel_key)).len() < RADAR_MAX_STORED_PER_CHANNEL
+        });
+
+        let has_more = if offset == 0 {
+            !page_entries.is_empty()
+                && (next_offset < total_stream || has_uncached_remaining || can_expand_more)
+        } else if expanded && !expansion_added && next_offset >= total_stream {
+            false
+        } else {
+            !page_entries.is_empty()
+                && (next_offset < total_stream || has_uncached_remaining || can_expand_more)
+        };
+
+        let mut sources_set = HashSet::new();
+        let mut sources_used = Vec::new();
+        for ch in &all_channels {
+            if let Some(feed) = cached_map.get(&ch.channel_key) {
+                for s in parse_cached_sources(Some(feed)) {
+                    if sources_set.insert(s.clone()) {
+                        sources_used.push(s);
+                    }
+                }
+            }
+        }
+
+        let ai_feed = cached_map.get(&ai_spec.channel_key);
+        let proj_feed = primary_project
+            .as_ref()
+            .and_then(|ps| cached_map.get(&ps.channel_key));
+
+        let ai_stale = is_channel_stale(ai_feed, current_now);
+        let proj_stale = primary_project
+            .as_ref()
+            .is_some_and(|_| is_channel_stale(proj_feed, current_now));
+
+        let refreshing = self.is_in_flight(&ai_spec.channel_key)
+            || primary_project
+                .as_ref()
+                .is_some_and(|ps| self.is_in_flight(&ps.channel_key));
+
+        let fetched_at = [
+            ai_feed.map(|f| f.fetched_at),
+            proj_feed.map(|f| f.fetched_at),
+        ]
+        .into_iter()
+        .flatten()
+        .max();
+
+        let status = if total_stream == 0 {
+            "empty"
+        } else if ai_stale || proj_stale {
+            "stale"
+        } else {
+            "fresh"
+        };
+
+        let last_error = ai_feed
+            .and_then(|f| f.last_error.clone())
+            .or_else(|| proj_feed.and_then(|f| f.last_error.clone()));
+
+        Ok(RadarFeedResponse {
+            tab: "all".to_string(),
+            status,
+            refreshing,
+            fetched_at,
+            search_target: RadarSearchTarget {
+                query: ai_spec.query.clone(),
+                scope: ai_spec.scope.clone(),
+            },
+            projects: projects_meta,
+            entries: page_entries,
+            sources_used,
+            last_error,
+            next_offset,
+            has_more,
+        })
+    }
+
+    fn build_all_stream(
+        &self,
+        ai_spec: &RadarChannelSpec,
+        project_spec: Option<&RadarChannelSpec>,
+        all_channels: &[RadarChannelSpec],
+        cached_map: &HashMap<String, StoredRadarFeed>,
+        now_val: i64,
+    ) -> Vec<RadarFeedEntry> {
+        let today_days = now_val.div_euclid(86_400_000);
+        let mut tier0: Vec<RadarFeedEntry> = Vec::new();
+        let mut seen_keys = HashSet::new();
+        let mut cursors: HashMap<String, usize> = HashMap::new();
+
+        // Tier 0 (first page): up to 3 from primary_project + up to 7 (or 10) from ai-agent,
+        // sorted by publication_date desc within Tier 0 so the first page stays crisp.
+        if let Some(ps) = project_spec {
+            if let Some(feed) = cached_map.get(&ps.channel_key) {
+                let mut taken = 0usize;
+                for paper in parse_cached_papers(Some(feed)) {
+                    let cur = cursors.entry(ps.channel_key.clone()).or_insert(0);
+                    *cur += 1;
+                    let key = paper_identity_key(&paper);
+                    if seen_keys.insert(key) {
+                        let signal_reason = derive_signal_reason(&paper, "project", today_days);
+                        tier0.push(RadarFeedEntry {
+                            paper,
+                            badge_label: ps.label.clone(),
+                            channel_kind: "project".to_string(),
+                            preset_id: "project".to_string(),
+                            scope: ps.scope.clone(),
+                            search_query: ps.query.clone(),
+                            signal_reason,
+                        });
+                        taken += 1;
+                        if taken >= 3 {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        let ai_quota = if project_spec.is_some() { 7 } else { 10 };
+        if let Some(feed) = cached_map.get(&ai_spec.channel_key) {
+            let mut taken = 0usize;
+            for paper in parse_cached_papers(Some(feed)) {
+                let cur = cursors.entry(ai_spec.channel_key.clone()).or_insert(0);
+                *cur += 1;
+                let key = paper_identity_key(&paper);
+                if seen_keys.insert(key) {
+                    let signal_reason = derive_signal_reason(&paper, "discipline", today_days);
+                    tier0.push(RadarFeedEntry {
+                        paper,
+                        badge_label: ai_spec.label.clone(),
+                        channel_kind: "discipline".to_string(),
+                        preset_id: ai_spec.preset_id.clone(),
+                        scope: ai_spec.scope.clone(),
+                        search_query: ai_spec.query.clone(),
+                        signal_reason,
+                    });
+                    taken += 1;
+                    if taken >= ai_quota {
+                        break;
+                    }
+                }
+            }
+        }
+
+        tier0.sort_by(|a, b| {
+            b.paper
+                .publication_date
+                .as_deref()
+                .unwrap_or("")
+                .cmp(a.paper.publication_date.as_deref().unwrap_or(""))
+        });
+
+        let mut stream = tier0;
+        let papers_by_channel: HashMap<String, Vec<LitHit>> = all_channels
+            .iter()
+            .map(|ch| {
+                (
+                    ch.channel_key.clone(),
+                    parse_cached_papers(cached_map.get(&ch.channel_key)),
+                )
+            })
+            .collect();
+
+        // Subsequent slots: walk rounds across all channels in fixed order taking chunks of 5.
+        const CHUNK_SIZE: usize = 5;
+        loop {
+            let mut any_added = false;
+            for ch in all_channels {
+                let Some(papers) = papers_by_channel.get(&ch.channel_key) else {
+                    continue;
+                };
+                let cur = cursors.entry(ch.channel_key.clone()).or_insert(0);
+                let mut taken = 0usize;
+                while *cur < papers.len() && taken < CHUNK_SIZE {
+                    let paper = papers[*cur].clone();
+                    *cur += 1;
+                    let key = paper_identity_key(&paper);
+                    if seen_keys.insert(key) {
+                        let signal_reason = derive_signal_reason(&paper, &ch.kind, today_days);
+                        stream.push(RadarFeedEntry {
+                            paper,
+                            badge_label: ch.label.clone(),
+                            channel_kind: ch.kind.clone(),
+                            preset_id: ch.preset_id.clone(),
+                            scope: ch.scope.clone(),
+                            search_query: ch.query.clone(),
+                            signal_reason,
+                        });
+                        taken += 1;
+                        any_added = true;
+                    }
+                }
+            }
+            if !any_added {
+                break;
+            }
+        }
+
+        stream
     }
 
     async fn serve_single_channel(
@@ -1227,17 +1693,33 @@ impl RadarManager {
         tab: &str,
         spec: RadarChannelSpec,
         projects_meta: Vec<RadarProjectTab>,
-        max_entries: usize,
+        offset: usize,
+        limit: usize,
         force: bool,
     ) -> std::result::Result<RadarFeedResponse, ApiError> {
         let keys = vec![spec.channel_key.clone()];
         let mut cached_map = self.load_feeds_map(&keys).await?;
         let now = now_ms();
         let existing_papers = parse_cached_papers(cached_map.get(&spec.channel_key));
+        let mut tried_expand = false;
+        let mut expand_added = false;
 
-        if force {
-            self.clear_backoff(&spec.channel_key);
-            if let Some(feed) = self
+        if offset == 0 {
+            if force {
+                self.clear_backoff(&spec.channel_key);
+                if let Some(feed) = self
+                    .refresh_channel_fg(spec.clone(), FetchDeadlines::FOREGROUND)
+                    .await
+                {
+                    cached_map.insert(feed.channel_key.clone(), feed);
+                } else {
+                    cached_map = self.load_feeds_map(&keys).await?;
+                }
+            } else if !existing_papers.is_empty() {
+                if is_channel_stale(cached_map.get(&spec.channel_key), now) {
+                    self.ensure_channel_bg(spec.clone(), false);
+                }
+            } else if let Some(feed) = self
                 .refresh_channel_fg(spec.clone(), FetchDeadlines::FOREGROUND)
                 .await
             {
@@ -1245,26 +1727,26 @@ impl RadarManager {
             } else {
                 cached_map = self.load_feeds_map(&keys).await?;
             }
-        } else if !existing_papers.is_empty() {
-            if is_channel_stale(cached_map.get(&spec.channel_key), now) {
-                self.ensure_channel_bg(spec.clone(), false);
+        } else if existing_papers.len() < offset.saturating_add(limit) {
+            tried_expand = true;
+            if let Some(feed) = self
+                .fetch_more_for_channel(&spec, &existing_papers, FetchDeadlines::FOREGROUND)
+                .await
+            {
+                expand_added = true;
+                cached_map.insert(feed.channel_key.clone(), feed);
             }
-        } else if let Some(feed) = self
-            .refresh_channel_fg(spec.clone(), FetchDeadlines::FOREGROUND)
-            .await
-        {
-            cached_map.insert(feed.channel_key.clone(), feed);
-        } else {
-            cached_map = self.load_feeds_map(&keys).await?;
         }
 
         let current_now = now_ms();
         let feed_opt = cached_map.get(&spec.channel_key);
         let papers = parse_cached_papers(feed_opt);
+        let total_papers = papers.len();
         let today_days = current_now.div_euclid(86_400_000);
         let entries: Vec<RadarFeedEntry> = papers
             .into_iter()
-            .take(max_entries)
+            .skip(offset)
+            .take(limit)
             .map(|paper| {
                 let signal_reason = derive_signal_reason(&paper, &spec.kind, today_days);
                 RadarFeedEntry {
@@ -1279,8 +1761,16 @@ impl RadarManager {
             })
             .collect();
 
+        let next_offset = offset + entries.len();
+        let has_more = if tried_expand && !expand_added && next_offset >= total_papers {
+            false
+        } else {
+            !entries.is_empty()
+                && (next_offset < total_papers || total_papers < RADAR_MAX_STORED_PER_CHANNEL)
+        };
+
         let refreshing = self.is_in_flight(&spec.channel_key);
-        let status = if entries.is_empty() {
+        let status = if total_papers == 0 {
             "empty"
         } else if is_channel_stale(feed_opt, current_now) {
             "stale"
@@ -1301,122 +1791,9 @@ impl RadarManager {
             entries,
             sources_used: parse_cached_sources(feed_opt),
             last_error: feed_opt.and_then(|f| f.last_error.clone()),
+            next_offset,
+            has_more,
         })
-    }
-
-    fn assemble_all_response(
-        &self,
-        ai_spec: &RadarChannelSpec,
-        project_spec: Option<&RadarChannelSpec>,
-        cached_map: &HashMap<String, StoredRadarFeed>,
-        projects_meta: Vec<RadarProjectTab>,
-        now_val: i64,
-    ) -> RadarFeedResponse {
-        let today_days = now_val.div_euclid(86_400_000);
-        let mut entries: Vec<RadarFeedEntry> = Vec::new();
-        let mut seen_keys = HashSet::new();
-        let mut sources_set = HashSet::new();
-        let mut sources_used = Vec::new();
-
-        if let Some(ps) = project_spec {
-            if let Some(feed) = cached_map.get(&ps.channel_key) {
-                for s in parse_cached_sources(Some(feed)) {
-                    if sources_set.insert(s.clone()) {
-                        sources_used.push(s);
-                    }
-                }
-                for paper in parse_cached_papers(Some(feed)).into_iter().take(3) {
-                    let key = paper_identity_key(&paper);
-                    if seen_keys.insert(key) {
-                        let signal_reason = derive_signal_reason(&paper, "project", today_days);
-                        entries.push(RadarFeedEntry {
-                            paper,
-                            badge_label: ps.label.clone(),
-                            channel_kind: "project".to_string(),
-                            preset_id: "project".to_string(),
-                            scope: ps.scope.clone(),
-                            search_query: ps.query.clone(),
-                            signal_reason,
-                        });
-                    }
-                }
-            }
-        }
-
-        if let Some(feed) = cached_map.get(&ai_spec.channel_key) {
-            for s in parse_cached_sources(Some(feed)) {
-                if sources_set.insert(s.clone()) {
-                    sources_used.push(s);
-                }
-            }
-            for paper in parse_cached_papers(Some(feed)).into_iter().take(6) {
-                let key = paper_identity_key(&paper);
-                if seen_keys.insert(key) {
-                    let signal_reason = derive_signal_reason(&paper, "discipline", today_days);
-                    entries.push(RadarFeedEntry {
-                        paper,
-                        badge_label: ai_spec.label.clone(),
-                        channel_kind: "discipline".to_string(),
-                        preset_id: ai_spec.preset_id.clone(),
-                        scope: ai_spec.scope.clone(),
-                        search_query: ai_spec.query.clone(),
-                        signal_reason,
-                    });
-                }
-            }
-        }
-
-        entries.sort_by(|a, b| {
-            b.paper
-                .publication_date
-                .as_deref()
-                .unwrap_or("")
-                .cmp(a.paper.publication_date.as_deref().unwrap_or(""))
-        });
-
-        let ai_feed = cached_map.get(&ai_spec.channel_key);
-        let proj_feed = project_spec.and_then(|ps| cached_map.get(&ps.channel_key));
-
-        let ai_stale = is_channel_stale(ai_feed, now_val);
-        let proj_stale = project_spec.is_some_and(|_| is_channel_stale(proj_feed, now_val));
-
-        let refreshing = self.is_in_flight(&ai_spec.channel_key)
-            || project_spec.is_some_and(|ps| self.is_in_flight(&ps.channel_key));
-
-        let fetched_at = [
-            ai_feed.map(|f| f.fetched_at),
-            proj_feed.map(|f| f.fetched_at),
-        ]
-        .into_iter()
-        .flatten()
-        .max();
-
-        let status = if entries.is_empty() {
-            "empty"
-        } else if ai_stale || proj_stale {
-            "stale"
-        } else {
-            "fresh"
-        };
-
-        let last_error = ai_feed
-            .and_then(|f| f.last_error.clone())
-            .or_else(|| proj_feed.and_then(|f| f.last_error.clone()));
-
-        RadarFeedResponse {
-            tab: "all".to_string(),
-            status,
-            refreshing,
-            fetched_at,
-            search_target: RadarSearchTarget {
-                query: ai_spec.query.clone(),
-                scope: ai_spec.scope.clone(),
-            },
-            projects: projects_meta,
-            entries,
-            sources_used,
-            last_error,
-        }
     }
 
     async fn load_feeds_map(
@@ -1572,7 +1949,12 @@ pub(super) async fn get_radar_feed_api(
 ) -> ApiResult {
     let tab = q.tab.as_deref().unwrap_or("all");
     let force = is_truthy(q.force.as_deref());
-    let resp = state.radar.serve_feed(tab, force).await?;
+    let offset = q.offset.unwrap_or(0);
+    let limit = q.limit.unwrap_or(RADAR_PAGE_SIZE).clamp(1, 30);
+    let resp = state
+        .radar
+        .serve_feed_page(tab, force, offset, limit)
+        .await?;
     Ok(Json(serde_json::to_value(resp).map_err(|e| {
         ApiError::from(crate::error::anyhow!("serialize radar response: {e}"))
     })?))
@@ -1791,7 +2173,7 @@ mod tests {
 
         let calls_c = calls.clone();
         let fail_c = fail_mode.clone();
-        let fetcher: BoxedRadarFetcher = Arc::new(move |src, _query, _limit, _after| {
+        let fetcher: BoxedRadarFetcher = Arc::new(move |src, _query, _limit, _opts| {
             let calls_inner = calls_c.clone();
             let fail_inner = fail_c.clone();
             Box::pin(async move {
@@ -1877,5 +2259,141 @@ mod tests {
         let after_fg_calls = calls.load(Ordering::SeqCst);
         assert!(after_fg_calls > before_fg_calls);
         assert!(after_fg_calls <= before_fg_calls + 3);
+    }
+
+    #[tokio::test]
+    async fn single_channel_pagination_fetches_more_without_duplicates_and_stops_when_exhausted() {
+        let dir = TestDir::new();
+        let fetcher: BoxedRadarFetcher = Arc::new(move |src, _query, _limit, opts| {
+            Box::pin(async move {
+                if opts.page == 1 {
+                    Ok((0..6)
+                        .map(|i| {
+                            sample_hit(
+                                src,
+                                &format!("{src}-p1-{i}"),
+                                &format!("Coding Agent Harness Paper {src} {i}"),
+                                &format!("2026-12-{:02}", 20 - i),
+                            )
+                        })
+                        .collect())
+                } else if opts.page == 2 {
+                    Ok((0..4)
+                        .map(|i| {
+                            sample_hit(
+                                src,
+                                &format!("{src}-p2-{i}"),
+                                &format!("Coding Agent Harness Older {src} {i}"),
+                                &format!("2026-11-{:02}", 20 - i),
+                            )
+                        })
+                        .collect())
+                } else {
+                    Ok(Vec::new())
+                }
+            })
+        });
+
+        let mgr = Arc::new(RadarManager::new_for_test(
+            dir.path().to_path_buf(),
+            fetcher,
+        ));
+
+        let page1 = mgr.serve_feed_page("ai-agent", false, 0, 10).await.unwrap();
+        assert_eq!(page1.entries.len(), 10);
+        assert_eq!(page1.next_offset, 10);
+        assert!(page1.has_more);
+
+        // 18 cached (< 20) triggers page 2 fetch (12 new -> 30 total), so page 2 is full (10).
+        let page2 = mgr
+            .serve_feed_page("ai-agent", false, 10, 10)
+            .await
+            .unwrap();
+        assert_eq!(page2.entries.len(), 10);
+        assert_eq!(page2.next_offset, 20);
+        assert!(page2.has_more);
+
+        let page3 = mgr
+            .serve_feed_page("ai-agent", false, 20, 10)
+            .await
+            .unwrap();
+        assert_eq!(page3.entries.len(), 10);
+        assert_eq!(page3.next_offset, 30);
+
+        let ids1: HashSet<String> = page1
+            .entries
+            .iter()
+            .map(|e| paper_identity_key(&e.paper))
+            .collect();
+        let ids2: HashSet<String> = page2
+            .entries
+            .iter()
+            .map(|e| paper_identity_key(&e.paper))
+            .collect();
+        let ids3: HashSet<String> = page3
+            .entries
+            .iter()
+            .map(|e| paper_identity_key(&e.paper))
+            .collect();
+        assert!(ids1.is_disjoint(&ids2));
+        assert!(ids1.is_disjoint(&ids3));
+        assert!(ids2.is_disjoint(&ids3));
+
+        // Exhausted upstream yields empty page and has_more = false
+        let page4 = mgr
+            .serve_feed_page("ai-agent", false, 30, 10)
+            .await
+            .unwrap();
+        assert!(page4.entries.is_empty());
+        assert!(!page4.has_more);
+    }
+
+    #[tokio::test]
+    async fn all_tab_pagination_expands_into_other_discipline_channels() {
+        let dir = TestDir::new();
+        let fetcher: BoxedRadarFetcher = Arc::new(move |src, query, _limit, opts| {
+            Box::pin(async move {
+                let tag: String = query.chars().take(12).collect();
+                Ok((0..5)
+                    .map(|i| {
+                        sample_hit(
+                            src,
+                            &format!("{src}-{tag}-p{}-{i}", opts.page),
+                            &format!("Research Paper {tag} {src} p{} {i}", opts.page),
+                            &format!("2026-12-{:02}", 25 - (i % 20)),
+                        )
+                    })
+                    .collect())
+            })
+        });
+
+        let mgr = Arc::new(RadarManager::new_for_test(
+            dir.path().to_path_buf(),
+            fetcher,
+        ));
+
+        let page1 = mgr.serve_feed_page("all", false, 0, 10).await.unwrap();
+        assert_eq!(page1.entries.len(), 10);
+        assert_eq!(page1.next_offset, 10);
+        assert!(page1.has_more);
+
+        let page2 = mgr.serve_feed_page("all", false, 10, 10).await.unwrap();
+        assert_eq!(page2.entries.len(), 10);
+        assert_eq!(page2.next_offset, 20);
+        assert!(page2.has_more);
+
+        let ids1: HashSet<String> = page1
+            .entries
+            .iter()
+            .map(|e| paper_identity_key(&e.paper))
+            .collect();
+        let ids2: HashSet<String> = page2
+            .entries
+            .iter()
+            .map(|e| paper_identity_key(&e.paper))
+            .collect();
+        assert!(ids1.is_disjoint(&ids2));
+        // Should pull in at least one non-ai-agent discipline channel on page 2
+        assert!(page2.entries.iter().any(|e| e.preset_id != "ai-agent"));
     }
 }

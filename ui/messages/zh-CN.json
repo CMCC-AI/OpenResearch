@@ -1313,6 +1313,7 @@
   "sidebar_pin_project": "置顶",
   "sidebar_unpin_project": "取消置顶",
   "sidebar_reveal_project": "在访达中显示",
+  "sidebar_reveal_project_windows": "在文件资源管理器中显示",
   "sidebar_filter": "筛选",
   "sidebar_group_by": "分组方式",
   "sidebar_one_list": "单一列表",

@@ -199,7 +199,7 @@ pub async fn run_antigravity() -> Result<()> {
         }
     }
     let mut decision = antigravity_decision(&input).await.unwrap_or_else(|error| {
-        json!({"decision": "deny", "reason": format!("OpenResearch approval bridge unavailable: {error}")})
+        json!({"decision": "deny", "reason": format!("MobileSci approval bridge unavailable: {error}")})
     });
     if decision["decision"] == "allow" {
         if let Some(overwrite) = invocation_overwrite(&input) {

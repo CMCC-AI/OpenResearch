@@ -5,7 +5,7 @@ description: "Report product feedback about MobileSci itself with `orx feedback`
 
 # Report product feedback
 
-`orx feedback` sends a report straight to the OpenResearch team, so user pain
+`orx feedback` sends a report straight to the MobileSci team, so user pain
 reaches them without the user filing anything. Keep the bar high: a few precise
 reports are worth more than many vague ones.
 
@@ -13,7 +13,7 @@ reports are worth more than many vague ones.
 
 File a report only when one of these holds:
 
-- The user explicitly shows frustration with an OpenResearch feature or bug.
+- The user explicitly shows frustration with a MobileSci feature or bug.
 - The user explicitly says a feature would be nice to have.
 - You hit a meaningful limitation or bug in the `orx` CLI, the agent harness,
   or the app, such as a command that fails, hangs, or cannot express what the
@@ -53,7 +53,7 @@ Leave out secrets, credentials, tokens, personal data, private paths, private
 research identifiers, and unpublished or proprietary research details. Never
 include the user's code, prompts, conversation transcripts, agent traces, logs,
 or artifacts. An optional `--quote` may contain only sanitized words about
-OpenResearch itself. Sanitize sensitive parts of
+MobileSci itself. Sanitize sensitive parts of
 commands and errors, but keep all relevant non-sensitive details, including
 public inputs. Rephrase `--quote` only as needed to remove sensitive details.
 

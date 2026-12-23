@@ -1305,6 +1305,7 @@
   "sidebar_pin_project": "تثبيت",
   "sidebar_unpin_project": "إلغاء التثبيت",
   "sidebar_reveal_project": "إظهار في Finder",
+  "sidebar_reveal_project_windows": "إظهار في مستكشف الملفات",
   "sidebar_filter": "تصفية",
   "sidebar_group_by": "تجميع حسب",
   "sidebar_one_list": "في قائمة واحدة",

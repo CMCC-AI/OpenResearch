@@ -11,7 +11,7 @@ orx exp run <expId> --backend tinker
 ## Project environment
 
 - Configure a non-empty `TINKER_API_KEY` in the process environment or
-  `~/.openresearch/env` before launching. Never print it or commit it.
+  the MobileSci synced env file before launching. Never print it or commit it.
 - Require Python 3.11 or newer.
 - Add and lock `tinker` or `tinker-cookbook` with the package manager already
   used by the experiment. orx does not install the SDK or create a managed

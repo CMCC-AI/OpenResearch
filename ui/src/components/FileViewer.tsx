@@ -41,6 +41,7 @@ import {
   saveProjectFile,
   type ArtifactEntry,
 } from "../api";
+import { revealInFileManagerLabel, useCanUseLocalFileActions } from "../localFileActions";
 import { useFileVersion } from "../useFileVersion";
 import {
   conflictAfterRefresh,
@@ -515,6 +516,8 @@ export function FileViewer({
   const revealManager = useOsFileAction(() =>
     revealFileInManager(projectId, filePath, { sessionId }),
   );
+  const canUseLocalFileActions = useCanUseLocalFileActions() && !remote;
+  const revealLabel = revealInFileManagerLabel();
   const osActionBlocker = remote
     ? m.file_viewer_os_action_local_only()
     : data?.notFound
@@ -716,7 +719,7 @@ export function FileViewer({
             {copiedContents ? <Check size={13} /> : <Copy size={13} />}
           </IconButton>
         )}
-        {data != null && (
+        {data != null && canUseLocalFileActions && (
           <>
             <IconButton
               size="small"
@@ -731,9 +734,9 @@ export function FileViewer({
             </IconButton>
             <IconButton
               size="small"
-              data-tip={osActionBlocker ?? revealManager.error ?? m.file_viewer_reveal_in_file_manager()}
+              data-tip={osActionBlocker ?? revealManager.error ?? revealLabel}
               data-tip-align="end"
-              aria-label={m.file_viewer_reveal_in_file_manager()}
+              aria-label={revealLabel}
               aria-description={osActionBlocker ?? undefined}
               disabled={Boolean(readOnly) || revealManager.busy || osActionBlocker != null}
               onClick={() => void revealManager.trigger()}

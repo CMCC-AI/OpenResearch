@@ -63,6 +63,8 @@ export interface DisciplinePlatform {
   cover: string;
   keywords: string[];
   url?: string;
+  appRoute?: "/apps/metabolomics";
+  actionLabel?: string;
 }
 
 export interface UniversityPartnerSummary {
@@ -89,6 +91,16 @@ export const DISCIPLINE_CATEGORIES: readonly DisciplineCategory[] = [
 ] as const;
 
 export const UNIVERSITY_PARTNERS: readonly UniversityPartnerSummary[] = [
+  {
+    universityId: "seu",
+    universityName: "东南大学",
+    universityShort: "SEU",
+    status: "重点共建",
+    directions: ["精准健康 · 环境暴露代谢组学"],
+    summary: "深度接入 MobileSci 执行引擎与科研审核门禁，打通 LC-MS/MS 转码、MS-DIAL 注释与 MetaboAnalystR 通路分析。",
+    ecosystemRole: "原生工作台 · 立即使用",
+    ecosystemProgress: "结合移动智算底座与多组学工作流，拓展生命健康生态。",
+  },
   {
     universityId: "pku",
     universityName: "北京大学",
@@ -119,19 +131,47 @@ export const UNIVERSITY_PARTNERS: readonly UniversityPartnerSummary[] = [
     ecosystemRole: "联合攻关 + 底座集成",
     ecosystemProgress: "成果直接融入 MobileSci 独立审稿与引用审计，树立可信标杆。",
   },
-  {
-    universityId: "seu",
-    universityName: "东南大学",
-    universityShort: "SEU",
-    status: "重点筹备",
-    directions: ["生命健康 · “精准健康”"],
-    summary: "筹备开展环境蛋白质组学分析与疾病早筛方法研究，结合多维生物特征挖掘探索 AI+精准健康路径。",
-    ecosystemRole: "重点筹备共创中",
-    ecosystemProgress: "结合移动智算底座与多组学工作流，拓展生命健康生态。",
-  },
 ];
 
 export const DISCIPLINE_PLATFORMS: readonly DisciplinePlatform[] = [
+  {
+    id: "seu-precision-health",
+    title: "环境暴露代谢组学 AI 工作台",
+    subtitle: "面向精准健康与多组学探索，深度接入 MobileSci 执行引擎与科研审核门禁，打通 LC-MS/MS 转码、MS-DIAL 注释与 MetaboAnalystR 通路分析。",
+    discipline: "精准健康",
+    universityId: "seu",
+    universityName: "东南大学",
+    universityShort: "SEU",
+    status: "重点共建",
+    ecosystemRole: "原生工作台 · 立即使用",
+    ecosystemProgress: "结合移动智算底座与多组学工作流，拓展生命健康生态。",
+    highlights: [
+      "环境暴露代谢组学全流程：基于 MobileSci 执行引擎与双层 x86_64 容器，打通 Thermo/Wine 双路转码、MS-DIAL 5.5 注释、SHA-256 科研审核锁与 MetaboAnalystR + CTD 机制链。",
+      "环境蛋白质组与早筛：面向人类生命健康前沿，筹备开展环境蛋白质组学分析、疾病早期诊断与高灵敏度筛查方法研究。",
+    ],
+    cover: seuPrecisionHealthCover,
+    keywords: [
+      "东南",
+      "SEU",
+      "东南大学",
+      "精准健康",
+      "生命健康",
+      "蛋白质组",
+      "疾病早筛",
+      "多组学",
+      "代谢组学",
+      "环境暴露",
+      "LC-MS/MS",
+      "MS-DIAL",
+      "MetaboAnalystR",
+      "KEGG",
+      "污染物",
+      "mzML",
+    ],
+    url: undefined,
+    appRoute: "/apps/metabolomics",
+    actionLabel: "进入工作台",
+  },
   {
     id: "pku-embodied",
     title: "具身智能 3D 仿真教学平台",
@@ -221,25 +261,6 @@ export const DISCIPLINE_PLATFORMS: readonly DisciplinePlatform[] = [
     ],
     cover: buptTrustworthySciCover,
     keywords: ["北邮", "BUPT", "北京邮电大学", "可信科研", "因果证据链", "图表防伪", "学术诚信", "引用审计"],
-    url: undefined,
-  },
-  {
-    id: "seu-precision-health",
-    title: "精准健康与多组学探索平台",
-    subtitle: "面向人类生命健康前沿，筹备开展环境蛋白质组学分析、疾病早筛与 AI 赋能多组学探索。",
-    discipline: "精准健康",
-    universityId: "seu",
-    universityName: "东南大学",
-    universityShort: "SEU",
-    status: "重点筹备",
-    ecosystemRole: "重点筹备共创中",
-    ecosystemProgress: "结合移动智算底座与多组学工作流，拓展生命健康生态。",
-    highlights: [
-      "环境蛋白质组与早筛：面向人类生命健康前沿，筹备开展环境蛋白质组学分析、疾病早期诊断与高灵敏度筛查方法研究。",
-      "AI 特性赋能多组学探索：充分发挥 AI 在多维生物特征关联与模式挖掘中的优势，探索“AI+精准健康”新型科研发现路径。",
-    ],
-    cover: seuPrecisionHealthCover,
-    keywords: ["东南", "SEU", "东南大学", "精准健康", "生命健康", "蛋白质组", "疾病早筛", "多组学"],
     url: undefined,
   },
 ];

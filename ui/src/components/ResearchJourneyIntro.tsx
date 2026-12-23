@@ -1,13 +1,9 @@
 import { Users } from "lucide-react";
-import { presetWorkflowModes, researchModes } from "../research";
-import { ResearchModulePreview } from "./ResearchModulePreview";
 
-/** Original SOP routes; actual assignments remain in the persisted study. */
-export function ResearchJourneyIntro({ compact = false }: { compact?: boolean }) {
-  return <section aria-label="科研专家团流程预览" className="rounded-xl border border-border bg-canvas p-3 sm:p-4">
-    <h3 className="m-0 flex items-center gap-2 text-sm font-semibold text-text"><Users size={17} className="text-primary" />科研专家团 · 预设流程</h3>
-    <div className={`mt-3 grid gap-2 ${compact ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2"}`}>
-      {presetWorkflowModes.map((mode) => <details key={mode} className="rounded-lg border border-border bg-background p-3"><summary className="cursor-pointer text-sm text-primary">{researchModes[mode]}</summary><div className="mt-3"><ResearchModulePreview mode={mode} /></div></details>)}
-    </div>
+/** Expert team overview; roles and tasks are planned dynamically per study. */
+export function ResearchJourneyIntro() {
+  return <section aria-label="科研专家团说明" className="rounded-xl border border-border bg-canvas p-3 sm:p-4">
+    <h3 className="m-0 flex items-center gap-2 text-sm font-semibold text-text"><Users size={17} className="text-primary" />科研专家团</h3>
+    <p className="mt-2 mb-0 text-sm text-subtext">专家团会根据你的研究目标动态规划所需角色、任务分工与交付要求。</p>
   </section>;
 }

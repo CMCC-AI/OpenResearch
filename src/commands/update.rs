@@ -186,7 +186,7 @@ async fn defer(current: &semver::Version, background: bool) -> Result<Outcome> {
     updates::record_deferred(&latest.version.to_string(), &latest.tag);
     if !background {
         println!(
-            "orx {} is ready. The running OpenResearch dashboard installs it when it restarts \
+            "orx {} is ready. The running MobileSci dashboard installs it when it restarts \
              (automatically once idle, or with Restart in the dashboard).",
             latest.version
         );

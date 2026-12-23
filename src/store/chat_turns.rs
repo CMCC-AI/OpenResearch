@@ -484,7 +484,7 @@ impl Store {
             &format!(
                 "UPDATE chat_turns
                  SET state = 'failed', error_kind = '{QUIT_ERROR_KIND}',
-                     error_message = 'OpenResearch quit before this turn finished.',
+                     error_message = 'MobileSci quit before this turn finished.',
                      recovery_action = {RECOVERY_ACTION_SQL},
                      next_retry_at = NULL, updated_at = ?1
                  WHERE state IN ('preparing', 'retrying', 'running')
@@ -554,7 +554,7 @@ impl Store {
             &format!(
                 "UPDATE chat_turns
                  SET state = 'failed', error_kind = 'server_restarted',
-                     error_message = 'OpenResearch restarted before this turn finished.',
+                     error_message = 'MobileSci restarted before this turn finished.',
                      recovery_action = {RECOVERY_ACTION_SQL},
                      next_retry_at = NULL, updated_at = ?1
                  WHERE state IN ('preparing', 'retrying', 'running')

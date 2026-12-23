@@ -1313,6 +1313,7 @@
   "sidebar_pin_project": "Pin",
   "sidebar_unpin_project": "Unpin",
   "sidebar_reveal_project": "Reveal in Finder",
+  "sidebar_reveal_project_windows": "Reveal in File Explorer",
   "sidebar_filter": "Filter",
   "sidebar_group_by": "Group by",
   "sidebar_one_list": "In one list",

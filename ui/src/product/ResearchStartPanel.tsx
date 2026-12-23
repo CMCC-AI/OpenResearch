@@ -74,7 +74,7 @@ export function ResearchStartPanel({ starting = false, draft, onDraftChange, att
     finally { if (picker.current) picker.current.value = ""; }
   }
   return <section className="research-start mb-12" aria-labelledby="new-research-title">
-    <header className="research-start-heading mb-8"><div className="flex flex-wrap items-center gap-4"><ProductWordmark heading /><h1 id="new-research-title" className="product-page-title m-0">今天，想推进哪一项研究</h1></div><p className="product-page-description mt-3 mb-0">汇聚科研专家能力，联动文件、终端、实验与成果产物，侧边对话随时交互，让每一项研究高效落地。</p></header>
+    <header className="research-start-heading mb-8"><div className="flex flex-wrap items-center gap-4"><ProductWordmark heading /><h1 id="new-research-title" className="product-page-title m-0">今天，想推进哪一项研究</h1></div></header>
     <form onSubmit={(event) => { event.preventDefault(); if (!starting && !saveSelection.isPending) onStart(); }} className="@container research-home-composer !m-0 !max-w-none !w-full">
       <div className="composer-box research-start-composer relative rounded-2xl border border-border-variant bg-background px-4 pt-4 pb-2.5">
       {matches.length > 0 && <SkillMenu skills={matches} activeIndex={selectedIndex} onPick={pickCommand} onHover={setActiveIndex} />}

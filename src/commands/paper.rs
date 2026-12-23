@@ -49,7 +49,7 @@ pub async fn run(args: crate::PaperArgs) -> Result<()> {
 fn ensure_source_enabled(source: LitSource, disabled: &[String]) -> Result<()> {
     if disabled.iter().any(|d| d == source.as_str()) {
         return Err(anyhow!(
-            "{} is disabled by your OpenResearch literature-source configuration. Re-enable it to fetch this paper.",
+            "{} is disabled by your MobileSci literature-source configuration. Re-enable it to fetch this paper.",
             source.display_name()
         ));
     }

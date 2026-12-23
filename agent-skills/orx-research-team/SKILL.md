@@ -234,7 +234,7 @@ remain source content. Existing notebook outputs are not new experiment results.
 New uploads are new snapshots. Dispatched helpers keep their original input
 references; revise affected tasks explicitly when new evidence changes the plan.
 
-These are the original team SOP routes adapted to native OpenResearch execution.
+These are the original team SOP routes adapted to native MobileSci execution.
 Plan registration starts dispatch immediately (G1 is a logical start marker, not
 a human gate). W2 uses native prepare-run G2/G3 approval
 AFTER code is committed, binding the actual revision, command and resources;

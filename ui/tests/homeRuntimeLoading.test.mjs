@@ -39,7 +39,7 @@ test("the real research home mounts its composer before project data or preferen
   const page = find(tree, "ProjectsHome");
   assert.ok(page, "the home must not be replaced by a preparation or loading page");
   assert.deepEqual(page.props.projects, []);
-  assert.equal(page.props.projectsLoading, true);
+  assert.equal(page.props.starting, false);
   assert.equal(page.props.preferredAgent, null);
 });
 
@@ -47,5 +47,5 @@ test("loaded project data uses the same home component", () => {
   const projects = [{ id: "mine" }];
   const page = find(home({ data: projects }, { data: { preferredAgent: null } }), "ProjectsHome");
   assert.equal(page.props.projects, projects);
-  assert.equal(page.props.projectsLoading, false);
+  assert.equal(page.props.starting, false);
 });

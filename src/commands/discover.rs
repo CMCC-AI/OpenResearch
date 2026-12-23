@@ -149,7 +149,7 @@ fn lit_options(args: &crate::DiscoverySearchArgs) -> LitDiscoveryOptions<'_> {
 fn ensure_source_enabled(source: LitSource, disabled: &[String]) -> Result<()> {
     if disabled.iter().any(|disabled| disabled == source.as_str()) {
         return Err(anyhow!(
-            "{} is disabled by your OpenResearch literature-source configuration. Re-enable it to discover {} papers.",
+            "{} is disabled by your MobileSci literature-source configuration. Re-enable it to discover {} papers.",
             source.display_name(),
             source.display_name(),
         ));

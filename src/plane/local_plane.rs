@@ -305,13 +305,13 @@ impl LocalPlane {
                     "Unknown --backend '{}'. Local experiments support: hf (Hugging Face Jobs), \
                      modal (Modal serverless GPUs), k8s (your Kubernetes cluster), ssh (your own box), \
                      slurm (your Slurm cluster), ray (a Ray Jobs cluster), \
-                     openresearch (an ephemeral OpenResearch box), tinker (local controller with remote model compute), \
+                     openresearch (an ephemeral cloud box), tinker (local controller with remote model compute), \
                      local (this machine).",
                     other
                 )),
                 None => Err(anyhow!(
                     "No --backend given and no default compute target is set. \
-                     Configure a default compute target in OpenResearch, \
+                     Configure a default compute target in MobileSci, \
                      or pass one per launch: \
                      `--backend hf --flavor <flavor>` (e.g. --flavor a10g-small), \
                      `--backend modal --flavor <flavor>` (e.g. --flavor a10g), \
@@ -320,7 +320,7 @@ impl LocalPlane {
                      `--backend ssh --host <alias>` (an ~/.ssh/config alias), \
                      `--backend slurm [--host <alias>] [--flavor h100:2]` (your Slurm cluster), \
                      `--backend ray [--flavor gpu:1]` (a Ray Jobs cluster), \
-                     `--backend openresearch --flavor <shape>` (an ephemeral OpenResearch box, \
+                     `--backend openresearch --flavor <shape>` (an ephemeral cloud box, \
                      e.g. --flavor h100_sxm or cpu5c; needs `orx login`), \
                      `--backend tinker` (a local controller using remote Tinker model compute), \
                      or `--backend local` (a detached process on this machine)."

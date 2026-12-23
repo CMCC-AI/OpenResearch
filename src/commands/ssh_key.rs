@@ -206,7 +206,7 @@ async fn add_with_creds(creds: &Credentials, path: String) -> Result<()> {
         if err.to_string().contains("Unauthorized") {
             anyhow!(
                 "The server wouldn't register a key with this token.\n  \
-                 • It may predate `orx ssh-key add` — add the key to your OpenResearch account instead.\n  \
+                 • It may predate `orx ssh-key add` — add the key to your MobileSci account instead.\n  \
                  • Or you're on a box: a box's token can't add keys, so run this\n    \
                  on your own computer."
             )
@@ -278,10 +278,10 @@ pub async fn verify_after_login(creds: &Credentials) {
 
     println!("\n{}", ssh_identity::diagnosis(&registered));
 
-    println!("Registering this computer's public SSH key lets it connect to OpenResearch");
+    println!("Registering this computer's public SSH key lets it connect to MobileSci");
     println!("compute instances in your organizations, including ones already running.");
     println!("We'll use {DEFAULT_KEY}, creating a key pair if needed.");
-    print!("Register this computer's public key with your OpenResearch account? [Y/n] ");
+    print!("Register this computer's public key with your MobileSci account? [Y/n] ");
     let _ = std::io::Write::flush(&mut std::io::stdout());
     let mut answer = String::new();
     if std::io::stdin().read_line(&mut answer).unwrap_or(0) == 0 {

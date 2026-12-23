@@ -85,10 +85,6 @@ const COMPUTE_RESOURCES: &[AgentSkillResource] = &[
         content: include_str!("../../agent-skills/orx-compute/references/ray.md"),
     },
     AgentSkillResource {
-        path: "references/openresearch.md",
-        content: include_str!("../../agent-skills/orx-compute/references/openresearch.md"),
-    },
-    AgentSkillResource {
         path: "references/local.md",
         content: include_str!("../../agent-skills/orx-compute/references/local.md"),
     },
@@ -161,7 +157,7 @@ const FIGURES_RESOURCES: &[AgentSkillResource] = &[
 // works blind). Keep each ≤400 chars — Codex's ambient budget is ~8k across
 // the whole set.
 
-const D_COMPUTE: &str = "Launch and monitor experiment runs and route guidance for hf, modal, k8s/Kubernetes, ssh, slurm, ray, OpenResearch, Tinker, and local backends. Covers the fixed run contract, sizing, cancellation, and wait versus wake. Use before any launch or relaunch, when authoring a k8s manifest, choosing or switching compute, or handling an OOM, stall, or timeout; then read one backend reference.";
+const D_COMPUTE: &str = "Launch and monitor experiment runs and route guidance for hf, modal, k8s/Kubernetes, ssh, slurm, ray, Tinker, and local backends. Covers the fixed run contract, sizing, cancellation, and wait versus wake. Use before any launch or relaunch, when authoring a k8s manifest, choosing or switching compute, or handling an OOM, stall, or timeout; then read one backend reference.";
 const D_EXPERIMENT_TREE: &str = "Plan and drive the experiment tree: first-launch setup, fixed run contract, frozen nodes, stacked-bush tree shape, branch/launch/wait/promote, repair limits, notes, and turn summaries. Use before creating or changing experiments, launching a first run, deciding what to try next, handling a completed run, or reporting experiment progress.";
 
 const S_COMPUTE: AgentSkill = AgentSkill {
@@ -741,6 +737,39 @@ mod tests {
             figures.content.contains("/tmp"),
             "must rule out scratch dirs"
         );
+    }
+
+    #[test]
+    fn bundled_skills_contain_no_openresearch_branding() {
+        for set in [SkillSet::Local, SkillSet::Full] {
+            for skill in skills(set) {
+                for (label, text) in [
+                    (skill.name, skill.name),
+                    (skill.name, skill.description),
+                    (skill.name, skill.content),
+                ] {
+                    assert!(
+                        !text.to_ascii_lowercase().contains("openresearch"),
+                        "bundled skill {label} must not mention OpenResearch"
+                    );
+                }
+                for resource in skill.resources {
+                    assert!(
+                        !resource.path.to_ascii_lowercase().contains("openresearch"),
+                        "bundled resource path {} must not mention OpenResearch",
+                        resource.path
+                    );
+                    assert!(
+                        !resource
+                            .content
+                            .to_ascii_lowercase()
+                            .contains("openresearch"),
+                        "bundled resource {} must not mention OpenResearch",
+                        resource.path
+                    );
+                }
+            }
+        }
     }
 
     #[test]

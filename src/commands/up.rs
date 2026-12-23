@@ -334,7 +334,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         }
         if !args.desktop_app && !persistent_host && std::io::stderr().is_terminal() {
             eprintln!(
-                "orx up: the OpenResearch desktop app opens these same projects: {}",
+                "orx up: the MobileSci desktop app opens these same projects: {}",
                 crate::updates::desktop_app_download_url()
             );
         }

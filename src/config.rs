@@ -11,13 +11,14 @@ use tokio::fs;
 
 use crate::error::Result;
 
-/// Base URL of the API. Defaults to prod (`https://api.openresearch.sh`), so a
-/// plain `orx login` just works. Override per-invocation with `--api-url` (handled
-/// in the `login` command) or set the `OPENRESEARCH_API_URL` env var to point at
-/// local dev, e.g. `OPENRESEARCH_API_URL=http://localhost:4000 orx login`.
+/// Base URL of the API. Reads `MOBILESCI_API_URL` (falling back to the legacy
+/// `OPENRESEARCH_API_URL`). Returns an empty string when unconfigured so this
+/// fork never contacts `api.openresearch.sh` by default.
 pub fn default_api_url() -> String {
-    std::env::var("OPENRESEARCH_API_URL")
-        .unwrap_or_else(|_| "https://api.openresearch.sh".to_string())
+    std::env::var("MOBILESCI_API_URL")
+        .or_else(|_| std::env::var("OPENRESEARCH_API_URL"))
+        .map(|value| value.trim().trim_end_matches('/').to_string())
+        .unwrap_or_default()
 }
 
 /// Base URL for the alphaXiv JSON API (full-text literature search). Unlike the

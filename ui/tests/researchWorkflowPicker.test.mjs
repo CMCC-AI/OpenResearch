@@ -19,15 +19,18 @@ new Function("require", "exports", searchCode)((name) => require(name), searchBo
 // 列表数据可按用例改写，紧凑菜单的搜索框阈值行为依赖条目数量。
 let savedWorkflows = [{ id: "wf-1", name: "文献流水线", tasks: [] }, { id: "wf-2", name: "复现流水线", tasks: [] }];
 
+if (globalThis.document === undefined) globalThis.document = { body: {} };
+
 const exported = {};
 new Function("require", "exports", code)((name) => {
   if (name === "../research") return research;
   if (name === "./ModelPicker") return { usePopover: () => ({ open: true, setOpen() {}, ref: { current: null } }) };
-  if (name === "./ResearchModulePreview") return { ResearchModulePreview: "ProfilePreview" };
+  if (name === "react-dom") return { createPortal: (node) => node };
+  if (name === "../useFloatingMenuPosition") return { useFloatingMenuPosition: () => null };
   if (name === "@tanstack/react-query") return { useQuery: () => ({ data: savedWorkflows, isPending: false, error: null, refetch() {} }) };
   if (name === "../api") return { listWorkflows: async () => savedWorkflows };
   if (name === "../queries/client") return { workspaceKey: (...parts) => parts };
-  if (name === "react") return { ...React, useState: state };
+  if (name === "react") return { ...React, useRef: (value) => ({ current: value }), useState: state };
   if (name === "../workflow/model") return { searchWorkflows };
   if (name === "../workflow/WorkflowSearch") return searchBoxExports;
   return require(name);
@@ -70,24 +73,17 @@ test("work modes retain their names and show exactly three top-level categories"
   select.props.onChange({ target: { value: "team" } });
   assert.deepEqual(changes, ["team"]);
 });
-test("team workflows have a separate selector and changes preserve team category", () => {
+test("team workflows map to the team category without an editable preset submode selector", () => {
   for (const value of research.presetWorkflowModes) {
     const localChanges = [];
     const tree = render({ value, onChange: (mode) => localChanges.push(mode) });
     const category = tree.find((node) => node.props["aria-label"] === "工作模式大类");
-    const workflow = tree.find((node) => node.props["aria-label"] === "科研专家团预设子模式");
     assert.equal(category.props.value, "team");
-    assert.equal(workflow.props.value, value);
-    // 专家团档不再提供保存工作流的选择（工作流是独立模式）。
+    assert.ok(!tree.some((node) => node.props["aria-label"] === "科研专家团预设子模式"));
     assert.ok(!tree.some((node) => node.props["aria-label"] === "选择研究工作流"));
-    assert.deepEqual(nodes(workflow).filter((node) => node.type === "option").map((node) => node.props.value), ["team", ...research.presetWorkflowModes]);
-    for (const mode of research.presetWorkflowModes) workflow.props.onChange({ target: { value: mode } });
-    assert.deepEqual(localChanges, research.presetWorkflowModes);
     category.props.onChange({ target: { value: "team" } });
-    assert.equal(localChanges.at(-1), value);
     category.props.onChange({ target: { value: "normal" } });
-    assert.equal(localChanges.at(-1), "normal");
-    assert.equal(tree.find((node) => node.type === "ProfilePreview").props.mode, value);
+    assert.deepEqual(localChanges, ["team", "normal"]);
   }
 });
 test("workflow mode picks a saved workflow through its own searchable picker", () => {
@@ -139,34 +135,35 @@ test("workflow-bound studies display as workflow mode with the bound name", () =
   assert.ok(!text.includes("专家团模式"));
 });
 
-test("team mode defaults to automatic routing and allows opting in and out of a preset", () => {
+test("team mode uses the top-level category selector and preserves read-only workflow display", () => {
   const localChanges = [];
   const tree = render({ value: "team", onChange: (mode) => localChanges.push(mode) });
-  const workflow = tree.find((node) => node.props["aria-label"] === "科研专家团预设子模式");
-  assert.equal(workflow.props.value, "team");
-  assert.deepEqual(nodes(workflow).filter((node) => node.type === "option").map((node) => node.props.value), ["team", ...research.presetWorkflowModes]);
-  workflow.props.onChange({ target: { value: "analysis" } });
-  workflow.props.onChange({ target: { value: "team" } });
-  assert.deepEqual(localChanges, ["analysis", "team"]);
+  const category = tree.find((node) => node.props["aria-label"] === "工作模式大类");
+  assert.equal(category.props.value, "team");
+  assert.ok(!tree.some((node) => node.props["aria-label"] === "科研专家团预设子模式"));
+  category.props.onChange({ target: { value: "normal" } });
+  assert.deepEqual(localChanges, ["normal"]);
   const readonly = render({ value: "team", activeWorkflow: "proposal", readOnly: true, onChange() {} });
   assert.ok(readonly.some((node) => itemText(node).includes("自动判断 · 当前流程：Idea 到实验方案")));
 });
 
-test("compact menu shows the three categories and keeps presets one click away", () => {
+test("compact menu shows only the three top-level categories", () => {
   const localChanges = [];
   for (const value of ["normal", "team", ...research.presetWorkflowModes]) {
     const tree = render({ value, onChange: (mode) => localChanges.push(mode), compact: true });
     assert.equal(tree.some((node) => node.type === "select"), false);
     const items = tree.filter((node) => node.props.role === "menuitemradio");
-    assert.equal(items.length, 3 + research.presetWorkflowModes.length);
+    assert.equal(items.length, 3);
     assert.equal(items.filter((node) => node.props["aria-checked"]).length, 1);
+    const expectedIndex = value === "normal" ? 0 : 1;
+    assert.equal(items[expectedIndex].props["aria-checked"], true);
+    assert.ok(!itemText(tree).includes("专家团预设流程"));
     assert.ok(!itemText(tree).includes("保存的工作流"));
     assert.ok(!tree.some((node) => node.type === "input"), "短列表不显示搜索框");
   }
-  // 前三个 radio 是三档大类；预设流程照旧一键直达，点击直接切换。
   const items = render({ value: "normal", onChange: (mode) => localChanges.push(mode), compact: true }).filter((node) => node.props.role === "menuitemradio");
   for (const item of items) item.props.onClick();
-  assert.deepEqual(localChanges, ["normal", "team", "workflow", ...research.presetWorkflowModes]);
+  assert.deepEqual(localChanges, ["normal", "team", "workflow"]);
 });
 test("compact workflow mode lists saved workflows inline and binds on click", () => {
   const localChanges = [];

@@ -18,6 +18,11 @@ const LOGIN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// API to redirect back here with a freshly minted personal access token.
 pub async fn run(args: crate::LoginArgs) -> Result<()> {
     let api_url = args.api_url.unwrap_or_else(default_api_url);
+    if api_url.is_empty() {
+        return Err(anyhow!(
+            "MobileSci API URL is not configured. Pass --api-url or set MOBILESCI_API_URL."
+        ));
+    }
     let nonce = uuid::Uuid::new_v4().to_string();
 
     let listener = TcpListener::bind("127.0.0.1:0").await?;

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowRight, FolderOpen, MessageCircle, MoreHorizontal, Pin, Settings, Star, Trash2, X } from "lucide-react";
 import { revealFileInManager, updateProject, type Project } from "../api";
+import { revealInFileManagerLabel, useCanUseLocalFileActions } from "../localFileActions";
 import { m } from "../paraglide/messages.js";
 import { Button, IconButton, Input, MenuItem, showAlert } from "./ui";
 import { DeleteProjectDialog } from "./DeleteProjectDialog";
@@ -29,6 +30,8 @@ export function ProjectInfoCard({ project, chatCount, collapsed, busy, onToggleC
   const [menuOpen, setMenuOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const canUseLocalFileActions = useCanUseLocalFileActions(personal);
+  const revealLabel = revealInFileManagerLabel();
   useEffect(() => {
     const dismiss = (event: Event) => {
       if (event.target instanceof Node && menuRef.current?.contains(event.target)) return;
@@ -84,25 +87,25 @@ export function ProjectInfoCard({ project, chatCount, collapsed, busy, onToggleC
       <div role="presentation" className="mb-1 border-b border-border px-2 pb-2 pt-1 text-sm">
         <div className="truncate font-medium">{project.name}</div>
         <div className="mt-1 flex items-center gap-1.5 text-subtext"><MessageCircle size={13} />{chatCount === undefined ? "…" : m.sidebar_project_chats({ count: chatCount })}</div>
-        <div className="mt-2 break-all text-xs text-subtext">{project.repoPath}</div>
+        {canUseLocalFileActions && <div className="mt-2 break-all text-xs text-subtext">{project.repoPath}</div>}
       </div>
       <MenuItem role="menuitem" onClick={() => { onPin(); menuRef.current?.hidePopover(); }}><span className="flex items-center gap-2"><Pin size={16} />{pinned ? m.sidebar_unpin_project() : m.sidebar_pin_project()}</span></MenuItem>
       <MenuItem role="menuitem" onClick={edit}><span className="flex items-center gap-2"><Settings size={16} />{m.activity_edit()}</span></MenuItem>
       {onFeature && <MenuItem role="menuitem" disabled={busy} onClick={() => { menuRef.current?.hidePopover(); onFeature(); }}><span className="flex items-center gap-2"><Star size={16} />添加到精选案例</span></MenuItem>}
-      <MenuItem role="menuitem" onClick={() => {
+      {canUseLocalFileActions && <MenuItem role="menuitem" onClick={() => {
         menuRef.current?.hidePopover();
         void revealFileInManager(project.id, ".", {}, personal).catch((err: unknown) => showAlert(err instanceof Error ? err.message : String(err), "error"));
-      }}><span className="flex items-center gap-2"><FolderOpen size={16} />{m.sidebar_reveal_project()}</span></MenuItem>
+      }}><span className="flex items-center gap-2"><FolderOpen size={16} />{revealLabel}</span></MenuItem>}
       <div className="my-1 border-t border-border" />
       <MenuItem role="menuitem" danger onClick={remove}><span className="flex items-center gap-2"><Trash2 size={16} />{m.projects_home_delete_project_action()}</span></MenuItem>
     </div>
     {confirmDelete && createPortal(<DeleteProjectDialog personal={personal} project={project} onClose={() => setConfirmDelete(false)} onRemoved={() => { setConfirmDelete(false); onRemoved(); }} />, document.body)}
-    {editing && createPortal(<EditProjectDialog personal={personal} project={project} onClose={() => setEditing(false)} onDelete={() => { setEditing(false); setConfirmDelete(true); }} />, document.body)}
+    {editing && createPortal(<EditProjectDialog personal={personal} showLocalPath={canUseLocalFileActions} project={project} onClose={() => setEditing(false)} onDelete={() => { setEditing(false); setConfirmDelete(true); }} />, document.body)}
     </>}
   </>;
 }
 
-function EditProjectDialog({ project, onClose, onDelete, personal = false }: { personal?: boolean; project: Project; onClose: () => void; onDelete: () => void }) {
+function EditProjectDialog({ project, onClose, onDelete, personal = false, showLocalPath = true }: { personal?: boolean; showLocalPath?: boolean; project: Project; onClose: () => void; onDelete: () => void }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const nameId = useId();
@@ -128,8 +131,10 @@ function EditProjectDialog({ project, onClose, onDelete, personal = false }: { p
       <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
         <label htmlFor={nameId} className="sr-only">{m.new_project_form_project_name()}</label>
         <div className="relative"><FolderOpen size={16} className="pointer-events-none absolute start-3 top-3 text-subtext" /><Input id={nameId} data-initial-focus value={name} onChange={(event) => setName(event.target.value)} disabled={pending} required className="h-10 ps-10" /></div>
-        <div className="mt-5 mb-2 text-sm font-medium">{m.sidebar_source_folder()}</div>
-        <div className="flex items-start gap-2 rounded-lg border border-border p-3 text-sm"><FolderOpen size={16} className="mt-0.5 shrink-0 text-subtext" /><span className="min-w-0 break-all">{project.repoPath}</span></div>
+        {showLocalPath && <>
+          <div className="mt-5 mb-2 text-sm font-medium">{m.sidebar_source_folder()}</div>
+          <div className="flex items-start gap-2 rounded-lg border border-border p-3 text-sm"><FolderOpen size={16} className="mt-0.5 shrink-0 text-subtext" /><span className="min-w-0 break-all">{project.repoPath}</span></div>
+        </>}
         {error && <p role="alert" className="mt-3 text-sm text-accent-red">{error}</p>}
         <div className="mt-6 flex items-center gap-2"><Button type="button" variant="danger" disabled={pending} onClick={onDelete}>{m.projects_home_delete_project_action()}</Button><div className="flex-1" /><Button type="button" variant="ghost" disabled={pending} onClick={close}>{m.projects_home_cancel()}</Button><Button type="submit" variant="primary" disabled={pending || !name.trim()}>{m.common_save()}</Button></div>
       </form>

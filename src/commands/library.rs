@@ -15,7 +15,7 @@ pub fn skills(args: LibraryArgs) -> Result<()> {
         "{}",
         serde_json::json!({
             "name": saved.name,
-            "scope": "all projects in the active OpenResearch data directory",
+            "scope": "all projects in the active MobileSci data directory",
             "replaced": previous.iter().any(|s| s.name == saved.name),
         })
     );
@@ -35,7 +35,7 @@ pub fn templates(args: LibraryArgs) -> Result<()> {
         "{}",
         serde_json::json!({
             "name": saved.name,
-            "scope": "all projects in the active OpenResearch data directory",
+            "scope": "all projects in the active MobileSci data directory",
             "replaced": previous.iter().any(|t| t.name == saved.name),
         })
     );

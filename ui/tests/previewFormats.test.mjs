@@ -71,6 +71,11 @@ test("model menus avoid the workspace header and fit narrow viewports", () => {
   assert.equal(below.top, 140);
   assert.ok(below.left >= 8 && below.left + below.width <= 312);
   assert.equal(below.maxHeight, 400);
+  const preferRoomierSide = floatingMenuPlacement({ top: 410, bottom: 446, right: 700 }, { width: 900, height: 960 }, 72);
+  assert.equal(preferRoomierSide.top, 454);
+  const leftAligned = floatingMenuPlacement({ top: 100, bottom: 132, left: 40, right: 160 }, { width: 900, height: 600 }, 72, 256, "start");
+  assert.equal(leftAligned.left, 40);
+  assert.equal(leftAligned.top, 140);
 });
 
 test("spoofed ZIP sizes do not bypass Office expansion limits", () => {

@@ -6,7 +6,7 @@
 // bioRxiv) stay visible in dark mode and every source reads uniformly. PubMed's
 // is a placeholder mark until the official one is added.
 
-import alphaxivSvg from "../assets/lit-sources/alphaxiv.svg";
+import arxivSvg from "../assets/lit-sources/arxiv.svg";
 import biorxivSvg from "../assets/lit-sources/biorxiv.svg";
 import coreSvg from "../assets/lit-sources/core.svg";
 import crossrefSvg from "../assets/lit-sources/crossref.svg";
@@ -35,7 +35,7 @@ export const LIT_SOURCE_NAME: Record<LitSource, string> = {
 };
 
 const LIT_SOURCE_SVG: Record<LitSource, string> = {
-  alphaxiv: alphaxivSvg,
+  alphaxiv: arxivSvg,
   openalex: openalexSvg,
   biorxiv: biorxivSvg,
   pubmed: pubmedSvg,
@@ -89,15 +89,21 @@ export function doiFrom(id: string): string | null {
   return bare;
 }
 
-/** The public page to open for a fetched paper, on its own source: alphaXiv for
+/** The public page to open for a fetched paper, on its own source: arXiv for
  * arXiv ids, the resolving DOI (→ bioRxiv) for bioRxiv, the DOI or the
  * OpenAlex work page for OpenAlex, and the PubMed record for a PMID. */
 export function paperUrl(source: LitSource, id: string): string {
   const s = id.trim();
   if (source === "alphaxiv") {
-    const last = s.split(/[?#]/)[0].split("/").pop() || s;
-    const arxivId = last.replace(/\.(pdf|md)$/i, "");
-    return `https://www.alphaxiv.org/abs/${encodeURIComponent(arxivId)}`;
+    const stripped = s
+      .split(/[?#]/)[0]
+      .replace(/\/+$/, "")
+      .replace(/^https?:\/\/(?:www\.)?(?:arxiv|alphaxiv)\.org\/(?:abs|pdf|overview|html)\//i, "")
+      .replace(/^arxiv:/i, "")
+      .replace(/\.(pdf|md)$/i, "");
+    const arxivId = stripped || s;
+    const encodedPath = arxivId.split("/").map(encodeURIComponent).join("/");
+    return `https://arxiv.org/abs/${encodedPath}`;
   }
   if (source === "huggingface") {
     const last = s.split(/[?#]/)[0].split("/").pop() || s;

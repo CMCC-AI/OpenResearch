@@ -6,8 +6,6 @@ import { consultationCoverage, researchWorkflowMode, expertRoles, isTemplatePlan
 import { invalidateFamilies } from "../queries/invalidation";
 import * as api from "../api";
 import { ResearchEvidence } from "./ResearchEvidence";
-import { ResearchModulePreview } from "./ResearchModulePreview";
-import { ResearchJourneyIntro } from "./ResearchJourneyIntro";
 import { useDialogFocus } from "./useDialogFocus";
 import { useReadOnlyWorkspace } from "./ReadOnlyWorkspace";
 import { Button, IconButton } from "./ui";
@@ -45,7 +43,7 @@ export function ResearchWorkflowDialog({ study, runs, decisionCards, actions, on
   useDialogFocus(ref, onClose);
   // 绑定了保存工作流的对话按「工作流模式」呈现：标题用工作流名，不展示团队预设的阶段概览。
   const workflowSource = study.plans.at(-1)?.workflowSource ?? null;
-  const [layer, setLayer] = useState<"preview" | "plan" | "execution">(() => study.plans.length ? "execution" : workflowSource ? "plan" : "preview");
+  const [layer, setLayer] = useState<"plan" | "execution">(() => (study.plans.length ? "execution" : "plan"));
   const [view, setView] = useState<"dag" | "list">("dag");
   const [selected, setSelected] = useState<string | null>(null);
   const tasks = study.plans.at(-1)?.tasks ?? [];
@@ -76,14 +74,12 @@ export function ResearchWorkflowDialog({ study, runs, decisionCards, actions, on
       </header>
       <div className="flex min-h-0 flex-col gap-5 overflow-y-auto p-4 sm:p-5">
         <p className="text-sm text-text">{study.objective}</p>
-        <nav className={`grid grid-cols-1 gap-2 ${workflowSource ? "sm:grid-cols-2" : "sm:grid-cols-3"}`} aria-label={workflowSource ? "工作流两层展示" : "研究模块三层展示"}>
+        <nav className="grid grid-cols-1 gap-2 sm:grid-cols-2" aria-label={workflowSource ? "工作流两层展示" : "研究流程两层展示"}>
           {([
-            ...(workflowSource ? [] : [{ id: "preview", title: "模块预览" }]),
             { id: "plan", title: "本次分工" },
             { id: "execution", title: "实际执行与成果" },
-          ] as { id: "preview" | "plan" | "execution"; title: string }[]).map((item, index) => <button key={item.id} type="button" aria-pressed={layer === item.id} onClick={() => setLayer(item.id)} className={`rounded-lg border p-3 text-start focus-visible:outline-2 focus-visible:outline-primary ${layer === item.id ? "border-primary bg-primary-subtle" : "border-border bg-surface"}`}><strong className="text-sm">{index + 1} · {item.title}</strong></button>)}
+          ] as { id: "plan" | "execution"; title: string }[]).map((item, index) => <button key={item.id} type="button" aria-pressed={layer === item.id} onClick={() => setLayer(item.id)} className={`rounded-lg border p-3 text-start focus-visible:outline-2 focus-visible:outline-primary ${layer === item.id ? "border-primary bg-primary-subtle" : "border-border bg-surface"}`}><strong className="text-sm">{index + 1} · {item.title}</strong></button>)}
         </nav>
-        {layer === "preview" && (workflowMode === "team" ? <ResearchJourneyIntro /> : <ResearchModulePreview mode={workflowMode} />)}
         {layer === "plan" && <section aria-label="本次专家分工" className="flex flex-col gap-3">
           <h3 className="text-sm font-medium">本次具体计划{study.plans.length > 0 ? ` · v${study.plans.at(-1)?.version}` : " · 尚未登记"}</h3>
           {!tasks.length ? <p className="rounded-lg border border-dashed border-border p-5 text-sm text-subtext">暂无计划</p> : <>

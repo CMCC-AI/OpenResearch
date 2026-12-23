@@ -1009,7 +1009,7 @@ fn commit_and_push(
             "-c",
             "user.name=orx",
             "-c",
-            "user.email=orx@openresearch.sh",
+            "user.email=orx@mobilesci.local",
         ];
         with_identity.append(&mut commit);
         commit = with_identity;

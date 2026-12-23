@@ -1,4 +1,4 @@
-"""Render offline interactive metrics using the adjacent OpenResearch template."""
+"""Render offline interactive metrics using the adjacent MobileSci template."""
 import json
 import math
 from pathlib import Path

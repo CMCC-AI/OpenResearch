@@ -124,43 +124,44 @@ test("the original sidebar renders project menus and new-chat controls while a c
   const React = await import("react");
   const { renderToStaticMarkup } = await import("react-dom/server");
   const f = fixture();
-  const button = ({ children, danger: _danger, ...props }) => React.createElement("button", props, children);
-  const ui = { Button: button, IconButton: button, MenuItem: button, Tooltip: ({ children }) => children, showAlert: () => {} };
-  const rows = load("../src/components/NativeSidebarRows.tsx", {
-    "../api": f.api, "../paraglide/messages.js": { m: messages }, "./ModelPicker": {}, "./ui": ui,
-  });
-  const card = load("../src/components/ProjectInfoCard.tsx", {
-    "../api": f.api, "../paraglide/messages.js": { m: messages }, "./ui": ui,
-    "./DeleteProjectDialog": { DeleteProjectDialog: () => null }, "./useDialogFocus": { useDialogFocus: () => {} },
-    "./NativeSidebarRows": rows,
-  });
-  const quickChat = { id: "quick-session", projectId: f.api.QUICK_CHAT_PROJECT_ID, title: "我的快速会话", updatedAt: 1 };
-  const project = { id: "mine", name: "我的项目", updatedAt: 1, repoPath: "/mine" };
-  const { ResearchProjectNavigation } = load("../src/components/ResearchNavigation.tsx", {
-    "../sidebarLayout": { sidebarClasses: {} },
-    "@tanstack/react-router": { useNavigate: () => () => {} },
-    "@tanstack/react-query": {
-      useQuery: ({ queryKey }) => {
-        assert.equal(queryKey[1], f.client.getWorkspaceGeneration());
-        return { data: queryKey[2] === "listProjects" ? [project] : queryKey.includes(f.api.QUICK_CHAT_PROJECT_ID) ? [quickChat] : [], isPending: false };
-      },
-      useQueries: ({ queries }) => queries.map(({ queryKey }) => {
-        assert.equal(queryKey[1], f.client.getWorkspaceGeneration());
-        return { data: [{ id: "my-chat", projectId: "mine", title: "我的对话", updatedAt: 1 }] };
-      }),
-    },
-    "../queries/projects": f.projects, "../queries/chat": f.chats, "../locale": { useLocale: () => "zh-CN" },
-    "../workspaceState": {}, "../useSessionNavigation": { useSessionNavigation: () => ({ open: () => {} }) }, "../api": f.api, "./ProjectInfoCard": card,
-    "./NativeSidebarRows": { ...rows, SessionFilterMenu: () => null, SessionRow: (props) => {
-      assert.ok(!props.readOnly, "personal chats must retain their action menu");
-      return React.createElement("span", {}, props.session.title);
-    } },
-    "../paraglide/messages.js": { m: messages }, "../researchSessions": { isSidebarSession: () => true },
-    "../product/AuthSession": { useOptionalAuthSession: () => ({ user: {} }) }, "../product/workbenchRouting": { workbenchRouteForSession: () => null }, "../sidebarSnapshot": sidebarSnapshot, "./ui": ui,
-    "../deleteSession": { deleteSessionEndingResearch: async () => {}, researchBlocksSessionDelete: () => false },
-  });
   const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   try {
+    const button = ({ children, danger: _danger, ...props }) => React.createElement("button", props, children);
+    const ui = { Button: button, IconButton: button, MenuItem: button, Tooltip: ({ children }) => children, showAlert: () => {} };
+    const rows = load("../src/components/NativeSidebarRows.tsx", {
+      "../api": f.api, "../paraglide/messages.js": { m: messages }, "./ModelPicker": {}, "./ui": ui,
+    });
+    const card = load("../src/components/ProjectInfoCard.tsx", {
+      "../api": f.api, "../localFileActions": { revealInFileManagerLabel: () => "sidebar_reveal_project", useCanUseLocalFileActions: () => true },
+      "../paraglide/messages.js": { m: messages }, "./ui": ui,
+      "./DeleteProjectDialog": { DeleteProjectDialog: () => null }, "./useDialogFocus": { useDialogFocus: () => {} },
+      "./NativeSidebarRows": rows,
+    });
+    const quickChat = { id: "quick-session", projectId: f.api.QUICK_CHAT_PROJECT_ID, title: "我的快速会话", updatedAt: 1 };
+    const project = { id: "mine", name: "我的项目", updatedAt: 1, repoPath: "/mine" };
+    const { ResearchProjectNavigation } = load("../src/components/ResearchNavigation.tsx", {
+      "../sidebarLayout": { sidebarClasses: {} },
+      "@tanstack/react-router": { useNavigate: () => () => {} },
+      "@tanstack/react-query": {
+        useQuery: ({ queryKey }) => {
+          assert.equal(queryKey[1], f.client.getWorkspaceGeneration());
+          return { data: queryKey[2] === "listProjects" ? [project] : queryKey.includes(f.api.QUICK_CHAT_PROJECT_ID) ? [quickChat] : [], isPending: false };
+        },
+        useQueries: ({ queries }) => queries.map(({ queryKey }) => {
+          assert.equal(queryKey[1], f.client.getWorkspaceGeneration());
+          return { data: [{ id: "my-chat", projectId: "mine", title: "我的对话", updatedAt: 1 }] };
+        }),
+      },
+      "../queries/projects": f.projects, "../queries/chat": f.chats, "../locale": { useLocale: () => "zh-CN" },
+      "../workspaceState": {}, "../useSessionNavigation": { useSessionNavigation: () => ({ open: () => {} }) }, "../api": f.api, "./ProjectInfoCard": card,
+      "./NativeSidebarRows": { ...rows, SessionFilterMenu: () => null, SessionRow: (props) => {
+        assert.ok(!props.readOnly, "personal chats must retain their action menu");
+        return React.createElement("span", {}, props.session.title);
+      } },
+      "../paraglide/messages.js": { m: messages }, "../researchSessions": { isSidebarSession: () => true },
+      "../product/AuthSession": { useOptionalAuthSession: () => ({ user: {} }) }, "../product/workbenchRouting": { workbenchRouteForSession: () => null }, "../sidebarSnapshot": sidebarSnapshot, "./ui": ui,
+      "../deleteSession": { deleteSessionEndingResearch: async () => {}, researchBlocksSessionDelete: () => false },
+    });
     const html = renderToStaticMarkup(React.createElement(ResearchProjectNavigation, { enabled: true }));
     assert.ok(html.includes("我的项目"));
     assert.ok(html.includes("我的对话"));

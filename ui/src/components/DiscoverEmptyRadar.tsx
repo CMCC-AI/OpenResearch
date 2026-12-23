@@ -178,6 +178,14 @@ export function DiscoverEmptyRadar({
 }) {
   const [activeTab, setActiveTab] = useState<string>("all");
   const [manualRefreshing, setManualRefreshing] = useState(false);
+  const [extraEntries, setExtraEntries] = useState<RadarFeedEntry[]>([]);
+  const [nextOffsetOverride, setNextOffsetOverride] = useState<number | null>(null);
+  const [hasMoreOverride, setHasMoreOverride] = useState<boolean | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState(false);
+  const loadMoreAbortRef = useRef<AbortController | null>(null);
+  const loadingMoreRef = useRef(false);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const tabsScrollRef = useRef<HTMLDivElement | null>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
@@ -208,9 +216,148 @@ export function DiscoverEmptyRadar({
   });
 
   const data = radarQuery.data;
-  const entries = data?.entries ?? [];
+  const initialEntries = data?.entries ?? [];
+  const displayedEntries = useMemo(() => {
+    const seen = new Set<string>();
+    const merged: RadarFeedEntry[] = [];
+    for (const entry of initialEntries) {
+      const key = paperSelectionKey(entry.paper);
+      if (!seen.has(key)) {
+        seen.add(key);
+        merged.push(entry);
+      }
+    }
+    for (const entry of extraEntries) {
+      const key = paperSelectionKey(entry.paper);
+      if (!seen.has(key)) {
+        seen.add(key);
+        merged.push(entry);
+      }
+    }
+    return merged;
+  }, [initialEntries, extraEntries]);
+
+  const effectiveNextOffset =
+    nextOffsetOverride ?? data?.nextOffset ?? initialEntries.length;
+  const hasMore =
+    hasMoreOverride ?? (data?.hasMore ?? initialEntries.length > 0);
   const isRefreshing = manualRefreshing || Boolean(data?.refreshing);
-  const isLoading = !entries.length && (radarQuery.isLoading || isRefreshing);
+  const isLoading = !displayedEntries.length && (radarQuery.isLoading || isRefreshing);
+
+  const resetPagination = useCallback(() => {
+    loadMoreAbortRef.current?.abort();
+    loadMoreAbortRef.current = null;
+    loadingMoreRef.current = false;
+    setExtraEntries([]);
+    setNextOffsetOverride(null);
+    setHasMoreOverride(null);
+    setLoadingMore(false);
+    setLoadMoreError(false);
+  }, []);
+
+  useEffect(() => {
+    resetPagination();
+    return () => {
+      loadMoreAbortRef.current?.abort();
+      loadMoreAbortRef.current = null;
+      loadingMoreRef.current = false;
+    };
+  }, [activeTab, ownerKey, resetPagination]);
+
+  const handleLoadMore = useCallback(async () => {
+    if (
+      loadingMoreRef.current ||
+      !hasMore ||
+      isLoading ||
+      manualRefreshing
+    ) {
+      return;
+    }
+    const existingKeys = new Set(
+      displayedEntries.map((entry) => paperSelectionKey(entry.paper)),
+    );
+    const offset = effectiveNextOffset;
+    const controller = new AbortController();
+    loadMoreAbortRef.current = controller;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    setLoadMoreError(false);
+    try {
+      const res = await getPaperRadar(activeTab, controller.signal, {
+        offset,
+        limit: 10,
+      });
+      if (controller.signal.aborted) return;
+      const incoming = res.entries ?? [];
+      const uniqueNew = incoming.filter(
+        (entry) => !existingKeys.has(paperSelectionKey(entry.paper)),
+      );
+      if (uniqueNew.length > 0) {
+        setExtraEntries((prev) => {
+          const seen = new Set(prev.map((e) => paperSelectionKey(e.paper)));
+          const appended = uniqueNew.filter(
+            (e) => !seen.has(paperSelectionKey(e.paper)),
+          );
+          return appended.length > 0 ? [...prev, ...appended] : prev;
+        });
+      }
+      const returnedNextOffset = res.nextOffset ?? offset + incoming.length;
+      setNextOffsetOverride(returnedNextOffset);
+      setHasMoreOverride(
+        uniqueNew.length > 0 ? Boolean(res.hasMore) : false,
+      );
+    } catch {
+      if (!controller.signal.aborted) {
+        setLoadMoreError(true);
+      }
+    } finally {
+      if (loadMoreAbortRef.current === controller) {
+        loadMoreAbortRef.current = null;
+      }
+      loadingMoreRef.current = false;
+      if (!controller.signal.aborted) {
+        setLoadingMore(false);
+      }
+    }
+  }, [
+    activeTab,
+    displayedEntries,
+    effectiveNextOffset,
+    hasMore,
+    isLoading,
+    manualRefreshing,
+  ]);
+
+  useEffect(() => {
+    const sentinel = loadMoreSentinelRef.current;
+    if (
+      !sentinel ||
+      !hasMore ||
+      loadingMore ||
+      isLoading ||
+      manualRefreshing ||
+      loadMoreError
+    ) {
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          void handleLoadMore();
+        }
+      },
+      { rootMargin: "240px 0px" },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [
+    handleLoadMore,
+    hasMore,
+    isLoading,
+    loadMoreError,
+    loadingMore,
+    manualRefreshing,
+  ]);
 
   const projectTabs = useMemo(() => {
     if (recentProjects.length > 0) {
@@ -261,6 +408,7 @@ export function DiscoverEmptyRadar({
     try {
       const res = await refreshPaperRadar(activeTab);
       queryClient.setQueryData(["discover-radar", ownerKey, activeTab], res);
+      resetPagination();
       if (res.entries.length > 0) {
         saveRadarSnapshot(ownerKey, activeTab, res);
       }
@@ -418,24 +566,58 @@ export function DiscoverEmptyRadar({
             </div>
           ))}
         </div>
-      ) : entries.length > 0 ? (
-        <div className="divide-y divide-border-variant">
-          {entries.map((entry) => {
-            const key = paperSelectionKey(entry.paper);
-            return (
-              <TimelinePaperRow
-                key={key}
-                entry={entry}
-                showBadge={activeTab === "all"}
-                selected={selectedKeys.has(key)}
-                saving={savingKey === key}
-                onToggleSelect={onToggleSelect}
-                onBookmark={onBookmarkPaper}
-                onSearchSimilar={(q, sc) => onRunSearch(q, sc)}
-              />
-            );
-          })}
-        </div>
+      ) : displayedEntries.length > 0 ? (
+        <>
+          <div className="divide-y divide-border-variant">
+            {displayedEntries.map((entry) => {
+              const key = paperSelectionKey(entry.paper);
+              return (
+                <TimelinePaperRow
+                  key={key}
+                  entry={entry}
+                  showBadge={activeTab === "all"}
+                  selected={selectedKeys.has(key)}
+                  saving={savingKey === key}
+                  onToggleSelect={onToggleSelect}
+                  onBookmark={onBookmarkPaper}
+                  onSearchSimilar={(q, sc) => onRunSearch(q, sc)}
+                />
+              );
+            })}
+          </div>
+          <div
+            ref={loadMoreSentinelRef}
+            className="flex items-center justify-center py-4 text-xs text-muted"
+          >
+            {loadingMore ? (
+              <span className="inline-flex items-center gap-1.5">
+                <RefreshCw size={12} className="animate-spin" aria-hidden="true" />
+                正在加载更多研究动态…
+              </span>
+            ) : loadMoreError ? (
+              <span className="inline-flex items-center gap-2">
+                <span>加载更多失败</span>
+                <button
+                  type="button"
+                  onClick={() => void handleLoadMore()}
+                  className="rounded-full border border-border-variant bg-surface px-2.5 py-0.5 font-medium text-primary transition-colors hover:border-primary"
+                >
+                  重试
+                </button>
+              </span>
+            ) : hasMore ? (
+              <button
+                type="button"
+                onClick={() => void handleLoadMore()}
+                className="rounded-full border border-border-variant bg-surface px-3 py-1 text-subtext transition-colors hover:border-primary hover:text-primary"
+              >
+                加载更多
+              </button>
+            ) : (
+              <span>已加载全部相关动态</span>
+            )}
+          </div>
+        </>
       ) : (
         <div className="rounded-xl border border-border-variant bg-surface px-4 py-6 text-center text-xs text-subtext">
           <p className="m-0">暂无匹配动态</p>

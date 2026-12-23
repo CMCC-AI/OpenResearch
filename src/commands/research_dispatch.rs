@@ -70,9 +70,9 @@ async fn ensure_installed(harness: &str) -> Result<()> {
 fn install_refusal(harness: &str, install: &crate::commands::up::HarnessInstall) -> Option<String> {
     (!install.installed).then(|| {
         format!(
-            "The OpenResearch server (the desktop app or `orx up`) cannot find {}, so no agent \
+            "The MobileSci server (the desktop app or `orx up`) cannot find {}, so no agent \
              was spawned. Spawn on this session's own harness by omitting `--harness {harness}`, \
-             or ask the user to install it and restart OpenResearch.",
+             or ask the user to install it and restart MobileSci.",
             install.name
         )
     })

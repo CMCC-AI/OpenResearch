@@ -34,10 +34,10 @@ pub async fn run(args: DeleteArgs) -> Result<()> {
     let _lifecycle_guard = lifecycle_lock.try_write().map_err(|error| {
         if error.kind() == io::ErrorKind::WouldBlock {
             anyhow!(
-                "Another OpenResearch process is running. Quit the OpenResearch app, close `orx up` and `orx serve`, and end any active runs before trying again."
+                "Another MobileSci process is running. Quit the MobileSci app, close `orx up` and `orx serve`, and end any active runs before trying again."
             )
         } else {
-            anyhow!("Could not lock OpenResearch for deletion: {error}")
+            anyhow!("Could not lock MobileSci for deletion: {error}")
         }
     })?;
     let targets = DeleteTargets::resolve(args.command)?;
@@ -75,7 +75,7 @@ fn agent_session_present() -> bool {
 fn require_direct_human_session(terminal: bool, agent_session: bool) -> Result<()> {
     if agent_session {
         return Err(anyhow!(
-            "`orx delete` cannot run from an OpenResearch agent session. Run it directly in your terminal."
+            "`orx delete` cannot run from a MobileSci agent session. Run it directly in your terminal."
         ));
     }
     if !terminal {
@@ -126,7 +126,7 @@ impl DeleteTargets {
                 crate::updates::detect_channel(executable)
             {
                 return Err(anyhow!(
-                    "This `orx` is the OpenResearch app's binary ({}).\n\
+                    "This `orx` is the MobileSci app's binary ({}).\n\
                      Deleting it would break the app, so `orx delete` won't.\n\
                      To remove the app, drag {} to the Trash. `orx delete database` \
                      still works.",

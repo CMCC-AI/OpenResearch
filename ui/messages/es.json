@@ -1305,6 +1305,7 @@
   "sidebar_pin_project": "Fijar",
   "sidebar_unpin_project": "Desfijar",
   "sidebar_reveal_project": "Mostrar en Finder",
+  "sidebar_reveal_project_windows": "Mostrar en el Explorador de archivos",
   "sidebar_filter": "Filtrar",
   "sidebar_group_by": "Agrupar por",
   "sidebar_one_list": "En una lista",

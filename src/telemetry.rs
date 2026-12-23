@@ -41,16 +41,12 @@ pub(crate) fn build_channel() -> &'static str {
 }
 
 /// First-party API origin. Overridable with `ORX_TELEMETRY_HOST` so tests can point
-/// at a throwaway local listener instead of production.
-fn telemetry_host() -> String {
-    const DEFAULT: &str = "https://api.openresearch.sh";
-    let Ok(candidate) = std::env::var("ORX_TELEMETRY_HOST") else {
-        return DEFAULT.to_string();
-    };
+/// at a throwaway local listener. Returns `None` when unset or non-loopback so this
+/// fork never sends telemetry to `api.openresearch.sh`.
+fn telemetry_host() -> Option<String> {
+    let candidate = std::env::var("ORX_TELEMETRY_HOST").ok()?;
     let candidate = candidate.trim_end_matches('/');
-    let Ok(url) = reqwest::Url::parse(candidate) else {
-        return DEFAULT.to_string();
-    };
+    let url = reqwest::Url::parse(candidate).ok()?;
     let loopback = url.host_str().is_some_and(|host| {
         host.eq_ignore_ascii_case("localhost")
             || host
@@ -65,9 +61,9 @@ fn telemetry_host() -> String {
         && url.fragment().is_none()
         && url.path() == "/"
     {
-        candidate.to_string()
+        Some(candidate.to_string())
     } else {
-        DEFAULT.to_string()
+        None
     }
 }
 
@@ -746,7 +742,10 @@ enum DeliveryOutcome {
 }
 
 async fn post_payload(payload: &serde_json::Value) -> DeliveryOutcome {
-    let url = format!("{}{ANALYTICS_PATH}", telemetry_host());
+    let Some(host) = telemetry_host() else {
+        return DeliveryOutcome::Rejected;
+    };
+    let url = format!("{host}{ANALYTICS_PATH}");
     let Ok(response) = http()
         .post(&url)
         .timeout(Duration::from_secs(3))
@@ -2324,11 +2323,13 @@ mod tests {
             return;
         }
         std::env::set_var("ORX_TELEMETRY_HOST", "http://127.0.0.1:4000");
-        assert_eq!(telemetry_host(), "http://127.0.0.1:4000");
+        assert_eq!(telemetry_host().as_deref(), Some("http://127.0.0.1:4000"));
         std::env::set_var("ORX_TELEMETRY_HOST", "https://example.com");
-        assert_eq!(telemetry_host(), "https://api.openresearch.sh");
+        assert_eq!(telemetry_host(), None);
         std::env::set_var("ORX_TELEMETRY_HOST", "http://localhost:4000/path");
-        assert_eq!(telemetry_host(), "https://api.openresearch.sh");
+        assert_eq!(telemetry_host(), None);
+        std::env::remove_var("ORX_TELEMETRY_HOST");
+        assert_eq!(telemetry_host(), None);
     }
 
     #[test]

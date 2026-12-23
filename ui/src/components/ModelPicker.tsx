@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { floatingMenuPlacement } from "../floatingMenu";
+import { useFloatingMenuPosition } from "../useFloatingMenuPosition";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getHarnessesQuery, getHarnessSetupCommandsQuery, refreshHarness } from "../queries/settings";
 import { m } from "../paraglide/messages.js";
@@ -79,7 +79,7 @@ export function defaultSelection(harnesses: Harness[], preferred?: ModelSelectio
 
 /** Close-on-outside-click + open state shared by the composer dropdowns (and
  * the session-rail menus). */
-export function usePopover(triggerRef?: RefObject<HTMLButtonElement | null>) {
+export function usePopover(triggerRef?: RefObject<HTMLElement | null>) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -98,7 +98,8 @@ export function usePopover(triggerRef?: RefObject<HTMLButtonElement | null>) {
         e.preventDefault();
         e.stopPropagation();
         setOpen(false);
-        triggerRef?.current?.focus();
+        const target = triggerRef?.current;
+        (target instanceof HTMLButtonElement ? target : target?.querySelector("button") ?? target)?.focus();
       }
     };
     document.addEventListener("mousedown", onDown, true);
@@ -159,38 +160,16 @@ export function ModelPicker({
   const [addingLocalModel, setAddingLocalModel] = useState(false);
   const [setupOpen, setSetupOpen] = useState(false);
   const [rechecking, setRechecking] = useState(false);
-  const [menuPosition, setMenuPosition] = useState<ReturnType<typeof floatingMenuPlacement> | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const submenuHeaderRef = useRef<HTMLButtonElement>(null);
   const { open, setOpen, ref: rootRef } = usePopover(triggerRef);
   const [filter, setFilter] = useState("");
   const [selectedProviderGroupId, setSelectedProviderGroupId] = useState<string | null>(null);
   const [page, setPage] = useState<"root" | "models" | "reasoning" | "speed" | "permissions" | "autonomy">("root");
-
-  useLayoutEffect(() => {
-    if (!open) { setMenuPosition(null); return; }
-    const update = () => {
-      const trigger = triggerRef.current;
-      if (!trigger) return;
-      const anchor = trigger.getBoundingClientRect();
-      const headerBottom = [...document.querySelectorAll(".product-header, .workspace-global-header")].reduce((bottom, element) => {
-        const rect = element.getBoundingClientRect();
-        return rect.top >= 0 && rect.top < anchor.top ? Math.max(bottom, rect.bottom + 8) : bottom;
-      }, 8);
-      setMenuPosition(
-        floatingMenuPlacement(
-          anchor,
-          { width: window.innerWidth, height: window.innerHeight },
-          headerBottom,
-          page === "models" ? 468 : 288,
-        ),
-      );
-    };
-    update();
-    window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
-    return () => { window.removeEventListener("resize", update); window.removeEventListener("scroll", update, true); };
-  }, [open, page]);
+  const menuPosition = useFloatingMenuPosition(open, triggerRef, {
+    preferredWidth: page === "models" ? 468 : 288,
+    align: "end",
+  });
 
   const close = () => {
     setOpen(false);
@@ -341,7 +320,7 @@ export function ModelPicker({
   ) => (
     <button
       type="button"
-      className="model-root-row flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-start text-sm text-text hover:bg-surface"
+      className="model-root-row flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start text-sm text-text hover:bg-surface"
       aria-haspopup="menu"
       onClick={() => setPage(next)}
     >
@@ -433,9 +412,9 @@ export function ModelPicker({
         <ChevronDown size={14} className="shrink-0 text-muted" />
       </button>
       {open && createPortal(
-        <div ref={rootRef} style={menuPosition ?? { visibility: "hidden" }} className="model-menu fixed flex flex-col bg-background border border-border rounded-md shadow-dropdown z-1000 overflow-hidden [&_input]:rounded-none [&_input]:border-0 [&_input]:border-b [&_input]:border-b-border-variant [&_input]:bg-none [&_input]:bg-transparent [&_input]:py-2 [&_input]:px-2.5 [&_input]:text-sm [&_input]:outline-none align-right">
+        <div ref={rootRef} style={menuPosition ?? { visibility: "hidden" }} className="model-menu fixed flex flex-col bg-background border border-border rounded-xl shadow-dropdown z-1000 overflow-hidden [&_input]:rounded-none [&_input]:border-0 [&_input]:border-b [&_input]:border-b-border-variant [&_input]:bg-none [&_input]:bg-transparent [&_input]:py-2 [&_input]:px-2.5 [&_input]:text-sm [&_input]:outline-none align-right">
           {page === "root" && (
-            <div className="model-root-menu min-h-0 flex-1 overflow-y-auto overscroll-contain p-1 [scrollbar-width:thin] [scrollbar-color:var(--muted)_transparent] [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-muted/40 hover:[&::-webkit-scrollbar-thumb]:bg-muted/70 active:[&::-webkit-scrollbar-thumb]:bg-muted">
+            <div className="model-root-menu min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5 [scrollbar-width:thin] [scrollbar-color:var(--muted)_transparent] [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-muted/40 hover:[&::-webkit-scrollbar-thumb]:bg-muted/70 active:[&::-webkit-scrollbar-thumb]:bg-muted">
               {menuRow(m.model_picker_model(), label, "models")}
               {reasoningChoices.length > 0 && menuRow(reasoningAxisLabel, reasoningLabel, "reasoning")}
               {speedChoices.length > 0 && menuRow(m.model_picker_speed(), speedLabel, "speed")}

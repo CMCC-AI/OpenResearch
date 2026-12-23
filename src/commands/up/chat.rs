@@ -88,7 +88,7 @@ pub(super) fn new_chat_settings(
     let harnesses = catalog
         .get("harnesses")
         .and_then(Value::as_array)
-        .ok_or_else(|| anyhow!("OpenResearch could not load New Chat settings."))?;
+        .ok_or_else(|| anyhow!("MobileSci could not load New Chat settings."))?;
     let saved = preferences.preferred_agent;
     let opencode_bundled_missing = harnesses.iter().any(|h| {
         h.get("id").and_then(Value::as_str) == Some("opencode")
@@ -127,7 +127,9 @@ pub(super) fn new_chat_settings(
         if opencode_missing_with_gateway {
             return Err(anyhow!("已连接云端模型网关，但本地 AI 执行引擎尚未就绪，暂时无法启动对话。请点击界面中的「一键部署引擎」完成初始化后重试。"));
         }
-        return Err(anyhow!("Your New Chat agent is unavailable. Check its installation and sign-in in OpenResearch."));
+        return Err(anyhow!(
+            "Your New Chat agent is unavailable. Check its installation and sign-in in MobileSci."
+        ));
     }
     let string = |value: Option<&Value>| value.and_then(Value::as_str).map(str::to_string);
     let harness = string(selected.get("id"));

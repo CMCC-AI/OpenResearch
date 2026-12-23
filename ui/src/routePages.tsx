@@ -175,12 +175,10 @@ export function ProjectsPage() {
               preferredAgent={state?.preferredAgent ?? null}
               starting={starting || (Boolean(start.project) && !projects)}
               projects={projects ?? []}
-              projectsLoading={!projects}
               initialDialogOpen={Boolean(start.new)}
               initialProjectId={start.project}
               onResume={beginResearch}
               onStartQuickChat={beginQuickChat}
-              onOpen={openProject}
               onCreated={async (project, publicationError, draft) => {
                 if (publicationError) {
                   if (draft) getComposerStashStore(getWorkspaceGeneration()).set(`${project.id}:new`, draft);
@@ -190,7 +188,6 @@ export function ProjectsPage() {
                   await beginResearch(project, draft);
                 } else openProject(project.id);
               }}
-              onDeleted={(id) => setScopedQueryData(projectsOptions.queryKey, (current) => current?.filter((project) => project.id !== id))}
             />
           )}
       {runtime.kind === "ssh" && <WorkspaceConnection runtime={runtime} corner />}

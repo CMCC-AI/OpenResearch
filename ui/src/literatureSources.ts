@@ -1,7 +1,7 @@
 import type { LitSource } from "./orxCommand";
 
 export const literatureSources: { id: LitSource; name: string; description: string; url: string }[] = [
-  { id: "alphaxiv", name: "arXiv", description: "物理、数学、计算机等领域学术预印本库。", url: "https://www.alphaxiv.org/" },
+  { id: "alphaxiv", name: "arXiv", description: "物理、数学、计算机等领域学术预印本库。", url: "https://arxiv.org/" },
   { id: "openalex", name: "OpenAlex", description: "开放跨学科学术实体库，涵盖论文、作者、机构与引文。", url: "https://openalex.org/" },
   { id: "biorxiv", name: "bioRxiv", description: "冷泉港实验室主办的生物学预印本平台。", url: "https://www.biorxiv.org/" },
   { id: "pubmed", name: "PubMed", description: "美国国家医学图书馆（NCBI）生物医学文献检索库。", url: "https://pubmed.ncbi.nlm.nih.gov/" },

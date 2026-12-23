@@ -6,7 +6,7 @@ description: "Create independent project chats with `orx agent spawn` using the 
 # Create an independent chat
 
 `orx agent spawn` creates an ordinary chat and submits its opening message,
-just like New Chat in OpenResearch. It uses the user's saved agent, model,
+just like New Chat in MobileSci. It uses the user's saved agent, model,
 reasoning, speed, permissions, and autonomy settings. It does not inherit this
 conversation or this chat's settings.
 
@@ -16,7 +16,7 @@ orx agent spawn --title "<chat title>" --stdin
 orx agent spawn "<message>" --project <project-id>
 ```
 
-The project defaults to this OpenResearch chat's project; pass `--project` when
+The project defaults to this MobileSci chat's project; pass `--project` when
 that context is unavailable. The command requires the running local server.
 `--harness`, `--model`, and `--no-wake` are no longer supported.
 

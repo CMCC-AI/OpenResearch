@@ -78,7 +78,7 @@ enum Command {
     /// List projects registered in the local orx store.
     Projects(ProjectsArgs),
 
-    /// List organizations available for OpenResearch compute.
+    /// List organizations available for MobileSci compute.
     Orgs(OrgsArgs),
 
     /// Operate on one local project.
@@ -129,16 +129,16 @@ enum Command {
     /// Print CLI usage for agents, or fetch a skill doc.
     Skill(SkillArgs),
 
-    /// Add reusable skills to the local OpenResearch library.
+    /// Add reusable skills to the local MobileSci library.
     Skills(LibraryArgs),
 
     /// Propose or list MCP servers; registration needs user confirmation in chat.
     Mcp(McpArgs),
 
-    /// Add reusable LaTeX templates to the local OpenResearch library.
+    /// Add reusable LaTeX templates to the local MobileSci library.
     Templates(LibraryArgs),
 
-    /// Install the OpenResearch skill into local coding agents (Claude Code, Codex, OpenCode, Cursor, Antigravity).
+    /// Install the MobileSci skill into local coding agents (Claude Code, Codex, OpenCode, Cursor, Antigravity).
     #[command(name = "install-skills")]
     InstallSkills(InstallSkillsArgs),
 
@@ -176,7 +176,7 @@ enum Command {
     /// Turn anonymous usage analytics on or off, or show current status.
     Telemetry(TelemetryArgs),
 
-    /// Report a bug, feature request, or frustration with OpenResearch itself
+    /// Report a bug, feature request, or frustration with MobileSci itself
     /// to its maintainers. Filed by the agent; see the `orx-feedback` skill.
     Feedback(FeedbackArgs),
 
@@ -414,7 +414,7 @@ pub enum AgentCommand {
         /// Name the session in the sidebar. Defaults to an auto-generated title.
         #[arg(long)]
         title: Option<String>,
-        /// Project ID (defaults to the current OpenResearch chat's project).
+        /// Project ID (defaults to the current MobileSci chat's project).
         #[arg(long)]
         project: Option<String>,
     },
@@ -536,7 +536,7 @@ pub struct ExpRunArgs {
     /// cluster), `ssh` (a detached process on one of your own boxes), `slurm`
     /// (a batch job on your Slurm cluster, submitted via its login node),
     /// `ray` (a job on your Ray cluster, via the Ray Jobs API), `openresearch`
-    /// (an ephemeral OpenResearch GPU/CPU box billed to your org; needs
+    /// (an ephemeral cloud GPU/CPU box billed to your org; needs
     /// `orx login`), `tinker` (a local controller using remote Tinker model
     /// compute), or `local` (a detached process on this machine). k8s,
     /// ssh, slurm, ray, openresearch, tinker, and local are local
@@ -1047,7 +1047,7 @@ fn explain_removed_spawn_flags(mut error: clap::Error) -> clap::Error {
         && matches!(error.get(ContextKind::InvalidArg), Some(ContextValue::String(flag)) if ["--harness", "--model", "--no-wake"].contains(&flag.split('=').next().unwrap_or(flag)))
     {
         error.insert(ContextKind::Suggested, ContextValue::StyledStrs(vec![
-            "New chats use your saved New Chat settings and never wake the creator. Configure the agent and model in OpenResearch.".into()
+            "New chats use your saved New Chat settings and never wake the creator. Configure the agent and model in MobileSci.".into()
         ]));
     }
     error

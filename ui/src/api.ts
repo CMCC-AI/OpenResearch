@@ -449,10 +449,24 @@ export interface RadarFeedResponse {
   entries: RadarFeedEntry[];
   sourcesUsed: string[];
   lastError?: string | null;
+  nextOffset?: number;
+  hasMore?: boolean;
 }
 
-export const getPaperRadar = (tab = "all", signal?: AbortSignal) =>
-  get<RadarFeedResponse>(`/api/papers/radar?tab=${encodeURIComponent(tab)}`, signal);
+export const getPaperRadar = (
+  tab = "all",
+  signal?: AbortSignal,
+  options?: { offset?: number; limit?: number },
+) => {
+  const params = new URLSearchParams({ tab });
+  if (typeof options?.offset === "number" && options.offset > 0) {
+    params.set("offset", String(options.offset));
+  }
+  if (typeof options?.limit === "number" && options.limit > 0) {
+    params.set("limit", String(options.limit));
+  }
+  return get<RadarFeedResponse>(`/api/papers/radar?${params.toString()}`, signal);
+};
 
 export const refreshPaperRadar = (tab = "all", signal?: AbortSignal) =>
   post<RadarFeedResponse>(`/api/papers/radar/refresh?tab=${encodeURIComponent(tab)}`, {}, false, false, signal);

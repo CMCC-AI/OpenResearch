@@ -424,7 +424,7 @@ impl Store {
             scope["materialSources"] =
                 serde_json::to_value(sources.into_values().collect::<Vec<_>>())?;
         }
-        builder.bytes("README.txt", b"OpenResearch research package, archive format 1\nresearch.json: current plan, active claims and run provenance.\nmanifest.json: SHA-256 and byte size of each payload file.\nmaterials/: immutable originals cited by active claims, preserving paths.\nartifacts/: accepted outputs of the current plan.\nruns/: selected run logs and minimal lifecycle metadata.\nread-receipts/: recorded source and selection provenance, not proof of understanding.\nThe final approval binds this ZIP through the delivery scope outside the archive.\n")?;
+        builder.bytes("README.txt", b"MobileSci research package, archive format 1\nresearch.json: current plan, active claims and run provenance.\nmanifest.json: SHA-256 and byte size of each payload file.\nmaterials/: immutable originals cited by active claims, preserving paths.\nartifacts/: accepted outputs of the current plan.\nruns/: selected run logs and minimal lifecycle metadata.\nread-receipts/: recorded source and selection provenance, not proof of understanding.\nThe final approval binds this ZIP through the delivery scope outside the archive.\n")?;
         builder.bytes("research.json", &serde_json::to_vec(&scope)?)?;
         let manifest =
             serde_json::to_vec(&serde_json::json!({"formatVersion":1,"files":builder.entries}))?;

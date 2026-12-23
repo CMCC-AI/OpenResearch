@@ -5,7 +5,7 @@ description: "Run deterministic environmental-exposure metabolomics workflows vi
 
 # Environmental Exposure Metabolomics (`orx metabolomics`)
 
-You are operating inside OpenResearch's deterministic metabolomics engine. Always follow these scientific integrity and execution rules:
+You are operating inside MobileSci's deterministic metabolomics engine. Always follow these scientific integrity and execution rules:
 
 ## 1. Mandatory deterministic tool rule
 
@@ -24,7 +24,7 @@ You are operating inside OpenResearch's deterministic metabolomics engine. Alway
   - **NEVER** wrap `orx metabolomics run` in PowerShell `Start-Process` or shell `&` backgrounding.
   - Poll async jobs with `orx metabolomics job <job_id> --project <id>`, `orx metabolomics jobs --project <id>`, and `orx metabolomics status --project <id>`.
 - **Process safety (STRICT)**:
-  - **NEVER** run fuzzy process termination against `orx`, `orx.exe`, or `OpenResearch.exe` (e.g., **NEVER** `Stop-Process -Name orx*`, `Get-Process *orx* | Stop-Process`, `taskkill /IM orx.exe`, or `pkill -f orx`) — `orx.exe app` is the live desktop host process!
+  - **NEVER** run fuzzy process termination against `orx`, `orx.exe`, or `MobileSci.exe` (e.g., **NEVER** `Stop-Process -Name orx*`, `Get-Process *orx* | Stop-Process`, `taskkill /IM orx.exe`, or `pkill -f orx`) — `orx.exe app` is the live desktop host process!
   - Always cancel a job cleanly via `orx metabolomics cancel <job_id> --project <id>` (which calls `POST /api/metabolomics/projects/{id}/jobs/{job_id}/cancel` and terminates only that job's process group/Job Object).
 - **Windows PowerShell 5.1 JSON quoting**:
   - Never pass complex JSON through `Start-Process -ArgumentList` or unescaped quotes. Prefer `--args-file <file.json>`, `--args-base64 <b64>`, or piping JSON into `--args -`.

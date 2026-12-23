@@ -1305,6 +1305,7 @@
   "sidebar_pin_project": "سنجاق کردن",
   "sidebar_unpin_project": "برداشتن سنجاق",
   "sidebar_reveal_project": "نمایش در Finder",
+  "sidebar_reveal_project_windows": "نمایش در File Explorer",
   "sidebar_filter": "فیلتر",
   "sidebar_group_by": "گروه‌بندی بر اساس",
   "sidebar_one_list": "در یک فهرست",

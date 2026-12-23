@@ -231,7 +231,7 @@ function CasesGridSkeleton({ fullPage }: { fullPage: boolean }) {
     <div
       aria-label="正在读取案例…"
       role="status"
-      className={`research-case-grid grid ${fullPage ? "grid-cols-3 gap-6 max-lg:grid-cols-2 max-sm:grid-cols-1" : "grid-cols-3 gap-5 max-md:grid-cols-1"} motion-safe:animate-pulse`}
+      className={`research-case-grid grid ${fullPage ? "grid-cols-3 gap-6 max-lg:grid-cols-2 max-sm:grid-cols-1" : "grid-cols-3 gap-5 max-lg:grid-cols-2 max-sm:grid-cols-1"} motion-safe:animate-pulse`}
     >
       {[0, 1, 2].map((item) => (
         <div key={item} aria-hidden="true" className="flex flex-col overflow-hidden rounded-2xl border border-border-variant bg-background">
@@ -461,7 +461,7 @@ export function ResearchCases({ fullPage = false }: { fullPage?: boolean }) {
       )}
 
       {rows.length > 0 && (
-        <div className={`research-case-grid grid ${fullPage ? "grid-cols-3 gap-6 max-lg:grid-cols-2 max-sm:grid-cols-1" : "grid-cols-3 gap-5 max-md:grid-cols-1"}`}>
+        <div className={`research-case-grid grid ${fullPage ? "grid-cols-3 gap-6 max-lg:grid-cols-2 max-sm:grid-cols-1" : "grid-cols-3 gap-5 max-lg:grid-cols-2 max-sm:grid-cols-1"}`}>
           {rows.map((item, index) => {
             const loadingCard = openingId === item.id;
             const errorForCard = cardError?.id === item.id ? cardError.message : null;

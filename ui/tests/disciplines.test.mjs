@@ -120,10 +120,11 @@ test("DisciplinesPage renders all 4 universities, 6 platforms, workflow shelf, a
   for (const workflow of dataModule.WORKFLOW_SHELF_ITEMS) {
     assert.ok(html.includes(workflow.title), `missing workflow ${workflow.title}`);
   }
-  for (const app of dataModule.DISCIPLINE_APPS) {
-    assert.ok(html.includes(app.title), `missing discipline app ${app.title}`);
-    assert.ok(html.includes(app.appRoute), `missing route ${app.appRoute}`);
-  }
+  assert.ok(!html.includes("垂直行业 AI 工作台"));
+  assert.equal(dataModule.DISCIPLINE_PLATFORMS[0].universityId, "seu");
+  assert.equal(dataModule.UNIVERSITY_PARTNERS[0].universityId, "seu");
+  assert.ok(html.includes("环境暴露代谢组学 AI 工作台"));
+  assert.ok(html.includes("/apps/metabolomics"));
 });
 
 test("WORKFLOW_SHELF_ITEMS covers categories, universities, valid DAGs, and filters cleanly", () => {

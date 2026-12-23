@@ -1305,6 +1305,7 @@
   "sidebar_pin_project": "고정",
   "sidebar_unpin_project": "고정 해제",
   "sidebar_reveal_project": "Finder에서 표시",
+  "sidebar_reveal_project_windows": "파일 탐색기에서 표시",
   "sidebar_filter": "필터",
   "sidebar_group_by": "그룹화 기준",
   "sidebar_one_list": "단일 목록",

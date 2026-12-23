@@ -2,16 +2,13 @@ import { useQuery } from "@tanstack/react-query";
 
 import { listProjectActivityQuery } from "../queries/projects";
 import { m } from "../paraglide/messages.js";
-import { ArrowRight, ChevronDown, ChevronRight, ChevronUp, Folder, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
   isQuickChatProject,
-  timeAgo,
   type Project,
   type AgentSelection,
 } from "../api";
 
-import { DeleteProjectDialog } from "./DeleteProjectDialog";
 import { NewProjectForm } from "./NewProjectForm";
 import { Button, showAlert } from "./ui";
 import { getComposerStashStore, type ComposerStash } from "../composerStash";
@@ -109,19 +106,10 @@ export function NewProjectDialog({
   );
 }
 
-function LiveDot() {
-  return (
-    <span className="activity-pulse h-2 w-2 shrink-0 rounded-full bg-accent-teal animate-[or-pulse_1.2s_ease-in-out_infinite]" />
-  );
-}
-
 export function ProjectsHome({
   projects,
   starting = false,
-  projectsLoading = false,
-  onOpen,
   onCreated,
-  onDeleted,
   preferredAgent,
   initialDialogOpen = false,
   initialProjectId,
@@ -130,10 +118,7 @@ export function ProjectsHome({
 }: {
   projects: Project[];
   starting?: boolean;
-  projectsLoading?: boolean;
-  onOpen: (id: string) => void;
   onCreated: (project: Project, githubPublicationError: string | null, draft?: ComposerStash) => void;
-  onDeleted: (id: string) => void;
   preferredAgent: AgentSelection | null;
   initialDialogOpen?: boolean;
   initialProjectId?: string;
@@ -152,15 +137,7 @@ export function ProjectsHome({
   const [attachments, setAttachments] = useState<ComposerStash["attachments"]>(() => homeStashes.get(stashKey)?.attachments ?? []);
   useEffect(() => { homeStashes.set(stashKey, { draft, attachments, annotations: [], workMode, workflowDraftId }); }, [homeStashes, stashKey, draft, attachments, workMode, workflowDraftId]);
   useEffect(() => { if (initialDialogOpen) setModalOpen(true); }, [initialDialogOpen]);
-  const [projectPendingDelete, setProjectPendingDelete] = useState<Project | null>(null);
-  const [showAllProjects, setShowAllProjects] = useState(false);
   const activity = useQuery(listProjectActivityQuery());
-  const activityByProject = Object.fromEntries((activity.data ?? []).map((summary) => [summary.projectId, summary]));
-  const sortedProjects = [...visibleProjects].sort(
-    (a, b) => (activityByProject[b.id]?.lastMessageAt ?? b.updatedAt) - (activityByProject[a.id]?.lastMessageAt ?? a.updatedAt),
-  );
-  const CONTINUE_RESEARCH_LIMIT = 5;
-  const displayedProjects = showAllProjects ? sortedProjects : sortedProjects.slice(0, CONTINUE_RESEARCH_LIMIT);
 
   return (
     <div className="home research-home flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable_both-edges] bg-canvas">
@@ -168,41 +145,7 @@ export function ProjectsHome({
         <LocalEngineBanner className="mb-4 rounded-xl border" />
         {existingProject && <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-background p-3 text-sm"><span>继续研究：{existingProject.name}</span><Button size="small" onClick={() => void navigate({ to: "/projects", search: {} })}>切换为快速对话</Button></div>}
         <ResearchStartPanel starting={starting} preferredAgent={preferredAgent} projects={visibleProjects} activity={activity.data ?? []} project={existingProject} onSelectProject={(id) => void navigate({ to: "/projects", search: id ? { project: id } : {} })} onNewProject={() => setModalOpen(true)} workMode={workMode} onWorkModeChange={setWorkMode} workflowDraftId={workflowDraftId} onWorkflowDraftChange={setWorkflowDraftId} draft={draft} onDraftChange={setDraft} attachments={attachments} onAttachmentsChange={setAttachments} onStart={() => existingProject ? onResume(existingProject, { draft, attachments, annotations: [], workMode, workflowDraftId }) : onStartQuickChat({ draft, attachments, annotations: [], workMode, workflowDraftId })} onError={(message) => showAlert(message, "error")} />
-        <div className="research-home-sections grid grid-cols-[minmax(0,1.05fr)_minmax(0,1.8fr)] gap-8 [@media((max-width:_1200px))]:grid-cols-1">
-          <section aria-labelledby="continue-research-title" className="min-w-0">
-            <h2 id="continue-research-title" className="product-page-section-title mt-0 mb-5 flex items-center gap-2">继续研究<ChevronRight size={20} className="text-muted" /></h2>
-            <div className="research-recent-list flex flex-col gap-1">
-              {projectsLoading ? <div aria-hidden="true" className="flex flex-col gap-2">{[0, 1, 2].map((index) => <div key={index} className="h-16 rounded-xl bg-background animate-pulse" />)}</div> : sortedProjects.length === 0 ? <p className="p-4 text-base text-muted">尚无研究项目，从上方创建第一个项目。</p> : displayedProjects.map((p) => <div key={p.id} className="research-recent-item group flex items-center gap-2 rounded-xl border border-transparent p-2.5">
-                <span className="research-project-icon grid size-10 shrink-0 place-items-center rounded-lg"><Folder size={20} className="text-primary" /></span>
-                <button onClick={() => onOpen(p.id)} className="flex min-w-0 flex-1 flex-col gap-1 text-start"><span className="w-full truncate text-base font-normal">{p.name}</span><span className="text-sm text-muted">更新于 {timeAgo(activityByProject[p.id]?.lastMessageAt ?? p.updatedAt)} · {activityByProject[p.id]?.totalAgents ?? 0} 个研究会话</span></button>
-                {activityByProject[p.id]?.activeAgents > 0 && <LiveDot />}
-                <button onClick={() => onOpen(p.id)} aria-label={`继续研究 ${p.name}`} className="research-recent-action shrink-0 text-primary"><ArrowRight size={16} /></button>
-                <button onClick={() => { setProjectPendingDelete(p); }} aria-label={`删除项目 ${p.name}`} className="research-recent-action shrink-0 text-muted hover:text-accent-red"><Trash2 size={14} /></button>
-              </div>)}
-              {!projectsLoading && sortedProjects.length > CONTINUE_RESEARCH_LIMIT && (
-                <button
-                  type="button"
-                  onClick={() => setShowAllProjects((prev) => !prev)}
-                  aria-expanded={showAllProjects}
-                  className="mt-1 inline-flex items-center gap-1 self-start rounded-lg px-2.5 py-1.5 text-xs text-muted transition-colors hover:bg-surface hover:text-subtext"
-                >
-                  {showAllProjects ? (
-                    <>
-                      <span>收起</span>
-                      <ChevronUp size={13} aria-hidden="true" />
-                    </>
-                  ) : (
-                    <>
-                      <span>展开更多（{sortedProjects.length - CONTINUE_RESEARCH_LIMIT}）</span>
-                      <ChevronDown size={13} aria-hidden="true" />
-                    </>
-                  )}
-                </button>
-              )}
-            </div>
-          </section>
-          <ResearchCases />
-        </div>
+        <ResearchCases />
       </div>
 
       {modalOpen && (
@@ -215,13 +158,6 @@ export function ProjectsHome({
             homeStashes.delete(stashKey);
             onCreated(project, githubPublicationError, { draft, attachments, annotations: [], workMode, workflowDraftId });
           }}
-        />
-      )}
-      {projectPendingDelete && (
-        <DeleteProjectDialog
-          project={projectPendingDelete}
-          onClose={() => setProjectPendingDelete(null)}
-          onRemoved={() => { setProjectPendingDelete(null); onDeleted(projectPendingDelete.id); }}
         />
       )}
     </div>

@@ -50,8 +50,14 @@ fn parse_positive_concurrency(raw: Option<&str>, fallback: usize) -> usize {
         .unwrap_or(fallback)
 }
 
-fn compute_msdial_max_concurrency(env_override: Option<&str>, total_ram_bytes: Option<u64>) -> usize {
-    if let Some(n) = env_override.and_then(|s| s.trim().parse::<usize>().ok()).filter(|&n| n >= 1) {
+fn compute_msdial_max_concurrency(
+    env_override: Option<&str>,
+    total_ram_bytes: Option<u64>,
+) -> usize {
+    if let Some(n) = env_override
+        .and_then(|s| s.trim().parse::<usize>().ok())
+        .filter(|&n| n >= 1)
+    {
         return n;
     }
     let Some(total) = total_ram_bytes else {
@@ -102,14 +108,18 @@ fn env_concurrency_override(primary: &str, legacy: &str) -> Option<String> {
 }
 
 fn msdial_max_concurrency() -> usize {
-    let override_val =
-        env_concurrency_override("MOBILESCI_MSDIAL_MAX_CONCURRENCY", "ORX_MSDIAL_MAX_CONCURRENCY");
+    let override_val = env_concurrency_override(
+        "MOBILESCI_MSDIAL_MAX_CONCURRENCY",
+        "ORX_MSDIAL_MAX_CONCURRENCY",
+    );
     compute_msdial_max_concurrency(override_val.as_deref(), total_physical_memory_bytes())
 }
 
 fn convert_max_concurrency() -> usize {
-    let override_val =
-        env_concurrency_override("MOBILESCI_CONVERT_MAX_CONCURRENCY", "ORX_CONVERT_MAX_CONCURRENCY");
+    let override_val = env_concurrency_override(
+        "MOBILESCI_CONVERT_MAX_CONCURRENCY",
+        "ORX_CONVERT_MAX_CONCURRENCY",
+    );
     parse_positive_concurrency(override_val.as_deref(), DEFAULT_CONVERT_MAX_CONCURRENCY)
 }
 
@@ -267,7 +277,9 @@ impl MetabolomicsJobManager {
             .semaphore_for(lane)
             .is_some_and(|sem| sem.available_permits() == 0);
         let queued_message = match lane {
-            ResourceLane::MsdialRam => "排队中：等待前一 MS-DIAL 任务完成后自动启动（避免内存耗尽）",
+            ResourceLane::MsdialRam => {
+                "排队中：等待前一 MS-DIAL 任务完成后自动启动（避免内存耗尽）"
+            }
             ResourceLane::ConvertIo => "排队中：等待前一转码任务完成后自动启动（避免磁盘争抢）",
             ResourceLane::Lightweight => "排队中",
         };
@@ -934,10 +946,19 @@ Reading data...\n";
 
     #[test]
     fn resource_lanes_and_ram_aware_concurrency() {
-        assert_eq!(lane_for_tool("run_msdial_annotation"), ResourceLane::MsdialRam);
+        assert_eq!(
+            lane_for_tool("run_msdial_annotation"),
+            ResourceLane::MsdialRam
+        );
         assert_eq!(lane_for_tool("convert_raw_data"), ResourceLane::ConvertIo);
-        assert_eq!(lane_for_tool("prepare_sample_metadata"), ResourceLane::Lightweight);
-        assert_eq!(lane_for_tool("run_metabolomics_qc"), ResourceLane::Lightweight);
+        assert_eq!(
+            lane_for_tool("prepare_sample_metadata"),
+            ResourceLane::Lightweight
+        );
+        assert_eq!(
+            lane_for_tool("run_metabolomics_qc"),
+            ResourceLane::Lightweight
+        );
 
         assert_eq!(compute_msdial_max_concurrency(None, None), 1);
         assert_eq!(compute_msdial_max_concurrency(None, Some(16 * GIB)), 1);
@@ -948,7 +969,10 @@ Reading data...\n";
         assert_eq!(compute_msdial_max_concurrency(None, Some(80 * GIB)), 3);
         assert_eq!(compute_msdial_max_concurrency(None, Some(256 * GIB)), 4);
         assert_eq!(compute_msdial_max_concurrency(Some("0"), Some(64 * GIB)), 2);
-        assert_eq!(compute_msdial_max_concurrency(Some("invalid"), Some(32 * GIB)), 1);
+        assert_eq!(
+            compute_msdial_max_concurrency(Some("invalid"), Some(32 * GIB)),
+            1
+        );
         assert_eq!(compute_msdial_max_concurrency(Some("3"), Some(32 * GIB)), 3);
 
         assert_eq!(parse_positive_concurrency(None, 1), 1);
@@ -998,13 +1022,22 @@ Reading data...\n";
             updated_at: created_at,
             finished_at: None,
         };
-        store.insert_local_job(&make_job("j_run", "running", now - 300)).unwrap();
-        store.insert_local_job(&make_job("j_q2", "queued", now - 100)).unwrap();
-        store.insert_local_job(&make_job("j_q1", "queued", now - 200)).unwrap();
+        store
+            .insert_local_job(&make_job("j_run", "running", now - 300))
+            .unwrap();
+        store
+            .insert_local_job(&make_job("j_q2", "queued", now - 100))
+            .unwrap();
+        store
+            .insert_local_job(&make_job("j_q1", "queued", now - 200))
+            .unwrap();
 
         let interrupted = store.mark_orphaned_local_jobs_interrupted().unwrap();
         assert_eq!(interrupted, 1);
-        assert_eq!(store.get_local_job("j_run").unwrap().unwrap().status, "interrupted");
+        assert_eq!(
+            store.get_local_job("j_run").unwrap().unwrap().status,
+            "interrupted"
+        );
 
         let queued = store.list_queued_local_jobs().unwrap();
         let ids: Vec<_> = queued.iter().map(|j| j.id.as_str()).collect();

@@ -85,14 +85,25 @@ pub async fn run(args: crate::VersionArgs) -> Result<()> {
 
     println!("orx {}", current);
     match latest.filter(|_| update_available) {
-        Some(latest) => println!(
-            "A new release is available: {} → {}. Run `{} update` to upgrade. Release notes: {}/releases/tag/{}",
-            current,
-            latest.version,
-            crate::invocation::orx(),
-            updates::REPO_URL,
-            latest.tag,
-        ),
+        Some(latest) => {
+            if updates::REPO_URL.is_empty() {
+                println!(
+                    "A new release is available: {} → {}. Run `{} update` to upgrade.",
+                    current,
+                    latest.version,
+                    crate::invocation::orx(),
+                );
+            } else {
+                println!(
+                    "A new release is available: {} → {}. Run `{} update` to upgrade. Release notes: {}/releases/tag/{}",
+                    current,
+                    latest.version,
+                    crate::invocation::orx(),
+                    updates::REPO_URL,
+                    latest.tag,
+                );
+            }
+        }
         None => println!("orx is up to date."),
     }
     Ok(())

@@ -437,8 +437,10 @@ export function DiscoverBriefPanel({
   const [briefLoading, setBriefLoading] = useState(false);
   const [briefError, setBriefError] = useState<string | null>(null);
   const [anchorsOpen, setAnchorsOpen] = useState(false);
+  const clusterPopover = usePopover();
   const controllerRef = useRef<AbortController | null>(null);
   const prevQueryRef = useRef(query);
+  const activeCluster = summary?.clusters.find((c) => c.id === activeClusterId) ?? null;
 
   const effectiveBrief = briefState ?? internalBrief;
   const briefText = effectiveBrief.briefText;
@@ -559,6 +561,78 @@ export function DiscoverBriefPanel({
             </span>
           ) : null}
           <span>开放全文 {summary.openAccessCount} · 开源 {summary.openSourceCount}</span>
+          {summary.clusters.length > 0 && (
+            <div ref={clusterPopover.ref} className="relative inline-flex">
+              <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={clusterPopover.open}
+                onClick={() => clusterPopover.setOpen((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
+                  activeCluster
+                    ? "border-primary bg-primary-subtle font-medium text-primary"
+                    : "border-border-variant bg-surface text-subtext hover:border-primary hover:text-text"
+                }`}
+              >
+                <span className="max-w-44 truncate">
+                  {activeCluster
+                    ? `方向：${activeCluster.label} (${activeCluster.count})`
+                    : `研究方向 (${summary.clusters.length})`}
+                </span>
+                <ChevronDown
+                  size={12}
+                  className={clusterPopover.open ? "rotate-180 transition-transform" : "transition-transform"}
+                />
+              </button>
+              {clusterPopover.open && (
+                <div
+                  role="menu"
+                  aria-label="按研究方向筛选"
+                  className="absolute top-full left-0 z-30 mt-1.5 max-h-72 w-72 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-border bg-background p-1.5 text-xs shadow-dropdown"
+                >
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={activeClusterId === null}
+                    onClick={() => {
+                      onSelectCluster(null);
+                      clusterPopover.setOpen(false);
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-start text-text hover:bg-surface"
+                  >
+                    <span className="truncate font-medium">全部方向</span>
+                    <span className="flex shrink-0 items-center gap-1.5 tabular-nums text-muted">
+                      <span>{summary.totalPapers}</span>
+                      {activeClusterId === null && <Check size={13} className="text-primary" />}
+                    </span>
+                  </button>
+                  <div className="my-1 border-t border-border-variant" />
+                  {summary.clusters.map((cluster) => {
+                    const selected = activeClusterId === cluster.id;
+                    return (
+                      <button
+                        key={cluster.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={selected}
+                        onClick={() => {
+                          onSelectCluster(selected ? null : cluster.id);
+                          clusterPopover.setOpen(false);
+                        }}
+                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-start text-text hover:bg-surface"
+                      >
+                        <span className="min-w-0 truncate">{cluster.label}</span>
+                        <span className="flex shrink-0 items-center gap-1.5 tabular-nums text-muted">
+                          <span>{cluster.count}</span>
+                          {selected && <Check size={13} className="text-primary" />}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
           {(anchorItems.length > 0 || starterReadings.length > 0) && (
             <button
               type="button"
@@ -616,38 +690,6 @@ export function DiscoverBriefPanel({
           </button>
         </div>
       </div>
-
-      {summary.clusters.length > 0 && (
-        <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => onSelectCluster(null)}
-            className={`rounded-full border px-2.5 py-0.5 text-xs ${
-              activeClusterId === null
-                ? "border-primary bg-primary-subtle font-medium text-primary"
-                : "border-border-variant bg-surface text-subtext"
-            }`}
-          >
-            全部方向 ({summary.totalPapers})
-          </button>
-          {summary.clusters.map((cluster) => (
-            <button
-              key={cluster.id}
-              type="button"
-              onClick={() =>
-                onSelectCluster(activeClusterId === cluster.id ? null : cluster.id)
-              }
-              className={`rounded-full border px-2.5 py-0.5 text-xs ${
-                activeClusterId === cluster.id
-                  ? "border-primary bg-primary-subtle font-medium text-primary"
-                  : "border-border-variant bg-surface text-subtext"
-              }`}
-            >
-              {cluster.label} ({cluster.count})
-            </button>
-          ))}
-        </div>
-      )}
 
       {briefError && (
         <p className="mt-3 mb-0 rounded-lg bg-accent-red-subtle px-3 py-2 text-xs text-accent-red">

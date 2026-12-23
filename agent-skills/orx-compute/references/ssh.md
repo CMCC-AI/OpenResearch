@@ -10,13 +10,13 @@ keepalives every 30 seconds. Use `--persist <seconds>` to set a new master's idl
 lifetime (`0` keeps it indefinitely); an existing master retains its settings.
 Reconnect to recover an expired login.
 On Unix with OpenSSH 8.4 or newer, successful connections automatically install
-`Include openresearch_config` in `~/.ssh/config`. Agents and ordinary `ssh`,
+the managed SSH config include in `~/.ssh/config`. Agents and ordinary `ssh`,
 `scp`, and `rsync` commands reuse a live connection for the same user, host,
 and port of a connected alias. Configured `ProxyJump` and `ProxyCommand` routes
 remain separate. Existing user `ControlPath` settings, including `Match final`,
 take precedence; the managed Include appears after your settings.
 Symlinked configs require adding the reported Include manually.
-OpenResearch-launched agents select their instance's connection directory;
+MobileSci-launched agents select their instance's connection directory;
 external terminals use the default configuration unless they export
 `ORX_SSH_CONTROL_DIR` to the instance's directory. After upgrading from older
 socket naming, reconnect once; existing masters are not terminated.

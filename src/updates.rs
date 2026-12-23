@@ -34,8 +34,8 @@ pub mod macos_app;
 #[cfg(windows)]
 pub(crate) mod windows;
 
-/// GitHub repo the released binaries come from.
-pub const REPO_URL: &str = "https://github.com/alphaXiv/OpenResearch";
+/// Release repository URL (empty while no independent MobileSci release feed is configured).
+pub const REPO_URL: &str = "";
 
 /// This fork has no independently signed and published product release feed yet.
 /// Keep upstream discovery and self-install disabled until our own manifest,
@@ -50,10 +50,13 @@ pub const APP_NAME: &str = "openresearch-cli";
 const CHECK_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Sent on requests to GitHub — some CDNs reject the default (empty) UA.
-const UA: &str = concat!("openresearch-cli/", env!("CARGO_PKG_VERSION"));
+const UA: &str = concat!("mobilesci-cli/", env!("CARGO_PKG_VERSION"));
 
 /// Where this platform's desktop app downloads from.
 pub fn desktop_app_download_url() -> String {
+    if REPO_URL.is_empty() {
+        return String::new();
+    }
     let asset = match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", _) => "MobileSci.dmg",
         ("windows", _) => "MobileSci-Setup.exe",
@@ -117,6 +120,11 @@ fn parse_manifest(body: &str) -> Result<LatestRelease> {
 
 /// Fetches the latest released version from GitHub (rate-limit-free permalink).
 pub async fn fetch_latest(timeout: Duration) -> Result<LatestRelease> {
+    if REPO_URL.is_empty() {
+        return Err(anyhow!(
+            "MobileSci release repository is not configured; automatic update checks are disabled."
+        ));
+    }
     let url = format!("{}/releases/latest/download/dist-manifest.json", REPO_URL);
     let res = http()
         .get(&url)
@@ -528,13 +536,7 @@ pub fn auto_update_eligible() -> bool {
 }
 
 /// The one-liner that reinstalls orx through the release installer.
-const INSTALL_HINT: &str = if cfg!(windows) {
-    "powershell -ExecutionPolicy Bypass -c \"irm \
-https://github.com/alphaXiv/OpenResearch/releases/latest/download/openresearch-cli-installer.ps1 | iex\""
-} else {
-    "curl --proto '=https' --tlsv1.2 -LsSf \
-https://github.com/alphaXiv/OpenResearch/releases/latest/download/openresearch-cli-installer.sh | sh"
-};
+const INSTALL_HINT: &str = "Automatic CLI update installation is disabled in this MobileSci build.";
 
 /// Confirm a directory can be written before an update commits to it — root-owned
 /// installs and read-only filesystems fail here rather than after a download.

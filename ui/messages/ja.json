@@ -1305,6 +1305,7 @@
   "sidebar_pin_project": "ピン留め",
   "sidebar_unpin_project": "ピン留めを解除",
   "sidebar_reveal_project": "Finder で表示",
+  "sidebar_reveal_project_windows": "エクスプローラーで表示",
   "sidebar_filter": "フィルター",
   "sidebar_group_by": "グループ分け",
   "sidebar_one_list": "1 つの一覧",

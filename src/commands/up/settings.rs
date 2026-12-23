@@ -46,7 +46,7 @@ pub(super) async fn set_env_var(Json(req): Json<SetEnvVarReq>) -> ApiResult {
     }
     if crate::local::shell_env::IMPORTED.contains(&key.as_str()) {
         return Err(bad_request(format!(
-            "{key} is reserved by OpenResearch. To change it, set {key} in your shell and restart OpenResearch."
+            "{key} is reserved by MobileSci. To change it, set {key} in your shell and restart MobileSci."
         )));
     }
     if value.is_empty() {
