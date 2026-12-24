@@ -66,7 +66,7 @@ import {
 } from "../api";
 import { DiscoverBriefPanel } from "../components/DiscoverBriefPanel";
 import { DiscoverEmptyRadar } from "../components/DiscoverEmptyRadar";
-import { LitSourceLogo, LIT_SOURCE_NAME, paperUrl } from "../components/LitSourceLogo";
+import { LitSourceLogo, LIT_SOURCE_NAME, litSourceLabel, paperUrl } from "../components/LitSourceLogo";
 import { MathText } from "../components/MathText";
 import { PaperCompareModal } from "../components/PaperCompareModal";
 import { PaperGraphView } from "../components/PaperGraphView";
@@ -496,7 +496,7 @@ function PaperCard({
           </span>
           <span className="inline-flex items-center gap-2 text-xs font-medium text-subtext">
             <LitSourceLogo source={paper.source} decorative />
-            {LIT_SOURCE_NAME[paper.source]}
+            {litSourceLabel(paper.source, paper.id)}
           </span>
           {paper.alsoIn?.map((extraSource) => (
             <span key={extraSource} className="inline-flex items-center gap-1 rounded-full border border-border-variant bg-surface px-2 py-0.5 text-xs text-subtext">

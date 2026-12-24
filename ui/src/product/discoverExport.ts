@@ -131,9 +131,11 @@ function isSafeHttpUrl(raw?: string | null): raw is string {
   }
 }
 
+import { alphaxivPaperUrl } from "../components/LitSourceLogo";
+
 export function paperLinkUrl(source: LiteratureSource, id: string): string {
   if (id.startsWith("http://") || id.startsWith("https://")) return id;
-  if (source === "alphaxiv") return `https://arxiv.org/abs/${id}`;
+  if (source === "alphaxiv") return alphaxivPaperUrl(id);
   if (source === "pubmed") return `https://pubmed.ncbi.nlm.nih.gov/${id}/`;
   if (source === "huggingface") return `https://huggingface.co/papers/${id}`;
   if (source === "semanticscholar") return `https://www.semanticscholar.org/paper/${id}`;

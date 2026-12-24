@@ -32,7 +32,7 @@ import {
   saveRadarSnapshot,
 } from "../product/radarStore";
 import radarPaperIcon from "../assets/radar-paper.svg";
-import { LIT_SOURCE_NAME, LitSourceLogo, paperUrl } from "./LitSourceLogo";
+import { LitSourceLogo, litSourceLabel, paperUrl } from "./LitSourceLogo";
 import { MathText } from "./MathText";
 
 function TimelinePaperRow({
@@ -108,7 +108,7 @@ function TimelinePaperRow({
         <div className="mt-2.5 flex flex-wrap items-center gap-4 text-xs text-muted">
           <span className="inline-flex items-center gap-1.5 text-subtext">
             <LitSourceLogo source={paper.source} size={12} decorative />
-            {LIT_SOURCE_NAME[paper.source]}
+            {litSourceLabel(paper.source, paper.id)}
           </span>
           {metricLabel && <span className="tabular-nums">{metricLabel}</span>}
           {paper.githubRepo && (

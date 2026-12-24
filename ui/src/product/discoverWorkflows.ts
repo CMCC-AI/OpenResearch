@@ -8,6 +8,7 @@ import type {
   LiteratureSource,
   SemanticClusterItem,
 } from "../api";
+import { alphaxivPaperUrl } from "../components/LitSourceLogo";
 import type { WorkflowDraftInput, WorkflowTask } from "../workflow/model";
 import type { DisciplineCategory } from "./disciplinesData";
 
@@ -27,7 +28,7 @@ const SOURCE_LABELS: Record<LiteratureSource, string> = {
 
 function paperDirectUrl(source: LiteratureSource, id: string): string {
   if (id.startsWith("http://") || id.startsWith("https://")) return id;
-  if (source === "alphaxiv") return `https://arxiv.org/abs/${id}`;
+  if (source === "alphaxiv") return alphaxivPaperUrl(id);
   if (source === "pubmed") return `https://pubmed.ncbi.nlm.nih.gov/${id}/`;
   if (source === "huggingface") return `https://huggingface.co/papers/${id}`;
   if (source === "semanticscholar") return `https://www.semanticscholar.org/paper/${id}`;

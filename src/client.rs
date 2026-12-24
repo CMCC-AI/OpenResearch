@@ -828,6 +828,39 @@ pub(crate) fn versionless_id(paper_id: &str) -> &str {
         .map_or(paper_id, |i| &paper_id[..i])
 }
 
+/// True only for canonical arXiv ids: new-style `YYMM.NNNN[N][vN]` or
+/// old-style `archive[.XX]/YYMMNNN[vN]`. Rejects alphaXiv native slugs (e.g.
+/// `2612.diffusion-transformer-kv-quantization`) and OSF-style federated
+/// prefixes (`psyarxiv:2u7h4`, `socarxiv:wbfqd`).
+pub(crate) fn is_standard_arxiv_id(paper_id: &str) -> bool {
+    let base = versionless_id(paper_id.trim());
+    if let Some((ym, seq)) = base.split_once('.') {
+        if ym.len() == 4
+            && ym.chars().all(|c| c.is_ascii_digit())
+            && (4..=5).contains(&seq.len())
+            && seq.chars().all(|c| c.is_ascii_digit())
+        {
+            return true;
+        }
+    }
+    if let Some((archive, seq)) = base.split_once('/') {
+        let valid_seq = seq.len() == 7 && seq.chars().all(|c| c.is_ascii_digit());
+        let valid_archive = match archive.split_once('.') {
+            Some((prefix, sub)) => {
+                !prefix.is_empty()
+                    && prefix.chars().all(|c| c.is_ascii_alphabetic() || c == '-')
+                    && sub.len() == 2
+                    && sub.chars().all(|c| c.is_ascii_alphabetic())
+            }
+            None => {
+                !archive.is_empty() && archive.chars().all(|c| c.is_ascii_alphabetic() || c == '-')
+            }
+        };
+        return valid_seq && valid_archive;
+    }
+    false
+}
+
 /// One hit from the fast (Google-backed) paper search — the endpoint built for
 /// title lookups, versus the BM25 discovery primitive.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1593,10 +1626,16 @@ pub async fn fetch_alphaxiv_paper_authors(arxiv_id: &str) -> Option<Vec<String>>
 
 impl From<PaperHit> for LitHit {
     fn from(h: PaperHit) -> Self {
-        let arxiv_id = (!h.paper_id.is_empty()).then(|| versionless_id(&h.paper_id).to_string());
+        let is_arxiv = !h.paper_id.is_empty() && is_standard_arxiv_id(&h.paper_id);
+        let arxiv_id = is_arxiv.then(|| versionless_id(&h.paper_id).to_string());
         let oa_url = arxiv_id
             .as_ref()
             .map(|id| format!("https://arxiv.org/pdf/{id}.pdf"));
+        let venue = if is_arxiv {
+            Some("arXiv".to_string())
+        } else {
+            Some("alphaXiv".to_string())
+        };
         LitHit {
             source: "alphaxiv".to_string(),
             id: h.paper_id,
@@ -1612,7 +1651,7 @@ impl From<PaperHit> for LitHit {
             github_repo: None,
             oa_url,
             authors: h.authors,
-            venue: Some("arXiv".to_string()),
+            venue,
             topics: Vec::new(),
             openalex_id: None,
             references: Vec::new(),
@@ -6613,6 +6652,39 @@ mod tests {
         assert_eq!(value.get("votes"), Some(&json!(7)));
         // Per-source-only fields are omitted when empty.
         assert!(value.get("citations").is_none());
+
+        // Non-arXiv ids returned by alphaXiv (custom slugs / federated preprints)
+        // must not populate arxiv_id, arxiv.org oa_url, or venue="arXiv".
+        for non_arxiv_id in [
+            "2612.diffusion-transformer-kv-quantization",
+            "psyarxiv:2u7h4",
+            "socarxiv:wbfqd",
+        ] {
+            let ph = PaperHit {
+                paper_id: non_arxiv_id.to_string(),
+                title: "Non-arXiv".to_string(),
+                abstract_: String::new(),
+                publication_date: None,
+                votes: 0,
+                snippets: Vec::new(),
+                authors: Vec::new(),
+            };
+            let hit = LitHit::from(ph);
+            assert_eq!(hit.id, non_arxiv_id);
+            assert_eq!(hit.arxiv_id, None);
+            assert_eq!(hit.oa_url, None);
+            assert_eq!(hit.venue.as_deref(), Some("alphaXiv"));
+        }
+
+        assert!(super::is_standard_arxiv_id("2401.12345"));
+        assert!(super::is_standard_arxiv_id("2611.40368v2"));
+        assert!(super::is_standard_arxiv_id("hep-th/9901001"));
+        assert!(super::is_standard_arxiv_id("math.GT/0309136v1"));
+        assert!(!super::is_standard_arxiv_id(
+            "2612.diffusion-transformer-kv-quantization"
+        ));
+        assert!(!super::is_standard_arxiv_id("psyarxiv:2u7h4"));
+        assert!(!super::is_standard_arxiv_id("socarxiv:wbfqd"));
 
         let openalex = LitHit {
             source: "openalex".to_string(),

@@ -587,6 +587,7 @@ pub(crate) fn normalize_lit_hit(hit: &mut crate::client::LitHit) {
             .as_deref()
             .filter(|s| !s.trim().is_empty())
             .or_else(|| (hit.source == "alphaxiv").then_some(hit.id.as_str()))
+            .filter(|s| crate::client::is_standard_arxiv_id(s))
         {
             let base = crate::client::versionless_id(aid.trim());
             if !base.is_empty() {
@@ -1141,6 +1142,9 @@ fn normalized_arxiv_id(hit: &crate::client::LitHit) -> Option<String> {
     let raw = hit.arxiv_id.as_deref().or_else(|| {
         matches!(hit.source.as_str(), "alphaxiv" | "huggingface").then_some(hit.id.as_str())
     })?;
+    if !crate::client::is_standard_arxiv_id(raw) {
+        return None;
+    }
     let base = crate::client::versionless_id(raw.trim());
     (!base.is_empty()).then(|| base.to_lowercase())
 }
@@ -1861,5 +1865,22 @@ mod tests {
             vec!["semanticscholar", "core"]
         );
         assert!(super::parse_excluded_sources(None).is_empty());
+    }
+
+    #[test]
+    fn normalize_lit_hit_skips_arxiv_pdf_for_non_arxiv_alphaxiv_ids() {
+        let mut slug_hit = hit(
+            "alphaxiv",
+            "2612.diffusion-transformer-kv-quantization",
+            "Single-Layer Sensitivity",
+        );
+        super::normalize_lit_hit(&mut slug_hit);
+        assert_eq!(slug_hit.oa_url, None);
+        assert_eq!(super::normalized_arxiv_id(&slug_hit), None);
+
+        let mut psy_hit = hit("alphaxiv", "psyarxiv:2u7h4", "Children and Robots");
+        super::normalize_lit_hit(&mut psy_hit);
+        assert_eq!(psy_hit.oa_url, None);
+        assert_eq!(super::normalized_arxiv_id(&psy_hit), None);
     }
 }
