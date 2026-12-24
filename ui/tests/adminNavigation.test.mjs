@@ -124,7 +124,7 @@ test("ProductSidebar hides standalone metabolomics menu and keeps 学科广场 a
   assert.match(html, /href="\/disciplines" title="学科广场" aria-label="学科广场" aria-current="page"/);
 });
 
-test("admin pages route desktop gateway sessions through local proxy and keep queries enabled", () => {
+test("desktop gateway sessions direct admin pages to web portal and disable admin queries", () => {
   const transpile = (path, mocks) => {
     const code = ts.transpileModule(readFileSync(new URL(path, import.meta.url), "utf8"), {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
@@ -162,7 +162,7 @@ test("admin pages route desktop gateway sessions through local proxy and keep qu
 
   const users = transpile("../src/product/AdminUsersPage.tsx", common);
   const usersHtml = renderToStaticMarkup(React.createElement(users.AdminUsersPage));
-  assert.doesNotMatch(usersHtml, /请在网页管理后台操作/);
+  assert.match(usersHtml, /请在网页管理后台操作/);
   assert.match(usersHtml, /用户管理/);
 
   const quotas = transpile("../src/product/AdminTokenQuotasPage.tsx", {
@@ -171,7 +171,7 @@ test("admin pages route desktop gateway sessions through local proxy and keep qu
     "./tokenQuotaApi": { quotaRequestKey: () => "k", reconcileQuota: async () => {}, saveQuota: async () => {}, userQuota: async () => ({}) },
   });
   const quotasHtml = renderToStaticMarkup(React.createElement(quotas.AdminTokenQuotasPage, { initialEmail: "a@example.com" }));
-  assert.doesNotMatch(quotasHtml, /请在网页管理后台操作/);
+  assert.match(quotasHtml, /请在网页管理后台操作/);
   assert.match(quotasHtml, /Token 额度/);
 
   const opencode = transpile("../src/product/AdminOpenCodePage.tsx", {
@@ -180,13 +180,12 @@ test("admin pages route desktop gateway sessions through local proxy and keep qu
     "../api": { refreshPlatformGateway: async () => ({}) },
   });
   const opencodeHtml = renderToStaticMarkup(React.createElement(opencode.AdminOpenCodePage));
-  assert.doesNotMatch(opencodeHtml, /请在网页管理后台操作/);
-  assert.doesNotMatch(opencodeHtml, /论文发现专用大模型/);
-  assert.match(opencodeHtml, /正在读取配置/);
+  assert.match(opencodeHtml, /请在网页管理后台操作/);
+  assert.doesNotMatch(opencodeHtml, /正在读取配置/);
 
   const adminQueries = queryCalls.filter((options) => String(options.queryKey?.[0] || "").startsWith("admin-"));
   assert.ok(adminQueries.length >= 3);
-  assert.ok(adminQueries.some((options) => options.queryKey?.[1] === "/api/platform-gateway" && options.enabled === true));
+  assert.ok(adminQueries.every((options) => options.enabled === false));
 });
 
 test("macOS and Windows titlebars clear floating sidebar and header controls", () => {

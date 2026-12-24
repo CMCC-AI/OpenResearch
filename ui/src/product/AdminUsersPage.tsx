@@ -68,8 +68,8 @@ export function normalizeUserNote(value: string | null | undefined): string | nu
 
 export function AdminUsersPage() {
   const base = useCasesBase();
-  const { user, accountUrl, logout } = useAuthSession();
-  const webAdminOnly = false;
+  const { user, accountUrl, sessionSource, logout } = useAuthSession();
+  const webAdminOnly = sessionSource === "gateway";
   const queryClient = useQueryClient();
   const [action, setAction] = useState<"password" | "role" | "delete">("password");
   const [isAdmin, setIsAdmin] = useState(false);

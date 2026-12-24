@@ -34,6 +34,7 @@ function fixture() {
   const apiFiles = load("../src/api/files.ts", withApiClient);
   const apiOverleaf = load("../src/api/overleaf.ts", withApiClient);
   const apiCompute = load("../src/api/compute.ts", withApiClient);
+  const apiDesktop = load("../src/api/desktop.ts", withApiClient);
   const apiHarnesses = load("../src/api/harnesses.ts", withApiClient);
   const apiChat = load("../src/api/chat.ts", withApiClient);
   const apiResearchWorkflow = load("../src/api/researchWorkflow.ts", withApiClient);
@@ -43,7 +44,7 @@ function fixture() {
     "./workspaceState": {}, "./paraglide/messages.js": { m: messages }, "../paraglide/messages.js": { m: messages },
     "./paraglide/runtime.js": {}, "./i18n": {}, "./httpError": { httpErrorMessage },
     "./api/client": apiClient, "./api/files": apiFiles, "./api/overleaf": apiOverleaf,
-    "./api/compute": apiCompute, "./api/harnesses": apiHarnesses, "./api/chat": apiChat,
+    "./api/compute": apiCompute, "./api/desktop": apiDesktop, "./api/harnesses": apiHarnesses, "./api/chat": apiChat,
     "./api/researchWorkflow": apiResearchWorkflow,
   });
   const projects = load("../src/queries/projects.ts", { "./client": client, "./live": live, "../api": api });

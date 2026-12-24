@@ -17,6 +17,7 @@ mod client;
 mod commands;
 mod compute;
 mod config;
+mod desktop_prefs;
 mod error;
 mod file_lock;
 mod folder_picker;

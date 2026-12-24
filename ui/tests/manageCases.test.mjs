@@ -280,7 +280,7 @@ test("category presets include 数值仿真 and cover preset selection persists 
   assert.equal(editPage.calls[0][3].cover, "preset:reproduction-2");
 });
 
-test("desktop gateway sessions enable full case management via local proxy", () => {
+test("desktop gateway sessions direct case management to web portal and disable admin list query", () => {
   const p = page({
     sessionSource: "gateway",
     accountUrl: "https://platform.example.com",
@@ -288,7 +288,7 @@ test("desktop gateway sessions enable full case management via local proxy", () 
   });
   const tree = p.render();
   const content = p.text(tree);
-  assert.doesNotMatch(content, /请在网页管理后台操作/);
+  assert.match(content, /请在网页管理后台操作/);
   assert.match(content, /精选案例管理/);
-  assert.ok(p.queryOptions.some((options) => options.queryKey?.[0] === "case-admin-list" && options.enabled === true));
+  assert.ok(p.queryOptions.some((options) => options.queryKey?.[0] === "case-admin-list" && options.enabled === false));
 });

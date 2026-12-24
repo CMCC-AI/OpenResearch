@@ -41,7 +41,7 @@ const MANUAL_UPDATE_HINT: Partial<Record<InstallChannel, () => string>> = {
   nix: m.updates_hint_nix,
 };
 
-export function UpdatesTab() {
+export function UpdatesTab({ showInstallCli = true }: { showInstallCli?: boolean } = {}) {
   const setAutoUpdateApiMutation = useMutation({ mutationFn: (args: Parameters<typeof setAutoUpdateApi>) => setAutoUpdateApi(...args) });
 
   const { status, error: loadError, apply } = useUpdateStatus();
@@ -188,7 +188,7 @@ export function UpdatesTab() {
           </div>
         )}
 
-        {status.channel === "app-bundle" && (
+        {showInstallCli && status.channel === "app-bundle" && (
           <InstallCliRow busy={busy} disabled={locked} run={run} />
         )}
         {error && <div className="error">{error}</div>}
@@ -259,7 +259,7 @@ export function TelemetryTab() {
 
 /** Offered only inside the macOS app: the bundle carries an `orx` its owner's
  *  terminal can't see until it's linked onto PATH. */
-function InstallCliRow({
+export function InstallCliRow({
   busy,
   disabled,
   run,

@@ -24,6 +24,7 @@ pub(super) fn is_hosted_mode_blocked_path(path: &str) -> bool {
         "/api/update",
         "/api/overleaf",
         "/api/settings/data-dir",
+        "/api/settings/desktop",
         "/api/settings/ssh",
         "/api/settings/commands",
         "/api/settings/openresearch",
@@ -107,6 +108,7 @@ pub(super) fn remote_route_forbidden(path: &str) -> bool {
             | "/api/settings/commands/run"
             | "/api/harnesses/setup"
     ) || path.starts_with("/api/remote/")
+        || path.starts_with("/api/settings/desktop")
         || (path.starts_with("/api/projects/")
             && (path.ends_with("/file/open") || path.ends_with("/file/reveal")))
 }

@@ -54,6 +54,7 @@ export {
 export * from "./api/files";
 export * from "./api/overleaf";
 export * from "./api/compute";
+export * from "./api/desktop";
 export * from "./api/harnesses";
 export * from "./api/chat";
 export * from "./api/researchWorkflow";

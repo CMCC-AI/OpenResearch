@@ -16,79 +16,119 @@ function load(file, mocks) {
   return exports;
 }
 
-test("account settings open without reading a project or remembered location", () => {
+test("account settings open via modal without legacy flat compute/home menu entries", () => {
   const clicks = [];
+  const openedTabs = [];
   const navigations = [];
-  const { AccountMenu } = load("components/AccountMenu.tsx", {
-    "@tanstack/react-router": { useNavigate: () => (target) => navigations.push(target) },
-    "../product/AuthSession": { useAuthSession: () => ({ user: { name: "User" }, canAccessResearch: true }) },
-    "../RemoteRuntime": { useRuntime: () => ({ kind: "local" }) },
-    "../paraglide/messages.js": { m: { settings_page_compute: () => "Compute", settings_page_settings: () => "Settings" } },
-    "./ModelPicker": { usePopover: () => ({ open: true, ref: { current: null }, setOpen() {} }) },
-    "./ui": { MenuItem: ({ onClick, children }) => { clicks.push(onClick); return React.createElement("button", null, children); } },
-    "./WorkspaceConnection": { WorkspaceConnection: () => null },
-  });
-  renderToStaticMarkup(React.createElement(AccountMenu));
-  clicks[0]();
-  clicks[1]();
-  clicks[2]();
-  clicks[3]();
-  clicks[4]();
-  assert.deepEqual(navigations, [
-    { to: "/" },
-    { to: "/settings/quota" },
-    { to: "/settings/account" },
-    { to: "/settings/account", hash: "cloud-history" },
-    { to: "/settings/$tab", params: { tab: "compute" } },
-  ]);
-});
-
-test("workspace settings render with no project and retain compute history navigation", () => {
-  for (const tab of ["settings", "compute", "instances"]) {
-    let settings;
-    let navigation;
-    const { WorkspaceSettingsPage } = load("product/WorkspaceSettingsPage.tsx", {
-      "@tanstack/react-router": { useParams: () => ({ tab }), useNavigate: () => (target) => { navigation = target; } },
-      react: { ...React, lazy: () => (props) => { settings = props; return React.createElement("p", null, props.tab); } },
-      "../components/ui": { Spinner: () => null },
-      "../RemoteRuntime": { useRuntime: () => ({ kind: "local" }) },
-      "../workspaceState": { isSettingsSection: () => true },
-      "../paraglide/messages.js": { m: { settings_page_compute: () => "Compute", settings_page_settings: () => "Settings" } },
-      "./PersonalSettingsPage": { PersonalSettingsFrame: ({ children }) => React.createElement("main", { "aria-label": "个人设置" }, children) },
-      "./AuthSession": { useOptionalAuthSession: () => ({ user: { id: "user" } }) },
-      "./ProductNav": { PlatformFrame: ({ children }) => children },
+  const openedUrls = [];
+  const prevWindow = globalThis.window;
+  globalThis.window = { open: (url) => openedUrls.push(url) };
+  try {
+    const { AccountMenu } = load("components/AccountMenu.tsx", {
+      "@tanstack/react-query": { useQuery: () => ({ data: undefined }) },
+      "@tanstack/react-router": { useNavigate: () => (target) => navigations.push(target) },
+      "../api": { getPlatformGatewayQuota: async () => ({ enabled: false }) },
+      "../desktopBridge": { isNativeDesktop: () => true, settingsShortcutLabel: () => "⌘," },
+      "../locale": { setLocale: () => {}, useLocale: () => "zh-CN" },
+      "../paraglide/runtime.js": { isLocale: () => true },
+      "../product/AuthSession": {
+        useAuthSession: () => ({
+          user: { id: "u1", name: "Admin", email: "admin@test.invalid", isAdmin: true },
+          canAccessResearch: true,
+          accountUrl: "https://platform.example.com",
+          sessionSource: "gateway",
+          logout: async () => {},
+        }),
+      },
+      "../product/CloudWorkspace": { isCloudHostEnvironment: () => false },
+      "../product/tokenQuotaApi": { ownQuota: async () => ({ enabled: false }) },
+      "../product/WebPortalNotice": { buildWebPortalUrl: (base, path) => new URL(path, base).href },
+      "../RemoteRuntime": { useRuntime: () => ({ kind: "local", version: "0.2.30" }) },
+      "../theme": { useThemePreference: () => ["dark", () => {}] },
+      "./ModelPicker": { usePopover: () => ({ open: true, ref: { current: null }, setOpen() {} }) },
+      "./RemoteHostDialog": { RemoteHostDialog: () => null },
+      "./settings/SettingsModalContext": {
+        useOptionalSettingsModal: () => ({ openSettings: (tab) => openedTabs.push(tab ?? "last") }),
+      },
+      "./SshConfigDialog": { SshConfigDialog: () => null },
+      "./ui": { MenuItem: ({ onClick, children }) => { clicks.push(onClick); return React.createElement("button", null, children); } },
     });
-    assert.match(renderToStaticMarkup(React.createElement(WorkspaceSettingsPage)), new RegExp(tab));
-    assert.equal(settings.project, null);
-    assert.equal(settings.embedded, tab === "settings");
-    settings.onSelectTab("instances");
-    assert.deepEqual(navigation, { to: "/settings/$tab", params: { tab: "instances" } });
+    const html = renderToStaticMarkup(React.createElement(AccountMenu));
+    assert.ok(!html.includes("回到首页"));
+    assert.ok(!html.includes("算力调度"));
+    assert.ok(html.includes("⌘,"));
+    assert.ok(html.includes("切换主机"));
+    // MenuItem clicks: 0=设置, 1=语言, 2=系统管理, 3=打开云端网页空间, 4=检查更新, 5=退出登录
+    clicks[0]();
+    clicks[2]();
+    clicks[4]();
+    assert.deepEqual(openedTabs, ["last", "about"]);
+    assert.deepEqual(navigations, []);
+    assert.deepEqual(openedUrls, ["https://platform.example.com/admin/users"]);
+  } finally {
+    globalThis.window = prevWindow;
   }
 });
 
-test("AccountMenu exposes cloud history entry on cloud hosts as well", () => {
-  const prevLocation = globalThis.location;
-  globalThis.location = { hostname: "101.42.117.250", origin: "http://101.42.117.250:20281" };
-  try {
-    const { AccountMenu } = load("components/AccountMenu.tsx", {
-      "@tanstack/react-router": { useNavigate: () => () => {} },
-      "../product/AuthSession": {
-        useAuthSession: () => ({
-          user: { name: "Owner", email: "owner@research.local" },
-          canAccessResearch: true,
-          accountUrl: "http://101.42.117.250:20281",
-        }),
+test("AccountMenu collapsed mode renders avatar trigger and side popover positioning", () => {
+  const { AccountMenu } = load("components/AccountMenu.tsx", {
+    "@tanstack/react-query": { useQuery: () => ({ data: undefined }) },
+    "@tanstack/react-router": { useNavigate: () => () => {} },
+    "../api": { getPlatformGatewayQuota: async () => ({ enabled: false }) },
+    "../desktopBridge": { isNativeDesktop: () => false, settingsShortcutLabel: () => "Ctrl+," },
+    "../locale": { setLocale: () => {}, useLocale: () => "zh-CN" },
+    "../paraglide/runtime.js": { isLocale: () => true },
+    "../product/AuthSession": {
+      useAuthSession: () => ({
+        user: { id: "u1", name: "Owner", email: "owner@research.local" },
+        canAccessResearch: true,
+        accountUrl: "https://platform.example.com",
+      }),
+    },
+    "../product/CloudWorkspace": { isCloudHostEnvironment: () => true },
+    "../product/tokenQuotaApi": { ownQuota: async () => ({ enabled: false }) },
+    "../product/WebPortalNotice": { buildWebPortalUrl: (base, path) => new URL(path, base).href },
+    "../RemoteRuntime": { useRuntime: () => ({ kind: "local", version: "platform" }) },
+    "../theme": { useThemePreference: () => ["system", () => {}] },
+    "./ModelPicker": { usePopover: () => ({ open: true, ref: { current: null }, setOpen() {} }) },
+    "./RemoteHostDialog": { RemoteHostDialog: () => null },
+    "./settings/SettingsModalContext": { useOptionalSettingsModal: () => null },
+    "./SshConfigDialog": { SshConfigDialog: () => null },
+    "./ui": { MenuItem: ({ children }) => React.createElement("button", null, children) },
+  });
+  const html = renderToStaticMarkup(React.createElement(AccountMenu, { collapsed: true }));
+  assert.ok(html.includes("start-[calc(100%_+_10px)]"));
+  assert.ok(html.includes("版本与隐私"));
+  assert.ok(!html.includes("云端历史索引"));
+});
+
+test("WorkspaceSettingsPage maps legacy tabs onto SettingsStandalonePage", () => {
+  const cases = [
+    ["settings", "general", "backends"],
+    ["projects", "integrations", "backends"],
+    ["storage", "storage", "backends"],
+    ["compute", "compute", "backends"],
+    ["instances", "compute", "instances"],
+  ];
+  for (const [tab, expectedTab, expectedComputeView] of cases) {
+    let captured;
+    const { WorkspaceSettingsPage } = load("product/WorkspaceSettingsPage.tsx", {
+      "@tanstack/react-router": { useParams: () => ({ tab }) },
+      react: {
+        ...React,
+        lazy: () => (props) => {
+          captured = props;
+          return React.createElement("div", null, props.initialTab);
+        },
       },
-      "../RemoteRuntime": { useRuntime: () => ({ kind: "local", version: "platform" }) },
-      "../paraglide/messages.js": { m: { settings_page_compute: () => "Compute", settings_page_settings: () => "Settings" } },
-      "./ModelPicker": { usePopover: () => ({ open: true, ref: { current: null }, setOpen() {} }) },
-      "./ui": { MenuItem: ({ children }) => React.createElement("button", null, children) },
-      "./WorkspaceConnection": { WorkspaceConnection: () => null },
+      "../components/ui": { Spinner: () => null },
+      "../workspaceState": { isSettingsSection: () => true },
     });
-    const html = renderToStaticMarkup(React.createElement(AccountMenu));
-    assert.ok(html.includes("云端历史索引"));
-  } finally {
-    globalThis.location = prevLocation;
+    renderToStaticMarkup(React.createElement(WorkspaceSettingsPage));
+    assert.deepEqual(captured, {
+      initialTab: expectedTab,
+      initialComputeView: expectedComputeView,
+    });
   }
 });
 

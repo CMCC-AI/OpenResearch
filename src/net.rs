@@ -8,10 +8,29 @@ pub fn loopback_client() -> reqwest::ClientBuilder {
         .tls_built_in_root_certs(false)
 }
 
-/// For internet hosts; honors `HTTP(S)_PROXY` and `NO_PROXY`.
+/// For internet hosts; honors desktop proxy preferences (defaulting to direct).
 #[allow(clippy::disallowed_methods)]
 pub fn remote_client() -> reqwest::ClientBuilder {
-    reqwest::Client::builder()
+    crate::desktop_prefs::apply_proxy_to_builder(reqwest::Client::builder())
+}
+
+/// Builds a client using explicit candidate proxy settings for connection testing.
+#[allow(clippy::disallowed_methods)]
+pub fn build_proxy_test_client(
+    mode: crate::desktop_prefs::ProxyMode,
+    protocol: crate::desktop_prefs::ProxyProtocol,
+    host: &str,
+    port: u16,
+    bypass: &str,
+) -> reqwest::ClientBuilder {
+    crate::desktop_prefs::apply_explicit_proxy(
+        reqwest::Client::builder(),
+        mode,
+        protocol,
+        host,
+        port,
+        bypass,
+    )
 }
 
 #[cfg(test)]

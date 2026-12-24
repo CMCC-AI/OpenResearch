@@ -467,3 +467,163 @@ pub(super) async fn local_runtime() -> Json<Value> {
         "accountUrl": account_url,
     }))
 }
+
+// --- desktop client settings (P1 + P2) --------------------------------------
+
+fn desktop_platform_name() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(windows) {
+        "windows"
+    } else {
+        "linux"
+    }
+}
+
+fn desktop_settings_payload(desktop_app: bool, prefs: crate::desktop_prefs::DesktopPrefs) -> Value {
+    json!({
+        "desktopApp": desktop_app,
+        "platform": desktop_platform_name(),
+        "activeTasks": crate::desktop_prefs::active_tasks_count(),
+        "defaultDownloadDir": crate::desktop_prefs::default_download_dir(),
+        "prefs": prefs,
+    })
+}
+
+pub(super) async fn desktop_settings(State(state): State<AppState>) -> ApiResult {
+    let desktop_app = state.desktop_app;
+    tokio::task::spawn_blocking(move || {
+        Ok(Json(desktop_settings_payload(
+            desktop_app,
+            crate::desktop_prefs::load(),
+        )))
+    })
+    .await
+    .map_err(|e| ApiError::from(anyhow!("desktop settings task failed: {e}")))?
+}
+
+pub(super) async fn set_desktop_settings(
+    State(state): State<AppState>,
+    Json(patch): Json<crate::desktop_prefs::DesktopPrefsPatch>,
+) -> ApiResult {
+    let desktop_app = state.desktop_app;
+    tokio::task::spawn_blocking(move || {
+        let prev = crate::desktop_prefs::load();
+        if let Some(enabled) = patch.launch_at_login {
+            if enabled != prev.launch_at_login {
+                crate::desktop_prefs::apply_launch_at_login(enabled)
+                    .map_err(|e| bad_request(format!("更新开机自启失败：{e}")))?;
+            }
+        }
+        let next = crate::desktop_prefs::update(patch).map_err(|e| bad_request(e.to_string()))?;
+        Ok(Json(desktop_settings_payload(desktop_app, next)))
+    })
+    .await
+    .map_err(|e| ApiError::from(anyhow!("desktop settings task failed: {e}")))?
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct TestDesktopProxyReq {
+    proxy_mode: crate::desktop_prefs::ProxyMode,
+    proxy_protocol: crate::desktop_prefs::ProxyProtocol,
+    proxy_host: String,
+    proxy_port: u16,
+    #[serde(default)]
+    proxy_bypass: String,
+}
+
+pub(super) async fn test_desktop_proxy(Json(req): Json<TestDesktopProxyReq>) -> ApiResult {
+    if let Err(err) = crate::desktop_prefs::proxy_url_for(
+        req.proxy_mode,
+        req.proxy_protocol,
+        &req.proxy_host,
+        req.proxy_port,
+    ) {
+        return Ok(Json(json!({
+            "ok": false,
+            "latencyMs": 0,
+            "message": err.to_string(),
+        })));
+    }
+    let target = {
+        let account = crate::local::platform_gateway::default_account_url();
+        if account.starts_with("https://") || account.starts_with("http://") {
+            account
+        } else {
+            "https://api.openalex.org".to_string()
+        }
+    };
+    let client = match crate::net::build_proxy_test_client(
+        req.proxy_mode,
+        req.proxy_protocol,
+        &req.proxy_host,
+        req.proxy_port,
+        &req.proxy_bypass,
+    )
+    .timeout(Duration::from_secs(5))
+    .build()
+    {
+        Ok(c) => c,
+        Err(err) => {
+            return Ok(Json(json!({
+                "ok": false,
+                "latencyMs": 0,
+                "message": format!("代理客户端构建失败：{err}"),
+            })));
+        }
+    };
+    let start = std::time::Instant::now();
+    match client.head(&target).send().await {
+        Ok(resp) => {
+            let ms = start.elapsed().as_millis() as u64;
+            Ok(Json(json!({
+                "ok": true,
+                "latencyMs": ms,
+                "message": format!("连接成功（HTTP {} · {}ms）", resp.status().as_u16(), ms),
+            })))
+        }
+        Err(err) => {
+            let ms = start.elapsed().as_millis() as u64;
+            Ok(Json(json!({
+                "ok": false,
+                "latencyMs": ms,
+                "message": format!("连接失败：{err}"),
+            })))
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct OpenDesktopDirReq {
+    target: String,
+}
+
+pub(super) async fn open_desktop_dir(Json(req): Json<OpenDesktopDirReq>) -> ApiResult {
+    let dir = match req.target.as_str() {
+        "data" => crate::store::data_dir(),
+        "logs" => crate::store::data_dir().join("logs"),
+        "downloads" => {
+            let configured = crate::desktop_prefs::load().download_dir;
+            if !configured.is_empty() {
+                std::path::PathBuf::from(configured)
+            } else {
+                dirs::download_dir()
+                    .or_else(dirs::home_dir)
+                    .ok_or_else(|| bad_request("无法定位下载目录"))?
+            }
+        }
+        _ => return Err(bad_request("无效的目录目标")),
+    };
+    tokio::task::spawn_blocking(move || {
+        let _ = std::fs::create_dir_all(&dir);
+        crate::editors::open_in_default_app(&dir)
+            .map_err(|e| ApiError::from(anyhow!("无法打开目录：{e}")))?;
+        Ok(Json(
+            json!({ "ok": true, "path": dir.display().to_string() }),
+        ))
+    })
+    .await
+    .map_err(|e| ApiError::from(anyhow!("open dir task failed: {e}")))?
+}

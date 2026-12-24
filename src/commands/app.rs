@@ -680,18 +680,523 @@ mod imp {
     #[cfg(target_os = "macos")]
     use muda::{
         accelerator::{Accelerator, Code, Modifiers},
-        AboutMetadata, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu,
+        AboutMetadata, ContextMenu, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu,
     };
+    #[cfg(target_os = "macos")]
+    use objc2::rc::Retained;
     #[cfg(target_os = "macos")]
     use objc2::runtime::{AnyClass, AnyObject, Bool, Sel};
     #[cfg(target_os = "macos")]
     use objc2::MainThreadMarker;
     #[cfg(target_os = "macos")]
-    use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn, NSApplication};
+    use objc2_app_kit::{
+        NSAlert, NSAlertFirstButtonReturn, NSApplication, NSMenu, NSStatusBar, NSStatusItem,
+    };
     #[cfg(target_os = "macos")]
     use objc2_foundation::NSString;
     #[cfg(target_os = "macos")]
     use wry::WebViewExtMacOS;
+
+    #[cfg(target_os = "macos")]
+    struct NativeMenuHandles {
+        settings: MenuItem,
+        check_updates: MenuItem,
+        zoom_in: MenuItem,
+        zoom_out: MenuItem,
+        zoom_reset: MenuItem,
+        always_on_top: MenuItem,
+        reset_bounds: MenuItem,
+        quit: MenuItem,
+        reload: MenuItem,
+    }
+
+    #[cfg(target_os = "macos")]
+    struct TrayHandles {
+        item: Retained<NSStatusItem>,
+        _menu: Menu,
+        status_line: MenuItem,
+        show: MenuItem,
+        settings: MenuItem,
+        quit: MenuItem,
+    }
+
+    #[cfg(target_os = "macos")]
+    impl Drop for TrayHandles {
+        fn drop(&mut self) {
+            if let Some(mtm) = MainThreadMarker::new() {
+                let bar = NSStatusBar::systemStatusBar();
+                bar.removeStatusItem(&self.item);
+                let _ = mtm;
+            }
+        }
+    }
+
+    struct KeepAwakeGuard {
+        #[cfg(target_os = "macos")]
+        child: Option<std::process::Child>,
+        #[cfg(windows)]
+        active: bool,
+    }
+
+    impl KeepAwakeGuard {
+        fn new() -> Self {
+            Self {
+                #[cfg(target_os = "macos")]
+                child: None,
+                #[cfg(windows)]
+                active: false,
+            }
+        }
+
+        fn update(&mut self, should_keep_awake: bool) {
+            #[cfg(target_os = "macos")]
+            {
+                if should_keep_awake {
+                    if self.child.is_none() {
+                        let pid = std::process::id().to_string();
+                        self.child = std::process::Command::new("/usr/bin/caffeinate")
+                            .args(["-di", "-w", &pid])
+                            .stdin(std::process::Stdio::null())
+                            .stdout(std::process::Stdio::null())
+                            .stderr(std::process::Stdio::null())
+                            .spawn()
+                            .ok();
+                    }
+                } else if let Some(mut child) = self.child.take() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+            }
+            #[cfg(windows)]
+            {
+                use windows_sys::Win32::System::Power::{
+                    SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED,
+                };
+                if should_keep_awake != self.active {
+                    let flags = if should_keep_awake {
+                        ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+                    } else {
+                        ES_CONTINUOUS
+                    };
+                    // SAFETY: plain Win32 call with valid execution state flags.
+                    unsafe { SetThreadExecutionState(flags) };
+                    self.active = should_keep_awake;
+                }
+            }
+            #[cfg(not(any(target_os = "macos", windows)))]
+            {
+                let _ = should_keep_awake;
+            }
+        }
+    }
+
+    impl Drop for KeepAwakeGuard {
+        fn drop(&mut self) {
+            self.update(false);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn create_macos_tray(active_tasks: usize, show_count: bool) -> Option<TrayHandles> {
+        let mtm = MainThreadMarker::new()?;
+        let status_line = MenuItem::new(format!("运行中任务：{active_tasks}"), false, None);
+        let show = MenuItem::new("显示 MobileSci", true, None);
+        let settings = MenuItem::new("设置…", true, None);
+        let quit = MenuItem::new("退出 MobileSci", true, None);
+        let menu = Menu::with_items(&[
+            &show,
+            &status_line,
+            &PredefinedMenuItem::separator(),
+            &settings,
+            &PredefinedMenuItem::separator(),
+            &quit,
+        ])
+        .ok()?;
+        let bar = NSStatusBar::systemStatusBar();
+        let item = bar.statusItemWithLength(-1.0);
+        if let Some(button) = item.button(mtm) {
+            let label = if show_count && active_tasks > 0 {
+                format!("MS · {active_tasks}")
+            } else {
+                "MS".to_string()
+            };
+            button.setTitle(&NSString::from_str(&label));
+        }
+        let ns_menu_ptr = menu.ns_menu() as *mut NSMenu;
+        if let Some(ns_menu) = unsafe { ns_menu_ptr.as_ref() } {
+            item.setMenu(Some(ns_menu));
+        }
+        Some(TrayHandles {
+            item,
+            _menu: menu,
+            status_line,
+            show,
+            settings,
+            quit,
+        })
+    }
+
+    #[cfg(target_os = "macos")]
+    fn update_macos_tray(tray: &TrayHandles, active_tasks: usize, show_count: bool) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        tray.status_line
+            .set_text(format!("运行中任务：{active_tasks}"));
+        if let Some(button) = tray.item.button(mtm) {
+            let label = if show_count && active_tasks > 0 {
+                format!("MS · {active_tasks}")
+            } else {
+                "MS".to_string()
+            };
+            button.setTitle(&NSString::from_str(&label));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn confirm_native(title: &str, message: &str, ok_label: &str) -> bool {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return true;
+        };
+        let alert = NSAlert::new(mtm);
+        alert.setMessageText(&NSString::from_str(title));
+        alert.setInformativeText(&NSString::from_str(message));
+        alert.addButtonWithTitle(&NSString::from_str(ok_label));
+        alert.addButtonWithTitle(&NSString::from_str("取消"));
+        alert.runModal() == NSAlertFirstButtonReturn
+    }
+
+    #[cfg(windows)]
+    fn confirm_native(title: &str, message: &str, _ok_label: &str) -> bool {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            MessageBoxW, IDYES, MB_ICONWARNING, MB_YESNO,
+        };
+        let t = super::wide(title);
+        let m = super::wide(message);
+        // SAFETY: valid NUL-terminated UTF-16 buffers.
+        unsafe {
+            MessageBoxW(
+                std::ptr::null_mut(),
+                m.as_ptr(),
+                t.as_ptr(),
+                MB_YESNO | MB_ICONWARNING,
+            ) == IDYES
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn confirm_native(_title: &str, _message: &str, _ok_label: &str) -> bool {
+        true
+    }
+
+    fn save_current_bounds(window: &Window) {
+        let prefs = crate::desktop_prefs::load();
+        if !prefs.remember_window_bounds {
+            return;
+        }
+        let maximized = window.is_maximized();
+        if maximized {
+            if let Some(mut existing) = prefs.window_bounds {
+                existing.maximized = true;
+                let _ = crate::desktop_prefs::save_window_bounds(existing);
+            }
+            return;
+        }
+        if window.is_minimized() {
+            return;
+        }
+        let scale = window.scale_factor();
+        let size = window.inner_size().to_logical::<f64>(scale);
+        let pos = window
+            .outer_position()
+            .unwrap_or_default()
+            .to_logical::<f64>(scale);
+        let _ = crate::desktop_prefs::save_window_bounds(crate::desktop_prefs::WindowBounds {
+            x: pos.x.round() as i32,
+            y: pos.y.round() as i32,
+            width: size.width.round().max(720.0) as u32,
+            height: size.height.round().max(480.0) as u32,
+            maximized: false,
+        });
+    }
+
+    fn bounds_visible_on_any_monitor(
+        event_loop: &tao::event_loop::EventLoop<UserEvent>,
+        bounds: crate::desktop_prefs::WindowBounds,
+    ) -> bool {
+        for monitor in event_loop.available_monitors() {
+            let scale = monitor.scale_factor();
+            let pos = monitor.position().to_logical::<f64>(scale);
+            let size = monitor.size().to_logical::<f64>(scale);
+            let left = pos.x as i32;
+            let top = pos.y as i32;
+            let right = left + size.width as i32;
+            let bottom = top + size.height as i32;
+            if bounds.x < right - 80
+                && bounds.x + bounds.width as i32 > left + 80
+                && bounds.y < bottom - 80
+                && bounds.y + bounds.height as i32 > top + 40
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn unique_download_path(dir: &Path, suggested_name: &str) -> PathBuf {
+        let base_path = dir.join(suggested_name);
+        if !base_path.exists() {
+            return base_path;
+        }
+        let stem = Path::new(suggested_name)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("download");
+        let ext = Path::new(suggested_name)
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        for i in 1..1000 {
+            let candidate_name = if ext.is_empty() {
+                format!("{stem} ({i})")
+            } else {
+                format!("{stem} ({i}).{ext}")
+            };
+            let candidate = dir.join(candidate_name);
+            if !candidate.exists() {
+                return candidate;
+            }
+        }
+        base_path
+    }
+
+    fn dispatch_open_settings(webview: &WebView, tab: Option<&str>) {
+        let tab_json = match tab {
+            Some(t) => format!("'{}'", t.replace('\'', "")),
+            None => "null".to_string(),
+        };
+        let script = format!(
+            "window.dispatchEvent(new CustomEvent('orx:open-settings', {{ detail: {{ tab: {tab_json} }} }}));"
+        );
+        let _ = webview.evaluate_script(&script);
+    }
+
+    fn platform_js_name() -> &'static str {
+        if cfg!(target_os = "macos") {
+            "macos"
+        } else if cfg!(windows) {
+            "windows"
+        } else {
+            "linux"
+        }
+    }
+
+    #[cfg(windows)]
+    mod tray {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Mutex;
+        use tao::event_loop::EventLoopProxy;
+        use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+        use windows_sys::Win32::UI::Shell::{
+            Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+            NOTIFYICONDATAW,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
+            DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, LoadIconW, PostQuitMessage,
+            RegisterClassW, SetForegroundWindow, TrackPopupMenu, TranslateMessage, HICON,
+            IDI_APPLICATION, MF_SEPARATOR, MF_STRING, MSG, TPM_BOTTOMALIGN, TPM_LEFTALIGN, WM_APP,
+            WM_COMMAND, WM_DESTROY, WM_LBUTTONDBLCLK, WM_RBUTTONUP, WNDCLASSW,
+        };
+
+        use super::UserEvent;
+
+        const WM_TRAYICON: u32 = WM_APP + 1;
+        const CMD_SHOW: usize = 1001;
+        const CMD_SETTINGS: usize = 1002;
+        const CMD_QUIT: usize = 1003;
+
+        static PROXY: Mutex<Option<EventLoopProxy<UserEvent>>> = Mutex::new(None);
+        static ACTIVE: AtomicBool = AtomicBool::new(false);
+        static TRAY_HWND: Mutex<Option<isize>> = Mutex::new(None);
+
+        fn set_tip(nid: &mut NOTIFYICONDATAW, text: &str) {
+            let encoded: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
+            let len = encoded.len().min(nid.szTip.len());
+            nid.szTip[..len].copy_from_slice(&encoded[..len]);
+            if len == nid.szTip.len() {
+                nid.szTip[len - 1] = 0;
+            }
+        }
+
+        unsafe extern "system" fn wnd_proc(
+            hwnd: HWND,
+            msg: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+        ) -> LRESULT {
+            match msg {
+                WM_TRAYICON => {
+                    let event = lparam as u32;
+                    if event == WM_LBUTTONDBLCLK {
+                        if let Ok(guard) = PROXY.lock() {
+                            if let Some(proxy) = guard.as_ref() {
+                                let _ = proxy.send_event(UserEvent::Focus);
+                            }
+                        }
+                    } else if event == WM_RBUTTONUP {
+                        let menu = CreatePopupMenu();
+                        if !menu.is_null() {
+                            let show = super::super::wide("显示 MobileSci");
+                            let settings = super::super::wide("设置…");
+                            let quit = super::super::wide("退出 MobileSci");
+                            AppendMenuW(menu, MF_STRING, CMD_SHOW, show.as_ptr());
+                            AppendMenuW(menu, MF_STRING, CMD_SETTINGS, settings.as_ptr());
+                            AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+                            AppendMenuW(menu, MF_STRING, CMD_QUIT, quit.as_ptr());
+                            let mut pt = POINT { x: 0, y: 0 };
+                            GetCursorPos(&mut pt);
+                            SetForegroundWindow(hwnd);
+                            TrackPopupMenu(
+                                menu,
+                                TPM_LEFTALIGN | TPM_BOTTOMALIGN,
+                                pt.x,
+                                pt.y,
+                                0,
+                                hwnd,
+                                std::ptr::null(),
+                            );
+                            DestroyMenu(menu);
+                        }
+                    }
+                    0
+                }
+                WM_COMMAND => {
+                    if let Ok(guard) = PROXY.lock() {
+                        if let Some(proxy) = guard.as_ref() {
+                            match wparam & 0xffff {
+                                CMD_SHOW => {
+                                    let _ = proxy.send_event(UserEvent::Focus);
+                                }
+                                CMD_SETTINGS => {
+                                    let _ = proxy.send_event(UserEvent::OpenSettings(None));
+                                }
+                                CMD_QUIT => {
+                                    let _ = proxy.send_event(UserEvent::QuitRequested);
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    0
+                }
+                WM_DESTROY => {
+                    PostQuitMessage(0);
+                    0
+                }
+                _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+            }
+        }
+
+        pub(super) fn sync(
+            enabled: bool,
+            active_tasks: usize,
+            show_count: bool,
+            proxy: &EventLoopProxy<UserEvent>,
+        ) {
+            if !enabled {
+                remove();
+                return;
+            }
+            if let Ok(mut guard) = PROXY.lock() {
+                *guard = Some(proxy.clone());
+            }
+            let tip = if show_count && active_tasks > 0 {
+                format!("MobileSci · 运行中任务：{active_tasks}")
+            } else {
+                "MobileSci".to_string()
+            };
+            if ACTIVE.load(Ordering::Relaxed) {
+                if let Ok(guard) = TRAY_HWND.lock() {
+                    if let Some(raw_hwnd) = *guard {
+                        let mut nid: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
+                        nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+                        nid.hWnd = raw_hwnd as HWND;
+                        nid.uID = 1;
+                        nid.uFlags = NIF_TIP;
+                        set_tip(&mut nid, &tip);
+                        unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) };
+                    }
+                }
+                return;
+            }
+            ACTIVE.store(true, Ordering::Relaxed);
+            std::thread::spawn(move || unsafe {
+                let class_name = super::super::wide("MobileSciTrayClass");
+                let wc = WNDCLASSW {
+                    lpfnWndProc: Some(wnd_proc),
+                    lpszClassName: class_name.as_ptr(),
+                    ..std::mem::zeroed()
+                };
+                RegisterClassW(&wc);
+                let hwnd = CreateWindowExW(
+                    0,
+                    class_name.as_ptr(),
+                    class_name.as_ptr(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                );
+                if hwnd.is_null() {
+                    ACTIVE.store(false, Ordering::Relaxed);
+                    return;
+                }
+                if let Ok(mut guard) = TRAY_HWND.lock() {
+                    *guard = Some(hwnd as isize);
+                }
+                let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
+                nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+                nid.hWnd = hwnd;
+                nid.uID = 1;
+                nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+                nid.uCallbackMessage = WM_TRAYICON;
+                nid.hIcon = LoadIconW(std::ptr::null_mut(), IDI_APPLICATION) as HICON;
+                set_tip(&mut nid, &tip);
+                Shell_NotifyIconW(NIM_ADD, &nid);
+                let mut msg: MSG = std::mem::zeroed();
+                while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                Shell_NotifyIconW(NIM_DELETE, &nid);
+                ACTIVE.store(false, Ordering::Relaxed);
+            });
+        }
+
+        pub(super) fn remove() {
+            if !ACTIVE.swap(false, Ordering::Relaxed) {
+                return;
+            }
+            if let Ok(mut guard) = TRAY_HWND.lock() {
+                if let Some(raw_hwnd) = guard.take() {
+                    unsafe {
+                        let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
+                        nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+                        nid.hWnd = raw_hwnd as HWND;
+                        nid.uID = 1;
+                        Shell_NotifyIconW(NIM_DELETE, &nid);
+                        DestroyWindow(raw_hwnd as HWND);
+                    }
+                }
+            }
+        }
+    }
 
     #[cfg(target_os = "macos")]
     const MACOS_ESCAPE_SCRIPT: &str = r#"
@@ -712,6 +1217,11 @@ mod imp {
     enum UserEvent {
         ServerReady,
         LoadTimedOut,
+        PageLoaded,
+        Reload,
+        PrefsUpdated,
+        ActiveTasksTick(usize),
+        OpenSettings(Option<String>),
         #[cfg(target_os = "macos")]
         Menu(MenuId),
         #[cfg(not(target_os = "macos"))]
@@ -719,7 +1229,7 @@ mod imp {
         #[cfg(windows)]
         Close,
         #[cfg(windows)]
-        SyncMaximized,
+        QuitRequested,
     }
 
     enum Quit {
@@ -784,24 +1294,72 @@ mod imp {
         #[cfg(windows)]
         set_taskbar_identity();
 
+        let prefs_proxy = event_loop.create_proxy();
+        crate::desktop_prefs::register_change_listener(Box::new(move |_| {
+            let _ = prefs_proxy.send_event(UserEvent::PrefsUpdated);
+        }));
+        {
+            let tick_proxy = event_loop.create_proxy();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_secs(3));
+                let _ = tick_proxy.send_event(UserEvent::ActiveTasksTick(
+                    crate::desktop_prefs::active_tasks_count(),
+                ));
+            });
+        }
+
+        let initial_prefs = crate::desktop_prefs::load();
         #[cfg(target_os = "macos")]
-        let (menu, quit_item, reload_item) = {
+        let (menu, menu_handles) = {
             let menu_proxy = event_loop.create_proxy();
             MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
                 let _ = menu_proxy.send_event(UserEvent::Menu(event.id));
             }));
-            let quit = MenuItem::new(
-                "Quit MobileSci",
-                true,
-                Some(Accelerator::new(Modifiers::META, Code::KeyQ)),
-            );
-            let reload = MenuItem::new(
-                "Reload",
-                true,
-                Some(Accelerator::new(Modifiers::META, Code::KeyR)),
-            );
-            match build_menu(&quit, &reload) {
-                Ok(menu) => (menu, quit, reload),
+            let handles = NativeMenuHandles {
+                settings: MenuItem::new(
+                    "设置…",
+                    true,
+                    Some(Accelerator::new(Modifiers::META, Code::Comma)),
+                ),
+                check_updates: MenuItem::new("检查更新…", true, None),
+                zoom_in: MenuItem::new(
+                    "放大界面",
+                    true,
+                    Some(Accelerator::new(Modifiers::META, Code::Equal)),
+                ),
+                zoom_out: MenuItem::new(
+                    "缩小界面",
+                    true,
+                    Some(Accelerator::new(Modifiers::META, Code::Minus)),
+                ),
+                zoom_reset: MenuItem::new(
+                    "实际大小 (100%)",
+                    true,
+                    Some(Accelerator::new(Modifiers::META, Code::Digit0)),
+                ),
+                always_on_top: MenuItem::new(
+                    if initial_prefs.always_on_top {
+                        "取消始终置顶"
+                    } else {
+                        "窗口始终置顶"
+                    },
+                    true,
+                    None,
+                ),
+                reset_bounds: MenuItem::new("重置默认尺寸 (1280×820)", true, None),
+                quit: MenuItem::new(
+                    "Quit MobileSci",
+                    true,
+                    Some(Accelerator::new(Modifiers::META, Code::KeyQ)),
+                ),
+                reload: MenuItem::new(
+                    "Reload",
+                    true,
+                    Some(Accelerator::new(Modifiers::META, Code::KeyR)),
+                ),
+            };
+            match build_menu(&handles) {
+                Ok(menu) => (menu, handles),
                 Err(err) => {
                     crate::show_error_dialog(&format!("Could not build the menu bar: {err}"));
                     return;
@@ -809,12 +1367,38 @@ mod imp {
             }
         };
 
-        let window = WindowBuilder::new()
+        let mut window_builder = WindowBuilder::new()
             .with_title("MobileSci")
-            .with_inner_size(LogicalSize::new(1280.0, 820.0))
             .with_min_inner_size(LogicalSize::new(720.0, 480.0))
+            .with_always_on_top(initial_prefs.always_on_top)
             // Shown once the dashboard has loaded, so it rarely flashes blank.
             .with_visible(false);
+        if initial_prefs.remember_window_bounds {
+            if let Some(saved) = initial_prefs.window_bounds {
+                window_builder = window_builder
+                    .with_inner_size(LogicalSize::new(saved.width as f64, saved.height as f64));
+                if bounds_visible_on_any_monitor(&event_loop, saved) {
+                    window_builder = window_builder.with_position(tao::dpi::LogicalPosition::new(
+                        saved.x as f64,
+                        saved.y as f64,
+                    ));
+                }
+                if saved.maximized {
+                    window_builder = window_builder.with_maximized(true);
+                }
+            } else {
+                window_builder = window_builder.with_inner_size(LogicalSize::new(
+                    crate::desktop_prefs::DEFAULT_WINDOW_WIDTH as f64,
+                    crate::desktop_prefs::DEFAULT_WINDOW_HEIGHT as f64,
+                ));
+            }
+        } else {
+            window_builder = window_builder.with_inner_size(LogicalSize::new(
+                crate::desktop_prefs::DEFAULT_WINDOW_WIDTH as f64,
+                crate::desktop_prefs::DEFAULT_WINDOW_HEIGHT as f64,
+            ));
+        }
+        let window = window_builder;
         // The dashboard runs under the titlebar, leaving only the traffic lights.
         #[cfg(target_os = "macos")]
         let window = {
@@ -856,15 +1440,28 @@ mod imp {
 
         let shown = Rc::new(Cell::new(false));
         let replaced = Rc::new(RefCell::new(HashMap::new()));
+        let platform_init_script = format!(
+            "window.__ORX_DESKTOP__ = true; window.__ORX_DESKTOP_PLATFORM__ = '{}';",
+            platform_js_name()
+        );
         let builder = WebViewBuilder::new()
             .with_accept_first_mouse(true)
             // Lets the dashboard tell it is in the app, where pop-ups open in the browser.
-            .with_initialization_script("window.__ORX_DESKTOP__ = true;")
+            .with_initialization_script(&platform_init_script)
             // Pop-ups go to the browser, dashboard pages included: a window wry
             // opens itself has none of this window's handlers.
             .with_new_window_req_handler(|url, _features| {
                 if super::opens_in_browser(&url) {
-                    crate::browser::open_browser(&url);
+                    let prefs = crate::desktop_prefs::load();
+                    let allowed = match prefs.external_link_policy {
+                        crate::desktop_prefs::ExternalLinkPolicy::SystemBrowser => true,
+                        crate::desktop_prefs::ExternalLinkPolicy::Ask => {
+                            confirm_native("在浏览器中打开外部链接？", &url, "打开浏览器")
+                        }
+                    };
+                    if allowed {
+                        crate::browser::open_browser(&url);
+                    }
                 }
                 NewWindowResponse::Deny
             })
@@ -884,14 +1481,12 @@ mod imp {
                 let window = window.clone();
                 let origin = origin.clone();
                 let shown = shown.clone();
-                #[cfg(windows)]
                 let proxy = event_loop.create_proxy();
                 move |event, url| {
                     if !matches!(event, PageLoadEvent::Finished) {
                         return;
                     }
-                    #[cfg(windows)]
-                    let _ = proxy.send_event(UserEvent::SyncMaximized);
+                    let _ = proxy.send_event(UserEvent::PageLoaded);
                     if super::is_dashboard_url(&url, &origin) && !shown.replace(true) {
                         window.set_visible(true);
                         window.set_focus();
@@ -901,8 +1496,7 @@ mod imp {
         #[cfg(not(target_os = "linux"))]
         let builder = builder.with_ipc_handler({
             let window = window.clone();
-            #[cfg(windows)]
-            let proxy = event_loop.create_proxy();
+            let ipc_proxy = event_loop.create_proxy();
             move |request| {
                 let message = request.body().as_str();
                 match message {
@@ -910,23 +1504,53 @@ mod imp {
                         let _ = window.drag_window();
                     }
                     "titlebar:zoom" => window.set_maximized(!window.is_maximized()),
+                    "window:reset_bounds" => {
+                        window.set_maximized(false);
+                        window.set_inner_size(LogicalSize::new(
+                            crate::desktop_prefs::DEFAULT_WINDOW_WIDTH as f64,
+                            crate::desktop_prefs::DEFAULT_WINDOW_HEIGHT as f64,
+                        ));
+                    }
+                    "window:reload" => {
+                        let _ = ipc_proxy.send_event(UserEvent::Reload);
+                    }
+                    "window:open_settings" => {
+                        let _ = ipc_proxy.send_event(UserEvent::OpenSettings(None));
+                    }
                     #[cfg(windows)]
                     "titlebar:minimize" => window.set_minimized(true),
                     #[cfg(windows)]
                     "titlebar:close" => {
-                        let _ = proxy.send_event(UserEvent::Close);
+                        let _ = ipc_proxy.send_event(UserEvent::Close);
                     }
-                    #[cfg(windows)]
                     _ => {
+                        if let Some(val) = message.strip_prefix("window:always_on_top:") {
+                            let on = val == "true";
+                            window.set_always_on_top(on);
+                            let _ = crate::desktop_prefs::update(
+                                crate::desktop_prefs::DesktopPrefsPatch {
+                                    always_on_top: Some(on),
+                                    ..Default::default()
+                                },
+                            );
+                        } else if let Some(val) = message.strip_prefix("window:zoom:") {
+                            if let Ok(z) = val.parse::<f64>() {
+                                let _ = crate::desktop_prefs::update(
+                                    crate::desktop_prefs::DesktopPrefsPatch {
+                                        zoom_factor: Some(z),
+                                        ..Default::default()
+                                    },
+                                );
+                            }
+                        }
+                        #[cfg(windows)]
                         if let Some(direction) = message
                             .strip_prefix("titlebar:resize:")
                             .and_then(top_resize_direction)
                         {
                             let _ = window.drag_resize_window(direction);
                         }
-                    }
-                    #[cfg(target_os = "macos")]
-                    _ => {
+                        #[cfg(target_os = "macos")]
                         if let Some((appearance, color)) = parse_titlebar_message(message) {
                             set_titlebar_color(&window, appearance, color);
                         }
@@ -964,14 +1588,89 @@ mod imp {
         add_confirm_panel(&webview);
 
         let mut quit = Quit::No;
+        let mut keep_awake = KeepAwakeGuard::new();
+        let mut active_tasks = crate::desktop_prefs::active_tasks_count();
+        #[cfg(target_os = "macos")]
+        let mut mac_tray: Option<TrayHandles> = None;
+        #[cfg(windows)]
+        let tray_proxy = event_loop.create_proxy();
         // What the loaded page was last told; a new page starts unmaximized.
         #[cfg(windows)]
         let mut page_maximized = false;
         event_loop.run(move |event, _, control_flow| match event {
             Event::NewEvents(StartCause::Init) => {
                 *control_flow = ControlFlow::Wait;
+                let prefs = crate::desktop_prefs::load();
+                keep_awake.update(prefs.prevent_sleep_while_running && active_tasks > 0);
                 #[cfg(target_os = "macos")]
-                menu.init_for_nsapp();
+                {
+                    menu.init_for_nsapp();
+                    if prefs.tray_enabled {
+                        mac_tray = create_macos_tray(active_tasks, prefs.tray_show_active_count);
+                    }
+                }
+                #[cfg(windows)]
+                tray::sync(
+                    prefs.tray_enabled,
+                    active_tasks,
+                    prefs.tray_show_active_count,
+                    &tray_proxy,
+                );
+            }
+            Event::UserEvent(UserEvent::PrefsUpdated) if matches!(quit, Quit::No) => {
+                let prefs = crate::desktop_prefs::load();
+                window.set_always_on_top(prefs.always_on_top);
+                let _ = webview.zoom(prefs.zoom_factor);
+                keep_awake.update(prefs.prevent_sleep_while_running && active_tasks > 0);
+                #[cfg(target_os = "macos")]
+                {
+                    menu_handles.always_on_top.set_text(if prefs.always_on_top {
+                        "取消始终置顶"
+                    } else {
+                        "窗口始终置顶"
+                    });
+                    if prefs.tray_enabled {
+                        if let Some(ref tray) = mac_tray {
+                            update_macos_tray(tray, active_tasks, prefs.tray_show_active_count);
+                        } else {
+                            mac_tray = create_macos_tray(active_tasks, prefs.tray_show_active_count);
+                        }
+                    } else {
+                        mac_tray = None;
+                    }
+                }
+                #[cfg(windows)]
+                tray::sync(
+                    prefs.tray_enabled,
+                    active_tasks,
+                    prefs.tray_show_active_count,
+                    &tray_proxy,
+                );
+            }
+            Event::UserEvent(UserEvent::ActiveTasksTick(count)) if matches!(quit, Quit::No) => {
+                if count != active_tasks {
+                    active_tasks = count;
+                    let prefs = crate::desktop_prefs::load();
+                    keep_awake.update(prefs.prevent_sleep_while_running && active_tasks > 0);
+                    #[cfg(target_os = "macos")]
+                    if let Some(ref tray) = mac_tray {
+                        update_macos_tray(tray, active_tasks, prefs.tray_show_active_count);
+                    }
+                    #[cfg(windows)]
+                    tray::sync(
+                        prefs.tray_enabled,
+                        active_tasks,
+                        prefs.tray_show_active_count,
+                        &tray_proxy,
+                    );
+                }
+            }
+            Event::UserEvent(UserEvent::OpenSettings(tab)) if matches!(quit, Quit::No) => {
+                shown.set(true);
+                window.set_minimized(false);
+                window.set_visible(true);
+                window.set_focus();
+                dispatch_open_settings(&webview, tab.as_deref());
             }
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) => match quit {
                 Quit::No => {}
@@ -982,7 +1681,11 @@ mod imp {
                     quit = Quit::ShuttingDown;
                     *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_secs(5));
                 }
-                Quit::ShuttingDown => *control_flow = ControlFlow::Exit,
+                Quit::ShuttingDown => {
+                    #[cfg(windows)]
+                    tray::remove();
+                    *control_flow = ControlFlow::Exit;
+                }
             },
             Event::UserEvent(UserEvent::ServerReady) if matches!(quit, Quit::No) => {
                 let target =
@@ -997,14 +1700,63 @@ mod imp {
                 window.set_visible(true);
                 window.set_focus();
             }
-            #[cfg(windows)]
-            Event::UserEvent(UserEvent::Close) => {
-                begin_quit(&mut quit, &window, &webview, control_flow);
+            Event::UserEvent(UserEvent::PageLoaded) if matches!(quit, Quit::No) => {
+                let prefs = crate::desktop_prefs::load();
+                let _ = webview.zoom(prefs.zoom_factor);
+                #[cfg(windows)]
+                {
+                    page_maximized = window.is_maximized();
+                    sync_maximized(&webview, page_maximized);
+                }
+            }
+            Event::UserEvent(UserEvent::Reload) if matches!(quit, Quit::No) => {
+                let _ = webview.reload();
             }
             #[cfg(windows)]
-            Event::UserEvent(UserEvent::SyncMaximized) => {
-                page_maximized = window.is_maximized();
-                sync_maximized(&webview, page_maximized);
+            Event::UserEvent(UserEvent::Close) => {
+                save_current_bounds(&window);
+                let prefs = crate::desktop_prefs::load();
+                match prefs.close_behavior {
+                    crate::desktop_prefs::CloseBehavior::Tray if prefs.tray_enabled => {
+                        window.set_visible(false);
+                    }
+                    crate::desktop_prefs::CloseBehavior::Taskbar => {
+                        window.set_minimized(true);
+                    }
+                    _ => {
+                        let confirmed = !prefs.confirm_quit_with_active_tasks
+                            || active_tasks == 0
+                            || confirm_native(
+                                "仍有任务正在运行",
+                                &format!(
+                                    "当前有 {active_tasks} 个任务正在运行，确定要退出 MobileSci 吗？"
+                                ),
+                                "仍然退出",
+                            );
+                        if confirmed {
+                            tray::remove();
+                            begin_quit(&mut quit, &window, &webview, control_flow);
+                        }
+                    }
+                }
+            }
+            #[cfg(windows)]
+            Event::UserEvent(UserEvent::QuitRequested) => {
+                let prefs = crate::desktop_prefs::load();
+                let confirmed = !prefs.confirm_quit_with_active_tasks
+                    || active_tasks == 0
+                    || confirm_native(
+                        "仍有任务正在运行",
+                        &format!(
+                            "当前有 {active_tasks} 个任务正在运行，确定要退出 MobileSci 吗？"
+                        ),
+                        "仍然退出",
+                    );
+                if confirmed {
+                    save_current_bounds(&window);
+                    tray::remove();
+                    begin_quit(&mut quit, &window, &webview, control_flow);
+                }
             }
             #[cfg(windows)]
             Event::WindowEvent {
@@ -1015,12 +1767,78 @@ mod imp {
                 sync_maximized(&webview, page_maximized);
             }
             #[cfg(target_os = "macos")]
-            Event::UserEvent(UserEvent::Menu(id)) if id == quit_item.id() => {
-                begin_quit(&mut quit, &window, &webview, control_flow);
-            }
-            #[cfg(target_os = "macos")]
-            Event::UserEvent(UserEvent::Menu(id)) if id == reload_item.id() => {
-                let _ = webview.reload();
+            Event::UserEvent(UserEvent::Menu(id)) => {
+                let tray_show = mac_tray.as_ref().is_some_and(|t| id == t.show.id());
+                let tray_settings = mac_tray.as_ref().is_some_and(|t| id == t.settings.id());
+                let tray_quit = mac_tray.as_ref().is_some_and(|t| id == t.quit.id());
+                if id == menu_handles.quit.id() || tray_quit {
+                    let prefs = crate::desktop_prefs::load();
+                    let confirmed = !prefs.confirm_quit_with_active_tasks
+                        || active_tasks == 0
+                        || confirm_native(
+                            "仍有任务正在运行",
+                            &format!("当前有 {active_tasks} 个任务正在运行，确定要退出 MobileSci 吗？"),
+                            "仍然退出",
+                        );
+                    if confirmed {
+                        save_current_bounds(&window);
+                        mac_tray = None;
+                        begin_quit(&mut quit, &window, &webview, control_flow);
+                    }
+                } else if id == menu_handles.reload.id() {
+                    let _ = webview.reload();
+                } else if id == menu_handles.settings.id() || tray_settings {
+                    shown.set(true);
+                    window.set_visible(true);
+                    window.set_focus();
+                    dispatch_open_settings(&webview, None);
+                } else if id == menu_handles.check_updates.id() {
+                    shown.set(true);
+                    window.set_visible(true);
+                    window.set_focus();
+                    dispatch_open_settings(&webview, Some("about"));
+                } else if id == menu_handles.zoom_in.id() {
+                    let next = crate::desktop_prefs::clamp_zoom(
+                        crate::desktop_prefs::load().zoom_factor + 0.1,
+                    );
+                    let _ = crate::desktop_prefs::update(crate::desktop_prefs::DesktopPrefsPatch {
+                        zoom_factor: Some(next),
+                        ..Default::default()
+                    });
+                    let _ = webview.zoom(next);
+                } else if id == menu_handles.zoom_out.id() {
+                    let next = crate::desktop_prefs::clamp_zoom(
+                        crate::desktop_prefs::load().zoom_factor - 0.1,
+                    );
+                    let _ = crate::desktop_prefs::update(crate::desktop_prefs::DesktopPrefsPatch {
+                        zoom_factor: Some(next),
+                        ..Default::default()
+                    });
+                    let _ = webview.zoom(next);
+                } else if id == menu_handles.zoom_reset.id() {
+                    let _ = crate::desktop_prefs::update(crate::desktop_prefs::DesktopPrefsPatch {
+                        zoom_factor: Some(1.0),
+                        ..Default::default()
+                    });
+                    let _ = webview.zoom(1.0);
+                } else if id == menu_handles.always_on_top.id() {
+                    let next = !crate::desktop_prefs::load().always_on_top;
+                    window.set_always_on_top(next);
+                    let _ = crate::desktop_prefs::update(crate::desktop_prefs::DesktopPrefsPatch {
+                        always_on_top: Some(next),
+                        ..Default::default()
+                    });
+                } else if id == menu_handles.reset_bounds.id() {
+                    window.set_maximized(false);
+                    window.set_inner_size(LogicalSize::new(
+                        crate::desktop_prefs::DEFAULT_WINDOW_WIDTH as f64,
+                        crate::desktop_prefs::DEFAULT_WINDOW_HEIGHT as f64,
+                    ));
+                } else if tray_show {
+                    shown.set(true);
+                    window.set_visible(true);
+                    window.set_focus();
+                }
             }
             // Even before the page loads: a launch that brings nothing up looks
             // like a broken app. While quitting it must stay hidden.
@@ -1050,11 +1868,55 @@ mod imp {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
+                save_current_bounds(&window);
+                let prefs = crate::desktop_prefs::load();
                 #[cfg(target_os = "macos")]
-                // AppKit switches Spaces when hiding the app, unlike ordering out its window.
-                NSApplication::sharedApplication(MainThreadMarker::new().unwrap()).hide(None);
-                #[cfg(not(target_os = "macos"))]
-                begin_quit(&mut quit, &window, &webview, control_flow);
+                match prefs.close_behavior {
+                    crate::desktop_prefs::CloseBehavior::Quit => {
+                        let confirmed = !prefs.confirm_quit_with_active_tasks
+                            || active_tasks == 0
+                            || confirm_native(
+                                "仍有任务正在运行",
+                                &format!("当前有 {active_tasks} 个任务正在运行，确定要退出 MobileSci 吗？"),
+                                "仍然退出",
+                            );
+                        if confirmed {
+                            mac_tray = None;
+                            begin_quit(&mut quit, &window, &webview, control_flow);
+                        }
+                    }
+                    _ => {
+                        // AppKit switches Spaces when hiding the app, unlike ordering out its window.
+                        NSApplication::sharedApplication(MainThreadMarker::new().unwrap()).hide(None);
+                    }
+                }
+                #[cfg(windows)]
+                match prefs.close_behavior {
+                    crate::desktop_prefs::CloseBehavior::Tray if prefs.tray_enabled => {
+                        window.set_visible(false);
+                    }
+                    crate::desktop_prefs::CloseBehavior::Taskbar => {
+                        window.set_minimized(true);
+                    }
+                    _ => {
+                        let confirmed = !prefs.confirm_quit_with_active_tasks
+                            || active_tasks == 0
+                            || confirm_native(
+                                "仍有任务正在运行",
+                                &format!("当前有 {active_tasks} 个任务正在运行，确定要退出 MobileSci 吗？"),
+                                "仍然退出",
+                            );
+                        if confirmed {
+                            tray::remove();
+                            begin_quit(&mut quit, &window, &webview, control_flow);
+                        }
+                    }
+                }
+                #[cfg(target_os = "linux")]
+                {
+                    let _ = prefs;
+                    begin_quit(&mut quit, &window, &webview, control_flow);
+                }
             }
             #[cfg(target_os = "macos")]
             Event::Reopen { .. } => {
@@ -1155,7 +2017,7 @@ mod imp {
     }
 
     #[cfg(target_os = "macos")]
-    fn build_menu(quit: &MenuItem, reload: &MenuItem) -> muda::Result<Menu> {
+    fn build_menu(handles: &NativeMenuHandles) -> muda::Result<Menu> {
         let about = AboutMetadata {
             name: Some("MobileSci".into()),
             version: Some(env!("CARGO_PKG_VERSION").into()),
@@ -1168,13 +2030,16 @@ mod imp {
                 &[
                     &PredefinedMenuItem::about(None, Some(about)),
                     &PredefinedMenuItem::separator(),
+                    &handles.settings,
+                    &handles.check_updates,
+                    &PredefinedMenuItem::separator(),
                     &PredefinedMenuItem::services(None),
                     &PredefinedMenuItem::separator(),
                     &PredefinedMenuItem::hide(None),
                     &PredefinedMenuItem::hide_others(None),
                     &PredefinedMenuItem::show_all(None),
                     &PredefinedMenuItem::separator(),
-                    quit,
+                    &handles.quit,
                 ],
             )?,
             &Submenu::with_items(
@@ -1194,7 +2059,11 @@ mod imp {
                 "View",
                 true,
                 &[
-                    reload,
+                    &handles.reload,
+                    &PredefinedMenuItem::separator(),
+                    &handles.zoom_in,
+                    &handles.zoom_out,
+                    &handles.zoom_reset,
                     &PredefinedMenuItem::separator(),
                     &PredefinedMenuItem::fullscreen(None),
                 ],
@@ -1206,6 +2075,9 @@ mod imp {
                     &PredefinedMenuItem::minimize(None),
                     &PredefinedMenuItem::maximize(None),
                     &PredefinedMenuItem::separator(),
+                    &handles.always_on_top,
+                    &handles.reset_bounds,
+                    &PredefinedMenuItem::separator(),
                     &PredefinedMenuItem::close_window(None),
                 ],
             )?,
@@ -1213,13 +2085,33 @@ mod imp {
     }
 
     /// Without a handler WKWebView drops downloads and WebView2 saves them
-    /// silently into Downloads; ask where, as a browser would.
+    /// silently into Downloads; ask where, unless user configured a default folder.
     fn choose_download_path(
         window: &Window,
         url: String,
         path: &mut PathBuf,
         replaced: &RefCell<HashMap<String, PathBuf>>,
     ) -> bool {
+        let prefs = crate::desktop_prefs::load();
+        if matches!(
+            prefs.download_policy,
+            crate::desktop_prefs::DownloadPolicy::DefaultDir
+        ) {
+            let dir = if !prefs.download_dir.is_empty() {
+                PathBuf::from(&prefs.download_dir)
+            } else if let Some(d) = dirs::download_dir().or_else(dirs::home_dir) {
+                d
+            } else {
+                return false;
+            };
+            let _ = std::fs::create_dir_all(&dir);
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "download".to_string());
+            *path = unique_download_path(&dir, &name);
+            return true;
+        }
         let Some(chosen) = ask_save_path(window, path) else {
             return false;
         };

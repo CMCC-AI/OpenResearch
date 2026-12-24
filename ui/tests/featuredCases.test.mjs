@@ -306,6 +306,5 @@ test("gateway sessions route public cases, covers, and read-only assets through 
 
   const previewGw = components([detail], true, { data: detail, isPending: false, isFetching: false, error: null, refetch: async () => {} }, null, [detail], "gateway", "https://platform.example.com");
   const previewHtml = renderToStaticMarkup(React.createElement(previewGw.CaseDetailPage, { caseId: detail.id, adminPreview: true }));
-  assert.doesNotMatch(previewHtml, /请在网页管理后台预览案例草稿/);
-  assert.match(previewHtml, /选择对话和公开成果/);
+  assert.match(previewHtml, /请在网页管理后台预览案例草稿/);
 });

@@ -1,35 +1,51 @@
-import { useNavigate, useParams } from "@tanstack/react-router";
-import { lazy, Suspense, type ReactNode } from "react";
+import { useParams } from "@tanstack/react-router";
+import { lazy, Suspense } from "react";
+import type { SettingsModalTab } from "../components/settings/SettingsModalContext";
 import { Spinner } from "../components/ui";
-const SettingsView = lazy(() => import("../components/SettingsPage").then(module => ({ default: module.SettingsView })));
-import { useRuntime } from "../RemoteRuntime";
 import { isSettingsSection } from "../workspaceState";
-import { m } from "../paraglide/messages.js";
-import { PersonalSettingsFrame } from "./PersonalSettingsPage";
-import { useOptionalAuthSession } from "./AuthSession";
-import { PlatformFrame } from "./ProductNav";
 
-/** Account settings belong to the workspace, including when it has no projects. */
+const SettingsStandalonePage = lazy(() =>
+  import("../components/settings/SettingsShell").then((module) => ({
+    default: module.SettingsStandalonePage,
+  })),
+);
+
+function mapRouteTab(tab: string): {
+  initialTab: SettingsModalTab;
+  initialComputeView: "backends" | "instances";
+} {
+  if (tab === "instances") {
+    return { initialTab: "compute", initialComputeView: "instances" };
+  }
+  if (tab === "compute") {
+    return { initialTab: "compute", initialComputeView: "backends" };
+  }
+  if (tab === "projects") {
+    return { initialTab: "integrations", initialComputeView: "backends" };
+  }
+  if (tab === "storage") {
+    return { initialTab: "storage", initialComputeView: "backends" };
+  }
+  return { initialTab: "general", initialComputeView: "backends" };
+}
+
+/** Legacy `/settings/$tab` route mapped onto the unified two-pane Settings shell. */
 export function WorkspaceSettingsPage() {
   const { tab } = useParams({ from: "/settings/$tab" });
-  const navigate = useNavigate();
-  const runtime = useRuntime();
-  const session = useOptionalAuthSession();
   if (!isSettingsSection(tab) || tab === "git") return null;
-  const personal = Boolean(session?.user) && tab !== "compute" && tab !== "instances";
-  const wrap = (children: ReactNode) => personal
-    ? <PersonalSettingsFrame>{children}</PersonalSettingsFrame>
-    : <PlatformFrame title={tab === "compute" || tab === "instances" ? m.settings_page_compute() : m.settings_page_settings()}><div className="min-h-0 flex-1 overflow-y-auto">{children}</div></PlatformFrame>;
-  return wrap(
-        <Suspense fallback={<div role="status" className="flex h-full items-center justify-center"><Spinner /></div>}>
-        <SettingsView
-          embedded={personal}
-          tab={tab}
-          project={null}
-          remote={runtime.kind === "ssh"}
-          onProjectUpdate={() => {}}
-          onSelectTab={(next) => { void navigate({ to: "/settings/$tab", params: { tab: next } }); }}
-        />
-        </Suspense>
+  const mapped = mapRouteTab(tab);
+  return (
+    <Suspense
+      fallback={
+        <div role="status" className="flex h-full items-center justify-center">
+          <Spinner />
+        </div>
+      }
+    >
+      <SettingsStandalonePage
+        initialTab={mapped.initialTab}
+        initialComputeView={mapped.initialComputeView}
+      />
+    </Suspense>
   );
 }

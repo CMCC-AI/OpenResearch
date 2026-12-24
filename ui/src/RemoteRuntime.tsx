@@ -50,6 +50,7 @@ function isComplete(value: unknown): boolean {
 }
 import { resetGlobalWorkspace } from "./workspacePersistence";
 import { clearProjectWorkspaceCache } from "./useProjectWorkspace";
+import { SettingsModalProvider } from "./components/settings/SettingsModalContext";
 import { AuthSessionProvider, useAuthSession } from "./product/AuthSession";
 
 const REMOTE_FAVICON =
@@ -599,7 +600,18 @@ export function RuntimeRoot() {
       </main>
     );
   }
-  if (runtime.kind === "local") return <RuntimeContext key={getWorkspaceGeneration()} value={runtime}><AuthSessionProvider runtime={runtime}><LocalResearchEffects /><Outlet /></AuthSessionProvider></RuntimeContext>;
+  if (runtime.kind === "local") {
+    return (
+      <RuntimeContext key={getWorkspaceGeneration()} value={runtime}>
+        <AuthSessionProvider runtime={runtime}>
+          <SettingsModalProvider>
+            <LocalResearchEffects />
+            <Outlet />
+          </SettingsModalProvider>
+        </AuthSessionProvider>
+      </RuntimeContext>
+    );
+  }
   const keepWorkspace = workspaceMounted.current &&
     (runtime.session.status !== "disconnected" || runtime.session.error !== null);
   if (!keepWorkspace && runtime.session.status !== "connected") {
@@ -615,7 +627,12 @@ export function RuntimeRoot() {
   return (
     <div className="relative h-full">
       <div className="h-full" inert={showOverlay}>
-        <RuntimeContext key={getWorkspaceGeneration()} value={runtime}><QueryEvents /><Outlet /></RuntimeContext>
+        <RuntimeContext key={getWorkspaceGeneration()} value={runtime}>
+          <SettingsModalProvider>
+            <QueryEvents />
+            <Outlet />
+          </SettingsModalProvider>
+        </RuntimeContext>
       </div>
       {showOverlay && (
         <RemoteOverlay>

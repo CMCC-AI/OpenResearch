@@ -148,7 +148,7 @@ function GitHubCliHelp({
 /** The Overleaf Git authentication token and session cookie are machine-wide.
  * Which Overleaf *project* a paper pushes to is per-paper, and lives on the
  * .tex tab. */
-function OverleafCard() {
+export function OverleafCard() {
   const deleteOverleafTokenMutation = useMutation({ mutationFn: deleteOverleafToken });
   const deleteOverleafSessionMutation = useMutation({ mutationFn: deleteOverleafSession });
 

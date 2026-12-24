@@ -98,8 +98,32 @@ export function QuotaUsage({ quota }: { quota: QuotaBalance }) {
   );
 }
 
-function AccountSecurity() {
-  const { user, accountUrl: authAccountUrl, sessionSource, logout } = useAuthSession();
+export function AccountProfileCard() {
+  const { user, logout } = useAuthSession();
+  return (
+    <section className={accountCard}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="m-0 text-base font-semibold text-text">{user?.name}</h2>
+          <p className="m-0 mt-1 break-all font-mono text-xs text-subtext">{user?.email}</p>
+        </div>
+        <div className="flex items-center gap-2">
+          {user?.isAdmin && (
+            <span className="rounded-full bg-primary-subtle px-2 py-0.5 text-xs font-medium text-primary">
+              系统管理员
+            </span>
+          )}
+          <Button size="small" onClick={() => void logout()}>
+            退出登录
+          </Button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export function AccountPasswordCard() {
+  const { accountUrl: authAccountUrl, sessionSource, logout } = useAuthSession();
   const accountUrl = useCasesBase();
   const webAccountOnly = sessionSource === "gateway";
   const [busy, setBusy] = useState(false);
@@ -127,88 +151,83 @@ function AccountSecurity() {
       setBusy(false);
     }
   }
+  if (webAccountOnly) {
+    return (
+      <WebPortalNotice
+        compact
+        showCasesBackLink={false}
+        accountUrl={authAccountUrl || accountUrl}
+        targetPath="/settings/account"
+        headingId="web-password-settings-title"
+        title="修改密码"
+        description="当前桌面客户端通过本机令牌登录，暂不支持直接调用平台改密接口。请在系统浏览器中打开网页端个人设置修改密码；保存后本机令牌会同步失效，需要重新登录。"
+        openLabel="在浏览器中修改密码"
+      />
+    );
+  }
+  return (
+    <section className={accountCard}>
+      <h2 className="mb-2 text-lg font-semibold">修改密码</h2>
+      <p className="mb-4 text-sm text-subtext">
+        保存后将退出所有登录会话，请使用新密码重新登录。
+      </p>
+      <form
+        onSubmit={(event) => void changePassword(event)}
+        className="flex flex-col gap-4"
+      >
+        {(
+          [
+            {
+              name: "current",
+              label: "当前密码",
+              autoComplete: "current-password",
+            },
+            {
+              name: "password",
+              label: "新密码",
+              autoComplete: "new-password",
+            },
+            {
+              name: "confirmation",
+              label: "确认新密码",
+              autoComplete: "new-password",
+            },
+          ] as const
+        ).map((field) => (
+          <label key={field.name} className="flex flex-col gap-1 text-sm">
+            {field.label}
+            <input
+              className={accountInput}
+              name={field.name}
+              type="password"
+              autoComplete={field.autoComplete}
+              minLength={field.name === "current" ? undefined : 12}
+              maxLength={256}
+              required
+              disabled={busy}
+            />
+          </label>
+        ))}
+        {error && (
+          <p role="alert" className="text-sm text-accent-red">
+            {error}
+          </p>
+        )}
+        <div>
+          <Button type="submit" disabled={busy}>
+            {busy ? "正在保存…" : "保存并重新登录"}
+          </Button>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+function AccountSecurity() {
   return (
     <>
-      <section className={accountCard}>
-        <h2 className="mb-4 text-lg font-semibold">账户资料</h2>
-        <dl className="space-y-3 text-sm">
-          <div>
-            <dt className="text-subtext">姓名</dt>
-            <dd className="m-0 break-words">{user?.name}</dd>
-          </div>
-          <div>
-            <dt className="text-subtext">邮箱</dt>
-            <dd className="m-0 break-all">{user?.email}</dd>
-          </div>
-        </dl>
-      </section>
-      {webAccountOnly ? (
-        <WebPortalNotice
-          compact
-          showCasesBackLink={false}
-          accountUrl={authAccountUrl || accountUrl}
-          targetPath="/settings/account"
-          headingId="web-password-settings-title"
-          title="修改密码"
-          description="当前桌面客户端通过本机令牌登录，暂不支持直接调用平台改密接口。请在系统浏览器中打开网页端个人设置修改密码；保存后本机令牌会同步失效，需要重新登录。"
-          openLabel="在浏览器中修改密码"
-        />
-      ) : (
-        <section className={accountCard}>
-          <h2 className="mb-2 text-lg font-semibold">修改密码</h2>
-          <p className="mb-4 text-sm text-subtext">
-            保存后将退出所有登录会话，请使用新密码重新登录。
-          </p>
-          <form
-            onSubmit={(event) => void changePassword(event)}
-            className="flex flex-col gap-4"
-          >
-            {(
-              [
-                {
-                  name: "current",
-                  label: "当前密码",
-                  autoComplete: "current-password",
-                },
-                {
-                  name: "password",
-                  label: "新密码",
-                  autoComplete: "new-password",
-                },
-                {
-                  name: "confirmation",
-                  label: "确认新密码",
-                  autoComplete: "new-password",
-                },
-              ] as const
-            ).map((field) => (
-              <label key={field.name} className="flex flex-col gap-1 text-sm">
-                {field.label}
-                <input
-                  className={accountInput}
-                  name={field.name}
-                  type="password"
-                  autoComplete={field.autoComplete}
-                  minLength={field.name === "current" ? undefined : 12}
-                  maxLength={256}
-                  required
-                  disabled={busy}
-                />
-              </label>
-            ))}
-            {error && (
-              <p role="alert" className="text-sm text-accent-red">
-                {error}
-              </p>
-            )}
-            <div>
-              <Button type="submit" disabled={busy}>
-                {busy ? "正在保存…" : "保存并重新登录"}
-              </Button>
-            </div>
-          </form>
-        </section>
-      )}
+      <AccountProfileCard />
+      <AccountPasswordCard />
       <ConnectedLocalClientsCard />
       <LocalGatewayCard />
       <CloudHistoryCard />
@@ -334,7 +353,7 @@ function LocalDeviceList({
   );
 }
 
-function ConnectedLocalClientsCard() {
+export function ConnectedLocalClientsCard() {
   const { user, accountUrl } = useAuthSession();
   const runtime = useRuntime();
   const isCloud = isCloudHostEnvironment(accountUrl, runtime.version);
@@ -420,7 +439,7 @@ function ConnectedLocalClientsCard() {
   );
 }
 
-function LocalGatewayCard() {
+export function LocalGatewayCard() {
   const { accountUrl } = useAuthSession();
   const runtime = useRuntime();
   const qc = useQueryClient();
@@ -687,7 +706,7 @@ function LocalGatewayCard() {
   );
 }
 
-function CloudHistoryCard() {
+export function CloudHistoryCard() {
   const { user, accountUrl } = useAuthSession();
   const runtime = useRuntime();
   const isCloud = isCloudHostEnvironment(accountUrl, runtime.version);
@@ -799,7 +818,7 @@ function CloudHistoryCard() {
   );
 }
 
-function PersonalQuota() {
+export function PersonalQuota() {
   const { user, sessionSource } = useAuthSession();
   const accountUrl = useCasesBase();
   const result = useQuery({

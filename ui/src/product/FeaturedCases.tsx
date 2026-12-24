@@ -558,10 +558,10 @@ export function CaseTranscript({ detail, admin = false, fullPage = false }: { de
 export function CaseDetailPage({ caseId, adminPreview = false }: { caseId: string; adminPreview?: boolean }) {
   const publicBase = usePublicCasesBase();
   const adminBase = useCasesBase();
-  const { user, accountUrl } = useAuthSession();
+  const { user, accountUrl, sessionSource } = useAuthSession();
   const admin = Boolean(adminPreview && user?.isAdmin);
   const base = admin ? adminBase : publicBase;
-  const gatewayAdminPreview = false;
+  const gatewayAdminPreview = admin && sessionSource === "gateway";
   const progress = useCaseProgress(base, caseId, admin);
   const cachedCases = queryClient.getQueryData<{ cases: FeaturedCase[] }>(["featured-cases", base, user?.id])?.cases;
   const previewCase = cachedCases?.find((item) => item.id === caseId);

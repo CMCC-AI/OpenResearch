@@ -237,7 +237,7 @@ function defaultCaseSummary(title: string) {
 
 export function ManageCasesPage({ initialProject = "" }: { initialProject?: string }) {
   const base = useCasesBase();
-  const { user, accountUrl, canAccessResearch } = useAuthSession();
+  const { user, accountUrl, canAccessResearch, sessionSource } = useAuthSession();
   const client = useQueryClient();
   const [projectId, setProjectId] = useState(initialProject);
   const [sessionId, setSessionId] = useState("");
@@ -266,8 +266,8 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
   const [error, setError] = useState("");
   const [confirmation, setConfirmation] = useState<{ item: FeaturedCase; kind: "publish" | "delete" } | null>(null);
   const admin = Boolean(user?.isAdmin);
-  const webAdminOnly = false;
-  const canManageLocally = admin;
+  const webAdminOnly = sessionSource === "gateway";
+  const canManageLocally = admin && !webAdminOnly;
 
   const projects = useQuery({ queryKey: ["case-source-projects", base, user?.id], queryFn: () => listProjects(), enabled: canManageLocally && canAccessResearch });
   const sessions = useQuery({ queryKey: ["case-source-sessions", base, user?.id, projectId], queryFn: () => listChatSessions(projectId), enabled: canManageLocally && canAccessResearch && Boolean(projectId) });

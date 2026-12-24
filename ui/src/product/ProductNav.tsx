@@ -90,7 +90,7 @@ export function ProductSidebar({ children, connectionInfo, onCollapse, collapsed
       {canAccessResearch && <ProductImageNavLink {...capabilitiesLink} pathname={pathname} />}
     </nav>
     <div aria-label="MobileSci 项目与会话" className="product-research-navigation flex min-h-0 flex-1 flex-col border-t border-border-variant pt-2">{children ?? (canAccessResearch ? <ResearchProjectNavigation enabled={Boolean(user) && pathname !== "/settings/account" && pathname !== "/settings/quota"} /> : <p className="px-2 text-xs text-subtext">浏览管理员发布的公共案例，原项目保持独立访问权限。</p>)}</div>
-    <AccountMenu connectionInfo={connectionInfo} />
+    <AccountMenu connectionInfo={connectionInfo} collapsed={collapsed} />
   </aside>;
 }
 

@@ -229,6 +229,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         stopping: stopping.clone(),
         dashboard_lock: Arc::new(std::sync::Mutex::new(Some(dashboard_lock))),
         restart: Arc::new(tokio::sync::Notify::new()),
+        desktop_app: args.desktop_app,
     };
     // Plan-mode turns hand this port to the `orx mcp-gate` permission bridge.
     state.chat.set_up_port(actual_port);
@@ -289,6 +290,20 @@ pub async fn run(args: UpArgs) -> Result<()> {
     radar::spawn_radar_scheduler(state.radar.clone(), stopping.clone());
     if !persistent_host && !args.desktop_app {
         spawn_restart_when_idle(state.clone());
+    }
+    if args.desktop_app {
+        let chat = state.chat.clone();
+        let stopping = state.stopping.clone();
+        tokio::spawn(async move {
+            loop {
+                if stopping.load(Ordering::Relaxed) {
+                    break;
+                }
+                let count = chat.busy_sessions().await.len();
+                crate::desktop_prefs::set_active_tasks_count(count);
+                tokio::time::sleep(Duration::from_secs(3)).await;
+            }
+        });
     }
     let live_events = state.chat.clone();
     local::overleaf_live::set_event_sink(Box::new(move |name, data| {
@@ -516,6 +531,8 @@ struct AppState {
     dashboard_lock: Arc<std::sync::Mutex<Option<DashboardLock>>>,
     /// Fired by `POST /api/update/restart`; the serve loop relaunches on it.
     restart: Arc<tokio::sync::Notify>,
+    /// True when hosted inside the native desktop app window (`orx app` / macOS bundle).
+    desktop_app: bool,
 }
 
 async fn project_publication_lock(
@@ -952,6 +969,18 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
         .route(
             "/api/settings/projects",
             get(settings::project_defaults).post(settings::set_project_defaults),
+        )
+        .route(
+            "/api/settings/desktop",
+            get(settings::desktop_settings).patch(settings::set_desktop_settings),
+        )
+        .route(
+            "/api/settings/desktop/test-proxy",
+            post(settings::test_desktop_proxy),
+        )
+        .route(
+            "/api/settings/desktop/open-dir",
+            post(settings::open_desktop_dir),
         )
         .route(
             "/api/settings/telemetry",

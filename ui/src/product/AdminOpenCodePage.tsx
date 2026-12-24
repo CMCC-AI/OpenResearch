@@ -310,10 +310,10 @@ function ModelForm({ settings, base }: { settings: Settings; base: string }) {
 }
 
 export function AdminOpenCodePage() {
-  const { accountUrl } = useAuthSession();
+  const { accountUrl, sessionSource } = useAuthSession();
   const base = useCasesBase();
   const queryClient = useQueryClient();
-  const webAdminOnly = false;
+  const webAdminOnly = sessionSource === "gateway";
   const query = useQuery({
     queryKey: ["admin-opencode", base],
     queryFn: () => caseRequest<Settings | QuotaModels>(base, "admin/opencode"),
