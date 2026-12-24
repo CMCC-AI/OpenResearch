@@ -177,10 +177,6 @@ function makeSearchSig(
   return `${q}::${src}::${sc}::${nonce}`;
 }
 
-function makeRewriteSig(q: string, sc: DiscoveryScope, nonce: number): string {
-  return `${q}::${sc}::${nonce}`;
-}
-
 function makeGraphSig(q: string, coreCount: number, firstId: string): string {
   return `${q}::${coreCount}::${firstId}`;
 }
@@ -908,11 +904,6 @@ export function DiscoverPage() {
       ? makeSearchSig(initialSession.query, initialSession.source, initialSession.scope, 0)
       : null,
   );
-  const restoredRewriteSigRef = useRef<string | null>(
-    initialSession && initialSession.query.length >= 2
-      ? makeRewriteSig(initialSession.query, initialSession.scope, 0)
-      : null,
-  );
   const restoredGraphSigRef = useRef<string | null>(
     initialSession?.graphData && initialSession.query.length >= 2
       ? makeGraphSig(
@@ -1016,7 +1007,6 @@ export function DiscoverPage() {
 
   const clearRestoredGuards = useCallback(() => {
     restoredSearchSigRef.current = null;
-    restoredRewriteSigRef.current = null;
     restoredGraphSigRef.current = null;
   }, []);
 
@@ -1054,10 +1044,6 @@ export function DiscoverPage() {
       restoredSearchSigRef.current =
         snap.query.length >= 2 && (snap.papers.length > 0 || snap.hasCompleted)
           ? makeSearchSig(snap.query, snap.source, snap.scope, nextNonce)
-          : null;
-      restoredRewriteSigRef.current =
-        snap.query.length >= 2
-          ? makeRewriteSig(snap.query, snap.scope, nextNonce)
           : null;
       restoredGraphSigRef.current =
         snap.graphData && snap.query.length >= 2
@@ -1384,6 +1370,10 @@ export function DiscoverPage() {
     setGraphLoading(false);
     setGraphError(null);
     setClusteringLoading(false);
+    setRewriteSuggestion(null);
+    setRewriteEditedText("");
+    setRewriteDismissed(false);
+    setRewriteLoading(false);
     setViewMode("list");
     setFilterSource(null);
     setActiveClusterId(null);
@@ -1454,39 +1444,6 @@ export function DiscoverPage() {
       retryControllers.current = {};
     };
   }, [query, source, scope, searchNonce]);
-
-  useEffect(() => {
-    if (query.length < 2) return;
-    if (restoredRewriteSigRef.current === makeRewriteSig(query, scope, searchNonce)) {
-      return;
-    }
-    const hasNonAscii = /[^\x20-\x7E]/.test(query);
-    const words = query.trim().split(/\s+/).filter(Boolean);
-    const shouldAutoRewrite = hasNonAscii || words.length === 1 || words.length > 5;
-    if (!shouldAutoRewrite) {
-      setRewriteSuggestion(null);
-      return;
-    }
-    const controller = new AbortController();
-    setRewriteDismissed(false);
-    setRewriteLoading(true);
-    rewriteDiscoverQuery(
-      query,
-      scope,
-      controller.signal,
-      selectedDiscoverModelRef.current ?? undefined,
-    )
-      .then((res) => {
-        setRewriteSuggestion(res);
-        setRewriteEditedText(res.booleanQuery || res.englishQuery || query);
-        setRewriteLoading(false);
-      })
-      .catch((err: unknown) => {
-        if (err instanceof DOMException && err.name === "AbortError") return;
-        setRewriteLoading(false);
-      });
-    return () => controller.abort();
-  }, [query, scope, searchNonce]);
 
   const generateKnowledgeGraph = useCallback(() => {
     if (corePapers.length === 0) return;
