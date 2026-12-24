@@ -814,6 +814,7 @@ pub async fn discover_alphaxiv_radar_page(
         .json::<Vec<PaperHit>>()
         .await?
         .into_iter()
+        .filter(|h| !is_alphaxiv_exclusive_slug(&h.paper_id))
         .take(limit as usize)
         .map(LitHit::from)
         .collect())
@@ -857,6 +858,25 @@ pub(crate) fn is_standard_arxiv_id(paper_id: &str) -> bool {
             }
         };
         return valid_seq && valid_archive;
+    }
+    false
+}
+
+/// True for alphaXiv-exclusive native slugs (e.g.
+/// `2612.diffusion-transformer-kv-quantization`, `2611.llm-memory-survey`):
+/// starts with `YYMM.` where the suffix is not a canonical 4–5 digit arXiv
+/// sequence number. Leaves canonical arXiv ids (`2401.12345`, `hep-th/9901001`)
+/// and federated external preprint ids (`psyarxiv:2u7h4`, `socarxiv:wbfqd`) intact.
+pub(crate) fn is_alphaxiv_exclusive_slug(paper_id: &str) -> bool {
+    let base = versionless_id(paper_id.trim());
+    if is_standard_arxiv_id(base) {
+        return false;
+    }
+    if let Some((ym, slug)) = base.split_once('.') {
+        return ym.len() == 4
+            && ym.chars().all(|c| c.is_ascii_digit())
+            && !slug.is_empty()
+            && slug.chars().any(|c| c.is_ascii_alphabetic() || c == '-');
     }
     false
 }
@@ -6685,6 +6705,17 @@ mod tests {
         ));
         assert!(!super::is_standard_arxiv_id("psyarxiv:2u7h4"));
         assert!(!super::is_standard_arxiv_id("socarxiv:wbfqd"));
+
+        assert!(super::is_alphaxiv_exclusive_slug(
+            "2612.diffusion-transformer-kv-quantization"
+        ));
+        assert!(super::is_alphaxiv_exclusive_slug(
+            "2611.ai-thinking-style-job-competency"
+        ));
+        assert!(!super::is_alphaxiv_exclusive_slug("2401.12345"));
+        assert!(!super::is_alphaxiv_exclusive_slug("hep-th/9901001"));
+        assert!(!super::is_alphaxiv_exclusive_slug("psyarxiv:2u7h4"));
+        assert!(!super::is_alphaxiv_exclusive_slug("socarxiv:wbfqd"));
 
         let openalex = LitHit {
             source: "openalex".to_string(),

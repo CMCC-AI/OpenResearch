@@ -1913,6 +1913,9 @@ fn is_channel_stale(feed: Option<&StoredRadarFeed>, now_val: i64) -> bool {
 fn parse_cached_papers(feed: Option<&StoredRadarFeed>) -> Vec<LitHit> {
     feed.and_then(|f| serde_json::from_str::<Vec<LitHit>>(&f.papers_json).ok())
         .unwrap_or_default()
+        .into_iter()
+        .filter(|p| p.source != "alphaxiv" || !crate::client::is_alphaxiv_exclusive_slug(&p.id))
+        .collect()
 }
 
 fn parse_cached_sources(feed: Option<&StoredRadarFeed>) -> Vec<String> {

@@ -207,6 +207,7 @@ async fn fetch_single_source(
             )
             .await?
             .into_iter()
+            .filter(|h| !crate::client::is_alphaxiv_exclusive_slug(&h.paper_id))
             .take(limit as usize)
             .map(LitHit::from)
             .collect();
