@@ -63,7 +63,7 @@ pub(crate) fn resolve_pdf_url(hit: &LitHit) -> Option<String> {
 /// 封存失败时清掉半成品包，不留孤儿。
 pub(crate) fn ingest_pdf_bytes_at(
     root: &Path,
-    run_id: &str,
+    _run_id: &str,
     source: &str,
     paper_id: &str,
     title: &str,
