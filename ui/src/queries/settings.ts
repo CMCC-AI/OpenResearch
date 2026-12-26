@@ -129,12 +129,6 @@ export const getProjectGitStatusQuery = (projectId: string) => queryOptions({
   staleTime: 30_000,
 });
 
-export const getTelemetryQuery = () => queryOptions({
-  queryKey: workspaceKey("getTelemetry"),
-  queryFn: ({ signal }) => api.getTelemetry(signal),
-  staleTime: 300_000,
-});
-
 export const getHarnessSetupCommandsQuery = () => queryOptions({
   queryKey: workspaceKey("getHarnessSetupCommands"),
   queryFn: ({ signal }) => api.getHarnessSetupCommands(signal),
@@ -204,13 +198,4 @@ export const getLocalModelsQuery = () => queryOptions({
   queryKey: workspaceKey("getLocalModels"),
   queryFn: ({ signal }) => api.getLocalModels(signal),
   staleTime: 30_000,
-});
-
-export const reportLocaleQuery = (locale: string) => queryOptions({
-  queryKey: workspaceKey("reportLocale", locale),
-  queryFn: ({ signal }) => api.reportLocale(locale, signal),
-  staleTime: 0,
-  retry: 3,
-  retryDelay: 1_000,
-  refetchOnWindowFocus: false,
 });

@@ -185,10 +185,7 @@ impl ChatHost {
             .map(|(_, mode)| mode == "bypass")
             .unwrap_or(bypass);
 
-        if is_bypass
-            && !plan_mode
-            && tool_name != "ExitPlanMode"
-        {
+        if is_bypass && !plan_mode && tool_name != "ExitPlanMode" {
             return Ok(PermissionDecision::Allow {
                 updated_input: Some(tool_input),
             });

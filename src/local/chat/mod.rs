@@ -1345,9 +1345,8 @@ use session_env::child_path;
 #[cfg(all(test, unix))]
 use session_env::{bash_env_hook, zsh_startup_wrapper, zshenv_hook, BIN_DIR_ENV};
 pub use session_env::{
-    in_local_session, launching_chat_harness, launching_chat_session, prepare_env,
-    set_chat_session_env, trusted_up_port, CHAT_HARNESS_ENV, CHAT_SESSION_ENV, LOCAL_SESSION_ENV,
-    UP_AUTH_TOKEN_ENV, UP_VERSION_ENV,
+    in_local_session, launching_chat_session, prepare_env, set_chat_session_env, trusted_up_port,
+    CHAT_HARNESS_ENV, CHAT_SESSION_ENV, LOCAL_SESSION_ENV, UP_AUTH_TOKEN_ENV, UP_VERSION_ENV,
 };
 pub(crate) use session_env::{set_up_auth_token, up_auth_token};
 pub use watcher::watch_runs;
@@ -1361,8 +1360,6 @@ use watcher::{
 
 #[cfg(test)]
 mod cap_tests;
-
-
 
 #[cfg(test)]
 mod run_wakeup_tests;

@@ -97,9 +97,7 @@ import {
   cancelRun,
   DEMO_MAIN_SESSION_ID,
   DEMO_OVERVIEW_ARTIFACT,
-  captureUiEvent,
   isDemoProjectId,
-  type FirstAction,
   updateUiState,
   type AgentSelection,
   type Autonomy,
@@ -786,9 +784,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const [composerFocusNonce, setComposerFocusNonce] = useState(0);
   const openDemoWelcome = useCallback(() => setDemoWelcomeOpen(true), []);
   const closeDemoWelcome = useCallback(async (choice: "explore_demo" | "create_project" | "dismiss") => {
-    const firstClose = tourCompletedRef.current === false;
     const saved = await updateUiStateMutation.mutateAsync({ tourCompleted: true });
-    if (firstClose) captureUiEvent({ name: "demo_welcome_choice", choice });
     setUiState((current) => current && { ...current, tourCompleted: saved.tourCompleted });
     setDemoWelcomeOpen(false);
     if (choice === "explore_demo") setComposerFocusNonce((n) => n + 1);
@@ -819,29 +815,11 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const projectIdRef = useRef(projectId);
   projectIdRef.current = projectId;
 
-  // The CLI keeps only the earliest report per surface, so these are safe to
-  // fire on every open.
-  const reportFirstAction = useCallback(
-    (action: FirstAction) => {
-      if (!projectId) return;
-      captureUiEvent({
-        name: "first_action",
-        surface: isDemoProjectId(projectId) ? "demo" : "project",
-        action,
-      });
-    },
-    [projectId],
-  );
-  useEffect(() => {
-    if (mainView !== "chat" && mainView !== "skills") reportFirstAction("open_settings");
-  }, [mainView, reportFirstAction]);
-
   const openExperimentsTab = useCallback((replace = false) => {
     if (replace && (!navigationRef.current.isTask || navigationRef.current.pane)) return;
-    reportFirstAction("open_experiment");
     setExperimentsTabOpen(true);
     navigatePane({ kind: "home", view: "experiments" }, replace);
-  }, [navigatePane, reportFirstAction]);
+  }, [navigatePane]);
 
   const loadInitialState = () => {
     void projectsQuery.refetch();
@@ -920,7 +898,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     intent: TabOpenIntent = "preview",
     runId?: string,
   ) => {
-    reportFirstAction("open_experiment");
     const tab = { id, view };
     setExpTabs((prev) => (prev.some((t) => sameExpTab(t, tab)) ? prev : [...prev, tab]));
     if (view === "terminal" && isDemoProjectId(projectIdRef.current)) {

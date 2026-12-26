@@ -151,26 +151,7 @@ impl ChatHost {
                 if terminal_won {
                     ctx.push_turn_failure(&kind, message, ctx.delivery_state.recovery_action());
                 }
-                if terminal_won && ctx.retry_exhausted {
-                    let retry_owner = ctx.retry_owner.as_deref().unwrap_or_else(|| {
-                        if kind.ends_with("_terminal") {
-                            "native"
-                        } else {
-                            "orx"
-                        }
-                    });
-                    crate::telemetry::capture(
-                        "chat_retry_exhausted",
-                        json!({
-                            "harness": ctx.harness,
-                            "owner": retry_owner,
-                            "reason": kind,
-                            "attempt": ctx.attempt_count,
-                        }),
-                    );
-                }
             }
-            crate::telemetry::retry_outbox_async().await;
             ctx.assistant.completed_at = Some(now_ms());
             let _ = ctx.flush_final_async_with_store(Store::open).await;
             if let Some(path) = ctx.target_event_path.as_ref() {
@@ -642,7 +623,7 @@ impl ChatHost {
                 .then(|| turn_id.clone())
                 .flatten();
             let message_id = active.as_ref().map(|a| a.message_id.clone());
-            let native_shutdown: _ = async {
+            let native_shutdown = async {
                 if mode == StopMode::Shutdown {
                     host.clear_opencode_steers(&session_id);
                     return (Option::<crate::error::Error>::None, Vec::new());
@@ -701,7 +682,8 @@ impl ChatHost {
                 tokio::time::timeout(Duration::from_secs(10), native_shutdown),
                 persistence,
             );
-            let (_interrupted_items, read_steers) = native_result.ok().unwrap_or((None, Vec::new()));
+            let (_interrupted_items, read_steers) =
+                native_result.ok().unwrap_or((None, Vec::new()));
             if let Ok(Some(message)) = persisted {
                 host.emit("chat.message", message_json(&message, &session_id));
             }
@@ -728,7 +710,6 @@ impl ChatHost {
                     Store::open,
                 )
                 .await;
-                crate::telemetry::retry_outbox_async().await;
                 let message = reconcile_target_file(&session_id, &active.message_id);
                 if let Some(message) = message {
                     host.emit("chat.message", message_json(&message, &session_id));

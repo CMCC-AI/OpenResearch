@@ -1,5 +1,5 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { CheckCircle2, Download, ExternalLink, Info, RefreshCw, ShieldCheck } from "lucide-react";
+import { useMutation } from "@tanstack/react-query";
+import { CheckCircle2, Download, ExternalLink, RefreshCw, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import {
   applyUpdate,
@@ -7,18 +7,14 @@ import {
   installCli,
   openUpdateInstaller,
   setAutoUpdate as setAutoUpdateApi,
-  setTelemetry,
   type InstallChannel,
   type InstalledCli,
-  type TelemetrySettings,
 } from "../../api";
 import { ltr } from "../../i18n";
 import { m } from "../../paraglide/messages.js";
 import { formatFileSize } from "../../product/clientReleases";
-import { setScopedQueryData } from "../../queries/client";
-import { getTelemetryQuery } from "../../queries/settings";
 import { releaseNotesUrl, useRestartApp, useUpdateStatus } from "../UpdateBanner";
-import { Button, LoadingRow, Spinner, Switch, Tooltip } from "../ui";
+import { Button, LoadingRow, Spinner, Switch } from "../ui";
 import {
   KV_CLASS_NAME,
   PROJECT_DEFAULT_ROW_CLASS_NAME,
@@ -302,76 +298,6 @@ export function UpdatesTab({ showInstallCli = true }: { showInstallCli?: boolean
           <div className="error">{error ?? status.lastError}</div>
         )}
       </div>
-    </>
-  );
-}
-
-export function TelemetryTab() {
-  const setTelemetryMutation = useMutation({ mutationFn: setTelemetry });
-
-  const settingsOptions = getTelemetryQuery();
-  const settingsQuery = useQuery(settingsOptions);
-  const settings = settingsQuery.data ?? null;
-  const setSettings = (value: React.SetStateAction<TelemetrySettings | null>) => {
-    setScopedQueryData(
-      settingsOptions.queryKey,
-      (current) => (typeof value === "function" ? value(current ?? null) : value) ?? undefined,
-    );
-  };
-  const [saving, setSaving] = useState(false);
-  const [actionError, setError] = useState<string | null>(null);
-  const error = actionError ?? settingsQuery.error?.message ?? null;
-
-  const toggle = () => {
-    if (!settings || saving) return;
-    setSaving(true);
-    setError(null);
-    void setTelemetryMutation
-      .mutateAsync(!settings.preferenceEnabled)
-      .then(setSettings)
-      .catch((err) => setError(err instanceof Error ? err.message : String(err)))
-      .finally(() => setSaving(false));
-  };
-
-  return (
-    <>
-      <h2>{m.settings_page_usage_analytics()}</h2>
-      {!settings ? (
-        error ? (
-          <div className="error">{error}</div>
-        ) : (
-          <LoadingRow>
-            <Spinner /> {m.settings_page_loading()}
-          </LoadingRow>
-        )
-      ) : (
-        <div className={`${SETTINGS_CARD_CLASS_NAME} mt-3`}>
-          <div className={PROJECT_DEFAULT_ROW_CLASS_NAME}>
-            <div>
-              <div className="project-default-title inline-flex items-center gap-1.5 text-base font-medium">
-                {m.settings_page_anonymous_usage_analytics()}
-                {settings.locked && settings.reason && (
-                  <Tooltip
-                    content={`${m.settings_page_currently_off()} ${settings.reason}.`}
-                    className="text-subtext"
-                  >
-                    <Info size={15} />
-                  </Tooltip>
-                )}
-              </div>
-              <p>{m.settings_page_no_code_prompts_file_contents_or_account_identifiers()}</p>
-            </div>
-            <Switch
-              type="button"
-              checked={settings.enabled}
-              aria-label={m.settings_page_anonymous_usage_analytics()}
-              disabled={saving || settings.locked}
-              onClick={toggle}
-            />
-          </div>
-          {error && <div className="error">{error}</div>}
-        </div>
-      )}
     </>
   );
 }

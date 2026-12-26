@@ -251,16 +251,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
     }
 
     spawn_agent_preflight(state.clone());
-    // A fresh install's demo worktree takes ~15 sequential git spawns — build
-    // it while the onboarding screen is up instead of inside the confirm click.
-    // On Windows those spawns run at idle priority (see `demo::prewarm`) so
-    // they only take cores the catalog fill's probes leave free. The data-dir
-    // gate keeps it from racing a mid-flight directory move.
-    if !persistent_host {
-        let move_in_progress = state.data_dir_move_in_progress.clone();
-        let gate = state.data_dir_gate.clone();
-        tokio::task::spawn_blocking(move || local::demo::prewarm(move_in_progress, gate));
-    }
     // Deliver explicitly registered run wake-ups once their chat becomes idle.
     tokio::spawn(local::chat::watch_runs(
         state.chat.clone(),
@@ -342,7 +332,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
             }
         }
         if !args.no_browser {
-            browser::open_dashboard(&url, crate::telemetry::UpLaunchMode::of(&args));
+            browser::open_dashboard(&url);
         }
     }
 
@@ -965,19 +955,6 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
         .route(
             "/api/settings/desktop/open-dir",
             post(settings::open_desktop_dir),
-        )
-        .route(
-            "/api/settings/telemetry",
-            get(updates_telemetry::telemetry_settings)
-                .post(updates_telemetry::set_telemetry_settings),
-        )
-        .route(
-            "/api/telemetry/event",
-            post(updates_telemetry::record_ui_event),
-        )
-        .route(
-            "/api/telemetry/locale",
-            post(updates_telemetry::set_dashboard_locale),
         )
         .route(
             "/api/settings/profile",

@@ -279,7 +279,7 @@ fn finalize(
         total_bytes: total,
     });
     super::storage::repair_paths(target, &[(source.to_path_buf(), target.to_path_buf())])?;
-    super::demo::repair_installed_origin(target)?;
+    // Nothing to repair after removing built-in demo projects.
     crate::config::set_settings_data_dir(Some(target.to_string_lossy().into_owned()))
 }
 

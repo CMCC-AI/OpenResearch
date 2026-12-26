@@ -428,16 +428,6 @@ impl ChatHost {
                     "chat.busy",
                     json!({ "sessionId": session_id, "busy": true }),
                 );
-                crate::telemetry::capture(
-                    "chat_recovery_action",
-                    json!({
-                        "harness": session.harness,
-                        "owner": "orx",
-                        "reason": "terminal_turn",
-                        "attempt": turn.attempt_count,
-                        "action": "retry",
-                    }),
-                );
                 let ctx = turn_ctx_from_stored(self.clone(), &session, project, &turn, assistant);
                 let launched = self.launch_turn_ctx(ctx, guard, None).await;
                 let submission = match launched {
@@ -532,16 +522,6 @@ impl ChatHost {
                         existing: true,
                     });
                 }
-                crate::telemetry::capture(
-                    "chat_recovery_action",
-                    json!({
-                        "harness": session.harness,
-                        "owner": "orx",
-                        "reason": "terminal_turn",
-                        "attempt": turn.attempt_count,
-                        "action": "continue",
-                    }),
-                );
                 Ok(SendMessageResult {
                     steered: false,
                     turn_id: recovered_by,
@@ -1357,7 +1337,7 @@ impl ChatHost {
                 bootstrap.as_deref(),
                 session.goal.as_deref(),
                 Autonomy::from_stored(session.autonomy.as_deref()).turn_context(),
-                crate::local::demo::turn_context(&project.id),
+                None,
                 shell_context.as_deref(),
                 expanded,
             )
@@ -1496,9 +1476,7 @@ impl ChatHost {
             guard.release().await;
             return Ok(TurnSubmission::NotStarted);
         }
-        if starts_session {
-            crate::telemetry::capture_chat_session_started(&session.harness);
-        }
+        let _ = starts_session;
         if let Some(user_msg) = user_msg.as_ref() {
             self.emit("chat.message", message_json(user_msg, &session.id));
         }

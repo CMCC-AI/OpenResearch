@@ -19,7 +19,7 @@ pub async fn run(args: crate::VersionArgs) -> Result<()> {
         return Ok(());
     }
     if args.build_channel {
-        println!("{}", crate::telemetry::build_channel());
+        println!("{}", crate::local_settings::build_channel());
         return Ok(());
     }
 

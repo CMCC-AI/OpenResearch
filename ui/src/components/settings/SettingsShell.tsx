@@ -51,18 +51,11 @@ import { InstanceHistory } from "./InstancesSection";
 import { OverleafCard, ProjectDefaultsTab } from "./ProjectAndGitTabs";
 import type { SettingsModalTab } from "./SettingsModalContext";
 import { StorageTab } from "./StorageTab";
-import { InstallCliRow, TelemetryTab, UpdatesTab } from "./UpdatesAndTelemetryTab";
+import { InstallCliRow, UpdatesTab } from "./UpdatesAndTelemetryTab";
 
 const LOCALE_CHOICES: { id: Locale; label: string }[] = [
   { id: "zh-CN", label: "简体中文" },
   { id: "en", label: "English" },
-  { id: "ja", label: "日本語" },
-  { id: "ko", label: "한국어" },
-  { id: "es", label: "Español" },
-  { id: "fa", label: "فارسی" },
-  { id: "ar", label: "العربية" },
-  { id: "hi", label: "हिन्दी" },
-  { id: "pl", label: "Polski" },
 ];
 
 const ZOOM_STEPS = [80, 90, 100, 110, 125, 150];
@@ -106,7 +99,7 @@ export const SETTINGS_NAV_GROUPS: NavGroup[] = [
     label: "数据与系统",
     items: [
       { id: "storage", label: "存储与历史", icon: Database },
-      { id: "about", label: "隐私、更新与关于", icon: Info },
+      { id: "about", label: "更新与关于", icon: Info },
     ],
   },
 ];
@@ -147,9 +140,8 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
   { tab: "integrations", rowId: "row-cli", title: "命令行工具 msci / orx", tabLabel: "项目与集成", keywords: "cli path 终端" },
   { tab: "storage", rowId: "row-datadir", title: "本地数据目录与迁移", tabLabel: "存储与历史", keywords: "storage directory 迁移 磁盘" },
   { tab: "storage", rowId: "row-cloud-history", title: "云端历史索引", tabLabel: "存储与历史", keywords: "history archive 归档 报告" },
-  { tab: "about", rowId: "row-updates", title: "软件更新与版本", tabLabel: "隐私、更新与关于", keywords: "update version 更新 版本" },
-  { tab: "about", rowId: "row-telemetry", title: "隐私与匿名使用分析", tabLabel: "隐私、更新与关于", keywords: "telemetry privacy 遥测 隐私" },
-  { tab: "about", rowId: "row-about", title: "关于 MobileSci", tabLabel: "隐私、更新与关于", keywords: "about home 产品首页" },
+  { tab: "about", rowId: "row-updates", title: "软件更新与版本", tabLabel: "更新与关于", keywords: "update version 更新 版本" },
+  { tab: "about", rowId: "row-about", title: "关于 MobileSci", tabLabel: "更新与关于", keywords: "about home 产品首页" },
 ];
 
 function GeneralTab({ rowHighlight }: { rowHighlight?: string | null }) {
@@ -510,17 +502,14 @@ function AboutTab({ rowHighlight }: { rowHighlight?: string | null }) {
   return (
     <div className="space-y-4">
       <div>
-        <h2 className="m-0 text-lg font-semibold text-text">隐私、更新与关于</h2>
-        <p className="m-0 mt-1 text-sm text-subtext">软件版本、匿名使用分析与产品入口。</p>
+        <h2 className="m-0 text-lg font-semibold text-text">更新与关于</h2>
+        <p className="m-0 mt-1 text-sm text-subtext">软件版本、更新检查与产品入口。</p>
       </div>
       {!remote && (
         <div id="row-updates" className={hl("row-updates")}>
           <UpdatesTab showInstallCli={false} />
         </div>
       )}
-      <div id="row-telemetry" className={hl("row-telemetry")}>
-        <TelemetryTab />
-      </div>
       <div id="row-about" className={`settings-group-surface flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border-variant p-4 ${hl("row-about")}`}>
         <div>
           <div className="text-sm font-semibold text-text">MobileSci {runtime.version}</div>

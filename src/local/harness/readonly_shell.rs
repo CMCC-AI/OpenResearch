@@ -65,7 +65,7 @@ const GIT_WHOLE_VERB_READS: &[&str] = &[
 ///
 /// The payload shape is Claude Code's hook contract: `tool_name` names the tool
 /// and `tool_input.command` carries the Bash command line.
-
+///
 /// safe — so such a command just falls back to plan mode's normal gate; run it
 /// outside a batch to have it auto-allowed.
 ///
@@ -379,4 +379,3 @@ fn is_readonly_git(tokens: &[&str]) -> bool {
 fn subcommand<'a>(tokens: &mut impl Iterator<Item = &'a str>) -> Option<&'a str> {
     tokens.find(|t| !t.starts_with('-'))
 }
-

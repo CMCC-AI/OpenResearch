@@ -145,19 +145,6 @@ impl Store {
         Ok(())
     }
 
-    /// A native turn's current model after a reroute; unlike tool invocations, a later reroute
-    /// replaces it.
-    pub(crate) fn record_native_reroute(
-        &self,
-        call_id: &str,
-        identity: &InvocationIdentity,
-    ) -> Result<()> {
-        identity.validate()?;
-        self.prune_unowned_invocations()?;
-        self.conn.execute("INSERT INTO native_invocation_identities (harness, call_id, identity_json, session_id, created_at) VALUES (?1, ?2, ?3, NULL, ?4) ON CONFLICT(harness, call_id) DO UPDATE SET identity_json = excluded.identity_json", params![identity.harness, call_id, serde_json::to_string(identity)?, now_ms()])?;
-        Ok(())
-    }
-
     /// Identities no chat owns are kept for a week.
     fn prune_unowned_invocations(&self) -> Result<()> {
         self.conn.execute(
@@ -193,8 +180,7 @@ impl Store {
         if let Some(report) = report {
             let mut payload: serde_json::Value = serde_json::from_str(&report)?;
             payload["events"][0]["properties"]["status"] = serde_json::json!(status.as_str());
-            payload["events"][0]["occurredAt"] =
-                serde_json::json!(crate::telemetry::iso8601_utc(now_ms()));
+            payload["events"][0]["occurredAt"] = serde_json::json!(now_ms().to_string());
             let id = payload["events"][0]["eventId"]
                 .as_str()
                 .ok_or_else(|| anyhow!("Missing run telemetry event ID"))?
@@ -237,19 +223,6 @@ impl Store {
             }
         }
         Ok(latest)
-    }
-
-    /// Whether `total` is already this native turn's counted total.
-    pub(crate) fn cumulative_counted(
-        &self,
-        harness: &str,
-        native_scope: &str,
-        native_turn: &str,
-        total: &TokenUsage,
-    ) -> Result<bool> {
-        Ok(self
-            .cumulative_baseline(harness, native_scope, native_turn)?
-            .is_some_and(|baseline| &baseline.usage == total))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -425,7 +398,7 @@ impl Store {
         turn_id: &str,
         harness: &str,
     ) -> Result<()> {
-        self.conn.execute("INSERT INTO chat_usage_executions (execution_id, turn_id, harness, report_id, suppressed) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(execution_id) DO NOTHING", params![execution_id, turn_id, harness, uuid::Uuid::new_v4().to_string(), !crate::telemetry::accounting_reports_enabled()])?;
+        self.conn.execute("INSERT INTO chat_usage_executions (execution_id, turn_id, harness, report_id, suppressed) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(execution_id) DO NOTHING", params![execution_id, turn_id, harness, uuid::Uuid::new_v4().to_string(), true])?;
         Ok(())
     }
 
@@ -541,7 +514,7 @@ impl Store {
                     |row| row.get(0),
                 )
                 .optional()?;
-            let mut reports = Vec::new();
+            let reports = Vec::new();
             if !suppressed {
                 for ((model, provider, _), samples) in grouped {
                     let sum = |field: fn(&TokenUsage) -> Option<u64>| -> Option<u64> {
@@ -602,11 +575,7 @@ impl Store {
                     } else {
                         "partial"
                     });
-                    if let Some(report) =
-                        crate::telemetry::pending_event_payload("chat_model_usage", properties)
-                    {
-                        reports.push(report);
-                    }
+                    let _ = properties;
                 }
             }
             drop(samples);
@@ -641,6 +610,7 @@ impl Store {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn pending_telemetry(&self) -> Result<Vec<(String, serde_json::Value)>> {
         let mut stmt = self.conn.prepare(
             "SELECT event_id, payload_json FROM telemetry_pending_events ORDER BY rowid LIMIT 100",
@@ -655,6 +625,7 @@ impl Store {
         .collect()
     }
 
+    #[cfg(test)]
     pub(crate) fn acknowledge_pending_telemetry(&self, event_id: &str) -> Result<()> {
         self.conn.execute(
             "DELETE FROM telemetry_pending_events WHERE event_id = ?1",
@@ -663,6 +634,7 @@ impl Store {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn purge_pending_telemetry(&self) -> Result<()> {
         let tx = self.begin()?;
         tx.execute("DELETE FROM telemetry_pending_events", [])?;

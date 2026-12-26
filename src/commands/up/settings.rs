@@ -171,7 +171,7 @@ pub(super) async fn set_git_settings(Json(req): Json<SetGitSettingsReq>) -> ApiR
 }
 
 fn profile_settings_json() -> Value {
-    json!(crate::telemetry::load_profile())
+    json!(crate::local_settings::load_profile())
 }
 
 pub(super) async fn profile_settings() -> ApiResult {
@@ -190,15 +190,15 @@ pub(super) struct SetProfileReq {
     #[serde(default)]
     pub(super) background: Option<String>,
     #[serde(default)]
-    pub(super) papers: Vec<crate::telemetry::ProfilePaper>,
+    pub(super) papers: Vec<crate::local_settings::ProfilePaper>,
 }
 
 pub(super) fn profile_settings_update(
     req: SetProfileReq,
-    current: crate::telemetry::ResearchProfile,
-) -> std::result::Result<crate::telemetry::ResearchProfile, ApiError> {
+    current: crate::local_settings::ResearchProfile,
+) -> std::result::Result<crate::local_settings::ResearchProfile, ApiError> {
     if req.research_areas.is_empty() {
-        Ok(crate::telemetry::ResearchProfile {
+        Ok(crate::local_settings::ResearchProfile {
             research_areas: current.research_areas,
             other_area: current.other_area,
             background: req.background.filter(|value| !value.trim().is_empty()),
@@ -215,9 +215,9 @@ pub(super) fn profile_settings_update(
 }
 
 pub(super) async fn set_profile_settings(Json(req): Json<SetProfileReq>) -> ApiResult {
-    let profile = profile_settings_update(req, crate::telemetry::load_profile())?;
+    let profile = profile_settings_update(req, crate::local_settings::load_profile())?;
     tokio::task::spawn_blocking(move || {
-        crate::telemetry::set_profile(profile)
+        crate::local_settings::set_profile(profile)
             .map_err(|e| ApiError::from(anyhow!("could not save profile: {e}")))?;
         Ok(Json(profile_settings_json()))
     })
@@ -451,7 +451,7 @@ pub(super) async fn set_lit_sources_settings(Json(req): Json<SetLitSourcesReq>) 
                 disabled.push(source.as_str().to_string());
             }
         }
-        crate::telemetry::set_disabled_lit_sources(disabled)
+        crate::local_settings::set_disabled_lit_sources(disabled)
             .map_err(|e| ApiError::from(anyhow!("could not save literature sources: {e}")))?;
         Ok(Json(lit_sources_json()))
     })

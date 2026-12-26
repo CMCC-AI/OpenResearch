@@ -58,7 +58,9 @@ fn user_stop_aborts_before_queue_database_and_cleanup_waits() {
                     }
                 }
                 let store = Store::open().unwrap();
-                let host = Arc::new(ChatHost::new(Arc::new(crate::local::opencode::AgentHost::new(None))));
+                let host = Arc::new(ChatHost::new(Arc::new(
+                    crate::local::opencode::AgentHost::new(None),
+                )));
                 host.durable_turns
                     .lock()
                     .unwrap()

@@ -29,7 +29,9 @@ fn user_stop_owned_settlement_handles_active_reservation_and_storage_failures() 
             .unwrap()
             .block_on(async {
                 let store = Store::open().unwrap();
-                let host = Arc::new(ChatHost::new(Arc::new(crate::local::opencode::AgentHost::new(None))));
+                let host = Arc::new(ChatHost::new(Arc::new(
+                    crate::local::opencode::AgentHost::new(None),
+                )));
                 host.durable_turns
                     .lock()
                     .unwrap()

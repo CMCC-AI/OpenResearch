@@ -13,7 +13,6 @@ import {
 import { ArrowDown, MessageSquareQuote, MoreHorizontal } from "lucide-react";
 import { appBasePath } from "../appBasePath";
 import {
-  captureUiEvent,
   createChatSession,
   DEMO_PROJECT_ID,
   DEMO_RUN_EXPERIMENT_PROMPT,
@@ -32,7 +31,6 @@ import {
   type ChatImageAttachment,
   type ChatMessage,
   type ChatSession,
-  type FirstActionSurface,
   type Harness,
   type PromptAnswer,
 } from "../api";
@@ -1010,7 +1008,6 @@ export function ChatPanel({
     historyLoading,
   });
   const homeSubmissionPending = Boolean(homeSubmission) || startingHomeSubmission === projectId;
-  const telemetrySurface: FirstActionSurface = projectId === DEMO_PROJECT_ID ? "demo" : "project";
 
   useEffect(() => {
     if (!composerPrefill) return;
@@ -1068,11 +1065,6 @@ export function ChatPanel({
       return;
     }
     if (imageInputBlocked) return;
-    captureUiEvent({
-      name: "first_action",
-      surface: telemetrySurface,
-      action: "typed_prompt",
-    });
     if (preparingSend.current || uploadingMaterialsRef.current) return;
     const planRequested = !!composerCommand;
     const toggledPlanMode = !planActive;

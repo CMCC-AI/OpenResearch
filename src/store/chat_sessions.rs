@@ -406,6 +406,7 @@ impl Store {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn clear_chat_session_plan_reset(&self, id: &str) -> Result<()> {
         self.conn.execute(
             "UPDATE chat_sessions SET plan_reset_pending = 0 WHERE id = ?1",

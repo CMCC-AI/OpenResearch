@@ -9,17 +9,14 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{bad_request, AppState};
-use crate::telemetry::harness::SetupAttempt;
+
+const HARNESS_IDS: &[&str] = &["opencode"];
 
 /// URL and interpreter, kept apart from the rendered command so the runner can
-/// fetch to a file: piping the script in makes stdin a pipe and codex exits 1.
+/// fetch to a file so the installer owns the terminal as stdin.
 fn unix_bootstrap(harness: &str) -> Option<(&'static str, &'static str)> {
     match harness {
-        "claude-code" => Some(("https://claude.ai/install.sh", "bash")),
-        "codex" => Some(("https://chatgpt.com/codex/install.sh", "sh")),
         "opencode" => Some(("https://opencode.ai/install", "bash")),
-        "antigravity" => Some(("https://antigravity.google/cli/install.sh", "bash")),
-        "cursor" => Some(("https://cursor.com/install", "bash")),
         _ => None,
     }
 }
@@ -27,11 +24,7 @@ fn unix_bootstrap(harness: &str) -> Option<(&'static str, &'static str)> {
 /// The Windows command, run through PowerShell as written.
 fn windows_install_command(harness: &str) -> Option<&'static str> {
     match harness {
-        "claude-code" => Some("irm https://claude.ai/install.ps1 | iex"),
-        "codex" => Some("irm https://chatgpt.com/codex/install.ps1 | iex"),
         "opencode" => Some(include_str!("install_opencode.ps1")),
-        "antigravity" => Some("irm https://antigravity.google/cli/install.ps1 | iex"),
-        "cursor" => Some("irm 'https://cursor.com/install?win32=true' | iex"),
         _ => None,
     }
 }
@@ -101,29 +94,21 @@ fn encoded_command(script: &str) -> String {
 
 fn login_command(harness: &str) -> Option<(&'static str, Vec<String>)> {
     match harness {
-        "claude-code" => Some(("claude auth login", vec!["auth".into(), "login".into()])),
-        "codex" => Some(("codex login", vec!["login".into()])),
         "opencode" => Some(("opencode auth login", vec!["auth".into(), "login".into()])),
-        "antigravity" => Some(("agy", vec![])),
-        "cursor" => Some(("agent login", vec!["login".into()])),
         _ => None,
     }
 }
 
 fn update_command(harness: &str) -> Option<(&'static str, Vec<String>)> {
     match harness {
-        "claude-code" => Some(("claude update", vec!["update".into()])),
-        "codex" => Some(("codex update", vec!["update".into()])),
         "opencode" => Some(("opencode upgrade", vec!["upgrade".into()])),
-        "antigravity" => Some(("agy update", vec!["update".into()])),
-        "cursor" => Some(("agent update", vec!["update".into()])),
         _ => None,
     }
 }
 
 pub(super) async fn commands() -> Json<Value> {
     let mut result = serde_json::Map::new();
-    for harness in crate::telemetry::harness::IDS {
+    for &harness in HARNESS_IDS {
         if let (Some(install), Some((login, _)), Some((update, _))) = (
             install_command(harness, cfg!(windows)),
             login_command(harness),
@@ -158,15 +143,7 @@ pub(super) enum Action {
     Update,
 }
 
-impl Action {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Install => "install",
-            Self::Login => "login",
-            Self::Update => "update",
-        }
-    }
-}
+impl Action {}
 
 #[derive(Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -207,26 +184,9 @@ pub(super) async fn connect(
         return bad_request("Only OpenCode installation supports automatic setup").into_response();
     }
     ws.on_upgrade(move |mut socket| async move {
-        let attempt = SetupAttempt::new(
-            &request.harness,
-            request.action.label(),
-            if request.trigger == Trigger::Automatic {
-                "automatic"
-            } else {
-                "manual"
-            },
-        );
         let mut size = super::DEFAULT_PTY_SIZE;
         let mut follow_up = None;
-        let result = run(
-            &state,
-            &mut socket,
-            &request,
-            &attempt,
-            &mut size,
-            &mut follow_up,
-        )
-        .await;
+        let result = run(&state, &mut socket, &request, &mut size, &mut follow_up).await;
         let message = match result {
             Ok(harness) => {
                 super::publish_harness(&state, &harness).await;
@@ -257,7 +217,6 @@ async fn run(
     state: &AppState,
     socket: &mut WebSocket,
     request: &SetupRequest,
-    attempt: &SetupAttempt,
     size: &mut PtySize,
     // Set once a command actually ran: the env its follow-up shell must share.
     follow_up: &mut Option<Vec<(&'static str, std::ffi::OsString)>>,
@@ -283,10 +242,9 @@ async fn run(
         )
         .await;
         let Some(install) = automatic_install_needed(&payload) else {
-            // Nothing was attempted and nothing is wrong: another agent is
-            // already installed, so the automatic flow stands down.
-            attempt.record("interrupted", "detect", Some("not_eligible"), None, None);
-            return Err("Another coding agent is installed. Re-check your coding agents.".into());
+            return Err(
+                "OpenCode status could not be verified. Re-check your coding agent.".into(),
+            );
         };
         run_command = install;
     }
@@ -299,8 +257,6 @@ async fn run(
                     windows_powershell(),
                     vec![
                         "-NoProfile".into(),
-                        // Encoded: the console title echoes the command line into
-                        // the output, where the script's own phrases would be excerpted.
                         "-EncodedCommand".into(),
                         encoded_command(&windows_install_script(&install)),
                     ],
@@ -319,11 +275,9 @@ async fn run(
             Action::Login | Action::Update => {
                 let Some(harness) = crate::local::harness::detect_harness(&request.harness).await
                 else {
-                    attempt.record("failed", "detect", Some("not_installed"), None, None);
                     return Err("Agent not found. Install it, then retry.".into());
                 };
                 let Some(bin) = harness.bin_path else {
-                    attempt.record("failed", "detect", Some("not_installed"), None, None);
                     return Err("Agent not found. Install it, then retry.".into());
                 };
                 let (_, args) = if matches!(request.action, Action::Login) {
@@ -349,15 +303,6 @@ async fn run(
             match prepared {
                 Ok(lease) => lease,
                 Err(error) => {
-                    // Preparation runs before any terminal exists, so this is an
-                    // executable/database fault, not a failed login attempt.
-                    attempt.record(
-                        "failed",
-                        "detect",
-                        Some("spawn_failed"),
-                        None,
-                        Some(&error.to_string()),
-                    );
                     return Err(format!(
                         "{error}\nOpenCode could not be prepared for sign-in. \
                          Re-check the agent to see whether its program file is installed and runnable."
@@ -372,7 +317,6 @@ async fn run(
             .as_ref()
             .map(|lease| vec![("OPENCODE_DB", lease.path().as_os_str().to_owned())])
             .unwrap_or_default();
-        attempt.record("command_started", "command", None, None, None);
         let pty_size = *size;
         let shell_env = env.clone();
         let session = match tokio::task::spawn_blocking(move || {
@@ -383,94 +327,34 @@ async fn run(
         .and_then(|result| result.map_err(|error| error.to_string()))
         {
             Ok(session) => session,
-            Err(error) => {
-                // The error embeds the whole script; scanning it would report
-                // phrases from branches that never ran.
-                attempt.record(
-                    "failed",
-                    "command",
-                    Some("spawn_failed"),
-                    None,
-                    Some(&spawn_failure_cause(&error)),
-                );
-                return Err(error);
-            }
+            Err(error) => return Err(error),
         };
         *follow_up = Some(shell_env);
         let mut output = String::new();
-        let completed =
-            if request.harness == "antigravity" && matches!(request.action, Action::Login) {
-                Some(antigravity_prompt_ready as fn(&str) -> bool)
-            } else {
-                None
-            };
-        match super::relay_pty(socket, session, Some(&mut output), size, completed).await {
-            Some(Ok(status)) if status.success() => attempt.record(
-                "command_completed",
-                "command",
-                None,
-                Some(status.exit_code()),
-                None,
-            ),
-            // Not recorded here: one attempt must not emit both `failed` and
-            // `succeeded`, and what it achieved is only known below.
+        match super::relay_pty(socket, session, Some(&mut output), size, None).await {
+            Some(Ok(status)) if status.success() => {}
             Some(Ok(status)) => {
                 command_failure = Some(CommandFailure {
                     message: format!("Command exited with code {}", status.exit_code()),
-                    exit_code: status.exit_code(),
-                    output: std::mem::take(&mut output),
                 });
             }
-            Some(Err(error)) => {
-                attempt.record(
-                    "failed",
-                    "command",
-                    Some("terminal_error"),
-                    None,
-                    Some(&output),
-                );
-                return Err(error);
-            }
-            None => {
-                attempt.record("interrupted", "command", Some("disconnected"), None, None);
-                return Err("Terminal disconnected".into());
-            }
+            Some(Err(error)) => return Err(error),
+            None => return Err("Terminal disconnected".into()),
         }
     }
     let mut harness = crate::local::harness::detect_harness(&request.harness).await;
     let verified = setup_verified(request, harness.as_ref());
     if let Some(failure) = command_failure {
-        // Only a brand-new working install overrides the failure (codex
-        // installs, then its optional launch fails); a binary that was already
-        // there proves nothing about a command that exited nonzero.
         if let Some(harness) = harness
             .take_if(|h| verified && fresh_install(request.action, installed_before, Some(h)))
         {
-            // One terminal event, with the failed step still visible on it.
-            attempt.record(
-                "succeeded",
-                "verify",
-                None,
-                Some(failure.exit_code),
-                Some(&failure.output),
-            );
             return Ok(harness);
         }
-        attempt.record(
-            "failed",
-            "command",
-            Some("exit_nonzero"),
-            Some(failure.exit_code),
-            Some(&failure.output),
-        );
         return Err(failure.message);
     }
     if let Some(harness) = harness.take_if(|_| verified) {
-        attempt.record("succeeded", "verify", None, None, None);
         return Ok(harness);
     }
-    let (reason, detail) = verify_reason(harness.as_ref());
-    attempt.record("failed", "verify", Some(reason), None, Some(detail));
     Err(harness
         .and_then(|h| h.agent_note)
         .unwrap_or_else(|| "Could not verify coding agent setup. Re-check and retry.".into()))
@@ -479,8 +363,6 @@ async fn run(
 /// A nonzero exit, held until the attempt's one terminal outcome is decided.
 struct CommandFailure {
     message: String,
-    exit_code: u32,
-    output: String,
 }
 
 /// An install that produced an executable where there was none, and that
@@ -505,62 +387,13 @@ async fn was_installed(harness: &str) -> bool {
         .is_some_and(|h| h.installed && h.bin_path.is_some())
 }
 
-/// The ingested reason, plus a fixed phrase naming which predicate failed —
-/// `not_ready` alone cannot tell a stale executable from a signed-out CLI.
-/// The phrase is one of `safe_error_excerpt`'s allowlisted literals, so it
-/// classifies without widening the ingestion schema or leaking local text.
-fn verify_reason(
-    harness: Option<&crate::local::harness::HarnessInfo>,
-) -> (&'static str, &'static str) {
-    use crate::local::harness::HarnessAuthState;
-    let Some(h) = harness.filter(|h| h.installed) else {
-        return ("not_installed", "agent is not installed");
-    };
-    if h.install_broken {
-        return ("not_ready", "agent is installed but failed to run");
-    }
-    // A local config/database fault reports `Unsupported`, which would otherwise
-    // be filed as an out-of-date agent; no command repairs either one.
-    if h.needs_config_repair {
-        return ("not_ready", "agent configuration needs repair");
-    }
-    match h.auth_state {
-        HarnessAuthState::NeedsLogin => ("not_ready", "agent is not signed in"),
-        // A credential the harness will actually send could not be verified.
-        HarnessAuthState::Unknown => ("not_ready", "agent sign-in could not be verified"),
-        HarnessAuthState::Unsupported => ("not_ready", "agent version is unsupported"),
-        HarnessAuthState::Ready if !h.agent_ready => ("not_ready", "agent has no usable model"),
-        HarnessAuthState::Ready => ("not_ready", "agent reported no usable state"),
-    }
-}
-
-/// The OS cause of a spawn failure, with the command line stripped. The error
-/// reads `CreateProcessW "powershell.exe …<whole script>…" failed: <cause>`;
-/// only the text after the final `failed:` describes what the OS refused.
-fn spawn_failure_cause(error: &str) -> String {
-    error
-        .rsplit_once("failed:")
-        .map_or(error, |(_, cause)| cause)
-        .trim()
-        .to_string()
-}
-
 fn automatic_install_needed(payload: &Value) -> Option<bool> {
     let entries = payload["harnesses"].as_array()?;
     let opencode = entries.iter().find(|h| h["id"] == "opencode")?;
     if opencode["installed"] == true && opencode["installBroken"] == false {
         return Some(false);
     }
-    crate::telemetry::harness::IDS
-        .iter()
-        .all(|id| {
-            entries.iter().any(|h| {
-                h["id"] == *id
-                    && ((h["installed"] == false && h["installBroken"] == false)
-                        || (*id == "opencode" && h["installBroken"] == true))
-            })
-        })
-        .then_some(true)
+    Some(true)
 }
 
 fn setup_verified(
@@ -586,11 +419,6 @@ fn setup_verified(
     }
 }
 
-// The interactive CLI stays open after login; verify auth after its chat prompt appears.
-fn antigravity_prompt_ready(output: &str) -> bool {
-    output.contains("Antigravity CLI") && output.contains("for shortcuts")
-}
-
 pub(super) fn append_output(output: &mut String, bytes: &[u8]) {
     output.push_str(&String::from_utf8_lossy(bytes));
     if output.len() > 65536 {
@@ -604,40 +432,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn antigravity_login_waits_for_chat_prompt() {
-        assert!(!antigravity_prompt_ready(
-            "Welcome to Antigravity CLI! Choose your color scheme:"
-        ));
-        assert!(!antigravity_prompt_ready(
-            "Antigravity CLI Terms of Service & Data Use [Done]"
-        ));
-        assert!(antigravity_prompt_ready(
-            "Antigravity CLI 1.2.5\naccount@example.com\n? for shortcuts"
-        ));
-    }
-
-    #[test]
     fn automatic_setup_reinstalls_broken_opencode_and_rechecks_healthy_installs() {
-        let mut payload = json!({"harnesses": crate::telemetry::harness::IDS.map(|id| json!({"id": id, "installed": false, "installBroken": false}))});
-        assert_eq!(automatic_install_needed(&payload), Some(true));
-        payload["harnesses"][2]["installed"] = json!(true);
-        assert_eq!(automatic_install_needed(&payload), Some(false));
-        payload["harnesses"][2]["installBroken"] = json!(true);
+        let mut payload = json!({"harnesses": HARNESS_IDS.iter().map(|id| json!({"id": id, "installed": false, "installBroken": false})).collect::<Vec<_>>()});
         assert_eq!(automatic_install_needed(&payload), Some(true));
         payload["harnesses"][0]["installed"] = json!(true);
-        assert_eq!(automatic_install_needed(&payload), None);
+        assert_eq!(automatic_install_needed(&payload), Some(false));
+        payload["harnesses"][0]["installBroken"] = json!(true);
+        assert_eq!(automatic_install_needed(&payload), Some(true));
         assert_eq!(automatic_install_needed(&json!({})), None);
-        let payload = json!({"harnesses": crate::telemetry::harness::IDS.map(|id| json!({"id": id, "installed": id == "antigravity", "installBroken": false}))});
-        assert_eq!(automatic_install_needed(&payload), None);
     }
 
     #[test]
     fn setup_verification_distinguishes_install_login_and_automatic_readiness() {
-        let mut h = crate::local::harness::HarnessInfo {
-            id: "opencode",
-            name: "OpenCode",
-            ..blank_harness()
-        };
+        let mut h = blank_harness();
         h.installed = true;
         h.version = Some("1.0.0".into());
         h.auth_state = crate::local::harness::HarnessAuthState::Ready;
@@ -668,8 +475,8 @@ mod tests {
     /// A blank `HarnessInfo`; `HarnessInfo::new` is private to the harness module.
     fn blank_harness() -> crate::local::harness::HarnessInfo {
         crate::local::harness::HarnessInfo {
-            id: "claude-code",
-            name: "Claude Code",
+            id: "opencode",
+            name: "OpenCode",
             installed: false,
             bundled: false,
             install_broken: false,
@@ -695,84 +502,13 @@ mod tests {
         }
     }
 
-    #[test]
-    fn verify_reason_names_the_failed_predicate() {
-        use crate::local::harness::HarnessAuthState as State;
-        let mut h = blank_harness();
-        assert_eq!(verify_reason(None).0, "not_installed");
-        assert_eq!(verify_reason(Some(&h)).0, "not_installed");
-        h.installed = true;
-        h.install_broken = true;
-        assert_eq!(
-            verify_reason(Some(&h)),
-            ("not_ready", "agent is installed but failed to run")
-        );
-        h.install_broken = false;
-        h.auth_state = State::NeedsLogin;
-        assert_eq!(verify_reason(Some(&h)).1, "agent is not signed in");
-        // The API/OAuth conflict: distinguishable from a plain signed-out CLI.
-        h.auth_state = State::Unknown;
-        assert_eq!(
-            verify_reason(Some(&h)).1,
-            "agent sign-in could not be verified"
-        );
-        h.auth_state = State::Unsupported;
-        assert_eq!(verify_reason(Some(&h)).1, "agent version is unsupported");
-        // A refused database also reports Unsupported; it is not a stale install.
-        h.needs_config_repair = true;
-        assert_eq!(
-            verify_reason(Some(&h)).1,
-            "agent configuration needs repair"
-        );
-        h.needs_config_repair = false;
-        // Installed, signed in, but OpenCode has no usable model configured.
-        h.auth_state = State::Ready;
-        assert_eq!(verify_reason(Some(&h)).1, "agent has no usable model");
-        h.agent_ready = true;
-        assert_eq!(verify_reason(Some(&h)).1, "agent reported no usable state");
-    }
-
-    /// `verify_reason` is the one site that computes a reason rather than
-    /// writing a literal, so its whole range has to be inside the ingestion
-    /// allowlist, and its detail an excerpt the fail-closed filter passes
-    /// through. The literals are checked by `record`'s own debug assertions.
-    #[test]
-    fn computed_verify_reasons_are_accepted_by_the_ingestion_contract() {
-        use crate::telemetry::harness::contract;
-        let mut h = blank_harness();
-        h.installed = true;
-        for state in [
-            crate::local::harness::HarnessAuthState::Ready,
-            crate::local::harness::HarnessAuthState::NeedsLogin,
-            crate::local::harness::HarnessAuthState::Unknown,
-            crate::local::harness::HarnessAuthState::Unsupported,
-        ] {
-            for broken in [true, false] {
-                for ready in [true, false] {
-                    for repair in [true, false] {
-                        h.auth_state = state;
-                        h.install_broken = broken;
-                        h.agent_ready = ready;
-                        h.needs_config_repair = repair;
-                        let (reason, detail) = verify_reason(Some(&h));
-                        assert!(contract::REASONS.contains(&reason), "{reason}");
-                        let excerpt = crate::telemetry::harness::excerpt_for_test(detail);
-                        assert_eq!(excerpt.as_deref(), Some(detail), "{detail}");
-                        assert!(detail.len() <= contract::MAX_ERROR_EXCERPT);
-                    }
-                }
-            }
-        }
-        assert_eq!(verify_reason(None).0, "not_installed");
-    }
-
     /// Only an install that produced a runnable binary where there was none
     /// may override a nonzero exit; everything else stays a failure.
     #[test]
     fn only_a_brand_new_working_install_overrides_a_failed_command() {
         let mut h = blank_harness();
         h.installed = true;
-        h.bin_path = Some("/usr/local/bin/codex".into());
+        h.bin_path = Some("/usr/local/bin/opencode".into());
         h.version = Some("1.0.0".into());
         assert!(fresh_install(Action::Install, false, Some(&h)));
         // The same binary was already there: a failed command proves nothing.
@@ -795,8 +531,6 @@ mod tests {
         assert!(script.contains("npm download failed"));
         // Nothing the script prints on failure may quote its own text either.
         assert!(!script.contains("Write-Error"));
-        let encoded = encoded_command(&script);
-        assert_eq!(crate::telemetry::harness::excerpt_for_test(&encoded), None);
         assert_eq!(
             encoded_command("exit 1"),
             base64::Engine::encode(
@@ -806,49 +540,17 @@ mod tests {
         );
     }
 
-    #[test]
-    fn spawn_failure_keeps_the_os_cause_and_drops_the_script() {
-        // The whole install script is in the error; its unexecuted
-        // `Unsupported architecture` branch must not become the excerpt.
-        let error = "CreateProcessW \"powershell.exe -NoProfile -Command \
-             switch ($arch) { default { throw \\\"Unsupported architecture\\\" } }\" \
-             in \"C:\\\\\" failed: The system cannot find the file specified. (os error 2)";
-        let cause = spawn_failure_cause(error);
-        assert_eq!(
-            cause,
-            "The system cannot find the file specified. (os error 2)"
-        );
-        assert!(!cause.contains("Unsupported architecture"));
-        assert_eq!(
-            crate::telemetry::harness::excerpt_for_test(&cause).as_deref(),
-            Some("The system cannot find the file specified")
-        );
-        // An error with no `failed:` marker is kept whole rather than dropped.
-        assert_eq!(
-            spawn_failure_cause("permission denied"),
-            "permission denied"
-        );
-    }
-
     #[cfg(not(windows))]
     #[test]
     fn unix_install_fetches_to_a_file_so_the_installer_owns_the_terminal() {
-        let (url, interpreter) = unix_bootstrap("codex").unwrap();
-        let script = unix_install_script(url, interpreter);
-        // Piping into the interpreter is what gave the launched codex a pipe
-        // for stdin ("stdin is not a terminal", exit 1).
-        assert!(!script.contains("| sh"));
-        assert!(script.contains("-o \"$script\""));
-        assert!(script.contains("sh \"$script\""));
-        // curl's own exit code must survive the wrapper.
-        assert!(script.contains("|| exit $?"));
-        // Bounded transient retries, with an explicit ceiling.
-        assert!(script.contains("--retry 2") && script.contains("--max-time 300"));
-        assert!(script.contains("trap 'rm -f \"$script\"' EXIT"));
-        for harness in crate::telemetry::harness::IDS {
+        for &harness in HARNESS_IDS {
             let (url, interpreter) = unix_bootstrap(harness).expect(harness);
-            // The approved command must describe the one that runs: same URL,
-            // same interpreter, and no pipeline we no longer use.
+            let script = unix_install_script(url, interpreter);
+            assert!(!script.contains("| sh"));
+            assert!(script.contains("-o \"$script\""));
+            assert!(script.contains("|| exit $?"));
+            assert!(script.contains("--retry 2") && script.contains("--max-time 300"));
+            assert!(script.contains("trap 'rm -f \"$script\"' EXIT"));
             let shown = install_command(harness, false).expect(harness);
             assert!(shown.contains(url), "{harness}: {shown}");
             assert!(
@@ -856,14 +558,13 @@ mod tests {
                 "{harness}: {shown}"
             );
             assert!(!shown.contains('|'), "{harness}: {shown}");
-            // Pasting the shown command must not overwrite a file in the user's
-            // working directory: the only `-o` destination is the temp file.
-            // (Asserting on `install.sh` would match the vendor URL itself.)
             assert!(shown.contains("-o \"$script\""), "{harness}: {shown}");
             assert_eq!(shown.matches(" -o ").count(), 1, "{harness}: {shown}");
             assert!(shown.contains("script=$(mktemp)"), "{harness}: {shown}");
-            let ran = unix_install_script(url, interpreter);
-            assert!(ran.contains(url) && ran.contains(interpreter), "{harness}");
+            assert!(
+                script.contains(url) && script.contains(interpreter),
+                "{harness}"
+            );
         }
         assert!(unix_bootstrap("sh; touch /tmp/injected").is_none());
     }
@@ -878,37 +579,37 @@ mod tests {
 
     #[test]
     fn setup_accepts_only_known_agents_and_actions() {
-        for harness in crate::telemetry::harness::IDS {
+        for &harness in HARNESS_IDS {
             assert!(install_command(harness, false).is_some());
             assert!(install_command(harness, true).is_some());
             assert!(login_command(harness).is_some());
             assert!(update_command(harness).is_some());
         }
-        assert!(install_command("codex; touch /tmp/injected", false).is_none());
-        assert!(!install_command("codex", true).unwrap().starts_with("npm "));
+        assert!(install_command("opencode; touch /tmp/injected", false).is_none());
+        assert!(install_command("codex", false).is_none());
         assert!(login_command("sh").is_none());
         assert!(update_command("sh").is_none());
         assert_eq!(update_command("opencode").unwrap().1, vec!["upgrade"]);
         assert!(matches!(
             serde_json::from_value::<SetupRequest>(json!({
-                "harness": "codex", "action": "update"
+                "harness": "opencode", "action": "update"
             }))
             .unwrap()
             .action,
             Action::Update
         ));
         assert!(serde_json::from_value::<SetupRequest>(json!({
-            "harness": "codex", "action": "exec"
+            "harness": "opencode", "action": "exec"
         }))
         .is_err());
         assert!(
             !serde_json::from_value::<SetupRequest>(json!({
-                "harness": "codex", "action": "update"
+                "harness": "opencode", "action": "update"
             }))
             .unwrap()
             .shell
         );
-        let uri: axum::http::Uri = "/api/harnesses/setup?harness=codex&action=login&shell=true"
+        let uri: axum::http::Uri = "/api/harnesses/setup?harness=opencode&action=login&shell=true"
             .parse()
             .unwrap();
         let Query(request) = Query::<SetupRequest>::try_from_uri(&uri).unwrap();

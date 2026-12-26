@@ -208,7 +208,6 @@ pub(super) async fn pick_project_folder() -> ApiResult {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct CreateProjectReq {
-    creation_mode: Option<crate::telemetry::ProjectCreationMode>,
     name: String,
     path: String,
     run_command: Option<String>,
@@ -324,7 +323,6 @@ pub(super) async fn create_project(
     } else {
         (project, None)
     };
-    crate::telemetry::capture_project_created(true, req.creation_mode);
     Ok(Json(json!({
         "project": project_json(&project),
         "githubPublicationError": github_publication_error,

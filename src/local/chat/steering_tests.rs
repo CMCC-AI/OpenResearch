@@ -1,7 +1,9 @@
 use super::*;
 
 pub(super) fn test_host() -> Arc<ChatHost> {
-    Arc::new(ChatHost::new(Arc::new(crate::local::opencode::AgentHost::new(None))))
+    Arc::new(ChatHost::new(Arc::new(
+        crate::local::opencode::AgentHost::new(None),
+    )))
 }
 
 pub(super) fn test_store(tag: &str) -> (Store, PathBuf) {

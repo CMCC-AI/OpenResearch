@@ -1164,50 +1164,6 @@ export const disableProjectGithub = (projectId: string) =>
 export const pushProjectGithub = (projectId: string) =>
   post<{ project: Project; git: ProjectGitStatus }>(`/api/projects/${projectId}/github/push`);
 
-export interface TelemetrySettings {
-  enabled: boolean;
-  preferenceEnabled: boolean;
-  locked: boolean;
-  reason: string | null;
-}
-
-export const getTelemetry = (signal?: AbortSignal) => get<TelemetrySettings>("/api/settings/telemetry", signal);
-
-export const setTelemetry = (enabled: boolean) =>
-  post<TelemetrySettings>("/api/settings/telemetry", { enabled });
-
-export type OnboardingStep = "welcome" | "environment" | "profile";
-export type FirstActionSurface = "demo" | "project";
-export type FirstAction =
-  | "starter_click"
-  | "typed_prompt"
-  | "open_experiment"
-  | "open_file"
-  | "run_experiment"
-  | "create_experiment"
-  | "open_settings";
-
-type UiEvent =
-  | { name: "demo_welcome_choice"; choice: "explore_demo" | "create_project" | "dismiss" }
-  | { name: "onboarding_step_viewed"; step: OnboardingStep }
-  | { name: "demo_experiment_started"; kind: "curated" | "run"; experiment: string }
-  | { name: "project_starter_clicked"; slot: number }
-  | { name: "first_action"; surface: FirstActionSurface; action: FirstAction };
-
-/** Product events raised by the UI. Fire-and-forget: analytics must never
- * surface an error or block the interaction that triggered it. */
-export const captureUiEvent = (event: UiEvent): void => {
-  void post<{ ok: boolean }>("/api/telemetry/event", event).catch(() => {});
-};
-
-export const reportLocale = (locale: string, signal?: AbortSignal) =>
-  writeResponse("/api/telemetry/locale", {
-    method: "POST",
-    signal,
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ locale }),
-  }).then((r) => json<{ locale: string }>(r));
-
 export function timeAgo(ms: number): string {
   const s = Math.max(0, Math.floor((Date.now() - ms) / 1000));
   const format = new Intl.RelativeTimeFormat(getLocale(), { numeric: "always", style: "narrow" });

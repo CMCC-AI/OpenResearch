@@ -4,8 +4,6 @@ import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { FolderPlus } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  captureUiEvent,
-  DEMO_EXPERIMENT_LABELS,
   DEMO_PROJECT_ID,
   isQuickChatProject,
   QUICK_CHAT_PROJECT_ID,
@@ -415,19 +413,6 @@ export function ChatRail({
                           onActiveSessionChange(s.id, { projectId: project.id });
                           if (project.id === DEMO_PROJECT_ID) {
                             markDemoSessionRead(s.id);
-                            const experiment = DEMO_EXPERIMENT_LABELS[s.id];
-                            if (experiment) {
-                              captureUiEvent({
-                                name: "demo_experiment_started",
-                                kind: "curated",
-                                experiment,
-                              });
-                              captureUiEvent({
-                                name: "first_action",
-                                surface: "demo",
-                                action: "open_experiment",
-                              });
-                            }
                           }
                         }}
                         onRename={(title) => onRename(s, title)}

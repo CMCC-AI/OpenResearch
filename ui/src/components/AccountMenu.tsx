@@ -40,8 +40,6 @@ import { MenuItem } from "./ui";
 const QUICK_LOCALES: { id: Locale; label: string }[] = [
   { id: "zh-CN", label: "简体中文" },
   { id: "en", label: "English" },
-  { id: "ja", label: "日本語" },
-  { id: "ko", label: "한국어" },
 ];
 
 const THEME_CHOICES: { value: ThemePreference; label: string; Icon: typeof Monitor }[] = [

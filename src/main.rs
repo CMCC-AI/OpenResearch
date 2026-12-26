@@ -27,6 +27,7 @@ mod jobs;
 mod input_sets;
 #[allow(dead_code)]
 mod local;
+mod local_settings;
 mod net;
 mod output;
 mod paths;
@@ -35,7 +36,6 @@ mod product;
 mod remote;
 mod scientific_metrics;
 mod store;
-mod telemetry;
 #[cfg(test)]
 mod test_support;
 mod updates;
@@ -58,9 +58,8 @@ struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
 
-    /// Disable anonymous usage analytics for this run. To disable it
-    /// persistently, run `orx telemetry off`.
-    #[arg(long, global = true)]
+    /// Deprecated no-op flag retained so older scripts passing --no-telemetry keep running.
+    #[arg(long, global = true, hide = true)]
     no_telemetry: bool,
 }
 
@@ -173,9 +172,6 @@ enum Command {
     /// Start the local autoresearch dashboard on 127.0.0.1: embedded UI,
     /// JSON/SSE API over the local store, and the opencode agent proxy.
     Up(UpArgs),
-
-    /// Turn anonymous usage analytics on or off, or show current status.
-    Telemetry(TelemetryArgs),
 
     /// Report a bug, feature request, or frustration with MobileSci itself
     /// to its maintainers. Filed by the agent; see the `orx-feedback` skill.
@@ -769,22 +765,6 @@ pub struct InstallSkillsArgs {
 }
 
 #[derive(Args, Debug)]
-pub struct TelemetryArgs {
-    #[command(subcommand)]
-    pub command: TelemetryCommand,
-}
-
-#[derive(Subcommand, Debug)]
-pub enum TelemetryCommand {
-    /// Show whether analytics is on, why, and the anonymous install id.
-    Status,
-    /// Enable anonymous usage analytics.
-    On,
-    /// Disable anonymous usage analytics on this machine.
-    Off,
-}
-
-#[derive(Args, Debug)]
 pub struct FeedbackArgs {
     #[arg(long, value_enum)]
     pub kind: FeedbackKind,
@@ -1048,17 +1028,12 @@ async fn main() {
     // the bundle itself launches it with no arguments. See commands::app.
     #[cfg(target_os = "macos")]
     if commands::app::launched_as_app_bundle() && std::env::args_os().len() == 1 {
-        // Shell hydration may change XDG_CONFIG_HOME; settle it before telemetry or the lifecycle lock.
         commands::app::hydrate_shell_env().await;
-        telemetry::set_flag(false);
         commands::app::run().await;
         return;
     }
-    // Started by the Windows app's launcher, OpenResearch.exe, or the Linux
-    // AppImage's AppRun. See commands::app.
     #[cfg(all(desktop_app, not(target_os = "macos")))]
     if commands::app::launched_with_app_arg() {
-        telemetry::set_flag(std::env::var_os(commands::app::APP_NO_TELEMETRY_ENV).is_some());
         commands::app::run().await;
         return;
     }
@@ -1067,7 +1042,7 @@ async fn main() {
     // Double-clicked from Explorer: open the desktop app instead of a console session.
     #[cfg(windows)]
     if cli.command.is_none() && owns_its_console() {
-        relaunch_as_app(cli.no_telemetry);
+        relaunch_as_app();
         return;
     }
     let Some(command) = cli.command else {
@@ -1122,25 +1097,11 @@ async fn main() {
     // `orx up` updates from its own periodic pass, once it holds the backend lock that defers it.
     .then(|| updates::UpdateWarning::start(!matches!(command, Command::Up(_))));
 
-    // Anonymous usage analytics. Record the flag process-globally so command
-    // modules can fire events without threading it through, then fire the
-    // per-invocation event *before* dispatch so commands that exit on their own
-    // (e.g. the "not logged in" path) are still counted. Opt out with
-    // --no-telemetry or `orx telemetry off`.
-    telemetry::set_flag(cli.no_telemetry);
-    let session = telemetry::TelemetrySession::start(
-        should_capture_command(&command).then(|| command_name(&command)),
-        match &command {
-            Command::Up(args) => Some(telemetry::UpLaunchMode::of(args)),
-            _ => None,
-        },
-    );
-
+    let _ = cli.no_telemetry;
     let result = dispatch(command).await;
     if let Some(warning) = warning {
         warning.finish().await;
     }
-    session.finish(result.is_ok()).await;
 
     if let Err(err) = result {
         // Match the TS: print only the message, exit 1.
@@ -1164,16 +1125,13 @@ fn owns_its_console() -> bool {
 /// Restarts as `orx app` in a console no one sees, as OpenResearch.exe does, so
 /// the console Explorer opened closes when this process exits.
 #[cfg(windows)]
-fn relaunch_as_app(no_telemetry: bool) {
+fn relaunch_as_app() {
     use std::os::windows::process::CommandExt;
     use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
     use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 
     let started = std::env::current_exe().and_then(|exe| {
         let mut app = std::process::Command::new(exe);
-        if no_telemetry {
-            app.env(commands::app::APP_NO_TELEMETRY_ENV, "1");
-        }
         app.arg(commands::app::APP_ARG)
             // Inherited handles would tie the app to Explorer's console.
             .stdin(std::process::Stdio::null())
@@ -1282,63 +1240,6 @@ fn ends_with_its_stdout(command: &Command) -> bool {
     )
 }
 
-fn should_capture_command(command: &Command) -> bool {
-    !matches!(
-        command,
-        Command::Supervise(_)
-            | Command::Update(UpdateArgs {
-                background: true,
-                ..
-            })
-    )
-}
-
-/// A stable, PII-free event label for each command, decoupled from the enum
-/// variant name so renames don't silently break analytics continuity.
-fn command_name(command: &Command) -> &'static str {
-    match command {
-        Command::Login(_) => "login",
-        Command::Logout => "logout",
-        Command::Projects(_) => "projects",
-        Command::Orgs(_) => "orgs",
-        Command::Project(_) => "project",
-        Command::Agent(_) => "agent",
-        Command::Research(_) => "research",
-        Command::Materials(_) => "materials",
-        Command::Vision(_) => "vision",
-        Command::Storage(_) => "storage",
-        Command::Runs(_) => "runs",
-        Command::Metrics(_) => "metrics",
-        Command::Metabolomics(_) => "metabolomics",
-        Command::Inputs(_) => "inputs",
-        Command::Logs(_) => "logs",
-        Command::CreateExperiment(_) => "create-experiment",
-        Command::Compute(_) => "compute",
-        Command::Instance(_) => "instance",
-        Command::SshKey(_) => "ssh-key",
-        Command::Exp(_) => "exp",
-        Command::Skill(_) => "skill",
-        Command::Skills(_) => "skills",
-        Command::Mcp(_) => "mcp",
-        Command::Templates(_) => "templates",
-        Command::InstallSkills(_) => "install-skills",
-        Command::Discover(_) => "discover",
-        Command::Paper(_) => "paper",
-        Command::Version(_) => "version",
-        Command::Update(_) => "update",
-        Command::InstallCli(_) => "install-cli",
-        Command::Delete(_) => "delete",
-        Command::Serve(_) => "serve",
-        Command::Supervise(_) => "supervise",
-        Command::Up(_) => "up",
-        Command::Telemetry(_) => "telemetry",
-        Command::Feedback(_) => "feedback",
-        Command::InvocationGate => "invocation-gate",
-        Command::PublishBranch(_) => "publish-branch",
-        Command::RemoteHost(_) => "remote-host",
-    }
-}
-
 async fn dispatch(command: Command) -> error::Result<()> {
     let uses_lock = command_uses_lifecycle_lock(&command);
     if uses_lock && !matches!(&command, Command::Storage(_)) {
@@ -1391,9 +1292,8 @@ async fn dispatch(command: Command) -> error::Result<()> {
             Some(host) => commands::up_remote::run(&host, args).await,
             None => commands::up::run(args).await,
         },
-        Command::Telemetry(args) => commands::telemetry::run(args).await,
         Command::Feedback(args) => commands::feedback::run(args).await,
-        // Handled before dispatch (fast path, no telemetry/update check).
+        // Handled before dispatch (fast path, no update check).
         Command::InvocationGate => commands::invocation_gate::run().await,
         Command::PublishBranch(_) => unreachable!("handled before dispatch"),
         Command::RemoteHost(_) => unreachable!("handled before dispatch"),
@@ -1410,7 +1310,6 @@ fn command_uses_lifecycle_lock(command: &Command) -> bool {
             | Command::Paper(_)
             | Command::Version(_)
             | Command::Delete(_)
-            | Command::Telemetry(_)
             | Command::Feedback(_)
             | Command::InvocationGate
             | Command::PublishBranch(_)
@@ -1434,25 +1333,6 @@ mod cli_tests {
             assert_eq!(path, std::path::PathBuf::from("./package.zip"));
             assert!(Cli::try_parse_from(["orx", name, "add"]).is_err());
         }
-    }
-
-    #[test]
-    fn internal_commands_do_not_emit_command_telemetry() {
-        assert!(!should_capture_command(&Command::Supervise(
-            SuperviseArgs {
-                run_id: "run-1".into(),
-            }
-        )));
-        assert!(!should_capture_command(&Command::Update(UpdateArgs {
-            background: true,
-            dry_run: false,
-            force: false,
-        })));
-        assert!(should_capture_command(&Command::Update(UpdateArgs {
-            background: false,
-            dry_run: true,
-            force: false,
-        })));
     }
 
     #[test]

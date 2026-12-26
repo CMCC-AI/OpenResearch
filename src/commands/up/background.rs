@@ -1,6 +1,6 @@
 use super::*;
 
-/// Keep update checks, telemetry delivery, and local node heartbeat running for long-lived dashboards.
+/// Keep update checks and local node heartbeat running for long-lived dashboards.
 pub(super) fn spawn_background_tasks(check_updates: bool) {
     if check_updates {
         tokio::spawn(async {
@@ -12,12 +12,6 @@ pub(super) fn spawn_background_tasks(check_updates: bool) {
             }
         });
     }
-    tokio::spawn(async {
-        loop {
-            tokio::time::sleep(Duration::from_secs(60)).await;
-            crate::telemetry::retry_outbox_async().await;
-        }
-    });
     if !hosted_mode_enabled() {
         tokio::spawn(async {
             loop {
@@ -273,11 +267,6 @@ pub(super) fn spawn_agent_preflight(state: AppState) {
         }
     });
 }
-
-/// A signed-out harness is the only state that needs polling. Normal turns and
-/// healthy idle sessions do no auth work; this loop merely notices a login the
-/// user completed separately and wakes the UI immediately. The cache is left
-
 
 // --- agent ----------------------------------------------------------------
 

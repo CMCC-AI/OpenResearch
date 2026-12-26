@@ -215,7 +215,7 @@ pub fn default_account_url() -> String {
             return trimmed.trim_end_matches('/').to_string();
         }
     }
-    if let Some(persisted) = crate::telemetry::persisted_account_url() {
+    if let Some(persisted) = crate::local_settings::persisted_account_url() {
         if let Ok(normalized) = normalize_account_origin(&persisted) {
             return normalized;
         }
@@ -235,11 +235,11 @@ pub fn save_account_url(raw: Option<&str>) -> Result<String> {
     match raw.map(str::trim).filter(|s| !s.is_empty()) {
         Some(value) => {
             let normalized = normalize_account_origin(value)?;
-            crate::telemetry::set_persisted_account_url(Some(normalized.clone()))?;
+            crate::local_settings::set_persisted_account_url(Some(normalized.clone()))?;
             Ok(normalized)
         }
         None => {
-            crate::telemetry::set_persisted_account_url(None)?;
+            crate::local_settings::set_persisted_account_url(None)?;
             Ok(default_account_url())
         }
     }

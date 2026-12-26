@@ -106,7 +106,7 @@ pub(super) async fn harnesses_payload(state: &AppState, q: &HarnessQuery) -> Val
         }
     } else if q.refresh == Some(1) {
         let harnesses = local::harness::detect_harnesses().await;
-        let payload = finish_harnesses_payload(harnesses, false);
+        let payload = finish_harnesses_payload(harnesses);
         let cached_at = std::time::Instant::now();
         *state.harnesses.lock().await = Some((cached_at, payload.clone()));
         return payload;
@@ -121,7 +121,7 @@ pub(super) async fn harnesses_payload(state: &AppState, q: &HarnessQuery) -> Val
             || (no_ready && at.elapsed() >= NO_READY_HARNESS_CACHE_TTL)
             || (wants_fill && at.elapsed() >= FILL_RETRY_FLOOR)
         {
-            spawn_catalog_fill(state.clone(), *at, uuid::Uuid::new_v4());
+            spawn_catalog_fill(state.clone(), *at);
         }
         return payload.clone();
     }
@@ -156,38 +156,16 @@ async fn seed_harnesses_locked(
     state: &AppState,
     cache: &mut Option<(std::time::Instant, Value)>,
 ) -> Value {
-    let started = std::time::Instant::now();
     let harnesses = local::harness::detect_harnesses_snapshot().await;
-    let installed = harnesses.iter().filter(|h| h.installed).count();
-    let fill_id = uuid::Uuid::new_v4();
-    let snapshot_ms = started.elapsed().as_millis() as u64;
-    let payload = finish_harnesses_payload(harnesses, true);
+    let payload = finish_harnesses_payload(harnesses);
     let cached_at = std::time::Instant::now();
     *cache = Some((cached_at, payload.clone()));
-    tokio::task::spawn_blocking(move || {
-        crate::telemetry::harness::capture_detect(
-            fill_id,
-            "snapshot",
-            snapshot_ms,
-            None,
-            installed,
-            0,
-            Vec::new(),
-        );
-    });
-    spawn_catalog_fill(state.clone(), cached_at, fill_id);
+    spawn_catalog_fill(state.clone(), cached_at);
     payload
 }
 
-fn finish_harnesses_payload(
-    harnesses: Vec<local::harness::HarnessInfo>,
-    provisional: bool,
-) -> Value {
-    let payload = json!({ "harnesses": harnesses });
-    if !provisional {
-        crate::telemetry::harness::capture_initial(&payload);
-    }
-    payload
+fn finish_harnesses_payload(harnesses: Vec<local::harness::HarnessInfo>) -> Value {
+    json!({ "harnesses": harnesses })
 }
 
 /// True while any entry still waits on the background catalog fill.
@@ -198,101 +176,58 @@ pub(super) fn payload_is_provisional(payload: &Value) -> bool {
     })
 }
 
-fn spawn_catalog_fill(state: AppState, snapshot_at: std::time::Instant, fill_id: uuid::Uuid) {
+fn spawn_catalog_fill(state: AppState, snapshot_at: std::time::Instant) {
     if state
         .harness_fill_in_flight
         .swap(true, std::sync::atomic::Ordering::SeqCst)
     {
         return;
     }
-    let probe_timings = local::harness::ProbeTimingSink::default();
-    tokio::spawn(local::harness::probe_timing_scope(
-        probe_timings.clone(),
-        async move {
-            let _fill = FillGuard(state.harness_fill_in_flight.clone());
-            let started = std::time::Instant::now();
-            let mut stream = std::pin::pin!(local::harness::detect_harnesses_each());
-            let mut ordered = Vec::new();
-            let mut first_ready_ms = None;
-            while let Some((index, info)) = futures::StreamExt::next(&mut stream).await {
-                let mut published = false;
-                {
-                    let mut cache = state.harnesses.lock().await;
-                    if let Some((at, payload)) = cache.as_mut() {
-                        if *at == snapshot_at {
-                            if let Some(slot) =
-                                payload["harnesses"].as_array_mut().and_then(|all| {
-                                    all.iter_mut().find(|h| h["id"].as_str() == Some(info.id))
-                                })
-                            {
-                                *slot = json!(info);
-                                published = true;
-                            }
+    tokio::spawn(async move {
+        let _fill = FillGuard(state.harness_fill_in_flight.clone());
+        let mut stream = std::pin::pin!(local::harness::detect_harnesses_each());
+        let mut ordered = Vec::new();
+        while let Some((index, info)) = futures::StreamExt::next(&mut stream).await {
+            let mut published = false;
+            {
+                let mut cache = state.harnesses.lock().await;
+                if let Some((at, payload)) = cache.as_mut() {
+                    if *at == snapshot_at {
+                        if let Some(slot) = payload["harnesses"].as_array_mut().and_then(|all| {
+                            all.iter_mut().find(|h| h["id"].as_str() == Some(info.id))
+                        }) {
+                            *slot = json!(info);
+                            published = true;
                         }
                     }
                 }
-                if !published {
-                    ordered.push((index, info));
-                    continue;
-                }
-                state.chat.emit_event("harness.catalog", json!({}));
-                if first_ready_ms.is_none() && info.agent_ready {
-                    first_ready_ms = Some(started.elapsed().as_millis() as u64);
-                }
-                ordered.push((index, info));
             }
-            ordered.sort_by_key(|(index, _)| *index);
-            let harnesses: Vec<local::harness::HarnessInfo> =
-                ordered.into_iter().map(|(_, info)| info).collect();
-            let payload = finish_harnesses_payload(harnesses, false);
-            let installed = payload["harnesses"]
-                .as_array()
-                .map(|all| all.iter().filter(|h| h["installed"] == true).count())
-                .unwrap_or(0);
-            let ready = payload["harnesses"]
-                .as_array()
-                .map(|all| {
-                    all.iter()
-                        .filter(|h| h["agentReady"] == true && h["catalogPending"] != true)
-                        .count()
-                })
-                .unwrap_or(0);
-            let committed = {
-                let mut cache = state.harnesses.lock().await;
-                if !matches!(cache.as_ref(), Some((at, _)) if *at == snapshot_at) {
-                    false
-                } else {
-                    if first_ready_ms.is_none() && ready > 0 {
-                        first_ready_ms = Some(started.elapsed().as_millis() as u64);
-                    }
-                    let filled_at = std::time::Instant::now();
-                    *cache = Some((filled_at, payload));
-                    true
-                }
-            };
-            let timings = std::mem::take(
-                &mut *probe_timings
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner()),
-            );
-            let duration_ms = started.elapsed().as_millis() as u64;
-            tokio::task::spawn_blocking(move || {
-                crate::telemetry::harness::capture_detect(
-                    fill_id,
-                    "full",
-                    duration_ms,
-                    first_ready_ms,
-                    installed,
-                    ready,
-                    timings,
-                );
-            });
-            if !committed {
-                return;
+            if !published {
+                ordered.push((index, info));
+                continue;
             }
             state.chat.emit_event("harness.catalog", json!({}));
-        },
-    ));
+            ordered.push((index, info));
+        }
+        ordered.sort_by_key(|(index, _)| *index);
+        let harnesses: Vec<local::harness::HarnessInfo> =
+            ordered.into_iter().map(|(_, info)| info).collect();
+        let payload = finish_harnesses_payload(harnesses);
+        let committed = {
+            let mut cache = state.harnesses.lock().await;
+            if !matches!(cache.as_ref(), Some((at, _)) if *at == snapshot_at) {
+                false
+            } else {
+                let filled_at = std::time::Instant::now();
+                *cache = Some((filled_at, payload));
+                true
+            }
+        };
+        if !committed {
+            return;
+        }
+        state.chat.emit_event("harness.catalog", json!({}));
+    });
 }
 
 /// Clears the single-flight flag however the fill task exits once polled —

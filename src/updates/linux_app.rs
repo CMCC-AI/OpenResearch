@@ -118,7 +118,7 @@ pub async fn update(
 /// Refuse the installs where replacing the file is wrong or impossible, each
 /// with the action that fixes it. Returns the directory the AppImage is in.
 fn ensure_replaceable(appimage: &Path, verified_signature: bool) -> Result<&Path> {
-    if !verified_signature && crate::telemetry::build_channel() != "production" {
+    if !verified_signature && crate::local_settings::build_channel() != "production" {
         return Err(anyhow!(
             "This MobileSci AppImage isn't an official signed build, so it won't replace itself silently.\n\
              Download the released AppImage from {}.",

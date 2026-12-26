@@ -40,10 +40,7 @@ use crate::local::chat::{
 };
 use crate::store::Store;
 
-pub(crate) use detect::{
-    detect_spawn_output_timed, probe_timing_scope, spawn_retrying_busy, unique as unique_bins,
-    ProbeTiming, ProbeTimingSink,
-};
+pub(crate) use detect::{detect_spawn_output_timed, spawn_retrying_busy, unique as unique_bins};
 pub use detect::{HarnessAuthState, HarnessInfo, ModelInfo};
 pub use options::{HarnessOptions, PermissionMode, REASONING_DEFAULT_ID};
 pub use readonly_shell::command_is_readonly;

@@ -969,13 +969,7 @@ impl ChatHost {
             return Ok(false);
         }
         let store = open()?;
-        let harness = store
-            .get_chat_session(session_id)
-            .ok()
-            .flatten()
-            .map(|session| session.harness)
-            .unwrap_or_else(|| "unknown".into());
-        let (reset, exhausted_attempts) = {
+        let reset = {
             let map = self.queued.lock().unwrap_or_else(|e| e.into_inner());
             let Some(head) = map.get(session_id).and_then(|queue| queue.front()) else {
                 return Ok(false);
@@ -986,7 +980,7 @@ impl ChatHost {
             let Some(reset) = reset_exhausted_queued_message(head) else {
                 return Ok(false);
             };
-            (reset, head.dispatch_attempts)
+            reset
         };
         store.update_queued_chat_message(item_id, &serde_json::to_string(&reset)?)?;
         *self
@@ -1002,16 +996,6 @@ impl ChatHost {
             .remove(session_id);
         drop(_mutation);
         self.emit_queued(session_id);
-        crate::telemetry::capture(
-            "chat_recovery_action",
-            json!({
-                "harness": harness,
-                "owner": "orx",
-                "reason": "queue_dispatch",
-                "attempt": exhausted_attempts,
-                "action": "retry",
-            }),
-        );
         self.resume_persisted_queues();
         Ok(true)
     }
@@ -1210,22 +1194,6 @@ impl ChatHost {
                         let mut dispatch_error = err.to_string();
                         cap_tool_text(&mut dispatch_error);
                         item.dispatch_error = Some(dispatch_error);
-                        let harness = open()
-                            .ok()
-                            .and_then(|store| store.get_chat_session(session_id).ok().flatten())
-                            .map(|session| session.harness)
-                            .unwrap_or_else(|| "unknown".into());
-                        if item.dispatch_attempts == 1 {
-                            crate::telemetry::capture(
-                                "chat_retry_started",
-                                json!({
-                                    "harness": &harness,
-                                    "owner": "orx",
-                                    "reason": "queue_dispatch",
-                                    "attempt": item.dispatch_attempts,
-                                }),
-                            );
-                        }
                         let retry_delay = crate::local::harness::orx_retry_delay(
                             &item.client_turn_id,
                             item.dispatch_attempts,
@@ -1233,17 +1201,6 @@ impl ChatHost {
                         );
                         item.next_retry_at =
                             retry_delay.map(|delay| now_ms() + delay.as_millis() as i64);
-                        if retry_delay.is_none() {
-                            crate::telemetry::capture(
-                                "chat_retry_exhausted",
-                                json!({
-                                    "harness": &harness,
-                                    "owner": "orx",
-                                    "reason": "queue_dispatch",
-                                    "attempt": item.dispatch_attempts,
-                                }),
-                            );
-                        }
                         if let Ok(store) = open() {
                             if let Ok(payload) = serde_json::to_string(&item) {
                                 let _ = store.update_queued_chat_message(&item.id, &payload);

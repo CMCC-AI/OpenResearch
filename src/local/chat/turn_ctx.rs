@@ -325,22 +325,7 @@ impl TurnCtx {
         max_attempts: Option<i64>,
         next_retry_at: Option<i64>,
     ) {
-        if self.durable && !self.retry_started_emitted {
-            self.retry_started_emitted = true;
-            crate::telemetry::capture(
-                "chat_retry_started",
-                json!({
-                    "harness": self.harness,
-                    "owner": owner,
-                    "reason": if owner == "native" {
-                        "provider_transient"
-                    } else {
-                        "local_control_plane"
-                    },
-                    "attempt": attempt,
-                }),
-            );
-        }
+        self.retry_started_emitted = true;
         self.attempt_count = self.attempt_count.max(attempt);
         self.retry_owner = Some(owner.to_string());
         let mut part = WirePart::tool("turn-retry", "retry", "running", None);
@@ -888,7 +873,8 @@ impl TurnCtx {
         let unattempted_state = tool_states != self.last_flushed_tool_states
             && tool_states != self.last_attempted_tool_states
             && self.last_persisted_snapshot.len() <= EAGER_FLUSH_BYTES;
-        if unattempted_state || now.saturating_duration_since(self.last_flush) >= self.flush_interval()
+        if unattempted_state
+            || now.saturating_duration_since(self.last_flush) >= self.flush_interval()
         {
             self.last_attempted_tool_states = tool_states;
             self.flush_async_kind_at(false, false, now, open).await?;

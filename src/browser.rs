@@ -10,29 +10,9 @@ pub fn open_browser(url: &str) {
     launch(url);
 }
 
-/// [`open_browser`] for `orx up`, reporting an opener that fails to spawn or
-/// exits non-zero (e.g. `xdg-open` without a display) to telemetry.
-/// Returns the watcher so a command about to exit can await it.
-pub fn open_dashboard(
-    url: &str,
-    mode: crate::telemetry::UpLaunchMode,
-) -> Option<tokio::task::JoinHandle<()>> {
-    let Some(mut child) = launch(url) else {
-        crate::telemetry::capture_browser_open_failed(mode);
-        return None;
-    };
-    // Openers that run the browser in the foreground never exit; stop watching then.
-    Some(tokio::spawn(async move {
-        for _ in 0..50 {
-            match child.try_wait() {
-                Ok(Some(status)) if !status.success() => {
-                    return crate::telemetry::capture_browser_open_failed(mode)
-                }
-                Ok(None) => tokio::time::sleep(std::time::Duration::from_millis(100)).await,
-                _ => return,
-            }
-        }
-    }))
+/// [`open_browser`] for `orx up`.
+pub fn open_dashboard(url: &str) {
+    let _ = launch(url);
 }
 
 fn launch(url: &str) -> Option<Child> {

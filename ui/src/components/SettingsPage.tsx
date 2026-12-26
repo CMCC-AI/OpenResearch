@@ -9,7 +9,7 @@ import { EnvVarsSection } from "./settings/EnvVarsTab";
 import { InstanceHistory } from "./settings/InstancesSection";
 import { GitTab, ProjectDefaultsTab } from "./settings/ProjectAndGitTabs";
 import { StorageTab } from "./settings/StorageTab";
-import { TelemetryTab, UpdatesTab } from "./settings/UpdatesAndTelemetryTab";
+import { UpdatesTab } from "./settings/UpdatesAndTelemetryTab";
 import { SETTINGS_STACK_SECTION_CLASS_NAME } from "./settings/shared";
 
 export { harnessSetupPath } from "../harnessSetupPath";
@@ -104,9 +104,6 @@ export function SettingsView({
                 <StorageTab />
               </section>
             )}
-            <section className={SETTINGS_STACK_SECTION_CLASS_NAME}>
-              <TelemetryTab />
-            </section>
             {!remote && (
               <section className={SETTINGS_STACK_SECTION_CLASS_NAME}>
                 <UpdatesTab />

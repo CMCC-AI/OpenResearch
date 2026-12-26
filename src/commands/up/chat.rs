@@ -666,11 +666,10 @@ pub(super) async fn send_chat_message(
     let session = store
         .get_chat_session(&id)?
         .ok_or_else(|| not_found("chat session"))?;
-    let project = store
+    let _project = store
         .get_local_project(&session.project_id)?
         .ok_or_else(|| not_found("project"))?;
-    let harness = session.harness;
-    let slash_skills = local::chat::builtin_slash_skill_names(&project, &req.text);
+    let _ = session.harness;
     let text = req.text.trim().to_string();
     let annotations = req
         .annotations
@@ -691,7 +690,7 @@ pub(super) async fn send_chat_message(
         reasoning_level: req.reasoning_level,
     };
     // The turn runs in the background; progress streams over /api/events.
-    let (response, capture_message) = if matches!(req.mode, Some(SendMode::Steer)) {
+    let response = if matches!(req.mode, Some(SendMode::Steer)) {
         let result = state
             .chat
             .steer_message(
@@ -711,11 +710,8 @@ pub(super) async fn send_chat_message(
                 }
             })?;
         match result {
-            Some(turn) => {
-                let capture = !turn.existing;
-                (json!({ "ok": true, "turn": turn }), capture)
-            }
-            None => (json!({ "ok": true, "steered": true }), true),
+            Some(turn) => json!({ "ok": true, "turn": turn }),
+            None => json!({ "ok": true, "steered": true }),
         }
     } else {
         let result = state
@@ -736,15 +732,8 @@ pub(super) async fn send_chat_message(
                     bad_request(error)
                 }
             })?;
-        let capture = !result.existing;
-        (json!({ "ok": true, "turn": result }), capture)
+        json!({ "ok": true, "turn": result })
     };
-    if capture_message {
-        crate::telemetry::capture_chat_message_sent(&harness);
-        for skill in slash_skills {
-            crate::telemetry::capture_skill_invoked(skill, "slash", Some(&harness));
-        }
-    }
     Ok(Json(response))
 }
 
@@ -829,37 +818,16 @@ pub(super) async fn fork_chat_turn(
         Some(_) => return Err(bad_request("text is required")),
         None => None,
     };
-    let invocation = if let Some(text) = edit_text.as_deref() {
-        let store = Store::open()?;
-        let session = store
-            .get_chat_session(&id)?
-            .ok_or_else(|| not_found("chat session"))?;
-        let project = store
-            .get_local_project(&session.project_id)?
-            .ok_or_else(|| not_found("project"))?;
-        let skills = local::chat::builtin_slash_skill_names(&project, text);
-        Some((session.harness, skills))
-    } else {
-        None
-    };
     let kind = edit_text
         .map(local::chat::ForkKind::Edit)
         .unwrap_or(local::chat::ForkKind::Retry);
     // A fork re-samples under the session's current settings, so it takes no
     // overrides — the turn runs in the background and streams over /api/events.
-    let started = state
+    let _ = state
         .chat
         .fork_turn(&id, &req.message_id, kind)
         .await
         .map_err(bad_request)?;
-    if started {
-        if let Some((harness, skills)) = invocation {
-            crate::telemetry::capture_chat_message_sent(&harness);
-            for skill in skills {
-                crate::telemetry::capture_skill_invoked(skill, "slash", Some(&harness));
-            }
-        }
-    }
     Ok(Json(json!({ "ok": true })))
 }
 

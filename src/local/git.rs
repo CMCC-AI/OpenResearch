@@ -1230,11 +1230,6 @@ pub fn ensure_clone(owner: &str, repo: &str, baseline_branch: &str) -> Result<Pa
         std::fs::create_dir_all(parent)
             .map_err(|e| anyhow!("Could not create {}: {}", parent.display(), e))?;
     }
-    if let Some(origin) = super::demo::installed_origin(owner, repo) {
-        restore_local_repository(&dir, &origin, baseline_branch)?;
-        assert_branch_exists(&dir, owner, repo, baseline_branch)?;
-        return Ok(dir);
-    }
     let target = dir.to_string_lossy().to_string();
     // Test seam: ORX_GIT_REMOTE_BASE=file:///some/root clones <base>/<owner>/<repo>.
     if let Ok(base) = std::env::var("ORX_GIT_REMOTE_BASE") {
@@ -1340,13 +1335,7 @@ pub fn ensure_session_worktree(
     }
     let owner = store.chat_worktree_owner(session_id)?;
     let dir = owner_worktree_path(project, &owner);
-    let start_ref = super::demo::session_start_ref(
-        repo_path,
-        &project.github_owner,
-        &project.github_repo,
-        &owner,
-    )
-    .unwrap_or(&project.baseline_branch);
+    let start_ref = &project.baseline_branch;
     git(Some(repo_path), &["rev-parse", "--verify", start_ref])?;
     ensure_worktree_from(repo_path, dir, start_ref, true)
 }
@@ -1354,13 +1343,12 @@ pub fn ensure_session_worktree(
 pub(crate) fn ensure_session_worktree_in(
     repo: &Path,
     dir: &Path,
-    owner: &str,
-    repo_name: &str,
+    _owner: &str,
+    _repo_name: &str,
     baseline_branch: &str,
-    session_id: &str,
+    _session_id: &str,
 ) -> Result<PathBuf> {
-    let start_ref = super::demo::session_start_ref(repo, owner, repo_name, session_id)
-        .unwrap_or(baseline_branch);
+    let start_ref = baseline_branch;
     ensure_worktree_from(repo, dir.to_path_buf(), start_ref, true)
 }
 

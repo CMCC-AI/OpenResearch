@@ -128,7 +128,9 @@ fn spawn_fixture(child: &str, parent: &str) -> crate::store::ChatSpawn {
 }
 
 fn bare_host() -> Arc<ChatHost> {
-    Arc::new(ChatHost::new(Arc::new(crate::local::opencode::AgentHost::new(None))))
+    Arc::new(ChatHost::new(Arc::new(
+        crate::local::opencode::AgentHost::new(None),
+    )))
 }
 
 #[test]
@@ -669,7 +671,9 @@ fn prepared_attachment_paths_rebase_after_data_directory_moves() {
 
 #[tokio::test]
 async fn queued_user_message_blocks_hidden_turn_claim() {
-    let host = Arc::new(ChatHost::new(Arc::new(crate::local::opencode::AgentHost::new(None))));
+    let host = Arc::new(ChatHost::new(Arc::new(
+        crate::local::opencode::AgentHost::new(None),
+    )));
     host.queued.lock().unwrap().insert(
         "owner".into(),
         VecDeque::from([QueuedMessage {
@@ -727,7 +731,9 @@ async fn terminal_run_without_subscription_starts_no_turn() {
     let (store, dir) = temp_store("unsubscribed");
     session(&store, "owner");
     store.upsert_run(&run("done")).unwrap();
-    let host = Arc::new(ChatHost::new(Arc::new(crate::local::opencode::AgentHost::new(None))));
+    let host = Arc::new(ChatHost::new(Arc::new(
+        crate::local::opencode::AgentHost::new(None),
+    )));
 
     drop(store);
     process_run_wakeups(&host, Store::open_at(dir.clone()).unwrap(), None)
@@ -744,7 +750,9 @@ async fn data_directory_move_keeps_wakeup_pending() {
     session(&store, "owner");
     store.upsert_run(&run("done")).unwrap();
     store.register_run_wakeup("run_x", "owner").unwrap();
-    let host = Arc::new(ChatHost::new(Arc::new(crate::local::opencode::AgentHost::new(None))));
+    let host = Arc::new(ChatHost::new(Arc::new(
+        crate::local::opencode::AgentHost::new(None),
+    )));
     let moving = std::sync::atomic::AtomicBool::new(true);
 
     drop(store);
@@ -765,7 +773,9 @@ async fn draining_user_messages_keep_wakeup_pending() {
     session(&store, "owner");
     store.upsert_run(&run("done")).unwrap();
     store.register_run_wakeup("run_x", "owner").unwrap();
-    let host = Arc::new(ChatHost::new(Arc::new(crate::local::opencode::AgentHost::new(None))));
+    let host = Arc::new(ChatHost::new(Arc::new(
+        crate::local::opencode::AgentHost::new(None),
+    )));
     host.turns
         .lock()
         .await
@@ -942,7 +952,9 @@ async fn busy_session_leaves_monitoring_alert_unclaimed() {
     session(&store, "owner");
     store.upsert_run(&unmonitored_run()).unwrap();
     store.register_run_wakeup("run_x", "owner").unwrap();
-    let host = Arc::new(ChatHost::new(Arc::new(crate::local::opencode::AgentHost::new(None))));
+    let host = Arc::new(ChatHost::new(Arc::new(
+        crate::local::opencode::AgentHost::new(None),
+    )));
     host.turns
         .lock()
         .await
@@ -972,7 +984,9 @@ async fn restored_monitoring_rearms_the_alert() {
     store
         .set_run_wakeup_monitoring_alerted("run_x", "owner", true)
         .unwrap();
-    let host = Arc::new(ChatHost::new(Arc::new(crate::local::opencode::AgentHost::new(None))));
+    let host = Arc::new(ChatHost::new(Arc::new(
+        crate::local::opencode::AgentHost::new(None),
+    )));
 
     drop(store);
     process_run_wakeups(&host, Store::open_at(dir.clone()).unwrap(), None)

@@ -126,7 +126,10 @@ pub(super) fn save_images(
     if images.is_empty() {
         return Ok(Vec::new());
     }
-    let raw_count = images.iter().filter(|img| img.material_id.is_none()).count();
+    let raw_count = images
+        .iter()
+        .filter(|img| img.material_id.is_none())
+        .count();
     if raw_count > MAX_ATTACHMENTS_PER_MESSAGE {
         return Err(anyhow!(
             "单条消息最多附加 {MAX_ATTACHMENTS_PER_MESSAGE} 个文件"
@@ -174,7 +177,9 @@ pub(super) fn save_images(
             for created in &created_paths {
                 let _ = std::fs::remove_file(created);
             }
-            return Err(anyhow!("聊天附件总空间已满（上限 2 GiB），请先清理旧会话附件"));
+            return Err(anyhow!(
+                "聊天附件总空间已满（上限 2 GiB），请先清理旧会话附件"
+            ));
         }
         let safe = safe_attachment_name(img.name.as_deref(), ext);
         let file_name = format!("att-{}__{safe}", uuid::Uuid::new_v4());

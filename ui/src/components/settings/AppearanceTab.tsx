@@ -30,13 +30,6 @@ const CHAT_WIDTH_OPTIONS: { value: ChatWidth; label: () => string }[] = [
 const LOCALE_CHOICES: { id: Locale; label: string }[] = [
   { id: "en", label: "English" },
   { id: "zh-CN", label: "简体中文" },
-  { id: "fa", label: "فارسی" },
-  { id: "ar", label: "العربية" },
-  { id: "es", label: "Español" },
-  { id: "hi", label: "हिन्दी" },
-  { id: "ko", label: "한국어" },
-  { id: "ja", label: "日本語" },
-  { id: "pl", label: "Polski" },
 ];
 
 export function AppearanceTab() {

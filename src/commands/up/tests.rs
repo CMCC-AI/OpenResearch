@@ -727,8 +727,8 @@ fn plan_never_becomes_the_preferred_mode_for_new_sessions() {
 }
 
 fn expect_profile(
-    result: std::result::Result<crate::telemetry::ResearchProfile, ApiError>,
-) -> crate::telemetry::ResearchProfile {
+    result: std::result::Result<crate::local_settings::ResearchProfile, ApiError>,
+) -> crate::local_settings::ResearchProfile {
     match result {
         Ok(profile) => profile,
         Err(error) => panic!("unexpected profile error: {}", error.1),
@@ -755,7 +755,7 @@ fn research_profile_preserves_disclosed_free_text() {
         vec!["AI/ML".into(), "Other".into()],
         Some("  AI for theorem proving  ".into()),
         Some("  I study RL.\nSecond line.  ".into()),
-        vec![crate::telemetry::ProfilePaper {
+        vec![crate::local_settings::ProfilePaper {
             paper_id: "1706.03762".into(),
             title: Some("Attention Is All You Need".into()),
         }],
@@ -777,10 +777,10 @@ fn research_profile_preserves_disclosed_free_text() {
 
 #[test]
 fn legacy_profile_update_preserves_saved_research_areas() {
-    let current = crate::telemetry::ResearchProfile {
+    let current = crate::local_settings::ResearchProfile {
         research_areas: vec!["Physics".into(), "Other".into()],
         other_area: Some("Quantum information".into()),
-        ..crate::telemetry::ResearchProfile::default()
+        ..crate::local_settings::ResearchProfile::default()
     };
     let updated = expect_profile(profile_settings_update(
         SetProfileReq {
@@ -1202,7 +1202,6 @@ fn hosted_mode_blocks_local_admin_paths_and_allows_research_apis() {
         "/api/chats/c1/messages",
         "/api/workflows",
         "/api/papers/search",
-        "/api/settings/telemetry",
     ] {
         assert!(
             !is_hosted_mode_blocked_path(allowed),
