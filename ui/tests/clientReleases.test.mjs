@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
+  buildPlatformCards,
   compareSemver,
   detectClientPlatformSync,
   formatFileSize,
@@ -73,6 +74,83 @@ test("compareSemver, isVersionOutdated, resolveReleaseAssetUrl, and formatFileSi
     "http://49.232.238.110:20281/downloads/releases/v1/a.dmg",
   );
   assert.equal(formatFileSize(1024 * 1024 * 2.5), "2.5 MB");
+});
+
+test("buildPlatformCards renders per-arch macOS, universal, and empty manifests", () => {
+  const mkArtifact = (key, os, arch, label, filename) => ({
+    os,
+    arch,
+    label,
+    filename,
+    url: `/downloads/releases/v0.2.30-mobilesci.1/${filename}`,
+    size: 100,
+    sha256: "a".repeat(64),
+    installerType: os === "macos" ? "dmg" : os === "windows" ? "inno-exe" : "appimage",
+    signed: false,
+    notarized: false,
+    autoUpdateMode: os === "linux" ? "in-place" : "installer-guided",
+  });
+  const baseManifest = (platforms) => ({
+    schemaVersion: 1,
+    product: "MobileSci",
+    channel: "production",
+    version: "0.2.30-mobilesci.1",
+    tag: "v0.2.30-mobilesci.1",
+    publishedAt: "2026-12-26T00:00:00Z",
+    minSupportedVersion: null,
+    releaseNotes: null,
+    platforms,
+  });
+
+  // darwin-arm64 only
+  const armOnly = buildPlatformCards(
+    baseManifest({
+      "darwin-arm64": mkArtifact("darwin-arm64", "macos", ["arm64"], "macOS (Apple Silicon)", "MobileSci-arm64.dmg"),
+      "windows-x64": mkArtifact("windows-x64", "windows", ["x64"], "Windows (64 位)", "MobileSci-Setup.exe"),
+    }),
+    { key: "darwin-arm64", artifact: mkArtifact("darwin-arm64", "macos", ["arm64"], "macOS (Apple Silicon)", "MobileSci-arm64.dmg") },
+  );
+  assert.deepEqual(
+    armOnly.map((c) => c.key),
+    ["darwin-arm64", "windows-x64", "linux-x64", "linux-arm64"],
+  );
+  assert.equal(armOnly[0].label, "macOS (Apple Silicon)");
+  assert.equal(armOnly[0].isRecommended, true);
+  assert.equal(armOnly[0].artifact?.filename, "MobileSci-arm64.dmg");
+
+  // darwin-arm64 + darwin-x64
+  const bothMac = buildPlatformCards(
+    baseManifest({
+      "darwin-arm64": mkArtifact("darwin-arm64", "macos", ["arm64"], "macOS (Apple Silicon)", "MobileSci-arm64.dmg"),
+      "darwin-x64": mkArtifact("darwin-x64", "macos", ["x64"], "macOS (Intel)", "MobileSci-x64.dmg"),
+    }),
+    null,
+  );
+  assert.deepEqual(
+    bothMac.map((c) => c.key),
+    ["darwin-arm64", "darwin-x64", "windows-x64", "linux-x64", "linux-arm64"],
+  );
+  assert.equal(bothMac[1].label, "macOS (Intel)");
+
+  // darwin-universal
+  const universal = buildPlatformCards(
+    baseManifest({
+      "darwin-universal": mkArtifact("darwin-universal", "macos", ["arm64", "x64"], "macOS 通用版", "MobileSci-universal.dmg"),
+    }),
+    null,
+  );
+  assert.deepEqual(
+    universal.map((c) => c.key),
+    ["darwin-universal", "windows-x64", "linux-x64", "linux-arm64"],
+  );
+
+  // null manifest placeholder
+  const empty = buildPlatformCards(null, null);
+  assert.deepEqual(
+    empty.map((c) => c.key),
+    ["darwin-universal", "windows-x64", "linux-x64", "linux-arm64"],
+  );
+  assert.equal(empty[0].artifact, null);
 });
 
 test("web download entry points are wired across landing, menu, settings, and workbench", () => {

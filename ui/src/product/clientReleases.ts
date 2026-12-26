@@ -226,6 +226,15 @@ export async function fetchClientReleaseHistory(
   return Array.isArray(data.items) ? data.items : [];
 }
 
+export interface ClientPlatformCard {
+  key: string;
+  os: "macos" | "windows" | "linux";
+  label: string;
+  subtitle: string;
+  artifact: ClientPlatformArtifact | null;
+  isRecommended: boolean;
+}
+
 export const ALL_PLATFORM_SLOTS: {
   key: string;
   os: "macos" | "windows" | "linux";
@@ -237,3 +246,62 @@ export const ALL_PLATFORM_SLOTS: {
   { key: "linux-x64", os: "linux", label: "Linux (x86_64)", subtitle: "AppImage · glibc 2.35+" },
   { key: "linux-arm64", os: "linux", label: "Linux (ARM64)", subtitle: "AppImage · aarch64" },
 ];
+
+export function buildPlatformCards(
+  manifest: ClientReleaseManifest | null | undefined,
+  recommended: { key: string; artifact: ClientPlatformArtifact } | null,
+): ClientPlatformCard[] {
+  const platforms = manifest?.platforms;
+  const cards: ClientPlatformCard[] = [];
+
+  if (platforms?.["darwin-universal"]) {
+    cards.push({
+      key: "darwin-universal",
+      os: "macos",
+      label: "macOS 通用版",
+      subtitle: "Apple Silicon (M1–M4) & Intel",
+      artifact: platforms["darwin-universal"],
+      isRecommended: recommended?.key === "darwin-universal",
+    });
+  } else if (platforms?.["darwin-arm64"] || platforms?.["darwin-x64"]) {
+    if (platforms["darwin-arm64"]) {
+      cards.push({
+        key: "darwin-arm64",
+        os: "macos",
+        label: "macOS (Apple Silicon)",
+        subtitle: "Apple Silicon (M1–M4) · arm64",
+        artifact: platforms["darwin-arm64"],
+        isRecommended: recommended?.key === "darwin-arm64",
+      });
+    }
+    if (platforms["darwin-x64"]) {
+      cards.push({
+        key: "darwin-x64",
+        os: "macos",
+        label: "macOS (Intel)",
+        subtitle: "Intel Mac · x86_64",
+        artifact: platforms["darwin-x64"],
+        isRecommended: recommended?.key === "darwin-x64",
+      });
+    }
+  } else {
+    cards.push({
+      key: "darwin-universal",
+      os: "macos",
+      label: "macOS 通用版",
+      subtitle: "Apple Silicon (M1–M4) & Intel",
+      artifact: null,
+      isRecommended: false,
+    });
+  }
+
+  for (const slot of ALL_PLATFORM_SLOTS.slice(1)) {
+    cards.push({
+      ...slot,
+      artifact: platforms?.[slot.key] ?? null,
+      isRecommended: recommended?.key === slot.key,
+    });
+  }
+
+  return cards;
+}

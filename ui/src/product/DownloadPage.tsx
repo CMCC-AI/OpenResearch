@@ -17,7 +17,7 @@ import brand from "../assets/workbench/brand.svg";
 import { Badge, Button, Spinner } from "../components/ui";
 import { useOptionalAuthSession } from "./AuthSession";
 import {
-  ALL_PLATFORM_SLOTS,
+  buildPlatformCards,
   detectClientPlatform,
   detectClientPlatformSync,
   fetchClientReleaseHistory,
@@ -25,7 +25,6 @@ import {
   formatFileSize,
   pickRecommendedArtifact,
   resolveReleaseAssetUrl,
-  type ClientPlatformArtifact,
   type DetectedClientPlatform,
 } from "./clientReleases";
 
@@ -111,11 +110,7 @@ export function DownloadPage() {
   const isStaging = channel === "staging";
   const isDev = channel === "development";
 
-  const platformCards = ALL_PLATFORM_SLOTS.map((slot) => {
-    const artifact: ClientPlatformArtifact | null = manifest?.platforms[slot.key] ?? null;
-    const isRecommended = recommended?.key === slot.key;
-    return { ...slot, artifact, isRecommended };
-  });
+  const platformCards = buildPlatformCards(manifest, recommended);
 
   return (
     <div className="flex h-full flex-col overflow-y-auto bg-canvas text-text">
