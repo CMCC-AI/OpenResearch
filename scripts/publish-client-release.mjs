@@ -527,7 +527,8 @@ async function main() {
     }
     const rollbackPy = [
       "import hashlib, json, os, sys",
-      "tag = sys.argv[1]",
+      "os.chdir(sys.argv[1])",
+      "tag = sys.argv[2]",
       "history = json.load(open('history.json', encoding='utf-8'))",
       "target = next((e for e in history if isinstance(e, dict) and e.get('tag') == tag), None)",
       "if target is None:",
@@ -547,17 +548,17 @@ async function main() {
       "    f.write('\\n')",
       "os.chmod('manifest.json.tmp', 0o644)",
       "os.replace('manifest.json.tmp', 'manifest.json')",
-    ].join("\n");
-    const remoteScript = [
-      "set -euo pipefail",
-      `cd ${JSON.stringify(remoteDir)}`,
-      `python3 -c ${JSON.stringify(rollbackPy)} ${JSON.stringify(opts.rollback)}`,
+      "",
     ].join("\n");
     if (opts.dryRun) {
       console.log(`[dry-run] 回滚 ${sshTarget}:${remoteDir} -> ${opts.rollback}`);
       return;
     }
-    execFileSync("ssh", [sshTarget, remoteScript], { stdio: "inherit" });
+    execFileSync(
+      "ssh",
+      [sshTarget, `python3 - ${JSON.stringify(remoteDir)} ${JSON.stringify(opts.rollback)}`],
+      { input: rollbackPy, stdio: ["pipe", "inherit", "inherit"] },
+    );
     if (privateKeyPem) {
       const raw = execFileSync("ssh", [sshTarget, `cat ${JSON.stringify(remoteDir + "/manifest.json")}`], { encoding: "utf8" });
       const sig = signManifestRaw(raw, privateKeyPem) + "\n";
@@ -636,12 +637,12 @@ async function main() {
     for (const file of stagedFiles) {
       execFileSync(
         "rsync",
-        ["-av", "--partial", "--chmod=F644", file.source, `${sshTarget}:${remoteVersionDir}/${file.filename}`],
+        ["-av", "--partial", file.source, `${sshTarget}:${remoteVersionDir}/${file.filename}`],
         { stdio: "inherit" },
       );
       const remoteSum = execFileSync(
         "ssh",
-        [sshTarget, `sha256sum ${JSON.stringify(`${remoteVersionDir}/${file.filename}`)} | awk '{print $1}'`],
+        [sshTarget, `chmod 0644 ${JSON.stringify(`${remoteVersionDir}/${file.filename}`)} && sha256sum ${JSON.stringify(`${remoteVersionDir}/${file.filename}`)} | awk '{print $1}'`],
         { encoding: "utf8" },
       ).trim();
       if (remoteSum !== file.sha256) {
@@ -705,11 +706,12 @@ async function main() {
       "for _, name, full in dirs:",
       "    if name not in retained:",
       "        shutil.rmtree(full, ignore_errors=True)",
+      "",
     ].join("\n");
     execFileSync(
       "ssh",
-      [sshTarget, `python3 -c ${JSON.stringify(prunePy)} ${JSON.stringify(remoteDir)} ${JSON.stringify(manifest.tag)} ${JSON.stringify(String(Math.max(1, opts.keep)))}`],
-      { stdio: "inherit" },
+      [sshTarget, `python3 - ${JSON.stringify(remoteDir)} ${JSON.stringify(manifest.tag)} ${JSON.stringify(String(Math.max(1, opts.keep)))}`],
+      { input: prunePy, stdio: ["pipe", "inherit", "inherit"] },
     );
   } finally {
     rmSync(stageTmp, { recursive: true, force: true });
