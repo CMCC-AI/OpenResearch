@@ -1,0 +1,258 @@
+name: Build MobileSci Desktop Clients
+
+on:
+  push:
+    tags:
+      - "client-build-*"
+  workflow_dispatch:
+    inputs:
+      update_public_key:
+        description: "Base64 Ed25519 public key (defaults to vars.ORX_UPDATE_PUBLIC_KEY)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  ORX_UPDATE_PUBLIC_KEY: ${{ inputs.update_public_key || vars.ORX_UPDATE_PUBLIC_KEY }}
+  STAGING_ACCOUNT_URL: http://101.42.117.250:20281
+  PRODUCTION_ACCOUNT_URL: http://49.232.238.110:20281
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: mobilesci-win-x64
+
+      - name: Verify ORX_UPDATE_PUBLIC_KEY is set
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:ORX_UPDATE_PUBLIC_KEY)) {
+            throw "ORX_UPDATE_PUBLIC_KEY is required (set repo variable or workflow input)."
+          }
+
+      - name: Build orx.exe
+        run: cargo build --release --locked --bin orx
+
+      - name: Build Windows launcher
+        run: cargo build --release --locked --manifest-path windows/launcher/Cargo.toml
+
+      - name: Stage Windows binaries
+        run: |
+          New-Item -ItemType Directory -Force app-staging | Out-Null
+          Copy-Item target\release\orx.exe app-staging\orx.exe -Force
+          Copy-Item windows\launcher\target\release\MobileSci.exe app-staging\MobileSci.exe -Force
+
+      - name: Stage bundled OpenCode runtime
+        run: |
+          pwsh scripts/stage-windows-opencode.ps1 -OutDir "$PWD\windows-opencode-staging"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Stage metabolomics engine and embedded Python
+        run: |
+          pwsh scripts/stage-windows-metabolomics.ps1 -OutDir "$PWD\windows-metabolomics-staging"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Package Staging and Production installers
+        run: |
+          $ver = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          if (-not $ver) { throw "Failed to read version from Cargo.toml" }
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          New-Item -ItemType Directory -Force dist-staging, dist-production | Out-Null
+
+          $commonArgs = @(
+            "/DAppVersion=$ver",
+            "/DSourceDir=$PWD\app-staging",
+            "/DMetabolomicsDir=$PWD\windows-metabolomics-staging\metabolomics",
+            "/DPythonDir=$PWD\windows-metabolomics-staging\python",
+            "/DOpenCodeDir=$PWD\windows-opencode-staging"
+          )
+
+          & $iscc @commonArgs "/DOutputDir=$PWD\dist-staging" "/DDefaultAccountUrl=$env:STAGING_ACCOUNT_URL" windows\MobileSci.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+          & $iscc @commonArgs "/DOutputDir=$PWD\dist-production" "/DDefaultAccountUrl=$env:PRODUCTION_ACCOUNT_URL" windows\MobileSci.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-staging
+          path: dist-staging/MobileSci-Setup.exe
+          retention-days: 14
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-production
+          path: dist-production/MobileSci-Setup.exe
+          retention-days: 14
+          if-no-files-found: error
+
+  linux-appimage:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-${{ matrix.arch }}
+
+      - name: Verify ORX_UPDATE_PUBLIC_KEY is set
+        run: test -n "$ORX_UPDATE_PUBLIC_KEY"
+
+      - name: Install WebKitGTK and packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev file patchelf xvfb xdotool
+
+      - name: Build orx with desktop feature
+        run: cargo build --release --locked --features desktop
+
+      - name: Package Staging AppImage
+        run: ORX_DEFAULT_ACCOUNT_URL="$STAGING_ACCOUNT_URL" bash scripts/build-linux-appimage.sh target/release/orx app-dist-staging
+
+      - name: Package Production AppImage
+        run: ORX_DEFAULT_ACCOUNT_URL="$PRODUCTION_ACCOUNT_URL" bash scripts/build-linux-appimage.sh target/release/orx app-dist-production
+
+      - name: Remove host WebKitGTK for honest smoke test
+        run: sudo apt-get remove -y libwebkit2gtk-4.1-0 libjavascriptcoregtk-4.1-0
+
+      - name: Smoke-test Production AppImage
+        run: bash scripts/smoke-test-linux-appimage.sh "app-dist-production/MobileSci-${{ matrix.arch }}.AppImage"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}-staging
+          path: app-dist-staging/MobileSci-${{ matrix.arch }}.AppImage
+          retention-days: 14
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}-production
+          path: app-dist-production/MobileSci-${{ matrix.arch }}.AppImage
+          retention-days: 14
+          if-no-files-found: error
+
+  macos-arm64:
+    if: ${{ github.event_name == 'workflow_dispatch' || !contains(github.ref_name, 'nomacarm') }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: mobilesci-macos-arm64
+
+      - name: Verify ORX_UPDATE_PUBLIC_KEY is set
+        run: test -n "$ORX_UPDATE_PUBLIC_KEY"
+
+      - name: Install uv
+        run: brew install uv
+
+      - name: Build macOS ARM64 app bundle
+        run: ORX_MACOS_BUNDLE_ALL=1 bash scripts/build-macos-app.sh
+
+      - name: Package Staging and Production DMGs
+        run: |
+          mkdir -p dist-staging dist-production
+          printf '%s\n' "$STAGING_ACCOUNT_URL" > dist/MobileSci.app/Contents/Resources/account-url.txt
+          bash scripts/package-macos-app.sh
+          mv dist/MobileSci.dmg dist-staging/MobileSci-arm64.dmg
+
+          printf '%s\n' "$PRODUCTION_ACCOUNT_URL" > dist/MobileSci.app/Contents/Resources/account-url.txt
+          bash scripts/package-macos-app.sh
+          mv dist/MobileSci.dmg dist-production/MobileSci-arm64.dmg
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64-staging
+          path: dist-staging/MobileSci-arm64.dmg
+          retention-days: 14
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64-production
+          path: dist-production/MobileSci-arm64.dmg
+          retention-days: 14
+          if-no-files-found: error
+
+  macos-x64:
+    runs-on: macos-15-intel
+    continue-on-error: true
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: mobilesci-macos-x64
+
+      - name: Verify ORX_UPDATE_PUBLIC_KEY is set
+        run: test -n "$ORX_UPDATE_PUBLIC_KEY"
+
+      - name: Install uv
+        run: brew install uv
+
+      - name: Build macOS Intel app bundle
+        run: ORX_MACOS_BUNDLE_ALL=1 bash scripts/build-macos-app.sh
+
+      - name: Package Staging and Production DMGs
+        run: |
+          mkdir -p dist-staging dist-production
+          printf '%s\n' "$STAGING_ACCOUNT_URL" > dist/MobileSci.app/Contents/Resources/account-url.txt
+          bash scripts/package-macos-app.sh
+          mv dist/MobileSci.dmg dist-staging/MobileSci-x64.dmg
+
+          printf '%s\n' "$PRODUCTION_ACCOUNT_URL" > dist/MobileSci.app/Contents/Resources/account-url.txt
+          bash scripts/package-macos-app.sh
+          mv dist/MobileSci.dmg dist-production/MobileSci-x64.dmg
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-x64-staging
+          path: dist-staging/MobileSci-x64.dmg
+          retention-days: 14
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-x64-production
+          path: dist-production/MobileSci-x64.dmg
+          retention-days: 14
+          if-no-files-found: error

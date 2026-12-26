@@ -525,25 +525,33 @@ async function main() {
       console.log(`✓ 本地回滚完成：${dir} -> ${manifest.tag}`);
       return;
     }
+    const rollbackPy = [
+      "import hashlib, json, os, sys",
+      "tag = sys.argv[1]",
+      "history = json.load(open('history.json', encoding='utf-8'))",
+      "target = next((e for e in history if isinstance(e, dict) and e.get('tag') == tag), None)",
+      "if target is None:",
+      "    raise SystemExit('history.json missing ' + tag)",
+      "for k, a in (target.get('platforms') or {}).items():",
+      "    p = os.path.join(tag, a['filename'])",
+      "    if not os.path.exists(p):",
+      "        raise SystemExit('missing ' + p)",
+      "    h = hashlib.sha256()",
+      "    with open(p, 'rb') as f:",
+      "        for chunk in iter(lambda: f.read(1024 * 1024), b''):",
+      "            h.update(chunk)",
+      "    if h.hexdigest() != a['sha256']:",
+      "        raise SystemExit('sha256 mismatch ' + p)",
+      "with open('manifest.json.tmp', 'w', encoding='utf-8') as f:",
+      "    json.dump(target, f, indent=2)",
+      "    f.write('\\n')",
+      "os.chmod('manifest.json.tmp', 0o644)",
+      "os.replace('manifest.json.tmp', 'manifest.json')",
+    ].join("\n");
     const remoteScript = [
       "set -euo pipefail",
       `cd ${JSON.stringify(remoteDir)}`,
-      `node -e ${JSON.stringify(`
-        const fs = require('node:fs');
-        const crypto = require('node:crypto');
-        const tag = process.argv[1];
-        const history = JSON.parse(fs.readFileSync('history.json', 'utf8'));
-        const target = history.find((e) => e && e.tag === tag);
-        if (!target) throw new Error('history.json missing ' + tag);
-        for (const [k, a] of Object.entries(target.platforms || {})) {
-          const p = tag + '/' + a.filename;
-          if (!fs.existsSync(p)) throw new Error('missing ' + p);
-          const digest = crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
-          if (digest !== a.sha256) throw new Error('sha256 mismatch ' + p);
-        }
-        fs.writeFileSync('manifest.json.tmp', JSON.stringify(target, null, 2) + '\\n');
-        fs.renameSync('manifest.json.tmp', 'manifest.json');
-      `)} ${JSON.stringify(opts.rollback)}`,
+      `python3 -c ${JSON.stringify(rollbackPy)} ${JSON.stringify(opts.rollback)}`,
     ].join("\n");
     if (opts.dryRun) {
       console.log(`[dry-run] 回滚 ${sshTarget}:${remoteDir} -> ${opts.rollback}`);
@@ -558,7 +566,7 @@ async function main() {
         const sigPath = join(tmp, "manifest.sig.tmp");
         await writeFile(sigPath, sig);
         execFileSync("scp", [sigPath, `${sshTarget}:${remoteDir}/manifest.sig.tmp`], { stdio: "inherit" });
-        execFileSync("ssh", [sshTarget, `mv -f ${JSON.stringify(remoteDir + "/manifest.sig.tmp")} ${JSON.stringify(remoteDir + "/manifest.sig")}`], { stdio: "inherit" });
+        execFileSync("ssh", [sshTarget, `chmod 0644 ${JSON.stringify(remoteDir + "/manifest.sig.tmp")} && mv -f ${JSON.stringify(remoteDir + "/manifest.sig.tmp")} ${JSON.stringify(remoteDir + "/manifest.sig")}`], { stdio: "inherit" });
       } finally {
         rmSync(tmp, { recursive: true, force: true });
       }
@@ -617,14 +625,18 @@ async function main() {
 
   // Remote atomic publish via ssh + rsync.
   const remoteVersionDir = `${remoteDir}/${manifest.tag}`;
-  execFileSync("ssh", [sshTarget, `mkdir -p ${JSON.stringify(remoteVersionDir)}`], { stdio: "inherit" });
+  execFileSync(
+    "ssh",
+    [sshTarget, `mkdir -p ${JSON.stringify(remoteVersionDir)} && chmod 0755 ${JSON.stringify(remoteDir)} ${JSON.stringify(remoteVersionDir)}`],
+    { stdio: "inherit" },
+  );
 
   const stageTmp = mkdtempSync(join(tmpdir(), "mobilesci-release-"));
   try {
     for (const file of stagedFiles) {
       execFileSync(
         "rsync",
-        ["-av", "--partial", file.source, `${sshTarget}:${remoteVersionDir}/${file.filename}`],
+        ["-av", "--partial", "--chmod=F644", file.source, `${sshTarget}:${remoteVersionDir}/${file.filename}`],
         { stdio: "inherit" },
       );
       const remoteSum = execFileSync(
@@ -638,6 +650,7 @@ async function main() {
     }
     if (changelogSource) {
       execFileSync("scp", [changelogSource, `${sshTarget}:${remoteVersionDir}/CHANGELOG.md`], { stdio: "inherit" });
+      execFileSync("ssh", [sshTarget, `chmod 0644 ${JSON.stringify(`${remoteVersionDir}/CHANGELOG.md`)}`], { stdio: "inherit" });
     }
 
     let existingHistory = [];
@@ -662,36 +675,40 @@ async function main() {
       const sigTmp = join(stageTmp, "manifest.sig.tmp");
       await writeFile(sigTmp, signManifestRaw(manifestRaw, privateKeyPem) + "\n");
       execFileSync("scp", [sigTmp, `${sshTarget}:${remoteDir}/manifest.sig.tmp`], { stdio: "inherit" });
-      sigMove = `mv -f ${JSON.stringify(`${remoteDir}/manifest.sig.tmp`)} ${JSON.stringify(`${remoteDir}/manifest.sig`)}`;
+      sigMove = `chmod 0644 ${JSON.stringify(`${remoteDir}/manifest.sig.tmp`)} && mv -f ${JSON.stringify(`${remoteDir}/manifest.sig.tmp`)} ${JSON.stringify(`${remoteDir}/manifest.sig`)}`;
     }
 
     execFileSync(
       "ssh",
       [
         sshTarget,
-        `set -euo pipefail; mv -f ${JSON.stringify(`${remoteDir}/history.json.tmp`)} ${JSON.stringify(`${remoteDir}/history.json`)}; ${sigMove ? sigMove + "; " : ""}mv -f ${JSON.stringify(`${remoteDir}/manifest.json.tmp`)} ${JSON.stringify(`${remoteDir}/manifest.json`)}`,
+        `set -euo pipefail; chmod 0644 ${JSON.stringify(`${remoteDir}/history.json.tmp`)} ${JSON.stringify(`${remoteDir}/manifest.json.tmp`)}; mv -f ${JSON.stringify(`${remoteDir}/history.json.tmp`)} ${JSON.stringify(`${remoteDir}/history.json`)}; ${sigMove ? sigMove + "; " : ""}mv -f ${JSON.stringify(`${remoteDir}/manifest.json.tmp`)} ${JSON.stringify(`${remoteDir}/manifest.json`)}`,
       ],
       { stdio: "inherit" },
     );
 
     // Prune older release directories beyond --keep.
-    const pruneCode = `
-      const fs = require('node:fs');
-      const path = require('node:path');
-      const root = process.argv[1];
-      const active = process.argv[2];
-      const keep = Number(process.argv[3]);
-      const dirs = fs.readdirSync(root, { withFileTypes: true })
-        .filter((d) => d.isDirectory() && /^v[0-9A-Za-z._-]+$/.test(d.name))
-        .map((d) => ({ name: d.name, mtime: fs.statSync(path.join(root, d.name)).mtimeMs }))
-        .sort((a, b) => b.mtime - a.mtime);
-      const retained = new Set([active]);
-      for (const d of dirs) { if (retained.size >= keep) break; retained.add(d.name); }
-      for (const d of dirs) { if (!retained.has(d.name)) fs.rmSync(path.join(root, d.name), { recursive: true, force: true }); }
-    `;
+    const prunePy = [
+      "import os, re, shutil, sys",
+      "root, active, keep = sys.argv[1], sys.argv[2], int(sys.argv[3])",
+      "dirs = []",
+      "for name in os.listdir(root):",
+      "    full = os.path.join(root, name)",
+      "    if os.path.isdir(full) and re.fullmatch(r'v[0-9A-Za-z._-]+', name):",
+      "        dirs.append((os.stat(full).st_mtime, name, full))",
+      "dirs.sort(key=lambda item: item[0], reverse=True)",
+      "retained = {active}",
+      "for _, name, _ in dirs:",
+      "    if len(retained) >= keep:",
+      "        break",
+      "    retained.add(name)",
+      "for _, name, full in dirs:",
+      "    if name not in retained:",
+      "        shutil.rmtree(full, ignore_errors=True)",
+    ].join("\n");
     execFileSync(
       "ssh",
-      [sshTarget, `node -e ${JSON.stringify(pruneCode)} ${JSON.stringify(remoteDir)} ${JSON.stringify(manifest.tag)} ${JSON.stringify(String(Math.max(1, opts.keep)))}`],
+      [sshTarget, `python3 -c ${JSON.stringify(prunePy)} ${JSON.stringify(remoteDir)} ${JSON.stringify(manifest.tag)} ${JSON.stringify(String(Math.max(1, opts.keep)))}`],
       { stdio: "inherit" },
     );
   } finally {
