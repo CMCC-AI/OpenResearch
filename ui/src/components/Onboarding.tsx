@@ -29,7 +29,6 @@ import {
   type Project,
 } from "../api";
 import { renderNote } from "./agentNote";
-import { claudeProviderLabel } from "./claudeProvider";
 import { HarnessLogo } from "./HarnessLogo";
 import { HarnessSetupDialog } from "./HarnessSetupDialog";
 
@@ -660,7 +659,7 @@ function agentBadge(h: Harness): { tone: StatusTone; label: string } {
   // the background pass may revoke.
   if (h.catalogPending) return { tone: "warning", label: m.onboarding_checking() };
   if (h.authCheckFailed) return { tone: "warning", label: m.onboarding_unable_to_verify() };
-  if (h.agentReady) return { tone: "success", label: h.authMethod === "thirdParty" || claudeProviderLabel(h) ? m.settings_page_ready_to_use() : h.authMethod === "local" || !h.authenticated ? m.onboarding_ready() : m.onboarding_signed_in() };
+  if (h.agentReady) return { tone: "success", label: h.authMethod === "thirdParty" ? m.settings_page_ready_to_use() : h.authMethod === "local" || !h.authenticated ? m.onboarding_ready() : m.onboarding_signed_in() };
   if (!h.installed) return { tone: "neutral", label: m.onboarding_not_detected() };
   if (h.installBroken) return { tone: "warning", label: m.onboarding_install_broken() };
   if (h.authMethod === "local") return { tone: "warning", label: m.onboarding_server_unavailable() };
@@ -705,7 +704,7 @@ function AgentCard({
   // (an environment credential overriding the saved login, a database the CLI
   // will not open). Offering one sends the user through a command that
   // provably cannot help; the agentNote below carries the actual repair.
-  const canLogin = h.id === "claude-code" ? Boolean(h.loginEligible) : h.authMethod !== "local" && h.authMethod !== "apiKey" && (h.authState === "needsLogin" || h.authState === "unknown");
+  const canLogin = h.authMethod !== "local" && h.authMethod !== "apiKey" && (h.authState === "needsLogin" || h.authState === "unknown");
   const canSetup = !remote && !h.needsConfigRepair && !h.catalogPending && (!h.installed || h.installBroken || h.authState === "unsupported" || canLogin);
   const showSetupAction = !h.agentReady && canSetup;
   const showStatusDot = canSetup && (!h.installed || (!h.agentReady && h.authState === "needsLogin"));
@@ -770,7 +769,7 @@ function AgentCard({
       {h.id !== "opencode" && (
         <div className="onb-card-detail flex items-center gap-1.5 text-sm">
           {h.accountLoading ? <><Spinner /> {m.onboarding_loading_account()}</> : <>
-            {claudeProviderLabel(h) ?? h.account ?? (h.authMethod === "apiKey" ? m.onboarding_api_key() : null)}
+            {h.account ?? (h.authMethod === "apiKey" ? m.onboarding_api_key() : null)}
             {h.plan ? ` · ${h.plan}` : ""}
           </>}
         </div>

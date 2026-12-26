@@ -222,41 +222,6 @@ async fn empty_local_error_reports_the_http_status() {
 }
 
 #[test]
-fn successful_recheck_clears_stale_claude_warning() {
-    let host = local::claude::ClaudeHost::new();
-    let ready = local::harness::claude::parse_auth_status(
-        Some(0),
-        br#"{"loggedIn":true,"authMethod":"third_party","apiProvider":"bedrock"}"#,
-        local::harness::claude::auth_barrier_sequence(),
-    );
-    host.observe_auth_probe(&ready);
-    let failed = local::harness::claude::parse_auth_status(
-        Some(2),
-        b"bad status",
-        local::harness::claude::auth_barrier_sequence(),
-    );
-    host.observe_auth_probe(&failed);
-    let mut payload =
-        json!({"harnesses": [{"id": "claude-code", "authState": "ready", "agentReady": true}]});
-    overlay_claude_auth(&mut payload, &host.auth_snapshot());
-    assert_eq!(payload["harnesses"][0]["authCheckFailed"], true);
-    assert!(payload["harnesses"][0]["agentNote"]
-        .as_str()
-        .unwrap()
-        .contains("Could not re-check"));
-
-    let recovered = local::harness::claude::parse_auth_status(
-        Some(0),
-        br#"{"loggedIn":true,"authMethod":"third_party","apiProvider":"bedrock"}"#,
-        local::harness::claude::auth_barrier_sequence(),
-    );
-    host.observe_auth_probe(&recovered);
-    overlay_claude_auth(&mut payload, &host.auth_snapshot());
-    assert_eq!(payload["harnesses"][0]["authCheckFailed"], false);
-    assert!(payload["harnesses"][0].get("agentNote").is_none());
-}
-
-#[test]
 fn send_model_distinguishes_cli_default_from_no_override() {
     let omitted: SendChatReq = serde_json::from_value(json!({ "text": "hello" })).unwrap();
     let default: SendChatReq =
@@ -316,29 +281,20 @@ fn deep_literature_origins_reject_unsafe_or_ambiguous_urls() {
 fn harness_payload_predicates_read_the_wire_shape() {
     let provisional = json!({
         "harnesses": [
-            {"id": "claude-code", "agentReady": false, "catalogPending": true},
-            {"id": "codex", "agentReady": false},
+            {"id": "opencode", "agentReady": false, "catalogPending": true},
         ]
     });
     assert!(payload_is_provisional(&provisional));
-    assert!(claude_entry_pending(&provisional));
-    assert!(!payload_has_ready_claude(&provisional));
 
     let filled = json!({
         "harnesses": [
-            {"id": "claude-code", "agentReady": true},
-            {"id": "codex", "agentReady": false},
+            {"id": "opencode", "agentReady": true},
         ]
     });
     assert!(!payload_is_provisional(&filled));
-    assert!(!claude_entry_pending(&filled));
-    assert!(payload_has_ready_claude(&filled));
 
-    // `catalogPending` is skip-serialized when false — its absence must
-    // read as settled, not pending.
-    let no_claude = json!({ "harnesses": [{"id": "codex", "agentReady": false}] });
-    assert!(!payload_is_provisional(&no_claude));
-    assert!(!claude_entry_pending(&no_claude));
+    let settled = json!({ "harnesses": [{"id": "opencode", "agentReady": false}] });
+    assert!(!payload_is_provisional(&settled));
 }
 
 #[tokio::test]
@@ -761,11 +717,7 @@ async fn project_path_status_reports_an_unborn_repository_as_importable() {
 fn plan_never_becomes_the_preferred_mode_for_new_sessions() {
     assert_eq!(
         preferred_permission_mode("claude-code", Some("plan".into())).as_deref(),
-        Some("auto")
-    );
-    assert_eq!(
-        preferred_permission_mode("codex", Some("plan".into())).as_deref(),
-        Some("approve-for-me")
+        None
     );
     // OpenCode 2.x 的默认权限档是 Auto（auto-approve）；plan 不能作为新会话偏好。
     assert_eq!(
@@ -1245,7 +1197,6 @@ fn hosted_mode_blocks_local_admin_paths_and_allows_research_apis() {
     }
 
     for allowed in [
-        "/api/internal/permissions",
         "/api/health",
         "/api/projects",
         "/api/chats/c1/messages",

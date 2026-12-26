@@ -642,10 +642,10 @@ impl ChatHost {
                 .then(|| turn_id.clone())
                 .flatten();
             let message_id = active.as_ref().map(|a| a.message_id.clone());
-            let native_shutdown = async {
+            let native_shutdown: _ = async {
                 if mode == StopMode::Shutdown {
                     host.clear_opencode_steers(&session_id);
-                    return (None, Vec::new());
+                    return (Option::<crate::error::Error>::None, Vec::new());
                 }
                 if let Some(active) = active.as_ref() {
                     let native_id = active
@@ -682,10 +682,6 @@ impl ChatHost {
                             host.opencode.kill_session(&session_id).await;
                         }
                         return (None, read_steers);
-                    } else if active.native.harness == "codex" {
-                        return (host.codex.interrupt_session(&session_id).await, Vec::new());
-                    } else if active.native.harness == "claude-code" {
-                        host.claude.kill_session(&session_id).await;
                     }
                 }
                 (None, Vec::new())
@@ -705,7 +701,7 @@ impl ChatHost {
                 tokio::time::timeout(Duration::from_secs(10), native_shutdown),
                 persistence,
             );
-            let (interrupted_items, read_steers) = native_result.ok().unwrap_or((None, Vec::new()));
+            let (_interrupted_items, read_steers) = native_result.ok().unwrap_or((None, Vec::new()));
             if let Ok(Some(message)) = persisted {
                 host.emit("chat.message", message_json(&message, &session_id));
             }
@@ -733,15 +729,7 @@ impl ChatHost {
                 )
                 .await;
                 crate::telemetry::retry_outbox_async().await;
-                let mut message = reconcile_target_file(&session_id, &active.message_id);
-                if let Some(items) = interrupted_items.as_deref() {
-                    message = crate::local::harness::codex::reconcile_interrupted_items(
-                        &session_id,
-                        &active.message_id,
-                        items,
-                    )
-                    .or(message);
-                }
+                let message = reconcile_target_file(&session_id, &active.message_id);
                 if let Some(message) = message {
                     host.emit("chat.message", message_json(&message, &session_id));
                 }

@@ -963,7 +963,7 @@ async fn review(endpoint: &AgentEndpoint, models: &[String], user: &str, request
                 .collect::<Vec<_>>()
                 .join("\n")
         });
-    if action == "shell" && super::super::plan_gate::command_is_readonly(&target) {
+    if action == "shell" && super::super::readonly_shell::command_is_readonly(&target) {
         return true;
     }
     if target.chars().count() > REVIEW_TARGET_LIMIT {
@@ -2854,7 +2854,9 @@ mod tests {
             legacy_v2_api: false,
         };
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let (models, _) = discover_models(&endpoint).await.unwrap();
+        let (models, _) = discover_models_with_timeout(&endpoint, Duration::from_secs(30))
+            .await
+            .unwrap();
         assert_eq!(models["data"][0]["id"], "fixture");
         assert_eq!(requests.load(Ordering::SeqCst), 2);
         server.abort();

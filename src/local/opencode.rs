@@ -1982,10 +1982,7 @@ mod tests {
                 )
                 .unwrap();
                 let host = Arc::new(AgentHost::new(Some("host/default".into())));
-                let chat = Arc::new(crate::local::chat::ChatHost::new(
-                    host.clone(), Arc::new(crate::local::codex::CodexHost::new()),
-                    Arc::new(crate::local::claude::ClaudeHost::new()),
-                ));
+                let chat = Arc::new(crate::local::chat::ChatHost::new(host.clone()));
                 let store = store::Store::open().unwrap();
                 store.create_local_project(&project).unwrap();
                 let transaction = store.begin().unwrap();

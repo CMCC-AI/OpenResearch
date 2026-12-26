@@ -269,21 +269,13 @@ mod tests {
     #[test]
     fn describe_targets_lists_name_and_path_per_agent() {
         let all = installable();
-        let claude = all
-            .iter()
-            .find(|h| h.id() == "claude-code")
-            .unwrap()
-            .as_ref();
-        let cursor = all.iter().find(|h| h.id() == "cursor").unwrap().as_ref();
-        // Console output keeps the platform's own separator; compare on one form.
-        let body = describe_targets(&[claude, cursor]).replace('\\', "/");
+        let opencode = all.iter().find(|h| h.id() == "opencode").unwrap().as_ref();
+        let body = describe_targets(&[opencode]).replace('\\', "/");
         let lines: Vec<&str> = body.lines().collect();
-        assert_eq!(lines.len(), 2);
-        assert!(lines[0].contains("Claude Code"));
-        assert!(lines[0].contains(".claude/skills/orx/SKILL.md"));
-        assert!(lines[1].contains("Cursor"));
-        let cursor_target = tilde(&cursor.skill_target().unwrap()).replace('\\', "/");
-        assert!(lines[1].contains(&cursor_target));
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("OpenCode"));
+        let target = tilde(&opencode.skill_target().unwrap()).replace('\\', "/");
+        assert!(lines[0].contains(&target));
     }
 
     #[test]
@@ -299,32 +291,6 @@ mod tests {
             assert!(h.skill_shim().is_some(), "{} missing shim", h.id());
             assert!(h.config_home().is_some(), "{} missing config home", h.id());
         }
-    }
-
-    /// Codex migrated to a native SKILL.md (`~/.agents/skills/orx/SKILL.md`) but
-    /// still writes the legacy `/orx` prompt alongside — two targets, listed in
-    /// the consent prompt.
-    #[test]
-    fn codex_writes_native_skill_and_legacy_prompt() {
-        let all = installable();
-        let codex = all.iter().find(|h| h.id() == "codex").unwrap().as_ref();
-
-        let primary = codex.skill_target().unwrap();
-        assert!(
-            primary.ends_with(".agents/skills/orx/SKILL.md"),
-            "primary target is the native skill, got {}",
-            primary.display()
-        );
-        let extras = codex.extra_skill_targets();
-        assert_eq!(extras.len(), 1, "one legacy prompt");
-        assert!(
-            extras[0].0.ends_with(".codex/prompts/orx.md"),
-            "legacy prompt path, got {}",
-            extras[0].0.display()
-        );
-
-        let body = describe_targets(&[codex]);
-        assert_eq!(body.lines().count(), 2, "both codex targets listed");
     }
 
     /// The `--full` global skills dir is the parent of the harness's skill dir

@@ -48,7 +48,7 @@ pub use attachments::{
     attachments_dir, import_native_chat, session_json, ContextUsage, ImageAttachment,
     SavedAttachment, WireMessage,
 };
-pub use bridge::{PermissionDecision, PromptAnswer, ResumeCtx};
+pub use bridge::{PromptAnswer, ResumeCtx};
 pub use parts::{
     cleanup_session_transcript_artifacts, find_part_mut, record_chat_target,
     upsert_preserving_children,
@@ -57,7 +57,6 @@ pub use session_ops::cleanup_session_worktree;
 pub(crate) use shell::{kill_agent_tree, kill_shell_group};
 pub(crate) use tree::list_messages_with_store;
 pub use tree::{reconcile_unfinished_turns, ForkKind};
-pub(crate) use turn_ctx::record_native_invocations;
 pub use turn_guard::SessionDeletionLease;
 pub use turn_lifecycle::{RecoveryOverrides, TurnOverrides};
 pub use wire::{
@@ -123,11 +122,6 @@ pub(in crate::local::chat) use turn_lifecycle::{
 pub struct ChatHost {
     /// Lazy opencode serve manager (only the opencode adapter spawns it).
     pub opencode: Arc<AgentHost>,
-    /// Lazy codex app-server manager (only the codex adapter spawns it).
-    pub codex: Arc<crate::local::codex::CodexHost>,
-    /// Persistent Claude Code child manager (one resident child per session;
-    /// only the claude adapter spawns it).
-    pub claude: Arc<crate::local::claude::ClaudeHost>,
     http: reqwest::Client,
     events: broadcast::Sender<(&'static str, Value)>,
     /// Sessions with a turn reserved, running, or settling after interruption.
@@ -1071,11 +1065,7 @@ fn expand_slash_skills(
 }
 
 impl ChatHost {
-    pub fn new(
-        opencode: Arc<AgentHost>,
-        codex: Arc<crate::local::codex::CodexHost>,
-        claude: Arc<crate::local::claude::ClaudeHost>,
-    ) -> Self {
+    pub fn new(opencode: Arc<AgentHost>) -> Self {
         let (events, _) = broadcast::channel(256);
         let mut restored_queue: HashMap<String, VecDeque<QueuedMessage>> = HashMap::new();
         if let Ok(rows) = Store::open().and_then(|store| store.list_queued_chat_messages()) {
@@ -1090,8 +1080,6 @@ impl ChatHost {
         }
         Self {
             opencode,
-            codex,
-            claude,
             http: crate::net::loopback_client()
                 .build()
                 .expect("loopback http client"),
@@ -1194,7 +1182,6 @@ impl ChatHost {
     pub fn set_up_port(&self, port: u16) {
         let _ = self.up_port.set(port);
         self.opencode.set_up_port(port);
-        self.codex.set_up_port(port);
     }
 
     /// The bound `orx up` port, if this host runs under a server (None in
@@ -1224,8 +1211,6 @@ impl ChatHost {
     /// back resolving the new one.
     pub async fn shutdown_harnesses(&self) {
         self.opencode.shutdown().await;
-        self.codex.shutdown().await;
-        self.claude.shutdown().await;
     }
 
     pub async fn busy_sessions(&self) -> Vec<String> {
@@ -1360,7 +1345,7 @@ use session_env::child_path;
 #[cfg(all(test, unix))]
 use session_env::{bash_env_hook, zsh_startup_wrapper, zshenv_hook, BIN_DIR_ENV};
 pub use session_env::{
-    harness_log, in_local_session, launching_chat_harness, launching_chat_session, prepare_env,
+    in_local_session, launching_chat_harness, launching_chat_session, prepare_env,
     set_chat_session_env, trusted_up_port, CHAT_HARNESS_ENV, CHAT_SESSION_ENV, LOCAL_SESSION_ENV,
     UP_AUTH_TOKEN_ENV, UP_VERSION_ENV,
 };
@@ -1377,8 +1362,7 @@ use watcher::{
 #[cfg(test)]
 mod cap_tests;
 
-#[cfg(test)]
-mod bridge_tests;
+
 
 #[cfg(test)]
 mod run_wakeup_tests;

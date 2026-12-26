@@ -17,14 +17,10 @@
 //! in `registry()`; the dispatch, the ID list, the detection sweep, and the
 //! skill installer all pick it up with no further edits.
 
-pub(crate) mod antigravity;
-pub(crate) mod claude;
-pub(crate) mod codex;
-pub(crate) mod cursor;
 mod detect;
 pub(crate) mod opencode;
 mod options;
-mod plan_gate;
+mod readonly_shell;
 pub(crate) mod title;
 
 use std::collections::HashMap;
@@ -44,15 +40,13 @@ use crate::local::chat::{
 };
 use crate::store::Store;
 
-pub(crate) use claude::{question_prompt, should_synthesize_plan, synthesize_resume};
 pub(crate) use detect::{
     detect_spawn_output_timed, probe_timing_scope, spawn_retrying_busy, unique as unique_bins,
     ProbeTiming, ProbeTimingSink,
 };
 pub use detect::{HarnessAuthState, HarnessInfo, ModelInfo};
 pub use options::{HarnessOptions, PermissionMode, REASONING_DEFAULT_ID};
-pub use plan_gate::command_is_readonly;
-pub use plan_gate::decide as plan_gate_decide;
+pub use readonly_shell::command_is_readonly;
 
 /// A turn with NO events for this long is treated as wedged and interrupted
 /// rather than held busy forever. Known false positive: a command that is
@@ -590,13 +584,7 @@ pub fn permission_id_for_mode(harness_id: &str, mode: PermissionMode) -> Option<
 /// The one registry. Every consumer — chat dispatch, detection sweep, the
 /// create-session allowlist, and the skill installer — iterates this.
 pub fn registry() -> Vec<Box<dyn Harness>> {
-    vec![
-        Box::new(claude::ClaudeCode),
-        Box::new(codex::Codex),
-        Box::new(opencode::OpenCode),
-        Box::new(cursor::Cursor),
-        Box::new(antigravity::Antigravity),
-    ]
+    vec![Box::new(opencode::OpenCode)]
 }
 
 /// A single self-contained request for [`Harness::one_shot`].
@@ -1095,7 +1083,7 @@ $ARGUMENTS
 
 #[cfg(test)]
 mod tests {
-    use super::options::{PlanActivation, REASONING_DEFAULT_ID};
+    use super::options::PlanActivation;
     use super::*;
 
     #[tokio::test]
@@ -1224,11 +1212,7 @@ mod tests {
             quickest_reasoning_level("quickest-models", Some("p/plain"), Some("high")),
             Some("high".to_string())
         );
-        // 还没探测到的模型：codex 有引擎级列表，取最低的 low；不存在的引擎沿用调用方给的档位。
-        assert_eq!(
-            quickest_reasoning_level("codex", Some("gpt-any"), Some("high")),
-            Some("low".to_string())
-        );
+        // 还没探测到的模型：不存在的引擎沿用调用方给的档位。
         assert_eq!(
             quickest_reasoning_level("no-such-harness", None, Some("high")),
             Some("high".to_string())
@@ -1257,74 +1241,6 @@ mod tests {
     /// Pin each harness's native permission vocabulary and Plan activation.
     #[test]
     fn advertised_options_per_harness() {
-        let claude = options_for("claude-code");
-        assert_eq!(
-            permission_contract(&claude),
-            [
-                ("manual", "Manual", "Always ask before making changes"),
-                (
-                    "acceptEdits",
-                    "Accept edits",
-                    "Automatically accept all file edits"
-                ),
-                ("plan", "Plan", "Create a plan before making changes"),
-                ("auto", "Auto", "Claude handles permission decisions"),
-                (
-                    "bypassPermissions",
-                    "Bypass permissions",
-                    "Accepts all permissions"
-                ),
-            ]
-        );
-        assert_eq!(claude.default_permission_mode, Some("auto"));
-        assert_eq!(claude.plan_activation, Some(PlanActivation::Permission));
-        // The harness-wide list is the *fallback* and always leads with
-        // `default` (no `--effort` sent). `ultracode` is deliberately absent
-        // here — it's version-gated and added per-model in `detect`, where the
-        // installed CLI version is known.
-        assert_eq!(
-            reasoning_ids(&claude),
-            ["default", "low", "medium", "high", "xhigh", "max"]
-        );
-        assert_eq!(
-            claude.default_reasoning_level.as_deref(),
-            Some(REASONING_DEFAULT_ID)
-        );
-
-        let codex = options_for("codex");
-        assert_eq!(
-            permission_contract(&codex),
-            [
-                (
-                    "ask",
-                    "Ask for approval",
-                    "Ask before commands that need elevated access"
-                ),
-                (
-                    "approve-for-me",
-                    "Approve for me",
-                    "Codex reviews approval requests automatically"
-                ),
-                (
-                    "full-access",
-                    "Full access",
-                    "Run without sandbox or approval prompts"
-                ),
-            ]
-        );
-        assert_eq!(codex.default_permission_mode, Some("approve-for-me"));
-        assert_eq!(codex.plan_activation, Some(PlanActivation::Command));
-        // Only the conservative fallback intersection — per-model tiers
-        // (`max`/`ultra` on Sol/Terra) ride on each `ModelInfo`.
-        assert_eq!(
-            reasoning_ids(&codex),
-            ["default", "low", "medium", "high", "xhigh"]
-        );
-        assert_eq!(
-            codex.default_reasoning_level.as_deref(),
-            Some(REASONING_DEFAULT_ID)
-        );
-
         let opencode = options_for("opencode");
         assert_eq!(
             permission_contract(&opencode),
@@ -1345,44 +1261,8 @@ mod tests {
         assert_eq!(opencode.default_permission_mode, Some("auto-approve"));
         assert_eq!(opencode.plan_activation, Some(PlanActivation::Command));
         assert!(opencode.reasoning_levels.is_empty());
-
-        let cursor = options_for("cursor");
-        assert_eq!(
-            permission_contract(&cursor),
-            [
-                ("ask", "Ask", "Answer questions without changing files"),
-                ("auto", "Auto", "Allow commands unless explicitly denied"),
-                (
-                    "full-access",
-                    "Full access",
-                    "Allow commands and disable the sandbox"
-                ),
-            ]
-        );
-        assert_eq!(cursor.default_permission_mode, Some("auto"));
-        assert_eq!(cursor.plan_activation, Some(PlanActivation::Command));
-        assert!(cursor.reasoning_levels.is_empty());
-
-        let antigravity = options_for("antigravity");
-        assert_eq!(
-            permission_contract(&antigravity),
-            [
-                (
-                    "default",
-                    "Ask for approval",
-                    "Ask before changes; allow read-only planning"
-                ),
-                (
-                    "bypass",
-                    "Bypass permissions",
-                    "Allow commands and skip tool confirmation prompts"
-                ),
-            ]
-        );
-        assert_eq!(antigravity.default_permission_mode, Some("bypass"));
-        assert_eq!(antigravity.plan_activation, Some(PlanActivation::Command));
-        assert!(reasoning_ids(&antigravity).is_empty());
-        assert!(antigravity.default_reasoning_level.is_none());
+        assert_eq!(registry().len(), 1);
+        assert_eq!(registry()[0].id(), "opencode");
     }
 
     /// Every advertised permission-mode id must round-trip through

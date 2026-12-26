@@ -29,11 +29,7 @@ fn user_stop_owned_settlement_handles_active_reservation_and_storage_failures() 
             .unwrap()
             .block_on(async {
                 let store = Store::open().unwrap();
-                let host = Arc::new(ChatHost::new(
-                    Arc::new(crate::local::opencode::AgentHost::new(None)),
-                    Arc::new(crate::local::codex::CodexHost::new()),
-                    Arc::new(crate::local::claude::ClaudeHost::new()),
-                ));
+                let host = Arc::new(ChatHost::new(Arc::new(crate::local::opencode::AgentHost::new(None))));
                 host.durable_turns
                     .lock()
                     .unwrap()
@@ -1037,11 +1033,7 @@ fn queued_plan_dispatch_skips_completed_replays_and_preserves_legacy_overrides()
     if let Ok(case) = std::env::var(CHILD) {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let store = Store::open().unwrap();
-            let host = Arc::new(ChatHost::new(
-                Arc::new(AgentHost::new(None)),
-                Arc::new(crate::local::codex::CodexHost::new()),
-                Arc::new(crate::local::claude::ClaudeHost::new()),
-            ));
+            let host = Arc::new(ChatHost::new(Arc::new(AgentHost::new(None))));
             host.turns
                 .lock()
                 .await
@@ -1104,7 +1096,7 @@ fn queued_plan_dispatch_skips_completed_replays_and_preserves_legacy_overrides()
         });
         return;
     }
-    for (harness, case) in ["codex", "opencode"]
+    for (harness, case) in ["opencode"]
         .into_iter()
         .flat_map(|harness| ["replay", "unchanged", "legacy", "exit"].map(|case| (harness, case)))
     {
@@ -1173,11 +1165,7 @@ fn metadata_phase_preserves_sticky_settings_archive_and_title_on_admission_failu
     if std::env::var_os(CHILD).is_some() {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let store = Store::open().unwrap();
-            let host = Arc::new(ChatHost::new(
-                Arc::new(AgentHost::new(None)),
-                Arc::new(crate::local::codex::CodexHost::new()),
-                Arc::new(crate::local::claude::ClaudeHost::new()),
-            ));
+            let host = Arc::new(ChatHost::new(Arc::new(AgentHost::new(None))));
             let guard = TurnGuard::reserve(&host, "session", &mut *host.turns.lock().await);
             let result = host
                 .send_message_showing(
@@ -2510,11 +2498,7 @@ fn checkpoint_fixture_at(dir: PathBuf, suffix: &str) -> (PathBuf, Store, TurnCtx
         created_at: 1,
         updated_at: 1,
     };
-    let host = Arc::new(ChatHost::new(
-        Arc::new(AgentHost::new(None)),
-        Arc::new(crate::local::codex::CodexHost::new()),
-        Arc::new(crate::local::claude::ClaudeHost::new()),
-    ));
+    let host = Arc::new(ChatHost::new(Arc::new(AgentHost::new(None))));
     store.admit_chat_turn(None, &turn).unwrap();
     let ctx = turn_ctx_from_stored(
         host,

@@ -446,11 +446,7 @@ impl TurnCtx {
     #[cfg(test)]
     pub fn test_stub() -> Self {
         Self {
-            host: Arc::new(ChatHost::new(
-                Arc::new(AgentHost::new(None)),
-                Arc::new(crate::local::codex::CodexHost::new()),
-                Arc::new(crate::local::claude::ClaudeHost::new()),
-            )),
+            host: Arc::new(ChatHost::new(Arc::new(AgentHost::new(None)))),
             turn_id: "test-turn".into(),
             durable: false,
             usage_execution_id: "test-execution".into(),

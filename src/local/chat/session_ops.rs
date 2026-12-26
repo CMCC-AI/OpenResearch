@@ -277,8 +277,6 @@ impl ChatHost {
         // session's worktree; the resident claude child's cwd is that worktree
         // too, so reap it before `cleanup_session_worktree` below.
         self.opencode.kill_session(session_id).await;
-        self.codex.kill_session(session_id).await;
-        self.claude.forget_session(session_id).await;
         self.respond_locks.lock().await.remove(session_id);
         self.recovery_locks.lock().await.remove(session_id);
         self.queue_dispatch_cancelled

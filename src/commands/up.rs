@@ -90,11 +90,8 @@ use files::{
 use files::{
     resolve_checkout_root, resolve_project_tex, validated_project_file_path, FILE_WRITE_LIMIT,
 };
-#[cfg(test)]
-use harnesses::{claude_entry_pending, overlay_claude_auth, payload_has_ready_claude};
 use harnesses::{
-    harnesses_payload, list_harnesses, payload_is_provisional, publish_harness, ClaudeCatalogQueue,
-    HarnessQuery,
+    harnesses_payload, list_harnesses, payload_is_provisional, publish_harness, HarnessQuery,
 };
 #[cfg(test)]
 use papers::{deep_literature_origin, validate_literature_query, DeepLiteraturePage};
@@ -105,7 +102,7 @@ pub(crate) use background::track_active;
 use background::ACTIVE;
 use background::{
     adopt_orphaned_runs, agent_status, begin_restart, spawn_agent_preflight,
-    spawn_background_tasks, spawn_claude_auth_monitor, spawn_restart_when_idle, Active, DRAINING,
+    spawn_background_tasks, spawn_restart_when_idle, Active, DRAINING,
 };
 use guards::{
     bad_request, enforce_hosted_mode, hosted_mode_enabled, not_found, reject_if_moving,
@@ -195,10 +192,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
     // no eager agent bring-up. (--no-agent is now a no-op kept for compat.)
     let agent = Arc::new(AgentHost::new(args.model.clone()));
     agent.start_reaper();
-    let codex = Arc::new(local::codex::CodexHost::new());
-    let claude = Arc::new(local::claude::ClaudeHost::new());
-    claude.start_reaper();
-    codex.start_reaper();
     let remote_instance_id = persistent_host.then(|| uuid::Uuid::new_v4().to_string());
     let stopping = Arc::new(AtomicBool::new(false));
     let data_dir_move_in_progress = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -207,19 +200,17 @@ pub async fn run(args: UpArgs) -> Result<()> {
         data_dir_move_in_progress.clone(),
         data_dir_gate.clone(),
     ));
-    let chat = Arc::new(ChatHost::new(agent.clone(), codex.clone(), claude.clone()));
+    let chat = Arc::new(ChatHost::new(agent.clone()));
     let metabolomics_jobs = local::metabolomics_jobs::MetabolomicsJobManager::new();
     metabolomics_jobs.reconcile_on_startup(chat.clone());
     let state = AppState {
         agent: agent.clone(),
         chat,
-        claude: claude.clone(),
         harnesses: Arc::new(tokio::sync::Mutex::new(None)),
         project_lifecycle: Arc::new(ProjectLifecycle::default()),
         project_creation_lock: Arc::new(tokio::sync::Mutex::new(())),
         publication_locks: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
         harness_fill_in_flight: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        claude_catalog_queue: Arc::new(std::sync::Mutex::new(ClaudeCatalogQueue::default())),
         data_dir_move_in_progress,
         data_dir_gate,
         radar,
@@ -280,11 +271,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
         state.data_dir_move_in_progress.clone(),
         state.data_dir_gate.clone(),
     ));
-    spawn_claude_auth_monitor(
-        state.chat.clone(),
-        claude.clone(),
-        state.harness_fill_in_flight.clone(),
-    );
     spawn_background_tasks(remote_auth.is_none());
     #[cfg(not(test))]
     radar::spawn_radar_scheduler(state.radar.clone(), stopping.clone());
@@ -399,8 +385,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
     }
     state.remote_sessions.shutdown().await;
     agent.shutdown().await;
-    codex.shutdown().await;
-    claude.shutdown().await;
     if let Some(server) = control_server {
         server.shutdown().await;
     }
@@ -508,7 +492,6 @@ async fn persistent_shutdown_signal() {
 struct AppState {
     agent: Arc<AgentHost>,
     chat: Arc<ChatHost>,
-    claude: Arc<local::claude::ClaudeHost>,
     /// Harness detection cache — detection shells out to CLIs, so it's rate-
     /// limited to once per TTL unless the UI asks for a refresh.
     harnesses: Arc<tokio::sync::Mutex<Option<(std::time::Instant, Value)>>>,
@@ -518,7 +501,6 @@ struct AppState {
     /// Single-flight guard for the background catalog fill: without it every
     /// expired read would start its own full detection sweep.
     harness_fill_in_flight: Arc<std::sync::atomic::AtomicBool>,
-    claude_catalog_queue: Arc<std::sync::Mutex<ClaudeCatalogQueue>>,
     /// Set while a data-dir move is running. New chat turns and run launches
     /// check it and refuse (409) so nothing starts writing the store mid-move —
     /// closing the window between the move's in-flight check and its completion.
@@ -1291,10 +1273,6 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
             axum::routing::delete(chat::cancel_queued_chat).post(chat::retry_queued_chat),
         )
         .route("/api/chat/sessions/{id}/respond", post(chat::respond_chat))
-        // Internal: the `orx mcp-gate` permission bridge's long-poll (plan
-        // mode). Token-authenticated in the handler; blocks until the surfaced
-        // card is answered.
-        .route("/api/internal/permissions", post(chat::bridge_permission))
         .route("/api/projects/{project}/materials", post(materials::create))
         .route(
             "/api/projects/{project}/materials/{id}",

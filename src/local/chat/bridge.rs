@@ -188,7 +188,6 @@ impl ChatHost {
         if is_bypass
             && !plan_mode
             && tool_name != "ExitPlanMode"
-            && crate::local::harness::question_prompt(tool_name, Some(&tool_input)).is_none()
         {
             return Ok(PermissionDecision::Allow {
                 updated_input: Some(tool_input),
@@ -249,18 +248,6 @@ impl ChatHost {
                 ),
                 native_id: Some(prompt_id.clone()),
                 ..Default::default()
-            }
-        } else if let Some(question) =
-            crate::local::harness::question_prompt(tool_name, Some(&tool_input))
-                .filter(|q| !q.options.is_empty())
-        {
-            // Malformed question input — unparseable, or no options at all —
-            // falls through to a permission card instead: options are the
-            // question card's primary interface, and allow/deny on the raw
-            // tool call is a saner fallback than an options-less card.
-            WirePrompt {
-                native_id: Some(prompt_id.clone()),
-                ..question
             }
         } else {
             WirePrompt {

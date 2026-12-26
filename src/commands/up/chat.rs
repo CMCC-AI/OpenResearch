@@ -173,20 +173,7 @@ pub(super) fn new_chat_settings(
             .filter(|id| has(choices, id))
             .or(default_reasoning)
     };
-    let tiers = metadata
-        .and_then(|m| m.get("serviceTiers"))
-        .and_then(Value::as_array);
-    let service_tier = if harness.as_deref() == Some("codex") && tiers.is_some() {
-        Some(
-            saved
-                .as_ref()
-                .and_then(|s| s.service_tier.clone())
-                .filter(|id| id == "default" || has(tiers, id))
-                .unwrap_or_else(|| "default".to_string()),
-        )
-    } else {
-        None
-    };
+    let service_tier: Option<String> = None;
     let permission_mode = match saved.as_ref() {
         Some(saved) => saved.permission_mode.clone(),
         None => string(options.and_then(|o| o.get("defaultPermissionMode"))),
@@ -1020,31 +1007,4 @@ pub(super) async fn respond_chat(
         .await
         .map_err(bad_request)?;
     Ok(Json(json!({ "ok": true })))
-}
-
-/// The `orx mcp-gate` bridge relaying one blocked tool call from a plan-mode
-/// claude turn. The response body is the permission decision verbatim
-/// (`{"behavior":"allow",…}` / `{"behavior":"deny",…}`) — the bridge
-/// stringifies it into the MCP tool result unchanged. Deliberately long-held:
-/// it returns when the user answers the card (or policy/timeout decides).
-pub(super) async fn bridge_permission(
-    State(state): State<AppState>,
-    Json(req): Json<BridgePermissionReq>,
-) -> ApiResult {
-    let decision = state
-        .chat
-        .request_permission(&req.session_id, &req.token, &req.tool_name, req.tool_input)
-        .await
-        .map_err(bad_request)?;
-    Ok(Json(serde_json::to_value(decision).map_err(bad_request)?))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct BridgePermissionReq {
-    session_id: String,
-    token: String,
-    tool_name: String,
-    #[serde(default)]
-    tool_input: Value,
 }

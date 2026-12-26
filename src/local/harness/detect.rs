@@ -250,8 +250,6 @@ pub struct HarnessInfo {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub auth_check_failed: bool,
     #[serde(skip)]
-    pub auth_observation: Option<super::claude::AuthProbe>,
-    #[serde(skip)]
     pub claude_ultracode: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
@@ -300,7 +298,6 @@ impl HarnessInfo {
             auth_provider: None,
             login_eligible: false,
             auth_check_failed: false,
-            auth_observation: None,
             claude_ultracode: false,
             account: None,
             org: None,

@@ -15,9 +15,6 @@ fn has_segment_prefix(path: &str, prefix: &str) -> bool {
 }
 
 pub(super) fn is_hosted_mode_blocked_path(path: &str) -> bool {
-    if path == "/api/internal/permissions" {
-        return false;
-    }
     const PREFIXES: &[&str] = &[
         "/api/internal",
         "/api/remote",
@@ -71,9 +68,6 @@ pub(super) async fn require_remote_auth(
             "This action is unavailable in an SSH workspace.".into(),
         )
         .into_response();
-    }
-    if path == "/api/internal/permissions" {
-        return next.run(request).await;
     }
     let provided = request
         .headers()

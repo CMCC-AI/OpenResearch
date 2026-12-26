@@ -181,24 +181,8 @@ enum Command {
     /// to its maintainers. Filed by the agent; see the `orx-feedback` skill.
     Feedback(FeedbackArgs),
 
-    /// Internal: the Claude plan-mode `PreToolUse` hook body. Reads the hook
-    /// payload on stdin and prints an allow decision for read-only `orx`
-    /// inspection; not a user command.
-    #[command(name = "plan-gate", hide = true)]
-    PlanGate,
-
     #[command(name = "invocation-gate", hide = true)]
     InvocationGate,
-
-    /// Internal: the plan-mode permission bridge. A stdio MCP server Claude
-    /// Code spawns (`--mcp-config`) and consults (`--permission-prompt-tool`);
-    /// relays each permission request to the running `orx up`, which surfaces
-    /// an approval card and blocks until answered. Not a user command.
-    #[command(name = "mcp-gate", hide = true)]
-    McpGate,
-
-    #[command(name = "antigravity-gate", hide = true)]
-    AntigravityGate,
 
     /// Internal: detached worker for optional local-project publication.
     #[command(name = "publish-branch", hide = true)]
@@ -654,12 +638,6 @@ impl ExpRunArgs {
             .or_else(|| (!self.forwarded).then(|| std::env::var("ORX_INVOCATION_CONTEXT").ok())?);
         let identity: Option<crate::store::InvocationIdentity> = match context {
             Some(json) => Some(serde_json::from_str(&json)?),
-            // Codex exports only its thread id to shells; that thread's running turn invoked us.
-            None if !self.forwarded && self.launching_chat_session().is_some() => {
-                std::env::var("CODEX_THREAD_ID")
-                    .ok()
-                    .and_then(|thread| crate::local::harness::codex::running_turn_identity(&thread))
-            }
             None => None,
         };
         if let Some(identity) = &identity {
@@ -1117,34 +1095,6 @@ async fn main() {
         }
         return;
     }
-    if matches!(command, Command::PlanGate) {
-        // The hook fires on every Bash call during plan mode; it must NEVER
-        // block the turn. Swallow any error to stderr and still exit 0 — a
-        // non-zero exit here would fail every Bash tool call. (`run` is
-        // infallible today; this keeps the invariant if that ever changes.)
-        if let Err(err) = commands::plan_gate::run().await {
-            eprintln!("orx plan-gate: {err}");
-        }
-        return;
-    }
-    // `mcp-gate` is Claude's stdio MCP child for the turn: stdout is the MCP
-    // channel (nothing else may write to it) and startup must be instant or
-    // Claude times the server out — skip the update check and telemetry.
-    if matches!(command, Command::AntigravityGate) {
-        if let Err(error) = commands::mcp_gate::run_antigravity().await {
-            eprintln!("orx antigravity-gate: {error}");
-            std::process::exit(1);
-        }
-        return;
-    }
-    if matches!(command, Command::McpGate) {
-        if let Err(err) = commands::mcp_gate::run().await {
-            // stderr only; a failed bridge degrades plan mode, never the CLI.
-            eprintln!("orx mcp-gate: {err}");
-            std::process::exit(1);
-        }
-        return;
-    }
     if let Command::RemoteHost(args) = &command {
         if let Err(err) = commands::remote_host::run(args.clone()).await {
             eprintln!("orx remote-host: {err}");
@@ -1327,10 +1277,7 @@ fn ends_with_its_stdout(command: &Command) -> bool {
         Command::Up(_)
             | Command::Serve(_)
             | Command::Supervise(_)
-            | Command::McpGate
-            | Command::AntigravityGate
             | Command::RemoteHost(_)
-            | Command::PlanGate
             | Command::InvocationGate
     )
 }
@@ -1386,10 +1333,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Up(_) => "up",
         Command::Telemetry(_) => "telemetry",
         Command::Feedback(_) => "feedback",
-        Command::PlanGate => "plan-gate",
         Command::InvocationGate => "invocation-gate",
-        Command::McpGate => "mcp-gate",
-        Command::AntigravityGate => "antigravity-gate",
         Command::PublishBranch(_) => "publish-branch",
         Command::RemoteHost(_) => "remote-host",
     }
@@ -1450,10 +1394,7 @@ async fn dispatch(command: Command) -> error::Result<()> {
         Command::Telemetry(args) => commands::telemetry::run(args).await,
         Command::Feedback(args) => commands::feedback::run(args).await,
         // Handled before dispatch (fast path, no telemetry/update check).
-        Command::PlanGate => commands::plan_gate::run().await,
         Command::InvocationGate => commands::invocation_gate::run().await,
-        Command::McpGate => commands::mcp_gate::run().await,
-        Command::AntigravityGate => commands::mcp_gate::run_antigravity().await,
         Command::PublishBranch(_) => unreachable!("handled before dispatch"),
         Command::RemoteHost(_) => unreachable!("handled before dispatch"),
     }
@@ -1471,10 +1412,7 @@ fn command_uses_lifecycle_lock(command: &Command) -> bool {
             | Command::Delete(_)
             | Command::Telemetry(_)
             | Command::Feedback(_)
-            | Command::PlanGate
             | Command::InvocationGate
-            | Command::McpGate
-            | Command::AntigravityGate
             | Command::PublishBranch(_)
             | Command::RemoteHost(_)
     )

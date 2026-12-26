@@ -229,10 +229,6 @@ pub(super) async fn connect(
         .await;
         let message = match result {
             Ok(harness) => {
-                // Login rejection caches must not mask a successful new login.
-                if request.harness == "claude-code" {
-                    state.claude.clear_runtime_rejection();
-                }
                 super::publish_harness(&state, &harness).await;
                 json!({ "type": "complete" })
             }
@@ -326,13 +322,6 @@ async fn run(
                     attempt.record("failed", "detect", Some("not_installed"), None, None);
                     return Err("Agent not found. Install it, then retry.".into());
                 };
-                if request.harness == "claude-code"
-                    && matches!(request.action, Action::Login)
-                    && (!harness.login_eligible || state.claude.auth_snapshot().runtime_rejected)
-                {
-                    attempt.record("interrupted", "detect", Some("not_eligible"), None, None);
-                    return Err("Claude Code account login is not applicable to the reported provider or auth state. Check its provider configuration and re-check the harness.".into());
-                }
                 let Some(bin) = harness.bin_path else {
                     attempt.record("failed", "detect", Some("not_installed"), None, None);
                     return Err("Agent not found. Install it, then retry.".into());
@@ -692,7 +681,6 @@ mod tests {
             auth_provider: None,
             login_eligible: false,
             auth_check_failed: false,
-            auth_observation: None,
             claude_ultracode: false,
             account: None,
             org: None,

@@ -15,8 +15,6 @@ pub mod bash;
 pub(crate) mod blocking;
 pub mod browser_cookies;
 pub mod chat;
-pub mod claude;
-pub mod codex;
 pub mod datadir;
 pub mod demo;
 pub mod discovery;

@@ -175,11 +175,7 @@ fn path_guard_refronts_orx_after_a_zsh_startup_file_prepends_its_own_bin() {
 
 #[tokio::test]
 async fn failed_setup_releases_reservation_after_lock_contention() {
-    let host = Arc::new(ChatHost::new(
-        Arc::new(AgentHost::new(None)),
-        Arc::new(crate::local::codex::CodexHost::new()),
-        Arc::new(crate::local::claude::ClaudeHost::new()),
-    ));
+    let host = Arc::new(ChatHost::new(Arc::new(AgentHost::new(None))));
     let guard = TurnGuard::reserve(&host, "session", &mut *host.turns.lock().await);
     let turns = host.turns.lock().await;
     drop(guard);
@@ -225,11 +221,7 @@ fn the_compaction_row_updates_in_place_rather_than_branching() {
             updated_at: 1,
         })
         .unwrap();
-    let host = Arc::new(ChatHost::new(
-        Arc::new(AgentHost::new(None)),
-        Arc::new(crate::local::codex::CodexHost::new()),
-        Arc::new(crate::local::claude::ClaudeHost::new()),
-    ));
+    let host = Arc::new(ChatHost::new(Arc::new(AgentHost::new(None))));
 
     let running = host
         .publish_compaction_marker(&store, "session", None, "running", None)
@@ -394,11 +386,7 @@ fn the_reseed_hands_the_next_turn_a_summary_and_no_native_session() {
         updated_at: 1,
     };
     store.create_chat_session(&session).unwrap();
-    let host = Arc::new(ChatHost::new(
-        Arc::new(AgentHost::new(None)),
-        Arc::new(crate::local::codex::CodexHost::new()),
-        Arc::new(crate::local::claude::ClaudeHost::new()),
-    ));
+    let host = Arc::new(ChatHost::new(Arc::new(AgentHost::new(None))));
 
     host.apply_compaction(&store, "session", Some("the summary".into()))
         .unwrap();
@@ -428,11 +416,7 @@ fn the_reseed_hands_the_next_turn_a_summary_and_no_native_session() {
 
 #[tokio::test]
 async fn compaction_refuses_to_run_during_a_turn() {
-    let host = Arc::new(ChatHost::new(
-        Arc::new(AgentHost::new(None)),
-        Arc::new(crate::local::codex::CodexHost::new()),
-        Arc::new(crate::local::claude::ClaudeHost::new()),
-    ));
+    let host = Arc::new(ChatHost::new(Arc::new(AgentHost::new(None))));
     host.turns.lock().await.insert(
         "session".into(),
         TurnState::Reserved {

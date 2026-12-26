@@ -888,8 +888,6 @@ pub(super) async fn delete_project(
         state.chat.clear_queue(&session.id)?;
         let _ = state.chat.interrupt(&session.id).await;
         state.chat.opencode.kill_session(&session.id).await;
-        state.chat.codex.kill_session(&session.id).await;
-        state.chat.claude.forget_session(&session.id).await;
     }
     let mut protected = Vec::new();
     if options.delete_folder {
