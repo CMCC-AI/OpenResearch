@@ -167,7 +167,7 @@ test("HTTP model settings require administrator permission and trusted origin", 
       body: "{}",
     });
     assert.equal(blocked.status, 403);
-    assert.match((await blocked.json()).error, /仅系统管理员/);
+    assert.match((await blocked.json()).error, /此操作不允许通过科研网关访问/);
     admin = true;
     const disconnected = await request("POST", config.origin.origin, {
       providerId: "company",
