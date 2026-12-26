@@ -228,6 +228,7 @@ export interface NewProject {
   createFolder?: boolean;
   requireNewFolder?: boolean;
   initializeGit?: boolean;
+  metabolomicsWorkspace?: boolean;
   githubSyncEnabled?: boolean;
   /** UI locale for the starter prompts the server warms up on creation. */
   locale?: string;

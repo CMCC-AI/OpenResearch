@@ -499,9 +499,16 @@ export function MetabolomicsWorkbench() {
     () => (projectsQuery.data ?? []).filter((p) => !isQuickChatProject(p)),
     [projectsQuery.data],
   );
+  const metabolomicsProjects = useMemo(
+    () => researchProjects.filter((p) => Boolean(p.hasMetabolomicsWorkspace)),
+    [researchProjects],
+  );
 
   const selectedProjectOwned = Boolean(
     selectedProjectId && researchProjects.some((p) => p.id === selectedProjectId),
+  );
+  const selectedProjectIsMetabolomics = Boolean(
+    selectedProjectId && metabolomicsProjects.some((p) => p.id === selectedProjectId),
   );
   const canQueryWorkspace = Boolean(
     selectedProjectId &&
@@ -532,19 +539,20 @@ export function MetabolomicsWorkbench() {
       }
       return;
     }
-    if (!researchProjects.length) {
+    if (!metabolomicsProjects.length) {
       if (selectedProjectId) {
         setSelectedProjectId("");
       }
       clearStoredProjectId(activeUserId);
       return;
     }
-    if (!selectedProjectId || !researchProjects.some((p) => p.id === selectedProjectId)) {
-      setSelectedProjectId(researchProjects[0].id);
+    if (!selectedProjectId || !metabolomicsProjects.some((p) => p.id === selectedProjectId)) {
+      setSelectedProjectId(metabolomicsProjects[0].id);
     }
   }, [
     activeUserId,
     explicitUrlProjectId,
+    metabolomicsProjects,
     projectsQuery.isSuccess,
     researchProjects,
     selectedProjectId,
@@ -555,14 +563,14 @@ export function MetabolomicsWorkbench() {
       clearStoredProjectId(activeUserId);
       return;
     }
-    if (!projectsQuery.isSuccess || !selectedProjectOwned) return;
+    if (!projectsQuery.isSuccess || !selectedProjectIsMetabolomics) return;
     try {
       localStorage.setItem(metabolomicsProjectStorageKey(activeUserId), selectedProjectId);
       localStorage.removeItem(METABOLOMICS_PROJECT_STORAGE_KEY);
     } catch {
       /* ignore */
     }
-  }, [activeUserId, projectsQuery.isSuccess, selectedProjectId, selectedProjectOwned]);
+  }, [activeUserId, projectsQuery.isSuccess, selectedProjectId, selectedProjectIsMetabolomics]);
 
   const envQuery = useQuery({
     queryKey: ["metabolomics", "environment"],
@@ -644,6 +652,17 @@ export function MetabolomicsWorkbench() {
     () => researchProjects.find((p) => p.id === selectedProjectId),
     [researchProjects, selectedProjectId],
   );
+  const selectorProjects = useMemo(() => {
+    if (
+      explicitUrlProjectId &&
+      currentProject &&
+      currentProject.id === explicitUrlProjectId &&
+      !metabolomicsProjects.some((p) => p.id === currentProject.id)
+    ) {
+      return [currentProject, ...metabolomicsProjects];
+    }
+    return metabolomicsProjects;
+  }, [currentProject, explicitUrlProjectId, metabolomicsProjects]);
   const [chatState, , messagesQuery] = useChatState(selectedProjectId || "__none__", sessionId);
   const sessionQuery = useQuery({
     queryKey: workspaceKey("metabolomicsSession", sessionId ?? ""),
@@ -811,6 +830,7 @@ export function MetabolomicsWorkbench() {
         creationMode: "blank",
         createFolder: true,
         initializeGit: true,
+        metabolomicsWorkspace: true,
       });
       await qc.invalidateQueries({ queryKey: workspaceKey("listProjects") });
       setSelectedProjectId(created.project.id);
@@ -844,6 +864,7 @@ export function MetabolomicsWorkbench() {
         createFolder: true,
         requireNewFolder: true,
         initializeGit: true,
+        metabolomicsWorkspace: true,
       });
       const targetProjectId = created.project.id;
       await mountMetabolomicsDataset(targetProjectId, picked, folderName);
@@ -1595,7 +1616,7 @@ export function MetabolomicsWorkbench() {
       {/* 对话框下方上下文条：项目选择 + 挂载数据目录状态 + 审核提醒 */}
       <div className="mt-2 flex flex-wrap items-center gap-2 px-1">
         <ProjectSelectorButton
-          projects={researchProjects}
+          projects={selectorProjects}
           activity={activityQuery.data ?? []}
           projectId={selectedProjectId}
           creating={creatingProject}

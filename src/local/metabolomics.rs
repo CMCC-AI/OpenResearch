@@ -721,6 +721,24 @@ pub fn resolve_valid_session_id(
         .map(|s| s.id)
 }
 
+pub(crate) fn resolve_workspace_session_id(
+    has_workspace: bool,
+    store: Option<&Store>,
+    project_id: &str,
+    saved_session_id: Option<&str>,
+) -> Option<String> {
+    if !has_workspace {
+        return None;
+    }
+    match store {
+        Some(store) => resolve_valid_session_id(store, project_id, saved_session_id),
+        None => saved_session_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned),
+    }
+}
+
 pub fn workspace_status(project: &LocalProject) -> Result<Value> {
     let cache = workspace_status_cache();
     if let Some(cached) = cache.get_fresh(&project.id) {
@@ -733,25 +751,22 @@ pub fn workspace_status(project: &LocalProject) -> Result<Value> {
     if let Some(cached) = cache.get_fresh(&project.id) {
         return Ok(cached);
     }
-    let mut state = load_workbench_state(project)?;
+    let state = load_workbench_state(project)?;
+    let has_workspace = project_has_metabolomics_workspace(project);
     let mut status = run_engine_cli(
         Some(project),
         Some(&state),
         &["workspace-status".to_string()],
     )?;
     let store = Store::open().ok();
-    let effective_session_id = match store.as_ref() {
-        Some(store) => {
-            let resolved =
-                resolve_valid_session_id(store, &project.id, state.session_id.as_deref());
-            if resolved != state.session_id {
-                state.session_id = resolved.clone();
-                let _ = save_workbench_state(project, &mut state);
-            }
-            resolved
-        }
-        None => state.session_id.clone(),
-    };
+    // Read-only invariant: never create `.metabolomics-workbench.json` or bind
+    // an unrelated project's chat session during a status query.
+    let effective_session_id = resolve_workspace_session_id(
+        has_workspace,
+        store.as_ref(),
+        &project.id,
+        state.session_id.as_deref(),
+    );
     let jobs = store
         .as_ref()
         .and_then(|s| s.list_local_jobs_for_project(&project.id, 20).ok())
@@ -1251,6 +1266,67 @@ mod tests {
         assert_eq!(
             resolve_valid_session_id(&store, &proj.id, Some("chat_deleted")),
             None
+        );
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_workspace_session_id_never_exposes_non_metabolomics_project_sessions() {
+        let dir = std::env::temp_dir().join(format!(
+            "orx-meta-non-ws-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open_at(dir.clone()).unwrap();
+        let proj = sample_project(&dir);
+        store.create_local_project(&proj).unwrap();
+
+        let unrelated = crate::store::StoredChatSession {
+            id: "chat_unrelated".into(),
+            project_id: proj.id.clone(),
+            harness: "opencode".into(),
+            native_session_id: None,
+            title: Some("无关历史任务".into()),
+            title_source: None,
+            model: None,
+            service_tier: None,
+            permission_mode: None,
+            plan_mode: false,
+            plan_reset_pending: false,
+            reasoning_level: None,
+            archived: false,
+            context_usage_json: None,
+            bootstrap_context: None,
+            goal: None,
+            autonomy: Some("agentic".into()),
+            active_leaf_id: None,
+            parent_session_id: None,
+            side_parent_session_id: None,
+            side_parent_leaf_id: None,
+            created_at: 10,
+            updated_at: 20,
+        };
+        store.create_chat_session(&unrelated).unwrap();
+
+        assert!(!project_has_metabolomics_workspace(&proj));
+        assert_eq!(
+            resolve_workspace_session_id(false, Some(&store), &proj.id, None),
+            None
+        );
+        assert_eq!(
+            resolve_workspace_session_id(false, Some(&store), &proj.id, Some("chat_unrelated")),
+            None
+        );
+        assert!(!workbench_state_path(&proj).exists());
+
+        assert_eq!(
+            resolve_workspace_session_id(true, Some(&store), &proj.id, Some("chat_unrelated"))
+                .as_deref(),
+            Some("chat_unrelated")
         );
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);
