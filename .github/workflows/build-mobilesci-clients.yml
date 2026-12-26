@@ -5,17 +5,12 @@ on:
     tags:
       - "client-build-*"
   workflow_dispatch:
-    inputs:
-      update_public_key:
-        description: "Base64 Ed25519 public key (defaults to vars.ORX_UPDATE_PUBLIC_KEY)"
-        required: false
-        type: string
 
 permissions:
   contents: read
 
 env:
-  ORX_UPDATE_PUBLIC_KEY: ${{ inputs.update_public_key || vars.ORX_UPDATE_PUBLIC_KEY }}
+  ORX_UPDATE_PUBLIC_KEY: ${{ vars.ORX_UPDATE_PUBLIC_KEY }}
   STAGING_ACCOUNT_URL: http://101.42.117.250:20281
   PRODUCTION_ACCOUNT_URL: http://49.232.238.110:20281
 
