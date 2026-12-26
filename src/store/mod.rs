@@ -402,8 +402,19 @@ impl Store {
         mut phase: impl FnMut(&'static str),
     ) -> Result<Self> {
         crate::paths::create_dir_all(&dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        }
         crate::paths::create_dir_all(&dir.join("run-logs"))?;
-        let conn = Connection::open(dir.join("orx.db"))?;
+        let db_path = dir.join("orx.db");
+        let conn = Connection::open(&db_path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&db_path, std::fs::Permissions::from_mode(0o600));
+        }
         conn.busy_timeout(busy_timeout)?;
         // WAL conversion can return SQLITE_BUSY without invoking SQLite's busy handler.
         let wal_start = std::time::Instant::now();

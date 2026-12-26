@@ -1253,7 +1253,7 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
         )
         .route(
             "/api/chat/sessions/{id}/message",
-            post(chat::send_chat_message),
+            post(chat::send_chat_message).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
         )
         .route(
             "/api/chat/sessions/{id}/submissions/{clientId}",
@@ -1412,10 +1412,9 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
             get(metabolomics::serve_artifact),
         )
         .fallback(spa)
-        // Chat attachments (PDFs, images) ride as base64 in the send-message
-        // JSON body; the 2 MB axum default rejects any real paper. Cap it well
-        // above the client-side per-file limit so a full message still fits.
-        .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
+        // Chat attachments (PDFs, images) carry 64 MiB on send-message; keep the
+        // global JSON default bounded to 8 MiB to limit per-request buffering.
+        .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
         .with_state(state);
     let app = app
         .layer(middleware::from_fn(track_active))

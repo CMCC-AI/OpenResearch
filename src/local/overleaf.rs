@@ -152,11 +152,56 @@ pub fn parse_project(input: &str) -> Result<Project> {
     };
     let id = id.and_then(valid_id).ok_or_else(bad_project)?;
     let host = match host.strip_prefix("git.") {
-        Some(site) if site.ends_with("overleaf.com") => "www.overleaf.com".to_string(),
+        Some(site) if site.eq_ignore_ascii_case("overleaf.com") => "www.overleaf.com".to_string(),
         Some(site) => site.to_string(),
         None => host.to_string(),
     };
+    validate_overleaf_host(&host)?;
     Ok(Project { id, host })
+}
+
+/// Allowed Overleaf hosts: cloud hosts by default, plus any explicitly configured
+/// Server Pro hosts in `MOBILESCI_OVERLEAF_ALLOWED_HOSTS` (comma-separated).
+/// IP literals, loopback, link-local, and private hostnames are always rejected.
+pub fn validate_overleaf_host(raw_host: &str) -> Result<()> {
+    let host = raw_host.trim().to_ascii_lowercase();
+    if host.is_empty()
+        || host.contains('@')
+        || host.contains('/')
+        || host.contains('\\')
+        || host.chars().any(char::is_whitespace)
+    {
+        return Err(anyhow!("Invalid Overleaf host."));
+    }
+    if host.contains(':') {
+        return Err(anyhow!("Overleaf URLs must not include an explicit port."));
+    }
+    if host == "localhost"
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
+        || host.parse::<std::net::IpAddr>().is_ok()
+    {
+        return Err(anyhow!(
+            "Refusing to connect Overleaf credentials to a local or IP address."
+        ));
+    }
+    if matches!(
+        host.as_str(),
+        "overleaf.com" | "www.overleaf.com" | "git.overleaf.com"
+    ) {
+        return Ok(());
+    }
+    let allowed = std::env::var("MOBILESCI_OVERLEAF_ALLOWED_HOSTS").unwrap_or_default();
+    if allowed
+        .split(',')
+        .map(|entry| entry.trim().to_ascii_lowercase())
+        .any(|entry| !entry.is_empty() && entry == host)
+    {
+        return Ok(());
+    }
+    Err(anyhow!(
+        "Overleaf host '{host}' is not allowed. Use www.overleaf.com or configure MOBILESCI_OVERLEAF_ALLOWED_HOSTS."
+    ))
 }
 
 fn bad_project() -> crate::error::Error {
@@ -165,16 +210,23 @@ fn bad_project() -> crate::error::Error {
 
 /// Host plus path segments, or None when this is not a URL at all.
 fn split_url(raw: &str) -> Option<(String, Vec<&str>)> {
-    let rest = raw
-        .split_once("://")
-        .map(|(_, rest)| rest)
-        .or_else(|| raw.starts_with("www.").then_some(raw))?;
+    let rest = if let Some((scheme, rest)) = raw.split_once("://") {
+        if !scheme.eq_ignore_ascii_case("https") {
+            return None;
+        }
+        rest
+    } else if raw.starts_with("www.") {
+        raw
+    } else {
+        return None;
+    };
     let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
-    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-    // A pasted URL can carry any casing; the port stays, because a Server Pro
-    // instance can be on one and git sends it to the credential helper as part
-    // of `host=`.
-    let host = host.to_ascii_lowercase();
+    // Reject userinfo (`https://www.overleaf.com@evil.tld/...`) instead of
+    // stripping everything before `@`.
+    if authority.contains('@') {
+        return None;
+    }
+    let host = authority.to_ascii_lowercase();
     let path = path.split(['?', '#']).next().unwrap_or(path);
     Some((host, path.split('/').filter(|s| !s.is_empty()).collect()))
 }
@@ -567,7 +619,9 @@ pub struct SyncOutcome {
 /// Overleaf's current HEAD, without cloning. One request, so a linked paper can
 /// be watched cheaply and the clone kept for when something actually moved.
 pub fn remote_head(project: &Project, token: &str) -> Result<String> {
+    validate_overleaf_host(&project.host)?;
     let host = project.git_host();
+    validate_overleaf_host(&host)?;
     let auth = Auth { host: &host, token };
     let output = git(None, Some(auth), &["ls-remote", &project.git_url(), "HEAD"])?;
     if !output.status.success() {
@@ -1262,8 +1316,16 @@ mod tests {
             assert_eq!(parsed, project(id, "www.overleaf.com"), "{input}");
             assert_eq!(parsed.git_url(), format!("https://git.overleaf.com/{id}"));
         }
-        // Server Pro serves the bridge from the site itself.
+        // Server Pro serves the bridge from the site itself when explicitly allowlisted.
+        assert!(parse_project("https://tex.lab.example/project/abc123").is_err());
+        assert!(parse_project("https://www.overleaf.com@evil.tld/project/abc123").is_err());
+        assert!(parse_project("https://127.0.0.1/project/abc123").is_err());
+        assert!(parse_project("http://www.overleaf.com/project/abc123").is_err());
+        assert!(parse_project("https://eviloverleaf.com/project/abc123").is_err());
+        assert!(parse_project("https://git.eviloverleaf.com/abc123").is_err());
+        std::env::set_var("MOBILESCI_OVERLEAF_ALLOWED_HOSTS", "tex.lab.example");
         let pro = parse_project("https://tex.lab.example/project/abc123").unwrap();
+        std::env::remove_var("MOBILESCI_OVERLEAF_ALLOWED_HOSTS");
         assert_eq!(pro.git_url(), "https://tex.lab.example/git/abc123");
         assert_eq!(pro.web_url(), "https://tex.lab.example/project/abc123");
 

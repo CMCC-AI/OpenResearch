@@ -23,11 +23,18 @@ pub(super) fn is_hosted_mode_blocked_path(path: &str) -> bool {
         "/api/remote",
         "/api/update",
         "/api/overleaf",
+        "/api/files/abs",
         "/api/settings/data-dir",
         "/api/settings/desktop",
         "/api/settings/ssh",
         "/api/settings/commands",
         "/api/settings/openresearch",
+        "/api/settings/env",
+        "/api/settings/hf",
+        "/api/settings/modal",
+        "/api/settings/tinker",
+        "/api/settings/k8s",
+        "/api/local-models",
         "/api/platform-gateway",
         "/api/local-service",
     ];
@@ -40,8 +47,9 @@ pub(super) fn is_hosted_mode_blocked_path(path: &str) -> bool {
     matches!(
         path,
         "/api/project-path/pick" | "/api/git/install" | "/api/harnesses/setup"
-    ) || (path.starts_with("/api/")
-        && (path.ends_with("/file/open") || path.ends_with("/file/reveal")))
+    ) || (path.starts_with("/api/projects/") && path.contains("/file/overleaf"))
+        || (path.starts_with("/api/")
+            && (path.ends_with("/file/open") || path.ends_with("/file/reveal")))
 }
 
 pub(super) async fn enforce_hosted_mode(request: axum::extract::Request, next: Next) -> Response {
@@ -92,6 +100,22 @@ pub(super) async fn require_remote_auth(
 }
 
 pub(super) fn remote_route_forbidden(path: &str) -> bool {
+    const PREFIXES: &[&str] = &[
+        "/api/remote",
+        "/api/settings/desktop",
+        "/api/settings/env",
+        "/api/files/abs",
+        "/api/overleaf",
+        "/api/platform-gateway",
+        "/api/local-service",
+        "/api/mcp",
+    ];
+    if PREFIXES
+        .iter()
+        .any(|prefix| has_segment_prefix(path, prefix))
+    {
+        return true;
+    }
     matches!(
         path,
         "/api/project-path/pick"
@@ -109,10 +133,10 @@ pub(super) fn remote_route_forbidden(path: &str) -> bool {
             | "/api/settings/openresearch/login"
             | "/api/settings/commands/run"
             | "/api/harnesses/setup"
-    ) || path.starts_with("/api/remote/")
-        || path.starts_with("/api/settings/desktop")
-        || (path.starts_with("/api/projects/")
-            && (path.ends_with("/file/open") || path.ends_with("/file/reveal")))
+    ) || (path.starts_with("/api/projects/")
+        && (path.contains("/file/overleaf")
+            || path.ends_with("/file/open")
+            || path.ends_with("/file/reveal")))
 }
 
 pub(super) fn is_remote_callback_route(method: &Method, path: &str) -> bool {

@@ -171,10 +171,20 @@ export const SECURITY_HEADERS = {
 // Never expose machine administration or internal callback endpoints through the gateway.
 export function permitted(method, path) {
   if (!/^\/api\/[a-zA-Z0-9/_.,-]+$/.test(path)) return false;
-  if (/^\/api\/(internal|remote|update|overleaf)(\/|$)/.test(path))
+  if (
+    /^\/api\/(internal|remote|update|overleaf|platform-gateway|local-service|local-models)(\/|$)/.test(
+      path,
+    )
+  )
     return false;
-  if (/^\/api\/settings\/(data-dir|ssh|commands|openresearch)(\/|$)/.test(path))
+  if (/^\/api\/files\/abs(\/|$)/.test(path)) return false;
+  if (
+    /^\/api\/settings\/(data-dir|desktop|ssh|commands|openresearch|env|hf|modal|tinker|k8s)(\/|$)/.test(
+      path,
+    )
+  )
     return false;
+  if (/^\/api\/projects\/[^/]+\/file\/overleaf(\/|$)/.test(path)) return false;
   if (
     path === "/api/project-path/pick" ||
     path === "/api/git/install" ||

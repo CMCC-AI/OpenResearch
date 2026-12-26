@@ -2277,6 +2277,78 @@ impl UpdateWarning {
     }
 }
 
+/// Download Microsoft's Evergreen WebView2 bootstrapper into a unique temp dir,
+/// verify its Authenticode signature belongs to Microsoft Corporation, and run
+/// it silently to repair a damaged/missing WebView2 registration.
+#[cfg(windows)]
+pub(crate) async fn repair_webview2() -> Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::process::CommandExt;
+
+    const SETUP_URL: &str = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const SCRIPT: &str = r#"try {
+  $sig = Get-AuthenticodeSignature -FilePath $env:SETUP
+  if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notlike '*CN=Microsoft Corporation*') {
+    throw 'The downloaded WebView2 installer is not validly signed by Microsoft Corporation.'
+  }
+  $lastCode = 0
+  foreach ($verb in 'open', 'runas') {
+    $p = Start-Process -FilePath $env:SETUP -ArgumentList '/silent /install' -Verb $verb -PassThru
+    if (!$p.WaitForExit(600000)) { throw 'The WebView2 installer did not finish within 10 minutes.' }
+    $lastCode = $p.ExitCode
+    if ($lastCode -eq 0) { exit 0 }
+  }
+  throw "Microsoft's WebView2 installer exited with code $lastCode."
+} catch {
+  [Console]::Error.Write($_.Exception.Message)
+  exit 1
+}"#;
+
+    let client = crate::net::remote_client()
+        .timeout(Duration::from_secs(120))
+        .build()?;
+    let bytes = client
+        .get(SETUP_URL)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|e| anyhow!("无法从 Microsoft 下载 WebView2 修复程序，请检查网络后重试。\n\n{e}"))?
+        .bytes()
+        .await
+        .map_err(|e| anyhow!("下载 WebView2 修复程序中断。\n\n{e}"))?;
+    let dir = std::env::temp_dir().join(format!("mobilesci-wv2-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir)?;
+    let file = dir.join("WebView2Setup.exe");
+    struct TempDirGuard(PathBuf);
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _guard = TempDirGuard(dir);
+    std::fs::write(&file, &bytes).map_err(|e| anyhow!("{}: {e}", file.display()))?;
+    // Hold read-only share_mode(FILE_SHARE_READ=1) while verifying & executing
+    // so another local process cannot swap the installer in place.
+    let _lock = std::fs::File::options()
+        .read(true)
+        .share_mode(1)
+        .open(&file)?;
+    let output = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
+        .env("SETUP", &file)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| anyhow!("无法启动 PowerShell 执行 WebView2 修复：{e}"))?;
+    if wry::webview_version().is_err() {
+        let reason = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(anyhow!(
+            "请重新打开 MobileSci 并允许管理员权限，或联系系统管理员修复 Microsoft Edge WebView2。\n\n{reason}"
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{

@@ -220,6 +220,22 @@ pub async fn run() {
             None => return,
         }
     };
+    #[cfg(windows)]
+    if wry::webview_version().is_err() {
+        let answer = rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title("MobileSci 无法打开窗口")
+            .set_description("用于渲染界面的 Microsoft Edge WebView2 运行时缺失或已损坏。修复大约需要 1 分钟，可能需要管理员权限，完成后将自动启动。")
+            .set_buttons(rfd::MessageButtons::OkCancelCustom("修复".into(), "退出".into()))
+            .show();
+        if answer != rfd::MessageDialogResult::Custom("修复".into()) {
+            return;
+        }
+        if let Err(error) = crate::updates::repair_webview2().await {
+            crate::show_error_dialog(&format!("WebView2 修复失败。\n\n{error}"));
+            return;
+        }
+    }
     // A launcher's environment lacks .bashrc's PATH. Before storage and telemetry,
     // which read the directories it may change.
     #[cfg(target_os = "linux")]

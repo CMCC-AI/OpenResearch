@@ -890,3 +890,41 @@ fn tool_upsert_accepts_string_input_after_targets() {
     let input = parts[0].state.as_ref().unwrap().input.as_ref().unwrap();
     assert_eq!(input, &json!("{\"command\":\"orx exp"));
 }
+
+#[test]
+fn cap_tool_parts_truncates_completed_input_only() {
+    let huge = "x".repeat(40_000);
+    let make = |status: &str| WirePart {
+        id: "t".into(),
+        kind: "tool".into(),
+        text: None,
+        tool: Some("write".into()),
+        state: Some(WireToolState {
+            status: status.into(),
+            input: Some(json!({ "content": huge })),
+            output: None,
+            error: None,
+            title: None,
+        }),
+        prompt: None,
+        phase: None,
+        children: Vec::new(),
+    };
+    let mut running = vec![make("running")];
+    cap_tool_parts(&mut running);
+    assert_eq!(
+        running[0].state.as_ref().unwrap().input.as_ref().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .len(),
+        40_000
+    );
+
+    let mut completed = vec![make("completed")];
+    cap_tool_parts(&mut completed);
+    let capped = completed[0].state.as_ref().unwrap().input.as_ref().unwrap()["content"]
+        .as_str()
+        .unwrap();
+    assert!(capped.len() < 40_000);
+    assert!(capped.contains("truncated"));
+}

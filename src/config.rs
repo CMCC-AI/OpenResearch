@@ -4,7 +4,7 @@
 //! `$XDG_CONFIG_HOME/mobilesci/credentials.json` (falling back to
 //! `~/.config/mobilesci/credentials.json`), written owner-only (mode 0600).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use tokio::fs;
@@ -257,23 +257,49 @@ pub async fn load_credentials() -> Result<Option<Credentials>> {
     }
 }
 
-/// Persists credentials as pretty JSON with a trailing newline, mode 0600.
+/// Write bytes to a sibling temporary file created with mode 0600 on Unix,
+/// then atomically rename into place so credentials are never briefly readable.
+fn write_owner_only_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_file_name(format!(
+        ".{}.tmp-{}",
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("secret"),
+        uuid::Uuid::new_v4()
+    ));
+    let write_res = (|| -> Result<()> {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts.open(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+    if let Err(err) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err.into());
+    }
+    Ok(())
+}
+
+/// Persists credentials as pretty JSON with a trailing newline, atomically mode 0600.
 pub async fn save_credentials(creds: &Credentials) -> Result<()> {
     let path = credentials_path();
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).await?;
-    }
     let body = format!("{}\n", serde_json::to_string_pretty(creds)?);
-    fs::write(&path, body).await?;
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let perms = std::fs::Permissions::from_mode(0o600);
-        fs::set_permissions(&path, perms).await?;
-    }
-
-    Ok(())
+    write_owner_only_file(&path, body.as_bytes())
 }
 
 /// Removes the credentials file. Succeeds even if it does not exist (`force`).
@@ -325,17 +351,8 @@ fn save_overleaf_credentials(credentials: &OverleafCredentials) -> Result<()> {
             Err(e) => Err(e.into()),
         };
     }
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let body = serde_json::to_string_pretty(credentials)?;
-    std::fs::write(&path, format!("{body}\n"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-    }
-    Ok(())
+    let body = format!("{}\n", serde_json::to_string_pretty(credentials)?);
+    write_owner_only_file(&path, body.as_bytes())
 }
 
 fn non_empty(value: String) -> Option<String> {

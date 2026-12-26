@@ -862,16 +862,38 @@ impl TurnCtx {
         self.maybe_flush_async_at(Instant::now(), open).await
     }
 
+    /// Adaptive flush interval: 75 ms for small replies, scaling linearly to
+    /// 500 ms at 512 KiB, and up to 5 s for very large replies so streaming does
+    /// not repeatedly re-serialize multi-megabyte messages.
+    pub(super) fn flush_interval(&self) -> Duration {
+        const SMALL_BYTES: usize = 64 * 1024;
+        const LARGE_BYTES: usize = 512 * 1024;
+        const EXTRA_MAX_MS: usize = 425;
+        const LARGE_BYTES_PER_MS: usize = 2 * 1024;
+        const MAX_INTERVAL: Duration = Duration::from_secs(5);
+        let bytes = self.last_persisted_snapshot.len();
+        if bytes <= SMALL_BYTES {
+            return FLUSH_INTERVAL;
+        }
+        let extra =
+            ((bytes - SMALL_BYTES) * EXTRA_MAX_MS / (LARGE_BYTES - SMALL_BYTES)).min(EXTRA_MAX_MS);
+        let sized = Duration::from_millis((bytes / LARGE_BYTES_PER_MS) as u64).min(MAX_INTERVAL);
+        (FLUSH_INTERVAL + Duration::from_millis(extra as u64)).max(sized)
+    }
+
     // Sample the cadence once, independently of storage and scheduler latency.
     pub(super) async fn maybe_flush_async_at(
         &mut self,
         now: Instant,
         open: impl FnOnce() -> Result<Store> + Send + 'static,
     ) -> Result<()> {
+        const EAGER_FLUSH_BYTES: usize = 512 * 1024;
         let tool_states = tool_state_signature(&self.assistant.parts);
         let unattempted_state = tool_states != self.last_flushed_tool_states
-            && tool_states != self.last_attempted_tool_states;
-        if unattempted_state || now.saturating_duration_since(self.last_flush) >= FLUSH_INTERVAL {
+            && tool_states != self.last_attempted_tool_states
+            && self.last_persisted_snapshot.len() <= EAGER_FLUSH_BYTES;
+        if unattempted_state || now.saturating_duration_since(self.last_flush) >= self.flush_interval()
+        {
             self.last_attempted_tool_states = tool_states;
             self.flush_async_kind_at(false, false, now, open).await?;
         }
@@ -1019,10 +1041,12 @@ impl TurnCtx {
 
     /// Broadcast frequently, with periodic persistence even without new events.
     pub fn maybe_flush(&mut self) {
+        const EAGER_FLUSH_BYTES: usize = 512 * 1024;
         let tool_states = tool_state_signature(&self.assistant.parts);
         let unattempted_state = tool_states != self.last_flushed_tool_states
-            && tool_states != self.last_attempted_tool_states;
-        if unattempted_state || self.last_flush.elapsed() >= FLUSH_INTERVAL {
+            && tool_states != self.last_attempted_tool_states
+            && self.last_persisted_snapshot.len() <= EAGER_FLUSH_BYTES;
+        if unattempted_state || self.last_flush.elapsed() >= self.flush_interval() {
             self.last_attempted_tool_states = tool_states;
             let _ = self.flush_with_checkpoint(false);
         }
