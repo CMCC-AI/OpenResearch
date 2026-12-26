@@ -29,6 +29,7 @@ import { workspaceKey } from "../queries/client";
 import { getHarnessesQuery } from "../queries/settings";
 import { useRuntime } from "../RemoteRuntime";
 import { useAuthSession } from "./AuthSession";
+import { fetchLatestClientRelease, isVersionOutdated } from "./clientReleases";
 import { isCloudHostEnvironment } from "./CloudWorkspace";
 import { PlatformFrame } from "./ProductNav";
 import { caseWrite } from "./featuredCasesApi";
@@ -248,6 +249,7 @@ function LocalDeviceList({
   error,
   working,
   emptyText,
+  latestClientVersion,
   onRetry,
   onRevoke,
 }: {
@@ -256,6 +258,7 @@ function LocalDeviceList({
   error: unknown;
   working: boolean;
   emptyText: string;
+  latestClientVersion?: string | null;
   onRetry: () => void;
   onRevoke: (deviceId: string, isCurrent?: boolean) => void;
 }) {
@@ -308,6 +311,16 @@ function LocalDeviceList({
                     已过期
                   </span>
                 )}
+                {latestClientVersion &&
+                  dev.appVersion &&
+                  isVersionOutdated(dev.appVersion, latestClientVersion) && (
+                    <Link
+                      to="/download"
+                      className="rounded bg-accent-amber-subtle px-1.5 py-0.5 text-accent-amber no-underline hover:underline"
+                    >
+                      可升级至 v{latestClientVersion}
+                    </Link>
+                  )}
               </div>
               <div className="text-muted">
                 {[dev.os, dev.arch, dev.appVersion].filter(Boolean).join(" · ") || "桌面客户端"}
@@ -377,6 +390,17 @@ export function ConnectedLocalClientsCard() {
     retry: false,
   });
 
+  const releaseQuery = useQuery({
+    queryKey: ["client-release-latest", accountUrl],
+    queryFn: ({ signal }) => fetchLatestClientRelease(accountUrl, signal),
+    enabled: isCloud && Boolean(user),
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  const latestClientVersion = releaseQuery.data?.available
+    ? releaseQuery.data.manifest?.version ?? null
+    : null;
+
   if (!isCloud || !user) return null;
 
   const mergedDevices = (devicesQuery.data ?? []).map((dev) => {
@@ -428,6 +452,7 @@ export function ConnectedLocalClientsCard() {
         loading={devicesQuery.isPending}
         error={devicesQuery.error}
         working={working}
+        latestClientVersion={latestClientVersion}
         emptyText="当前账号尚未接入任何本地桌面客户端。请在桌面客户端点击“在浏览器中一键授权登录”完成绑定。"
         onRetry={() => {
           void devicesQuery.refetch();
@@ -435,6 +460,16 @@ export function ConnectedLocalClientsCard() {
         }}
         onRevoke={(id) => void handleRevoke(id)}
       />
+      {!devicesQuery.isPending && mergedDevices.length === 0 && (
+        <div className="mt-3">
+          <Link
+            to="/download"
+            className="inline-flex h-8 items-center rounded-lg bg-primary px-3.5 text-xs font-medium text-background no-underline transition-colors hover:bg-primary-hover"
+          >
+            下载桌面客户端
+          </Link>
+        </div>
+      )}
     </section>
   );
 }

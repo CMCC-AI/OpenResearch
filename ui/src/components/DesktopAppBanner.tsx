@@ -1,19 +1,19 @@
 import { Monitor, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { appHref } from "../appBasePath";
 import { m } from "../paraglide/messages.js";
 
 import { ButtonLink, IconButton } from "./ui";
 
 const DISMISSED_KEY = "desktop-app-banner-dismissed-on";
-const RELEASES = "https://github.com/alphaXiv/OpenResearch/releases/latest";
 
-// Null when the platform names no asset: the viewer picks one from the release page.
-function asset(): string | null {
+// Null when the platform names no asset: send the viewer to the download center.
+function platformAlias(): string | null {
   const platform = navigator.platform;
-  if (/Mac/.test(platform)) return "MobileSci.dmg";
-  if (/Win/.test(platform)) return "MobileSci-Setup.exe";
-  if (/Linux x86_64/.test(platform)) return "MobileSci-x86_64.AppImage";
-  if (/Linux aarch64/.test(platform)) return "MobileSci-aarch64.AppImage";
+  if (/Mac/.test(platform)) return "macos";
+  if (/Win/.test(platform)) return "windows";
+  if (/Linux x86_64/.test(platform)) return "linux-x64";
+  if (/Linux aarch64/.test(platform)) return "linux-arm64";
   return null;
 }
 
@@ -50,16 +50,14 @@ export function DesktopAppBanner() {
     setDismissed(true);
   };
 
-  const file = asset();
+  const alias = platformAlias();
   return (
     <div className="desktop-app-banner flex items-center gap-2 shrink-0 py-1.5 px-3.5 text-sm text-text bg-accent-blue-subtle border-b border-b-accent-blue-border">
       <Monitor size={13} className="shrink-0 text-accent-blue-strong" />
       <span className="min-w-0">{m.desktop_app_banner_text()}</span>
       <ButtonLink
         size="small"
-        href={file ? `${RELEASES}/download/${file}` : RELEASES}
-        target={file ? undefined : "_blank"}
-        rel="noreferrer"
+        href={alias ? `/downloads/latest/${alias}` : appHref("/download")}
       >
         {m.desktop_app_banner_download()}
       </ButtonLink>

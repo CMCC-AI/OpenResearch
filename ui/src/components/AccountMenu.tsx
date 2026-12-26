@@ -5,6 +5,7 @@ import {
   ChevronRight,
   ChevronUp,
   Cloud,
+  Download,
   ExternalLink,
   Globe,
   LogOut,
@@ -23,7 +24,9 @@ import { isNativeDesktop, settingsShortcutLabel } from "../desktopBridge";
 import { setLocale, useLocale } from "../locale";
 import { isLocale, type Locale } from "../paraglide/runtime.js";
 import { useAuthSession } from "../product/AuthSession";
+import { fetchLatestClientRelease } from "../product/clientReleases";
 import { isCloudHostEnvironment } from "../product/CloudWorkspace";
+import { useUpdateStatus } from "./UpdateBanner";
 import { ownQuota } from "../product/tokenQuotaApi";
 import { buildWebPortalUrl } from "../product/WebPortalNotice";
 import { useRuntime } from "../RemoteRuntime";
@@ -69,6 +72,21 @@ export function AccountMenu({
   const isSsh = runtime.kind === "ssh";
   const inDesktop = isNativeDesktop();
   const desktopAdminExternal = inDesktop || sessionSource === "gateway";
+  const updateState = useUpdateStatus(!isCloud && !isSsh);
+  const hasDesktopUpdate = Boolean(
+    updateState.status?.restartRequired || updateState.status?.updateAvailable,
+  );
+
+  const clientReleaseQuery = useQuery({
+    queryKey: ["account-menu-client-release", accountUrl],
+    queryFn: ({ signal }) => fetchLatestClientRelease(accountUrl, signal),
+    enabled: Boolean(isCloud && !inDesktop && menu.open),
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  const latestClientVersion = clientReleaseQuery.data?.available
+    ? clientReleaseQuery.data.manifest?.version ?? null
+    : null;
 
   const quotaQuery = useQuery({
     queryKey: ["account-menu-quota", accountUrl, user?.id, sessionSource ?? "cookie"],
@@ -156,6 +174,12 @@ export function AccountMenu({
             aria-hidden="true"
             className={`absolute end-0 bottom-0 size-2.5 rounded-full border-2 border-background ${dotTone}`}
           />
+          {!isCloud && !isSsh && hasDesktopUpdate && (
+            <span
+              aria-hidden="true"
+              className="absolute end-0 top-0 size-2 rounded-full border border-background bg-accent-amber"
+            />
+          )}
         </span>
         {!collapsed && (
           <>
@@ -378,6 +402,27 @@ export function AccountMenu({
           </>
         )}
 
+        {isCloud && !inDesktop && (
+          <>
+            <div className="my-1 border-t border-border-variant" />
+            <MenuItem
+              role="menuitem"
+              onClick={() => {
+                menu.setOpen(false);
+                void navigate({ to: "/download" });
+              }}
+            >
+              <span className="flex items-center gap-2.5">
+                <Download size={15} className="text-subtext" />
+                <span>下载桌面客户端</span>
+              </span>
+              {latestClientVersion && (
+                <span className="font-mono text-xs text-primary">v{latestClientVersion}</span>
+              )}
+            </MenuItem>
+          </>
+        )}
+
         <div className="my-1 border-t border-border-variant" />
 
         <MenuItem role="menuitem" onClick={() => openSettings("about")}>
@@ -385,7 +430,13 @@ export function AccountMenu({
             <RefreshCw size={15} className="text-subtext" />
             <span>{isCloud ? "版本与隐私" : "检查更新"}</span>
           </span>
-          <span className="font-mono text-xs text-muted">{runtime.version}</span>
+          {!isCloud && !isSsh && hasDesktopUpdate ? (
+            <span className="rounded-full bg-accent-amber-subtle px-1.5 py-px font-mono text-xs font-medium text-accent-amber">
+              可更新
+            </span>
+          ) : (
+            <span className="font-mono text-xs text-muted">{runtime.version}</span>
+          )}
         </MenuItem>
 
         {user && (

@@ -15,6 +15,7 @@ import { Route as CapabilitiesRouteImport } from './routes/capabilities'
 import { Route as CasesRouteImport } from './routes/cases'
 import { Route as DisciplinesRouteImport } from './routes/disciplines'
 import { Route as DiscoverRouteImport } from './routes/discover'
+import { Route as DownloadRouteImport } from './routes/download'
 import { Route as LiteratureRouteImport } from './routes/literature'
 import { Route as ProjectsRouteImport } from './routes/projects'
 import { Route as RemoteLaunchRouteImport } from './routes/remote-launch'
@@ -69,6 +70,11 @@ const DisciplinesRoute = DisciplinesRouteImport.update({
 const DiscoverRoute = DiscoverRouteImport.update({
   id: '/discover',
   path: '/discover',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DownloadRoute = DownloadRouteImport.update({
+  id: '/download',
+  path: '/download',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LiteratureRoute = LiteratureRouteImport.update({
@@ -209,6 +215,7 @@ export interface FileRoutesByFullPath {
   '/cases': typeof CasesRouteWithChildren
   '/disciplines': typeof DisciplinesRoute
   '/discover': typeof DiscoverRoute
+  '/download': typeof DownloadRoute
   '/literature': typeof LiteratureRoute
   '/projects': typeof ProjectsRouteWithChildren
   '/remote-launch': typeof RemoteLaunchRoute
@@ -240,6 +247,7 @@ export interface FileRoutesByTo {
   '/capabilities': typeof CapabilitiesRoute
   '/disciplines': typeof DisciplinesRoute
   '/discover': typeof DiscoverRoute
+  '/download': typeof DownloadRoute
   '/literature': typeof LiteratureRoute
   '/remote-launch': typeof RemoteLaunchRoute
   '/workflows': typeof WorkflowsRoute
@@ -272,6 +280,7 @@ export interface FileRoutesById {
   '/cases': typeof CasesRouteWithChildren
   '/disciplines': typeof DisciplinesRoute
   '/discover': typeof DiscoverRoute
+  '/download': typeof DownloadRoute
   '/literature': typeof LiteratureRoute
   '/projects': typeof ProjectsRouteWithChildren
   '/remote-launch': typeof RemoteLaunchRoute
@@ -307,6 +316,7 @@ export interface FileRouteTypes {
     | '/cases'
     | '/disciplines'
     | '/discover'
+    | '/download'
     | '/literature'
     | '/projects'
     | '/remote-launch'
@@ -338,6 +348,7 @@ export interface FileRouteTypes {
     | '/capabilities'
     | '/disciplines'
     | '/discover'
+    | '/download'
     | '/literature'
     | '/remote-launch'
     | '/workflows'
@@ -369,6 +380,7 @@ export interface FileRouteTypes {
     | '/cases'
     | '/disciplines'
     | '/discover'
+    | '/download'
     | '/literature'
     | '/projects'
     | '/remote-launch'
@@ -403,6 +415,7 @@ export interface RootRouteChildren {
   CasesRoute: typeof CasesRouteWithChildren
   DisciplinesRoute: typeof DisciplinesRoute
   DiscoverRoute: typeof DiscoverRoute
+  DownloadRoute: typeof DownloadRoute
   LiteratureRoute: typeof LiteratureRoute
   ProjectsRoute: typeof ProjectsRouteWithChildren
   RemoteLaunchRoute: typeof RemoteLaunchRoute
@@ -455,6 +468,13 @@ declare module '@tanstack/react-router' {
       path: '/discover'
       fullPath: '/discover'
       preLoaderRoute: typeof DiscoverRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/download': {
+      id: '/download'
+      path: '/download'
+      fullPath: '/download'
+      preLoaderRoute: typeof DownloadRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/literature': {
@@ -711,6 +731,7 @@ const rootRouteChildren: RootRouteChildren = {
   CasesRoute: CasesRouteWithChildren,
   DisciplinesRoute: DisciplinesRoute,
   DiscoverRoute: DiscoverRoute,
+  DownloadRoute: DownloadRoute,
   LiteratureRoute: LiteratureRoute,
   ProjectsRoute: ProjectsRouteWithChildren,
   RemoteLaunchRoute: RemoteLaunchRoute,

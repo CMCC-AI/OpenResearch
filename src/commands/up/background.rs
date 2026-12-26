@@ -4,6 +4,8 @@ use super::*;
 pub(super) fn spawn_background_tasks(check_updates: bool) {
     if check_updates {
         tokio::spawn(async {
+            // Delay startup check so local dashboard boot never contends with network I/O.
+            tokio::time::sleep(Duration::from_secs(30)).await;
             loop {
                 updates::periodic_update_pass().await;
                 tokio::time::sleep(updates::PERIODIC_CHECK_INTERVAL).await;

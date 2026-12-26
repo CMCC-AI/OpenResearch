@@ -56,6 +56,9 @@ portable-pty = "0.9"
 # async fns in the Harness trait (object-safe `dyn Harness` in the registry).
 async-trait = "0.1"
 sha2 = "0.10"
+# Ed25519 manifest signature verification for self-hosted client updates.
+# Already present in Cargo.lock transitively via rustls.
+ring = "0.17"
 # Import the Overleaf editor session cookie from a local browser store, so the
 # user need not paste it. Chromium on macOS encrypts cookies with AES-128-CBC
 # under a Keychain-held key (PBKDF2-HMAC-SHA1). Pure-Rust RustCrypto crates, so

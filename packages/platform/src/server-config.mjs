@@ -123,11 +123,22 @@ export function configuration(env = process.env) {
       500,
       "DEEPLIT_ORIGIN must be an HTTPS origin (localhost may use HTTP)",
     );
+  const clientReleaseChannel = String(env.CLIENT_RELEASE_CHANNEL || "").trim();
+  check(
+    clientReleaseChannel === "" ||
+      ["production", "staging", "development"].includes(clientReleaseChannel),
+    500,
+    "Unsupported CLIENT_RELEASE_CHANNEL",
+  );
   return {
     origin,
     tokenQuota: quotaConfiguration(env),
     opencodeConfigFile: env.OPENCODE_ADMIN_CONFIG_FILE || "",
     opencodeAdminUrl: env.OPENCODE_ADMIN_URL || "",
+    clientReleasesDir: env.CLIENT_RELEASES_DIR
+      ? resolve(env.CLIENT_RELEASES_DIR)
+      : "",
+    clientReleaseChannel,
     sendPasswordReset: resetMailer(env),
     appOrigin: appOrigin.origin,
     appEntry: `${appOrigin.origin}${appPath}`,

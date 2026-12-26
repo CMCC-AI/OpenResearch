@@ -1764,13 +1764,23 @@ export function MetabolomicsWorkbench() {
                   </span>
                 )}
               </div>
-              <a
-                href={deeplinkHref}
-                className="inline-flex items-center gap-1 rounded-lg border border-border-variant bg-background px-2.5 py-1 text-xs font-medium text-primary no-underline transition-colors hover:border-primary"
-              >
-                <span>在本地客户端打开</span>
-                <ArrowUpRight size={12} aria-hidden="true" />
-              </a>
+              <div className="flex items-center gap-2">
+                {onlineNodes.length === 0 && (
+                  <Link
+                    to="/download"
+                    className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-xs font-medium text-background no-underline transition-colors hover:bg-primary-hover"
+                  >
+                    <span>下载桌面客户端</span>
+                  </Link>
+                )}
+                <a
+                  href={deeplinkHref}
+                  className="inline-flex items-center gap-1 rounded-lg border border-border-variant bg-background px-2.5 py-1 text-xs font-medium text-primary no-underline transition-colors hover:border-primary"
+                >
+                  <span>在本地客户端打开</span>
+                  <ArrowUpRight size={12} aria-hidden="true" />
+                </a>
+              </div>
             </div>
           );
         })()}

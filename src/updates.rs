@@ -34,12 +34,11 @@ pub mod macos_app;
 #[cfg(windows)]
 pub(crate) mod windows;
 
-/// Release repository URL (empty while no independent MobileSci release feed is configured).
+/// Release repository URL (empty — MobileSci uses the self-hosted Platform Release Feed).
 pub const REPO_URL: &str = "";
 
-/// This fork has no independently signed and published product release feed yet.
-/// Keep upstream discovery and self-install disabled until our own manifest,
-/// signing identity, release CI, and rollback path have been verified together.
+/// Legacy GitHub upstream auto-update switch; kept false because MobileSci
+/// checks and downloads exclusively from its own self-hosted Platform Release Feed.
 pub const OFFICIAL_UPDATE_CHANNEL_ENABLED: bool = false;
 
 /// The cargo-dist app name (the *package* name, not the `orx` bin name) — used
@@ -49,22 +48,437 @@ pub const APP_NAME: &str = "openresearch-cli";
 /// How long a cached update check stays fresh.
 const CHECK_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// Sent on requests to GitHub — some CDNs reject the default (empty) UA.
+/// Sent on requests to the release feed.
 const UA: &str = concat!("mobilesci-cli/", env!("CARGO_PKG_VERSION"));
 
-/// Where this platform's desktop app downloads from.
-pub fn desktop_app_download_url() -> String {
-    if REPO_URL.is_empty() {
-        return String::new();
+fn is_loopback_url(url: &reqwest::Url) -> bool {
+    url.host_str().is_some_and(|host| {
+        host == "localhost"
+            || host
+                .trim_matches(['[', ']'])
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    })
+}
+
+fn feed_http(base_url: &str) -> reqwest::Client {
+    let mut builder = crate::net::remote_client();
+    if reqwest::Url::parse(base_url).is_ok_and(|url| is_loopback_url(&url)) {
+        builder = builder.no_proxy();
     }
-    let asset = match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("macos", _) => "MobileSci.dmg",
-        ("windows", _) => "MobileSci-Setup.exe",
-        ("linux", "x86_64") => "MobileSci-x86_64.AppImage",
-        ("linux", "aarch64") => "MobileSci-aarch64.AppImage",
-        _ => return format!("{REPO_URL}/releases/latest"),
+    builder.build().expect("http client")
+}
+
+/// Base URL of the self-hosted Platform Release Feed:
+/// 1. Explicit `ORX_UPDATE_FEED_URL` env override (if valid http/https);
+/// 2. Else the configured/bundled account service URL (`default_account_url()`).
+pub fn release_feed_base_url() -> Option<String> {
+    if let Ok(raw) = std::env::var("ORX_UPDATE_FEED_URL") {
+        let trimmed = raw.trim().trim_end_matches('/');
+        if !trimmed.is_empty() {
+            if let Ok(url) = reqwest::Url::parse(trimmed) {
+                if matches!(url.scheme(), "http" | "https") {
+                    return Some(trimmed.to_string());
+                }
+            }
+        }
+        return None;
+    }
+    let account = crate::local::platform_gateway::default_account_url();
+    let trimmed = account.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return None;
+    }
+    reqwest::Url::parse(trimmed)
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+        .map(|_| trimmed.to_string())
+}
+
+/// Whether update discovery against the self-hosted Platform Release Feed is enabled.
+pub fn update_checks_enabled() -> bool {
+    if std::env::var("ORX_HOSTED_MODE").ok().is_some_and(|v| {
+        let t = v.trim();
+        t == "1" || t.eq_ignore_ascii_case("true")
+    }) {
+        return false;
+    }
+    if std::env::var_os("ORX_NO_UPDATE_CHECK").is_some()
+        || std::env::var_os("NO_UPDATE_NOTIFIER").is_some()
+        || std::env::var("OPENRESEARCH_CLI_DISABLE_UPDATE").as_deref() == Ok("1")
+    {
+        return false;
+    }
+    release_feed_base_url().is_some()
+}
+
+/// Where users can download the desktop app for this environment.
+pub fn desktop_app_download_url() -> String {
+    match release_feed_base_url() {
+        Some(base) => format!("{base}/download"),
+        None => String::new(),
+    }
+}
+
+/// Optional Ed25519 raw 32-byte public key (base64) for verifying `manifest.sig`.
+/// Checked from `ORX_UPDATE_PUBLIC_KEY` env at runtime, falling back to compile time.
+pub fn configured_update_public_key() -> Option<Vec<u8>> {
+    use base64::Engine as _;
+    let raw = std::env::var("ORX_UPDATE_PUBLIC_KEY")
+        .ok()
+        .or_else(|| option_env!("ORX_UPDATE_PUBLIC_KEY").map(str::to_string))?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(trimmed)
+        .ok()?;
+    (decoded.len() == 32).then_some(decoded)
+}
+
+/// Verifies `manifestRaw` bytes against a detached base64 Ed25519 signature.
+/// - When `public_key` is `Some`: signature is REQUIRED and must verify (`Ok(true)`).
+/// - When `public_key` is `None`: returns `Ok(false)` (unsigned transitional mode).
+pub fn verify_manifest_signature(
+    raw_manifest: &[u8],
+    signature_b64: Option<&str>,
+    public_key: Option<&[u8]>,
+) -> Result<bool> {
+    use base64::Engine as _;
+    let Some(pk) = public_key else {
+        return Ok(false);
     };
-    format!("{REPO_URL}/releases/latest/download/{asset}")
+    if pk.len() != 32 {
+        return Err(anyhow!("Configured Ed25519 public key must be 32 bytes"));
+    }
+    let sig_str = signature_b64
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| anyhow!("Release manifest is missing required Ed25519 signature"))?;
+    let sig_bytes = base64::engine::general_purpose::STANDARD
+        .decode(sig_str)
+        .map_err(|e| anyhow!("Release manifest signature is not valid base64: {e}"))?;
+    if sig_bytes.len() != 64 {
+        return Err(anyhow!(
+            "Release manifest Ed25519 signature must be 64 bytes"
+        ));
+    }
+    let key = ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, pk);
+    key.verify(raw_manifest, &sig_bytes)
+        .map_err(|_| anyhow!("Release manifest Ed25519 signature verification failed"))?;
+    Ok(true)
+}
+
+// ---------------------------------------------------------------------------
+// Self-hosted Platform Release Feed types & helpers
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlatformFeedEnvelope {
+    pub available: bool,
+    #[allow(dead_code)]
+    #[serde(default)]
+    pub channel: String,
+    pub manifest_raw: Option<String>,
+    pub signature: Option<String>,
+    #[serde(default)]
+    pub download_base_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClientReleaseManifest {
+    #[allow(dead_code)]
+    pub schema_version: u32,
+    #[allow(dead_code)]
+    pub product: String,
+    pub channel: String,
+    pub version: String,
+    pub tag: String,
+    #[allow(dead_code)]
+    pub published_at: String,
+    #[serde(default)]
+    pub min_supported_version: Option<String>,
+    #[serde(default)]
+    pub release_notes: Option<ReleaseNotes>,
+    #[serde(default)]
+    pub platforms: std::collections::HashMap<String, PlatformArtifact>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseNotes {
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub highlights: Vec<String>,
+    #[serde(default)]
+    pub changelog_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlatformArtifact {
+    #[allow(dead_code)]
+    pub os: String,
+    #[allow(dead_code)]
+    #[serde(default)]
+    pub arch: Vec<String>,
+    #[allow(dead_code)]
+    pub label: String,
+    pub filename: String,
+    pub url: String,
+    pub size: u64,
+    pub sha256: String,
+    pub installer_type: String,
+    #[serde(default)]
+    pub signed: bool,
+    #[serde(default)]
+    pub notarized: bool,
+    #[allow(dead_code)]
+    pub auto_update_mode: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct VerifiedPlatformManifest {
+    pub manifest: ClientReleaseManifest,
+    pub feed_base_url: String,
+    pub signature_verified: bool,
+}
+
+pub fn select_artifact_for_host<'a>(
+    manifest: &'a ClientReleaseManifest,
+    os: &str,
+    arch: &str,
+) -> Option<&'a PlatformArtifact> {
+    let candidates: &[&str] = match (os, arch) {
+        ("macos", "aarch64") => &["darwin-arm64", "darwin-universal"],
+        ("macos", "x86_64") => &["darwin-x64", "darwin-universal"],
+        ("macos", _) => &["darwin-universal"],
+        ("windows", _) => &["windows-x64"],
+        ("linux", "aarch64") => &["linux-arm64"],
+        ("linux", "x86_64") => &["linux-x64"],
+        _ => &[],
+    };
+    candidates
+        .iter()
+        .find_map(|key| manifest.platforms.get(*key))
+}
+
+pub fn resolve_artifact_url(base_url: &str, artifact_url: &str) -> Result<String> {
+    let trimmed = artifact_url.trim();
+    if trimmed.is_empty() {
+        return Err(anyhow!("Release artifact URL is empty"));
+    }
+    let resolved = if trimmed.starts_with('/') {
+        let base = reqwest::Url::parse(base_url)
+            .map_err(|e| anyhow!("Invalid release feed base URL {base_url:?}: {e}"))?;
+        base.join(trimmed)
+            .map_err(|e| anyhow!("Could not resolve artifact URL {trimmed:?}: {e}"))?
+    } else {
+        reqwest::Url::parse(trimmed)
+            .map_err(|e| anyhow!("Invalid artifact URL {trimmed:?}: {e}"))?
+    };
+    if !matches!(resolved.scheme(), "http" | "https") {
+        return Err(anyhow!(
+            "Unsupported artifact URL scheme: {}",
+            resolved.scheme()
+        ));
+    }
+    Ok(resolved.to_string())
+}
+
+pub fn determine_update_mode(
+    channel: Option<&InstallChannel>,
+    artifact: Option<&PlatformArtifact>,
+) -> &'static str {
+    let Some(artifact) = artifact else {
+        return "manual";
+    };
+    match channel {
+        Some(InstallChannel::AppBundle(_)) => {
+            if macos_app::expected_team_id().is_some() && artifact.signed && artifact.notarized {
+                "in-place"
+            } else {
+                "installer-guided"
+            }
+        }
+        Some(InstallChannel::AppImage(path)) => {
+            if artifact.installer_type == "appimage"
+                && path.parent().is_some_and(|dir| probe_writable(dir).is_ok())
+            {
+                "in-place"
+            } else {
+                "installer-guided"
+            }
+        }
+        Some(InstallChannel::Portable(_)) | Some(InstallChannel::Installer { .. }) => {
+            if artifact.installer_type == "inno-exe" {
+                "installer-guided"
+            } else {
+                "in-place"
+            }
+        }
+        Some(InstallChannel::Cargo)
+        | Some(InstallChannel::Homebrew)
+        | Some(InstallChannel::Nix) => "manual",
+        Some(InstallChannel::Unknown) | None => "installer-guided",
+    }
+}
+
+pub async fn fetch_platform_manifest(
+    timeout: Duration,
+) -> Result<Option<VerifiedPlatformManifest>> {
+    let Some(feed_base) = release_feed_base_url() else {
+        return Ok(None);
+    };
+    let url = format!("{feed_base}/api/platform/client-releases/latest");
+    let res = feed_http(&feed_base)
+        .get(&url)
+        .header("user-agent", UA)
+        .timeout(timeout)
+        .send()
+        .await
+        .map_err(|e| anyhow!("无法连接更新服务（{feed_base}）：{e}"))?;
+    if res.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    let status = res.status();
+    if !status.is_success() {
+        let reason = status.canonical_reason().unwrap_or("");
+        return Err(anyhow!(
+            "更新服务返回异常（{} {}）",
+            status.as_u16(),
+            reason
+        ));
+    }
+    let envelope: PlatformFeedEnvelope = res
+        .json()
+        .await
+        .map_err(|e| anyhow!("更新清单响应解析失败：{e}"))?;
+    if !envelope.available {
+        return Ok(None);
+    }
+    let Some(manifest_raw) = envelope.manifest_raw.as_deref() else {
+        return Ok(None);
+    };
+    let pub_key = configured_update_public_key();
+    let signature_verified = verify_manifest_signature(
+        manifest_raw.as_bytes(),
+        envelope.signature.as_deref(),
+        pub_key.as_deref(),
+    )?;
+    let manifest: ClientReleaseManifest =
+        serde_json::from_str(manifest_raw).map_err(|e| anyhow!("更新清单 JSON 解析失败：{e}"))?;
+    let base = envelope
+        .download_base_url
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(feed_base);
+    Ok(Some(VerifiedPlatformManifest {
+        manifest,
+        feed_base_url: base,
+        signature_verified,
+    }))
+}
+
+fn sha256_file_hex(path: &Path) -> Result<String> {
+    use sha2::{Digest as _, Sha256};
+    use std::io::Read as _;
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buf)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buf[..read]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+pub async fn download_verified_artifact(
+    url: &str,
+    expected_sha256: &str,
+    dest: &Path,
+    timeout: Duration,
+) -> Result<PathBuf> {
+    use futures::StreamExt as _;
+    use sha2::{Digest as _, Sha256};
+    use tokio::io::AsyncWriteExt as _;
+
+    let expected = expected_sha256.trim().to_ascii_lowercase();
+    if dest.is_file() {
+        if let Ok(actual) = sha256_file_hex(dest) {
+            if actual == expected {
+                return Ok(dest.to_path_buf());
+            }
+        }
+    }
+    let parent = dest
+        .parent()
+        .ok_or_else(|| anyhow!("{} has no parent directory", dest.display()))?;
+    std::fs::create_dir_all(parent)?;
+    let tmp = parent.join(format!(
+        ".{}.download-{}",
+        dest.file_name().unwrap_or_default().to_string_lossy(),
+        uuid::Uuid::new_v4()
+    ));
+
+    let res = feed_http(url)
+        .get(url)
+        .header("user-agent", UA)
+        .timeout(timeout)
+        .send()
+        .await
+        .map_err(|e| anyhow!("下载安装包失败：{e}"))?;
+    let status = res.status();
+    if !status.is_success() {
+        return Err(anyhow!(
+            "下载安装包失败（HTTP {} {}）",
+            status.as_u16(),
+            status.canonical_reason().unwrap_or("")
+        ));
+    }
+
+    let result = async {
+        let mut file = tokio::fs::File::create(&tmp).await?;
+        let mut hasher = Sha256::new();
+        let mut stream = res.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let bytes = chunk.map_err(|e| anyhow!("下载传输中断：{e}"))?;
+            hasher.update(&bytes);
+            file.write_all(&bytes).await?;
+        }
+        file.flush().await?;
+        drop(file);
+        let digest = format!("{:x}", hasher.finalize());
+        if digest != expected {
+            return Err(anyhow!(
+                "安装包 SHA-256 校验失败（期望 {}，实际 {}），已放弃安装。",
+                expected,
+                digest
+            ));
+        }
+        std::fs::rename(&tmp, dest)?;
+        Ok(dest.to_path_buf())
+    }
+    .await;
+
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+fn update_download_cache_dir() -> PathBuf {
+    crate::config::settings_cache_dir()
+        .or_else(dirs::cache_dir)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("mobilesci")
+        .join("updates")
 }
 
 pub fn current_version() -> Version {
@@ -72,23 +486,18 @@ pub fn current_version() -> Version {
     Version::parse(env!("CARGO_PKG_VERSION")).expect("CARGO_PKG_VERSION is valid semver")
 }
 
-fn http() -> &'static reqwest::Client {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| crate::net::remote_client().build().expect("http client"))
-}
-
 // ---------------------------------------------------------------------------
-// Latest-version discovery (dist-manifest.json)
+// Latest-version discovery (self-hosted feed & legacy dist-manifest parser)
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
 pub struct LatestRelease {
     pub version: Version,
-    /// The git tag (e.g. `v0.1.15`), used to pin asset downloads to the same
-    /// release the manifest described.
+    /// The git tag (e.g. `v0.2.30-mobilesci.1`), used to pin asset downloads.
     pub tag: String,
 }
 
+#[cfg(test)]
 #[derive(Deserialize)]
 struct DistManifest {
     announcement_tag: String,
@@ -96,6 +505,7 @@ struct DistManifest {
     releases: Vec<ManifestRelease>,
 }
 
+#[cfg(test)]
 #[derive(Deserialize)]
 struct ManifestRelease {
     app_name: String,
@@ -103,6 +513,7 @@ struct ManifestRelease {
 }
 
 /// Extracts our app's version (and the release tag) from a dist-manifest body.
+#[cfg(test)]
 fn parse_manifest(body: &str) -> Result<LatestRelease> {
     let manifest: DistManifest = serde_json::from_str(body)?;
     let release = manifest
@@ -118,63 +529,6 @@ fn parse_manifest(body: &str) -> Result<LatestRelease> {
     })
 }
 
-/// Fetches the latest released version from GitHub (rate-limit-free permalink).
-pub async fn fetch_latest(timeout: Duration) -> Result<LatestRelease> {
-    if REPO_URL.is_empty() {
-        return Err(anyhow!(
-            "MobileSci release repository is not configured; automatic update checks are disabled."
-        ));
-    }
-    let url = format!("{}/releases/latest/download/dist-manifest.json", REPO_URL);
-    let res = http()
-        .get(&url)
-        .header("user-agent", UA)
-        .timeout(timeout)
-        .send()
-        .await
-        .map_err(|e| {
-            anyhow!(
-                "Could not fetch the release manifest from {}: {}",
-                REPO_URL,
-                e
-            )
-        })?;
-    let status = res.status();
-    if !status.is_success() {
-        let reason = status.canonical_reason().unwrap_or("");
-        return Err(anyhow!(
-            "Release manifest request failed ({} {})",
-            status.as_u16(),
-            reason
-        ));
-    }
-    let body = res.text().await?;
-    parse_manifest(&body)
-}
-
-/// Downloads a release asset pinned to `tag` and returns its bytes.
-pub async fn fetch_release_asset(tag: &str, asset: &str, timeout: Duration) -> Result<Vec<u8>> {
-    let url = format!("{}/releases/download/{}/{}", REPO_URL, tag, asset);
-    let res = http()
-        .get(&url)
-        .header("user-agent", UA)
-        .timeout(timeout)
-        .send()
-        .await
-        .map_err(|e| anyhow!("Could not download {}: {}", url, e))?;
-    let status = res.status();
-    if !status.is_success() {
-        let reason = status.canonical_reason().unwrap_or("");
-        return Err(anyhow!(
-            "Download of {} failed ({} {})",
-            url,
-            status.as_u16(),
-            reason
-        ));
-    }
-    Ok(res.bytes().await?.to_vec())
-}
-
 // ---------------------------------------------------------------------------
 // Install receipt (written by the cargo-dist shell installer)
 // ---------------------------------------------------------------------------
@@ -184,9 +538,9 @@ pub async fn fetch_release_asset(tag: &str, asset: &str, timeout: Duration) -> R
 pub struct Receipt {
     pub install_prefix: String,
     pub version: String,
-    /// Read only where the shell installer is re-run; the Windows swap never touches PATH.
+    /// Kept for receipt schema compatibility; self-hosted updates never touch PATH.
     #[serde(default)]
-    #[cfg_attr(windows, allow(dead_code))]
+    #[allow(dead_code)]
     pub modify_path: bool,
 }
 
@@ -527,12 +881,21 @@ pub fn current_channel() -> Result<&'static InstallChannel> {
 /// the silent apply but leaves the check and the outdated warning in place, so
 /// a user who wants to choose their moment still learns there is a release.
 pub fn auto_update_eligible() -> bool {
-    OFFICIAL_UPDATE_CHANNEL_ENABLED
-        && !opted_out()
-        && crate::config::auto_update_enabled()
-        && current_channel()
-            .map(|channel| channel.self_updates())
-            .unwrap_or(false)
+    if !update_checks_enabled() || !crate::config::auto_update_enabled() {
+        return false;
+    }
+    let channel = current_channel().ok();
+    let cache = read_cache();
+    match channel {
+        Some(InstallChannel::AppBundle(_)) => {
+            macos_app::expected_team_id().is_some()
+                && cache.as_ref().is_some_and(|c| c.update_mode == "in-place")
+        }
+        Some(InstallChannel::AppImage(_)) => {
+            cache.as_ref().is_some_and(|c| c.update_mode == "in-place")
+        }
+        _ => false,
+    }
 }
 
 /// The one-liner that reinstalls orx through the release installer.
@@ -682,6 +1045,37 @@ struct CheckCache {
     deferred_version: String,
     #[serde(default)]
     deferred_tag: String,
+    // Self-hosted Platform Release Feed metadata.
+    #[serde(default)]
+    release_channel: String,
+    #[serde(default)]
+    update_mode: String,
+    #[serde(default)]
+    min_supported_version: String,
+    #[serde(default)]
+    release_notes_summary: String,
+    #[serde(default)]
+    release_notes_highlights: Vec<String>,
+    #[serde(default)]
+    changelog_url: String,
+    #[serde(default)]
+    download_url: String,
+    #[serde(default)]
+    asset_filename: String,
+    #[serde(default)]
+    asset_size: u64,
+    #[serde(default)]
+    asset_sha256: String,
+    #[serde(default)]
+    downloaded_path: String,
+    #[serde(default)]
+    downloaded_version: String,
+    #[serde(default)]
+    downloaded_sha256: String,
+    #[serde(default)]
+    signature_verified: bool,
+    #[serde(default)]
+    last_error: String,
 }
 
 fn cache_path() -> PathBuf {
@@ -715,6 +1109,71 @@ fn read_cache() -> Option<CheckCache> {
         .or_else(|_| std::fs::read_to_string(legacy_cache_path()))
         .ok()?;
     serde_json::from_str(&raw).ok()
+}
+
+pub fn record_platform_manifest(
+    verified: &VerifiedPlatformManifest,
+    artifact: Option<&PlatformArtifact>,
+) {
+    let channel = current_channel().ok();
+    let mode = determine_update_mode(channel, artifact);
+    let resolved_url = artifact
+        .and_then(|a| resolve_artifact_url(&verified.feed_base_url, &a.url).ok())
+        .unwrap_or_default();
+    let changelog_url = verified
+        .manifest
+        .release_notes
+        .as_ref()
+        .and_then(|n| n.changelog_url.as_deref())
+        .and_then(|u| resolve_artifact_url(&verified.feed_base_url, u).ok())
+        .unwrap_or_default();
+
+    mutate_cache(|cache| {
+        cache.checked_at = now_unix();
+        cache.latest = verified.manifest.version.clone();
+        cache.latest_tag = verified.manifest.tag.clone();
+        cache.release_channel = verified.manifest.channel.clone();
+        cache.update_mode = mode.to_string();
+        cache.min_supported_version = verified
+            .manifest
+            .min_supported_version
+            .clone()
+            .unwrap_or_default();
+        if let Some(notes) = &verified.manifest.release_notes {
+            cache.release_notes_summary = notes.summary.clone();
+            cache.release_notes_highlights = notes.highlights.clone();
+        } else {
+            cache.release_notes_summary.clear();
+            cache.release_notes_highlights.clear();
+        }
+        cache.changelog_url = changelog_url;
+        cache.download_url = resolved_url;
+        if let Some(a) = artifact {
+            cache.asset_filename = a.filename.clone();
+            cache.asset_size = a.size;
+            cache.asset_sha256 = a.sha256.clone();
+        } else {
+            cache.asset_filename.clear();
+            cache.asset_size = 0;
+            cache.asset_sha256.clear();
+        }
+        cache.signature_verified = verified.signature_verified;
+        cache.last_error.clear();
+        if !cache.downloaded_version.is_empty()
+            && cache.downloaded_version != verified.manifest.version
+        {
+            cache.downloaded_path.clear();
+            cache.downloaded_version.clear();
+            cache.downloaded_sha256.clear();
+        }
+    });
+}
+
+fn record_check_error(message: &str) {
+    mutate_cache(|cache| {
+        cache.checked_at = now_unix();
+        cache.last_error = message.to_string();
+    });
 }
 
 /// Record the latest known release.
@@ -948,6 +1407,24 @@ pub struct UpdateStatus {
     /// Identifies this server process, so a client can tell a relaunched server
     /// from the one it was talking to even when both report the same version.
     pub instance: &'static str,
+    // --- Self-hosted Platform Release Feed fields ---
+    pub release_channel: Option<String>,
+    pub update_mode: &'static str,
+    pub min_supported_version: Option<String>,
+    pub force_update: bool,
+    pub release_notes_summary: Option<String>,
+    pub release_notes_highlights: Vec<String>,
+    pub changelog_url: Option<String>,
+    pub download_url: Option<String>,
+    pub download_page_url: Option<String>,
+    pub asset_filename: Option<String>,
+    pub asset_size: Option<u64>,
+    pub asset_sha256: Option<String>,
+    pub downloaded_path: Option<String>,
+    pub downloaded_version: Option<String>,
+    pub signature_verified: bool,
+    pub checked_at: Option<u64>,
+    pub last_error: Option<String>,
 }
 
 /// Installed on disk or held back for this restart: either way a restart is what moves to it.
@@ -962,35 +1439,51 @@ fn restart_target<'a>(cache: &'a CheckCache, current: &Version) -> Option<(Versi
     .max_by(|a, b| a.0.cmp(&b.0))
 }
 
+fn non_empty_opt(value: &str) -> Option<String> {
+    (!value.trim().is_empty()).then(|| value.to_string())
+}
+
 pub fn status() -> UpdateStatus {
     let current = current_version();
-    if !OFFICIAL_UPDATE_CHANNEL_ENABLED {
-        return UpdateStatus {
-            current: current.to_string(),
-            latest: None,
-            latest_tag: None,
-            channel: "product",
-            self_updates: false,
-            auto_update: false,
-            env_disabled: false,
-            update_available: false,
-            installed_version: None,
-            installed_tag: None,
-            restart_required: false,
-            can_restart: false,
-            instance: instance_id(),
-        };
-    }
     let cache = read_cache();
     let channel = current_channel().ok();
     let latest = cache.as_ref().and_then(|c| Version::parse(&c.latest).ok());
     let restart_target = cache.as_ref().and_then(|c| restart_target(c, &current));
+    let min_supported = cache
+        .as_ref()
+        .and_then(|c| Version::parse(&c.min_supported_version).ok());
+    let force_update = min_supported
+        .as_ref()
+        .is_some_and(|min| is_outdated(&current, min));
+    let update_mode = match cache.as_ref().map(|c| c.update_mode.as_str()) {
+        Some("in-place") => "in-place",
+        Some("installer-guided") => "installer-guided",
+        Some("manual") => "manual",
+        _ => "installer-guided",
+    };
+    let download_page_url = {
+        let url = desktop_app_download_url();
+        (!url.is_empty()).then_some(url)
+    };
+    let downloaded_path = cache
+        .as_ref()
+        .map(|c| c.downloaded_path.as_str())
+        .filter(|p| !p.is_empty() && Path::new(p).is_file())
+        .map(str::to_string);
+    let downloaded_version = downloaded_path.as_ref().and_then(|_| {
+        cache
+            .as_ref()
+            .and_then(|c| non_empty_opt(&c.downloaded_version))
+    });
+    let checks_on = update_checks_enabled();
+    let self_updates =
+        update_mode == "in-place" && channel.map(InstallChannel::self_updates).unwrap_or(false);
     UpdateStatus {
         update_available: latest
             .as_ref()
             .is_some_and(|latest| is_outdated(&current, latest)),
-        restart_required: restart_target.is_some(),
-        can_restart: true,
+        restart_required: self_updates && restart_target.is_some(),
+        can_restart: self_updates,
         instance: instance_id(),
         installed_tag: restart_target
             .as_ref()
@@ -1001,11 +1494,41 @@ pub fn status() -> UpdateStatus {
             .and(cache.as_ref())
             .and_then(|c| (!c.latest_tag.is_empty()).then(|| c.latest_tag.clone())),
         latest: latest.map(|v| v.to_string()),
-        channel: channel.map(InstallChannel::as_str).unwrap_or("unknown"),
-        self_updates: channel.map(InstallChannel::self_updates).unwrap_or(false),
-        auto_update: !opted_out() && crate::config::auto_update_enabled(),
-        env_disabled: opted_out(),
+        channel: channel.map(InstallChannel::as_str).unwrap_or("product"),
+        self_updates,
+        auto_update: checks_on && self_updates && crate::config::auto_update_enabled(),
+        env_disabled: !checks_on,
         current: current.to_string(),
+        release_channel: cache
+            .as_ref()
+            .and_then(|c| non_empty_opt(&c.release_channel)),
+        update_mode,
+        min_supported_version: min_supported.map(|v| v.to_string()),
+        force_update,
+        release_notes_summary: cache
+            .as_ref()
+            .and_then(|c| non_empty_opt(&c.release_notes_summary)),
+        release_notes_highlights: cache
+            .as_ref()
+            .map(|c| c.release_notes_highlights.clone())
+            .unwrap_or_default(),
+        changelog_url: cache.as_ref().and_then(|c| non_empty_opt(&c.changelog_url)),
+        download_url: cache.as_ref().and_then(|c| non_empty_opt(&c.download_url)),
+        download_page_url,
+        asset_filename: cache
+            .as_ref()
+            .and_then(|c| non_empty_opt(&c.asset_filename)),
+        asset_size: cache
+            .as_ref()
+            .and_then(|c| (c.asset_size > 0).then_some(c.asset_size)),
+        asset_sha256: cache.as_ref().and_then(|c| non_empty_opt(&c.asset_sha256)),
+        downloaded_path,
+        downloaded_version,
+        signature_verified: cache.as_ref().is_some_and(|c| c.signature_verified),
+        checked_at: cache
+            .as_ref()
+            .and_then(|c| (c.checked_at > 0).then_some(c.checked_at)),
+        last_error: cache.as_ref().and_then(|c| non_empty_opt(&c.last_error)),
     }
 }
 
@@ -1266,76 +1789,164 @@ fn relaunch_app_bundle(root: &Path, port: u16) -> std::io::Error {
 /// install would advertise — and endlessly re-attempt — a build that does not
 /// exist for it. `Ok(None)` means "nothing newer published for this channel".
 pub async fn fetch_latest_for_channel(timeout: Duration) -> Result<Option<LatestRelease>> {
-    if !OFFICIAL_UPDATE_CHANNEL_ENABLED {
+    if !update_checks_enabled() {
         return Ok(None);
     }
-    match current_channel() {
-        Ok(InstallChannel::AppBundle(_)) => macos_app::fetch_manifest(timeout)
-            .await?
-            .map(|m| {
-                Ok(LatestRelease {
-                    version: Version::parse(&m.version)?,
-                    tag: m.tag,
-                })
-            })
-            .transpose(),
-        #[cfg(target_os = "linux")]
-        Ok(InstallChannel::AppImage(_)) => linux_app::fetch_manifest(timeout)
-            .await?
-            .map(|m| {
-                Ok(LatestRelease {
-                    version: Version::parse(&m.version)?,
-                    tag: m.tag,
-                })
-            })
-            .transpose(),
-        _ => Ok(Some(fetch_latest(timeout).await?)),
+    let Some(verified) = fetch_platform_manifest(timeout).await? else {
+        return Ok(None);
+    };
+    let artifact = select_artifact_for_host(
+        &verified.manifest,
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+    );
+    record_platform_manifest(&verified, artifact);
+    Ok(Some(LatestRelease {
+        version: Version::parse(&verified.manifest.version)?,
+        tag: verified.manifest.tag,
+    }))
+}
+
+/// Immediately check the self-hosted Platform Release Feed and return the updated status.
+pub async fn check_now() -> Result<UpdateStatus> {
+    if !update_checks_enabled() {
+        return Ok(status());
+    }
+    match fetch_platform_manifest(Duration::from_secs(10)).await {
+        Ok(Some(verified)) => {
+            let artifact = select_artifact_for_host(
+                &verified.manifest,
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+            );
+            record_platform_manifest(&verified, artifact);
+            Ok(status())
+        }
+        Ok(None) => {
+            mutate_cache(|cache| {
+                cache.checked_at = now_unix();
+                cache.last_error.clear();
+            });
+            Ok(status())
+        }
+        Err(err) => {
+            record_check_error(&err.to_string());
+            Err(err)
+        }
     }
 }
 
-/// Fetches a desktop app's release manifest. `Ok(None)` for a 404 — the expected
-/// state between a release being published and its app build being attached.
-/// That is "nothing to update to yet", never an error the user should see.
-async fn fetch_app_manifest<T: serde::de::DeserializeOwned>(
-    asset: &str,
-    timeout: Duration,
-) -> Result<Option<T>> {
-    let url = format!("{REPO_URL}/releases/latest/download/{asset}");
-    let res = http()
-        .get(&url)
-        .header("user-agent", UA)
-        .timeout(timeout)
-        .send()
-        .await
-        .map_err(|e| anyhow!("Could not fetch {asset}: {e}"))?;
-    if res.status() == reqwest::StatusCode::NOT_FOUND {
-        return Ok(None);
+/// Download and SHA-256-verify the installer for the current host into the update cache.
+pub async fn download_guided_installer() -> Result<UpdateStatus> {
+    if !update_checks_enabled() {
+        return Err(anyhow!("当前环境已禁用更新检查。"));
     }
-    let status = res.status();
-    if !status.is_success() {
-        return Err(anyhow!(
-            "{asset} request failed ({} {})",
-            status.as_u16(),
-            status.canonical_reason().unwrap_or("")
-        ));
+    let Some(verified) = fetch_platform_manifest(Duration::from_secs(15)).await? else {
+        return Err(anyhow!("当前环境暂未发布可用的客户端安装包。"));
+    };
+    let artifact = select_artifact_for_host(
+        &verified.manifest,
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+    )
+    .cloned()
+    .ok_or_else(|| {
+        anyhow!(
+            "当前版本 {} 暂未提供 {} ({}) 安装包。",
+            verified.manifest.tag,
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        )
+    })?;
+    record_platform_manifest(&verified, Some(&artifact));
+    let url = resolve_artifact_url(&verified.feed_base_url, &artifact.url)?;
+    let dest = update_download_cache_dir()
+        .join(&verified.manifest.tag)
+        .join(&artifact.filename);
+    let saved =
+        download_verified_artifact(&url, &artifact.sha256, &dest, Duration::from_secs(600)).await?;
+    mutate_cache(|cache| {
+        cache.downloaded_path = saved.to_string_lossy().into_owned();
+        cache.downloaded_version = verified.manifest.version.clone();
+        cache.downloaded_sha256 = artifact.sha256.to_ascii_lowercase();
+        cache.last_error.clear();
+    });
+    Ok(status())
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenInstallerOutcome {
+    pub opened: bool,
+    pub exiting: bool,
+    pub path: String,
+}
+
+/// Re-verify SHA-256 of the downloaded installer and hand it off to the OS.
+/// On Windows, spawns a detached wait-for-parent helper and returns `exiting: true`
+/// so the caller shuts down cleanly and releases `AppMutex=Local\MobileSciApp`.
+pub fn verify_and_open_guided_installer() -> Result<OpenInstallerOutcome> {
+    let cache = read_cache().ok_or_else(|| anyhow!("尚未下载更新安装包。"))?;
+    if cache.downloaded_path.trim().is_empty() {
+        return Err(anyhow!("尚未下载更新安装包。"));
     }
-    Ok(Some(serde_json::from_str(&res.text().await?)?))
+    let path = PathBuf::from(&cache.downloaded_path);
+    if !path.is_file() {
+        return Err(anyhow!("已下载的安装包不存在，请重新下载。"));
+    }
+    if !cache.downloaded_sha256.is_empty() {
+        let actual = sha256_file_hex(&path)?;
+        if !actual.eq_ignore_ascii_case(&cache.downloaded_sha256) {
+            return Err(anyhow!("安装包校验失败，请重新下载。"));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("/usr/bin/open")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| anyhow!("无法打开 DMG 安装包：{e}"))?;
+        Ok(OpenInstallerOutcome {
+            opened: true,
+            exiting: false,
+            path: path.to_string_lossy().into_owned(),
+        })
+    }
+    #[cfg(windows)]
+    {
+        windows::launch_installer_after_exit(&path)?;
+        return Ok(OpenInstallerOutcome {
+            opened: true,
+            exiting: true,
+            path: path.to_string_lossy().into_owned(),
+        });
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755));
+        let target = path.parent().unwrap_or(&path);
+        std::process::Command::new("xdg-open")
+            .arg(target)
+            .spawn()
+            .map_err(|e| anyhow!("无法打开安装包所在目录：{e}"))?;
+        return Ok(OpenInstallerOutcome {
+            opened: true,
+            exiting: false,
+            path: path.to_string_lossy().into_owned(),
+        });
+    }
 }
 
 /// Apply an update right now, on request, ignoring the backoff — a person
-/// asking is a better signal than the timer. Waits for the updater so the caller
-/// can report the outcome, unlike the fire-and-forget background path.
+/// asking is a better signal than the timer.
 pub async fn apply_now() -> Result<()> {
-    if !OFFICIAL_UPDATE_CHANNEL_ENABLED {
-        return Err(anyhow!(
-            "This product build is updated through its own release package."
-        ));
+    if !update_checks_enabled() {
+        return Err(anyhow!("当前环境已禁用更新检查，无法下载更新。"));
     }
-    if opted_out() {
-        return Err(anyhow!(
-            "Updates are switched off for this install (ORX_NO_UPDATE_CHECK / \
-             OPENRESEARCH_CLI_DISABLE_UPDATE)."
-        ));
+    if status().update_mode != "in-place" {
+        download_guided_installer().await?;
+        return Ok(());
     }
     let out = tokio::time::timeout(APPLY_NOW_TIMEOUT, updater_command()?.output())
         .await
@@ -1378,11 +1989,16 @@ const APPLY_NOW_TIMEOUT: Duration = Duration::from_secs(300);
 /// lock, records its own outcome, and — inside the bundle — routes to the app
 /// updater. Nothing here needs to know which.
 pub async fn periodic_update_pass() {
-    if opted_out() {
+    if !update_checks_enabled() {
         return;
     }
-    if let Ok(Some(latest)) = fetch_latest_for_channel(Duration::from_secs(10)).await {
-        write_check_cache(&latest.version.to_string(), &latest.tag);
+    if let Ok(Some(verified)) = fetch_platform_manifest(Duration::from_secs(10)).await {
+        let artifact = select_artifact_for_host(
+            &verified.manifest,
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+        );
+        record_platform_manifest(&verified, artifact);
     }
     if !auto_update_eligible() {
         return;
@@ -1670,12 +2286,10 @@ mod tests {
         target_lock_path, warning_for, BackendLock, CheckCache, InstallChannel, UpdateTarget,
         ATTEMPT_BACKOFF_MAX, ATTEMPT_BACKOFF_MIN,
     };
-    use super::{apply_now, auto_update_eligible, fetch_latest_for_channel, status};
     use semver::Version;
     use std::ffi::OsString;
     use std::path::Path;
     use std::path::PathBuf;
-    use std::time::Duration;
 
     #[test]
     fn render_sets_off_the_warning_in_its_own_block() {
@@ -1922,20 +2536,87 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn product_build_never_discovers_or_applies_official_releases() {
-        assert!(!auto_update_eligible());
-        assert!(fetch_latest_for_channel(Duration::from_millis(1))
-            .await
-            .unwrap()
-            .is_none());
-        let product = status();
-        assert_eq!(product.channel, "product");
-        assert!(!product.self_updates);
-        assert!(!product.auto_update);
-        assert!(!product.update_available);
-        assert!(!product.restart_required);
-        assert!(product.latest.is_none());
-        assert!(apply_now().await.is_err());
+    async fn ed25519_signature_verification_and_artifact_selection() {
+        use base64::Engine as _;
+        use ring::signature::{Ed25519KeyPair, KeyPair as _};
+
+        let rng = ring::rand::SystemRandom::new();
+        let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
+        let keypair = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
+        let pub_bytes = keypair.public_key().as_ref();
+        let raw = br#"{"schemaVersion":1,"version":"0.2.30-mobilesci.1"}"#;
+        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(keypair.sign(raw).as_ref());
+
+        // Unsigned mode when no public key is configured.
+        assert!(!super::verify_manifest_signature(raw, None, None).unwrap());
+        // Valid signature passes.
+        assert!(super::verify_manifest_signature(raw, Some(&sig_b64), Some(pub_bytes)).unwrap());
+        // Missing signature fails when key is configured.
+        assert!(super::verify_manifest_signature(raw, None, Some(pub_bytes)).is_err());
+        // Tampered payload fails.
+        assert!(
+            super::verify_manifest_signature(b"tampered", Some(&sig_b64), Some(pub_bytes)).is_err()
+        );
+
+        // URL resolution rejects unsafe schemes.
+        assert_eq!(
+            super::resolve_artifact_url(
+                "http://101.42.117.250:20281",
+                "/downloads/releases/v1/app.dmg"
+            )
+            .unwrap(),
+            "http://101.42.117.250:20281/downloads/releases/v1/app.dmg"
+        );
+        assert!(
+            super::resolve_artifact_url("http://127.0.0.1:5300", "file:///etc/passwd").is_err()
+        );
+
+        // Artifact selection falls back to universal on macOS.
+        let mut platforms = std::collections::HashMap::new();
+        platforms.insert(
+            "darwin-universal".into(),
+            super::PlatformArtifact {
+                os: "macos".into(),
+                arch: vec!["arm64".into(), "x64".into()],
+                label: "macOS".into(),
+                filename: "MobileSci.dmg".into(),
+                url: "/downloads/releases/v1/MobileSci.dmg".into(),
+                size: 100,
+                sha256: "a".repeat(64),
+                installer_type: "dmg".into(),
+                signed: false,
+                notarized: false,
+                auto_update_mode: "installer-guided".into(),
+            },
+        );
+        let manifest = super::ClientReleaseManifest {
+            schema_version: 1,
+            product: "MobileSci".into(),
+            channel: "staging".into(),
+            version: "0.2.30-mobilesci.1".into(),
+            tag: "v0.2.30-mobilesci.1".into(),
+            published_at: "2026-12-26T00:00:00Z".into(),
+            min_supported_version: None,
+            release_notes: None,
+            platforms,
+        };
+        assert_eq!(
+            super::select_artifact_for_host(&manifest, "macos", "aarch64")
+                .unwrap()
+                .filename,
+            "MobileSci.dmg"
+        );
+        assert!(super::select_artifact_for_host(&manifest, "windows", "x86_64").is_none());
+        let selected = super::select_artifact_for_host(&manifest, "macos", "aarch64");
+        assert_eq!(
+            super::determine_update_mode(
+                Some(&InstallChannel::AppBundle(PathBuf::from(
+                    "/Applications/MobileSci.app"
+                ))),
+                selected
+            ),
+            "installer-guided"
+        );
     }
 
     #[test]

@@ -426,7 +426,7 @@ function authentication(mode = "login") {
         <p class="auth-switch-row">${registering ? "已有账号？" : "还没有账号？"}<button type="button" class="auth-switch-link" id="auth-switch">${registering ? "立即登录" : "创建账号"}</button></p>
       </section>
     </section>
-    <footer class="auth-footer">中国移动 · MobileSci</footer>
+    <footer class="auth-footer">中国移动 · MobileSci · <a href="/download" class="auth-footer-link">下载桌面客户端</a></footer>
   </div>`;
 
   bindSceneMotion();

@@ -32,14 +32,15 @@ export const saveTinkerKey = (key: string) => post<TinkerSettings>("/api/setting
 /** How orx was installed. `installer`, `app-bundle`, `appimage` and `portable` update themselves. */
 export type InstallChannel = "product" | "installer" | "app-bundle" | "appimage" | "portable" | "cargo" | "homebrew" | "nix" | "unknown";
 
+export type UpdateMode = "in-place" | "installer-guided" | "manual";
+
 export interface UpdateStatus {
   current: string;
-  /** Latest release this install can actually move to — the macOS app and the
-   *  CLI read different manifests, and the app's can lag. */
+  /** Latest release this install can actually move to. */
   latest: string | null;
   latestTag: string | null;
   channel: InstallChannel;
-  /** Whether this install is one orx can replace at all. */
+  /** Whether this install is one orx can replace in place. */
   selfUpdates: boolean;
   autoUpdate: boolean;
   /** `autoUpdate` is off because of the environment, not the user's setting. */
@@ -54,6 +55,30 @@ export interface UpdateStatus {
   canRestart: boolean;
   /** Per-process id: changes when the server has relaunched. */
   instance: string;
+  /** Self-hosted Platform Release Feed fields. */
+  releaseChannel?: string | null;
+  updateMode?: UpdateMode;
+  minSupportedVersion?: string | null;
+  forceUpdate?: boolean;
+  releaseNotesSummary?: string | null;
+  releaseNotesHighlights?: string[];
+  changelogUrl?: string | null;
+  downloadUrl?: string | null;
+  downloadPageUrl?: string | null;
+  assetFilename?: string | null;
+  assetSize?: number | null;
+  assetSha256?: string | null;
+  downloadedPath?: string | null;
+  downloadedVersion?: string | null;
+  signatureVerified?: boolean;
+  checkedAt?: number | null;
+  lastError?: string | null;
+}
+
+export interface OpenInstallerResult {
+  opened: boolean;
+  exiting: boolean;
+  path: string;
 }
 
 export interface InstalledCli {
@@ -67,7 +92,11 @@ export interface InstalledCli {
 
 export const getUpdateStatus = (signal?: AbortSignal) => get<UpdateStatus>("/api/update", signal);
 
+export const checkForUpdates = () => post<UpdateStatus>("/api/update/check");
+
 export const applyUpdate = () => post<UpdateStatus>("/api/update/apply");
+
+export const openUpdateInstaller = () => post<OpenInstallerResult>("/api/update/open-installer");
 
 /** Relaunch the server into the copy the updater installed. The old server
  *  answers and then goes away; poll `getUpdateStatus` for the new one. */

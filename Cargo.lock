@@ -2220,6 +2220,7 @@ dependencies = [
  "portable-pty",
  "reqwest",
  "rfd",
+ "ring",
  "roxmltree",
  "rusqlite",
  "rust-embed",

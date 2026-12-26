@@ -348,10 +348,12 @@ pub async fn run(args: UpArgs) -> Result<()> {
             eprintln!("orx up: warning: {warning}");
         }
         if !args.desktop_app && !persistent_host && std::io::stderr().is_terminal() {
-            eprintln!(
-                "orx up: the MobileSci desktop app opens these same projects: {}",
-                crate::updates::desktop_app_download_url()
-            );
+            let download_url = crate::updates::desktop_app_download_url();
+            if !download_url.is_empty() {
+                eprintln!(
+                    "orx up: the MobileSci desktop app opens these same projects: {download_url}"
+                );
+            }
         }
         if !args.no_browser {
             browser::open_dashboard(&url, crate::telemetry::UpLaunchMode::of(&args));
@@ -1000,7 +1002,12 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
             get(settings::profile_settings).post(settings::set_profile_settings),
         )
         .route("/api/update", get(updates_telemetry::update_status))
+        .route("/api/update/check", post(updates_telemetry::check_update))
         .route("/api/update/apply", post(updates_telemetry::apply_update))
+        .route(
+            "/api/update/open-installer",
+            post(updates_telemetry::open_installer),
+        )
         .route(
             "/api/update/restart",
             post(updates_telemetry::restart_after_update),

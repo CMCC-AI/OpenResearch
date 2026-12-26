@@ -1,9 +1,11 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Info } from "lucide-react";
+import { CheckCircle2, Download, ExternalLink, Info, RefreshCw, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import {
   applyUpdate,
+  checkForUpdates,
   installCli,
+  openUpdateInstaller,
   setAutoUpdate as setAutoUpdateApi,
   setTelemetry,
   type InstallChannel,
@@ -12,6 +14,7 @@ import {
 } from "../../api";
 import { ltr } from "../../i18n";
 import { m } from "../../paraglide/messages.js";
+import { formatFileSize } from "../../product/clientReleases";
 import { setScopedQueryData } from "../../queries/client";
 import { getTelemetryQuery } from "../../queries/settings";
 import { releaseNotesUrl, useRestartApp, useUpdateStatus } from "../UpdateBanner";
@@ -34,20 +37,19 @@ const CHANNEL_LABELS: Record<InstallChannel, () => string> = {
   unknown: m.updates_channel_unknown,
 };
 
-/** What to do about updates when orx can't do them itself. */
-const MANUAL_UPDATE_HINT: Partial<Record<InstallChannel, () => string>> = {
-  cargo: m.updates_hint_cargo,
-  homebrew: m.updates_hint_homebrew,
-  nix: m.updates_hint_nix,
+const RELEASE_CHANNEL_LABELS: Record<string, string> = {
+  production: "生产通道",
+  staging: "预发通道",
+  development: "开发通道",
 };
 
 export function UpdatesTab({ showInstallCli = true }: { showInstallCli?: boolean } = {}) {
-  const setAutoUpdateApiMutation = useMutation({ mutationFn: (args: Parameters<typeof setAutoUpdateApi>) => setAutoUpdateApi(...args) });
+  const setAutoUpdateApiMutation = useMutation({
+    mutationFn: (args: Parameters<typeof setAutoUpdateApi>) => setAutoUpdateApi(...args),
+  });
 
   const { status, error: loadError, apply } = useUpdateStatus();
-  // Per-action only so the right button reads "Working…"; any write disables
-  // all of them, since they mutate overlapping state.
-  const [busy, setBusy] = useState<"auto" | "apply" | "cli" | null>(null);
+  const [busy, setBusy] = useState<"check" | "auto" | "apply" | "open" | "cli" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const restart = useRestartApp(status);
   const locked = busy !== null || restart.restarting;
@@ -69,9 +71,10 @@ export function UpdatesTab({ showInstallCli = true }: { showInstallCli?: boolean
     );
   }
 
-  // Every mutating call returns the authoritative status; adopting it is what
-  // keeps the switch honest when a write fails or another client changes it.
-  const run = async (which: "auto" | "apply" | "cli", action: () => Promise<unknown>) => {
+  const run = async (
+    which: "check" | "auto" | "apply" | "open" | "cli",
+    action: () => Promise<unknown>,
+  ) => {
     setBusy(which);
     setError(null);
     try {
@@ -83,6 +86,13 @@ export function UpdatesTab({ showInstallCli = true }: { showInstallCli?: boolean
     }
   };
 
+  const isDownloaded = Boolean(
+    status.downloadedPath && status.downloadedVersion === status.latest,
+  );
+  const channelText = status.releaseChannel
+    ? `${CHANNEL_LABELS[status.channel]()} · ${RELEASE_CHANNEL_LABELS[status.releaseChannel] ?? status.releaseChannel}`
+    : CHANNEL_LABELS[status.channel]();
+
   return (
     <>
       <h2>{m.settings_page_updates()}</h2>
@@ -91,10 +101,58 @@ export function UpdatesTab({ showInstallCli = true }: { showInstallCli?: boolean
           <div className="k">{m.settings_page_version()}</div>
           <div className="v">{status.current}</div>
           <div className="k">{m.settings_page_latest()}</div>
-          <div className="v">{status.latest ?? "—"}</div>
+          <div className="v flex flex-wrap items-center gap-2">
+            <span>{status.latest ?? "—"}</span>
+            {status.signatureVerified && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-accent-green-subtle px-2 py-0.5 text-xs font-medium text-accent-green">
+                <ShieldCheck size={11} />
+                Ed25519 已验签
+              </span>
+            )}
+          </div>
           <div className="k">{m.settings_page_install()}</div>
-          <div className="v">{CHANNEL_LABELS[status.channel]()}</div>
+          <div className="v">{channelText}</div>
         </div>
+
+        <div className={PROJECT_DEFAULT_ROW_CLASS_NAME}>
+          <div>
+            <div className="project-default-title text-base font-medium">
+              {status.updateAvailable
+                ? `发现新版本 v${status.latest}`
+                : status.lastError
+                  ? "上次检查失败"
+                  : "检查软件更新"}
+            </div>
+            <p>
+              {status.forceUpdate
+                ? `当前版本低于最低兼容版本 v${status.minSupportedVersion}，请尽快升级。`
+                : status.updateAvailable
+                  ? status.releaseNotesSummary || "已有可用更新，下载并校验后即可安装。"
+                  : status.checkedAt
+                    ? `上次检查时间：${new Date(status.checkedAt * 1000).toLocaleString()}`
+                    : "从当前部署环境同源获取最新版本与校验信息。"}
+            </p>
+          </div>
+          <Button
+            size="small"
+            type="button"
+            disabled={locked}
+            onClick={() => void run("check", () => checkForUpdates().then(apply))}
+          >
+            <RefreshCw size={13} className={busy === "check" ? "animate-spin" : ""} />
+            <span className="ms-1">{busy === "check" ? "检查中…" : "检查更新"}</span>
+          </Button>
+        </div>
+
+        {status.updateAvailable && status.releaseNotesHighlights && status.releaseNotesHighlights.length > 0 && (
+          <div className="border-t border-border-variant py-3 text-xs text-subtext">
+            <ul className="m-0 space-y-1 ps-4">
+              {status.releaseNotesHighlights.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         {status.restartRequired && (
           <div className={PROJECT_DEFAULT_ROW_CLASS_NAME}>
@@ -105,16 +163,14 @@ export function UpdatesTab({ showInstallCli = true }: { showInstallCli?: boolean
               <p>
                 {restart.error
                   ? m.update_banner_restart_failed({ error: restart.error })
-                  : m.settings_restart_version({ installed: ltr(status.installedVersion ?? "—"), current: ltr(status.current ?? status.installedVersion ?? "—") })}
+                  : m.settings_restart_version({
+                      installed: ltr(status.installedVersion ?? "—"),
+                      current: ltr(status.current ?? status.installedVersion ?? "—"),
+                    })}
               </p>
             </div>
             {status.canRestart && (
-              <Button
-                size="small"
-                type="button"
-                disabled={locked}
-                onClick={restart.restart}
-              >
+              <Button size="small" type="button" disabled={locked} onClick={restart.restart}>
                 {restart.restarting ? m.update_banner_restarting() : m.update_banner_restart()}
               </Button>
             )}
@@ -130,8 +186,7 @@ export function UpdatesTab({ showInstallCli = true }: { showInstallCli?: boolean
                 </div>
                 <p>
                   {m.settings_page_new_releases_are_downloaded_and_installed_in_the()}
-                  {status.envDisabled &&
-                    m.settings_updates_disabled_by_env()}
+                  {status.envDisabled && m.settings_updates_disabled_by_env()}
                 </p>
               </div>
               <Switch
@@ -140,50 +195,102 @@ export function UpdatesTab({ showInstallCli = true }: { showInstallCli?: boolean
                 aria-label={m.settings_page_install_updates_automatically()}
                 disabled={locked}
                 onClick={() =>
-                  void run("auto", () => setAutoUpdateApiMutation.mutateAsync([!status.autoUpdate]).then(apply))
+                  void run("auto", () =>
+                    setAutoUpdateApiMutation.mutateAsync([!status.autoUpdate]).then(apply),
+                  )
                 }
               />
             </div>
-            <div className={PROJECT_DEFAULT_ROW_CLASS_NAME}>
-              <div>
-                <div className="project-default-title text-base font-medium">
-                  {status.updateAvailable ? m.settings_update_to_version({ version: ltr(status.latest ?? "—") }) : m.settings_check_for_updates()}
+            {status.updateAvailable && (
+              <div className={PROJECT_DEFAULT_ROW_CLASS_NAME}>
+                <div>
+                  <div className="project-default-title text-base font-medium">
+                    {m.settings_update_to_version({ version: ltr(status.latest ?? "—") })}
+                  </div>
+                  <p>
+                    {m.settings_install_release_now()}{" "}
+                    <a
+                      href={releaseNotesUrl(status.latestTag, status)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline"
+                    >
+                      {m.settings_release_notes()}
+                    </a>
+                  </p>
                 </div>
-                <p>
-                  {status.updateAvailable
-                    ? m.settings_install_release_now()
-                    : m.settings_checks_automatically()}
-                  {status.updateAvailable && status.latestTag && (
-                    <> <a href={releaseNotesUrl(status.latestTag)} target="_blank" rel="noreferrer" className="underline">{m.settings_release_notes()}</a></>
-                  )}
-                </p>
+                <Button
+                  size="small"
+                  type="button"
+                  disabled={locked}
+                  onClick={() => void run("apply", () => applyUpdate().then(apply))}
+                >
+                  {busy === "apply" ? m.chat_working() : m.settings_update_now()}
+                </Button>
               </div>
-              <Button size="small"
-                type="button"
-
-                disabled={locked}
-                onClick={() => void run("apply", () => applyUpdate().then(apply))}
-              >
-                {busy === "apply"
-                  ? m.chat_working()
-                  : status.updateAvailable
-                    ? m.settings_update_now()
-                    : m.settings_check_now()}
-              </Button>
-            </div>
+            )}
           </>
         ) : (
           <div className={PROJECT_DEFAULT_ROW_CLASS_NAME}>
             <div>
-              <div className="project-default-title text-base font-medium">
-                {m.settings_page_orx_can_t_update_this_install()}
+              <div className="project-default-title flex items-center gap-1.5 text-base font-medium">
+                {isDownloaded && <CheckCircle2 size={15} className="text-accent-green" />}
+                <span>
+                  {isDownloaded
+                    ? `v${status.latest} 安装包已下载并通过校验`
+                    : status.updateAvailable
+                      ? `下载 v${status.latest} 安装包升级`
+                      : "安装包引导更新"}
+                </span>
               </div>
               <p>
-                {status.channel === "product"
-                  ? "此版本由产品发行包更新。新版通过项目官方渠道发布后再安装。"
-                  : MANUAL_UPDATE_HINT[status.channel]?.() ??
-                    m.settings_reinstall_for_updates()}
+                {isDownloaded
+                  ? `文件位置：${status.downloadedPath}。点击右侧按钮打开安装包完成覆盖升级。`
+                  : status.updateAvailable
+                    ? `将下载完整安装包${status.assetSize ? `（${formatFileSize(status.assetSize)}）` : ""}并校验 SHA-256，保障内置引擎与界面同步更新。`
+                    : "当前平台未配置商业代码签名证书，有新版本时将引导下载并校验完整安装包。"}
               </p>
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {status.downloadPageUrl && (
+                <a
+                  href={status.downloadPageUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-background px-3 text-xs font-medium text-text no-underline hover:bg-surface"
+                >
+                  <span>下载页</span>
+                  <ExternalLink size={12} />
+                </a>
+              )}
+              {status.updateAvailable && status.downloadUrl && (
+                isDownloaded ? (
+                  <Button
+                    size="small"
+                    variant="primary"
+                    type="button"
+                    disabled={locked}
+                    onClick={() => void run("open", () => openUpdateInstaller())}
+                  >
+                    {busy === "open" ? "正在打开…" : "打开安装包升级"}
+                  </Button>
+                ) : (
+                  <Button
+                    size="small"
+                    variant="primary"
+                    type="button"
+                    disabled={locked}
+                    onClick={() => void run("apply", () => applyUpdate().then(apply))}
+                  >
+                    <Download size={13} />
+                    <span className="ms-1">
+                      {busy === "apply"
+                        ? "下载中…"
+                        : `下载安装包${status.assetSize ? ` (${formatFileSize(status.assetSize)})` : ""}`}
+                    </span>
+                  </Button>
+                )
+              )}
             </div>
           </div>
         )}
@@ -191,7 +298,9 @@ export function UpdatesTab({ showInstallCli = true }: { showInstallCli?: boolean
         {showInstallCli && status.channel === "app-bundle" && (
           <InstallCliRow busy={busy} disabled={locked} run={run} />
         )}
-        {error && <div className="error">{error}</div>}
+        {(error || status.lastError) && (
+          <div className="error">{error ?? status.lastError}</div>
+        )}
       </div>
     </>
   );
@@ -204,7 +313,10 @@ export function TelemetryTab() {
   const settingsQuery = useQuery(settingsOptions);
   const settings = settingsQuery.data ?? null;
   const setSettings = (value: React.SetStateAction<TelemetrySettings | null>) => {
-    setScopedQueryData(settingsOptions.queryKey, (current) => (typeof value === "function" ? value(current ?? null) : value) ?? undefined);
+    setScopedQueryData(
+      settingsOptions.queryKey,
+      (current) => (typeof value === "function" ? value(current ?? null) : value) ?? undefined,
+    );
   };
   const [saving, setSaving] = useState(false);
   const [actionError, setError] = useState<string | null>(null);
@@ -214,7 +326,8 @@ export function TelemetryTab() {
     if (!settings || saving) return;
     setSaving(true);
     setError(null);
-    void setTelemetryMutation.mutateAsync(!settings.preferenceEnabled)
+    void setTelemetryMutation
+      .mutateAsync(!settings.preferenceEnabled)
       .then(setSettings)
       .catch((err) => setError(err instanceof Error ? err.message : String(err)))
       .finally(() => setSaving(false));
@@ -224,7 +337,13 @@ export function TelemetryTab() {
     <>
       <h2>{m.settings_page_usage_analytics()}</h2>
       {!settings ? (
-        error ? <div className="error">{error}</div> : <LoadingRow><Spinner /> {m.settings_page_loading()}</LoadingRow>
+        error ? (
+          <div className="error">{error}</div>
+        ) : (
+          <LoadingRow>
+            <Spinner /> {m.settings_page_loading()}
+          </LoadingRow>
+        )
       ) : (
         <div className={`${SETTINGS_CARD_CLASS_NAME} mt-3`}>
           <div className={PROJECT_DEFAULT_ROW_CLASS_NAME}>
@@ -264,27 +383,24 @@ export function InstallCliRow({
   disabled,
   run,
 }: {
-  busy: "auto" | "apply" | "cli" | null;
+  busy: "check" | "auto" | "apply" | "open" | "cli" | null;
   disabled: boolean;
   run: (which: "cli", action: () => Promise<unknown>) => Promise<void>;
 }) {
   const installCliMutation = useMutation({ mutationFn: installCli });
 
   const [result, setResult] = useState<InstalledCli | null>(null);
-  // Set once a plain install was refused for an existing orx on PATH; the retry
-  // is what makes the backend's "re-run with --force" reachable from here.
   const [needsForce, setNeedsForce] = useState(false);
 
   const install = (force: boolean) =>
     void run("cli", () =>
-      installCliMutation.mutateAsync(force)
+      installCliMutation
+        .mutateAsync(force)
         .then((r) => {
           setResult(r);
           setNeedsForce(false);
         })
         .catch((e) => {
-          // Only the PATH-collision refusal is retryable with force; an
-          // unrelated failure must not relabel the button "Replace anyway".
           setNeedsForce(!force && String(e?.message ?? e).includes("--force"));
           throw e;
         }),
@@ -304,18 +420,17 @@ export function InstallCliRow({
             {!result.onPath && m.settings_add_to_path({ directory: ltr(result.dir) })}
           </p>
         ) : (
-          <p>
-            {m.settings_install_cli_description({ command: ltr("msci") })}
-          </p>
+          <p>{m.settings_install_cli_description({ command: ltr("msci") })}</p>
         )}
       </div>
-      <Button size="small"
-        type="button"
-
-        disabled={disabled}
-        onClick={() => install(needsForce)}
-      >
-        {busy === "cli" ? m.chat_working() : needsForce ? m.settings_replace_anyway() : result ? m.settings_relink() : m.settings_install()}
+      <Button size="small" type="button" disabled={disabled} onClick={() => install(needsForce)}>
+        {busy === "cli"
+          ? m.chat_working()
+          : needsForce
+            ? m.settings_replace_anyway()
+            : result
+              ? m.settings_relink()
+              : m.settings_install()}
       </Button>
     </div>
   );

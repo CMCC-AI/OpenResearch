@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { FolderOpen, Info, Monitor, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import {
@@ -167,10 +168,20 @@ export function DesktopTab({ rowHighlight }: { rowHighlight?: string | null }) {
       </div>
 
       {!inDesktop && (
-        <div className="rounded-xl border border-accent-blue-border bg-accent-blue-subtle px-4 py-3 text-sm text-text">
-          {canQuery
-            ? "当前正在浏览器中访问本地工作台。以下配置将写入 desktop-prefs.json，在安装并打开桌面客户端后自动生效。"
-            : "当前处于云端或远程工作区，桌面窗口化设置仅在 Windows / macOS 本地桌面客户端中生效。"}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent-blue-border bg-accent-blue-subtle px-4 py-3 text-sm text-text">
+          <span>
+            {canQuery
+              ? "当前正在浏览器中访问本地工作台。以下配置将写入 desktop-prefs.json，在安装并打开桌面客户端后自动生效。"
+              : "当前处于云端或远程工作区，桌面窗口化设置仅在 Windows / macOS 本地桌面客户端中生效。"}
+          </span>
+          {!canQuery && (
+            <Link
+              to="/download"
+              className="inline-flex h-8 shrink-0 items-center rounded-lg bg-primary px-3 text-xs font-medium text-background no-underline transition-colors hover:bg-primary-hover"
+            >
+              前往下载桌面客户端
+            </Link>
+          )}
         </div>
       )}
 

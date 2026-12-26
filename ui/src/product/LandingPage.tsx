@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Dispatch, SetStateAction, RefObject, KeyboardEvent, ReactNode } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { Search, Lightbulb, FlaskConical, Code2, ChartNoAxesCombined, ArrowRight, ArrowUpRight, ArrowDown, Play, Pause, X, Check, Copy, Users as UsersThree, GitBranch, ShieldCheck, RefreshCw as ArrowsClockwise, Layers as Stack, CircleCheck as CheckCircle } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { stages, mechanisms, trinity, prompts } from "./landingContent";
@@ -528,6 +528,7 @@ export function LandingPage() {
           <a href="#insights">科研洞察</a>
           <a href="#trinity">三位一体</a>
           <a href="#benchmark">能力验证</a>
+          <Link to="/download">下载客户端</Link>
         </nav>
         <button className="nav-cta" type="button" disabled={loading} onClick={startResearch}>
           开始探索 <ArrowUpRight size={14} />
@@ -558,9 +559,14 @@ export function LandingPage() {
               <br className="mobile-break" />
               让科研智能体与你共同推进每一次研究
             </p>
-            <button className="button button-white hero-cta" disabled={loading} onClick={startResearch}>
-              开始一项研究 <ArrowRight size={18} />
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <button className="button button-white hero-cta" disabled={loading} onClick={startResearch}>
+                开始一项研究 <ArrowRight size={18} />
+              </button>
+              <Link to="/download" className="button button-white hero-cta no-underline">
+                下载桌面端
+              </Link>
+            </div>
             <a className="hero-explore" href="#workflow">
               探索 AI 原生科研应用平台 <ArrowDown size={13} />
             </a>

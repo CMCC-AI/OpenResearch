@@ -16,6 +16,7 @@ import {
 import { opencodeSettings } from "./opencode-settings.mjs";
 import { accountRoutes } from "./accounts.mjs";
 import { localClientRoutes } from "./local-client.mjs";
+import { clientReleaseRoutes } from "./client-releases.mjs";
 import { resetMailer } from "./mail.mjs";
 import { featuredCaseRoutes } from "./featured-cases.mjs";
 import { storageAccess, storageSettings } from "./storage.mjs";
@@ -420,6 +421,7 @@ export async function createPlatform(
     staticFile,
     publicDir,
   });
+  const clientReleases = clientReleaseRoutes({ config });
   const modelSettings = config.tokenQuota.enabled
     ? quotaModelSettings(config.tokenQuota.modelsFile)
     : opencodeSettings(config.opencodeConfigFile, config.opencodeAdminUrl);
@@ -1082,6 +1084,7 @@ export async function createPlatform(
       )
         return;
       if (await handleLocalClientAdmin(req, res, path)) return;
+      if (await clientReleases.handlePublic(req, res, path)) return;
       if (!path.startsWith("/api/platform/")) {
         check(req.method === "GET" || req.method === "HEAD", 405);
         if (config.sharedOriginSpaces) {

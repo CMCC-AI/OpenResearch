@@ -152,12 +152,56 @@ pub(super) async fn set_auto_update(Json(req): Json<SetAutoUpdateReq>) -> ApiRes
     .map_err(|e| ApiError::from(anyhow!("auto-update task failed: {e}")))?
 }
 
+/// Check the self-hosted Platform Release Feed immediately.
+pub(super) async fn check_update() -> ApiResult {
+    let status = updates::check_now().await?;
+    Ok(Json(json!(status)))
+}
+
 /// Apply an update now, for the user who doesn't want to wait for the next
-/// periodic pass. Runs the same detached updater, so it can't race one already
-/// in flight — the updater's file lock settles that.
+/// periodic pass. In `installer-guided` mode this downloads and verifies the
+/// installer; in `in-place` mode it runs the detached updater.
 pub(super) async fn apply_update() -> ApiResult {
+    if updates::status().update_mode != "in-place" {
+        let status = updates::download_guided_installer().await?;
+        return Ok(Json(json!(status)));
+    }
     updates::apply_now().await?;
     Ok(Json(json!(updates::status())))
+}
+
+/// Re-verify and open the downloaded installer. On Windows, waits for idle and
+/// exits cleanly so Inno Setup can replace all bundled files.
+pub(super) async fn open_installer(State(state): State<AppState>) -> ApiResult {
+    #[cfg(windows)]
+    {
+        let mut began = false;
+        for _ in 0..10 {
+            began = begin_restart(&state, 1).await;
+            if began {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        if !began {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                "MobileSci 当前有运行中的任务、排队消息或终端会话，请完成后再启动升级安装。".into(),
+            ));
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = &state;
+    let outcome = tokio::task::spawn_blocking(updates::verify_and_open_guided_installer)
+        .await
+        .map_err(|e| ApiError::from(anyhow!("open-installer task failed: {e}")))??;
+    if outcome.exiting {
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            std::process::exit(0);
+        });
+    }
+    Ok(Json(json!(outcome)))
 }
 
 /// Relaunch into the copy the updater already installed. Answers first, then
