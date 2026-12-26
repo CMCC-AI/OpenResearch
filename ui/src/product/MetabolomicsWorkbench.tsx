@@ -504,15 +504,12 @@ export function MetabolomicsWorkbench() {
     [researchProjects],
   );
 
-  const selectedProjectOwned = Boolean(
-    selectedProjectId && researchProjects.some((p) => p.id === selectedProjectId),
-  );
   const selectedProjectIsMetabolomics = Boolean(
     selectedProjectId && metabolomicsProjects.some((p) => p.id === selectedProjectId),
   );
   const canQueryWorkspace = Boolean(
     selectedProjectId &&
-      (selectedProjectOwned ||
+      (selectedProjectIsMetabolomics ||
         (Boolean(explicitUrlProjectId) && selectedProjectId === explicitUrlProjectId) ||
         projectsQuery.isError),
   );
