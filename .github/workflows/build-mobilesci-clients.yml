@@ -1,12 +1,13 @@
 name: Build MobileSci Desktop Clients
 
 on:
-  push:
-    branches:
-      - "build/clients-*"
-    tags:
-      - "client-build-*"
   workflow_dispatch:
+    inputs:
+      skip_macos_arm64:
+        description: "Skip macOS ARM64 job (e.g. when built locally)"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -156,7 +157,7 @@ jobs:
           if-no-files-found: error
 
   macos-arm64:
-    if: ${{ github.event_name == 'workflow_dispatch' || !contains(github.ref_name, 'nomacarm') }}
+    if: ${{ inputs.skip_macos_arm64 != true }}
     runs-on: macos-latest
     timeout-minutes: 45
     env:
