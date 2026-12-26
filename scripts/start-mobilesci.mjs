@@ -9,11 +9,11 @@ import { fileURLToPath } from 'node:url'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const appOrigin = 'http://localhost:4791'
 const platformOrigin = 'http://localhost:5300'
-const literatureOrigin = 'http://localhost:3000'
+const literatureOrigin = 'http://127.0.0.1:3005'
 const runtimeDir = path.join(root, '.mobilesci-run')
 
 export function optionsFrom(args) {
-  const result = { literatureDir: path.resolve(root, '../DeepLiterature'), rebuild: false }
+  const result = { literatureDir: path.resolve(root, 'packages/deepxiv'), rebuild: false }
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--rebuild') result.rebuild = true
     else if (args[i] === '--deeplit-dir' && args[i + 1]) result.literatureDir = path.resolve(args[++i])
@@ -108,10 +108,10 @@ function lockStartup() {
 
 async function ensureCompanions(options) {
   const [platformReady, literatureReady] = await Promise.all([
-    ready(`${platformOrigin}/healthz`), ready(`${literatureOrigin}/api/papers?limit=1`),
+    ready(`${platformOrigin}/healthz`), ready(`${literatureOrigin}/healthz`),
   ])
   if (platformReady) await assertAccountApi()
-  if (platformReady && literatureReady) { console.log('账号服务和 DeepXiv 已运行，复用现有服务。'); return }
+  if (platformReady && literatureReady) { console.log('账号服务和 DeepXiv API 已运行，复用现有服务。'); return }
   const docker = spawnSync('docker', ['info', '--format', '{{.ServerVersion}}'], { stdio: 'ignore' })
   if (docker.status !== 0) throw new Error('请先启动 Docker Desktop，再双击 start-mobilesci.command。')
   if (!platformReady) {
@@ -124,9 +124,10 @@ async function ensureCompanions(options) {
     await assertAccountApi()
   }
   if (!literatureReady) {
-    if (!existsSync(path.join(options.literatureDir, '.env.local'))) throw new Error('DeepXiv 尚未配置 .env.local；请完成既有服务配置后再启动。')
-    run('docker', ['compose', '--env-file', '.env.local', 'up', '-d', 'db', 'migrate', 'web'], options.literatureDir)
-    await waitFor(`${literatureOrigin}/api/papers?limit=1`, 'DeepXiv')
+    const envFile = existsSync(path.join(options.literatureDir, '.env')) ? '.env' : '.env.local'
+    if (!existsSync(path.join(options.literatureDir, envFile))) throw new Error('DeepXiv 尚未配置 .env；请完成既有服务配置后再启动。')
+    run('docker', ['compose', '--env-file', envFile, 'up', '-d', 'db', 'migrate', 'api'], options.literatureDir)
+    await waitFor(`${literatureOrigin}/healthz`, 'DeepXiv API')
   }
 }
 

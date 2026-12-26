@@ -391,14 +391,14 @@ export function publicModelConfig(
     provider: Object.fromEntries(groups),
   };
 }
-function allowsEofWithoutDone(model) {
+export function allowsEofWithoutDone(model) {
   // Temporary model-specific compatibility for Jiutian jt236b (vLLM):
   // its SSE stream ends after the usage chunk without emitting "data: [DONE]".
   // Remove this helper and its call site together when jt236b is retired.
   return model?.id === "jt236b" || model?.model === "jt236b";
 }
 
-function connectionNotEstablished(error) {
+export function connectionNotEstablished(error) {
   const safe = new Set([
     "ENOTFOUND",
     "EAI_AGAIN",

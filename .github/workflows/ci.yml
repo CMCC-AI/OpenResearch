@@ -118,6 +118,36 @@ jobs:
       - run: npm test
       - run: npm run test:integration
       - run: npm audit --omit=dev --audit-level=high
+  deepxiv:
+    name: deepxiv literature api
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: deepxiv_test
+          POSTGRES_PASSWORD: test-only-ci-password
+          POSTGRES_DB: deepxiv_test
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U deepxiv_test" --health-interval 5s --health-timeout 3s --health-retries 15
+    defaults:
+      run:
+        working-directory: packages/deepxiv
+    env:
+      DATABASE_URL: postgres://deepxiv_test:test-only-ci-password@127.0.0.1:5432/deepxiv_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: packages/deepxiv/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test
+      - run: npm run test:integration
+      - run: npm audit --omit=dev --audit-level=high
   deploy-and-scripts:
     name: scripts and deploy checks
     runs-on: ubuntu-latest

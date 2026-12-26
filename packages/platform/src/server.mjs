@@ -19,6 +19,7 @@ import { localClientRoutes } from "./local-client.mjs";
 import { clientReleaseRoutes } from "./client-releases.mjs";
 import { resetMailer } from "./mail.mjs";
 import { featuredCaseRoutes } from "./featured-cases.mjs";
+import { literatureRoutes } from "./literature.mjs";
 import { storageAccess, storageSettings } from "./storage.mjs";
 import { researchLimit } from "./research-limits.mjs";
 import { leaseRuntime, personalRuntimeTunnel } from "./runtime-pool.mjs";
@@ -409,6 +410,14 @@ export async function createPlatform(
     audit,
     limit,
   });
+  const literature = literatureRoutes({
+    config,
+    pool,
+    session,
+    quota,
+    limit,
+    json,
+  });
   const localClient = localClientRoutes({
     config,
     pool,
@@ -622,6 +631,7 @@ export async function createPlatform(
           ? null
           : hostWorkspace(config, req.headers.host);
       if (await featuredCases(req, res, path, requestedWorkspace)) return;
+      if (await literature(req, res, path, requestedWorkspace)) return;
       if (requestedWorkspace) {
         const workspace = requestedWorkspace;
         if (path === "/_platform/enter" && req.method === "GET")
@@ -704,6 +714,7 @@ export async function createPlatform(
               config.deepLiterature?.webUrl ||
               config.deepLiterature?.origin ||
               null,
+            nativeLiterature: Boolean(config.literatureApi),
             user: {
               id: s.user_id,
               name: s.name,
@@ -1035,6 +1046,7 @@ export async function createPlatform(
               config.deepLiterature?.webUrl ||
               config.deepLiterature?.origin ||
               null,
+            nativeLiterature: Boolean(config.literatureApi),
           });
         }
         if (path === "/api/platform/browser-logout" && req.method === "POST") {
@@ -1067,6 +1079,15 @@ export async function createPlatform(
       if (await localClient.handleDirect(req, res, path)) return;
       if (
         await featuredCases.localClient(
+          req,
+          res,
+          path,
+          localClient.authenticateBearer,
+        )
+      )
+        return;
+      if (
+        await literature.localClient(
           req,
           res,
           path,

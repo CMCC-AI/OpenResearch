@@ -1099,6 +1099,95 @@ pub async fn proxy_public_case_request(
     }
 }
 
+pub fn is_valid_literature_proxy_path(method: &reqwest::Method, path: &str) -> bool {
+    let trimmed = path.trim_start_matches('/');
+    if trimmed.is_empty()
+        || trimmed.contains("..")
+        || trimmed.contains('\\')
+        || trimmed.contains('?')
+        || trimmed.contains('#')
+        || trimmed.contains('\0')
+    {
+        return false;
+    }
+    let parts: Vec<&str> = trimmed.split('/').collect();
+    if parts.iter().any(|p| p.is_empty()) {
+        return false;
+    }
+    let valid_paper_id = |id: &str| {
+        (2..=80).contains(&id.len())
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    };
+    let valid_pdf_filename = |name: &str| {
+        name.ends_with(".pdf")
+            && name.len() <= 160
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    };
+    match (method.as_str(), parts.as_slice()) {
+        ("GET", ["status" | "papers" | "researchers"]) => true,
+        ("GET", ["papers", id]) => valid_paper_id(id),
+        ("GET" | "HEAD", ["papers", id, "pdf"]) => valid_paper_id(id),
+        ("GET" | "HEAD", ["assets", filename]) => valid_pdf_filename(filename),
+        ("GET" | "POST", ["papers", id, "danmaku"]) => valid_paper_id(id),
+        ("POST", ["papers", id, "ingest"]) => valid_paper_id(id),
+        ("GET" | "POST" | "DELETE", ["library"]) => true,
+        ("GET" | "POST" | "PATCH" | "DELETE", ["notes"]) => true,
+        ("GET" | "POST", ["comments"]) => true,
+        ("GET" | "PATCH", ["profile"]) => true,
+        ("POST", ["chat"]) => true,
+        _ => false,
+    }
+}
+
+pub async fn proxy_literature_request(
+    method: reqwest::Method,
+    literature_path: &str,
+    query: Option<&str>,
+    raw_body: Option<(Vec<u8>, Option<String>)>,
+    range: Option<&str>,
+) -> Result<reqwest::Response> {
+    if !is_valid_literature_proxy_path(&method, literature_path) {
+        return Err(anyhow!("不支持的文献代理路径"));
+    }
+    let Some(mut state) = read_state()? else {
+        return Err(anyhow!("尚未连接云端账号"));
+    };
+    let origin = normalize_account_origin(&state.account_url)?;
+    let client = build_streaming_client(&origin)?;
+    let trimmed = literature_path.trim_start_matches('/');
+    let path_suffix = match query.filter(|q| !q.is_empty()) {
+        Some(q) => format!("/api/platform/local-client/literature/{trimmed}?{q}"),
+        None => format!("/api/platform/local-client/literature/{trimmed}"),
+    };
+    match send_authed_response(
+        &client,
+        &origin,
+        &mut state,
+        AuthedRequest {
+            method,
+            path_suffix: &path_suffix,
+            body: None,
+            raw_body,
+            accept_encoding: None,
+            range,
+        },
+    )
+    .await?
+    {
+        AuthedResponse::Ok(resp) => Ok(resp),
+        AuthedResponse::RouteRejected { detail } => {
+            let reason = detail.unwrap_or_else(|| "HTTP 401".to_string());
+            Err(anyhow!(
+                "当前云端平台暂不支持桌面端原生文献精读接口（{reason}），请升级平台服务"
+            ))
+        }
+    }
+}
+
 pub fn is_valid_admin_proxy_path(method: &reqwest::Method, path: &str) -> bool {
     let trimmed = path.trim_start_matches('/');
     if trimmed.is_empty()
@@ -2498,5 +2587,78 @@ mod tests {
         server.abort();
         let _ = remove_local_credentials();
         let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn literature_proxy_path_validation_allows_expected_routes_and_rejects_traversal() {
+        assert!(is_valid_literature_proxy_path(
+            &reqwest::Method::GET,
+            "status"
+        ));
+        assert!(is_valid_literature_proxy_path(
+            &reqwest::Method::GET,
+            "papers"
+        ));
+        assert!(is_valid_literature_proxy_path(
+            &reqwest::Method::GET,
+            "papers/2501.00001"
+        ));
+        assert!(is_valid_literature_proxy_path(
+            &reqwest::Method::HEAD,
+            "papers/2501.00001/pdf"
+        ));
+        assert!(is_valid_literature_proxy_path(
+            &reqwest::Method::GET,
+            "assets/2501.00001-abc.pdf"
+        ));
+        assert!(is_valid_literature_proxy_path(
+            &reqwest::Method::POST,
+            "papers/2501.00001/danmaku"
+        ));
+        assert!(is_valid_literature_proxy_path(
+            &reqwest::Method::POST,
+            "papers/2501.00001/ingest"
+        ));
+        assert!(is_valid_literature_proxy_path(
+            &reqwest::Method::POST,
+            "chat"
+        ));
+        assert!(is_valid_literature_proxy_path(
+            &reqwest::Method::PATCH,
+            "notes"
+        ));
+        assert!(is_valid_literature_proxy_path(
+            &reqwest::Method::DELETE,
+            "library"
+        ));
+        assert!(is_valid_literature_proxy_path(
+            &reqwest::Method::PATCH,
+            "profile"
+        ));
+
+        assert!(!is_valid_literature_proxy_path(
+            &reqwest::Method::GET,
+            "../admin/users"
+        ));
+        assert!(!is_valid_literature_proxy_path(
+            &reqwest::Method::GET,
+            "assets/not-a-pdf.txt"
+        ));
+        assert!(!is_valid_literature_proxy_path(
+            &reqwest::Method::GET,
+            "chat"
+        ));
+        assert!(!is_valid_literature_proxy_path(
+            &reqwest::Method::DELETE,
+            "papers/2501.00001"
+        ));
+        assert!(!is_valid_literature_proxy_path(
+            &reqwest::Method::POST,
+            "status"
+        ));
+        assert!(!is_valid_literature_proxy_path(
+            &reqwest::Method::GET,
+            "papers/bad/path/pdf"
+        ));
     }
 }

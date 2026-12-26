@@ -1055,9 +1055,13 @@ fn stream_case_proxy_response(upstream: reqwest::Response, is_head: bool) -> Res
         "accept-ranges",
         "content-disposition",
         "content-security-policy",
+        "etag",
+        "last-modified",
         "x-content-type-options",
         "x-openresearch-presentation",
         "x-case-json-bytes",
+        "x-token-quota-request-id",
+        "x-accel-buffering",
     ] {
         if let Some(value) = upstream_headers.get(name) {
             builder = builder.header(name, value);
@@ -1208,6 +1212,59 @@ pub(super) async fn platform_gateway_case_file(
     .await
     {
         Ok(upstream) => stream_case_proxy_response(upstream, false),
+        Err(err) => case_proxy_error_response(err),
+    }
+}
+
+pub(super) async fn platform_gateway_literature_proxy(
+    method: axum::http::Method,
+    headers: HeaderMap,
+    Path(rest): Path<String>,
+    axum::extract::RawQuery(raw_query): axum::extract::RawQuery,
+    body_bytes: axum::body::Bytes,
+) -> Response {
+    let is_head = method == axum::http::Method::HEAD;
+    let is_read = method == axum::http::Method::GET || is_head;
+    if is_read {
+        if let Err(err) = require_loopback_get_origin(&headers) {
+            return err.into_response();
+        }
+    } else if let Err(err) = require_loopback_origin(&headers) {
+        return err.into_response();
+    }
+    let Ok(req_method) = reqwest::Method::from_bytes(method.as_str().as_bytes()) else {
+        return StatusCode::METHOD_NOT_ALLOWED.into_response();
+    };
+    if !local::platform_gateway::is_valid_literature_proxy_path(&req_method, &rest) {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "不支持的文献代理路径" })),
+        )
+            .into_response();
+    }
+    let range = headers
+        .get(axum::http::header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| !is_head && local::platform_gateway::is_valid_range_header(v));
+    let content_type = headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let raw_body = if body_bytes.is_empty() {
+        None
+    } else {
+        Some((body_bytes.to_vec(), content_type))
+    };
+    match local::platform_gateway::proxy_literature_request(
+        req_method,
+        &rest,
+        raw_query.as_deref(),
+        raw_body,
+        range,
+    )
+    .await
+    {
+        Ok(upstream) => stream_case_proxy_response(upstream, is_head),
         Err(err) => case_proxy_error_response(err),
     }
 }

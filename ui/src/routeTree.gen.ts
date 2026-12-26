@@ -29,6 +29,9 @@ import { Route as AppsMetabolomicsRouteImport } from './routes/apps.metabolomics
 import { Route as CasesIndexRouteImport } from './routes/cases.index'
 import { Route as CasesCaseIdRouteImport } from './routes/cases.$caseId'
 import { Route as CasesManageRouteImport } from './routes/cases.manage'
+import { Route as LiteratureIndexRouteImport } from './routes/literature.index'
+import { Route as LiteraturePaperIdRouteImport } from './routes/literature.$paperId'
+import { Route as LiteratureLibraryRouteImport } from './routes/literature.library'
 import { Route as ProjectsIndexRouteImport } from './routes/projects.index'
 import { Route as ProjectsProjectIdRouteImport } from './routes/projects.$projectId'
 import { Route as SettingsTabRouteImport } from './routes/settings.$tab'
@@ -142,6 +145,21 @@ const CasesManageRoute = CasesManageRouteImport.update({
   path: '/manage',
   getParentRoute: () => CasesRoute,
 } as any)
+const LiteratureIndexRoute = LiteratureIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => LiteratureRoute,
+} as any)
+const LiteraturePaperIdRoute = LiteraturePaperIdRouteImport.update({
+  id: '/$paperId',
+  path: '/$paperId',
+  getParentRoute: () => LiteratureRoute,
+} as any)
+const LiteratureLibraryRoute = LiteratureLibraryRouteImport.update({
+  id: '/library',
+  path: '/library',
+  getParentRoute: () => LiteratureRoute,
+} as any)
 const ProjectsIndexRoute = ProjectsIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -216,7 +234,7 @@ export interface FileRoutesByFullPath {
   '/disciplines': typeof DisciplinesRoute
   '/discover': typeof DiscoverRoute
   '/download': typeof DownloadRoute
-  '/literature': typeof LiteratureRoute
+  '/literature': typeof LiteratureRouteWithChildren
   '/projects': typeof ProjectsRouteWithChildren
   '/remote-launch': typeof RemoteLaunchRoute
   '/workflows': typeof WorkflowsRoute
@@ -227,12 +245,15 @@ export interface FileRoutesByFullPath {
   '/apps/metabolomics': typeof AppsMetabolomicsRoute
   '/cases/$caseId': typeof CasesCaseIdRoute
   '/cases/manage': typeof CasesManageRoute
+  '/literature/$paperId': typeof LiteraturePaperIdRoute
+  '/literature/library': typeof LiteratureLibraryRoute
   '/projects/$projectId': typeof ProjectsProjectIdRouteWithChildren
   '/settings/$tab': typeof SettingsTabRoute
   '/settings/account': typeof SettingsAccountRoute
   '/settings/quota': typeof SettingsQuotaRoute
   '/admin/': typeof AdminIndexRoute
   '/cases/': typeof CasesIndexRoute
+  '/literature/': typeof LiteratureIndexRoute
   '/projects/': typeof ProjectsIndexRoute
   '/projects/$projectId/deliverables': typeof ProjectsProjectIdDeliverablesRoute
   '/projects/$projectId/skills': typeof ProjectsProjectIdSkillsRoute
@@ -248,7 +269,6 @@ export interface FileRoutesByTo {
   '/disciplines': typeof DisciplinesRoute
   '/discover': typeof DiscoverRoute
   '/download': typeof DownloadRoute
-  '/literature': typeof LiteratureRoute
   '/remote-launch': typeof RemoteLaunchRoute
   '/workflows': typeof WorkflowsRoute
   '/admin/cases': typeof AdminCasesRoute
@@ -258,11 +278,14 @@ export interface FileRoutesByTo {
   '/apps/metabolomics': typeof AppsMetabolomicsRoute
   '/cases/$caseId': typeof CasesCaseIdRoute
   '/cases/manage': typeof CasesManageRoute
+  '/literature/$paperId': typeof LiteraturePaperIdRoute
+  '/literature/library': typeof LiteratureLibraryRoute
   '/settings/$tab': typeof SettingsTabRoute
   '/settings/account': typeof SettingsAccountRoute
   '/settings/quota': typeof SettingsQuotaRoute
   '/admin': typeof AdminIndexRoute
   '/cases': typeof CasesIndexRoute
+  '/literature': typeof LiteratureIndexRoute
   '/projects': typeof ProjectsIndexRoute
   '/projects/$projectId/deliverables': typeof ProjectsProjectIdDeliverablesRoute
   '/projects/$projectId/skills': typeof ProjectsProjectIdSkillsRoute
@@ -281,7 +304,7 @@ export interface FileRoutesById {
   '/disciplines': typeof DisciplinesRoute
   '/discover': typeof DiscoverRoute
   '/download': typeof DownloadRoute
-  '/literature': typeof LiteratureRoute
+  '/literature': typeof LiteratureRouteWithChildren
   '/projects': typeof ProjectsRouteWithChildren
   '/remote-launch': typeof RemoteLaunchRoute
   '/workflows': typeof WorkflowsRoute
@@ -292,12 +315,15 @@ export interface FileRoutesById {
   '/apps/metabolomics': typeof AppsMetabolomicsRoute
   '/cases/$caseId': typeof CasesCaseIdRoute
   '/cases/manage': typeof CasesManageRoute
+  '/literature/$paperId': typeof LiteraturePaperIdRoute
+  '/literature/library': typeof LiteratureLibraryRoute
   '/projects/$projectId': typeof ProjectsProjectIdRouteWithChildren
   '/settings/$tab': typeof SettingsTabRoute
   '/settings/account': typeof SettingsAccountRoute
   '/settings/quota': typeof SettingsQuotaRoute
   '/admin/': typeof AdminIndexRoute
   '/cases/': typeof CasesIndexRoute
+  '/literature/': typeof LiteratureIndexRoute
   '/projects/': typeof ProjectsIndexRoute
   '/projects/$projectId/deliverables': typeof ProjectsProjectIdDeliverablesRoute
   '/projects/$projectId/skills': typeof ProjectsProjectIdSkillsRoute
@@ -328,12 +354,15 @@ export interface FileRouteTypes {
     | '/apps/metabolomics'
     | '/cases/$caseId'
     | '/cases/manage'
+    | '/literature/$paperId'
+    | '/literature/library'
     | '/projects/$projectId'
     | '/settings/$tab'
     | '/settings/account'
     | '/settings/quota'
     | '/admin/'
     | '/cases/'
+    | '/literature/'
     | '/projects/'
     | '/projects/$projectId/deliverables'
     | '/projects/$projectId/skills'
@@ -349,7 +378,6 @@ export interface FileRouteTypes {
     | '/disciplines'
     | '/discover'
     | '/download'
-    | '/literature'
     | '/remote-launch'
     | '/workflows'
     | '/admin/cases'
@@ -359,11 +387,14 @@ export interface FileRouteTypes {
     | '/apps/metabolomics'
     | '/cases/$caseId'
     | '/cases/manage'
+    | '/literature/$paperId'
+    | '/literature/library'
     | '/settings/$tab'
     | '/settings/account'
     | '/settings/quota'
     | '/admin'
     | '/cases'
+    | '/literature'
     | '/projects'
     | '/projects/$projectId/deliverables'
     | '/projects/$projectId/skills'
@@ -392,12 +423,15 @@ export interface FileRouteTypes {
     | '/apps/metabolomics'
     | '/cases/$caseId'
     | '/cases/manage'
+    | '/literature/$paperId'
+    | '/literature/library'
     | '/projects/$projectId'
     | '/settings/$tab'
     | '/settings/account'
     | '/settings/quota'
     | '/admin/'
     | '/cases/'
+    | '/literature/'
     | '/projects/'
     | '/projects/$projectId/deliverables'
     | '/projects/$projectId/skills'
@@ -416,7 +450,7 @@ export interface RootRouteChildren {
   DisciplinesRoute: typeof DisciplinesRoute
   DiscoverRoute: typeof DiscoverRoute
   DownloadRoute: typeof DownloadRoute
-  LiteratureRoute: typeof LiteratureRoute
+  LiteratureRoute: typeof LiteratureRouteWithChildren
   ProjectsRoute: typeof ProjectsRouteWithChildren
   RemoteLaunchRoute: typeof RemoteLaunchRoute
   WorkflowsRoute: typeof WorkflowsRoute
@@ -568,6 +602,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CasesManageRouteImport
       parentRoute: typeof CasesRoute
     }
+    '/literature/': {
+      id: '/literature/'
+      path: '/'
+      fullPath: '/literature/'
+      preLoaderRoute: typeof LiteratureIndexRouteImport
+      parentRoute: typeof LiteratureRoute
+    }
+    '/literature/$paperId': {
+      id: '/literature/$paperId'
+      path: '/$paperId'
+      fullPath: '/literature/$paperId'
+      preLoaderRoute: typeof LiteraturePaperIdRouteImport
+      parentRoute: typeof LiteratureRoute
+    }
+    '/literature/library': {
+      id: '/literature/library'
+      path: '/library'
+      fullPath: '/literature/library'
+      preLoaderRoute: typeof LiteratureLibraryRouteImport
+      parentRoute: typeof LiteratureRoute
+    }
     '/projects/': {
       id: '/projects/'
       path: '/'
@@ -687,6 +742,22 @@ const CasesRouteChildren: CasesRouteChildren = {
 
 const CasesRouteWithChildren = CasesRoute._addFileChildren(CasesRouteChildren)
 
+interface LiteratureRouteChildren {
+  LiteraturePaperIdRoute: typeof LiteraturePaperIdRoute
+  LiteratureLibraryRoute: typeof LiteratureLibraryRoute
+  LiteratureIndexRoute: typeof LiteratureIndexRoute
+}
+
+const LiteratureRouteChildren: LiteratureRouteChildren = {
+  LiteraturePaperIdRoute: LiteraturePaperIdRoute,
+  LiteratureLibraryRoute: LiteratureLibraryRoute,
+  LiteratureIndexRoute: LiteratureIndexRoute,
+}
+
+const LiteratureRouteWithChildren = LiteratureRoute._addFileChildren(
+  LiteratureRouteChildren,
+)
+
 interface ProjectsProjectIdRouteChildren {
   ProjectsProjectIdDeliverablesRoute: typeof ProjectsProjectIdDeliverablesRoute
   ProjectsProjectIdSkillsRoute: typeof ProjectsProjectIdSkillsRoute
@@ -732,7 +803,7 @@ const rootRouteChildren: RootRouteChildren = {
   DisciplinesRoute: DisciplinesRoute,
   DiscoverRoute: DiscoverRoute,
   DownloadRoute: DownloadRoute,
-  LiteratureRoute: LiteratureRoute,
+  LiteratureRoute: LiteratureRouteWithChildren,
   ProjectsRoute: ProjectsRouteWithChildren,
   RemoteLaunchRoute: RemoteLaunchRoute,
   WorkflowsRoute: WorkflowsRoute,

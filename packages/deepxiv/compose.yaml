@@ -1,0 +1,132 @@
+name: mobilesci-deepxiv
+
+x-app-environment: &app-environment
+  NODE_ENV: production
+  DATABASE_URL: postgresql://deeplit:${POSTGRES_PASSWORD:-deeplit-local-password}@db:5432/deeplit
+  DATABASE_POOL_SIZE: 5
+  PAPER_STORAGE_DIR: /data/papers
+  PIPELINE_TIME_ZONE: ${PIPELINE_TIME_ZONE:-Asia/Shanghai}
+  PIPELINE_SOURCE_TIME_ZONE: ${PIPELINE_SOURCE_TIME_ZONE:-UTC}
+
+x-app-service: &app-service
+  image: ${DEEPXIV_IMAGE:-mobilesci-deepxiv:local}
+  env_file:
+    - path: ${DEEPXIV_ENV_FILE:-.env}
+      required: false
+  environment:
+    <<: *app-environment
+  volumes:
+    - ${PAPER_STORAGE_HOST_DIR:-./papers}:/data/papers
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+  init: true
+  restart: unless-stopped
+  stop_grace_period: 5m
+
+services:
+  db:
+    image: ${POSTGRES_IMAGE:-docker.io/library/postgres:17-alpine}
+    environment:
+      POSTGRES_DB: deeplit
+      POSTGRES_USER: deeplit
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-deeplit-local-password}
+    ports:
+      - "${POSTGRES_PORT:-127.0.0.1:5433}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U deeplit -d deeplit"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
+  migrate:
+    image: ${POSTGRES_IMAGE:-docker.io/library/postgres:17-alpine}
+    environment:
+      PGHOST: db
+      PGPORT: 5432
+      PGDATABASE: deeplit
+      PGUSER: deeplit
+      PGPASSWORD: ${POSTGRES_PASSWORD:-deeplit-local-password}
+    volumes:
+      - ./db/migrations:/migrations:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        for file in /migrations/*.sql; do
+          echo "Applying $$file"
+          psql -v ON_ERROR_STOP=1 -f "$$file"
+        done
+    restart: "no"
+
+  api:
+    <<: *app-service
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-docker.io/library/node:22-bookworm-slim}
+    ports:
+      - "${DEEPXIV_PORT:-127.0.0.1:3005}:3005"
+    environment:
+      <<: *app-environment
+      HOSTNAME: 0.0.0.0
+      PORT: 3005
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3005/healthz').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  scheduler:
+    <<: *app-service
+    command: ["node", "dist/workers/daily-scheduler.mjs"]
+    environment:
+      <<: *app-environment
+      DAILY_PIPELINE_TIME: ${DAILY_PIPELINE_TIME:-08:00}
+      DAILY_PIPELINE_RUN_ON_STARTUP: ${DAILY_PIPELINE_RUN_ON_STARTUP:-true}
+      SCHEDULER_POLL_MS: ${SCHEDULER_POLL_MS:-30000}
+      PDF_RETENTION_ENABLED: ${PDF_RETENTION_ENABLED:-true}
+      PDF_RETENTION_DAYS: ${PDF_RETENTION_DAYS:-90}
+      PDF_RETENTION_BATCH_SIZE: ${PDF_RETENTION_BATCH_SIZE:-500}
+
+  pdf-worker:
+    <<: *app-service
+    command: ["node", "dist/workers/pdf-worker.mjs"]
+    environment:
+      <<: *app-environment
+      PDF_WORKER_BATCH_SIZE: ${PDF_WORKER_BATCH_SIZE:-2}
+      PDF_WORKER_IDLE_MS: ${PDF_WORKER_IDLE_MS:-15000}
+
+  blog-worker:
+    <<: *app-service
+    command: ["node", "dist/workers/blog-worker.mjs"]
+    environment:
+      <<: *app-environment
+      BLOG_WORKER_BATCH_SIZE: ${BLOG_WORKER_BATCH_SIZE:-1}
+      BLOG_WORKER_IDLE_MS: ${BLOG_WORKER_IDLE_MS:-30000}
+
+  danmaku-worker:
+    <<: *app-service
+    command: ["node", "dist/workers/danmaku-worker.mjs"]
+    environment:
+      <<: *app-environment
+      DANMAKU_WORKER_BATCH_SIZE: ${DANMAKU_WORKER_BATCH_SIZE:-1}
+      DANMAKU_WORKER_IDLE_MS: ${DANMAKU_WORKER_IDLE_MS:-30000}
+      DANMAKU_BACKFILL_LIMIT: ${DANMAKU_BACKFILL_LIMIT:-0}
+
+volumes:
+  postgres_data:

@@ -1169,6 +1169,15 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
             get(harnesses::platform_gateway_case_file),
         )
         .route(
+            "/api/platform-gateway/literature/{*rest}",
+            get(harnesses::platform_gateway_literature_proxy)
+                .head(harnesses::platform_gateway_literature_proxy)
+                .post(harnesses::platform_gateway_literature_proxy)
+                .patch(harnesses::platform_gateway_literature_proxy)
+                .delete(harnesses::platform_gateway_literature_proxy)
+                .layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024)),
+        )
+        .route(
             "/api/platform-gateway/admin/{*rest}",
             get(harnesses::platform_gateway_admin_proxy)
                 .post(harnesses::platform_gateway_admin_proxy)

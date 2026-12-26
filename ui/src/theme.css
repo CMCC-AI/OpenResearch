@@ -32,6 +32,12 @@
   --color-accent-blue-border: var(--accent-blue-border);
   --color-accent-blue-strong: var(--accent-blue-strong);
   --color-accent-purple-subtle: var(--accent-purple-subtle);
+  --color-lit-hl-yellow: var(--lit-hl-yellow);
+  --color-lit-hl-pink: var(--lit-hl-pink);
+  --color-lit-hl-green: var(--lit-hl-green);
+  --color-lit-hl-blue: var(--lit-hl-blue);
+  --color-lit-hl-purple: var(--lit-hl-purple);
+  --color-lit-hl-orange: var(--lit-hl-orange);
   --color-dots-strong: var(--dots-strong);
   --color-syntax-comment: var(--syntax-comment);
   --color-syntax-text: var(--syntax-text);
@@ -160,6 +166,12 @@
   --skill-blue-subtle: #d9e9fb;
   --skill-blue-slash: #7fa6d2;
   --accent-purple-subtle: #f5f0ff;
+  --lit-hl-yellow: #fef08a;
+  --lit-hl-pink: #fbcfe8;
+  --lit-hl-green: #bbf7d0;
+  --lit-hl-blue: #bfdbfe;
+  --lit-hl-purple: #e9d5ff;
+  --lit-hl-orange: #fed7aa;
 
   --dots-muted: #dce7f0;
   --dots-strong: #a8bfd2;
@@ -294,6 +306,12 @@
   --skill-blue-subtle: #183452;
   --skill-blue-slash: #527ca8;
   --accent-purple-subtle: #261c38;
+  --lit-hl-yellow: #856b16;
+  --lit-hl-pink: #7c2d52;
+  --lit-hl-green: #1e5b37;
+  --lit-hl-blue: #1e4273;
+  --lit-hl-purple: #4a2d73;
+  --lit-hl-orange: #7c3f18;
 
   --dots-muted: #1b3044;
   --dots-strong: #49647d;
@@ -1426,3 +1444,36 @@
 @media (prefers-reduced-motion: reduce) {
   .settings-row-highlight { animation: none; }
 }
+
+/* Native DeepXiv literature reader & danmaku helpers */
+@keyframes lit-danmaku-slide {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(calc(-100% - var(--lit-stage-width, 960px) - 80px), 0, 0); }
+}
+.lit-danmaku-marquee {
+  animation-name: lit-danmaku-slide;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+  will-change: transform;
+}
+.lit-danmaku-marquee[data-paused="true"],
+.lit-danmaku-marquee:hover {
+  animation-play-state: paused;
+}
+@media (prefers-reduced-motion: reduce) {
+  .lit-danmaku-marquee { animation: none; }
+}
+.lit-pdf-highlight {
+  mix-blend-mode: multiply;
+}
+:root[data-theme="dark"] .lit-pdf-highlight {
+  mix-blend-mode: screen;
+}
+@keyframes lit-hl-pulse {
+  0%, 100% { box-shadow: 0 0 0 2px var(--primary); }
+  50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--primary) 45%, transparent); }
+}
+.lit-pdf-highlight-active {
+  animation: lit-hl-pulse 1.2s ease-in-out 2;
+}
+

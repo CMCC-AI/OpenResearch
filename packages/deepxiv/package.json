@@ -1,0 +1,32 @@
+{
+  "name": "@openresearch/deepxiv",
+  "version": "0.2.30-mobilesci.1",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.20"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "node dist/server.mjs",
+    "worker:daily": "node dist/workers/daily-scheduler.mjs",
+    "worker:pdf": "node dist/workers/pdf-worker.mjs",
+    "worker:blog": "node dist/workers/blog-worker.mjs",
+    "worker:danmaku": "node dist/workers/danmaku-worker.mjs",
+    "retention:pdf": "node dist/workers/pdf-retention.mjs",
+    "github:discover": "npm run build && node dist/workers/github-discovery.mjs",
+    "github:stars": "npm run build && node dist/workers/github-star-sync.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test src/lib/papers/danmaku-schema.test.mjs test/*.test.mjs",
+    "test:integration": "node --test test/server.integration.mjs"
+  },
+  "dependencies": {
+    "pdfjs-dist": "6.3.289",
+    "postgres": "3.4.9"
+  },
+  "devDependencies": {
+    "@types/node": "22.15.3",
+    "esbuild": "0.28.1",
+    "typescript": "5.8.3"
+  }
+}

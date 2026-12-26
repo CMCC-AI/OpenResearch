@@ -123,6 +123,27 @@ export function configuration(env = process.env) {
       500,
       "DEEPLIT_ORIGIN must be an HTTPS origin (localhost may use HTTP)",
     );
+  const literatureApiUrl = env.LITERATURE_API_URL
+    ? new URL(env.LITERATURE_API_URL)
+    : null;
+  const literatureInternalSecret = env.LITERATURE_INTERNAL_SECRET || "";
+  check(
+    (!literatureApiUrl && !literatureInternalSecret) ||
+      (literatureApiUrl && literatureInternalSecret.length >= 32),
+    500,
+    "LITERATURE_API_URL and a 32-character LITERATURE_INTERNAL_SECRET are required together",
+  );
+  if (literatureApiUrl)
+    check(
+      ["http:", "https:"].includes(literatureApiUrl.protocol) &&
+        !literatureApiUrl.username &&
+        !literatureApiUrl.password &&
+        literatureApiUrl.pathname === "/" &&
+        !literatureApiUrl.search &&
+        !literatureApiUrl.hash,
+      500,
+      "LITERATURE_API_URL must be an HTTP(S) origin without credentials, path, query, or fragment",
+    );
   const clientReleaseChannel = String(env.CLIENT_RELEASE_CHANNEL || "").trim();
   check(
     clientReleaseChannel === "" ||
@@ -159,6 +180,12 @@ export function configuration(env = process.env) {
           path: deepLiteraturePath,
           webUrl: `${deepLiteratureOrigin.origin}${deepLiteraturePath}`,
           secret: deepLiteratureSecret,
+        }
+      : null,
+    literatureApi: literatureApiUrl
+      ? {
+          origin: literatureApiUrl.origin,
+          secret: literatureInternalSecret,
         }
       : null,
     ui: resolve(
