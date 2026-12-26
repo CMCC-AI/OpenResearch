@@ -160,9 +160,9 @@ jobs:
         with:
           node-version: 22
 
-      - name: Product upstream base
+      - name: Product release verification
         run: |
-          node scripts/check-upstream-base.mjs
+          node scripts/check-product-release.mjs
           node --test scripts/product-version.test.mjs scripts/source-release.test.mjs
 
       - name: Localization and style checks

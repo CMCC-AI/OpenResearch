@@ -1,6 +1,6 @@
 {
   "name": "@openresearch/deepxiv",
-  "version": "0.2.30-mobilesci.1",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "engines": {
