@@ -2326,8 +2326,8 @@ pub fn list_worktree_files(repo: &Path) -> Result<Vec<String>> {
     )?;
     let mut entries = split_nul(&bytes);
     // `--others` reports a nested git repo as `dir/` — a directory, nothing
-    // servable as a file; drop those here so every client benefits.
-    entries.retain(|e| !e.ends_with('/'));
+    // servable as a file; also drop tracked paths deleted on disk without `git rm`.
+    entries.retain(|e| !e.ends_with('/') && std::fs::symlink_metadata(repo.join(e)).is_ok());
     Ok(entries)
 }
 
@@ -3068,5 +3068,24 @@ mod tests {
         let path = existing_session_worktree_path(&store, &project, &side.id).unwrap();
         drop(tx);
         assert_eq!(path, session_worktree_path(&project.id, &parent.id));
+    }
+
+    #[test]
+    fn list_worktree_files_skips_tracked_files_deleted_on_disk() {
+        let dir = TemporaryDirectory::new("orx-worktree-files").unwrap();
+        let repo = dir.path();
+        git(Some(repo), &["init"]).unwrap();
+        git(Some(repo), &["config", "user.email", "t@example.com"]).unwrap();
+        git(Some(repo), &["config", "user.name", "Test"]).unwrap();
+        std::fs::write(repo.join("keep.txt"), "keep").unwrap();
+        std::fs::write(repo.join("deleted.txt"), "gone").unwrap();
+        git(Some(repo), &["add", "."]).unwrap();
+        git(Some(repo), &["commit", "-m", "init"]).unwrap();
+        std::fs::remove_file(repo.join("deleted.txt")).unwrap();
+        std::fs::write(repo.join("untracked.txt"), "new").unwrap();
+        let files = list_worktree_files(repo).unwrap();
+        assert!(files.contains(&"keep.txt".to_string()));
+        assert!(files.contains(&"untracked.txt".to_string()));
+        assert!(!files.contains(&"deleted.txt".to_string()));
     }
 }

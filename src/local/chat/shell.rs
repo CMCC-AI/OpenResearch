@@ -35,8 +35,71 @@ pub(super) const SHELL_COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long a killed group's pipes get to drain; a `setsid` grandchild that
 /// inherited them could otherwise hold the request open forever.
 pub(super) const SHELL_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
-/// Bytes kept per stream while a command runs; `cap_tool_text` trims further.
-pub(super) const SHELL_STREAM_BYTES: usize = 64 * 1024;
+/// Bytes kept from the head and tail of each composer `!` output stream.
+pub(super) const SHELL_STREAM_HEAD_BYTES: usize = 32 * 1024;
+pub(super) const SHELL_STREAM_TAIL_BYTES: usize = 32 * 1024;
+
+/// Bounded stream buffer that preserves the first 32 KiB and last 32 KiB of a
+/// command's output without truncating away trailing error summaries.
+#[derive(Default)]
+pub(super) struct ShellStreamBuffer {
+    head: Vec<u8>,
+    tail: std::collections::VecDeque<u8>,
+    omitted_bytes: usize,
+}
+
+impl ShellStreamBuffer {
+    pub(super) fn push(&mut self, bytes: &[u8]) {
+        let head_room = SHELL_STREAM_HEAD_BYTES.saturating_sub(self.head.len());
+        let (to_head, rest) = bytes.split_at(bytes.len().min(head_room));
+        self.head.extend_from_slice(to_head);
+        if rest.is_empty() {
+            return;
+        }
+        if rest.len() >= SHELL_STREAM_TAIL_BYTES {
+            self.omitted_bytes += self.tail.len() + (rest.len() - SHELL_STREAM_TAIL_BYTES);
+            self.tail.clear();
+            self.tail
+                .extend(&rest[rest.len() - SHELL_STREAM_TAIL_BYTES..]);
+            return;
+        }
+        let overflow = (self.tail.len() + rest.len()).saturating_sub(SHELL_STREAM_TAIL_BYTES);
+        if overflow > 0 {
+            self.tail.drain(..overflow);
+            self.omitted_bytes += overflow;
+        }
+        self.tail.extend(rest);
+    }
+
+    pub(super) fn into_string(&self) -> String {
+        if self.omitted_bytes == 0 {
+            let mut combined = Vec::with_capacity(self.head.len() + self.tail.len());
+            combined.extend_from_slice(&self.head);
+            combined.extend(self.tail.iter().copied());
+            return String::from_utf8_lossy(&combined).into_owned();
+        }
+        let mut head = self.head.as_slice();
+        if let Err(err) = std::str::from_utf8(head) {
+            if err.error_len().is_none() {
+                head = &head[..err.valid_up_to()];
+            }
+        }
+        let mut tail_bytes: Vec<u8> = self.tail.iter().copied().collect();
+        let skip = tail_bytes
+            .iter()
+            .take_while(|b| (**b & 0xC0) == 0x80)
+            .count();
+        if skip > 0 {
+            tail_bytes.drain(..skip);
+        }
+        format!(
+            "{}\n... [{} bytes omitted] ...\n{}",
+            String::from_utf8_lossy(head),
+            self.omitted_bytes,
+            String::from_utf8_lossy(&tail_bytes)
+        )
+    }
+}
 
 /// One `!` command the user ran from the composer, as the next turn hears it.
 pub(super) struct ShellExchange {
@@ -149,9 +212,9 @@ pub(super) fn shell_context(exchanges: &[ShellExchange]) -> Option<String> {
 }
 
 /// What a child has printed so far, readable before its pipe closes.
-pub(super) type ShellStream = Arc<std::sync::Mutex<Vec<u8>>>;
+pub(super) type ShellStream = Arc<std::sync::Mutex<ShellStreamBuffer>>;
 
-/// Drain a child's pipe to the end, keeping the first `SHELL_STREAM_BYTES`.
+/// Drain a child's pipe to the end, keeping the first 32 KiB and last 32 KiB.
 /// Reading on past the cap keeps a chatty child from blocking on a full pipe.
 pub(super) async fn read_shell_stream<R: tokio::io::AsyncRead + Unpin>(
     pipe: Option<R>,
@@ -167,8 +230,7 @@ pub(super) async fn read_shell_stream<R: tokio::io::AsyncRead + Unpin>(
             break;
         }
         let mut kept = kept.lock().unwrap_or_else(|e| e.into_inner());
-        let room = SHELL_STREAM_BYTES.saturating_sub(kept.len());
-        kept.extend_from_slice(&chunk[..n.min(room)]);
+        kept.push(&chunk[..n]);
     }
 }
 
@@ -271,7 +333,7 @@ pub(super) async fn drained(
         handle.abort();
     }
     let kept = kept.lock().unwrap_or_else(|e| e.into_inner());
-    String::from_utf8_lossy(&kept).into_owned()
+    kept.into_string()
 }
 
 /// Appended to a failed bash spawn; empty where bash is expected to exist.
@@ -678,5 +740,49 @@ impl ChatHost {
         self.emit("chat.message", message_json(&message, session_id));
         self.emit_session(store.get_chat_session(session_id)?).await;
         Ok(message)
+    }
+}
+
+#[cfg(test)]
+mod stream_buffer_tests {
+    use super::*;
+
+    #[test]
+    fn small_and_exact_64k_output_keeps_everything() {
+        let mut small = ShellStreamBuffer::default();
+        small.push(b"hello world");
+        assert_eq!(small.into_string(), "hello world");
+
+        let exact = vec![b'a'; SHELL_STREAM_HEAD_BYTES + SHELL_STREAM_TAIL_BYTES];
+        let mut buf = ShellStreamBuffer::default();
+        buf.push(&exact);
+        let out = buf.into_string();
+        assert_eq!(out.len(), exact.len());
+        assert!(!out.contains("bytes omitted"));
+    }
+
+    #[test]
+    fn large_output_keeps_head_and_tail_with_omitted_count() {
+        let mut buf = ShellStreamBuffer::default();
+        buf.push(b"HEAD_MARKER\n");
+        let filler = vec![b'x'; 200 * 1024];
+        buf.push(&filler);
+        buf.push(b"\nTAIL_ERROR_MARKER");
+        let out = buf.into_string();
+        assert!(out.starts_with("HEAD_MARKER\n"));
+        assert!(out.ends_with("\nTAIL_ERROR_MARKER"));
+        assert!(out.contains("bytes omitted"));
+    }
+
+    #[test]
+    fn multibyte_utf8_at_boundary_stays_valid() {
+        let mut buf = ShellStreamBuffer::default();
+        buf.push(&vec![b'a'; SHELL_STREAM_HEAD_BYTES - 1]);
+        buf.push("中".as_bytes());
+        buf.push(&vec![b'b'; 80 * 1024]);
+        buf.push("尾".as_bytes());
+        let out = buf.into_string();
+        assert!(out.contains("bytes omitted"));
+        assert!(out.ends_with("尾"));
     }
 }

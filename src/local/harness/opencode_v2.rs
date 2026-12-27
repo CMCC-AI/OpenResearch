@@ -372,9 +372,14 @@ async fn drive_turn(
             }
             // A failed step is only terminal once no retry follows, which the next event says.
             None if kind == "session.step.failed" => stale = false,
+            None if kind == "session.retry.scheduled" => {
+                if apply_retry_scheduled_event(ctx, native_id, data) {
+                    stale = true;
+                    let _ = ctx.flush_active_async().await;
+                }
+            }
             None => {
                 stale |= event.get("durable").is_some()
-                    || kind == "session.retry.scheduled"
                     || kind.starts_with("permission.")
                     || kind.starts_with("form.");
             }
@@ -421,6 +426,26 @@ async fn drive_turn(
 }
 
 const FINAL_READS: usize = 3;
+
+/// Surface OpenCode V2 retry status even before the first assistant message
+/// exists in the session export.
+fn apply_retry_scheduled_event(ctx: &mut TurnCtx, native_id: &str, data: &Value) -> bool {
+    if data["sessionID"]
+        .as_str()
+        .is_some_and(|session_id| session_id != native_id)
+    {
+        return false;
+    }
+    let reason = data
+        .get("error")
+        .filter(|value| !value.is_null())
+        .map(error_text)
+        .unwrap_or_else(|| "OpenCode is retrying".to_string());
+    let attempt = data["attempt"].as_i64().unwrap_or(1);
+    let next_at = data["at"].as_i64().or_else(|| data["next"].as_i64());
+    ctx.show_retry_status("native", &reason, attempt, None, next_at);
+    true
+}
 
 /// OpenCode's event bus. Text deltas and the step in flight reach only this stream; the export
 /// gains an assistant message when its step ends.
@@ -1632,6 +1657,14 @@ pub(super) async fn detect(
     binary: crate::local::opencode::ResolvedBinary,
     mut info: HarnessInfo,
 ) -> HarnessInfo {
+    let db_path = native_store::opencode_db(NativeStore::Isolated);
+    if native_store::opencode_database::is_migrating(&db_path) {
+        info.catalog_pending = true;
+        info.agent_note = Some(
+            "OpenCode database is migrating; model discovery will retry automatically.".into(),
+        );
+        return info;
+    }
     let catalog = tokio::spawn(async move {
         let db = native_store::prepare_opencode(NativeStore::Isolated)?;
         let _lease = crate::local::opencode::prepare_database(&binary, &db).await?;
@@ -1728,7 +1761,15 @@ pub(super) async fn detect(
                 }
             }
         }
-        Ok(Err(error)) => info.agent_note = Some(error.to_string()),
+        Ok(Err(error)) => {
+            if error
+                .downcast_ref::<native_store::opencode_database::DatabaseBusy>()
+                .is_some()
+            {
+                info.catalog_pending = true;
+            }
+            info.agent_note = Some(error.to_string());
+        }
         Err(error) => info.agent_note = Some(format!("OpenCode discovery failed: {error}")),
     }
     info
@@ -3715,5 +3756,36 @@ mod catalog_tests {
         assert!(!is_image_input_rejected_error(
             "Rate limit exceeded: please retry later"
         ));
+    }
+
+    #[test]
+    fn retry_scheduled_event_surfaces_status_before_first_step() {
+        let mut ctx = TurnCtx::test_stub();
+        assert!(ctx.assistant.parts.is_empty());
+        assert!(!apply_retry_scheduled_event(
+            &mut ctx,
+            "ses_target",
+            &json!({"sessionID": "ses_other", "attempt": 1})
+        ));
+        assert!(ctx.assistant.parts.is_empty());
+        assert!(apply_retry_scheduled_event(
+            &mut ctx,
+            "ses_target",
+            &json!({
+                "sessionID": "ses_target",
+                "attempt": 2,
+                "at": 1_700_000_000_000i64,
+                "error": {"message": "temporary upstream 503"}
+            })
+        ));
+        let part = ctx
+            .assistant
+            .parts
+            .iter()
+            .find(|p| p.id == "turn-retry")
+            .expect("turn-retry part should exist");
+        let input = part.state.as_ref().unwrap().input.as_ref().unwrap();
+        assert_eq!(input["attempt"], 2);
+        assert_eq!(input["retryOwner"], "native");
     }
 }
