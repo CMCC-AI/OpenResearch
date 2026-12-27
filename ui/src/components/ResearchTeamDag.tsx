@@ -6,7 +6,8 @@ import { Background, Controls, Handle, MarkerType, Position, ReactFlow, useNodes
 import { CircleDot, X } from "lucide-react";
 import { currentDecisions, expertRoles, isLogicalGate, researchAttention, researchProgress, researchTeamGraph, researchDuration, type ResearchMetrics, type ResearchStudy, type ResearchTask, type WorkflowState } from "../research";
 import { ResearchEvidence } from "./ResearchEvidence";
-import { TaskDetails, workflowTone } from "./ResearchWorkflow";
+import { TaskDetails, workflowTone } from "./ResearchWorkflowParts";
+import { useClock } from "../useClock";
 import { Button, IconButton } from "./ui";
 import { useDialogFocus } from "./useDialogFocus";
 import { reconcileFlowNodes } from "../flowNodes";
@@ -56,15 +57,9 @@ export function ResearchTeamDagDialog({ study, runs, metrics, onClose, confirmat
   const [view, setView] = useState<"overview" | "tasks" | "confirmation" | "evidence">("overview");
   const actual = view === "tasks";
   const [selected, setSelected] = useState<string | null>(null);
-  const [now, setNow] = useState(Date.now);
+  const now = useClock(1000, Boolean(metrics?.running && metrics.activeDurationMs != null));
   const metricClock = useRef({ value: metrics, receivedAt: Date.now() });
   if (metricClock.current.value !== metrics) metricClock.current = { value: metrics, receivedAt: Date.now() };
-  useEffect(() => {
-    if (!metrics?.running || metrics.activeDurationMs == null) return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [metrics?.running, metrics?.activeDurationMs, metrics?.measuredAt]);
   const graph = useMemo(() => researchTeamGraph(study, actual), [study, actual]);
   const tasks = study?.plans.at(-1)?.tasks ?? [];
   const systemGraph = useMemo(() => actual && study && (study.plans.at(-1)?.workflow ?? study.mode) === "literature"

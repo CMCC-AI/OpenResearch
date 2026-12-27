@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { generateWorkflowDraft } from "../api";
 import { createClientTurnId } from "../clientTurnId";
 import { onWorkflowDraftDelta, onWorkflowDraftProgress, onWorkflowDraftReasoning, type WorkflowDraftStage } from "../events";
+import { useClock } from "../useClock";
 import { useLocale } from "../locale";
 import {
   generatedToDraftInput,
@@ -51,14 +52,9 @@ export function useWorkflowDraftGeneration(options: {
   const callbacks = useRef(options);
   callbacks.current = options;
 
-  // 生成期间每秒刷新计时；结束即停。
-  useEffect(() => {
-    if (!running) return;
-    const tick = () => setElapsed(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
-    tick();
-    const timer = window.setInterval(tick, 1000);
-    return () => window.clearInterval(timer);
-  }, [running, startedAt]);
+  // 生成期间每秒刷新计时；结束即停（共享可见性门控时钟）。
+  const now = useClock(1000, running);
+  const liveElapsed = running ? Math.max(0, Math.floor((now - startedAt) / 1000)) : elapsed;
 
   // 卸载时取消还在跑的生成，服务端随之收尾。
   useEffect(() => () => abortRef.current?.abort(), []);
@@ -127,5 +123,5 @@ export function useWorkflowDraftGeneration(options: {
 
   const stop = useCallback(() => abortRef.current?.abort(), []);
 
-  return { running, stage, elapsed, thinking, previewTasks, start, stop };
+  return { running, stage, elapsed: liveElapsed, thinking, previewTasks, start, stop };
 }

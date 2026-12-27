@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ExternalLink, RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useClock } from "../../useClock";
 import { fmtDuration, fmtNumber, runDisplayStatus, timeAgo, type Run } from "../../api";
 import { m } from "../../paraglide/messages.js";
 import { listRunsQuery } from "../../queries/projects";
@@ -78,19 +78,12 @@ export function ComputeActivity({ projectId, onViewHistory }: { projectId?: stri
   const error = query.error?.message;
   const refreshing = query.isFetching;
 
-  // Re-render every 30s so live rows' Runtime keeps counting (client-side
-  // only — the minute-level display doesn't warrant a refetch).
-  const [, setTick] = useState(0);
-  useEffect(() => {
-    const t = setInterval(() => setTick((n) => n + 1), 30_000);
-    return () => clearInterval(t);
-  }, []);
-
   const load = () => { if (projectId) void query.refetch(); };
-
   const byRecent = (a: Run, b: Run) => b.createdAt - a.createdAt;
   const running = instances?.filter((i) => isLive(i.status)).sort(byRecent);
   const past = instances?.filter((i) => !isLive(i.status)).sort(byRecent);
+  // Re-render every 30s only when there are live rows (visibility-gated shared clock).
+  useClock(30_000, Boolean(running && running.length > 0));
 
   return (
     <section className="compute-activity [&_.count-badge]:inline-flex [&_.count-badge]:items-center [&_.count-badge]:justify-center [&_.count-badge]:min-w-4.5 [&_.count-badge]:h-4.5 [&_.count-badge]:py-0 [&_.count-badge]:px-[5px] [&_.count-badge]:rounded-md [&_.count-badge]:bg-surface [&_.count-badge]:border [&_.count-badge]:border-border [&_.count-badge]:text-xs [&_.count-badge]:font-medium [&_.count-badge]:text-text mt-5.5 mx-0 mb-8">
@@ -125,14 +118,8 @@ export function InstanceHistory({ projectId, onBack }: { projectId?: string; onB
   const instances = projectId ? query.data ?? (query.error ? [] : null) : [];
   const error = query.error?.message;
   const refreshing = query.isFetching;
-  const [, setTick] = useState(0);
-
-  useEffect(() => {
-    const timer = setInterval(() => setTick((tick) => tick + 1), 30_000);
-    return () => clearInterval(timer);
-  }, []);
-
   const load = () => { if (projectId) void query.refetch(); };
+  useClock(30_000, Boolean(instances?.some((i) => isLive(i.status))));
 
   return (
     <>

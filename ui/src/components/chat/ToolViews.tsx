@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { fmtNumber, type ChatPart } from "../../api";
+import { useClock } from "../../useClock";
 import {
   recoveryAction as parseRecoveryAction,
   retryStatusLabel,
@@ -474,18 +475,7 @@ export function TurnStatusRow({
 }) {
   const input = part.state?.input;
   const nextRetryAt = input?.nextRetryAt ?? null;
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    if (typeof nextRetryAt !== "number") return;
-    setNow(Date.now());
-    if (nextRetryAt <= Date.now()) return;
-    const timer = window.setInterval(() => {
-      const current = Date.now();
-      setNow(current);
-      if (current >= nextRetryAt) window.clearInterval(timer);
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [nextRetryAt]);
+  const now = useClock(1000, typeof nextRetryAt === "number");
   if (part.id === "turn-retry") {
     const label = retryStatusLabel(input ?? {}, now);
     return (

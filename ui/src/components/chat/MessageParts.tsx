@@ -18,6 +18,7 @@ import {
   type PromptAnswer,
   type SkillInfo,
 } from "../../api";
+import { useClock } from "../../useClock";
 import { recoveryAction as parseRecoveryAction } from "../../chatRecovery";
 import {
   isTurnStatusPart,
@@ -473,14 +474,9 @@ function AssistantTurn({ message, parts, options }: {
   const streaming = options.predictTextTail ?? false;
   const { work, answer } = splitTurnParts(parts, streaming);
   const [expanded, setExpanded] = useState(false);
-  const [, tick] = useState(0);
-  useEffect(() => {
-    if (!streaming || message.completedAt != null || work.length === 0) return;
-    const timer = window.setInterval(() => tick((value) => value + 1), 1000);
-    return () => window.clearInterval(timer);
-  }, [streaming, message.completedAt, work.length]);
+  const now = useClock(1000, streaming && message.completedAt == null && work.length > 0);
   if (work.length === 0) return <>{renderParts(answer, options)}</>;
-  const end = message.completedAt ?? (streaming ? Date.now() : null);
+  const end = message.completedAt ?? (streaming ? now : null);
   const elapsed = end === null ? null : end - message.createdAt;
   const duration = elapsed === null ? null : elapsed < 60_000 || elapsed >= 3_600_000
     ? fmtDuration(elapsed)

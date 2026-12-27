@@ -1,5 +1,5 @@
 import { useReadOnlyWorkspace } from "./ReadOnlyWorkspace";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getResearchStudy, decideResearchGate } from "../api";
 import { requestComposerDraft } from "../workflow/conversation";
@@ -9,7 +9,7 @@ import { Button } from "./ui/Button";
 import { IconButton, MenuItem } from "./ui";
 import { ResearchStateErrorDialog } from "./ResearchOverviewDialog";
 import { Users, Workflow, ArrowRight, CheckCircle2, ChevronDown, CircleDot, XCircle } from "lucide-react";
-import { ResearchTeamDagDialog } from "./ResearchTeamDag";
+const ResearchTeamDagDialog = lazy(() => import("./ResearchTeamDag").then((m) => ({ default: m.ResearchTeamDagDialog })));
 import { EndResearchControl } from "./EndResearchControl";
 
 export function ResearchPanel({ sessionId, onStartWorkflow, disabled, onOpenSession, placement = "composer", expanded = false, onOpenResearch, active = false, onOpenWorkflow, workflowActive = false, records = true, recordsOpen, onRecordsToggle }: {
@@ -83,7 +83,7 @@ export function ResearchPanel({ sessionId, onStartWorkflow, disabled, onOpenSess
     {records && decided.length > 0 && <details><summary className="cursor-pointer text-xs text-subtext">确认记录（{decided.length}）</summary><div className="mt-2 flex flex-col gap-2">{decided.map(renderDecision)}</div></details>}
     {error && <p role="alert" className="text-sm text-accent-red">{error}</p>}
   </>;
-  const dagDialog = dagOpen && (sessionId && (queryError || pending) ? <ResearchStateErrorDialog loading={pending} error={queryError?.message ?? ""} onRetry={() => void query.refetch()} onClose={() => setDagOpen(false)} /> : <ResearchTeamDagDialog metrics={data?.metrics} study={study ?? null} runs={data?.runs ?? []} onClose={() => setDagOpen(false)} confirmationContent={<>{decisionCards}{endResearchBlock}</>} onOpenSession={onOpenSession} />);
+  const dagDialog = dagOpen && (sessionId && (queryError || pending) ? <ResearchStateErrorDialog loading={pending} error={queryError?.message ?? ""} onRetry={() => void query.refetch()} onClose={() => setDagOpen(false)} /> : <Suspense fallback={<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 text-sm text-subtext">正在加载专家团流程图…</div>}><ResearchTeamDagDialog metrics={data?.metrics} study={study ?? null} runs={data?.runs ?? []} onClose={() => setDagOpen(false)} confirmationContent={<>{decisionCards}{endResearchBlock}</>} onOpenSession={onOpenSession} /></Suspense>);
   const openResearch = () => onOpenResearch ? onOpenResearch() : setDagOpen(true);
   if (placement === "conversation") {
     // 对话里这块只在有确认要处理或有记录可回看时出现；没有待办就不占一行。
@@ -100,7 +100,7 @@ export function ResearchPanel({ sessionId, onStartWorkflow, disabled, onOpenSess
     </div>;
   }
   if (readOnly && !study && placement === "composer") return null;
-  if (placement === "pane") return <div className="flex h-full min-h-0 flex-col">{pending && sessionId ? <p className="p-4 text-sm text-subtext">正在读取专家团状态…</p> : queryError ? <div role="alert" className="p-4 text-sm text-accent-red">研究状态读取失败：{queryError.message}<Button onClick={() => void query.refetch()}>重试</Button></div> : <ResearchTeamDagDialog embedded metrics={data?.metrics} study={study ?? null} runs={data?.runs ?? []} onClose={() => {}} confirmationContent={<>{decisionCards}{endResearchBlock}</>} onOpenSession={onOpenSession} />}</div>;
+  if (placement === "pane") return <div className="flex h-full min-h-0 flex-col">{pending && sessionId ? <p className="p-4 text-sm text-subtext">正在读取专家团状态…</p> : queryError ? <div role="alert" className="p-4 text-sm text-accent-red">研究状态读取失败：{queryError.message}<Button onClick={() => void query.refetch()}>重试</Button></div> : <Suspense fallback={<p className="p-4 text-sm text-subtext">正在加载专家团流程图…</p>}><ResearchTeamDagDialog embedded metrics={data?.metrics} study={study ?? null} runs={data?.runs ?? []} onClose={() => {}} confirmationContent={<>{decisionCards}{endResearchBlock}</>} onOpenSession={onOpenSession} /></Suspense>}</div>;
   if (placement === "workspace") {
     // 工作流对话里这个入口跟随工作流身份：直接打开画布侧栏，不再落回专家团面板。
     const workflowEntry = Boolean(plan?.workflowSource) && Boolean(onOpenWorkflow);

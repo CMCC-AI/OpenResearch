@@ -6,6 +6,7 @@ import { createClientTurnId } from "../clientTurnId";
 import { onAgentDraftDelta, onAgentDraftProgress } from "../events";
 import { useDialogFocus } from "../components/useDialogFocus";
 import { Button, IconButton, Input, showAlert, Spinner } from "../components/ui";
+import { useClock } from "../useClock";
 import { useLocale } from "../locale";
 import { customAvatarPool, customAvatarSrc } from "./agentAvatar";
 import { AgentCard, AgentDetail, AgentGroupTabs, AgentSearchField, AgentSections, AgentSourceTabs, agentSourceCounts } from "./agentBrowse";
@@ -457,7 +458,6 @@ export function AgentLibrary({ agents, mcpServers = [], userSkills = [], operato
   const [draftStream, setDraftStream] = useState<string | null>(null);
   // 生成回调是异步闭包，读到的是启动那一刻的 state；收尾判断走 ref 拿最新快照。
   const draftStreamRef = useRef<string | null>(null);
-  const [nowTick, setNowTick] = useState(() => Date.now());
   // 打字机填表：草稿到手后按 名称→能力说明→提示词 顺序限时填入；手动编辑即跳到完整值。
   const [typing, setTyping] = useState<{ target: WorkflowAgentInput; shown: number } | null>(null);
   const locale = useLocale();
@@ -498,12 +498,7 @@ export function AgentLibrary({ agents, mcpServers = [], userSkills = [], operato
   }, [draftRequestId]);
 
   // 生成期间每秒刷新计时；结束即停。
-  useEffect(() => {
-    if (!draftBusy) return;
-    setNowTick(Date.now());
-    const timer = window.setInterval(() => setNowTick(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [draftBusy]);
+  const nowTick = useClock(1000, draftBusy);
 
   // 打字机动画：全程限时约 2.4 秒，步长随总字数放大，长提示词也快进完。
   useEffect(() => {

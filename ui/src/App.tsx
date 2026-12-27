@@ -139,7 +139,7 @@ import { Md } from "./components/Md";
 import type { SettingsTab } from "./components/SettingsPage";
 const SettingsView = lazy(() => import("./components/SettingsPage").then(module => ({ default: module.SettingsView })));
 import { DemoWelcomeModal } from "./components/Tour";
-import { TreeView } from "./components/TreeView";
+const TreeView = lazy(() => import("./components/TreeView").then((module) => ({ default: module.TreeView })));
 import { onChatEvent, useOrxEvents } from "./events";
 import { closeTab, openTab, type TabOpenIntent } from "./tabPreview";
 import { Button, IconButton, MenuItem, showAlert, Spinner } from "./components/ui";
@@ -2065,21 +2065,23 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                 <div className="pane-content flex-1 min-h-0 relative bg-background">
                   {view === "tree" ? (
                     activeProject && (
-                      <TreeView
-                        experiments={experiments}
-                        archiveActions={archiveActions}
-                        showArchived={showArchivedExperiments}
-                        runs={scopedRuns}
-                        project={activeProject}
-                        onOpenView={openExperimentTab}
-                        onOpenCode={openCodeTabForExperiment}
-                        onArchive={archiveExperiment}
-                        agentSessionId={effectiveScope === "agent" ? activeSessionId : null}
-                        onShowProjectScope={showProjectScope}
-                        onRestoreRegion={restoreArchivedRegion}
-                        viewport={treeViewport}
-                        onViewportChange={setTreeViewport}
-                      />
+                      <Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-subtext">正在加载实验图谱…</div>}>
+                        <TreeView
+                          experiments={experiments}
+                          archiveActions={archiveActions}
+                          showArchived={showArchivedExperiments}
+                          runs={scopedRuns}
+                          project={activeProject}
+                          onOpenView={openExperimentTab}
+                          onOpenCode={openCodeTabForExperiment}
+                          onArchive={archiveExperiment}
+                          agentSessionId={effectiveScope === "agent" ? activeSessionId : null}
+                          onShowProjectScope={showProjectScope}
+                          onRestoreRegion={restoreArchivedRegion}
+                          viewport={treeViewport}
+                          onViewportChange={setTreeViewport}
+                        />
+                      </Suspense>
                     )
                   ) : (
                     <ExperimentsTable

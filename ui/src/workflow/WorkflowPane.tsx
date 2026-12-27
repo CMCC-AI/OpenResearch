@@ -14,7 +14,7 @@ import { Button } from "../components/ui";
 import { ResearchPanel } from "../components/ResearchPanel";
 import { ErrorState } from "../components/ErrorState";
 import { useReadOnlyWorkspace } from "../components/ReadOnlyWorkspace";
-import { TaskDetails } from "../components/ResearchWorkflow";
+import { TaskDetails } from "../components/ResearchWorkflowParts";
 import { buildWorkflowGraph, systemNodeForStudy, systemNodeIds } from "./graph";
 import { routeConditionText } from "./canvasText";
 import { WorkflowOverview, type WorkflowOverviewEdge, type WorkflowOverviewHandle, type WorkflowOverviewNode } from "./WorkflowOverview";

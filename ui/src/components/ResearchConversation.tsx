@@ -14,7 +14,7 @@ import type { TabOpenIntent } from "../tabPreview";
 import { Button, Spinner } from "./ui";
 import { Md } from "./Md";
 import { ResearchPanel } from "./ResearchPanel";
-import { HumanSubmitForm } from "./ResearchWorkflow";
+import { HumanSubmitForm } from "./ResearchWorkflowParts";
 import { useReadOnlyWorkspace } from "./ReadOnlyWorkspace";
 
 type ExpertRenderer = (message: ChatMessage, sessionId: string, running: boolean) => ReactNode;

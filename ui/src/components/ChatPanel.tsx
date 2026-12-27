@@ -35,6 +35,7 @@ import {
   type PromptAnswer,
 } from "../api";
 import { bashCommand } from "../bashCommand";
+import { useClock } from "../useClock";
 import { isChatLayoutPending } from "../chatLayout";
 import {
   pendingPlanForTurn,
@@ -731,18 +732,7 @@ export function ChatPanel({
     if (item.dispatchState !== "retrying" || typeof item.nextRetryAt !== "number") return latest;
     return latest === null ? item.nextRetryAt : Math.min(latest, item.nextRetryAt);
   }, null);
-  const [queueClock, setQueueClock] = useState(() => Date.now());
-  useEffect(() => {
-    if (!hasRetryingQueue || nextQueueRetryAt === null) return;
-    setQueueClock(Date.now());
-    if (nextQueueRetryAt <= Date.now()) return;
-    const timer = window.setInterval(() => {
-      const current = Date.now();
-      setQueueClock(current);
-      if (current >= nextQueueRetryAt) window.clearInterval(timer);
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [hasRetryingQueue, nextQueueRetryAt]);
+  const queueClock = useClock(1000, hasRetryingQueue && nextQueueRetryAt !== null);
 
   const pendingPlan = useMemo(() => pendingPlanForTurn(messages), [messages]);
   const pendingQuestion = useMemo(
