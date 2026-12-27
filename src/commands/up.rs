@@ -205,8 +205,11 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let chat = Arc::new(ChatHost::new(agent.clone()));
     let metabolomics_jobs = local::metabolomics_jobs::MetabolomicsJobManager::new();
     metabolomics_jobs.reconcile_on_startup(chat.clone());
+    let event_hub = event_stream::EventHub::new(store_pool.clone());
+    event_hub.clone().spawn_poller();
     let state = AppState {
         store: store_pool,
+        event_hub,
         agent: agent.clone(),
         chat,
         harnesses: Arc::new(tokio::sync::Mutex::new(None)),
@@ -484,6 +487,7 @@ async fn persistent_shutdown_signal() {
 #[derive(Clone)]
 struct AppState {
     store: Arc<crate::store::StorePool>,
+    event_hub: Arc<event_stream::EventHub>,
     agent: Arc<AgentHost>,
     chat: Arc<ChatHost>,
     /// Harness detection cache — detection shells out to CLIs, so it's rate-

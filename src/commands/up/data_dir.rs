@@ -124,6 +124,7 @@ pub(super) async fn set_data_dir(
         .map_err(|e| ApiError::from(anyhow!("settings task failed: {e}")))??;
     *state.dashboard_lock.lock().unwrap() = Some(next_lock);
     drop(_pool_drain);
+    state.event_hub.reset().await;
     state.chat.shutdown_harnesses().await;
     Ok(Json(data_dir_json()))
 }
@@ -302,6 +303,7 @@ pub(super) async fn move_data_dir(
     let flag = state.data_dir_move_in_progress.clone();
     let dashboard_lock = state.dashboard_lock.clone();
     let store_pool = state.store.clone();
+    let event_hub = state.event_hub.clone();
     let target = std::path::PathBuf::from(path);
     tokio::spawn(async move {
         let _data_dir_guard = data_dir_guard;
@@ -336,6 +338,7 @@ pub(super) async fn move_data_dir(
         match result {
             Ok(Ok(outcome)) => {
                 *dashboard_lock.lock().unwrap() = Some(next_lock);
+                event_hub.reset().await;
                 // Close any child spawned while a cross-filesystem copy ran.
                 chat.shutdown_harnesses().await;
                 chat.emit_event("datadir.move.done", json!(outcome));
