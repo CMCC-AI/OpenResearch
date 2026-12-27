@@ -23,6 +23,7 @@ function setup({ status = "active", readOnly = false, failure = null, disabled =
   const bindings = {
     ...research, require,
     useState: initial => [initial, value => { if (typeof value === "string") errors.push(value); }],
+    Suspense: ({ children }) => React.createElement(React.Fragment, null, children),
     useReadOnlyWorkspace: () => readOnly,
     workspaceKey: (...values) => values,
     useQuery: () => ({ data: { study, runs: [] }, isPending: false, error: null, refetch: async () => { refetches++; } }),

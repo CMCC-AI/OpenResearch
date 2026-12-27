@@ -22,6 +22,8 @@ const mocks = {
   "../workflow/SystemNode": { SystemNodeCard: () => null },
   "@xyflow/react": { useNodesState: (nodes) => [nodes, () => {}, () => {}], ReactFlow: () => null, MarkerType: { ArrowClosed: "arrowclosed" } },
   "./ResearchWorkflow": {},
+  "./ResearchWorkflowParts": {},
+  "../useClock": { useClock: () => Date.now() },
   "./ResearchEvidence": { ResearchEvidence: () => null },
   "./ui": { Button: "button", ButtonLink: "a", IconButton: "button" },
   "../readOnlyApi": { getReadOnlyApi: () => null, projectAssetUrl: url => url },

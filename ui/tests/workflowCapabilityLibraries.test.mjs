@@ -51,6 +51,7 @@ const mocks = {
   "../components/useDialogFocus": { useDialogFocus: () => {} },
   "../components/Md": { Md: ({ text }) => React.createElement("div", { "data-md": "true" }, text) },
   "../locale": { useLocale: () => "zh-CN" },
+  "../useClock": { useClock: () => Date.now() },
   "../events": { onAgentDraftProgress: () => () => {}, onAgentDraftDelta: () => () => {} },
   "../clientTurnId": { createClientTurnId: () => "ct_test-request" },
   "../components/SkillsTab": { fileToBase64: async () => "ZmFrZQ==" },

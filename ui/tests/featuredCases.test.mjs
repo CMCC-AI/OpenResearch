@@ -28,6 +28,8 @@ const markdown = load("../src/components/Md.tsx", {
   "../tabPreview": {tabOpenGestureHandlers:()=>({})},
   "./ui": {}, "../api": {},
   "./InlineHtmlFigure": {InlineHtmlFigure:()=>{throw Error("No HTML figure in public snapshots")}},
+  "./MermaidDiagram": {MermaidDiagram:({code})=>React.createElement("pre",null,code)},
+  "./mermaidHelpers": {isMermaidLanguage:()=>false},
   "./ImageCarousel": {ImageCarousel:({children})=>children,ImageCarouselContext:React.createContext(null)},
   "../imageZoom": {}, "../markdownTarget": markdownTarget,
 });

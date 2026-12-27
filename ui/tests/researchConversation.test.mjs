@@ -32,6 +32,7 @@ function load({ histories = {}, file = { content: "Report", binary: false, trunc
     "../product/sha256": { sha256Hex },
     "./ReadOnlyWorkspace": { useReadOnlyWorkspace: () => null }, "./ResearchPanel": { ResearchPanel: ({ placement, sessionId, records }) => React.createElement("div", { "data-confirmation-placement": placement, "data-records": records }, sessionId) },
     "./ResearchWorkflow": { HumanSubmitForm: ({ task }) => React.createElement("textarea", { "data-human-submit": task.id }) },
+    "./ResearchWorkflowParts": { HumanSubmitForm: ({ task }) => React.createElement("textarea", { "data-human-submit": task.id }) },
     "./Md": { Md: ({ text }) => React.createElement("span", null, text) },
     "./ui": { Button: ({ active, variant, size, children, ...props }) => React.createElement("button", props, children), ButtonLink: ({ children, href }) => React.createElement("a", { href }, children), Spinner: () => null },
   };
