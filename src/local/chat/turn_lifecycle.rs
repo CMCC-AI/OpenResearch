@@ -15,10 +15,7 @@ where
         // Snapshot a clone of `open`? `FnMut` isn't `FnOnce` across awaits, so
         // box the call using a mutex-free retry loop by calling a closure factory.
         let result = match open() {
-            Ok(store) => {
-                ctx.flush_final_async_with_store(move || Ok(store))
-                    .await
-            }
+            Ok(store) => ctx.flush_final_async_with_store(move || Ok(store)).await,
             Err(error) => Err(error),
         };
         match result {

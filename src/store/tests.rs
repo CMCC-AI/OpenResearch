@@ -3384,7 +3384,10 @@ fn hot_path_indexes_exist_and_are_used_by_query_planner() {
     let dir = std::env::temp_dir().join(format!("orx-idx-test-{}", uuid::Uuid::new_v4()));
     let store = Store::open_at(dir.clone()).unwrap();
     let plan = |sql: &str| -> String {
-        let mut stmt = store.conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        let mut stmt = store
+            .conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap();
         let rows: Vec<String> = stmt
             .query_map([], |row| row.get::<_, String>(3))
             .unwrap()
@@ -3432,7 +3435,9 @@ fn hot_path_indexes_exist_and_are_used_by_query_planner() {
     }
     let version: i64 = store
         .conn
-        .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| r.get(0))
+        .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+            r.get(0)
+        })
         .unwrap();
     assert!(version >= 2);
     drop(store);

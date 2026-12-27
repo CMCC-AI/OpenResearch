@@ -99,7 +99,9 @@ impl PoolSlot {
             return;
         }
         let mut inner = self.pool.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if !inner.draining && inner.generation == self.generation && inner.idle.len() < inner.max_idle
+        if !inner.draining
+            && inner.generation == self.generation
+            && inner.idle.len() < inner.max_idle
         {
             inner.idle.push(conn);
         } else {
@@ -168,7 +170,10 @@ impl StorePool {
         self.open_with_busy_timeout(BUSY_TIMEOUT)
     }
 
-    pub(crate) fn open_with_busy_timeout(self: &Arc<Self>, busy_timeout: Duration) -> Result<Store> {
+    pub(crate) fn open_with_busy_timeout(
+        self: &Arc<Self>,
+        busy_timeout: Duration,
+    ) -> Result<Store> {
         let (dir, move_lock_path) = self.resolve_paths();
         let (generation, needs_schema, recycled) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());

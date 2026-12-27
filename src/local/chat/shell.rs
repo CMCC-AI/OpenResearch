@@ -71,7 +71,7 @@ impl ShellStreamBuffer {
         self.tail.extend(rest);
     }
 
-    pub(super) fn into_string(&self) -> String {
+    pub(super) fn render(&self) -> String {
         if self.omitted_bytes == 0 {
             let mut combined = Vec::with_capacity(self.head.len() + self.tail.len());
             combined.extend_from_slice(&self.head);
@@ -333,7 +333,7 @@ pub(super) async fn drained(
         handle.abort();
     }
     let kept = kept.lock().unwrap_or_else(|e| e.into_inner());
-    kept.into_string()
+    kept.render()
 }
 
 /// Appended to a failed bash spawn; empty where bash is expected to exist.
@@ -751,12 +751,12 @@ mod stream_buffer_tests {
     fn small_and_exact_64k_output_keeps_everything() {
         let mut small = ShellStreamBuffer::default();
         small.push(b"hello world");
-        assert_eq!(small.into_string(), "hello world");
+        assert_eq!(small.render(), "hello world");
 
         let exact = vec![b'a'; SHELL_STREAM_HEAD_BYTES + SHELL_STREAM_TAIL_BYTES];
         let mut buf = ShellStreamBuffer::default();
         buf.push(&exact);
-        let out = buf.into_string();
+        let out = buf.render();
         assert_eq!(out.len(), exact.len());
         assert!(!out.contains("bytes omitted"));
     }
@@ -768,7 +768,7 @@ mod stream_buffer_tests {
         let filler = vec![b'x'; 200 * 1024];
         buf.push(&filler);
         buf.push(b"\nTAIL_ERROR_MARKER");
-        let out = buf.into_string();
+        let out = buf.render();
         assert!(out.starts_with("HEAD_MARKER\n"));
         assert!(out.ends_with("\nTAIL_ERROR_MARKER"));
         assert!(out.contains("bytes omitted"));
@@ -781,7 +781,7 @@ mod stream_buffer_tests {
         buf.push("中".as_bytes());
         buf.push(&vec![b'b'; 80 * 1024]);
         buf.push("尾".as_bytes());
-        let out = buf.into_string();
+        let out = buf.render();
         assert!(out.contains("bytes omitted"));
         assert!(out.ends_with("尾"));
     }

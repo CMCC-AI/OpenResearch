@@ -378,9 +378,13 @@ pub fn ensure_session_skills(worktree: &Path, skills_dir_rel: &str) -> Result<()
     let in_proc = skill_refresh_lock_for(&base);
     let _in_proc_guard = in_proc.lock().unwrap_or_else(|e| e.into_inner());
     let mut file_lock = open_skill_refresh_file_lock(&base)?;
-    let _file_guard = file_lock
-        .write()
-        .map_err(|e| anyhow!("Could not lock skills refresh for {}: {}", base.display(), e))?;
+    let _file_guard = file_lock.write().map_err(|e| {
+        anyhow!(
+            "Could not lock skills refresh for {}: {}",
+            base.display(),
+            e
+        )
+    })?;
     for name in RETIRED_SKILL_NAMES {
         let dir = base.join(name);
         match std::fs::remove_dir_all(&dir) {

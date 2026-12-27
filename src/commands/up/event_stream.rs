@@ -383,7 +383,9 @@ fn apply_snapshot(baseline: &mut HubBaseline, snapshot: SnapshotData) -> Vec<Hub
         let changed = baseline
             .runs
             .get(&id)
-            .is_none_or(|(prev_status, prev_at, _)| *prev_status != status || *prev_at != updated_at);
+            .is_none_or(|(prev_status, prev_at, _)| {
+                *prev_status != status || *prev_at != updated_at
+            });
         if changed {
             out.push(make_frame("run.updated", &json!({ "run": data })));
         }
