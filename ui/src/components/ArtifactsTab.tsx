@@ -39,6 +39,8 @@ import { MediaToolbarSlot } from "./mediaToolbar";
 import { normalizeMarkdownForRendering } from "../markdownNormalization";
 import { useFileVersion } from "../useFileVersion";
 import { mdCodeComponents, remarkMathOptions } from "./Md";
+import { FileTreeFilterBar } from "./codeTree";
+import { filterArtifactEntries } from "./fileTreeFilter";
 import {
   FileContextMenu,
   FileRenameInput,
@@ -527,6 +529,8 @@ export function ArtifactsTab({
   const readOnly = useReadOnlyWorkspace();
   const [contextMenu, setContextMenu] = useState<FileContextMenuTarget | null>(null);
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
+  const [filterQuery, setFilterQuery] = useState("");
+  const filterInputRef = useRef<HTMLInputElement>(null);
   const treeRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     try {
@@ -616,11 +620,28 @@ export function ArtifactsTab({
     );
   }
 
+  const filteredArtifacts = useMemo(
+    () => (artifacts ? filterArtifactEntries(artifacts.entries, filterQuery) : null),
+    [artifacts, filterQuery],
+  );
+  const effectiveCollapsed = useMemo(() => {
+    if (!filteredArtifacts || filteredArtifacts.autoExpandDirs.size === 0) return collapsed;
+    const next = new Set(collapsed);
+    for (const dir of filteredArtifacts.autoExpandDirs) next.delete(dir);
+    return next;
+  }, [collapsed, filteredArtifacts]);
+  const totalArtifactFiles = useMemo(() => {
+    if (!artifacts) return 0;
+    const count = (nodes: readonly ArtifactEntry[]): number =>
+      nodes.reduce((sum, node) => sum + (node.isDir ? count(node.children ?? []) : 1), 0);
+    return count(artifacts.entries);
+  }, [artifacts]);
+
   const tree = (entries: ArtifactEntry[]) => (
     <TreeRows
       entries={entries}
       depth={0}
-      collapsed={collapsed}
+      collapsed={effectiveCollapsed}
       selected={selected}
       onToggle={toggle}
       onSelect={setSelected}
@@ -651,10 +672,39 @@ export function ArtifactsTab({
 
   return (
     <div className="files-tab h-full min-h-0 flex bg-background @container">
-      <div className="ftree-pane relative shrink-0 flex flex-col min-h-0 border-s border-s-border-variant border-e border-e-border-variant bg-background [@container((max-width:_720px))]:!w-full" ref={treeRef} style={{ width: treeWidth }}>
+      <div
+        className="ftree-pane relative shrink-0 flex flex-col min-h-0 border-s border-s-border-variant border-e border-e-border-variant bg-background [@container((max-width:_720px))]:!w-full"
+        ref={treeRef}
+        style={{ width: treeWidth }}
+        onKeyDownCapture={(event) => {
+          if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
+            event.preventDefault();
+            filterInputRef.current?.focus();
+            filterInputRef.current?.select();
+          }
+        }}
+      >
         <div className="ftree-resizer absolute -end-[3px] top-0 bottom-0 w-1.5 cursor-col-resize z-30 [&:hover]:bg-resizer-hover [&:active]:bg-resizer-hover [@container((max-width:_720px))]:hidden" onPointerDown={resizeTree} />
+        <FileTreeFilterBar
+          inputRef={filterInputRef}
+          query={filterQuery}
+          matchCount={filteredArtifacts?.matchCount ?? 0}
+          totalCount={totalArtifactFiles}
+          onQueryChange={setFilterQuery}
+          onOpenFirstMatch={() => {
+            const first = filteredArtifacts?.firstMatch;
+            if (first) {
+              setSelected(first);
+              onOpenFile(first);
+            }
+          }}
+        />
         <div className="ftree-scroll flex-1 min-h-0 overflow-y-auto file-tree py-1.5 px-0 text-sm">
-          {tree(artifacts.entries)}
+          {filteredArtifacts && filteredArtifacts.entries.length === 0 && filterQuery.trim() ? (
+            <p className="files-truncated m-0 py-2 px-3.5 text-sm text-muted">没有匹配的产物</p>
+          ) : (
+            tree(filteredArtifacts ? filteredArtifacts.entries : artifacts.entries)
+          )}
           {artifacts.truncated && (
             <p className="files-truncated m-0 py-2 px-3.5 text-sm text-muted">{m.artifacts_tab_listing_truncated_the_folder_has_more_artifacts()}</p>
           )}

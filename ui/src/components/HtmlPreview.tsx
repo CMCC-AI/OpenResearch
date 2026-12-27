@@ -3,9 +3,11 @@ import { useEffect, useRef, useState } from "react";
 import { m } from "../paraglide/messages.js";
 import { ltr } from "../i18n";
 import { isExternalMarkdownTarget } from "../markdownTarget";
+import { ExternalLink } from "lucide-react";
 import { Spinner } from "./ui";
 import { OptionPicker } from "./ModelPicker";
 import { inlineHtmlHeight } from "../htmlPreviewSizing";
+import { HTML_PREVIEW_SANDBOX, shouldUseBlobUrl } from "./htmlPreviewMode";
 
 /** Elements whose relative URLs name a project file, each with the response
  * types it may legitimately be. The gate is the security boundary: the parent
@@ -178,6 +180,7 @@ export function HtmlPreview({
   fitContent?: boolean;
 }) {
   const [page, setPage] = useState<{ source: string; partial: boolean } | null>(null);
+  const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(360);
   const [metricPicker, setMetricPicker] = useState<{
@@ -249,6 +252,32 @@ export function HtmlPreview({
     };
   }, [html, truncated, url, resolveSrc, fitContent]);
 
+  useEffect(() => {
+    if (!page || !shouldUseBlobUrl(page.source) || typeof URL.createObjectURL !== "function") {
+      setBlobUrl(null);
+      return;
+    }
+    const blob = new Blob([page.source], { type: "text/html;charset=utf-8" });
+    const nextUrl = URL.createObjectURL(blob);
+    setBlobUrl(nextUrl);
+    return () => {
+      URL.revokeObjectURL(nextUrl);
+    };
+  }, [page]);
+
+  const openInNewTab = () => {
+    if (!page || typeof URL.createObjectURL !== "function") return;
+    const blob = new Blob([page.source], { type: "text/html;charset=utf-8" });
+    const tabUrl = URL.createObjectURL(blob);
+    window.open(tabUrl, "_blank", "noopener,noreferrer");
+    const revoke = () => URL.revokeObjectURL(tabUrl);
+    const timer = window.setTimeout(revoke, 60_000);
+    window.addEventListener("pagehide", () => {
+      window.clearTimeout(timer);
+      revoke();
+    }, { once: true });
+  };
+
   if (page === null) {
     return (
       <div className="file-view-note flex items-center gap-2 py-2.5 px-4 text-sm text-muted">
@@ -259,6 +288,18 @@ export function HtmlPreview({
 
   return (
     <div className={fitContent ? "relative flex flex-col" : "flex h-full min-h-0 flex-col"}>
+      {!fitContent && (
+        <div className="flex shrink-0 items-center justify-end border-b border-b-border-variant bg-background px-3 py-1">
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs text-subtext hover:bg-panel hover:text-text focus-visible:outline-2 focus-visible:outline-primary"
+            onClick={openInNewTab}
+          >
+            <ExternalLink size={12} aria-hidden="true" />
+            <span>在新标签页打开</span>
+          </button>
+        </div>
+      )}
       {page.partial && (
         <div className="file-view-note shrink-0 border-b border-b-border-variant py-2 px-4 text-sm text-muted">
           {m.file_viewer_html_partial()}
@@ -279,9 +320,10 @@ export function HtmlPreview({
         // this page's origin and the unauthenticated loopback API. Popups so a
         // report's links open (they inherit the sandbox, having no
         // allow-popups-to-escape-sandbox), downloads so plot toolbars save.
-        sandbox="allow-scripts allow-popups allow-downloads"
+        sandbox={HTML_PREVIEW_SANDBOX}
         referrerPolicy="no-referrer"
-        srcDoc={page.source}
+        src={blobUrl ?? undefined}
+        srcDoc={blobUrl ? undefined : page.source}
      />
     </div>
   );

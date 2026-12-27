@@ -36,7 +36,8 @@ import {
 } from "../api";
 
 import { CodeBrowserHeader, type CodeBrowserView } from "./CodeBrowserHeader";
-import { buildTree, TreeLevel } from "./codeTree";
+import { buildTree, FileTreeFilterBar, TreeLevel } from "./codeTree";
+import { filterFilePaths } from "./fileTreeFilter";
 import { GitDiffExplorer, TruncatedDiffNotice } from "./GitDiff";
 import type { TabOpenIntent } from "../tabPreview";
 import { CodeTabBody, CodeTabNote } from "./layout/TabBody";
@@ -91,6 +92,16 @@ export function WorktreeTab({
   const loading = worktree.isFetching || files.isFetching;
   const [contextMenu, setContextMenu] = useState<FileContextMenuTarget | null>(null);
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
+  const [filterQuery, setFilterQuery] = useState("");
+  const filterInputRef = useRef<HTMLInputElement>(null);
+  const filtered = useMemo(
+    () => (tree ? filterFilePaths(tree.entries, filterQuery) : null),
+    [tree, filterQuery],
+  );
+  const filesTree = useMemo(
+    () => (filtered ? buildTree(filtered.matchedPaths) : null),
+    [filtered],
+  );
   const load = useCallback(() => {
     if (sessionId) void queryClient.invalidateQueries(getSessionWorktreeQuery(sessionId));
     void queryClient.invalidateQueries({ queryKey: workspaceKey("getCodeTree", projectId), predicate: (query) => !isImmutableQuery(query) });
@@ -101,7 +112,6 @@ export function WorktreeTab({
     wasBusy.current = busy;
   }, [busy, load]);
 
-  const filesTree = useMemo(() => (tree ? buildTree(tree.entries) : null), [tree]);
 
   const toggle = useCallback(
     (path: string) => {
@@ -188,21 +198,47 @@ export function WorktreeTab({
           {tree.truncated && (
             <CodeTabNote>{m.worktree_tab_listing_truncated()}</CodeTabNote>
           )}
+          {tree.entries.length > 0 && (
+            <FileTreeFilterBar
+              inputRef={filterInputRef}
+              query={filterQuery}
+              matchCount={filtered?.matchedPaths.length ?? 0}
+              totalCount={tree.entries.length}
+              onQueryChange={setFilterQuery}
+              onOpenFirstMatch={() => {
+                if (filtered?.firstMatch) openFile(filtered.firstMatch, "preview");
+              }}
+            />
+          )}
           {!filesTree ? (
             <CodeTabNote>{m.worktree_tab_loading()}</CodeTabNote>
           ) : filesTree.dirs.size === 0 && filesTree.files.length === 0 ? (
-            <WorkspaceEmptyState
-              icon={FolderOpen}
-              title={m.worktree_tab_no_files()}
-              description={m.files_empty_description()}
-            />
+            filterQuery.trim() ? (
+              <CodeTabNote>没有匹配的文件</CodeTabNote>
+            ) : (
+              <WorkspaceEmptyState
+                icon={FolderOpen}
+                title={m.worktree_tab_no_files()}
+                description={m.files_empty_description()}
+              />
+            )
           ) : (
-            <div className="file-tree py-1.5 px-0 text-sm">
+            <div
+              className="file-tree py-1.5 px-0 text-sm"
+              onKeyDownCapture={(event) => {
+                if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
+                  event.preventDefault();
+                  filterInputRef.current?.focus();
+                  filterInputRef.current?.select();
+                }
+              }}
+            >
               <TreeLevel
                 node={filesTree}
                 parentPath=""
                 depth={0}
                 toggled={toggled}
+                autoExpandDirs={filtered?.autoExpandDirs}
                 onToggle={toggle}
                 onOpenFile={openFile}
                 renamingPath={renamingPath}

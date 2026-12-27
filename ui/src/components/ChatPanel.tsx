@@ -56,7 +56,10 @@ import {
 } from "../composerCommands";
 import { activePath, type TranscriptGuest } from "../transcriptTree";
 import {
+  clearPersistedComposerDraft,
   composerStashContent,
+  persistComposerDraft,
+  restoreComposerStash,
   EMPTY_COMPOSER_STASH,
   getComposerStashStore,
   getResearchSubmissionStore,
@@ -281,7 +284,7 @@ export function ChatPanel({
   const composerPrefill = stashKey === prefillScopeRef.current ? composerPrefillOffer : null;
 
   useLayoutEffect(() => {
-    const restored = composerStashRef.current.get(stashKey) ?? EMPTY_COMPOSER_STASH;
+    const restored = restoreComposerStash(getWorkspaceGeneration(), stashKey);
     composerLiveRef.current = restored;
     setDraft(restored.draft);
     setResearchMode(restored.workMode ?? "normal");
@@ -291,10 +294,32 @@ export function ChatPanel({
     setImageRefusedFor(null);
     return () => {
       const stashed = composerStashContent(composerLiveRef.current, composerPrefill);
-      if (stashed) composerStashRef.current.set(stashKey, stashed);
-      else composerStashRef.current.delete(stashKey);
+      if (stashed) {
+        composerStashRef.current.set(stashKey, stashed);
+        persistComposerDraft(stashKey, {
+          draft: stashed.draft,
+          workMode: stashed.workMode,
+          workflowDraftId: stashed.workflowDraftId,
+        }, true);
+      } else {
+        composerStashRef.current.delete(stashKey);
+        clearPersistedComposerDraft(stashKey);
+      }
     };
   }, [stashKey, composerPrefill]);
+
+  useEffect(() => {
+    const hasOwnDraft = draft !== "" && draft !== composerPrefill;
+    if (hasOwnDraft || workflowDraftId) {
+      persistComposerDraft(stashKey, {
+        draft: draft === composerPrefill ? "" : draft,
+        workMode: researchMode,
+        workflowDraftId,
+      });
+    } else {
+      clearPersistedComposerDraft(stashKey);
+    }
+  }, [stashKey, draft, researchMode, workflowDraftId, composerPrefill]);
 
   useEffect(() => {
     if (embedded || readOnly || mainView !== "chat") return;
