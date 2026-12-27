@@ -1,3 +1,13 @@
+[workspace]
+members = [
+    ".",
+    "crates/msci-core",
+    "crates/msci-contracts",
+    "crates/msci-literature",
+]
+exclude = ["windows/launcher"]
+resolver = "2"
+
 [package]
 name = "openresearch-cli"
 version = "1.0.0"
@@ -17,6 +27,9 @@ path = "src/main.rs"
 desktop = ["dep:tao", "dep:wry", "dep:gtk", "dep:png"]
 
 [dependencies]
+msci-core = { path = "crates/msci-core" }
+msci-contracts = { path = "crates/msci-contracts" }
+msci-literature = { path = "crates/msci-literature" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "time", "fs", "process", "sync", "signal"] }
 tokio-util = { version = "0.7", features = ["io", "rt"] }
 # rustls instead of the default native-tls: avoids an OpenSSL dependency so the

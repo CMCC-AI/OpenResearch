@@ -34,7 +34,7 @@ def digest(path):
 
 def fingerprint():
     value = hashlib.sha256()
-    for name in ['Cargo.toml', 'Cargo.lock', 'build.rs', 'SYSTEM_PROMPT.md', 'SKILL.md', 'src', 'ui/src', 'ui/dist', 'linux', 'agent-skills', 'demo', 'packages/platform/Dockerfile.executor', 'packages/platform/executor-tools', 'packages/platform/package.json', 'packages/platform/package-lock.json', 'packages/platform/migrations', 'packages/platform/public', 'packages/platform/src', 'scripts/deploy/update-server.py', 'scripts/deploy/update-mobilesci.py', 'scripts/deploy/enable-personal-spaces.py', 'scripts/deploy/enable-opencode-admin.py']:
+    for name in ['Cargo.toml', 'Cargo.lock', 'build.rs', 'SYSTEM_PROMPT.md', 'SKILL.md', 'crates', 'src', 'ui/src', 'ui/dist', 'linux', 'agent-skills', 'demo', 'packages/platform/Dockerfile.executor', 'packages/platform/executor-tools', 'packages/platform/package.json', 'packages/platform/package-lock.json', 'packages/platform/migrations', 'packages/platform/public', 'packages/platform/src', 'scripts/deploy/update-server.py', 'scripts/deploy/update-mobilesci.py', 'scripts/deploy/enable-personal-spaces.py', 'scripts/deploy/enable-opencode-admin.py']:
         path = ROOT / name
         for file in sorted(path.rglob('*') if path.is_dir() else [path]):
             if file.is_file():
@@ -105,7 +105,7 @@ def prepare(image=None, pdf_debs=None):
                     archive = buffer.getvalue()
                 # Stream tracked Linux symlinks directly to Docker, including on Windows.
                 run(['docker', 'build', '--platform', 'linux/amd64', '--target', 'build', '-f', 'packages/platform/Dockerfile.executor', '-t', 'mobilesci-update-build:base', '-'], input=archive)
-            (work / 'Dockerfile').write_text('FROM mobilesci-update-build:base AS build\nCOPY src /src/src\nCOPY ui/dist /src/ui/dist\nCOPY ui/src/researchWorkflows.json /src/ui/src/researchWorkflows.json\nCOPY Cargo.toml Cargo.lock build.rs /src/\nCOPY linux /src/linux\nCOPY agent-skills /src/agent-skills\nCOPY demo /src/demo\nCOPY SYSTEM_PROMPT.md SKILL.md /src/\nRUN cargo build --release --locked\nFROM scratch\nCOPY --from=build /src/target/release/orx /orx\nCMD ["/orx"]\n')
+            (work / 'Dockerfile').write_text('FROM mobilesci-update-build:base AS build\nCOPY crates /src/crates\nCOPY src /src/src\nCOPY ui/dist /src/ui/dist\nCOPY ui/src/researchWorkflows.json /src/ui/src/researchWorkflows.json\nCOPY Cargo.toml Cargo.lock build.rs /src/\nCOPY linux /src/linux\nCOPY agent-skills /src/agent-skills\nCOPY demo /src/demo\nCOPY SYSTEM_PROMPT.md SKILL.md /src/\nRUN cargo build --release --locked\nFROM scratch\nCOPY --from=build /src/target/release/orx /orx\nCMD ["/orx"]\n')
             image = 'mobilesci-update-binary:' + source[:12]
             run(['docker', 'build', '--platform', 'linux/amd64', '-f', work / 'Dockerfile', '-t', image, ROOT])
             binary_path = '/orx'

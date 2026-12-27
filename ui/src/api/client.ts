@@ -39,8 +39,9 @@ export class FileChangedError extends Error {
   }
 }
 
-export type RunStatus = "starting" | "running" | "done" | "failed" | "cancelled";
-export type RunDisplayStatus = RunStatus | "cancelling";
+import type { RunDisplayStatus, RunStatus } from "../generated/contracts";
+
+export type { RunDisplayStatus, RunStatus };
 
 export interface Run {
   id: string;

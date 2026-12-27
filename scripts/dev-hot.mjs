@@ -308,6 +308,7 @@ async function main() {
     debounceTimer = setTimeout(() => { void triggerExecutorRebuild() }, 500)
   }
 
+  watchers.push(watch(path.join(root, 'crates'), { recursive: true }, (_event, file) => scheduleRustRebuild(file)))
   watchers.push(watch(path.join(root, 'src'), { recursive: true }, (_event, file) => scheduleRustRebuild(file)))
   watchers.push(watch(path.join(root, 'Cargo.toml'), () => scheduleRustRebuild('Cargo.toml')))
 
