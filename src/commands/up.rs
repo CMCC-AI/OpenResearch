@@ -175,9 +175,11 @@ pub async fn run(args: UpArgs) -> Result<()> {
         .await
         .map_err(|error| anyhow!("Could not bind 127.0.0.1:{}: {}", port, error))?;
     let actual_port = listener.local_addr()?.port();
+    let store_pool = crate::store::StorePool::new();
+    let _pool_guard = crate::store::install_process_pool(store_pool.clone());
     // Open early so the schema exists before any request or agent spawn.
     {
-        let store = Store::open()?;
+        let store = store_pool.open()?;
         local::chat::reconcile_unfinished_turns(&store)?;
         for run in store.list_active_runs()? {
             if store.get_local_experiment(&run.experiment_id)?.is_some() {
@@ -204,6 +206,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let metabolomics_jobs = local::metabolomics_jobs::MetabolomicsJobManager::new();
     metabolomics_jobs.reconcile_on_startup(chat.clone());
     let state = AppState {
+        store: store_pool,
         agent: agent.clone(),
         chat,
         harnesses: Arc::new(tokio::sync::Mutex::new(None)),
@@ -480,6 +483,7 @@ async fn persistent_shutdown_signal() {
 
 #[derive(Clone)]
 struct AppState {
+    store: Arc<crate::store::StorePool>,
     agent: Arc<AgentHost>,
     chat: Arc<ChatHost>,
     /// Harness detection cache — detection shells out to CLIs, so it's rate-
