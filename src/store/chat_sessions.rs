@@ -507,7 +507,8 @@ impl Store {
     }
 
     /// Persist the final snapshot without overwriting an interruption, an
-    /// already-completed message, or a newer retry incarnation.
+    /// already-completed message, or a newer retry incarnation. Confirms
+    /// read-back durability and runs a passive WAL checkpoint.
     pub fn finish_chat_message(
         &self,
         turn_id: &str,
@@ -516,7 +517,26 @@ impl Store {
         if m.completed_at.is_none() {
             return Err(anyhow!("final chat message requires completed_at"));
         }
-        self.write_turn_message(turn_id, m, true)
+        let written = self.write_turn_message(turn_id, m, true)?;
+        if written.is_some() {
+            let confirmed: Option<i64> = self
+                .conn
+                .query_row(
+                    "SELECT completed_at FROM chat_messages WHERE id = ?1 AND session_id = ?2",
+                    params![m.id, m.session_id],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .flatten();
+            if confirmed.is_none() {
+                return Err(anyhow!(
+                    "final chat message {} was not confirmed on disk",
+                    m.id
+                ));
+            }
+            let _ = self.conn.pragma_update(None, "wal_checkpoint", "PASSIVE");
+        }
+        Ok(written)
     }
 
     fn write_turn_message(

@@ -3378,3 +3378,117 @@ fn schema_fingerprint_covers_every_store_ddl_source() {
         "store DDL sources missing from build.rs fingerprint_store_schema: {missing:?}"
     );
 }
+
+#[test]
+fn hot_path_indexes_exist_and_are_used_by_query_planner() {
+    let dir = std::env::temp_dir().join(format!("orx-idx-test-{}", uuid::Uuid::new_v4()));
+    let store = Store::open_at(dir.clone()).unwrap();
+    let plan = |sql: &str| -> String {
+        let mut stmt = store.conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        let rows: Vec<String> = stmt
+            .query_map([], |row| row.get::<_, String>(3))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        rows.join(" | ")
+    };
+    for (label, sql, expected_index) in [
+        (
+            "runs by status",
+            "SELECT * FROM runs WHERE status = 'running' ORDER BY updated_at DESC LIMIT 20",
+            "idx_runs_status_updated",
+        ),
+        (
+            "runs by project",
+            "SELECT * FROM runs WHERE project_id = 'p1' ORDER BY created_at DESC LIMIT 20",
+            "idx_runs_project_created",
+        ),
+        (
+            "runs by experiment",
+            "SELECT * FROM runs WHERE experiment_id = 'e1' ORDER BY created_at DESC LIMIT 20",
+            "idx_runs_experiment_created",
+        ),
+        (
+            "chat sessions by project",
+            "SELECT * FROM chat_sessions WHERE project_id = 'p1' ORDER BY updated_at DESC LIMIT 20",
+            "idx_chat_sessions_project_updated",
+        ),
+        (
+            "sidebar chat sessions",
+            "SELECT * FROM chat_sessions WHERE side_parent_session_id IS NULL AND parent_session_id IS NULL AND archived = 0 ORDER BY updated_at DESC, id DESC LIMIT 51",
+            "idx_chat_sessions_sidebar",
+        ),
+        (
+            "local experiments by project",
+            "SELECT * FROM local_experiments WHERE project_id = 'p1' ORDER BY updated_at DESC",
+            "idx_local_experiments_project_updated",
+        ),
+    ] {
+        let explained = plan(sql);
+        assert!(
+            explained.contains(expected_index),
+            "{label}: expected {expected_index} in query plan: {explained}"
+        );
+    }
+    let version: i64 = store
+        .conn
+        .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| r.get(0))
+        .unwrap();
+    assert!(version >= 2);
+    drop(store);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn finish_chat_message_confirms_persisted_completed_at() {
+    let dir = std::env::temp_dir().join(format!("orx-finish-confirm-{}", uuid::Uuid::new_v4()));
+    let store = Store::open_at(dir.clone()).unwrap();
+    let mut session = chat_session_fixture("s1");
+    session.project_id = "p1".into();
+    session.harness = "opencode".into();
+    session.permission_mode = Some("auto-approve".into());
+    store.create_chat_session(&session).unwrap();
+    let turn = StoredChatTurn {
+        id: "t1".into(),
+        session_id: "s1".into(),
+        user_message_id: None,
+        assistant_message_id: "m1".into(),
+        client_turn_id: "c1".into(),
+        request_hash: "h1".into(),
+        prepared_input: "hi".into(),
+        settings_json: "{}".into(),
+        state: "running".into(),
+        delivery_state: "accepted".into(),
+        attempt_count: 1,
+        next_retry_at: None,
+        error_kind: None,
+        error_message: None,
+        recovery_action: None,
+        recovered_by_turn_id: None,
+        created_at: 1,
+        updated_at: 1,
+    };
+    assert!(matches!(
+        store.admit_chat_turn(None, &turn).unwrap(),
+        ChatTurnAdmission::Inserted
+    ));
+    let message = StoredChatMessage {
+        id: "m1".into(),
+        session_id: "s1".into(),
+        role: "assistant".into(),
+        parts_json: r#"[{"id":"t0","type":"text","text":"done"}]"#.into(),
+        created_at: 1,
+        completed_at: Some(2),
+        parent_id: None,
+        base_native_session_id: None,
+        result_native_session_id: None,
+    };
+    assert!(store.finish_chat_message("t1", &message).unwrap().is_some());
+    let persisted: Option<i64> = store
+        .get_chat_message("m1")
+        .unwrap()
+        .and_then(|m| m.completed_at);
+    assert_eq!(persisted, Some(2));
+    drop(store);
+    let _ = std::fs::remove_dir_all(dir);
+}

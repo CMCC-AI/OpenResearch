@@ -885,6 +885,7 @@ impl Store {
         discover_history::migrate(&conn)?;
         radar::migrate(&conn)?;
         migrate_chat_spawns(&conn)?;
+        schema::run_numbered_migrations(&conn, schema::NUMBERED_MIGRATIONS)?;
         phase("research-and-spawns");
         conn.execute(
             "INSERT INTO store_metadata (key, value) VALUES ('schema', ?1)

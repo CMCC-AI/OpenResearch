@@ -2,6 +2,47 @@ use sha2::{Digest as _, Sha256};
 
 use super::*;
 
+pub(super) async fn flush_final_with_retry<F>(ctx: &mut TurnCtx, mut open: F) -> bool
+where
+    F: FnMut() -> Result<Store> + Send + 'static,
+{
+    const BACKOFFS_MS: [u64; 3] = [0, 100, 300];
+    let mut last_error = None;
+    for (attempt, delay_ms) in BACKOFFS_MS.iter().enumerate() {
+        if *delay_ms > 0 {
+            tokio::time::sleep(Duration::from_millis(*delay_ms)).await;
+        }
+        // Snapshot a clone of `open`? `FnMut` isn't `FnOnce` across awaits, so
+        // box the call using a mutex-free retry loop by calling a closure factory.
+        let result = match open() {
+            Ok(store) => {
+                ctx.flush_final_async_with_store(move || Ok(store))
+                    .await
+            }
+            Err(error) => Err(error),
+        };
+        match result {
+            Ok(()) => return true,
+            Err(error) => {
+                eprintln!(
+                    "orx up: final chat message flush failed for {} (attempt {}/{}): {error}",
+                    ctx.session_id,
+                    attempt + 1,
+                    BACKOFFS_MS.len()
+                );
+                last_error = Some(error);
+            }
+        }
+    }
+    if let Some(error) = last_error {
+        eprintln!(
+            "orx up: preserving recovery target files for {} after final flush failed: {error}",
+            ctx.session_id
+        );
+    }
+    false
+}
+
 impl ChatHost {
     pub(super) async fn launch_turn_ctx(
         self: &Arc<Self>,
@@ -153,11 +194,12 @@ impl ChatHost {
                 }
             }
             ctx.assistant.completed_at = Some(now_ms());
-            let _ = ctx.flush_final_async_with_store(Store::open).await;
-            if let Some(path) = ctx.target_event_path.as_ref() {
-                let _ = std::fs::remove_file(path);
+            if flush_final_with_retry(&mut ctx, Store::open).await {
+                if let Some(path) = ctx.target_event_path.as_ref() {
+                    let _ = std::fs::remove_file(path);
+                }
+                remove_target_pointer_if_matches(&ctx.session_id, &ctx.assistant.id);
             }
-            remove_target_pointer_if_matches(&ctx.session_id, &ctx.assistant.id);
             let _ = ctx.save_context_usage_with_store(Store::open).await;
             ctx.host
                 .finish_turn(&ctx.session_id, Some(&ctx.assistant.id))
