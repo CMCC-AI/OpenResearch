@@ -51,6 +51,14 @@ export const getLocalMachineQuery = () => queryOptions({
   staleTime: 300_000,
 });
 
+export const getLocalUsageQuery = (enabled = true) => queryOptions({
+  queryKey: workspaceKey("getLocalUsage"),
+  queryFn: ({ signal }) => api.getLocalUsage(signal),
+  enabled,
+  staleTime: 4_000,
+  refetchInterval: () => (typeof document !== "undefined" && document.hidden ? false : 5_000),
+});
+
 export const getOpenResearchSettingsQuery = () => queryOptions({
   queryKey: workspaceKey("getOpenResearchSettings"),
   queryFn: ({ signal }) => api.getOpenResearchSettings(signal),

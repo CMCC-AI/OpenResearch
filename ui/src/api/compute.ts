@@ -453,6 +453,8 @@ export type { LocalGpu, LocalGpuUsage, LocalMachine, LocalUsage };
 
 export const getLocalMachine = (signal?: AbortSignal) => get<LocalMachine>("/api/settings/local", signal);
 
+export const getLocalUsage = (signal?: AbortSignal) => get<LocalUsage>("/api/settings/local/usage", signal);
+
 export interface OpenResearchSettings {
   loggedIn: boolean;
   apiUrl: string | null;

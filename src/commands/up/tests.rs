@@ -1209,3 +1209,12 @@ fn hosted_mode_blocks_local_admin_paths_and_allows_research_apis() {
         );
     }
 }
+
+#[tokio::test]
+async fn local_machine_usage_returns_snapshot() {
+    let response = local_machine_usage().await.expect("local usage response");
+    let Json(payload) = response;
+    assert!(payload["sampledAtMs"].is_u64());
+    assert!(payload["cpuCount"].is_u64());
+    assert!(payload["gpus"].is_array());
+}
