@@ -243,7 +243,7 @@ function fileBranchLabel(tab: FileViewDef, baselineBranch?: string): string | un
   return tab.ref ?? tab.branchLabel ?? baselineBranch;
 }
 
-type ExperimentsView = "tree" | "table";
+type ExperimentsView = import("./generated/contracts").ExperimentsView;
 
 const PANEL_MARGIN = 10;
 const WORKSPACE_CARD_MIN_WIDTH = 1448; // 1420px content plus the body’s 14px gutters.

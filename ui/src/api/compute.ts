@@ -447,22 +447,9 @@ export const setComputeDefault = (body: {
   projectId?: string;
 }) => post<ComputeSettings>("/api/settings/compute/default", body);
 
-export interface LocalGpu {
-  name: string;
-  memMib: number | null;
-}
+import type { LocalGpu, LocalGpuUsage, LocalMachine, LocalUsage } from "../generated/contracts";
 
-/** What `--backend local` runs on: this machine's detected hardware. */
-export interface LocalMachine {
-  hostname: string;
-  os: string;
-  arch: string;
-  /** CPU brand string on macOS (e.g. "Apple M2 Pro"). */
-  chip: string | null;
-  cpuCount: number;
-  memBytes: number | null;
-  gpus: LocalGpu[];
-}
+export type { LocalGpu, LocalGpuUsage, LocalMachine, LocalUsage };
 
 export const getLocalMachine = (signal?: AbortSignal) => get<LocalMachine>("/api/settings/local", signal);
 

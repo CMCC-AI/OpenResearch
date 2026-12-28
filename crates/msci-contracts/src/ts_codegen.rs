@@ -19,7 +19,7 @@ pub fn emit_typescript() -> String {
     out.push_str("export type FileSource = \"repo\" | \"artifacts\" | \"abs\";\n\n");
     out.push_str("export type FilesView = \"files\" | \"changes\";\n\n");
     out.push_str("export type Scope = \"agent\" | \"project\";\n\n");
-    out.push_str("export type ExperimentsView = \"tree\" | \"table\";\n\n");
+    out.push_str("export type ExperimentsView = \"tree\" | \"table\" | \"chart\";\n\n");
 
     out.push_str(
         "export type Pane =\n\
@@ -86,7 +86,47 @@ pub fn emit_typescript() -> String {
         "export type RunStatus = \"starting\" | \"running\" | \"done\" | \"failed\" | \"cancelled\";\n\n",
     );
     out.push_str("export type RunDisplayStatus = RunStatus | \"cancelling\";\n\n");
-    out.push_str("export type DataDirSource = \"env\" | \"config\" | \"default\";\n");
+    out.push_str("export type DataDirSource = \"env\" | \"config\" | \"default\";\n\n");
+    out.push_str(
+        "export interface LocalGpu {\n\
+         \x20 name: string;\n\
+         \x20 memMib: number | null;\n\
+         }\n\n",
+    );
+    out.push_str(
+        "export interface LocalMachine {\n\
+         \x20 hostname: string;\n\
+         \x20 os: string;\n\
+         \x20 arch: string;\n\
+         \x20 /** CPU brand string on macOS (e.g. \"Apple M2 Pro\"). */\n\
+         \x20 chip: string | null;\n\
+         \x20 cpuCount: number;\n\
+         \x20 memBytes: number | null;\n\
+         \x20 gpus: LocalGpu[];\n\
+         }\n\n",
+    );
+    out.push_str(
+        "export interface LocalGpuUsage {\n\
+         \x20 index: number;\n\
+         \x20 name: string;\n\
+         \x20 utilPercent: number | null;\n\
+         \x20 memUsedMib: number | null;\n\
+         \x20 memTotalMib: number | null;\n\
+         \x20 tempC: number | null;\n\
+         }\n\n",
+    );
+    out.push_str(
+        "export interface LocalUsage {\n\
+         \x20 sampledAtMs: number;\n\
+         \x20 cpuCount: number;\n\
+         \x20 loadAvg1m: number | null;\n\
+         \x20 cpuPercent: number | null;\n\
+         \x20 memTotalBytes: number | null;\n\
+         \x20 memUsedBytes: number | null;\n\
+         \x20 memAvailableBytes: number | null;\n\
+         \x20 gpus: LocalGpuUsage[];\n\
+         }\n",
+    );
 
     out
 }
@@ -184,5 +224,46 @@ mod tests {
         });
         let parsed_global: GlobalWorkspaceState = serde_json::from_value(global).unwrap();
         parsed_global.validate().unwrap();
+
+        let chart_global = json!({
+            "lastLocation": "/projects/demo/tasks/new",
+            "railOpen": true,
+            "panelWidth": 420.0,
+            "experimentsView": "chart"
+        });
+        let parsed_chart: GlobalWorkspaceState = serde_json::from_value(chart_global).unwrap();
+        parsed_chart.validate().unwrap();
+
+        let machine = json!({
+            "hostname": "lab-gpu-01",
+            "os": "linux",
+            "arch": "x86_64",
+            "chip": null,
+            "cpuCount": 32,
+            "memBytes": 137438953472_u64,
+            "gpus": [{ "name": "NVIDIA A100", "memMib": 81920 }]
+        });
+        let parsed_machine: crate::wire::LocalMachine = serde_json::from_value(machine).unwrap();
+        assert_eq!(parsed_machine.cpu_count, 32);
+
+        let usage = json!({
+            "sampledAtMs": 1735360000000_u64,
+            "cpuCount": 32,
+            "loadAvg1m": 4.2,
+            "cpuPercent": 13.1,
+            "memTotalBytes": 137438953472_u64,
+            "memUsedBytes": 34359738368_u64,
+            "memAvailableBytes": 103079215104_u64,
+            "gpus": [{
+                "index": 0,
+                "name": "NVIDIA A100",
+                "utilPercent": 67.0,
+                "memUsedMib": 40960,
+                "memTotalMib": 81920,
+                "tempC": 58
+            }]
+        });
+        let parsed_usage: crate::wire::LocalUsage = serde_json::from_value(usage).unwrap();
+        assert_eq!(parsed_usage.gpus.len(), 1);
     }
 }

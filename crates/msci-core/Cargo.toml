@@ -6,3 +6,8 @@ license = "MIT"
 
 [dependencies]
 anyhow = "1.0.103"
+same-file = "1.0"
+sha2 = "0.10"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

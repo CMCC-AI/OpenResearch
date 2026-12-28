@@ -4,6 +4,7 @@ members = [
     "crates/msci-core",
     "crates/msci-contracts",
     "crates/msci-literature",
+    "crates/msci-compute",
 ]
 exclude = ["windows/launcher"]
 resolver = "2"
@@ -30,6 +31,7 @@ desktop = ["dep:tao", "dep:wry", "dep:gtk", "dep:png"]
 msci-core = { path = "crates/msci-core" }
 msci-contracts = { path = "crates/msci-contracts" }
 msci-literature = { path = "crates/msci-literature" }
+msci-compute = { path = "crates/msci-compute" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "time", "fs", "process", "sync", "signal"] }
 tokio-util = { version = "0.7", features = ["io", "rt"] }
 # rustls instead of the default native-tls: avoids an OpenSSL dependency so the

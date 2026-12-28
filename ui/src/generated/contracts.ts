@@ -11,7 +11,7 @@ export type FilesView = "files" | "changes";
 
 export type Scope = "agent" | "project";
 
-export type ExperimentsView = "tree" | "table";
+export type ExperimentsView = "tree" | "table" | "chart";
 
 export type Pane =
   | { kind: "home"; view: HomeView }
@@ -67,3 +67,39 @@ export type RunStatus = "starting" | "running" | "done" | "failed" | "cancelled"
 export type RunDisplayStatus = RunStatus | "cancelling";
 
 export type DataDirSource = "env" | "config" | "default";
+
+export interface LocalGpu {
+  name: string;
+  memMib: number | null;
+}
+
+export interface LocalMachine {
+  hostname: string;
+  os: string;
+  arch: string;
+  /** CPU brand string on macOS (e.g. "Apple M2 Pro"). */
+  chip: string | null;
+  cpuCount: number;
+  memBytes: number | null;
+  gpus: LocalGpu[];
+}
+
+export interface LocalGpuUsage {
+  index: number;
+  name: string;
+  utilPercent: number | null;
+  memUsedMib: number | null;
+  memTotalMib: number | null;
+  tempC: number | null;
+}
+
+export interface LocalUsage {
+  sampledAtMs: number;
+  cpuCount: number;
+  loadAvg1m: number | null;
+  cpuPercent: number | null;
+  memTotalBytes: number | null;
+  memUsedBytes: number | null;
+  memAvailableBytes: number | null;
+  gpus: LocalGpuUsage[];
+}

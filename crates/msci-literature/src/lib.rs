@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 
 pub use url::Url;
 
+pub mod graph;
+
 pub fn deserialize_paper_hit_authors<'de, D>(
     deserializer: D,
 ) -> std::result::Result<Vec<String>, D::Error>

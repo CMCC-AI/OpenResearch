@@ -33,3 +33,50 @@ pub enum DataDirSource {
     Config,
     Default,
 }
+
+/// Static GPU descriptor reported by `/api/settings/local`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalGpu {
+    pub name: String,
+    pub mem_mib: Option<u64>,
+}
+
+/// Static local host hardware reported by `/api/settings/local`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalMachine {
+    pub hostname: String,
+    pub os: String,
+    pub arch: String,
+    pub chip: Option<String>,
+    pub cpu_count: usize,
+    pub mem_bytes: Option<u64>,
+    pub gpus: Vec<LocalGpu>,
+}
+
+/// Live GPU utilization reported by `/api/settings/local/usage`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalGpuUsage {
+    pub index: u32,
+    pub name: String,
+    pub util_percent: Option<f64>,
+    pub mem_used_mib: Option<u64>,
+    pub mem_total_mib: Option<u64>,
+    pub temp_c: Option<u32>,
+}
+
+/// Live local host utilization reported by `/api/settings/local/usage`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalUsage {
+    pub sampled_at_ms: u64,
+    pub cpu_count: usize,
+    pub load_avg_1m: Option<f64>,
+    pub cpu_percent: Option<f64>,
+    pub mem_total_bytes: Option<u64>,
+    pub mem_used_bytes: Option<u64>,
+    pub mem_available_bytes: Option<u64>,
+    pub gpus: Vec<LocalGpuUsage>,
+}

@@ -148,6 +148,7 @@ pub enum Scope {
 pub enum ExperimentsView {
     Tree,
     Table,
+    Chart,
 }
 
 impl Pane {
