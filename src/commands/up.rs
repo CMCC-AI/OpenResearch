@@ -832,6 +832,18 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
             get(extractions::list_extraction_records_api),
         )
         .route(
+            "/api/extractions/derive",
+            post(extractions::derive_columns_api),
+        )
+        .route(
+            "/api/extractions/source",
+            get(extractions::record_source_api),
+        )
+        .route(
+            "/api/extractions/export",
+            get(extractions::export_csv_api),
+        )
+        .route(
             "/api/deep-literature/status",
             get(papers::deep_literature_status),
         )
