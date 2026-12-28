@@ -73,6 +73,8 @@ pub struct ExtractionRecord {
     pub line_end: i64,
     pub excerpt: String,
     pub verify_status: String,
+    pub values_json: String,
+    pub provenance: String,
     pub created_at: i64,
 }
 
@@ -95,6 +97,8 @@ pub struct NewExtractionRecord {
     pub line_end: i64,
     pub excerpt: String,
     pub verify_status: String,
+    pub values_json: String,
+    pub provenance: String,
 }
 
 pub(super) fn migrate(conn: &rusqlite::Connection) -> Result<()> {
@@ -139,6 +143,36 @@ pub(super) fn migrate(conn: &rusqlite::Connection) -> Result<()> {
         CREATE INDEX IF NOT EXISTS idx_extraction_records_run
             ON extraction_records(owner_key, run_id);",
     )?;
+    // 泛化列与归属判定（2026-12 重做）：老库补列，新表留抽取时的页文本供「看原文」。
+    add_column_if_missing(conn, "extraction_records", "values_json", "values_json TEXT NOT NULL DEFAULT ''")?;
+    add_column_if_missing(conn, "extraction_records", "provenance", "provenance TEXT NOT NULL DEFAULT ''")?;
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS extraction_sources (
+            run_id       TEXT NOT NULL,
+            paper_source TEXT NOT NULL,
+            paper_id     TEXT NOT NULL,
+            page         INTEGER NOT NULL,
+            text_json    TEXT NOT NULL,
+            PRIMARY KEY (run_id, paper_source, paper_id, page)
+        );",
+    )?;
+    Ok(())
+}
+
+fn add_column_if_missing(
+    conn: &rusqlite::Connection,
+    table: &str,
+    column: &str,
+    ddl: &str,
+) -> Result<()> {
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = ?2",
+        params![table, column],
+        |row| row.get(0),
+    )?;
+    if count == 0 {
+        conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {ddl}"), [])?;
+    }
     Ok(())
 }
 
@@ -167,8 +201,17 @@ fn validate_record(record: &NewExtractionRecord) -> Result<()> {
     if record.paper_id.trim().is_empty() {
         return Err(anyhow!("Extraction record paper id must not be empty"));
     }
-    if record.value_raw.trim().is_empty() {
-        return Err(anyhow!("Extraction record value must not be empty"));
+    // 泛化列时代 value 可能不在固定列里：只要整行有任何非空内容即可。
+    let has_any_value = !record.value_raw.trim().is_empty()
+        || serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&record.values_json)
+            .map(|values| {
+                values
+                    .values()
+                    .any(|v| v.as_str().map(str::trim).is_some_and(|s| !s.is_empty()))
+            })
+            .unwrap_or(false);
+    if !has_any_value {
+        return Err(anyhow!("Extraction record must carry at least one non-empty value"));
     }
     if record.excerpt.chars().count() > MAX_EXCERPT_CHARS {
         return Err(anyhow!(
@@ -342,6 +385,10 @@ impl Store {
             "DELETE FROM extraction_records WHERE owner_key = ?1 AND run_id = ?2",
             params![owner, clean_id],
         )?;
+        tx.execute(
+            "DELETE FROM extraction_sources WHERE run_id = ?1",
+            params![clean_id],
+        )?;
         let changed = tx.execute(
             "DELETE FROM extraction_runs WHERE owner_key = ?1 AND id = ?2",
             params![owner, clean_id],
@@ -385,10 +432,11 @@ impl Store {
                 "INSERT INTO extraction_records (
                     owner_key, id, run_id, paper_source, paper_id, paper_title,
                     sample, indicator, value_raw, unit_raw, medium, method, technique,
-                    page, line_start, line_end, excerpt, verify_status, created_at
+                    page, line_start, line_end, excerpt, verify_status, created_at,
+                    values_json, provenance
                  )
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
-                         ?14, ?15, ?16, ?17, ?18, ?19)",
+                         ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
                 params![
                     owner,
                     record.id.trim(),
@@ -409,6 +457,8 @@ impl Store {
                     record.excerpt,
                     record.verify_status,
                     now,
+                    record.values_json,
+                    record.provenance.trim(),
                 ],
             )?;
         }
@@ -425,7 +475,8 @@ impl Store {
         let mut stmt = self.conn.prepare(
             "SELECT id, run_id, paper_source, paper_id, paper_title,
                     sample, indicator, value_raw, unit_raw, medium, method, technique,
-                    page, line_start, line_end, excerpt, verify_status, created_at
+                    page, line_start, line_end, excerpt, verify_status, created_at,
+                    values_json, provenance
              FROM extraction_records
              WHERE owner_key = ?1 AND run_id = ?2
              ORDER BY paper_id ASC, page ASC, line_start ASC, id ASC",
@@ -450,9 +501,98 @@ impl Store {
                 excerpt: row.get(15)?,
                 verify_status: row.get(16)?,
                 created_at: row.get(17)?,
+                values_json: row.get(18)?,
+                provenance: row.get(19)?,
             })
         })?;
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    pub fn get_extraction_record(
+        &self,
+        owner_key: &str,
+        run_id: &str,
+        record_id: &str,
+    ) -> Result<Option<ExtractionRecord>> {
+        let owner = normalize_owner_key(Some(owner_key));
+        let mut stmt = self.conn.prepare(
+            "SELECT id, run_id, paper_source, paper_id, paper_title,
+                    sample, indicator, value_raw, unit_raw, medium, method, technique,
+                    page, line_start, line_end, excerpt, verify_status, created_at,
+                    values_json, provenance
+             FROM extraction_records
+             WHERE owner_key = ?1 AND run_id = ?2 AND id = ?3",
+        )?;
+        let row = stmt
+            .query_row(params![owner, run_id.trim(), record_id.trim()], |row| {
+                Ok(ExtractionRecord {
+                    id: row.get(0)?,
+                    run_id: row.get(1)?,
+                    paper_source: row.get(2)?,
+                    paper_id: row.get(3)?,
+                    paper_title: row.get(4)?,
+                    sample: row.get(5)?,
+                    indicator: row.get(6)?,
+                    value_raw: row.get(7)?,
+                    unit_raw: row.get(8)?,
+                    medium: row.get(9)?,
+                    method: row.get(10)?,
+                    technique: row.get(11)?,
+                    page: row.get(12)?,
+                    line_start: row.get(13)?,
+                    line_end: row.get(14)?,
+                    excerpt: row.get(15)?,
+                    verify_status: row.get(16)?,
+                    created_at: row.get(17)?,
+                    values_json: row.get(18)?,
+                    provenance: row.get(19)?,
+                })
+            })
+            .optional()?;
+        Ok(row)
+    }
+
+    /// 留存抽取时读到的页文本（按页的行数组 JSON），供「看原文」整页呈现。
+    pub fn upsert_extraction_source(
+        &self,
+        run_id: &str,
+        paper_source: &str,
+        paper_id: &str,
+        page: i64,
+        text_json: &str,
+    ) -> Result<()> {
+        let clean_run = run_id.trim();
+        if clean_run.is_empty() || paper_id.trim().is_empty() || page <= 0 {
+            return Err(anyhow!("extraction source requires run id, paper id and page"));
+        }
+        self.conn.execute(
+            "INSERT INTO extraction_sources (run_id, paper_source, paper_id, page, text_json)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (run_id, paper_source, paper_id, page) DO UPDATE SET text_json = excluded.text_json",
+            params![clean_run, paper_source.trim(), paper_id.trim(), page, text_json],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_extraction_source(
+        &self,
+        run_id: &str,
+        paper_source: &str,
+        paper_id: &str,
+        page: i64,
+    ) -> Result<Option<String>> {
+        if page <= 0 {
+            return Ok(None);
+        }
+        self.conn
+            .query_row(
+                "SELECT text_json FROM extraction_sources
+                 WHERE run_id = ?1 AND paper_source = ?2 AND paper_id = ?3 AND page = ?4",
+                params![run_id.trim(), paper_source, paper_id, page],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(Into::into)
     }
 }
 
@@ -508,6 +648,8 @@ mod tests {
             line_end: 89,
             excerpt: "S-3 Moon Light Swimming Pool 31°2′18″N 6".to_string(),
             verify_status: verify.to_string(),
+            values_json: r#"{"sample":"S-3","value":"12","unit":"MPs/L"}"#.to_string(),
+            provenance: "own".to_string(),
         }
     }
 
@@ -636,9 +778,10 @@ mod tests {
             .insert_extraction_records("local", "r1", &[wrong_run.clone()], 1)
             .is_err());
 
-        // Empty value rejected.
+        // Empty value rejected：value 与泛化列值全空才算空行。
         wrong_run.run_id = "r1".to_string();
         wrong_run.value_raw = "  ".to_string();
+        wrong_run.values_json = "{}".to_string();
         assert!(store
             .insert_extraction_records("local", "r1", &[wrong_run], 1)
             .is_err());
