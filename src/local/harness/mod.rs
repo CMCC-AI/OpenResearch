@@ -718,7 +718,14 @@ type ReasoningTiers = Vec<String>;
 type HarnessTiers = HashMap<String, HashMap<String, ReasoningTiers>>;
 
 fn remember_model_capabilities(info: &HarnessInfo) {
-    if info.catalog_pending || info.models.is_empty() {
+    if info.models.is_empty() {
+        return;
+    }
+    let cache = MODEL_IMAGE_CAPS.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    let mut guard = cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if info.catalog_pending && guard.contains_key(info.id) {
         return;
     }
     let caps: Vec<(String, Option<bool>)> = info
@@ -726,11 +733,7 @@ fn remember_model_capabilities(info: &HarnessInfo) {
         .iter()
         .map(|model| (model.id.clone(), model.image_input))
         .collect();
-    let cache = MODEL_IMAGE_CAPS.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
-    cache
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert(info.id.to_string(), caps);
+    guard.insert(info.id.to_string(), caps);
 }
 
 fn select_vision_model(

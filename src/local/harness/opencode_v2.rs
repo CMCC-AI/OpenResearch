@@ -1665,6 +1665,8 @@ pub(super) async fn detect(
         );
         return info;
     }
+    let binary_path = binary.path.clone();
+    let binary_version = binary.version.clone();
     let catalog = tokio::spawn(async move {
         let db = native_store::prepare_opencode(NativeStore::Isolated)?;
         let _lease = crate::local::opencode::prepare_database(&binary, &db).await?;
@@ -1733,6 +1735,15 @@ pub(super) async fn detect(
                 .collect();
             info.authenticated = !connected.is_empty();
             info.agent_ready = !info.models.is_empty();
+            if !info.models.is_empty() {
+                super::catalog_cache::save(
+                    &binary_path,
+                    Some(&binary_version),
+                    steers,
+                    info.authenticated,
+                    &info.models,
+                );
+            }
             info.auth_state = if info.authenticated || info.agent_ready {
                 HarnessAuthState::Ready
             } else {
@@ -1768,9 +1779,23 @@ pub(super) async fn detect(
             {
                 info.catalog_pending = true;
             }
+            if let Some(cached) = super::catalog_cache::load(&binary_path) {
+                info.models = cached.models;
+                info.authenticated |= cached.authenticated;
+                info.supports_steering = cached.supports_steering;
+                info.catalog_pending = true;
+            }
             info.agent_note = Some(error.to_string());
         }
-        Err(error) => info.agent_note = Some(format!("OpenCode discovery failed: {error}")),
+        Err(error) => {
+            if let Some(cached) = super::catalog_cache::load(&binary_path) {
+                info.models = cached.models;
+                info.authenticated |= cached.authenticated;
+                info.supports_steering = cached.supports_steering;
+                info.catalog_pending = true;
+            }
+            info.agent_note = Some(format!("OpenCode discovery failed: {error}"));
+        }
     }
     info
 }

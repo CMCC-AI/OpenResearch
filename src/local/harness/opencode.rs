@@ -48,6 +48,8 @@ use crate::local::opencode::{find_opencode, ResolvedBinary};
 const OPENCODE_REINSTALL: &str =
     "Reinstall opencode (curl -fsSL https://opencode.ai/install | bash)";
 
+#[path = "opencode_catalog_cache.rs"]
+mod catalog_cache;
 #[path = "opencode_v2.rs"]
 mod v2;
 
@@ -67,6 +69,11 @@ impl OpenCode {
             if snapshot {
                 info.record_bin(&discovered, BinProbe::Unknown);
                 config = snapshot_config().0;
+                if let Some(cached) = catalog_cache::load(&discovered) {
+                    info.models = cached.models;
+                    info.authenticated |= cached.authenticated;
+                    info.supports_steering = cached.supports_steering;
+                }
             } else {
                 match super::detect::timed_probe(
                     "opencode",
