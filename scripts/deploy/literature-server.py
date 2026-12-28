@@ -11,6 +11,12 @@ def run(args, **kw):
 def sql(container, statement, user='deeplit', database='deeplit'):
     return subprocess.check_output(['docker','exec',container,'psql','-U',user,'-d',database,'-At','-v','ON_ERROR_STOP=1','-c',statement],text=True).strip()
 
+def legacy_container():
+    for candidate in ('deeplit-web-1', 'deeplit-cmcc-web-1', 'mobilesci-literature-49-web'):
+        if subprocess.run(['docker', 'inspect', candidate], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+            return candidate
+    raise RuntimeError('No existing literature web container found (tried deeplit-web-1, deeplit-cmcc-web-1, mobilesci-literature-49-web)')
+
 def env_of(name):
     d=json.loads(subprocess.check_output(['docker','inspect',name]))[0]
     return d,dict(x.split('=',1) for x in d['Config']['Env'] if '=' in x)
@@ -26,7 +32,7 @@ def validate(bundle, stamp):
         run(['docker','exec','deeplit-db-1','pg_dump','-U','deeplit','-d','deeplit','-Fc'],stdout=f)
     clone='mobilesci-lit-check-'+stamp.lower()
     password=secrets.token_hex(20)
-    _, all_env=env_of('deeplit-web-1')
+    _, all_env=env_of(legacy_container())
     old_env={k:v for k,v in all_env.items() if k in ('NODE_ENV','DEEPLIT_AUTH_MODE','DEEPLIT_PUBLIC_ORIGIN','DEEPLIT_COOKIE_MODE','DEEPLIT_SECURE_COOKIES','DEEPLIT_DOCKAPI_URL','DEEPLIT_DOCKAPI_PUBLIC_ORIGIN','DEEPLIT_DOCKAPI_APP_ORIGIN')}
     old_env['DEEPLIT_SSO_CLIENT_SECRET']='test-only-clone-sso-secret-32-characters'
     try:
@@ -45,7 +51,7 @@ def validate(bundle, stamp):
                 run(['docker','exec','-i',clone,'psql','-U','postgres','-d','postgres','-v','ON_ERROR_STOP=1'],stdin=f,stdout=subprocess.DEVNULL)
         if snapshot(clone)!=before:raise RuntimeError('Migration changed existing identities or sessions')
         # Validate old application's public queries against migrated schema.
-        old,_=env_of('deeplit-web-1')
+        old,_=env_of(legacy_container())
         network=json.loads(subprocess.check_output(['docker','inspect',clone]))[0]['NetworkSettings']['Networks']
         ip=next(iter(network.values()))['IPAddress']
         stage='mobilesci-lit-old-check-'+stamp.lower()
@@ -129,7 +135,7 @@ def install(bundle, stamp, migrations):
             if not isinstance(peer.get(key),str) or len(peer[key])<32 or '\n' in peer[key]:raise ValueError('Invalid peer secret')
     pub=peer['publicKey'].strip()
     if not pub.startswith('ssh-ed25519 ') or '\n' in pub:raise ValueError('Invalid tunnel key')
-    _,old_env=env_of('deeplit-web-1')
+    _,old_env=env_of(legacy_container())
     role='mobilesci_literature'
     password_file=state/'database-password'
     if not password_file.exists():password_file.write_text(secrets.token_hex(32))
@@ -162,7 +168,7 @@ def install(bundle, stamp, migrations):
         run(['chown','ubuntu:ubuntu',str(auth.parent),str(auth)]);auth.chmod(0o600)
     run(['docker','load','-i',str(bundle/('deepxiv-api-image.tar' if native_mode else 'literature-image.tar'))],stdout=subprocess.DEVNULL)
     image=(bundle/('deepxiv-api-image-name' if native_mode else 'literature-image-name')).read_text().strip()
-    old,_=env_of('deeplit-web-1')
+    old,_=env_of(legacy_container())
     papers=next(m['Source'] for m in old['Mounts'] if m['Destination']=='/data/papers')
     for existing_name in ('mobilesci-literature-web', 'mobilesci-literature-api'):
         if subprocess.run(['docker','inspect',existing_name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0:
