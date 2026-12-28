@@ -1624,6 +1624,23 @@ export function DiscoverPage() {
     return map;
   }, [graphData]);
 
+  // 证据表的抽取范围：知识图谱选中的聚类就是论文级初筛；没选聚类 = 全部核心论文。
+  const extractionScope = useMemo(() => {
+    if (activeClusterId && paperClusterMap.size > 0) {
+      const ids = corePapers
+        .map((paper, index) => ({ paper, index }))
+        .filter(({ index }) => paperClusterMap.get(index) === activeClusterId)
+        .map(({ paper }) => paper.id);
+      if (ids.length > 0) {
+        const label =
+          graphData?.summary.clusters.find((cluster) => cluster.id === activeClusterId)
+            ?.label ?? activeClusterId;
+        return { paperIds: ids, label };
+      }
+    }
+    return { paperIds: corePapers.map((paper) => paper.id), label: null };
+  }, [activeClusterId, paperClusterMap, corePapers, graphData]);
+
   const indexedFilteredPapers = useMemo(() => {
     const currentYear = new Date().getFullYear();
     const minYear =
@@ -3170,7 +3187,9 @@ export function DiscoverPage() {
             <ExtractionPanel
               ownerKey={ownerKey}
               query={query}
-              paperCount={corePapers.length}
+              paperCount={extractionScope.paperIds.length}
+              paperIds={extractionScope.paperIds}
+              scopeLabel={extractionScope.label}
               snapshotId={buildDiscoverHistoryId(query, scope, source)}
               llmConfigured={llmSettingsQuery.data?.effective?.configured ?? false}
               ensureSnapshotSaved={ensureSnapshotSaved}
