@@ -242,6 +242,14 @@ export const retryQueuedMessage = (sessionId: string, itemId: string) =>
     `/api/chat/sessions/${sessionId}/queue/${encodeURIComponent(itemId)}`,
   );
 
+/** Update the text of a still-parked queued message before dispatch. */
+export const editQueuedMessage = (sessionId: string, itemId: string, text: string) =>
+  writeResponse(`/api/chat/sessions/${sessionId}/queue/${encodeURIComponent(itemId)}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ text }),
+  }).then((r) => json<{ ok: boolean; updated: boolean }>(r));
+
 /** A pasted image or uploaded file riding a chat message. */
 export interface ChatImageAttachment {
   materialId?: string;

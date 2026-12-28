@@ -598,6 +598,7 @@ export function ChatPanel({
     forkTurn,
     selectBranch,
     cancelQueued,
+    editQueued,
     retryQueued,
     setArchived,
     rename,
@@ -1677,6 +1678,7 @@ export function ChatPanel({
             retryingQueuedId={retryingQueuedId}
             onRetryQueued={(id) => void retryQueued(id)}
             onCancelQueued={cancelQueued}
+            onEditQueued={readOnly ? undefined : editQueued}
           />
           {demoHintVisible && (
             <DemoComposerHint

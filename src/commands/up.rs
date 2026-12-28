@@ -1256,7 +1256,9 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
         )
         .route(
             "/api/chat/sessions/{id}/queue/{itemId}",
-            axum::routing::delete(chat::cancel_queued_chat).post(chat::retry_queued_chat),
+            axum::routing::delete(chat::cancel_queued_chat)
+                .post(chat::retry_queued_chat)
+                .patch(chat::edit_queued_chat),
         )
         .route("/api/chat/sessions/{id}/respond", post(chat::respond_chat))
         .route("/api/projects/{project}/materials", post(materials::create))

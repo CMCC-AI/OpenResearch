@@ -9,7 +9,14 @@ import { LOCAL_PREFIX } from "../../queries/chatState";
 import { workspaceKey } from "../../queries/client";
 import { type TabOpenIntent } from "../../tabPreview";
 import { readTranscriptScroll, rememberTranscriptScroll } from "../../transcriptScrollMemory";
-import { forkPositions, interleaveTranscriptRows, type TranscriptGuest, type TranscriptRow } from "../../transcriptTree";
+import {
+  forkPositions,
+  formatTranscriptDateLabel,
+  insertTranscriptDateDividers,
+  interleaveTranscriptRows,
+  type TranscriptGuest,
+  type TranscriptTimelineRow,
+} from "../../transcriptTree";
 import {
   firstPendingPermission,
   Message,
@@ -105,10 +112,11 @@ export const Transcript = memo(function Transcript({
     [messages, activePermissionId],
   );
   // 来宾发言按时间插进消息之间；分支、提示与输出尾巴仍只看本会话的 visibleMessages。
-  const visibleRows = useMemo(
-    () => interleaveTranscriptRows(visibleMessages, guests, (id) => id.startsWith(LOCAL_PREFIX)),
-    [visibleMessages, guests],
-  );
+  const isLocalId = useCallback((id: string) => id.startsWith(LOCAL_PREFIX), []);
+  const visibleRows = useMemo(() => {
+    const interleaved = interleaveTranscriptRows(visibleMessages, guests, isLocalId);
+    return insertTranscriptDateDividers(interleaved, { isLocal: isLocalId });
+  }, [visibleMessages, guests, isLocalId]);
   const rowIndexOf = useMemo(() => new Map(visibleRows.map((row, index) => [row.id, index])), [visibleRows]);
   // forkPositions indexes only non-local ids, so a local bearer would page as 0/1.
   const positions = useMemo(() => {
@@ -248,8 +256,26 @@ export const Transcript = memo(function Transcript({
       </button>
       <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
       {virtualizer.getVirtualItems().map((item) => {
-        const row: TranscriptRow<ChatMessage, TranscriptGuest> | undefined = visibleRows[item.index];
+        const row: TranscriptTimelineRow<ChatMessage, TranscriptGuest> | undefined = visibleRows[item.index];
         if (!row) return null;
+        if (row.kind === "date") {
+          return (
+            <div
+              key={row.id}
+              data-index={item.index}
+              ref={virtualizer.measureElement}
+              role="separator"
+              className="absolute left-0 flex w-full items-center gap-3 pb-4"
+              style={{ top: item.start }}
+            >
+              <span className="h-px flex-1 bg-border" aria-hidden="true" />
+              <span className="shrink-0 text-xs font-medium text-muted">
+                {formatTranscriptDateLabel(row.timestamp, Date.now(), getLocale())}
+              </span>
+              <span className="h-px flex-1 bg-border" aria-hidden="true" />
+            </div>
+          );
+        }
         const rowEvents = {
           onClickCapture: (event: React.MouseEvent) => {
             if (!(event.target instanceof Element) || !event.target.closest("[data-work-toggle]")) return;

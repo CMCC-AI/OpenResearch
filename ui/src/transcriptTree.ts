@@ -45,6 +45,83 @@ export type TranscriptRow<T extends TreeNode, G extends TranscriptGuest> =
   | { kind: "message"; id: string; message: T }
   | { kind: "guest"; id: string; guest: G };
 
+export interface TranscriptDateRow {
+  kind: "date";
+  id: string;
+  timestamp: number;
+  dayKey: string;
+}
+
+export type TranscriptTimelineRow<T extends TreeNode, G extends TranscriptGuest> =
+  | TranscriptRow<T, G>
+  | TranscriptDateRow;
+
+export function transcriptDayKey(timestamp: number): string {
+  const date = new Date(timestamp);
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+export function formatTranscriptDateLabel(
+  timestamp: number,
+  now = Date.now(),
+  locale = "zh-CN",
+): string {
+  const day = transcriptDayKey(timestamp);
+  const today = transcriptDayKey(now);
+  const yesterdayDate = new Date(now);
+  yesterdayDate.setDate(yesterdayDate.getDate() - 1);
+  const yesterday = transcriptDayKey(yesterdayDate.getTime());
+  const isZh = locale.toLowerCase().startsWith("zh");
+  if (day === today) return isZh ? "今天" : "Today";
+  if (day === yesterday) return isZh ? "昨天" : "Yesterday";
+  const sameYear = new Date(timestamp).getFullYear() === new Date(now).getFullYear();
+  return new Intl.DateTimeFormat(locale, {
+    ...(sameYear ? {} : { year: "numeric" }),
+    month: "short",
+    day: "numeric",
+  }).format(new Date(timestamp));
+}
+
+/** Insert centered date dividers when a conversation spans multiple calendar days
+ * or starts before today. Single-day conversations from today stay uncluttered. */
+export function insertTranscriptDateDividers<
+  T extends TreeNode & { createdAt?: number },
+  G extends TranscriptGuest,
+>(
+  rows: TranscriptRow<T, G>[],
+  options: { now?: number; isLocal?: (id: string) => boolean } = {},
+): TranscriptTimelineRow<T, G>[] {
+  const now = options.now ?? Date.now();
+  const isLocal = options.isLocal ?? (() => false);
+  const todayKey = transcriptDayKey(now);
+  const dayKeys = new Set<string>();
+  for (const row of rows) {
+    const ts = row.kind === "guest" ? row.guest.at : (isLocal(row.id) ? undefined : row.message.createdAt);
+    if (typeof ts === "number" && Number.isFinite(ts)) {
+      dayKeys.add(transcriptDayKey(ts));
+    }
+  }
+  const shouldInsert = dayKeys.size >= 2 || (dayKeys.size === 1 && !dayKeys.has(todayKey));
+  if (!shouldInsert) return rows;
+  const out: TranscriptTimelineRow<T, G>[] = [];
+  let lastDay: string | null = null;
+  for (const row of rows) {
+    const ts = row.kind === "guest" ? row.guest.at : (isLocal(row.id) ? undefined : row.message.createdAt);
+    if (typeof ts === "number" && Number.isFinite(ts)) {
+      const dayKey = transcriptDayKey(ts);
+      if (dayKey !== lastDay) {
+        out.push({ kind: "date", id: `date:${dayKey}`, timestamp: ts, dayKey });
+        lastDay = dayKey;
+      }
+    }
+    out.push(row);
+  }
+  return out;
+}
+
 /** 没有可信时间的条目排在最后：本地消息按客户端时钟打点，专家会话按服务端时钟。 */
 const UNSORTED_AT = Number.MAX_SAFE_INTEGER;
 

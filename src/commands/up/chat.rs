@@ -910,6 +910,36 @@ pub(super) async fn cancel_queued_chat(
     .await
 }
 
+#[derive(Deserialize)]
+pub(super) struct EditQueuedReq {
+    text: String,
+}
+
+/// Update one parked message's text before dispatch (`#1363`).
+pub(super) async fn edit_queued_chat(
+    State(state): State<AppState>,
+    Path((id, item_id)): Path<(String, String)>,
+    Json(req): Json<EditQueuedReq>,
+) -> ApiResult {
+    let trimmed = req.text.trim().to_string();
+    if trimmed.is_empty() {
+        return Err(bad_request("queued message text cannot be empty"));
+    }
+    blocking_api(move || {
+        reject_if_stopping(&state)?;
+        reject_if_moving(&state)?;
+        let updated = state.chat.edit_queued(&id, &item_id, &trimmed)?;
+        if !updated {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                "queued message is no longer available for editing".into(),
+            ));
+        }
+        Ok(Json(json!({ "ok": true, "updated": updated })))
+    })
+    .await
+}
+
 /// Retry one queued message after its safe delivery budget was exhausted.
 pub(super) async fn retry_queued_chat(
     State(state): State<AppState>,

@@ -878,6 +878,100 @@ impl ChatHost {
         self.cancel_queued_with_store(session_id, item_id, Store::open)
     }
 
+    /// Update the text of one parked message before it is dispatched (`#1363`).
+    pub fn edit_queued(
+        self: &Arc<Self>,
+        session_id: &str,
+        item_id: &str,
+        text: &str,
+    ) -> Result<bool> {
+        self.edit_queued_with_store(session_id, item_id, text, Store::open)
+    }
+
+    pub(super) fn edit_queued_with_store(
+        self: &Arc<Self>,
+        session_id: &str,
+        item_id: &str,
+        text: &str,
+        open: impl FnOnce() -> Result<Store>,
+    ) -> Result<bool> {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return Ok(false);
+        }
+        let _mutation = self
+            .queue_persistence
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if self.queue_cancellation_pending(session_id)
+            || self
+                .queue_dispatch_in_flight
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(session_id)
+                .is_some_and(|active| active == item_id)
+        {
+            return Ok(false);
+        }
+        let updated = {
+            let map = self.queued.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(mut item) = map
+                .get(session_id)
+                .and_then(|queue| queue.iter().find(|m| m.id == item_id))
+                .cloned()
+            else {
+                return Ok(false);
+            };
+            let was_blocked = queued_delivery_exhausted(&item);
+            item.text = trimmed.to_string();
+            item.transcript_text = None;
+            item.request_hash = turn_request_hash(
+                &[AnnotatedText {
+                    text: item.text.clone(),
+                    annotations: item.annotations.clone(),
+                }],
+                &TranscriptDisplay {
+                    text: None,
+                    annotations: None,
+                    record_user_message: true,
+                },
+                &item.overrides,
+                &TurnAttachments::Uploaded(item.images.clone()),
+            )?;
+            if was_blocked || item.dispatch_error.is_some() {
+                item.dispatch_attempts = 0;
+                item.dispatch_error = None;
+                item.next_retry_at = None;
+            }
+            (item, was_blocked)
+        };
+        let (item, was_blocked) = updated;
+        let payload_json = serde_json::to_string(&item)?;
+        let store = open()?;
+        store.update_queued_chat_message(item_id, &payload_json)?;
+        {
+            let mut map = self.queued.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(slot) = map
+                .get_mut(session_id)
+                .and_then(|queue| queue.iter_mut().find(|m| m.id == item_id))
+            {
+                *slot = item;
+            }
+        }
+        if was_blocked {
+            self.queue_dispatch_suppressed
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(session_id);
+        }
+        drop(_mutation);
+        self.emit_queued(session_id);
+        if was_blocked {
+            self.resume_persisted_queues();
+        }
+        Ok(true)
+    }
+
     pub(super) fn cancel_queued_with_store(
         self: &Arc<Self>,
         session_id: &str,

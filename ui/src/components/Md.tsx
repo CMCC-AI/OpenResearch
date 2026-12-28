@@ -314,18 +314,110 @@ function FileChip({
 }) {
   const name = path.split("/").pop() || path;
   const label = line != null ? `${name}:${line}` : name;
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close();
+    };
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("blur", close);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("blur", close);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [menu]);
+
+  const copyValue = line != null ? `${path}:${line}` : path;
+  const handleCopy = () => {
+    void navigator.clipboard?.writeText(copyValue).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1200);
+    }).catch(() => {});
+    setMenu(null);
+  };
+
   return (
-    <button
-      className="file-chip"
-      title={onOpenFile ? m.a11y_open_file_in_panel({ path: ltr(path) }) : path}
-      {...tabOpenGestureHandlers<HTMLButtonElement>((intent) =>
-        onOpenFile?.(path, line, exp, undefined, intent),
+    <>
+      <button
+        className="file-chip"
+        title={onOpenFile ? m.a11y_open_file_in_panel({ path: ltr(path) }) : path}
+        {...tabOpenGestureHandlers<HTMLButtonElement>((intent) =>
+          onOpenFile?.(path, line, exp, undefined, intent),
+        )}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          const maxX = Math.max(8, window.innerWidth - 196);
+          const maxY = Math.max(8, window.innerHeight - 132);
+          setMenu({
+            x: Math.min(event.clientX, maxX),
+            y: Math.min(event.clientY, maxY),
+          });
+        }}
+        disabled={!onOpenFile}
+      >
+        <FileCode size={12} />
+        <span className="file-chip-label">{label}</span>
+      </button>
+      {menu && createPortal(
+        <div
+          role="menu"
+          className="fixed z-50 min-w-44 rounded-md border border-border bg-background p-1 shadow-elevated"
+          style={{ left: menu.x, top: menu.y }}
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          {onOpenFile && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                className="flex w-full items-center gap-2 rounded-sm px-2.5 py-1.5 text-start text-sm text-text hover:bg-surface"
+                onClick={() => {
+                  onOpenFile(path, line, exp, undefined, "preview");
+                  setMenu(null);
+                }}
+              >
+                <FileCode size={13} className="shrink-0 text-subtext" aria-hidden="true" />
+                <span>打开文件</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="flex w-full items-center gap-2 rounded-sm px-2.5 py-1.5 text-start text-sm text-text hover:bg-surface"
+                onClick={() => {
+                  onOpenFile(path, line, exp, undefined, "keepOpen");
+                  setMenu(null);
+                }}
+              >
+                <Plus size={13} className="shrink-0 text-subtext" aria-hidden="true" />
+                <span>在新标签页固定打开</span>
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            role="menuitem"
+            className="flex w-full items-center gap-2 rounded-sm px-2.5 py-1.5 text-start text-sm text-text hover:bg-surface"
+            onClick={handleCopy}
+          >
+            {copied ? (
+              <Check size={13} className="shrink-0 text-primary" aria-hidden="true" />
+            ) : (
+              <Copy size={13} className="shrink-0 text-subtext" aria-hidden="true" />
+            )}
+            <span>复制相对路径</span>
+          </button>
+        </div>,
+        document.body,
       )}
-      disabled={!onOpenFile}
-    >
-      <FileCode size={12} />
-      <span className="file-chip-label">{label}</span>
-    </button>
+    </>
   );
 }
 
