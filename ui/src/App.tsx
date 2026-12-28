@@ -140,6 +140,7 @@ import type { SettingsTab } from "./components/SettingsPage";
 const SettingsView = lazy(() => import("./components/SettingsPage").then(module => ({ default: module.SettingsView })));
 import { DemoWelcomeModal } from "./components/Tour";
 const TreeView = lazy(() => import("./components/TreeView").then((module) => ({ default: module.TreeView })));
+const ExperimentsChart = lazy(() => import("./components/ExperimentsChart").then((module) => ({ default: module.ExperimentsChart })));
 import { onChatEvent, useOrxEvents } from "./events";
 import { closeTab, openTab, type TabOpenIntent } from "./tabPreview";
 import { Button, IconButton, MenuItem, showAlert, Spinner } from "./components/ui";
@@ -2059,11 +2060,28 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                       >
                         {m.app_tree()}
                       </button>
+                      <button
+                        className={view === "chart" ? "active" : ""}
+                        aria-pressed={view === "chart"}
+                        onClick={() => setView("chart")}
+                      >
+                        趋势图
+                      </button>
                     </div>
                   </div>
                 </div>
                 <div className="pane-content flex-1 min-h-0 relative bg-background">
-                  {view === "tree" ? (
+                  {view === "chart" ? (
+                    <Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-subtext">正在加载实验趋势图…</div>}>
+                      <ExperimentsChart
+                        experiments={visibleScopedExperiments}
+                        runs={scopedRuns}
+                        onOpen={(experiment, intent) => {
+                          openExperimentTab(experiment.id, "overview", intent);
+                        }}
+                      />
+                    </Suspense>
+                  ) : view === "tree" ? (
                     activeProject && (
                       <Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-subtext">正在加载实验图谱…</div>}>
                         <TreeView
