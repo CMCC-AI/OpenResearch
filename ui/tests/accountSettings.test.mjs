@@ -205,3 +205,94 @@ test("PersonalSettingsPage skips direct password and quota cookie calls on deskt
   assert.equal(ownQuotaCalled, 0);
   assert.equal(gatewayQuotaCalled, 1);
 });
+
+test("LocalGatewayCard renders mismatch warning, reset button, and single claim banner", () => {
+  const router = { Link: ({ to, children, ...props }) => React.createElement("a", { href: to, ...props }, children) };
+  const notice = load("product/WebPortalNotice.tsx", { "@tanstack/react-router": router });
+  const { LocalGatewayCard } = load("product/PersonalSettingsPage.tsx", {
+    "./FeaturedCases": { useCasesBase: () => "http://49.232.238.110:20281" },
+    "@tanstack/react-router": router,
+    "@tanstack/react-query": {
+      useQuery: (options) => {
+        const key = options.queryKey?.[0];
+        if (key === "platform-gateway") {
+          return {
+            data: {
+              connected: true,
+              accountUrl: "http://101.42.117.250:20281",
+              configuredAccountUrl: "http://49.232.238.110:20281",
+              installerAccountUrl: "http://49.232.238.110:20281",
+              accountUrlMismatch: true,
+              user: { id: "u1", name: "Owner", email: "owner@research.local" },
+              gatewayEnabled: true,
+              modelCount: 3,
+              offline: false,
+            },
+            isPending: false,
+            isError: false,
+            refetch: async () => {},
+          };
+        }
+        if (key === "local-service-manifest") {
+          return {
+            data: {
+              unownedProjectCount: 1,
+              sameEmailOtherEnvProjectCount: 2,
+            },
+            isPending: false,
+            isError: false,
+            refetch: async () => {},
+          };
+        }
+        return { data: [], isPending: false, isError: false, isFetching: false, error: null, refetch: async () => {} };
+      },
+      useQueryClient: () => ({ invalidateQueries: async () => {}, setQueryData: () => {} }),
+    },
+    "../api": {
+      authorizePlatformGateway: async () => ({}),
+      claimUnownedProjects: async () => ({ claimed: 3 }),
+      deleteCloudHistoryIndex: async () => {},
+      deletePlatformGatewayHistory: async () => {},
+      disconnectPlatformGateway: async () => {},
+      getCloudHistoryIndex: async () => [],
+      getLocalServiceManifest: async () => ({}),
+      getPlatformGateway: async () => ({}),
+      getPlatformGatewayDevices: async () => [],
+      getPlatformGatewayHistory: async () => [],
+      getPlatformGatewayQuota: async () => ({ enabled: false }),
+      refreshPlatformGateway: async () => ({}),
+      revokePlatformGatewayDevice: async () => ({}),
+      updatePlatformAccountUrl: async () => ({ accountUrl: "http://49.232.238.110:20281", accountUrlMismatch: true }),
+    },
+    "../components/ui": { Button: ({ children, ...props }) => React.createElement("button", props, children), showAlert: () => {} },
+    "../components/LocalEngineBanner": { LocalEngineBanner: () => null },
+    "../queries/client": { workspaceKey: (...parts) => parts },
+    "../queries/settings": { getHarnessesQuery: () => ({ queryKey: ["harnesses"] }) },
+    "../RemoteRuntime": { useRuntime: () => ({ kind: "local", version: "1.0.0" }) },
+    "./AuthSession": {
+      useAuthSession: () => ({
+        user: { id: "u1", name: "Owner", email: "owner@research.local" },
+        accountUrl: "http://49.232.238.110:20281",
+        sessionSource: "gateway",
+        canAccessResearch: true,
+        logout: async () => {},
+      }),
+    },
+    "./CloudWorkspace": { isCloudHostEnvironment: () => false },
+    "./clientReleases": {
+      fetchLatestClientRelease: async () => ({ available: false }),
+      isVersionOutdated: () => false,
+    },
+    "./ProductNav": { PlatformFrame: ({ children }) => children },
+    "./featuredCasesApi": { caseWrite: async () => {} },
+    "./tokenQuotaApi": { ownQuota: async () => ({ enabled: false }) },
+    "./WebPortalNotice": notice,
+  });
+
+  const html = renderToStaticMarkup(React.createElement(LocalGatewayCard));
+  assert.ok(html.includes("101.42.117.250:20281"));
+  assert.ok(html.includes("49.232.238.110:20281"));
+  assert.ok(html.includes("授权登录目标环境"));
+  assert.ok(html.includes("发现 3 个无归属或同邮箱旧环境的本地项目"));
+  assert.equal(html.includes("迁移本机历史项目到当前账号"), false);
+});

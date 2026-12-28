@@ -123,3 +123,29 @@ test("global workflow studio retains login, research access, and private runtime
   assert.equal(authGate("/workflows", { id: "user" }, false, true, true).props.children.type, "PersonalResearchGate");
   assert.equal(authGate("/workflows", { id: "user" }).props.children, "page");
 });
+
+test("sameAccountOrigin compares normalized origins accurately", () => {
+  const source = readFileSync(new URL("../src/product/AuthSession.tsx", import.meta.url), "utf8");
+  const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const exports = {};
+  const mocks = {
+    "../runtimeRequest": { cancelRuntimeRequests: () => {} },
+    "../sidebarSnapshot": sidebarSnapshot,
+    "../appBasePath": appBase,
+    "../pendingSubmissions": { pendingOwner: () => "", revokePendingOwner: async () => {} },
+    "../events": { onPlatformGatewayEvent: () => () => {} },
+    react: React,
+    "react/jsx-runtime": jsx,
+    "@tanstack/react-router": { Navigate: "Navigate", useRouterState: () => "/" },
+    "../components/ui": { Spinner: "Spinner" },
+    "./PersonalResearchGate": { PersonalResearchGate: "PersonalResearchGate" },
+    "./CloudWorkspace": { isCloudWorkspace: () => false },
+  };
+  new Function("require", "exports", code)((name) => mocks[name], exports);
+  const { sameAccountOrigin } = exports;
+  assert.equal(sameAccountOrigin("http://49.232.238.110:20281/", "HTTP://49.232.238.110:20281"), true);
+  assert.equal(sameAccountOrigin("http://49.232.238.110:20281", "http://101.42.117.250:20281"), false);
+  assert.equal(sameAccountOrigin("http://localhost:5300", "http://localhost:5301"), false);
+  assert.equal(sameAccountOrigin("https://example.org", "http://example.org"), false);
+  assert.equal(sameAccountOrigin(null, "http://49.232.238.110:20281"), false);
+});

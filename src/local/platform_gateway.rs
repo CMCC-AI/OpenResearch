@@ -68,11 +68,21 @@ pub struct PlatformGatewayState {
     pub last_error: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActiveAccountContext {
+    pub user_id: String,
+    pub email: String,
+    pub account_url: String,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlatformGatewayStatus {
     pub connected: bool,
     pub account_url: Option<String>,
+    pub configured_account_url: String,
+    pub installer_account_url: Option<String>,
+    pub account_url_mismatch: bool,
     pub user: Option<GatewayUser>,
     pub deep_literature_url: Option<String>,
     pub gateway_enabled: bool,
@@ -201,7 +211,7 @@ pub fn normalize_account_origin(raw: &str) -> Result<String> {
     Ok(origin)
 }
 
-fn installer_account_url() -> Option<String> {
+pub fn installer_account_url() -> Option<String> {
     raw_installer_account_origin()
 }
 
@@ -235,7 +245,13 @@ pub fn save_account_url(raw: Option<&str>) -> Result<String> {
     match raw.map(str::trim).filter(|s| !s.is_empty()) {
         Some(value) => {
             let normalized = normalize_account_origin(value)?;
-            crate::local_settings::set_persisted_account_url(Some(normalized.clone()))?;
+            if installer_account_url()
+                .is_some_and(|bundled| bundled.eq_ignore_ascii_case(&normalized))
+            {
+                crate::local_settings::set_persisted_account_url(None)?;
+            } else {
+                crate::local_settings::set_persisted_account_url(Some(normalized.clone()))?;
+            }
             Ok(normalized)
         }
         None => {
@@ -539,7 +555,23 @@ pub fn active_user_id() -> Option<String> {
         .filter(|id| !id.trim().is_empty())
 }
 
+pub fn active_account() -> Option<ActiveAccountContext> {
+    read_state()
+        .ok()
+        .flatten()
+        .filter(|st| !st.user.id.trim().is_empty())
+        .map(|st| ActiveAccountContext {
+            user_id: st.user.id,
+            email: st.user.email,
+            account_url: st.account_url,
+        })
+}
+
 pub fn status_from_state(state: Option<&PlatformGatewayState>) -> PlatformGatewayStatus {
+    let configured_account_url = default_account_url();
+    let installer_url = installer_account_url();
+    let account_url_mismatch =
+        state.is_some_and(|st| !st.account_url.eq_ignore_ascii_case(&configured_account_url));
     match state {
         Some(st) => {
             let model_count = st
@@ -557,6 +589,9 @@ pub fn status_from_state(state: Option<&PlatformGatewayState>) -> PlatformGatewa
             PlatformGatewayStatus {
                 connected: true,
                 account_url: Some(st.account_url.clone()),
+                configured_account_url,
+                installer_account_url: installer_url,
+                account_url_mismatch,
                 user: Some(st.user.clone()),
                 deep_literature_url: st.deep_literature_url.clone(),
                 gateway_enabled: st.gateway_enabled,
@@ -572,6 +607,9 @@ pub fn status_from_state(state: Option<&PlatformGatewayState>) -> PlatformGatewa
         None => PlatformGatewayStatus {
             connected: false,
             account_url: None,
+            configured_account_url,
+            installer_account_url: installer_url,
+            account_url_mismatch: false,
             user: None,
             deep_literature_url: None,
             gateway_enabled: false,
@@ -2660,5 +2698,53 @@ mod tests {
             &reqwest::Method::GET,
             "papers/bad/path/pdf"
         ));
+    }
+
+    #[test]
+    fn status_reports_account_url_mismatch_without_touching_store() {
+        let prev_account_url = std::env::var_os("ORX_ACCOUNT_URL");
+        std::env::set_var("ORX_ACCOUNT_URL", "http://127.0.0.1:4901");
+
+        let staging_state = PlatformGatewayState {
+            account_url: "http://127.0.0.1:4900".into(),
+            token: "tok-staging-1234567890".into(),
+            refresh_token: None,
+            expires_at: None,
+            node_id: None,
+            user: GatewayUser {
+                id: "staging-uid".into(),
+                email: "owner@research.local".into(),
+                name: "Owner".into(),
+                is_admin: true,
+            },
+            deep_literature_url: None,
+            gateway_enabled: false,
+            model_config: json!({}),
+            synced_at_ms: 1,
+            offline: false,
+            last_error: None,
+        };
+        let mismatched = status_from_state(Some(&staging_state));
+        assert!(mismatched.account_url_mismatch);
+        assert_eq!(mismatched.configured_account_url, "http://127.0.0.1:4901");
+
+        let prod_state = PlatformGatewayState {
+            account_url: "http://127.0.0.1:4901".into(),
+            token: "tok-prod-1234567890".into(),
+            user: GatewayUser {
+                id: "prod-uid".into(),
+                email: "OWNER@research.local".into(),
+                name: "Owner".into(),
+                is_admin: true,
+            },
+            ..staging_state
+        };
+        let matched = status_from_state(Some(&prod_state));
+        assert!(!matched.account_url_mismatch);
+
+        match prev_account_url {
+            Some(v) => std::env::set_var("ORX_ACCOUNT_URL", v),
+            None => std::env::remove_var("ORX_ACCOUNT_URL"),
+        }
     }
 }

@@ -38,6 +38,15 @@ type AuthSessionValue = {
 const AuthSessionContext = createContext<AuthSessionValue | null>(null);
 const protectedPrefixes = ["/settings", "/projects", "/workflows", "/discover", "/literature", "/capabilities", "/disciplines", "/apps", "/cases", "/admin"];
 
+export function sameAccountOrigin(left?: string | null, right?: string | null): boolean {
+  if (!left || !right) return false;
+  try {
+    return new URL(left).origin.toLowerCase() === new URL(right).origin.toLowerCase();
+  } catch {
+    return left.trim().replace(/\/+$/, "").toLowerCase() === right.trim().replace(/\/+$/, "").toLowerCase();
+  }
+}
+
 export function AuthSessionProvider({
   runtime,
   children,
@@ -107,10 +116,15 @@ export function AuthSessionProvider({
             if (gwRes.ok) {
               const gw = (await gwRes.json()) as {
                 connected?: boolean;
+                accountUrl?: string | null;
+                accountUrlMismatch?: boolean;
                 user?: AccountUser | null;
                 deepLiteratureUrl?: string | null;
               };
-              if (gw?.connected && gw.user) {
+              const envMatches =
+                !gw?.accountUrlMismatch &&
+                (!gw?.accountUrl || sameAccountOrigin(gw.accountUrl, accountUrl));
+              if (gw?.connected && gw.user && envMatches) {
                 return {
                   session: {
                     user: gw.user,

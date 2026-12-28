@@ -206,9 +206,49 @@ pub struct LoginArgs {
 
 #[derive(Args, Debug)]
 pub struct ProjectsArgs {
+    #[command(subcommand)]
+    pub action: Option<ProjectsCommand>,
+
     /// Emit local project records as JSON.
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ProjectsCommand {
+    /// Migrate local project ownership (e.g. from staging UUID to production UUID).
+    MigrateOwner(MigrateProjectOwnerArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct MigrateProjectOwnerArgs {
+    /// Filter previous owner_user_id (optional).
+    #[arg(long = "from")]
+    pub from_owner: Option<String>,
+
+    /// Target owner_user_id (defaults to active connected account).
+    #[arg(long = "to")]
+    pub to_owner: Option<String>,
+
+    /// Target owner email (defaults to active connected account email).
+    #[arg(long)]
+    pub email: Option<String>,
+
+    /// Target account URL (defaults to active account URL or configured default).
+    #[arg(long = "account-url")]
+    pub account_url: Option<String>,
+
+    /// Migrate only a single project ID.
+    #[arg(long)]
+    pub project: Option<String>,
+
+    /// Migrate unowned and all other-owner local projects on this machine.
+    #[arg(long = "all-legacy")]
+    pub all_legacy: bool,
+
+    /// Preview matching projects/jobs without modifying the local database.
+    #[arg(long = "dry-run")]
+    pub dry_run: bool,
 }
 
 #[derive(Args, Debug)]

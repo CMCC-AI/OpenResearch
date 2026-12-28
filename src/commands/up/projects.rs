@@ -50,10 +50,13 @@ pub(super) fn ensure_project_access(store: &Store, id: &str) -> std::result::Res
     let owner = store.get_local_project_owner(id)?;
     let active = local::platform_gateway::active_user_id();
     if owner.as_deref() != active.as_deref() {
-        return Err(ApiError(
-            StatusCode::FORBIDDEN,
-            "当前账号无权访问其他账号的本地研究项目".into(),
-        ));
+        let msg = match (owner.as_deref(), active.as_deref()) {
+            (None, Some(_)) => "当前账号无权访问未认领的历史本地研究项目（请在账号设置页一键认领）",
+            (Some(_), Some(_)) => "当前账号无权访问其他账号或其他环境的本地研究项目",
+            (Some(_), None) => "当前未连接云端账号，无法访问已归属的本地研究项目",
+            (None, None) => "当前账号无权访问其他账号的本地研究项目",
+        };
+        return Err(ApiError(StatusCode::FORBIDDEN, msg.into()));
     }
     Ok(())
 }
@@ -290,8 +293,16 @@ pub(super) async fn create_project(
             },
         )?;
         if !hosted_mode_enabled() {
-            let owner = local::platform_gateway::active_user_id();
-            store.set_local_project_owner(&project.id, owner.as_deref())?;
+            if let Some(account) = local::platform_gateway::active_account() {
+                store.set_local_project_owner_context(
+                    &project.id,
+                    Some(&account.user_id),
+                    Some(&account.email),
+                    Some(&account.account_url),
+                )?;
+            } else {
+                store.set_local_project_owner_context(&project.id, None, None, None)?;
+            }
         }
         if metabolomics_workspace {
             local::metabolomics::ensure_workbench_state(&project)?;

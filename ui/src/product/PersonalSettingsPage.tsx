@@ -519,10 +519,32 @@ export function LocalGatewayCard() {
       const res = await updatePlatformAccountUrl(serverUrlDraft.trim() || null);
       setServerUrlDraft(res.accountUrl);
       await statusQuery.refetch();
+      await manifestQuery.refetch();
       void devicesQuery.refetch();
-      showAlert(`已保存云端服务器地址：${res.accountUrl}`, "success");
+      showAlert(
+        res.accountUrlMismatch
+          ? `已切换云端服务器地址至 ${res.accountUrl}，请点击“重新授权设备令牌”登录目标环境（同邮箱本地项目将自动迁移）`
+          : `已保存云端服务器地址：${res.accountUrl}`,
+        res.accountUrlMismatch ? "info" : "success",
+      );
     } catch (cause) {
       showAlert(cause instanceof Error ? cause.message : "保存服务器地址失败", "error");
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const handleResetServerUrl = async () => {
+    setWorking(true);
+    try {
+      const res = await updatePlatformAccountUrl(null);
+      setServerUrlDraft(res.accountUrl);
+      await statusQuery.refetch();
+      await manifestQuery.refetch();
+      void devicesQuery.refetch();
+      showAlert(`已恢复安装包默认地址：${res.accountUrl}`, "success");
+    } catch (cause) {
+      showAlert(cause instanceof Error ? cause.message : "恢复默认地址失败", "error");
     } finally {
       setWorking(false);
     }
@@ -677,10 +699,29 @@ export function LocalGatewayCard() {
 
           <LocalEngineBanner className="rounded-lg border" />
 
-          {manifest && manifest.unownedProjectCount > 0 && (
+          {gw.accountUrlMismatch && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent-amber-border bg-accent-amber-subtle p-3 text-xs text-text">
+              <span className="min-w-0 flex-1">
+                当前登录态来自 <strong>{gw.accountUrl}</strong>，与当前目标平台{" "}
+                <strong>{gw.configuredAccountUrl}</strong> 不一致。重新授权登录后，同邮箱本地项目将自动迁移。
+              </span>
+              <div className="flex shrink-0 flex-wrap gap-2">
+                <Button size="small" variant="primary" disabled={working} onClick={() => void handleAuthorize()}>
+                  授权登录目标环境
+                </Button>
+                {gw.installerAccountUrl && gw.configuredAccountUrl !== gw.installerAccountUrl && (
+                  <Button size="small" disabled={working} onClick={() => void handleResetServerUrl()}>
+                    恢复安装包默认地址
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {manifest && (manifest.unownedProjectCount > 0 || (manifest.sameEmailOtherEnvProjectCount ?? 0) > 0) && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent-amber-border bg-accent-amber-subtle p-3 text-xs text-text">
               <span>
-                发现 {manifest.unownedProjectCount} 个升级前创建的无归属本地项目，是否关联到当前账号？
+                发现 {manifest.unownedProjectCount + (manifest.sameEmailOtherEnvProjectCount ?? 0)} 个无归属或同邮箱旧环境的本地项目，是否关联到当前账号？
               </span>
               <Button size="small" disabled={working} onClick={() => void handleClaimProjects()}>
                 一键认领到当前账号

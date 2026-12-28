@@ -72,7 +72,10 @@
 - **OS CSPRNG PKCE 与循环刷新**：`src/local/platform_gateway.rs` 使用操作系统加密随机熵生成 S256 PKCE `code_verifier`，支持通过 `POST /api/platform/local-client/refresh` 轮转 30 天 refresh token；遇到瞬态网络故障或离线时区分 `Unauthorized` 与 `Transient`，保留离线态并展示错误而非清空用户会话。
 - **凭据最小权限存储**：Windows 下优先通过 Win32 Credential Manager (`CredWriteW` / `CredReadW` / `CredDeleteW`) 保存敏感 `token` / `refresh_token`，避免明文落盘；Unix 下以 `0600` 权限落盘并剥离第三方供应商主密钥。
 - **本地控制面 Host/Origin 校验**：`src/commands/up/harnesses.rs` 的 `require_loopback_origin` 与 `require_loopback_get_origin` 严格限制回环请求来源，防止恶意网页跨站操作 `/api/platform-gateway*`。
-- **共享电脑多账号隔离**：`src/store/projects.rs` 在 `local_projects` 表引入 `owner_user_id`（启动迁移 `project-owner-v0.2.30-hybrid`）。已登录桌面用户只能读取和执行本人 `owner_user_id` 下的项目、目录扫描与代谢组学任务；升级前的历史无归属项目可通过账号设置页“认领历史无归属项目”（`POST /api/local-service/projects/claim-unowned`）显式归属到当前账号，支持在“设备会话与授权管理”中查看与吊销已授权设备。
+- **共享电脑多账号隔离与跨环境自动迁移**：`src/store/projects.rs` 在 `local_projects` 表记录 `owner_user_id`、`owner_email` 与 `owner_account_url`（迁移 `project-owner-v0.2.30-hybrid` 与 `project-owner-context-v1`）。已登录桌面用户只能读取和执行本人 `owner_user_id` 下的项目、目录扫描与代谢组学任务：
+  - **同邮箱跨环境自动迁移**：当用户从预发布切换至生产环境并使用同一邮箱登录时，`connect_platform_gateway` / `callback_platform_gateway` 调用应用层 `sync_same_email_owner_after_connect`，自动将旧环境 UUID 下的同邮箱项目、`local_jobs` 与 `authorized_roots` 迁移至当前生产 UUID；不会自动迁移其他邮箱账号的数据。
+  - **环境一致性校验**：桌面端 `PlatformGatewayStatus` 是 `configuredAccountUrl`、`installerAccountUrl` 与 `accountUrlMismatch` 的单一真源；切换为安装包默认地址时自动清理 `settings.json` 中的旧 `accountUrl` 覆盖。`AuthSessionProvider` 在 `accountUrlMismatch` 或源地址不一致时引导重新登录目标环境。
+  - **显式认领与离线运维**：支持通过账号设置页「一键认领到当前账号」（`POST /api/local-service/projects/claim-unowned`）认领无归属或同邮箱旧环境项目；UI 不提供跨邮箱强行接管入口以保持共享电脑多账号隔离。单机管理员离线运维如需迁移历史归属，可使用内置 CLI `orx projects migrate-owner`（支持 `--dry-run` 预览）。支持在“设备会话与授权管理”中查看与吊销已授权设备。
 
 ---
 

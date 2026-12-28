@@ -347,6 +347,8 @@ test("MetabolomicsDrawer renders wide toggle, artifacts cloud archive feedback, 
 
 test("MetabolomicsWorkbench and ReviewPanel support bulk exclude and interactive file/image previews", () => {
   const wbSource = readFileSync(new URL("../src/product/MetabolomicsWorkbench.tsx", import.meta.url), "utf8");
+  assert.equal(wbSource.includes("migrateLocalProjectsOwner"), false);
+  assert.ok(wbSource.includes('navigate({ to: "/apps/metabolomics", search: {}, replace: true })'));
   const reviewSource = readFileSync(new URL("../src/product/MetabolomicsReviewPanel.tsx", import.meta.url), "utf8");
   assert.ok(wbSource.includes("<ChatImageScope"));
   assert.ok(wbSource.includes("<Message"));

@@ -7,6 +7,96 @@ use crate::local::model::{LocalExperiment, LocalProject};
 use super::{now_ms, skills, Store};
 
 #[derive(Debug, Clone)]
+pub struct ProjectOwnerMigrationPlan<'a> {
+    pub target_user_id: &'a str,
+    pub target_email: Option<&'a str>,
+    pub target_account_url: Option<&'a str>,
+    pub project_id: Option<&'a str>,
+    pub from_owner_user_id: Option<&'a str>,
+    pub include_unowned: bool,
+    pub include_same_email: bool,
+    pub include_other_owners: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectMigrationCandidate {
+    pub id: String,
+    pub name: String,
+    pub previous_owner_user_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProjectOwnershipMigration {
+    pub migrated_projects: usize,
+    pub migrated_jobs: usize,
+    pub old_owner_ids: Vec<String>,
+}
+
+fn select_owner_migration_candidates(
+    conn: &rusqlite::Connection,
+    plan: &ProjectOwnerMigrationPlan<'_>,
+) -> Result<Vec<ProjectMigrationCandidate>> {
+    let target_user_id = plan.target_user_id.trim();
+    let target_email = plan.target_email.map(str::trim).filter(|s| !s.is_empty());
+    let from_owner_user_id = plan
+        .from_owner_user_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let project_id = plan.project_id.map(str::trim).filter(|s| !s.is_empty());
+
+    let mut stmt = conn.prepare(
+        "SELECT id, name, owner_user_id, owner_email
+         FROM local_projects
+         WHERE id != '__quick_chat__'",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Option<String>>(2)?
+                .filter(|v| !v.trim().is_empty()),
+            row.get::<_, Option<String>>(3)?
+                .filter(|v| !v.trim().is_empty()),
+        ))
+    })?;
+
+    let mut matched = Vec::new();
+    for item in rows {
+        let (pid, name, owner_uid, owner_email) = item?;
+        if let Some(only_pid) = project_id {
+            if pid != only_pid {
+                continue;
+            }
+        }
+        let owner_ref = owner_uid.as_deref();
+        if owner_ref == Some(target_user_id) {
+            continue;
+        }
+        let matches = match owner_ref {
+            None => plan.include_unowned,
+            Some(existing) => {
+                let match_from = from_owner_user_id.is_some_and(|from| existing == from);
+                let match_email = plan.include_same_email
+                    && target_email.is_some_and(|target_e| {
+                        owner_email
+                            .as_deref()
+                            .is_some_and(|e| e.eq_ignore_ascii_case(target_e))
+                    });
+                match_from || match_email || plan.include_other_owners
+            }
+        };
+        if matches {
+            matched.push(ProjectMigrationCandidate {
+                id: pid,
+                name,
+                previous_owner_user_id: owner_uid,
+            });
+        }
+    }
+    Ok(matched)
+}
+
+#[derive(Debug, Clone)]
 pub struct ProjectActivitySummary {
     pub project_id: String,
     pub total_agents: usize,
@@ -90,12 +180,173 @@ impl Store {
             .filter(|v| !v.trim().is_empty()))
     }
 
+    #[cfg(test)]
     pub fn set_local_project_owner(&self, id: &str, owner_user_id: Option<&str>) -> Result<()> {
         self.conn.execute(
             "UPDATE local_projects SET owner_user_id = ?2 WHERE id = ?1",
             params![id, owner_user_id],
         )?;
         Ok(())
+    }
+
+    pub fn set_local_project_owner_context(
+        &self,
+        id: &str,
+        owner_user_id: Option<&str>,
+        owner_email: Option<&str>,
+        owner_account_url: Option<&str>,
+    ) -> Result<()> {
+        self.conn.execute(
+            "UPDATE local_projects
+             SET owner_user_id = ?2,
+                 owner_email = ?3,
+                 owner_account_url = ?4
+             WHERE id = ?1",
+            params![id, owner_user_id, owner_email, owner_account_url],
+        )?;
+        Ok(())
+    }
+
+    pub fn backfill_local_project_owner_context(
+        &self,
+        owner_user_id: &str,
+        owner_email: &str,
+        owner_account_url: &str,
+    ) -> Result<usize> {
+        let count = self.conn.execute(
+            "UPDATE local_projects
+             SET owner_email = ?2,
+                 owner_account_url = ?3
+             WHERE id != '__quick_chat__'
+               AND owner_user_id = ?1
+               AND (owner_email IS NULL OR owner_email = ''
+                    OR owner_account_url IS NULL OR owner_account_url = ''
+                    OR LOWER(owner_account_url) != LOWER(?3))",
+            params![owner_user_id, owner_email, owner_account_url],
+        )?;
+        Ok(count)
+    }
+
+    pub fn count_same_email_other_owner_projects(
+        &self,
+        active_user_id: &str,
+        active_email: &str,
+    ) -> Result<usize> {
+        if active_email.trim().is_empty() {
+            return Ok(0);
+        }
+        let count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM local_projects
+             WHERE id != '__quick_chat__'
+               AND owner_user_id IS NOT NULL
+               AND owner_user_id != ''
+               AND owner_user_id != ?1
+               AND owner_email IS NOT NULL
+               AND LOWER(owner_email) = LOWER(?2)",
+            params![active_user_id, active_email.trim()],
+            |row| row.get(0),
+        )?;
+        Ok(count.max(0) as usize)
+    }
+
+    pub fn preview_local_projects_owner_migration(
+        &self,
+        plan: &ProjectOwnerMigrationPlan<'_>,
+    ) -> Result<Vec<ProjectMigrationCandidate>> {
+        select_owner_migration_candidates(&self.conn, plan)
+    }
+
+    pub fn migrate_local_projects_owner(
+        &self,
+        plan: &ProjectOwnerMigrationPlan<'_>,
+    ) -> Result<ProjectOwnershipMigration> {
+        let target_user_id = plan.target_user_id.trim();
+        let target_email = plan.target_email.map(str::trim).filter(|s| !s.is_empty());
+        let target_account_url = plan
+            .target_account_url
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let from_owner_user_id = plan
+            .from_owner_user_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let project_id = plan.project_id.map(str::trim).filter(|s| !s.is_empty());
+
+        let tx = self.begin()?;
+        let matched = select_owner_migration_candidates(&tx, plan)?;
+        let old_owner_set: std::collections::BTreeSet<String> = matched
+            .iter()
+            .filter_map(|c| c.previous_owner_user_id.clone())
+            .collect();
+
+        let mut migrated_projects = 0usize;
+        let mut migrated_jobs = 0usize;
+        for candidate in &matched {
+            migrated_projects += tx.execute(
+                "UPDATE local_projects
+                 SET owner_user_id = ?2,
+                     owner_email = COALESCE(?3, owner_email),
+                     owner_account_url = COALESCE(?4, owner_account_url)
+                 WHERE id = ?1",
+                params![
+                    &candidate.id,
+                    target_user_id,
+                    target_email,
+                    target_account_url
+                ],
+            )?;
+            migrated_jobs += tx.execute(
+                "UPDATE local_jobs
+                 SET owner_user_id = ?2
+                 WHERE project_id = ?1
+                   AND (owner_user_id IS NULL OR owner_user_id = '' OR owner_user_id != ?2)",
+                params![&candidate.id, target_user_id],
+            )?;
+        }
+
+        if project_id.is_none() {
+            if plan.include_unowned {
+                migrated_jobs += tx.execute(
+                    "UPDATE local_jobs
+                     SET owner_user_id = ?1
+                     WHERE owner_user_id IS NULL OR owner_user_id = ''",
+                    params![target_user_id],
+                )?;
+            }
+            if let Some(from_uid) = from_owner_user_id {
+                migrated_jobs += tx.execute(
+                    "UPDATE local_jobs
+                     SET owner_user_id = ?2
+                     WHERE owner_user_id = ?1 AND owner_user_id != ?2",
+                    params![from_uid, target_user_id],
+                )?;
+            }
+            if plan.include_other_owners {
+                migrated_jobs += tx.execute(
+                    "UPDATE local_jobs
+                     SET owner_user_id = ?1
+                     WHERE owner_user_id IS NOT NULL
+                       AND owner_user_id != ''
+                       AND owner_user_id != ?1",
+                    params![target_user_id],
+                )?;
+            }
+            for old_uid in &old_owner_set {
+                migrated_jobs += tx.execute(
+                    "UPDATE local_jobs
+                     SET owner_user_id = ?2
+                     WHERE owner_user_id = ?1 AND owner_user_id != ?2",
+                    params![old_uid, target_user_id],
+                )?;
+            }
+        }
+
+        tx.commit()?;
+        Ok(ProjectOwnershipMigration {
+            migrated_projects,
+            migrated_jobs,
+            old_owner_ids: old_owner_set.into_iter().collect(),
+        })
     }
 
     pub fn list_local_project_owners(
@@ -126,14 +377,6 @@ impl Store {
             |row| row.get(0),
         )?;
         Ok(count.max(0) as usize)
-    }
-
-    pub fn claim_unowned_local_projects(&self, owner_user_id: &str) -> Result<usize> {
-        let count = self.conn.execute(
-            "UPDATE local_projects SET owner_user_id = ?1 WHERE id != '__quick_chat__' AND (owner_user_id IS NULL OR owner_user_id = '')",
-            [owner_user_id],
-        )?;
-        Ok(count)
     }
 
     /// Delete a project and everything hanging off it (chats, runs,

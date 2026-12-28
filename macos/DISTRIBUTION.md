@@ -119,7 +119,7 @@ Never commit the `.p12`.
 
 ```bash
 # All-in-one MobileSci.app + MobileSci.dmg (bundles OpenCode, metabolomics engine, relocatable Python, account-url.txt)
-ORX_MACOS_BUNDLE_ALL=1 ORX_DEFAULT_ACCOUNT_URL=http://101.42.117.250:20281 bash scripts/build-macos-app.sh
+ORX_MACOS_BUNDLE_ALL=1 ORX_DEFAULT_ACCOUNT_URL=http://49.232.238.110:20281 bash scripts/build-macos-app.sh
 bash scripts/package-macos-app.sh
 
 # Universal signed + notarized distribution build:

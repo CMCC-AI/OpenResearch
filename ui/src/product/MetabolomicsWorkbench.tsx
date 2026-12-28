@@ -1,4 +1,4 @@
-import { Link, useSearch } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
@@ -414,6 +414,7 @@ function clearStoredProjectId(userId?: string | null): void {
 
 export function MetabolomicsWorkbench() {
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const runtime = useRuntime();
   const auth = useOptionalAuthSession();
   const activeUserId = auth?.user?.id ?? null;
@@ -644,6 +645,12 @@ export function MetabolomicsWorkbench() {
   const workspaceAuthBlocked = Boolean(
     workspaceErrorMessage &&
       (!auth?.user || /403|无权访问|请先登录|未登录|已失效|已过期|已撤销/.test(workspaceErrorMessage)),
+  );
+  const blockedByOtherOwnerOrEnv = Boolean(
+    workspaceAuthBlocked &&
+      isDesktopLocal &&
+      auth?.user &&
+      localManifestQuery.data?.accountConnected,
   );
   const currentProject = useMemo(
     () => researchProjects.find((p) => p.id === selectedProjectId),
@@ -1871,30 +1878,65 @@ export function MetabolomicsWorkbench() {
                     <ShieldAlert size={18} className="mt-0.5 shrink-0 text-accent-amber" aria-hidden="true" />
                     <div className="min-w-0 flex-1">
                       <h2 className="m-0 text-base font-semibold text-text">
-                        {workspaceAuthBlocked ? "当前登录态无法打开该历史项目" : "无法加载代谢组学工作区"}
+                        {blockedByOtherOwnerOrEnv
+                          ? "该历史项目归属其他账号或旧环境"
+                          : workspaceAuthBlocked
+                            ? "当前登录态无法打开该历史项目"
+                            : "无法加载代谢组学工作区"}
                       </h2>
                       <p className="m-0 mt-1 text-sm text-subtext">{workspaceErrorMessage}</p>
+                      {blockedByOtherOwnerOrEnv && (
+                        <p className="m-0 mt-1 text-xs text-muted">
+                          预发布与生产环境的账号 UUID 相互独立；重新登录不会改变本机历史项目归属。如需认领无归属或同邮箱旧环境项目，请前往账号与环境设置。
+                        </p>
+                      )}
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 pt-1">
-                    {workspaceAuthBlocked && auth?.login && (
-                      <Button size="small" variant="primary" onClick={() => auth.login()}>
-                        重新登录账号
+                    {blockedByOtherOwnerOrEnv ? (
+                      <Button
+                        size="small"
+                        variant="primary"
+                        onClick={() => {
+                          setSelectedProjectId("");
+                          clearStoredProjectId(activeUserId);
+                          void navigate({ to: "/apps/metabolomics", search: {}, replace: true });
+                        }}
+                      >
+                        返回工作台首页
                       </Button>
+                    ) : (
+                      workspaceAuthBlocked &&
+                      auth?.login && (
+                        <Button size="small" variant="primary" onClick={() => auth.login()}>
+                          重新登录账号
+                        </Button>
+                      )
                     )}
                     <Button size="small" variant="default" onClick={() => void workspaceQuery.refetch()}>
                       重试
                     </Button>
-                    <Button
-                      size="small"
-                      variant="default"
-                      onClick={() => {
-                        setSelectedProjectId("");
-                        clearStoredProjectId(activeUserId);
-                      }}
-                    >
-                      返回工作台首页
-                    </Button>
+                    {!blockedByOtherOwnerOrEnv && (
+                      <Button
+                        size="small"
+                        variant="default"
+                        onClick={() => {
+                          setSelectedProjectId("");
+                          clearStoredProjectId(activeUserId);
+                          void navigate({ to: "/apps/metabolomics", search: {}, replace: true });
+                        }}
+                      >
+                        返回工作台首页
+                      </Button>
+                    )}
+                    {blockedByOtherOwnerOrEnv && (
+                      <Link
+                        to="/settings/account"
+                        className="inline-flex h-7 items-center rounded-lg px-2 text-xs text-subtext no-underline hover:bg-surface hover:text-text"
+                      >
+                        账号与环境设置
+                      </Link>
+                    )}
                   </div>
                 </div>
               </div>

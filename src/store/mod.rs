@@ -269,7 +269,7 @@ mod ui_state;
 pub use chat_sessions::{StoredChatMessage, StoredChatSession};
 pub use chat_turns::{ChatTurnAdmission, StoredChatTurn, StoredQueuedChatMessage};
 pub(crate) use pool::{install_process_pool, StorePool};
-pub use projects::{OverleafLink, ProjectActivitySummary, SshHostTest};
+pub use projects::{OverleafLink, ProjectActivitySummary, ProjectOwnerMigrationPlan, SshHostTest};
 pub(crate) use runs::CHAT_TURN_LEASE_TTL_MS;
 pub use runs::{
     is_terminal_status, ChatSpawn, ChatSpawnState, RunStatus, RunWakeup, RunWakeupRegistration,
@@ -842,6 +842,14 @@ impl Store {
             &conn,
             "discover-model-v1",
             &["ALTER TABLE ui_state ADD COLUMN discover_model TEXT"],
+        )?;
+        schema::migrate_columns(
+            &conn,
+            "project-owner-context-v1",
+            &[
+                "ALTER TABLE local_projects ADD COLUMN owner_email TEXT",
+                "ALTER TABLE local_projects ADD COLUMN owner_account_url TEXT",
+            ],
         )?;
         phase("columns");
         conn.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_chat_invocation_identities AFTER DELETE ON chat_sessions BEGIN DELETE FROM native_invocation_identities WHERE session_id = OLD.id; END;")?;

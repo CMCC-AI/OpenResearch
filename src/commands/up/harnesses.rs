@@ -363,6 +363,7 @@ pub(super) async fn connect_platform_gateway(
     Json(req): Json<ConnectPlatformGatewayReq>,
 ) -> ApiResult {
     require_loopback_origin(&headers)?;
+    let previous = local::platform_gateway::active_account();
     let status = local::platform_gateway::connect_with_token(
         &req.account_url,
         &req.token,
@@ -371,6 +372,11 @@ pub(super) async fn connect_platform_gateway(
     )
     .await
     .map_err(|e| bad_request(e.to_string()))?;
+    let status_for_sync = status.clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        local_service::sync_same_email_owner_after_connect(previous.as_ref(), &status_for_sync);
+    })
+    .await;
     *state.harnesses.lock().await = None;
     state
         .chat
@@ -417,17 +423,26 @@ pub(super) async fn quota_platform_gateway(headers: HeaderMap) -> ApiResult {
 }
 
 pub(super) async fn update_platform_account_url(
+    State(state): State<AppState>,
     headers: HeaderMap,
     Json(req): Json<UpdateAccountUrlReq>,
 ) -> ApiResult {
     require_loopback_origin(&headers)?;
     let raw = req.account_url;
-    let saved = blocking_api(move || {
+    let payload = blocking_api(move || {
         let updated = local::platform_gateway::save_account_url(raw.as_deref())?;
-        Ok(Json(json!({ "accountUrl": updated })))
+        let status = local::platform_gateway::status()?;
+        Ok(Json(json!({
+            "accountUrl": updated,
+            "accountUrlMismatch": status.account_url_mismatch,
+        })))
     })
     .await?;
-    Ok(saved)
+    state.chat.emit_event(
+        "platform.gateway",
+        json!({ "status": "account_url_updated" }),
+    );
+    Ok(payload)
 }
 
 pub(super) async fn platform_gateway_history(headers: HeaderMap) -> ApiResult {
@@ -815,8 +830,17 @@ pub(super) async fn callback_platform_gateway(
         )
             .into_response();
     };
+    let previous = local::platform_gateway::active_account();
     match local::platform_gateway::complete_callback(&code, &state_param).await {
         Ok(status) => {
+            let status_for_sync = status.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                local_service::sync_same_email_owner_after_connect(
+                    previous.as_ref(),
+                    &status_for_sync,
+                );
+            })
+            .await;
             *state.harnesses.lock().await = None;
             state
                 .chat

@@ -1241,6 +1241,9 @@ export function backendDetail(backend: Run["backend"]): string {
 export interface PlatformGatewayStatus {
   connected: boolean;
   accountUrl: string | null;
+  configuredAccountUrl?: string;
+  installerAccountUrl?: string | null;
+  accountUrlMismatch?: boolean;
   user: { id: string; email: string; name: string; isAdmin?: boolean } | null;
   deepLiteratureUrl: string | null;
   gatewayEnabled: boolean;
@@ -1329,6 +1332,7 @@ export interface LocalServiceManifest {
   accountUrl: string;
   offline: boolean;
   unownedProjectCount: number;
+  sameEmailOtherEnvProjectCount?: number;
   hardware: LocalHardwareInfo;
   software: LocalSoftwareStatus[];
   database?: MetabolomicsDatabaseStatus;
@@ -1427,7 +1431,7 @@ export const updatePlatformAccountUrl = (accountUrl: string | null) =>
     method: "PUT",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ accountUrl }),
-  }).then((r) => json<{ accountUrl: string }>(r));
+  }).then((r) => json<{ accountUrl: string; accountUrlMismatch?: boolean }>(r));
 
 export const getPlatformGatewayHistory = (signal?: AbortSignal) =>
   get<{ items: HistoryIndexEntry[] }>("/api/platform-gateway/history", signal).then((r) => r.items);
@@ -1477,7 +1481,10 @@ export const removeAuthorizedRoot = (id: string) =>
   );
 
 export const claimUnownedProjects = () =>
-  post<{ claimed: number }>("/api/local-service/projects/claim-unowned", {});
+  post<{ claimed: number; migratedJobs?: number; migratedRoots?: number }>(
+    "/api/local-service/projects/claim-unowned",
+    {},
+  );
 
 export async function getCloudLocalNodes(
   baseUrl: string,

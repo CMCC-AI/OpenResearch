@@ -3497,3 +3497,142 @@ fn finish_chat_message_confirms_persisted_completed_at() {
     drop(store);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn project_owner_context_and_migration_preserve_shared_pc_isolation() {
+    let dir = std::env::temp_dir().join(format!("orx-owner-mig-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = Store::open_at(dir.clone()).unwrap();
+
+    let make_project = |id: &str, name: &str| {
+        store
+            .create_local_project(&LocalProject {
+                id: id.into(),
+                name: name.into(),
+                slug: id.into(),
+                github_owner: String::new(),
+                github_repo: String::new(),
+                github_sync_enabled: false,
+                baseline_branch: "main".into(),
+                repo_path: format!("/tmp/{id}"),
+                run_command: None,
+                paper_id: None,
+                created_at: 1,
+                updated_at: 1,
+            })
+            .unwrap();
+    };
+    make_project("p-staging-same", "Same Email Staging");
+    make_project("p-other-user", "Colleague Project");
+    make_project("p-unowned", "Legacy Unowned");
+
+    store
+        .set_local_project_owner_context(
+            "p-staging-same",
+            Some("staging-uuid"),
+            Some("owner@research.local"),
+            Some("http://101.42.117.250:20281"),
+        )
+        .unwrap();
+    store
+        .set_local_project_owner_context(
+            "p-other-user",
+            Some("colleague-uuid"),
+            Some("colleague@research.local"),
+            Some("http://49.232.238.110:20281"),
+        )
+        .unwrap();
+
+    store
+        .insert_local_job(&super::local_jobs::LocalJobRecord {
+            id: "j-staging".into(),
+            project_id: "p-staging-same".into(),
+            owner_user_id: Some("staging-uuid".into()),
+            kind: "metabolomics".into(),
+            tool_name: "run_msdial_annotation".into(),
+            arguments_json: "{}".into(),
+            status: "completed".into(),
+            phase: None,
+            current_item: None,
+            progress_percent: None,
+            message: None,
+            pid: None,
+            log_path: None,
+            result_json: None,
+            error_text: None,
+            created_at: 1,
+            started_at: None,
+            updated_at: 1,
+            finished_at: Some(2),
+        })
+        .unwrap();
+
+    assert_eq!(
+        store
+            .count_same_email_other_owner_projects("prod-uuid", "OWNER@research.local")
+            .unwrap(),
+        1
+    );
+
+    let same_email_plan = super::projects::ProjectOwnerMigrationPlan {
+        target_user_id: "prod-uuid",
+        target_email: Some("owner@research.local"),
+        target_account_url: Some("http://49.232.238.110:20281"),
+        project_id: None,
+        from_owner_user_id: None,
+        include_unowned: false,
+        include_same_email: true,
+        include_other_owners: false,
+    };
+    let preview = store
+        .preview_local_projects_owner_migration(&same_email_plan)
+        .unwrap();
+    assert_eq!(preview.len(), 1);
+    assert_eq!(preview[0].id, "p-staging-same");
+
+    // Same-email auto-migration moves staging project + job, leaving colleague's project untouched.
+    let auto_mig = store
+        .migrate_local_projects_owner(&same_email_plan)
+        .unwrap();
+    assert_eq!(auto_mig.migrated_projects, 1);
+    assert_eq!(auto_mig.migrated_jobs, 1);
+    assert_eq!(auto_mig.old_owner_ids, vec!["staging-uuid"]);
+    assert_eq!(
+        store.get_local_project_owner("p-staging-same").unwrap(),
+        Some("prod-uuid".into())
+    );
+    assert_eq!(
+        store
+            .get_local_job("j-staging")
+            .unwrap()
+            .unwrap()
+            .owner_user_id,
+        Some("prod-uuid".into())
+    );
+    assert_eq!(
+        store.get_local_project_owner("p-other-user").unwrap(),
+        Some("colleague-uuid".into())
+    );
+    assert_eq!(store.get_local_project_owner("p-unowned").unwrap(), None);
+
+    // Explicit migration with include_unowned=true & include_other_owners=true moves remaining rows.
+    let full_plan = super::projects::ProjectOwnerMigrationPlan {
+        include_unowned: true,
+        include_other_owners: true,
+        ..same_email_plan
+    };
+    let full_preview = store
+        .preview_local_projects_owner_migration(&full_plan)
+        .unwrap();
+    assert_eq!(full_preview.len(), 2);
+    let full_mig = store.migrate_local_projects_owner(&full_plan).unwrap();
+    assert_eq!(full_mig.migrated_projects, 2);
+    assert_eq!(store.count_unowned_local_projects().unwrap(), 0);
+    assert_eq!(
+        store.get_local_project_owner("p-other-user").unwrap(),
+        Some("prod-uuid".into())
+    );
+
+    drop(store);
+    let _ = std::fs::remove_dir_all(dir);
+}
