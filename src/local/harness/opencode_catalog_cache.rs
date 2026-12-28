@@ -125,12 +125,7 @@ pub(super) fn save_at(path: &Path, entry: &CachedCatalog) -> std::io::Result<()>
 }
 
 pub(super) fn load(binary_path: &Path) -> Option<CachedCatalog> {
-    load_at(
-        &cache_path(),
-        binary_path,
-        &config_fingerprint(),
-        now_ms(),
-    )
+    load_at(&cache_path(), binary_path, &config_fingerprint(), now_ms())
 }
 
 pub(super) fn save(
