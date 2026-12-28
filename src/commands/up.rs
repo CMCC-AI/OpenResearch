@@ -228,7 +228,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         restart: Arc::new(tokio::sync::Notify::new()),
         desktop_app: args.desktop_app,
     };
-    // Plan-mode turns hand this port to the `orx mcp-gate` permission bridge.
+    // Share the bound port with the OpenCode host.
     state.chat.set_up_port(actual_port);
     // Before any queue, notice or lease sweep can take a quit turn's slot.
     state.chat.resume_quit_turns().await;

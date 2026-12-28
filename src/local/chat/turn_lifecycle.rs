@@ -520,9 +520,6 @@ impl ChatHost {
         if !should_finish {
             return;
         }
-        // Any bridge card still pending belongs to the turn that just ended —
-        // deny it so the (dying) bridge child's long-poll unblocks.
-        self.cancel_pending_permissions(session_id);
         let mut session = self
             .finish_session_metadata_with_store(session_id, message_id, Store::open)
             .await
@@ -656,7 +653,6 @@ impl ChatHost {
             if let Some(active) = active.as_ref() {
                 active.handle.abort();
             }
-            host.cancel_pending_permissions(&session_id);
             let turn_id = active.as_ref().map(|a| a.turn_id.clone()).or(reserved_turn);
             let cancel_turn_id = (mode == StopMode::Cancel)
                 .then(|| turn_id.clone())

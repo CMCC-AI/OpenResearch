@@ -44,6 +44,7 @@ test("private space gateway blocks machine administration and path confusion", (
       "/api/settings/modal",
       "/api/settings/tinker",
       "/api/settings/k8s",
+      "/api/settings/local/usage",
       "/api/files/abs",
       "/api/files/abs/raw",
       "/api/platform-gateway/status",

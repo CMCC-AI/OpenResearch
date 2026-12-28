@@ -8,7 +8,7 @@ import type {
   LiteratureSource,
   SemanticClusterItem,
 } from "../api";
-import { alphaxivPaperUrl } from "../components/LitSourceLogo";
+import { alphaxivPaperUrl } from "../components/litSourceUrls.ts";
 import type { WorkflowDraftInput, WorkflowTask } from "../workflow/model";
 import type { DisciplineCategory } from "./disciplinesData";
 

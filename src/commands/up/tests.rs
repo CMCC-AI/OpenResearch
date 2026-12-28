@@ -1175,6 +1175,7 @@ fn hosted_mode_blocks_local_admin_paths_and_allows_research_apis() {
         "/api/settings/modal",
         "/api/settings/tinker",
         "/api/settings/k8s",
+        "/api/settings/local/usage",
         "/api/settings/commands/run",
         "/api/settings/openresearch/login",
         "/api/files/abs",

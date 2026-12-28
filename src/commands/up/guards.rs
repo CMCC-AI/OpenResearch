@@ -31,6 +31,7 @@ pub(super) fn is_hosted_mode_blocked_path(path: &str) -> bool {
         "/api/settings/modal",
         "/api/settings/tinker",
         "/api/settings/k8s",
+        "/api/settings/local/usage",
         "/api/local-models",
         "/api/platform-gateway",
         "/api/local-service",

@@ -1,29 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import test from "node:test";
-import ts from "typescript";
 import { literatureSources, externalLiteratureSources } from "../src/literatureSources.ts";
-
-const require = createRequire(import.meta.url);
-
-function loadLitSourceLogo() {
-  const source = readFileSync(new URL("../src/components/LitSourceLogo.tsx", import.meta.url), "utf8");
-  const { outputText } = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2022,
-      jsx: ts.JsxEmit.ReactJSX,
-    },
-  });
-  const mod = { exports: {} };
-  const mockRequire = (id) => {
-    if (id.endsWith(".svg") || id === "../orxCommand") return {};
-    return require(id);
-  };
-  new Function("require", "module", "exports", outputText)(mockRequire, mod, mod.exports);
-  return mod.exports;
-}
+import { doiFrom, paperUrl } from "../src/components/litSourceUrls.ts";
 
 test("shared literature catalog includes all eleven adapters", () => {
   assert.deepEqual(literatureSources.map(item => item.id), [
@@ -52,7 +31,6 @@ test("publisher directories use official links without becoming search adapter I
 });
 
 test("paperUrl preserves versioned Crossref DOIs while stripping bioRxiv content suffixes", () => {
-  const { paperUrl, doiFrom } = loadLitSourceLogo();
   assert.equal(
     paperUrl("crossref", "10.21203/rs.3.rs-5351103/v1"),
     "https://doi.org/10.21203/rs.3.rs-5351103/v1",
@@ -84,7 +62,6 @@ test("alphaxiv adapter uses official arXiv URL and logomark", () => {
   assert.equal(entry?.name, "arXiv");
   assert.equal(entry?.url, "https://arxiv.org/");
 
-  const { paperUrl } = loadLitSourceLogo();
   assert.equal(paperUrl("alphaxiv", "2401.12345"), "https://arxiv.org/abs/2401.12345");
   assert.equal(paperUrl("alphaxiv", "2401.12345v2"), "https://arxiv.org/abs/2401.12345v2");
   assert.equal(paperUrl("alphaxiv", "math/0211159"), "https://arxiv.org/abs/math/0211159");
@@ -97,9 +74,12 @@ test("alphaxiv adapter uses official arXiv URL and logomark", () => {
     "https://arxiv.org/abs/2401.12345",
   );
   assert.equal(paperUrl("alphaxiv", "arXiv:2401.12345"), "https://arxiv.org/abs/2401.12345");
+  assert.equal(
+    paperUrl("alphaxiv", "psyarxiv:2u7h4"),
+    "https://www.alphaxiv.org/abs/psyarxiv:2u7h4",
+  );
 
   const logoSource = readFileSync(new URL("../src/components/LitSourceLogo.tsx", import.meta.url), "utf8");
   assert.ok(logoSource.includes('../assets/lit-sources/arxiv.svg'));
   assert.ok(!logoSource.includes("alphaxiv.svg"));
-  assert.ok(!logoSource.includes("alphaxiv.org"));
 });

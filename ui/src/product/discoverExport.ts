@@ -131,7 +131,7 @@ function isSafeHttpUrl(raw?: string | null): raw is string {
   }
 }
 
-import { alphaxivPaperUrl } from "../components/LitSourceLogo";
+import { alphaxivPaperUrl } from "../components/litSourceUrls.ts";
 
 export function paperLinkUrl(source: LiteratureSource, id: string): string {
   if (id.startsWith("http://") || id.startsWith("https://")) return id;

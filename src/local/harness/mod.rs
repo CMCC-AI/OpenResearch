@@ -43,7 +43,6 @@ use crate::store::Store;
 pub(crate) use detect::{detect_spawn_output_timed, spawn_retrying_busy, unique as unique_bins};
 pub use detect::{HarnessAuthState, HarnessInfo, ModelInfo};
 pub use options::{HarnessOptions, PermissionMode, REASONING_DEFAULT_ID};
-pub use readonly_shell::command_is_readonly;
 
 /// A turn with NO events for this long is treated as wedged and interrupted
 /// rather than held busy forever. Known false positive: a command that is

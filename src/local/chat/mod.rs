@@ -71,9 +71,8 @@ pub(in crate::local::chat) use attachments::{
 #[allow(unused_imports)]
 pub(in crate::local::chat) use bridge::{
     ensure_annotation_answer_display, first_unresolved_permission_id,
-    first_unresolved_permission_in_parts, mark_prompt_resolved, plan_auto_policy,
-    resolve_stale_prompts, resolve_stale_prompts_in_parts, stamp_resolved, unresolved_prompt,
-    PendingGuard, PendingPermission, BRIDGE_ANSWER_TIMEOUT,
+    first_unresolved_permission_in_parts, mark_prompt_resolved, resolve_stale_prompts,
+    resolve_stale_prompts_in_parts, stamp_resolved, unresolved_prompt,
 };
 #[allow(unused_imports)]
 pub(in crate::local::chat) use parts::{
@@ -161,32 +160,14 @@ pub struct ChatHost {
     msg_write: std::sync::Mutex<()>,
     /// The session id of each prompt card answered, for a running turn waiting on a local answer.
     pub(crate) prompt_answered: tokio::sync::broadcast::Sender<String>,
-    /// Outstanding permission-bridge requests, keyed by the prompt part id the
-    /// card was surfaced under. Sync mutex, never held across an await.
-    pending_permissions: std::sync::Mutex<HashMap<String, PendingPermission>>,
-    /// Claude can ask to run parallel tools in one model response. Review stays
-    /// sequential: each session holds this gate from card creation through the
-    /// user's answer, so later bridge requests cannot surface alongside it.
-    permission_review_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     /// Serializes terminal recovery per session so double-clicks converge on
     /// the first durable action before either request re-reads the failed turn.
     recovery_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
-    /// Per-session bridge token and immutable spawn-time Plan policy, minted
-    /// once per bridged child spawn (the
-    /// resident bridge carries it for the child's whole life — re-minting
-    /// mid-child would strand it). The rest of the localhost API is
-    /// unauthenticated, but this endpoint *grants tool permissions*, so the
-    /// bridge must echo the token its child was spawned with.
-    gate_tokens: std::sync::Mutex<HashMap<String, GateToken>>,
     /// Latest explicit Plan transition per session. The monotonic revision
     /// lets a detached queue item defer to a newer Enter/Exit operation.
     plan_changes: SessionRevisions<(u64, bool)>,
     permission_changes: SessionRevisions<(u64, String)>,
-    /// Sessions whose running turn surfaced a bridge card — checked (and
-    /// cleared) by the synthesized-plan-card fallback so it never double-cards
-    /// a turn the bridge already carded.
-    bridge_prompted: std::sync::Mutex<HashSet<String>>,
-    /// The port `orx up` bound, for the bridge env contract.
+    /// The port `orx up` bound, forwarded to the OpenCode host.
     up_port: std::sync::OnceLock<u16>,
     /// Messages the user sent while the session's turn was in flight, oldest
     /// first. `drain_queue` runs the front one when a turn finishes naturally;
@@ -381,12 +362,6 @@ impl NativeInterruptTarget {
             session: Arc::new(std::sync::Mutex::new(session)),
         }
     }
-}
-
-struct GateToken {
-    value: String,
-    plan_mode: bool,
-    bypass: bool,
 }
 
 enum TurnState {
@@ -1095,13 +1070,9 @@ impl ChatHost {
             respond_locks: Mutex::new(HashMap::new()),
             msg_write: std::sync::Mutex::new(()),
             prompt_answered: tokio::sync::broadcast::channel(16).0,
-            pending_permissions: std::sync::Mutex::new(HashMap::new()),
-            permission_review_locks: Mutex::new(HashMap::new()),
             recovery_locks: Mutex::new(HashMap::new()),
-            gate_tokens: std::sync::Mutex::new(HashMap::new()),
             plan_changes: SessionRevisions::default(),
             permission_changes: SessionRevisions::default(),
-            bridge_prompted: std::sync::Mutex::new(HashSet::new()),
             up_port: std::sync::OnceLock::new(),
             queued: std::sync::Mutex::new(restored_queue),
             queue_persistence: std::sync::Mutex::new(()),
@@ -1177,8 +1148,8 @@ impl ChatHost {
             .remove(session_id);
     }
 
-    /// Record the port `orx up` bound (once, at startup) so plan-mode turns can
-    /// hand it to the `orx mcp-gate` bridge.
+    /// Record the port `orx up` bound (once, at startup) and forward it to the
+    /// OpenCode host.
     pub fn set_up_port(&self, port: u16) {
         let _ = self.up_port.set(port);
         self.opencode.set_up_port(port);
@@ -1227,7 +1198,7 @@ impl ChatHost {
     }
 
     pub fn pending_permission_count(&self) -> usize {
-        self.pending_permissions.lock().unwrap().len()
+        0
     }
 
     pub async fn interrupt_all(self: &Arc<Self>) {

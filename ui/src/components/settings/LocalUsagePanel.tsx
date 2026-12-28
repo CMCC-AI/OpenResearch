@@ -28,6 +28,9 @@ function MeterBar({ percent, label }: { percent: number | null; label: string })
 export function LocalUsagePanel({ hardware }: { hardware: LocalMachine | null }) {
   const usageQuery = useQuery(getLocalUsageQuery(true));
   const usage = usageQuery.data ?? null;
+  if (usageQuery.error && !usage) {
+    return null;
+  }
   const cpuPct = usage?.cpuPercent == null ? null : Math.round(Math.min(100, Math.max(0, usage.cpuPercent)) * 10) / 10;
   const memPct = usagePercent(usage?.memUsedBytes ?? null, usage?.memTotalBytes ?? null);
 

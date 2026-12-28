@@ -1090,9 +1090,7 @@ export function ChatPanel({
         planRequested ? toggledPlanMode : undefined,
         planModeOverrideRef.current,
       );
-    const planPermissionMode = planRequested && activeHarness?.id === "claude-code"
-      ? toggledPlanMode ? "plan" : "auto"
-      : undefined;
+    const planPermissionMode = undefined;
     const text = replayingPending ? JSON.parse(replayingPending.signature).text as string : composerCommand ? composerCommand.prompt : originalText;
     const pending = attachments;
     const pendingAnnotations = annotations;
@@ -1116,9 +1114,7 @@ export function ChatPanel({
       setDraft("");
       setSkillMenuDismissed(false);
       try {
-        if (activeHarness?.id === "claude-code") {
-          setPermissionMode(toggledPlanMode ? "plan" : "auto");
-        } else if (opts?.planActivation === "command") {
+        if (opts?.planActivation === "command") {
           await setIndependentPlanMode(toggledPlanMode);
         } else {
           throw new Error(m.chat_selected_harness_unavailable());
@@ -1651,7 +1647,7 @@ export function ChatPanel({
             <PlanStrip
               synthesized={pendingPlan.synthesized}
               agentLabel={activeSession ? "科研助手" : m.chat_the_agent()}
-              showResumeModes={activeSession?.harness === "claude-code"}
+              showResumeModes={false}
               onView={(intent) => openPlan?.(pendingPlan.plan, pendingPlan.promptId, intent)}
               onApprove={(resumeMode) =>
                 respond({

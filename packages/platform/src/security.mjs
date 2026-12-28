@@ -179,7 +179,7 @@ export function permitted(method, path) {
     return false;
   if (/^\/api\/files\/abs(\/|$)/.test(path)) return false;
   if (
-    /^\/api\/settings\/(data-dir|desktop|ssh|commands|openresearch|env|hf|modal|tinker|k8s)(\/|$)/.test(
+    /^\/api\/settings\/(data-dir|desktop|ssh|commands|openresearch|env|hf|modal|tinker|k8s|local\/usage)(\/|$)/.test(
       path,
     )
   )

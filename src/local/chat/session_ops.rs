@@ -184,14 +184,6 @@ impl ChatHost {
                     (revision, permission_mode.to_string()),
                 );
             }
-            if let Some(gate) = host
-                .gate_tokens
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get_mut(session_id)
-            {
-                gate.bypass = permission_mode == "bypass";
-            }
             store.get_chat_session(session_id)
         })
         .await??;
