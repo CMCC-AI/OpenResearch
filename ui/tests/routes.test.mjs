@@ -39,6 +39,7 @@ function loadModule(filename, api = {}, remembered = null) {
       if (id === "../product/CapabilitiesPage") return { CapabilitiesPage: () => null };
       if (id === "../product/DisciplinesPage") return { DisciplinesPage: () => null };
       if (id === "../product/DiscoverPage") return { DiscoverPage: () => null };
+      if (id === "../product/tracking/PaperTrackingPage") return { PaperTrackingPage: () => null };
       if (id === "../product/LiteraturePage") return { LiteraturePage: () => null };
       if (id === "../product/FeaturedCases") return { CasesPage: () => null, CaseDetailPage: () => null };
       if (id === "../product/AdminLayout") return { AdminLayout: () => null };

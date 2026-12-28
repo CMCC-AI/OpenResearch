@@ -19,6 +19,7 @@ import { Route as DownloadRouteImport } from './routes/download'
 import { Route as LiteratureRouteImport } from './routes/literature'
 import { Route as ProjectsRouteImport } from './routes/projects'
 import { Route as RemoteLaunchRouteImport } from './routes/remote-launch'
+import { Route as TrackingRouteImport } from './routes/tracking'
 import { Route as WorkflowsRouteImport } from './routes/workflows'
 import { Route as AdminIndexRouteImport } from './routes/admin.index'
 import { Route as AdminCasesRouteImport } from './routes/admin.cases'
@@ -93,6 +94,11 @@ const ProjectsRoute = ProjectsRouteImport.update({
 const RemoteLaunchRoute = RemoteLaunchRouteImport.update({
   id: '/remote-launch',
   path: '/remote-launch',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TrackingRoute = TrackingRouteImport.update({
+  id: '/tracking',
+  path: '/tracking',
   getParentRoute: () => rootRouteImport,
 } as any)
 const WorkflowsRoute = WorkflowsRouteImport.update({
@@ -237,6 +243,7 @@ export interface FileRoutesByFullPath {
   '/literature': typeof LiteratureRouteWithChildren
   '/projects': typeof ProjectsRouteWithChildren
   '/remote-launch': typeof RemoteLaunchRoute
+  '/tracking': typeof TrackingRoute
   '/workflows': typeof WorkflowsRoute
   '/admin/cases': typeof AdminCasesRoute
   '/admin/opencode': typeof AdminOpencodeRoute
@@ -270,6 +277,7 @@ export interface FileRoutesByTo {
   '/discover': typeof DiscoverRoute
   '/download': typeof DownloadRoute
   '/remote-launch': typeof RemoteLaunchRoute
+  '/tracking': typeof TrackingRoute
   '/workflows': typeof WorkflowsRoute
   '/admin/cases': typeof AdminCasesRoute
   '/admin/opencode': typeof AdminOpencodeRoute
@@ -307,6 +315,7 @@ export interface FileRoutesById {
   '/literature': typeof LiteratureRouteWithChildren
   '/projects': typeof ProjectsRouteWithChildren
   '/remote-launch': typeof RemoteLaunchRoute
+  '/tracking': typeof TrackingRoute
   '/workflows': typeof WorkflowsRoute
   '/admin/cases': typeof AdminCasesRoute
   '/admin/opencode': typeof AdminOpencodeRoute
@@ -346,6 +355,7 @@ export interface FileRouteTypes {
     | '/literature'
     | '/projects'
     | '/remote-launch'
+    | '/tracking'
     | '/workflows'
     | '/admin/cases'
     | '/admin/opencode'
@@ -379,6 +389,7 @@ export interface FileRouteTypes {
     | '/discover'
     | '/download'
     | '/remote-launch'
+    | '/tracking'
     | '/workflows'
     | '/admin/cases'
     | '/admin/opencode'
@@ -415,6 +426,7 @@ export interface FileRouteTypes {
     | '/literature'
     | '/projects'
     | '/remote-launch'
+    | '/tracking'
     | '/workflows'
     | '/admin/cases'
     | '/admin/opencode'
@@ -453,6 +465,7 @@ export interface RootRouteChildren {
   LiteratureRoute: typeof LiteratureRouteWithChildren
   ProjectsRoute: typeof ProjectsRouteWithChildren
   RemoteLaunchRoute: typeof RemoteLaunchRoute
+  TrackingRoute: typeof TrackingRoute
   WorkflowsRoute: typeof WorkflowsRoute
   AppsMetabolomicsRoute: typeof AppsMetabolomicsRoute
   SettingsTabRoute: typeof SettingsTabRoute
@@ -530,6 +543,13 @@ declare module '@tanstack/react-router' {
       path: '/remote-launch'
       fullPath: '/remote-launch'
       preLoaderRoute: typeof RemoteLaunchRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/tracking': {
+      id: '/tracking'
+      path: '/tracking'
+      fullPath: '/tracking'
+      preLoaderRoute: typeof TrackingRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/workflows': {
@@ -806,6 +826,7 @@ const rootRouteChildren: RootRouteChildren = {
   LiteratureRoute: LiteratureRouteWithChildren,
   ProjectsRoute: ProjectsRouteWithChildren,
   RemoteLaunchRoute: RemoteLaunchRoute,
+  TrackingRoute: TrackingRoute,
   WorkflowsRoute: WorkflowsRoute,
   AppsMetabolomicsRoute: AppsMetabolomicsRoute,
   SettingsTabRoute: SettingsTabRoute,

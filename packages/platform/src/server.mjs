@@ -19,6 +19,8 @@ import { localClientRoutes } from "./local-client.mjs";
 import { clientReleaseRoutes } from "./client-releases.mjs";
 import { resetMailer } from "./mail.mjs";
 import { featuredCaseRoutes } from "./featured-cases.mjs";
+import { paperTrackingRoutes } from "./paper-tracking-routes.mjs";
+import { startPaperTrackingScheduler } from "./paper-tracking-scheduler.mjs";
 import { literatureRoutes } from "./literature.mjs";
 import { storageAccess, storageSettings } from "./storage.mjs";
 import { researchLimit } from "./research-limits.mjs";
@@ -418,6 +420,16 @@ export async function createPlatform(
     limit,
     json,
   });
+  const paperTracking = paperTrackingRoutes({
+    config,
+    pool,
+    json,
+    limit,
+  });
+  const paperTrackingScheduler = startPaperTrackingScheduler({
+    pool,
+    getAiClient: paperTracking.getAiClient,
+  });
   const localClient = localClientRoutes({
     config,
     pool,
@@ -576,7 +588,7 @@ export async function createPlatform(
     if (req.method === "OPTIONS") {
       res.setHeader(
         "access-control-allow-methods",
-        "GET, POST, DELETE, OPTIONS",
+        "GET, POST, PATCH, DELETE, OPTIONS",
       );
       res.setHeader("access-control-allow-headers", "content-type");
       res.writeHead(204);
@@ -587,6 +599,7 @@ export async function createPlatform(
     const path = new URL(req.url, config.origin).pathname;
     if (await localClient.handleBrowserPortal(req, res, path, s)) return;
     if (await quotaRoutes(req, res, path, s, origin)) return;
+    if (await paperTracking.handleBrowser(req, res, path, s)) return;
     if (path === "/api/platform/password") {
       check(req.method === "POST", 405);
       return await changePassword(req, res, s);
@@ -675,7 +688,7 @@ export async function createPlatform(
         const s = await session(req, res);
         await spaceOwner(s.user_id, workspace);
         if (
-          /^\/api\/platform\/(?:token-quota|password|local-nodes|local-client\/devices(?:\/[^/]+)?|history-index(?:\/[^/]+)?|admin\/(?:token-quotas(?:\/reconcile)?|users(?:\/[0-9a-f-]{36}\/(?:password|role|delete))?|opencode))$/.test(
+          /^\/api\/platform\/(?:token-quota|password|local-nodes|local-client\/devices(?:\/[^/]+)?|history-index(?:\/[^/]+)?|paper-tracking(?:\/.*)?|admin\/(?:token-quotas(?:\/reconcile)?|users(?:\/[0-9a-f-]{36}\/(?:password|role|delete))?|opencode))$/.test(
             path,
           )
         )
@@ -982,7 +995,7 @@ export async function createPlatform(
         String(req.headers.authorization || "").trim(),
       );
       if (
-        /^\/api\/platform\/(?:token-quota|password|local-nodes|local-client\/devices(?:\/[^/]+)?|history-index(?:\/[^/]+)?|admin\/(?:token-quotas(?:\/reconcile)?|users(?:\/[0-9a-f-]{36}\/(?:password|role|delete))?|opencode))$/.test(
+        /^\/api\/platform\/(?:token-quota|password|local-nodes|local-client\/devices(?:\/[^/]+)?|history-index(?:\/[^/]+)?|paper-tracking(?:\/.*)?|admin\/(?:token-quotas(?:\/reconcile)?|users(?:\/[0-9a-f-]{36}\/(?:password|role|delete))?|opencode))$/.test(
           path,
         ) &&
         !(
@@ -1088,6 +1101,15 @@ export async function createPlatform(
         return;
       if (
         await literature.localClient(
+          req,
+          res,
+          path,
+          localClient.authenticateBearer,
+        )
+      )
+        return;
+      if (
+        await paperTracking.handleLocalClient(
           req,
           res,
           path,
@@ -1680,6 +1702,7 @@ export async function createPlatform(
   const close = async () => {
     clearInterval(cleanup);
     for (const tunnel of tunnels.values()) tunnel.ws.terminate();
+    paperTrackingScheduler.stop();
     wss.close();
     server.closeAllConnections();
     await new Promise((done) => server.close(done));

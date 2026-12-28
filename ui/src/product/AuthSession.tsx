@@ -36,7 +36,7 @@ type AuthSessionValue = {
 };
 
 const AuthSessionContext = createContext<AuthSessionValue | null>(null);
-const protectedPrefixes = ["/settings", "/projects", "/workflows", "/discover", "/literature", "/capabilities", "/disciplines", "/apps", "/cases", "/admin"];
+const protectedPrefixes = ["/settings", "/projects", "/workflows", "/discover", "/tracking", "/literature", "/capabilities", "/disciplines", "/apps", "/cases", "/admin"];
 
 export function sameAccountOrigin(left?: string | null, right?: string | null): boolean {
   if (!left || !right) return false;

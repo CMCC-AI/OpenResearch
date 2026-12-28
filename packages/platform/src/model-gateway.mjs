@@ -78,6 +78,21 @@ export async function loadQuotaDocument(file, options = {}) {
       document.discoverDefaultModel.trim()
         ? document.discoverDefaultModel.trim()
         : null,
+    trackingEmbeddingModel:
+      typeof document.trackingEmbeddingModel === "string" &&
+      document.trackingEmbeddingModel.trim()
+        ? document.trackingEmbeddingModel.trim()
+        : null,
+    trackingFastModel:
+      typeof document.trackingFastModel === "string" &&
+      document.trackingFastModel.trim()
+        ? document.trackingFastModel.trim()
+        : null,
+    trackingReasoningModel:
+      typeof document.trackingReasoningModel === "string" &&
+      document.trackingReasoningModel.trim()
+        ? document.trackingReasoningModel.trim()
+        : null,
   };
 }
 export function validateQuotaModels(document, { allowEmpty = false } = {}) {
@@ -285,27 +300,27 @@ export function validateQuotaModels(document, { allowEmpty = false } = {}) {
       "OpenCode 免费模型目录缓存无效",
     );
   }
-  if (
-    document.discoverDefaultModel !== undefined &&
-    document.discoverDefaultModel !== null
-  ) {
-    check(
-      typeof document.discoverDefaultModel === "string",
-      503,
-      "论文发现默认模型配置无效",
-    );
-    const ref = document.discoverDefaultModel.trim();
-    const parts = ref.split("/");
-    check(
-      parts.length === 2 &&
-        /^[a-zA-Z0-9_-]{1,100}$/.test(parts[0]) &&
-        /^[a-zA-Z0-9_.:-]{1,120}$/.test(parts[1]) &&
-        !parts.some((p) =>
-          ["__proto__", "prototype", "constructor"].includes(p),
-        ),
-      503,
-      "论文发现默认模型配置无效",
-    );
+  for (const [field, label] of [
+    ["discoverDefaultModel", "论文发现默认模型配置无效"],
+    ["trackingEmbeddingModel", "论文追踪 Embedding 模型配置无效"],
+    ["trackingFastModel", "论文追踪 L2 初筛模型配置无效"],
+    ["trackingReasoningModel", "论文追踪 L3 终选模型配置无效"],
+  ]) {
+    if (document[field] !== undefined && document[field] !== null) {
+      check(typeof document[field] === "string", 503, label);
+      const ref = document[field].trim();
+      const parts = ref.split("/");
+      check(
+        parts.length === 2 &&
+          /^[a-zA-Z0-9_-]{1,100}$/.test(parts[0]) &&
+          /^[a-zA-Z0-9_.:-]{1,120}$/.test(parts[1]) &&
+          !parts.some((p) =>
+            ["__proto__", "prototype", "constructor"].includes(p),
+          ),
+        503,
+        label,
+      );
+    }
   }
   return document.models;
 }

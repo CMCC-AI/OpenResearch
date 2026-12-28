@@ -5,6 +5,7 @@ import { LayoutGrid, PanelLeft, Star, Workflow } from "lucide-react";
 import brand from "../assets/workbench/brand.svg";
 import newChat from "../assets/workbench/new-chat.svg";
 import discover from "../assets/workbench/discover.svg";
+import tracking from "../assets/workbench/tracking.svg";
 import literature from "../assets/workbench/literature.svg";
 import capabilities from "../assets/workbench/capabilities.svg";
 import { IconButton } from "../components/ui";
@@ -15,12 +16,13 @@ import { useAuthSession } from "./AuthSession";
 const productLinks = [
   { to: "/projects" as const, label: "新对话", image: newChat },
   { to: "/discover" as const, label: "论文发现", image: discover },
+  { to: "/tracking" as const, label: "论文追踪", image: tracking },
   { to: "/literature" as const, label: "论文精读", image: literature },
 ];
 
 const capabilitiesLink = { to: "/capabilities" as const, label: "能力中心", image: capabilities };
 
-function ProductImageNavLink({ to, label, image, pathname }: { to: "/projects" | "/discover" | "/literature" | "/capabilities"; label: string; image: string; pathname: string }) {
+function ProductImageNavLink({ to, label, image, pathname }: { to: "/projects" | "/discover" | "/tracking" | "/literature" | "/capabilities"; label: string; image: string; pathname: string }) {
   const active = to === "/projects" ? pathname === to : pathname === to || pathname.startsWith(`${to}/`);
   return <Link to={to} title={label} aria-label={label} aria-current={active ? "page" : undefined} className="product-nav-item flex h-9 items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-text no-underline"><img src={image} width={18} height={18} alt="" className="shrink-0" /><span className="research-nav-label">{label}</span></Link>;
 }

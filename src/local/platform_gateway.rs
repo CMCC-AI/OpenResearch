@@ -1400,6 +1400,45 @@ pub async fn revoke_device(id: &str) -> Result<Value> {
     Ok(data)
 }
 
+pub fn build_paper_tracking_path(subpath: &str, raw_query: Option<&str>) -> Result<String> {
+    let trimmed = subpath.trim_matches('/');
+    if !trimmed.is_empty() {
+        for seg in trimmed.split('/') {
+            if seg.is_empty()
+                || seg == "."
+                || seg == ".."
+                || seg.contains('\\')
+                || seg.chars().any(|c| c.is_control() || c.is_whitespace())
+            {
+                return Err(anyhow!("论文追踪接口路径无效"));
+            }
+        }
+    }
+    let mut path = if trimmed.is_empty() {
+        "/api/platform/local-client/paper-tracking".to_string()
+    } else {
+        format!("/api/platform/local-client/paper-tracking/{trimmed}")
+    };
+    if let Some(q) = raw_query.map(str::trim).filter(|q| !q.is_empty()) {
+        if q.chars().any(|c| c.is_control()) {
+            return Err(anyhow!("论文追踪查询参数无效"));
+        }
+        path.push('?');
+        path.push_str(q);
+    }
+    Ok(path)
+}
+
+pub async fn proxy_paper_tracking(
+    method: reqwest::Method,
+    subpath: &str,
+    raw_query: Option<&str>,
+    body: Option<Value>,
+) -> Result<Value> {
+    let path = build_paper_tracking_path(subpath, raw_query)?;
+    send_authed_json(method, &path, body).await
+}
+
 pub async fn disconnect() -> Result<()> {
     if let Ok(Some(state)) = read_state() {
         if let Ok(origin) = normalize_account_origin(&state.account_url) {
@@ -2746,5 +2785,24 @@ mod tests {
             Some(v) => std::env::set_var("ORX_ACCOUNT_URL", v),
             None => std::env::remove_var("ORX_ACCOUNT_URL"),
         }
+    }
+
+    #[test]
+    fn paper_tracking_path_validates_and_builds_namespace() {
+        assert_eq!(
+            build_paper_tracking_path("", None).unwrap(),
+            "/api/platform/local-client/paper-tracking"
+        );
+        assert_eq!(
+            build_paper_tracking_path("brief", Some("subscriptionId=abc&mode=daily")).unwrap(),
+            "/api/platform/local-client/paper-tracking/brief?subscriptionId=abc&mode=daily"
+        );
+        assert_eq!(
+            build_paper_tracking_path("/subscriptions/123/run/", None).unwrap(),
+            "/api/platform/local-client/paper-tracking/subscriptions/123/run"
+        );
+        assert!(build_paper_tracking_path("../admin/users", None).is_err());
+        assert!(build_paper_tracking_path("subscriptions/..\\cases", None).is_err());
+        assert!(build_paper_tracking_path("brief", Some("a=1\nb=2")).is_err());
     }
 }

@@ -1,0 +1,1597 @@
+import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  AlertCircle,
+  BookOpen,
+  Check,
+  Download,
+  FolderPlus,
+  History,
+  Library,
+  Loader2,
+  MessageSquare,
+  Pause,
+  Play,
+  Plus,
+  RefreshCw,
+  ShieldAlert,
+  SlidersHorizontal,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
+import { listProjects } from "../../api";
+import { getLiteratureStatus, resolveLiteratureApiBase } from "../literature/api";
+import { stageComposerDraft } from "../../composerStash";
+import {
+  pendingMaterials,
+  prepareMaterialAttachments,
+} from "../../materialUploads";
+import { getWorkspaceGeneration } from "../../queries/client";
+import { useOptionalAuthSession } from "../AuthSession";
+import { briefToMarkdownFile } from "../discoverWorkflows";
+import { PlatformFrame } from "../ProductNav";
+import {
+  ArticleEvidenceDrawer,
+  type EvidenceDrawerTab,
+} from "./ArticleEvidenceDrawer";
+import { ArticleProseRenderer } from "./ArticleProseRenderer";
+import { InlineCitedText } from "./InlineCitedText";
+import { TrackerEditorModal } from "./TrackerEditorModal";
+import {
+  addSeedToSubscription,
+  buildArticleDiscussionPrompt,
+  createTrackingSubscription,
+  deleteTrackingSubscription,
+  exportArticleToMarkdown,
+  extractBlockTopicPhrase,
+  fetchTrackingArticle,
+  fetchTrackingMeta,
+  fetchTrackingSubscriptions,
+  submitTrackingFeedback,
+  trackingBaseUrl,
+  triggerArticleSynthesize,
+  triggerTrackingRun,
+  updateDeliveryStatus,
+  updateTrackingSubscription,
+} from "./trackingApi";
+import type {
+  DownvoteReason,
+  SubscriptionDraftPayload,
+  TrackingDeliveryItem,
+  TrackingSubscription,
+  TrackingTemplate,
+} from "./trackingTypes";
+
+export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
+  const auth = useOptionalAuthSession();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+
+  const baseUrl = trackingBaseUrl(auth?.accountUrl || "", auth?.sessionSource);
+  const selectedSubStorageKey = "mobilesci.paperTracking.selectedSubId";
+  const [selectedSubId, setSelectedSubId] = useState<string | null>(() => {
+    try {
+      return window.localStorage.getItem(selectedSubStorageKey) || null;
+    } catch {
+      return null;
+    }
+  });
+  const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingSub, setEditingSub] = useState<TrackingSubscription | null>(
+    null,
+  );
+  const [editorTemplate, setEditorTemplate] =
+    useState<TrackingTemplate | null>(null);
+  const [editorSeedId, setEditorSeedId] = useState<string | null>(null);
+  const [savingSub, setSavingSub] = useState(false);
+  const [runningSub, setRunningSub] = useState(false);
+  const [savingToProject, setSavingToProject] = useState(false);
+  const [busyPaperId, setBusyPaperId] = useState<string | null>(null);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const prevJobRef = useRef<{ subId: string; status: string } | null>(null);
+
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<EvidenceDrawerTab>("paper");
+  const [selectedPaperId, setSelectedPaperId] = useState<string | null>(null);
+
+  const [blockDialog, setBlockDialog] = useState<{
+    item: TrackingDeliveryItem;
+    phrase: string;
+    loading: boolean;
+  } | null>(null);
+  const [deleteConfirmSub, setDeleteConfirmSub] =
+    useState<TrackingSubscription | null>(null);
+  const [toast, setToast] = useState<{
+    kind: "ok" | "error";
+    text: string;
+  } | null>(null);
+
+  const showToast = (kind: "ok" | "error", text: string) => {
+    setToast({ kind, text });
+    setTimeout(() => {
+      setToast((prev) => (prev?.text === text ? null : prev));
+    }, 3800);
+  };
+
+  const metaQuery = useQuery({
+    queryKey: ["paper-tracking", "meta", baseUrl],
+    queryFn: ({ signal }) => fetchTrackingMeta(baseUrl, signal),
+    staleTime: 300_000,
+    retry: false,
+  });
+
+  const subsQuery = useQuery({
+    queryKey: ["paper-tracking", "subscriptions", baseUrl],
+    queryFn: ({ signal }) => fetchTrackingSubscriptions(baseUrl, signal),
+    staleTime: 30_000,
+    retry: 2,
+  });
+
+  const litApiBase = resolveLiteratureApiBase(
+    auth?.accountUrl || "",
+    auth?.sessionSource,
+  );
+  const deepLitStatusQuery = useQuery({
+    queryKey: ["literature-native", "status", litApiBase],
+    queryFn: ({ signal }) => getLiteratureStatus(litApiBase, signal),
+    retry: false,
+    staleTime: 120_000,
+    refetchOnWindowFocus: false,
+  });
+
+  const projectsQuery = useQuery({
+    queryKey: ["projects"],
+    queryFn: ({ signal }) => listProjects(signal),
+    staleTime: 60_000,
+    retry: false,
+  });
+
+  const subscriptions = subsQuery.data?.subscriptions || [];
+  const activeSub =
+    subscriptions.find((s) => s.id === selectedSubId) ||
+    subscriptions[0] ||
+    null;
+
+  useEffect(() => {
+    if (activeSub && activeSub.id !== selectedSubId) {
+      setSelectedSubId(activeSub.id);
+    }
+    if (activeSub) {
+      try {
+        window.localStorage.setItem(selectedSubStorageKey, activeSub.id);
+      } catch {
+        /* ignore storage failures */
+      }
+    }
+  }, [activeSub, selectedSubId]);
+
+  useEffect(() => {
+    setSelectedVersion(null);
+  }, [activeSub?.id]);
+
+  useEffect(() => {
+    if (initialSeed && subsQuery.isSuccess && !editorOpen) {
+      setEditingSub(null);
+      setEditorTemplate(null);
+      setEditorSeedId(initialSeed);
+      setEditorOpen(true);
+    }
+  }, [initialSeed, subsQuery.isSuccess]);
+
+  const articleQuery = useQuery({
+    queryKey: [
+      "paper-tracking",
+      "article",
+      baseUrl,
+      activeSub?.id || "",
+      selectedVersion ?? "latest",
+    ],
+    queryFn: ({ signal }) =>
+      fetchTrackingArticle(baseUrl, activeSub!.id, {
+        version: selectedVersion,
+        signal,
+      }),
+    enabled: Boolean(activeSub),
+    staleTime: 10_000,
+    retry: 2,
+    refetchInterval: (query) =>
+      query.state.data?.activeJob?.status === "running" ? 3000 : false,
+    placeholderData: (prev) =>
+      prev?.article?.subscriptionId === activeSub?.id ? prev : undefined,
+  });
+
+  const deepLitWebUrl = deepLitStatusQuery.data?.connected
+    ? "/literature"
+    : null;
+  const deepLitSsoLogin = false;
+
+  const openCitationDrawer = (paperId: string) => {
+    setSelectedPaperId(paperId);
+    setDrawerTab("paper");
+    setDrawerOpen(true);
+  };
+
+  const openDrawerTab = (tab: EvidenceDrawerTab) => {
+    setDrawerTab(tab);
+    setDrawerOpen(true);
+  };
+
+  const handleSaveSubscription = async (
+    payload: SubscriptionDraftPayload,
+    id?: string,
+  ) => {
+    setSavingSub(true);
+    try {
+      if (id) {
+        const res = await updateTrackingSubscription(baseUrl, id, payload);
+        await queryClient.invalidateQueries({
+          queryKey: ["paper-tracking", "subscriptions"],
+        });
+        setSelectedSubId(res.subscription.id);
+        if (res.job?.status === "running") {
+          await queryClient.invalidateQueries({
+            queryKey: ["paper-tracking", "article"],
+          });
+          showToast("ok", "追踪规则已更新，后台正在自动重新筛选并生成文章");
+        } else {
+          showToast("ok", "追踪规则已更新");
+        }
+      } else {
+        const res = await createTrackingSubscription(baseUrl, payload);
+        await queryClient.invalidateQueries({
+          queryKey: ["paper-tracking", "subscriptions"],
+        });
+        setSelectedSubId(res.subscription.id);
+        setSelectedVersion(null);
+        await queryClient.invalidateQueries({
+          queryKey: ["paper-tracking", "article"],
+        });
+        showToast(
+          "ok",
+          "追踪主题已创建，后台已自动开始同步文献并撰写首篇文章",
+        );
+      }
+      if (initialSeed) {
+        void navigate({
+          to: "/tracking",
+          search: { seed: undefined },
+          replace: true,
+        });
+      }
+    } finally {
+      setSavingSub(false);
+    }
+  };
+
+  const handleRunUpdate = async (subId: string, forceSync = false) => {
+    setRunningSub(true);
+    try {
+      await triggerTrackingRun(baseUrl, subId, { forceSync });
+      setSelectedVersion(null);
+      await queryClient.invalidateQueries({
+        queryKey: ["paper-tracking", "article"],
+      });
+      await queryClient.invalidateQueries({
+        queryKey: ["paper-tracking", "meta"],
+      });
+      showToast("ok", "已启动后台更新，完成后将自动刷新文章");
+    } catch (err) {
+      showToast("error", err instanceof Error ? err.message : "启动更新失败");
+    } finally {
+      setRunningSub(false);
+    }
+  };
+
+  const handleSynthesizeOnly = async (subId: string) => {
+    setRunningSub(true);
+    try {
+      await triggerArticleSynthesize(baseUrl, subId);
+      setSelectedVersion(null);
+      await queryClient.invalidateQueries({
+        queryKey: ["paper-tracking", "article"],
+      });
+      showToast("ok", "已启动后台撰写，完成后将自动呈现文章");
+    } catch (err) {
+      showToast("error", err instanceof Error ? err.message : "启动撰写失败");
+    } finally {
+      setRunningSub(false);
+    }
+  };
+
+  const handleTogglePause = async (sub: TrackingSubscription) => {
+    const nextStatus = sub.trackStatus === "paused" ? "active" : "paused";
+    try {
+      await updateTrackingSubscription(baseUrl, sub.id, {
+        trackStatus: nextStatus,
+      });
+      await queryClient.invalidateQueries({
+        queryKey: ["paper-tracking", "subscriptions"],
+      });
+      showToast(
+        "ok",
+        nextStatus === "paused" ? "已暂停每日追踪" : "已恢复每日追踪",
+      );
+    } catch (err) {
+      showToast("error", err instanceof Error ? err.message : "操作失败");
+    }
+  };
+
+  const confirmDeleteSub = async () => {
+    if (!deleteConfirmSub) return;
+    const sub = deleteConfirmSub;
+    setDeleteConfirmSub(null);
+    try {
+      await deleteTrackingSubscription(baseUrl, sub.id);
+      await queryClient.invalidateQueries({
+        queryKey: ["paper-tracking", "subscriptions"],
+      });
+      setSelectedSubId(null);
+      showToast("ok", "已删除追踪主题及文章档案");
+    } catch (err) {
+      showToast("error", err instanceof Error ? err.message : "删除失败");
+    }
+  };
+
+  const handleLaunchSession = (prompt: string) => {
+    const generation = getWorkspaceGeneration();
+    const firstProjectId = projectsQuery.data?.[0]?.id;
+    if (firstProjectId) {
+      stageComposerDraft(generation, `${firstProjectId}:new`, prompt);
+      void navigate({
+        to: "/projects/$projectId/tasks/new",
+        params: { projectId: firstProjectId },
+      });
+    } else {
+      stageComposerDraft(generation, "research-home", prompt);
+      void navigate({ to: "/projects" });
+    }
+  };
+
+  const handleExportMarkdown = () => {
+    if (!activeSub || !articleQuery.data?.article) return;
+    const md = exportArticleToMarkdown(activeSub, articleQuery.data);
+    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${activeSub.name}-v${articleQuery.data.article.version}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast("ok", "已导出为 Markdown 文件");
+  };
+
+  const handleSaveToProject = async () => {
+    if (!activeSub || !articleQuery.data?.article) return;
+    const targetProject = projectsQuery.data?.[0];
+    if (!targetProject) {
+      showToast("error", "请先前往「新对话」创建一个科研项目后再存入材料库");
+      return;
+    }
+    setSavingToProject(true);
+    try {
+      const md = exportArticleToMarkdown(activeSub, articleQuery.data);
+      const file = briefToMarkdownFile(
+        `${activeSub.name}-v${articleQuery.data.article.version}`,
+        md,
+      );
+      await prepareMaterialAttachments(
+        targetProject.id,
+        pendingMaterials([file]),
+      );
+      showToast(
+        "ok",
+        `已将活体文章 v${articleQuery.data.article.version} 存入项目「${targetProject.name}」材料库`,
+      );
+    } catch (err) {
+      showToast("error", err instanceof Error ? err.message : "存入项目失败");
+    } finally {
+      setSavingToProject(false);
+    }
+  };
+
+  const handleMarkDeepReading = (item: TrackingDeliveryItem) => {
+    if (item.status === "unread" || item.status === "viewed") {
+      void updateDeliveryStatus(baseUrl, item.id, "deep_reading")
+        .then(() =>
+          queryClient.invalidateQueries({
+            queryKey: ["paper-tracking", "article"],
+          }),
+        )
+        .catch(() => {});
+    }
+  };
+
+  const handleToggleBookmark = async (item: TrackingDeliveryItem) => {
+    setBusyPaperId(item.arxivBaseId);
+    const nextStatus = item.status === "bookmarked" ? "viewed" : "bookmarked";
+    try {
+      await updateDeliveryStatus(baseUrl, item.id, nextStatus);
+      await queryClient.invalidateQueries({
+        queryKey: ["paper-tracking", "article"],
+      });
+    } catch (err) {
+      showToast("error", err instanceof Error ? err.message : "操作失败");
+    } finally {
+      setBusyPaperId(null);
+    }
+  };
+
+  const handleAddSeedFromDrawer = async (item: TrackingDeliveryItem) => {
+    if (!activeSub) return;
+    setBusyPaperId(item.arxivBaseId);
+    try {
+      await addSeedToSubscription(baseUrl, activeSub.id, item.arxivBaseId);
+      await queryClient.invalidateQueries({
+        queryKey: ["paper-tracking", "subscriptions"],
+      });
+      showToast("ok", `已将 ${item.arxivBaseId} 设为种子论文`);
+    } catch (err) {
+      showToast("error", err instanceof Error ? err.message : "添加种子失败");
+    } finally {
+      setBusyPaperId(null);
+    }
+  };
+
+  const handleUpvote = async (item: TrackingDeliveryItem) => {
+    if (!activeSub) return;
+    setBusyPaperId(item.arxivBaseId);
+    try {
+      await submitTrackingFeedback(baseUrl, {
+        subscriptionId: activeSub.id,
+        arxivBaseId: item.arxivBaseId,
+        signalScope: "ranking_active",
+        eventType: "upvote",
+      });
+      await queryClient.invalidateQueries({
+        queryKey: ["paper-tracking", "article"],
+      });
+      showToast("ok", "已记录正向偏好，将在下次更新中生效");
+    } catch (err) {
+      showToast("error", err instanceof Error ? err.message : "提交失败");
+    } finally {
+      setBusyPaperId(null);
+    }
+  };
+
+  const handleDownvote = async (
+    item: TrackingDeliveryItem,
+    reason: DownvoteReason,
+  ) => {
+    if (!activeSub) return;
+    setBusyPaperId(item.arxivBaseId);
+    try {
+      await submitTrackingFeedback(baseUrl, {
+        subscriptionId: activeSub.id,
+        arxivBaseId: item.arxivBaseId,
+        signalScope: "ranking_active",
+        eventType: "downvote",
+        reasonTag: reason,
+      });
+      await queryClient.invalidateQueries({
+        queryKey: ["paper-tracking", "article"],
+      });
+      showToast(
+        "ok",
+        reason === "incremental"
+          ? "已提高本主题新颖度门槛"
+          : "已记录负向反馈，下次更新将自动避开",
+      );
+    } catch (err) {
+      showToast("error", err instanceof Error ? err.message : "提交失败");
+    } finally {
+      setBusyPaperId(null);
+    }
+  };
+
+  const handleRequestBlockTopic = (item: TrackingDeliveryItem) => {
+    setBlockDialog({ item, phrase: "", loading: true });
+    void extractBlockTopicPhrase(baseUrl, item.arxivBaseId)
+      .then((res) => {
+        setBlockDialog((prev) =>
+          prev ? { ...prev, phrase: res.phrase, loading: false } : null,
+        );
+      })
+      .catch(() => {
+        setBlockDialog((prev) =>
+          prev
+            ? {
+                ...prev,
+                phrase: item.tags[0] || item.paper.title.slice(0, 18),
+                loading: false,
+              }
+            : null,
+        );
+      });
+  };
+
+  const confirmBlockTopic = async () => {
+    if (!activeSub || !blockDialog || !blockDialog.phrase.trim()) return;
+    const { item, phrase } = blockDialog;
+    setBusyPaperId(item.arxivBaseId);
+    setBlockDialog(null);
+    try {
+      await submitTrackingFeedback(baseUrl, {
+        subscriptionId: activeSub.id,
+        arxivBaseId: item.arxivBaseId,
+        signalScope: "ranking_active",
+        eventType: "block_topic",
+        reasonTag: "block_topic",
+        blockPhrase: phrase.trim(),
+      });
+      await queryClient.invalidateQueries({
+        queryKey: ["paper-tracking", "article"],
+      });
+      await queryClient.invalidateQueries({
+        queryKey: ["paper-tracking", "subscriptions"],
+      });
+      showToast("ok", `已将「${phrase.trim()}」加入硬排除规则`);
+    } catch (err) {
+      showToast("error", err instanceof Error ? err.message : "添加失败");
+    } finally {
+      setBusyPaperId(null);
+    }
+  };
+
+  const meta = metaQuery.data;
+  const bundle = articleQuery.data;
+  const article = bundle?.article || null;
+  const entries = bundle?.entries || [];
+  const historyVersions = bundle?.historyVersions || [];
+  const latestVersion = bundle?.latestVersion ?? article?.version ?? null;
+  const viewingVersion = bundle?.viewingVersion ?? article?.version ?? null;
+  const isHistorical = Boolean(bundle?.isHistorical);
+  const citationsById = bundle?.citationsById || {};
+  const citationIndex = article?.citationIndex || {};
+  const latestRun = bundle?.latestRun || null;
+  const activeJob = bundle?.activeJob || null;
+  const isJobRunning = activeJob?.status === "running";
+  const maxTrackers = meta?.limits.maxTrackers ?? 3;
+  const libraryCount = Object.keys(citationsById).length;
+  const articleLoading =
+    articleQuery.isLoading || (Boolean(activeSub) && articleQuery.isPending);
+
+  useEffect(() => {
+    if (!isJobRunning || !activeJob?.startedAt) {
+      setElapsedSec(0);
+      return;
+    }
+    const startMs = new Date(activeJob.startedAt).getTime();
+    const update = () => {
+      setElapsedSec(
+        Math.max(0, Math.floor((Date.now() - startMs) / 1000)),
+      );
+    };
+    update();
+    const id = window.setInterval(update, 1000);
+    return () => window.clearInterval(id);
+  }, [isJobRunning, activeJob?.startedAt]);
+
+  useEffect(() => {
+    if (!activeSub) return;
+    const prev = prevJobRef.current;
+    const curStatus = activeJob?.status || "idle";
+    if (
+      prev &&
+      prev.subId === activeSub.id &&
+      prev.status === "running" &&
+      curStatus !== "running" &&
+      curStatus !== "failed"
+    ) {
+      void queryClient.invalidateQueries({
+        queryKey: ["paper-tracking", "subscriptions"],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ["paper-tracking", "meta"],
+      });
+      if (article) {
+        showToast("ok", "专题文章已自动生成并更新");
+      }
+    }
+    prevJobRef.current = { subId: activeSub.id, status: curStatus };
+  }, [activeSub?.id, activeJob?.status, article?.version]);
+
+  const formatElapsed = (sec: number) => {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return m > 0 ? `${m}分${String(s).padStart(2, "0")}秒` : `${s}秒`;
+  };
+
+  const stageIndex =
+    activeJob?.stage === "writing"
+      ? 2
+      : activeJob?.stage === "screening"
+        ? 1
+        : 0;
+
+  return (
+    <PlatformFrame title="论文追踪">
+      <main className="min-h-0 flex-1 overflow-y-auto px-7 py-8 [@media((max-width:_960px))]:px-5 max-sm:px-4">
+        <div className="mx-auto max-w-220 space-y-6">
+          {toast && (
+            <div
+              role="status"
+              className={`rounded-xl border px-4 py-2.5 text-xs font-medium ${
+                toast.kind === "error"
+                  ? "border-accent-red bg-accent-red-subtle text-accent-red"
+                  : "border-accent-green bg-accent-green-subtle text-accent-green"
+              }`}
+            >
+              {toast.text}
+            </div>
+          )}
+
+          {subsQuery.isLoading && (
+            <div className="space-y-4">
+              <div className="h-12 animate-pulse rounded-2xl border border-border-variant bg-surface/60" />
+              <div className="h-56 animate-pulse rounded-2xl border border-border-variant bg-surface/60" />
+              <div className="h-44 animate-pulse rounded-2xl border border-border-variant bg-surface/60" />
+            </div>
+          )}
+
+          {subsQuery.error && (
+            <section
+              role="alert"
+              className="flex items-start gap-3 rounded-xl border border-accent-amber bg-accent-amber-subtle px-5 py-4 text-sm text-text"
+            >
+              <AlertCircle
+                size={18}
+                className="mt-0.5 shrink-0 text-accent-amber"
+              />
+              <div>
+                <div className="font-semibold">暂无法连接到论文追踪服务</div>
+                <p className="mt-1 mb-0 text-xs text-subtext">
+                  {subsQuery.error instanceof Error
+                    ? subsQuery.error.message
+                    : "请确认已登录平台账户，或稍后重试。"}
+                </p>
+              </div>
+            </section>
+          )}
+
+          {/* Cold-start onboarding */}
+          {subsQuery.isSuccess && subscriptions.length === 0 && (
+            <div className="space-y-8 py-4">
+              <header className="max-w-2xl">
+                <h1 className="product-page-title m-0">论文追踪</h1>
+                <p className="mt-2.5 mb-0 text-sm leading-relaxed text-subtext">
+                  围绕关注方向持续跟踪前沿文献，自动更新专题综述。
+                </p>
+                <div className="mt-5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingSub(null);
+                      setEditorTemplate(null);
+                      setEditorSeedId(null);
+                      setEditorOpen(true);
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-primary px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-primary-hover"
+                  >
+                    <Plus size={16} aria-hidden="true" />
+                    <span>创建首个追踪主题</span>
+                  </button>
+                </div>
+              </header>
+
+              {meta?.templates && meta.templates.length > 0 && (
+                <section>
+                  <div className="mb-3 flex items-center gap-1.5 text-sm font-semibold text-text">
+                    <Sparkles
+                      size={14}
+                      className="text-primary"
+                      aria-hidden="true"
+                    />
+                    <span>或从科研方向预置模板开始</span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    {meta.templates.map((tpl) => (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        onClick={() => {
+                          setEditingSub(null);
+                          setEditorTemplate(tpl);
+                          setEditorSeedId(null);
+                          setEditorOpen(true);
+                        }}
+                        className="group flex cursor-pointer flex-col items-start rounded-2xl border border-border-variant bg-background p-5 text-start shadow-hairline transition-colors hover:border-primary hover:bg-surface/60"
+                      >
+                        <div className="flex w-full items-center justify-between gap-2">
+                          <span className="text-sm font-semibold text-text group-hover:text-primary">
+                            {tpl.name}
+                          </span>
+                          <span className="text-xs text-muted">
+                            每期上限 {tpl.dailyQuota} 篇
+                          </span>
+                        </div>
+                        <p className="mt-1.5 mb-3 text-xs leading-relaxed text-subtext">
+                          {tpl.tagline}
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {tpl.arxivCategories.slice(0, 3).map((cat) => (
+                            <span
+                              key={cat}
+                              className="rounded-md bg-surface px-2 py-0.5 text-xs text-muted"
+                            >
+                              {cat}
+                            </span>
+                          ))}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
+            </div>
+          )}
+
+          {/* Active living article workspace */}
+          {subscriptions.length > 0 && activeSub && (
+            <>
+              {/* Tracker bar + actions */}
+              <div className="flex flex-wrap items-center gap-2 border-b border-border-variant pb-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  {subscriptions.map((sub) => {
+                    const selected = sub.id === activeSub.id;
+                    return (
+                      <button
+                        key={sub.id}
+                        type="button"
+                        onClick={() => setSelectedSubId(sub.id)}
+                        className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3.5 py-1.5 text-sm transition-colors ${
+                          selected
+                            ? "border-primary bg-primary-subtle font-medium text-primary"
+                            : "border-border-variant bg-background text-subtext hover:border-border hover:text-text"
+                        }`}
+                      >
+                        <span
+                          className={`size-1.5 rounded-full ${
+                            sub.trackStatus === "paused"
+                              ? "bg-accent-amber"
+                              : "bg-accent-green"
+                          }`}
+                        />
+                        <span>{sub.name}</span>
+                      </button>
+                    );
+                  })}
+                  {subscriptions.length < maxTrackers && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingSub(null);
+                        setEditorTemplate(null);
+                        setEditorSeedId(null);
+                        setEditorOpen(true);
+                      }}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-dashed border-border bg-transparent px-2.5 py-1.5 text-xs text-subtext transition-colors hover:border-primary hover:text-primary"
+                    >
+                      <Plus size={13} aria-hidden="true" />
+                      <span>
+                        新建（{subscriptions.length}/{maxTrackers}）
+                      </span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="ms-auto flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => openDrawerTab("history")}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border-variant bg-background px-2.5 py-1.5 text-xs text-subtext hover:border-border hover:text-text"
+                  >
+                    <History size={12} aria-hidden="true" />
+                    <span className="tabular-nums">
+                      历史版本 ({historyVersions.length})
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openDrawerTab("library")}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border-variant bg-background px-2.5 py-1.5 text-xs text-subtext hover:border-border hover:text-text"
+                  >
+                    <Library size={12} aria-hidden="true" />
+                    <span className="tabular-nums">
+                      证据库 ({libraryCount})
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleTogglePause(activeSub)}
+                    title={
+                      activeSub.trackStatus === "paused"
+                        ? "恢复每日追踪"
+                        : "暂停每日追踪"
+                    }
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border-variant bg-background px-2.5 py-1.5 text-xs text-subtext hover:border-border hover:text-text"
+                  >
+                    {activeSub.trackStatus === "paused" ? (
+                      <>
+                        <Play size={12} />
+                        <span>恢复</span>
+                      </>
+                    ) : (
+                      <>
+                        <Pause size={12} />
+                        <span>暂停</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingSub(activeSub);
+                      setEditorTemplate(null);
+                      setEditorSeedId(null);
+                      setEditorOpen(true);
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border-variant bg-background px-2.5 py-1.5 text-xs text-subtext hover:border-border hover:text-text"
+                  >
+                    <SlidersHorizontal size={12} />
+                    <span>规则</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeleteConfirmSub(activeSub)}
+                    aria-label="删除当前追踪主题"
+                    className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-border-variant bg-background p-1.5 text-muted hover:border-accent-red hover:text-accent-red"
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </div>
+              </div>
+
+              {articleLoading && (
+                <div className="space-y-4">
+                  <div className="h-56 animate-pulse rounded-2xl border border-border-variant bg-surface/60" />
+                  <div className="h-44 animate-pulse rounded-2xl border border-border-variant bg-surface/60" />
+                </div>
+              )}
+
+              {!articleLoading && articleQuery.isError && !article && (
+                <section
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-accent-amber bg-accent-amber-subtle px-5 py-4 text-sm text-text"
+                >
+                  <div className="flex items-start gap-3">
+                    <AlertCircle
+                      size={18}
+                      className="mt-0.5 shrink-0 text-accent-amber"
+                    />
+                    <div>
+                      <div className="font-semibold">加载文章失败</div>
+                      <p className="mt-1 mb-0 text-xs text-subtext">
+                        {articleQuery.error instanceof Error
+                          ? articleQuery.error.message
+                          : "请稍后重试，历史文章记录已保留在服务端。"}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void articleQuery.refetch()}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-text hover:bg-surface"
+                  >
+                    <RefreshCw size={12} />
+                    <span>重新加载</span>
+                  </button>
+                </section>
+              )}
+
+              {/* Automatic background generation progress card (first article) */}
+              {!articleLoading && !article && isJobRunning && (
+                <section className="rounded-2xl border border-border-variant bg-background px-7 py-8">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-2 text-base font-semibold text-text">
+                        <Loader2
+                          size={16}
+                          className="animate-spin text-primary"
+                          aria-hidden="true"
+                        />
+                        <span>正在后台生成「{activeSub.name}」</span>
+                      </div>
+                      <p className="m-0 text-xs text-subtext">
+                        {activeJob?.stageMessage ||
+                          "正在同步最新多源文献并筛选高相关研究…"}
+                      </p>
+                    </div>
+                    <span className="rounded-lg bg-surface px-2.5 py-1 font-mono text-xs tabular-nums text-subtext">
+                      已运行 {formatElapsed(elapsedSec)}
+                    </span>
+                  </div>
+
+                  <ol className="mt-6 grid list-none grid-cols-1 gap-3 p-0 md:grid-cols-3">
+                    {["文献同步", "精准筛选", "深度撰写"].map((label, idx) => {
+                      const done = idx < stageIndex;
+                      const current = idx === stageIndex;
+                      return (
+                        <li
+                          key={label}
+                          className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-3 ${
+                            current
+                              ? "border-primary bg-primary-subtle/40"
+                              : done
+                                ? "border-accent-green bg-accent-green-subtle/40"
+                                : "border-border-variant bg-surface/40"
+                          }`}
+                        >
+                          <span
+                            className={`flex size-5 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                              done
+                                ? "bg-accent-green text-white"
+                                : current
+                                  ? "bg-primary text-white"
+                                  : "bg-surface text-muted"
+                            }`}
+                          >
+                            {done ? (
+                              <Check size={11} />
+                            ) : current ? (
+                              <Loader2 size={11} className="animate-spin" />
+                            ) : (
+                              idx + 1
+                            )}
+                          </span>
+                          <div className="min-w-0 text-xs font-semibold text-text">
+                            {label}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                </section>
+              )}
+
+              {/* Background job failure state when no article exists yet */}
+              {!articleLoading &&
+                !article &&
+                !isJobRunning &&
+                activeJob?.status === "failed" && (
+                  <section
+                    role="alert"
+                    className="rounded-2xl border border-accent-amber bg-accent-amber-subtle px-6 py-6"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-4">
+                      <div className="flex items-start gap-3">
+                        <AlertCircle
+                          size={18}
+                          className="mt-0.5 shrink-0 text-accent-amber"
+                        />
+                        <div>
+                          <div className="text-sm font-semibold text-text">
+                            首篇文章后台生成失败
+                          </div>
+                          <p className="mt-1 mb-0 text-xs text-subtext">
+                            {activeJob.error ||
+                              "生成过程中出现异常，请稍后重试。"}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={runningSub}
+                        onClick={() => void handleRunUpdate(activeSub.id, true)}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-3.5 py-1.5 text-xs font-medium text-white hover:bg-primary-hover disabled:opacity-50"
+                      >
+                        <RefreshCw size={12} />
+                        <span>重新尝试</span>
+                      </button>
+                    </div>
+                  </section>
+                )}
+
+              {/* Empty / zero-match state */}
+              {!articleLoading &&
+                !articleQuery.isError &&
+                !article &&
+                !isJobRunning &&
+                activeJob?.status !== "failed" && (
+                  <section className="rounded-2xl border border-border-variant bg-background px-8 py-12 text-center">
+                    <BookOpen
+                      size={28}
+                      className="mx-auto text-primary/70"
+                      aria-hidden="true"
+                    />
+                    <h2 className="mt-4 mb-0 text-lg font-semibold text-text">
+                      {bundle?.pendingDeliveryCount
+                        ? `已筛选出 ${bundle.pendingDeliveryCount} 篇文献，尚未完成文章撰写`
+                        : latestRun && latestRun.selectedCount === 0
+                          ? `已扫描 ${latestRun.scannedCount} 篇，暂无符合当前条件的论文`
+                          : `「${activeSub.name}」尚未启动后台采编`}
+                    </h2>
+                    <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                      {bundle?.pendingDeliveryCount ? (
+                        <button
+                          type="button"
+                          disabled={runningSub}
+                          onClick={() => void handleSynthesizeOnly(activeSub.id)}
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-primary px-5 py-2.5 text-sm font-medium text-white hover:bg-primary-hover disabled:opacity-50"
+                        >
+                          <Sparkles size={14} />
+                          <span>立即生成主题文章</span>
+                        </button>
+                      ) : latestRun && latestRun.selectedCount === 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingSub(activeSub);
+                            setEditorTemplate(null);
+                            setEditorSeedId(null);
+                            setEditorOpen(true);
+                          }}
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-primary px-5 py-2.5 text-sm font-medium text-white hover:bg-primary-hover"
+                        >
+                          <SlidersHorizontal size={14} />
+                          <span>调整追踪规则</span>
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        disabled={runningSub}
+                        onClick={() => void handleRunUpdate(activeSub.id, true)}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-background px-4 py-2.5 text-sm font-medium text-text hover:bg-surface disabled:opacity-50"
+                      >
+                        <RefreshCw size={14} />
+                        <span>
+                          {latestRun && latestRun.selectedCount === 0
+                            ? "再次检查新文献"
+                            : "启动后台采编"}
+                        </span>
+                      </button>
+                    </div>
+                  </section>
+                )}
+
+              {/* Living Field Synthesis Article */}
+              {!articleLoading && article && (
+                <article className="space-y-10 pb-12">
+                  {isJobRunning && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary bg-primary-subtle/40 px-4 py-2.5 text-xs text-text">
+                      <div className="flex items-center gap-2">
+                        <Loader2
+                          size={13}
+                          className="animate-spin text-primary"
+                        />
+                        <span className="font-medium">
+                          {activeJob?.stageMessage ||
+                            "后台正在拉取最新文献并更新文章…"}
+                        </span>
+                      </div>
+                      <span className="font-mono tabular-nums text-subtext">
+                        已运行 {formatElapsed(elapsedSec)}
+                      </span>
+                    </div>
+                  )}
+
+                  {!isJobRunning && activeJob?.status === "failed" && (
+                    <div
+                      role="alert"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-accent-amber bg-accent-amber-subtle px-4 py-2.5 text-xs text-text"
+                    >
+                      <div className="flex items-center gap-2">
+                        <AlertCircle size={13} className="text-accent-amber" />
+                        <span>
+                          最近一次后台更新失败：{activeJob.error || "请稍后重试"}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={runningSub}
+                        onClick={() => void handleRunUpdate(activeSub.id, true)}
+                        className="cursor-pointer rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium text-primary hover:bg-surface"
+                      >
+                        重试
+                      </button>
+                    </div>
+                  )}
+                  {isHistorical && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-accent-amber bg-accent-amber-subtle px-4 py-2.5 text-xs text-text">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <History size={13} className="text-accent-amber" />
+                        <span className="font-medium">
+                          正在查看历史版本 v{article.version}
+                        </span>
+                        {article.lastBatchDate && (
+                          <span className="text-subtext">
+                            更新于 {article.lastBatchDate}
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedVersion(null)}
+                        className="cursor-pointer rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium text-primary hover:bg-surface"
+                      >
+                        返回最新版本 v{latestVersion}
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Editorial Header */}
+                  <header className="space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+                        <button
+                          type="button"
+                          title="查看历史版本"
+                          onClick={() => openDrawerTab("history")}
+                          className="cursor-pointer rounded-md bg-primary-subtle px-2 py-0.5 font-mono font-semibold text-primary transition-colors hover:bg-primary hover:text-white"
+                        >
+                          v{article.version}
+                        </button>
+                        <span className="tabular-nums">
+                          持续更新 {article.totalUpdates} 期
+                        </span>
+                        <span className="text-border">·</span>
+                        <span className="tabular-nums">
+                          累计沉淀 {article.totalPapersIntegrated} 篇文献
+                        </span>
+                        {article.lastBatchDate && (
+                          <>
+                            <span className="text-border">·</span>
+                            <span className="tabular-nums">
+                              最近更新 {article.lastBatchDate}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openDrawerTab("audit")}
+                        className="cursor-pointer text-xs text-muted underline-offset-4 hover:text-primary hover:underline"
+                      >
+                        采编审计
+                      </button>
+                    </div>
+
+                    <h1 className="m-0 text-3xl font-bold leading-tight tracking-tight text-pretty text-text max-sm:text-2xl">
+                      {article.title}
+                    </h1>
+                    {article.subtitle && (
+                      <p className="m-0 text-base leading-relaxed text-pretty text-subtext">
+                        {article.subtitle}
+                      </p>
+                    )}
+
+                    {/* Compact article toolbar */}
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={runningSub || isJobRunning}
+                        onClick={() => void handleRunUpdate(activeSub.id, true)}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-primary-hover disabled:opacity-50"
+                      >
+                        {runningSub || isJobRunning ? (
+                          <Loader2 size={13} className="animate-spin" />
+                        ) : (
+                          <RefreshCw size={13} />
+                        )}
+                        <span>
+                          {runningSub || isJobRunning
+                            ? "后台更新中…"
+                            : "立即更新进展"}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleLaunchSession(
+                            buildArticleDiscussionPrompt(activeSub, article),
+                          )
+                        }
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-text transition-colors hover:bg-surface"
+                      >
+                        <MessageSquare size={13} className="text-primary" />
+                        <span>基于本文对话</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingToProject}
+                        onClick={() => void handleSaveToProject()}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border-variant bg-background px-3 py-1.5 text-xs text-subtext transition-colors hover:border-border hover:text-text disabled:opacity-50"
+                      >
+                        {savingToProject ? (
+                          <Loader2 size={13} className="animate-spin" />
+                        ) : (
+                          <FolderPlus size={13} />
+                        )}
+                        <span>存入项目</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleExportMarkdown}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border-variant bg-background px-3 py-1.5 text-xs text-subtext transition-colors hover:border-border hover:text-text"
+                      >
+                        <Download size={13} />
+                        <span>导出 Markdown</span>
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 border-t border-border-variant pt-3 text-xs text-muted">
+                      <span>追踪边界：</span>
+                      {activeSub.arxivCategories.slice(0, 4).map((cat) => (
+                        <span
+                          key={cat}
+                          className="rounded-md bg-surface px-1.5 py-0.5 text-subtext"
+                        >
+                          {cat}
+                        </span>
+                      ))}
+                      <span className="ms-1 tabular-nums">
+                        {activeSub.seedPaperIds.length} 篇种子
+                      </span>
+                      <span className="text-border">·</span>
+                      <span className="tabular-nums">
+                        {activeSub.negativeFilters.length} 项排除
+                      </span>
+                    </div>
+                  </header>
+
+                  {/* Executive Overview */}
+                  <section className="rounded-2xl border border-border-variant bg-surface/50 px-7 py-6">
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-primary">
+                        领域全景导读
+                      </span>
+                    </div>
+                    <ArticleProseRenderer
+                      text={article.executiveOverview}
+                      citationIndex={citationIndex}
+                      citationsById={citationsById}
+                      onSelectPaper={openCitationDrawer}
+                    />
+                  </section>
+
+                  {/* Key Threads */}
+                  {article.keyThreads.length > 0 && (
+                    <section className="space-y-4">
+                      <h2 className="m-0 text-xl font-semibold text-text">
+                        核心技术脉络
+                      </h2>
+                      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                        {article.keyThreads.map((thread, idx) => (
+                          <div
+                            key={idx}
+                            className="flex flex-col rounded-2xl border border-border-variant bg-background p-5 shadow-hairline"
+                          >
+                            <h3 className="m-0 text-base font-semibold leading-snug text-text">
+                              {thread.heading}
+                            </h3>
+                            <p className="mt-2.5 mb-0 text-sm leading-7 text-pretty text-subtext">
+                              <InlineCitedText
+                                text={thread.summary}
+                                citationIndex={citationIndex}
+                                citationsById={citationsById}
+                                onSelectPaper={openCitationDrawer}
+                              />
+                            </p>
+                            {thread.takeaways.length > 0 && (
+                              <ul className="mt-3 mb-0 space-y-1.5 border-t border-border-variant ps-4 pt-3 text-xs leading-relaxed text-text">
+                                {thread.takeaways.map((tk, tIdx) => (
+                                  <li key={tIdx}>
+                                    <InlineCitedText
+                                      text={tk}
+                                      citationIndex={citationIndex}
+                                      citationsById={citationsById}
+                                      onSelectPaper={openCitationDrawer}
+                                    />
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
+                  {/* Open Questions */}
+                  {article.openQuestions.length > 0 && (
+                    <section className="space-y-3">
+                      <h2 className="m-0 text-xl font-semibold text-text">
+                        关键分歧与研究前沿
+                      </h2>
+                      <div className="divide-y divide-border-variant overflow-hidden rounded-2xl border border-border-variant bg-background">
+                        {article.openQuestions.map((oq, idx) => (
+                          <div
+                            key={idx}
+                            className="flex flex-wrap items-start justify-between gap-4 px-5 py-4"
+                          >
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="text-sm font-semibold leading-snug text-pretty text-text">
+                                <InlineCitedText
+                                  text={oq.question}
+                                  citationIndex={citationIndex}
+                                  citationsById={citationsById}
+                                  onSelectPaper={openCitationDrawer}
+                                />
+                              </div>
+                              {oq.context && (
+                                <p className="m-0 text-xs leading-relaxed text-subtext">
+                                  <InlineCitedText
+                                    text={oq.context}
+                                    citationIndex={citationIndex}
+                                    citationsById={citationsById}
+                                    onSelectPaper={openCitationDrawer}
+                                  />
+                                </p>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleLaunchSession(
+                                  buildArticleDiscussionPrompt(
+                                    activeSub,
+                                    article,
+                                    oq.question,
+                                  ),
+                                )
+                              }
+                              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-border-variant bg-surface px-2.5 py-1.5 text-xs font-medium text-primary transition-colors hover:border-primary hover:bg-primary-subtle"
+                            >
+                              <MessageSquare size={12} />
+                              <span>以此切入对话</span>
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
+                  {/* Chronological Progress Chronicle */}
+                  <section className="space-y-5 border-t border-border-variant pt-8">
+                    <div className="flex flex-wrap items-end justify-between gap-2">
+                      <h2 className="m-0 text-xl font-semibold text-text">
+                        研究进展编年史
+                      </h2>
+                      {latestRun && latestRun.selectedCount === 0 && (
+                        <span className="rounded-lg bg-surface px-2.5 py-1 text-xs text-muted">
+                          最近扫描 {latestRun.scannedCount} 篇，无新增入库文献
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="space-y-8 border-s border-border-variant ps-6 max-sm:ps-4">
+                      {entries.map((entry, idx) => (
+                        <div key={entry.id} className="relative space-y-4">
+                          <span
+                            className={`absolute -start-[29px] top-1.5 size-2.5 rounded-full border-2 border-background max-sm:-start-[21px] ${
+                              idx === 0 ? "bg-primary" : "bg-border-strong"
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <header className="space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+                              <span className="font-mono font-semibold tabular-nums text-text">
+                                更新 #{String(entry.entryNumber).padStart(2, "0")}
+                              </span>
+                              <span className="tabular-nums">
+                                {entry.batchDate}
+                              </span>
+                              {idx === 0 && (
+                                <span className="rounded bg-primary-subtle px-1.5 py-0.5 font-medium text-primary">
+                                  最新进展
+                                </span>
+                              )}
+                              <span className="rounded bg-surface px-1.5 py-0.5 tabular-nums text-subtext">
+                                纳入 {entry.paperIds.length} 篇
+                              </span>
+                            </div>
+                            <h3 className="m-0 text-xl font-bold leading-snug text-pretty text-text">
+                              {entry.headline}
+                            </h3>
+                          </header>
+
+                          {entry.deltaSummary && (
+                            <p className="m-0 rounded-xl bg-highlight/55 px-4 py-3 text-sm leading-relaxed text-pretty text-text">
+                              <InlineCitedText
+                                text={entry.deltaSummary}
+                                citationIndex={citationIndex}
+                                citationsById={citationsById}
+                                onSelectPaper={openCitationDrawer}
+                              />
+                            </p>
+                          )}
+
+                          <div className="space-y-6">
+                            {entry.sections.map((sec, sIdx) => (
+                              <div key={sIdx} className="space-y-2.5">
+                                <h4 className="m-0 text-lg font-semibold text-text">
+                                  {sec.heading}
+                                </h4>
+                                <ArticleProseRenderer
+                                  text={sec.body}
+                                  citationIndex={citationIndex}
+                                  citationsById={citationsById}
+                                  onSelectPaper={openCitationDrawer}
+                                  compact
+                                />
+                              </div>
+                            ))}
+                          </div>
+
+                          {/* Footnote strip for this chronicle entry */}
+                          {entry.paperIds.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5 border-t border-border-variant pt-3">
+                              <span className="me-1 text-xs text-muted">
+                                本期支撑文献：
+                              </span>
+                              {entry.paperIds.map((pid) => {
+                                const num = citationIndex[pid];
+                                const cited = citationsById[pid];
+                                if (!cited) return null;
+                                return (
+                                  <button
+                                    key={pid}
+                                    type="button"
+                                    title={cited.paper.title}
+                                    onClick={() => openCitationDrawer(pid)}
+                                    className="inline-flex max-w-60 cursor-pointer items-center gap-1 rounded-md border border-border-variant bg-surface px-2 py-0.5 text-xs text-subtext transition-colors hover:border-primary hover:bg-primary-subtle hover:text-primary"
+                                  >
+                                    <span className="font-mono font-medium tabular-nums text-primary">
+                                      [{num ?? "?"}]
+                                    </span>
+                                    <span className="truncate">
+                                      {cited.paper.title}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                </article>
+              )}
+            </>
+          )}
+        </div>
+      </main>
+
+      <ArticleEvidenceDrawer
+        open={drawerOpen}
+        tab={drawerTab}
+        selectedPaperId={selectedPaperId}
+        citationIndex={citationIndex}
+        citationsById={citationsById}
+        seedPaperIds={activeSub?.seedPaperIds || []}
+        historyVersions={historyVersions}
+        viewingVersion={viewingVersion}
+        latestVersion={latestVersion}
+        latestRun={latestRun}
+        deepLitWebUrl={deepLitWebUrl}
+        deepLitSsoLogin={deepLitSsoLogin}
+        busy={Boolean(busyPaperId && busyPaperId === selectedPaperId)}
+        onTabChange={setDrawerTab}
+        onSelectPaper={(pid) => {
+          setSelectedPaperId(pid);
+          setDrawerTab("paper");
+        }}
+        onSelectVersion={(ver) => setSelectedVersion(ver)}
+        onClose={() => setDrawerOpen(false)}
+        onLaunchSession={handleLaunchSession}
+        onMarkDeepReading={handleMarkDeepReading}
+        onToggleBookmark={(it) => void handleToggleBookmark(it)}
+        onAddSeed={(it) => void handleAddSeedFromDrawer(it)}
+        onUpvote={(it) => void handleUpvote(it)}
+        onDownvote={(it, r) => void handleDownvote(it, r)}
+        onRequestBlockTopic={handleRequestBlockTopic}
+      />
+
+      <TrackerEditorModal
+        open={editorOpen}
+        baseUrl={baseUrl}
+        editing={editingSub}
+        initialTemplate={editorTemplate}
+        initialSeedId={editorSeedId}
+        categories={meta?.categories || []}
+        quickExcludes={meta?.quickExcludes || []}
+        templates={meta?.templates || []}
+        maxSeeds={meta?.limits.maxSeeds ?? 10}
+        saving={savingSub}
+        onClose={() => {
+          setEditorOpen(false);
+          setEditorSeedId(null);
+        }}
+        onSave={handleSaveSubscription}
+      />
+
+      {deleteConfirmSub && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-modal-backdrop p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setDeleteConfirmSub(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-border bg-background p-5 shadow-modal"
+          >
+            <div className="flex items-center gap-2 text-sm font-semibold text-text">
+              <Trash2 size={16} className="text-accent-red" />
+              <span>确认删除追踪主题</span>
+            </div>
+            <p className="mt-2 mb-4 text-xs leading-relaxed text-subtext">
+              删除「{deleteConfirmSub.name}」后，相关文章与历史记录将一并移除。
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteConfirmSub(null)}
+                className="cursor-pointer rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-text hover:bg-surface"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={() => void confirmDeleteSub()}
+                className="cursor-pointer rounded-lg bg-accent-red px-3.5 py-1.5 text-xs font-medium text-white hover:opacity-90"
+              >
+                确认删除
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {blockDialog && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-modal-backdrop p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setBlockDialog(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-border bg-background p-5 shadow-modal"
+          >
+            <div className="flex items-center gap-2 text-sm font-semibold text-text">
+              <ShieldAlert size={16} className="text-accent-red" />
+              <span>确认屏蔽此类主题</span>
+            </div>
+            <p className="mt-2 mb-3 text-xs leading-relaxed text-subtext">
+              确认将以下短语加入排除规则：
+            </p>
+            <input
+              type="text"
+              disabled={blockDialog.loading}
+              value={blockDialog.phrase}
+              onChange={(e) =>
+                setBlockDialog((prev) =>
+                  prev ? { ...prev, phrase: e.target.value } : null,
+                )
+              }
+              placeholder={
+                blockDialog.loading ? "正在提炼排除短语…" : "输入排除短语"
+              }
+              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm text-text focus-visible:border-primary focus-visible:outline-none"
+            />
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setBlockDialog(null)}
+                className="cursor-pointer rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-text hover:bg-surface"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={blockDialog.loading || !blockDialog.phrase.trim()}
+                onClick={() => void confirmBlockTopic()}
+                className="cursor-pointer rounded-lg bg-accent-red px-3.5 py-1.5 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
+              >
+                确认加入排除规则
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </PlatformFrame>
+  );
+}

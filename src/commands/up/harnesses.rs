@@ -747,6 +747,64 @@ pub(super) async fn platform_gateway_literature_proxy(
     }
 }
 
+pub(super) async fn platform_gateway_paper_tracking_root(
+    method: axum::http::Method,
+    headers: HeaderMap,
+    axum::extract::RawQuery(raw_query): axum::extract::RawQuery,
+    body_bytes: axum::body::Bytes,
+) -> ApiResult {
+    forward_paper_tracking_proxy(method, headers, "", raw_query, body_bytes).await
+}
+
+pub(super) async fn platform_gateway_paper_tracking_proxy(
+    method: axum::http::Method,
+    headers: HeaderMap,
+    Path(rest): Path<String>,
+    axum::extract::RawQuery(raw_query): axum::extract::RawQuery,
+    body_bytes: axum::body::Bytes,
+) -> ApiResult {
+    forward_paper_tracking_proxy(method, headers, &rest, raw_query, body_bytes).await
+}
+
+async fn forward_paper_tracking_proxy(
+    method: axum::http::Method,
+    headers: HeaderMap,
+    rest: &str,
+    raw_query: Option<String>,
+    body_bytes: axum::body::Bytes,
+) -> ApiResult {
+    let is_read = method == axum::http::Method::GET || method == axum::http::Method::HEAD;
+    if is_read {
+        require_loopback_get_origin(&headers)?;
+    } else {
+        require_loopback_origin(&headers)?;
+    }
+    let req_method = match method {
+        axum::http::Method::GET => reqwest::Method::GET,
+        axum::http::Method::POST => reqwest::Method::POST,
+        axum::http::Method::PATCH => reqwest::Method::PATCH,
+        axum::http::Method::DELETE => reqwest::Method::DELETE,
+        _ => return Err(bad_request("不支持的请求方法")),
+    };
+    let payload = if body_bytes.is_empty() || is_read {
+        None
+    } else {
+        Some(
+            serde_json::from_slice::<Value>(&body_bytes)
+                .map_err(|_| bad_request("请求体不是合法 JSON"))?,
+        )
+    };
+    let data = local::platform_gateway::proxy_paper_tracking(
+        req_method,
+        rest,
+        raw_query.as_deref(),
+        payload,
+    )
+    .await
+    .map_err(|e| bad_request(e.to_string()))?;
+    Ok(Json(data))
+}
+
 pub(super) async fn platform_gateway_admin_proxy(
     method: axum::http::Method,
     headers: HeaderMap,

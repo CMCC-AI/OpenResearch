@@ -77,6 +77,7 @@ import { getWorkspaceGeneration } from "../queries/client";
 import { getUiStateQuery } from "../queries/projects";
 import { useOptionalAuthSession } from "./AuthSession";
 import { getLiteratureStatus, resolveLiteratureApiBase } from "./literature/api";
+import { AddToTrackingSeedButton } from "./tracking/AddToTrackingSeedButton";
 import { PlatformFrame } from "./ProductNav";
 import {
   buildGraphSvg,
@@ -668,6 +669,9 @@ function PaperCard({
               <BookOpen size={13} />
               一键精读
             </button>
+          )}
+          {paper.arxivId && (
+            <AddToTrackingSeedButton arxivId={paper.arxivId} compact />
           )}
           <button
             type="button"
@@ -3613,6 +3617,12 @@ export function DiscoverPage() {
                       <BookOpen size={12} />
                       一键精读
                     </button>
+                    {papers[drawerPaperIndex].arxivId && (
+                      <AddToTrackingSeedButton
+                        arxivId={papers[drawerPaperIndex].arxivId}
+                        compact
+                      />
+                    )}
                     {graphData && !papers[drawerPaperIndex].lowRelevance && (
                       <button
                         type="button"

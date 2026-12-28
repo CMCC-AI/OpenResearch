@@ -20,6 +20,7 @@ import {
 import { useMemo, useRef, useState, type FormEvent } from "react";
 import { useOptionalAuthSession } from "./AuthSession";
 import { PlatformFrame } from "./ProductNav";
+import { AddToTrackingSeedButton } from "./tracking/AddToTrackingSeedButton";
 import {
   getLiteratureProfile,
   getLiteratureStatus,
@@ -136,6 +137,7 @@ function PaperRow({
         {paper.githubStars != null && <span>GitHub ★ {paper.githubStars}</span>}
 
         <div className="ms-auto flex items-center gap-1.5">
+          <AddToTrackingSeedButton arxivId={paper.id} compact />
           {paper.blog && (
             <Link
               to="/literature/$paperId"

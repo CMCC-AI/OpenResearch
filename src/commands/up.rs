@@ -1137,6 +1137,18 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
             get(harnesses::platform_gateway_case_file),
         )
         .route(
+            "/api/platform-gateway/paper-tracking",
+            get(harnesses::platform_gateway_paper_tracking_root)
+                .post(harnesses::platform_gateway_paper_tracking_root),
+        )
+        .route(
+            "/api/platform-gateway/paper-tracking/{*rest}",
+            get(harnesses::platform_gateway_paper_tracking_proxy)
+                .post(harnesses::platform_gateway_paper_tracking_proxy)
+                .patch(harnesses::platform_gateway_paper_tracking_proxy)
+                .delete(harnesses::platform_gateway_paper_tracking_proxy),
+        )
+        .route(
             "/api/platform-gateway/literature/{*rest}",
             get(harnesses::platform_gateway_literature_proxy)
                 .head(harnesses::platform_gateway_literature_proxy)
