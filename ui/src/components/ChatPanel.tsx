@@ -1887,6 +1887,12 @@ export function ChatPanel({
                 />
               </div>
 
+              {busy && steering && !bashActive && !pendingQuestion && draft.trim().length > 0 && (
+                <div className="px-3 pb-1 text-xs text-muted">
+                  Enter 实时纠偏 · {queueChord} 加入队列
+                </div>
+              )}
+
               <ComposerActionBar
                 embedded={embedded}
                 readOnly={Boolean(readOnly)}

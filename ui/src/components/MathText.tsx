@@ -1,6 +1,21 @@
-import katex from "katex";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { parseMathSegments } from "./mathTextParser";
+
+type KatexModule = typeof import("katex")["default"];
+
+let cachedKatex: KatexModule | null = null;
+let katexPromise: Promise<KatexModule> | null = null;
+
+function loadKatex(): Promise<KatexModule> {
+  if (cachedKatex) return Promise.resolve(cachedKatex);
+  if (!katexPromise) {
+    katexPromise = import("katex").then((mod) => {
+      cachedKatex = mod.default;
+      return mod.default;
+    });
+  }
+  return katexPromise;
+}
 
 export function MathText({
   text,
@@ -12,6 +27,20 @@ export function MathText({
   disableLinks?: boolean;
 }) {
   const segments = useMemo(() => parseMathSegments(text), [text]);
+  const hasMath = useMemo(() => segments.some((seg) => seg.type === "math"), [segments]);
+  const [katexMod, setKatexMod] = useState<KatexModule | null>(() => cachedKatex);
+
+  useEffect(() => {
+    if (!hasMath || katexMod) return;
+    let cancelled = false;
+    void loadKatex().then((mod) => {
+      if (!cancelled) setKatexMod(() => mod);
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [hasMath, katexMod]);
+
   return (
     <span className={className}>
       {segments.map((seg, index) => {
@@ -49,7 +78,14 @@ export function MathText({
           );
         }
         const tex = seg.value.startsWith("^") || seg.value.startsWith("_") ? `{}${seg.value}` : seg.value;
-        const html = katex.renderToString(tex, {
+        if (!katexMod) {
+          return (
+            <span key={index} className={seg.display ? "my-1 block overflow-x-auto font-mono text-xs text-subtext" : "inline font-mono text-xs text-subtext"}>
+              {seg.value}
+            </span>
+          );
+        }
+        const html = katexMod.renderToString(tex, {
           output: "html",
           throwOnError: false,
           strict: false,
