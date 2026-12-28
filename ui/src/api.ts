@@ -872,6 +872,7 @@ export const deleteServerDiscoverHistory = async (
 export interface ExtractionColumnDef {
   key: string;
   label: string;
+  desc?: string;
 }
 
 export interface ExtractionRun {
@@ -904,6 +905,10 @@ export interface ExtractionRecord {
   lineEnd: number;
   excerpt: string;
   verifyStatus: "verified" | "unverified";
+  /** 泛化列值（key → 文本）；老数据可能为空，回落到固定字段。 */
+  values?: Record<string, string>;
+  /** 归属判定：本文自己的观测 / 引述他人研究 / 未判定。 */
+  provenance?: string;
   createdAt: number;
 }
 
@@ -912,6 +917,7 @@ export const createExtraction = (
   discoverHistoryId: string,
   query: string,
   columns: ExtractionColumnDef[],
+  paperIds?: string[],
 ) =>
   post<ExtractionRun>(
     "/api/extractions",
@@ -920,6 +926,7 @@ export const createExtraction = (
       discoverHistoryId,
       query,
       columnsJson: JSON.stringify(columns),
+      paperIds: paperIds ?? [],
     },
     false,
     false,
@@ -962,6 +969,40 @@ export const deleteExtraction = async (
   const data = (await res.json()) as { deleted?: boolean };
   return data.deleted === true;
 };
+
+/** 大白话 → 抽取字段（LLM 拆列）。 */
+export const deriveExtractionColumns = (request: string) =>
+  post<{ columns?: ExtractionColumnDef[] }>(
+    "/api/extractions/derive",
+    { request },
+    false,
+    false,
+  ).then((r) => (Array.isArray(r.columns) ? r.columns : []));
+
+export interface ExtractionRecordSource {
+  paperTitle: string;
+  page: number;
+  lineStart: number;
+  lineEnd: number;
+  excerpt: string;
+  lines: string[];
+}
+
+/** 看原文：按记录坐标取抽取时留存的那一页文本。 */
+export const getExtractionRecordSource = (
+  ownerKey: string,
+  runId: string,
+  recordId: string,
+  signal?: AbortSignal,
+) =>
+  get<ExtractionRecordSource>(
+    `/api/extractions/source?${new URLSearchParams({ owner: ownerKey, runId, recordId }).toString()}`,
+    signal,
+  );
+
+/** 导出 CSV（整页跳转下载，走当前登录态）。 */
+export const extractionExportUrl = (ownerKey: string, runId: string) =>
+  `/api/extractions/export?${new URLSearchParams({ owner: ownerKey, runId }).toString()}`;
 
 export const clearServerDiscoverHistory = async (ownerKey: string): Promise<void> => {
   const qs = new URLSearchParams({ owner: ownerKey }).toString();
