@@ -1119,7 +1119,7 @@ async fn pdf_body(res: reqwest::Response, url: &str) -> Result<Vec<u8>> {
 /// its length can't grow past the cap unchecked. A bare "error decoding
 /// response body" says nothing about which download died; the error names the
 /// URL so the failure is actionable.
-async fn capped_body(res: reqwest::Response, max: u64, url: &str) -> Result<Vec<u8>> {
+pub(crate) async fn capped_body(res: reqwest::Response, max: u64, url: &str) -> Result<Vec<u8>> {
     use futures::StreamExt;
     let mut body = Vec::new();
     let mut stream = res.bytes_stream();
@@ -1801,6 +1801,8 @@ pub struct OpenAlexWork {
     #[serde(default)]
     best_oa_location: Option<OaLocation>,
     #[serde(default)]
+    locations: Vec<OaLocation>,
+    #[serde(default)]
     primary_location: Option<OaPrimaryLocation>,
     #[serde(default)]
     topics: Vec<OaTopic>,
@@ -1904,6 +1906,24 @@ impl OpenAlexWork {
         self.best_oa_location
             .as_ref()
             .and_then(|l| l.pdf_url.clone().or_else(|| l.landing_page_url.clone()))
+    }
+
+    /// 全部已知 OA PDF 直链（最佳 OA + locations 里机构库/存档库镜像），去重且保序。
+    pub fn pdf_urls(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for loc in self.best_oa_location.iter().chain(self.locations.iter()) {
+            if let Some(u) = loc
+                .pdf_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                if !out.iter().any(|x| x == u) {
+                    out.push(u.to_string());
+                }
+            }
+        }
+        out
     }
 
     /// Best self-routing id for `orx paper`. For bioRxiv-sourced hits always the

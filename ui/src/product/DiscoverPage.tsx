@@ -41,7 +41,6 @@ import {
   createProject,
   createWorkflow,
   deleteServerDiscoverHistory,
-  discoverPapers,
   fetchBatchPaperTldr,
   fetchPaperQuickSummary,
   fetchSemanticClusters,
@@ -65,7 +64,8 @@ import {
   type RewriteQueryResponse,
 } from "../api";
 import { DiscoverBriefPanel } from "../components/DiscoverBriefPanel";
-import { ExtractionPanel } from "../components/ExtractionPanel";
+import { PaperListPanel } from "../components/PaperListPanel";
+import { resolveClusterScope } from "../paperListView";
 import { DiscoverEmptyRadar } from "../components/DiscoverEmptyRadar";
 import { LitSourceLogo, LIT_SOURCE_NAME, litSourceLabel, paperUrl } from "../components/LitSourceLogo";
 import { MathText } from "../components/MathText";
@@ -73,7 +73,7 @@ import { PaperCompareModal } from "../components/PaperCompareModal";
 import { PaperGraphView } from "../components/PaperGraphView";
 import { PaperSnowballPanel } from "../components/PaperSnowballPanel";
 import { stageComposerDraft } from "../composerStash";
-import { literatureSources, externalLiteratureSources } from "../literatureSources";
+import { literatureSources } from "../literatureSources";
 import { pendingMaterials, prepareMaterialAttachments } from "../materialUploads";
 import { getWorkspaceGeneration } from "../queries/client";
 import { getUiStateQuery } from "../queries/projects";
@@ -135,11 +135,9 @@ import {
   starterRoadmapToMarkdownFile,
   type PaperCategoryKind,
 } from "./discoverWorkflows";
+import { canReuseDiscovery, discoverySource as source } from "./discoverySource";
 
-const sources: { id: LiteratureSource | "all"; label: string }[] = [
-  { id: "all", label: "全部渠道" },
-  ...literatureSources.map(({ id, name }) => ({ id, label: name })),
-];
+const discoverySources = literatureSources.filter((item) => item.id === source);
 
 const scopes: { id: DiscoveryScope; label: string }[] = [
   { id: "all", label: "全学科" },
@@ -182,67 +180,11 @@ function makeGraphSig(q: string, coreCount: number, firstId: string): string {
   return `${q}::${coreCount}::${firstId}`;
 }
 
-function mergeRetryPapers(
-  existing: LiteratureHit[],
-  incoming: LiteratureHit[],
-  retriedSource: LiteratureSource,
-): LiteratureHit[] {
-  const seenIds = new Set<string>();
-  const seenDois = new Set<string>();
-  const merged = existing.map((item) => {
-    seenIds.add(`${item.source}:${item.id.toLowerCase()}`);
-    if (item.doi) seenDois.add(item.doi.toLowerCase());
-    return item;
-  });
-
-  for (const hit of incoming) {
-    const key = `${hit.source}:${hit.id.toLowerCase()}`;
-    if (seenIds.has(key)) continue;
-    const doiKey = hit.doi?.toLowerCase();
-    if (doiKey && seenDois.has(doiKey)) {
-      const targetIdx = merged.findIndex((p) => p.doi?.toLowerCase() === doiKey);
-      if (targetIdx !== -1) {
-        const target = merged[targetIdx];
-        const alsoIn = target.alsoIn ? [...target.alsoIn] : [];
-        if (target.source !== retriedSource && !alsoIn.includes(retriedSource)) {
-          alsoIn.push(retriedSource);
-        }
-        merged[targetIdx] = {
-          ...target,
-          alsoIn,
-          oaUrl: target.oaUrl ?? hit.oaUrl,
-          tldr: target.tldr ?? hit.tldr,
-          githubRepo: target.githubRepo ?? hit.githubRepo,
-          authors: target.authors?.length ? target.authors : hit.authors,
-          venue: target.venue ?? hit.venue,
-          openalexId: target.openalexId ?? hit.openalexId,
-          references: target.references?.length ? target.references : hit.references,
-          citations:
-            target.citations !== undefined || hit.citations !== undefined
-              ? Math.max(target.citations ?? 0, hit.citations ?? 0)
-              : undefined,
-          votes:
-            target.votes !== undefined || hit.votes !== undefined
-              ? Math.max(target.votes ?? 0, hit.votes ?? 0)
-              : undefined,
-        };
-        continue;
-      }
-    }
-    seenIds.add(key);
-    if (doiKey) seenDois.add(doiKey);
-    merged.push(hit);
-  }
-  return merged;
-}
-
 function DatabaseIntroductions({ defaultExpanded = false }: { defaultExpanded?: boolean }) {
   const [expanded, setExpanded] = useState(defaultExpanded);
   useEffect(() => {
     if (defaultExpanded) setExpanded(true);
   }, [defaultExpanded]);
-  const totalCount = literatureSources.length + externalLiteratureSources.length;
-  const previewSources = literatureSources.slice(0, 6);
   return (
     <section aria-labelledby="database-introduction-title" className="mt-4">
       <div className="rounded-xl border border-border-variant bg-background transition-colors">
@@ -256,26 +198,11 @@ function DatabaseIntroductions({ defaultExpanded = false }: { defaultExpanded?: 
           <div className="flex min-w-0 items-center gap-2">
             <Database size={14} className="shrink-0 text-primary" aria-hidden="true" />
             <h2 id="database-introduction-title" className="m-0 shrink-0 text-xs font-medium text-text">学术数据源</h2>
-            <span className="truncate text-xs text-subtext">已接入 {totalCount} 个学术库</span>
+            <span className="truncate text-xs text-subtext">OpenAlex</span>
           </div>
           <div className="flex shrink-0 items-center gap-3">
-            <div className="hidden items-center gap-1 md:flex" aria-hidden="true">
-              {previewSources.map((src) => (
-                <span
-                  key={src.id}
-                  className="inline-flex size-5 items-center justify-center rounded-md border border-border-variant bg-surface"
-                >
-                  <LitSourceLogo source={src.id} size={12} decorative />
-                </span>
-              ))}
-              {totalCount > previewSources.length && (
-                <span className="ms-0.5 text-xs tabular-nums text-muted">
-                  +{totalCount - previewSources.length}
-                </span>
-              )}
-            </div>
             <span className="inline-flex items-center gap-1 text-xs font-medium text-primary">
-              <span>{expanded ? "收起" : "查看全部"}</span>
+              <span>{expanded ? "收起" : "查看详情"}</span>
               <ChevronDown
                 size={14}
                 aria-hidden="true"
@@ -286,8 +213,8 @@ function DatabaseIntroductions({ defaultExpanded = false }: { defaultExpanded?: 
         </button>
         {expanded && (
           <div id="database-sources-panel" className="border-t border-border-variant p-3">
-            <div className="grid grid-cols-3 gap-2 max-lg:grid-cols-2 max-sm:grid-cols-1">
-              {literatureSources.map(({ id, name, description, url }) => (
+            <div className="grid gap-2">
+              {discoverySources.map(({ id, name, description, url }) => (
                 <a
                   key={id}
                   href={url}
@@ -312,31 +239,7 @@ function DatabaseIntroductions({ defaultExpanded = false }: { defaultExpanded?: 
                   </div>
                 </a>
               ))}
-              {externalLiteratureSources.map(({ id, name, description, url }) => (
-                <a
-                  key={id}
-                  href={url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label={`访问 ${name} 官网`}
-                  className="group flex min-w-0 items-start gap-2.5 rounded-lg border border-border-variant bg-surface/40 px-2.5 py-2 text-text no-underline transition-colors hover:border-primary hover:bg-primary-subtle/40"
-                >
-                  <span className="mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-md border border-border-variant bg-background">
-                    <Database size={15} className="text-primary" aria-hidden="true" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1">
-                      <span className="truncate text-xs font-medium text-text group-hover:text-primary">{name}</span>
-                      <ExternalLink
-                        size={11}
-                        aria-hidden="true"
-                        className="shrink-0 text-muted opacity-0 transition-opacity group-hover:opacity-100"
-                      />
-                    </div>
-                    <p className="mt-0.5 mb-0 line-clamp-2 text-xs leading-relaxed text-subtext">{description}</p>
-                  </div>
-                </a>
-              ))}
+
             </div>
           </div>
         )}
@@ -769,14 +672,12 @@ export function DiscoverPage() {
   if (initialSessionRef.current === undefined) {
     initialSessionRef.current = loadActiveDiscoverSession(ownerKey);
   }
-  const initialSession = initialSessionRef.current;
+  const savedSession = initialSessionRef.current;
+  const initialSession = canReuseDiscovery(savedSession) ? savedSession : null;
 
-  const [input, setInput] = useState(() => initialSession?.input ?? "");
-  const [query, setQuery] = useState(() => initialSession?.query ?? "");
-  const [source, setSource] = useState<LiteratureSource | "all">(
-    () => initialSession?.source ?? "all",
-  );
-  const [scope, setScope] = useState<DiscoveryScope>(() => initialSession?.scope ?? "all");
+  const [input, setInput] = useState(() => savedSession?.input ?? "");
+  const [query, setQuery] = useState(() => savedSession?.query ?? "");
+  const [scope, setScope] = useState<DiscoveryScope>(() => savedSession?.scope ?? "all");
   const [searchNonce, setSearchNonce] = useState(0);
   const [showDatabases, setShowDatabases] = useState(false);
 
@@ -811,6 +712,7 @@ export function DiscoverPage() {
   const [activeClusterId, setActiveClusterId] = useState<string | null>(
     () => initialSession?.activeClusterId ?? null,
   );
+  const [listFocusRequest, setListFocusRequest] = useState<{ id: string; nonce: number } | null>(null);
   const [highlightedPaperIndex, setHighlightedPaperIndex] = useState<number | null>(null);
 
   const [filterSource, setFilterSource] = useState<LiteratureSource | null>(
@@ -892,7 +794,7 @@ export function DiscoverPage() {
   const searchOptionsRef = useRef<HTMLDivElement | null>(null);
   const scopeMenuRef = useRef<HTMLDivElement | null>(null);
   const toolsMenuRef = useRef<HTMLDivElement | null>(null);
-  const retryControllers = useRef<Partial<Record<LiteratureSource, AbortController>>>({});
+  const retryNonce = useRef<number | null>(null);
   const closeToolsMenu = useCallback(() => {
     setToolsMenuOpen(false);
     setToolsMenuPage("root");
@@ -1014,7 +916,6 @@ export function DiscoverPage() {
   const runSearchWithQuery = (
     nextQuery: string,
     nextScope?: DiscoveryScope,
-    nextSource?: LiteratureSource | "all",
   ) => {
     const trimmed = nextQuery.trim();
     if (trimmed.length < 2) return;
@@ -1024,7 +925,6 @@ export function DiscoverPage() {
     setInput(trimmed);
     setQuery(trimmed);
     if (nextScope) setScope(nextScope);
-    if (nextSource) setSource(nextSource);
     setFilterSource(null);
     setActiveClusterId(null);
     setSearchNonce((n) => n + 1);
@@ -1054,7 +954,6 @@ export function DiscoverPage() {
 
       setInput(snap.input);
       setQuery(snap.query);
-      setSource(snap.source);
       setScope(snap.scope);
       setSearchNonce(nextNonce);
       setPapers(snap.papers);
@@ -1138,11 +1037,11 @@ export function DiscoverPage() {
           await cacheDiscoverHistorySnapshotLocally(ownerKey, snap);
         }
       }
-      if (snap) {
+      if (snap && canReuseDiscovery(snap)) {
         applySessionSnapshot(snap);
         closeToolsMenu();
       } else {
-        runSearchWithQuery(meta.query, meta.scope, meta.source);
+        runSearchWithQuery(meta.query, meta.scope);
       }
     } finally {
       setRestoringHistoryId(null);
@@ -1150,7 +1049,7 @@ export function DiscoverPage() {
   };
 
   const handleRefreshHistory = (meta: DiscoverHistoryMeta) => {
-    runSearchWithQuery(meta.query, meta.scope, meta.source);
+    runSearchWithQuery(meta.query, meta.scope);
   };
 
   const handleDeleteHistory = async (id: string) => {
@@ -1390,6 +1289,7 @@ export function DiscoverPage() {
       q: query,
       source,
       scope,
+      nocache: retryNonce.current === searchNonce,
       limit: 8,
       signal: controller.signal,
       onInit: (ev) => {
@@ -1439,10 +1339,6 @@ export function DiscoverPage() {
 
     return () => {
       controller.abort();
-      for (const key of Object.keys(retryControllers.current) as LiteratureSource[]) {
-        retryControllers.current[key]?.abort();
-      }
-      retryControllers.current = {};
     };
   }, [query, source, scope, searchNonce]);
 
@@ -1569,42 +1465,6 @@ export function DiscoverPage() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [drawerPaperIndex]);
 
-  const retrySource = async (target: LiteratureSource) => {
-    if (query.length < 2) return;
-    retryControllers.current[target]?.abort();
-    const controller = new AbortController();
-    retryControllers.current[target] = controller;
-
-    setSourceStates((prev) => ({
-      ...prev,
-      [target]: { status: "loading", count: 0 },
-    }));
-
-    try {
-      const res = await discoverPapers(query, target, controller.signal, {
-        scope,
-        nocache: true,
-        limit: 8,
-      });
-      restoredGraphSigRef.current = null;
-      setPapers((prev) => mergeRetryPapers(prev, res.papers, target));
-      setSourceStates((prev) => ({
-        ...prev,
-        [target]: { status: "ok", count: res.papers.length, cached: false },
-      }));
-    } catch (err: unknown) {
-      if (err instanceof DOMException && err.name === "AbortError") return;
-      setSourceStates((prev) => ({
-        ...prev,
-        [target]: {
-          status: "error",
-          count: 0,
-          error: err instanceof Error ? err.message : "重试失败",
-        },
-      }));
-    }
-  };
-
   const paperClusterMap = useMemo(() => {
     const map = new Map<number, string>();
     for (const node of graphData?.graph.nodes ?? []) {
@@ -1615,22 +1475,17 @@ export function DiscoverPage() {
     return map;
   }, [graphData]);
 
-  // 证据表的抽取范围：知识图谱选中的聚类就是论文级初筛；没选聚类 = 全部核心论文。
-  const extractionScope = useMemo(() => {
-    if (activeClusterId && paperClusterMap.size > 0) {
-      const ids = corePapers
-        .map((paper, index) => ({ paper, index }))
-        .filter(({ index }) => paperClusterMap.get(index) === activeClusterId)
-        .map(({ paper }) => paper.id);
-      if (ids.length > 0) {
-        const label =
-          graphData?.summary.clusters.find((cluster) => cluster.id === activeClusterId)
-            ?.label ?? activeClusterId;
-        return { paperIds: ids, label };
-      }
-    }
-    return { paperIds: corePapers.map((paper) => paper.id), label: null };
-  }, [activeClusterId, paperClusterMap, corePapers, graphData]);
+  // 论文清单：与图谱节点同一批 corePapers，node.paperIndex 直接对应 corePapers 下标。
+  const paperListScope = useMemo(
+    () =>
+      resolveClusterScope(
+        corePapers,
+        paperClusterMap,
+        activeClusterId,
+        graphData?.summary.clusters ?? [],
+      ),
+    [activeClusterId, paperClusterMap, corePapers, graphData],
+  );
 
   const indexedFilteredPapers = useMemo(() => {
     const currentYear = new Date().getFullYear();
@@ -1793,8 +1648,10 @@ export function DiscoverPage() {
     setHistoryList(listDiscoverHistory(ownerKey));
     if (isStreaming) return;
     const nextSnap = loadActiveDiscoverSession(ownerKey);
-    if (nextSnap) {
+    if (nextSnap && canReuseDiscovery(nextSnap)) {
       applySessionSnapshot(nextSnap);
+    } else if (nextSnap) {
+      runSearchWithQuery(nextSnap.query, nextSnap.scope);
     } else {
       returnToDiscoverHome();
     }
@@ -1868,14 +1725,6 @@ export function DiscoverPage() {
       selectedPapersMap,
     ],
   );
-
-  // 证据表发起前确保当前检索快照已落库（服务端按 historyId 找论文名单）。
-  const ensureSnapshotSaved = useCallback(async (): Promise<string> => {
-    const snap = buildSnapshotPayload(mainScrollRef.current?.scrollTop ?? 0);
-    const meta = buildDiscoverHistoryMeta(snap);
-    await saveServerDiscoverHistory(ownerKey, meta, snap).catch(() => undefined);
-    return meta.id;
-  }, [ownerKey, buildSnapshotPayload]);
 
   useEffect(() => {
     if (!hasActiveSearch) return;
@@ -1955,10 +1804,9 @@ export function DiscoverPage() {
     setTimeWindow("all");
   };
 
-  const retryAllFailed = () => {
-    for (const s of errorSources) {
-      void retrySource(s);
-    }
+  const retrySearch = () => {
+    retryNonce.current = searchNonce + 1;
+    runSearchWithQuery(query, scope);
   };
 
   const triggerManualRewrite = () => {
@@ -2273,22 +2121,13 @@ export function DiscoverPage() {
                       title="数据源与学科范围"
                       onClick={() => setSearchOptionsOpen((v) => !v)}
                       className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
-                        source !== "all" || scope !== "all" || searchOptionsOpen
+                        scope !== "all" || searchOptionsOpen
                           ? "border-primary bg-primary-subtle font-medium text-primary"
                           : "border-border-variant bg-surface text-subtext hover:border-primary hover:text-primary"
                       }`}
                     >
                       <SlidersHorizontal size={14} />
-                      {(source !== "all" || scope !== "all") && (
-                        <span>
-                          {[
-                            source !== "all" ? sources.find((s) => s.id === source)?.label : null,
-                            scope !== "all" ? scopes.find((s) => s.id === scope)?.label : null,
-                          ]
-                            .filter(Boolean)
-                            .join(" · ")}
-                        </span>
-                      )}
+                      <span>OpenAlex{scope !== "all" ? ` · ${SCOPE_SHORT_LABEL[scope]}` : ""}</span>
                     </button>
                     {searchOptionsOpen && (
                       <div
@@ -2298,11 +2137,10 @@ export function DiscoverPage() {
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-medium text-text">学科范围</span>
-                          {(source !== "all" || scope !== "all") && (
+                          {scope !== "all" && (
                             <button
                               type="button"
                               onClick={() => {
-                                setSource("all");
                                 setScope("all");
                               }}
                               className="text-primary hover:underline"
@@ -2328,24 +2166,7 @@ export function DiscoverPage() {
                           ))}
                         </div>
                         <div className="mt-3 border-t border-border-variant pt-3">
-                          <span className="font-medium text-text">学术数据源</span>
-                          <div className="mt-2 flex flex-wrap gap-1.5">
-                            {sources.map((item) => (
-                              <button
-                                key={item.id}
-                                type="button"
-                                onClick={() => setSource(item.id)}
-                                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 ${
-                                  source === item.id
-                                    ? "border-primary bg-primary-subtle font-medium text-primary"
-                                    : "border-border-variant bg-surface text-subtext hover:border-primary"
-                                }`}
-                              >
-                                {item.id !== "all" && <LitSourceLogo source={item.id} size={13} decorative />}
-                                {item.label}
-                              </button>
-                            ))}
-                          </div>
+                          <span className="font-medium text-text">学术数据源 · OpenAlex</span>
                         </div>
                       </div>
                     )}
@@ -2554,7 +2375,7 @@ export function DiscoverPage() {
                                 {errorCount > 0 && !isStreaming ? (
                                   <button
                                     type="button"
-                                    onClick={retryAllFailed}
+                                    onClick={retrySearch}
                                     className="inline-flex items-center gap-1 rounded border border-border-variant bg-surface px-2 py-0.5 text-primary hover:border-primary"
                                   >
                                     <RefreshCw size={11} />
@@ -2615,7 +2436,7 @@ export function DiscoverPage() {
                                       {state.status === "error" && (
                                         <button
                                           type="button"
-                                          onClick={() => void retrySource(src)}
+                                          onClick={retrySearch}
                                           aria-label={`重试 ${LIT_SOURCE_NAME[src]}`}
                                           className="ml-0.5 inline-flex items-center rounded-sm p-0.5 text-accent-red hover:bg-background"
                                         >
@@ -3167,23 +2988,15 @@ export function DiscoverPage() {
               briefState={briefState}
               onBriefStateChange={setBriefState}
               onSelectCluster={setActiveClusterId}
-              onJumpToPaper={jumpToPaper}
+              onJumpToPaper={(index, paperId) => {
+                const paper = corePapers[index];
+                jumpToPaper(paperId && paper?.id !== paperId
+                  ? papers.findIndex((candidate) => candidate.id === paperId)
+                  : papers.indexOf(paper));
+              }}
               onFollowUpBrief={handleFollowUpBrief}
               onSaveBriefToProject={(q, text) => void handleSaveBriefToProject(q, text)}
               onCreateProjectFromDiscover={openCreateProjectModal}
-            />
-          )}
-
-          {hasActiveSearch && (
-            <ExtractionPanel
-              ownerKey={ownerKey}
-              query={query}
-              paperCount={extractionScope.paperIds.length}
-              paperIds={extractionScope.paperIds}
-              scopeLabel={extractionScope.label}
-              snapshotId={buildDiscoverHistoryId(query, scope, source)}
-              llmConfigured={llmSettingsQuery.data?.effective?.configured ?? false}
-              ensureSnapshotSaved={ensureSnapshotSaved}
             />
           )}
 
@@ -3223,7 +3036,9 @@ export function DiscoverPage() {
             <section className="mt-4">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <h2 className="product-page-section-title m-0">检索结果</h2>
+                  <h2 className="product-page-section-title m-0">
+                    {viewMode === "graph" ? "知识图谱与论文清单" : "检索结果"}
+                  </h2>
                   {indexedFilteredPapers.length !== corePapers.length && (
                     <span className="text-sm text-muted">
                       已筛出 {indexedFilteredPapers.length} / {corePapers.length} 篇
@@ -3357,6 +3172,12 @@ export function DiscoverPage() {
                       void handleSavePapersToProject([paper], paperSelectionKey(paper))
                     }
                     onToggleSelect={toggleSelectPaper}
+                    activeClusterId={activeClusterId}
+                    onSelectCluster={setActiveClusterId}
+                    onLocatePaperInList={(paper) => {
+                      setActiveClusterId(null);
+                      setListFocusRequest((prev) => ({ id: paper.id, nonce: (prev?.nonce ?? 0) + 1 }));
+                    }}
                   />
                 ) : graphLoading ? (
                   <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-border-variant bg-background px-6 py-16 text-center">
@@ -3479,6 +3300,22 @@ export function DiscoverPage() {
                   )}
                 </>
               )}
+
+              <div className={viewMode === "graph" ? "block" : "hidden"}>
+                <PaperListPanel
+                  key={makeSearchSig(query, source, scope, searchNonce)}
+                  ownerKey={ownerKey}
+                  query={query}
+                  papers={paperListScope.papers}
+                  scopeLabel={paperListScope.label}
+                  llmConfigured={llmSettingsQuery.data?.effective?.configured ?? false}
+                  defaultOpen
+                  clusters={graphData?.summary.clusters ?? []}
+                  activeClusterId={activeClusterId}
+                  onSelectCluster={setActiveClusterId}
+                  focusRequest={listFocusRequest}
+                />
+              </div>
 
               {hasCompleted && !isStreaming && indexedFilteredPapers.length === 0 && viewMode === "list" && (
                 <div className="py-14 text-center text-subtext">

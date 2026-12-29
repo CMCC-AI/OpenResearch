@@ -45,6 +45,7 @@ pub mod opencode;
 pub mod openresearch;
 pub mod overleaf;
 pub mod overleaf_live;
+pub(crate) mod paper_cache;
 pub mod platform_gateway;
 pub mod portable_git;
 pub mod projects;

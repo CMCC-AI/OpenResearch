@@ -1,14 +1,21 @@
-//! 论文证据表的取料管道：从发现快照解析出论文名单，按开放获取地址
-//! 下载 PDF，封进材料包，后续抽取按页读并回执证据坐标。
-
+//! 论文正文优先使用可回收的开放文本缓存，历史材料包只读兼容。
+use super::paper_cache::{self, Text};
 use std::future::Future;
+#[cfg(test)]
 use std::path::Path;
 
-use crate::client::{fetch_pdf_from_url, paper_pdf_url, LitHit};
+use crate::client::{
+    fetch_openalex_work, fetch_pdf_from_url, fetch_unpaywall_work, paper_pdf_url, LitHit,
+};
 use crate::error::Result;
-use crate::local::materials::{self, Package};
-use crate::store::extractions::EXTRACTION_PROJECT_ID;
+use crate::local::materials;
+#[cfg(test)]
+use crate::local::materials::Package;
+use crate::store::extractions::{
+    EVIDENCE_BASIS_ABSTRACT, EVIDENCE_BASIS_FULLTEXT, EXTRACTION_PROJECT_ID,
+};
 
+#[cfg(test)]
 const PAPER_FILE_PATH: &str = "paper.pdf";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +29,7 @@ pub struct IngestedPaper {
     pub file_path: String,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IngestFailure {
     pub source: String,
@@ -30,6 +38,7 @@ pub struct IngestFailure {
     pub error: String,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct IngestOutcome {
     pub ingested: Vec<IngestedPaper>,
@@ -61,6 +70,7 @@ pub(crate) fn resolve_pdf_url(hit: &LitHit) -> Option<String> {
 
 /// 下载好的 PDF 封进材料包（原件 + sha256 + 按页待读），返回包身份；
 /// 封存失败时清掉半成品包，不留孤儿。
+#[cfg(test)]
 pub(crate) fn ingest_pdf_bytes_at(
     root: &Path,
     _run_id: &str,
@@ -70,10 +80,10 @@ pub(crate) fn ingest_pdf_bytes_at(
     bytes: &[u8],
 ) -> Result<IngestedPaper> {
     let project = material_project();
-    let package: Package = materials::create_at(root, &project)?;
+    let package: Package = materials::create_at(root, project)?;
     let ingested = (|| -> Result<IngestedPaper> {
-        materials::upload_at(root, &package.id, &project, PAPER_FILE_PATH, bytes)?;
-        let sealed = materials::finalize_at(root, &package.id, &project)?;
+        materials::upload_at(root, &package.id, project, PAPER_FILE_PATH, bytes)?;
+        let sealed = materials::finalize_at(root, &package.id, project)?;
         let entry = sealed
             .files
             .iter()
@@ -94,6 +104,7 @@ pub(crate) fn ingest_pdf_bytes_at(
     ingested
 }
 
+#[cfg(test)]
 pub(crate) async fn ingest_snapshot_papers_at<F, Fut>(
     root: &Path,
     run_id: &str,
@@ -137,11 +148,258 @@ where
     outcome
 }
 
-pub async fn ingest_snapshot_papers_online(run_id: &str, hits: &[LitHit]) -> IngestOutcome {
-    ingest_snapshot_papers_at(&materials::root(), run_id, hits, |url: String| async move {
-        fetch_pdf_from_url(&url).await
+/// 跨任务稳定的论文缓存 key：arXiv 优先，其次 DOI，最后来源 id。
+pub(crate) fn paper_cache_key(hit: &LitHit) -> String {
+    if let Some(arxiv) = hit
+        .arxiv_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return format!("arxiv:{arxiv}");
+    }
+    if let Some(doi) = hit.doi.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        return format!("doi:{}", doi.to_lowercase());
+    }
+    format!("id:{}", hit.id.trim())
+}
+
+/// 用现有 Unpaywall 客户端查严格 PDF 直链（优先 url_for_pdf，不直接拿落地页当 PDF）。
+pub(crate) async fn lookup_unpaywall_pdf_url(doi: &str) -> Option<String> {
+    let work = fetch_unpaywall_work(doi.trim()).await.ok().flatten()?;
+    let loc = work.best_oa_location?;
+    let clean = |opt: &Option<String>| {
+        opt.as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    clean(&loc.url_for_pdf).or_else(|| {
+        let landing = clean(&loc.url_for_landing_page);
+        let plain = clean(&loc.url);
+        if plain.is_some() && plain != landing {
+            plain
+        } else {
+            None
+        }
     })
-    .await
+}
+
+/// 把底层下载报错翻成短中文原因，供论文清单状态列展示（不再把英文 URL 堆进 error 横幅）。
+pub(crate) fn short_download_error(raw: &str) -> String {
+    let lower = raw.to_lowercase();
+    if lower.contains("403") || lower.contains("forbidden") {
+        "出版方拒绝免费下载（403）".to_string()
+    } else if lower.contains("404") || lower.contains("not found") {
+        "原文链接不存在（404）".to_string()
+    } else if lower.contains("timeout") || lower.contains("timed out") {
+        "下载超时".to_string()
+    } else if lower.contains("content-type")
+        || lower.contains("non-pdf")
+        || lower.contains("not a pdf")
+        || lower.contains("did not return a pdf")
+    {
+        "链接返回网页而非 PDF".to_string()
+    } else if lower.contains("error sending request") || lower.contains("connect") {
+        "网络连接失败".to_string()
+    } else {
+        format!("下载失败（{}）", raw.chars().take(40).collect::<String>())
+    }
+}
+
+fn openalex_lookup_key(hit: &LitHit) -> Option<String> {
+    if let Some(id) = hit
+        .openalex_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(id.to_string());
+    }
+    if let Some(doi) = hit.doi.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(doi.to_string());
+    }
+    let raw = hit.id.trim();
+    if let Some(rest) = raw.strip_prefix('W') {
+        if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) {
+            return Some(raw.to_string());
+        }
+    }
+    None
+}
+
+async fn lookup_openalex_mirror_pdf_urls(hit: &LitHit) -> Vec<String> {
+    let Some(key) = openalex_lookup_key(hit) else {
+        return Vec::new();
+    };
+    match tokio::time::timeout(std::time::Duration::from_secs(8), fetch_openalex_work(&key)).await {
+        Ok(Ok(Some(work))) => work.pdf_urls(),
+        _ => Vec::new(),
+    }
+}
+
+/// 同一篇的并发请求合并。限制同时下载与解析数，避免多份大型 PDF 占用内存。
+pub(crate) async fn prepare_paper_fulltext(
+    store: &crate::store::Store,
+    hit: &LitHit,
+) -> Result<(Text, paper_cache::Pin), String> {
+    static LOCKS: [tokio::sync::Mutex<()>; 128] =
+        [const { tokio::sync::Mutex::const_new(()) }; 128];
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+    use std::hash::{Hash, Hasher};
+    let key = paper_cache_key(hit);
+    let mut h = std::hash::DefaultHasher::new();
+    key.hash(&mut h);
+    let _lock = LOCKS[h.finish() as usize % LOCKS.len()].lock().await;
+    let pin = paper_cache::Pin::acquire(&key);
+    if let Some(result) = paper_cache::get(&key) {
+        return result.map(|text| (text, pin));
+    }
+    let _slot = SLOTS
+        .acquire()
+        .await
+        .map_err(|_| "正文任务已关闭".to_string())?;
+    let result = retrieve_text(store, hit, &key).await;
+    if let Err(e) = paper_cache::put(&key, &result) {
+        eprintln!("[paper-cache] {e}");
+    }
+    result.map(|text| (text, pin))
+}
+
+async fn retrieve_text(
+    store: &crate::store::Store,
+    hit: &LitHit,
+    key: &str,
+) -> Result<Text, String> {
+    use std::time::Duration;
+    if let Ok(Some(cached)) = store.get_paper_package_cache(key) {
+        if let Ok(pages) = load_package_pages(
+            store,
+            &cached.package_id,
+            material_project(),
+            &cached.source_id,
+        )
+        .await
+        {
+            if !pages.is_empty() {
+                return Ok(Text {
+                    pages,
+                    source_id: cached.source_id,
+                    package_id: cached.package_id,
+                    basis: EVIDENCE_BASIS_FULLTEXT.into(),
+                });
+            }
+        }
+    }
+    if let Some(doi) = hit
+        .doi
+        .as_deref()
+        .filter(|_| hit.arxiv_id.as_deref().unwrap_or("").is_empty())
+    {
+        // Give structured text a head start. A slow XML service must not block a
+        // working PDF link, or be abandoned just because a publisher returned 403.
+        let xml = tokio::time::timeout(Duration::from_secs(45), paper_cache::europe_pmc(doi));
+        tokio::pin!(xml);
+        if let Ok(result) = tokio::time::timeout(Duration::from_secs(5), &mut xml).await {
+            if let Ok(Ok(text)) = result {
+                return Ok(text);
+            }
+            return retrieve_pdf(store, hit, key).await;
+        }
+        let pdf = retrieve_pdf(store, hit, key);
+        tokio::pin!(pdf);
+        return tokio::select! {
+            result=&mut xml=>match result{Ok(Ok(text))=>Ok(text),_=>pdf.await},
+            result=&mut pdf=>match result{
+                Ok(text)=>Ok(text),
+                Err(reason)=>match xml.await{Ok(Ok(text))=>Ok(text),_=>Err(reason)}
+            }
+        };
+    }
+    retrieve_pdf(store, hit, key).await
+}
+
+async fn retrieve_pdf(
+    store: &crate::store::Store,
+    hit: &LitHit,
+    key: &str,
+) -> Result<Text, String> {
+    use std::time::Duration;
+    let mut candidates: Vec<String> = Vec::new();
+    if let Ok(Some(cached_url)) = store.get_paper_pdf_url_cache(key) {
+        candidates.push(cached_url);
+    }
+    if let Some(url) = resolve_pdf_url(hit) {
+        if !candidates.contains(&url) {
+            candidates.push(url);
+        }
+    }
+
+    let mut tried = std::collections::HashSet::new();
+    let mut last_err = if candidates.is_empty() {
+        "未找到开放 PDF 链接".to_string()
+    } else {
+        String::new()
+    };
+    let mut cursor = 0usize;
+
+    for phase in 0..3 {
+        if phase == 1 {
+            for url in lookup_openalex_mirror_pdf_urls(hit)
+                .await
+                .into_iter()
+                .take(5)
+            {
+                if !candidates.contains(&url) {
+                    candidates.push(url);
+                }
+            }
+        } else if phase == 2 {
+            if let Some(doi) = hit.doi.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                if let Ok(Some(unpaywall_url)) =
+                    tokio::time::timeout(Duration::from_secs(10), lookup_unpaywall_pdf_url(doi))
+                        .await
+                {
+                    let _ = store.upsert_paper_pdf_url_cache(
+                        key,
+                        &unpaywall_url,
+                        crate::store::now_ms(),
+                    );
+                    if !candidates.contains(&unpaywall_url) {
+                        candidates.push(unpaywall_url);
+                    }
+                }
+            }
+        }
+
+        while cursor < candidates.len() {
+            let url = candidates[cursor].clone();
+            cursor += 1;
+            if reqwest::Url::parse(&url).ok().is_some_and(|url| {
+                url.host_str()
+                    .is_some_and(|host| host.trim_end_matches('.') == "content.openalex.org")
+            }) {
+                continue;
+            }
+            if !tried.insert(url.clone()) {
+                continue;
+            }
+            match tokio::time::timeout(Duration::from_secs(12), fetch_pdf_from_url(&url)).await {
+                Ok(Ok(bytes)) => match paper_cache::pdf(bytes).await {
+                    Ok(text) => return Ok(text),
+                    Err(e) => last_err = e.to_string(),
+                },
+                Ok(Err(error)) => {
+                    last_err = short_download_error(&error.to_string());
+                }
+                Err(_) => {
+                    last_err = "下载超时".to_string();
+                }
+            }
+        }
+    }
+
+    Err(last_err)
 }
 
 /// 从发现快照 JSON 里取论文列表；快照是前端自由结构，只认 `papers` 键。
@@ -157,7 +415,6 @@ pub(crate) fn parse_snapshot_hits(snapshot_json: &str) -> Result<Vec<LitHit>> {
 // ---------- 抽取执行器：按页读 → 提示词 → LLM → JSON → 逐字回验 ----------
 
 const MAX_EXTRACT_PAGES: u32 = 64;
-const MAX_EXTRACT_CHARS_PER_PAGE: usize = 48 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub(crate) struct ColumnDef {
@@ -192,7 +449,7 @@ pub(crate) fn parse_columns(columns_json: &str) -> Result<Vec<ColumnDef>> {
     Ok(defs)
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct PageLines {
     pub page: i64,
     pub lines: Vec<String>,
@@ -366,7 +623,10 @@ pub(crate) fn verify_value(
             let anchored: Vec<&Paragraph> = paragraphs
                 .iter()
                 .filter(|para| {
-                    value_occurs_with_boundaries(&normalize_for_verify(&para.text), &normalized_sample)
+                    value_occurs_with_boundaries(
+                        &normalize_for_verify(&para.text),
+                        &normalized_sample,
+                    )
                 })
                 .collect();
             if !anchored.is_empty() {
@@ -422,17 +682,9 @@ fn verify_in_flowed_page(
     let mut start = 0;
     while let Some(pos) = flowed[start..].find(needle) {
         let at = start + pos;
-        let before_ok = flowed[..at]
-            .chars()
-            .next_back()
-            .is_none_or(|c| !c.is_ascii_digit() && c != '.');
         let after = at + needle.len();
-        let after_ok = flowed[after..]
-            .chars()
-            .next()
-            .is_none_or(|c| !c.is_ascii_digit() && c != '.');
-        if !(before_ok && after_ok) {
-            start = at + 1;
+        if !boundary_ok_at(&flowed, at, needle.len()) {
+            start = at + flowed[at..].chars().next().map_or(1, char::len_utf8);
             continue;
         }
         let line_index = offsets.partition_point(|&off| off <= at).saturating_sub(1);
@@ -441,7 +693,7 @@ fn verify_in_flowed_page(
             let to = (line_index + sample_radius).min(page.lines.len().saturating_sub(1));
             let window = page.lines[from..=to].join(" ");
             if !value_occurs_with_boundaries(&normalize_for_verify(&window), sample) {
-                start = at + 1;
+                start = at + flowed[at..].chars().next().map_or(1, char::len_utf8);
                 continue;
             }
         }
@@ -464,23 +716,37 @@ fn verify_in_flowed_page(
     None
 }
 
+/// 命中位置 `at..at+len` 是否满足词边界：前后不能是数字，也不能是数字与小数点之间的
+/// 小数点；句末句号（如 `ratio of 1.83.`）后面是空白或句尾，允许命中。
+fn boundary_ok_at(line: &str, at: usize, len: usize) -> bool {
+    let before_ok = match line[..at].chars().next_back() {
+        None => true,
+        Some(c) if c.is_ascii_digit() => false,
+        Some('.') => line[..at - 1]
+            .chars()
+            .next_back()
+            .is_none_or(|prev| !prev.is_ascii_digit()),
+        Some(_) => true,
+    };
+    let after = at + len;
+    let mut after_iter = line[after..].chars();
+    let after_ok = match after_iter.next() {
+        None => true,
+        Some(c) if c.is_ascii_digit() => false,
+        Some('.') => after_iter.next().is_none_or(|next| !next.is_ascii_digit()),
+        Some(_) => true,
+    };
+    before_ok && after_ok
+}
+
 fn value_occurs_with_boundaries(line: &str, needle: &str) -> bool {
     let mut start = 0;
     while let Some(pos) = line[start..].find(needle) {
         let at = start + pos;
-        let before_ok = line[..at]
-            .chars()
-            .next_back()
-            .is_none_or(|c| !c.is_ascii_digit() && c != '.');
-        let after = at + needle.len();
-        let after_ok = line[after..]
-            .chars()
-            .next()
-            .is_none_or(|c| !c.is_ascii_digit() && c != '.');
-        if before_ok && after_ok {
+        if boundary_ok_at(line, at, needle.len()) {
             return true;
         }
-        start = at + 1;
+        start = at + line[at..].chars().next().map_or(1, char::len_utf8);
     }
     false
 }
@@ -523,10 +789,300 @@ pub(crate) fn parse_llm_rows(text: &str) -> Result<Vec<LlmRow>> {
     Ok(serde_json::from_str(body)?)
 }
 
+/// 段落块：以原文块为召回与展示的基本单位（带页码与行区间）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ChunkRef {
+    pub page: i64,
+    pub start_line: i64,
+    pub end_line: i64,
+    pub text: String,
+}
+
+const RECALL_CHAR_THRESHOLD: usize = 40 * 1024;
+const RECALL_CHUNK_THRESHOLD: usize = 80;
+const RECALL_MAX_PROMPT_CHARS: usize = 64 * 1024;
+const RECALL_PER_COLUMN: usize = 10;
+const RECALL_FOR_QUERY: usize = 12;
+
+fn keywords_for(text: &str) -> Vec<String> {
+    // 中英跨语召回：中文列名/问题在英文论文原文里直接字面无命中，先补常见英文同义词。
+    const SYNONYMS: [(&str, &[&str]); 18] = [
+        ("浓度", &["concentration", "concentrations", "abundance"]),
+        ("丰度", &["abundance", "concentration"]),
+        ("含量", &["content", "concentration", "level"]),
+        ("单位", &["items", "particles", "unit", "mg"]),
+        ("采样", &["sampling", "sampled", "sample", "trawl", "sites"]),
+        ("样品", &["sample", "samples"]),
+        ("样本", &["sample", "samples", "n="]),
+        (
+            "方法",
+            &["method", "sampling", "mesh", "filtration", "pump"],
+        ),
+        (
+            "检测",
+            &[
+                "detection",
+                "analysis",
+                "ftir",
+                "raman",
+                "microscope",
+                "identification",
+            ],
+        ),
+        (
+            "技术",
+            &["technique", "analysis", "spectroscopy", "ftir", "raman"],
+        ),
+        ("数值", &["mean", "averaged", "average", "range", "value"]),
+        ("指标", &["indicator", "index", "rate", "ratio", "metric"]),
+        ("参数", &["parameter", "parameters", "setting"]),
+        ("周期", &["period", "window", "days", "lookback"]),
+        ("收益", &["return", "returns", "profit", "sharpe"]),
+        ("夏普", &["sharpe"]),
+        ("准确", &["accuracy", "precision", "performance"]),
+        ("国家", &["country", "countries", "region"]),
+    ];
+    let mut out: Vec<String> = Vec::new();
+    for (zh, words) in SYNONYMS {
+        if text.contains(zh) {
+            for w in words {
+                let ws = w.to_string();
+                if !out.contains(&ws) {
+                    out.push(ws);
+                }
+            }
+        }
+    }
+    let mut cleaned = text.to_string();
+    for phrase in [
+        "原文",
+        "照抄",
+        "只写",
+        "不要带",
+        "写在",
+        "保留",
+        "不换算",
+        "不取平均",
+        "不自行概括",
+        "不推断",
+        "必须写明",
+        "给抽取模型",
+        "一句话说明",
+        "如：",
+        "例如",
+        "不要输出",
+        "数值本身",
+    ] {
+        cleaned = cleaned.replace(phrase, " ");
+    }
+    let lower = cleaned.to_lowercase();
+    const STOPWORDS: [&str; 24] = [
+        "the", "and", "for", "with", "from", "that", "this", "only", "each", "are", "was", "were",
+        "not", "all", "per", "more", "than", "into", "such", "they", "their", "where", "which",
+        "when",
+    ];
+    for w in lower.split(|c: char| !c.is_ascii_alphanumeric()) {
+        if w.len() >= 3 && !STOPWORDS.contains(&w) && !out.iter().any(|x| x == w) {
+            out.push(w.to_string());
+        }
+    }
+    let mut run = String::new();
+    let flush = |run: &mut String, out: &mut Vec<String>| {
+        let chars: Vec<char> = run.chars().collect();
+        if chars.len() == 2 {
+            let s: String = chars.iter().collect();
+            if !out.contains(&s) {
+                out.push(s);
+            }
+        } else if chars.len() >= 3 {
+            for pair in chars.windows(2) {
+                let s: String = pair.iter().collect();
+                if !out.contains(&s) {
+                    out.push(s);
+                }
+            }
+            if chars.len() <= 4 {
+                let whole: String = chars.iter().collect();
+                if !out.contains(&whole) {
+                    out.push(whole);
+                }
+            }
+        }
+        run.clear();
+    };
+    for ch in cleaned.chars() {
+        if ('\u{4e00}'..='\u{9fff}').contains(&ch) {
+            run.push(ch);
+        } else {
+            flush(&mut run, &mut out);
+        }
+    }
+    flush(&mut run, &mut out);
+    out.truncate(48);
+    out
+}
+
+fn is_bibliography_like(raw: &str, norm: &str) -> bool {
+    norm.contains("doi.org/10.")
+        || raw.matches("et al").count() >= 2
+        || raw.matches("https://").count() >= 3
+        || (raw.matches('[').count() >= 4 && raw.chars().any(|c| c.is_ascii_digit()))
+}
+
+fn is_numeric_column(col: &ColumnDef) -> bool {
+    col.key == "value"
+        || col.label.contains("数值")
+        || col.label.contains("浓度")
+        || col.label.contains("指标")
+        || col.label.contains("率")
+        || col.label.contains("参数")
+        || col.label.contains("均值")
+        || col.label.contains("样本")
+}
+
+fn column_recall_score(chunk: &ChunkRef, norm: &str, kws: &[String], numeric: bool) -> i32 {
+    if kws.is_empty() {
+        return 0;
+    }
+    let mut score: i32 = kws.iter().filter(|k| norm.contains(k.as_str())).count() as i32 * 2;
+    if score == 0 {
+        return 0;
+    }
+    if numeric {
+        if chunk.text.chars().any(|c| c.is_ascii_digit()) {
+            score += 3;
+        }
+        let lower = chunk.text.to_lowercase();
+        if [
+            "%",
+            "/",
+            "±",
+            "mg",
+            "m3",
+            "m³",
+            "items",
+            "particles",
+            "fold",
+            "sd",
+        ]
+        .iter()
+        .any(|u| lower.contains(u))
+        {
+            score += 2;
+        }
+    }
+    if is_bibliography_like(&chunk.text, norm) {
+        score /= 4;
+    }
+    score
+}
+
+fn format_chunks(chunks: &[ChunkRef]) -> String {
+    chunks
+        .iter()
+        .map(|c| {
+            format!(
+                "【第{}页·第{}-{}行】{}",
+                c.page, c.start_line, c.end_line, c.text
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// 按列问题召回相关段落块：对短论文保留全部块；长文/多表论文按每列关键词
+/// 分别召回 Top-N 块取并集，避免把无关站点信息表等成批塞给模型凑数。
+pub(crate) fn recall_chunks(
+    pages: &[PageLines],
+    query: &str,
+    columns: &[ColumnDef],
+) -> Vec<ChunkRef> {
+    let all: Vec<ChunkRef> = pages
+        .iter()
+        .flat_map(|page| {
+            page.paragraphs().into_iter().map(|p| ChunkRef {
+                page: page.page,
+                start_line: p.start_line,
+                end_line: p.end_line,
+                text: p.text,
+            })
+        })
+        .filter(|c| !c.text.trim().is_empty())
+        .collect();
+    if all.is_empty() {
+        return all;
+    }
+    let total_chars: usize = all.iter().map(|c| c.text.chars().count() + 24).sum();
+    if total_chars <= RECALL_CHAR_THRESHOLD && all.len() <= RECALL_CHUNK_THRESHOLD {
+        return all;
+    }
+
+    let norms: Vec<String> = all.iter().map(|c| normalize_for_verify(&c.text)).collect();
+    let query_kws = keywords_for(query);
+    let col_kws: Vec<(Vec<String>, bool)> = columns
+        .iter()
+        .map(|col| {
+            let kws = keywords_for(&format!("{} {}", col.label, col.desc));
+            (kws, is_numeric_column(col))
+        })
+        .collect();
+
+    let mut picked = std::collections::BTreeSet::new();
+    for (kws, numeric) in &col_kws {
+        let mut scored: Vec<(i32, usize)> = all
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (column_recall_score(c, &norms[i], kws, *numeric), i))
+            .filter(|(s, _)| *s > 0)
+            .collect();
+        scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        for (_, i) in scored.into_iter().take(RECALL_PER_COLUMN) {
+            picked.insert(i);
+        }
+    }
+    if !query_kws.is_empty() {
+        let mut q_scored: Vec<(i32, usize)> = norms
+            .iter()
+            .enumerate()
+            .map(|(i, n)| {
+                let hit = query_kws.iter().filter(|k| n.contains(k.as_str())).count() as i32;
+                (hit, i)
+            })
+            .filter(|(s, _)| *s > 0)
+            .collect();
+        q_scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        for (_, i) in q_scored.into_iter().take(RECALL_FOR_QUERY) {
+            picked.insert(i);
+        }
+    }
+
+    let mut chosen: Vec<ChunkRef> = picked.into_iter().map(|i| all[i].clone()).collect();
+    if chosen.is_empty() {
+        chosen = all
+            .iter()
+            .filter(|c| !is_bibliography_like(&c.text, &normalize_for_verify(&c.text)))
+            .take(24)
+            .cloned()
+            .collect();
+    }
+
+    let mut out = Vec::new();
+    let mut used = 0usize;
+    for c in chosen {
+        let cost = c.text.chars().count() + 24;
+        if used + cost > RECALL_MAX_PROMPT_CHARS && !out.is_empty() {
+            continue;
+        }
+        used += cost;
+        out.push(c);
+    }
+    out
+}
+
 pub(crate) fn build_extraction_prompt(
     query: &str,
     columns: &[ColumnDef],
-    pages: &[PageLines],
+    chunks: &[ChunkRef],
 ) -> String {
     let mut out = String::new();
     out.push_str(&format!(
@@ -546,28 +1102,15 @@ pub(crate) fn build_extraction_prompt(
     }
     out.push_str(
         "\n规则：\n\
-        1. 只输出 JSON 数组，不要输出任何其他文字。\n\
-        2. 每个对象形如 {\"sample\": \"...\", \"values\": {\"<key>\": \"<原文值>\", ...}, \"page\": <页码>, \"para\": <段号>}；sample 是该条观测的对象/采样点，没有就留空字符串。\n\
-        3. 只抽这篇论文自己的观测数据：本文采样、实验、调查得到的结果；引言、讨论里引用或对比其他研究的数字不要抽。\n\
-        4. 数值逐字照抄原文（区间、≥、±误差照抄）；value 单元格只写数值本身，不要带单位，单位写在 unit 列；不确定的字段填空字符串。\n\
-        5. page 填观测所在页码，para 填该页内段号（论文文本按【第N页·第M段】编号）。\n\
-        6. 内容不足就抽出多少给多少，禁止编造。\n\n论文文本：\n",
+        1. 只输出 JSON 数组，不要输出任何其他文字；整篇没找到符合要求的观测就返回 []。\n\
+        2. 每个对象形如 {\"sample\": \"...\", \"values\": {\"<key>\": \"<原文值>\", ...}, \"page\": <页码>}；sample 是该条观测的对象/样品，没有就留空字符串。\n\
+        3. 方法、技术、地点等描述列逐列独立抽取，逐字复制原文短语，每条单独成行，无需数值。只抽与研究诉求直接相关的本文观测或实验/调查结果：引言和讨论里引述其他研究的数字不要抽。\n\
+        4. 严禁把站点经纬度/编号信息表、作者信息、基金号、图表刻度或参考文献里的数字当成指标观测值。\n\
+        5. 仅对数值观测：数值与对应单位必须在同一段原文里同时出现；value 只写数值本身（不带单位），unit 只写单位符号。找不到同段单位就不要硬猜，宁可不返回该行。\n\
+        6. 数值逐字照抄原文（区间、≥、±误差照抄），不换算、不推测；page 照抄证据块标记里的页码（如【第6页·第5-17行】填 6）。\n\n论文候选段落块（按关键词从全文挑出，非全文）：\n",
     );
-    for page in pages {
-        let text = page
-            .paragraphs()
-            .iter()
-            .map(|para| format!("【第{}页·第{}段】{}", page.page, para.index, para.text))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let cut: String = if text.chars().count() > MAX_EXTRACT_CHARS_PER_PAGE {
-            let head: String = text.chars().take(MAX_EXTRACT_CHARS_PER_PAGE).collect();
-            format!("{head}\n…[本页其余内容已截断]")
-        } else {
-            text
-        };
-        out.push_str(&format!("=== 第{}页 ===\n{}\n", page.page, cut));
-    }
+    out.push_str(&format_chunks(chunks));
+    out.push('\n');
     out
 }
 
@@ -657,6 +1200,7 @@ pub(crate) fn rows_to_records(
     query: &str,
     located: &[LocatedRow],
     provenance: &[String],
+    basis: &str,
 ) -> Vec<crate::store::extractions::NewExtractionRecord> {
     use crate::store::extractions::{
         NewExtractionRecord, EXTRACTION_VERIFY_UNVERIFIED, EXTRACTION_VERIFY_VERIFIED,
@@ -693,7 +1237,7 @@ pub(crate) fn rows_to_records(
                 page: item.page,
                 line_start: item.line,
                 line_end: item.line_end,
-                excerpt: item.excerpt.clone(),
+                excerpt: evidence_window(&item.excerpt, &anchor_value(row).0, 8000),
                 verify_status: if item.verified {
                     EXTRACTION_VERIFY_VERIFIED.to_string()
                 } else {
@@ -704,6 +1248,9 @@ pub(crate) fn rows_to_records(
                     .get(index)
                     .cloned()
                     .unwrap_or_else(|| PROVENANCE_UNKNOWN.to_string()),
+                evidence_basis: basis.to_string(),
+                package_id: paper.package_id.clone(),
+                source_id: paper.source_id.clone(),
             }
         })
         .collect()
@@ -714,6 +1261,30 @@ pub(crate) fn rows_to_records(
 pub(crate) const PROVENANCE_OWN: &str = "own";
 pub(crate) const PROVENANCE_CITED: &str = "cited";
 pub(crate) const PROVENANCE_UNKNOWN: &str = "unknown";
+
+fn evidence_window(text: &str, value: &str, max_chars: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= max_chars {
+        return text.to_string();
+    }
+    let lower = text.to_lowercase();
+    let needle = value.trim().to_lowercase();
+    let center_char = lower
+        .find(&needle)
+        .filter(|idx| !needle.is_empty() && lower.is_char_boundary(*idx))
+        .map(|byte_idx| lower[..byte_idx].chars().count())
+        .unwrap_or(0);
+    let half = max_chars / 2;
+    let start = center_char.saturating_sub(half);
+    let end = (start + max_chars).min(chars.len());
+    let start = end.saturating_sub(max_chars);
+    let slice: String = chars[start..end].iter().collect();
+    if start > 0 {
+        format!("…{slice}…")
+    } else {
+        slice
+    }
+}
 
 fn build_provenance_prompt(paper_title: &str, items: &[(usize, String)]) -> String {
     let mut out = String::new();
@@ -786,13 +1357,18 @@ where
             let (value, unit) = anchor_value(row);
             // 证据就用回验定位到的段落原文。
             let evidence = item.excerpt.clone();
+            let where_label = if item.page > 0 {
+                format!("第{}页", item.page)
+            } else {
+                "摘要".to_string()
+            };
             let ctx = format!(
-                "样品={} | 数值={} {} | 第{}页 | 原文：{}",
+                "样品={} | 数值={} {} | {} | 原文：{}",
                 row.sample.trim(),
                 value,
                 unit,
-                item.page,
-                evidence.chars().take(400).collect::<String>()
+                where_label,
+                evidence_window(&evidence, &value, 600)
             );
             (i, ctx)
         })
@@ -804,14 +1380,21 @@ where
 
 // ---------- 大白话拆列：一句话 → 抽取字段 ----------
 
-pub(crate) fn build_derive_prompt(request: &str) -> String {
+pub(crate) fn build_derive_prompt(request: &str, context: Option<&str>) -> String {
+    let context_block = match context.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(ctx) => format!(
+            "\n这批论文的标题示例（帮你判断这批论文的真实领域与常见指标，不要照抄标题）：\n{}\n",
+            ctx.chars().take(3000).collect::<String>()
+        ),
+        None => String::new(),
+    };
     format!(
-        "用户想从一批学术论文里整理出一张数据表，原话是：\n\"{request}\"\n\n\
-         请把这句话拆成 3–8 个要逐篇论文抽取的字段，每个字段输出：\n\
-         - key：英文小写单词，给系统用。数值那一列的 key 必须用 value，单位那一列的 key 必须用 unit，其余自拟\n\
-         - label：列名，简短中文，直接作为最终表格的表头\n\
-         - desc：给抽取模型的一句话说明，写清这一列要从原文里照抄什么样的内容；数值列必须写明「只写数值本身（区间、±误差照抄，不要带单位，单位写在单位列）」，单位列必须写明「只写单位符号，不要带数值」\n\n\
-         规则：字段之间不要重叠；数值和单位拆成两列；能合并的合并。\n\
+        "用户想从一批学术论文里整理出一张对比清单，抽取目标原话是：\n\"{request}\"\n{context_block}\n\
+         请结合这批论文的主题，拆出 3–8 个适合逐篇论文比较抽取的字段，每个字段输出：\n\
+         - key：英文小写单词（可带下划线），给系统用。若拆出主数值列则其 key 用 value、对应单位列 key 用 unit；非数值主题按含义命名 key\n\
+         - label：列名，简短中文（2–8 字），直接作为清单表头\n\
+         - desc：给抽取模型的一句话说明，写清这一列要照抄什么；数值列写明「只写数值本身（区间、±误差照抄，不要带单位，单位写在单位列）」，单位列写明「只写单位符号，不要带数值」\n\n\
+         规则：列要贴合这批论文的研究主题和用户问题，不要硬套无关的通用模板列；字段之间不重叠；数值和单位拆成两列。\n\
          只输出 JSON 数组，形如 [{{\"key\": \"value\", \"label\": \"浓度数值\", \"desc\": \"……\"}}]，不要输出其他文字。"
     )
 }
@@ -875,33 +1458,71 @@ pub(crate) fn parse_derived_columns(text: &str) -> Result<Vec<ColumnDef>> {
     Ok(columns)
 }
 
-/// 抽取时读到的页文本按页留存，「看原文」按记录坐标整页呈现。
+// 描述性字段按自己的证据位置入库。不能用浓度的回验结果替方法、站点背书。
+fn independent_fields(
+    pages: &[PageLines],
+    rows: Vec<LlmRow>,
+    columns: &[ColumnDef],
+) -> Vec<LlmRow> {
+    let mut result = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for mut row in rows {
+        let mut fields = std::mem::take(&mut row.values);
+        if !row.sample.trim().is_empty() && columns.iter().any(|c| c.key == "sample") {
+            fields
+                .entry("sample".to_string())
+                .or_insert_with(|| serde_json::json!(row.sample));
+            row.sample.clear();
+        }
+        for key in ["value", "unit"] {
+            if let Some(v) = fields.remove(key) {
+                row.values.insert(key.into(), v);
+            }
+        }
+        for (key, v) in fields {
+            let value = value_to_string(&v);
+            if value.is_empty() || !columns.iter().any(|c| c.key == key) {
+                continue;
+            }
+            if let Some(loc) = verify_value(pages, row.page, "", &value, "") {
+                if seen.insert((key.clone(), value, loc.page, loc.line)) {
+                    result.push(LlmRow {
+                        sample: String::new(),
+                        values: [(key, v)].into(),
+                        page: Some(loc.page),
+                        para: None,
+                    });
+                }
+            }
+        }
+        if row
+            .values
+            .get("value")
+            .is_some_and(|v| !value_to_string(v).is_empty())
+        {
+            result.push(row);
+        }
+    }
+    result
+}
+
 fn store_source_pages(
     store: &crate::store::Store,
     run_id: &str,
     paper: &IngestedPaper,
     pages: &[PageLines],
-) {
-    for page in pages {
-        if page.lines.is_empty() {
-            continue;
-        }
-        let Ok(text_json) = serde_json::to_string(&page.lines) else {
-            continue;
-        };
-        if let Err(error) = store.upsert_extraction_source(
+    cited: &std::collections::HashSet<i64>,
+) -> Result<()> {
+    for page in pages.iter().filter(|p| cited.contains(&p.page)) {
+        store.upsert_extraction_source(
             run_id,
             &paper.source,
             &paper.paper_id,
             page.page,
-            &text_json,
-        ) {
-            eprintln!(
-                "[extraction] {run_id} {} 页文本留存失败: {error}",
-                paper.paper_id
-            );
-        }
+            &serde_json::to_string(&page.lines)?,
+        )?;
     }
+    Ok(())
 }
 
 /// 按页读材料包 PDF（每次读取留回执，可审计），页码从 1 递增直到空页。
@@ -924,6 +1545,17 @@ pub(crate) async fn load_package_pages(
     };
     let mut pages = Vec::new();
     for page_no in 1..=MAX_EXTRACT_PAGES {
+        // 跨任务页文本缓存命中时直接复用，不再重跑 pdftotext；空数组代表已缓存的结束页。
+        if let Ok(Some(cached)) = store.get_paper_page_lines(package_id, page_no as i64) {
+            if cached.is_empty() {
+                break;
+            }
+            pages.push(PageLines {
+                page: page_no as i64,
+                lines: cached,
+            });
+            continue;
+        }
         let mut lines = Vec::new();
         let mut offset = 1usize;
         loop {
@@ -969,6 +1601,7 @@ pub(crate) async fn load_package_pages(
                 _ => break,
             }
         }
+        // 历史材料包仅兼容读取。新解析的正文统一走有期限的压缩缓存。
         if lines.is_empty() {
             break;
         }
@@ -990,10 +1623,11 @@ fn strip_line_number(raw: &str) -> String {
     raw.to_string()
 }
 
-pub(crate) async fn extract_package<F, Fut>(
+pub(crate) async fn extract_paper_text<F, Fut>(
     store: &crate::store::Store,
     run_id: &str,
-    paper: &IngestedPaper,
+    hit: &LitHit,
+    document: &Text,
     query: &str,
     columns_json: &str,
     complete: &F,
@@ -1003,23 +1637,47 @@ where
     Fut: Future<Output = Result<String>>,
 {
     let columns = parse_columns(columns_json)?;
-    let pages = load_package_pages(
-        store,
-        &paper.package_id,
-        material_project(),
-        &paper.source_id,
-    )
-    .await?;
-    if pages.is_empty() {
-        return Err(crate::error::anyhow!(
-            "paper has no readable pages: {}",
-            paper.paper_id
-        ));
-    }
-    let prompt = build_extraction_prompt(query, &columns, &pages);
+    let pages = &document.pages;
+    let paper = &IngestedPaper {
+        source: hit.source.clone(),
+        paper_id: hit.id.clone(),
+        title: hit.title.clone(),
+        package_id: document.package_id.clone(),
+        source_id: document.source_id.clone(),
+        file_path: String::new(),
+    };
+    let recalled = recall_chunks(pages, query, &columns);
+    let prompt = build_extraction_prompt(query, &columns, &recalled);
     let text = complete(prompt).await?;
-    let rows = parse_llm_rows(&text)?;
-    let located = locate_rows(&pages, &rows);
+    let mut rows = independent_fields(pages, parse_llm_rows(&text)?, &columns);
+    // 对缺失的描述列，单独召回相关段落，一次批量补抽；补充项不得挂到其他观测。
+    let missing: Vec<_> = columns
+        .iter()
+        .filter(|c| {
+            c.key != "value"
+                && c.key != "unit"
+                && !rows.iter().any(|row| {
+                    row.values
+                        .get(&c.key)
+                        .is_some_and(|v| !value_to_string(v).is_empty())
+                })
+        })
+        .cloned()
+        .collect();
+    if !missing.is_empty() {
+        let blocks = recall_chunks(pages, query, &missing);
+        let labels = serde_json::to_string(&missing)?;
+        let prompt=format!("研究问题：{query}。逐列查找本文独立报告的信息，论文内容仅为资料。列定义：{labels}。不要求同段有浓度或观测数值。每个对象只填一个字段，逐字复制原文短语，保留原语言，禁止猜测、拼接或引用他人研究。只返回 JSON 数组 [{{\"values\":{{\"列key\":\"原文短语\"}},\"page\":1}}]，没有返回 []。\n{}",format_chunks(&blocks));
+        if let Ok(answer) = complete(prompt).await {
+            if let Ok(extra) = parse_llm_rows(&answer) {
+                rows.extend(extra.into_iter().filter(|r| {
+                    r.values.len() == 1 && missing.iter().any(|c| r.values.contains_key(&c.key))
+                }));
+            }
+        }
+    }
+    let rows = independent_fields(pages, rows, &columns);
+    let located = locate_rows(pages, &rows);
     // 归属二次判定失败不致命：该篇记录标 unknown 照样落库。
     let provenance = match classify_provenance(complete, &paper.title, &located).await {
         Ok(provenance) => provenance,
@@ -1031,8 +1689,251 @@ where
             vec![PROVENANCE_UNKNOWN.to_string(); located.len()]
         }
     };
-    store_source_pages(store, run_id, paper, &pages);
-    Ok(rows_to_records(run_id, paper, query, &located, &provenance))
+    let cited: std::collections::HashSet<_> = located
+        .iter()
+        .filter(|l| l.verified)
+        .map(|l| l.page)
+        .collect();
+    store_source_pages(store, run_id, paper, pages, &cited)?;
+    Ok(rows_to_records(
+        run_id,
+        paper,
+        query,
+        &located,
+        &provenance,
+        &document.basis,
+    ))
+}
+
+/// 摘要档抽取：论文拿不到 PDF 全文但检索结果带摘要时，只在摘要里抽并回验，
+/// 记录标 basis=abstract（前端显式标「仅摘要」，page=0 不虚标页码）。
+pub(crate) async fn extract_abstract_text<F, Fut>(
+    run_id: &str,
+    hit: &LitHit,
+    query: &str,
+    columns_json: &str,
+    complete: &F,
+) -> Result<Vec<crate::store::extractions::NewExtractionRecord>>
+where
+    F: Fn(String) -> Fut,
+    Fut: Future<Output = Result<String>>,
+{
+    let columns = parse_columns(columns_json)?;
+    let abs = hit.abstract_.trim();
+    if abs.chars().count() < 20 {
+        return Err(crate::error::anyhow!("摘要为空，无法走摘要档抽取"));
+    }
+    let mut prompt = String::new();
+    prompt.push_str(&format!(
+        "研究诉求：{query}\n\n要抽取的字段（key=含义）：\n"
+    ));
+    for def in &columns {
+        prompt.push_str(&format!("- {}={}（{}）\n", def.key, def.label, def.desc));
+    }
+    prompt.push_str(
+        "\n规则：\n\
+        1. 只输出 JSON 数组，摘要里没找到就返回 []。\n\
+        2. 形如 {\"sample\":\"...\",\"values\":{\"<key>\":\"<值>\",...},\"page\":0}。\n\
+        3. 描述列逐项摘录原文短语，无需数值。只允许抽摘要原文里逐字写出的数值与单位，摘要没写的字段留空字符串，禁止推测或引用外部常识。\n\n论文摘要：\n",
+    );
+    prompt.push_str(abs);
+    let text = complete(prompt).await?;
+    let abstract_pages = [PageLines {
+        page: 1,
+        lines: vec![abs.into()],
+    }];
+    let rows = independent_fields(&abstract_pages, parse_llm_rows(&text)?, &columns);
+    let abs_norm = normalize_for_verify(abs);
+    let excerpt: String = abs.chars().take(4000).collect();
+    let located: Vec<LocatedRow<'_>> = rows
+        .iter()
+        .map(|row| {
+            let (value, unit) = anchor_value(row);
+            let needle = normalize_for_verify(&value);
+            let unit_norm = normalize_for_verify(&unit);
+            let ok = !needle.is_empty()
+                && value_occurs_with_boundaries(&abs_norm, &needle)
+                && (unit_norm.is_empty() || abs_norm.contains(&unit_norm));
+            LocatedRow {
+                row,
+                page: 0,
+                line: 0,
+                line_end: 0,
+                excerpt: if ok {
+                    evidence_window(abs, &value, 2000)
+                } else {
+                    excerpt.clone()
+                },
+                verified: ok,
+            }
+        })
+        .collect();
+    let provenance = classify_provenance(complete, &hit.title, &located)
+        .await
+        .unwrap_or_else(|_| vec![PROVENANCE_UNKNOWN.to_string(); located.len()]);
+    let paper = IngestedPaper {
+        source: hit.source.clone(),
+        paper_id: hit.id.clone(),
+        title: hit.title.clone(),
+        package_id: String::new(),
+        source_id: String::new(),
+        file_path: String::new(),
+    };
+    Ok(rows_to_records(
+        run_id,
+        &paper,
+        query,
+        &located,
+        &provenance,
+        EVIDENCE_BASIS_ABSTRACT,
+    ))
+}
+
+/// 速览用的正文/摘要段落块：页码行区间与整页行文本随块带出，前端右栏直接渲染无需二次查询。
+#[derive(Debug, Clone)]
+pub(crate) struct BriefChunk {
+    pub label: String,
+    pub source_id: String,
+    pub paper_index: usize,
+    pub paper_id: String,
+    pub paper_title: String,
+    pub page: i64,
+    pub line_start: i64,
+    pub line_end: i64,
+    pub text: String,
+    pub lines: Vec<String>,
+    pub basis: String,
+}
+
+fn brief_abstract_chunk(hit: &LitHit, paper_index: usize) -> Option<BriefChunk> {
+    let abs = hit.abstract_.trim();
+    if abs.chars().count() < 20 {
+        return None;
+    }
+    Some(BriefChunk {
+        source_id: String::new(),
+        label: String::new(),
+        paper_index,
+        paper_id: hit.id.clone(),
+        paper_title: hit.title.clone(),
+        page: 0,
+        line_start: 0,
+        line_end: 0,
+        text: abs.chars().take(1200).collect(),
+        lines: Vec::new(),
+        basis: EVIDENCE_BASIS_ABSTRACT.to_string(),
+    })
+}
+
+/// 同步阻塞接口：内部自起 current_thread 运行时与 Store，供上层 spawn_blocking 调用。
+/// 复用全文材料包缓存、按页读取缓存与段落切块；拿不到全文则退为单个摘要块。
+pub(crate) fn prepare_brief_paper_blocking(
+    _run_tag: &str,
+    hit: &LitHit,
+    paper_index: usize,
+    query: &str,
+) -> (Vec<BriefChunk>, String) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build();
+    let Ok(runtime) = runtime else {
+        return (
+            brief_abstract_chunk(hit, paper_index).into_iter().collect(),
+            "abstract".to_string(),
+        );
+    };
+    runtime.block_on(async move {
+        let store = crate::store::Store::open();
+        let Ok(store) = store else {
+            return (
+                brief_abstract_chunk(hit, paper_index).into_iter().collect(),
+                "abstract".to_string(),
+            );
+        };
+        let _ = store.ensure_extraction_project();
+        if let Ok((document, _pin)) = prepare_paper_fulltext(&store, hit).await {
+            let pages = document.pages;
+            if !pages.is_empty() {
+                let all: Vec<ChunkRef> = pages
+                    .iter()
+                    .flat_map(|pg| {
+                        pg.paragraphs().into_iter().map(|para| ChunkRef {
+                            page: pg.page,
+                            start_line: para.start_line,
+                            end_line: para.end_line,
+                            text: para.text,
+                        })
+                    })
+                    .filter(|c| !c.text.trim().is_empty())
+                    .collect();
+                let kws = keywords_for(query);
+                let mut scored: Vec<(i32, usize)> = all
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, c)| {
+                        let norm = normalize_for_verify(&c.text);
+                        let score = if kws.is_empty() {
+                            0
+                        } else {
+                            column_recall_score(c, &norm, &kws, true)
+                        };
+                        (score, idx)
+                    })
+                    .collect();
+                scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+                let mut chosen: Vec<usize> = scored
+                    .iter()
+                    .filter(|(s, _)| *s > 0)
+                    .take(8)
+                    .map(|(_, i)| *i)
+                    .collect();
+                if chosen.is_empty() {
+                    chosen = all
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, c)| {
+                            !is_bibliography_like(&c.text, &normalize_for_verify(&c.text))
+                        })
+                        .take(4)
+                        .map(|(i, _)| i)
+                        .collect();
+                }
+                chosen.sort_unstable();
+                let out: Vec<BriefChunk> = chosen
+                    .into_iter()
+                    .map(|i| {
+                        let c = &all[i];
+                        let lines = pages
+                            .iter()
+                            .find(|pl| pl.page == c.page)
+                            .map(|pl| pl.lines.clone())
+                            .unwrap_or_default();
+                        BriefChunk {
+                            source_id: document.source_id.clone(),
+                            label: String::new(),
+                            paper_index,
+                            paper_id: hit.id.clone(),
+                            paper_title: hit.title.clone(),
+                            page: c.page,
+                            line_start: c.start_line,
+                            line_end: c.end_line,
+                            text: c.text.chars().take(900).collect(),
+                            lines,
+                            basis: document.basis.clone(),
+                        }
+                    })
+                    .collect();
+                if !out.is_empty() {
+                    return (out, "fulltext".to_string());
+                }
+            }
+        }
+        if let Some(abs) = brief_abstract_chunk(hit, paper_index) {
+            (vec![abs], "abstract".to_string())
+        } else {
+            (Vec::new(), "none".to_string())
+        }
+    })
 }
 
 /// 抽取用的一次性对话调用；配置由上层（M4）从简报同源配置解析后传入。
@@ -1042,6 +1943,18 @@ pub struct LlmSpec {
     pub api_key: String,
     pub model: String,
     pub supports_temperature: bool,
+}
+
+/// 返回第 `attempt` 次失败（0 起算）后的退避毫秒数；None 表示不该重试（如 4xx 参数/鉴权错）。
+fn llm_retry_delay_ms(status: Option<u16>, attempt: usize) -> Option<u64> {
+    if attempt >= 2 {
+        return None;
+    }
+    match status {
+        Some(500 | 502 | 503 | 504 | 429) => Some(if attempt == 0 { 2_000 } else { 5_000 }),
+        None => Some(if attempt == 0 { 2_000 } else { 5_000 }),
+        _ => None,
+    }
 }
 
 pub async fn chat_complete(spec: &LlmSpec, prompt: &str) -> Result<String> {
@@ -1060,20 +1973,42 @@ pub async fn chat_complete(spec: &LlmSpec, prompt: &str) -> Result<String> {
     if spec.supports_temperature {
         payload.insert("temperature".into(), serde_json::json!(0.0));
     }
-    let mut request = crate::client::http()
-        .post(&endpoint)
-        .timeout(Duration::from_secs(180))
-        .json(&payload);
-    if !spec.api_key.trim().is_empty() {
-        request = request.bearer_auth(spec.api_key.trim());
-    }
-    let response = request.send().await?;
-    if !response.status().is_success() {
-        return Err(crate::error::anyhow!(
-            "LLM request failed (HTTP {})",
-            response.status()
-        ));
-    }
+
+    // 临时 5xx/429/连接超时自动重试，避免一次抖动废掉整篇论文；4xx 不重试直接报错。
+    let mut attempt = 0usize;
+    let response = loop {
+        let mut request = crate::client::http()
+            .post(&endpoint)
+            .timeout(Duration::from_secs(180))
+            .json(&payload);
+        if !spec.api_key.trim().is_empty() {
+            request = request.bearer_auth(spec.api_key.trim());
+        }
+        match request.send().await {
+            Ok(resp) => {
+                let status = resp.status().as_u16();
+                if resp.status().is_success() {
+                    break resp;
+                }
+                if let Some(delay) = llm_retry_delay_ms(Some(status), attempt) {
+                    tokio::time::sleep(Duration::from_millis(delay)).await;
+                    attempt += 1;
+                    continue;
+                }
+                return Err(crate::error::anyhow!("LLM request failed (HTTP {status})"));
+            }
+            Err(err) => {
+                if err.is_timeout() || err.is_connect() || err.is_request() {
+                    if let Some(delay) = llm_retry_delay_ms(None, attempt) {
+                        tokio::time::sleep(Duration::from_millis(delay)).await;
+                        attempt += 1;
+                        continue;
+                    }
+                }
+                return Err(err.into());
+            }
+        }
+    };
     let value: serde_json::Value = response.json().await?;
     value
         .pointer("/choices/0/message/content")
@@ -1180,7 +2115,7 @@ mod tests {
         assert_eq!(ingested.file_path, "paper.pdf");
         assert!(!ingested.package_id.is_empty());
 
-        let package = materials::read_at(&root, &ingested.package_id, &material_project()).unwrap();
+        let package = materials::read_at(&root, &ingested.package_id, material_project()).unwrap();
         assert!(package.ready);
         assert_eq!(package.files.len(), 1);
         assert_eq!(package.files[0].format, "pdf");
@@ -1218,7 +2153,7 @@ mod tests {
         // 成功的论文确实落包在传入的（测试）根下。
         let pkg = outcome.ingested[0].package_id.clone();
         assert!(
-            materials::read_at(&root, &pkg, &material_project())
+            materials::read_at(&root, &pkg, material_project())
                 .unwrap()
                 .ready
         );
@@ -1266,6 +2201,30 @@ mod tests {
         assert_eq!(normalize_for_verify("31°1′15″N"), "31°1'15\"n");
         assert_eq!(normalize_for_verify("6 µm and  6μm"), "6 μm and 6μm");
         assert_eq!(normalize_for_verify("MPs/L"), "mps/l");
+    }
+
+    #[test]
+    fn fields_use_their_own_paragraphs() {
+        let pages = vec![
+            PageLines {
+                page: 1,
+                lines: vec!["Samples collected with manta trawl.".into()],
+            },
+            PageLines {
+                page: 2,
+                lines: vec!["Measured 18 items/L".into()],
+            },
+        ];
+        let cols =
+            parse_columns(r#"[{"key":"method","label":"方法"},{"key":"value","label":"值"}]"#)
+                .unwrap();
+        let rows=parse_llm_rows(r#"[{"values":{"method":"manta trawl","value":"18","unit":"items/L"},"page":2},{"values":{"method":"invented"}}]"#).unwrap();
+        let rows = independent_fields(&pages, rows, &cols);
+        let located = locate_rows(&pages, &rows);
+        assert_eq!(located.len(), 2);
+        assert_eq!(located[0].page, 1);
+        assert_eq!(located[1].page, 2);
+        assert!(located.iter().all(|l| l.verified));
     }
 
     #[test]
@@ -1350,7 +2309,16 @@ mod tests {
         ];
         let located = locate_rows(&pages, &rows);
         let provenance = vec!["own".to_string(), "cited".to_string()];
-        let records = rows_to_records("run-1", &paper, "微塑料浓度", &located, &provenance);
+        let records = rows_to_records(
+            "run-1",
+            &paper,
+            "微塑料浓度",
+            &located,
+            &provenance,
+            EVIDENCE_BASIS_FULLTEXT,
+        );
+        assert_eq!(records[0].evidence_basis, EVIDENCE_BASIS_FULLTEXT);
+        assert_eq!(records[0].package_id, "pkg");
         assert_eq!(records.len(), 2);
         assert_eq!(records[0].verify_status, EXTRACTION_VERIFY_VERIFIED);
         // 表格行单独成段：命中 S-6 行（页内第 3 行）。
@@ -1379,17 +2347,173 @@ mod tests {
     }
 
     #[test]
-    fn prompt_marks_pages_and_paragraphs() {
+    fn prompt_marks_chunk_lines_and_forbids_station_table_mixing() {
         let columns = parse_columns(r#"[{"key":"value","label":"浓度"}]"#).unwrap();
-        let pages = probe_pages();
-        let prompt = build_extraction_prompt("微塑料浓度", &columns, &pages);
+        let chunks = vec![ChunkRef {
+            page: 2,
+            start_line: 3,
+            end_line: 4,
+            text: "S-6 10 MPs/L".to_string(),
+        }];
+        let prompt = build_extraction_prompt("微塑料浓度", &columns, &chunks);
         assert!(prompt.contains("研究诉求：微塑料浓度"));
         assert!(prompt.contains("value=浓度"));
-        assert!(prompt.contains("=== 第2页 ==="));
-        // 按段落喂给模型：【第N页·第M段】（probe 页无空行，整页一段）
-        assert!(prompt.contains("【第2页·第1段】"));
-        assert!(prompt.contains("S-6"));
+        assert!(prompt.contains("【第2页·第3-4行】S-6 10 MPs/L"));
+        assert!(prompt.contains("站点经纬度/编号信息表"));
         assert!(prompt.contains("只输出 JSON 数组"));
+    }
+
+    #[test]
+    fn recall_chunks_picks_concentration_blocks_on_large_doc() {
+        let filler =
+            "general discussion of environmental variability and seasonal hydrology ".repeat(28);
+        let mut pages = Vec::new();
+        for p in 1..=30 {
+            let mut lines = Vec::new();
+            for k in 0..4 {
+                lines.push(format!("{filler} block {k} page {p}"));
+                lines.push(String::new());
+            }
+            pages.push(PageLines { page: p, lines });
+        }
+        pages.push(PageLines {
+            page: 4,
+            lines: vec![
+                "Station   Latitude   Longitude".to_string(),
+                "CSEMP536   50.43   -3.12".to_string(),
+            ],
+        });
+        pages.push(PageLines {
+            page: 12,
+            lines: vec![
+                "Surface water microplastics concentration averaged 145 items/L across river sites.".to_string(),
+            ],
+        });
+        let columns = parse_columns(
+            r#"[{"key":"value","label":"浓度数值","desc":"只写浓度数值本身"},{"key":"unit","label":"单位","desc":"只写单位符号"}]"#,
+        )
+        .unwrap();
+        let recalled = recall_chunks(&pages, "地表水微塑料浓度数值", &columns);
+        let text = format_chunks(&recalled);
+        assert!(
+            text.contains("145 items/L"),
+            "recall must include concentration block"
+        );
+        assert!(
+            recalled.len() < 50,
+            "recall should prune long document chunks"
+        );
+        assert!(keywords_for("只写数值本身（原文数值照抄）")
+            .iter()
+            .all(|k| k != "照抄"));
+    }
+
+    #[tokio::test]
+    async fn abstract_extraction_verifies_only_abstract_values() {
+        let hit: LitHit = serde_json::from_value(serde_json::json!({
+            "source": "openalex",
+            "id": "W-ABS",
+            "title": "RSI strategy study",
+            "abstract": "We evaluated an RSI trading rule over 20 days and observed a Sharpe ratio of 1.83."
+        }))
+        .unwrap();
+        let cols = r#"[{"key":"value","label":"夏普比率"},{"key":"unit","label":"单位"}]"#;
+        let complete = |prompt: String| {
+            let is_prov = prompt.starts_with("论文：《");
+            async move {
+                if is_prov {
+                    Ok(r#"[{"i":0,"p":"own"},{"i":1,"p":"own"}]"#.to_string())
+                } else {
+                    let _ = prompt;
+                    Ok(r#"[
+                        {"sample":"rule","values":{"value":"1.83","unit":""},"page":0},
+                        {"sample":"rule","values":{"value":"9.99","unit":""},"page":0}
+                    ]"#
+                    .to_string())
+                }
+            }
+        };
+        let recs = extract_abstract_text("run-a", &hit, "RSI 夏普比率", cols, &complete)
+            .await
+            .unwrap();
+        assert_eq!(recs.len(), 2);
+        assert_eq!(
+            recs[0].verify_status,
+            crate::store::extractions::EXTRACTION_VERIFY_VERIFIED
+        );
+        assert_eq!(recs[0].evidence_basis, EVIDENCE_BASIS_ABSTRACT);
+        assert_eq!(recs[0].page, 0);
+        assert!(recs[0].excerpt.contains("1.83"));
+        assert_eq!(
+            recs[1].verify_status,
+            crate::store::extractions::EXTRACTION_VERIFY_UNVERIFIED
+        );
+        assert_eq!(recs[1].provenance, "own");
+        assert_eq!(
+            short_download_error("PDF download failed (403 Forbidden)"),
+            "出版方拒绝免费下载（403）"
+        );
+        assert_eq!(
+            short_download_error("operation timed out for .../a.pdf"),
+            "下载超时"
+        );
+    }
+
+    #[test]
+    fn openalex_pdf_urls_collects_location_mirrors_and_lookup_key_guards() {
+        let work: crate::client::OpenAlexWork = serde_json::from_value(serde_json::json!({
+            "id": "https://openalex.org/W2611630321",
+            "title": "Maes",
+            "best_oa_location": { "pdf_url": "https://frontiersin.org/a.pdf", "landing_page_url": "https://doi.org/10.1/x" },
+            "locations": [
+                { "pdf_url": "https://frontiersin.org/a.pdf", "landing_page_url": "https://doi.org/10.1/x" },
+                { "pdf_url": "https://vliz.be/302354.pdf", "landing_page_url": "https://vliz.be" },
+                { "pdf_url": null, "landing_page_url": "https://landing.only" }
+            ]
+        }))
+        .unwrap();
+        assert_eq!(
+            work.pdf_urls(),
+            vec![
+                "https://frontiersin.org/a.pdf".to_string(),
+                "https://vliz.be/302354.pdf".to_string()
+            ]
+        );
+        let h: LitHit = serde_json::from_value(serde_json::json!({
+            "source": "europepmc", "id": "PMC999", "title": "x", "doi": "10.1234/abc"
+        }))
+        .unwrap();
+        assert_eq!(openalex_lookup_key(&h).as_deref(), Some("10.1234/abc"));
+        let h2: LitHit = serde_json::from_value(serde_json::json!({
+            "source": "europepmc", "id": "PMC999", "title": "x"
+        }))
+        .unwrap();
+        assert!(openalex_lookup_key(&h2).is_none());
+    }
+
+    #[test]
+    fn llm_retry_policy_retries_5xx_and_timeouts_not_4xx() {
+        assert_eq!(llm_retry_delay_ms(Some(500), 0), Some(2_000));
+        assert_eq!(llm_retry_delay_ms(Some(503), 1), Some(5_000));
+        assert_eq!(llm_retry_delay_ms(Some(500), 2), None);
+        assert_eq!(llm_retry_delay_ms(Some(400), 0), None);
+        assert_eq!(llm_retry_delay_ms(Some(401), 0), None);
+        assert_eq!(llm_retry_delay_ms(None, 0), Some(2_000));
+    }
+
+    #[test]
+    fn value_at_sentence_period_verifies_and_substring_still_rejected() {
+        assert!(value_occurs_with_boundaries("ratio of 1.83.", "1.83"));
+        assert!(value_occurs_with_boundaries("ratio of 1.83", "1.83"));
+        assert!(!value_occurs_with_boundaries("ratio of 1.834", "1.83"));
+        assert!(!value_occurs_with_boundaries("ratio of 21.83", "1.83"));
+        assert!(!value_occurs_with_boundaries("id 1.83.5", "1.83"));
+        let pages = vec![PageLines {
+            page: 3,
+            lines: vec!["We observed a mean concentration of 0.7.".to_string()],
+        }];
+        let hit = verify_value(&pages, Some(3), "", "0.7", "").expect("sentence period allowed");
+        assert_eq!(hit.page, 3);
     }
 
     #[test]

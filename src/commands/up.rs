@@ -192,6 +192,20 @@ pub async fn run(args: UpArgs) -> Result<()> {
         }
     }
 
+    tokio::spawn(async {
+        loop {
+            let result = tokio::task::spawn_blocking(|| -> crate::error::Result<()> {
+                local::paper_cache::maintain()?;
+                Store::open()?.expire_paper_links(crate::store::now_ms() - 7 * 86_400_000)
+            })
+            .await;
+            if let Ok(Err(e)) = result {
+                eprintln!("[paper-cache] maintenance: {e}");
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(86_400)).await;
+        }
+    });
+
     // Harnesses spawn lazily on the first message to one of their sessions;
     // no eager agent bring-up. (--no-agent is now a no-op kept for compat.)
     let agent = Arc::new(AgentHost::new(args.model.clone()));
@@ -836,13 +850,14 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
             post(extractions::derive_columns_api),
         )
         .route(
+            "/api/extractions/fulltext-status",
+            post(extractions::fulltext_status_api),
+        )
+        .route(
             "/api/extractions/source",
             get(extractions::record_source_api),
         )
-        .route(
-            "/api/extractions/export",
-            get(extractions::export_csv_api),
-        )
+        .route("/api/extractions/export", get(extractions::export_csv_api))
         .route(
             "/api/deep-literature/status",
             get(papers::deep_literature_status),
