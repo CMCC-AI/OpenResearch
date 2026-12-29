@@ -34,19 +34,13 @@ function harness({ choices = library, error = null } = {}) {
   new Function("require", "exports", code)(name => {
     if (name === "react") return { ...React, useState: state };
     if (name === "lucide-react") return new Proxy({}, { get: (_, icon) => (props) => React.createElement("i", { "data-icon": String(icon), ...props }) });
-    if (name === "./CapabilityTile") return { CapabilityTile: "CapabilityTile" };
+    if (name === "./WorkflowCardIcon") return { WorkflowCardIcon: (props) => React.createElement("i", { "data-workflow-icon": props.name, "data-icon-seed": props.seed }) };
     if (name === "./WorkflowSearch") return searchBoxExports;
     if (name === "./model") return { searchWorkflows };
     if (name === "./exampleWorkflows") return { WORKFLOW_EXAMPLES: exampleStubs };
     if (name === "@tanstack/react-query") return {
-      useQuery: (options) => (
-        options?.queryKey?.[0] === "scientificOperatorsCatalog"
-          ? { data: { operators: [] }, isPending: false, error: null, refetch() {} }
-          : { data: choices, isPending: false, error, refetch() {} }
-      ),
+      useQuery: () => ({ data: choices, isPending: false, error, refetch() {} }),
     };
-    if (name === "./ScientificOperatorLibrary") return { ScientificOperatorLibrary: "ScientificOperatorLibrary" };
-    if (name === "./scientificOperators") return { listScientificOperators: async () => ({ runtime: { baseUrl: "" }, domains: [], operators: [] }) };
     if (name === "../queries/client") return { workspaceKey: (...parts) => parts.join(":"), queryClient: { invalidateQueries() {} } };
     if (name === "../components/ui") return { Button: "Button", IconButton: "IconButton", Spinner: "Spinner", showAlert: (...args) => calls.push(["alert", ...args]) };
     if (name === "../components/ConfirmDialog") return { ConfirmDialog: "ConfirmDialog" };
@@ -72,7 +66,13 @@ test("library cards open the editor and the create button starts a blank draft",
   assert.ok(JSON.stringify(cards.map(node => node.props.children)).includes("综述流水线"));
   cards[1].props.onClick();
   assert.deepEqual(h.calls, [["edit", "bio"]]);
-  h.render().find(node => node.type === "Button" && JSON.stringify(node.props.children).includes("新建工作流")).props.onClick();
+  // 总览页不再渲染顶部页签横行与「科学工具算子库」页签，只保留标题行右侧的新建工作流按钮
+  const tree = h.render();
+  assert.ok(!tree.some(node => node.props?.role === "tablist"));
+  assert.ok(!tree.some(node => node.type === "Button" && JSON.stringify(node.props.children).includes("科学工具算子库")));
+  const createButtons = tree.filter(node => node.type === "Button" && JSON.stringify(node.props.children).includes("新建工作流"));
+  assert.equal(createButtons.length, 1);
+  createButtons[0].props.onClick();
   assert.deepEqual(h.calls, [["edit", "bio"], ["edit", null]]);
 });
 
@@ -127,6 +127,10 @@ test("pinned example cards hand the example to the editor and never act on the l
   assert.equal(exampleCards.length, 2);
   assert.equal(cardButtons(tree).length, 2);
   assert.ok(JSON.stringify(exampleCards.map(node => node.props.children)).includes("示例甲"));
+  // 我的工作流与示例流程都用同一套多彩徽标，示例卡不再用旧 CapabilityTile
+  const iconNodes = tree.filter(node => node.props?.["data-workflow-icon"]);
+  assert.deepEqual(iconNodes.map(node => node.props["data-workflow-icon"]), ["综述流水线", "机制研究", "示例甲", "示例乙"]);
+  assert.deepEqual(iconNodes.map(node => node.props["data-icon-seed"]), ["review", "bio", "ex-a", "ex-b"]);
   // 点示例＝把示例对象交给外层按本机专家清单 build 成草稿，不动库本身（没有删除、没有入库调用）
   exampleCards[0].props.onClick();
   assert.deepEqual(h.calls, [["useExample", exampleStubs[0]]]);

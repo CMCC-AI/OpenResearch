@@ -75,12 +75,6 @@ export function WorkflowStudio({ projectId, sessionId = null, initialDraftId, on
           setPendingExampleDraft(null);
           setDraftId(id);
         }}
-        onCreateAgentFromOperators={(ops, intent) => {
-          setInitialEditorTab("agents");
-          setPendingOperatorDraft({ intent, operatorIds: ops.map((op) => op.id) });
-          setPendingExampleDraft(null);
-          setDraftId(null);
-        }}
         onUseExample={(example) => {
           setInitialEditorTab("workflow");
           setPendingOperatorDraft(null);
@@ -454,6 +448,7 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
       message={failure.message}
       issues={failure.issues}
       closeLabel={failure.kind === "validation" ? "去修改" : "关闭"}
+      cancelLabel={failure.kind === "validation" ? "取消" : undefined}
       retryLabel={failure.kind === "validation" ? undefined : "重试"}
       onRetry={failure.kind === "generate"
         ? () => { setFailure(null); startGeneration(lastIntentRef.current); }
