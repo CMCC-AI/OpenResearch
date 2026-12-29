@@ -13,7 +13,7 @@ import {
 import { ltr } from "../../i18n";
 import { m } from "../../paraglide/messages.js";
 import { formatFileSize } from "../../product/clientReleases";
-import { releaseNotesUrl, useRestartApp, useUpdateStatus } from "../UpdateBanner";
+import { useRestartApp, useUpdateStatus } from "../UpdateBanner";
 import { Button, LoadingRow, Spinner, Switch } from "../ui";
 import {
   KV_CLASS_NAME,
@@ -123,7 +123,7 @@ export function UpdatesTab({ showInstallCli = true }: { showInstallCli?: boolean
               {status.forceUpdate
                 ? `当前版本低于最低兼容版本 v${status.minSupportedVersion}，请尽快升级。`
                 : status.updateAvailable
-                  ? status.releaseNotesSummary || "已有可用更新，下载并校验后即可安装。"
+                  ? "已有可用更新，下载并校验后即可安装。"
                   : status.checkedAt
                     ? `上次检查时间：${new Date(status.checkedAt * 1000).toLocaleString()}`
                     : "从当前部署环境同源获取最新版本与校验信息。"}
@@ -139,16 +139,6 @@ export function UpdatesTab({ showInstallCli = true }: { showInstallCli?: boolean
             <span className="ms-1">{busy === "check" ? "检查中…" : "检查更新"}</span>
           </Button>
         </div>
-
-        {status.updateAvailable && status.releaseNotesHighlights && status.releaseNotesHighlights.length > 0 && (
-          <div className="border-t border-border-variant py-3 text-xs text-subtext">
-            <ul className="m-0 space-y-1 ps-4">
-              {status.releaseNotesHighlights.map((line) => (
-                <li key={line}>{line}</li>
-              ))}
-            </ul>
-          </div>
-        )}
 
         {status.restartRequired && (
           <div className={PROJECT_DEFAULT_ROW_CLASS_NAME}>
@@ -203,17 +193,7 @@ export function UpdatesTab({ showInstallCli = true }: { showInstallCli?: boolean
                   <div className="project-default-title text-base font-medium">
                     {m.settings_update_to_version({ version: ltr(status.latest ?? "—") })}
                   </div>
-                  <p>
-                    {m.settings_install_release_now()}{" "}
-                    <a
-                      href={releaseNotesUrl(status.latestTag, status)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="underline"
-                    >
-                      {m.settings_release_notes()}
-                    </a>
-                  </p>
+                  <p>{m.settings_install_release_now()}</p>
                 </div>
                 <Button
                   size="small"

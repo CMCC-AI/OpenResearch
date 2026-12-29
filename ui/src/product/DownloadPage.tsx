@@ -5,7 +5,6 @@ import {
   Check,
   Copy,
   Download,
-  ExternalLink,
   HardDrive,
   Laptop,
   Monitor,
@@ -225,9 +224,6 @@ export function DownloadPage() {
         <section className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="m-0 text-lg font-semibold text-text">全部平台安装包</h2>
-            <span className="text-xs text-subtext">
-              支持断点续传 · 内置 OpenCode 与科研工具链
-            </span>
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             {platformCards.map(({ key, os, label, subtitle, artifact, isRecommended }) => {
@@ -280,36 +276,6 @@ export function DownloadPage() {
             })}
           </div>
         </section>
-
-        {/* 更新日志 */}
-        {manifest?.releaseNotes && (
-          <section className="rounded-xl border border-border bg-background p-6">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="m-0 text-lg font-semibold text-text">
-                v{manifest.version} 更新内容
-              </h2>
-              {manifest.releaseNotes.changelogUrl && (
-                <a
-                  href={resolveReleaseAssetUrl(baseUrl, manifest.releaseNotes.changelogUrl)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-xs text-primary no-underline hover:underline"
-                >
-                  <span>查看完整更新日志</span>
-                  <ExternalLink size={12} />
-                </a>
-              )}
-            </div>
-            <p className="m-0 mt-2 text-sm text-subtext">{manifest.releaseNotes.summary}</p>
-            {manifest.releaseNotes.highlights.length > 0 && (
-              <ul className="mt-3 mb-0 space-y-1.5 ps-5 text-sm text-text">
-                {manifest.releaseNotes.highlights.map((item) => (
-                  <li key={item}>{item}</li>
-                ))}
-              </ul>
-            )}
-          </section>
-        )}
 
         {/* 首次安装指引（针对未商业签名过渡期） */}
         <section className="rounded-xl border border-border bg-background p-6">

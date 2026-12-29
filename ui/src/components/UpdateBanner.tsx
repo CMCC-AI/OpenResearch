@@ -149,14 +149,6 @@ export function UpdateBanner({ status }: { status: UpdateStatus | null }) {
             ? m.update_banner_restart_failed({ error: restartError })
             : m.update_banner_complete({ version: ltr(version) })}
         </span>
-        <a
-          href={releaseNotesUrl(status.installedTag, status)}
-          target="_blank"
-          rel="noreferrer"
-          className="text-sm text-subtext underline shrink-0"
-        >
-          {m.settings_release_notes()}
-        </a>
         {status.canRestart && (
           <Button type="button" size="small" disabled={restarting} onClick={restart}>
             {restarting ? m.update_banner_restarting() : m.update_banner_restart()}
@@ -205,16 +197,8 @@ export function UpdateBanner({ status }: { status: UpdateStatus | null }) {
           ? actionError
           : status.forceUpdate
             ? `当前客户端版本过低（${status.current}），请升级至 v${targetVersion} 后继续使用云端能力`
-            : `发现新版本 v${targetVersion}${status.releaseNotesSummary ? `：${status.releaseNotesSummary}` : ""}`}
+            : `发现新版本 v${targetVersion}`}
       </span>
-      <a
-        href={releaseNotesUrl(status.latestTag, status)}
-        target="_blank"
-        rel="noreferrer"
-        className="text-sm text-subtext underline shrink-0"
-      >
-        更新详情
-      </a>
       {status.downloadUrl && (
         isDownloaded ? (
           <Button type="button" size="small" variant="primary" disabled={busy !== null} onClick={() => void handleOpen()}>
