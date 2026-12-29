@@ -1,46 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { ARXIV_CATEGORY_CATALOG } from "./paper-tracking-presets.mjs";
 
-const ARTICLE_SYSTEM_PROMPT = `你是 MobileSci 的资深科研主题主编。你的核心任务不是罗列论文清单，而是为用户的追踪主题维护一篇「持续演进的活体研究综述文章（Living Topic Article）」，并在文章下方按时间线追加一期深度连贯的「研究进展编年史（Chronological Chronicle）」。
-
-### 写作铁律
-1. **文章视角而非列表视角**：严禁写成逐篇“论文 A 做了 X，论文 B 做了 Y”的流水账！必须按【核心技术问题 / 方法路线 / 实验权衡】组织论述，做横向对比、脉络衔接与趋势判断。
-2. **严格引用锚定（零幻觉）**：正文中凡涉及具体论文观点、方法或实验指标，必须在句中或句末使用双中括号标注真实输入论文 ID，格式严格为 [[paper_id]]（例如 [[2612.40964]]）。严禁捏造任何未在输入中提供的 paper_id！
-3. **增量演进**：如果提供了【既有活体综述】，请在保留原有核心脉络的基础上融合本期新论文，更新判断与开放问题（体现研究认知的持续积累）。
-4. **编年史独立成章**：本期 chronicle_sections 撰写 2~3 个有深度的主题小节（每节 150~260 字），聚焦“本期有哪些实质推进、改变了哪些原有假设、哪些方案开源可落地”。
-5. **专业克制的中文学术写作**：专有名词/模型名/方法缩写保留英文，杜绝空话套话与营销腔。
-
-### 输出约束（严格合法 JSON，不要输出多余文字；总输出控制在 1600 中文字以内以保证快速完整收尾）
-{
-  "article_title": "16~26 字的总览主标题，体现主题核心判断",
-  "article_subtitle": "18~36 字副标题，概括当前阶段主线",
-  "executive_overview": "160~240 字的领域全景导语，必须包含 [[paper_id]] 行内引用",
-  "key_threads": [
-    {
-      "heading": "核心技术脉络短标题（8~14字）",
-      "summary": "80~130 字横向综合论述，含 [[paper_id]] 引用",
-      "takeaways": ["2条凝练判断（每条14~28字）"],
-      "cited_ids": ["2612.40964"]
-    }
-  ],
-  "open_questions": [
-    {
-      "question": "尖锐具体的领域未解问题或技术分歧",
-      "context": "40~70 字背景说明，含 [[paper_id]] 引用",
-      "cited_ids": ["2612.40964"]
-    }
-  ],
-  "chronicle_headline": "本期进展新闻式学术标题（14~24字）",
-  "chronicle_delta_summary": "50~90 字导语，点明本期相对于已知脉络的实质增量",
-  "chronicle_sections": [
-    {
-      "heading": "小节标题（8~14字）",
-      "body": "120~180 字深度连贯论述与横向对比，含 [[paper_id]] 行内引用",
-      "cited_ids": ["2612.40964"]
-    }
-  ]
-}`;
-
 const L2_SYSTEM_PROMPT = `你是「论文追踪」系统的学术初筛评审员。你的任务是严格依据【用户显式追踪规则】，对一批新发布的学术论文进行客观、克制的多维度打分。
 
 ### 评分原则（所有分数均为 0~10 的整数，保持严格区分度，切忌虚高）
@@ -209,13 +169,80 @@ function extractJsonObject(text) {
   }
 }
 
+const MAX_ENDPOINT_CAPABILITY_ENTRIES = 64;
+const endpointCapabilities = new Map();
+
+export function resetTrackingEndpointCapabilityCache() {
+  endpointCapabilities.clear();
+}
+
+function getEndpointCapabilities(endpoint) {
+  const key = `${endpoint.baseUrl}|${endpoint.model}`;
+  let caps = endpointCapabilities.get(key);
+  if (!caps) {
+    if (endpointCapabilities.size >= MAX_ENDPOINT_CAPABILITY_ENTRIES) {
+      const oldestKey = endpointCapabilities.keys().next().value;
+      if (oldestKey !== undefined) endpointCapabilities.delete(oldestKey);
+    }
+    caps = {
+      rejectThinkingKwargs: false,
+      rejectStreamOptions: false,
+      rejectJsonMode: false,
+    };
+    endpointCapabilities.set(key, caps);
+  }
+  return caps;
+}
+
 function endpointFromEntry(entry) {
   if (!entry?.baseUrl || !entry?.apiKey || !entry?.model) return null;
+  const isReasoning =
+    typeof entry.opencode?.reasoning === "boolean"
+      ? entry.opencode.reasoning
+      : /reasoner|r1|thinking/i.test(`${entry.id || ""} ${entry.model || ""}`);
+  const supportsTemperature = entry.opencode?.temperature !== false;
+  const outputParameter =
+    entry.outputParameter === "max_completion_tokens"
+      ? "max_completion_tokens"
+      : "max_tokens";
+  const maxOutputTokens =
+    Number.isInteger(entry.maxOutputTokens) && entry.maxOutputTokens > 0
+      ? entry.maxOutputTokens
+      : null;
   return {
     baseUrl: String(entry.baseUrl).replace(/\/$/, ""),
     apiKey: entry.apiKey,
     model: entry.model,
     headers: entry.headers || {},
+    providerId: entry.providerId || null,
+    isReasoning,
+    supportsTemperature,
+    outputParameter,
+    maxOutputTokens,
+  };
+}
+
+function normalizeEndpoint(endpoint) {
+  if (!endpoint?.baseUrl || !endpoint?.apiKey || !endpoint?.model) return null;
+  return {
+    baseUrl: String(endpoint.baseUrl).replace(/\/$/, ""),
+    apiKey: endpoint.apiKey,
+    model: endpoint.model,
+    headers: endpoint.headers || {},
+    providerId: endpoint.providerId || null,
+    isReasoning:
+      typeof endpoint.isReasoning === "boolean"
+        ? endpoint.isReasoning
+        : /reasoner|r1|thinking/i.test(String(endpoint.model || "")),
+    supportsTemperature: endpoint.supportsTemperature !== false,
+    outputParameter:
+      endpoint.outputParameter === "max_completion_tokens"
+        ? "max_completion_tokens"
+        : "max_tokens",
+    maxOutputTokens:
+      Number.isInteger(endpoint.maxOutputTokens) && endpoint.maxOutputTokens > 0
+        ? endpoint.maxOutputTokens
+        : null,
   };
 }
 
@@ -235,12 +262,13 @@ function findModelByRef(document, ref) {
   if (exact) return endpointFromEntry(exact);
   const provider = document.providers?.[providerId];
   if (provider?.baseUrl && provider?.apiKey) {
-    return {
+    return normalizeEndpoint({
       baseUrl: String(provider.baseUrl).replace(/\/$/, ""),
       apiKey: provider.apiKey,
       model: modelId,
       headers: {},
-    };
+      providerId,
+    });
   }
   return null;
 }
@@ -288,7 +316,7 @@ export async function resolveTrackingModelConfig({
 
   const fast =
     (env.TRACKING_FAST_MODEL && envEndpoint
-      ? { ...envEndpoint, model: env.TRACKING_FAST_MODEL }
+      ? normalizeEndpoint({ ...envEndpoint, model: env.TRACKING_FAST_MODEL })
       : null) ||
     (env.TRACKING_FAST_MODEL && document
       ? findModelByRef(document, env.TRACKING_FAST_MODEL)
@@ -299,7 +327,10 @@ export async function resolveTrackingModelConfig({
 
   const reasoning =
     (env.TRACKING_REASONING_MODEL && envEndpoint
-      ? { ...envEndpoint, model: env.TRACKING_REASONING_MODEL }
+      ? normalizeEndpoint({
+          ...envEndpoint,
+          model: env.TRACKING_REASONING_MODEL,
+        })
       : null) ||
     (env.TRACKING_REASONING_MODEL && document
       ? findModelByRef(document, env.TRACKING_REASONING_MODEL)
@@ -310,28 +341,182 @@ export async function resolveTrackingModelConfig({
 
   const embedding =
     (env.TRACKING_EMBEDDING_MODEL && envEndpoint
-      ? { ...envEndpoint, model: env.TRACKING_EMBEDDING_MODEL }
+      ? normalizeEndpoint({
+          ...envEndpoint,
+          model: env.TRACKING_EMBEDDING_MODEL,
+        })
       : null) ||
     findModelByRef(document, document?.trackingEmbeddingModel) ||
     null;
 
-  return { fast, reasoning, embedding };
+  const thinkingMode =
+    String(env.TRACKING_THINKING_MODE || "")
+      .trim()
+      .toLowerCase() === "on"
+      ? "on"
+      : "off";
+
+  return { fast, reasoning, embedding, thinkingMode };
 }
 
-async function callChatCompletionStream(
-  endpoint,
+function classifyRejectedOptionalField(errText, sent) {
+  const lower = String(errText || "").toLowerCase();
+  if (
+    sent.thinkingKwargs &&
+    (/chat_template_kwargs|thinking|extra|unknown|unexpected|unrecognized/.test(
+      lower,
+    ) ||
+      (!sent.streamOptions && !sent.jsonMode))
+  ) {
+    return "rejectThinkingKwargs";
+  }
+  if (
+    sent.streamOptions &&
+    (/stream_options|include_usage|extra|unknown|unexpected|unrecognized/.test(
+      lower,
+    ) ||
+      (!sent.thinkingKwargs && !sent.jsonMode))
+  ) {
+    return "rejectStreamOptions";
+  }
+  if (sent.jsonMode) {
+    return "rejectJsonMode";
+  }
+  if (sent.thinkingKwargs) {
+    return "rejectThinkingKwargs";
+  }
+  if (sent.streamOptions) {
+    return "rejectStreamOptions";
+  }
+  return null;
+}
+
+function formatAbortErrorMessage({
+  abortReason,
+  timeoutMs,
+  idleTimeoutMs,
+  maxReasoningChars,
+  contentLen,
+  reasoningLen,
+}) {
+  if (abortReason === "wall_timeout") {
+    return `LLM 响应超时（${Math.round(timeoutMs / 1000)}s，已接收正文 ${contentLen} 字符 / 思考 ${reasoningLen} 字符）`;
+  }
+  if (abortReason === "idle_timeout") {
+    return `LLM 响应流停滞超时（${Math.round(idleTimeoutMs / 1000)}s 无新数据）`;
+  }
+  if (abortReason === "reasoning_budget_exceeded") {
+    return `LLM 思考内容过长（已超 ${maxReasoningChars} 字符仍未输出正文），已中止`;
+  }
+  return "LLM 请求已中止";
+}
+
+async function invokeChatCompletion(
+  rawEndpoint,
   {
+    op = "chat",
     system,
     user,
-    temperature = 0.45,
-    maxTokens = 65536,
-    timeoutMs = 600000,
+    temperature,
+    maxTokens = 2048,
+    timeoutMs = 90_000,
+    idleTimeoutMs = 35_000,
+    jsonMode = false,
+    disableThinking = true,
+    maxReasoningChars = 12_000,
+    onProgress = null,
     fetchImpl = fetch,
   },
 ) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
+  const endpoint = normalizeEndpoint(rawEndpoint);
+  if (!endpoint) {
+    throw new Error("未配置可用的 LLM 模型端点");
+  }
+  const caps = getEndpointCapabilities(endpoint);
+  const effectiveMaxTokens = endpoint.maxOutputTokens
+    ? Math.min(maxTokens, endpoint.maxOutputTokens)
+    : maxTokens;
+
+  const startMs = Date.now();
+  let controller = null;
+  let wallTimer = null;
+  let idleTimer = null;
+  let abortReason = null;
+  let ttftMs = null;
+  let firstContentMs = null;
+  let chunkCount = 0;
+  let reasoningLen = 0;
+  let content = "";
+  let finishReason = null;
+  let usage = null;
+  let streamError = null;
+  let lastProgressAt = 0;
+  let finalErrMsg = null;
+
+  const clearTimers = () => {
+    if (wallTimer) {
+      clearTimeout(wallTimer);
+      wallTimer = null;
+    }
+    if (idleTimer) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+  };
+
+  const resetIdleTimer = () => {
+    if (idleTimer) clearTimeout(idleTimer);
+    if (idleTimeoutMs > 0 && controller) {
+      idleTimer = setTimeout(() => {
+        abortReason = "idle_timeout";
+        controller.abort();
+      }, idleTimeoutMs);
+    }
+  };
+
+  const sendAttempt = async () => {
+    controller = new AbortController();
+    abortReason = null;
+    clearTimers();
+    if (timeoutMs > 0) {
+      const remaining = Math.max(1000, timeoutMs - (Date.now() - startMs));
+      wallTimer = setTimeout(() => {
+        abortReason = "wall_timeout";
+        controller.abort();
+      }, remaining);
+    }
+    resetIdleTimer();
+
+    const payloadBody = {
+      model: endpoint.model,
+      stream: true,
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: user },
+      ],
+    };
+    payloadBody[endpoint.outputParameter] = effectiveMaxTokens;
+    if (endpoint.supportsTemperature && temperature !== undefined) {
+      payloadBody.temperature = temperature;
+    }
+    const sent = {
+      thinkingKwargs: false,
+      streamOptions: false,
+      jsonMode: false,
+    };
+    if (!caps.rejectStreamOptions) {
+      payloadBody.stream_options = { include_usage: true };
+      sent.streamOptions = true;
+    }
+    if (jsonMode && !caps.rejectJsonMode) {
+      payloadBody.response_format = { type: "json_object" };
+      sent.jsonMode = true;
+    }
+    if (disableThinking && endpoint.isReasoning && !caps.rejectThinkingKwargs) {
+      payloadBody.chat_template_kwargs = { thinking: false };
+      sent.thinkingKwargs = true;
+    }
+
     const res = await fetchImpl(`${endpoint.baseUrl}/chat/completions`, {
       method: "POST",
       headers: {
@@ -339,145 +524,190 @@ async function callChatCompletionStream(
         authorization: `Bearer ${endpoint.apiKey}`,
         ...(endpoint.headers || {}),
       },
-      body: JSON.stringify({
-        model: endpoint.model,
-        temperature,
-        max_tokens: maxTokens,
-        stream: true,
-        messages: [
-          { role: "system", content: system },
-          { role: "user", content: user },
-        ],
-      }),
+      body: JSON.stringify(payloadBody),
       signal: controller.signal,
     });
-    if (!res.ok) {
-      const errText = await res.text().catch(() => "");
-      throw new Error(
-        `LLM 流式调用失败（HTTP ${res.status}）${errText ? `: ${errText.slice(0, 160)}` : ""}`,
-      );
-    }
-    if (!res.body) {
-      throw new Error("LLM 响应流为空");
-    }
-    let content = "";
-    let reasoningLen = 0;
-    let chunkCount = 0;
-    let finishReason = null;
-    let usage = null;
-    let streamError = null;
-    let buf = "";
-    const decoder = new TextDecoder();
-    const processLine = (rawLine) => {
-      const line = rawLine.trim();
-      if (!line.startsWith("data:")) return;
-      const data = line.slice(5).trim();
-      if (data === "[DONE]") return;
-      try {
-        const obj = JSON.parse(data);
-        chunkCount += 1;
-        if (obj?.error) {
-          streamError = obj.error?.message || JSON.stringify(obj.error);
-        }
-        if (obj?.usage) usage = obj.usage;
-        const choice = obj?.choices?.[0];
-        if (choice?.finish_reason) finishReason = choice.finish_reason;
-        const delta = choice?.delta || {};
-        const reasoningChunk = delta.reasoning || delta.reasoning_content;
-        if (reasoningChunk) {
-          reasoningLen += reasoningChunk.length;
-        }
-        if (delta.content) content += delta.content;
-      } catch {
-        /* Ignore partial SSE frames */
-      }
-    };
-    for await (const chunk of res.body) {
-      buf += decoder.decode(chunk, { stream: true });
-      let idx;
-      while ((idx = buf.indexOf("\n")) >= 0) {
-        processLine(buf.slice(0, idx));
-        buf = buf.slice(idx + 1);
-      }
-    }
-    buf += decoder.decode();
-    if (buf.trim()) {
-      for (const line of buf.split("\n")) {
-        processLine(line);
-      }
-    }
-    console.log("[paper-tracking] stream done:", {
-      model: endpoint.model,
-      chunkCount,
-      reasoningLen,
-      contentLen: content.length,
-      finishReason,
-      usage,
-      streamError,
-    });
-    return content;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function callChatCompletion(
-  endpoint,
-  {
-    system,
-    user,
-    temperature = 0.1,
-    maxTokens = 2400,
-    timeoutMs = 45000,
-    jsonMode = true,
-    fetchImpl = fetch,
-  },
-) {
-  const send = async (useJsonFormat) => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const payloadBody = {
-        model: endpoint.model,
-        temperature,
-        max_tokens: maxTokens,
-        messages: [
-          { role: "system", content: system },
-          { role: "user", content: user },
-        ],
-      };
-      if (useJsonFormat) {
-        payloadBody.response_format = { type: "json_object" };
-      }
-      const res = await fetchImpl(`${endpoint.baseUrl}/chat/completions`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${endpoint.apiKey}`,
-          ...(endpoint.headers || {}),
-        },
-        body: JSON.stringify(payloadBody),
-        signal: controller.signal,
-      });
-      return res;
-    } finally {
-      clearTimeout(timer);
-    }
+    return { res, sent };
   };
 
-  let res = await send(jsonMode);
-  if (jsonMode && (res.status === 400 || res.status === 422)) {
-    res = await send(false);
+  try {
+    let res = null;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const attemptOut = await sendAttempt();
+      res = attemptOut.res;
+      if (res.ok || (res.status !== 400 && res.status !== 422)) {
+        break;
+      }
+      const errText = await res.text().catch(() => "");
+      const rejectKey = classifyRejectedOptionalField(errText, attemptOut.sent);
+      if (rejectKey && !caps[rejectKey] && attempt < 3) {
+        caps[rejectKey] = true;
+        clearTimers();
+        continue;
+      }
+      throw new Error(
+        `LLM 调用失败（HTTP ${res.status}）${errText ? `: ${errText.slice(0, 160)}` : ""}`,
+      );
+    }
+
+    if (!res || !res.ok) {
+      const errText = res ? await res.text().catch(() => "") : "";
+      throw new Error(
+        `LLM 调用失败（HTTP ${res?.status ?? "unknown"}）${errText ? `: ${errText.slice(0, 160)}` : ""}`,
+      );
+    }
+
+    const contentType = String(
+      res.headers?.get?.("content-type") || "",
+    ).toLowerCase();
+    if (contentType.includes("application/json")) {
+      const payload = await res.json();
+      ttftMs = Date.now() - startMs;
+      usage = payload?.usage || null;
+      const choice = payload?.choices?.[0];
+      finishReason = choice?.finish_reason || null;
+      const message = choice?.message || {};
+      const reasoningText = message.reasoning || message.reasoning_content;
+      if (typeof reasoningText === "string") {
+        reasoningLen = reasoningText.length;
+      }
+      if (typeof message.content === "string") {
+        content = message.content;
+        if (content.length > 0) firstContentMs = ttftMs;
+      }
+      chunkCount = 1;
+    } else {
+      if (!res.body) {
+        throw new Error("LLM 响应流为空");
+      }
+      let buf = "";
+      const decoder = new TextDecoder();
+      const emitProgressIfDue = () => {
+        if (!onProgress) return;
+        const now = Date.now();
+        if (now - lastProgressAt < 1500) return;
+        lastProgressAt = now;
+        onProgress({
+          contentLen: content.length,
+          reasoningLen,
+          elapsedMs: now - startMs,
+        });
+      };
+      const processLine = (rawLine) => {
+        const line = rawLine.trim();
+        if (!line.startsWith("data:")) return;
+        const data = line.slice(5).trim();
+        if (data === "[DONE]") return;
+        try {
+          const obj = JSON.parse(data);
+          chunkCount += 1;
+          if (obj?.error) {
+            streamError = obj.error?.message || JSON.stringify(obj.error);
+          }
+          if (obj?.usage) usage = obj.usage;
+          const choice = obj?.choices?.[0];
+          if (choice?.finish_reason) finishReason = choice.finish_reason;
+          const delta = choice?.delta || {};
+          const reasoningChunk = delta.reasoning || delta.reasoning_content;
+          if (reasoningChunk) {
+            reasoningLen += reasoningChunk.length;
+          }
+          if (delta.content) {
+            if (firstContentMs === null) firstContentMs = Date.now() - startMs;
+            content += delta.content;
+          }
+          emitProgressIfDue();
+          if (
+            content.length === 0 &&
+            maxReasoningChars > 0 &&
+            reasoningLen > maxReasoningChars
+          ) {
+            abortReason = "reasoning_budget_exceeded";
+            controller.abort();
+          }
+        } catch {
+          /* Ignore partial SSE frames */
+        }
+      };
+
+      for await (const chunk of res.body) {
+        if (ttftMs === null) ttftMs = Date.now() - startMs;
+        resetIdleTimer();
+        buf += decoder.decode(chunk, { stream: true });
+        let idx;
+        while ((idx = buf.indexOf("\n")) >= 0) {
+          processLine(buf.slice(0, idx));
+          buf = buf.slice(idx + 1);
+        }
+      }
+      buf += decoder.decode();
+      if (buf.trim()) {
+        for (const line of buf.split("\n")) {
+          processLine(line);
+        }
+      }
+      if (abortReason) {
+        throw new Error(
+          formatAbortErrorMessage({
+            abortReason,
+            timeoutMs,
+            idleTimeoutMs,
+            maxReasoningChars,
+            contentLen: content.length,
+            reasoningLen,
+          }),
+        );
+      }
+    }
+
+    if (streamError && !content.trim()) {
+      throw new Error(`LLM 流式响应错误: ${streamError}`);
+    }
+    if (!content.trim() && finishReason === "length" && reasoningLen > 0) {
+      throw new Error(
+        `LLM 思考阶段耗尽输出额度（${endpoint.outputParameter}=${effectiveMaxTokens}，思考 ${reasoningLen} 字符，正文为空）`,
+      );
+    }
+    return content;
+  } catch (err) {
+    if (abortReason || err?.name === "AbortError") {
+      const msg = formatAbortErrorMessage({
+        abortReason,
+        timeoutMs,
+        idleTimeoutMs,
+        maxReasoningChars,
+        contentLen: content.length,
+        reasoningLen,
+      });
+      finalErrMsg = msg;
+      throw new Error(msg);
+    }
+    finalErrMsg = err instanceof Error ? err.message : String(err);
+    throw err;
+  } finally {
+    clearTimers();
+    const shouldLog =
+      op === "L4" ||
+      Boolean(finalErrMsg) ||
+      Boolean(abortReason) ||
+      (finishReason !== null && finishReason !== "stop");
+    if (shouldLog) {
+      console.log("[paper-tracking] llm:", {
+        op,
+        model: endpoint.model,
+        durMs: Date.now() - startMs,
+        ttftMs,
+        firstContentMs,
+        chunks: chunkCount,
+        reasoningLen,
+        contentLen: content.length,
+        finishReason,
+        usage,
+        abortReason,
+        error: finalErrMsg,
+      });
+    }
   }
-  if (!res.ok) {
-    const errText = await res.text().catch(() => "");
-    throw new Error(
-      `LLM 调用失败（HTTP ${res.status}）${errText ? `: ${errText.slice(0, 160)}` : ""}`,
-    );
-  }
-  const payload = await res.json();
-  const content = payload?.choices?.[0]?.message?.content;
-  return typeof content === "string" ? content : "";
 }
 
 export function tokenizeForMatching(text) {
@@ -697,16 +927,17 @@ export function parseMarkedArticleOutput(text) {
 
   const parsed = extractJsonObject(raw);
   if (parsed) {
-    if (
-      parsed.executive_overview ||
-      Array.isArray(parsed.chronicle_sections)
-    ) {
+    if (parsed.executive_overview || Array.isArray(parsed.chronicle_sections)) {
       return { ...parsed, mode: "llm" };
     }
     if (parsed.article_title && metaStart >= 0) {
       const jsonCloseIdx = raw.lastIndexOf("}");
-      const trailing = jsonCloseIdx >= 0 ? raw.slice(jsonCloseIdx + 1).trim() : "";
-      const cleanedTrailing = trailing.replace(/^```[a-z]*\n?/i, "").replace(/```$/, "").trim();
+      const trailing =
+        jsonCloseIdx >= 0 ? raw.slice(jsonCloseIdx + 1).trim() : "";
+      const cleanedTrailing = trailing
+        .replace(/^```[a-z]*\n?/i, "")
+        .replace(/```$/, "")
+        .trim();
       if (cleanedTrailing) {
         const sections = splitChronicleSections(cleanedTrailing);
         const firstPara = cleanedTrailing.split(/\n\s*\n/)[0]?.trim() || "";
@@ -735,9 +966,10 @@ export function createTrackingAiClient(
   config = {},
   { fetchImpl = fetch } = {},
 ) {
-  const fast = config.fast || null;
-  const reasoning = config.reasoning || fast;
+  const fast = normalizeEndpoint(config.fast);
+  const reasoning = normalizeEndpoint(config.reasoning) || fast;
   const embedding = config.embedding || null;
+  const thinkingMode = config.thinkingMode === "on" ? "on" : "off";
 
   return {
     hasFast: Boolean(fast),
@@ -790,12 +1022,17 @@ export function createTrackingAiClient(
       const desc = String(intentDescription || "").trim();
       if (!fast) return heuristicExtractProfile(desc);
       try {
-        const content = await callChatCompletion(fast, {
+        const content = await invokeChatCompletion(fast, {
+          op: "profile",
           system:
             '你是科研论文追踪配置助手。根据用户的自然语言描述，提炼结构化追踪边界。仅输出合法 JSON：{"core_topics":[3-5个短标签],"method_preferences":[2-4个短标签],"strict_boundaries":[2-3条硬边界说明],"suggested_categories":[2-5个arXiv分类代码]}。',
           user: `用户描述：\n${desc}`,
           temperature: 0.1,
-          maxTokens: 600,
+          maxTokens: 800,
+          timeoutMs: 45_000,
+          idleTimeoutMs: 25_000,
+          jsonMode: true,
+          disableThinking: true,
           fetchImpl,
         });
         const parsed = extractJsonObject(content);
@@ -844,12 +1081,17 @@ export function createTrackingAiClient(
       };
       if (!fast) return fallback();
       try {
-        const content = await callChatCompletion(fast, {
+        const content = await invokeChatCompletion(fast, {
+          op: "block-phrase",
           system:
             '请把以下论文所代表的研究子方向/套路提炼为一个适合放入“负向排除规则”的简短中文短语（6~14个字）。仅输出 JSON：{"phrase":"..."}',
           user: `标题：${paper?.title || ""}\n摘要：${String(paper?.abstract || "").slice(0, 600)}`,
           temperature: 0.1,
-          maxTokens: 120,
+          maxTokens: 160,
+          timeoutMs: 30_000,
+          idleTimeoutMs: 20_000,
+          jsonMode: true,
+          disableThinking: true,
           fetchImpl,
         });
         const parsed = extractJsonObject(content);
@@ -975,23 +1217,33 @@ export function createTrackingAiClient(
 ${papersText}`;
 
       try {
-        const content = await callChatCompletion(fast, {
+        const content = await invokeChatCompletion(fast, {
+          op: "L2",
           system: L2_SYSTEM_PROMPT,
           user: userPrompt,
           temperature: 0.1,
-          maxTokens: 2000,
-          timeoutMs: 45000,
+          maxTokens: 2048,
+          timeoutMs: 90_000,
+          idleTimeoutMs: 35_000,
+          jsonMode: true,
+          disableThinking: true,
+          maxReasoningChars: 8_000,
           fetchImpl,
         });
         const parsed = extractJsonObject(content);
         if (!parsed || !Array.isArray(parsed.evaluations)) {
           console.warn("[paper-tracking] L2 JSON parse fallback");
-          return { evaluations: heuristic(), mode: "heuristic-fallback" };
+          return {
+            evaluations: heuristic(),
+            mode: "heuristic-fallback",
+            reason: "L2 返回 JSON 解析失败",
+          };
         }
         return { evaluations: parsed.evaluations, mode: "llm" };
       } catch (err) {
-        console.warn("[paper-tracking] L2 LLM fallback:", err?.message || err);
-        return { evaluations: heuristic(), mode: "heuristic-fallback" };
+        const reason = String(err?.message || err).slice(0, 160);
+        console.warn("[paper-tracking] L2 LLM fallback:", reason);
+        return { evaluations: heuristic(), mode: "heuristic-fallback", reason };
       }
     },
 
@@ -1096,23 +1348,33 @@ ${downText || "  * 暂无"}
 ${candText}`;
 
       try {
-        const content = await callChatCompletion(reasoning, {
+        const content = await invokeChatCompletion(reasoning, {
+          op: "L3",
           system: L3_SYSTEM_PROMPT,
           user: userPrompt,
           temperature: 0.25,
-          maxTokens: 3200,
-          timeoutMs: 90000,
+          maxTokens: 4096,
+          timeoutMs: 180_000,
+          idleTimeoutMs: 45_000,
+          jsonMode: true,
+          disableThinking: true,
+          maxReasoningChars: 12_000,
           fetchImpl,
         });
         const parsed = extractJsonObject(content);
         if (!parsed || !Array.isArray(parsed.selected_papers)) {
           console.warn("[paper-tracking] L3 JSON parse fallback");
-          return { ...heuristic(), mode: "heuristic-fallback" };
+          return {
+            ...heuristic(),
+            mode: "heuristic-fallback",
+            reason: "L3 返回 JSON 解析失败",
+          };
         }
         return { ...parsed, mode: "llm" };
       } catch (err) {
-        console.warn("[paper-tracking] L3 LLM fallback:", err?.message || err);
-        return { ...heuristic(), mode: "heuristic-fallback" };
+        const reason = String(err?.message || err).slice(0, 160);
+        console.warn("[paper-tracking] L3 LLM fallback:", reason);
+        return { ...heuristic(), mode: "heuristic-fallback", reason };
       }
     },
 
@@ -1122,6 +1384,7 @@ ${candText}`;
       previousEntries = [],
       newPapers = [],
       batchDate,
+      onProgress = null,
     }) {
       const heuristic = () => {
         const grouped = new Map();
@@ -1247,12 +1510,19 @@ ${existingSection}
 ### 【本期新增入选论文完整信息（共 ${newPapers.length} 篇，引用请严格使用其 paper_id）】
 ${papersSection}`;
 
-      const content = await callChatCompletionStream(reasoning, {
+      const disableThinking = thinkingMode !== "on";
+      const content = await invokeChatCompletion(reasoning, {
+        op: "L4",
         system: systemPrompt,
         user: userPrompt,
         temperature: 0.45,
-        maxTokens: 65536,
-        timeoutMs: 600000,
+        maxTokens: disableThinking ? 8192 : 16384,
+        timeoutMs: 300_000,
+        idleTimeoutMs: 60_000,
+        jsonMode: false,
+        disableThinking,
+        maxReasoningChars: 24_000,
+        onProgress,
         fetchImpl,
       });
       const parsed = parseMarkedArticleOutput(content);

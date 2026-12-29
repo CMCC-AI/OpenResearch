@@ -14,6 +14,8 @@ import {
   createTrackingAiClient,
   expandEnglishKeywords,
   parseMarkedArticleOutput,
+  resetTrackingEndpointCapabilityCache,
+  resolveTrackingModelConfig,
 } from "../src/paper-tracking-ai.mjs";
 import {
   loadTopicArticleBundle,
@@ -25,9 +27,13 @@ import {
   computeWeightedCentroid,
   decayedWeight,
   runL1Recall,
+  runTrackingFunnelForSubscription,
   sanitizeL3Selection,
 } from "../src/paper-tracking-funnel.mjs";
 import { paperTrackingRoutes } from "../src/paper-tracking-routes.mjs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Readable } from "node:stream";
 
 test("normalizeArxivBaseId handles modern, legacy, versioned, and URL forms", () => {
@@ -633,7 +639,7 @@ test("loadTopicArticleBundle returns historyVersions and serves immutable histor
               executive_overview: "新版导读",
               key_threads: [],
               open_questions: [],
-              citation_index: { "2612.40964": 1 },
+              citation_index: { 2612.40964: 1 },
               total_papers_integrated: 2,
               total_updates: 2,
               last_batch_date: "2026-12-28",
@@ -679,7 +685,7 @@ test("loadTopicArticleBundle returns historyVersions and serves immutable histor
               executive_overview: "旧版导读",
               key_threads: [],
               open_questions: [],
-              citation_index: { "2612.40964": 1 },
+              citation_index: { 2612.40964: 1 },
               total_papers_integrated: 1,
               total_updates: 1,
               entry_snapshot: {
@@ -688,7 +694,9 @@ test("loadTopicArticleBundle returns historyVersions and serves immutable histor
                 batchDate: "2026-12-27",
                 headline: "首期进展",
                 deltaSummary: "首期总结",
-                sections: [{ heading: "小节一", body: "旧版正文", citedIds: [] }],
+                sections: [
+                  { heading: "小节一", body: "旧版正文", citedIds: [] },
+                ],
                 paperIds: ["2612.40964"],
                 articleVersion: 1,
                 synthesisMode: "llm",
@@ -898,4 +906,509 @@ test("POST /subscriptions auto-starts background job, GET /article exposes activ
   );
   assert.equal(resArticleDone.status, 200);
   assert.equal(resArticleDone.body.activeJob, null);
+});
+
+function createSseResponse(events) {
+  const payload = events
+    .map((e) =>
+      e === "[DONE]" ? "data: [DONE]\n\n" : `data: ${JSON.stringify(e)}\n\n`,
+    )
+    .join("");
+  const encoder = new TextEncoder();
+  return new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode(payload));
+        controller.close();
+      },
+    }),
+    {
+      status: 200,
+      headers: { "content-type": "text/event-stream; charset=utf-8" },
+    },
+  );
+}
+
+test("resolveTrackingModelConfig extracts model capability metadata and thinkingMode", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orx-tracking-models-"));
+  const modelsPath = join(dir, "models.json");
+  try {
+    await writeFile(
+      modelsPath,
+      JSON.stringify({
+        models: [
+          {
+            id: "deepseek-flash",
+            providerId: "CmccRouter",
+            model: "deepseek/deepseek-flash",
+            baseUrl: "http://router.local/v1",
+            apiKey: "k-ds",
+            maxOutputTokens: 16384,
+            outputParameter: "max_tokens",
+            opencode: { reasoning: true },
+          },
+          {
+            id: "kimi-k3",
+            providerId: "moonshotai-cn",
+            model: "kimi-k3",
+            baseUrl: "https://api.moonshot.cn/v1",
+            apiKey: "k-kimi",
+            maxOutputTokens: 4096,
+            outputParameter: "max_completion_tokens",
+            opencode: { reasoning: true, temperature: false },
+          },
+        ],
+        trackingReasoningModel: "moonshotai-cn/kimi-k3",
+      }),
+      "utf8",
+    );
+
+    const cfgOff = await resolveTrackingModelConfig({
+      modelsFile: modelsPath,
+      env: {},
+    });
+    assert.equal(cfgOff.thinkingMode, "off");
+    assert.equal(cfgOff.fast.isReasoning, true);
+    assert.equal(cfgOff.fast.supportsTemperature, true);
+    assert.equal(cfgOff.fast.outputParameter, "max_tokens");
+    assert.equal(cfgOff.fast.maxOutputTokens, 16384);
+    assert.equal(cfgOff.reasoning.model, "kimi-k3");
+    assert.equal(cfgOff.reasoning.supportsTemperature, false);
+    assert.equal(cfgOff.reasoning.outputParameter, "max_completion_tokens");
+    assert.equal(cfgOff.reasoning.maxOutputTokens, 4096);
+
+    const cfgOn = await resolveTrackingModelConfig({
+      modelsFile: modelsPath,
+      env: { TRACKING_THINKING_MODE: "ON" },
+    });
+    assert.equal(cfgOn.thinkingMode, "on");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("createTrackingAiClient enforces capability payload, caches 400 fallback, and handles streaming & reasoning guards", async () => {
+  resetTrackingEndpointCapabilityCache();
+  try {
+    const calls = [];
+    const strictEndpoint = {
+      baseUrl: "http://strict.local/v1",
+      apiKey: "k",
+      model: "deepseek/deepseek-flash",
+      isReasoning: true,
+      supportsTemperature: false,
+      outputParameter: "max_completion_tokens",
+      maxOutputTokens: 1024,
+    };
+    const ai = createTrackingAiClient(
+      { fast: strictEndpoint, reasoning: strictEndpoint, thinkingMode: "off" },
+      {
+        fetchImpl: async (_url, init) => {
+          const body = JSON.parse(init.body);
+          calls.push(body);
+          if ("chat_template_kwargs" in body) {
+            return new Response(
+              JSON.stringify({
+                error: { message: "Unknown field chat_template_kwargs" },
+              }),
+              {
+                status: 400,
+                headers: { "content-type": "application/json" },
+              },
+            );
+          }
+          return createSseResponse([
+            {
+              choices: [
+                {
+                  delta: {
+                    content:
+                      '{"evaluations":[{"paper_id":"2612.1","relevance":9,"novelty":8,"practicality":8,"hard_exclude":false,"brief_reason":"匹配"}]}',
+                  },
+                  finish_reason: "stop",
+                },
+              ],
+            },
+            "[DONE]",
+          ]);
+        },
+      },
+    );
+
+    const r1 = await ai.scoreL2Batch(
+      { trackerName: "LLM", intentDescription: "推理优化" },
+      [{ arxivBaseId: "2612.1", title: "FastKV", abstract: "KV cache" }],
+    );
+    assert.equal(r1.mode, "llm");
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].stream, true);
+    assert.equal(calls[0].max_completion_tokens, 1024);
+    assert.equal("max_tokens" in calls[0], false);
+    assert.equal("temperature" in calls[0], false);
+    assert.deepEqual(calls[0].chat_template_kwargs, { thinking: false });
+    assert.equal("chat_template_kwargs" in calls[1], false);
+
+    // Cached capability: next call skips chat_template_kwargs immediately
+    const r2 = await ai.scoreL2Batch(
+      { trackerName: "LLM", intentDescription: "推理优化" },
+      [{ arxivBaseId: "2612.1", title: "FastKV", abstract: "KV cache" }],
+    );
+    assert.equal(r2.mode, "llm");
+    assert.equal(calls.length, 3);
+    assert.equal("chat_template_kwargs" in calls[2], false);
+
+    // finish_reason=length with empty content returns fallback with diagnostic reason
+    const aiExhausted = createTrackingAiClient(
+      {
+        fast: {
+          baseUrl: "http://exhaust.local/v1",
+          apiKey: "k",
+          model: "deepseek/deepseek-flash",
+          isReasoning: true,
+        },
+      },
+      {
+        fetchImpl: async () =>
+          createSseResponse([
+            {
+              choices: [
+                {
+                  delta: { reasoning_content: "thinking deeply..." },
+                  finish_reason: "length",
+                },
+              ],
+            },
+            "[DONE]",
+          ]),
+      },
+    );
+    const exhaustedOut = await aiExhausted.scoreL2Batch(
+      { trackerName: "LLM", intentDescription: "推理优化" },
+      [{ arxivBaseId: "2612.2", title: "KV", abstract: "KV cache" }],
+    );
+    assert.equal(exhaustedOut.mode, "heuristic-fallback");
+    assert.ok(exhaustedOut.reason.includes("耗尽输出额度"));
+
+    // L4 streaming triggers onProgress and parses marked output
+    const progressEvents = [];
+    const aiL4 = createTrackingAiClient(
+      {
+        reasoning: {
+          baseUrl: "http://l4.local/v1",
+          apiKey: "k",
+          model: "deepseek/deepseek-flash",
+          isReasoning: true,
+        },
+        thinkingMode: "off",
+      },
+      {
+        fetchImpl: async (_url, init) => {
+          const body = JSON.parse(init.body);
+          assert.equal(body.max_tokens, 8192);
+          assert.deepEqual(body.chat_template_kwargs, { thinking: false });
+          return createSseResponse([
+            {
+              choices: [
+                {
+                  delta: {
+                    content:
+                      '===META_JSON===\n{"article_title":"推理系统演进","article_subtitle":"从显存到调度","chronicle_headline":"本期进展","chronicle_delta_summary":"总结 [[2612.3]]","key_threads":[],"open_questions":[]}\n===OVERVIEW_MD===\n全景导读 [[2612.3]]。\n===CHRONICLE_MD===\n### 破局\n\n详细内容 [[2612.3]]。',
+                  },
+                  finish_reason: "stop",
+                },
+              ],
+            },
+            "[DONE]",
+          ]);
+        },
+      },
+    );
+    const article = await aiL4.synthesizeTopicArticle({
+      subscription: { name: "推理", intent_description: "加速" },
+      newPapers: [
+        {
+          arxivBaseId: "2612.3",
+          title: "FastServe",
+          abstract: "Serving",
+          hasCode: true,
+        },
+      ],
+      batchDate: "2026-12-29",
+      onProgress: (p) => progressEvents.push(p),
+    });
+    assert.equal(article.article_title, "推理系统演进");
+    assert.ok(progressEvents.length >= 1);
+    assert.ok(progressEvents[0].contentLen > 0);
+  } finally {
+    resetTrackingEndpointCapabilityCache();
+  }
+});
+
+test("runTrackingFunnelForSubscription tracks partial L2 fallback and handles same-day retry idempotency", async () => {
+  const makePapers = (count) =>
+    Array.from({ length: count }, (_, i) => ({
+      arxiv_base_id: `2612.${String(10000 + i)}`,
+      latest_version: "v1",
+      title: `LLM Inference Serving Paper ${i}`,
+      abstract: "Prefill-decode disaggregation and KV cache scheduling.",
+      authors: ["Alice"],
+      authors_text: "Alice",
+      affiliations: ["Lab"],
+      categories: ["cs.DC"],
+      published_date: "2026-12-29",
+      pdf_url: `https://arxiv.org/pdf/2612.${10000 + i}.pdf`,
+      code_urls: [],
+      has_code: true,
+      paper_type: "system",
+      embedding: null,
+      source: "arxiv",
+      external_url: null,
+      community_upvotes: 0,
+    }));
+
+  const runScenario = async ({ hasEntry }) => {
+    const clientQueries = [];
+    const sub = {
+      id: "sub-1",
+      user_id: "user-1",
+      name: "大模型推理系统加速",
+      intent_description: "Prefill-Decode KV Cache 推理加速",
+      structured_profile: {
+        core_topics: ["KV Cache", "PD分离"],
+        method_preferences: [],
+        strict_boundaries: [],
+      },
+      negative_filters: [],
+      tracked_entities: { authors: [], orgs: [], repos: [] },
+      seed_paper_ids: [],
+      arxiv_categories: ["cs.DC"],
+      daily_quota: 4,
+      quality_threshold: 6.0,
+      strict_mode: true,
+    };
+    const fakeClient = {
+      async query(sql, params = []) {
+        clientQueries.push({ sql, params });
+        return { rows: [] };
+      },
+      release() {},
+    };
+    const mockPool = {
+      async query(sql) {
+        if (sql.includes("FROM track_subscriptions")) return { rows: [sub] };
+        if (sql.includes("FROM arxiv_papers")) return { rows: makePapers(12) };
+        if (sql.includes("FROM track_article_entries")) {
+          return { rows: [{ has_entry: hasEntry }] };
+        }
+        if (sql.includes("FROM track_daily_deliveries")) {
+          return {
+            rows: [
+              {
+                arxiv_base_id: "2612.10000",
+                batch_date: "2026-12-29",
+                delivery_item_status: "unread",
+              },
+            ],
+          };
+        }
+        return { rows: [] };
+      },
+      async connect() {
+        return fakeClient;
+      },
+    };
+    let batchIdx = 0;
+    const aiClient = {
+      hasEmbedding: false,
+      async scoreL2Batch(_ctx, batch) {
+        const idx = batchIdx++;
+        if (idx === 0) {
+          return {
+            evaluations: batch.map((p) => ({
+              paper_id: p.arxivBaseId,
+              relevance: 9,
+              novelty: 7,
+              practicality: 8,
+              hard_exclude: false,
+              brief_reason: "fallback",
+            })),
+            mode: "heuristic-fallback",
+            reason: "L2 超时降级",
+          };
+        }
+        return {
+          evaluations: batch.map((p) => ({
+            paper_id: p.arxivBaseId,
+            relevance: 9,
+            novelty: 8,
+            practicality: 9,
+            hard_exclude: false,
+            brief_reason: "llm",
+          })),
+          mode: "llm",
+        };
+      },
+      async curateL3Brief({ candidates }) {
+        return {
+          daily_brief_headline: "精选",
+          selected_papers: candidates.slice(0, 2).map((c, i) => ({
+            paper_id: c.arxivBaseId,
+            rank: i + 1,
+            match_type: "core_match",
+            l3_quality_score: 8.5,
+            personalized_rationale: "高度契合",
+            tldr: "摘要",
+            tags: ["推理"],
+            deep_read_hooks: ["Q1", "Q2"],
+          })),
+          discarded_notes: [],
+          mode: "llm",
+        };
+      },
+      async synthesizeTopicArticle() {
+        return {
+          article_title: "标题",
+          article_subtitle: "副标题",
+          executive_overview: "导读",
+          key_threads: [],
+          open_questions: [],
+          chronicle_headline: "更新",
+          chronicle_delta_summary: "总结",
+          chronicle_sections: [],
+          mode: "llm",
+        };
+      },
+    };
+    await runTrackingFunnelForSubscription({
+      pool: mockPool,
+      aiClient,
+      subscriptionId: "sub-1",
+      batchDate: "2026-12-29",
+    });
+    return clientQueries;
+  };
+
+  const retryQueries = await runScenario({ hasEntry: false });
+  assert.ok(
+    retryQueries.some((q) =>
+      q.sql.includes("DELETE FROM track_daily_deliveries"),
+    ),
+  );
+  const runInsert = retryQueries.find((q) =>
+    q.sql.includes("INSERT INTO track_daily_runs"),
+  );
+  const meta = JSON.parse(runInsert.params[11]);
+  assert.equal(meta.l2Mode, "partial-fallback");
+  assert.equal(meta.l2Stats.totalBatches, 2);
+  assert.equal(meta.l2Stats.llmBatches, 1);
+  assert.equal(meta.l2Stats.fallbackBatches, 1);
+  assert.deepEqual(meta.l2Stats.degradedReasons, ["L2 超时降级"]);
+
+  const publishedQueries = await runScenario({ hasEntry: true });
+  assert.ok(
+    !publishedQueries.some((q) =>
+      q.sql.includes("DELETE FROM track_daily_deliveries"),
+    ),
+  );
+});
+
+test("loadTopicArticleBundle counts only unintegrated deliveries in pendingDeliveryCount", async () => {
+  const mockPool = {
+    async query(sql) {
+      if (sql.includes("FROM track_topic_articles")) {
+        return {
+          rows: [
+            {
+              subscription_id: "sub-1",
+              version: 1,
+              title: "T",
+              subtitle: "S",
+              executive_overview: "O",
+              key_threads: [],
+              open_questions: [],
+              citation_index: { 2612.10001: 1 },
+              total_papers_integrated: 1,
+              total_updates: 1,
+              last_batch_date: "2026-12-29",
+              created_at: "2026-12-29T00:00:00Z",
+              updated_at: "2026-12-29T00:00:00Z",
+            },
+          ],
+        };
+      }
+      if (sql.includes("FROM track_daily_deliveries")) {
+        return {
+          rows: [
+            {
+              id: "d1",
+              subscription_id: "sub-1",
+              batch_date: "2026-12-29",
+              arxiv_base_id: "2612.10001",
+              rank_position: 1,
+              match_type: "core_match",
+              l2_scores: {},
+              l3_quality_score: 8,
+              personalized_rationale: "R",
+              tldr: "TLDR",
+              tags: [],
+              deep_read_hooks: [],
+              delivery_item_status: "unread",
+              latest_version: "v1",
+              title: "P1",
+              abstract: "A1",
+              authors: [],
+              affiliations: [],
+              categories: [],
+              published_date: "2026-12-29",
+              pdf_url: "https://arxiv.org/pdf/2612.10001.pdf",
+              code_urls: [],
+              has_code: false,
+              paper_type: "system",
+              source: "arxiv",
+              external_url: null,
+              community_upvotes: 0,
+              created_at: "2026-12-29T00:00:00Z",
+            },
+            {
+              id: "d2",
+              subscription_id: "sub-1",
+              batch_date: "2026-12-29",
+              arxiv_base_id: "2612.10002",
+              rank_position: 2,
+              match_type: "core_match",
+              l2_scores: {},
+              l3_quality_score: 8,
+              personalized_rationale: "R",
+              tldr: "TLDR",
+              tags: [],
+              deep_read_hooks: [],
+              delivery_item_status: "unread",
+              latest_version: "v1",
+              title: "P2",
+              abstract: "A2",
+              authors: [],
+              affiliations: [],
+              categories: [],
+              published_date: "2026-12-29",
+              pdf_url: "https://arxiv.org/pdf/2612.10002.pdf",
+              code_urls: [],
+              has_code: false,
+              paper_type: "system",
+              source: "arxiv",
+              external_url: null,
+              community_upvotes: 0,
+              created_at: "2026-12-29T00:00:00Z",
+            },
+          ],
+        };
+      }
+      return { rows: [] };
+    },
+  };
+  const bundle = await loadTopicArticleBundle({
+    pool: mockPool,
+    subscriptionId: "sub-1",
+    userId: "user-1",
+  });
+  assert.equal(bundle.pendingDeliveryCount, 1);
 });

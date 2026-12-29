@@ -970,15 +970,46 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                           </p>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        disabled={runningSub}
-                        onClick={() => void handleRunUpdate(activeSub.id, true)}
-                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-3.5 py-1.5 text-xs font-medium text-white hover:bg-primary-hover disabled:opacity-50"
-                      >
-                        <RefreshCw size={12} />
-                        <span>重新尝试</span>
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {(bundle?.pendingDeliveryCount ?? 0) > 0 ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={runningSub}
+                              onClick={() =>
+                                void handleSynthesizeOnly(activeSub.id)
+                              }
+                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-3.5 py-1.5 text-xs font-medium text-white hover:bg-primary-hover disabled:opacity-50"
+                            >
+                              <Sparkles size={12} />
+                              <span>重新撰写文章</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={runningSub}
+                              onClick={() =>
+                                void handleRunUpdate(activeSub.id, false)
+                              }
+                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-text hover:bg-surface disabled:opacity-50"
+                            >
+                              <RefreshCw size={12} />
+                              <span>重新筛选并撰写</span>
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={runningSub}
+                            onClick={() =>
+                              void handleRunUpdate(activeSub.id, true)
+                            }
+                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-3.5 py-1.5 text-xs font-medium text-white hover:bg-primary-hover disabled:opacity-50"
+                          >
+                            <RefreshCw size={12} />
+                            <span>重新尝试</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </section>
                 )}
@@ -1077,14 +1108,43 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                           最近一次后台更新失败：{activeJob.error || "请稍后重试"}
                         </span>
                       </div>
-                      <button
-                        type="button"
-                        disabled={runningSub}
-                        onClick={() => void handleRunUpdate(activeSub.id, true)}
-                        className="cursor-pointer rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium text-primary hover:bg-surface"
-                      >
-                        重试
-                      </button>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(bundle?.pendingDeliveryCount ?? 0) > 0 ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={runningSub}
+                              onClick={() =>
+                                void handleSynthesizeOnly(activeSub.id)
+                              }
+                              className="cursor-pointer rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium text-primary hover:bg-surface disabled:opacity-50"
+                            >
+                              重试撰写
+                            </button>
+                            <button
+                              type="button"
+                              disabled={runningSub}
+                              onClick={() =>
+                                void handleRunUpdate(activeSub.id, false)
+                              }
+                              className="cursor-pointer rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium text-text hover:bg-surface disabled:opacity-50"
+                            >
+                              重新筛选
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={runningSub}
+                            onClick={() =>
+                              void handleRunUpdate(activeSub.id, true)
+                            }
+                            className="cursor-pointer rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium text-primary hover:bg-surface disabled:opacity-50"
+                          >
+                            重试
+                          </button>
+                        )}
+                      </div>
                     </div>
                   )}
                   {isHistorical && (

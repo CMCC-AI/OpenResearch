@@ -145,6 +145,7 @@ export async function updateTopicArticleFromBatch({
   subscription,
   batchDate,
   newPapers,
+  onProgress = null,
 }) {
   const normalizedDate = formatDateKey(batchDate);
   if (!Array.isArray(newPapers) || newPapers.length === 0) {
@@ -201,6 +202,7 @@ export async function updateTopicArticleFromBatch({
       tags: Array.isArray(p.tags) ? p.tags : [],
     })),
     batchDate: normalizedDate,
+    onProgress,
   });
 
   const clean = sanitizeArticleCitations(rawSynthesis, allowedIds);
@@ -710,6 +712,13 @@ export async function loadTopicArticleBundle({
         }
       : null,
     citationsById,
-    pendingDeliveryCount: deliveriesRes.rows.length,
+    pendingDeliveryCount: (() => {
+      const integratedIds = new Set(
+        Object.keys(articleRow?.citation_index || {}),
+      );
+      return deliveriesRes.rows.filter(
+        (r) => !integratedIds.has(r.arxiv_base_id),
+      ).length;
+    })(),
   };
 }

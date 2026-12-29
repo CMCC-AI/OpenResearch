@@ -294,9 +294,13 @@ export function paperTrackingRoutes({
 
         const aiClient = await getAiClient();
         if (mode === "synthesize") {
+          const maxPapers = Math.max(
+            1,
+            Math.min(20, Number(sub.daily_quota) || 8),
+          );
           updateJob({
             stage: "writing",
-            stageMessage: "正在深度思考并撰写专题文章…",
+            stageMessage: "正在撰写专题文章…",
           });
           const papers = (
             await pool.query(
@@ -306,8 +310,9 @@ export function paperTrackingRoutes({
                FROM track_daily_deliveries d
                JOIN arxiv_papers p ON p.arxiv_base_id = d.arxiv_base_id
                WHERE d.subscription_id = $1 AND d.batch_date = $2::date
-               ORDER BY d.rank_position ASC`,
-              [sub.id, batchDate],
+               ORDER BY d.l3_quality_score DESC, d.rank_position ASC, d.created_at DESC
+               LIMIT $3`,
+              [sub.id, batchDate, maxPapers],
             )
           ).rows;
           const result = await updateTopicArticleFromBatch({
@@ -316,6 +321,16 @@ export function paperTrackingRoutes({
             subscription: sub,
             batchDate,
             newPapers: papers,
+            onProgress: ({ contentLen }) => {
+              updateJob({
+                stage: "writing",
+                stageMessage:
+                  contentLen > 0
+                    ? `正在撰写专题文章（已生成约 ${contentLen} 字）…`
+                    : "正在构思文章脉络…",
+                selectedCount: papers.length,
+              });
+            },
           });
           await pool
             .query(
@@ -447,7 +462,7 @@ export function paperTrackingRoutes({
     if (!run) return null;
     if (run.runStatus === "running" && run.createdAt) {
       const ageMs = Date.now() - new Date(run.createdAt).getTime();
-      if (ageMs < 15 * 60 * 1000) {
+      if (ageMs < 10 * 60 * 1000) {
         return {
           subscriptionId,
           batchDate: run.batchDate,

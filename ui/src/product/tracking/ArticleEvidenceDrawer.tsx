@@ -665,6 +665,53 @@ export function ArticleEvidenceDrawer({
                   <div className="flex flex-wrap gap-3 pt-1 text-muted">
                     <span>耗时 {(latestRun.durationMs / 1000).toFixed(1)}s</span>
                   </div>
+                  {(latestRun.funnelMeta.l2Stats ||
+                    latestRun.funnelMeta.l2Mode ||
+                    latestRun.funnelMeta.l3Mode) && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {latestRun.funnelMeta.l2Stats ? (
+                        <span
+                          className={`rounded-md border px-2 py-0.5 tabular-nums ${
+                            latestRun.funnelMeta.l2Stats.fallbackBatches > 0
+                              ? "border-accent-amber bg-accent-amber-subtle text-accent-amber"
+                              : "border-border-variant bg-background text-subtext"
+                          }`}
+                        >
+                          L2: LLM {latestRun.funnelMeta.l2Stats.llmBatches}/
+                          {latestRun.funnelMeta.l2Stats.totalBatches}
+                          {latestRun.funnelMeta.l2Stats.fallbackBatches > 0
+                            ? `（降级 ${latestRun.funnelMeta.l2Stats.fallbackBatches} 批）`
+                            : ""}
+                        </span>
+                      ) : latestRun.funnelMeta.l2Mode ? (
+                        <span
+                          className={`rounded-md border px-2 py-0.5 ${
+                            latestRun.funnelMeta.l2Mode.includes("fallback")
+                              ? "border-accent-amber bg-accent-amber-subtle text-accent-amber"
+                              : "border-border-variant bg-background text-subtext"
+                          }`}
+                        >
+                          L2: {latestRun.funnelMeta.l2Mode}
+                        </span>
+                      ) : null}
+                      {latestRun.funnelMeta.l3Mode && (
+                        <span
+                          className={`rounded-md border px-2 py-0.5 ${
+                            latestRun.funnelMeta.l3Mode.includes("fallback")
+                              ? "border-accent-amber bg-accent-amber-subtle text-accent-amber"
+                              : "border-border-variant bg-background text-subtext"
+                          }`}
+                        >
+                          L3:{" "}
+                          {latestRun.funnelMeta.l3Mode.includes("fallback")
+                            ? "启发式降级"
+                            : latestRun.funnelMeta.l3Mode === "llm"
+                              ? "LLM 严选"
+                              : latestRun.funnelMeta.l3Mode}
+                        </span>
+                      )}
+                    </div>
+                  )}
                   {latestRun.funnelMeta.sourceBreakdown && (
                     <div className="flex flex-wrap gap-1.5 pt-1">
                       {Object.entries(latestRun.funnelMeta.sourceBreakdown).map(

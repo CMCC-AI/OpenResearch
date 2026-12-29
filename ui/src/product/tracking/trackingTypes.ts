@@ -158,7 +158,16 @@ export interface TrackingDailyRun {
   nearMissPapers: TrackingNearMissPaper[];
   funnelMeta: {
     l2Mode?: string;
+    l2Stats?: {
+      totalBatches: number;
+      llmBatches: number;
+      fallbackBatches: number;
+      heuristicBatches: number;
+      degradedReasons?: string[];
+    };
     l3Mode?: string;
+    l3FallbackReason?: string | null;
+    failedStage?: string | null;
     embeddingEnabled?: boolean;
     highNoveltyBar?: boolean;
     strictMode?: boolean;

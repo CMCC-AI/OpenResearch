@@ -7,8 +7,8 @@ const MIN_DECAY_WEIGHT = 0.1;
 const RRF_K = 60;
 const CROSS_CATEGORY_RESCUE_SIM = 0.85;
 const L1_TOP_LIMIT = 150;
-const L2_BATCH_SIZE = 12;
-const L2_CONCURRENCY = 3;
+const L2_BATCH_SIZE = 10;
+const L2_CONCURRENCY = 4;
 const L2_TOP_LIMIT = 25;
 const L2_MIN_RELEVANCE = 6;
 const L2_MIN_SCORE = 5.8;
@@ -517,11 +517,34 @@ export async function runTrackingFunnelForSubscription({
     sourceBreakdown[key] = (sourceBreakdown[key] || 0) + 1;
   }
 
+  const publishedEntryRes = await pool.query(
+    `SELECT EXISTS (
+       SELECT 1 FROM track_article_entries
+       WHERE subscription_id = $1 AND batch_date = $2::date
+     ) AS has_entry`,
+    [subscriptionId, batchDate],
+  );
+  const hasPublishedEntryForDate = Boolean(
+    publishedEntryRes.rows[0]?.has_entry,
+  );
+
   const deliveredRes = await pool.query(
-    `SELECT arxiv_base_id FROM track_daily_deliveries WHERE subscription_id = $1`,
+    `SELECT arxiv_base_id, batch_date::text AS batch_date, delivery_item_status
+     FROM track_daily_deliveries
+     WHERE subscription_id = $1`,
     [subscriptionId],
   );
-  const deliveredIds = new Set(deliveredRes.rows.map((r) => r.arxiv_base_id));
+  const deliveredIds = new Set(
+    deliveredRes.rows
+      .filter((r) => {
+        if (hasPublishedEntryForDate) return true;
+        return (
+          r.batch_date !== batchDate ||
+          (r.delivery_item_status && r.delivery_item_status !== "unread")
+        );
+      })
+      .map((r) => r.arxiv_base_id),
+  );
 
   let intentEmbedding = null;
   if (aiClient?.hasEmbedding) {
@@ -610,16 +633,50 @@ export async function runTrackingFunnelForSubscription({
     );
   }
 
-  let l2Mode = "none";
+  const l2Stats = {
+    totalBatches: batches.length,
+    llmBatches: 0,
+    fallbackBatches: 0,
+    heuristicBatches: 0,
+    degradedReasons: [],
+  };
+  const recordDegradedReason = (reason) => {
+    const clean = String(reason || "").trim();
+    if (!clean) return;
+    if (
+      !l2Stats.degradedReasons.includes(clean) &&
+      l2Stats.degradedReasons.length < 3
+    ) {
+      l2Stats.degradedReasons.push(clean);
+    }
+  };
   const batchOutputs = await mapWithConcurrency(
     batches,
     L2_CONCURRENCY,
     async (batch) => {
       const out = await aiClient.scoreL2Batch(l2RuleContext, batch);
-      l2Mode = out.mode || l2Mode;
+      const mode = out.mode || "heuristic";
+      if (mode === "llm") {
+        l2Stats.llmBatches += 1;
+      } else if (mode === "heuristic-fallback") {
+        l2Stats.fallbackBatches += 1;
+        recordDegradedReason(out.reason);
+      } else {
+        l2Stats.heuristicBatches += 1;
+      }
       return { batch, evaluations: out.evaluations || [] };
     },
   );
+  const l2Mode =
+    l2Stats.totalBatches === 0
+      ? "none"
+      : l2Stats.llmBatches === l2Stats.totalBatches
+        ? "llm"
+        : l2Stats.llmBatches > 0
+          ? "partial-fallback"
+          : l2Stats.fallbackBatches > 0
+            ? "heuristic-fallback"
+            : "heuristic";
 
   const isStrict = refreshed.strict_mode !== false;
   const minRelevance = isStrict ? L2_MIN_RELEVANCE : 4;
@@ -688,6 +745,7 @@ export async function runTrackingFunnelForSubscription({
 
   // L3 Final Curation
   let l3Mode = "none";
+  let l3FallbackReason = null;
   let sanitized = {
     headline: `今日扫描 ${papers.length} 篇 arXiv 论文，未发现满足「${refreshed.name}」严选门槛的论文。`,
     selectedPapers: [],
@@ -710,6 +768,7 @@ export async function runTrackingFunnelForSubscription({
       candidates: l2Passed,
     });
     l3Mode = rawL3.mode || l3Mode;
+    l3FallbackReason = rawL3.reason || null;
     sanitized = sanitizeL3Selection({
       rawOutput: rawL3,
       candidates: l2Passed,
@@ -729,6 +788,15 @@ export async function runTrackingFunnelForSubscription({
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    if (!hasPublishedEntryForDate) {
+      await client.query(
+        `DELETE FROM track_daily_deliveries
+         WHERE subscription_id = $1
+           AND batch_date = $2::date
+           AND delivery_item_status = 'unread'`,
+        [subscriptionId, batchDate],
+      );
+    }
     for (const item of sanitized.selectedPapers) {
       const l2 = l2ById.get(item.paperId);
       await client.query(
@@ -799,7 +867,9 @@ export async function runTrackingFunnelForSubscription({
         JSON.stringify(nearMissPapers),
         JSON.stringify({
           l2Mode,
+          l2Stats,
           l3Mode,
+          ...(l3FallbackReason ? { l3FallbackReason } : {}),
           embeddingEnabled: Boolean(aiClient?.hasEmbedding),
           highNoveltyBar,
           strictMode: isStrict,
@@ -820,11 +890,12 @@ export async function runTrackingFunnelForSubscription({
 
   let articleResult = null;
   if (sanitized.selectedPapers.length > 0) {
+    const selectedCount = sanitized.selectedPapers.length;
     onProgress?.({
       stage: "writing",
-      stageMessage: `已严选 ${sanitized.selectedPapers.length} 篇高相关论文，正在深度思考并撰写专题文章…`,
+      stageMessage: `已严选 ${selectedCount} 篇高相关论文，正在撰写专题文章…`,
       scannedCount: papers.length,
-      selectedCount: sanitized.selectedPapers.length,
+      selectedCount,
     });
     const newPapersForArticle = sanitized.selectedPapers
       .map((item) => {
@@ -845,6 +916,17 @@ export async function runTrackingFunnelForSubscription({
         subscription: refreshed,
         batchDate,
         newPapers: newPapersForArticle,
+        onProgress: ({ contentLen }) => {
+          onProgress?.({
+            stage: "writing",
+            stageMessage:
+              contentLen > 0
+                ? `已严选 ${selectedCount} 篇高相关论文，正在撰写专题文章（已生成约 ${contentLen} 字）…`
+                : `已严选 ${selectedCount} 篇高相关论文，正在构思文章脉络…`,
+            scannedCount: papers.length,
+            selectedCount,
+          });
+        },
       });
       await pool
         .query(
@@ -866,9 +948,14 @@ export async function runTrackingFunnelForSubscription({
            SET run_status = 'failed',
                error_message = $3,
                duration_ms = $4,
-               funnel_meta = funnel_meta || '{"stage":"failed"}'::jsonb
+               funnel_meta = funnel_meta || '{"stage":"failed","failedStage":"writing"}'::jsonb
            WHERE subscription_id = $1 AND batch_date = $2::date`,
-          [subscriptionId, batchDate, errMsg.slice(0, 500), Date.now() - startMs],
+          [
+            subscriptionId,
+            batchDate,
+            errMsg.slice(0, 500),
+            Date.now() - startMs,
+          ],
         )
         .catch(() => {});
       throw err;
