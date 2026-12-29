@@ -1,5 +1,5 @@
 import { createMetabolomicsExample } from "./exampleMetabolomics";
-import { DELIVERY_GATE_ID, layeredPositions, workflowExpertIds, type FlowPoint, type WorkflowAgent, type WorkflowDraftInput, type WorkflowTask } from "./model";
+import { DELIVERY_GATE_ID, layeredPositions, SCOPE_GATE_ID, workflowExpertIds, type FlowPoint, type WorkflowAgent, type WorkflowDraftInput, type WorkflowTask } from "./model";
 
 /** 工作流库页固定展示的示例：点开即进编辑器预填内容，用户动手编辑后由自动保存落成自己库里的一份。
  * build 拿当前实例的专家清单解析示例角色；代谢组示例的六位专家由后端首启装好，名字对不上就保留占位符。 */
@@ -97,9 +97,9 @@ function createDataAnalysisExample(_agents: WorkflowAgent[]): WorkflowDraftInput
     positions,
     viewport: null,
     frames: [],
-    // 研究结束默认不带入线（G1/G4 只作首尾标记）；示例补一条终点→G4 的手动连线，
-    // 与用户自建工作流的保存惯例一致，避免「没有节点连到研究结束」的观感。
-    systemLinks: [{ source: "package", target: DELIVERY_GATE_ID }],
+    // G1/G4 默认不带首尾连线；示例显式补上 研究开始→起点任务 与 终点任务→研究结束，
+    // 避免首尾节点孤悬在画布上。
+    systemLinks: [{ source: SCOPE_GATE_ID, target: "asset-audit" }, { source: "package", target: DELIVERY_GATE_ID }],
   };
 }
 

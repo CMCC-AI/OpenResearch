@@ -28,7 +28,7 @@ function ProductImageNavLink({ to, label, image, pathname }: { to: "/projects" |
 }
 
 function WorkflowNavigationLink({ projectId, active }: { projectId?: string; active: boolean }) {
-  const label = "我的工作流";
+  const label = "科研工作流";
   const content = <><Workflow size={18} className="shrink-0" /><span className="research-nav-label">{label}</span></>;
   const props = { title: label, "aria-label": label, "aria-current": active ? "page" as const : undefined, className: "product-nav-item flex h-9 items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-text no-underline" };
   return projectId

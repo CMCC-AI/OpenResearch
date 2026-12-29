@@ -76,15 +76,15 @@ test("product navigation uses the consolidated new conversation entry", () => {
 
 test("workflow navigation opens the selected project and marks only the workflow active", () => {
   const html = researchSidebar({ id: "researcher" }, true, "project-id", "/mobilesci/projects/project-id/workflows");
-  assert.match(html, /href="\/projects\/project-id\/workflows" title="我的工作流" aria-label="我的工作流" aria-current="page"/);
+  assert.match(html, /href="\/projects\/project-id\/workflows" title="科研工作流" aria-label="科研工作流" aria-current="page"/);
   assert.doesNotMatch(html, /aria-label="新对话" aria-current="page"/);
 });
 
 test("workflow navigation opens the global studio without a project and remains private", () => {
   const html = researchSidebar({ id: "researcher" }, true, undefined, "/mobilesci/workflows");
-  assert.match(html, /href="\/workflows" title="我的工作流" aria-label="我的工作流" aria-current="page"/);
+  assert.match(html, /href="\/workflows" title="科研工作流" aria-label="科研工作流" aria-current="page"/);
   assert.ok(!html.includes('/projects?new=true'));
-  assert.ok(!researchSidebar({ id: "reader" }, false).includes("我的工作流"));
+  assert.ok(!researchSidebar({ id: "reader" }, false).includes("科研工作流"));
 });
 
 test("ProductSidebar and ProductSidebarResizer keep fixed fallback width and shared resize geometry", () => {

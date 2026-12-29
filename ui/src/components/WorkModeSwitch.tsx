@@ -108,7 +108,7 @@ function WorkflowDraftPicker({ workflowDraftId, onWorkflowDraftChange, workflows
       <span className="truncate">{label}</span><ChevronDown size={12} className="shrink-0 text-subtext" />
     </button>
     {open && createPortal(<div ref={ref} style={menuPosition ?? { visibility: "hidden" }} role="dialog" aria-label="选择研究工作流" className="fixed z-1000 flex flex-col gap-2 overflow-hidden rounded-xl border border-border bg-background p-1.5 shadow-dropdown" onKeyDown={(event) => { if (event.key === "Escape") setOpen(false); }}>
-      {workflows.length === 0 ? <p className="m-0 px-2.5 py-2 text-xs text-subtext">还没有保存的工作流，可先到「我的工作流」中创建。</p> : <>
+      {workflows.length === 0 ? <p className="m-0 px-2.5 py-2 text-xs text-subtext">还没有保存的工作流，可先到「科研工作流」中创建。</p> : <>
         <div className="px-1.5 pt-1"><WorkflowSearchBox value={search} onChange={setSearch} matched={matched.length} total={workflows.length} autoFocus onKeyDown={(event) => { if (event.key === "Enter") event.preventDefault(); }} /></div>
         <div className="min-h-0 overflow-y-auto">
           {matched.length === 0 ? <p role="status" className="m-0 px-2.5 py-2 text-xs text-subtext">没有匹配「{search.trim()}」的工作流，换个关键词试试。</p>

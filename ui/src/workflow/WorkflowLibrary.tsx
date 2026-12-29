@@ -64,8 +64,7 @@ export function WorkflowLibrary({ onEdit, onCreateAgentFromOperators, onUseExamp
     <div className="mx-auto flex w-full max-w-280 flex-col gap-6">
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
-          <h1 className="product-page-title m-0 flex items-center gap-3"><Workflow size={30} className="shrink-0 text-primary" />我的工作流</h1>
-          <p className="product-page-description mb-0 mt-2">这里汇集可复用的研究方法：点击卡片查看或编辑，之后在聊天中让 AI 按流程执行。</p>
+          <h1 className="product-page-title m-0 flex items-center gap-3"><Workflow size={30} className="shrink-0 text-primary" />科研工作流</h1>
         </div>
       </header>
       {drafts.isPending ? <p role="status" className="flex items-center gap-2 text-sm text-subtext"><Spinner />正在读取工作流库…</p> : drafts.error ? <ErrorState title="工作流读取失败" detail={drafts.error.message} onRetry={() => void drafts.refetch()} /> : all.length === 0 ? <section className="wf-empty">

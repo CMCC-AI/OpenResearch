@@ -37,7 +37,8 @@ test("both examples build complete drafts that pass editor validation", () => {
     // 任务坐标全覆盖；positions 还携带系统节点（G5 检查点）的显式坐标
     for (const task of draft.tasks) assert.ok(draft.positions[task.id], `${example.id}/${task.id} 缺坐标`);
     assert.deepEqual(draft.expertIds, [...new Set(draft.tasks.map((task) => task.role).filter(Boolean))]);
-    // 终点→研究结束的手动连线：G4 默认不带入线，示例显式补上，避免「没有节点连到研究结束」
+    // 首尾手动连线：示例显式补上 研究开始→起点任务 与 终点任务→研究结束，首尾节点不悬空
+    assert.ok(draft.systemLinks?.some((link) => link.source === ":system:G1" && link.target === "asset-audit"), `${example.id} 要有研究开始→起点任务连线`);
     assert.ok(draft.systemLinks?.some((link) => link.target === ":system:G4"), `${example.id} 要有终点→研究结束连线`);
     const ids = new Set(draft.tasks.map((task) => task.id));
     for (const task of draft.tasks) assert.ok(task.dependsOn.every((dep) => ids.has(dep)), `${example.id}/${task.id} 依赖了不存在的任务`);
@@ -68,7 +69,7 @@ test("data-analysis example: seven-node diamond with a route over built-in roles
   assert.ok(plan.requiresApproval);
   assert.deepEqual(plan.dependsOn, ["asset-audit"]);
   assert.ok(draft.positions[":system:G5:analysis-plan"], "简单示例要带检查点坐标");
-  assert.deepEqual(draft.systemLinks, [{ source: "package", target: ":system:G4" }]);
+  assert.deepEqual(draft.systemLinks, [{ source: ":system:G1", target: "asset-audit" }, { source: "package", target: ":system:G4" }]);
   assert.deepEqual(draft.positions[":system:G5:analysis-plan"], { x: 320, y: 500 });
 });
 
@@ -99,7 +100,7 @@ test("metabolomics example: 29-task port resolving roles to provisioned agents b
   assert.equal(review.gateDownstream, true);
   assert.equal(review.maxRework, 2);
   assert.ok(draft.positions[":system:G5:protocol"], "代谢组示例要带 protocol 检查点坐标");
-  assert.deepEqual(draft.systemLinks, [{ source: "package", target: ":system:G4" }]);
+  assert.deepEqual(draft.systemLinks, [{ source: ":system:G1", target: "asset-audit" }, { source: "package", target: ":system:G4" }]);
 });
 
 test("metabolomics example keeps the placeholder (and the red flag) when a provisioned agent is gone", () => {

@@ -1,4 +1,4 @@
-import { approvalGateId, DELIVERY_GATE_ID, workflowExpertIds, type FlowPoint, type WorkflowAgent, type WorkflowDraftInput, type WorkflowTask } from "./model";
+import { approvalGateId, DELIVERY_GATE_ID, SCOPE_GATE_ID, workflowExpertIds, type FlowPoint, type WorkflowAgent, type WorkflowDraftInput, type WorkflowTask } from "./model";
 
 // 「靶向LC-MS代谢组定量表处理」固定示例：29 个任务的任务简报、依赖、产物与画布坐标移植自
 // ~/.local/share/openresearch-metabolomics-trial/workflow.json（修正版设计包，2026-11-29 经部署脚本
@@ -7,7 +7,7 @@ import { approvalGateId, DELIVERY_GATE_ID, workflowExpertIds, type FlowPoint, ty
 //    传递闭包不变、产物读取走 inputs，编辑器却会把这类线标成「多余的连线」挡住提交；
 // 2) 分流「判断不了时怎么办」从旧版分支号（b1/b2/b3）改成直连下游任务 id——现行校验要求兜底
 //    指向真实存在的直连下游任务；
-// 3) 补检查点（G5:protocol）显式坐标与终点→研究结束（G4）手动连线——无坐标时画布兜底布局
+// 3) 补检查点（G5:protocol）显式坐标与首尾 G1→起点、终点→G4 手动连线——无坐标时画布兜底布局
 //    会把检查点推到流程底部、语义连线指回上游，G4 默认不带入线，两者观感都像接错线。
 // 六位示例专家由后端在数据目录首次启动时装好（src/local/example_pack.rs，含各自挂的技能），
 // 名字与 agent-skills/metabolomics-example/agents.json 一致；这里按名字找本实例的专家 id。
@@ -359,7 +359,7 @@ export function createMetabolomicsExample(agents: WorkflowAgent[]): WorkflowDraf
     positions,
     viewport: null,
     frames: [],
-    // 终点→研究结束的手动连线：与用户自建工作流的保存惯例一致（G1 仍只作首尾标记）。
-    systemLinks: [{ source: "package", target: DELIVERY_GATE_ID }],
+    // 首尾手动连线：补上 研究开始→起点任务 与 终点任务→研究结束，首尾节点不悬空。
+    systemLinks: [{ source: SCOPE_GATE_ID, target: "asset-audit" }, { source: "package", target: DELIVERY_GATE_ID }],
   };
 }
