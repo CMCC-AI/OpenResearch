@@ -221,7 +221,7 @@ export function SkillsLibrary({ skills, agents, projects, projectId, sessionId =
         skill.updatedAt ? timeAgo(skill.updatedAt) : null,
       ].filter(Boolean).join(" · ");
     return <button key={`${skill.source}:${skill.name}`} type="button" onClick={() => { setSelectedName(skill.name); setMode("browse"); }} title={meta ? `${skillTitle(skill)} · ${meta}` : skillTitle(skill)} className="skill-card capability-card flex min-w-0 items-center gap-3 rounded-lg p-2.5 text-start focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-text focus-visible:outline-offset-2">
-      <span className="skill-card-tile library-tile"><CapabilityTile kind="skill" name={skill.name} size="list" /></span>
+      <span className="skill-card-tile"><CapabilityTile kind="skill" name={skill.name} size="list" /></span>
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-baseline gap-2">
           <strong className="min-w-0 flex-1 truncate text-sm font-normal text-text">{skillTitle(skill)}</strong>
