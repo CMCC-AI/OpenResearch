@@ -29,6 +29,20 @@ const MAX_EXCERPT_CHARS: usize = 8192;
 /// `ensure_extraction_project` 负责幂等补齐。
 pub const EXTRACTION_PROJECT_ID: &str = "extraction";
 
+pub(crate) const EVIDENCE_BASIS_FULLTEXT: &str = "fulltext";
+pub(crate) const EVIDENCE_BASIS_ABSTRACT: &str = "abstract";
+
+pub(crate) const PAPER_STATE_PENDING: &str = "pending";
+pub(crate) const PAPER_STATE_FULLTEXT: &str = "fulltext";
+pub(crate) const PAPER_STATE_ABSTRACT: &str = "abstract";
+pub(crate) const PAPER_STATE_NO_FULLTEXT: &str = "no_fulltext";
+pub(crate) const PAPER_STATE_FAILED: &str = "failed";
+
+const RUN_SELECT_COLS: &str =
+    "id, discover_history_id, query, columns_json, status, error, paper_count, created_at, updated_at, papers_json";
+
+const RECORD_SELECT_COLS: &str = "id, run_id, paper_source, paper_id, paper_title, sample, indicator, value_raw, unit_raw, medium, method, technique, page, line_start, line_end, excerpt, verify_status, created_at, values_json, provenance, evidence_basis, package_id, source_id";
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtractionRun {
@@ -41,6 +55,8 @@ pub struct ExtractionRun {
     pub paper_count: i64,
     pub created_at: i64,
     pub updated_at: i64,
+    #[serde(default)]
+    pub papers_json: String,
 }
 
 #[derive(Debug, Clone)]
@@ -50,7 +66,24 @@ pub struct CreateExtractionRunInput {
     pub discover_history_id: String,
     pub query: String,
     pub columns_json: String,
+    pub papers_json: String,
     pub now: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtractionPaperState {
+    pub paper_id: String,
+    pub status: String,
+    pub basis: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct PaperPackageCache {
+    pub package_id: String,
+    pub source_id: String,
+    pub pdf_url: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -75,6 +108,12 @@ pub struct ExtractionRecord {
     pub verify_status: String,
     pub values_json: String,
     pub provenance: String,
+    #[serde(default)]
+    pub evidence_basis: String,
+    #[serde(default)]
+    pub package_id: String,
+    #[serde(default)]
+    pub source_id: String,
     pub created_at: i64,
 }
 
@@ -99,6 +138,52 @@ pub struct NewExtractionRecord {
     pub verify_status: String,
     pub values_json: String,
     pub provenance: String,
+    pub evidence_basis: String,
+    pub package_id: String,
+    pub source_id: String,
+}
+
+fn map_run(row: &rusqlite::Row<'_>) -> rusqlite::Result<ExtractionRun> {
+    Ok(ExtractionRun {
+        id: row.get(0)?,
+        discover_history_id: row.get(1)?,
+        query: row.get(2)?,
+        columns_json: row.get(3)?,
+        status: row.get(4)?,
+        error: row.get(5)?,
+        paper_count: row.get(6)?,
+        created_at: row.get(7)?,
+        updated_at: row.get(8)?,
+        papers_json: row.get(9)?,
+    })
+}
+
+fn map_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<ExtractionRecord> {
+    Ok(ExtractionRecord {
+        id: row.get(0)?,
+        run_id: row.get(1)?,
+        paper_source: row.get(2)?,
+        paper_id: row.get(3)?,
+        paper_title: row.get(4)?,
+        sample: row.get(5)?,
+        indicator: row.get(6)?,
+        value_raw: row.get(7)?,
+        unit_raw: row.get(8)?,
+        medium: row.get(9)?,
+        method: row.get(10)?,
+        technique: row.get(11)?,
+        page: row.get(12)?,
+        line_start: row.get(13)?,
+        line_end: row.get(14)?,
+        excerpt: row.get(15)?,
+        verify_status: row.get(16)?,
+        created_at: row.get(17)?,
+        values_json: row.get(18)?,
+        provenance: row.get(19)?,
+        evidence_basis: row.get(20)?,
+        package_id: row.get(21)?,
+        source_id: row.get(22)?,
+    })
 }
 
 pub(super) fn migrate(conn: &rusqlite::Connection) -> Result<()> {
@@ -144,8 +229,42 @@ pub(super) fn migrate(conn: &rusqlite::Connection) -> Result<()> {
             ON extraction_records(owner_key, run_id);",
     )?;
     // 泛化列与归属判定（2026-12 重做）：老库补列，新表留抽取时的页文本供「看原文」。
-    add_column_if_missing(conn, "extraction_records", "values_json", "values_json TEXT NOT NULL DEFAULT ''")?;
-    add_column_if_missing(conn, "extraction_records", "provenance", "provenance TEXT NOT NULL DEFAULT ''")?;
+    add_column_if_missing(
+        conn,
+        "extraction_records",
+        "values_json",
+        "values_json TEXT NOT NULL DEFAULT ''",
+    )?;
+    add_column_if_missing(
+        conn,
+        "extraction_records",
+        "provenance",
+        "provenance TEXT NOT NULL DEFAULT ''",
+    )?;
+    add_column_if_missing(
+        conn,
+        "extraction_runs",
+        "papers_json",
+        "papers_json TEXT NOT NULL DEFAULT '[]'",
+    )?;
+    add_column_if_missing(
+        conn,
+        "extraction_records",
+        "evidence_basis",
+        "evidence_basis TEXT NOT NULL DEFAULT 'fulltext'",
+    )?;
+    add_column_if_missing(
+        conn,
+        "extraction_records",
+        "package_id",
+        "package_id TEXT NOT NULL DEFAULT ''",
+    )?;
+    add_column_if_missing(
+        conn,
+        "extraction_records",
+        "source_id",
+        "source_id TEXT NOT NULL DEFAULT ''",
+    )?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS extraction_sources (
             run_id       TEXT NOT NULL,
@@ -154,6 +273,28 @@ pub(super) fn migrate(conn: &rusqlite::Connection) -> Result<()> {
             page         INTEGER NOT NULL,
             text_json    TEXT NOT NULL,
             PRIMARY KEY (run_id, paper_source, paper_id, page)
+        );
+        CREATE TABLE IF NOT EXISTS paper_package_cache (
+            paper_key   TEXT PRIMARY KEY,
+            package_id  TEXT NOT NULL DEFAULT '',
+            source_id   TEXT NOT NULL DEFAULT '',
+            pdf_url     TEXT NOT NULL DEFAULT '',
+            sha256      TEXT NOT NULL DEFAULT '',
+            updated_at  INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS paper_page_cache (
+            package_id TEXT NOT NULL,
+            page       INTEGER NOT NULL,
+            lines_json TEXT NOT NULL,
+            PRIMARY KEY (package_id, page)
+        );
+        CREATE TABLE IF NOT EXISTS extraction_paper_states (
+            run_id   TEXT NOT NULL,
+            paper_id TEXT NOT NULL,
+            status   TEXT NOT NULL,
+            basis    TEXT NOT NULL DEFAULT '',
+            detail   TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (run_id, paper_id)
         );",
     )?;
     Ok(())
@@ -211,7 +352,9 @@ fn validate_record(record: &NewExtractionRecord) -> Result<()> {
             })
             .unwrap_or(false);
     if !has_any_value {
-        return Err(anyhow!("Extraction record must carry at least one non-empty value"));
+        return Err(anyhow!(
+            "Extraction record must carry at least one non-empty value"
+        ));
     }
     if record.excerpt.chars().count() > MAX_EXCERPT_CHARS {
         return Err(anyhow!(
@@ -238,7 +381,7 @@ impl Store {
              VALUES (?1, ?2, ?3, '', '', 0, 'main', ?4, ?5, ?5)",
             params![
                 EXTRACTION_PROJECT_ID,
-                "论文证据表",
+                "论文清单原文缓存",
                 EXTRACTION_PROJECT_ID,
                 crate::store::data_dir()
                     .join("materials")
@@ -246,6 +389,10 @@ impl Store {
                     .to_string(),
                 now,
             ],
+        )?;
+        self.conn.execute(
+            "UPDATE local_projects SET name = '论文清单原文缓存' WHERE id = ?1 AND name = '论文证据表'",
+            params![EXTRACTION_PROJECT_ID],
         )?;
         Ok(())
     }
@@ -264,17 +411,24 @@ impl Store {
                 "Extraction run query exceeds {MAX_QUERY_CHARS} characters"
             ));
         }
-        if input.columns_json.trim().is_empty() {
-            return Err(anyhow!("Extraction run columns must not be empty"));
+        // 允许传 "[]" 表示开跑后由 AI 自动定列再回填。
+        let cols_ok = serde_json::from_str::<Vec<serde_json::Value>>(&input.columns_json).is_ok();
+        if !cols_ok {
+            return Err(anyhow!("Extraction run columns must be a JSON array"));
         }
         validate_run_status(EXTRACTION_RUN_STATUS_PENDING)?;
         let owner = normalize_owner_key(Some(&input.owner_key));
+        let papers_json = if input.papers_json.trim().is_empty() {
+            "[]"
+        } else {
+            input.papers_json.trim()
+        };
         self.conn.execute(
             "INSERT INTO extraction_runs (
                 owner_key, id, discover_history_id, query, columns_json,
-                status, error, paper_count, created_at, updated_at
+                status, error, paper_count, created_at, updated_at, papers_json
              )
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, '', 0, ?7, ?7)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, '', 0, ?7, ?7, ?8)",
             params![
                 owner,
                 id,
@@ -283,6 +437,7 @@ impl Store {
                 input.columns_json,
                 EXTRACTION_RUN_STATUS_PENDING,
                 input.now,
+                papers_json,
             ],
         )?;
         Ok(ExtractionRun {
@@ -295,7 +450,25 @@ impl Store {
             paper_count: 0,
             created_at: input.now,
             updated_at: input.now,
+            papers_json: papers_json.to_string(),
         })
+    }
+
+    pub fn update_extraction_run_columns(
+        &self,
+        owner_key: &str,
+        id: &str,
+        columns_json: &str,
+        now: i64,
+    ) -> Result<bool> {
+        serde_json::from_str::<Vec<serde_json::Value>>(columns_json)
+            .map_err(|e| anyhow!("columns_json must be a JSON array: {e}"))?;
+        let owner = normalize_owner_key(Some(owner_key));
+        let changed = self.conn.execute(
+            "UPDATE extraction_runs SET columns_json = ?3, updated_at = ?4 WHERE owner_key = ?1 AND id = ?2",
+            params![owner, id.trim(), columns_json, now],
+        )?;
+        Ok(changed > 0)
     }
 
     pub fn update_extraction_run_status(
@@ -320,26 +493,10 @@ impl Store {
 
     pub fn list_extraction_runs(&self, owner_key: &str) -> Result<Vec<ExtractionRun>> {
         let owner = normalize_owner_key(Some(owner_key));
-        let mut stmt = self.conn.prepare(
-            "SELECT id, discover_history_id, query, columns_json, status, error,
-                    paper_count, created_at, updated_at
-             FROM extraction_runs
-             WHERE owner_key = ?1
-             ORDER BY updated_at DESC, id ASC",
-        )?;
-        let rows = stmt.query_map([owner], |row| {
-            Ok(ExtractionRun {
-                id: row.get(0)?,
-                discover_history_id: row.get(1)?,
-                query: row.get(2)?,
-                columns_json: row.get(3)?,
-                status: row.get(4)?,
-                error: row.get(5)?,
-                paper_count: row.get(6)?,
-                created_at: row.get(7)?,
-                updated_at: row.get(8)?,
-            })
-        })?;
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {RUN_SELECT_COLS} FROM extraction_runs WHERE owner_key = ?1 ORDER BY updated_at DESC, id ASC"
+        ))?;
+        let rows = stmt.query_map([owner], map_run)?;
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
@@ -351,24 +508,9 @@ impl Store {
         }
         self.conn
             .query_row(
-                "SELECT id, discover_history_id, query, columns_json, status, error,
-                        paper_count, created_at, updated_at
-                 FROM extraction_runs
-                 WHERE owner_key = ?1 AND id = ?2",
+                &format!("SELECT {RUN_SELECT_COLS} FROM extraction_runs WHERE owner_key = ?1 AND id = ?2"),
                 params![owner, clean_id],
-                |row| {
-                    Ok(ExtractionRun {
-                        id: row.get(0)?,
-                        discover_history_id: row.get(1)?,
-                        query: row.get(2)?,
-                        columns_json: row.get(3)?,
-                        status: row.get(4)?,
-                        error: row.get(5)?,
-                        paper_count: row.get(6)?,
-                        created_at: row.get(7)?,
-                        updated_at: row.get(8)?,
-                    })
-                },
+                map_run,
             )
             .optional()
             .map_err(Into::into)
@@ -381,14 +523,33 @@ impl Store {
             return Ok(false);
         }
         let tx = self.begin_immediate()?;
+        let owned: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM extraction_runs WHERE owner_key=?1 AND id=?2)",
+            params![owner, clean_id],
+            |r| r.get(0),
+        )?;
+        if !owned {
+            return Ok(false);
+        }
         tx.execute(
             "DELETE FROM extraction_records WHERE owner_key = ?1 AND run_id = ?2",
             params![owner, clean_id],
         )?;
-        tx.execute(
-            "DELETE FROM extraction_sources WHERE run_id = ?1",
-            params![clean_id],
+        let shared: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM extraction_runs WHERE owner_key<>?1 AND id=?2)",
+            params![owner, clean_id],
+            |r| r.get(0),
         )?;
+        if !shared {
+            tx.execute(
+                "DELETE FROM extraction_sources WHERE run_id = ?1",
+                params![clean_id],
+            )?;
+            tx.execute(
+                "DELETE FROM extraction_paper_states WHERE run_id = ?1",
+                params![clean_id],
+            )?;
+        }
         let changed = tx.execute(
             "DELETE FROM extraction_runs WHERE owner_key = ?1 AND id = ?2",
             params![owner, clean_id],
@@ -433,10 +594,10 @@ impl Store {
                     owner_key, id, run_id, paper_source, paper_id, paper_title,
                     sample, indicator, value_raw, unit_raw, medium, method, technique,
                     page, line_start, line_end, excerpt, verify_status, created_at,
-                    values_json, provenance
+                    values_json, provenance, evidence_basis, package_id, source_id
                  )
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
-                         ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
+                         ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
                 params![
                     owner,
                     record.id.trim(),
@@ -459,6 +620,13 @@ impl Store {
                     now,
                     record.values_json,
                     record.provenance.trim(),
+                    if record.evidence_basis.trim().is_empty() {
+                        EVIDENCE_BASIS_FULLTEXT
+                    } else {
+                        record.evidence_basis.trim()
+                    },
+                    record.package_id.trim(),
+                    record.source_id.trim(),
                 ],
             )?;
         }
@@ -472,39 +640,10 @@ impl Store {
         run_id: &str,
     ) -> Result<Vec<ExtractionRecord>> {
         let owner = normalize_owner_key(Some(owner_key));
-        let mut stmt = self.conn.prepare(
-            "SELECT id, run_id, paper_source, paper_id, paper_title,
-                    sample, indicator, value_raw, unit_raw, medium, method, technique,
-                    page, line_start, line_end, excerpt, verify_status, created_at,
-                    values_json, provenance
-             FROM extraction_records
-             WHERE owner_key = ?1 AND run_id = ?2
-             ORDER BY paper_id ASC, page ASC, line_start ASC, id ASC",
-        )?;
-        let rows = stmt.query_map(params![owner, run_id.trim()], |row| {
-            Ok(ExtractionRecord {
-                id: row.get(0)?,
-                run_id: row.get(1)?,
-                paper_source: row.get(2)?,
-                paper_id: row.get(3)?,
-                paper_title: row.get(4)?,
-                sample: row.get(5)?,
-                indicator: row.get(6)?,
-                value_raw: row.get(7)?,
-                unit_raw: row.get(8)?,
-                medium: row.get(9)?,
-                method: row.get(10)?,
-                technique: row.get(11)?,
-                page: row.get(12)?,
-                line_start: row.get(13)?,
-                line_end: row.get(14)?,
-                excerpt: row.get(15)?,
-                verify_status: row.get(16)?,
-                created_at: row.get(17)?,
-                values_json: row.get(18)?,
-                provenance: row.get(19)?,
-            })
-        })?;
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {RECORD_SELECT_COLS} FROM extraction_records WHERE owner_key = ?1 AND run_id = ?2 ORDER BY paper_id ASC, page ASC, line_start ASC, id ASC"
+        ))?;
+        let rows = stmt.query_map(params![owner, run_id.trim()], map_record)?;
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
@@ -515,41 +654,14 @@ impl Store {
         record_id: &str,
     ) -> Result<Option<ExtractionRecord>> {
         let owner = normalize_owner_key(Some(owner_key));
-        let mut stmt = self.conn.prepare(
-            "SELECT id, run_id, paper_source, paper_id, paper_title,
-                    sample, indicator, value_raw, unit_raw, medium, method, technique,
-                    page, line_start, line_end, excerpt, verify_status, created_at,
-                    values_json, provenance
-             FROM extraction_records
-             WHERE owner_key = ?1 AND run_id = ?2 AND id = ?3",
-        )?;
-        let row = stmt
-            .query_row(params![owner, run_id.trim(), record_id.trim()], |row| {
-                Ok(ExtractionRecord {
-                    id: row.get(0)?,
-                    run_id: row.get(1)?,
-                    paper_source: row.get(2)?,
-                    paper_id: row.get(3)?,
-                    paper_title: row.get(4)?,
-                    sample: row.get(5)?,
-                    indicator: row.get(6)?,
-                    value_raw: row.get(7)?,
-                    unit_raw: row.get(8)?,
-                    medium: row.get(9)?,
-                    method: row.get(10)?,
-                    technique: row.get(11)?,
-                    page: row.get(12)?,
-                    line_start: row.get(13)?,
-                    line_end: row.get(14)?,
-                    excerpt: row.get(15)?,
-                    verify_status: row.get(16)?,
-                    created_at: row.get(17)?,
-                    values_json: row.get(18)?,
-                    provenance: row.get(19)?,
-                })
-            })
-            .optional()?;
-        Ok(row)
+        self.conn
+            .query_row(
+                &format!("SELECT {RECORD_SELECT_COLS} FROM extraction_records WHERE owner_key = ?1 AND run_id = ?2 AND id = ?3"),
+                params![owner, run_id.trim(), record_id.trim()],
+                map_record,
+            )
+            .optional()
+            .map_err(Into::into)
     }
 
     /// 留存抽取时读到的页文本（按页的行数组 JSON），供「看原文」整页呈现。
@@ -563,7 +675,9 @@ impl Store {
     ) -> Result<()> {
         let clean_run = run_id.trim();
         if clean_run.is_empty() || paper_id.trim().is_empty() || page <= 0 {
-            return Err(anyhow!("extraction source requires run id, paper id and page"));
+            return Err(anyhow!(
+                "extraction source requires run id, paper id and page"
+            ));
         }
         self.conn.execute(
             "INSERT INTO extraction_sources (run_id, paper_source, paper_id, page, text_json)
@@ -593,6 +707,159 @@ impl Store {
             )
             .optional()
             .map_err(Into::into)
+    }
+
+    /// 已下载并封存的 PDF 材料包缓存（package_id 非空才算有完整材料包）。
+    pub fn get_paper_package_cache(&self, paper_key: &str) -> Result<Option<PaperPackageCache>> {
+        self.conn
+            .query_row(
+                "SELECT package_id, source_id, pdf_url FROM paper_package_cache WHERE paper_key = ?1 AND package_id != ''",
+                params![paper_key.trim()],
+                |row| {
+                    Ok(PaperPackageCache {
+                        package_id: row.get(0)?,
+                        source_id: row.get(1)?,
+                        pdf_url: row.get(2)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
+    pub(crate) fn expire_paper_links(&self, cutoff: i64) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM paper_package_cache WHERE package_id='' AND updated_at<=?1",
+            [cutoff],
+        )?;
+        Ok(())
+    }
+
+    /// 只缓存解析出的 PDF 直链（如 Unpaywall 查到的），不覆盖已有材料包映射。
+    pub fn get_paper_pdf_url_cache(&self, paper_key: &str) -> Result<Option<String>> {
+        self.conn
+            .query_row(
+                "SELECT pdf_url FROM paper_package_cache WHERE paper_key = ?1 AND pdf_url != ''",
+                params![paper_key.trim()],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
+    #[cfg(test)]
+    pub fn upsert_paper_package_cache(
+        &self,
+        paper_key: &str,
+        package_id: &str,
+        source_id: &str,
+        pdf_url: &str,
+        sha256: &str,
+        now: i64,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO paper_package_cache (paper_key, package_id, source_id, pdf_url, sha256, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(paper_key) DO UPDATE SET
+                package_id = excluded.package_id,
+                source_id = excluded.source_id,
+                pdf_url = CASE WHEN excluded.pdf_url != '' THEN excluded.pdf_url ELSE paper_package_cache.pdf_url END,
+                sha256 = excluded.sha256,
+                updated_at = excluded.updated_at",
+            params![paper_key.trim(), package_id.trim(), source_id.trim(), pdf_url.trim(), sha256.trim(), now],
+        )?;
+        Ok(())
+    }
+
+    pub fn upsert_paper_pdf_url_cache(
+        &self,
+        paper_key: &str,
+        pdf_url: &str,
+        now: i64,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO paper_package_cache (paper_key, package_id, source_id, pdf_url, sha256, updated_at)
+             VALUES (?1, '', '', ?2, '', ?3)
+             ON CONFLICT(paper_key) DO UPDATE SET pdf_url = excluded.pdf_url, updated_at = excluded.updated_at",
+            params![paper_key.trim(), pdf_url.trim(), now],
+        )?;
+        Ok(())
+    }
+
+    /// 按材料包缓存单页行文本。None = 未缓存；Some(空数组) = 已确认文档结束页。
+    pub fn get_paper_page_lines(&self, package_id: &str, page: i64) -> Result<Option<Vec<String>>> {
+        self.conn
+            .query_row(
+                "SELECT lines_json FROM paper_page_cache WHERE package_id = ?1 AND page = ?2",
+                params![package_id.trim(), page],
+                |row| {
+                    let raw: String = row.get(0)?;
+                    Ok(serde_json::from_str::<Vec<String>>(&raw).unwrap_or_default())
+                },
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
+    #[cfg(test)]
+    pub fn upsert_paper_page_lines(
+        &self,
+        package_id: &str,
+        page: i64,
+        lines: &[String],
+    ) -> Result<()> {
+        let raw = serde_json::to_string(lines)?;
+        self.conn.execute(
+            "INSERT INTO paper_page_cache (package_id, page, lines_json) VALUES (?1, ?2, ?3)
+             ON CONFLICT(package_id, page) DO UPDATE SET lines_json = excluded.lines_json",
+            params![package_id.trim(), page, raw],
+        )?;
+        Ok(())
+    }
+
+    pub fn init_extraction_paper_states(&self, run_id: &str, paper_ids: &[String]) -> Result<()> {
+        let tx = self.begin_immediate()?;
+        for pid in paper_ids {
+            tx.execute(
+                "INSERT OR IGNORE INTO extraction_paper_states (run_id, paper_id, status, basis, detail)
+                 VALUES (?1, ?2, ?3, '', '')",
+                params![run_id.trim(), pid.trim(), PAPER_STATE_PENDING],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn set_extraction_paper_state(
+        &self,
+        run_id: &str,
+        paper_id: &str,
+        status: &str,
+        basis: &str,
+        detail: &str,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO extraction_paper_states (run_id, paper_id, status, basis, detail)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(run_id, paper_id) DO UPDATE SET status = excluded.status, basis = excluded.basis, detail = excluded.detail",
+            params![run_id.trim(), paper_id.trim(), status, basis, detail.trim()],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_extraction_paper_states(&self, run_id: &str) -> Result<Vec<ExtractionPaperState>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT paper_id, status, basis, detail FROM extraction_paper_states WHERE run_id = ?1 ORDER BY paper_id ASC",
+        )?;
+        let rows = stmt.query_map(params![run_id.trim()], |row| {
+            Ok(ExtractionPaperState {
+                paper_id: row.get(0)?,
+                status: row.get(1)?,
+                basis: row.get(2)?,
+                detail: row.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 }
 
@@ -625,6 +892,9 @@ mod tests {
             discover_history_id: "snap-1".to_string(),
             query: query.to_string(),
             columns_json: r#"[{"key":"value","label":"浓度"}]"#.to_string(),
+            papers_json:
+                r#"[{"id":"W123","source":"openalex","title":"Microplastics in surface water"}]"#
+                    .to_string(),
             now: 1000,
         }
     }
@@ -650,7 +920,87 @@ mod tests {
             verify_status: verify.to_string(),
             values_json: r#"{"sample":"S-3","value":"12","unit":"MPs/L"}"#.to_string(),
             provenance: "own".to_string(),
+            evidence_basis: EVIDENCE_BASIS_FULLTEXT.to_string(),
+            package_id: "pkg-1".to_string(),
+            source_id: "SRC-1".to_string(),
         }
+    }
+
+    #[tokio::test]
+    async fn independent_xml_evidence_survives_without_fulltext_cache() {
+        use crate::local::{
+            extraction::{extract_paper_text, PageLines},
+            paper_cache::Text,
+        };
+        let dir = TestDir::new();
+        let store = Store::open_at(dir.path().to_path_buf()).unwrap();
+        let mut input = run_input("reader", "xml-run", "浓度与方法");
+        input.columns_json =
+            r#"[{"key":"value","label":"浓度"},{"key":"method","label":"采样方法"}]"#.into();
+        store.create_extraction_run(&input).unwrap();
+        let hit = crate::local::extraction::parse_snapshot_hits(&format!(
+            r#"{{"papers":{}}}"#,
+            input.papers_json
+        ))
+        .unwrap()
+        .remove(0);
+        let document = Text {
+            basis: "xml".into(),
+            source_id: "PMC123:sha256:example".into(),
+            package_id: String::new(),
+            pages: [
+                "Sampling with manta trawl.",
+                "Measured 18 items/L.",
+                "Uncited paragraph.",
+            ]
+            .iter()
+            .enumerate()
+            .map(|(i, s)| PageLines {
+                page: i as i64 + 1,
+                lines: vec![s.to_string()],
+            })
+            .collect(),
+        };
+        let complete = |prompt: String| async move {
+            if prompt.starts_with("研究问题：") {
+                Ok(r#"[{"values":{"method":"manta trawl"},"page":1}]"#.to_string())
+            } else if prompt.starts_with("研究诉求：") {
+                Ok(r#"[{"values":{"value":"18","unit":"items/L"},"page":2}]"#.to_string())
+            } else {
+                Ok("[]".to_string())
+            }
+        };
+        let records = extract_paper_text(
+            &store,
+            "xml-run",
+            &hit,
+            &document,
+            &input.query,
+            &input.columns_json,
+            &complete,
+        )
+        .await
+        .unwrap();
+        drop(document);
+        assert_eq!(records.len(), 2);
+        assert!(records
+            .iter()
+            .all(|r| r.evidence_basis == "xml" && r.verify_status == "verified"));
+        store
+            .insert_extraction_records("reader", "xml-run", &records, 2000)
+            .unwrap();
+        let source = |p| {
+            store
+                .get_extraction_source("xml-run", "openalex", "W123", p)
+                .unwrap()
+        };
+        assert!(source(1).unwrap().contains("manta trawl"));
+        assert!(source(2).unwrap().contains("18 items/L"));
+        assert!(source(3).is_none());
+        assert!(!store.delete_extraction_run("other", "xml-run").unwrap());
+        assert!(source(1).is_some());
+        assert!(store.delete_extraction_run("reader", "xml-run").unwrap());
+        assert!(source(1).is_none());
     }
 
     #[test]
@@ -666,7 +1016,7 @@ mod tests {
             .get_local_project(EXTRACTION_PROJECT_ID)
             .unwrap()
             .unwrap();
-        assert_eq!(project.name, "论文证据表");
+        assert_eq!(project.name, "论文清单原文缓存");
         store.ensure_extraction_project().unwrap();
         assert_eq!(
             store
@@ -820,5 +1170,107 @@ mod tests {
         let mut no_columns = run_input("local", "r1", "q");
         no_columns.columns_json = " ".to_string();
         assert!(store.create_extraction_run(&no_columns).is_err());
+    }
+
+    #[test]
+    fn auto_derive_columns_and_paper_caches_work() {
+        let dir = TestDir::new();
+        let store = Store::open_at(dir.path().to_path_buf()).unwrap();
+        store.ensure_extraction_project().unwrap();
+        let mut input = run_input("local", "auto-1", "rsi 参数");
+        input.columns_json = "[]".to_string();
+        input.discover_history_id = String::new();
+        store.create_extraction_run(&input).unwrap();
+        assert!(store
+            .update_extraction_run_columns(
+                "local",
+                "auto-1",
+                r#"[{"key":"value","label":"周期"}]"#,
+                2000
+            )
+            .unwrap());
+        let run = store
+            .get_extraction_run("local", "auto-1")
+            .unwrap()
+            .unwrap();
+        assert!(run.columns_json.contains("周期"));
+        assert!(run.papers_json.contains("W123"));
+
+        store
+            .upsert_paper_pdf_url_cache("doi:10.1/x", "https://example.org/a.pdf", 100)
+            .unwrap();
+        assert_eq!(
+            store
+                .get_paper_pdf_url_cache("doi:10.1/x")
+                .unwrap()
+                .as_deref(),
+            Some("https://example.org/a.pdf")
+        );
+        assert!(store
+            .get_paper_package_cache("doi:10.1/x")
+            .unwrap()
+            .is_none());
+        store
+            .upsert_paper_package_cache(
+                "doi:10.1/x",
+                "pkg-9",
+                "SRC-2",
+                "https://example.org/a.pdf",
+                "ab",
+                200,
+            )
+            .unwrap();
+        let cached = store
+            .get_paper_package_cache("doi:10.1/x")
+            .unwrap()
+            .unwrap();
+        assert_eq!(cached.package_id, "pkg-9");
+        assert_eq!(cached.pdf_url, "https://example.org/a.pdf");
+
+        // 空页缓存用于标记文档结束：Some([]) 与 None 区分。
+        assert!(store.get_paper_page_lines("pkg-9", 3).unwrap().is_none());
+        store.upsert_paper_page_lines("pkg-9", 3, &[]).unwrap();
+        assert_eq!(
+            store.get_paper_page_lines("pkg-9", 3).unwrap(),
+            Some(Vec::new())
+        );
+
+        store
+            .init_extraction_paper_states("auto-1", &["W123".to_string(), "W456".to_string()])
+            .unwrap();
+        store
+            .set_extraction_paper_state(
+                "auto-1",
+                "W123",
+                PAPER_STATE_ABSTRACT,
+                EVIDENCE_BASIS_ABSTRACT,
+                "仅摘要",
+            )
+            .unwrap();
+        let states = store.list_extraction_paper_states("auto-1").unwrap();
+        assert_eq!(states.len(), 2);
+        let abs = states.iter().find(|s| s.paper_id == "W123").unwrap();
+        assert_eq!(abs.status, PAPER_STATE_ABSTRACT);
+        assert_eq!(abs.basis, EVIDENCE_BASIS_ABSTRACT);
+
+        // 记录带证据来源与包归属落库并可读回。
+        let mut r = record("rec-a", "auto-1", "12", EXTRACTION_VERIFY_VERIFIED);
+        r.evidence_basis = EVIDENCE_BASIS_ABSTRACT.to_string();
+        r.page = 0;
+        r.line_start = 0;
+        r.line_end = 0;
+        store
+            .insert_extraction_records("local", "auto-1", &[r], 3000)
+            .unwrap();
+        let got = store.list_extraction_records("local", "auto-1").unwrap();
+        assert_eq!(got[0].evidence_basis, EVIDENCE_BASIS_ABSTRACT);
+        assert_eq!(got[0].package_id, "pkg-1");
+        assert_eq!(got[0].source_id, "SRC-1");
+
+        store.delete_extraction_run("local", "auto-1").unwrap();
+        assert!(store
+            .list_extraction_paper_states("auto-1")
+            .unwrap()
+            .is_empty());
     }
 }

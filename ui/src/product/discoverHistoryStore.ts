@@ -1,4 +1,5 @@
 import type {
+  BriefCitationItem,
   BriefMetaEvent,
   BuildGraphResponse,
   DiscoveryScope,
@@ -26,6 +27,7 @@ export interface DiscoverBriefSnapshot {
   briefText: string;
   briefMeta: BriefMetaEvent | null;
   briefMode: string | null;
+  citations?: BriefCitationItem[];
 }
 
 export interface DiscoverGraphExtrasSnapshot {

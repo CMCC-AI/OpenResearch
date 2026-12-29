@@ -961,7 +961,7 @@ async fn pdf_body(res: reqwest::Response, url: &str) -> Result<Vec<u8>> {
 /// its length can't grow past the cap unchecked. A bare "error decoding
 /// response body" says nothing about which download died; the error names the
 /// URL so the failure is actionable.
-async fn capped_body(res: reqwest::Response, max: u64, url: &str) -> Result<Vec<u8>> {
+pub(crate) async fn capped_body(res: reqwest::Response, max: u64, url: &str) -> Result<Vec<u8>> {
     use futures::StreamExt;
     let mut body = Vec::new();
     let mut stream = res.bytes_stream();

@@ -2252,6 +2252,7 @@ dependencies = [
  "dirs 5.0.1",
  "embed-resource",
  "fd-lock",
+ "flate2",
  "futures",
  "glob",
  "gtk",

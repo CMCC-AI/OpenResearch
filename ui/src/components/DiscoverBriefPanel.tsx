@@ -10,11 +10,13 @@ import {
   Layers,
   MessageSquarePlus,
   Sparkles,
+  X,
 } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import {
   streamDiscoverBrief,
   type AnchorHighlight,
+  type BriefCitationItem,
   type DeterministicBrief,
   type DiscoverLlmSettings,
   type DiscoverModelOption,
@@ -34,9 +36,24 @@ import {
 import { classifyPaperType } from "../product/discoverWorkflows";
 import { MathText } from "./MathText";
 
+function citationLabel(item: BriefCitationItem) {
+  if (item.basis === "paper") return "整篇论文";
+  if (item.quoteStatus === "mismatch") return "引句未匹配";
+  if (item.quoteStatus === "unquoted") return "未提供引句";
+  if (item.quoteStatus !== "matched") return "旧引用未核对";
+  return item.basis === "abstract" ? "仅摘要" : "正文引句匹配";
+}
+
+interface BriefRenderOptions {
+  allowPaperFallback: boolean;
+  onJumpToPaper: (paperIndex: number, paperId?: string) => void;
+  citations: Map<number, BriefCitationItem>;
+  onOpenCitation: (item: BriefCitationItem) => void;
+}
+
 function renderBriefInlineTokens(
   tokens: BriefInlineToken[],
-  onJumpToPaper: (paperIndex: number) => void,
+  opts: BriefRenderOptions,
   keyPrefix = "",
 ): ReactNode {
   return tokens.map((token, idx) => {
@@ -47,19 +64,19 @@ function renderBriefInlineTokens(
       case "bold":
         return (
           <strong key={key} className="font-semibold text-text">
-            {renderBriefInlineTokens(token.children, onJumpToPaper, key)}
+            {renderBriefInlineTokens(token.children, opts, key)}
           </strong>
         );
       case "italic":
         return (
           <em key={key} className="italic">
-            {renderBriefInlineTokens(token.children, onJumpToPaper, key)}
+            {renderBriefInlineTokens(token.children, opts, key)}
           </em>
         );
       case "strike":
         return (
           <del key={key} className="line-through">
-            {renderBriefInlineTokens(token.children, onJumpToPaper, key)}
+            {renderBriefInlineTokens(token.children, opts, key)}
           </del>
         );
       case "code":
@@ -86,16 +103,33 @@ function renderBriefInlineTokens(
       case "citations":
         return (
           <Fragment key={key}>
-            {token.numbers.map((num, nIdx) => (
-              <button
-                key={`${key}-c-${nIdx}`}
-                type="button"
-                onClick={() => onJumpToPaper(num - 1)}
-                className="mx-0.5 inline-flex items-center rounded bg-primary-subtle px-1.5 py-0 text-xs font-medium text-primary hover:underline"
-              >
-                [{num}]
-              </button>
-            ))}
+            {token.numbers.map((num, nIdx) => {
+              const target = opts.citations.get(num);
+              if (!target && !opts.allowPaperFallback) {
+                return <span key={nIdx} className="text-muted">[{num}]</span>;
+              }
+              const paperOnly = target?.basis === "paper";
+              const label = target && citationLabel(target);
+              const tip = target
+                ? [target.paperTitle, label, target.basis === "xml" ? `正文第 ${target.page} 段` : target.page > 0 && `第 ${target.page} 页`].filter(Boolean).join(" · ")
+                : "跳转到对应论文";
+              return (
+                <button
+                  key={`${key}-c-${nIdx}`}
+                  type="button"
+                  title={tip}
+                  onClick={() => target && !paperOnly
+                    ? opts.onOpenCitation(target)
+                    : opts.onJumpToPaper(target?.paperIndex ?? num - 1, target?.paperId)}
+                  className="mx-0.5 inline-flex items-center rounded bg-primary-subtle px-1.5 py-0 text-xs font-medium text-primary hover:underline"
+                >
+                  [{num}]
+                  {target && (target.quoteStatus !== "matched" || target.basis === "abstract") && (
+                    <span className="ml-1 text-subtext">{label}</span>
+                  )}
+                </button>
+              );
+            })}
           </Fragment>
         );
     }
@@ -104,10 +138,10 @@ function renderBriefInlineTokens(
 
 function BriefMarkdown({
   content,
-  onJumpToPaper,
+  renderOpts,
 }: {
   content: string;
-  onJumpToPaper: (paperIndex: number) => void;
+  renderOpts: BriefRenderOptions;
 }) {
   const blocks = useMemo(() => parseBriefBlocks(content), [content]);
   return (
@@ -117,7 +151,7 @@ function BriefMarkdown({
           case "heading": {
             const inline = renderBriefInlineTokens(
               parseBriefInline(block.text),
-              onJumpToPaper,
+              renderOpts,
               `h-${idx}`,
             );
             if (block.level <= 2) {
@@ -160,7 +194,7 @@ function BriefMarkdown({
                   <p key={lineIdx} className="m-0">
                     {renderBriefInlineTokens(
                       parseBriefInline(line),
-                      onJumpToPaper,
+                      renderOpts,
                       `bq-${idx}-${lineIdx}`,
                     )}
                   </p>
@@ -183,7 +217,7 @@ function BriefMarkdown({
                         >
                           {renderBriefInlineTokens(
                             parseBriefInline(head),
-                            onJumpToPaper,
+                            renderOpts,
                             `th-${idx}-${hIdx}`,
                           )}
                         </th>
@@ -197,7 +231,7 @@ function BriefMarkdown({
                           <td key={cIdx} className="px-3 py-2 align-top">
                             {renderBriefInlineTokens(
                               parseBriefInline(row[cIdx] ?? ""),
-                              onJumpToPaper,
+                              renderOpts,
                               `td-${idx}-${rIdx}-${cIdx}`,
                             )}
                           </td>
@@ -224,7 +258,7 @@ function BriefMarkdown({
                   >
                     {renderBriefInlineTokens(
                       parseBriefInline(item.text),
-                      onJumpToPaper,
+                      renderOpts,
                       `li-${idx}-${itemIdx}`,
                     )}
                   </li>
@@ -237,13 +271,132 @@ function BriefMarkdown({
               <p key={idx} className="my-0.5 text-subtext">
                 {renderBriefInlineTokens(
                   parseBriefInline(block.text),
-                  onJumpToPaper,
+                  renderOpts,
                   `p-${idx}`,
                 )}
               </p>
             );
         }
       })}
+    </div>
+  );
+}
+
+function BriefCitationAside({
+  item,
+  onClose,
+  onJumpToPaper,
+}: {
+  item: BriefCitationItem;
+  onClose: () => void;
+  onJumpToPaper: (paperIndex: number, paperId?: string) => void;
+}) {
+  const [fullPage, setFullPage] = useState(false);
+  const isAbstract = item.basis === "abstract" || item.page <= 0;
+  const lines = item.lines ?? [];
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const ls = Math.max(1, item.lineStart);
+  const le = Math.max(ls, item.lineEnd);
+  const start = fullPage ? 1 : Math.max(1, ls - 4);
+  const end = fullPage ? lines.length : Math.min(lines.length, le + 4);
+
+  return (
+    <div className="pointer-events-none fixed inset-y-0 right-0 z-40 flex w-full max-w-xl justify-end">
+      <aside
+        aria-label="速览段落原文"
+        className="pointer-events-auto flex h-full w-full flex-col border-l border-border bg-background shadow-elevated"
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-border-variant px-5 py-4">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              {isAbstract ? (
+                <span className="rounded bg-accent-amber-subtle px-1.5 py-0.5 font-medium text-accent-amber">仅摘要</span>
+              ) : (
+                <span className="rounded bg-primary-subtle px-1.5 py-0.5 font-medium text-primary">{item.quoteStatus === "matched" ? "原文段落" : "候选段落"}</span>
+              )}
+              <span className="text-muted">
+                {isAbstract
+                  ? "来源：论文摘要"
+                  : item.basis === "xml" ? `Europe PMC · 正文第 ${item.page} 段` : `第 ${item.page} 页 · 第 ${ls}${le > ls ? `–${le}` : ""} 行`}
+              </span>
+            </div>
+            <p className="mt-1.5 line-clamp-3 text-sm font-medium text-text">{item.paperTitle}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-muted hover:text-text"
+            aria-label="关闭段落原文"
+          >
+            <X size={16} />
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+          {item.quoteStatus === "matched" && item.matchedQuote ? (
+            <div className="mb-3">
+              <p className="mb-1 text-xs text-subtext">引句与{isAbstract ? "摘要" : "正文"}匹配，请结合上下文判断结论。</p>
+              <blockquote className="border-l-2 border-primary pl-3 text-sm text-text">{item.matchedQuote}</blockquote>
+            </div>
+          ) : (
+            <p className="mb-3 text-xs text-accent-amber">{citationLabel(item)}。以下内容仅供核对，无法确认它支持简报中的结论。</p>
+          )}
+          {isAbstract ? (
+            <p className="whitespace-pre-wrap break-words rounded-lg bg-surface p-3 text-xs leading-5 text-text">
+              {item.excerpt}
+            </p>
+          ) : lines.length > 0 ? (
+            <div>
+              <div className="rounded-lg bg-surface p-2 text-xs leading-5">
+                {Array.from({ length: end - start + 1 }, (_, offset) => {
+                  const lineNo = start + offset;
+                  const highlighted = item.quoteStatus === "matched" && lineNo >= ls && lineNo <= le;
+                  return (
+                    <div
+                      key={lineNo}
+                      className={`flex gap-2 rounded px-1 ${highlighted ? "bg-primary-subtle text-primary" : "text-text"}`}
+                    >
+                      <span className="w-8 shrink-0 select-none text-right tabular-nums text-muted">{lineNo}</span>
+                      <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{lines[lineNo - 1] || " "}</span>
+                    </div>
+                  );
+                })}
+              </div>
+              {lines.length > end - start && (
+                <button
+                  type="button"
+                  onClick={() => setFullPage((v) => !v)}
+                  className="mt-2 text-xs text-primary hover:underline"
+                >
+                  {fullPage ? "收起为前后上下文" : `展开整页（共 ${lines.length} 行）`}
+                </button>
+              )}
+            </div>
+          ) : (
+            <p className="whitespace-pre-wrap break-words text-xs leading-5 text-text">{item.excerpt}</p>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onJumpToPaper(item.paperIndex, item.paperId);
+            }}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-lg border border-border-variant bg-surface px-3 py-1.5 text-xs text-text hover:text-primary"
+          >
+            <ExternalLink size={13} /> 跳到搜索结果中的这篇论文
+          </button>
+        </div>
+      </aside>
     </div>
   );
 }
@@ -424,7 +577,7 @@ export function DiscoverBriefPanel({
     updater: DiscoverBriefSnapshot | ((prev: DiscoverBriefSnapshot) => DiscoverBriefSnapshot),
   ) => void;
   onSelectCluster: (clusterId: string | null) => void;
-  onJumpToPaper: (paperIndex: number) => void;
+  onJumpToPaper: (paperIndex: number, paperId?: string) => void;
   onFollowUpBrief?: (query: string, briefText: string) => void;
   onSaveBriefToProject?: (query: string, briefText: string) => void;
   onCreateProjectFromDiscover?: (payload: {
@@ -435,6 +588,8 @@ export function DiscoverBriefPanel({
 }) {
   const [internalBrief, setInternalBrief] = useState<DiscoverBriefSnapshot>(EMPTY_BRIEF_SNAPSHOT);
   const [briefLoading, setBriefLoading] = useState(false);
+  const [briefStageText, setBriefStageText] = useState("");
+  const [openCitation, setOpenCitation] = useState<BriefCitationItem | null>(null);
   const [briefError, setBriefError] = useState<string | null>(null);
   const [anchorsOpen, setAnchorsOpen] = useState(false);
   const clusterPopover = usePopover();
@@ -444,6 +599,22 @@ export function DiscoverBriefPanel({
 
   const effectiveBrief = briefState ?? internalBrief;
   const briefText = effectiveBrief.briefText;
+
+  const briefCitationsMap = useMemo(() => {
+    const m = new Map<number, BriefCitationItem>();
+    for (const c of effectiveBrief.citations ?? []) m.set(c.num, c);
+    return m;
+  }, [effectiveBrief]);
+  const handleOpenCitation = useCallback((item: BriefCitationItem) => {
+    setOpenCitation(item);
+  }, []);
+  const briefRenderOpts = useMemo<BriefRenderOptions>(
+    () => ({
+      onJumpToPaper, citations: briefCitationsMap, onOpenCitation: handleOpenCitation,
+      allowPaperFallback: !briefLoading && effectiveBrief.citations == null,
+    }),
+    [onJumpToPaper, briefCitationsMap, handleOpenCitation, briefLoading, effectiveBrief.citations],
+  );
   const briefMeta = effectiveBrief.briefMeta;
   const briefMode = effectiveBrief.briefMode;
 
@@ -501,6 +672,8 @@ export function DiscoverBriefPanel({
 
     updateBrief(EMPTY_BRIEF_SNAPSHOT);
     setBriefError(null);
+    setBriefStageText("准备读取论文正文…");
+    setOpenCitation(null);
     setBriefLoading(true);
 
     streamDiscoverBrief({
@@ -509,14 +682,23 @@ export function DiscoverBriefPanel({
       model: selectedModel ?? undefined,
       signal: controller.signal,
       onMeta: (meta) => updateBrief((prev) => ({ ...prev, briefMeta: meta })),
-      onDelta: (delta) =>
-        updateBrief((prev) => ({ ...prev, briefText: prev.briefText + delta })),
+      onProgress: (info) =>
+        setBriefStageText(
+          `正在读取论文正文 ${info.done}/${info.total} 篇（全文 ${info.fulltext} 篇 · 仅摘要 ${info.abstract} 篇）`,
+        ),
+      onDelta: (delta) => {
+        setBriefStageText("");
+        updateBrief((prev) => ({ ...prev, briefText: prev.briefText + delta }));
+      },
+      onCitations: (items) => updateBrief((prev) => ({ ...prev, citations: items })),
       onDone: (mode) => {
         updateBrief((prev) => ({ ...prev, briefMode: mode }));
+        setBriefStageText("");
         setBriefLoading(false);
       },
     }).catch((err: unknown) => {
       if (err instanceof DOMException && err.name === "AbortError") return;
+      setBriefStageText("");
       setBriefLoading(false);
       setBriefError(err instanceof Error ? err.message : "研究简报生成失败");
     });
@@ -816,13 +998,20 @@ export function DiscoverBriefPanel({
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
             <span>
               {briefMeta?.configured && briefMode !== "deterministic"
-                ? `AI 研究简报（${briefMeta.label || briefMeta.model}，点击 [n] 跳转对应论文）`
+                ? `AI 研究简报（${briefMeta.label || briefMeta.model}，${
+                    (effectiveBrief.citations?.length ?? 0) > 0
+                      ? "点击 [n] 核对来源，引句匹配不代表结论已验证"
+                      : briefLoading ? "正在整理引用" : effectiveBrief.citations ? "无可定位引用" : "点击 [n] 跳转对应论文"
+                  }）`
                 : "结构化统计简报（点击 [n] 跳转对应论文）"}
             </span>
           </div>
+          {briefLoading && briefStageText && (
+            <p className="mb-2 text-xs text-muted">{briefStageText}</p>
+          )}
           {briefText ? (
             <>
-              <BriefMarkdown content={briefText} onJumpToPaper={onJumpToPaper} />
+              <BriefMarkdown content={briefText} renderOpts={briefRenderOpts} />
               <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border-variant pt-2.5 text-xs">
                 {onFollowUpBrief && (
                   <button
@@ -876,6 +1065,14 @@ export function DiscoverBriefPanel({
           )}
         </div>
       )}
-    </section>
+          {openCitation && (
+        <BriefCitationAside
+          key={`${openCitation.num}-${openCitation.paperId}-${openCitation.page}-${openCitation.lineStart}`}
+          item={openCitation}
+          onClose={() => setOpenCitation(null)}
+          onJumpToPaper={onJumpToPaper}
+        />
+      )}
+</section>
   );
 }

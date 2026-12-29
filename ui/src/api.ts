@@ -569,7 +569,7 @@ export interface BuildGraphResponse {
 }
 
 export const buildPaperGraph = (papers: LiteratureHit[], query?: string, signal?: AbortSignal) =>
-  post<BuildGraphResponse>("/api/papers/graph", { papers, query, resolveAnchors: true }, false, false, signal);
+  post<BuildGraphResponse>("/api/papers/graph", { papers, query, resolveAnchors: false }, false, false, signal);
 
 export interface EnrichGraphResponse {
   configured: boolean;
@@ -624,6 +624,29 @@ export interface BriefMetaEvent {
   citedPapers: { index: number; source: LiteratureSource; id: string; title: string }[];
 }
 
+export interface BriefCitationItem {
+  sourceId?: string;
+  quoteStatus?: "matched" | "unquoted" | "mismatch" | "paper";
+  matchedQuote?: string | null;
+  num: number;
+  paperIndex: number;
+  paperId: string;
+  paperTitle: string;
+  page: number;
+  lineStart: number;
+  lineEnd: number;
+  basis: string;
+  excerpt: string;
+  lines: string[];
+}
+
+export interface BriefFulltextProgress {
+  done: number;
+  total: number;
+  fulltext: number;
+  abstract: number;
+}
+
 export async function streamDiscoverBrief({
   query,
   papers,
@@ -631,6 +654,8 @@ export async function streamDiscoverBrief({
   signal,
   onMeta,
   onDelta,
+  onProgress,
+  onCitations,
   onDone,
 }: {
   query: string;
@@ -639,6 +664,8 @@ export async function streamDiscoverBrief({
   signal?: AbortSignal;
   onMeta?: (meta: BriefMetaEvent) => void;
   onDelta?: (text: string) => void;
+  onProgress?: (info: BriefFulltextProgress) => void;
+  onCitations?: (items: BriefCitationItem[]) => void;
   onDone?: (mode: string) => void;
 }): Promise<void> {
   const response = await projectRequest("/api/papers/discover/brief", {
@@ -668,7 +695,10 @@ export async function streamDiscoverBrief({
     const parsed = JSON.parse(dataLines.join("\n"));
     if (eventName === "meta") onMeta?.(parsed as BriefMetaEvent);
     else if (eventName === "delta" && typeof parsed.text === "string") onDelta?.(parsed.text);
-    else if (eventName === "done") onDone?.(String(parsed.mode || "done"));
+    else if (eventName === "progress") onProgress?.(parsed as BriefFulltextProgress);
+    else if (eventName === "citations" && Array.isArray(parsed.items)) {
+      onCitations?.(parsed.items as BriefCitationItem[]);
+    } else if (eventName === "done") onDone?.(String(parsed.mode || "done"));
   };
 
   while (true) {
@@ -886,6 +916,20 @@ export interface ExtractionRun {
   paperCount: number;
   createdAt: number;
   updatedAt: number;
+  papersJson?: string;
+}
+
+/** 每篇论文在任务中的抽取状态（全文 / 仅摘要 / 未获取全文 / 失败）。 */
+export interface ExtractionPaperState {
+  paperId: string;
+  status: "pending" | "fulltext" | "abstract" | "no_fulltext" | "failed";
+  basis: string;
+  detail: string;
+}
+
+export interface ExtractionRunDetail extends ExtractionRun {
+  papers?: LiteratureHit[];
+  paperStates?: ExtractionPaperState[];
 }
 
 export interface ExtractionRecord {
@@ -906,28 +950,52 @@ export interface ExtractionRecord {
   lineEnd: number;
   excerpt: string;
   verifyStatus: "verified" | "unverified";
-  /** 泛化列值（key → 文本）；老数据可能为空，回落到固定字段。 */
+  /** 泛化列值对象（新后端直接下发）；老数据只有 valuesJson 字符串。 */
   values?: Record<string, string>;
+  valuesJson?: string;
+  /** fulltext = PDF 页码，xml = 正文段号，abstract = 仅摘要。 */
+  evidenceBasis?: string;
+  packageId?: string;
+  sourceId?: string;
   /** 归属判定：本文自己的观测 / 引述他人研究 / 未判定。 */
   provenance?: string;
   createdAt: number;
 }
 
-export const createExtraction = (
-  ownerKey: string,
-  discoverHistoryId: string,
-  query: string,
-  columns: ExtractionColumnDef[],
-  paperIds?: string[],
-) =>
-  post<ExtractionRun>(
+export interface PaperCacheStats {
+  bytes: number;
+  limitBytes: number;
+  documents: number;
+}
+
+export interface ExtractionFulltextStatusItem {
+  id: string;
+  status: "ready" | "available" | "maybe" | "unpaywall" | "unknown" | string;
+  pdfUrl?: string | null;
+}
+
+export const fetchExtractionFulltextStatus = (papers: LiteratureHit[], signal?: AbortSignal) =>
+  post<{ items?: ExtractionFulltextStatusItem[]; cache?: PaperCacheStats | null }>(
+    "/api/extractions/fulltext-status",
+    { papers },
+    false,
+    false,
+    signal,
+  ).then((r) => ({ items: Array.isArray(r.items) ? r.items : [], cache: r.cache ?? null }));
+
+export const createExtraction = (input: {
+  ownerKey: string;
+  query: string;
+  papers: LiteratureHit[];
+  columns?: ExtractionColumnDef[];
+}) =>
+  post<ExtractionRunDetail>(
     "/api/extractions",
     {
-      ownerKey,
-      discoverHistoryId,
-      query,
-      columnsJson: JSON.stringify(columns),
-      paperIds: paperIds ?? [],
+      ownerKey: input.ownerKey,
+      query: input.query,
+      papers: input.papers,
+      columnsJson: input.columns && input.columns.length > 0 ? JSON.stringify(input.columns) : "[]",
     },
     false,
     false,
@@ -940,7 +1008,7 @@ export const listExtractions = (ownerKey: string, signal?: AbortSignal) =>
   ).then((r) => (Array.isArray(r.runs) ? r.runs : []));
 
 export const getExtraction = (ownerKey: string, id: string, signal?: AbortSignal) =>
-  get<ExtractionRun>(
+  get<ExtractionRunDetail>(
     `/api/extractions/item?${new URLSearchParams({ owner: ownerKey, id }).toString()}`,
     signal,
   );
@@ -971,11 +1039,11 @@ export const deleteExtraction = async (
   return data.deleted === true;
 };
 
-/** 大白话 → 抽取字段（LLM 拆列）。 */
-export const deriveExtractionColumns = (request: string) =>
+/** 大白话 → AI 自动定列（结合论文标题上下文）。 */
+export const deriveExtractionColumns = (request: string, context?: string) =>
   post<{ columns?: ExtractionColumnDef[] }>(
     "/api/extractions/derive",
-    { request },
+    { request, context: context ?? null },
     false,
     false,
   ).then((r) => (Array.isArray(r.columns) ? r.columns : []));

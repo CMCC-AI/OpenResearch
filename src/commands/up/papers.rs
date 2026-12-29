@@ -56,7 +56,7 @@ const ALL_LIT_SOURCES: [&str; 11] = [
     "unpaywall",
 ];
 
-const DISCOVER_CACHE_TTL: Duration = Duration::from_secs(300);
+const DISCOVER_CACHE_TTL: Duration = Duration::from_secs(7 * 86400);
 const DISCOVER_CACHE_MAX_ENTRIES: usize = 256;
 
 #[derive(Clone)]
