@@ -242,16 +242,11 @@ export function ScientificOperatorLibrary({
     <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-5">
         <header className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h2 className="m-0 flex items-center gap-2 text-lg font-normal text-text">
-                <FlaskConical size={18} className="text-primary" />科学工具算子库
-                <span className="text-xs text-subtext">已挂载 {operators.length} 个轻量化算子</span>
-              </h2>
-              <p className="mb-0 mt-1 text-sm leading-relaxed text-subtext">
-                覆盖生物信息与医学、化学与质谱数据解析、数字图像处理三大领域。所有算子采用 PEP 723 单文件封装（按需运行、无需预装重环境），支持一键转为 Skill 或交由 AI 润色生成专属 Agent 接入你的工作流。
-              </p>
-            </div>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="m-0 flex items-center gap-2 text-lg font-normal text-text">
+              <FlaskConical size={18} className="text-primary" />科学工具算子库
+              <span className="text-xs text-subtext">已挂载 {operators.length} 个轻量化算子</span>
+            </h2>
             {checkedOps.length > 0 && (
               <div className="flex shrink-0 flex-wrap items-center gap-2">
                 <span className="text-xs text-subtext">已选 {checkedOps.length} 个算子</span>

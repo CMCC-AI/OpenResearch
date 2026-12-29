@@ -21,7 +21,7 @@ import { WorkflowLibrary } from "./WorkflowLibrary";
 import { WorkflowNameSlot } from "./nameSlot";
 import { createAutosave } from "./autosave";
 import { stagePendingWorkflowUse } from "./pendingUse";
-import { createBlankDraft, DEFAULT_WORKFLOW_NAME, generatedToDraftInput, migrateDraftLayout, migrateFixedRoutes, removeWorkflowTask, validateWorkflowDraft, workflowDraftWarnings, workflowExpertIds, type WorkflowAgent, type WorkflowDraft, type WorkflowDraftInput, type WorkflowDraftIssue } from "./model";
+import { createBlankDraft, DEFAULT_WORKFLOW_NAME, generatedToDraftInput, migrateDraftLayout, migrateFixedRoutes, nextAvailableWorkflowName, removeWorkflowTask, validateWorkflowDraft, workflowDraftWarnings, workflowExpertIds, type WorkflowAgent, type WorkflowDraft, type WorkflowDraftInput, type WorkflowDraftIssue } from "./model";
 import { stageWorkflowConversation } from "./conversation";
 import { preloadWorkflowLayout, tidyWorkflowLayout } from "./tidy";
 import { useWorkflowDraftGeneration, WORKFLOW_DRAFT_STAGES } from "./useWorkflowDraftGeneration";
@@ -165,7 +165,13 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
   // 改名输入框放在全局页头的「科研首页 / 工作流」后面：受控状态仍归编辑器，
   // 槽位由 App 提供；单独渲染编辑器（槽位不存在）时留在工具栏里。
   const nameSlot = useContext(WorkflowNameSlot);
-  const nameInput = <input aria-label="工作流名称" value={draft.name} maxLength={200} placeholder={DEFAULT_WORKFLOW_NAME} onChange={(event) => change({ ...draft, name: event.target.value })} className="h-8 w-56 min-w-0 max-w-full rounded-md border border-transparent bg-transparent px-1.5 text-sm font-medium text-text transition-colors hover:border-border focus:border-border focus:bg-background focus:outline-none" />
+  // 手动起名撞名：照常自动保存（后端自动加序号），输入框旁给温和提示和预期新名，不报错打断。
+  const otherWorkflowNames = (libraryQuery.data ?? []).filter((entry) => entry.id !== id).map((entry) => entry.name);
+  const collisionTarget = draft.name.trim() ? nextAvailableWorkflowName(draft.name, otherWorkflowNames) : "";
+  const nameCollides = Boolean(collisionTarget && collisionTarget !== draft.name.trim());
+  const nameCollisionTitle = nameCollides ? `已有同名工作流，保存时会自动改为「${collisionTarget}」` : undefined;
+  const nameInput = <input aria-label="工作流名称" value={draft.name} maxLength={200} placeholder={DEFAULT_WORKFLOW_NAME} title={nameCollisionTitle} onChange={(event) => change({ ...draft, name: event.target.value })} className="h-8 w-56 min-w-0 max-w-full rounded-md border border-transparent bg-transparent px-1.5 text-sm font-medium text-text transition-colors hover:border-border focus:border-border focus:bg-background focus:outline-none" />;
+  const nameField = <>{nameInput}{nameCollides && <span role="status" className="hidden shrink-0 whitespace-nowrap text-xs text-subtext lg:inline" title={nameCollisionTitle}>重名，保存时加序号</span>}</>;
 
   // AI 排流程：进度与流式节点挂在编排页上，切标签页也不会丢；生成期间画布只作预览，
   // 不写回 canonical 草稿，也不触发自动保存。
@@ -182,6 +188,8 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
   // 自动保存按最新渲染状态取值：定时器闭包里只留 ref，避免拿到旧草稿。
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const saveStateRef = useRef(saveState);
   saveStateRef.current = saveState;
   const saverRef = useRef<ReturnType<typeof createAutosave> | null>(null);
@@ -262,8 +270,12 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
     const input = draft.name.trim() ? draft : { ...draft, name: DEFAULT_WORKFLOW_NAME };
     const saved = id ? await saveWorkflow(id, input) : await createWorkflow(input, projectId ?? "");
     setId(saved.id);
-    setDraft(draftInput(saved));
-    setDirty(false);
+    // 请求在飞期间用户又改了名字时，保留新输入并补排一次保存；没动过才采用服务端（可能加了序号）的名字。
+    const nameStillCurrent = draftRef.current.name === draft.name;
+    const savedInput = draftInput(saved);
+    setDraft(nameStillCurrent ? savedInput : { ...savedInput, name: draftRef.current.name });
+    setDirty(!nameStillCurrent);
+    if (!nameStillCurrent) ensureSaver().schedule();
     invalidateLibrary();
     return saved;
   }
@@ -401,7 +413,7 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
           <Button variant="ghost" active={tab === "operators"} aria-pressed={tab === "operators"} onClick={() => setTab("operators")}><FlaskConical size={15} />科学工具算子库 <span className="text-xs text-subtext">{operators.length}</span></Button>
         </div>
         {tab === "workflow" && <>
-          {!nameSlot && nameInput}
+          {!nameSlot && nameField}
           <div className="ms-auto flex flex-wrap items-center gap-2">
             {id && <Button variant="ghost" disabled={busy} onClick={() => setConfirmRemove(true)}><Trash2 size={14} />删除</Button>}
             <span role="status" className="text-xs text-subtext">{saveState === "saving" ? "保存中…" : saveState === "error" ? "保存失败" : saveState === "saved" ? "已自动保存" : ""}</span>
@@ -432,7 +444,7 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
           </div>
         </div>}
       </div>}
-      {nameSlot && createPortal(<><span aria-hidden="true" className="shrink-0">/</span>{nameInput}</>, nameSlot)}
+      {nameSlot && createPortal(<><span aria-hidden="true" className="shrink-0">/</span>{nameField}</>, nameSlot)}
     </div>
     {confirmRemove && <ConfirmDialog
       title="删除工作流"

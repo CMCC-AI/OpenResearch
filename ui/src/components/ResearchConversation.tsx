@@ -313,7 +313,7 @@ export function ResearchConversation({ projectId, study, renderMessage, onInspec
   if (timeline && !delivered && !notices && actionable.length === 0) return null;
   return <section aria-label="对话中的工作流" className={`flex min-w-0 flex-col gap-4${timeline ? "" : " rounded-xl border border-border-variant bg-surface p-4"}`} onClickCapture={event => { if (event.target instanceof Element && event.target.closest("summary")) onInspect?.(); }}>
     {!timeline && <div className="flex flex-wrap items-center justify-between gap-2">
-      <strong className="text-sm font-semibold text-text">{plan?.workflowSource?.name ?? "科研工作流"}{plan && study.plans.length > 1 ? ` · 计划 v${plan.version}` : ""}</strong>
+      <strong className="text-sm font-semibold text-text">{plan?.workflowSource?.name ?? "工作流"}{plan && study.plans.length > 1 ? ` · 计划 v${plan.version}` : ""}</strong>
       <span role="status" className="rounded-full bg-background px-2 py-0.5 text-xs text-subtext">{researchAttention(study)}</span>
     </div>}
     {!timeline && progress.total > 0 && !notStarted && <div className="flex items-center gap-3"><div className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-background" role="progressbar" aria-label="研究步骤完成情况" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.completed}><div className="h-full rounded-full bg-primary" style={{ width: `${progress.completed / progress.total * 100}%` }} /></div><span className="shrink-0 text-xs text-subtext">{progress.completed}/{progress.total} 个步骤已结束</span></div>}

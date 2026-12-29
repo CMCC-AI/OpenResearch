@@ -669,11 +669,8 @@ export function AgentLibrary({ agents, mcpServers = [], userSkills = [], operato
 
   const browse = <>
     <header className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="m-0 text-lg font-normal">Agents</h2>
-          <p className="mb-0 mt-1 text-sm leading-relaxed text-subtext">内置专家来自科研专家团，随产品发布、配置只读；自定义 Agent 由你新建，可以和内置专家混合编排。用来源标签分开找。</p>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="m-0 text-lg font-normal">Agents</h2>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           <Button variant="primary" className="rounded-full border-text bg-text text-background [&:hover:not(:disabled)]:border-text [&:hover:not(:disabled)]:bg-text/90" onClick={() => openForm(null)}><Plus size={15} />新建 Agent</Button>
         </div>

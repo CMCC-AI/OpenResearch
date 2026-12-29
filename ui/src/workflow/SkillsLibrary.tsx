@@ -362,11 +362,8 @@ export function SkillsLibrary({ skills, agents, projects, projectId, sessionId =
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-5">
       {mode !== "browse" ? formView() : selected ? detailView(selected) : <>
         <header className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h2 className="m-0 text-lg font-normal">技能库</h2>
-              <p className="mb-0 mt-1 text-sm leading-relaxed text-subtext">内置技能随产品发布；我的技能默认不生效，绑定项目或专家后才可用，也可以在对话里用 /技能名 调用。{canOpenConversation ? "不知道怎么写，可以点「在对话中创建」让 AI 起草。" : "也可以回对话让 AI 帮你创建。"}</p>
-            </div>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="m-0 text-lg font-normal">技能库</h2>
             <div className="flex shrink-0 flex-wrap items-center gap-2">
               <Button variant="primary" className="rounded-full border-text bg-text text-background [&:hover:not(:disabled)]:border-text [&:hover:not(:disabled)]:bg-text/90" disabled={busy} onClick={() => inputRef.current?.click()}>{busy ? <Spinner /> : <Upload size={15} />}上传</Button>
               {canOpenConversation && <Button variant="ghost" className="rounded-full" onClick={openConversation}><MessagesSquare size={15} />在对话中创建</Button>}

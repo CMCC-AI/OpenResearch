@@ -33,6 +33,7 @@ new Function("require", "exports", code)((name) => {
   if (name === "react") return { ...React, useRef: (value) => ({ current: value }), useState: state };
   if (name === "../workflow/model") return { searchWorkflows };
   if (name === "../workflow/WorkflowSearch") return searchBoxExports;
+  if (/\.svg$/.test(name)) return { default: name };
   return require(name);
 }, exported);
 function nodes(tree) {
@@ -68,7 +69,7 @@ test("work modes retain their names and show exactly three top-level categories"
   const tree = render({ value: "normal", onChange: (value) => changes.push(value) });
   const select = tree.find((node) => node.props["aria-label"] === "工作模式大类");
   const options = nodes(select).filter((node) => node.type === "option");
-  assert.deepEqual(options.map((node) => [node.props.value, node.props.children]), [["normal", "工作模式"], ["team", "专家团模式"], ["workflow", "工作流模式"]]);
+  assert.deepEqual(options.map((node) => [node.props.value, node.props.children]), [["normal", "工作模式"], ["team", "专家团模式"], ["workflow", "工作流"]]);
   assert.ok(!tree.some((node) => node.props["aria-label"] === "科研专家团预设子模式"));
   select.props.onChange({ target: { value: "team" } });
   assert.deepEqual(changes, ["team"]);
@@ -129,7 +130,7 @@ test("workflow-bound studies display as workflow mode with the bound name", () =
   const tree = render({ value: "workflow", boundWorkflowName: "文献流水线", readOnly: true, onChange() { throw new Error("unexpected mutation"); } });
   assert.ok(!tree.some((node) => node.type === "select"));
   const text = tree.filter((node) => node.type === "span").flatMap((node) => React.Children.toArray(node.props.children)).filter((child) => typeof child === "string").join("");
-  assert.ok(text.includes("工作流模式"));
+  assert.ok(text.includes("工作流 · 文献流水线"));
   assert.ok(text.includes("文献流水线"));
   assert.ok(!text.includes("这个对话使用工作流"));
   assert.ok(!text.includes("专家团模式"));
@@ -191,6 +192,8 @@ test("compact workflow menu gains a search box once the list grows", () => {
   searchInput.props.onChange({ target: { value: "庚" } });
   tree = render({ value: "workflow", onChange() {}, compact: true, workflowDraftId: null, onWorkflowDraftChange: (id) => localDrafts.push(id) });
   // 三档大类常驻，工作流列表被过滤到一条。
-  assert.deepEqual(tree.filter((node) => node.props.role === "menuitemradio").map((node) => itemText(node)), ["工作模式", "专家团模式", "工作流模式", "庚"]);
+  assert.deepEqual(tree.filter((node) => node.props.role === "menuitemradio").map((node) => itemText(node)), ["工作模式", "专家团模式", "工作流", "庚"]);
+  const workflowMenuImg = tree.filter((node) => node.props.role === "menuitemradio")[2] && tree.find((node) => node.type === "img" && String(node.props.src).includes("workflow-mono.svg"));
+  assert.ok(workflowMenuImg, "工作流档应使用侧栏同一张 workflow-mono.svg 图标");
   savedWorkflows = [{ id: "wf-1", name: "文献流水线", tasks: [] }, { id: "wf-2", name: "复现流水线", tasks: [] }];
 });

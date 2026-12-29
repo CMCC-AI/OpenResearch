@@ -132,7 +132,7 @@ export function DisciplinesPage() {
   const addToMyWorkflows = async (item: WorkflowShelfItem) => {
     const result = await ensureWorkflowDraft(item);
     if (result?.created) {
-      showAlert("已加入「科研工作流」", "success");
+      showAlert("已加入「工作流」", "success");
     }
   };
 
@@ -631,8 +631,8 @@ export function DisciplinesPage() {
                             <Link
                               to="/workflows"
                               search={{ draftId: savedId }}
-                              aria-label={`在科研工作流中打开：${item.title}`}
-                              title="已加入科研工作流，点击编辑"
+                              aria-label={`在工作流中打开：${item.title}`}
+                              title="已加入工作流，点击编辑"
                               className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-accent-blue-border bg-accent-blue-subtle text-primary transition-colors hover:bg-primary hover:text-background"
                             >
                               <BookmarkCheck size={15} aria-hidden="true" />
@@ -641,8 +641,8 @@ export function DisciplinesPage() {
                             <button
                               type="button"
                               disabled={isBusy}
-                              aria-label={`加入科研工作流：${item.title}`}
-                              title="加入科研工作流"
+                              aria-label={`加入工作流：${item.title}`}
+                              title="加入工作流"
                               onClick={() => void addToMyWorkflows(item)}
                               className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border-variant bg-background text-subtext transition-colors hover:border-primary hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
                             >
@@ -899,7 +899,7 @@ export function DisciplinesPage() {
                           className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-4 text-sm font-medium text-text transition-colors hover:border-primary hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           <Bookmark size={14} aria-hidden="true" />
-                          <span>{isBusy ? "正在加入…" : "加入科研工作流"}</span>
+                          <span>{isBusy ? "正在加入…" : "加入工作流"}</span>
                         </button>
                       )}
                       <button

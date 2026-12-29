@@ -219,6 +219,19 @@ export interface WorkflowDraft extends WorkflowDraftInput {
   updatedAt: number;
 }
 
+/** 与后端 unique_workflow_name 同一套规则：名称不撞名就原样返回，撞名时从「名称 (1)」起递增；用于编辑器改名时的重名预览提示。 */
+export function nextAvailableWorkflowName(name: string, takenNames: Iterable<string>): string {
+  const base = name.trim();
+  const taken = new Set(Array.from(takenNames, (item) => item.trim()));
+  if (!base || !taken.has(base)) return base;
+  const stemMatch = base.match(/^(.*?)\s*\(\d+\)\s*$/);
+  const stem = (stemMatch?.[1]?.trim() || base).trim();
+  for (let index = 1; ; index += 1) {
+    const candidate = `${stem} (${index})`;
+    if (!taken.has(candidate)) return candidate;
+  }
+}
+
 /** 工作流挑选界面的统一搜索：名称与任务说明都参与匹配，大小写不敏感；空关键词原样返回。 */
 export function searchWorkflows(drafts: WorkflowDraft[], keyword: string): WorkflowDraft[] {
   const query = keyword.trim().toLowerCase();

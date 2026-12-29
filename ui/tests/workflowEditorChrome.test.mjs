@@ -16,7 +16,7 @@ const validDraft = {
 function nodes(tree) { return React.isValidElement(tree) ? [tree, ...React.Children.toArray(tree.props.children).flatMap(nodes)] : []; }
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-function harness({ projectId, sessionId = null, nameSlot = null, savedDraft = null, initialDraftId } = {}) {
+function harness({ projectId, sessionId = null, nameSlot = null, savedDraft = null, initialDraftId, workflows = [] } = {}) {
   let cursor = 0;
   const slots = [], calls = [], exported = {}, effects = [];
   let hookOptions = null;
@@ -39,6 +39,7 @@ function harness({ projectId, sessionId = null, nameSlot = null, savedDraft = nu
       const key = options.queryKey.join(":");
       if (key.startsWith("workflowAgents")) return query(agents);
       if (key.startsWith("workflowDraft")) return query(savedDraft);
+      if (key.startsWith("workflowList")) return query(workflows);
       if (key.startsWith("scientificOperatorsCatalog")) return query({ runtime: { baseUrl: "" }, domains: [], operators: [] });
       return query();
     } };
@@ -148,6 +149,29 @@ test("renaming schedules the autosave and going back flushes it", async () => {
   assert.deepEqual(h.calls, [["schedule"], ["flush"]]);
   // 返回后回到工作流库总览（onBack 只是路由状态回退）。
   assert.ok(render().some(node => node.type === "WorkflowLibrary"));
+});
+
+test("duplicate workflow name shows a non-blocking hint with the (1) target and clears once unique", () => {
+  assert.equal(model.nextAvailableWorkflowName("通路梳理", ["通路梳理"]), "通路梳理 (1)");
+  assert.equal(model.nextAvailableWorkflowName("通路梳理", ["通路梳理", "通路梳理 (1)"]), "通路梳理 (2)");
+  assert.equal(model.nextAvailableWorkflowName("通路梳理 (1)", ["通路梳理 (1)"]), "通路梳理 (2)");
+  assert.equal(model.nextAvailableWorkflowName("新名字", ["通路梳理"]), "新名字");
+
+  const h = harness({ nameSlot: { id: "slot" }, workflows: [{ id: "other", name: "通路梳理" }] });
+  const { render } = h.openEditor(null);
+  const portalText = () => JSON.stringify(render().find(node => node.type === "portal"));
+  const input = () => {
+    const find = (tree) => (Array.isArray(tree) ? tree.flatMap(find) : tree && tree.type === "input" ? [tree] : React.Children.toArray(tree?.props?.children).flatMap(find));
+    return find(render().find(node => node.type === "portal"))[0];
+  };
+  assert.ok(!portalText().includes("重名，保存时加序号"));
+  input().props.onChange({ target: { value: "通路梳理" } });
+  assert.ok(portalText().includes("重名，保存时加序号"));
+  assert.ok(input().props.title.includes("通路梳理 (1)"));
+  assert.ok(h.calls.includes("schedule") || h.calls.some(call => Array.isArray(call) && call[0] === "schedule"));
+  // 改成未占用的名字后提示立即消失。
+  input().props.onChange({ target: { value: "通路梳理复现" } });
+  assert.ok(!portalText().includes("重名，保存时加序号"));
 });
 
 test("the name moves into the page-header slot when the shell provides one", () => {

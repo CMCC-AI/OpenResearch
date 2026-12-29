@@ -208,7 +208,7 @@ export function WorkflowPane({ sessionId, sessions, onOpenSession, onOpenStudio,
       <div className="min-w-0 flex-1"><h2 className="m-0 truncate text-base font-normal">工作流 · {name ?? "未绑定"}</h2>{statusLine && <p role="status" className="m-0 text-xs text-subtext">{statusLine}</p>}</div>
       <Button size="small" variant="ghost" onClick={onOpenStudio}>打开工作流库</Button>
     </header>
-    {!sessionId ? <EmptyHint text="开始对话后，这里会显示绑定的工作流。" /> : studyQuery.isPending ? <p className="p-4 text-sm text-subtext">正在读取工作流状态…</p> : studyQuery.error ? <ErrorState compact title="工作流状态读取失败" detail={studyQuery.error.message} onRetry={() => void studyQuery.refetch()} /> : !graph ? <EmptyHint text="这个对话还没有工作流。在输入框切换到「工作流模式」后，流程会显示在这里。" /> : <>
+    {!sessionId ? <EmptyHint text="开始对话后，这里会显示绑定的工作流。" /> : studyQuery.isPending ? <p className="p-4 text-sm text-subtext">正在读取工作流状态…</p> : studyQuery.error ? <ErrorState compact title="工作流状态读取失败" detail={studyQuery.error.message} onRetry={() => void studyQuery.refetch()} /> : !graph ? <EmptyHint text="这个对话还没有工作流。在输入框切换到「工作流」后，流程会显示在这里。" /> : <>
       <div className="relative min-h-32 flex-1 border-b border-border">
         <WorkflowOverview key={`${study?.id ?? "preview"}-${plan?.version ?? 0}`} ref={overview} nodes={overviewNodes} edges={overviewEdges} selected={selected} currentIds={currentIds} onSelect={(id) => { setRecordsOpen(false); setSelected(id); }} freezeHeight={Boolean(selected) || recordsOpen} />
       </div>

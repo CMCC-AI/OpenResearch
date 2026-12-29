@@ -52,7 +52,7 @@ test("parallel experts keep their persisted identity and branch; dispatch instru
     "expert-b": [message("b-user", "user", "PRIVATE_DISPATCH"), message("b-work", "assistant", "Second expert work", "b-user")],
   } });
   const html = app.render(fixture());
-  assert.match(html, /科研工作流/); assert.match(html, /First expert work/); assert.match(html, /Second expert work/);
+  assert.match(html, /工作流/); assert.match(html, /First expert work/); assert.match(html, /Second expert work/);
   assert.match(html, /data-expert-message-id="a-work"/); assert.match(html, /data-session="expert-b"/);
   assert.doesNotMatch(html, /PRIVATE_DISPATCH/);
   assert.match(html, /data-confirmation-placement="conversation"/);

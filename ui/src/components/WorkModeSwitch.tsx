@@ -3,18 +3,23 @@ import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { usePopover } from "./ModelPicker";
 import { useFloatingMenuPosition } from "../useFloatingMenuPosition";
-import { Users, GitBranch, Workflow, ChevronDown, Check } from "lucide-react";
+import { Users, GitBranch, ChevronDown, Check } from "lucide-react";
+import workflowMonoIcon from "../assets/workbench/workflow-mono.svg";
 import { listWorkflows } from "../api";
 import { workspaceKey } from "../queries/client";
 import { researchModes, type ResearchMode, type PresetWorkflowMode } from "../research";
 import { searchWorkflows, type WorkflowDraft } from "../workflow/model";
 import { WorkflowSearchBox } from "../workflow/WorkflowSearch";
 export type WorkMode = "normal" | "workflow" | ResearchMode;
-export const workModeLabels = { normal: "工作模式", team: "专家团模式", workflow: "工作流模式" };
+export const workModeLabels = { normal: "工作模式", team: "专家团模式", workflow: "工作流" };
 
 type WorkModeCategory = "normal" | "team" | "workflow";
 const workModeCategory = (mode: WorkMode): WorkModeCategory => mode === "normal" ? "normal" : mode === "workflow" ? "workflow" : "team";
-const categoryIcon = (category: WorkModeCategory) => category === "normal" ? GitBranch : category === "workflow" ? Workflow : Users;
+/** 与左侧导航「工作流」入口共用同一张图标，避免模式下拉里换成另一个图形认不出。 */
+function WorkflowModeIcon({ size = 15, className }: { size?: number; className?: string }) {
+  return <img src={workflowMonoIcon} width={size} height={size} alt="" className={className} />;
+}
+const categoryIcon = (category: WorkModeCategory) => category === "normal" ? GitBranch : category === "workflow" ? WorkflowModeIcon : Users;
 /** 紧凑菜单的列表超过这个数量才内置搜索框；少的时候保持菜单轻量，专门的挑选入口始终有搜索。 */
 const WORKFLOW_SEARCH_MIN = 6;
 
@@ -81,7 +86,7 @@ function CompactWorkModeSwitch(props: CompactWorkModeSwitchProps) {
         {workflows.length === 0 ? <div className="px-2 pb-2 text-xs text-subtext">{workflowsHint}</div>
           : workflows.length < WORKFLOW_SEARCH_MIN ? workflows.map((entry) => <WorkflowRadio key={entry.id} entry={entry} selected={props.workflowDraftId === entry.id} onPick={pickWorkflow} />)
             : <>
-              <div className="px-1 pb-1"><WorkflowSearchBox value={workflowSearch} onChange={setWorkflowSearch} matched={matchedWorkflows.length} total={workflows.length} /></div>
+              <div className="px-1 pb-1"><WorkflowSearchBox compact value={workflowSearch} onChange={setWorkflowSearch} matched={matchedWorkflows.length} total={workflows.length} /></div>
               <div className="max-h-56 overflow-y-auto">
                 {matchedWorkflows.length === 0 ? <div role="status" className="px-2 pb-2 text-xs text-subtext">没有匹配「{workflowSearch.trim()}」的工作流，换个关键词试试。</div>
                   : matchedWorkflows.map((entry) => <WorkflowRadio key={entry.id} entry={entry} selected={props.workflowDraftId === entry.id} onPick={pickWorkflow} />)}
@@ -108,8 +113,8 @@ function WorkflowDraftPicker({ workflowDraftId, onWorkflowDraftChange, workflows
       <span className="truncate">{label}</span><ChevronDown size={12} className="shrink-0 text-subtext" />
     </button>
     {open && createPortal(<div ref={ref} style={menuPosition ?? { visibility: "hidden" }} role="dialog" aria-label="选择研究工作流" className="fixed z-1000 flex flex-col gap-2 overflow-hidden rounded-xl border border-border bg-background p-1.5 shadow-dropdown" onKeyDown={(event) => { if (event.key === "Escape") setOpen(false); }}>
-      {workflows.length === 0 ? <p className="m-0 px-2.5 py-2 text-xs text-subtext">还没有保存的工作流，可先到「科研工作流」中创建。</p> : <>
-        <div className="px-1.5 pt-1"><WorkflowSearchBox value={search} onChange={setSearch} matched={matched.length} total={workflows.length} autoFocus onKeyDown={(event) => { if (event.key === "Enter") event.preventDefault(); }} /></div>
+      {workflows.length === 0 ? <p className="m-0 px-2.5 py-2 text-xs text-subtext">还没有保存的工作流，可先到「工作流」中创建。</p> : <>
+        <div className="px-1.5 pt-1"><WorkflowSearchBox compact value={search} onChange={setSearch} matched={matched.length} total={workflows.length} autoFocus onKeyDown={(event) => { if (event.key === "Enter") event.preventDefault(); }} /></div>
         <div className="min-h-0 overflow-y-auto">
           {matched.length === 0 ? <p role="status" className="m-0 px-2.5 py-2 text-xs text-subtext">没有匹配「{search.trim()}」的工作流，换个关键词试试。</p>
             : matched.map((entry) => <button key={entry.id} type="button" role="menuitemradio" aria-checked={workflowDraftId === entry.id} onClick={() => { onWorkflowDraftChange(entry.id); setOpen(false); }} className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-2 text-start text-sm text-text hover:bg-surface">
