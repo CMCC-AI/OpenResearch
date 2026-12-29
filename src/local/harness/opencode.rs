@@ -359,8 +359,8 @@ fn snapshot_config() -> (Value, bool) {
     let connections = crate::local::local_models::read().unwrap_or_default();
     let global = crate::local::opencode::runtime_config_dir();
     let mut paths = vec![global.join("opencode.json")];
-    let bundled = crate::local::opencode::using_bundled_opencode();
-    if !bundled {
+    let isolated = crate::local::opencode::isolated_runtime_active();
+    if !isolated {
         if let Some(custom) = crate::local::shell_env::var("OPENCODE_CONFIG") {
             paths.push(PathBuf::from(custom));
         }
@@ -371,7 +371,7 @@ fn snapshot_config() -> (Value, bool) {
             }
         }
     }
-    let inline = if bundled {
+    let inline = if isolated {
         None
     } else {
         crate::local::shell_env::var("OPENCODE_CONFIG_CONTENT")
@@ -383,7 +383,7 @@ fn snapshot_config() -> (Value, bool) {
             .map(|value| value.to_string_lossy())
             .as_deref(),
     );
-    if crate::local::platform_gateway::has_gateway_models() {
+    if crate::local::platform_gateway::has_gateway_config() {
         let _ = crate::local::platform_gateway::merge_config(&mut config, None);
     }
     if !connections.is_empty() {
@@ -2635,5 +2635,51 @@ mod managed_provider_tests {
         });
         assert_eq!(configured_providers(&config), vec!["anonymous", "company"]);
         assert!(configured_providers(&serde_json::json!({})).is_empty());
+    }
+
+    #[test]
+    fn provider_enabled_respects_gateway_free_model_switch() {
+        let make_state = |model_config| crate::local::platform_gateway::PlatformGatewayState {
+            account_url: "https://research.example.org".into(),
+            token: "T".repeat(43),
+            refresh_token: None,
+            expires_at: None,
+            node_id: None,
+            user: crate::local::platform_gateway::GatewayUser {
+                id: "u1".into(),
+                email: "alice@example.org".into(),
+                name: "Alice".into(),
+                is_admin: false,
+            },
+            deep_literature_url: None,
+            gateway_enabled: true,
+            model_config,
+            synced_at_ms: 1,
+            offline: false,
+            last_error: None,
+        };
+
+        let mut off_cfg = json!({});
+        let off_state = make_state(json!({
+            "enabled_providers": ["moonshotai-cn"],
+            "provider": {
+                "moonshotai-cn": { "whitelist": ["kimi-k2.6"], "models": { "kimi-k2.6": {} } }
+            }
+        }));
+        crate::local::platform_gateway::merge_state_into_config(&mut off_cfg, &off_state, None)
+            .unwrap();
+        assert!(!provider_enabled(&off_cfg, "opencode"));
+
+        let mut on_cfg = off_cfg.clone();
+        let on_state = make_state(json!({
+            "enabled_providers": ["moonshotai-cn", "opencode"],
+            "provider": {
+                "moonshotai-cn": { "whitelist": ["kimi-k2.6"], "models": { "kimi-k2.6": {} } },
+                "opencode": { "whitelist": ["hy4-flash-free"] }
+            }
+        }));
+        crate::local::platform_gateway::merge_state_into_config(&mut on_cfg, &on_state, None)
+            .unwrap();
+        assert!(provider_enabled(&on_cfg, "opencode"));
     }
 }

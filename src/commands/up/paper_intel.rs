@@ -958,13 +958,13 @@ fn collect_opencode_models(
 }
 
 fn read_discover_default_model_file() -> Option<String> {
-    let mut paths = vec![crate::local::harness::xdg_config_home()
-        .join("opencode")
-        .join("discover-model.json")];
-    if let Some(custom_dir) = crate::local::shell_env::var("OPENCODE_CONFIG_DIR") {
-        let p = std::path::PathBuf::from(custom_dir).join("discover-model.json");
-        if !paths.contains(&p) {
-            paths.push(p);
+    let mut paths = vec![crate::local::opencode::runtime_config_dir().join("discover-model.json")];
+    if !crate::local::opencode::isolated_runtime_active() {
+        if let Some(custom_dir) = crate::local::shell_env::var("OPENCODE_CONFIG_DIR") {
+            let p = std::path::PathBuf::from(custom_dir).join("discover-model.json");
+            if !paths.contains(&p) {
+                paths.push(p);
+            }
         }
     }
     let mut found = None;
@@ -984,17 +984,18 @@ fn read_discover_default_model_file() -> Option<String> {
 }
 
 fn read_merged_opencode_config() -> Value {
-    let global = crate::local::harness::xdg_config_home()
-        .join("opencode")
-        .join("opencode.json");
+    let isolated = crate::local::opencode::isolated_runtime_active();
+    let global = crate::local::opencode::runtime_config_dir().join("opencode.json");
     let mut paths = vec![global];
-    if let Some(custom) = crate::local::shell_env::var("OPENCODE_CONFIG") {
-        paths.push(std::path::PathBuf::from(custom));
-    }
-    if let Some(custom_dir) = crate::local::shell_env::var("OPENCODE_CONFIG_DIR") {
-        let p = std::path::PathBuf::from(custom_dir).join("opencode.json");
-        if !paths.contains(&p) {
-            paths.push(p);
+    if !isolated {
+        if let Some(custom) = crate::local::shell_env::var("OPENCODE_CONFIG") {
+            paths.push(std::path::PathBuf::from(custom));
+        }
+        if let Some(custom_dir) = crate::local::shell_env::var("OPENCODE_CONFIG_DIR") {
+            let p = std::path::PathBuf::from(custom_dir).join("opencode.json");
+            if !paths.contains(&p) {
+                paths.push(p);
+            }
         }
     }
 
@@ -1008,14 +1009,40 @@ fn read_merged_opencode_config() -> Value {
             }
         }
     }
-    if let Some(inline) = crate::local::shell_env::var("OPENCODE_CONFIG_CONTENT") {
-        if let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(&inline.to_string_lossy()) {
-            for (k, v) in obj {
-                merged.insert(k, v);
+    if !isolated {
+        if let Some(inline) = crate::local::shell_env::var("OPENCODE_CONFIG_CONTENT") {
+            if let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(&inline.to_string_lossy())
+            {
+                for (k, v) in obj {
+                    merged.insert(k, v);
+                }
             }
         }
     }
     Value::Object(merged)
+}
+
+fn append_opencode_discover_models(
+    models: &mut Vec<DiscoverModelEntry>,
+    seen: &mut HashSet<String>,
+    platform_default_model: &mut Option<String>,
+    discover_default_model: &mut Option<String>,
+    discovered: (Vec<DiscoverModelEntry>, Option<String>, Option<String>),
+    gateway_policy: bool,
+) {
+    let (oc_models, oc_platform_default, oc_discover_default) = discovered;
+    for entry in oc_models {
+        if gateway_policy && entry.provider == "opencode" {
+            continue;
+        }
+        push_unique_model(models, seen, entry);
+    }
+    if platform_default_model.is_none() {
+        *platform_default_model = oc_platform_default.filter(|id| seen.contains(id.as_str()));
+    }
+    if discover_default_model.is_none() {
+        *discover_default_model = oc_discover_default.filter(|id| seen.contains(id.as_str()));
+    }
 }
 
 fn build_discover_catalog() -> DiscoverCatalog {
@@ -1062,18 +1089,17 @@ fn build_discover_catalog() -> DiscoverCatalog {
     }
 
     // 2. Managed executor / local OpenCode config + discover-model.json
+    let gateway_policy = crate::local::platform_gateway::has_gateway_config();
     let merged_oc = read_merged_opencode_config();
-    let (oc_models, oc_platform_default, oc_discover_default) =
-        collect_opencode_models(&merged_oc, read_discover_default_model_file());
-    for entry in oc_models {
-        push_unique_model(&mut models, &mut seen, entry);
-    }
-    if platform_default_model.is_none() {
-        platform_default_model = oc_platform_default;
-    }
-    if discover_default_model.is_none() {
-        discover_default_model = oc_discover_default;
-    }
+    let discovered = collect_opencode_models(&merged_oc, read_discover_default_model_file());
+    append_opencode_discover_models(
+        &mut models,
+        &mut seen,
+        &mut platform_default_model,
+        &mut discover_default_model,
+        discovered,
+        gateway_policy,
+    );
 
     // 3. Local inference connections (local-models.json)
     if let Ok(connections) = crate::local::local_models::read() {
@@ -2565,6 +2591,43 @@ mod tests {
                 .unwrap()
                 .unwrap();
         assert_eq!(fallback.id, "opencode/hy4-flash-free");
+    }
+
+    #[test]
+    fn gateway_policy_blocks_local_opencode_models_in_discover_catalog() {
+        let cfg = serde_json::json!({
+            "enabled_providers": ["deepseek", "opencode"],
+            "model": "opencode/hy4-flash-free",
+            "provider": {
+                "deepseek": {
+                    "npm": "@ai-sdk/openai-compatible",
+                    "options": { "baseURL": "https://api.deepseek.com/v1/", "apiKey": "sk-ds" },
+                    "whitelist": ["deepseek-chat"],
+                    "models": { "deepseek-chat": { "name": "DeepSeek V3" } }
+                },
+                "opencode": {
+                    "whitelist": ["hy4-flash-free"]
+                }
+            }
+        });
+        let discovered =
+            super::collect_opencode_models(&cfg, Some("opencode/hy4-flash-free".to_string()));
+        let mut models = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut platform_default = None;
+        let mut discover_default = None;
+        super::append_opencode_discover_models(
+            &mut models,
+            &mut seen,
+            &mut platform_default,
+            &mut discover_default,
+            discovered,
+            true,
+        );
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].id, "deepseek/deepseek-chat");
+        assert!(platform_default.is_none());
+        assert!(discover_default.is_none());
     }
 
     #[test]

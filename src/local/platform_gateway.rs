@@ -629,6 +629,63 @@ pub fn status() -> Result<PlatformGatewayStatus> {
     Ok(status_from_state(state.as_ref()))
 }
 
+fn state_has_gateway_policy(state: &PlatformGatewayState) -> bool {
+    state.gateway_enabled
+        && state.model_config.is_object()
+        && (state
+            .model_config
+            .get("enabled_providers")
+            .is_some_and(Value::is_array)
+            || state
+                .model_config
+                .get("provider")
+                .is_some_and(Value::is_object))
+}
+
+pub fn has_gateway_config() -> bool {
+    let Ok(Some(state)) = read_state() else {
+        return false;
+    };
+    state_has_gateway_policy(&state)
+}
+
+fn state_allows_opencode_free_models(state: &PlatformGatewayState) -> bool {
+    let enabled_allows = state
+        .model_config
+        .get("enabled_providers")
+        .and_then(Value::as_array)
+        .is_none_or(|list| list.iter().any(|v| v.as_str() == Some("opencode")));
+    if !enabled_allows {
+        return false;
+    }
+    state
+        .model_config
+        .pointer("/provider/opencode/whitelist")
+        .and_then(Value::as_array)
+        .is_some_and(|list| {
+            list.iter()
+                .any(|v| v.as_str().is_some_and(|s| !s.trim().is_empty()))
+        })
+}
+
+fn is_blocked_opencode_model(
+    model: &str,
+    state: &PlatformGatewayState,
+    opencode_free_enabled: bool,
+) -> bool {
+    let Some(model_id) = model.strip_prefix("opencode/") else {
+        return false;
+    };
+    if !opencode_free_enabled || model_id.trim().is_empty() {
+        return true;
+    }
+    !state
+        .model_config
+        .pointer("/provider/opencode/whitelist")
+        .and_then(Value::as_array)
+        .is_some_and(|list| list.iter().any(|v| v.as_str() == Some(model_id)))
+}
+
 pub fn has_gateway_models() -> bool {
     let Ok(Some(state)) = read_state() else {
         return false;
@@ -1587,19 +1644,10 @@ pub(crate) fn merge_state_into_config(
     state: &PlatformGatewayState,
     _model: Option<&str>,
 ) -> Result<()> {
-    if !state.gateway_enabled {
+    if !state_has_gateway_policy(state) {
         return Ok(());
     }
-    let Some(src_providers) = state
-        .model_config
-        .get("provider")
-        .and_then(Value::as_object)
-    else {
-        return Ok(());
-    };
-    if src_providers.is_empty() {
-        return Ok(());
-    }
+    let opencode_free_enabled = state_allows_opencode_free_models(state);
     let config = config
         .as_object_mut()
         .ok_or_else(|| anyhow!("OpenCode inline config must be a JSON object."))?;
@@ -1610,51 +1658,88 @@ pub(crate) fn merge_state_into_config(
         .ok_or_else(|| anyhow!("OpenCode provider config must be a JSON object."))?;
 
     let mut added_ids: Vec<String> = Vec::new();
-    for (id, raw_entry) in src_providers {
-        let mut entry = raw_entry.clone();
-        if id != "opencode" {
-            if let Some(obj) = entry.as_object_mut() {
-                let options = obj
-                    .entry("options")
-                    .or_insert_with(|| json!({}))
-                    .as_object_mut();
-                if let Some(opt) = options {
-                    let existing_base = opt
-                        .get("baseURL")
-                        .and_then(Value::as_str)
-                        .map(str::to_string);
-                    opt.insert(
-                        "baseURL".into(),
-                        json!(rewrite_gateway_url(
-                            &state.account_url,
-                            existing_base.as_deref()
-                        )),
-                    );
-                    opt.insert("apiKey".into(), json!(state.token));
-                }
-                if let Some(models) = obj.get_mut("models").and_then(Value::as_object_mut) {
-                    for model_entry in models.values_mut() {
-                        if let Some(api_val) = model_entry
-                            .pointer("/provider/api")
+    if let Some(src_providers) = state
+        .model_config
+        .get("provider")
+        .and_then(Value::as_object)
+    {
+        for (id, raw_entry) in src_providers {
+            if id == "opencode" && !opencode_free_enabled {
+                continue;
+            }
+            let mut entry = raw_entry.clone();
+            if id != "opencode" {
+                if let Some(obj) = entry.as_object_mut() {
+                    let options = obj
+                        .entry("options")
+                        .or_insert_with(|| json!({}))
+                        .as_object_mut();
+                    if let Some(opt) = options {
+                        let existing_base = opt
+                            .get("baseURL")
                             .and_then(Value::as_str)
-                            .map(str::to_string)
-                        {
-                            if let Some(prov) = model_entry
-                                .get_mut("provider")
-                                .and_then(Value::as_object_mut)
+                            .map(str::to_string);
+                        opt.insert(
+                            "baseURL".into(),
+                            json!(rewrite_gateway_url(
+                                &state.account_url,
+                                existing_base.as_deref()
+                            )),
+                        );
+                        opt.insert("apiKey".into(), json!(state.token));
+                    }
+                    if let Some(models) = obj.get_mut("models").and_then(Value::as_object_mut) {
+                        for model_entry in models.values_mut() {
+                            if let Some(api_val) = model_entry
+                                .pointer("/provider/api")
+                                .and_then(Value::as_str)
+                                .map(str::to_string)
                             {
-                                prov.insert(
-                                    "api".into(),
-                                    json!(rewrite_gateway_url(&state.account_url, Some(&api_val))),
-                                );
+                                if let Some(prov) = model_entry
+                                    .get_mut("provider")
+                                    .and_then(Value::as_object_mut)
+                                {
+                                    prov.insert(
+                                        "api".into(),
+                                        json!(rewrite_gateway_url(
+                                            &state.account_url,
+                                            Some(&api_val)
+                                        )),
+                                    );
+                                }
                             }
                         }
                     }
                 }
             }
+            providers.insert(id.clone(), entry);
+            added_ids.push(id.clone());
         }
-        providers.insert(id.clone(), entry);
-        added_ids.push(id.clone());
+    }
+
+    if !opencode_free_enabled {
+        providers.remove("opencode");
+        if let Some(existing) = config
+            .get_mut("enabled_providers")
+            .and_then(Value::as_array_mut)
+        {
+            existing.retain(|v| v.as_str() != Some("opencode"));
+        }
+        match config.get_mut("disabled_providers") {
+            Some(Value::Array(disabled)) => {
+                if !disabled.iter().any(|v| v.as_str() == Some("opencode")) {
+                    disabled.push(json!("opencode"));
+                }
+            }
+            _ => {
+                config.insert("disabled_providers".into(), json!(["opencode"]));
+            }
+        }
+    } else if let Some(disabled) = config
+        .get_mut("disabled_providers")
+        .and_then(Value::as_array_mut)
+    {
+        disabled.retain(|v| v.as_str() != Some("opencode"));
     }
 
     if let Some(existing) = config
@@ -1672,18 +1757,26 @@ pub(crate) fn merge_state_into_config(
         }
     }
 
-    if config.get("model").is_none() {
-        if let Some(default_model) = state.model_config.get("model").and_then(Value::as_str) {
-            config.insert("model".into(), json!(default_model));
-        }
-    }
-    if config.get("small_model").is_none() {
-        if let Some(small) = state
-            .model_config
-            .get("small_model")
+    for key in ["model", "small_model"] {
+        if config
+            .get(key)
             .and_then(Value::as_str)
+            .is_some_and(|cur| is_blocked_opencode_model(cur, state, opencode_free_enabled))
         {
-            config.insert("small_model".into(), json!(small));
+            config.remove(key);
+        }
+        if config.get(key).is_none() {
+            if let Some(default_model) = state
+                .model_config
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                if !is_blocked_opencode_model(default_model, state, opencode_free_enabled) {
+                    config.insert(key.into(), json!(default_model));
+                }
+            }
         }
     }
     config.insert("share".into(), json!("disabled"));
@@ -2060,6 +2153,166 @@ mod tests {
         assert!(enabled.iter().any(|v| v == "moonshotai-cn"));
         assert_eq!(config["model"], "moonshotai-cn/kimi-k2.6");
         assert_eq!(config["share"], "disabled");
+    }
+
+    #[test]
+    fn merge_state_into_config_disables_opencode_free_models_when_backend_switch_is_off() {
+        let state = PlatformGatewayState {
+            account_url: "https://research.example.org".into(),
+            token: "T".repeat(43),
+            refresh_token: None,
+            expires_at: None,
+            node_id: None,
+            user: GatewayUser {
+                id: "u1".into(),
+                email: "alice@example.org".into(),
+                name: "Alice".into(),
+                is_admin: false,
+            },
+            deep_literature_url: None,
+            gateway_enabled: true,
+            model_config: json!({
+                "enabled_providers": ["moonshotai-cn"],
+                "model": "moonshotai-cn/kimi-k2.6",
+                "small_model": "moonshotai-cn/kimi-k2.6",
+                "provider": {
+                    "moonshotai-cn": {
+                        "name": "平台额度模型",
+                        "npm": "@ai-sdk/openai-compatible",
+                        "options": {
+                            "baseURL": "/api/platform/model-gateway/v1",
+                            "apiKey": ""
+                        },
+                        "whitelist": ["kimi-k2.6"],
+                        "models": {
+                            "kimi-k2.6": { "name": "Kimi K2.6" }
+                        }
+                    }
+                }
+            }),
+            synced_at_ms: 1,
+            offline: false,
+            last_error: None,
+        };
+
+        let mut empty = json!({});
+        merge_state_into_config(&mut empty, &state, None).unwrap();
+        assert_eq!(empty["disabled_providers"], json!(["opencode"]));
+        assert!(empty["provider"].get("opencode").is_none());
+        assert_eq!(empty["model"], "moonshotai-cn/kimi-k2.6");
+        assert_eq!(empty["small_model"], "moonshotai-cn/kimi-k2.6");
+
+        let mut existing = json!({
+            "enabled_providers": ["opencode", "openai"],
+            "provider": {
+                "opencode": { "whitelist": ["big-pickle"] }
+            },
+            "model": "opencode/big-pickle",
+            "small_model": "opencode/big-pickle"
+        });
+        merge_state_into_config(&mut existing, &state, None).unwrap();
+        assert_eq!(existing["disabled_providers"], json!(["opencode"]));
+        assert!(existing["provider"].get("opencode").is_none());
+        let enabled = existing["enabled_providers"].as_array().unwrap();
+        assert!(!enabled.iter().any(|v| v == "opencode"));
+        assert!(enabled.iter().any(|v| v == "openai"));
+        assert!(enabled.iter().any(|v| v == "moonshotai-cn"));
+        assert_eq!(existing["model"], "moonshotai-cn/kimi-k2.6");
+        assert_eq!(existing["small_model"], "moonshotai-cn/kimi-k2.6");
+    }
+
+    #[test]
+    fn merge_state_into_config_enables_only_whitelisted_free_models_when_backend_switch_is_on() {
+        let state = PlatformGatewayState {
+            account_url: "https://research.example.org".into(),
+            token: "T".repeat(43),
+            refresh_token: None,
+            expires_at: None,
+            node_id: None,
+            user: GatewayUser {
+                id: "u1".into(),
+                email: "alice@example.org".into(),
+                name: "Alice".into(),
+                is_admin: false,
+            },
+            deep_literature_url: None,
+            gateway_enabled: true,
+            model_config: json!({
+                "enabled_providers": ["moonshotai-cn", "opencode"],
+                "model": "moonshotai-cn/kimi-k2.6",
+                "small_model": "moonshotai-cn/kimi-k2.6",
+                "provider": {
+                    "moonshotai-cn": {
+                        "name": "平台额度模型",
+                        "npm": "@ai-sdk/openai-compatible",
+                        "options": {
+                            "baseURL": "/api/platform/model-gateway/v1",
+                            "apiKey": ""
+                        },
+                        "whitelist": ["kimi-k2.6"],
+                        "models": {
+                            "kimi-k2.6": { "name": "Kimi K2.6" }
+                        }
+                    },
+                    "opencode": {
+                        "whitelist": ["hy4-flash-free"]
+                    }
+                }
+            }),
+            synced_at_ms: 1,
+            offline: false,
+            last_error: None,
+        };
+
+        let mut config = json!({
+            "disabled_providers": ["opencode"],
+            "provider": {
+                "opencode": { "whitelist": ["big-pickle"] }
+            },
+            "model": "opencode/big-pickle"
+        });
+        merge_state_into_config(&mut config, &state, None).unwrap();
+        assert_eq!(config["disabled_providers"], json!([]));
+        assert_eq!(
+            config["provider"]["opencode"]["whitelist"],
+            json!(["hy4-flash-free"])
+        );
+        assert_eq!(config["model"], "moonshotai-cn/kimi-k2.6");
+    }
+
+    #[test]
+    fn merge_state_into_config_handles_empty_providers_and_rejects_undefined_default() {
+        let state = PlatformGatewayState {
+            account_url: "https://research.example.org".into(),
+            token: "T".repeat(43),
+            refresh_token: None,
+            expires_at: None,
+            node_id: None,
+            user: GatewayUser {
+                id: "u1".into(),
+                email: "alice@example.org".into(),
+                name: "Alice".into(),
+                is_admin: false,
+            },
+            deep_literature_url: None,
+            gateway_enabled: true,
+            model_config: json!({
+                "enabled_providers": [],
+                "model": "opencode/undefined",
+                "small_model": "opencode/undefined",
+                "provider": {}
+            }),
+            synced_at_ms: 1,
+            offline: false,
+            last_error: None,
+        };
+
+        let mut config = json!({});
+        merge_state_into_config(&mut config, &state, None).unwrap();
+        assert_eq!(config["disabled_providers"], json!(["opencode"]));
+        assert!(config.get("model").is_none());
+        assert!(config.get("small_model").is_none());
+        assert!(config["provider"].get("opencode").is_none());
     }
 
     #[test]
