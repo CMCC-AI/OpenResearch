@@ -1,13 +1,15 @@
 import { stripAppBase } from "../appBasePath";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { LayoutGrid, PanelLeft, Star, Workflow } from "lucide-react";
+import { LayoutGrid, PanelLeft, Star } from "lucide-react";
 import brand from "../assets/workbench/brand.svg";
 import newChat from "../assets/workbench/new-chat.svg";
 import discover from "../assets/workbench/discover.svg";
 import tracking from "../assets/workbench/tracking.svg";
 import literature from "../assets/workbench/literature.svg";
 import capabilities from "../assets/workbench/capabilities.svg";
+import workflowIcon from "../assets/workbench/workflow.svg";
+import workflowMonoIcon from "../assets/workbench/workflow-mono.svg";
 import { IconButton } from "../components/ui";
 import { ResearchProjectNavigation } from "../components/ResearchNavigation";
 import { AccountMenu } from "../components/AccountMenu";
@@ -29,7 +31,7 @@ function ProductImageNavLink({ to, label, image, pathname }: { to: "/projects" |
 
 function WorkflowNavigationLink({ projectId, active }: { projectId?: string; active: boolean }) {
   const label = "科研工作流";
-  const content = <><Workflow size={18} className="shrink-0" /><span className="research-nav-label">{label}</span></>;
+  const content = <><img src={active ? workflowIcon : workflowMonoIcon} width={18} height={18} alt="" className="shrink-0" /><span className="research-nav-label">{label}</span></>;
   const props = { title: label, "aria-label": label, "aria-current": active ? "page" as const : undefined, className: "product-nav-item flex h-9 items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-text no-underline" };
   return projectId
     ? <Link to="/projects/$projectId/workflows" params={{ projectId }} {...props}>{content}</Link>

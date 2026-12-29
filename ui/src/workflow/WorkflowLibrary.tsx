@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Plus, Trash2, Workflow } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { deleteWorkflow, listWorkflows, timeAgo } from "../api";
 import { queryClient, workspaceKey } from "../queries/client";
 import { Button, IconButton, showAlert, Spinner } from "../components/ui";
@@ -45,9 +45,7 @@ export function WorkflowLibrary({ onEdit, onUseExample }: {
     <div className="min-h-0 flex-1 overflow-y-auto px-7 py-10 [@media((max-width:_960px))]:px-5 max-sm:px-4">
     <div className="mx-auto flex w-full max-w-280 flex-col gap-6">
       <header className="flex flex-wrap items-center justify-between gap-4">
-        <div className="min-w-0">
-          <h1 className="product-page-title m-0 flex items-center gap-3"><Workflow size={30} className="shrink-0 text-primary" />科研工作流</h1>
-        </div>
+        <h1 className="product-page-title m-0">科研工作流</h1>
         <Button variant="primary" size="small" className="shrink-0 rounded-full border-text bg-text text-background [&:hover:not(:disabled)]:border-text [&:hover:not(:disabled)]:bg-text/90" onClick={() => onEdit(null)}><Plus size={14} />新建工作流</Button>
       </header>
       {drafts.isPending ? <p role="status" className="flex items-center gap-2 text-sm text-subtext"><Spinner />正在读取工作流库…</p> : drafts.error ? <ErrorState title="工作流读取失败" detail={drafts.error.message} onRetry={() => void drafts.refetch()} /> : all.length === 0 ? <section className="wf-empty">
