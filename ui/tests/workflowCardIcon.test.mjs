@@ -1,108 +1,80 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 
-const require = createRequire(import.meta.url);
-const code = ts.transpileModule(readFileSync(new URL("../src/workflow/WorkflowCardIcon.tsx", import.meta.url), "utf8"), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
-}).outputText;
-const exported = {};
-new Function("require", "exports", code)((name) => require(name), exported);
-const { WorkflowCardIcon, WORKFLOW_BADGE_VARIANT_COUNT } = exported; // exported 上另有 workflowBadgeVariant
-
-const render = (props) => renderToStaticMarkup(React.createElement(WorkflowCardIcon, props));
-
-test("badge family keeps one identical outer tile and offers at least 100 distinct inner shapes", () => {
-  assert.ok(WORKFLOW_BADGE_VARIANT_COUNT >= 100, "徽标内造型至少 100 种");
-  assert.equal(WORKFLOW_BADGE_VARIANT_COUNT, 120);
-  const outers = new Set();
-  const inners = new Set();
-  for (let variant = 0; variant < WORKFLOW_BADGE_VARIANT_COUNT; variant += 1) {
-    const html = render({ name: "通用流程", seed: "s", variant });
-    assert.ok(html.includes('fill="#A9C6FF"'));
-    assert.ok(html.includes('#1560F7'));
-    assert.ok(html.includes('#5C92FF'));
-    assert.ok(html.includes(`url(#wf-card-grad-${variant}-`));
-    const outerStart = html.indexOf(">") + 1;
-    const outerEnd = html.indexOf("</rect>", outerStart) + "</rect>".length;
-    outers.add(html.slice(outerStart, outerEnd));
-    // 只取 back + front 几何（不含渐变 id 与白色小图标），保证 120 种是真的图形不同
-    const backStart = outerEnd;
-    const backEnd = html.indexOf("<defs>", backStart);
-    const frontStart = html.indexOf("</defs>", backEnd) + "</defs>".length;
-    const frontEnd = html.lastIndexOf("<svg");
-    const back = html.slice(backStart, backEnd);
-    const front = html.slice(frontStart, frontEnd);
-    inners.add(back + front);
-    assertInnerBounds(back, front);
-  }
-  assert.equal(outers.size, 1, "所有徽标的外框必须完全一致");
-  assert.ok([...outers][0].startsWith('<rect width="44" height="44" rx="12" fill="#F2F7FB"'));
-  assert.equal(inners.size, WORKFLOW_BADGE_VARIANT_COUNT, "120 种内叠片几何必须两两不同");
-});
-
-// 解析 back 的局部形状包围盒，经 rotate/translate 后检查整体不越出浅蓝圆角外框的安全区。
-function assertInnerBounds(back, front) {
-  const g = back.match(/<g transform="translate\(([-\d.]+) ([-\d.]+)\) rotate\(([-\d.]+)\)">/);
-  assert.ok(g, `back 必须带位移旋转：${back}`);
-  const [, tx, ty, deg] = g.map(Number);
-  const rad = (deg * Math.PI) / 180;
-  const cos = Math.cos(rad), sin = Math.sin(rad);
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  const grow = (x, y, pad) => {
-    const rx = x * cos - y * sin + tx;
-    const ry = x * sin + y * cos + ty;
-    minX = Math.min(minX, rx - pad); maxX = Math.max(maxX, rx + pad);
-    minY = Math.min(minY, ry - pad); maxY = Math.max(maxY, ry + pad);
-  };
-  for (const m of back.matchAll(/<circle cx="([-\d.]+)" cy="([-\d.]+)" r="([-\d.]+)"/g)) {
-    const [, cx, cy, r] = m.map(Number);
-    for (const dx of [-r, r]) for (const dy of [-r, r]) grow(cx + dx, cy + dy, 0);
-  }
-  for (const m of back.matchAll(/<rect x="([-\d.]+)" y="([-\d.]+)" width="([-\d.]+)" height="([-\d.]+)"/g)) {
-    const [, x, y, w, h] = m.map(Number);
-    for (const dx of [0, w]) for (const dy of [0, h]) grow(x + dx, y + dy, 0);
-  }
-  for (const m of back.matchAll(/<path d="([^"]+)"[^>]*stroke-width="([\d.]+)"/g)) {
-    const nums = m[1].match(/-?\d+(?:\.\d+)?/g).map(Number);
-    const pad = Number(m[2]) / 2;
-    for (let i = 0; i < nums.length; i += 2) grow(nums[i], nums[i + 1], pad);
-  }
-  assert.ok(minX >= 4.5 && maxX <= 39.5 && minY >= 4.5 && maxY <= 39.5,
-    `底层叠片应留在圆角外框内，实际 bbox=[${minX.toFixed(2)}, ${minY.toFixed(2)}, ${maxX.toFixed(2)}, ${maxY.toFixed(2)}]`);
+function loadTsx(url) {
+  const filename = typeof url === "string" ? url : url.pathname;
+  const code = ts.transpileModule(readFileSync(filename, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
+  }).outputText;
+  const localRequire = createRequire(filename);
+  const mod = { exports: {} };
+  new Function("require", "module", "exports", code)((id) => {
+    if (id.endsWith(".png")) return id;
+    if (id.startsWith(".")) {
+      for (const ext of [".tsx", ".ts"]) {
+        const target = new URL(id + ext, pathToFileURL(filename));
+        try { return loadTsx(target); } catch { /* try next extension */ }
+      }
+    }
+    return localRequire(id);
+  }, mod, mod.exports);
+  return mod.exports;
 }
 
-test("variant hashing spreads sequential draft ids across at least 100 buckets", () => {
-  const buckets = new Set();
-  for (let i = 0; i < 200; i += 1) buckets.add(exported.workflowBadgeVariant(`draft-${i}-9f3c2a`));
-  assert.ok(buckets.size >= 100, `200 个连续种子应覆盖至少 100 个桶，实际 ${buckets.size}`);
+const exported = loadTsx(new URL("../src/workflow/WorkflowCardIcon.tsx", import.meta.url));
+const { WorkflowCardIcon, WORKFLOW_GLASS_BACKGROUNDS, WORKFLOW_ICON_POOL } = exported;
+const render = (props) => renderToStaticMarkup(React.createElement(WorkflowCardIcon, props));
+
+test("workflow icon catalog offers at least 150 genuinely distinct icon shapes (aliases excluded)", () => {
+  assert.ok(WORKFLOW_ICON_POOL.length >= 150, `图标池至少 150 个导出，实际 ${WORKFLOW_ICON_POOL.length}`);
+  const shapes = new Set();
+  for (const Icon of WORKFLOW_ICON_POOL) {
+    const svg = renderToStaticMarkup(React.createElement(Icon, { size: 20 })).replace(/ class="[^"]*"/g, "");
+    shapes.add(svg);
+  }
+  assert.ok(shapes.size >= 150, `图标池渲染出的不同 SVG 形状至少 150 个，实际 ${shapes.size}`);
 });
 
-test("same seed and name render identically and gradient ids do not collide across seeds", () => {
-  assert.equal(render({ name: "数据分析", seed: "a" }), render({ name: "数据分析", seed: "a" }));
-  const ids = new Set();
-  for (const seed of ["a", "b", "c", "d", "e", "f", "g", "h"]) {
-    const match = render({ name: "数据分析", seed }).match(/id="([^"]+)"/);
-    ids.add(match[1]);
+test("workflow card badges use glass backgrounds and decorrelated glyph+background combinations", () => {
+  assert.equal(WORKFLOW_GLASS_BACKGROUNDS.length, 5);
+  const backgroundsUsed = new Set();
+  const combos = new Set();
+  const glyphsUsed = new Set();
+  const topics = ["数据分析", "代谢定量", "基因蛋白", "文献综述", "排版格式", "代码仓库", "大模型智能", "算力集群", "审稿质控", "分支路由", "搜索探索", "任务计划", "版本复现", "成果交付", "自由方法"];
+  for (let i = 0; i < 450; i += 1) {
+    const html = render({ name: `${topics[i % topics.length]} ${i} 号`, seed: `draft-${i}-abc` });
+    assert.ok(html.includes("background-image:url("));
+    const bg = html.match(/background-image:url\(([^)]+)\)/)[1].replace(/"/g, "");
+    backgroundsUsed.add(bg);
+    const iconSvg = html.slice(html.indexOf("<svg"));
+    glyphsUsed.add(iconSvg);
+    combos.add(bg + "|" + iconSvg);
   }
-  assert.equal(ids.size, 8);
+  assert.equal(backgroundsUsed.size, 5, "底图应覆盖全部 5 套");
+  assert.ok(combos.size >= 250, `450 个跨类工作流应产生至少 250 种图标+底图组合，实际 ${combos.size}`);
+  assert.ok(glyphsUsed.size >= 125, `450 个跨类工作流应覆盖至少 125 种不同图标形状，实际 ${glyphsUsed.size}`);
 });
 
-test("inner white glyph follows workflow name semantics", () => {
-  const cases = [
-    ["科学数据分析与绘图", "lucide-chart-column"],
-    ["靶向 LC-MS 代谢组定量表处理", "lucide-flask-conical"],
-    ["文献综述流程", "lucide-book-open"],
-    ["领域核心论文讲解复现与组会汇报", "lucide-presentation"],
-    ["文献格式排版", "lucide-file-text"],
-    ["自定义编排方法", "lucide-workflow"],
-  ];
-  for (const [name, cls] of cases) {
-    const html = render({ name, seed: name });
-    assert.ok(html.includes(cls), `${name} 应使用 ${cls}`);
+test("identically named workflow drafts with distinct seeds no longer collapse to one icon", () => {
+  const dataGlyphs = new Set();
+  for (let i = 0; i < 30; i += 1) {
+    const html = render({ name: "科学数据分析与绘图", seed: `wf-unique-${i}` });
+    dataGlyphs.add(html.slice(html.indexOf("<svg")));
   }
+  assert.ok(dataGlyphs.size >= 6, `30 个同名数据分析草稿应至少抽到 6 种不同图标，实际 ${dataGlyphs.size}`);
+
+  const labGlyphs = new Set();
+  for (let i = 0; i < 30; i += 1) {
+    const html = render({ name: "靶向LC-MS代谢组定量表处理", seed: `wf-lc-${i}` });
+    labGlyphs.add(html.slice(html.indexOf("<svg")));
+  }
+  assert.ok(labGlyphs.size >= 6, `30 个同名代谢组草稿应至少抽到 6 种不同图标，实际 ${labGlyphs.size}`);
+  // 确定性：同 seed 同名字结果完全稳定
+  assert.equal(render({ name: "科学数据分析与绘图", seed: "fixed" }), render({ name: "科学数据分析与绘图", seed: "fixed" }));
 });
