@@ -298,6 +298,210 @@ fn workflow_binding_joins_an_outer_transaction() {
         && d.approver.as_deref() == Some("system-auto")));
 }
 
+fn staged_user_turn(
+    session: &str,
+    id: &str,
+    package: Option<&str>,
+) -> (
+    crate::store::StoredChatMessage,
+    crate::store::StoredChatTurn,
+) {
+    let mut parts = vec![serde_json::json!({"type":"text", "text":"开始分析"})];
+    if let Some(pkg) = package {
+        parts.push(serde_json::json!({"type":"material", "text":pkg}));
+    }
+    let user = crate::store::StoredChatMessage {
+        id: format!("msg_{id}"),
+        session_id: session.into(),
+        role: "user".into(),
+        parts_json: serde_json::to_string(&parts).unwrap(),
+        created_at: 10,
+        completed_at: None,
+        parent_id: None,
+        base_native_session_id: None,
+        result_native_session_id: None,
+    };
+    let turn = crate::store::StoredChatTurn {
+        id: format!("turn_{id}"),
+        session_id: session.into(),
+        user_message_id: Some(user.id.clone()),
+        assistant_message_id: format!("assistant_{id}"),
+        client_turn_id: format!("client_{id}"),
+        request_hash: format!("hash_{id}"),
+        prepared_input: "user-base-input".into(),
+        settings_json: "{}".into(),
+        state: "preparing".into(),
+        delivery_state: "not_sent".into(),
+        attempt_count: 0,
+        next_retry_at: None,
+        error_kind: None,
+        error_message: None,
+        recovery_action: None,
+        recovered_by_turn_id: None,
+        created_at: 10,
+        updated_at: 10,
+    };
+    (user, turn)
+}
+
+fn staged_study_session(store: &Store, session: &str) -> Study {
+    store.conn.execute(
+        "INSERT INTO chat_sessions(id,project_id,harness,created_at,updated_at) VALUES(?1,'project','codex',1,1)",
+        params![session],
+    ).unwrap();
+    store
+        .research_create(session, "team", "比较处理组与对照组差异")
+        .unwrap()
+}
+
+#[test]
+fn staged_workflow_binds_on_first_message_admission_with_materials_and_context() {
+    let (_dir, store, _) = setup();
+    let study = staged_study_session(&store, "staged-new");
+    let draft = saved_literature_workflow(&store);
+    // 建会话事务内外层已开 IMMEDIATE，暂存必须能加入外层事务。
+    let tx = store.begin_immediate().unwrap();
+    store
+        .research_stage_workflow(&study.id, &draft.id, &study.objective)
+        .unwrap();
+    tx.commit().unwrap();
+
+    let staged = store.research_study(&study.id).unwrap();
+    assert!(staged.plans.is_empty());
+    assert!(staged.decisions.is_empty());
+    assert_eq!(
+        staged.pending_workflow_draft_id.as_deref(),
+        Some(draft.id.as_str())
+    );
+    assert_eq!(
+        store
+            .get_chat_session("staged-new")
+            .unwrap()
+            .unwrap()
+            .title
+            .as_deref(),
+        Some("Saved evidence review")
+    );
+
+    let pkg = uuid::Uuid::new_v4().to_string();
+    let (user, turn) = staged_user_turn("staged-new", "one", Some(&pkg));
+    assert_eq!(
+        store.admit_chat_turn(Some(&user), &turn).unwrap(),
+        crate::store::ChatTurnAdmission::Inserted
+    );
+
+    let bound = store.research_study(&study.id).unwrap();
+    assert_eq!(bound.plans.len(), 1);
+    assert_eq!(bound.plan().unwrap().version, 1);
+    assert_eq!(bound.plan().unwrap().material_ids, Some(vec![pkg]));
+    assert_eq!(
+        bound
+            .plan()
+            .unwrap()
+            .workflow_source
+            .as_ref()
+            .map(|s| s.id.as_str()),
+        Some(draft.id.as_str())
+    );
+    assert_eq!(bound.pending_workflow_draft_id, None);
+
+    // 已有真实用户消息时不再播种合成开场提问，会话里只有这一条用户消息。
+    let messages = store.list_chat_messages("staged-new").unwrap();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].id, user.id);
+    assert_eq!(
+        store
+            .get_chat_session("staged-new")
+            .unwrap()
+            .unwrap()
+            .active_leaf_id
+            .as_deref(),
+        Some(user.id.as_str())
+    );
+
+    let stored_turn = store
+        .get_chat_turn("staged-new", &turn.id)
+        .unwrap()
+        .unwrap();
+    assert!(stored_turn
+        .prepared_input
+        .contains("<current-plan-progress>"));
+    assert!(stored_turn.prepared_input.contains("user-base-input"));
+    assert!(!stored_turn
+        .prepared_input
+        .contains("你处于科研专家团自动判断模式"));
+}
+
+#[test]
+fn staged_workflow_binding_failure_rolls_back_first_message_and_turn() {
+    let (_dir, store, _) = setup();
+    let study = staged_study_session(&store, "staged-rb");
+    let draft = saved_literature_workflow(&store);
+    store
+        .research_stage_workflow(&study.id, &draft.id, &study.objective)
+        .unwrap();
+    store.delete_workflow_draft(&draft.id).unwrap();
+
+    let (user, turn) = staged_user_turn("staged-rb", "one", None);
+    assert!(store.admit_chat_turn(Some(&user), &turn).is_err());
+
+    assert!(store.list_chat_messages("staged-rb").unwrap().is_empty());
+    assert_eq!(
+        store
+            .get_chat_session("staged-rb")
+            .unwrap()
+            .unwrap()
+            .active_leaf_id,
+        None
+    );
+    assert!(store
+        .get_chat_turn("staged-rb", &turn.id)
+        .unwrap()
+        .is_none());
+    let after = store.research_study(&study.id).unwrap();
+    assert!(after.plans.is_empty());
+    assert_eq!(
+        after.pending_workflow_draft_id.as_deref(),
+        Some(draft.id.as_str())
+    );
+}
+
+#[test]
+fn staged_workflow_replay_does_not_rebind_or_duplicate_message() {
+    let (_dir, store, _) = setup();
+    let study = staged_study_session(&store, "staged-replay");
+    let draft = saved_literature_workflow(&store);
+    store
+        .research_stage_workflow(&study.id, &draft.id, &study.objective)
+        .unwrap();
+
+    let pkg = uuid::Uuid::new_v4().to_string();
+    let (user, turn) = staged_user_turn("staged-replay", "one", Some(&pkg));
+    assert_eq!(
+        store.admit_chat_turn(Some(&user), &turn).unwrap(),
+        crate::store::ChatTurnAdmission::Inserted
+    );
+    assert!(matches!(
+        store.admit_chat_turn(Some(&user), &turn).unwrap(),
+        crate::store::ChatTurnAdmission::Existing(_)
+    ));
+    let bound = store.research_study(&study.id).unwrap();
+    assert_eq!(bound.plans.len(), 1);
+    assert_eq!(store.list_chat_messages("staged-replay").unwrap().len(), 1);
+}
+
+#[test]
+fn research_stage_workflow_rejects_missing_draft_without_staging() {
+    let (_dir, store, _) = setup();
+    let study = staged_study_session(&store, "staged-invalid");
+    assert!(store
+        .research_stage_workflow(&study.id, "missing-draft", &study.objective)
+        .is_err());
+    let after = store.research_study(&study.id).unwrap();
+    assert!(after.plans.is_empty());
+    assert_eq!(after.pending_workflow_draft_id, None);
+}
+
 #[test]
 fn workflow_binding_keeps_an_existing_user_title() {
     let (_dir, store, _) = setup();

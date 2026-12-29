@@ -437,6 +437,10 @@ pub struct Study {
     pub plans: Vec<ResearchPlan>,
     pub decisions: Vec<HumanDecision>,
     pub claims: Vec<EvidenceClaim>,
+    /// 带草稿创建新会话时先暂存草稿 id，等首条带材料的用户消息入库时在同一事务里登记计划 v1，
+    /// 避免材料范围在消息上传前冻结为空、专家抢跑。计划登记后清除。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_workflow_draft_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claim_revision: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

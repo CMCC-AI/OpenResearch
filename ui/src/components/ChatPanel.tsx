@@ -103,7 +103,6 @@ import { researchConversationStatus } from "../researchConversationStatus";
 import { expertSessionContext, mainSessionId } from "../researchSessions";
 import { expertTimelineEntries, researchTimelineActive, type ExpertTimelineEntry } from "../researchTimeline";
 import { composerDraftEvent, takeComposerHandoff } from "../workflow/conversation";
-import { takePendingWorkflowUse } from "../workflow/pendingUse";
 import { ChatLoadingShell } from "./ChatLoadingShell";
 import { ChatImageScope } from "./Md";
 import { McpProposalCards } from "./McpProposalCards";
@@ -352,14 +351,6 @@ export function ChatPanel({
     return () => window.removeEventListener(composerDraftEvent, applyDraft);
   }, [projectId, activeId, mainView, embedded, readOnly]);
 
-  useEffect(() => {
-    if (embedded || readOnly || mainView !== "chat" || activeId !== null) return;
-    const pending = takePendingWorkflowUse();
-    if (!pending) return;
-    setResearchMode("workflow");
-    setWorkflowDraftId(pending.draftId);
-  }, [projectId, activeId, mainView, embedded, readOnly]);
-
   const researchState = useQuery({
     queryKey: workspaceKey("researchStudy", activeId),
     queryFn: ({ signal }) => getResearchStudy(activeId!, signal),
@@ -370,8 +361,9 @@ export function ChatPanel({
   const expertContext = expertSessionContext(sessions.find((session) => session.id === activeId), researchState.data?.study);
   const sidebarActiveId = mainSessionId(activeId, sessions);
   const workflowBound = Boolean(researchState.data?.study?.plans.at(-1)?.workflowSource);
+  // 带草稿开新会话时计划 v1 在首条消息入库事务里才登记；此前靠 pendingWorkflowDraftId 显示工作流模式。
   const currentWorkMode: WorkMode = activeId
-    ? (workflowBound ? "workflow" : researchState.data?.study?.mode ?? "normal")
+    ? (workflowBound || researchState.data?.study?.pendingWorkflowDraftId ? "workflow" : researchState.data?.study?.mode ?? "normal")
     : researchMode;
   // 工作流入口按对话模式隔离：只在普通对话（或尚无会话）时出现，研究/工作流模式下隐藏。
   const workflowChooserAllowed = (!activeId || Boolean(researchState.data)) && currentWorkMode === "normal";

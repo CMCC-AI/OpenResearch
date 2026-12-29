@@ -29,15 +29,20 @@ fn same_agent(
     }
 }
 
+struct WorkflowBindingSpec {
+    objective: String,
+    source: crate::workflow::WorkflowSource,
+    input: PlanInput,
+}
+
 impl Store {
-    /// Bind a saved method to this conversation without creating another chat.
-    /// Invalid drafts are rejected before a normal chat becomes a study.
-    pub fn research_use_workflow(
+    fn prepare_workflow_binding_spec(
         &self,
         session_id: &str,
         draft_id: &str,
         objective: &str,
-    ) -> Result<(String, u32, bool)> {
+        mode: &str,
+    ) -> Result<WorkflowBindingSpec> {
         let objective = objective.trim();
         if objective.is_empty() || objective.len() > 24000 {
             return Err(anyhow!("请在对话中明确研究目标（最多 24000 字节）"));
@@ -52,18 +57,66 @@ impl Store {
             .workflow_draft_by_id(draft_id)?
             .ok_or_else(|| anyhow!("工作流不存在"))?;
         crate::workflow::validate_draft(&draft.input)?;
-        let draft_id = draft.id.clone();
         let source = crate::workflow::WorkflowSource {
             id: draft.id,
             name: draft.input.name.clone(),
             updated_at: draft.updated_at,
         };
-        // 工作流绑定后给新会话一个稳定标题：否则标题生成器可能拿后续的
-        // 编排唤醒文案当标题（例如“G3通过后执行实验任务”）。已有用户标题
-        // 保持不动。
-        let workflow_name = source.name.clone();
         let input = draft.input.into_plan(objective);
+        validate_plan_with_roles(&input, mode, true, |role| {
+            crate::local::research::role_for_store(self, role).map(|_| ())
+        })?;
+        Ok(WorkflowBindingSpec {
+            objective: objective.to_string(),
+            source,
+            input,
+        })
+    }
+
+    /// Stage a saved workflow on a freshly created study without registering plan v1 yet.
+    /// The first admitted user message binds it inside the same transaction so its
+    /// material attachments are frozen into `materialIds` before any expert is dispatched.
+    pub fn research_stage_workflow(
+        &self,
+        study_id: &str,
+        draft_id: &str,
+        objective: &str,
+    ) -> Result<()> {
+        let study = self.research_study(study_id)?;
+        let spec = self.prepare_workflow_binding_spec(
+            &study.session_id,
+            draft_id,
+            objective,
+            &study.mode,
+        )?;
+        self.research_update(study_id, |study| {
+            study.pending_workflow_draft_id = Some(spec.source.id.clone());
+            Ok(())
+        })?;
+        self.set_chat_session_title_if_placeholder(&study.session_id, &spec.source.name)?;
+        Ok(())
+    }
+
+    /// Bind a saved method to this conversation without creating another chat.
+    /// Invalid drafts are rejected before a normal chat becomes a study.
+    pub fn research_use_workflow(
+        &self,
+        session_id: &str,
+        draft_id: &str,
+        objective: &str,
+    ) -> Result<(String, u32, bool)> {
         let existing = self.research_for_session(session_id)?;
+        let spec = self.prepare_workflow_binding_spec(
+            session_id,
+            draft_id,
+            objective,
+            existing.as_ref().map_or("team", |s| s.mode.as_str()),
+        )?;
+        let objective = spec.objective;
+        let draft_id = spec.source.id.clone();
+        let workflow_name = spec.source.name.clone();
+        let source = spec.source;
+        let input = spec.input;
         // 先检查绑定锁定，再校验新草稿：已经绑定了别的工作流的会话应看到
         // “不能更换”，而不是新草稿自身的一条结构校验错误。
         if let Some(study) = &existing {
@@ -80,15 +133,9 @@ impl Store {
                 }
             }
         }
-        validate_plan_with_roles(
-            &input,
-            existing.as_ref().map_or("team", |s| s.mode.as_str()),
-            true,
-            |role| crate::local::research::role_for_store(self, role).map(|_| ()),
-        )?;
         let study = match existing {
             Some(study) => study,
-            None => self.research_create(session_id, "team", objective)?,
+            None => self.research_create(session_id, "team", &objective)?,
         };
         let agents = self.research_agent_snapshots(&input)?;
         if study.objective == objective
@@ -98,6 +145,12 @@ impl Store {
                 .is_some_and(|plan| plan.workflow_source.as_ref() == Some(&source))
             && self.research_plan_equivalent(&study, &input, &agents)?
         {
+            if study.pending_workflow_draft_id.is_some() {
+                self.research_update(&study.id, |s| {
+                    s.pending_workflow_draft_id = None;
+                    Ok(())
+                })?;
+            }
             self.set_chat_session_title_if_placeholder(session_id, &workflow_name)?;
             return Ok((study.id.clone(), study.plan()?.version, true));
         }
@@ -111,7 +164,7 @@ impl Store {
             prepared.artifacts.clear();
         }
         prepared.source = Some(source);
-        prepared.objective = Some(objective.to_owned());
+        prepared.objective = Some(objective.clone());
         prepared.deduplicate = true;
         let (version, deduplicated) = self.research_commit_plan(prepared)?;
         self.set_chat_session_title_if_placeholder(session_id, &workflow_name)?;
@@ -293,6 +346,7 @@ impl Store {
                 && prepared.source.as_ref().is_none_or(|source| study.plans.last().is_some_and(|plan| plan.workflow_source.as_ref() == Some(source)))
                 && self.research_plan_equivalent(study, &prepared.input, &prepared.agents)?
             {
+                study.pending_workflow_draft_id = None;
                 submission = Some((study.plan()?.version, true));
                 return Ok(());
             }
@@ -481,6 +535,7 @@ impl Store {
                 let scope = study.task_gate_scope(task_id)?;
                 study.request_gate(&Study::task_gate_id(task_id), scope)?;
             }
+            study.pending_workflow_draft_id = None;
             submission = Some((version, false));
             Ok(())
         })?;

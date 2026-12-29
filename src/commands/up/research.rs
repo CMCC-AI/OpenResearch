@@ -92,7 +92,7 @@ pub(super) async fn deliveries(Path(project): Path<String>) -> ApiResult {
 pub(super) struct NewResearch {
     pub mode: String,
     pub objective: String,
-    /// 新会话首条消息直接绑定保存的工作流；与 study 同事务落计划并登记 G1 确认。
+    /// 新会话暂存选好的工作流；首条用户消息（含材料附件）入库时在同一事务里落计划 v1 并冻结材料范围。
     #[serde(default)]
     pub workflow_draft_id: Option<String>,
 }

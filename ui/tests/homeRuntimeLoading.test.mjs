@@ -11,7 +11,7 @@ function home(projects, state) {
   let query = 0;
   const empty = new Proxy({}, { get: () => () => null });
   const mocks = {
-    react: { ...React, useEffect() {}, useRef: value => ({ current: value }), useState: value => [value, () => {}] },
+    react: { ...React, useEffect() {}, useRef: value => ({ current: value }), useState: value => [typeof value === "function" ? value() : value, () => {}] },
     "react/jsx-runtime": jsx,
     "@tanstack/react-query": { useQuery: () => [projects, state][query++], isCancelledError: () => false },
     "@tanstack/react-router": { useRouteContext: () => ({ queryClient: {} }), useNavigate: () => () => {}, useSearch: () => ({}) },
