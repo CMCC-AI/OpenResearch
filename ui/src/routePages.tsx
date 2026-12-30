@@ -24,7 +24,7 @@ import { WorkspaceConnection } from "./components/WorkspaceConnection";
 import { UpdateBanner, useUpdateStatus } from "./components/UpdateBanner";
 import { Button, showAlert, Spinner } from "./components/ui";
 import { PlatformFrame } from "./product/ProductNav";
-import { takePendingWorkflowUse, type PendingWorkflowUse } from "./workflow/pendingUse";
+import { clearPendingWorkflowUse, peekPendingWorkflowUse, type PendingWorkflowUse } from "./workflow/pendingUse";
 
 export function RoutePending() {
   return <div className="flex flex-1 h-full items-center justify-center"><Spinner /></div>;
@@ -92,8 +92,12 @@ export function ProjectsPage() {
   const openProject = (projectId: string) => void navigate({ to: "/projects/$projectId", params: { projectId } });
   const startingRef = useRef(false);
   const [starting, setStarting] = useState(false);
-  // 在 ProjectsPage 层消费一次并跨 ProjectsHome 的项目切换重挂载保留；卸载或手动改动后不再强行预选。
-  const [pendingWorkflow, setPendingWorkflow] = useState<PendingWorkflowUse | null>(() => takePendingWorkflowUse());
+  // 在 ProjectsPage 层只读初始化并由挂载 effect 清理本地标记（避免 StrictMode 双调初始化吞掉预选）；
+  // 跨 ProjectsHome 的项目切换重挂载保留，卸载或手动改动后不再强行预选。
+  const [pendingWorkflow, setPendingWorkflow] = useState<PendingWorkflowUse | null>(() => peekPendingWorkflowUse());
+  useEffect(() => {
+    clearPendingWorkflowUse();
+  }, []);
   const questionAttempts = useRef(new Map<string, HomeQuestionAttempt & { generation: number }>());
 
   async function beginConversation(projectId: string, draft: ComposerStash) {

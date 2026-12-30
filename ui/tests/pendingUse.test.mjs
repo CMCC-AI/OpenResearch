@@ -3,7 +3,8 @@ import test from "node:test";
 
 import {
   stagePendingWorkflowUse,
-  takePendingWorkflowUse,
+  peekPendingWorkflowUse,
+  clearPendingWorkflowUse,
   homeWorkflowDefaults,
 } from "../src/workflow/pendingUse.ts";
 
@@ -23,19 +24,26 @@ function withFakeStorage(fn) {
   }
 }
 
-test("pending workflow marker is removed on first read and tolerates corrupt values", () => {
+test("pending workflow marker stays intact across repeated reads (StrictMode) and clears explicitly", () => {
   withFakeStorage((values) => {
     stagePendingWorkflowUse({ id: "wf-1", name: "示例流程" });
-    assert.deepEqual(takePendingWorkflowUse(), { draftId: "wf-1", name: "示例流程" });
+    assert.deepEqual(peekPendingWorkflowUse(), { draftId: "wf-1", name: "示例流程" });
+    assert.deepEqual(peekPendingWorkflowUse(), { draftId: "wf-1", name: "示例流程" });
+    assert.equal(values.size, 1);
+
+    clearPendingWorkflowUse();
     assert.equal(values.size, 0);
-    assert.equal(takePendingWorkflowUse(), null);
+    assert.equal(peekPendingWorkflowUse(), null);
 
     values.set("mobilesci.pendingWorkflowUse", "{broken");
-    assert.equal(takePendingWorkflowUse(), null);
+    assert.equal(peekPendingWorkflowUse(), null);
+    assert.equal(values.size, 1);
+    clearPendingWorkflowUse();
     assert.equal(values.size, 0);
 
     values.set("mobilesci.pendingWorkflowUse", JSON.stringify({ draftId: 1 }));
-    assert.equal(takePendingWorkflowUse(), null);
+    assert.equal(peekPendingWorkflowUse(), null);
+    clearPendingWorkflowUse();
     assert.equal(values.size, 0);
   });
 });

@@ -8,6 +8,7 @@ import { getComposerStashStore, getResearchSubmissionStore } from "../src/compos
 
 import * as homeStart from "../src/homeConversationStart.ts";
 import * as turnId from "../src/clientTurnId.ts";
+import * as realPendingUse from "../src/workflow/pendingUse.ts";
 
 const require = createRequire(import.meta.url);
 const messages = { m: new Proxy({}, { get: (_, name) => () => String(name) }) };
@@ -111,7 +112,7 @@ for (const kind of ["local", "ssh"]) {
         "./components/UpdateBanner": { UpdateBanner: "UpdateBanner", useUpdateStatus: () => ({}) },
         "./components/DesktopAppBanner": { DesktopAppBanner: "DesktopAppBanner" },
         "./components/ui": {},
-        "./workflow/pendingUse": { takePendingWorkflowUse: () => null },
+        "./workflow/pendingUse": { peekPendingWorkflowUse: () => null, clearPendingWorkflowUse: () => {} },
       });
       const page = nodes(ProjectsPage());
       const connection = page.find((node) => node.type === "WorkspaceConnection");
@@ -211,7 +212,7 @@ for (const content of ["objective", "attachments", "empty", "missing"]) for (con
     "./components/WorkspaceConnection": {},
     "./components/UpdateBanner": { UpdateBanner: "UpdateBanner", useUpdateStatus: () => ({}) },
     "./components/ui": { showAlert: (message) => alerts.push(message) },
-    "./workflow/pendingUse": { takePendingWorkflowUse: () => null },
+    "./workflow/pendingUse": { peekPendingWorkflowUse: () => null, clearPendingWorkflowUse: () => {} },
   });
   const home = nodes(ProjectsPage()).find((node) => node.type === "ProjectsHome");
   const draft = content === "missing" ? undefined : {
@@ -261,54 +262,99 @@ for (const content of ["objective", "attachments", "empty", "missing"]) for (con
   }
 });
 
-test("project home consumes pending workflow handoff and starts workflow research with the chosen draft", async () => {
+test("project home preserves pending workflow handoff under StrictMode and clears storage on mount", async () => {
   const stashes = new Map();
   const submissions = new Map();
   const calls = [];
   const navigations = [];
   const session = { id: "wf-session", projectId: "p", harness: "opencode" };
-  const { ProjectsPage } = load("routePages.tsx", {
-    react: hooks().react,
-    "./queries/client": { getWorkspaceGeneration: () => 3, setScopedQueryData: () => {} },
-    "./api": {
-      createChatSession: async (...args) => { calls.push(args); return session; },
-      sendChatMessage: async () => ({ ok: true }),
-      getChatSubmission: async () => ({ submission: null }),
-    },
-    "./research": { researchModes: { team: "团队研究" } },
-    "./queries/settings": { getHarnessesQuery: () => ({ kind: "harnesses" }) },
-    "./queries/chat": { listChatSessionsQuery: () => ({ queryKey: ["sessions"] }) },
-    "./components/ModelPicker": { defaultSelection: (_, preferred) => preferred },
-    "./composerStash": { getComposerStashStore: () => stashes, getResearchSubmissionStore: () => submissions },
-    "@tanstack/react-query": { useQuery: ({ kind }) => ({ data: kind === "projects" ? [{ id: "p" }] : { preferredAgent: { harness: "opencode", model: "m" } } }) },
-    "./queries/projects": { listProjectsQuery: () => ({ kind: "projects" }), getUiStateQuery: () => ({ kind: "state" }) },
-    "@tanstack/react-router": {
-      useRouteContext: () => ({ queryClient: { fetchQuery: async () => [{ id: "opencode", agentReady: true }] } }),
-      useNavigate: () => async (options) => navigations.push(options),
-      useSearch: () => ({ project: "p" }),
-    },
-    "./RemoteRuntime": { useRuntime: () => ({ kind: "local" }) },
-    "./product/CloudWorkspace": { isCloudWorkspace: () => false },
-    "./product/ProductNav": { PlatformFrame: "PlatformFrame" },
-    "./routeResume": {}, "./paraglide/messages.js": messages,
-    "./components/ProjectsHome": { ProjectsHome: "ProjectsHome" },
-    "./components/OfflineBanner": { OfflineBanner: "OfflineBanner" },
-    "./components/WorkspaceConnection": {},
-    "./components/UpdateBanner": { UpdateBanner: "UpdateBanner", useUpdateStatus: () => ({}) },
-    "./components/ui": { showAlert: () => {} },
-    "./workflow/pendingUse": { takePendingWorkflowUse: () => ({ draftId: "wf-9", name: "示例工作流" }) },
-  });
-  const home = nodes(ProjectsPage()).find((node) => node.type === "ProjectsHome");
-  assert.deepEqual(home.props.pendingWorkflow, { draftId: "wf-9", name: "示例工作流" });
-  assert.equal(typeof home.props.onPendingWorkflowClear, "function");
 
-  await home.props.onResume({ id: "p" }, {
-    draft: "按选定工作流比较组间差异",
-    workMode: "workflow",
-    workflowDraftId: "wf-9",
-    attachments: [],
-    annotations: [],
-  });
-  assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0][2].research, { mode: "team", objective: "按选定工作流比较组间差异", workflowDraftId: "wf-9" });
+  const previousStorage = globalThis.localStorage;
+  const previousDocument = globalThis.document;
+  const storageValues = new Map();
+  globalThis.localStorage = {
+    getItem: (key) => (storageValues.has(key) ? storageValues.get(key) : null),
+    setItem: (key, value) => { storageValues.set(key, String(value)); },
+    removeItem: (key) => { storageValues.delete(key); },
+  };
+  globalThis.document = { title: "" };
+
+  try {
+    realPendingUse.stagePendingWorkflowUse({ id: "wf-9", name: "示例工作流" });
+    const values = [];
+    const effects = [];
+    let cursor = 0;
+    const strictReact = {
+      ...React,
+      useEffect: (fn) => { effects.push(fn); },
+      useRef: (value) => ({ current: value }),
+      useState: (initial) => {
+        const index = cursor++;
+        if (!(index in values)) {
+          if (typeof initial === "function") {
+            // Simulate StrictMode double-invoking lazy state initializers and keeping the second value.
+            initial();
+            values[index] = initial();
+          } else {
+            values[index] = initial;
+          }
+        }
+        return [values[index], (value) => { values[index] = typeof value === "function" ? value(values[index]) : value; }];
+      },
+    };
+    const { ProjectsPage } = load("routePages.tsx", {
+      react: strictReact,
+      "./queries/client": { getWorkspaceGeneration: () => 3, setScopedQueryData: () => {} },
+      "./api": {
+        createChatSession: async (...args) => { calls.push(args); return session; },
+        sendChatMessage: async () => ({ ok: true }),
+        getChatSubmission: async () => ({ submission: null }),
+      },
+      "./research": { researchModes: { team: "团队研究" } },
+      "./queries/settings": { getHarnessesQuery: () => ({ kind: "harnesses" }) },
+      "./queries/chat": { listChatSessionsQuery: () => ({ queryKey: ["sessions"] }) },
+      "./components/ModelPicker": { defaultSelection: (_, preferred) => preferred },
+      "./composerStash": { getComposerStashStore: () => stashes, getResearchSubmissionStore: () => submissions },
+      "@tanstack/react-query": { useQuery: ({ kind }) => ({ data: kind === "projects" ? [{ id: "p" }] : { preferredAgent: { harness: "opencode", model: "m" } } }) },
+      "./queries/projects": { listProjectsQuery: () => ({ kind: "projects" }), getUiStateQuery: () => ({ kind: "state" }) },
+      "@tanstack/react-router": {
+        useRouteContext: () => ({ queryClient: { fetchQuery: async () => [{ id: "opencode", agentReady: true }] } }),
+        useNavigate: () => async (options) => navigations.push(options),
+        useSearch: () => ({ project: "p" }),
+      },
+      "./RemoteRuntime": { useRuntime: () => ({ kind: "local" }) },
+      "./product/CloudWorkspace": { isCloudWorkspace: () => false },
+      "./product/ProductNav": { PlatformFrame: "PlatformFrame" },
+      "./routeResume": {}, "./paraglide/messages.js": messages,
+      "./components/ProjectsHome": { ProjectsHome: "ProjectsHome" },
+      "./components/OfflineBanner": { OfflineBanner: "OfflineBanner" },
+      "./components/WorkspaceConnection": {},
+      "./components/UpdateBanner": { UpdateBanner: "UpdateBanner", useUpdateStatus: () => ({}) },
+      "./components/ui": { showAlert: () => {} },
+      "./workflow/pendingUse": realPendingUse,
+    });
+    const home = nodes(ProjectsPage()).find((node) => node.type === "ProjectsHome");
+    assert.deepEqual(home.props.pendingWorkflow, { draftId: "wf-9", name: "示例工作流" });
+    assert.equal(typeof home.props.onPendingWorkflowClear, "function");
+
+    // Simulate StrictMode running mount effects twice (mount -> cleanup -> remount).
+    for (const run of effects) run();
+    for (const run of effects) run();
+    assert.equal(storageValues.size, 0, "localStorage marker should be cleared after mount effects");
+
+    await home.props.onResume({ id: "p" }, {
+      draft: "按选定工作流比较组间差异",
+      workMode: "workflow",
+      workflowDraftId: "wf-9",
+      attachments: [],
+      annotations: [],
+    });
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0][2].research, { mode: "team", objective: "按选定工作流比较组间差异", workflowDraftId: "wf-9" });
+  } finally {
+    if (previousStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = previousStorage;
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+  }
 });
