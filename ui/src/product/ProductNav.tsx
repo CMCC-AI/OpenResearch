@@ -21,7 +21,12 @@ const productLinks = [
 const capabilitiesLink = { to: "/capabilities" as const, label: "能力中心", image: capabilities };
 
 function ProductImageNavLink({ to, label, image, pathname }: { to: "/projects" | "/discover" | "/literature" | "/capabilities"; label: string; image: string; pathname: string }) {
-  const active = to === "/projects" ? pathname === to : pathname === to || pathname.startsWith(`${to}/`);
+  const active =
+    to === "/projects"
+      ? pathname === to
+      : pathname === to ||
+        pathname.startsWith(`${to}/`) ||
+        (to === "/discover" && (pathname === "/paper-library" || pathname.startsWith("/paper-library/")));
   return <Link to={to} title={label} aria-label={label} aria-current={active ? "page" : undefined} className="product-nav-item flex h-9 items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-text no-underline"><img src={image} width={18} height={18} alt="" className="shrink-0" /><span className="research-nav-label">{label}</span></Link>;
 }
 
@@ -151,7 +156,7 @@ export function ProductSidebarResizer({ width, onPointerDown }: { width: number;
   return <div role="separator" aria-orientation="vertical" aria-label="拖拽调整导航宽度" className="absolute top-0 mac-titlebar:top-8 bottom-0 z-30 hidden w-1.5 cursor-col-resize [&:hover]:bg-resizer-hover [&:active]:bg-resizer-hover [@media((min-width:_821px))]:block" style={{ insetInlineStart: `${width - 3}px` }} onPointerDown={onPointerDown} />;
 }
 
-export function PlatformFrame({ title, actions, children, projectId }: { title?: string; actions?: ReactNode; children: ReactNode; projectId?: string }) {
+export function PlatformFrame({ title, actions, children, projectId }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; projectId?: string }) {
   const [collapsed, setCollapsed] = useState(() => {
     try { return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1"; } catch { return false; }
   });

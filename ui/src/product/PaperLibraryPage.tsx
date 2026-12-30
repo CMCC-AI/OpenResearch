@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUp, BookOpen, Download, Loader2, Upload, X } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { ArrowLeft, ArrowUp, BookOpen, Download, Loader2, Upload, X } from "lucide-react";
 import { get, json, writeResponse } from "../api/client";
 import { Badge, Button, IconButton, showAlert } from "../components/ui";
 import { appBasePath } from "../appBasePath";
@@ -348,7 +349,19 @@ export function PaperLibraryPage() {
 
   return (
     <PlatformFrame
-      title="论文资料库"
+      title={
+        <div className="flex items-center gap-1.5 text-sm">
+          <Link
+            to="/discover"
+            className="inline-flex items-center gap-1 text-subtext no-underline hover:text-primary"
+          >
+            <ArrowLeft size={13} aria-hidden="true" />
+            <span>论文发现</span>
+          </Link>
+          <span className="text-muted">/</span>
+          <span className="font-medium text-text">论文资料库</span>
+        </div>
+      }
       actions={
         <div className="flex items-center gap-2">
           <input

@@ -2053,7 +2053,18 @@ export function DiscoverPage() {
   };
 
   return (
-    <PlatformFrame title="论文发现">
+    <PlatformFrame
+      title="论文发现"
+      actions={
+        <Link
+          to="/paper-library"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-text no-underline shadow-xs transition-colors hover:bg-surface hover:text-primary"
+        >
+          <BookOpen size={14} className="text-primary" aria-hidden="true" />
+          <span>我的资料库</span>
+        </Link>
+      }
+    >
       <main
         ref={mainScrollRef}
         onScroll={(ev) => {
