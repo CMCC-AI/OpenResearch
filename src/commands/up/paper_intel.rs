@@ -296,7 +296,7 @@ fn slugify_cluster(label: &str) -> String {
     }
 }
 
-pub(crate) fn build_paper_graph(
+pub(super) fn build_paper_graph(
     papers: &[crate::client::LitHit],
 ) -> (PaperGraph, DeterministicBrief, Vec<(String, Vec<usize>)>) {
     build_paper_graph_with_query(papers, None)
@@ -370,7 +370,7 @@ fn clean_github_repo_label(url: &str) -> String {
     }
 }
 
-pub(crate) fn build_paper_graph_with_query(
+pub(super) fn build_paper_graph_with_query(
     papers: &[crate::client::LitHit],
     query: Option<&str>,
 ) -> (PaperGraph, DeterministicBrief, Vec<(String, Vec<usize>)>) {
@@ -1599,7 +1599,7 @@ pub(crate) enum DiscoverLlmTransport {
 
 #[derive(Clone, Debug)]
 pub(crate) struct DiscoverModelEntry {
-    id: String,
+    pub(crate) id: String,
     provider: String,
     provider_name: String,
     model: String,
@@ -2072,12 +2072,38 @@ fn resolve_discover_target_in_catalog(
     Ok(catalog.default_entry())
 }
 
-pub(crate) fn resolve_discover_target(
+pub(super) fn resolve_discover_target(
     requested: Option<&str>,
     strict: bool,
 ) -> std::result::Result<Option<DiscoverModelEntry>, ApiError> {
     let catalog = build_discover_catalog();
     resolve_discover_target_in_catalog(&catalog, requested, strict)
+}
+
+pub(crate) async fn complete_library_qa(
+    requested_model: Option<&str>,
+    system: &str,
+    prompt: &str,
+) -> crate::error::Result<(String, String)> {
+    let entry = resolve_discover_target(requested_model, requested_model.is_some())
+        .map_err(|e| crate::error::anyhow!(e.1))?
+        .ok_or_else(|| {
+            crate::error::anyhow!(
+                "当前未配置可用模型，请先在设置中配置模型；仍可继续使用原文关键词检索"
+            )
+        })?;
+    let model_id = entry.id.clone();
+    let text = call_discover_llm_text(
+        &entry,
+        system,
+        prompt,
+        Duration::from_secs(180),
+        Some(0.0),
+        "论文资料库问答",
+    )
+    .await
+    .map_err(|e| crate::error::anyhow!(e.1))?;
+    Ok((text, model_id))
 }
 
 async fn call_discover_llm_text(

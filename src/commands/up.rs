@@ -67,7 +67,8 @@ mod message_delta;
 mod metabolomics;
 mod onboarding;
 mod overleaf;
-mod paper_intel;
+pub(crate) mod paper_intel;
+mod paper_library;
 mod papers;
 mod projects;
 mod radar;
@@ -1367,6 +1368,24 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
         .route(
             "/api/materials/{id}/{source}/download",
             get(materials::download),
+        )
+        .route("/api/paper-library/items", get(paper_library::list_items))
+        .route(
+            "/api/paper-library/upload",
+            post(paper_library::upload)
+                .layer(DefaultBodyLimit::max(local::materials::max_file_bytes()))
+                .layer(middleware::from_fn(materials::limit_upload)),
+        )
+        .route("/api/paper-library/search", post(paper_library::search))
+        .route("/api/paper-library/ask", post(paper_library::ask))
+        .route("/api/paper-library/turns", get(paper_library::list_turns))
+        .route(
+            "/api/paper-library/turns/{id}",
+            get(paper_library::get_turn),
+        )
+        .route(
+            "/api/paper-library/citations/{turn_id}/{number}",
+            get(paper_library::citation_preview),
         )
         .route("/api/agent/status", get(agent_status))
         .route(

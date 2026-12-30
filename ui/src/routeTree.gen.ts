@@ -16,6 +16,7 @@ import { Route as CasesRouteImport } from './routes/cases'
 import { Route as DisciplinesRouteImport } from './routes/disciplines'
 import { Route as DiscoverRouteImport } from './routes/discover'
 import { Route as LiteratureRouteImport } from './routes/literature'
+import { Route as PaperLibraryRouteImport } from './routes/paper-library'
 import { Route as ProjectsRouteImport } from './routes/projects'
 import { Route as RemoteLaunchRouteImport } from './routes/remote-launch'
 import { Route as WorkflowsRouteImport } from './routes/workflows'
@@ -74,6 +75,11 @@ const DiscoverRoute = DiscoverRouteImport.update({
 const LiteratureRoute = LiteratureRouteImport.update({
   id: '/literature',
   path: '/literature',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PaperLibraryRoute = PaperLibraryRouteImport.update({
+  id: '/paper-library',
+  path: '/paper-library',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ProjectsRoute = ProjectsRouteImport.update({
@@ -210,6 +216,7 @@ export interface FileRoutesByFullPath {
   '/disciplines': typeof DisciplinesRoute
   '/discover': typeof DiscoverRoute
   '/literature': typeof LiteratureRoute
+  '/paper-library': typeof PaperLibraryRoute
   '/projects': typeof ProjectsRouteWithChildren
   '/remote-launch': typeof RemoteLaunchRoute
   '/workflows': typeof WorkflowsRoute
@@ -241,6 +248,7 @@ export interface FileRoutesByTo {
   '/disciplines': typeof DisciplinesRoute
   '/discover': typeof DiscoverRoute
   '/literature': typeof LiteratureRoute
+  '/paper-library': typeof PaperLibraryRoute
   '/remote-launch': typeof RemoteLaunchRoute
   '/workflows': typeof WorkflowsRoute
   '/admin/cases': typeof AdminCasesRoute
@@ -273,6 +281,7 @@ export interface FileRoutesById {
   '/disciplines': typeof DisciplinesRoute
   '/discover': typeof DiscoverRoute
   '/literature': typeof LiteratureRoute
+  '/paper-library': typeof PaperLibraryRoute
   '/projects': typeof ProjectsRouteWithChildren
   '/remote-launch': typeof RemoteLaunchRoute
   '/workflows': typeof WorkflowsRoute
@@ -308,6 +317,7 @@ export interface FileRouteTypes {
     | '/disciplines'
     | '/discover'
     | '/literature'
+    | '/paper-library'
     | '/projects'
     | '/remote-launch'
     | '/workflows'
@@ -339,6 +349,7 @@ export interface FileRouteTypes {
     | '/disciplines'
     | '/discover'
     | '/literature'
+    | '/paper-library'
     | '/remote-launch'
     | '/workflows'
     | '/admin/cases'
@@ -370,6 +381,7 @@ export interface FileRouteTypes {
     | '/disciplines'
     | '/discover'
     | '/literature'
+    | '/paper-library'
     | '/projects'
     | '/remote-launch'
     | '/workflows'
@@ -404,6 +416,7 @@ export interface RootRouteChildren {
   DisciplinesRoute: typeof DisciplinesRoute
   DiscoverRoute: typeof DiscoverRoute
   LiteratureRoute: typeof LiteratureRoute
+  PaperLibraryRoute: typeof PaperLibraryRoute
   ProjectsRoute: typeof ProjectsRouteWithChildren
   RemoteLaunchRoute: typeof RemoteLaunchRoute
   WorkflowsRoute: typeof WorkflowsRoute
@@ -462,6 +475,13 @@ declare module '@tanstack/react-router' {
       path: '/literature'
       fullPath: '/literature'
       preLoaderRoute: typeof LiteratureRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/paper-library': {
+      id: '/paper-library'
+      path: '/paper-library'
+      fullPath: '/paper-library'
+      preLoaderRoute: typeof PaperLibraryRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/projects': {
@@ -712,6 +732,7 @@ const rootRouteChildren: RootRouteChildren = {
   DisciplinesRoute: DisciplinesRoute,
   DiscoverRoute: DiscoverRoute,
   LiteratureRoute: LiteratureRoute,
+  PaperLibraryRoute: PaperLibraryRoute,
   ProjectsRoute: ProjectsRouteWithChildren,
   RemoteLaunchRoute: RemoteLaunchRoute,
   WorkflowsRoute: WorkflowsRoute,

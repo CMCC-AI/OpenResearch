@@ -15,6 +15,7 @@ pub(crate) mod local_jobs;
 pub(crate) mod material_reads;
 pub(crate) mod mcp;
 pub(crate) mod metric_evidence;
+pub(crate) mod paper_library;
 pub(crate) mod radar;
 pub(crate) mod research;
 mod research_metrics;
@@ -875,6 +876,7 @@ impl Store {
         discover_history::migrate(&conn)?;
         radar::migrate(&conn)?;
         extractions::migrate(&conn)?;
+        paper_library::migrate(&conn)?;
         migrate_chat_spawns(&conn)?;
         phase("research-and-spawns");
         conn.execute(

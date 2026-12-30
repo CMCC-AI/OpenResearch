@@ -69,6 +69,7 @@ fn fingerprint_store_schema() {
         "src/store/radar.rs",
         "src/store/steering.rs",
         "src/store/extractions.rs",
+        "src/store/paper_library.rs",
     ];
     for path in paths {
         println!("cargo:rerun-if-changed={path}");
