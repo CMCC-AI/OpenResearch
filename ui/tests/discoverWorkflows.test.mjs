@@ -211,6 +211,7 @@ test("detectDisambiguationOptions counts sum exactly to papers length and semant
     "harness",
   );
   assert.equal(upgraded.summary.clusterMode, "llm");
+  assert.deepEqual(upgraded.summary.clusters[0].paperIndices, [0]);
   assert.equal(upgraded.summary.clusters[0].label, "Agent 架构");
   assert.equal(upgraded.graph.nodes.find((n) => n.key === "p0")?.clusterLabel, "Agent 架构");
 });

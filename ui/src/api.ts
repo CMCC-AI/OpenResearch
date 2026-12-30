@@ -523,6 +523,7 @@ export interface TopicCluster {
   label: string;
   count: number;
   representativeKeys: string[];
+  paperIndices?: number[];
 }
 
 export interface BriefHighlight {
@@ -649,29 +650,32 @@ export interface BriefFulltextProgress {
 export async function streamDiscoverBrief({
   query,
   papers,
+  clusters,
   model,
   signal,
   onMeta,
-  onDelta,
   onProgress,
-  onCitations,
-  onDone,
+  onStage,
 }: {
   query: string;
   papers: LiteratureHit[];
+  clusters?: TopicCluster[];
   model?: string;
   signal?: AbortSignal;
   onMeta?: (meta: BriefMetaEvent) => void;
-  onDelta?: (text: string) => void;
+  onStage?: (message: string) => void;
   onProgress?: (info: BriefFulltextProgress) => void;
-  onCitations?: (items: BriefCitationItem[]) => void;
-  onDone?: (mode: string) => void;
-}): Promise<void> {
+}): Promise<{ briefText: string; citations: BriefCitationItem[]; publicationVersion: 1 } | null> {
   const response = await projectRequest("/api/papers/discover/brief", {
     method: "POST",
     signal,
     headers: { "content-type": "application/json", accept: "text/event-stream" },
-    body: JSON.stringify(model ? { query, papers, model } : { query, papers }),
+    body: JSON.stringify({
+      query, papers, model,
+      clusters: clusters?.every((c) => c.paperIndices?.length)
+        ? clusters.map(({ label, paperIndices }) => ({ label, paperIndices }))
+        : undefined,
+    }),
   });
   if (!response.ok || !response.body) {
     const fallback = await json<{ error?: string }>(response).catch(() => null);
@@ -681,6 +685,10 @@ export async function streamDiscoverBrief({
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  let briefText = "";
+  let citations: BriefCitationItem[] = [];
+  let published = false;
+  let finished = false;
 
   const dispatchBlock = (block: string) => {
     let eventName = "message";
@@ -691,13 +699,18 @@ export async function streamDiscoverBrief({
       else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
     }
     if (dataLines.length === 0) return;
+    if (finished) return;
     const parsed = JSON.parse(dataLines.join("\n"));
     if (eventName === "meta") onMeta?.(parsed as BriefMetaEvent);
-    else if (eventName === "delta" && typeof parsed.text === "string") onDelta?.(parsed.text);
+    else if (eventName === "delta" && typeof parsed.text === "string") briefText += parsed.text;
+    else if (eventName === "stage" && typeof parsed.message === "string") onStage?.(parsed.message);
     else if (eventName === "progress") onProgress?.(parsed as BriefFulltextProgress);
     else if (eventName === "citations" && Array.isArray(parsed.items)) {
-      onCitations?.(parsed.items as BriefCitationItem[]);
-    } else if (eventName === "done") onDone?.(String(parsed.mode || "done"));
+      citations = parsed.items;
+    } else if (eventName === "done") {
+      finished = true;
+      published = parsed.mode === "llm" && parsed.publicationVersion === 1;
+    }
   };
 
   while (true) {
@@ -718,6 +731,8 @@ export async function streamDiscoverBrief({
       break;
     }
   }
+  if (!finished) throw new Error("生成中断，请重试。");
+  return published ? { briefText, citations, publicationVersion: 1 } : null;
 }
 
 export interface QuickSummaryResponse {

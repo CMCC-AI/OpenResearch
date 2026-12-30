@@ -117,6 +117,7 @@ import {
   type DiscoverTimeWindow,
   type DiscoverViewMode,
 } from "./discoverHistoryStore";
+import { briefWithReferences } from "./briefPublication";
 import {
   applySemanticClustersToGraph,
   briefToMarkdownFile,
@@ -701,6 +702,7 @@ export function DiscoverPage() {
   const [briefState, setBriefState] = useState<DiscoverBriefSnapshot>(
     () => initialSession?.brief ?? EMPTY_BRIEF_SNAPSHOT,
   );
+  const publishedBriefText = useMemo(() => briefWithReferences(briefState), [briefState]);
   const [graphLoading, setGraphLoading] = useState(false);
   const [graphError, setGraphError] = useState<string | null>(null);
   const graphAbortRef = useRef<AbortController | null>(null);
@@ -1889,7 +1891,7 @@ export function DiscoverPage() {
           graph: graphData?.graph ?? null,
           graphExtras,
           summary: graphData?.summary ?? null,
-          briefText: briefState.briefText,
+          briefText: publishedBriefText,
           batchTldrMap,
           palette,
         });
@@ -1902,7 +1904,7 @@ export function DiscoverPage() {
           graph: graphData?.graph ?? null,
           graphExtras,
           summary: graphData?.summary ?? null,
-          briefText: briefState.briefText,
+          briefText: publishedBriefText,
           batchTldrMap,
         });
         downloadTextFile(md, `${baseName}-bundle.md`, "text/markdown;charset=utf-8");
@@ -3161,7 +3163,7 @@ export function DiscoverPage() {
                     selectedKeys={selectedKeys}
                     graphExtras={graphExtras}
                     summary={graphData.summary}
-                    briefText={briefState.briefText}
+                    briefText={publishedBriefText}
                     batchTldrMap={batchTldrMap}
                     scope={scope}
                     selectedModel={selectedDiscoverModel}
@@ -3511,7 +3513,7 @@ export function DiscoverPage() {
                         selectedKeys={selectedKeys}
                         graphExtras={graphExtras}
                         summary={graphData.summary}
-                        briefText={briefState.briefText}
+                        briefText={publishedBriefText}
                         batchTldrMap={batchTldrMap}
                         scope={scope}
                         selectedModel={selectedDiscoverModel}
