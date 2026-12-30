@@ -195,3 +195,10 @@ test('supervisor identity includes its unguessable launch token', () => {
   assert.equal(supervisorCommandMatches(command, 'token-b', helper), false)
   assert.equal(supervisorCommandMatches(command, 'token-a', '/tmp/other-helper.mjs'), false)
 })
+
+test('restart only reuses the managed database and takes no database mode', () => {
+  assert.equal(parseArgs(['restart']).db, null)
+  for (const mode of ['empty', 'copy']) {
+    assert.throws(() => parseArgs(['restart', '--db', mode]), /only valid with start/)
+  }
+})

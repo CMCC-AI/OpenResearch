@@ -2202,6 +2202,7 @@ dependencies = [
  "cbc",
  "clap",
  "dirs 5.0.1",
+ "dom_query",
  "embed-resource",
  "fd-lock",
  "flate2",

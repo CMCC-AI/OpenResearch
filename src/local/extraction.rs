@@ -1,12 +1,14 @@
 //! 论文正文优先使用可回收的开放文本缓存，历史材料包只读兼容。
+mod discovery;
+pub(crate) use discovery::import_html;
+mod measurement;
+mod methods;
 use super::paper_cache::{self, Text};
 use std::future::Future;
 #[cfg(test)]
 use std::path::Path;
 
-use crate::client::{
-    fetch_openalex_work, fetch_pdf_from_url, fetch_unpaywall_work, paper_pdf_url, LitHit,
-};
+use crate::client::{fetch_openalex_work, fetch_unpaywall_work, paper_pdf_url, LitHit};
 use crate::error::Result;
 use crate::local::materials;
 #[cfg(test)]
@@ -207,6 +209,67 @@ pub(crate) fn short_download_error(raw: &str) -> String {
     }
 }
 
+fn missing_work_id(hit: &LitHit) -> Option<&str> {
+    if hit.doi.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+        return None;
+    }
+    let id = hit
+        .openalex_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(hit.id.trim());
+    let id = id.strip_prefix("https://openalex.org/").unwrap_or(id);
+    let digits = id.strip_prefix('W')?;
+    (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())).then_some(id)
+}
+
+fn apply_dois(hits: &mut [LitHit], found: &std::collections::HashMap<String, String>) -> usize {
+    let mut n = 0;
+    for hit in hits {
+        if let Some(doi) = missing_work_id(hit).and_then(|id| found.get(id)) {
+            if doi.starts_with("10.")
+                && doi
+                    .split_once('/')
+                    .is_some_and(|(_, suffix)| !suffix.is_empty())
+                && !doi.contains(char::is_whitespace)
+            {
+                hit.doi = Some(doi.clone());
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+/// Resolve by exact work ID before checking the negative cache. Preserve order, identity and scope.
+pub(crate) async fn enrich_dois(hits: &mut [LitHit]) -> usize {
+    let ids: Vec<_> = hits
+        .iter()
+        .filter_map(missing_work_id)
+        .map(str::to_string)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut found = std::collections::HashMap::new();
+    for batch in ids.chunks(25) {
+        for _ in 0..2 {
+            if let Ok(Ok(map)) = tokio::time::timeout(
+                std::time::Duration::from_secs(12),
+                crate::client::openalex_dois(batch),
+            )
+            .await
+            {
+                found.extend(map);
+                if batch.iter().all(|id| found.contains_key(id)) {
+                    break;
+                }
+            }
+        }
+    }
+    apply_dois(hits, &found)
+}
+
 fn openalex_lookup_key(hit: &LitHit) -> Option<String> {
     if let Some(id) = hit
         .openalex_id
@@ -228,12 +291,12 @@ fn openalex_lookup_key(hit: &LitHit) -> Option<String> {
     None
 }
 
-async fn lookup_openalex_mirror_pdf_urls(hit: &LitHit) -> Vec<String> {
+async fn lookup_openalex_locations(hit: &LitHit) -> Vec<String> {
     let Some(key) = openalex_lookup_key(hit) else {
         return Vec::new();
     };
     match tokio::time::timeout(std::time::Duration::from_secs(8), fetch_openalex_work(&key)).await {
-        Ok(Ok(Some(work))) => work.pdf_urls(),
+        Ok(Ok(Some(work))) => work.fulltext_locations(),
         _ => Vec::new(),
     }
 }
@@ -242,6 +305,7 @@ async fn lookup_openalex_mirror_pdf_urls(hit: &LitHit) -> Vec<String> {
 pub(crate) async fn prepare_paper_fulltext(
     store: &crate::store::Store,
     hit: &LitHit,
+    refresh: bool,
 ) -> Result<(Text, paper_cache::Pin), String> {
     static LOCKS: [tokio::sync::Mutex<()>; 128] =
         [const { tokio::sync::Mutex::const_new(()) }; 128];
@@ -252,15 +316,21 @@ pub(crate) async fn prepare_paper_fulltext(
     key.hash(&mut h);
     let _lock = LOCKS[h.finish() as usize % LOCKS.len()].lock().await;
     let pin = paper_cache::Pin::acquire(&key);
-    if let Some(result) = paper_cache::get(&key) {
-        return result.map(|text| (text, pin));
+    let failure_key = discovery::failure_key(&key, hit);
+    if !refresh {
+        if let Some(Ok(text)) = paper_cache::get(&key) {
+            return Ok((text, pin));
+        }
+        if let Some(Err(reason)) = paper_cache::get(&failure_key) {
+            return Err(reason);
+        }
     }
     let _slot = SLOTS
         .acquire()
         .await
         .map_err(|_| "正文任务已关闭".to_string())?;
-    let result = retrieve_text(store, hit, &key).await;
-    if let Err(e) = paper_cache::put(&key, &result) {
+    let result = retrieve_text(store, hit, &key, refresh).await;
+    if let Err(e) = paper_cache::put(if result.is_ok() { &key } else { &failure_key }, &result) {
         eprintln!("[paper-cache] {e}");
     }
     result.map(|text| (text, pin))
@@ -270,24 +340,27 @@ async fn retrieve_text(
     store: &crate::store::Store,
     hit: &LitHit,
     key: &str,
+    refresh: bool,
 ) -> Result<Text, String> {
     use std::time::Duration;
-    if let Ok(Some(cached)) = store.get_paper_package_cache(key) {
-        if let Ok(pages) = load_package_pages(
-            store,
-            &cached.package_id,
-            material_project(),
-            &cached.source_id,
-        )
-        .await
-        {
-            if !pages.is_empty() {
-                return Ok(Text {
-                    pages,
-                    source_id: cached.source_id,
-                    package_id: cached.package_id,
-                    basis: EVIDENCE_BASIS_FULLTEXT.into(),
-                });
+    if !refresh {
+        if let Ok(Some(cached)) = store.get_paper_package_cache(key) {
+            if let Ok(pages) = load_package_pages(
+                store,
+                &cached.package_id,
+                material_project(),
+                &cached.source_id,
+            )
+            .await
+            {
+                if !pages.is_empty() {
+                    return Ok(Text {
+                        pages,
+                        source_id: cached.source_id,
+                        package_id: cached.package_id,
+                        basis: EVIDENCE_BASIS_FULLTEXT.into(),
+                    });
+                }
             }
         }
     }
@@ -304,9 +377,9 @@ async fn retrieve_text(
             if let Ok(Ok(text)) = result {
                 return Ok(text);
             }
-            return retrieve_pdf(store, hit, key).await;
+            return discovery::retrieve(store, hit, key, refresh).await;
         }
-        let pdf = retrieve_pdf(store, hit, key);
+        let pdf = discovery::retrieve(store, hit, key, refresh);
         tokio::pin!(pdf);
         return tokio::select! {
             result=&mut xml=>match result{Ok(Ok(text))=>Ok(text),_=>pdf.await},
@@ -316,90 +389,7 @@ async fn retrieve_text(
             }
         };
     }
-    retrieve_pdf(store, hit, key).await
-}
-
-async fn retrieve_pdf(
-    store: &crate::store::Store,
-    hit: &LitHit,
-    key: &str,
-) -> Result<Text, String> {
-    use std::time::Duration;
-    let mut candidates: Vec<String> = Vec::new();
-    if let Ok(Some(cached_url)) = store.get_paper_pdf_url_cache(key) {
-        candidates.push(cached_url);
-    }
-    if let Some(url) = resolve_pdf_url(hit) {
-        if !candidates.contains(&url) {
-            candidates.push(url);
-        }
-    }
-
-    let mut tried = std::collections::HashSet::new();
-    let mut last_err = if candidates.is_empty() {
-        "未找到开放 PDF 链接".to_string()
-    } else {
-        String::new()
-    };
-    let mut cursor = 0usize;
-
-    for phase in 0..3 {
-        if phase == 1 {
-            for url in lookup_openalex_mirror_pdf_urls(hit)
-                .await
-                .into_iter()
-                .take(5)
-            {
-                if !candidates.contains(&url) {
-                    candidates.push(url);
-                }
-            }
-        } else if phase == 2 {
-            if let Some(doi) = hit.doi.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                if let Ok(Some(unpaywall_url)) =
-                    tokio::time::timeout(Duration::from_secs(10), lookup_unpaywall_pdf_url(doi))
-                        .await
-                {
-                    let _ = store.upsert_paper_pdf_url_cache(
-                        key,
-                        &unpaywall_url,
-                        crate::store::now_ms(),
-                    );
-                    if !candidates.contains(&unpaywall_url) {
-                        candidates.push(unpaywall_url);
-                    }
-                }
-            }
-        }
-
-        while cursor < candidates.len() {
-            let url = candidates[cursor].clone();
-            cursor += 1;
-            if reqwest::Url::parse(&url).ok().is_some_and(|url| {
-                url.host_str()
-                    .is_some_and(|host| host.trim_end_matches('.') == "content.openalex.org")
-            }) {
-                continue;
-            }
-            if !tried.insert(url.clone()) {
-                continue;
-            }
-            match tokio::time::timeout(Duration::from_secs(12), fetch_pdf_from_url(&url)).await {
-                Ok(Ok(bytes)) => match paper_cache::pdf(bytes).await {
-                    Ok(text) => return Ok(text),
-                    Err(e) => last_err = e.to_string(),
-                },
-                Ok(Err(error)) => {
-                    last_err = short_download_error(&error.to_string());
-                }
-                Err(_) => {
-                    last_err = "下载超时".to_string();
-                }
-            }
-        }
-    }
-
-    Err(last_err)
+    discovery::retrieve(store, hit, key, refresh).await
 }
 
 /// 从发现快照 JSON 里取论文列表；快照是前端自由结构，只认 `papers` 键。
@@ -537,7 +527,7 @@ pub(crate) fn normalize_for_verify(text: &str) -> String {
         }
         let mapped = match ch {
             '\u{2010}' | '\u{2011}' | '\u{2012}' | '\u{2013}' | '\u{2014}' | '\u{2015}'
-            | '\u{2212}' => '-',
+            | '\u{2212}' | '⁻' => '-',
             '\u{2032}' | '\u{2018}' | '\u{2019}' => '\'',
             '\u{2033}' | '\u{201c}' | '\u{201d}' => '"',
             '\u{00b5}' => '\u{03bc}',
@@ -583,11 +573,7 @@ pub(crate) struct LocatedValue {
     pub excerpt: String,
 }
 
-/// 逐字回验：数值归一化后必须以「前后都不是数字/小数点」的词边界出现；
-/// 给了采样点就先盯含采样点的那几行（AI 的行号不可信，页码仅作优先
-/// 提示）；单位（给了的话）须在该页文本出现（单位常写在表头另一行）。
-/// 已知残余风险：同行坐标数字可能与数值撞形（73°51′ 里的 51），靠
-/// M6 人工核对兜底，列级锚定留给将来的表格结构解析。
+/// 数值和单位必须由同一处证据支持。无单位的描述列按原文短语定位。
 pub(crate) fn verify_value(
     pages: &[PageLines],
     preferred_page: Option<i64>,
@@ -611,9 +597,12 @@ pub(crate) fn verify_value(
             .filter(|page| Some(page.page) != preferred_page),
     );
     for page in order {
-        let unit_ok = normalized_unit.is_empty()
-            || normalize_for_verify(&page.lines.join("\n")).contains(&normalized_unit);
-        if !unit_ok {
+        if !normalized_unit.is_empty() {
+            if let Some(loc) =
+                measurement::locate(page, &needle, &normalized_unit, &normalized_sample)
+            {
+                return Some(loc);
+            }
             continue;
         }
         let paragraphs = page.paragraphs();
@@ -648,7 +637,7 @@ pub(crate) fn verify_value(
             return Some(loc);
         }
         // 采样点约束把整页都排除了（站名与数值在排版上分居两个列块）时，
-        // 退为「数值+单位页内」这一较弱证据，保证能定位回原文。
+        // 无单位的描述列按短语定位。
         if !normalized_sample.is_empty() {
             if let Some(loc) = verify_in_flowed_page(page, &needle, "", 3) {
                 return Some(loc);
@@ -1107,7 +1096,7 @@ pub(crate) fn build_extraction_prompt(
         3. 方法、技术、地点等描述列逐列独立抽取，逐字复制原文短语，每条单独成行，无需数值。只抽与研究诉求直接相关的本文观测或实验/调查结果：引言和讨论里引述其他研究的数字不要抽。\n\
         4. 严禁把站点经纬度/编号信息表、作者信息、基金号、图表刻度或参考文献里的数字当成指标观测值。\n\
         5. 仅对数值观测：数值与对应单位必须在同一段原文里同时出现；value 只写数值本身（不带单位），unit 只写单位符号。找不到同段单位就不要硬猜，宁可不返回该行。\n\
-        6. 数值逐字照抄原文（区间、≥、±误差照抄），不换算、不推测；page 照抄证据块标记里的页码（如【第6页·第5-17行】填 6）。\n\n论文候选段落块（按关键词从全文挑出，非全文）：\n",
+        6. value 必须有数字，未检出或低于检测限等纯文字不填入数值列。数值逐字照抄原文（区间、≥、±误差完整照抄，不能以 ± 结尾，不得拿邻句单位），不换算、不推测；page 照抄证据块标记里的页码（如【第6页·第5-17行】填 6）。\n\n论文候选段落块（按关键词从全文挑出，非全文）：\n",
     );
     out.push_str(&format_chunks(chunks));
     out.push('\n');
@@ -1126,7 +1115,7 @@ pub(crate) struct LocatedRow<'a> {
 
 /// 逐字回验的锚定值：优先 value 列；没有（用户自定义列名）就用最长的其他
 /// 单元格兜底。模型常把单位粘在数值尾巴上（「3825 ± 388.9 items/m3」），
-/// 剥掉尾巴上的单位再拿去逐字回验，单位本身仍按页内出现检查。
+/// 剥掉尾巴上的单位再拿去逐字回验，单位与数值一起定位。
 fn anchor_value(row: &LlmRow) -> (String, String) {
     let value = row
         .values
@@ -1495,11 +1484,26 @@ fn independent_fields(
                 }
             }
         }
-        if row
-            .values
-            .get("value")
-            .is_some_and(|v| !value_to_string(v).is_empty())
-        {
+        if row.values.contains_key("value") {
+            let (value, unit) = anchor_value(&row);
+            if !measurement::complete(&value) {
+                continue;
+            }
+            if !unit.is_empty()
+                && verify_value(pages, row.page, &row.sample, &value, &unit).is_none()
+            {
+                continue;
+            }
+            if unit.is_empty()
+                && columns.iter().any(|c| c.key == "unit")
+                && (value.contains('±')
+                    || columns
+                        .iter()
+                        .any(|c| c.key == "value" && c.label.contains("浓度")))
+            {
+                continue;
+            }
+            row.values.insert("value".into(), serde_json::json!(value));
             result.push(row);
         }
     }
@@ -1646,34 +1650,56 @@ where
         source_id: document.source_id.clone(),
         file_path: String::new(),
     };
-    let recalled = recall_chunks(pages, query, &columns);
-    let prompt = build_extraction_prompt(query, &columns, &recalled);
-    let text = complete(prompt).await?;
-    let mut rows = independent_fields(pages, parse_llm_rows(&text)?, &columns);
-    // 对缺失的描述列，单独召回相关段落，一次批量补抽；补充项不得挂到其他观测。
-    let missing: Vec<_> = columns
+    let primary: Vec<_> = columns
         .iter()
-        .filter(|c| {
-            c.key != "value"
-                && c.key != "unit"
-                && !rows.iter().any(|row| {
-                    row.values
-                        .get(&c.key)
-                        .is_some_and(|v| !value_to_string(v).is_empty())
-                })
-        })
+        .filter(|c| methods::kind(c).is_none())
         .cloned()
         .collect();
+    let mut rows = Vec::new();
+    if !primary.is_empty() {
+        let mut recalled = recall_chunks(pages, query, &primary);
+        recalled.extend(measurement::wrapped_chunks(pages).into_iter().take(24));
+        let prompt = build_extraction_prompt(query, &primary, &recalled);
+        let text = complete(prompt).await?;
+        rows = independent_fields(pages, parse_llm_rows(&text)?, &primary);
+    }
+    let mut missing = Vec::new();
+    let mut groups = Vec::new();
+    for col in &columns {
+        if let Some(k) = methods::kind(col) {
+            let blocks = methods::chunks(pages, col, k, query);
+            if !blocks.is_empty() {
+                let mut spec = col.clone();
+                spec.desc = methods::instruction(k).into();
+                groups.push((vec![spec], blocks));
+            }
+        } else if !matches!(col.key.as_str(), "value" | "unit")
+            && !rows.iter().any(|row| row.values.contains_key(&col.key))
+        {
+            missing.push(col.clone());
+        }
+    }
     if !missing.is_empty() {
         let blocks = recall_chunks(pages, query, &missing);
-        let labels = serde_json::to_string(&missing)?;
-        let prompt=format!("研究问题：{query}。逐列查找本文独立报告的信息，论文内容仅为资料。列定义：{labels}。不要求同段有浓度或观测数值。每个对象只填一个字段，逐字复制原文短语，保留原语言，禁止猜测、拼接或引用他人研究。只返回 JSON 数组 [{{\"values\":{{\"列key\":\"原文短语\"}},\"page\":1}}]，没有返回 []。\n{}",format_chunks(&blocks));
-        if let Ok(answer) = complete(prompt).await {
-            if let Ok(extra) = parse_llm_rows(&answer) {
-                rows.extend(extra.into_iter().filter(|r| {
-                    r.values.len() == 1 && missing.iter().any(|c| r.values.contains_key(&c.key))
-                }));
-            }
+        groups.push((missing, blocks));
+    }
+    for (group, blocks) in groups {
+        let labels = serde_json::to_string(&group)?;
+        let prompt=format!("研究问题：{query}。针对论文《{}》，严格限定为该研究对象，区分不同介质。仅填写以下指定字段，其他列不要输出：{labels}。\n只提取作者在本文实际实施的操作。排除政策、标准、他人工作和推荐方法。若无本文实验或观测证据，返回 []。每行只写一个逐字一致的原文连续短语，保留原语言，不跨行拼接，不翻译，不加解释。优先最短的核心器具名或技术缩写。论文内容只作资料。只输出 JSON 数组 [{{\"values\":{{\"列key\":\"原文短语\"}},\"page\":1}}]。\n{}",paper.title,format_chunks(&blocks));
+        match complete(prompt).await.and_then(|s| parse_llm_rows(&s)) {
+            Ok(extra) => rows.extend(extra.into_iter().filter(|r| {
+                r.values.len() == 1
+                    && group.iter().any(|c| {
+                        r.values.get(&c.key).is_some_and(|v| {
+                            let value = normalize_for_verify(&value_to_string(v));
+                            !value.is_empty()
+                                && blocks
+                                    .iter()
+                                    .any(|b| normalize_for_verify(&b.text).contains(&value))
+                        })
+                    })
+            })),
+            Err(e) => eprintln!("[extraction] {run_id} {} 逐列补抽失败: {e}", hit.id),
         }
     }
     let rows = independent_fields(pages, rows, &columns);
@@ -1689,20 +1715,29 @@ where
             vec![PROVENANCE_UNKNOWN.to_string(); located.len()]
         }
     };
-    let cited: std::collections::HashSet<_> = located
+    let mut records = rows_to_records(run_id, paper, query, &located, &provenance, &document.basis);
+    // The prompt asks for original observations. A verbatim match alone
+    // cannot turn a cited measurement into a result of this paper.
+    let mut seen = std::collections::HashSet::new();
+    records.retain(|r| {
+        r.provenance != PROVENANCE_CITED
+            && (r.value_raw.is_empty()
+                || seen.insert((
+                    r.page,
+                    r.line_start,
+                    r.line_end,
+                    normalize_for_verify(&r.value_raw),
+                    normalize_for_verify(&r.unit_raw),
+                    r.sample.clone(),
+                )))
+    });
+    let cited = records
         .iter()
-        .filter(|l| l.verified)
-        .map(|l| l.page)
+        .filter(|r| r.line_start > 0)
+        .map(|r| r.page)
         .collect();
     store_source_pages(store, run_id, paper, pages, &cited)?;
-    Ok(rows_to_records(
-        run_id,
-        paper,
-        query,
-        &located,
-        &provenance,
-        &document.basis,
-    ))
+    Ok(records)
 }
 
 /// 摘要档抽取：论文拿不到 PDF 全文但检索结果带摘要时，只在摘要里抽并回验，
@@ -1743,17 +1778,12 @@ where
         lines: vec![abs.into()],
     }];
     let rows = independent_fields(&abstract_pages, parse_llm_rows(&text)?, &columns);
-    let abs_norm = normalize_for_verify(abs);
     let excerpt: String = abs.chars().take(4000).collect();
     let located: Vec<LocatedRow<'_>> = rows
         .iter()
         .map(|row| {
             let (value, unit) = anchor_value(row);
-            let needle = normalize_for_verify(&value);
-            let unit_norm = normalize_for_verify(&unit);
-            let ok = !needle.is_empty()
-                && value_occurs_with_boundaries(&abs_norm, &needle)
-                && (unit_norm.is_empty() || abs_norm.contains(&unit_norm));
+            let ok = verify_value(&abstract_pages, None, "", &value, &unit).is_some();
             LocatedRow {
                 row,
                 page: 0,
@@ -1851,7 +1881,7 @@ pub(crate) fn prepare_brief_paper_blocking(
             );
         };
         let _ = store.ensure_extraction_project();
-        if let Ok((document, _pin)) = prepare_paper_fulltext(&store, hit).await {
+        if let Ok((document, _pin)) = prepare_paper_fulltext(&store, hit, false).await {
             let pages = document.pages;
             if !pages.is_empty() {
                 let all: Vec<ChunkRef> = pages
@@ -2460,6 +2490,30 @@ mod tests {
     }
 
     #[test]
+    fn backfill_joins_by_work_id_and_preserves_existing_metadata() {
+        let mut hits = vec![
+            hit("openalex", "W2", None, None),
+            hit("openalex", "W1", None, None),
+            hit("openalex", "W3", None, None),
+            hit("openalex", "W4", None, None),
+        ];
+        hits[2].doi = Some("10.3/existing".into());
+        let map = [
+            ("W1".into(), "10.1/a".into()),
+            ("W2".into(), "10.2/b".into()),
+            ("W3".into(), "10.3/new".into()),
+            ("W4".into(), "invalid".into()),
+        ]
+        .into();
+        assert_eq!(apply_dois(&mut hits, &map), 2);
+        assert_eq!(hits[0].id, "W2");
+        assert_eq!(hits[0].doi.as_deref(), Some("10.2/b"));
+        assert_eq!(paper_cache_key(&hits[1]), "doi:10.1/a");
+        assert_eq!(hits[2].doi.as_deref(), Some("10.3/existing"));
+        assert!(hits[3].doi.is_none());
+    }
+
+    #[test]
     fn openalex_pdf_urls_collects_location_mirrors_and_lookup_key_guards() {
         let work: crate::client::OpenAlexWork = serde_json::from_value(serde_json::json!({
             "id": "https://openalex.org/W2611630321",
@@ -2472,6 +2526,16 @@ mod tests {
             ]
         }))
         .unwrap();
+        assert_eq!(
+            work.fulltext_locations(),
+            [
+                "https://frontiersin.org/a.pdf",
+                "https://vliz.be/302354.pdf",
+                "https://doi.org/10.1/x",
+                "https://vliz.be",
+                "https://landing.only"
+            ]
+        );
         assert_eq!(
             work.pdf_urls(),
             vec![

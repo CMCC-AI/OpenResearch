@@ -43,6 +43,10 @@ pub(super) struct CreateExtractionBody {
     /// 论文清单模式：前端直接传当前搜索/知识图谱的论文列表，无需先存快照。
     #[serde(default)]
     pub papers: Option<Vec<LitHit>>,
+    #[serde(default)]
+    pub refresh_fulltext: bool,
+    #[serde(default)]
+    pub html_by_paper: std::collections::HashMap<String, String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -222,6 +226,9 @@ pub(super) async fn create_extraction_api(Json(body): Json<CreateExtractionBody>
         return Err(bad_request("所选范围里没有论文（列表为空或筛选后为空）"));
     }
 
+    if body.html_by_paper.values().map(String::len).sum::<usize>() > 5 * 1024 * 1024 {
+        return Err(bad_request("导入的网页总大小不能超过 5 MiB"));
+    }
     let columns_json = match body.columns_json {
         Some(ref cj) if parse_columns(cj).is_ok() => cj.clone(),
         _ => "[]".to_string(),
@@ -264,7 +271,15 @@ pub(super) async fn create_extraction_api(Json(body): Json<CreateExtractionBody>
     .await
     .map_err(|e| ApiError::from(crate::error::anyhow!("join error: {e}")))??;
 
-    spawn_extraction_pipeline(run_id.clone(), owner.clone(), query, columns_json, hits);
+    spawn_extraction_pipeline(
+        run_id.clone(),
+        owner.clone(),
+        query,
+        columns_json,
+        hits,
+        body.refresh_fulltext,
+        body.html_by_paper,
+    );
 
     let run = tokio::task::spawn_blocking(move || -> std::result::Result<Value, ApiError> {
         let store = open_store()?;
@@ -358,7 +373,9 @@ fn spawn_extraction_pipeline(
     owner: String,
     query: String,
     columns_json: String,
-    hits: Vec<LitHit>,
+    mut hits: Vec<LitHit>,
+    refresh: bool,
+    html: std::collections::HashMap<String, String>,
 ) {
     std::thread::spawn(move || {
         let runtime = match tokio::runtime::Builder::new_current_thread()
@@ -382,7 +399,15 @@ fn spawn_extraction_pipeline(
                 return;
             }
         };
-        runtime.block_on(run_pipeline(&run_id, &owner, &query, &columns_json, &hits));
+        runtime.block_on(run_pipeline(
+            &run_id,
+            &owner,
+            &query,
+            &columns_json,
+            &mut hits,
+            refresh,
+            html,
+        ));
     });
 }
 
@@ -433,7 +458,9 @@ async fn run_pipeline(
     owner: &str,
     query: &str,
     initial_columns_json: &str,
-    hits: &[LitHit],
+    hits: &mut [LitHit],
+    refresh: bool,
+    html: std::collections::HashMap<String, String>,
 ) {
     let store = match Store::open() {
         Ok(store) => store,
@@ -520,12 +547,30 @@ async fn run_pipeline(
         }
     };
 
+    let enriched = crate::local::extraction::enrich_dois(hits).await;
+    if enriched > 0 {
+        match store.update_extraction_papers(owner, run_id, hits) {
+            Ok(true) => eprintln!("[extraction] {run_id} 补齐 DOI {enriched} 篇"),
+            Ok(false) => return,
+            Err(e) => {
+                fail(&format!("保存论文 DOI 失败: {e}"));
+                return;
+            }
+        }
+    }
     let mut fulltext_ok = 0usize;
     let mut abstract_count = 0usize;
     let mut no_fulltext_count = 0usize;
 
     for hit in hits {
-        match prepare_paper_fulltext(&store, hit).await {
+        let document = if let Some(raw) = html.get(&hit.id) {
+            crate::local::extraction::import_html(hit, raw).map(|text| (text, None))
+        } else {
+            prepare_paper_fulltext(&store, hit, refresh)
+                .await
+                .map(|(text, pin)| (text, Some(pin)))
+        };
+        match document {
             Ok((paper, _pin)) => {
                 match extract_paper_text(
                     &store,
@@ -588,7 +633,7 @@ async fn run_pipeline(
                                     &hit.id,
                                     crate::store::extractions::PAPER_STATE_ABSTRACT,
                                     EVIDENCE_BASIS_ABSTRACT,
-                                    "全文抽取未成功，结果来自摘要",
+                                    "AI 全文抽取失败，结果来自摘要",
                                 );
                             }
                             _ => {
@@ -597,7 +642,7 @@ async fn run_pipeline(
                                     &hit.id,
                                     crate::store::extractions::PAPER_STATE_FAILED,
                                     "",
-                                    "抽取服务未成功，可重跑试试",
+                                    "AI 全文抽取失败，未能生成摘要结果",
                                 );
                             }
                         }
@@ -910,14 +955,15 @@ fn build_export_csv(
                 from_json
             });
         }
-        fields.push(if record.evidence_basis == "xml" {
+        let paragraph = matches!(record.evidence_basis.as_str(), "xml" | "html");
+        fields.push(if paragraph {
             format!("第{}段", record.page)
         } else if record.page > 0 {
             record.page.to_string()
         } else {
             String::new()
         });
-        fields.push(if record.line_start > 0 && record.evidence_basis != "xml" {
+        fields.push(if record.line_start > 0 && !paragraph {
             match record.line_end {
                 end if end > record.line_start => format!("{}-{}", record.line_start, end),
                 _ => record.line_start.to_string(),
@@ -934,6 +980,8 @@ fn build_export_csv(
         );
         fields.push(if record.evidence_basis == "xml" {
             "Europe PMC 正文".to_string()
+        } else if record.evidence_basis == "html" {
+            "网页正文".to_string()
         } else if record.evidence_basis == EVIDENCE_BASIS_ABSTRACT {
             "仅摘要".to_string()
         } else {

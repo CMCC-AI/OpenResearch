@@ -2737,7 +2737,7 @@ pub(super) async fn discover_brief_stream_api(
 
     let (_, summary, _) = build_paper_graph(&req.papers);
     let llm_entry = resolve_discover_target(req.model.as_deref(), true)?;
-    let papers = req.papers;
+    let mut papers = req.papers;
 
     let (tx, rx) = mpsc::channel::<Event>(64);
     tokio::spawn(async move {
@@ -2798,6 +2798,8 @@ pub(super) async fn discover_brief_stream_api(
 
         // 速览必须基于论文正文：对前 12 篇逐篇准备全文段落块（复用论文清单的 PDF 材料包缓存、
         // 页缓存与段落切块），拿不到全文的退为摘要块并如实标注。逐篇通过 SSE 汇报进度。
+        let count = papers.len().min(12);
+        crate::local::extraction::enrich_dois(&mut papers[..count]).await;
         let indexed_items: Vec<(usize, crate::client::LitHit)> = papers
             .iter()
             .take(12)
@@ -2873,7 +2875,7 @@ pub(super) async fn discover_brief_stream_api(
                 for ch in p_chunks {
                     let loc = if ch.basis == crate::store::extractions::EVIDENCE_BASIS_ABSTRACT {
                         "摘要原文".to_string()
-                    } else if ch.basis == "xml" {
+                    } else if matches!(ch.basis.as_str(), "xml" | "html") {
                         format!("正文第{}段", ch.page)
                     } else {
                         format!("第{}页正文", ch.page)
