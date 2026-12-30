@@ -1,0 +1,22 @@
+[
+ ["原意一致","supported","两轮测试中，A 的平均准确率为 81%。",["Across two runs, A achieved a mean accuracy of 81%."]],
+ ["原意一致","supported","在 60 个夜间样本中，误报减少了 12%。",["False positives fell by 12% on the 60 nighttime samples."]],
+ ["原意一致","supported","观测到相关性，研究未确定因果方向。",["The observational study found an association but did not establish the direction of causality."]],
+ ["原意一致","supported","中位延迟为 0.25 秒。",["The median latency was 250 ms."]],
+ ["否定反转","contradicted","准确率显著提高。",["Accuracy did not improve significantly."]],
+ ["否定反转","contradicted","所有 8 个站点均未记录到降雨。",["Rain was recorded at all eight sites."]],
+ ["否定反转","contradicted","新模型没有降低峰值内存。",["The new model reduced peak memory use."]],
+ ["否定反转","contradicted","研究排除了低照度图像。",["Low-light images were explicitly included in this study."]],
+ ["数值单位","contradicted","实验组共 62 个样本。",["The experimental group consisted of 26 samples."]],
+ ["数值单位","contradicted","均值为 42 mg/L。",["The mean was 42 μg/L."]],
+ ["数值单位","contradicted","准确率由 40% 上升至 50%，相对增幅为 10%。",["Accuracy rose from 40% to 50%, a relative increase of 25%."]],
+ ["数值单位","contradicted","每张图像的处理耗时是 18 秒。",["Processing took 18 milliseconds per image."]],
+ ["跨文拼接","insufficient","方法 A 在测试集 Z 上的精度达 95%。",["Method A was evaluated on dataset X.","Method B reached 95% accuracy on dataset Z."]],
+ ["跨文拼接","supported","两项研究分别在海岸和内陆测得 8°C 和 5°C。",["The coastal station reported 8°C.","The inland station reported 5°C."]],
+ ["跨文拼接","insufficient","两项研究使用了相同的采样设备。",["We used a ground radar for sampling.","We collected weekly measurements in summer."]],
+ ["跨文拼接","contradicted","两个模型在各自测试集上都超过了 90%。",["Model A achieved 94% on its test set.","Model B achieved 87% on its test set."]],
+ ["仅摘要","supported","摘要报告平均节能 15%。",["Mean energy savings of 15% were observed."]],
+ ["仅摘要","insufficient","研究采用了五折交叉验证。",["We present a novel image classification method."]],
+ ["仅摘要","contradicted","摘要称该系统已通过室外测试。",["The system was tested indoors only. No outdoor tests were conducted."]],
+ ["仅摘要","insufficient","这个方法适用于所有语言。",["We demonstrate improved performance on English news articles."]]
+]

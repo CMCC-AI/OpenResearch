@@ -202,6 +202,7 @@ test("Option 2 deduplicates same query+scope+source, preserves brief/graph metad
       briefText: "## 研究总结\n核心观点 [1]。",
       briefMeta: null,
       briefMode: "llm",
+      publicationVersion: 1,
     },
     graphExtras: {
       extraNodes: [
@@ -227,6 +228,7 @@ test("Option 2 deduplicates same query+scope+source, preserves brief/graph metad
 
   const loaded = await loadDiscoverHistorySnapshot(owner, list[0].id);
   assert.equal(loaded?.brief.briefMode, "llm");
+  assert.equal(loaded?.brief.publicationVersion, 1);
   assert.equal(loaded?.graphExtras.expandedKeys[0], "alphaxiv:2606.09498");
 
   // Push MAX_HISTORY_ENTRIES distinct entries so the first entry gets evicted.

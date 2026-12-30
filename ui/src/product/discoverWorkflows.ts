@@ -610,6 +610,7 @@ export function applySemanticClustersToGraph(
       label: cluster.label,
       count: cluster.count,
       representativeKeys: repKeys,
+      paperIndices: cluster.paperIndices,
     };
   });
 

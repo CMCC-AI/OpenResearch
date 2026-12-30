@@ -28,6 +28,7 @@ export interface DiscoverBriefSnapshot {
   briefMeta: BriefMetaEvent | null;
   briefMode: string | null;
   citations?: BriefCitationItem[];
+  publicationVersion?: 1;
 }
 
 export interface DiscoverGraphExtrasSnapshot {
