@@ -111,12 +111,10 @@ test("SkillsLibrary groups builtin modules and user skills; uploads and deletes 
   // 用户技能直接展示自己的用途摘要；镜像技能从描述回退到来源说明。
   assert.match(html, /mirrored-skill/);
   assert.match(html, /来自 claude 的镜像技能/);
-  // 库说明讲清生效模型：默认不生效、按处绑定、/名字 唤起。
-  assert.match(html, /默认不生效/);
-  assert.match(html, /\/技能名/);
-  // 全局技能库没有项目落点：不渲染对话入口，只保留文字提示。
+  // 库标题下不再放通用长句说明；生效模型在详情页「生效范围」区块说明。
+  assert.doesNotMatch(html, /默认不生效/);
+  // 全局技能库没有项目落点：不渲染对话入口。
   assert.doesNotMatch(html, /在对话中创建/);
-  assert.match(html, /回对话让 AI 帮你创建/);
   // 未选中详情时展示库说明，不渲染删除按钮。
   assert.doesNotMatch(html, /删除/);
 });
@@ -125,17 +123,15 @@ test("SkillsLibrary offers the in-conversation entry inside a project and hides 
   const { SkillsLibrary } = loadComponent("../src/workflow/SkillsLibrary.tsx");
   const skills = [{ name: "my-lab-protocol", description: null, source: "user", origin: null, bytes: 256, updatedAt: 1 }];
   const props = { skills, agents: [], projects: [], onChanged: async () => {} };
-  // 项目工作区：入口按钮出现，说明文字指向它。
+  // 项目工作区：入口按钮出现。
   const inProject = renderToStaticMarkup(React.createElement(SkillsLibrary, { ...props, projectId: "proj-1", sessionId: "sess-1", onOpenSession: () => {} }));
   assert.match(inProject, /在对话中创建/);
-  assert.match(inProject, /点「在对话中创建」/);
   // 项目还没有会话（sessionId 为 null）时入口仍在：点击会落到科研首页的起始输入框。
   const freshProject = renderToStaticMarkup(React.createElement(SkillsLibrary, { ...props, projectId: "proj-1", sessionId: null, onOpenSession: () => {} }));
   assert.match(freshProject, /在对话中创建/);
   // 全局技能库（无项目上下文）：给 onOpenChats 就有入口，去科研首页选项目再发。
   const globalLibrary = renderToStaticMarkup(React.createElement(SkillsLibrary, { ...props, onOpenChats: () => {} }));
   assert.match(globalLibrary, /在对话中创建/);
-  assert.match(globalLibrary, /点「在对话中创建」/);
   // 两个跳转出口都没给时才隐藏入口。
   const nowhere = renderToStaticMarkup(React.createElement(SkillsLibrary, props));
   assert.doesNotMatch(nowhere, /在对话中创建/);
@@ -150,9 +146,9 @@ test("SkillsLibrary shows the effective scope with project checkboxes and bound 
   ];
   const projects = [{ id: "proj-1", name: "电池材料综述", slug: "battery", githubOwner: "", githubRepo: "", baselineBranch: "main", repoPath: "", path: "", githubEnabled: false, artifactsDir: "", createdAt: 1, updatedAt: 1 }];
   const library = renderToStaticMarkup(React.createElement(SkillsLibrary, { skills, agents, projects, onChanged: async () => {} }));
-  // 列表不再展示生效状态徽标；库说明讲清默认不生效。
+  // 列表不再展示生效状态徽标或库级长句说明。
   assert.doesNotMatch(library, /data-badge/);
-  assert.match(library, /默认不生效/);
+  assert.doesNotMatch(library, /默认不生效/);
   // 生效范围区块：legacy 有“改为按需绑定”入口并点出挂载的专家；新技能给项目勾选。
   const legacyScope = renderToStaticMarkup(React.createElement(SkillScopeSection, {
     skill: skills[0], projects, busy: false,
@@ -239,6 +235,12 @@ test("creating or editing an Agent happens in a right-side drawer", () => {
   assert.match(drafting, /整理可用的专家、工具和技能/);
   assert.doesNotMatch(drafting, />创建 Agent</);
   assert.doesNotMatch(drafting, />取消</);
+  // 生成中有明确的「停止生成」出口，关闭按钮也不再锁死（关闭即中断请求）。
+  const stoppable = renderToStaticMarkup(React.createElement(AgentFormDrawer, { ...base, drafting: true, onStopDraft() {} }));
+  assert.match(stoppable, /停止生成/);
+  assert.match(stoppable, /已写的一句话会保留/);
+  assert.match(stoppable, /aria-label="关闭"/);
+  assert.doesNotMatch(stoppable, /aria-label="关闭"[^>]*disabled=""/);
 });
 
 test("Agents library stays on screen when the create drawer is open", () => {

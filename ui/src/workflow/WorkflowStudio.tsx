@@ -21,7 +21,7 @@ import { WorkflowLibrary } from "./WorkflowLibrary";
 import { WorkflowNameSlot } from "./nameSlot";
 import { createAutosave } from "./autosave";
 import { stagePendingWorkflowUse } from "./pendingUse";
-import { createBlankDraft, DEFAULT_WORKFLOW_NAME, generatedToDraftInput, migrateDraftLayout, migrateFixedRoutes, removeWorkflowTask, validateWorkflowDraft, workflowDraftWarnings, workflowExpertIds, type WorkflowAgent, type WorkflowDraft, type WorkflowDraftInput, type WorkflowDraftIssue } from "./model";
+import { createBlankDraft, DEFAULT_WORKFLOW_NAME, generatedToDraftInput, migrateDraftLayout, migrateFixedRoutes, nextAvailableWorkflowName, removeWorkflowTask, validateWorkflowDraft, workflowDraftWarnings, workflowExpertIds, type WorkflowAgent, type WorkflowDraft, type WorkflowDraftInput, type WorkflowDraftIssue } from "./model";
 import { stageWorkflowConversation } from "./conversation";
 import { preloadWorkflowLayout, tidyWorkflowLayout } from "./tidy";
 import { useWorkflowDraftGeneration, WORKFLOW_DRAFT_STAGES } from "./useWorkflowDraftGeneration";
@@ -60,28 +60,26 @@ export function WorkflowStudio({ projectId, sessionId = null, initialDraftId, on
   const [pendingOperatorDraft, setPendingOperatorDraft] = useState<{ intent: string; operatorIds: string[] } | null>(null);
   // 库页点示例卡片带来的整份预填草稿：进编辑器即上画布，不动手编辑不落库。
   const [pendingExampleDraft, setPendingExampleDraft] = useState<WorkflowDraftInput | null>(null);
+  // 示例角色按本实例专家解析（代谢组示例依赖首启装好的示例专家）。与编辑器同一个
+  // query key，react-query 直接命中缓存，切进编辑器不会重复请求。
+  const libraryAgentsQuery = useQuery({ queryKey: workspaceKey("workflowAgents"), queryFn: ({ signal }) => listWorkflowAgents(signal) });
   useEffect(() => {
     setDraftId(initialDraftId ?? undefined);
   }, [initialDraftId]);
   if (draftId === undefined) {
     return (
       <WorkflowLibrary
+        examplesDisabled={libraryAgentsQuery.isPending}
         onEdit={(id) => {
           setInitialEditorTab("workflow");
           setPendingOperatorDraft(null);
           setPendingExampleDraft(null);
           setDraftId(id);
         }}
-        onCreateAgentFromOperators={(ops, intent) => {
-          setInitialEditorTab("agents");
-          setPendingOperatorDraft({ intent, operatorIds: ops.map((op) => op.id) });
-          setPendingExampleDraft(null);
-          setDraftId(null);
-        }}
-        onUseExample={(draft) => {
+        onUseExample={(example) => {
           setInitialEditorTab("workflow");
           setPendingOperatorDraft(null);
-          setPendingExampleDraft(draft);
+          setPendingExampleDraft(example.build(libraryAgentsQuery.data ?? []));
           setDraftId(null);
         }}
       />
@@ -143,6 +141,9 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
   const [draft, setDraft] = useState<WorkflowDraftInput>(() => initialDraft ?? createBlankDraft());
   // 重挂载画布用：换掉整份流程后按新坐标重新自适应视野，而不是停在旧画布的缩放与位置。
   const [canvasVersion, setCanvasVersion] = useState(0);
+  // AI 生成落稿前的整份旧画布：替换会盖掉用户内容，浮条留一次「回到上一版」。
+  // 快照只在内存里，手动编辑或换页后就地作废，不做跨导航持久化。
+  const [generationSnapshot, setGenerationSnapshot] = useState<WorkflowDraftInput | null>(null);
   const [hydrated, setHydrated] = useState(id === null);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -165,7 +166,13 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
   // 改名输入框放在全局页头的「科研首页 / 工作流」后面：受控状态仍归编辑器，
   // 槽位由 App 提供；单独渲染编辑器（槽位不存在）时留在工具栏里。
   const nameSlot = useContext(WorkflowNameSlot);
-  const nameInput = <input aria-label="工作流名称" value={draft.name} maxLength={200} placeholder={DEFAULT_WORKFLOW_NAME} onChange={(event) => change({ ...draft, name: event.target.value })} className="h-8 w-56 min-w-0 max-w-full rounded-md border border-transparent bg-transparent px-1.5 text-sm font-medium text-text transition-colors hover:border-border focus:border-border focus:bg-background focus:outline-none" />
+  // 手动起名撞名：照常自动保存（后端自动加序号），输入框旁给温和提示和预期新名，不报错打断。
+  const otherWorkflowNames = (libraryQuery.data ?? []).filter((entry) => entry.id !== id).map((entry) => entry.name);
+  const collisionTarget = draft.name.trim() ? nextAvailableWorkflowName(draft.name, otherWorkflowNames) : "";
+  const nameCollides = Boolean(collisionTarget && collisionTarget !== draft.name.trim());
+  const nameCollisionTitle = nameCollides ? `已有同名工作流，保存时会自动改为「${collisionTarget}」` : undefined;
+  const nameInput = <input aria-label="工作流名称" value={draft.name} maxLength={200} placeholder={DEFAULT_WORKFLOW_NAME} title={nameCollisionTitle} onChange={(event) => change({ ...draft, name: event.target.value })} className="h-8 w-56 min-w-0 max-w-full rounded-md border border-transparent bg-transparent px-1.5 text-sm font-medium text-text transition-colors hover:border-border focus:border-border focus:bg-background focus:outline-none" />;
+  const nameField = <>{nameInput}{nameCollides && <span role="status" className="hidden shrink-0 whitespace-nowrap text-xs text-subtext lg:inline" title={nameCollisionTitle}>重名，保存时加序号</span>}</>;
 
   // AI 排流程：进度与流式节点挂在编排页上，切标签页也不会丢；生成期间画布只作预览，
   // 不写回 canonical 草稿，也不触发自动保存。
@@ -182,6 +189,8 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
   // 自动保存按最新渲染状态取值：定时器闭包里只留 ref，避免拿到旧草稿。
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const saveStateRef = useRef(saveState);
   saveStateRef.current = saveState;
   const saverRef = useRef<ReturnType<typeof createAutosave> | null>(null);
@@ -211,6 +220,8 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
     setDirty(true);
     setIssues(validateWorkflowDraft(next, agents));
     ensureSaver().schedule();
+    // 手动编辑视为接受当前画布：生成前的快照就此作废，撤销条退场。
+    setGenerationSnapshot(null);
   }
 
   // 生成会整份替换画布：已有内容先让用户确认，名字只在空白画布或默认名下才跟随生成稿。
@@ -220,6 +231,9 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
   async function applyGenerated(generated: WorkflowDraftInput, confirmed = false): Promise<boolean> {
     if (!confirmed && draft.tasks.length > 0 && !window.confirm("生成后会替换画布上现有内容，继续？")) return false;
     const keepName = draft.tasks.length > 0 && Boolean(draft.name.trim()) && draft.name !== DEFAULT_WORKFLOW_NAME;
+    // 快照在确认之后、排版等待之前取：生成要跑几秒，取晚了可能拿到编辑中的新状态。
+    // 空画布没有可丢的内容，不留快照也不出浮条。
+    const previous = draft.tasks.length > 0 ? draft : null;
     const layout = await tidyWorkflowLayout({ tasks: generated.tasks }).catch((cause: unknown) => {
       console.error("生成稿整理布局失败，退回分层网格", cause);
       return null;
@@ -227,7 +241,16 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
     setCanvasVersion((version) => version + 1);
     const next = keepName ? { ...generated, name: draft.name } : generated;
     change(layout ? { ...next, positions: { ...next.positions, ...layout.positions } } : next);
+    if (previous) setGenerationSnapshot(previous);
     return true;
+  }
+
+  /** 回到生成前的画布：整份换回快照并重挂画布，按旧坐标重新自适应视野。撤销本身算一次编辑，照常自动保存。 */
+  function undoGeneration() {
+    const snapshot = generationSnapshot;
+    if (!snapshot) return;
+    change(snapshot);
+    setCanvasVersion((version) => version + 1);
   }
 
   /** AI 排流程开始：确认替换放在生成之前，随后的节点逐个落到预览画布上。 */
@@ -248,8 +271,12 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
     const input = draft.name.trim() ? draft : { ...draft, name: DEFAULT_WORKFLOW_NAME };
     const saved = id ? await saveWorkflow(id, input) : await createWorkflow(input, projectId ?? "");
     setId(saved.id);
-    setDraft(draftInput(saved));
-    setDirty(false);
+    // 请求在飞期间用户又改了名字时，保留新输入并补排一次保存；没动过才采用服务端（可能加了序号）的名字。
+    const nameStillCurrent = draftRef.current.name === draft.name;
+    const savedInput = draftInput(saved);
+    setDraft(nameStillCurrent ? savedInput : { ...savedInput, name: draftRef.current.name });
+    setDirty(!nameStillCurrent);
+    if (!nameStillCurrent) ensureSaver().schedule();
     invalidateLibrary();
     return saved;
   }
@@ -375,7 +402,7 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
 
   return <>
     <div className="flex h-full min-h-0 flex-col bg-background">
-      <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-4 py-2">
+      <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-4 py-2 win-titlebar:pe-38">
         <div className="flex items-center gap-1" role="group" aria-label="工作流资源">
           {onBack && <Button variant="ghost" disabled={busy} onClick={() => void back()}><ArrowLeft size={15} />返回工作流库</Button>}
           {/* 入口只属于编排页，排在资源标签页之前；切到其他标签页时不占位。 */}
@@ -387,7 +414,7 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
           <Button variant="ghost" active={tab === "operators"} aria-pressed={tab === "operators"} onClick={() => setTab("operators")}><FlaskConical size={15} />科学工具算子库 <span className="text-xs text-subtext">{operators.length}</span></Button>
         </div>
         {tab === "workflow" && <>
-          {!nameSlot && nameInput}
+          {!nameSlot && nameField}
           <div className="ms-auto flex flex-wrap items-center gap-2">
             {id && <Button variant="ghost" disabled={busy} onClick={() => setConfirmRemove(true)}><Trash2 size={14} />删除</Button>}
             <span role="status" className="text-xs text-subtext">{saveState === "saving" ? "保存中…" : saveState === "error" ? "保存失败" : saveState === "saved" ? "已自动保存" : ""}</span>
@@ -409,8 +436,16 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
             <span aria-hidden="true" className="whitespace-nowrap text-xs text-subtext">{generation.thinking}</span>
           </div>}
         </div>}
+        {/* 生成替换不可逆地盖掉了旧画布：浮条常驻到用户动手（撤销/知道了/任何手动编辑），不自动消失。 */}
+        {!generation.running && generationSnapshot && <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center px-4">
+          <div role="status" aria-label="画布已替换为生成稿" className="pointer-events-auto flex flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-full border border-border bg-background px-4 py-2 text-sm shadow-dropdown">
+            <span>已生成，画布已替换</span>
+            <button type="button" className="text-primary underline-offset-2 hover:underline" onClick={undoGeneration}>回到上一版</button>
+            <button type="button" className="text-subtext transition-colors hover:text-text" onClick={() => setGenerationSnapshot(null)}>知道了</button>
+          </div>
+        </div>}
       </div>}
-      {nameSlot && createPortal(<><span aria-hidden="true" className="shrink-0">/</span>{nameInput}</>, nameSlot)}
+      {nameSlot && createPortal(<><span aria-hidden="true" className="shrink-0">/</span>{nameField}</>, nameSlot)}
     </div>
     {confirmRemove && <ConfirmDialog
       title="删除工作流"
@@ -426,6 +461,7 @@ function WorkflowEditor({ projectId, sessionId = null, draftId: initialDraftId, 
       message={failure.message}
       issues={failure.issues}
       closeLabel={failure.kind === "validation" ? "去修改" : "关闭"}
+      cancelLabel={failure.kind === "validation" ? "取消" : undefined}
       retryLabel={failure.kind === "validation" ? undefined : "重试"}
       onRetry={failure.kind === "generate"
         ? () => { setFailure(null); startGeneration(lastIntentRef.current); }

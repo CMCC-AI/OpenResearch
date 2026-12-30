@@ -1300,7 +1300,7 @@ export function DiscoverPage() {
       await createWorkflow(buildTopicRadarWorkflow(query, scope), resolvedProjectId || "");
       setWorkflowNotice({
         kind: "ok",
-        text: `已创建研究主题雷达工作流「主题追踪：${query.trim().slice(0, 20)}」，可在我的工作流中按周期自动追踪增量论文。`,
+        text: `已创建研究主题雷达工作流「主题追踪：${query.trim().slice(0, 20)}」，可在「工作流」中按周期自动追踪增量论文。`,
         workflowsLink: true,
       });
     } catch (err: unknown) {
@@ -3115,7 +3115,7 @@ export function DiscoverPage() {
                     to="/workflows"
                     className="font-medium text-primary no-underline hover:underline"
                   >
-                    前往我的工作流 →
+                    前往工作流 →
                   </Link>
                 )}
                 <button

@@ -270,3 +270,49 @@ test("any upward user scroll unpins from bottom while virtualizer adjustments pr
   assert.equal(stickToBottom.current, true);
   assert.equal(programmaticScroll.current, null);
 });
+
+test("guest focus visit scrolls once after row appears and never yanks the scrollbar on later row updates", () => {
+  const effect = find(node => ts.isCallExpression(node)
+    && node.expression.getText(transcriptFile) === "useEffect"
+    && node.getText(transcriptFile).includes("consumedFocusVisitRef.current === focusVisit"), transcriptFile).arguments[0];
+  const consumedFocusVisitRef = { current: 0 };
+  const focusFrameRef = { current: null };
+  const stickToBottom = { current: true };
+  const scrolls = [], flashes = [], optionSets = [];
+  const virtualizer = { options: {}, setOptions: (next) => optionSets.push(next), scrollToIndex: (...args) => scrolls.push(args) };
+  const run = (rowIndexOf, focusRowId, focusVisit) => {
+    const fn = evaluate(`return (${effect.getText(transcriptFile)})`, {
+      focusRowId, focusVisit, rowIndexOf, consumedFocusVisitRef, focusFrameRef,
+      stickToBottom, virtualizer, setFlashGuest: (id) => flashes.push(id),
+      requestAnimationFrame: (cb) => { cb(); return 1; },
+      cancelAnimationFrame: () => {},
+    });
+    fn();
+  };
+
+  const rowId = "expert:task-1:expert-session-1";
+  // 行还没就绪：不消费 visit，也不动滚动条。
+  run(new Map(), rowId, 1);
+  assert.equal(stickToBottom.current, true);
+  assert.deepEqual(scrolls, []);
+
+  // 行就绪：消费 visit 并滚动一次、闪示一次。
+  run(new Map([[rowId, 4]]), rowId, 1);
+  assert.equal(stickToBottom.current, false);
+  assert.deepEqual(scrolls, [[4, { align: "center" }]]);
+  assert.deepEqual(flashes, [rowId]);
+
+  // 后续新消息/流式更新导致 rowIndexOf 重建：用户已回到底部，effect 重跑也不能拽回旧行。
+  stickToBottom.current = true;
+  run(new Map([[rowId, 9]]), rowId, 1);
+  run(new Map([[rowId, 12]]), rowId, 1);
+  assert.equal(stickToBottom.current, true, "已消费的 focusVisit 不再取消底部钉住");
+  assert.deepEqual(scrolls, [[4, { align: "center" }]], "已消费的 focusVisit 不再重复滚动");
+  assert.deepEqual(flashes, [rowId], "已消费的 focusVisit 不再重复闪示");
+
+  // 新的定位请求（visit 自增）仍然正常生效。
+  run(new Map([[rowId, 15]]), rowId, 2);
+  assert.equal(stickToBottom.current, false);
+  assert.deepEqual(scrolls.at(-1), [15, { align: "center" }]);
+  assert.equal(optionSets.length, 2);
+});

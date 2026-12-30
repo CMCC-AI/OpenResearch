@@ -8,6 +8,8 @@ import { useChatState } from "../queries/chatStore";
 import { activePath } from "../transcriptTree";
 import { expertRoles, researchArtifactLabel, researchAttention, researchConversationNotices, researchDeliveryConfirmed, researchDisplayContent, researchFileSize, researchProgress, researchTaskStatus, resolveArtifactLinkPath, type ResearchStudy, type ResearchTask, type ResearchTaskStatus, type WorkflowState } from "../research";
 import { researchTimelineActive } from "../researchTimeline";
+import { formatTaskTiming } from "../taskTiming";
+import { useNow } from "../useNow";
 import { agentAvatarSrc } from "../workflow/agentAvatar";
 import { sha256Hex } from "../product/sha256";
 import type { TabOpenIntent } from "../tabPreview";
@@ -66,20 +68,24 @@ function latestExpertLine(messages: ChatMessage[]): string | null {
   return null;
 }
 
-/** 发言行的正文区：运行中只露最新一句；展开后，或专家正等着用户回答时，才铺出全程。 */
-function ExpertSpeechBody({ projectId, sessionId, renderMessage, live, expanded }: { projectId: string; sessionId: string; renderMessage: ExpertRenderer; live: boolean; expanded: boolean }) {
+/** 发言行的正文区：运行中只露最新一句和耗时；展开后，或专家正等着用户回答时，才铺出全程。 */
+function ExpertSpeechBody({ projectId, sessionId, renderMessage, live, expanded, startedAt }: { projectId: string; sessionId: string; renderMessage: ExpertRenderer; live: boolean; expanded: boolean; startedAt?: number }) {
   const [state, , history] = useChatState(projectId, sessionId);
   const messages = expertMessages(state, sessionId);
   const awaitingAnswer = messages.some(message => message.parts.some(part => part.type === "prompt" && Boolean(part.prompt) && !part.prompt!.resolved));
+  // 时间感只在运行中展示：跑多久（会话创建时刻起算）、最近一次开口离现在多远，卡住时一眼可辨。
+  const now = useNow(30000, live);
+  const timing = live && startedAt !== undefined ? formatTaskTiming({ startedAt, now, lastOutputAt: messages.length ? messages.at(-1)!.createdAt : null }) : null;
   return <>
     {live && <p className="m-0 truncate text-xs text-subtext">{latestExpertLine(messages) ?? "正在执行…"}</p>}
+    {timing && <p className="m-0 text-xs text-subtext">{timing}</p>}
     {(expanded || awaitingAnswer) && <div className="rounded-lg bg-surface p-3"><ExpertTranscriptView state={state} history={history} sessionId={sessionId} renderMessage={renderMessage} live={live} /></div>}
   </>;
 }
 
 /** 群聊时间线里一位专家的发言：头像加名字，正文是它的话。运行中只露最新一句，展开才看全程；
  * 完成后原位换成总结。专家的提问卡等不得折叠，出现时自动展开。 */
-export function ExpertSpeechRow({ projectId, study, task, renderMessage, onOpenSession }: { projectId: string; study: ResearchStudy; task: ResearchTask; renderMessage: ExpertRenderer; onOpenSession?: (id: string) => void }) {
+export function ExpertSpeechRow({ projectId, study, task, renderMessage, onOpenSession, onInspectInWorkflow, startedAt }: { projectId: string; study: ResearchStudy; task: ResearchTask; renderMessage: ExpertRenderer; onOpenSession?: (id: string) => void; /** 在右侧流程总览里定位这一步。 */ onInspectInWorkflow?: (taskId: string) => void; /** 专家开口时刻（会话创建时刻）：运行中用它算「已运行多久」。 */ startedAt?: number }) {
   const [expanded, setExpanded] = useState(false);
   const live = task.state === "running";
   const status = researchTaskStatus(study, task);
@@ -99,13 +105,14 @@ export function ExpertSpeechRow({ projectId, study, task, renderMessage, onOpenS
       <span role="status" title={status.label} className={`ms-auto inline-flex min-w-0 shrink items-center gap-1 truncate rounded-full bg-background px-2 py-0.5 text-xs ${stateTextTone[status.state]}`}><StateIcon state={status.state} /><span className="truncate">{pill}</span></span>
     </div>
     <div className="mt-1.5 flex min-w-0 flex-col gap-2 ps-9">
-      {(live || expanded) && task.sessionId && <ExpertSpeechBody projectId={projectId} sessionId={task.sessionId} renderMessage={renderMessage} live={live} expanded={expanded} />}
+      {(live || expanded) && task.sessionId && <ExpertSpeechBody projectId={projectId} sessionId={task.sessionId} renderMessage={renderMessage} live={live} expanded={expanded} startedAt={startedAt} />}
       {summary && <div className={`min-w-0 text-sm leading-relaxed text-text${expanded ? "" : " line-clamp-4"}`}><Md text={summary} /></div>}
       {status.state === "blocked" && <p className="m-0 text-xs text-accent-amber">{status.label}</p>}
       {!summary && !live && status.state !== "blocked" && <p className="m-0 text-sm text-subtext">{status.label}</p>}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
         {task.sessionId && <button type="button" data-work-toggle aria-expanded={expanded} onClick={() => setExpanded(value => !value)} className="text-subtext hover:text-text">{expanded ? "收起全程" : "展开全程"}</button>}
         {task.sessionId && onOpenSession && <button type="button" className="text-primary hover:underline" onClick={() => onOpenSession(task.sessionId!)}>{route ? "查看判断对话" : "打开专家对话"}</button>}
+        {onInspectInWorkflow && <button type="button" className="text-subtext hover:text-text" onClick={() => onInspectInWorkflow(task.id)}>在流程中查看</button>}
       </div>
     </div>
   </div>;
@@ -306,7 +313,7 @@ export function ResearchConversation({ projectId, study, renderMessage, onInspec
   if (timeline && !delivered && !notices && actionable.length === 0) return null;
   return <section aria-label="对话中的工作流" className={`flex min-w-0 flex-col gap-4${timeline ? "" : " rounded-xl border border-border-variant bg-surface p-4"}`} onClickCapture={event => { if (event.target instanceof Element && event.target.closest("summary")) onInspect?.(); }}>
     {!timeline && <div className="flex flex-wrap items-center justify-between gap-2">
-      <strong className="text-sm font-semibold text-text">{plan?.workflowSource?.name ?? "科研工作流"}{plan && study.plans.length > 1 ? ` · 计划 v${plan.version}` : ""}</strong>
+      <strong className="text-sm font-semibold text-text">{plan?.workflowSource?.name ?? "工作流"}{plan && study.plans.length > 1 ? ` · 计划 v${plan.version}` : ""}</strong>
       <span role="status" className="rounded-full bg-background px-2 py-0.5 text-xs text-subtext">{researchAttention(study)}</span>
     </div>}
     {!timeline && progress.total > 0 && !notStarted && <div className="flex items-center gap-3"><div className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-background" role="progressbar" aria-label="研究步骤完成情况" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.completed}><div className="h-full rounded-full bg-primary" style={{ width: `${progress.completed / progress.total * 100}%` }} /></div><span className="shrink-0 text-xs text-subtext">{progress.completed}/{progress.total} 个步骤已结束</span></div>}

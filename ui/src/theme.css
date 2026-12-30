@@ -542,9 +542,8 @@
 @media (prefers-reduced-motion: reduce) {
   .capability-card { transition: none; }
 }
-/* 列表里的磁贴降饱和：保留图标形状，颜色让位给文本内容；详情/画布里的彩色磁贴不受影响。 */
-.library-tile > span,
-.skill-card-tile > span { color: var(--subtext); background: color-mix(in oklab, var(--text) 7%, transparent); }
+/* 列表里的 Agents/MCP 磁贴降饱和：保留图标形状，颜色让位给文本内容；技能磁贴保留彩色叠片背景。 */
+.library-tile:not(.skill-card-tile) > span { color: var(--subtext); background: color-mix(in oklab, var(--text) 7%, transparent); }
 @keyframes case-fade-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes progress-indeterminate { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
 .case-content-enter { animation: case-fade-in 180ms ease-out; }

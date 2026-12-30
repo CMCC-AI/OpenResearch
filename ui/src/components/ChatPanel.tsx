@@ -103,7 +103,6 @@ import { researchConversationStatus } from "../researchConversationStatus";
 import { expertSessionContext, mainSessionId } from "../researchSessions";
 import { expertTimelineEntries, researchTimelineActive, type ExpertTimelineEntry } from "../researchTimeline";
 import { composerDraftEvent, takeComposerHandoff } from "../workflow/conversation";
-import { takePendingWorkflowUse } from "../workflow/pendingUse";
 import { ChatLoadingShell } from "./ChatLoadingShell";
 import { ChatImageScope } from "./Md";
 import { McpProposalCards } from "./McpProposalCards";
@@ -130,6 +129,7 @@ import { ComposerBoxBanners, DemoComposerHint } from "./chat/ComposerBanners";
 import { firstPendingPermission, renderParts } from "./chat/MessageParts";
 import { DockedPromptsContext, PromptCard } from "./chat/PromptCard";
 import { QueuedMessagesBar } from "./chat/QueuedMessagesBar";
+import { MaterialScopeContext } from "../materialNavigation";
 import { Transcript } from "./chat/Transcript";
 import { type ChatPanelProps } from "./chat/types";
 import { useChatComposerControls } from "./chat/useChatComposerControls";
@@ -174,6 +174,8 @@ export function deriveComposerSelection(
 export function ChatPanel({
   onOpenResearch,
   onOpenWorkflow,
+  onInspectInWorkflow,
+  focusGuest,
   projectId,
   projectName,
   contentLoading = false,
@@ -349,14 +351,6 @@ export function ChatPanel({
     return () => window.removeEventListener(composerDraftEvent, applyDraft);
   }, [projectId, activeId, mainView, embedded, readOnly]);
 
-  useEffect(() => {
-    if (embedded || readOnly || mainView !== "chat" || activeId !== null) return;
-    const pending = takePendingWorkflowUse();
-    if (!pending) return;
-    setResearchMode("workflow");
-    setWorkflowDraftId(pending.draftId);
-  }, [projectId, activeId, mainView, embedded, readOnly]);
-
   const researchState = useQuery({
     queryKey: workspaceKey("researchStudy", activeId),
     queryFn: ({ signal }) => getResearchStudy(activeId!, signal),
@@ -367,8 +361,9 @@ export function ChatPanel({
   const expertContext = expertSessionContext(sessions.find((session) => session.id === activeId), researchState.data?.study);
   const sidebarActiveId = mainSessionId(activeId, sessions);
   const workflowBound = Boolean(researchState.data?.study?.plans.at(-1)?.workflowSource);
+  // 带草稿开新会话时计划 v1 在首条消息入库事务里才登记；此前靠 pendingWorkflowDraftId 显示工作流模式。
   const currentWorkMode: WorkMode = activeId
-    ? (workflowBound ? "workflow" : researchState.data?.study?.mode ?? "normal")
+    ? (workflowBound || researchState.data?.study?.pendingWorkflowDraftId ? "workflow" : researchState.data?.study?.mode ?? "normal")
     : researchMode;
   // 工作流入口按对话模式隔离：只在普通对话（或尚无会话）时出现，研究/工作流模式下隐藏。
   const workflowChooserAllowed = (!activeId || Boolean(researchState.data)) && currentWorkMode === "normal";
@@ -927,6 +922,11 @@ export function ChatPanel({
   const researchBound = Boolean(conversationStudy);
   // 群聊时间线：已绑定工作流的对话把专家发言按时间插进主对话；只读案例页、专家团对话和普通对话保持原样。
   const timelineStudy = !readOnly && researchTimelineActive(conversationStudy) ? conversationStudy : null;
+  // 材料范围以当前计划登记时的清单为准；后上传的材料在 MaterialChip 上当场提示范围外。
+  const materialScope = useMemo(
+    () => (conversationStudy ? { registeredIds: conversationStudy.plans.at(-1)?.materialIds ?? undefined } : null),
+    [conversationStudy],
+  );
   // 专家消息的渲染选项每次都取最新闭包，对外保持同一个函数引用：时间线按引用判断要不要重渲染，打字不该惊动它。
   const renderExpertMessageRef = useRef<(message: ChatMessage, sessionId: string, running: boolean) => ReturnType<typeof renderParts>>(() => []);
   renderExpertMessageRef.current = (message, sessionId, running) => renderParts(message.parts, {
@@ -949,13 +949,16 @@ export function ChatPanel({
   const openExpertSessionRef = useRef(openSpawnedSession);
   openExpertSessionRef.current = openSpawnedSession;
   const openExpertSession = useCallback((id: string) => { void openExpertSessionRef.current(id); }, []);
+  const inspectInWorkflowRef = useRef(onInspectInWorkflow);
+  inspectInWorkflowRef.current = onInspectInWorkflow;
+  const inspectInWorkflow = useCallback((taskId: string) => inspectInWorkflowRef.current?.(taskId), []);
   const renderTimelineGuest = useCallback((guest: TranscriptGuest) => {
     const entry = guest as ExpertTimelineEntry;
     const task = timelineTasks.get(entry.taskId);
     // 任务重试换了会话或计划换了版本后，这一行会随发言列表更新；这里只兜底，不渲染旧会话。
     if (!timelineStudy || !task || task.sessionId !== entry.sessionId) return null;
-    return <ExpertSpeechRow projectId={projectId} study={timelineStudy} task={task} renderMessage={renderExpertMessage} onOpenSession={openExpertSession} />;
-  }, [projectId, timelineStudy, timelineTasks, renderExpertMessage, openExpertSession]);
+    return <ExpertSpeechRow projectId={projectId} study={timelineStudy} task={task} renderMessage={renderExpertMessage} onOpenSession={openExpertSession} onInspectInWorkflow={inspectInWorkflow} startedAt={entry.at} />;
+  }, [projectId, timelineStudy, timelineTasks, renderExpertMessage, openExpertSession, inspectInWorkflow]);
   const dockedPromptIds = useMemo(() => {
     const ids = new Set<string>();
     if (researchBound) {
@@ -1548,6 +1551,7 @@ export function ChatPanel({
           >
             <div className="chat-thread-inner max-w-readable my-0 mx-auto pt-4 px-4 pb-8 flex flex-col gap-4" ref={threadInnerRef}>
               <ChatImageScope projectId={projectId} sessionId={activeId}>
+                <MaterialScopeContext.Provider value={materialScope}>
                 <DockedPromptsContext.Provider value={dockedPartIds}>
                   <Transcript
                     key={activeId}
@@ -1578,8 +1582,10 @@ export function ChatPanel({
                     recoveringTurnId={recoveringTurnId}
                     onRecover={readOnly ? undefined : recoverFailedTurn}
                     skills={transcriptSkills}
+                    focusGuest={focusGuest}
                   />
                 </DockedPromptsContext.Provider>
+                </MaterialScopeContext.Provider>
                 {conversationStudy && conversationStatus?.kind !== "complete" && (
                   <ResearchConversation
                     key={conversationStudy.id}

@@ -227,6 +227,7 @@ impl Store {
             plans: vec![],
             decisions: vec![],
             claims: vec![],
+            pending_workflow_draft_id: None,
             claim_revision: None,
             material_citation_revision: None,
             metric_citation_revision: None,

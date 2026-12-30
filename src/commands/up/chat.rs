@@ -318,13 +318,14 @@ pub(super) async fn create_chat_session(
     let tx = store.begin_immediate()?;
     store.create_chat_session(&session)?;
     if let Some(research) = req.research {
-        store
+        let study = store
             .research_create(&session.id, &research.mode, &research.objective)
             .map_err(bad_request)?;
-        // 带着保存的工作流开新会话：首条消息发送时即绑定，绑定后该会话不能换绑。
+        // 带着保存的工作流开新会话：先暂存草稿（此刻还没有材料附件消息，不能登记空材料计划），
+        // 首条用户消息入库时在同一事务里绑定并冻结材料范围。
         if let Some(draft_id) = research.workflow_draft_id.as_deref() {
             store
-                .research_use_workflow(&session.id, draft_id, &research.objective)
+                .research_stage_workflow(&study.id, draft_id, &research.objective)
                 .map_err(bad_request)?;
         }
     }

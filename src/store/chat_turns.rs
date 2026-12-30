@@ -70,6 +70,7 @@ impl Store {
                 ChatTurnAdmission::Conflict
             });
         }
+        let mut prepared_input_override: Option<String> = None;
         if let Some(message) = user_message {
             tx.execute(
                 "INSERT INTO chat_messages
@@ -92,7 +93,33 @@ impl Store {
                 "UPDATE chat_sessions SET active_leaf_id = ?2 WHERE id = ?1",
                 params![message.session_id, message.id],
             )?;
+            // 建会话时暂存的工作流在首条真实用户消息入库后同事务绑定：此时 session_ids 已沿
+            // 新 active_leaf_id 读到本条消息的材料包，计划 v1 直接冻结正确材料范围，且任何一步
+            // 失败都会连同用户消息与 turn 一起回滚（调用方已跳过预拼 research 上下文，绑定后补回）。
+            let pending = self
+                .research_for_session(&turn.session_id)?
+                .and_then(|study| {
+                    if study.plans.is_empty() {
+                        study
+                            .pending_workflow_draft_id
+                            .map(|draft_id| (study.objective, draft_id))
+                    } else {
+                        None
+                    }
+                });
+            if let Some((objective, draft_id)) = pending {
+                self.research_use_workflow(&turn.session_id, &draft_id, &objective)?;
+                let mut input = turn.prepared_input.clone();
+                if let Some(context) = crate::local::research::turn_context(self, &turn.session_id)?
+                {
+                    input.push_str(&context);
+                }
+                prepared_input_override = Some(input);
+            }
         }
+        let prepared_input = prepared_input_override
+            .as_deref()
+            .unwrap_or(&turn.prepared_input);
         tx.execute(
             "INSERT INTO chat_turns
              (id, session_id, user_message_id, assistant_message_id, client_turn_id,
@@ -108,7 +135,7 @@ impl Store {
                 turn.assistant_message_id,
                 turn.client_turn_id,
                 turn.request_hash,
-                turn.prepared_input,
+                prepared_input,
                 turn.settings_json,
                 turn.state,
                 turn.delivery_state,

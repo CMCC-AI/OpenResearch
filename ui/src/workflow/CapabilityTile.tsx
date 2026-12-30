@@ -1,15 +1,16 @@
 import { Activity, Blocks, BookOpen, BookMarked, Bot, Boxes, ChartColumn, CodeXml, Component, Compass, Container, Cpu, Database, FileText, FlaskConical, GitBranch, Globe, Hammer, Layers, LayoutGrid, Lightbulb, ListChecks, ListTree, MessageSquare, Package, PenLine, Play, Presentation, Puzzle, RotateCcw, Route, Scale, ScrollText, Search, Server, Settings2, Shapes, ShieldCheck, Sparkles, SquareStack, Table2, Users, Workflow } from "lucide-react";
-import type { WorkflowLibrarySkill } from "./model";
+import { SchemeCBadgeBackground, schemeCBadgeVariant } from "./schemeCBadgeBackground";
 
-/** 能力库图标：按名称语义确定性映射 lucide 图标，统一品牌蓝磁贴，
- * 与技能标签（text-skill-blue）保持同一视觉语言。名称未命中时按哈希从
- * 中性图标池轮换，只决定图标形状，不再引入随机配色。 */
+/** 能力库图标：按名称语义确定性映射 lucide 图标。
+ * 技能磁贴背景与科研工作流徽标互换后，采用原工作流的方案 C 浅蓝叠片背景（120 种叠片造型），
+ * 上面放白色技能语义图标；Agents / MCP 磁贴沿用品牌蓝样式。 */
 
 type Icon = typeof Blocks;
 
 const SIZE_CLASSES = { sm: "size-6 rounded-md", list: "size-9 rounded-lg", md: "size-10 rounded-lg" } as const;
 const ICON_SIZES = { sm: 14, list: 18, md: 20 } as const;
 const TILE_CLASS = "bg-skill-blue-subtle text-skill-blue";
+
 
 // 内置技能：按 id 精确映射，16 个技能用 16 个互不相同的图标，语义贴合各自职责。
 // 放在关键词规则之前——内置技能名带 orx- 前缀，光靠关键词会有多个撞成同一个图标。
@@ -102,6 +103,13 @@ function hashSeed(seed: string): number {
   return hash;
 }
 
+function mixHashSmall(value: number): number {
+  let h = value >>> 0;
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0;
+  return (h ^ (h >>> 16)) >>> 0;
+}
+
 function iconFor(kind: "skill" | "agent" | "mcp" | "workflow", text: string, hint: string | undefined): Icon {
   if (kind === "skill" && SKILL_ID_ICONS[text]) return SKILL_ID_ICONS[text];
   if (kind === "workflow") {
@@ -127,13 +135,23 @@ export function skillIconFor(name: string): Icon {
 }
 
 export function CapabilityTile({ kind, name, size = "sm", hint }: { kind: "skill" | "agent" | "mcp" | "workflow"; name: string; size?: keyof typeof SIZE_CLASSES; hint?: string }) {
-  const Icon = iconFor(kind, name.toLowerCase(), hint);
+  const base = name.toLowerCase().split("@")[0];
+  const Icon = iconFor(kind, base, hint);
+  if (kind === "skill") {
+    const variant = schemeCBadgeVariant(base);
+    const idPrefix = `sk-sc-${mixHashSmall(hashSeed(base)).toString(36)}`;
+    // 前景叠片与图标整体放大 1.2 倍（围绕叠片中心 (24,21)），避免白图标超出蓝色前景范围。
+    const glyph = { x: 16.5, y: 13.5, width: 15, height: 15 };
+    return <span aria-hidden="true" className={`inline-flex shrink-0 items-center justify-center ${SIZE_CLASSES[size]}`}>
+      <svg viewBox="0 0 44 44" className="size-full" aria-hidden="true">
+        <SchemeCBadgeBackground variant={variant} idPrefix={idPrefix} frontScale={1.2}>
+          <Icon {...glyph} viewBox="0 0 24 24" stroke="#FFFFFF" strokeWidth={2.2} fill="none" aria-hidden="true" />
+        </SchemeCBadgeBackground>
+      </svg>
+    </span>;
+  }
   return <span aria-hidden="true" className={`inline-flex shrink-0 items-center justify-center ${SIZE_CLASSES[size]} ${TILE_CLASS}`}>
     <Icon size={ICON_SIZES[size]} strokeWidth={1.75} />
   </span>;
 }
 
-/** 技能卡片的说明行：有描述用描述，没有则回退到来源说明（与侧栏行一致）。 */
-export function skillCardSummary(skill: Pick<WorkflowLibrarySkill, "source" | "origin" | "description">): string {
-  return skill.description || (skill.source === "builtin" ? "内置技能模块" : skill.origin ? `来自 ${skill.origin} 的镜像技能` : "本地上传的技能包");
-}

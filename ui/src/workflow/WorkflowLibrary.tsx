@@ -1,28 +1,23 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { FlaskConical, Plus, Trash2, Workflow } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { deleteWorkflow, listWorkflows, timeAgo } from "../api";
 import { queryClient, workspaceKey } from "../queries/client";
 import { Button, IconButton, showAlert, Spinner } from "../components/ui";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { ErrorState } from "../components/ErrorState";
-import { CapabilityTile } from "./CapabilityTile";
+import { WorkflowCardIcon } from "./WorkflowCardIcon";
 import { WorkflowSearchBox } from "./WorkflowSearch";
-import { searchWorkflows, type WorkflowDraft, type WorkflowDraftInput } from "./model";
-import { WORKFLOW_EXAMPLES } from "./exampleWorkflows";
-import { ScientificOperatorLibrary } from "./ScientificOperatorLibrary";
-import { listScientificOperators, type ScientificOperator } from "./scientificOperators";
-
-export function WorkflowLibrary({ onEdit, onCreateAgentFromOperators, onUseExample }: {
+import { searchWorkflows, type WorkflowDraft } from "./model";
+import { WORKFLOW_EXAMPLES, type WorkflowExample } from "./exampleWorkflows";
+export function WorkflowLibrary({ onEdit, onUseExample, examplesDisabled = false }: {
   onEdit: (draftId: string | null) => void;
-  onCreateAgentFromOperators?: (ops: ScientificOperator[], intent: string) => void;
-  /** 点示例卡片：带整份示例草稿进编辑器，动手编辑后由自动保存落成自己库里的一份。 */
-  onUseExample?: (draft: WorkflowDraftInput) => void;
+  /** 点示例卡片：把示例对象交给外层按当前专家清单 build 成草稿进编辑器。 */
+  onUseExample?: (example: WorkflowExample) => void;
+  /** 专家清单尚未加载完时禁用示例卡，避免按空清单解析占位符后冻进草稿。 */
+  examplesDisabled?: boolean;
 }) {
-  const [section, setSection] = useState<"workflows" | "operators">("workflows");
   const drafts = useQuery({ queryKey: workspaceKey("workflowList"), queryFn: ({ signal }) => listWorkflows(signal) });
-  const operatorsQuery = useQuery({ queryKey: ["scientificOperatorsCatalog"], queryFn: ({ signal }) => listScientificOperators(signal) });
-  const operatorCount = operatorsQuery.data?.operators.length ?? 0;
   const [search, setSearch] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [removing, setRemoving] = useState<WorkflowDraft | null>(null);
@@ -48,25 +43,12 @@ export function WorkflowLibrary({ onEdit, onCreateAgentFromOperators, onUseExamp
   }
 
   return <div className="flex h-full min-h-0 flex-col bg-background">
-    <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border px-6 py-2" role="tablist" aria-label="我的工作流导航">
-      <Button variant="ghost" active={section === "workflows"} aria-pressed={section === "workflows"} onClick={() => setSection("workflows")}><Workflow size={15} />我的工作流 <span className="text-xs text-subtext">{all.length}</span></Button>
-      <Button variant="ghost" active={section === "operators"} aria-pressed={section === "operators"} onClick={() => setSection("operators")}><FlaskConical size={15} />科学工具算子库 <span className="text-xs text-subtext">{operatorCount}</span></Button>
-      <div className="ms-auto">
-        <Button variant="primary" size="small" className="rounded-full border-text bg-text text-background [&:hover:not(:disabled)]:border-text [&:hover:not(:disabled)]:bg-text/90" onClick={() => onEdit(null)}><Plus size={14} />新建工作流</Button>
-      </div>
-    </div>
-    {section === "operators" ? (
-      <ScientificOperatorLibrary
-        onSkillCreated={() => queryClient.invalidateQueries({ queryKey: workspaceKey("workflowSkills") })}
-        onCreateAgentWithOperators={onCreateAgentFromOperators}
-      />
-    ) : <div className="min-h-0 flex-1 overflow-y-auto px-7 py-10 [@media((max-width:_960px))]:px-5 max-sm:px-4">
+    {/* 总览页不再放顶部页签横行；科学工具算子库只在编辑器里与 Agents/Skills/MCP 同级。 */}
+    <div className="min-h-0 flex-1 overflow-y-auto px-7 py-10 [@media((max-width:_960px))]:px-5 max-sm:px-4">
     <div className="mx-auto flex w-full max-w-280 flex-col gap-6">
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h1 className="product-page-title m-0 flex items-center gap-3"><Workflow size={30} className="shrink-0 text-primary" />我的工作流</h1>
-          <p className="product-page-description mb-0 mt-2">这里汇集可复用的研究方法：点击卡片查看或编辑，之后在聊天中让 AI 按流程执行。</p>
-        </div>
+      <header className="flex flex-wrap items-center justify-between gap-4 win-titlebar:pe-38">
+        <h1 className="product-page-title m-0">工作流</h1>
+        <Button variant="primary" size="small" className="shrink-0 rounded-full border-text bg-text text-background [&:hover:not(:disabled)]:border-text [&:hover:not(:disabled)]:bg-text/90" onClick={() => onEdit(null)}><Plus size={14} />新建工作流</Button>
       </header>
       {drafts.isPending ? <p role="status" className="flex items-center gap-2 text-sm text-subtext"><Spinner />正在读取工作流库…</p> : drafts.error ? <ErrorState title="工作流读取失败" detail={drafts.error.message} onRetry={() => void drafts.refetch()} /> : all.length === 0 ? <section className="wf-empty">
         <div className="wf-empty-art" aria-hidden="true">
@@ -118,7 +100,7 @@ export function WorkflowLibrary({ onEdit, onCreateAgentFromOperators, onUseExamp
         {matched.length === 0 ? <p role="status" className="m-0 text-sm text-subtext">没有匹配「{search.trim()}」的工作流，换个关键词试试。</p> : <div className="grid grid-cols-3 gap-x-6 gap-y-3 max-lg:grid-cols-2 max-sm:grid-cols-1">
           {matched.map(({ draft, source, experts }) => <article key={draft.id} className="capability-card group relative flex min-w-0 flex-col rounded-lg p-4">
             <button type="button" onClick={() => onEdit(draft.id)} className="m-0 flex min-w-0 flex-1 cursor-pointer flex-col border-0 bg-transparent p-0 text-start">
-              <span className="library-tile"><CapabilityTile kind="workflow" name={draft.name} hint={source} size="list" /></span>
+              <WorkflowCardIcon name={draft.name} seed={draft.id} />
               <strong className="product-page-card-title mt-3 break-words line-clamp-1">{draft.name}</strong>
               <span className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
                 <span>{draft.tasks.length} 个任务</span>
@@ -137,8 +119,8 @@ export function WorkflowLibrary({ onEdit, onCreateAgentFromOperators, onUseExamp
         <h2 className="m-0 text-sm font-medium text-subtext">示例流程</h2>
         <div className="grid grid-cols-2 gap-x-6 gap-y-3 max-sm:grid-cols-1">
           {WORKFLOW_EXAMPLES.map((example) => <article key={example.id} data-example={example.id} className="capability-card relative flex min-w-0 flex-col rounded-lg p-4">
-            <button type="button" data-example={example.id} onClick={() => onUseExample?.(example.build())} className="m-0 flex min-w-0 flex-1 cursor-pointer flex-col border-0 bg-transparent p-0 text-start">
-              <span className="library-tile"><CapabilityTile kind="workflow" name={example.title} hint="示例" size="list" /></span>
+            <button type="button" data-example={example.id} disabled={examplesDisabled} onClick={() => onUseExample?.(example)} className="m-0 flex min-w-0 flex-1 cursor-pointer flex-col border-0 bg-transparent p-0 text-start disabled:cursor-wait disabled:opacity-60">
+              <WorkflowCardIcon name={example.title} seed={example.id} />
               <strong className="product-page-card-title mt-3 break-words line-clamp-1">{example.title}</strong>
               <span className="mt-1 mb-0 line-clamp-2 text-xs leading-relaxed text-muted">{example.description}</span>
               <span className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
@@ -151,7 +133,7 @@ export function WorkflowLibrary({ onEdit, onCreateAgentFromOperators, onUseExamp
         </div>
       </section>
     </div>
-    </div>}
+    </div>
     {removing && <ConfirmDialog
       title="删除工作流"
       description={<>确定删除工作流「{removing.name}」？已登记的研究计划不受影响。</>}
