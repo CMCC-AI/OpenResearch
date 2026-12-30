@@ -32,6 +32,7 @@ msci-core = { path = "crates/msci-core" }
 msci-contracts = { path = "crates/msci-contracts" }
 msci-literature = { path = "crates/msci-literature" }
 msci-compute = { path = "crates/msci-compute" }
+dom_query = "0.28"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "time", "fs", "process", "sync", "signal"] }
 tokio-util = { version = "0.7", features = ["io", "rt"] }
 # rustls instead of the default native-tls: avoids an OpenSSL dependency so the

@@ -306,13 +306,21 @@ fn add_column_if_missing(
     column: &str,
     ddl: &str,
 ) -> Result<()> {
-    let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = ?2",
-        params![table, column],
-        |row| row.get(0),
-    )?;
-    if count == 0 {
-        conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {ddl}"), [])?;
+    let exists = || {
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
+            params![table, column],
+            |row| row.get::<_, bool>(0),
+        )
+    };
+    if !exists()? {
+        if let Err(err) = conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {ddl}"), []) {
+            // Another Store can finish this migration between the check and ALTER.
+            // Only accept a duplicate when the column is now visible on this connection.
+            if !err.to_string().contains("duplicate column name:") || !exists()? {
+                return Err(err.into());
+            }
+        }
     }
     Ok(())
 }
@@ -469,6 +477,23 @@ impl Store {
             params![owner, id.trim(), columns_json, now],
         )?;
         Ok(changed > 0)
+    }
+
+    pub(crate) fn update_extraction_papers(
+        &self,
+        owner: &str,
+        run_id: &str,
+        hits: &[crate::client::LitHit],
+    ) -> Result<bool> {
+        Ok(self.conn.execute(
+            "UPDATE extraction_runs SET papers_json=?3,updated_at=?4 WHERE owner_key=?1 AND id=?2",
+            params![
+                normalize_owner_key(Some(owner)),
+                run_id,
+                serde_json::to_string(hits)?,
+                super::now_ms()
+            ],
+        )? > 0)
     }
 
     pub fn update_extraction_run_status(

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  abstractRetryPapers,
   defaultExtractionRequest,
   groupPaperColumnValues,
   parseRunColumns,
@@ -124,4 +125,14 @@ test("resolveClusterScope aligns graph paperIndex with corePapers and keeps labe
     papers: corePapers,
     label: null,
   });
+});
+
+test("retry only abstract rows from the completed run snapshot", () => {
+  const papers = ["a", "b", "c", "d", "e"].map((id) => ({ id }));
+  const paperStates = ["abstract", "fulltext", "failed", "no_fulltext", "abstract"]
+    .map((status, i) => ({ paperId: papers[i].id, status }));
+  const run = { status: "done", papers, paperStates };
+  assert.deepEqual(abstractRetryPapers(run), [papers[0], papers[4]]);
+  assert.deepEqual(abstractRetryPapers({ ...run, status: "running" }), []);
+  assert.deepEqual(abstractRetryPapers(null), []);
 });

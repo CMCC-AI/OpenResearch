@@ -915,20 +915,6 @@ pub async fn fetch_paper_pdf(paper_id: &str) -> Result<Vec<u8>> {
     pdf_body(res, &url).await
 }
 
-/// Download a PDF from a full URL, for evidence-table ingestion of
-/// open-access papers that have no arXiv version. Same content-type and size
-/// guards as `fetch_paper_pdf`; publishers answer bad links with HTML, which
-/// this rejects like arXiv's soft 404s.
-pub(crate) async fn fetch_pdf_from_url(url: &str) -> Result<Vec<u8>> {
-    let res = public_get(
-        || paper_pdf_http().get(url),
-        "paper pdf",
-        |e| service_transport_error("paper pdf", url, e),
-    )
-    .await?;
-    pdf_body(res, url).await
-}
-
 async fn pdf_body(res: reqwest::Response, url: &str) -> Result<Vec<u8>> {
     let status = res.status();
     if !status.is_success() {
@@ -966,8 +952,10 @@ pub(crate) async fn capped_body(res: reqwest::Response, max: u64, url: &str) -> 
     let mut body = Vec::new();
     let mut stream = res.bytes_stream();
     while let Some(chunk) = stream.next().await {
-        let chunk =
-            chunk.map_err(|e| anyhow!("arXiv PDF download from {} was interrupted: {}", url, e))?;
+        let chunk = chunk.map_err(|e| {
+            let message = format!("arXiv PDF download from {url} was interrupted: {e}");
+            crate::error::Error::new(e).context(message)
+        })?;
         body.extend_from_slice(&chunk);
         if body.len() as u64 > max {
             return Err(anyhow!("{} is too large to download", url));
@@ -1326,6 +1314,31 @@ pub async fn fetch_openalex_work(id_or_doi: &str) -> Result<Option<OpenAlexWork>
         ));
     }
     Ok(Some(res.json::<OpenAlexWork>().await?))
+}
+
+/// Minimal metadata lookup for old discovery snapshots. No content downloads.
+pub(crate) async fn openalex_dois(ids: &[String]) -> Result<std::collections::HashMap<String, String>> {
+    #[derive(Deserialize)]
+    struct Response {
+        results: Vec<OpenAlexWork>,
+    }
+    let endpoint = format!("{}/works", crate::config::openalex_api_url());
+    let response = openalex_request(&endpoint)
+        .query(&[
+            ("filter", format!("openalex_id:{}", ids.join("|"))),
+            ("select", "id,doi".to_string()),
+            ("per_page", ids.len().to_string()),
+        ])
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<Response>()
+        .await?;
+    Ok(response
+        .results
+        .into_iter()
+        .filter_map(|w| Some((w.work_id()?, w.doi_bare()?)))
+        .collect())
 }
 
 pub async fn fetch_openalex_works_by_ids(work_ids: &[String]) -> Result<Vec<LitHit>> {

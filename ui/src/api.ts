@@ -984,6 +984,8 @@ export const fetchExtractionFulltextStatus = (papers: LiteratureHit[], signal?: 
   ).then((r) => ({ items: Array.isArray(r.items) ? r.items : [], cache: r.cache ?? null }));
 
 export const createExtraction = (input: {
+  htmlByPaper?: Record<string, string>;
+  refreshFulltext?: boolean;
   ownerKey: string;
   query: string;
   papers: LiteratureHit[];
@@ -995,6 +997,8 @@ export const createExtraction = (input: {
       ownerKey: input.ownerKey,
       query: input.query,
       papers: input.papers,
+      htmlByPaper: input.htmlByPaper,
+      refreshFulltext: input.refreshFulltext,
       columnsJson: input.columns && input.columns.length > 0 ? JSON.stringify(input.columns) : "[]",
     },
     false,

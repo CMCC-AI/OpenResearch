@@ -20,6 +20,7 @@ function usage() {
   return `Usage:
   scripts/dev-slot.mjs start --db empty|copy [--worktree PATH] [--open]
   scripts/dev-slot.mjs status [--worktree PATH]
+  scripts/dev-slot.mjs restart [--worktree PATH]
   scripts/dev-slot.mjs stop [--worktree PATH]
   scripts/dev-slot.mjs cleanup [--worktree PATH]
 
@@ -30,7 +31,7 @@ Database modes:
 
 export function parseArgs(argv) {
   const [command, ...rest] = argv
-  if (!['start', 'status', 'stop', 'cleanup'].includes(command)) {
+  if (!['start', 'restart', 'status', 'stop', 'cleanup'].includes(command)) {
     throw new Error(usage())
   }
 
@@ -535,7 +536,7 @@ function listenerOwnedBy(port, record) {
 
 function spawnSupervised(command, args, options, logPath) {
   mkdirSync(path.dirname(logPath), { recursive: true, mode: 0o700 })
-  const log = openSync(logPath, 'w', 0o600)
+  const log = openSync(logPath, 'a', 0o600)
   const token = randomUUID()
   const child = spawn(process.execPath, [SCRIPT_PATH, '_supervise', token, command, ...args], {
     ...options,
@@ -609,7 +610,22 @@ function saveState(slotPaths, state) {
 }
 
 async function startUnlocked(info, dbMode, openBrowser) {
-  const reservation = await reserveSlot(info, dbMode)
+  // Restart must never allocate, initialize, or clean a slot.
+  let reservation
+  if (dbMode === null) {
+    const existing = reservationFor(info)
+    if (!existing || !managedStateMatches(existing.state, info, existing.slotPaths)
+      || !existsSync(path.join(existing.slotPaths.dataDir, 'orx.db'))) {
+      throw new Error('Restart requires a managed slot with an existing database')
+    }
+    reservation = await stopOwnedProcessesUnlocked(info)
+    if (!reservation || reservation.slotPaths.statePath !== existing.slotPaths.statePath) {
+      throw new Error('Slot changed during restart')
+    }
+    reservation.reused = true
+  } else {
+    reservation = await reserveSlot(info, dbMode)
+  }
   const { slotPaths } = reservation
   const state = reservation.state
 
@@ -830,6 +846,7 @@ async function main() {
   const options = parseArgs(process.argv.slice(2))
   const info = worktreeInfo(options.worktree)
   if (options.command === 'start') await start(info, options.db, options.open)
+  if (options.command === 'restart') await start(info, null, false)
   if (options.command === 'status') printStatus(info)
   if (options.command === 'stop') await stopOwnedProcesses(info)
   if (options.command === 'cleanup') await cleanup(info)

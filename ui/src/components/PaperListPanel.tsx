@@ -30,6 +30,7 @@ import {
   type LiteratureHit,
 } from "../api";
 import {
+  abstractRetryPapers,
   chipClasses,
   defaultExtractionRequest,
   groupPaperColumnValues,
@@ -230,7 +231,7 @@ function EvidenceGroupCard({
               </span>
               <span className="text-muted">
                 {record.page > 0 && record.evidenceBasis !== "abstract"
-                  ? record.evidenceBasis === "xml" ? `Europe PMC · 正文第 ${record.page} 段` : `第 ${record.page} 页 · 第 ${record.lineStart}${
+                  ? record.evidenceBasis === "html" ? `网页 · 正文第 ${record.page} 段` : record.evidenceBasis === "xml" ? `Europe PMC · 正文第 ${record.page} 段` : `第 ${record.page} 页 · 第 ${record.lineStart}${
                       record.lineEnd > record.lineStart ? `–${record.lineEnd}` : ""
                     } 行`
                   : "摘要片段"}
@@ -389,6 +390,7 @@ export function PaperListPanel({
   const [selectedRunId, setSelectedRunId] = useState("");
   const [selectedDetail, setSelectedDetail] = useState<ExtractionRunDetail | null>(null);
   const [records, setRecords] = useState<ExtractionRecord[]>([]);
+  const [supplements, setSupplements] = useState<Record<string, { url?: string; file?: File }>>({});
   const [creating, setCreating] = useState(false);
   const [cache, setCache] = useState<PaperCacheStats | null>(null);
   const [fulltextMap, setFulltextMap] = useState<Record<string, ExtractionFulltextStatusItem>>({});
@@ -551,23 +553,45 @@ export function PaperListPanel({
 
   const runningAny = runs.some((r) => r.status === "pending" || r.status === "running");
 
-  const handleStart = async () => {
+  const retryPapers = abstractRetryPapers(selectedDetail?.id === selectedRunId ? selectedDetail : null);
+
+  const handleStart = async (retry = false) => {
+    if (retry && !retryPapers.length) return;
     if (creating || runningAny) return;
     setCreating(true);
     setNotice("");
     setEvidenceSelection(null);
     try {
-      const goal = request.trim() || defaultExtractionRequest(query);
+      const goal = retry && selectedDetail ? selectedDetail.query : request.trim() || defaultExtractionRequest(query);
       const readyColumns =
         previewForRequest === request.trim() && previewColumns.length > 0
           ? previewColumns
           : undefined;
+      const htmlByPaper: Record<string, string> = {};
+      const selectedPapers = (retry ? retryPapers : papersRef.current).map((paper) => {
+        const url = supplements[paper.id]?.url?.trim();
+        return url ? { ...paper, oaUrl: url } : paper;
+      });
+      let size = 0;
+      for (const paper of selectedPapers) {
+        const file = supplements[paper.id]?.file;
+        if (file) {
+          size += file.size;
+          if (size > 5 * 1024 * 1024) throw new Error("导入的网页总大小不能超过 5 MiB");
+          htmlByPaper[paper.id] = await file.text();
+        }
+      }
       const created = await createExtraction({
+        htmlByPaper,
         ownerKey,
         query: goal,
-        papers: papersRef.current,
-        columns: readyColumns,
+        papers: selectedPapers,
+        columns: retry ? activeColumns : readyColumns,
+        refreshFulltext: retry,
       });
+      setSelectedDetail(created);
+      setRecords([]);
+      setExpandedPapers(new Set());
       setSelectedRunId(created.id);
       await refreshRuns();
     } catch (e) {
@@ -878,6 +902,17 @@ export function PaperListPanel({
                 {stateSummary.pending > 0 && activeRun?.status !== "done" ? ` · 处理中 ${stateSummary.pending}` : ""}
               </span>
             )}
+            {retryPapers.length > 0 && (
+              <button
+                type="button"
+                disabled={creating || runningAny}
+                onClick={() => void handleStart(true)}
+                title="沿用原任务的问题和列，新建任务重新获取全文，保留原结果"
+                className="rounded-md border border-border-variant px-2 py-1 text-primary hover:bg-surface disabled:opacity-50"
+              >
+                重试仅摘要论文的全文（{retryPapers.length}）
+              </button>
+            )}
           </div>
 
           {notice && (
@@ -906,8 +941,9 @@ export function PaperListPanel({
               <tbody>
                 {listPapers.map((paper) => {
                   const expanded = expandedPapers.has(paper.id);
+                  const state = paperStatesMap.get(paper.id);
                   const statusChip = paperStatusChip(
-                    paperStatesMap.get(paper.id),
+                    state,
                     activeRun?.status,
                     fulltextMap[paper.id],
                     paper,
@@ -952,6 +988,34 @@ export function PaperListPanel({
                             </span>
                           </span>
                         </button>
+                        {expanded && (
+                          <details className="mt-2 text-xs text-muted">
+                            <summary className="cursor-pointer">补充全文（可选）</summary>
+                            <p className="my-1">下次抽取时优先读取有权使用的网页文件，或尝试公开链接。</p>
+                            <input
+                              type="url"
+                              aria-label={`公开全文链接 ${paper.title}`}
+                              placeholder="https://…"
+                              className="w-full rounded border border-border bg-background px-2 py-1"
+                              value={supplements[paper.id]?.url ?? ""}
+                              onChange={(e) => {
+                                const url = e.currentTarget.value;
+                                setSupplements((prev) => ({ ...prev, [paper.id]: { ...prev[paper.id], url } }));
+                              }}
+                            />
+                            <input
+                              type="file"
+                              accept=".html,.htm,text/html"
+                              className="mt-1 w-full"
+                              aria-label={`导入网页正文 ${paper.title}`}
+                              onChange={(e) => {
+                                const file = e.currentTarget.files?.[0];
+                                setSupplements((prev) => ({ ...prev, [paper.id]: { ...prev[paper.id], file } }));
+                              }}
+                            />
+                            {supplements[paper.id]?.file && <button type="button" className="break-all text-primary" onClick={() => setSupplements((prev) => ({ ...prev, [paper.id]: { url: prev[paper.id]?.url } }))}>移除 {supplements[paper.id]?.file?.name}</button>}
+                          </details>
+                        )}
                       </td>
                       <td className="whitespace-nowrap px-2 py-2.5">
                         <span
@@ -960,6 +1024,11 @@ export function PaperListPanel({
                         >
                           {statusChip.label}
                         </span>
+                        {state?.detail && state.status !== "fulltext" && (
+                          <div className="mt-1 max-w-40 whitespace-normal text-xs text-muted">
+                            {state.detail}
+                          </div>
+                        )}
                       </td>
                       <td className="max-w-72 px-2 py-2.5 text-muted">
                         <span className="line-clamp-2" title={paper.abstract || paper.tldr || ""}>
@@ -1013,7 +1082,7 @@ export function PaperListPanel({
                                         })}
                                         <td className="whitespace-nowrap px-2 py-1.5 text-primary">
                                           {rec.page > 0 && rec.evidenceBasis !== "abstract"
-                                            ? rec.evidenceBasis === "xml" ? `正文第${rec.page}段` : `第${rec.page}页·${rec.lineStart}${rec.lineEnd > rec.lineStart ? `-${rec.lineEnd}` : ""}行`
+                                            ? (rec.evidenceBasis === "xml" || rec.evidenceBasis === "html") ? `正文第${rec.page}段` : `第${rec.page}页·${rec.lineStart}${rec.lineEnd > rec.lineStart ? `-${rec.lineEnd}` : ""}行`
                                             : "摘要"}
                                         </td>
                                         <td className="whitespace-nowrap px-2 py-1.5">

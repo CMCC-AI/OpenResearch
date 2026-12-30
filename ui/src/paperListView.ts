@@ -5,6 +5,7 @@ import type {
   ExtractionPaperState,
   ExtractionRecord,
   ExtractionRun,
+  ExtractionRunDetail,
   LiteratureHit,
 } from "./api";
 
@@ -176,4 +177,10 @@ export function paperTitleContext(papers: LiteratureHit[], limit = 12): string {
     .slice(0, limit)
     .map((p, i) => `${i + 1}. ${p.title}`)
     .join("\n");
+}
+
+export function abstractRetryPapers(run: ExtractionRunDetail | null): LiteratureHit[] {
+  if (!run || (run.status !== "done" && run.status !== "failed")) return [];
+  const ids = new Set(run.paperStates?.filter((s) => s.status === "abstract").map((s) => s.paperId));
+  return run.papers?.filter((paper) => ids.has(paper.id)) ?? [];
 }

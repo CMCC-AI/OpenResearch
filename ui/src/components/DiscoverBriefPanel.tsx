@@ -111,7 +111,7 @@ function renderBriefInlineTokens(
               const paperOnly = target?.basis === "paper";
               const label = target && citationLabel(target);
               const tip = target
-                ? [target.paperTitle, label, target.basis === "xml" ? `正文第 ${target.page} 段` : target.page > 0 && `第 ${target.page} 页`].filter(Boolean).join(" · ")
+                ? [target.paperTitle, label, (target.basis === "xml" || target.basis === "html") ? `正文第 ${target.page} 段` : target.page > 0 && `第 ${target.page} 页`].filter(Boolean).join(" · ")
                 : "跳转到对应论文";
               return (
                 <button
@@ -328,7 +328,7 @@ function BriefCitationAside({
               <span className="text-muted">
                 {isAbstract
                   ? "来源：论文摘要"
-                  : item.basis === "xml" ? `Europe PMC · 正文第 ${item.page} 段` : `第 ${item.page} 页 · 第 ${ls}${le > ls ? `–${le}` : ""} 行`}
+                  : item.basis === "html" ? `网页 · 正文第 ${item.page} 段` : item.basis === "xml" ? `Europe PMC · 正文第 ${item.page} 段` : `第 ${item.page} 页 · 第 ${ls}${le > ls ? `–${le}` : ""} 行`}
               </span>
             </div>
             <p className="mt-1.5 line-clamp-3 text-sm font-medium text-text">{item.paperTitle}</p>

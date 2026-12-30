@@ -738,6 +738,19 @@ impl OpenAlexWork {
             .and_then(|l| l.pdf_url.clone().or_else(|| l.landing_page_url.clone()))
     }
 
+    /// 全部已知落地页与 OA PDF 直链（最佳 OA + locations 镜像），去重且保序。
+    pub fn fulltext_locations(&self) -> Vec<String> {
+        let mut urls = self.pdf_urls();
+        for loc in self.best_oa_location.iter().chain(&self.locations) {
+            if let Some(url) = &loc.landing_page_url {
+                if !urls.contains(url) {
+                    urls.push(url.clone());
+                }
+            }
+        }
+        urls
+    }
+
     /// 全部已知 OA PDF 直链（最佳 OA + locations 里机构库/存档库镜像），去重且保序。
     pub fn pdf_urls(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
