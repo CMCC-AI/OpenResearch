@@ -48,7 +48,7 @@ export function WorkflowPane({ sessionId, sessions, onOpenSession, onOpenStudio,
   /** 侧栏只读；编辑回工作室。 */
   onOpenStudio: () => void;
   /** 节点详情里「在对话中查看」：把这条任务定位到主对话时间线。 */
-  onInspectInChat?: (taskId: string) => void;
+  onInspectInChat?: (taskId: string, sessionId: string) => void;
   /** 外部定位一个节点（时间线「在流程中查看」）：选中它、滚到可视区；`visit` 每次请求自增。 */
   focusTask?: { taskId: string; visit: number } | null;
 }) {
@@ -68,15 +68,22 @@ export function WorkflowPane({ sessionId, sessions, onOpenSession, onOpenStudio,
   const [recordsOpen, setRecordsOpen] = useState(false);
   const overview = useRef<WorkflowOverviewHandle>(null);
 
+  // 连线与系统节点（研究开始、任务后人工确认、研究结束、研究交付）和编辑画布取自同一份图结构。
+  const graph = useMemo(() => (study && tasks.length ? buildWorkflowGraph(tasks, draft?.positions ?? {}, { fixedChain: "always" }) : null), [study, tasks, draft?.positions]);
+
   // 外部定位（时间线「在流程中查看」）：选中该节点、展开详情并滚到可视区；布局未就绪时 locate 自行挂起。
   const focusVisit = focusTask?.visit ?? 0;
   const focusTaskId = focusTask?.taskId ?? null;
+  const consumedFocusVisitRef = useRef(0);
   useEffect(() => {
-    if (!focusTaskId || focusVisit === 0) return;
+    if (!focusTaskId || focusVisit === 0 || consumedFocusVisitRef.current === focusVisit) return;
+    const handle = overview.current;
+    if (!handle) return; // WorkflowOverview 尚未挂载（study/graph 未就绪）：挂载后随依赖重跑
+    consumedFocusVisitRef.current = focusVisit;
     setRecordsOpen(false);
     setSelected(focusTaskId);
-    overview.current?.locate(focusTaskId);
-  }, [focusVisit, focusTaskId]);
+    handle.locate(focusTaskId);
+  }, [focusVisit, focusTaskId, graph]);
 
   const agentNames = useMemo(() => new Map((agentsQuery.data ?? []).map((agent) => [agent.id, agent.name])), [agentsQuery.data]);
   // 分流条件只存在于草稿；计划任务只保留分支标记等执行字段，说明文案优先读草稿定义。
@@ -96,9 +103,6 @@ export function WorkflowPane({ sessionId, sessions, onOpenSession, onOpenStudio,
       : task.sessionId ? sessionStart.get(task.sessionId) : undefined;
     return startedAt === undefined ? null : formatTaskTiming({ startedAt, now, lastOutputAt: undefined });
   }, [runs, sessionStart, now]);
-
-  // 连线与系统节点（研究开始、任务后人工确认、研究结束、研究交付）和编辑画布取自同一份图结构。
-  const graph = useMemo(() => (study && tasks.length ? buildWorkflowGraph(tasks, draft?.positions ?? {}, { fixedChain: "always" }) : null), [study, tasks, draft?.positions]);
 
   // 同一层的节点沿用画布上的左右顺序；没有保存坐标的按计划顺序排在后面。
   const orderedTasks = useMemo(() => tasks

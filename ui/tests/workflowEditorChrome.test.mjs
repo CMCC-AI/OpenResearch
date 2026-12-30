@@ -124,7 +124,8 @@ test("editor opens with the default name and drops the removed chrome", () => {
   const { render, calls } = harness().openEditor(null);
   const tree = render();
   const toolbar = tree.find(node => node.type === "header");
-  assert.ok(!String(toolbar.props.className).includes("win-titlebar:pt-"), "工具栏已有全局页头护航，不再额外叠加 win-titlebar 顶距");
+  assert.ok(!String(toolbar.props.className).includes("win-titlebar:pt-"), "编辑器页头不加 win-titlebar 顶距");
+  assert.ok(String(toolbar.props.className).includes("win-titlebar:pe-38"), "无全局页头时编辑器顶栏自行避让 Windows 右上角窗口按钮");
   const nameInput = tree.find(node => node.type === "input" && node.props["aria-label"] === "工作流名称");
   assert.equal(nameInput.props.value, "未命名工作流");
   const text = JSON.stringify(tree);
@@ -156,6 +157,12 @@ test("duplicate workflow name shows a non-blocking hint with the (1) target and 
   assert.equal(model.nextAvailableWorkflowName("通路梳理", ["通路梳理", "通路梳理 (1)"]), "通路梳理 (2)");
   assert.equal(model.nextAvailableWorkflowName("通路梳理 (1)", ["通路梳理 (1)"]), "通路梳理 (2)");
   assert.equal(model.nextAvailableWorkflowName("新名字", ["通路梳理"]), "新名字");
+  // 与后端 workflow_name_stem / unique_workflow_name 对齐：括号前无空格不剥后缀，词干按 196 字节预算截断。
+  assert.equal(model.nextAvailableWorkflowName("流程(1)", ["流程(1)"]), "流程(1) (1)");
+  const longStem = "代".repeat(66);
+  const longTarget = `${"代".repeat(65)} (1)`;
+  assert.equal(model.nextAvailableWorkflowName(longStem, [longStem]), longTarget);
+  assert.ok(new TextEncoder().encode(longTarget).length <= 200);
 
   const h = harness({ nameSlot: { id: "slot" }, workflows: [{ id: "other", name: "通路梳理" }] });
   const { render } = h.openEditor(null);

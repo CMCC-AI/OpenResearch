@@ -225,4 +225,10 @@ test("workflows route omits the duplicate global header bar above its own tabs a
   const html = renderToStaticMarkup(React.createElement(exports.Route.options.component));
   assert.ok(html.includes("product-sidebar"));
   assert.ok(!html.includes("product-header"));
+
+  // 没有共享页头护航后，编辑器与库页各自的顶栏必须自行避让 Windows 右上角窗口按钮。
+  const studioSource = readFileSync(new URL("../src/workflow/WorkflowStudio.tsx", import.meta.url), "utf8");
+  const librarySource = readFileSync(new URL("../src/workflow/WorkflowLibrary.tsx", import.meta.url), "utf8");
+  assert.match(studioSource, /<header className="[^"]*win-titlebar:pe-38[^"]*">/);
+  assert.match(librarySource, /<header className="[^"]*win-titlebar:pe-38[^"]*">/);
 });

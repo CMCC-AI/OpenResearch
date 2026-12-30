@@ -10,10 +10,12 @@ import { WorkflowCardIcon } from "./WorkflowCardIcon";
 import { WorkflowSearchBox } from "./WorkflowSearch";
 import { searchWorkflows, type WorkflowDraft } from "./model";
 import { WORKFLOW_EXAMPLES, type WorkflowExample } from "./exampleWorkflows";
-export function WorkflowLibrary({ onEdit, onUseExample }: {
+export function WorkflowLibrary({ onEdit, onUseExample, examplesDisabled = false }: {
   onEdit: (draftId: string | null) => void;
   /** 点示例卡片：把示例对象交给外层按当前专家清单 build 成草稿进编辑器。 */
   onUseExample?: (example: WorkflowExample) => void;
+  /** 专家清单尚未加载完时禁用示例卡，避免按空清单解析占位符后冻进草稿。 */
+  examplesDisabled?: boolean;
 }) {
   const drafts = useQuery({ queryKey: workspaceKey("workflowList"), queryFn: ({ signal }) => listWorkflows(signal) });
   const [search, setSearch] = useState("");
@@ -44,7 +46,7 @@ export function WorkflowLibrary({ onEdit, onUseExample }: {
     {/* 总览页不再放顶部页签横行；科学工具算子库只在编辑器里与 Agents/Skills/MCP 同级。 */}
     <div className="min-h-0 flex-1 overflow-y-auto px-7 py-10 [@media((max-width:_960px))]:px-5 max-sm:px-4">
     <div className="mx-auto flex w-full max-w-280 flex-col gap-6">
-      <header className="flex flex-wrap items-center justify-between gap-4">
+      <header className="flex flex-wrap items-center justify-between gap-4 win-titlebar:pe-38">
         <h1 className="product-page-title m-0">工作流</h1>
         <Button variant="primary" size="small" className="shrink-0 rounded-full border-text bg-text text-background [&:hover:not(:disabled)]:border-text [&:hover:not(:disabled)]:bg-text/90" onClick={() => onEdit(null)}><Plus size={14} />新建工作流</Button>
       </header>
@@ -117,7 +119,7 @@ export function WorkflowLibrary({ onEdit, onUseExample }: {
         <h2 className="m-0 text-sm font-medium text-subtext">示例流程</h2>
         <div className="grid grid-cols-2 gap-x-6 gap-y-3 max-sm:grid-cols-1">
           {WORKFLOW_EXAMPLES.map((example) => <article key={example.id} data-example={example.id} className="capability-card relative flex min-w-0 flex-col rounded-lg p-4">
-            <button type="button" data-example={example.id} onClick={() => onUseExample?.(example)} className="m-0 flex min-w-0 flex-1 cursor-pointer flex-col border-0 bg-transparent p-0 text-start">
+            <button type="button" data-example={example.id} disabled={examplesDisabled} onClick={() => onUseExample?.(example)} className="m-0 flex min-w-0 flex-1 cursor-pointer flex-col border-0 bg-transparent p-0 text-start disabled:cursor-wait disabled:opacity-60">
               <WorkflowCardIcon name={example.title} seed={example.id} />
               <strong className="product-page-card-title mt-3 break-words line-clamp-1">{example.title}</strong>
               <span className="mt-1 mb-0 line-clamp-2 text-xs leading-relaxed text-muted">{example.description}</span>

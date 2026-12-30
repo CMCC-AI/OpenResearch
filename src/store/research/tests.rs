@@ -194,6 +194,51 @@ fn workflow_binding_locks_session_against_other_workflows() {
 }
 
 #[test]
+fn bound_session_checks_lock_before_invalid_draft_roles() {
+    let (_dir, store, _) = setup();
+    store.conn.execute("INSERT INTO chat_sessions(id,project_id,harness,created_at,updated_at) VALUES('lock-order','project','codex',1,1)", []).unwrap();
+    let bound = saved_literature_workflow(&store);
+    store
+        .research_use_workflow("lock-order", &bound.id, "Compare evidence")
+        .unwrap();
+    // 结构可入库但角色不存在：validate_draft 放行、validate_plan_with_roles 会拒。
+    let invalid = store
+        .create_workflow_draft(
+            "",
+            crate::workflow::WorkflowDraftInput {
+                name: "Invalid roles draft".into(),
+                objective: String::new(),
+                summary: String::new(),
+                workflow: "custom".into(),
+                tasks: vec![spec("step1", "as-nonexistent-expert", &[])],
+                positions: HashMap::new(),
+                viewport: None,
+                frames: Vec::new(),
+                expert_ids: Vec::new(),
+                system_links: Vec::new(),
+            },
+        )
+        .unwrap();
+    let error = store
+        .research_use_workflow("lock-order", &invalid.id, "Another goal")
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("不能更换"),
+        "已绑定会话先报锁定：{error}"
+    );
+    assert!(error.to_string().contains("Saved evidence review"));
+
+    store.conn.execute("INSERT INTO chat_sessions(id,project_id,harness,created_at,updated_at) VALUES('free-order','project','codex',1,1)", []).unwrap();
+    let free_error = store
+        .research_use_workflow("free-order", &invalid.id, "Another goal")
+        .unwrap_err();
+    assert!(
+        free_error.to_string().contains("未知专家角色"),
+        "未绑定会话仍校验新草稿角色：{free_error}"
+    );
+}
+
+#[test]
 fn custom_workflow_drafts_register_without_preset_roles() {
     let (_dir, store, _) = setup();
     store.conn.execute("INSERT INTO chat_sessions(id,project_id,harness,created_at,updated_at) VALUES('normal','project','codex',1,1)", []).unwrap();

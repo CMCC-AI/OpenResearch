@@ -106,19 +106,8 @@ impl Store {
         objective: &str,
     ) -> Result<(String, u32, bool)> {
         let existing = self.research_for_session(session_id)?;
-        let spec = self.prepare_workflow_binding_spec(
-            session_id,
-            draft_id,
-            objective,
-            existing.as_ref().map_or("team", |s| s.mode.as_str()),
-        )?;
-        let objective = spec.objective;
-        let draft_id = spec.source.id.clone();
-        let workflow_name = spec.source.name.clone();
-        let source = spec.source;
-        let input = spec.input;
         // 先检查绑定锁定，再校验新草稿：已经绑定了别的工作流的会话应看到
-        // “不能更换”，而不是新草稿自身的一条结构校验错误。
+        // “不能更换”，而不是新草稿自身的校验错误。
         if let Some(study) = &existing {
             study.ensure_active()?;
             // 绑定锁定：会话已经用过别的工作流就不再换绑；同一工作流的迭代提交
@@ -128,11 +117,21 @@ impl Store {
                 .last()
                 .and_then(|plan| plan.workflow_source.as_ref())
             {
-                if bound.id != draft_id {
+                if bound.id.as_str() != draft_id {
                     return Err(anyhow!("该对话已绑定工作流「{}」，不能更换", bound.name));
                 }
             }
         }
+        let spec = self.prepare_workflow_binding_spec(
+            session_id,
+            draft_id,
+            objective,
+            existing.as_ref().map_or("team", |s| s.mode.as_str()),
+        )?;
+        let objective = spec.objective;
+        let workflow_name = spec.source.name.clone();
+        let source = spec.source;
+        let input = spec.input;
         let study = match existing {
             Some(study) => study,
             None => self.research_create(session_id, "team", &objective)?,

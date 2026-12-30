@@ -552,6 +552,9 @@ export function AgentLibrary({ agents, mcpServers = [], userSkills = [], operato
 
   function closeForm() {
     draftAbortRef.current?.abort();
+    draftAbortRef.current = null;
+    setDraftBusy(false);
+    setDraftRequestId(null);
     setDraft(null);
     setTyping(null);
     setSelectedId(null);

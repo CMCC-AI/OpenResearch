@@ -5,7 +5,7 @@ import {
   ClipboardCheck, ClipboardList, Clock, Cloud, Code, CodeXml, Compass, Component, Container, Cpu,
   Crown, Database, DatabaseBackup, Dna, Download, Eye, FileCode2, FileSpreadsheet, FileText, Files,
   Fish, Flag, FlaskConical, FlaskRound, Flower2, FolderKanban, Gem, GitBranch, GitCommitHorizontal, GitFork,
-  GitMerge, GitPullRequest, Globe, HardDrive, HeartPulse, Hexagon, History, Icon, KanbanSquare, KeyRound,
+  GitMerge, GitPullRequest, Globe, HardDrive, HeartPulse, Hexagon, History, KanbanSquare, KeyRound,
   Layers, Leaf, Library, LibraryBig, Lightbulb, Link2, ListChecks, ListFilter, ListTodo, ListTree,
   LocateFixed, Lock, Magnet, Map, Megaphone, Merge, MessageSquareText, MessagesSquare, Microscope, Monitor,
   Network, NotebookPen, NotebookText, Package, PackageCheck, PenLine, PenTool, PencilRuler, Pill, Pipette,

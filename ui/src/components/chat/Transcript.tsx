@@ -247,19 +247,26 @@ export const Transcript = memo(function Transcript({
   const [flashGuest, setFlashGuest] = useState<string | null>(null);
   const focusVisit = focusGuest?.visit ?? 0;
   const focusRowId = focusGuest?.rowId ?? null;
+  const consumedFocusVisitRef = useRef(0);
   useEffect(() => {
-    if (!focusRowId || focusVisit === 0) return;
+    if (!focusRowId || focusVisit === 0 || consumedFocusVisitRef.current === focusVisit) return;
     const index = rowIndexOf.get(focusRowId);
     if (index === undefined) return; // 行还没就绪（消息仍在载入）：rows 变化后 effect 重跑。
     stickToBottom.current = false;
     virtualizer.setOptions({ ...virtualizer.options, anchorTo: "start" });
     const frame = requestAnimationFrame(() => {
+      // 真正执行滚动时再记已消费：StrictMode 挂载清理取消未执行的 rAF 后还能重排。
+      consumedFocusVisitRef.current = focusVisit;
       virtualizer.scrollToIndex(index, { align: "center" });
       setFlashGuest(focusRowId);
     });
-    const timer = window.setTimeout(() => setFlashGuest(null), 1600);
-    return () => { cancelAnimationFrame(frame); window.clearTimeout(timer); };
+    return () => cancelAnimationFrame(frame);
   }, [focusVisit, focusRowId, rowIndexOf, virtualizer, stickToBottom]);
+  useEffect(() => {
+    if (!flashGuest) return;
+    const timer = window.setTimeout(() => setFlashGuest(null), 1600);
+    return () => window.clearTimeout(timer);
+  }, [flashGuest]);
   const activeMessage = visibleMessages.at(-1);
   // A later agent turn takes a failed turn's place; shell exchanges and local send errors start none.
   let latestTurnRow = visibleMessages.length - 1;

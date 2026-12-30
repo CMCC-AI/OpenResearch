@@ -994,12 +994,13 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
 
   // 总览节点 → 主对话时间线：不在主会话就先切回（ preservePane 保住右侧工作流页签），
   // 再命令 Transcript 滚到那一行。切回主会话会重挂 Transcript，focus 请求在挂载后消费。
-  const inspectTaskInChat = useCallback((taskId: string) => {
+  const inspectTaskInChat = useCallback((taskId: string, taskSessionId: string) => {
     const mainId = researchSessionId;
-    if (!mainId) return;
+    if (!mainId || !taskSessionId) return;
     if (activeSessionId !== mainId) onActiveSessionChange(mainId, { preservePane: true });
-    setChatFocusGuest({ rowId: expertGuestRowId(taskId, mainId), visit: ++chatFocusVisit.current });
+    setChatFocusGuest({ rowId: expertGuestRowId(taskId, taskSessionId), visit: ++chatFocusVisit.current });
   }, [activeSessionId, researchSessionId, onActiveSessionChange]);
+  useEffect(() => { setChatFocusGuest(null); }, [researchSessionId]);
 
   // 时间线发言 → 右侧总览：打开工作流页签并定位该节点。
   const inspectRowInWorkflow = useCallback((taskId: string) => {

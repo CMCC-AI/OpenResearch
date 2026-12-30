@@ -219,15 +219,46 @@ export interface WorkflowDraft extends WorkflowDraftInput {
   updatedAt: number;
 }
 
-/** 与后端 unique_workflow_name 同一套规则：名称不撞名就原样返回，撞名时从「名称 (1)」起递增；用于编辑器改名时的重名预览提示。 */
+const WORKFLOW_NAME_MAX_BYTES = 200;
+
+/** 与后端 workflow_name_stem 一致：只剥末尾「 (数字)」（括号前必须有空格），无空格括号留在词干里。 */
+function workflowNameStem(name: string): string {
+  const trimmed = name.trim();
+  const open = trimmed.lastIndexOf(" (");
+  if (open >= 0 && trimmed.endsWith(")")) {
+    const inner = trimmed.slice(open + 2, -1);
+    if (inner.length > 0 && /^[0-9]+$/.test(inner)) {
+      const stem = trimmed.slice(0, open).trimEnd();
+      if (stem) return stem;
+    }
+  }
+  return trimmed;
+}
+
+function truncateUtf8(value: string, maxBytes: number): string {
+  const encoder = new TextEncoder();
+  let used = 0;
+  let out = "";
+  for (const char of value) {
+    const size = encoder.encode(char).length;
+    if (used + size > maxBytes) break;
+    used += size;
+    out += char;
+  }
+  return out;
+}
+
+/** 与后端 unique_workflow_name 同一套规则：名称不撞名就原样返回，撞名时按「词干 (n)」递增并把词干截断进 200 字节预算；用于编辑器改名时的重名预览提示。 */
 export function nextAvailableWorkflowName(name: string, takenNames: Iterable<string>): string {
   const base = name.trim();
   const taken = new Set(Array.from(takenNames, (item) => item.trim()));
   if (!base || !taken.has(base)) return base;
-  const stemMatch = base.match(/^(.*?)\s*\(\d+\)\s*$/);
-  const stem = (stemMatch?.[1]?.trim() || base).trim();
+  const stem = workflowNameStem(base);
+  const encoder = new TextEncoder();
   for (let index = 1; ; index += 1) {
-    const candidate = `${stem} (${index})`;
+    const suffix = ` (${index})`;
+    const budget = Math.max(0, WORKFLOW_NAME_MAX_BYTES - encoder.encode(suffix).length);
+    const candidate = `${truncateUtf8(stem, budget).trimEnd()}${suffix}`;
     if (!taken.has(candidate)) return candidate;
   }
 }

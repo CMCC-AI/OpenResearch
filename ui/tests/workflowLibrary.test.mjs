@@ -26,7 +26,7 @@ function nodes(tree) {
   if (typeof tree.type === "function") return nodes(tree.type(tree.props));
   return [tree, ...React.Children.toArray(tree.props.children).flatMap(nodes)];
 }
-function harness({ choices = library, error = null } = {}) {
+function harness({ choices = library, error = null, examplesDisabled = false } = {}) {
   let cursor = 0;
   const slots = [], calls = [], exported = {};
   // 与 React 一致：setter 既接受值也接受函数式更新。
@@ -51,7 +51,7 @@ function harness({ choices = library, error = null } = {}) {
     };
     return require(name);
   }, exported);
-  const render = () => { cursor = 0; return nodes(exported.WorkflowLibrary({ onEdit: (...args) => calls.push(["edit", ...args]), onUseExample: (built) => calls.push(["useExample", built]) })); };
+  const render = () => { cursor = 0; return nodes(exported.WorkflowLibrary({ onEdit: (...args) => calls.push(["edit", ...args]), onUseExample: (built) => calls.push(["useExample", built]), examplesDisabled })); };
   return { render, calls };
 }
 // 库卡按钮：示例卡（data-example）不算库里的工作流。
@@ -140,6 +140,9 @@ test("pinned example cards hand the example to the editor and never act on the l
   assert.equal(empty.filter(node => node.type === "IconButton").length, 0);
   // 加载失败时示例区照样可见（它不依赖库查询）
   assert.equal(exampleButtons(harness({ error: new Error("offline") }).render()).length, 2);
+  // 专家清单未就绪时禁用示例卡，避免按空清单解析占位符
+  assert.ok(exampleButtons(harness({ examplesDisabled: true }).render()).every(node => node.props.disabled === true));
+  assert.ok(exampleButtons(tree).every(node => !node.props.disabled));
 });
 
 // ---- AI 排流程：纯函数 ----

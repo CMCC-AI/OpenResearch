@@ -109,7 +109,6 @@ test("the pane hands the overview the plan's nodes and links with runtime state,
     "../components/ui": { Button: ({ variant: _variant, size: _size, active: _active, ...props }) => React.createElement("button", { type: "button", ...props }) },
     "../components/ResearchWorkflow": { TaskDetails: () => null },
     "../components/ResearchWorkflowParts": { TaskDetails: () => null },
-    "../components/ResearchWorkflowParts": { TaskDetails: () => null },
     "../components/ReadOnlyWorkspace": { useReadOnlyWorkspace: () => null },
     "../components/ResearchPanel": { ResearchPanel: ({ placement }) => React.createElement("div", { "data-pane-records": placement }) },
     "../components/ErrorState": { ErrorState: "ErrorState" },
@@ -172,7 +171,6 @@ test("without a saved draft the pane still lists the plan's nodes in plan order 
     "../taskTiming": taskTiming, "../useNow": useNowModule,
     "../components/ui": { Button: ({ variant: _variant, size: _size, active: _active, ...props }) => React.createElement("button", { type: "button", ...props }) },
     "../components/ResearchWorkflow": { TaskDetails: () => null },
-    "../components/ResearchWorkflowParts": { TaskDetails: () => null },
     "../components/ResearchWorkflowParts": { TaskDetails: () => null },
     "../components/ReadOnlyWorkspace": { useReadOnlyWorkspace: () => null },
     "../components/ResearchPanel": { ResearchPanel: ({ placement }) => React.createElement("div", { "data-pane-records": placement }) },
@@ -276,4 +274,95 @@ test("return wires are amber and labelled as loops instead of using another stat
   assert.doesNotMatch(back[0], /stroke-dasharray/, "静态回边同样使用实线");
   assert.match(back[0], /stroke-width="2"/);
   assert.match(markup, /fill-accent-amber[\s\S]*?>循环返回<\/text>/);
+});
+
+test("pane focus visit locates after async study mounts WorkflowOverview and only once per visit", () => {
+  const { study, draft, agents } = fixture();
+  const locateCalls = [];
+  const handle = { locate: (id) => locateCalls.push(id) };
+  let cursor = 0;
+  const slots = [];
+  let pendingEffects = [];
+  let studyPending = true;
+  const hooks = {
+    useState: (initial) => {
+      const i = cursor++;
+      if (!(i in slots)) slots[i] = typeof initial === "function" ? initial() : initial;
+      return [slots[i], (next) => { slots[i] = typeof next === "function" ? next(slots[i]) : next; }];
+    },
+    useRef: (initial) => {
+      const i = cursor++;
+      if (!(i in slots)) slots[i] = { current: initial };
+      return slots[i];
+    },
+    useMemo: (factory, deps) => {
+      const i = cursor++;
+      if (!(i in slots) || !deps || !slots[i].deps || deps.some((d, k) => !Object.is(d, slots[i].deps[k]))) {
+        slots[i] = { deps, value: factory() };
+      }
+      return slots[i].value;
+    },
+    useCallback: (fn, deps) => hooks.useMemo(() => fn, deps),
+    useEffect: (effect, deps) => {
+      const i = cursor++;
+      const prev = slots[i];
+      if (!prev || !deps || !prev.deps || deps.some((d, k) => !Object.is(d, prev.deps[k]))) {
+        slots[i] = { deps };
+        pendingEffects.push(effect);
+      }
+    },
+  };
+  const { WorkflowPane } = load("../src/workflow/WorkflowPane.tsx", {
+    react: hooks,
+    "@tanstack/react-query": {
+      useQuery: (options) => {
+        const key = options.queryKey[0];
+        if (key === "researchStudy") return studyPending ? { data: undefined, isPending: true, isSuccess: false, error: null } : { data: { study, runs: [] }, isPending: false, isSuccess: true, error: null };
+        if (key === "workflowDraft") return { data: draft, isPending: false, isSuccess: true, error: null };
+        return { data: agents, isPending: false, isSuccess: true, error: null };
+      },
+    },
+    "../api": { getResearchStudy() {}, getWorkflow() {}, listWorkflowAgents() {}, interruptChat() {} },
+    "../queries/client": { workspaceKey: (...parts) => parts },
+    "../appBasePath": { appHref: (path) => path },
+    "../research": research, "./graph": graph, "./canvasText": canvasText,
+    "../taskTiming": taskTiming, "../useNow": { useNow: () => 0 },
+    "../components/ui": { Button: "button" },
+    "../components/ResearchWorkflowParts": { TaskDetails: "TaskDetails" },
+    "../components/ReadOnlyWorkspace": { useReadOnlyWorkspace: () => false },
+    "../components/ResearchPanel": { ResearchPanel: "ResearchPanel" },
+    "../components/ErrorState": { ErrorState: "ErrorState" },
+    "./WorkflowOverview": { WorkflowOverview: "WorkflowOverview" },
+    "../components/ResearchTeamDag.css": {},
+  });
+  const findOverview = (node) => {
+    if (!React.isValidElement(node)) return undefined;
+    if (node.type === "WorkflowOverview") return node;
+    for (const child of React.Children.toArray(node.props.children)) {
+      const found = findOverview(child);
+      if (found) return found;
+    }
+    return undefined;
+  };
+  const render = (pending, focusTask) => {
+    studyPending = pending;
+    cursor = 0;
+    pendingEffects = [];
+    const tree = WorkflowPane({ sessionId: "session", onOpenStudio() {}, focusTask });
+    const el = findOverview(tree);
+    const ref = el && (el.props.ref ?? el.ref);
+    if (ref) ref.current = handle;
+    for (const effect of pendingEffects.splice(0)) effect();
+  };
+
+  const focusTask = { taskId: "yes", visit: 1 };
+  render(true, focusTask);
+  assert.deepEqual(locateCalls, [], "study 仍在加载、总览未挂载时不调用 locate");
+  render(false, focusTask);
+  assert.deepEqual(locateCalls, ["yes"], "study/graph 就绪挂载总览后补一次定位");
+  // 2.5s 轮询刷新 study 引用 → graph 重算、effect 依赖变化，但同一 visit 不重滚。
+  render(false, { ...focusTask });
+  assert.deepEqual(locateCalls, ["yes"], "同一 focusVisit 不因后续重渲染重复定位");
+  render(false, { taskId: "yes", visit: 2 });
+  assert.deepEqual(locateCalls, ["yes", "yes"], "新的 visit 仍可再次定位");
 });
