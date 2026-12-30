@@ -24,13 +24,13 @@
 
 - 数据层：`src/store/paper_library.rs` 新增 `paper_library_items`、`paper_library_chunks`、`paper_library_fts`（FTS5）与 `paper_library_turns`，已加入 `build.rs` schema 指纹。资料归属与聊天会话解耦。
 - 领域层：`src/local/paper_library.rs` 通过 `ensure_quick_chat_project`（ID `quick-chat`）承接上传，每个文件单独封存成一个材料包（避免单篇删除影响同包其他文件，且未封存清理不影响已入库文件），按页读取并按段落切块（页码 + 页内行区间）。问答走 `paper_intel::complete_library_qa`（DirectHttp 或 OpenCode `one_shot` 的无工具一次性请求），只带本轮检索证据，不进普通 Agent 会话；后端清洗越界/伪造引用编号并留存 `droppedCitations`。引用预览通过材料读取回执定位重读原件（回执须为 `written`，后端在证据送入模型前调用 `material_read_output` 确认），重验失败时返回 `verified: false` 并展示留存片段。
-- HTTP 与验证页：`src/commands/up/paper_library.rs` 挂载 `/api/paper-library/items|upload|search|ask|turns|citations/...`。新增不进主导航的 `/paper-library` 页面（`ui/src/product/PaperLibraryPage.tsx`），支持上传、勾选范围、多轮提问、点击 `[n]` 查看核验原文与窄屏抽屉展示。
+- HTTP 与验证页：`src/commands/up/paper_library.rs` 挂载 `/api/paper-library/items|upload|search|ask|turns|citations/...`。新增不进主导航的 `/paper-library` 页面（`ui/src/product/PaperLibraryPage.tsx`），外层复用 `PlatformFrame`（全局产品侧边栏与标准 `ProductHeader`，`PlatformFrame` 补可选 `actions`），内联引用按钮与右侧滑出原文抽屉对齐 `DiscoverBriefPanel` 的样式与行号高亮、上下文/整页切换及 Esc 关闭，上传反馈走统一 `showAlert`。
 
 已通过的验证：
 
 - 单测 4 项（FTS5 可用性、CJK bigram + 英文分词、范围过滤拒绝空选/未知项并跨 Store 重开持久化、引用清洗全串断言）；`cargo clippy --all-targets --locked -- -D warnings` 零告警；`cargo fmt --all` 通过；`ui` 的 `pnpm build` 与 `lint:styles` 通过。
 - 集成测试 `tests/paper_library_stage0.rs`：真实启动 `orx up` 进程（无科研项目）→ 上传两篇生成 PDF + 一篇扫描图片型 PDF（后者 `parseStatus=failed` 但原件可下载）→ 只勾一篇提问（验证模型 prompt 不含另一篇证据，`[99]` 伪造编号被剔除）→ 引用核验通过 → 删除快速对话会话记录后资料仍可读 → 杀掉并重启 `orx up` 进程 → 引用再次核验通过 → 篡改磁盘原件后返回 `verified: false` 且保留留存片段。
-- 隔离槽 2 浏览器验收（Playwright）：经 `dev-slot.mjs restart` 真实重启后，上传的 2 篇资料与历史轮次恢复；只勾选 1 篇提问、自动弹出引用面板显示页行与核验一致；再次刷新页面后点击历史回答的 `[1]` 仍核验通过；空选禁用提问并提示「请至少勾选一篇论文」；宽屏（1440）与窄屏（900 抽屉）布局均验证。
+- 隔离槽 2 浏览器验收（Playwright）：经 `dev-slot.mjs restart` 真实重启后，上传的 2 篇资料与历史轮次恢复；只勾选 1 篇提问、滑出抽屉显示行号高亮与「已核对原件与引用内容一致」；再次刷新页面后点击历史回答的 `[1]` 仍核验通过；空选禁用提问；宽屏（1440，含全局侧边栏展开）、窄屏（1100，无横向溢出）与全局侧栏折叠三种状态及 Esc 关抽屉均验证。
 - 全量 `cargo test --locked --bin orx`：隔离 `XDG_CONFIG_HOME` 后 1862 通过、13 忽略、1 失败。唯一失败为 `local::metabolomics` 测试因本机 Python 缺 `statsmodels` 包报错，与本次改动无关（另注意测试环境需禁用 VS Code `GIT_ASKPASS`，否则会卡在假域名凭据弹窗）。
 
 尚未在本阶段覆盖（保留上方未勾选状态）：

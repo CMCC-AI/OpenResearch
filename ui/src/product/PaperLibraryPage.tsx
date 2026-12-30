@@ -1,34 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "@tanstack/react-router";
-import {
-  AlertTriangle,
-  ArrowLeft,
-  CheckCircle2,
-  Download,
-  FileText,
-  Loader2,
-  Quote,
-  RefreshCw,
-  Upload,
-  X,
-} from "lucide-react";
+import { ArrowUp, BookOpen, Download, Loader2, Upload, X } from "lucide-react";
 import { get, json, writeResponse } from "../api/client";
-import { Button } from "../components/ui/Button";
+import { Badge, Button, IconButton, showAlert } from "../components/ui";
 import { appBasePath } from "../appBasePath";
+import { PlatformFrame } from "./ProductNav";
 
 interface LibraryItem {
   id: string;
   title: string;
   fileName: string;
-  projectId: string;
   packageId: string;
   sourceId: string;
-  sha256: string;
   format: string;
   parseStatus: string;
   parseError: string | null;
   pageCount: number;
-  chunkCount: number;
 }
 
 interface ItemsResponse {
@@ -42,11 +28,9 @@ interface TurnCitation {
   paperTitle: string;
   packageId: string;
   sourceId: string;
-  readEventId: string;
   page: number | null;
   lineStart: number;
   lineEnd: number;
-  quote: string;
 }
 
 interface LibraryTurn {
@@ -61,8 +45,6 @@ interface LibraryTurn {
   stats: {
     selectedCount: number;
     searchableCount: number;
-    unavailableCount: number;
-    retrievedChunkCount: number;
     citedCount: number;
   };
   createdAt: number;
@@ -71,24 +53,15 @@ interface LibraryTurn {
 interface CitationDetail {
   verified: boolean;
   content: string;
+  lines: string[];
+  linesStart: number;
   reason?: string;
   citation: TurnCitation;
 }
 
-interface UploadOutcomeResponse {
-  item: LibraryItem;
-  duplicate: boolean;
-}
-
 function apiUrl(path: string): string {
-  const base = appBasePath === "/" ? "" : appBasePath.replace(/\/$/, "");
+  const base = appBasePath && appBasePath !== "/" ? appBasePath.replace(/\/$/, "") : "";
   return `${base}${path}`;
-}
-
-function locationText(c: TurnCitation): string {
-  return c.page != null && c.page > 0
-    ? `第 ${c.page} 页 · 第 ${c.lineStart}–${c.lineEnd} 行`
-    : `第 ${c.lineStart}–${c.lineEnd} 行`;
 }
 
 function AnswerWithCitations({
@@ -109,19 +82,15 @@ function AnswerWithCitations({
     if (idx > last) parts.push(answer.slice(last, idx));
     const raw = match[0];
     const nums = match[1].split(",").map((n) => Number(n.trim()));
-    nums.forEach((num, i) => {
-      if (byNum.has(num)) {
-        parts.push({ num, key: `${idx}-${i}` });
-      } else if (i === 0) {
-        parts.push(raw);
-      }
+    nums.forEach((num) => {
+      if (byNum.has(num)) parts.push({ num, key: `${idx}-${num}` });
     });
     last = idx + raw.length;
   }
   if (last < answer.length) parts.push(answer.slice(last));
 
   return (
-    <div className="whitespace-pre-wrap text-sm leading-7 text-text">
+    <div className="whitespace-pre-wrap text-sm leading-6 text-text">
       {parts.map((part, i) =>
         typeof part === "string" ? (
           <span key={i}>{part}</span>
@@ -129,18 +98,123 @@ function AnswerWithCitations({
           <button
             key={part.key}
             type="button"
+            title={byNum.get(part.num)?.paperTitle}
+            aria-label={`查看引文原文 [${part.num}]`}
             onClick={() => {
               const target = byNum.get(part.num);
               if (target) onCite(target);
             }}
-            className="mx-0.5 inline-flex h-5 min-w-5 items-center justify-center rounded border border-border bg-surface px-1 text-xs font-medium text-primary hover:border-primary"
-            aria-label={`查看引用 ${part.num} 原文`}
-            title="点击查看原文片段"
+            className="mx-0.5 inline-flex items-center rounded bg-primary-subtle px-1.5 py-0 text-xs font-medium text-primary hover:underline"
           >
-            {part.num}
+            [{part.num}]
           </button>
         ),
       )}
+    </div>
+  );
+}
+
+function CitationAside({
+  detail,
+  onClose,
+}: {
+  detail: CitationDetail;
+  onClose: () => void;
+}) {
+  const [fullPage, setFullPage] = useState(false);
+  const c = detail.citation;
+  const isPdf = c.page != null && c.page > 0;
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const ls = Math.max(1, c.lineStart);
+  const le = Math.max(ls, c.lineEnd);
+  const linesEnd = detail.linesStart + detail.lines.length - 1;
+  const start = fullPage ? detail.linesStart : Math.max(detail.linesStart, ls - 4);
+  const end = fullPage ? linesEnd : Math.min(linesEnd, le + 4);
+  const hasHiddenLines = linesEnd - detail.linesStart + 1 > end - start + 1;
+
+  return (
+    <div className="pointer-events-none fixed inset-y-0 right-0 z-40 flex w-full max-w-xl justify-end">
+      <aside
+        aria-label="引文原文"
+        className="pointer-events-auto flex h-full w-full flex-col border-l border-border bg-background shadow-elevated"
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-border-variant px-5 py-4">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              {detail.verified ? (
+                <span className="rounded bg-primary-subtle px-1.5 py-0.5 font-medium text-primary">原文段落</span>
+              ) : (
+                <span className="rounded bg-accent-amber-subtle px-1.5 py-0.5 font-medium text-accent-amber">留存片段</span>
+              )}
+              <span className="text-muted">
+                {isPdf
+                  ? `第 ${c.page} 页 · 第 ${ls}${le > ls ? `–${le}` : ""} 行`
+                  : `第 ${ls}${le > ls ? `–${le}` : ""} 行`}
+              </span>
+            </div>
+            <p className="mt-1.5 line-clamp-3 text-sm font-medium text-text">{c.paperTitle}</p>
+          </div>
+          <IconButton size="small" onClick={onClose} aria-label="关闭引文原文">
+            <X size={16} />
+          </IconButton>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+          <p className="mb-3 text-xs text-muted">
+            {detail.verified ? "已核对原件与引用内容一致" : detail.reason ?? "当前展示回答时保存的原文片段"}
+          </p>
+          {detail.lines.length > 0 ? (
+            <div>
+              <div className="rounded-lg bg-surface p-2 text-xs leading-5">
+                {Array.from({ length: Math.max(0, end - start + 1) }, (_, offset) => {
+                  const lineNo = start + offset;
+                  const text = detail.lines[lineNo - detail.linesStart] ?? " ";
+                  const highlighted = lineNo >= ls && lineNo <= le;
+                  return (
+                    <div
+                      key={lineNo}
+                      className={`flex gap-2 rounded px-1 ${highlighted ? "bg-primary-subtle text-primary" : "text-text"}`}
+                    >
+                      <span className="w-8 shrink-0 select-none text-right tabular-nums text-muted">{lineNo}</span>
+                      <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{text || " "}</span>
+                    </div>
+                  );
+                })}
+              </div>
+              {hasHiddenLines && (
+                <button
+                  type="button"
+                  onClick={() => setFullPage((v) => !v)}
+                  className="mt-2 text-xs text-primary hover:underline"
+                >
+                  {fullPage ? "收起为前后上下文" : `展开整页（共 ${detail.lines.length} 行）`}
+                </button>
+              )}
+            </div>
+          ) : (
+            <p className="whitespace-pre-wrap break-words text-xs leading-5 text-text">{detail.content}</p>
+          )}
+
+          <a
+            href={apiUrl(`/api/materials/${c.packageId}/${c.sourceId}/download`)}
+            download
+            className="mt-4 inline-flex items-center gap-1.5 rounded-lg border border-border-variant bg-surface px-3 py-1.5 text-xs text-text no-underline hover:text-primary"
+          >
+            <Download size={13} aria-hidden="true" /> 下载原件核对
+          </a>
+        </div>
+      </aside>
     </div>
   );
 }
@@ -153,14 +227,10 @@ export function PaperLibraryPage() {
   const [question, setQuestion] = useState("");
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{ done: number; total: number } | null>(null);
   const [asking, setAsking] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [activeCitation, setActiveCitation] = useState<CitationDetail | null>(null);
-  const [citationLoading, setCitationLoading] = useState(false);
-  const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<CitationDetail | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const askAbortRef = useRef<AbortController | null>(null);
 
   const loadAll = useCallback(async () => {
     const [itemsRes, turnsRes] = await Promise.all([
@@ -180,91 +250,95 @@ export function PaperLibraryPage() {
 
   useEffect(() => {
     loadAll()
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+      .catch((e: unknown) => showAlert(e instanceof Error ? e.message : String(e), "error"))
       .finally(() => setLoading(false));
-    return () => askAbortRef.current?.abort();
   }, [loadAll]);
 
-  const handleUpload = async (files: FileList | null) => {
-    if (!files || files.length === 0 || uploading) return;
+  const importFiles = async (files: FileList | File[]) => {
+    const list = Array.from(files);
+    if (list.length === 0 || uploading) return;
     setUploading(true);
-    setError(null);
-    const messages: string[] = [];
-    for (const file of Array.from(files)) {
-      messages.push(`正在导入 ${file.name}…`);
-      setNotice(messages.join("\n"));
+    setUploadProgress({ done: 0, total: list.length });
+    const failures: string[] = [];
+    const unparsed: string[] = [];
+    let added = 0;
+
+    for (const file of list) {
       try {
         const res = await writeResponse(
           apiUrl(`/api/paper-library/upload?filename=${encodeURIComponent(file.name)}`),
           { method: "POST", body: file },
           true,
         );
-        const outcome = await json<UploadOutcomeResponse>(res);
-        messages[messages.length - 1] = outcome.duplicate
-          ? `${file.name} 内容相同，已关联已有记录`
-          : outcome.item.parseStatus === "parsed"
-            ? `${file.name} 导入成功（${outcome.item.chunkCount} 个段落块）`
-            : `${file.name} 原件已保存，但正文解析失败（${outcome.item.parseError ?? "未知原因"}）`;
+        const outcome = await json<{ item: LibraryItem; duplicate: boolean }>(res);
+        if (!outcome.duplicate) added += 1;
         if (!outcome.duplicate && outcome.item.parseStatus === "parsed") {
           setSelected((prev) => new Set([...(prev ?? []), outcome.item.id]));
         }
+        if (outcome.item.parseStatus !== "parsed") unparsed.push(file.name);
       } catch (e) {
-        messages[messages.length - 1] =
-          `${file.name} 导入失败：${e instanceof Error ? e.message : String(e)}`;
+        failures.push(`${file.name}：${e instanceof Error ? e.message : String(e)}`);
       }
+      setUploadProgress((p) => (p ? { ...p, done: p.done + 1 } : null));
     }
-    setNotice(messages.join("\n"));
+
     setUploading(false);
+    setUploadProgress(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
+
+    if (failures.length > 0) {
+      showAlert(`${failures.length} 个文件导入失败。${failures[0]}`, "error");
+    } else if (unparsed.length > 0) {
+      showAlert(`${added} 篇已入库，其中 ${unparsed.length} 篇未能提取正文（可下载原件查看）`, "warning");
+    } else {
+      showAlert(added > 0 ? `已导入 ${added} 篇论文` : "所选文件已在资料库中", "success");
+    }
     try {
       await loadAll();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      showAlert(e instanceof Error ? e.message : String(e), "error");
     }
   };
 
-  const handleAsk = async () => {
-    const q = question.trim();
-    if (!q || selectedSet.size === 0 || asking) return;
-    setAsking(true);
-    setError(null);
-    const controller = new AbortController();
-    askAbortRef.current = controller;
-    try {
-      const turn = await postWithSignal<LibraryTurn>(
-        "/api/paper-library/ask",
-        { itemIds: [...selectedSet], question: q },
-        controller.signal,
-      );
-      setTurns((prev) => [turn, ...prev.filter((t) => t.id !== turn.id)]);
-      setQuestion("");
-      if (turn.citations[0]) {
-        void openCitation(turn.id, turn.citations[0].number);
-      }
-    } catch (e) {
-      if (!(e instanceof DOMException && e.name === "AbortError")) {
-        setError(e instanceof Error ? e.message : String(e));
-      }
-    } finally {
-      setAsking(false);
-      askAbortRef.current = null;
-    }
-  };
-
-  const openCitation = async (turnId: string, number: number) => {
-    setActiveTurnId(turnId);
-    setCitationLoading(true);
+  const openCitation = useCallback(async (turnId: string, number: number) => {
     try {
       const detail = await get<CitationDetail>(
         `/api/paper-library/citations/${encodeURIComponent(turnId)}/${number}`,
         undefined,
         true,
       );
-      setActiveCitation(detail);
+      setDetail(detail);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      showAlert(e instanceof Error ? e.message : String(e), "error");
+    }
+  }, []);
+
+  const closeCitation = useCallback(() => setDetail(null), []);
+
+  const handleAsk = async () => {
+    const q = question.trim();
+    if (!q || selectedSet.size === 0 || asking) return;
+    setAsking(true);
+    try {
+      const res = await writeResponse(
+        apiUrl("/api/paper-library/ask"),
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ itemIds: [...selectedSet], question: q }),
+        },
+        true,
+      );
+      const turn = await json<LibraryTurn>(res);
+      setTurns((prev) => [turn, ...prev.filter((t) => t.id !== turn.id)]);
+      setQuestion("");
+      if (turn.citations.length > 0) {
+        void openCitation(turn.id, turn.citations[0].number);
+      }
+    } catch (e) {
+      showAlert(e instanceof Error ? e.message : String(e), "error");
     } finally {
-      setCitationLoading(false);
+      setAsking(false);
     }
   };
 
@@ -273,46 +347,18 @@ export function PaperLibraryPage() {
   ).length;
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-background text-text">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3">
-        <div className="flex items-center gap-3">
-          <Link
-            to="/discover"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border text-subtext hover:text-text"
-            aria-label="返回论文发现"
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </Link>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-base font-semibold">论文资料库</h1>
-              <span className="rounded border border-border bg-surface px-1.5 py-0.5 text-xs text-subtext">
-                阶段 0 验证
-              </span>
-            </div>
-            <p className="text-xs text-subtext">
-              不依赖科研项目：原件独立封存于快速对话项目下，资料归属与引用记录存本地 SQLite。空选不会扩大为全库。
-            </p>
-          </div>
-        </div>
+    <PlatformFrame
+      title="论文资料库"
+      actions={
         <div className="flex items-center gap-2">
-          <Button
-            size="small"
-            variant="default"
-            onClick={() => void loadAll().catch((e) => setError(String(e)))}
-            disabled={loading || uploading}
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            刷新
-          </Button>
           <input
             ref={fileInputRef}
             type="file"
             multiple
             accept=".pdf,.txt,.md"
             className="hidden"
-            aria-label="选择论文 PDF 文件"
-            onChange={(e) => void handleUpload(e.target.files)}
+            aria-label="选择论文文件"
+            onChange={(e) => void importFiles(e.target.files ?? [])}
           />
           <Button
             size="small"
@@ -320,73 +366,70 @@ export function PaperLibraryPage() {
             disabled={uploading}
             onClick={() => fileInputRef.current?.click()}
           >
-            {uploading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
-            上传论文 PDF
+            {uploading ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
+            {uploading && uploadProgress
+              ? `正在导入 ${uploadProgress.done}/${uploadProgress.total}`
+              : "上传论文"}
           </Button>
         </div>
-      </header>
-
-      {(error || notice) && (
-        <div className="space-y-1 border-b border-border px-5 py-2 text-xs">
-          {error && (
-            <div className="flex items-start justify-between gap-3 text-accent-red">
-              <span className="whitespace-pre-wrap">{error}</span>
-              <button type="button" onClick={() => setError(null)} aria-label="关闭错误提示">
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          )}
-          {notice && (
-            <div className="flex items-start justify-between gap-3 text-subtext">
-              <span className="whitespace-pre-wrap">{notice}</span>
-              <button type="button" onClick={() => setNotice(null)} aria-label="关闭导入提示">
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-
+      }
+    >
       <div className="flex min-h-0 flex-1">
-        <aside className="flex w-60 shrink-0 flex-col border-r border-border bg-background xl:w-80">
-          <div className="flex items-center justify-between border-b border-border-variant px-3 py-2.5 text-xs text-subtext">
-            <span>文献来源（共 {items.length} 篇）</span>
-            <span>已勾选 {selectedSet.size}</span>
+        <aside className="flex w-60 shrink-0 flex-col border-r border-border-variant bg-background xl:w-64">
+          <div className="flex items-center justify-between border-b border-border-variant px-3 py-2.5 text-xs text-muted">
+            <span>文献来源</span>
+            <span>已选 {selectedSet.size}/{items.length}</span>
           </div>
-          <div className="flex gap-2 border-b border-border-variant px-3 py-2 text-xs">
+          <div className="flex items-center gap-3 border-b border-border-variant px-3 py-1.5 text-xs">
             <button
               type="button"
-              className="text-primary hover:underline"
+              className="text-subtext hover:text-primary disabled:opacity-45"
+              disabled={items.every((i) => i.parseStatus !== "parsed")}
               onClick={() =>
                 setSelected(new Set(items.filter((i) => i.parseStatus === "parsed").map((i) => i.id)))
               }
             >
-              全选可检索
+              全选可读
             </button>
-            <button type="button" className="text-subtext hover:underline" onClick={() => setSelected(new Set())}>
-              清空选择
+            <button
+              type="button"
+              className="text-subtext hover:text-primary disabled:opacity-45"
+              disabled={selectedSet.size === 0}
+              onClick={() => setSelected(new Set())}
+            >
+              清空
             </button>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto p-2">
+
+          <div
+            className="min-h-0 flex-1 overflow-y-auto p-2"
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              if (e.dataTransfer.files.length > 0) void importFiles(e.dataTransfer.files);
+            }}
+          >
             {loading ? (
-              <div className="p-4 text-xs text-subtext">正在加载…</div>
+              <p className="px-2 py-4 text-xs text-muted">正在加载…</p>
             ) : items.length === 0 ? (
-              <div className="p-4 text-xs leading-6 text-subtext">
-                还没有资料。点击右上角「上传论文 PDF」导入至少两篇，然后只勾选其中一篇提问。
+              <div className="px-2 py-4 text-xs leading-5 text-muted">
+                还没有论文。可点击右上角「上传论文」，或把 PDF 拖到这里。
               </div>
             ) : (
               items.map((item) => {
                 const parsed = item.parseStatus === "parsed";
                 return (
-                  <label
+                  <div
                     key={item.id}
-                    className={`mb-1 flex cursor-pointer items-start gap-2 rounded-lg border p-2.5 ${
-                      selectedSet.has(item.id) ? "border-primary bg-surface" : "border-border-variant bg-background"
+                    className={`group flex items-start gap-2 rounded-md px-2 py-2 hover:bg-surface ${
+                      selectedSet.has(item.id) ? "bg-surface" : ""
                     }`}
                   >
                     <input
+                      id={`paper-library-check-${item.id}`}
                       type="checkbox"
-                      className="mt-1"
+                      aria-label={`选择 ${item.title}`}
+                      className="mt-1 shrink-0 accent-primary"
                       checked={selectedSet.has(item.id)}
                       onChange={() => {
                         setSelected((prev) => {
@@ -398,238 +441,138 @@ export function PaperLibraryPage() {
                       }}
                     />
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-medium" title={item.title}>
+                      <label
+                        htmlFor={`paper-library-check-${item.id}`}
+                        className="line-clamp-2 cursor-pointer text-xs font-medium leading-4 text-text"
+                        title={item.title}
+                      >
                         {item.title}
-                      </div>
-                      <div className="mt-0.5 truncate text-xs text-muted" title={item.fileName}>
-                        {item.fileName}
-                      </div>
-                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+                      </label>
+                      <div className="mt-1 flex items-center gap-2 text-xs text-muted">
                         {parsed ? (
-                          <span className="text-primary">可检索 · {item.chunkCount} 段</span>
+                          <span>{item.format === "pdf" && item.pageCount > 0 ? `${item.pageCount} 页` : "全文可读"}</span>
                         ) : (
-                          <span className="text-accent-red">解析失败</span>
+                          <Badge size="small" variant="warning" title={item.parseError ?? undefined}>
+                            无法提取文字
+                          </Badge>
                         )}
                         <a
                           href={apiUrl(`/api/materials/${item.packageId}/${item.sourceId}/download`)}
                           download={item.fileName}
                           className="inline-flex items-center gap-0.5 text-subtext hover:text-primary"
-                          onClick={(e) => e.stopPropagation()}
-                          title="下载已保存原件"
+                          title="下载原件"
                         >
-                          <Download className="h-3 w-3" />
-                          原件
+                          <Download size={11} aria-hidden="true" />
+                          <span>原件</span>
                         </a>
                       </div>
-                      {!parsed && item.parseError && (
-                        <p className="mt-1 text-xs leading-5 text-accent-red" title={item.parseError}>
-                          {item.parseError}
-                        </p>
-                      )}
                     </div>
-                  </label>
+                  </div>
                 );
               })
             )}
           </div>
         </aside>
 
-        <main className="flex min-w-0 flex-1 flex-col border-r border-border">
-          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
-            {turns.length === 0 ? (
-              <div className="mx-auto mt-12 max-w-md rounded-xl border border-border-variant bg-surface p-5 text-center">
-                <FileText className="mx-auto mb-2 h-6 w-6 text-subtext" />
-                <p className="text-sm font-medium">验证最小链路</p>
-                <ol className="mt-2 space-y-1 text-left text-xs leading-5 text-subtext">
-                  <li>1. 上传两篇论文 PDF（无需创建科研项目）</li>
-                  <li>2. 只勾选其中一篇，提出一个可在原文找到答案的问题</li>
-                  <li>3. 点击回答中的编号引用，核对原文片段与页码行号</li>
-                  <li>4. 重启后端服务后再次点击引用，确认仍能核对</li>
-                </ol>
-              </div>
-            ) : (
-              turns.map((turn) => (
-                <article key={turn.id} className="rounded-xl border border-border-variant bg-surface p-4">
-                  <div className="flex items-start justify-between gap-2">
-                    <h2 className="text-sm font-semibold text-text">问：{turn.question}</h2>
-                    <span className="shrink-0 text-xs text-muted">{new Date(turn.createdAt).toLocaleString()}</span>
-                  </div>
-                  <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs text-subtext">
-                    <span>
-                      范围：所选 {turn.stats.selectedCount} 篇 · 可检索 {turn.stats.searchableCount} 篇 · 本次引用 {turn.stats.citedCount} 条证据
-                    </span>
-                    <span>模型：{turn.model}</span>
-                  </div>
-                  <div className="mt-3">
-                    <AnswerWithCitations
-                      answer={turn.answer}
-                      citations={turn.citations}
-                      onCite={(c) => void openCitation(turn.id, c.number)}
-                    />
-                  </div>
-                  {turn.droppedCitations.length > 0 && (
-                    <p className="mt-2 flex items-center gap-1.5 text-xs text-accent-amber">
-                      <AlertTriangle className="h-3.5 w-3.5" />
-                      已剔除模型输出的 {turn.droppedCitations.length} 个无效引用编号（{turn.droppedCitations.join(", ")}）
-                    </p>
-                  )}
-                  {turn.citations.length === 0 && (
-                    <p className="mt-2 flex items-center gap-1.5 text-xs text-accent-amber">
-                      <AlertTriangle className="h-3.5 w-3.5" />
-                      本条回答未包含可核验引用，请谨慎参考
-                    </p>
-                  )}
-                  {turn.retrievalFallback === "leading_chunks" && (
-                    <p className="mt-2 text-xs text-subtext">
-                      未命中具体关键词，本次改取所选论文的开头段落供模型参考。
-                    </p>
-                  )}
-                  {turn.citations.length > 0 && (
-                    <div className="mt-3 flex flex-wrap gap-1.5 border-t border-border-variant pt-2.5">
-                      {turn.citations.map((c) => (
-                        <button
-                          key={c.number}
-                          type="button"
-                          onClick={() => void openCitation(turn.id, c.number)}
-                          className="inline-flex items-center gap-1 rounded border border-border-variant bg-background px-2 py-1 text-xs text-subtext hover:border-primary hover:text-text"
-                        >
-                          <Quote className="h-3 w-3" />
-                          [{c.number}] {c.paperTitle} · {c.page != null ? `${c.page} 页` : `${c.lineStart} 行`}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </article>
-              ))
-            )}
-          </div>
-          <div className="border-t border-border p-3">
-            <div className="mb-1.5 flex items-center justify-between text-xs text-subtext">
-              <span>
-                当前范围：{selectedSet.size} 篇（其中可检索全文 {searchableSelected} 篇）
-              </span>
-              {selectedSet.size === 0 && <span className="text-accent-amber">请至少勾选一篇论文</span>}
-            </div>
-            <div className="flex gap-2">
-              <textarea
-                value={question}
-                onChange={(e) => setQuestion(e.target.value)}
-                rows={2}
-                placeholder="基于勾选的论文提问，例如：这篇论文的核心方法是什么？"
-                aria-label="资料库调研问题"
-                className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm text-text placeholder:text-muted focus:border-primary focus:outline-none"
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    void handleAsk();
-                  }
-                }}
-              />
-              {asking ? (
-                <Button variant="danger" onClick={() => askAbortRef.current?.abort()}>
-                  停止等待
-                </Button>
+        <main className="flex min-w-0 flex-1 flex-col bg-background">
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="mx-auto max-w-3xl px-6 py-6">
+              {turns.length === 0 ? (
+                <div className="py-14 text-center">
+                  <BookOpen className="mx-auto mb-3 text-muted" size={24} aria-hidden="true" />
+                  <h2 className="m-0 text-sm font-medium text-text">围绕同一批论文持续调研</h2>
+                  <p className="mx-auto mt-2 max-w-md text-xs leading-5 text-subtext">
+                    上传并勾选本次要参考的论文后开始提问。回答中的引用编号可以点开核对原文，下次回来资料和历史问答都还在。
+                  </p>
+                </div>
               ) : (
-                <Button
-                  variant="primary"
-                  disabled={!question.trim() || selectedSet.size === 0}
-                  onClick={() => void handleAsk()}
-                >
-                  提问
-                </Button>
+                <div className="space-y-5">
+                  {turns.map((turn) => (
+                    <article key={turn.id} className="border-b border-border-variant pb-5 last:border-b-0">
+                      <h3 className="m-0 text-sm font-semibold text-text">{turn.question}</h3>
+                      <div className="mt-3">
+                        <AnswerWithCitations
+                          answer={turn.answer}
+                          citations={turn.citations}
+                          onCite={(c) => void openCitation(turn.id, c.number)}
+                        />
+                      </div>
+                      <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+                        <span>
+                          参考 {turn.stats.searchableCount}/{turn.stats.selectedCount} 篇可读论文 · 引用 {turn.citations.length} 处原文
+                        </span>
+                        <span title="本次使用的模型">{turn.model}</span>
+                        <button
+                          type="button"
+                          className="text-subtext hover:text-primary"
+                          title="勾选该问题当时参考的论文"
+                          onClick={() => setSelected(new Set(turn.itemIds))}
+                        >
+                          复用本次论文范围
+                        </button>
+                      </div>
+                      {turn.droppedCitations.length > 0 && (
+                        <p className="mt-1.5 text-xs text-accent-amber">
+                          已忽略模型输出的 {turn.droppedCitations.length} 个无效引用编号
+                        </p>
+                      )}
+                      {turn.citations.length === 0 && (
+                        <p className="mt-1.5 text-xs text-accent-amber">
+                          这条回答未提供可核对的原文引用，建议先核对原文再采纳
+                        </p>
+                      )}
+                    </article>
+                  ))}
+                </div>
               )}
             </div>
           </div>
-        </main>
 
-        {(activeCitation || citationLoading) && (
-          <button
-            type="button"
-            aria-label="关闭引用原文遮罩"
-            className="fixed inset-0 z-20 bg-text/20 xl:hidden"
-            onClick={() => setActiveCitation(null)}
-          />
-        )}
-        <section
-          className={`${
-            activeCitation || citationLoading ? "fixed inset-y-0 right-0 z-30 flex w-96 max-w-[90vw]" : "hidden"
-          } shrink-0 flex-col border-l border-border bg-background shadow-elevated xl:static xl:z-auto xl:flex xl:w-96 xl:max-w-none xl:shadow-none`}
-        >
-          {citationLoading ? (
-            <div className="flex items-center gap-2 p-4 text-xs text-subtext">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              正在核验原文…
-            </div>
-          ) : activeCitation ? (
-            <>
-              <div className="flex items-start justify-between gap-2 border-b border-border px-4 py-3">
-                <div className="min-w-0">
-                  <div className="text-xs font-medium text-primary">引用 [{activeCitation.citation.number}]</div>
-                  <div className="mt-0.5 text-sm font-semibold leading-5">{activeCitation.citation.paperTitle}</div>
-                  <div className="mt-1 text-xs text-subtext">{locationText(activeCitation.citation)}</div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setActiveCitation(null)}
-                  aria-label="关闭引用原文面板"
-                  className="text-subtext hover:text-text"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-              <div className="min-h-0 flex-1 overflow-y-auto p-4">
-                <div
-                  className={`mb-3 flex items-start gap-2 rounded-lg border p-2.5 text-xs leading-5 ${
-                    activeCitation.verified
-                      ? "border-primary bg-surface text-primary"
-                      : "border-border bg-surface text-accent-amber"
-                  }`}
-                >
-                  <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                  <span>
-                    {activeCitation.verified
-                      ? "已从原件快照重新读取，文件哈希与原文选区核验一致。"
-                      : activeCitation.reason ?? "原件重验未通过，以下为回答时留存的原文片段。"}
+          <div className="border-t border-border-variant bg-background px-6 py-3">
+            <div className="mx-auto max-w-3xl">
+              <div className="mb-1.5 flex items-center justify-between gap-2 text-xs text-muted">
+                <span>
+                  {selectedSet.size > 0
+                    ? `本次参考 ${selectedSet.size} 篇论文（其中 ${searchableSelected} 篇可读全文）`
+                    : "勾选左侧论文后开始提问"}
+                </span>
+                {asking && (
+                  <span className="inline-flex items-center gap-1 text-subtext">
+                    <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+                    正在检索原文并生成回答…
                   </span>
-                </div>
-                <pre className="whitespace-pre-wrap break-words rounded-lg border border-border-variant bg-surface p-3 font-mono text-xs leading-6 text-text">
-                  {activeCitation.content}
-                </pre>
+                )}
               </div>
-              <div className="border-t border-border p-3">
-                <a
-                  href={apiUrl(
-                    `/api/materials/${activeCitation.citation.packageId}/${activeCitation.citation.sourceId}/download`,
-                  )}
-                  download
-                  className="inline-flex items-center gap-1.5 text-xs text-primary hover:underline"
+              <div className="flex items-end gap-2">
+                <textarea
+                  value={question}
+                  onChange={(e) => setQuestion(e.target.value)}
+                  rows={2}
+                  disabled={asking}
+                  placeholder="例如：这篇论文的核心方法是什么？"
+                  aria-label="提问内容"
+                  className="min-w-0 flex-1 resize-none rounded-md border border-border bg-background px-3 py-2 text-sm text-text outline-none placeholder:text-muted focus:border-text disabled:opacity-60"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      void handleAsk();
+                    }
+                  }}
+                />
+                <Button
+                  variant="primary"
+                  disabled={asking || !question.trim() || selectedSet.size === 0}
+                  onClick={() => void handleAsk()}
                 >
-                  <Download className="h-3.5 w-3.5" />
-                  下载该论文原件核对
-                </a>
+                  {asking ? <Loader2 size={14} className="animate-spin" /> : <ArrowUp size={14} />}
+                  提问
+                </Button>
               </div>
-            </>
-          ) : (
-            <div className="p-4 text-xs leading-6 text-subtext">
-              {activeTurnId ? "正在读取…" : "点击回答中的编号（如 1）在这里查看原文片段与页行定位。"}
             </div>
-          )}
-        </section>
+          </div>
+        </main>
       </div>
-    </div>
+      {detail && <CitationAside detail={detail} onClose={closeCitation} />}
+    </PlatformFrame>
   );
-}
-
-async function postWithSignal<T>(url: string, body: unknown, signal: AbortSignal): Promise<T> {
-  const res = await writeResponse(
-    apiUrl(url),
-    {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-      signal,
-    },
-    true,
-  );
-  return json<T>(res);
 }

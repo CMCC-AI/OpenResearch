@@ -14,7 +14,7 @@ use crate::store::paper_library::{
 use crate::store::{now_ms, Store};
 
 use super::extraction::PageLines;
-use super::projects;
+use super::{paper_cache, projects};
 
 const MAX_PAGES: u32 = 300;
 const MAX_EVIDENCE_CHUNKS: usize = 12;
@@ -742,17 +742,69 @@ pub(crate) async fn citation_preview(turn_id: &str, number: i64) -> Result<Citat
 
     match located {
         Ok(content) => {
-            let text = content["content"]
+            let verified_lines = content["content"]
                 .as_str()
-                .map(|raw| {
-                    parse_numbered_content(raw, citation.line_start.max(1) as usize).join("\n")
-                })
+                .map(|raw| parse_numbered_content(raw, citation.line_start.max(1) as usize))
                 .unwrap_or_default();
+            let text = verified_lines.join("\n");
+            let ls = citation.line_start.max(1);
+            let le = citation.line_end.max(ls);
+
+            // Context lines come from a fresh read of the hash-verified original
+            // bytes (no extra read receipts). Only use them if the cited slice
+            // matches the verified receipt text line-for-line.
+            let full_page: Option<Vec<String>> =
+                if let Some(page) = citation.page.filter(|p| *p > 0) {
+                    let bytes = crate::local::blocking::run({
+                        let citation = citation.clone();
+                        move || -> Result<Vec<u8>> {
+                            use std::io::Read as _;
+                            let (mut file, _) = materials::open_original(
+                                &citation.package_id,
+                                &citation.project_id,
+                                &citation.source_id,
+                            )?;
+                            let mut buf = Vec::new();
+                            file.read_to_end(&mut buf)?;
+                            Ok(buf)
+                        }
+                    })
+                    .await
+                    .ok()
+                    .and_then(|r| r.ok());
+                    match bytes {
+                        Some(raw) => match paper_cache::pdf(raw).await {
+                            Ok(text_view) => text_view
+                                .pages
+                                .into_iter()
+                                .find(|pl| pl.page == page)
+                                .map(|pl| pl.lines),
+                            Err(_) => None,
+                        },
+                        None => None,
+                    }
+                } else {
+                    None
+                };
+
+            let (lines, lines_start) = match full_page {
+                Some(page_lines)
+                    if ls as usize <= page_lines.len()
+                        && le as usize <= page_lines.len()
+                        && page_lines[(ls - 1) as usize..le as usize].join("\n") == text =>
+                {
+                    (page_lines, 1i64)
+                }
+                _ => (verified_lines, ls),
+            };
+
             Ok(CitationPreviewResult {
                 value: serde_json::json!({
                     "verified": true,
                     "citation": citation,
                     "content": text,
+                    "lines": lines,
+                    "linesStart": lines_start,
                     "rawContent": content["content"],
                 }),
             })
@@ -762,6 +814,8 @@ pub(crate) async fn citation_preview(turn_id: &str, number: i64) -> Result<Citat
                 "verified": false,
                 "citation": citation,
                 "content": citation.quote,
+                "lines": citation.quote.lines().map(str::to_string).collect::<Vec<_>>(),
+                "linesStart": citation.line_start,
                 "reason": format!("当前原件或解析视图未能重验，展示回答时留存的原文片段：{error}"),
             }),
         }),

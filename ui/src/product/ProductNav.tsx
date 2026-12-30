@@ -151,7 +151,7 @@ export function ProductSidebarResizer({ width, onPointerDown }: { width: number;
   return <div role="separator" aria-orientation="vertical" aria-label="拖拽调整导航宽度" className="absolute top-0 mac-titlebar:top-8 bottom-0 z-30 hidden w-1.5 cursor-col-resize [&:hover]:bg-resizer-hover [&:active]:bg-resizer-hover [@media((min-width:_821px))]:block" style={{ insetInlineStart: `${width - 3}px` }} onPointerDown={onPointerDown} />;
 }
 
-export function PlatformFrame({ title, children, projectId }: { title?: string; children: ReactNode; projectId?: string }) {
+export function PlatformFrame({ title, actions, children, projectId }: { title?: string; actions?: ReactNode; children: ReactNode; projectId?: string }) {
   const [collapsed, setCollapsed] = useState(() => {
     try { return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1"; } catch { return false; }
   });
@@ -163,6 +163,6 @@ export function PlatformFrame({ title, children, projectId }: { title?: string; 
   return <div className="product-frame relative flex h-full min-h-0 overflow-hidden">
     <ProductSidebar projectId={projectId} collapsed={collapsed} onCollapse={toggleCollapse} width={width} />
     {!collapsed && <ProductSidebarResizer width={width} onPointerDown={startResize} />}
-    <div className="flex min-w-0 flex-1 flex-col">{title != null && <ProductHeader title={title} />}{children}</div>
+    <div className="flex min-w-0 flex-1 flex-col">{title != null && <ProductHeader title={title} actions={actions} />}{children}</div>
   </div>;
 }
