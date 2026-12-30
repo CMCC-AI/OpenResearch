@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { refreshPlatformGateway } from "../api";
 import { Button, Input } from "../components/ui";
+import { m } from "../paraglide/messages.js";
 import { useAuthSession } from "./AuthSession";
 import { useCasesBase } from "./FeaturedCases";
 import { caseRequest, caseWrite } from "./featuredCasesApi";
@@ -43,12 +44,14 @@ interface Draft {
   apiKey: string;
 }
 
-const interfaces = [
-  ["@ai-sdk/openai-compatible", "OpenAI 兼容接口"],
-  ["@ai-sdk/openai", "OpenAI"],
-  ["@ai-sdk/anthropic", "Anthropic"],
-  ["@ai-sdk/google", "Google Gemini"],
-];
+function getInterfaces() {
+  return [
+    ["@ai-sdk/openai-compatible", m.aoc_iface_compat()],
+    ["@ai-sdk/openai", "OpenAI"],
+    ["@ai-sdk/anthropic", "Anthropic"],
+    ["@ai-sdk/google", "Google Gemini"],
+  ] as const;
+}
 
 function ModelForm({ settings, base }: { settings: Settings; base: string }) {
   const [saved, setSaved] = useState(settings);
@@ -101,9 +104,9 @@ function ModelForm({ settings, base }: { settings: Settings; base: string }) {
       const result = await caseWrite<Settings>(base, "admin/opencode", draft);
       setSaved(result);
       setDraft((value) => ({ ...value, apiKey: "" }));
-      setMessage("模型配置已统一保存，所有科研空间自动生效。正在运行的对话保留当前配置；回到工作台重新检测以刷新模型列表。保存不代表模型调用已验证成功。");
+      setMessage(m.aoc_saved_msg());
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "保存失败，请重试");
+      setError(cause instanceof Error ? cause.message : m.aoc_save_failed());
     } finally {
       setBusy(false);
     }
@@ -123,7 +126,7 @@ function ModelForm({ settings, base }: { settings: Settings; base: string }) {
         }),
       );
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "验证失败，请重试");
+      setError(cause instanceof Error ? cause.message : m.aoc_verify_failed());
     } finally {
       setBusy(false);
     }
@@ -145,13 +148,15 @@ function ModelForm({ settings, base }: { settings: Settings; base: string }) {
         apiKey: "",
         ...(draft.providerId === saved.providerId ? { modelId: "" } : {}),
       }));
-      setMessage("供应商已断开，已清除共享密钥并禁用该供应商。新的对话自动生效；正在运行的对话仍保留原配置。重新填写密钥并保存可恢复连接。");
+      setMessage(m.aoc_disconnected_msg());
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "断开失败，请重试");
+      setError(cause instanceof Error ? cause.message : m.aoc_disconnect_failed());
     } finally {
       setBusy(false);
     }
   }
+
+  const interfaces = getInterfaces();
 
   return (
     <form
@@ -164,29 +169,29 @@ function ModelForm({ settings, base }: { settings: Settings; base: string }) {
       <fieldset disabled={busy} className="flex flex-col gap-4 border-0 p-0">
         {providers.length > 0 && (
           <label className="flex flex-col gap-1.5 text-sm font-medium text-text">
-            选择供应商
+            {m.aoc_select_provider()}
             <select
               className="h-9 rounded-md border border-border bg-background px-2.5 text-sm text-text"
               value={selected ? selected.id : ""}
               onChange={(event) => chooseProvider(event.target.value)}
             >
-              <option value="">自定义模型服务</option>
+              <option value="">{m.aoc_custom_service()}</option>
               {providers.map((provider) => (
                 <option key={provider.id} value={provider.id}>
                   {provider.name}
-                  {provider.connected ? "（已配置）" : ""}
+                  {provider.connected ? m.aoc_configured_suffix() : ""}
                 </option>
               ))}
             </select>
             <span className="text-xs font-normal text-subtext">
-              供应商与模型目录由平台统一管理，已有配置无需重复输入密钥；已配置不代表调用已验证。
+              {m.aoc_provider_hint()}
             </span>
           </label>
         )}
 
         <div className="grid grid-cols-2 gap-4 max-md:grid-cols-1">
           <label className="flex flex-col gap-1.5 text-sm font-medium text-text">
-            接口类型
+            {m.aoc_iface_type()}
             <select
               className="h-9 rounded-md border border-border bg-background px-2.5 text-sm text-text"
               value={draft.npm}
@@ -199,14 +204,14 @@ function ModelForm({ settings, base }: { settings: Settings; base: string }) {
               ))}
               {!interfaces.some(([id]) => id === draft.npm) && (
                 <option value={draft.npm} disabled>
-                  当前类型不支持网页编辑，请选择接口类型
+                  {m.aoc_iface_unsupported()}
                 </option>
               )}
             </select>
           </label>
 
           <label className="flex flex-col gap-1.5 text-sm font-medium text-text">
-            供应商 ID
+            {m.aoc_provider_id()}
             <Input
               required
               maxLength={100}
@@ -214,17 +219,17 @@ function ModelForm({ settings, base }: { settings: Settings; base: string }) {
               value={draft.providerId}
               onChange={(event) => setDraft({ ...draft, providerId: event.target.value, apiKey: "" })}
             />
-            <span className="text-xs font-normal text-subtext">用于标识模型供应商，例如 openresearch。</span>
+            <span className="text-xs font-normal text-subtext">{m.aoc_provider_id_hint()}</span>
           </label>
         </div>
 
         <label className="flex flex-col gap-1.5 text-sm font-medium text-text">
-          服务地址（Base URL）
+          {m.aoc_base_url()}
           <Input
             type="url"
             required={draft.npm === "@ai-sdk/openai-compatible"}
             maxLength={2048}
-            placeholder={draft.npm === "@ai-sdk/openai-compatible" ? "https://api.example.com/v1" : "留空使用供应商默认地址"}
+            placeholder={draft.npm === "@ai-sdk/openai-compatible" ? "https://api.example.com/v1" : m.aoc_base_url_default_ph()}
             value={draft.baseUrl}
             onChange={(event) => setDraft({ ...draft, baseUrl: event.target.value })}
           />
@@ -236,20 +241,20 @@ function ModelForm({ settings, base }: { settings: Settings; base: string }) {
             type="password"
             autoComplete="new-password"
             maxLength={8192}
-            placeholder={hasApiKey || selected?.connected ? "已配置，留空保留原凭据" : "填写 API Key，无需认证的服务可留空"}
+            placeholder={hasApiKey || selected?.connected ? m.aoc_apikey_keep_ph() : m.aoc_apikey_empty_ph()}
             value={draft.apiKey}
             onChange={(event) => setDraft({ ...draft, apiKey: event.target.value })}
           />
-          <span className="text-xs font-normal text-subtext">保存后不显示原始密钥，所有私人空间自动使用管理员配置。</span>
+          <span className="text-xs font-normal text-subtext">{m.aoc_apikey_hint()}</span>
         </label>
 
         <label className="flex flex-col gap-1.5 text-sm font-medium text-text">
-          默认模型
+          {m.aoc_default_model()}
           <Input
             required
             list="opencode-provider-models"
             maxLength={256}
-            placeholder="选择或输入供应商提供的模型 ID"
+            placeholder={m.aoc_default_model_ph()}
             value={draft.modelId}
             onChange={(event) => setDraft({ ...draft, modelId: event.target.value })}
           />
@@ -258,7 +263,7 @@ function ModelForm({ settings, base }: { settings: Settings; base: string }) {
               <option key={id} value={id} />
             ))}
           </datalist>
-          <span className="text-xs font-normal text-subtext">用户可在工作台选择其他可用模型，无需各自配置密钥。</span>
+          <span className="text-xs font-normal text-subtext">{m.aoc_default_model_hint()}</span>
         </label>
       </fieldset>
 
@@ -282,26 +287,26 @@ function ModelForm({ settings, base }: { settings: Settings; base: string }) {
           }`}
         >
           {verification.message} · {verification.providerId}/{verification.modelId} ·{" "}
-          {new Date(verification.checkedAt).toLocaleString()} · {(verification.durationMs / 1000).toFixed(1)} 秒
+          {new Date(verification.checkedAt).toLocaleString()} · {m.aoc_verify_seconds({ sec: (verification.durationMs / 1000).toFixed(1) })}
         </p>
       )}
 
       <p className="m-0 text-xs text-subtext">
-        保存后再验证。验证通过服务器实际凭据发起最小请求，可能产生少量费用；结果仅代表该模型在验证时可用，最长等待 60 秒。
+        {m.aoc_verify_hint()}
       </p>
 
       <div className="flex flex-wrap gap-2.5 border-t border-border-variant pt-4">
         <Button type="submit" variant="primary" disabled={busy}>
-          {busy ? "正在处理…" : "保存模型接入"}
+          {busy ? m.aoc_processing() : m.aoc_save_btn()}
         </Button>
         {saved.backend === "opencode" && (
           <Button type="button" disabled={busy || !selected?.connected || !savedSelection} onClick={() => void verify()}>
-            验证已保存模型
+            {m.aoc_verify_btn()}
           </Button>
         )}
         {(selected?.connected || hasApiKey) && (
           <Button type="button" variant="danger" disabled={busy} onClick={() => void disconnect()}>
-            断开此供应商
+            {m.aoc_disconnect_btn()}
           </Button>
         )}
       </div>
@@ -332,9 +337,9 @@ export function AdminOpenCodePage() {
     <main className="min-h-0 flex-1 overflow-y-auto px-6 py-7 max-md:px-4">
       <div className="mx-auto flex max-w-290 flex-col gap-6">
         <header className="flex flex-col gap-1">
-          <h1 className="m-0 text-2xl font-semibold tracking-tight text-text">大模型接入</h1>
+          <h1 className="m-0 text-2xl font-semibold tracking-tight text-text">{m.aoc_page_title()}</h1>
           <p className="m-0 text-sm text-subtext">
-            管理员统一配置平台网关模型与免费模型，所有私人科研空间自动同步；文件、对话与运行环境保持独立。
+            {m.aoc_page_desc()}
           </p>
         </header>
 
@@ -343,12 +348,12 @@ export function AdminOpenCodePage() {
             accountUrl={accountUrl || base}
             targetPath="/admin/opencode"
             headingId="web-opencode-admin-title"
-            description="当前桌面客户端通过本机令牌登录，出于安全边界暂不直接调用平台模型配置接口（该接口仅允许网页端同源会话访问）。请使用系统浏览器打开平台网页管理后台配置网关模型。"
-            openLabel="在浏览器中打开大模型接入"
+            description={m.aoc_desktop_desc()}
+            openLabel={m.aoc_desktop_open_label()}
           />
         ) : query.isPending ? (
           <p role="status" className="text-sm text-subtext">
-            正在读取配置…
+            {m.aoc_loading()}
           </p>
         ) : query.isError ? (
           <p role="alert" className="m-0 rounded-xl border border-danger-notice-border bg-accent-red-subtle px-4 py-3 text-sm text-accent-red">
@@ -356,7 +361,7 @@ export function AdminOpenCodePage() {
           </p>
         ) : !query.data.enabled ? (
           <p role="alert" className="m-0 rounded-xl border border-danger-notice-border bg-accent-red-subtle px-4 py-3 text-sm text-accent-red">
-            服务器尚未启用模型配置服务，请联系部署管理员。
+            {m.aoc_service_disabled()}
           </p>
         ) : query.data.backend === "quota" ? (
           <AdminQuotaModels settings={query.data as QuotaModels} base={base} onModelsChanged={handleModelsChanged} />

@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { overwriteGetLocale } from "../src/paraglide/runtime.js";
 import {
   buildPlatformCards,
   compareSemver,
   detectClientPlatformSync,
   formatFileSize,
+  formatPlatformLinkLabel,
   isVersionOutdated,
   pickRecommendedArtifact,
   resolveReleaseAssetUrl,
@@ -154,16 +156,84 @@ test("buildPlatformCards renders per-arch macOS, universal, and empty manifests"
 });
 
 test("web download entry points are wired across landing, menu, settings, and workbench", () => {
+  const zh = JSON.parse(readFileSync(new URL("../messages/zh-CN.json", import.meta.url), "utf8"));
   const files = [
-    ["../src/product/DownloadPage.tsx", "下载 MobileSci 桌面版"],
-    ["../src/product/LandingPage.tsx", "/download"],
-    ["../src/components/AccountMenu.tsx", "下载桌面客户端"],
-    ["../src/product/MetabolomicsWorkbench.tsx", "下载桌面客户端"],
-    ["../src/product/PersonalSettingsPage.tsx", "下载桌面客户端"],
-    ["../src/components/settings/DesktopTab.tsx", "前往下载桌面客户端"],
+    ["../src/product/LandingDownload.tsx", "m.download_hero_heading", zh.download_hero_heading, "下载 MobileSci 桌面版"],
+    ["../src/product/LandingPage.tsx", "LandingDownloadSection"],
+    ["../src/product/LandingPage.tsx", "HeroDownloadDropdown"],
+    ["../src/product/LandingPage.tsx", "#download"],
+    ["../src/routes/download.tsx", 'hash: "download"'],
+    ["../src/components/AccountMenu.tsx", "m.account_download_desktop", zh.account_download_desktop, "下载桌面客户端"],
+    ["../src/product/MetabolomicsWorkbench.tsx", "m.meta_wb_dl_desktop", zh.meta_wb_dl_desktop, "下载桌面客户端"],
+    ["../src/product/PersonalSettingsPage.tsx", "m.personal_clients_download", zh.personal_clients_download, "下载桌面客户端"],
+    ["../src/components/settings/DesktopTab.tsx", "m.desktop_go_download", zh.desktop_go_download, "前往下载桌面客户端"],
   ];
-  for (const [relPath, expected] of files) {
+  for (const [relPath, expected, localizedValue, expectedText] of files) {
     const src = readFileSync(new URL(relPath, import.meta.url), "utf8");
     assert.ok(src.includes(expected), `${relPath} missing ${expected}`);
+    if (expectedText) assert.equal(localizedValue, expectedText, `${relPath} zh-CN mismatch`);
   }
+});
+
+test("formatPlatformLinkLabel distinguishes architectures in history links", () => {
+  const mk = (os, arch, label, filename) => ({
+    os,
+    arch,
+    label,
+    filename,
+    url: `/downloads/releases/v1/${filename}`,
+    size: 100,
+    sha256: "a".repeat(64),
+    installerType: "dmg",
+    signed: false,
+    notarized: false,
+    autoUpdateMode: "installer-guided",
+  });
+  assert.equal(
+    formatPlatformLinkLabel("darwin-arm64", mk("macos", ["arm64"], "macOS", "app-arm64.dmg")),
+    "macOS (Apple Silicon)",
+  );
+  assert.equal(
+    formatPlatformLinkLabel("darwin-x64", mk("macos", ["x64"], "macOS", "app-x64.dmg")),
+    "macOS (Intel)",
+  );
+  assert.equal(
+    formatPlatformLinkLabel("linux-x64", mk("linux", ["x64"], "Linux", "app-x64.AppImage")),
+    "Linux (x86_64)",
+  );
+  assert.equal(
+    formatPlatformLinkLabel("linux-arm64", mk("linux", ["arm64"], "Linux", "app-arm64.AppImage")),
+    "Linux (ARM64)",
+  );
+  assert.equal(
+    formatPlatformLinkLabel("custom-freebsd", mk("linux", ["riscv64"], "Linux", "app.bin")),
+    "Linux (riscv64)",
+  );
+
+  overwriteGetLocale(() => "zh-CN");
+  try {
+    assert.equal(
+      formatPlatformLinkLabel("darwin-arm64", mk("macos", ["arm64"], "macOS", "app-arm64.dmg")),
+      "macOS (Apple 芯片)",
+    );
+    assert.equal(
+      formatPlatformLinkLabel("darwin-x64", mk("macos", ["x64"], "macOS", "app-x64.dmg")),
+      "macOS (Intel 芯片)",
+    );
+    assert.equal(
+      formatPlatformLinkLabel("darwin-universal", mk("macos", ["arm64", "x64"], "macOS", "app-univ.dmg")),
+      "macOS 通用版",
+    );
+    assert.equal(
+      formatPlatformLinkLabel("windows-x64", mk("windows", ["x64"], "Windows", "app-x64.exe")),
+      "Windows (64 位)",
+    );
+  } finally {
+    overwriteGetLocale(() => "en");
+  }
+
+  const src = readFileSync(new URL("../src/product/LandingDownload.tsx", import.meta.url), "utf8");
+  assert.ok(src.includes("releaseQuery.isPending ?"));
+  assert.ok(src.includes("!releaseQuery.isError &&"));
+  assert.ok(src.includes("formatPlatformLinkLabel(platformKey, artifact)"));
 });

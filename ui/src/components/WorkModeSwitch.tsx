@@ -6,12 +6,17 @@ import { useFloatingMenuPosition } from "../useFloatingMenuPosition";
 import { Users, GitBranch, ChevronDown, Check } from "lucide-react";
 import workflowMonoIcon from "../assets/workbench/workflow-mono.svg";
 import { listWorkflows } from "../api";
+import { m } from "../paraglide/messages.js";
 import { workspaceKey } from "../queries/client";
 import { researchModes, type ResearchMode, type PresetWorkflowMode } from "../research";
 import { searchWorkflows, type WorkflowDraft } from "../workflow/model";
 import { WorkflowSearchBox } from "../workflow/WorkflowSearch";
 export type WorkMode = "normal" | "workflow" | ResearchMode;
-export const workModeLabels = { normal: "工作模式", team: "专家团模式", workflow: "工作流" };
+export const workModeLabels: { readonly normal: string; readonly team: string; readonly workflow: string } = {
+  get normal() { return m.work_mode_normal(); },
+  get team() { return m.work_mode_team(); },
+  get workflow() { return m.work_mode_workflow(); },
+};
 
 type WorkModeCategory = "normal" | "team" | "workflow";
 const workModeCategory = (mode: WorkMode): WorkModeCategory => mode === "normal" ? "normal" : mode === "workflow" ? "workflow" : "team";
@@ -55,14 +60,14 @@ function CompactWorkModeSwitch(props: CompactWorkModeSwitchProps) {
   const Icon = categoryIcon(category);
   const workflows = props.workflows;
   const selectedName = workflows.find((entry) => entry.id === props.workflowDraftId)?.name;
-  const workflowsHint = props.workflowsPending ? "正在读取…" : props.workflowsError ? "读取失败" : "还没有保存的工作流";
+  const workflowsHint = props.workflowsPending ? m.work_mode_loading() : props.workflowsError ? m.work_mode_load_failed() : m.work_mode_no_workflows();
   const matchedWorkflows = searchWorkflows(workflows, workflowSearch);
   const pickWorkflow = (draftId: string) => { props.onWorkflowDraftChange?.(draftId); props.onChange("workflow"); setOpen(false); };
   return <div className="relative min-w-0">
-    <button ref={triggerRef} type="button" aria-label="选择工作模式" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} className="inline-flex h-10 items-center gap-2 rounded-xl bg-surface px-3 text-sm text-text hover:bg-hover-subtle">
+    <button ref={triggerRef} type="button" aria-label={m.work_mode_choose_aria()} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} className="inline-flex h-10 items-center gap-2 rounded-xl bg-surface px-3 text-sm text-text hover:bg-hover-subtle">
       <Icon size={15} className="shrink-0" /><span className="truncate">{category === "workflow" && selectedName ? `${workModeLabels.workflow} · ${selectedName}` : workModeLabels[category]}</span><ChevronDown size={12} className="shrink-0 text-subtext" />
     </button>
-    {open && createPortal(<div ref={ref} style={menuPosition ?? { visibility: "hidden" }} role="menu" aria-label="工作模式" className="fixed z-1000 overflow-y-auto overscroll-contain rounded-xl border border-border bg-background p-1.5 shadow-dropdown" onKeyDown={(event) => {
+    {open && createPortal(<div ref={ref} style={menuPosition ?? { visibility: "hidden" }} role="menu" aria-label={m.work_mode_normal()} className="fixed z-1000 overflow-y-auto overscroll-contain rounded-xl border border-border bg-background p-1.5 shadow-dropdown" onKeyDown={(event) => {
       // 搜索框里正常编辑文本，方向键导航只作用于菜单项。
       if (event.target instanceof HTMLInputElement) return;
       if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
@@ -82,13 +87,13 @@ function CompactWorkModeSwitch(props: CompactWorkModeSwitchProps) {
         </button>;
       })}
       {category === "workflow" && <>
-        <div className="my-1 border-t border-border-variant pt-2 px-2 pb-1 text-xs text-subtext">保存的工作流</div>
+        <div className="my-1 border-t border-border-variant pt-2 px-2 pb-1 text-xs text-subtext">{m.work_mode_saved_workflows()}</div>
         {workflows.length === 0 ? <div className="px-2 pb-2 text-xs text-subtext">{workflowsHint}</div>
           : workflows.length < WORKFLOW_SEARCH_MIN ? workflows.map((entry) => <WorkflowRadio key={entry.id} entry={entry} selected={props.workflowDraftId === entry.id} onPick={pickWorkflow} />)
             : <>
               <div className="px-1 pb-1"><WorkflowSearchBox compact value={workflowSearch} onChange={setWorkflowSearch} matched={matchedWorkflows.length} total={workflows.length} /></div>
               <div className="max-h-56 overflow-y-auto">
-                {matchedWorkflows.length === 0 ? <div role="status" className="px-2 pb-2 text-xs text-subtext">没有匹配「{workflowSearch.trim()}」的工作流，换个关键词试试。</div>
+                {matchedWorkflows.length === 0 ? <div role="status" className="px-2 pb-2 text-xs text-subtext">{m.work_mode_no_match({ query: workflowSearch.trim() })}</div>
                   : matchedWorkflows.map((entry) => <WorkflowRadio key={entry.id} entry={entry} selected={props.workflowDraftId === entry.id} onPick={pickWorkflow} />)}
               </div>
             </>}
@@ -107,16 +112,16 @@ function WorkflowDraftPicker({ workflowDraftId, onWorkflowDraftChange, workflows
   const [search, setSearch] = useState("");
   const matched = searchWorkflows(workflows, search);
   const selected = workflows.find((entry) => entry.id === workflowDraftId);
-  const label = selected?.name ?? (pending ? "正在读取…" : error ? "读取失败" : workflows.length === 0 ? "还没有保存的工作流" : "请选择工作流");
+  const label = selected?.name ?? (pending ? m.work_mode_loading() : error ? m.work_mode_load_failed() : workflows.length === 0 ? m.work_mode_no_workflows() : m.work_mode_choose_workflow());
   return <div className="relative min-w-0">
-    <button ref={triggerRef} type="button" aria-label="选择研究工作流" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)} className="inline-flex min-w-0 max-w-52 items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-2 text-sm text-text hover:bg-hover-subtle">
+    <button ref={triggerRef} type="button" aria-label={m.work_mode_select_workflow_aria()} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)} className="inline-flex min-w-0 max-w-52 items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-2 text-sm text-text hover:bg-hover-subtle">
       <span className="truncate">{label}</span><ChevronDown size={12} className="shrink-0 text-subtext" />
     </button>
-    {open && createPortal(<div ref={ref} style={menuPosition ?? { visibility: "hidden" }} role="dialog" aria-label="选择研究工作流" className="fixed z-1000 flex flex-col gap-2 overflow-hidden rounded-xl border border-border bg-background p-1.5 shadow-dropdown" onKeyDown={(event) => { if (event.key === "Escape") setOpen(false); }}>
-      {workflows.length === 0 ? <p className="m-0 px-2.5 py-2 text-xs text-subtext">还没有保存的工作流，可先到「工作流」中创建。</p> : <>
+    {open && createPortal(<div ref={ref} style={menuPosition ?? { visibility: "hidden" }} role="dialog" aria-label={m.work_mode_select_workflow_aria()} className="fixed z-1000 flex flex-col gap-2 overflow-hidden rounded-xl border border-border bg-background p-1.5 shadow-dropdown" onKeyDown={(event) => { if (event.key === "Escape") setOpen(false); }}>
+      {workflows.length === 0 ? <p className="m-0 px-2.5 py-2 text-xs text-subtext">{m.work_mode_no_workflows_hint()}</p> : <>
         <div className="px-1.5 pt-1"><WorkflowSearchBox compact value={search} onChange={setSearch} matched={matched.length} total={workflows.length} autoFocus onKeyDown={(event) => { if (event.key === "Enter") event.preventDefault(); }} /></div>
         <div className="min-h-0 overflow-y-auto">
-          {matched.length === 0 ? <p role="status" className="m-0 px-2.5 py-2 text-xs text-subtext">没有匹配「{search.trim()}」的工作流，换个关键词试试。</p>
+          {matched.length === 0 ? <p role="status" className="m-0 px-2.5 py-2 text-xs text-subtext">{m.work_mode_no_match({ query: search.trim() })}</p>
             : matched.map((entry) => <button key={entry.id} type="button" role="menuitemradio" aria-checked={workflowDraftId === entry.id} onClick={() => { onWorkflowDraftChange(entry.id); setOpen(false); }} className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-2 text-start text-sm text-text hover:bg-surface">
               <span className="min-w-0 truncate">{entry.name}</span>
               {workflowDraftId === entry.id && <Check size={14} className="shrink-0 text-primary" />}
@@ -136,13 +141,13 @@ export function WorkModeSwitch({ value, onChange, readOnly = false, activeWorkfl
   const workflow = value !== "normal" && value !== "workflow" && value !== "team" && value in researchModes ? value as PresetWorkflowMode : null;
   const Icon = categoryIcon(category);
   // 只读行已经说明是哪个模式：把流程/工作流名并进同一行，长名字截断而不是换行铺满输入框上方。
-  const readOnlyDetail = category === "workflow" ? boundWorkflowName ?? "保存的工作流"
-    : category === "team" ? (workflow ? `指定流程：${researchModes[workflow]}` : value === "team" ? `自动判断${activeWorkflow ? ` · 当前流程：${researchModes[activeWorkflow]}` : ""}` : "历史研究流程")
+  const readOnlyDetail = category === "workflow" ? boundWorkflowName ?? m.work_mode_saved_workflows()
+    : category === "team" ? (workflow ? m.work_mode_assigned_flow({ name: researchModes[workflow] }) : value === "team" ? `${m.work_mode_auto_detect()}${activeWorkflow ? m.work_mode_current_flow_suffix({ name: researchModes[activeWorkflow] }) : ""}` : m.work_mode_legacy_flow())
       : null;
   const readOnlyLabel = `${workModeLabels[category]}${readOnlyDetail ? ` · ${readOnlyDetail}` : ""}`;
-  return <div className="min-w-0" aria-label={readOnly ? "当前工作模式" : "工作模式切换"}>
+  return <div className="research-work-mode-group min-w-0" aria-label={readOnly ? m.work_mode_current_aria() : m.work_mode_switch_aria()}>
     {readOnly ? <div className="flex min-w-0 items-center gap-2 text-sm"><span className="inline-flex min-w-0 items-center gap-2 text-primary" title={readOnlyLabel}><Icon size={15} className="shrink-0" /><span className="min-w-0 truncate">{readOnlyLabel}</span></span></div> : <div className="flex flex-wrap items-center gap-3">
-      <label className="inline-flex max-w-full items-center gap-2 text-sm text-primary"><Icon size={15} className="shrink-0" /><select aria-label="工作模式大类" value={category} onChange={(event) => { const next = event.target.value; onChange(next === "normal" || next === "workflow" ? next : "team"); }} className="min-w-0 rounded-lg border border-border bg-background px-3 py-2 text-sm text-text">
+      <label className="inline-flex max-w-full items-center gap-2 text-sm text-primary"><Icon size={15} className="shrink-0" /><select aria-label={m.work_mode_category_aria()} value={category} onChange={(event) => { const next = event.target.value; onChange(next === "normal" || next === "workflow" ? next : "team"); }} className="min-w-0 rounded-lg border border-border bg-background px-3 py-2 text-sm text-text">
         <option value="normal">{workModeLabels.normal}</option>
         <option value="team">{workModeLabels.team}</option>
         <option value="workflow">{workModeLabels.workflow}</option>

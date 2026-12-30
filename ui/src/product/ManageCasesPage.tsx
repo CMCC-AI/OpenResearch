@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { listProjects, listChatSessions, fmtBytes, type ArtifactEntry } from "../api";
 import { Button } from "../components/ui";
+import { m } from "../paraglide/messages.js";
 import { useAuthSession } from "./AuthSession";
 import { useCasesBase } from "./FeaturedCases";
 import { CaseArtifactPicker } from "./CaseArtifactPicker";
@@ -72,14 +73,14 @@ function renderCaseCoverPicker({
     tagCounts.set(preset.tag, (tagCounts.get(preset.tag) ?? 0) + 1);
   }
   const activeSummary = coverFile
-    ? `本地上传：${coverFile.name}`
+    ? m.mc_cover_local({ name: coverFile.name })
     : coverArtifactPath
-      ? `成果图片：${artifactName || coverArtifactPath}`
+      ? m.mc_cover_artifact({ name: artifactName || coverArtifactPath })
       : matchedPreset
         ? `${CASE_COVER_TAGS.find((tag) => tag.id === matchedPreset.tag)?.label ?? ""} · ${matchedPreset.label}`
         : currentAssetSrc
-          ? "当前自定义图片"
-          : "按分类自动匹配";
+          ? m.mc_cover_custom()
+          : m.mc_cover_auto();
 
   return (
     <div className="flex flex-col gap-2.5">
@@ -91,7 +92,7 @@ function renderCaseCoverPicker({
           </span>
         </div>
         <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-primary transition-colors hover:bg-primary-subtle">
-          <span>{coverFile ? `已选：${coverFile.name}` : uploadLabel}</span>
+          <span>{coverFile ? m.mc_cover_selected({ name: coverFile.name }) : uploadLabel}</span>
           <input
             type="file"
             accept="image/png,image/jpeg,image/webp,image/svg+xml"
@@ -106,7 +107,7 @@ function renderCaseCoverPicker({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div role="group" aria-label="按科研标签筛选封面" className="flex flex-wrap items-center gap-1.5">
+        <div role="group" aria-label={m.mc_cover_tag_filter_aria()} className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             disabled={disabled}
@@ -117,7 +118,7 @@ function renderCaseCoverPicker({
                 : "border-border-variant bg-background text-subtext hover:border-border hover:text-text"
             } disabled:opacity-50`}
           >
-            自动匹配
+            {m.mc_cover_auto_btn()}
           </button>
           {CASE_COVER_TAGS.map((tag) => (
             <button
@@ -147,16 +148,16 @@ function renderCaseCoverPicker({
                 : "border-border-variant bg-background text-subtext hover:border-border hover:text-text"
             } disabled:opacity-50`}
           >
-            <span>全部</span>
+            <span>{m.cases_filter_all()}</span>
             <span className="tabular-nums opacity-70">{CASE_COVER_PRESETS.length}</span>
           </button>
         </div>
 
-        <div role="group" aria-label="按封面风格筛选" className="flex items-center gap-1">
+        <div role="group" aria-label={m.mc_cover_style_filter_aria()} className="flex items-center gap-1">
           {[
-            { id: "all" as const, label: "全部风格" },
-            { id: "diagram" as const, label: "平面图解" },
-            { id: "isometric" as const, label: "2.5D 立体卡" },
+            { id: "all" as const, label: m.mc_cover_style_all() },
+            { id: "diagram" as const, label: m.mc_cover_style_diagram() },
+            { id: "isometric" as const, label: m.mc_cover_style_isometric() },
           ].map((styleOption) => (
             <button
               key={styleOption.id}
@@ -183,9 +184,9 @@ function renderCaseCoverPicker({
       >
         {currentAssetSrc && !coverFile && (
           <div className="relative aspect-[16/10] overflow-hidden rounded-lg border border-primary ring-2 ring-primary/30">
-            <img src={currentAssetSrc} alt="当前封面" className="block h-full w-full object-cover" />
+            <img src={currentAssetSrc} alt={m.mc_cover_current_alt()} className="block h-full w-full object-cover" />
             <span className="absolute inset-x-0 bottom-0 truncate bg-background/85 px-1.5 py-0.5 text-center text-xs text-primary">
-              当前图片
+              {m.mc_cover_current_badge()}
             </span>
           </div>
         )}
@@ -232,7 +233,7 @@ function collectImageArtifacts(entries: ArtifactEntry[] = []): ArtifactEntry[] {
 }
 
 function defaultCaseSummary(title: string) {
-  return title ? `围绕「${title}」的完整研究过程与公开成果记录。` : "";
+  return title ? m.mc_default_summary_tpl({ title }) : "";
 }
 
 export function ManageCasesPage({ initialProject = "" }: { initialProject?: string }) {
@@ -244,7 +245,7 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
   const [artifactPaths, setArtifactPaths] = useState<string[]>([]);
   const [caseTitle, setCaseTitle] = useState("");
   const [caseSummary, setCaseSummary] = useState("");
-  const [caseCategory, setCaseCategory] = useState("科研实践");
+  const [caseCategory, setCaseCategory] = useState<string>(() => m.case_default_category());
   const [caseCover, setCaseCover] = useState<string | null>(null);
   const [coverArtifactPath, setCoverArtifactPath] = useState<string | null>(null);
   const [coverFile, setCoverFile] = useState<File | null>(null);
@@ -258,6 +259,9 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
     title: string;
     summary: string;
     category: string;
+    enTitle: string;
+    enSummary: string;
+    enCategory: string;
     cover: string | null;
     coverFile: File | null;
   } | null>(null);
@@ -279,7 +283,7 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
   async function action(task: () => Promise<unknown>, success: string) {
     setBusy(true);
     setError("");
-    setProgress("正在处理…");
+    setProgress(m.mc_processing());
     try {
       await task();
       setProgress(success);
@@ -300,11 +304,11 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
     const meta = {
       title: caseTitle.trim(),
       summary: caseSummary.trim(),
-      category: caseCategory.trim() || "科研实践",
+      category: caseCategory.trim() || m.case_default_category(),
       ...(coverFile ? {} : coverArtifactPath ? { coverArtifactPath } : { cover: caseCover }),
       ...(coverFile ? { coverFile } : {}),
     };
-    return action(() => addProjectToCases(base, project, setProgress, existingId, sourceSessionId, paths, meta), "已加入案例集，用户可以查看所选范围的对话和文件。");
+    return action(() => addProjectToCases(base, project, setProgress, existingId, sourceSessionId, paths, meta), m.mc_added_toast());
   }
 
   const imageArtifacts = artifactSelection.data ? collectImageArtifacts(artifactSelection.data.entries) : [];
@@ -331,8 +335,8 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
   if (!admin) {
     return (
       <main className="p-6">
-        <p role="alert">仅系统管理员可以管理精选案例。</p>
-        <Link to="/cases">返回案例集</Link>
+        <p role="alert">{m.mc_admin_only()}</p>
+        <Link to="/cases">{m.mc_back_to_cases()}</Link>
       </main>
     );
   }
@@ -342,9 +346,9 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
       <main className="min-h-0 flex-1 overflow-y-auto px-6 py-7 max-md:px-4">
         <div className="mx-auto flex max-w-290 flex-col gap-6">
           <header className="flex flex-col gap-1">
-            <h1 className="m-0 text-2xl font-semibold tracking-tight text-text">精选案例管理</h1>
+            <h1 className="m-0 text-2xl font-semibold tracking-tight text-text">{m.mc_page_title()}</h1>
             <p className="m-0 text-sm text-subtext">
-              选择主对话及需要公开的成果目录。案例保留完整对话与专家流程，仅复制勾选的成果，用户只能浏览。
+              {m.mc_page_desc()}
             </p>
           </header>
 
@@ -352,11 +356,11 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
             accountUrl={accountUrl || base}
             targetPath="/admin/cases"
             headingId="web-case-admin-title"
-            description="当前桌面客户端通过本机令牌登录，出于安全边界暂不直接调用平台案例管理接口（该接口仅允许网页端同源会话访问）。请使用系统浏览器打开平台网页管理后台进行发布、编辑或下架。"
-            openLabel="在浏览器中打开案例管理"
+            description={m.mc_desktop_desc()}
+            openLabel={m.mc_desktop_open_label()}
             note={
               initialProject
-                ? "本机项目留在当前电脑，不会自动同步到云端；如需发布为精选案例，请在云端网页空间创建或上传对应项目后再操作。"
+                ? m.mc_desktop_local_hint()
                 : undefined
             }
           />
@@ -369,9 +373,9 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
     <main className="min-h-0 flex-1 overflow-y-auto px-6 py-7 max-md:px-4">
       <div className="mx-auto flex max-w-290 flex-col gap-6">
         <header className="flex flex-col gap-1">
-          <h1 className="m-0 text-2xl font-semibold tracking-tight text-text">精选案例管理</h1>
+          <h1 className="m-0 text-2xl font-semibold tracking-tight text-text">{m.mc_page_title()}</h1>
           <p className="m-0 text-sm text-subtext">
-            选择主对话及需要公开的成果目录。案例保留完整对话与专家流程，仅复制勾选的成果，用户只能浏览。
+            {m.mc_page_desc()}
           </p>
         </header>
 
@@ -398,12 +402,12 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
             }}
           >
             <div className="flex items-center gap-2 border-b border-border-variant pb-3">
-              <h2 className="m-0 text-base font-semibold text-text">导入研究对话为精选案例</h2>
+              <h2 className="m-0 text-base font-semibold text-text">{m.mc_import_title()}</h2>
             </div>
 
             <div className="grid grid-cols-2 gap-4 max-md:grid-cols-1">
               <label className="flex flex-col gap-1.5 text-sm font-medium text-text">
-                选择项目
+                {m.mc_select_project()}
                 <select
                   required
                   value={projectId}
@@ -414,14 +418,14 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
                     setArtifactPaths([]);
                     setCaseTitle("");
                     setCaseSummary("");
-                    setCaseCategory("科研实践");
+                    setCaseCategory(m.case_default_category());
                     setCaseCover(null);
                     setCoverArtifactPath(null);
                     setCoverFile(null);
                   }}
                   className="h-9 rounded-md border border-border bg-background px-2.5 text-sm text-text"
                 >
-                  <option value="">请选择自己的项目</option>
+                  <option value="">{m.mc_select_project_ph()}</option>
                   {projects.data?.map((project) => (
                     <option key={project.id} value={project.id}>
                       {project.name}
@@ -432,7 +436,7 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
 
               {selectedProject && (
                 <label className="flex flex-col gap-1.5 text-sm font-medium text-text">
-                  选择主对话
+                  {m.mc_select_session()}
                   <select
                     required
                     value={sessionId}
@@ -449,14 +453,14 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
                         const fallbackTitle = matchedSession?.title || selectedProject.name || "";
                         setCaseTitle(matchedExisting?.title || fallbackTitle);
                         setCaseSummary(matchedExisting?.summary || defaultCaseSummary(fallbackTitle));
-                        setCaseCategory(matchedExisting?.category || "科研实践");
+                        setCaseCategory(matchedExisting?.category || m.case_default_category());
                         setCaseCover(matchedExisting?.cover ?? null);
                         setCoverArtifactPath(null);
                         setCoverFile(null);
                       } else {
                         setCaseTitle("");
                         setCaseSummary("");
-                        setCaseCategory("科研实践");
+                        setCaseCategory(m.case_default_category());
                         setCaseCover(null);
                         setCoverArtifactPath(null);
                         setCoverFile(null);
@@ -464,12 +468,12 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
                     }}
                     className="h-9 rounded-md border border-border bg-background px-2.5 text-sm text-text"
                   >
-                    <option value="">请选择一个主对话</option>
+                    <option value="">{m.mc_select_session_ph()}</option>
                     {mainSessions?.map((session) => (
                       <option key={session.id} value={session.id}>
-                        {session.title || "未命名对话"}
-                        {session.busy ? "（运行中）" : ""}
-                        {session.archived ? "（已归档）" : ""}
+                        {session.title || m.mc_untitled_session()}
+                        {session.busy ? m.mc_session_busy() : ""}
+                        {session.archived ? m.mc_session_archived() : ""}
                       </option>
                     ))}
                   </select>
@@ -480,14 +484,14 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
             {selectedProject && sessionId && (
               <div className="flex flex-col gap-3 rounded-xl border border-border-variant bg-surface/50 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-sm font-medium text-text">展示信息（可自定义）</span>
+                  <span className="text-sm font-medium text-text">{m.mc_display_info_title()}</span>
                   <span className="text-xs text-subtext">
-                    {existing?.status === "published" ? "该对话已发布，可在下方列表点击「编辑信息」修改展示内容。" : "将直接展示在精选案例卡片上，支持后续随时修改。"}
+                    {existing?.status === "published" ? m.mc_display_info_published() : m.mc_display_info_draft()}
                   </span>
                 </div>
                 <div className="grid grid-cols-2 gap-4 max-md:grid-cols-1">
                   <label className="flex flex-col gap-1.5 text-xs font-medium text-text">
-                    案例标题
+                    {m.mc_field_title()}
                     <input
                       type="text"
                       required
@@ -495,13 +499,13 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
                       value={caseTitle}
                       disabled={busy || existing?.status === "published"}
                       onChange={(event) => setCaseTitle(event.target.value)}
-                      placeholder="输入向用户展示的案例标题"
+                      placeholder={m.mc_field_title_ph()}
                       className="h-9 rounded-md border border-border bg-background px-3 text-sm font-normal text-text focus:border-primary focus:outline-none disabled:opacity-60"
                     />
                   </label>
                   <div className="flex flex-col gap-1.5">
                     <label className="flex flex-col gap-1.5 text-xs font-medium text-text">
-                      研究分类
+                      {m.mc_field_category()}
                       <input
                         type="text"
                         required
@@ -512,7 +516,7 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
                           setCaseCategory(event.target.value);
                           setCreateCoverTag(null);
                         }}
-                        placeholder="如：科研实践、文献综述、实验复现"
+                        placeholder={m.mc_field_category_ph()}
                         className="h-9 rounded-md border border-border bg-background px-3 text-sm font-normal text-text focus:border-primary focus:outline-none disabled:opacity-60"
                       />
                     </label>
@@ -540,7 +544,7 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
                 </div>
                 <label className="flex flex-col gap-1.5 text-xs font-medium text-text">
                   <span className="flex items-center justify-between gap-2">
-                    <span>案例简介</span>
+                    <span>{m.mc_field_summary()}</span>
                     <span className="font-normal tabular-nums text-muted">{caseSummary.length} / 4000</span>
                   </span>
                   <textarea
@@ -550,14 +554,14 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
                     value={caseSummary}
                     disabled={busy || existing?.status === "published"}
                     onChange={(event) => setCaseSummary(event.target.value)}
-                    placeholder="简要介绍研究背景、方法路径与主要成果，帮助其他研究者快速了解案例价值"
+                    placeholder={m.mc_field_summary_ph()}
                     className="rounded-md border border-border bg-background px-3 py-2 text-sm font-normal text-text focus:border-primary focus:outline-none disabled:opacity-60"
                   />
                 </label>
                 <div className="flex flex-col gap-2">
                   {renderCaseCoverPicker({
-                    title: "封面图（可选，默认按分类自动匹配）",
-                    uploadLabel: "上传本地封面",
+                    title: m.mc_cover_optional_title(),
+                    uploadLabel: m.mc_cover_upload_label(),
                     category: caseCategory,
                     cover: caseCover,
                     coverFile,
@@ -586,7 +590,7 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
                   })}
                   {imageArtifacts.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                      <span className="text-xs text-subtext">从所选成果图片选取：</span>
+                      <span className="text-xs text-subtext">{m.mc_cover_from_artifacts()}</span>
                       {imageArtifacts.slice(0, 8).map((entry) => (
                         <button
                           key={entry.path}
@@ -614,14 +618,14 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
 
             {selectedProject && sessions.isPending && (
               <p role="status" className="m-0 text-xs text-subtext">
-                正在读取项目对话…
+                {m.mc_loading_sessions()}
               </p>
             )}
             {sessions.error && <p role="alert" className="m-0 text-xs text-accent-red">{sessions.error.message}</p>}
             {projects.error && <p role="alert" className="m-0 text-xs text-accent-red">{projects.error.message}</p>}
             {sessionId && artifactRoots.isPending && (
               <p role="status" className="m-0 text-xs text-subtext">
-                正在读取所选对话的成果目录…
+                {m.mc_loading_artifacts()}
               </p>
             )}
             {artifactRoots.error && <p role="alert" className="m-0 text-xs text-accent-red">{artifactRoots.error.message}</p>}
@@ -643,9 +647,9 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
               <p role="status" className="m-0 rounded-lg border border-border-variant bg-surface/60 px-3 py-2 text-xs text-subtext">
                 {artifactPaths.length
                   ? artifactSelection.isPending
-                    ? "正在统计所选成果…"
-                    : `将复制 ${artifactSummary.files.toLocaleString()} 个成果文件，合计 ${fmtBytes(artifactSummary.bytes)}（未去重）。`
-                  : "尚未勾选成果；发布后仅包含对话和专家流程。"}
+                    ? m.mc_counting_artifacts()
+                    : m.mc_artifacts_summary({ files: artifactSummary.files.toLocaleString(), size: fmtBytes(artifactSummary.bytes) })
+                  : m.mc_artifacts_none()}
               </p>
             )}
             {artifactSelection.error && (
@@ -656,7 +660,7 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
 
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-variant pt-4">
               <p className="m-0 max-w-2xl text-xs text-subtext">
-                所有登录用户都能浏览发布内容。未勾选的成果、中间数据、项目工作区及原始上传件留在原项目；案例保留材料来源和读取记录。
+                {m.mc_publish_notice()}
               </p>
               <Button
                 type="submit"
@@ -673,23 +677,23 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
                 }
               >
                 {busy
-                  ? "正在加入…"
+                  ? m.mc_adding_btn()
                   : existing?.status === "published"
-                    ? "已在案例集中"
+                    ? m.mc_already_published()
                     : artifactPaths.length
-                      ? "加入案例集"
-                      : "仅发布对话记录"}
+                      ? m.mc_add_btn()
+                      : m.mc_publish_session_only()}
               </Button>
             </div>
             {projects.isSuccess && !projects.data.length && (
               <p role="status" className="m-0 text-xs text-subtext">
-                当前工作空间没有可导入的项目。历史案例副本可在下方管理。
+                {m.mc_no_projects()}
               </p>
             )}
           </form>
         ) : (
           <div className="rounded-xl border border-border bg-background p-4 text-sm text-subtext">
-            请从自己的研究工作空间进入，选择项目加入案例集。
+            {m.mc_enter_workspace()}
           </div>
         )}
 
@@ -702,13 +706,13 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
           >
             <div className="flex items-center gap-2">
               <h2 id="case-confirm-title" className="m-0 text-base font-semibold text-text">
-                {confirmation.kind === "delete" ? "删除案例草稿" : "发布已保存的案例副本"}
+                {confirmation.kind === "delete" ? m.mc_confirm_delete_title() : m.mc_confirm_publish_title()}
               </h2>
             </div>
             <p className="m-0 text-sm text-subtext">
               {confirmation.kind === "delete"
-                ? `将永久删除“${confirmation.item.title}”的草稿及案例文件副本，不影响原项目。此操作无法撤销。`
-                : `请先查看“${confirmation.item.title}”的案例副本，确认完整对话和文件适合公开。发布后所有登录用户均可查看；不会重新读取原项目，缺失文件的副本会被拒绝发布。`}
+                ? m.mc_confirm_delete_desc({ title: confirmation.item.title })
+                : m.mc_confirm_publish_desc({ title: confirmation.item.title })}
             </p>
             <div className="flex flex-wrap gap-2.5">
               <Button
@@ -720,13 +724,13 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
                     if (kind === "delete") await caseRequest(base, `admin/cases/${item.id}`, { method: "DELETE" });
                     else await caseWrite(base, `admin/cases/${item.id}/publish`, { revision: item.revision, reviewed: true });
                     setConfirmation(null);
-                  }, kind === "delete" ? "案例草稿及文件副本已删除，原项目不受影响。" : "已保存的案例副本已加入案例集。");
+                  }, kind === "delete" ? m.mc_deleted_toast() : m.mc_published_toast());
                 }}
               >
-                {confirmation.kind === "delete" ? "确认删除草稿" : "已审核，确认发布"}
+                {confirmation.kind === "delete" ? m.mc_confirm_delete_btn() : m.mc_confirm_publish_btn()}
               </Button>
               <Button disabled={busy} onClick={() => setConfirmation(null)}>
-                取消
+                {m.mc_cancel()}
               </Button>
             </div>
           </section>
@@ -734,15 +738,15 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
 
         <section className="flex flex-col gap-3">
           <div className="flex items-center justify-between gap-3">
-            <h2 className="m-0 text-base font-semibold text-text">案例集</h2>
+            <h2 className="m-0 text-base font-semibold text-text">{m.mc_list_title()}</h2>
             {cases.data && (
               <span className="inline-flex items-center rounded-full bg-surface px-2 py-0.5 text-xs text-subtext">
-                {visibleCases.length} 个案例
+                {m.mc_list_count({ count: visibleCases.length })}
               </span>
             )}
           </div>
 
-          {cases.isPending && <p className="text-sm text-muted">正在读取案例…</p>}
+          {cases.isPending && <p className="text-sm text-muted">{m.mc_loading_cases()}</p>}
           {cases.error && <p role="alert" className="text-sm text-accent-red">{cases.error.message}</p>}
 
           <div className="flex flex-col gap-3">
@@ -766,7 +770,7 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
                               : "border-accent-amber bg-accent-amber-subtle text-accent-amber"
                           }`}
                         >
-                          {isPublished ? "已加入案例集" : "未发布的案例副本"}
+                          {isPublished ? m.mc_status_published() : m.mc_status_draft()}
                         </span>
                         {item.category && (
                           <span className="inline-flex items-center rounded-full bg-primary-subtle px-2 py-px text-xs text-primary">
@@ -774,7 +778,7 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
                           </span>
                         )}
                         <span className="inline-flex items-center rounded-full bg-surface px-2 py-px text-xs text-subtext">
-                          {item.source_session_id ? `单个对话 · ${sourceProject?.name || "原项目"}` : "整个项目"}
+                          {item.source_session_id ? m.mc_scope_session({ name: sourceProject?.name || m.mc_original_project() }) : m.mc_scope_project()}
                         </span>
                       </div>
                       {item.summary && (
@@ -782,7 +786,7 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
                       )}
                       {projects.isSuccess && !sourceProject && (
                         <p className="mb-0 mt-1.5 text-xs text-subtext">
-                          当前工作空间未找到原项目，可能已删除或位于其他工作空间。已保存的案例副本仍可查看和管理。
+                          {m.mc_source_missing()}
                         </p>
                       )}
                     </div>
@@ -794,7 +798,7 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
                         search={item.status === "draft" ? { preview: true } : {}}
                         className="inline-flex h-7 items-center gap-1 rounded-sm border border-border-variant bg-surface/60 px-2.5 text-xs font-medium text-primary no-underline transition-colors hover:bg-primary-subtle"
                       >
-                        查看案例副本
+                        {m.mc_view_copy()}
                       </Link>
 
                       <Button
@@ -812,14 +816,17 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
                                   revision: item.revision,
                                   title: item.title || "",
                                   summary: item.summary || "",
-                                  category: item.category || "科研实践",
+                                  category: item.category || m.case_default_category(),
+                                  enTitle: item.translations?.en?.title || "",
+                                  enSummary: item.translations?.en?.summary || "",
+                                  enCategory: item.translations?.en?.category || "",
                                   cover: item.cover ?? null,
                                   coverFile: null,
                                 },
                           );
                         }}
                       >
-                        {isEditing ? "收起编辑" : "编辑信息"}
+                        {isEditing ? m.mc_collapse_edit() : m.mc_edit_info()}
                       </Button>
 
                       {item.status === "draft" && (
@@ -834,14 +841,14 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
                                 setArtifactPaths([]);
                                 setCaseTitle(item.title || "");
                                 setCaseSummary(item.summary || "");
-                                setCaseCategory(item.category || "科研实践");
+                                setCaseCategory(item.category || m.case_default_category());
                                 setCaseCover(item.cover ?? null);
                                 setCoverArtifactPath(null);
                                 setCoverFile(null);
-                                setProgress("请在上方选择主对话和要公开的成果，再加入案例集。");
+                                setProgress(m.mc_select_and_update_toast());
                               }}
                             >
-                              {item.source_session_id ? "选择成果并更新" : "创建对话案例"}
+                              {item.source_session_id ? m.mc_select_artifacts_update() : m.mc_create_session_case()}
                             </Button>
                           )}
                           <Button
@@ -853,7 +860,7 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
                               setConfirmation({ item, kind: "publish" });
                             }}
                           >
-                            发布已保存副本
+                            {m.mc_publish_copy()}
                           </Button>
                           <Button
                             size="small"
@@ -864,7 +871,7 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
                               setConfirmation({ item, kind: "delete" });
                             }}
                           >
-                            删除草稿
+                            {m.mc_delete_draft()}
                           </Button>
                         </>
                       )}
@@ -877,11 +884,11 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
                             setEditing(null);
                             void action(
                               () => caseWrite(base, `admin/cases/${item.id}/unpublish`, { revision: item.revision }),
-                              "已从案例集移除，原项目仍保留。",
+                              m.mc_unpublished_toast(),
                             );
                           }}
                         >
-                          移出案例集
+                          {m.mc_unpublish_btn()}
                         </Button>
                       )}
                     </div>
@@ -891,20 +898,20 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
                     <div className="flex flex-col gap-3 rounded-lg border border-border-variant bg-surface/50 p-4">
                       <div className="grid grid-cols-2 gap-4 max-md:grid-cols-1">
                         <label className="flex flex-col gap-1.5 text-xs font-medium text-text">
-                          案例标题
+                          {m.mc_field_title()}
                           <input
                             type="text"
                             maxLength={200}
                             value={editing.title}
                             disabled={busy}
                             onChange={(event) => setEditing({ ...editing, title: event.target.value })}
-                            placeholder="输入案例标题"
+                            placeholder={m.mc_field_title_short_ph()}
                             className="h-9 rounded-md border border-border bg-background px-3 text-sm font-normal text-text focus:border-primary focus:outline-none"
                           />
                         </label>
                         <div className="flex flex-col gap-1.5">
                           <label className="flex flex-col gap-1.5 text-xs font-medium text-text">
-                            研究分类
+                            {m.mc_field_category()}
                             <input
                               type="text"
                               maxLength={80}
@@ -914,7 +921,7 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
                                 setEditing({ ...editing, category: event.target.value });
                                 setEditCoverTag(null);
                               }}
-                              placeholder="如：科研实践、文献综述"
+                              placeholder={m.mc_field_category_short_ph()}
                               className="h-9 rounded-md border border-border bg-background px-3 text-sm font-normal text-text focus:border-primary focus:outline-none"
                             />
                           </label>
@@ -942,7 +949,7 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
                       </div>
                       <label className="flex flex-col gap-1.5 text-xs font-medium text-text">
                         <span className="flex items-center justify-between gap-2">
-                          <span>案例简介</span>
+                          <span>{m.mc_field_summary()}</span>
                           <span className="font-normal tabular-nums text-muted">{editing.summary.length} / 4000</span>
                         </span>
                         <textarea
@@ -951,13 +958,54 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
                           value={editing.summary}
                           disabled={busy}
                           onChange={(event) => setEditing({ ...editing, summary: event.target.value })}
-                          placeholder="简要介绍研究背景、方法与成果"
+                          placeholder={m.mc_field_summary_short_ph()}
                           className="rounded-md border border-border bg-background px-3 py-2 text-sm font-normal text-text focus:border-primary focus:outline-none"
                         />
                       </label>
+                      <div className="flex flex-col gap-2.5 rounded-md border border-border-variant bg-background/60 p-3">
+                        <span className="text-xs font-medium text-subtext">{m.mc_field_en_section()}</span>
+                        <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
+                          <label className="flex flex-col gap-1 text-xs text-subtext">
+                            {m.mc_field_en_title()}
+                            <input
+                              type="text"
+                              maxLength={200}
+                              value={editing.enTitle}
+                              disabled={busy}
+                              onChange={(event) => setEditing({ ...editing, enTitle: event.target.value })}
+                              placeholder={m.mc_field_en_title_ph()}
+                              className="h-8 rounded-md border border-border bg-background px-2.5 text-xs text-text focus:border-primary focus:outline-none"
+                            />
+                          </label>
+                          <label className="flex flex-col gap-1 text-xs text-subtext">
+                            {m.mc_field_en_category()}
+                            <input
+                              type="text"
+                              maxLength={80}
+                              value={editing.enCategory}
+                              disabled={busy}
+                              onChange={(event) => setEditing({ ...editing, enCategory: event.target.value })}
+                              placeholder={m.mc_field_en_category_ph()}
+                              className="h-8 rounded-md border border-border bg-background px-2.5 text-xs text-text focus:border-primary focus:outline-none"
+                            />
+                          </label>
+                        </div>
+                        <label className="flex flex-col gap-1 text-xs text-subtext">
+                          {m.mc_field_en_summary()}
+                          <textarea
+                            rows={2}
+                            maxLength={4000}
+                            value={editing.enSummary}
+                            disabled={busy}
+                            onChange={(event) => setEditing({ ...editing, enSummary: event.target.value })}
+                            placeholder={m.mc_field_en_summary_ph()}
+                            className="rounded-md border border-border bg-background px-2.5 py-1.5 text-xs text-text focus:border-primary focus:outline-none"
+                          />
+                        </label>
+                      </div>
                       {renderCaseCoverPicker({
-                        title: "封面图",
-                        uploadLabel: "上传新封面",
+                        title: m.mc_cover_title(),
+                        uploadLabel: m.mc_cover_upload_new(),
                         category: editing.category,
                         cover: editing.cover,
                         coverFile: editing.coverFile,
@@ -980,7 +1028,7 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
                       })}
                       <div className="flex flex-wrap items-center justify-end gap-2">
                         <Button size="small" disabled={busy} onClick={() => setEditing(null)}>
-                          取消
+                          {m.mc_cancel()}
                         </Button>
                         <Button
                           size="small"
@@ -995,18 +1043,26 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
                                 nextCover = uploaded.cover;
                                 nextRevision += 1;
                               }
+                              const enTr = {
+                                ...(editing.enTitle.trim() ? { title: editing.enTitle.trim() } : {}),
+                                ...(editing.enSummary.trim() ? { summary: editing.enSummary.trim() } : {}),
+                                ...(editing.enCategory.trim() ? { category: editing.enCategory.trim() } : {}),
+                              };
                               await caseWrite(base, `admin/cases/${editing.id}/meta`, {
                                 revision: nextRevision,
                                 title: editing.title.trim(),
                                 summary: editing.summary.trim(),
-                                category: editing.category.trim() || "科研实践",
+                                category: editing.category.trim() || m.case_default_category(),
                                 cover: nextCover,
+                                ...(Object.keys(enTr).length > 0 || item.translations?.en
+                                  ? { translations: { ...(item.translations ?? {}), en: enTr } }
+                                  : {}),
                               });
                               setEditing(null);
-                            }, "已更新案例标题与描述信息。")
+                            }, m.mc_saved_toast())
                           }
                         >
-                          保存修改
+                          {m.mc_save_btn()}
                         </Button>
                       </div>
                     </div>
@@ -1018,7 +1074,7 @@ export function ManageCasesPage({ initialProject = "" }: { initialProject?: stri
 
           {cases.data && !cases.data.cases.length && (
             <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-background/60 py-12 text-center">
-              <p className="m-0 text-sm text-subtext">案例集还没有内容，从上方选择项目或对话加入。</p>
+              <p className="m-0 text-sm text-subtext">{m.mc_empty_list()}</p>
             </div>
           )}
         </section>

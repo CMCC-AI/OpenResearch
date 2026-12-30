@@ -1,0 +1,284 @@
+{
+  "version": "1.0.0",
+  "updatedAt": "2026-12-04",
+  "runtime": {
+    "runner": "uv run",
+    "fallbackRunner": "python3",
+    "baseUrl": "",
+    "hostDir": "ui/public/scientific-operators",
+    "notes": "All operators are PEP 723 single-file scripts and need no preinstalled global environment. The executor can curl a script into the local workspace and run it directly with uv run (or python3), always writing manifest.json."
+  },
+  "domains": [
+    {
+      "id": "bio_med",
+      "name": "Bioinformatics & Medicine",
+      "shortName": "Bio & Medicine",
+      "description": "Clinical Table 1 statistics, automated parametric/non-parametric group comparisons, survival analysis, and transcriptomic/proteomic differential expression with visualization"
+    },
+    {
+      "id": "chem_ms",
+      "name": "Chemistry & Mass Spectrometry Analysis",
+      "shortName": "Chem & MS",
+      "description": "Mass-spectrometry raw-format TIC/EIC extraction, baseline correction and peak integration, exact-mass formula deduction, small-molecule descriptors and QSAR modeling"
+    },
+    {
+      "id": "image_ml",
+      "name": "Digital Image Processing (ML/DL)",
+      "shortName": "Image Processing",
+      "description": "Scientific image preprocessing and QC, threshold/watershed segmentation and morphology quantification, classical texture-feature ML classification, and deep-learning vision embedding/transfer-learning scaffolds"
+    }
+  ],
+  "operators": [
+    {
+      "id": "bio_smart_group_test",
+      "name": "Smart Between-Group Statistical Testing",
+      "domain": "bio_med",
+      "scriptPath": "scripts/bio_med/smart_group_test.py",
+      "version": "1.0.0",
+      "compute": "cpu_light",
+      "summary": "Automatically tests Shapiro-Wilk normality and Levene equal variance, routes to t-test / Welch / Mann-Whitney U / ANOVA / Kruskal-Wallis, and outputs p-values, effect sizes, and publication-grade boxplots.",
+      "inputs": ["CSV/TSV table (with group and numeric columns)"],
+      "outputs": ["manifest.json", "stats_summary.csv", "group_compare.png", "group_compare.svg"],
+      "dependencies": ["pandas", "scipy", "pingouin", "seaborn", "matplotlib"],
+      "tags": ["Statistics", "Normality test", "t-test", "ANOVA", "Non-parametric test", "Boxplot"],
+      "parameters": [
+        { "flag": "--input", "required": true, "description": "Input CSV/TSV data path" },
+        { "flag": "--group-col", "required": true, "description": "Group column name" },
+        { "flag": "--value-col", "required": true, "description": "Numeric column to compare" },
+        { "flag": "--out-dir", "required": true, "description": "Output directory for result artifacts" }
+      ],
+      "cliExample": "uv run smart_group_test.py --input data.csv --group-col group --value-col expression --out-dir outputs/group_test"
+    },
+    {
+      "id": "bio_clinical_table1",
+      "name": "Clinical Baseline Table 1 (Three-Line Table)",
+      "domain": "bio_med",
+      "scriptPath": "scripts/bio_med/clinical_table1.py",
+      "version": "1.0.0",
+      "compute": "cpu_light",
+      "summary": "Computes continuous (mean±SD / median IQR) and categorical (counts & percentages) variables by group, runs between-group tests automatically, and outputs publication-ready Markdown three-line tables and CSV.",
+      "inputs": ["Clinical cohort CSV/TSV table"],
+      "outputs": ["manifest.json", "table1.csv", "table1.md"],
+      "dependencies": ["pandas", "numpy", "scipy"],
+      "tags": ["Clinical Medicine", "Three-line table", "Table 1", "Baseline characteristics", "Chi-square test"],
+      "parameters": [
+        { "flag": "--input", "required": true, "description": "Input clinical data CSV path" },
+        { "flag": "--group-col", "required": true, "description": "Group column name (e.g. treatment / cohort)" },
+        { "flag": "--continuous", "required": false, "description": "Comma-separated continuous variable columns (auto-inferred when empty)" },
+        { "flag": "--categorical", "required": false, "description": "Comma-separated categorical variable columns (auto-inferred when empty)" },
+        { "flag": "--out-dir", "required": true, "description": "Output directory for result artifacts" }
+      ],
+      "cliExample": "uv run clinical_table1.py --input cohort.csv --group-col arm --out-dir outputs/table1"
+    },
+    {
+      "id": "bio_survival_analysis",
+      "name": "Survival Analysis Suite (KM / Cox)",
+      "domain": "bio_med",
+      "scriptPath": "scripts/bio_med/survival_analysis.py",
+      "version": "1.0.0",
+      "compute": "cpu_light",
+      "summary": "Runs Kaplan-Meier survival curve estimation, multi-group Log-rank tests, and optional covariate Cox proportional hazards regression, outputting hazard ratios (HR, 95% CI) and publication-grade survival curves.",
+      "inputs": ["CSV with survival time, event status (0/1), and group columns"],
+      "outputs": ["manifest.json", "km_summary.csv", "cox_summary.csv", "km_curve.png", "km_curve.svg"],
+      "dependencies": ["pandas", "lifelines", "matplotlib"],
+      "tags": ["Survival Analysis", "Kaplan-Meier", "Log-rank", "Cox regression", "Clinical prognosis"],
+      "parameters": [
+        { "flag": "--input", "required": true, "description": "Input survival data CSV path" },
+        { "flag": "--time-col", "required": true, "description": "Follow-up time column name" },
+        { "flag": "--event-col", "required": true, "description": "Endpoint event column name (1=event, 0=censored)" },
+        { "flag": "--group-col", "required": true, "description": "Group column name" },
+        { "flag": "--covariates", "required": false, "description": "Comma-separated Cox regression covariate columns" },
+        { "flag": "--out-dir", "required": true, "description": "Output directory for result artifacts" }
+      ],
+      "cliExample": "uv run survival_analysis.py --input survival.csv --time-col os_months --event-col os_event --group-col risk_group --out-dir outputs/survival"
+    },
+    {
+      "id": "bio_diff_expression",
+      "name": "Omics Differential Expression Analysis & Volcano Plot",
+      "domain": "bio_med",
+      "scriptPath": "scripts/bio_med/diff_expression_volcano.py",
+      "version": "1.0.0",
+      "compute": "cpu_light",
+      "summary": "Computes between-group log2FC, Welch t-test/Mann-Whitney tests, and BH-FDR correction on transcriptomic/proteomic expression matrices, generating publication-grade volcano plots and Top differentially expressed gene heatmaps.",
+      "inputs": [
+        "Expression matrix CSV (rows: genes/proteins, columns: samples)",
+        "Sample grouping metadata CSV"
+      ],
+      "outputs": ["manifest.json", "deg_results.csv", "volcano.png", "volcano.svg", "top_heatmap.png"],
+      "dependencies": ["pandas", "numpy", "scipy", "statsmodels", "seaborn", "matplotlib"],
+      "tags": ["Transcriptomics", "Proteomics", "Differential expression", "FDR", "Volcano plot", "Heatmap"],
+      "parameters": [
+        { "flag": "--matrix", "required": true, "description": "Expression matrix CSV (first column: gene/protein ID)" },
+        { "flag": "--meta", "required": true, "description": "Sample grouping CSV (with sample and group columns)" },
+        { "flag": "--case-group", "required": true, "description": "Case group name" },
+        { "flag": "--control-group", "required": true, "description": "Control group name" },
+        { "flag": "--fc-thresh", "required": false, "description": "Significance |log2FC| threshold (default 1.0)" },
+        { "flag": "--fdr-thresh", "required": false, "description": "Significance FDR threshold (default 0.05)" },
+        { "flag": "--out-dir", "required": true, "description": "Output directory for result artifacts" }
+      ],
+      "cliExample": "uv run diff_expression_volcano.py --matrix expr.csv --meta meta.csv --case-group tumor --control-group normal --out-dir outputs/deg"
+    },
+    {
+      "id": "chem_ms_tic_eic",
+      "name": "Mass Spec TIC / EIC Chromatogram Extraction",
+      "domain": "chem_ms",
+      "scriptPath": "scripts/chem_ms/ms_tic_eic_extract.py",
+      "version": "1.0.0",
+      "compute": "cpu_light",
+      "summary": "Parses open mass-spec formats (.mzML / .mzXML) or long-table CSV to extract total ion chromatograms (TIC) and extracted ion chromatograms (EIC) for a specified m/z window, exporting chromatogram tables and publication-grade plots.",
+      "inputs": [".mzML / .mzXML mass-spec files or CSV with rt,mz,intensity"],
+      "outputs": ["manifest.json", "tic.csv", "eic.csv", "chromatogram.png", "chromatogram.svg"],
+      "dependencies": ["pyteomics", "lxml", "pandas", "numpy", "matplotlib"],
+      "tags": ["Mass Spectrometry", "mzML", "TIC", "EIC", "Chromatogram extraction"],
+      "parameters": [
+        { "flag": "--input", "required": true, "description": "Input .mzML / .mzXML / .csv file path" },
+        { "flag": "--target-mz", "required": false, "description": "Optional: target m/z for EIC extraction" },
+        { "flag": "--ppm", "required": false, "description": "EIC mass error window (ppm, default 20)" },
+        { "flag": "--out-dir", "required": true, "description": "Output directory for result artifacts" }
+      ],
+      "cliExample": "uv run ms_tic_eic_extract.py --input sample.mzML --target-mz 301.141 --ppm 20 --out-dir outputs/ms_eic"
+    },
+    {
+      "id": "chem_ms_peak_integrate",
+      "name": "Chromatography/MS Baseline Correction & Peak Integration",
+      "domain": "chem_ms",
+      "scriptPath": "scripts/chem_ms/ms_peak_detect_integrate.py",
+      "version": "1.0.0",
+      "compute": "cpu_light",
+      "summary": "Applies Savitzky-Golay smoothing, asymmetric least squares (ALS) baseline correction, automatic peak detection, trapezoidal peak-area integration, and signal-to-noise estimation to chromatograms or 1D spectra.",
+      "inputs": ["Two-column CSV (e.g. rt/mz and intensity)"],
+      "outputs": ["manifest.json", "peaks.csv", "corrected_signal.csv", "peaks_plot.png", "peaks_plot.svg"],
+      "dependencies": ["pandas", "numpy", "scipy", "pybaselines", "matplotlib"],
+      "tags": ["Baseline correction", "Peak detection", "Peak area integration", "Savitzky-Golay", "Spectra/Chromatography"],
+      "parameters": [
+        { "flag": "--input", "required": true, "description": "Input chromatography/spectrum CSV file" },
+        { "flag": "--x-col", "required": false, "description": "X-axis column name (default rt)" },
+        { "flag": "--y-col", "required": false, "description": "Signal intensity column name (default intensity)" },
+        { "flag": "--prominence", "required": false, "description": "Peak prominence threshold (0-1, default 0.05)" },
+        { "flag": "--out-dir", "required": true, "description": "Output directory for result artifacts" }
+      ],
+      "cliExample": "uv run ms_peak_detect_integrate.py --input tic.csv --x-col rt --y-col intensity --out-dir outputs/peaks"
+    },
+    {
+      "id": "chem_ms_formula_isotope",
+      "name": "Exact Mass Formula Deduction & Isotope Simulation",
+      "domain": "chem_ms",
+      "scriptPath": "scripts/chem_ms/ms_formula_isotope.py",
+      "version": "1.0.0",
+      "compute": "cpu_light",
+      "summary": "Deduces candidate molecular formulas from measured exact m/z, ionization adducts ([M+H]+, [M+Na]+, [M-H]-, etc.), and ppm tolerance, and simulates theoretical isotope peak distributions for top candidates.",
+      "inputs": ["Target exact m/z and adduct ion type"],
+      "outputs": ["manifest.json", "candidate_formulas.csv", "isotope_pattern.png", "isotope_pattern.svg"],
+      "dependencies": ["molmass", "pandas", "matplotlib"],
+      "tags": ["Exact mass", "Formula deduction", "Isotope distribution", "High-resolution MS", "HRMS"],
+      "parameters": [
+        { "flag": "--mz", "required": true, "description": "Measured exact m/z" },
+        { "flag": "--adduct", "required": false, "description": "Adduct ion type ([M+H]+ / [M+Na]+ / [M-H]- / [M], default [M+H]+)" },
+        { "flag": "--ppm", "required": false, "description": "Mass error window (ppm, default 10)" },
+        { "flag": "--out-dir", "required": true, "description": "Output directory for result artifacts" }
+      ],
+      "cliExample": "uv run ms_formula_isotope.py --mz 195.0877 --adduct \"[M+H]+\" --ppm 10 --out-dir outputs/formula"
+    },
+    {
+      "id": "chem_mol_descriptors_qsar",
+      "name": "Small-Molecule Descriptors & QSAR Baseline Modeling",
+      "domain": "chem_ms",
+      "scriptPath": "scripts/chem_ms/chem_mol_descriptors_qsar.py",
+      "version": "1.0.0",
+      "compute": "cpu_light",
+      "summary": "Parses SMILES in batch to compute molecular weight, LogP, TPSA, hydrogen-bond donors/acceptors (Lipinski Rule of Five), and Morgan fingerprints; when an activity target column is provided, runs a 5-fold cross-validated Random Forest QSAR baseline model.",
+      "inputs": ["CSV with a smiles column (and optional activity target column)"],
+      "outputs": ["manifest.json", "descriptors.csv", "qsar_metrics.json", "qsar_parity.png"],
+      "dependencies": ["rdkit", "pandas", "numpy", "scikit-learn", "matplotlib"],
+      "tags": ["RDKit", "SMILES", "Molecular descriptors", "Lipinski", "QSAR", "Fingerprints"],
+      "parameters": [
+        { "flag": "--input", "required": true, "description": "Input molecule CSV path" },
+        { "flag": "--smiles-col", "required": false, "description": "SMILES column name (default smiles)" },
+        { "flag": "--target-col", "required": false, "description": "Optional: activity/property target column name (runs QSAR regression when provided)" },
+        { "flag": "--out-dir", "required": true, "description": "Output directory for result artifacts" }
+      ],
+      "cliExample": "uv run chem_mol_descriptors_qsar.py --input molecules.csv --smiles-col smiles --target-col pIC50 --out-dir outputs/qsar"
+    },
+    {
+      "id": "img_preprocess_qc",
+      "name": "Batch Scientific Image Preprocessing & Quality Assessment",
+      "domain": "image_ml",
+      "scriptPath": "scripts/image_ml/img_preprocess_qc.py",
+      "version": "1.0.0",
+      "compute": "cpu_light",
+      "summary": "Applies CLAHE contrast enhancement, bilateral/Gaussian denoising, and brightness normalization to single images or folders, and batch-computes sharpness (Laplacian variance), contrast, and dynamic range QC metrics.",
+      "inputs": ["Single image file or image folder (PNG/JPG/TIF)"],
+      "outputs": ["manifest.json", "qc_metrics.csv", "processed/*.png", "comparison.png"],
+      "dependencies": ["opencv-python-headless", "scikit-image", "pandas", "numpy", "matplotlib"],
+      "tags": ["Image preprocessing", "CLAHE", "Denoising", "Image QC", "OpenCV"],
+      "parameters": [
+        { "flag": "--input", "required": true, "description": "Input image file or directory path" },
+        { "flag": "--denoise", "required": false, "description": "Denoising method: none / gaussian / bilateral (default bilateral)" },
+        { "flag": "--clahe", "required": false, "description": "Whether to enable CLAHE enhancement (true/false, default true)" },
+        { "flag": "--out-dir", "required": true, "description": "Output directory for result artifacts" }
+      ],
+      "cliExample": "uv run img_preprocess_qc.py --input raw_images/ --denoise bilateral --clahe true --out-dir outputs/img_qc"
+    },
+    {
+      "id": "img_seg_morphology",
+      "name": "Threshold/Watershed Segmentation & Morphology Quantification",
+      "domain": "image_ml",
+      "scriptPath": "scripts/image_ml/img_seg_morphology.py",
+      "version": "1.0.0",
+      "compute": "cpu_light",
+      "summary": "Segments cells, particles, or microscopy objects using Otsu/adaptive thresholding with distance-transform watershed, automatically measuring counts, area, perimeter, equivalent diameter, circularity, and mean intensity, and exporting mask overlays.",
+      "inputs": ["Single microscopy/material image (PNG/JPG/TIF)"],
+      "outputs": ["manifest.json", "objects_morphology.csv", "segmentation_overlay.png", "area_hist.png"],
+      "dependencies": ["scikit-image", "opencv-python-headless", "scipy", "pandas", "numpy", "matplotlib"],
+      "tags": ["Image segmentation", "Watershed", "Cell counting", "Particle statistics", "Morphology quantification"],
+      "parameters": [
+        { "flag": "--input", "required": true, "description": "Input image path" },
+        { "flag": "--min-area", "required": false, "description": "Minimum valid object pixel area (default 30)" },
+        { "flag": "--invert", "required": false, "description": "Set true when objects are darker than background (default false)" },
+        { "flag": "--out-dir", "required": true, "description": "Output directory for result artifacts" }
+      ],
+      "cliExample": "uv run img_seg_morphology.py --input cells.tif --min-area 50 --out-dir outputs/seg"
+    },
+    {
+      "id": "img_trad_ml_classify",
+      "name": "Image Texture Feature Extraction & ML Classification",
+      "domain": "image_ml",
+      "scriptPath": "scripts/image_ml/img_trad_ml_classify.py",
+      "version": "1.0.0",
+      "compute": "cpu_light",
+      "summary": "Extracts GLCM texture, LBP, and grayscale statistics from class-organized image datasets, runs stratified cross-validated Random Forest / SVM classification, and outputs classification reports and confusion matrix plots.",
+      "inputs": ["Image root directory organized by class subfolders (root/<class>/*.png)"],
+      "outputs": ["manifest.json", "features.csv", "classification_report.csv", "confusion_matrix.png"],
+      "dependencies": ["scikit-image", "scikit-learn", "opencv-python-headless", "pandas", "numpy", "matplotlib", "seaborn"],
+      "tags": ["Image classification", "GLCM", "LBP", "Random Forest", "SVM", "Confusion matrix"],
+      "parameters": [
+        { "flag": "--data-dir", "required": true, "description": "Image root directory organized by class subfolders" },
+        { "flag": "--model", "required": false, "description": "Classifier: rf / svm (default rf)" },
+        { "flag": "--cv", "required": false, "description": "Number of cross-validation folds (default 5)" },
+        { "flag": "--out-dir", "required": true, "description": "Output directory for result artifacts" }
+      ],
+      "cliExample": "uv run img_trad_ml_classify.py --data-dir dataset/ --model rf --cv 5 --out-dir outputs/img_ml"
+    },
+    {
+      "id": "img_dl_vision_embed",
+      "name": "Deep-Learning Vision Feature Extraction & Clustering/Fine-tuning Scaffold",
+      "domain": "image_ml",
+      "scriptPath": "scripts/image_ml/dl_vision_embed_finetune.py",
+      "version": "1.0.0",
+      "compute": "gpu_recommended",
+      "summary": "Uses timm pretrained vision backbones (default resnet18 / mobilenetv3) to batch-extract deep image embeddings and visualize PCA/UMAP clusters; supports automatic GPU detection or lightweight fine-tuning mode.",
+      "inputs": ["Image directory (unlabeled or organized by class subfolders)"],
+      "outputs": ["manifest.json", "embeddings.csv", "embedding_scatter.png"],
+      "dependencies": ["torch", "timm", "pillow", "scikit-learn", "pandas", "numpy", "matplotlib"],
+      "tags": ["Deep learning", "timm", "Vision features", "Clustering", "Transfer learning", "PyTorch"],
+      "parameters": [
+        { "flag": "--data-dir", "required": true, "description": "Input image directory path" },
+        { "flag": "--backbone", "required": false, "description": "timm model name (default resnet18)" },
+        { "flag": "--mode", "required": false, "description": "Run mode: embed (feature extraction & clustering) / finetune (lightweight classification fine-tuning), default embed" },
+        { "flag": "--epochs", "required": false, "description": "Number of fine-tuning epochs (finetune mode only, default 5)" },
+        { "flag": "--out-dir", "required": true, "description": "Output directory for result artifacts" }
+      ],
+      "cliExample": "uv run dl_vision_embed_finetune.py --data-dir images/ --backbone resnet18 --mode embed --out-dir outputs/dl_embed"
+    }
+  ]
+}

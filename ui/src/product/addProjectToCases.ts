@@ -1,4 +1,5 @@
 import type { Project } from "../api";
+import { m } from "../paraglide/messages.js";
 import { captureNativeProject } from "./captureNativeProject";
 import { caseRequest, caseWrite, uploadCaseCover, type FeaturedCaseDetail } from "./featuredCasesApi";
 
@@ -14,10 +15,10 @@ export interface CaseMetadataInput {
 /** One user action: preserve the original project page, then make it visible in cases. */
 export async function addProjectToCases(base: string, project: Pick<Project, "id" | "name">, progress: (message: string) => void, existingId?: string, sourceSessionId?: string, artifactPaths?: string[], meta?: CaseMetadataInput) {
   let current = existingId ? await caseRequest<FeaturedCaseDetail>(base, `admin/cases/${existingId}`) : null;
-  if (current && (current.snapshot.workspace?.sourceSessionId || undefined) !== sourceSessionId) throw new Error("案例来源对话不匹配，请重新选择。");
+  if (current && (current.snapshot.workspace?.sourceSessionId || undefined) !== sourceSessionId) throw new Error(m.case_add_session_mismatch());
   if (current?.status === "published") return current.id;
   // Send the project manifest separately from file bytes so a large archive stays resumable.
-  const native = await captureNativeProject(project.id, () => progress("正在准备项目内容，请稍候…"), sourceSessionId, artifactPaths);
+  const native = await captureNativeProject(project.id, () => progress(m.case_add_preparing()), sourceSessionId, artifactPaths);
   const customTitle = meta?.title?.trim();
   const customSummary = meta?.summary?.trim();
   const customCategory = meta?.category?.trim();
@@ -44,7 +45,7 @@ export async function addProjectToCases(base: string, project: Pick<Project, "id
       sourceProjectId: project.id,
       title: customTitle || defaultTitle,
       summary: customSummary || summary,
-      category: customCategory || "科研实践",
+      category: customCategory || m.case_default_category(),
       ...(resolvedCover !== undefined ? { cover: resolvedCover } : {}),
       snapshot: { sessions: [], projectName: project.name, workspace: native.workspace },
       expectedFileCount: native.assets.length,
@@ -55,19 +56,19 @@ export async function addProjectToCases(base: string, project: Pick<Project, "id
   const uploaded = new Set(current.files.map((file) => file.name));
   for (const [index, asset] of native.assets.entries()) {
     if (uploaded.has(asset.name)) continue;
-    progress(`正在复制项目文件 ${index + 1}/${native.assets.length}…`);
+    progress(m.case_add_copying_file({ current: index + 1, total: native.assets.length }));
     const bytes = Uint8Array.from(atob(asset.content), (char) => char.charCodeAt(0));
     await caseRequest(base, `admin/cases/${current.id}/files?name=${encodeURIComponent(asset.name)}`, {
       method: "POST", headers: { "content-type": "application/octet-stream" }, body: new Blob([bytes]),
     });
   }
   if (meta?.coverFile) {
-    progress("正在上传自定义封面图…");
+    progress(m.case_add_uploading_cover());
     await uploadCaseCover(base, current.id, meta.coverFile);
   }
   current = await caseRequest<FeaturedCaseDetail>(base, `admin/cases/${current.id}`);
-  if (!current || current.files.filter((file) => !file.name.startsWith("cover-")).length !== current.expected_file_count) throw new Error("项目内容尚未准备完成，请重试。");
-  progress("正在加入案例集…");
+  if (!current || current.files.filter((file) => !file.name.startsWith("cover-")).length !== current.expected_file_count) throw new Error(m.case_add_incomplete());
+  progress(m.case_add_publishing());
   await caseWrite(base, `admin/cases/${current.id}/publish`, { revision: current.revision, reviewed: true });
   return current.id;
 }

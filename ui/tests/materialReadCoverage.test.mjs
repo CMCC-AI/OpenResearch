@@ -3,13 +3,14 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import ts from 'typescript';
+import { zhMessages } from './paraglideMock.mjs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import * as transport from '../src/readOnlyApi.ts';
 import * as preview from '../src/previewText.ts';
 const require = createRequire(import.meta.url);
 const code = ts.transpileModule(readFileSync(new URL('../src/materialReadCoverage.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const api = {};
-new Function('require', 'exports', code)(id => id === './readOnlyApi' ? transport : id === './previewText' ? preview : require(id), api);
+new Function('require', 'exports', code)(id => id === './paraglide/messages.js' ? { m: zhMessages } : id === './readOnlyApi' ? transport : id === './previewText' ? preview : require(id), api);
 const material = { id: 'package', projectId: 'project', ready: true, files: [{ id: 'SRC-0001', path: 'notes.txt', sha256: 'a'.repeat(64), format: 'text' }] };
 function payload() {
   return { schemaVersion: 1, projectId: 'project', packageId: 'package', source: null, session: null, study: null, measuredAt: 1,
@@ -89,7 +90,7 @@ function setup() {
     useMemo: read => read(), useSyncExternalStore: (_, read) => read(),
     useEffect(run, deps) { const i = effectCursor++; if (!effects[i] || deps.some((v,n) => !Object.is(v,effects[i].deps[n]))) pending.push(() => { effects[i]?.cleanup?.(); effects[i] = { deps, cleanup: run() }; }); },
   };
-  const exported = {}, mocks = { react: hooks, '../queries/client': { getWorkspaceGeneration: () => generation, subscribeWorkspace() {} },
+  const exported = {}, mocks = { '../paraglide/messages.js': { m: zhMessages }, '../locale': { useLocale: () => 'zh-CN' }, react: hooks, '../queries/client': { getWorkspaceGeneration: () => generation, subscribeWorkspace() {} },
     './ReadOnlyWorkspace': { useReadOnlyWorkspace: () => context }, './ui': { Button: 'button', Spinner: 'span' },
     '../materialReadCoverage': { ...api, loadMaterialCoverage: (material, filter, signal) => new Promise((resolve,reject) => calls.push({ material, filter, signal, resolve, reject })) } };
   new Function('require','exports',componentCode)(id => mocks[id] ?? require(id), exported);

@@ -22,7 +22,9 @@ import {
   ARXIV_CATEGORY_CATALOG,
   QUICK_EXCLUDE_OPTIONS,
   TRACKING_PRESET_TEMPLATES,
+  getLocalizedTrackingMeta,
 } from "./paper-tracking-presets.mjs";
+import { localize, requestLocale } from "./i18n.mjs";
 import { check, HttpError } from "./security.mjs";
 import { body } from "./tunnel.mjs";
 
@@ -56,7 +58,14 @@ async function readJsonBody(req) {
       ? parsed
       : {};
   } catch {
-    throw new HttpError(400, "请求体不是合法 JSON");
+    throw new HttpError(
+      400,
+      localize(
+        requestLocale(req),
+        "Request body is not valid JSON",
+        "请求体不是合法 JSON",
+      ),
+    );
   }
 }
 
@@ -155,11 +164,13 @@ function serializeDeliveryRow(row) {
   };
 }
 
-function buildWeeklyReview(items) {
+function buildWeeklyReview(items, locale = "zh-CN") {
   const clusterMap = new Map();
   for (const item of items) {
     const clusterKey =
-      item.tags?.[0] || item.paper?.categories?.[0] || "核心追踪";
+      item.tags?.[0] ||
+      item.paper?.categories?.[0] ||
+      localize(locale, "Core Tracking", "核心追踪");
     if (!clusterMap.has(clusterKey)) clusterMap.set(clusterKey, []);
     clusterMap.get(clusterKey).push(item);
   }
@@ -226,6 +237,7 @@ export function paperTrackingRoutes({
     batchDate,
     forceSync = false,
     mode = "full",
+    locale = "zh-CN",
   }) {
     const existing = activeJobs.get(sub.id);
     if (existing && existing.status === "running") {
@@ -235,8 +247,16 @@ export function paperTrackingRoutes({
     const initialStage = mode === "synthesize" ? "writing" : "syncing";
     const initialMsg =
       mode === "synthesize"
-        ? "正在深度思考并撰写专题文章…"
-        : "正在同步最新多源文献池…";
+        ? localize(
+            locale,
+            "Thinking deeply and drafting topic synthesis…",
+            "正在深度思考并撰写专题文章…",
+          )
+        : localize(
+            locale,
+            "Syncing latest multi-source paper pool…",
+            "正在同步最新多源文献池…",
+          );
     const job = {
       subscriptionId: sub.id,
       userId,
@@ -282,7 +302,7 @@ export function paperTrackingRoutes({
           updateJob({
             status: "completed",
             stage: "completed",
-            stageMessage: "已完成",
+            stageMessage: localize(locale, "Completed", "已完成"),
             scannedCount: Number(out?.scannedCount ?? 0),
             selectedCount: Number(out?.selectedCount ?? 0),
             articleVersion: out?.articleVersion ?? null,
@@ -300,7 +320,11 @@ export function paperTrackingRoutes({
           );
           updateJob({
             stage: "writing",
-            stageMessage: "正在撰写专题文章…",
+            stageMessage: localize(
+              locale,
+              "Drafting topic synthesis…",
+              "正在撰写专题文章…",
+            ),
           });
           const papers = (
             await pool.query(
@@ -321,13 +345,22 @@ export function paperTrackingRoutes({
             subscription: sub,
             batchDate,
             newPapers: papers,
+            locale,
             onProgress: ({ contentLen }) => {
               updateJob({
                 stage: "writing",
                 stageMessage:
                   contentLen > 0
-                    ? `正在撰写专题文章（已生成约 ${contentLen} 字）…`
-                    : "正在构思文章脉络…",
+                    ? localize(
+                        locale,
+                        `Drafting topic synthesis (~${contentLen} chars)…`,
+                        `正在撰写专题文章（已生成约 ${contentLen} 字）…`,
+                      )
+                    : localize(
+                        locale,
+                        "Outlining article structure…",
+                        "正在构思文章脉络…",
+                      ),
                 selectedCount: papers.length,
               });
             },
@@ -345,7 +378,11 @@ export function paperTrackingRoutes({
           updateJob({
             status: "completed",
             stage: "completed",
-            stageMessage: "专题文章已生成",
+            stageMessage: localize(
+              locale,
+              "Topic synthesis ready",
+              "专题文章已生成",
+            ),
             selectedCount: papers.length,
             articleVersion: result?.version ?? null,
             finishedAt: new Date().toISOString(),
@@ -365,7 +402,11 @@ export function paperTrackingRoutes({
         if (poolCount < 15 || forceSync) {
           updateJob({
             stage: "syncing",
-            stageMessage: "正在从 arXiv / HuggingFace / OpenAlex 同步最新文献…",
+            stageMessage: localize(
+              locale,
+              "Syncing latest papers from arXiv / HuggingFace / OpenAlex…",
+              "正在从 arXiv / HuggingFace / OpenAlex 同步最新文献…",
+            ),
           });
           const topicKeywords = expandEnglishKeywords(
             [
@@ -391,13 +432,18 @@ export function paperTrackingRoutes({
 
         updateJob({
           stage: "screening",
-          stageMessage: "正在按追踪规则精准筛选候选论文…",
+          stageMessage: localize(
+            locale,
+            "Screening candidate papers against tracking rules…",
+            "正在按追踪规则精准筛选候选论文…",
+          ),
         });
         const runResult = await runTrackingFunnelForSubscription({
           pool,
           aiClient,
           subscriptionId: sub.id,
           batchDate,
+          locale,
           onProgress: (p) => {
             updateJob({
               stage: p.stage,
@@ -415,7 +461,11 @@ export function paperTrackingRoutes({
         updateJob({
           status: "completed",
           stage: "completed",
-          stageMessage: "后台采编与文章更新完成",
+          stageMessage: localize(
+            locale,
+            "Background curation and article update complete",
+            "后台采编与文章更新完成",
+          ),
           scannedCount: runResult.scannedCount,
           selectedCount: runResult.selectedCount,
           articleVersion: runResult.articleVersion ?? null,
@@ -428,7 +478,11 @@ export function paperTrackingRoutes({
         updateJob({
           status: "failed",
           stage: "failed",
-          stageMessage: "后台生成失败，可点击重试",
+          stageMessage: localize(
+            locale,
+            "Background generation failed. Click to retry.",
+            "后台生成失败，可点击重试",
+          ),
           error: msg.slice(0, 300),
           finishedAt: new Date().toISOString(),
         });
@@ -449,7 +503,11 @@ export function paperTrackingRoutes({
     return { ...job };
   }
 
-  function resolveActiveJobForArticle(subscriptionId, bundle) {
+  function resolveActiveJobForArticle(
+    subscriptionId,
+    bundle,
+    locale = "zh-CN",
+  ) {
     const inMem = activeJobs.get(subscriptionId) || null;
     if (inMem) {
       if (inMem.status === "running") return { ...inMem };
@@ -469,7 +527,12 @@ export function paperTrackingRoutes({
           status: "running",
           stage: run.funnelMeta?.stage || "screening",
           stageMessage:
-            run.funnelMeta?.stageMessage || "后台正在采编并撰写专题文章…",
+            run.funnelMeta?.stageMessage ||
+            localize(
+              locale,
+              "Background curation and drafting in progress…",
+              "后台正在采编并撰写专题文章…",
+            ),
           startedAt: run.funnelMeta?.startedAt || run.createdAt,
           updatedAt: run.createdAt,
           finishedAt: null,
@@ -486,14 +549,24 @@ export function paperTrackingRoutes({
         batchDate: run.batchDate,
         status: "failed",
         stage: "failed",
-        stageMessage: "后台生成失败，可点击重试",
+        stageMessage: localize(
+          locale,
+          "Background generation failed. Click to retry.",
+          "后台生成失败，可点击重试",
+        ),
         startedAt: run.funnelMeta?.startedAt || run.createdAt,
         updatedAt: run.createdAt,
         finishedAt: run.createdAt,
         scannedCount: run.scannedCount || 0,
         selectedCount: run.selectedCount || 0,
         articleVersion: null,
-        error: run.errorMessage || "生成失败，请稍后重试",
+        error:
+          run.errorMessage ||
+          localize(
+            locale,
+            "Generation failed. Please try again later.",
+            "生成失败，请稍后重试",
+          ),
       };
     }
     return null;
@@ -527,6 +600,7 @@ export function paperTrackingRoutes({
 
   async function handle(req, res, subpath, userId, searchParams) {
     await limit(`paper-tracking:${userId}`, 180, 60);
+    const locale = requestLocale(req);
     const parts = subpath.split("/").filter(Boolean);
 
     // GET /meta
@@ -536,10 +610,11 @@ export function paperTrackingRoutes({
         `SELECT batch_date::text AS batch_date, total_fetched, embedded_count, sync_status, last_synced_at
          FROM arxiv_sync_batches ORDER BY batch_date DESC LIMIT 1`,
       );
+      const localizedMeta = getLocalizedTrackingMeta(locale);
       json(res, {
-        categories: ARXIV_CATEGORY_CATALOG,
-        quickExcludes: QUICK_EXCLUDE_OPTIONS,
-        templates: TRACKING_PRESET_TEMPLATES,
+        categories: localizedMeta.categories,
+        quickExcludes: localizedMeta.quickExcludes,
+        templates: localizedMeta.templates,
         limits: {
           maxTrackers: MAX_ACTIVE_TRACKERS_PER_USER,
           maxSeeds: MAX_SEEDS_PER_TRACKER,
@@ -587,7 +662,11 @@ export function paperTrackingRoutes({
       check(
         countRes.rows[0].count < MAX_ACTIVE_TRACKERS_PER_USER,
         409,
-        `最多同时维护 ${MAX_ACTIVE_TRACKERS_PER_USER} 个追踪主题，请先归档或删除旧主题`,
+        localize(
+          locale,
+          `You can track up to ${MAX_ACTIVE_TRACKERS_PER_USER} topics at once. Archive or delete an older topic first.`,
+          `最多同时维护 ${MAX_ACTIVE_TRACKERS_PER_USER} 个追踪主题，请先归档或删除旧主题`,
+        ),
       );
       const data = await readJsonBody(req);
       const name = String(data.name || "").trim();
@@ -595,18 +674,34 @@ export function paperTrackingRoutes({
       check(
         name.length >= 1 && name.length <= 100,
         400,
-        "请输入 1~100 字的主题名称",
+        localize(
+          locale,
+          "Enter a topic name between 1 and 100 characters.",
+          "请输入 1~100 字的主题名称",
+        ),
       );
       check(
         intentDescription.length >= 10 && intentDescription.length <= 1000,
         400,
-        "请输入至少 10 字的追踪描述",
+        localize(
+          locale,
+          "Tracking description must be between 10 and 1000 characters.",
+          "请输入至少 10 字的追踪描述",
+        ),
       );
       const categories = cleanStringList(data.arxivCategories, {
         max: 12,
         maxLen: 32,
       });
-      check(categories.length > 0, 400, "请至少选择一个 arXiv 学科分类");
+      check(
+        categories.length > 0,
+        400,
+        localize(
+          locale,
+          "Select at least one arXiv category.",
+          "请至少选择一个 arXiv 学科分类",
+        ),
+      );
       const status = VALID_STATUSES.has(data.trackStatus)
         ? data.trackStatus
         : "active";
@@ -672,9 +767,9 @@ export function paperTrackingRoutes({
         `INSERT INTO track_subscriptions (
            id, user_id, name, track_status, intent_description, structured_profile,
            negative_filters, tracked_entities, seed_paper_ids, arxiv_categories,
-           daily_quota, quality_threshold, strict_mode
+           daily_quota, quality_threshold, strict_mode, language
          ) VALUES (
-           $1,$2,$3,$4,$5,$6::jsonb,$7::text[],$8::jsonb,$9::text[],$10::text[],$11,$12,$13
+           $1,$2,$3,$4,$5,$6::jsonb,$7::text[],$8::jsonb,$9::text[],$10::text[],$11,$12,$13,$14
          ) RETURNING *`,
         [
           subId,
@@ -690,6 +785,7 @@ export function paperTrackingRoutes({
           quota,
           threshold,
           strictMode,
+          locale,
         ],
       );
       if (seedIds.length > 0) {
@@ -710,6 +806,7 @@ export function paperTrackingRoutes({
           batchDate: new Date().toISOString().slice(0, 10),
           forceSync: true,
           mode: "full",
+          locale,
         });
       }
       const seedMap = await loadSeedPaperMap(inserted.rows);
@@ -724,14 +821,22 @@ export function paperTrackingRoutes({
     // PATCH/DELETE /subscriptions/:id
     if (parts.length === 2 && parts[0] === "subscriptions") {
       const subId = parts[1];
-      check(uuid(subId), 400, "追踪主题 ID 无效");
+      check(
+        uuid(subId),
+        400,
+        localize(locale, "Invalid tracking topic ID.", "追踪主题 ID 无效"),
+      );
       const existing = (
         await pool.query(
           `SELECT * FROM track_subscriptions WHERE id = $1 AND user_id = $2`,
           [subId, userId],
         )
       ).rows[0];
-      check(existing, 404, "追踪主题不存在");
+      check(
+        existing,
+        404,
+        localize(locale, "Tracking topic not found.", "追踪主题不存在"),
+      );
 
       if (req.method === "DELETE") {
         activeJobs.delete(subId);
@@ -742,14 +847,18 @@ export function paperTrackingRoutes({
         return true;
       }
 
-      check(req.method === "PATCH", 405, "不支持的请求方法");
+      check(
+        req.method === "PATCH",
+        405,
+        localize(locale, "Unsupported request method.", "不支持的请求方法"),
+      );
       const data = await readJsonBody(req);
       const nextName =
         data.name !== undefined ? String(data.name).trim() : existing.name;
       check(
         nextName.length >= 1 && nextName.length <= 100,
         400,
-        "主题名称长度无效",
+        localize(locale, "Topic name length is invalid.", "主题名称长度无效"),
       );
       const nextStatus =
         data.trackStatus !== undefined && VALID_STATUSES.has(data.trackStatus)
@@ -810,7 +919,15 @@ export function paperTrackingRoutes({
         data.arxivCategories !== undefined
           ? cleanStringList(data.arxivCategories, { max: 12, maxLen: 32 })
           : existing.arxiv_categories;
-      check(nextCats.length > 0, 400, "请至少选择一个 arXiv 学科分类");
+      check(
+        nextCats.length > 0,
+        400,
+        localize(
+          locale,
+          "Select at least one arXiv category.",
+          "请至少选择一个 arXiv 学科分类",
+        ),
+      );
       const nextQuota =
         data.dailyQuota !== undefined
           ? Math.max(1, Math.min(20, Math.round(Number(data.dailyQuota))))
@@ -837,6 +954,7 @@ export function paperTrackingRoutes({
            daily_quota = $10,
            quality_threshold = $11,
            strict_mode = $12,
+           language = $13,
            updated_at = now()
          WHERE id = $1
          RETURNING *`,
@@ -853,6 +971,7 @@ export function paperTrackingRoutes({
           nextQuota,
           nextThreshold,
           nextStrict,
+          locale,
         ],
       );
       await recomputeExplicitCentroids(pool, subId).catch(() => {});
@@ -879,6 +998,7 @@ export function paperTrackingRoutes({
             batchDate: new Date().toISOString().slice(0, 10),
             forceSync: true,
             mode: "full",
+            locale,
           });
         }
       }
@@ -898,10 +1018,20 @@ export function paperTrackingRoutes({
     ) {
       const data = await readJsonBody(req);
       const intentDescription = String(data.intentDescription || "").trim();
-      check(intentDescription.length >= 10, 400, "请输入至少 10 字的研究描述");
+      check(
+        intentDescription.length >= 10,
+        400,
+        localize(
+          locale,
+          "Enter a research description of at least 10 characters.",
+          "请输入至少 10 字的研究描述",
+        ),
+      );
       const aiClient = await getAiClient();
-      const profile =
-        await aiClient.extractStructuredProfile(intentDescription);
+      const profile = await aiClient.extractStructuredProfile(
+        intentDescription,
+        { locale },
+      );
       json(res, profile);
       return true;
     }
@@ -922,7 +1052,11 @@ export function paperTrackingRoutes({
       check(
         inputs.length > 0 && inputs.length <= MAX_SEEDS_PER_TRACKER,
         400,
-        "请提供 1~10 个 arXiv ID 或链接",
+        localize(
+          locale,
+          "Provide 1 to 10 arXiv IDs or links.",
+          "请提供 1~10 个 arXiv ID 或链接",
+        ),
       );
       const aiClient = await getAiClient();
       const result = await resolveAndUpsertSeedPapers({
@@ -942,19 +1076,35 @@ export function paperTrackingRoutes({
       req.method === "POST"
     ) {
       const subId = parts[1];
-      check(uuid(subId), 400, "追踪主题 ID 无效");
+      check(
+        uuid(subId),
+        400,
+        localize(locale, "Invalid tracking topic ID.", "追踪主题 ID 无效"),
+      );
       const sub = (
         await pool.query(
           `SELECT * FROM track_subscriptions WHERE id = $1 AND user_id = $2`,
           [subId, userId],
         )
       ).rows[0];
-      check(sub, 404, "追踪主题不存在");
+      check(
+        sub,
+        404,
+        localize(locale, "Tracking topic not found.", "追踪主题不存在"),
+      );
       const data = await readJsonBody(req);
       const parsed = normalizeArxivBaseId(
         String(data.arxivId || data.input || ""),
       );
-      check(parsed, 400, "请输入合法的 arXiv ID 或链接");
+      check(
+        parsed,
+        400,
+        localize(
+          locale,
+          "Enter a valid arXiv ID or link.",
+          "请输入合法的 arXiv ID 或链接",
+        ),
+      );
       const existingSeeds = Array.isArray(sub.seed_paper_ids)
         ? sub.seed_paper_ids
         : [];
@@ -962,7 +1112,11 @@ export function paperTrackingRoutes({
         check(
           existingSeeds.length < MAX_SEEDS_PER_TRACKER,
           409,
-          `每个追踪主题最多锚定 ${MAX_SEEDS_PER_TRACKER} 篇种子论文`,
+          localize(
+            locale,
+            `A tracking topic can anchor at most ${MAX_SEEDS_PER_TRACKER} seed papers.`,
+            `每个追踪主题最多锚定 ${MAX_SEEDS_PER_TRACKER} 篇种子论文`,
+          ),
         );
       }
       const aiClient = await getAiClient();
@@ -1007,6 +1161,7 @@ export function paperTrackingRoutes({
             batchDate: new Date().toISOString().slice(0, 10),
             forceSync: true,
             mode: "full",
+            locale,
           });
         }
       }
@@ -1029,14 +1184,22 @@ export function paperTrackingRoutes({
       const targetId = normalizeArxivBaseId(
         decodeURIComponent(parts[3]),
       )?.baseId;
-      check(uuid(subId) && targetId, 400, "参数无效");
+      check(
+        uuid(subId) && targetId,
+        400,
+        localize(locale, "Invalid parameters.", "参数无效"),
+      );
       const sub = (
         await pool.query(
           `SELECT * FROM track_subscriptions WHERE id = $1 AND user_id = $2`,
           [subId, userId],
         )
       ).rows[0];
-      check(sub, 404, "追踪主题不存在");
+      check(
+        sub,
+        404,
+        localize(locale, "Tracking topic not found.", "追踪主题不存在"),
+      );
       const nextSeeds = (sub.seed_paper_ids || []).filter(
         (id) => id !== targetId,
       );
@@ -1068,6 +1231,7 @@ export function paperTrackingRoutes({
             batchDate: new Date().toISOString().slice(0, 10),
             forceSync: true,
             mode: "full",
+            locale,
           });
         }
       }
@@ -1087,14 +1251,22 @@ export function paperTrackingRoutes({
       req.method === "POST"
     ) {
       const subId = parts[1];
-      check(uuid(subId), 400, "追踪主题 ID 无效");
+      check(
+        uuid(subId),
+        400,
+        localize(locale, "Invalid tracking topic ID.", "追踪主题 ID 无效"),
+      );
       const sub = (
         await pool.query(
           `SELECT * FROM track_subscriptions WHERE id = $1 AND user_id = $2`,
           [subId, userId],
         )
       ).rows[0];
-      check(sub, 404, "追踪主题不存在");
+      check(
+        sub,
+        404,
+        localize(locale, "Tracking topic not found.", "追踪主题不存在"),
+      );
 
       const existingJob = activeJobs.get(subId);
       if (existingJob && existingJob.status === "running") {
@@ -1105,7 +1277,14 @@ export function paperTrackingRoutes({
       const now = Date.now();
       const prev = lastManualRunAt.get(subId) || 0;
       if (now - prev < 15_000) {
-        throw new HttpError(429, "筛选刚执行过，请稍后再试");
+        throw new HttpError(
+          429,
+          localize(
+            locale,
+            "Screening already ran recently. Please try again later.",
+            "筛选刚执行过，请稍后再试",
+          ),
+        );
       }
 
       const data = await readJsonBody(req);
@@ -1119,6 +1298,7 @@ export function paperTrackingRoutes({
         batchDate,
         forceSync: data.forceSync === true,
         mode: "full",
+        locale,
       });
       json(res, { accepted: true, job }, 202);
       return true;
@@ -1127,14 +1307,26 @@ export function paperTrackingRoutes({
     // GET /article
     if (parts.length === 1 && parts[0] === "article" && req.method === "GET") {
       const subscriptionId = searchParams.get("subscriptionId") || "";
-      check(uuid(subscriptionId), 400, "缺少有效的追踪主题 ID");
+      check(
+        uuid(subscriptionId),
+        400,
+        localize(
+          locale,
+          "Missing a valid tracking topic ID.",
+          "缺少有效的追踪主题 ID",
+        ),
+      );
       const sub = (
         await pool.query(
           `SELECT id FROM track_subscriptions WHERE id = $1 AND user_id = $2`,
           [subscriptionId, userId],
         )
       ).rows[0];
-      check(sub, 404, "追踪主题不存在");
+      check(
+        sub,
+        404,
+        localize(locale, "Tracking topic not found.", "追踪主题不存在"),
+      );
       const rawVer = searchParams.get("version");
       const version = rawVer && /^\d+$/.test(rawVer) ? Number(rawVer) : null;
       const bundle = await loadTopicArticleBundle({
@@ -1143,7 +1335,11 @@ export function paperTrackingRoutes({
         userId,
         version,
       });
-      const activeJob = resolveActiveJobForArticle(subscriptionId, bundle);
+      const activeJob = resolveActiveJobForArticle(
+        subscriptionId,
+        bundle,
+        locale,
+      );
       json(res, { ...bundle, activeJob });
       return true;
     }
@@ -1156,14 +1352,22 @@ export function paperTrackingRoutes({
       req.method === "POST"
     ) {
       const subId = parts[1];
-      check(uuid(subId), 400, "追踪主题 ID 无效");
+      check(
+        uuid(subId),
+        400,
+        localize(locale, "Invalid tracking topic ID.", "追踪主题 ID 无效"),
+      );
       const sub = (
         await pool.query(
           `SELECT * FROM track_subscriptions WHERE id = $1 AND user_id = $2`,
           [subId, userId],
         )
       ).rows[0];
-      check(sub, 404, "追踪主题不存在");
+      check(
+        sub,
+        404,
+        localize(locale, "Tracking topic not found.", "追踪主题不存在"),
+      );
       const data = await readJsonBody(req);
       let batchDate = /^\d{4}-\d{2}-\d{2}$/.test(String(data.batchDate || ""))
         ? String(data.batchDate)
@@ -1178,7 +1382,15 @@ export function paperTrackingRoutes({
         ).rows[0];
         batchDate = latest?.batch_date || null;
       }
-      check(batchDate, 400, "暂无可用于合成文章的已严选论文，请先运行一次筛选");
+      check(
+        batchDate,
+        400,
+        localize(
+          locale,
+          "No curated papers are available for synthesis yet. Run screening first.",
+          "暂无可用于合成文章的已严选论文，请先运行一次筛选",
+        ),
+      );
       const countRes = (
         await pool.query(
           `SELECT count(*)::int AS count
@@ -1187,12 +1399,21 @@ export function paperTrackingRoutes({
           [subId, batchDate],
         )
       ).rows[0];
-      check(Number(countRes?.count || 0) > 0, 400, "该批次暂无入选论文");
+      check(
+        Number(countRes?.count || 0) > 0,
+        400,
+        localize(
+          locale,
+          "No selected papers in this batch.",
+          "该批次暂无入选论文",
+        ),
+      );
       const job = await enqueueTrackingJob({
         sub,
         userId,
         batchDate,
         mode: "synthesize",
+        locale,
       });
       json(res, { accepted: true, job }, 202);
       return true;
@@ -1201,14 +1422,26 @@ export function paperTrackingRoutes({
     // GET /brief
     if (parts.length === 1 && parts[0] === "brief" && req.method === "GET") {
       const subscriptionId = searchParams.get("subscriptionId") || "";
-      check(uuid(subscriptionId), 400, "缺少有效的追踪主题 ID");
+      check(
+        uuid(subscriptionId),
+        400,
+        localize(
+          locale,
+          "Missing a valid tracking topic ID.",
+          "缺少有效的追踪主题 ID",
+        ),
+      );
       const sub = (
         await pool.query(
           `SELECT * FROM track_subscriptions WHERE id = $1 AND user_id = $2`,
           [subscriptionId, userId],
         )
       ).rows[0];
-      check(sub, 404, "追踪主题不存在");
+      check(
+        sub,
+        404,
+        localize(locale, "Tracking topic not found.", "追踪主题不存在"),
+      );
 
       const viewMode =
         searchParams.get("mode") === "weekly" ? "weekly" : "daily";
@@ -1313,7 +1546,8 @@ export function paperTrackingRoutes({
             }
           : null,
         items,
-        weeklyReview: viewMode === "weekly" ? buildWeeklyReview(items) : null,
+        weeklyReview:
+          viewMode === "weekly" ? buildWeeklyReview(items, locale) : null,
         proposals: proposalsRes.rows,
       });
       return true;
@@ -1327,9 +1561,17 @@ export function paperTrackingRoutes({
       req.method === "POST"
     ) {
       const deliveryId = parts[1];
-      check(uuid(deliveryId), 400, "推送卡片 ID 无效");
+      check(
+        uuid(deliveryId),
+        400,
+        localize(locale, "Invalid delivery card ID.", "推送卡片 ID 无效"),
+      );
       const data = await readJsonBody(req);
-      check(VALID_ITEM_STATUSES.has(data.status), 400, "无效的卡片状态");
+      check(
+        VALID_ITEM_STATUSES.has(data.status),
+        400,
+        localize(locale, "Invalid card status.", "无效的卡片状态"),
+      );
       const updated = await pool.query(
         `UPDATE track_daily_deliveries
          SET delivery_item_status = $2
@@ -1337,7 +1579,11 @@ export function paperTrackingRoutes({
          RETURNING id, delivery_item_status, subscription_id, arxiv_base_id`,
         [deliveryId, data.status, userId],
       );
-      check(updated.rows[0], 404, "推送记录不存在");
+      check(
+        updated.rows[0],
+        404,
+        localize(locale, "Delivery record not found.", "推送记录不存在"),
+      );
       if (data.status === "deep_reading") {
         // Strictly proposal_only signal — never contaminates daily ranking
         await pool.query(
@@ -1367,7 +1613,7 @@ export function paperTrackingRoutes({
     ) {
       const data = await readJsonBody(req);
       const parsed = normalizePaperId(String(data.arxivBaseId || ""));
-      check(parsed, 400, "论文 ID 无效");
+      check(parsed, 400, localize(locale, "Invalid paper ID.", "论文 ID 无效"));
       const paper = (
         await pool.query(
           `SELECT title, abstract, paper_type FROM arxiv_papers WHERE arxiv_base_id = $1`,
@@ -1375,7 +1621,7 @@ export function paperTrackingRoutes({
         )
       ).rows[0];
       const aiClient = await getAiClient();
-      const phrase = await aiClient.extractBlockPhrase(paper || {});
+      const phrase = await aiClient.extractBlockPhrase(paper || {}, { locale });
       json(res, { phrase });
       return true;
     }
@@ -1393,17 +1639,29 @@ export function paperTrackingRoutes({
           ? "proposal_only"
           : "ranking_active";
       if (scope === "ranking_active") {
-        check(uuid(subscriptionId), 400, "显式反馈必须绑定追踪主题");
+        check(
+          uuid(subscriptionId),
+          400,
+          localize(
+            locale,
+            "Explicit feedback must be linked to a tracking topic.",
+            "显式反馈必须绑定追踪主题",
+          ),
+        );
         const own = (
           await pool.query(
             `SELECT * FROM track_subscriptions WHERE id = $1 AND user_id = $2`,
             [subscriptionId, userId],
           )
         ).rows[0];
-        check(own, 404, "追踪主题不存在");
+        check(
+          own,
+          404,
+          localize(locale, "Tracking topic not found.", "追踪主题不存在"),
+        );
       }
       const parsed = normalizePaperId(String(data.arxivBaseId || ""));
-      check(parsed, 400, "论文 ID 无效");
+      check(parsed, 400, localize(locale, "Invalid paper ID.", "论文 ID 无效"));
       const eventType = String(data.eventType || "").trim();
       const reasonTag = VALID_REASONS.has(data.reasonTag)
         ? data.reasonTag
@@ -1447,7 +1705,15 @@ export function paperTrackingRoutes({
         const phrase = String(data.blockPhrase || "")
           .trim()
           .slice(0, 60);
-        check(phrase.length >= 2, 400, "请确认要屏蔽的主题短语");
+        check(
+          phrase.length >= 2,
+          400,
+          localize(
+            locale,
+            "Confirm the topic phrase to block.",
+            "请确认要屏蔽的主题短语",
+          ),
+        );
         await pool.query(
           `UPDATE track_subscriptions
            SET negative_filters = CASE
@@ -1477,7 +1743,14 @@ export function paperTrackingRoutes({
       return true;
     }
 
-    throw new HttpError(404, "论文追踪接口不存在");
+    throw new HttpError(
+      404,
+      localize(
+        locale,
+        "Paper tracking endpoint not found.",
+        "论文追踪接口不存在",
+      ),
+    );
   }
 
   return {

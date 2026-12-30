@@ -330,9 +330,32 @@ function validNote(value: unknown): value is Note {
   );
 }
 
-function requireIdentity(identity: InternalIdentity | null): InternalIdentity {
+function resolveRequestLanguage(
+  req: IncomingMessage,
+  url: URL,
+): 'en' | 'zh-CN' {
+  const header = req.headers['x-orx-locale'];
+  const raw =
+    (typeof header === 'string' ? header : Array.isArray(header) ? header[0] : '') ||
+    url.searchParams.get('lang') ||
+    '';
+  const cleaned = raw.trim().toLowerCase();
+  if (cleaned === 'en' || cleaned.startsWith('en-') || cleaned.startsWith('en_')) {
+    return 'en';
+  }
+  return 'zh-CN';
+}
+
+function requireIdentity(
+  identity: InternalIdentity | null,
+  language: 'en' | 'zh-CN' = 'zh-CN',
+): InternalIdentity {
   if (!identity) {
-    throw new ApiHttpError(401, '请登录后继续操作', 'AUTH_REQUIRED');
+    throw new ApiHttpError(
+      401,
+      language === 'en' ? 'Sign in to continue' : '请登录后继续操作',
+      'AUTH_REQUIRED',
+    );
   }
   return identity;
 }
@@ -374,6 +397,7 @@ export function createDeepXivServer(options: DeepXivServerOptions): Server {
       return;
     }
     const identity = auth.identity;
+    const language = resolveRequestLanguage(req, url);
 
     // 1. GET /internal/papers
     if (method === 'GET' && pathname === '/internal/papers') {
@@ -409,6 +433,7 @@ export function createDeepXivServer(options: DeepXivServerOptions): Server {
         subject,
         days,
         sort,
+        language,
       });
       const [total, viewerStates] = await Promise.all([
         countPapers({ query, userId, topic, subject, days }),
@@ -448,10 +473,14 @@ export function createDeepXivServer(options: DeepXivServerOptions): Server {
     const contextMatch = pathname.match(/^\/internal\/papers\/([^/]+)\/context$/);
     if (method === 'GET' && contextMatch) {
       const paperId = decodeURIComponent(contextMatch[1]);
-      const ctx = await buildPaperChatContext(paperId, {
-        title: url.searchParams.get('title') || undefined,
-        abstract: url.searchParams.get('abstract') || undefined,
-      });
+      const ctx = await buildPaperChatContext(
+        paperId,
+        {
+          title: url.searchParams.get('title') || undefined,
+          abstract: url.searchParams.get('abstract') || undefined,
+        },
+        language,
+      );
       if (!ctx) {
         throw new ApiHttpError(404, 'Paper not found');
       }
@@ -464,16 +493,16 @@ export function createDeepXivServer(options: DeepXivServerOptions): Server {
     if (danmakuMatch) {
       const paperId = decodeURIComponent(danmakuMatch[1]);
       if (method === 'GET') {
-        const state = await getPaperDanmakuState(paperId);
+        const state = await getPaperDanmakuState(paperId, language);
         if (!state) throw new ApiHttpError(404, 'Paper not found');
         sendJson(res, 200, state);
         return;
       }
       if (method === 'POST') {
-        requireIdentity(identity);
-        const paper = await getPaperById(paperId);
+        requireIdentity(identity, language);
+        const paper = await getPaperById(paperId, { language });
         if (!paper) throw new ApiHttpError(404, 'Paper not found');
-        const currentState = await getPaperDanmakuState(paperId);
+        const currentState = await getPaperDanmakuState(paperId, language);
         if (
           currentState?.status === 'ready'
           && (currentState.danmaku?.version ?? 0) >= DANMAKU_CONTENT_VERSION
@@ -482,9 +511,18 @@ export function createDeepXivServer(options: DeepXivServerOptions): Server {
           return;
         }
         if (!process.env.QWEN_API_KEY) {
-          throw new ApiHttpError(503, '当前环境未配置后台弹幕生成密钥', 'DANMAKU_UNAVAILABLE');
+          throw new ApiHttpError(
+            503,
+            language === 'en'
+              ? 'Danmaku generation key is not configured in this environment'
+              : '当前环境未配置后台弹幕生成密钥',
+            'DANMAKU_UNAVAILABLE',
+          );
         }
-        await enqueueDanmakuJob(paperId, { pdfSha256: paper.pdfSha256 || null });
+        await enqueueDanmakuJob(paperId, {
+          pdfSha256: paper.pdfSha256 || null,
+          language,
+        });
         if (inlineDanmaku && activeInlineDanmaku < maxInlineDanmaku) {
           activeInlineDanmaku += 1;
           void processDanmakuPreprocessingJobs(1, paperId)
@@ -503,13 +541,13 @@ export function createDeepXivServer(options: DeepXivServerOptions): Server {
     // 6. POST /internal/papers/:id/ingest (on-demand register + enqueue workers)
     const ingestMatch = pathname.match(/^\/internal\/papers\/([^/]+)\/ingest$/);
     if (method === 'POST' && ingestMatch) {
-      requireIdentity(identity);
+      requireIdentity(identity, language);
       const paperId = decodeURIComponent(ingestMatch[1]);
       if (!ARXIV_ID_RE.test(paperId)) {
         throw new ApiHttpError(400, 'Invalid arXiv paper id');
       }
       const body = await readJsonBody<PaperHint>(req);
-      const result = await ingestArxivPaperOnDemand(paperId, body);
+      const result = await ingestArxivPaperOnDemand(paperId, body, language);
       sendJson(res, 202, {
         paper: result.paper,
         inCorpus: true,
@@ -522,7 +560,7 @@ export function createDeepXivServer(options: DeepXivServerOptions): Server {
     const paperMatch = pathname.match(/^\/internal\/papers\/([^/]+)$/);
     if (method === 'GET' && paperMatch) {
       const paperId = decodeURIComponent(paperMatch[1]);
-      const paper = await getPaperById(paperId);
+      const paper = await getPaperById(paperId, { language });
       const user = identity
         ? await resolveOpenResearchUser(identity, { createIfMissing: false })
         : null;
@@ -546,9 +584,14 @@ export function createDeepXivServer(options: DeepXivServerOptions): Server {
 
     // 8. /internal/library
     if (pathname === '/internal/library') {
-      const iden = requireIdentity(identity);
+      const iden = requireIdentity(identity, language);
       const user = await resolveOpenResearchUser(iden, { createIfMissing: true });
-      if (!user) throw new ApiHttpError(401, '请登录后继续操作', 'AUTH_REQUIRED');
+      if (!user)
+        throw new ApiHttpError(
+          401,
+          language === 'en' ? 'Sign in to continue' : '请登录后继续操作',
+          'AUTH_REQUIRED',
+        );
 
       if (method === 'GET') {
         const paperId = url.searchParams.get('paperId')?.trim() || '';
@@ -570,7 +613,12 @@ export function createDeepXivServer(options: DeepXivServerOptions): Server {
         const reqOffset = Number(url.searchParams.get('offset'));
         const limit = Number.isSafeInteger(reqLimit) ? Math.min(100, Math.max(1, reqLimit)) : 30;
         const offset = Number.isSafeInteger(reqOffset) ? Math.max(0, reqOffset) : 0;
-        const result = await listUserLibraryPapers(user.id, { filter, limit, offset });
+        const result = await listUserLibraryPapers(user.id, {
+          filter,
+          limit,
+          offset,
+          language,
+        });
         sendJson(res, 200, {
           ...result,
           offset,
@@ -632,9 +680,14 @@ export function createDeepXivServer(options: DeepXivServerOptions): Server {
 
     // 9. /internal/notes
     if (pathname === '/internal/notes') {
-      const iden = requireIdentity(identity);
+      const iden = requireIdentity(identity, language);
       const user = await resolveOpenResearchUser(iden, { createIfMissing: true });
-      if (!user) throw new ApiHttpError(401, '请登录后继续操作', 'AUTH_REQUIRED');
+      if (!user)
+        throw new ApiHttpError(
+          401,
+          language === 'en' ? 'Sign in to continue' : '请登录后继续操作',
+          'AUTH_REQUIRED',
+        );
 
       if (method === 'GET') {
         const paperId = url.searchParams.get('paperId')?.trim() || '';
@@ -738,9 +791,14 @@ export function createDeepXivServer(options: DeepXivServerOptions): Server {
 
     // 12. /internal/profile (user research interests for personalized recommendations)
     if (pathname === '/internal/profile') {
-      const iden = requireIdentity(identity);
+      const iden = requireIdentity(identity, language);
       const user = await resolveOpenResearchUser(iden, { createIfMissing: true });
-      if (!user) throw new ApiHttpError(401, '请登录后继续操作', 'AUTH_REQUIRED');
+      if (!user)
+        throw new ApiHttpError(
+          401,
+          language === 'en' ? 'Sign in to continue' : '请登录后继续操作',
+          'AUTH_REQUIRED',
+        );
       if (method === 'GET') {
         sendJson(res, 200, {
           userId: user.id,

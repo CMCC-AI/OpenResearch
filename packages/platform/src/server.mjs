@@ -24,6 +24,13 @@ import { startPaperTrackingScheduler } from "./paper-tracking-scheduler.mjs";
 import { literatureRoutes } from "./literature.mjs";
 import { storageAccess, storageSettings } from "./storage.mjs";
 import { researchLimit } from "./research-limits.mjs";
+import {
+  localize,
+  normalizeLocale,
+  parseLocaleTag,
+  requestLocale,
+  runWithRequestLocale,
+} from "./i18n.mjs";
 import { leaseRuntime, personalRuntimeTunnel } from "./runtime-pool.mjs";
 import { createHash } from "node:crypto";
 import http from "node:http";
@@ -92,20 +99,28 @@ export async function createPlatform(
     maxPayload: 12 * 1024 * 1024,
     perMessageDeflate: false,
   });
-  async function limit(key, maximum, seconds) {
+  async function limit(key, maximum, seconds, locale = "en") {
     const { rows } = await pool.query(
       `INSERT INTO auth_limits(key,attempts,expires_at) VALUES($1,1,now()+$2*interval '1 second')
       ON CONFLICT(key) DO UPDATE SET attempts=CASE WHEN auth_limits.expires_at<now() THEN 1 ELSE auth_limits.attempts+1 END,
       expires_at=CASE WHEN auth_limits.expires_at<now() THEN now()+$2*interval '1 second' ELSE auth_limits.expires_at END RETURNING attempts`,
       [key, seconds],
     );
-    check(rows[0].attempts <= maximum, 429, "请求过于频繁，请稍后再试");
+    check(
+      rows[0].attempts <= maximum,
+      429,
+      localize(
+        locale,
+        "Too many requests. Please try again later.",
+        "请求过于频繁，请稍后再试",
+      ),
+    );
   }
   async function session(req, res = null) {
     const rawToken = cookie(req, cookieName(config.secure));
     const digest = hash(rawToken);
     const { rows } = await pool.query(
-      `SELECT s.*,u.email,u.name,u.is_admin,
+      `SELECT s.*,u.email,u.name,u.is_admin,u.locale,
       p.expires_at AS parent_expires_at,p.max_expires_at AS parent_max_expires_at,p.created_at AS parent_created_at,
       now() AS db_now
       FROM platform_sessions s JOIN platform_users u ON u.id=s.user_id
@@ -115,7 +130,11 @@ export async function createPlatform(
       [digest, req.headers.host],
     );
     const current = rows[0];
-    check(current, 401, "请先登录");
+    check(
+      current,
+      401,
+      localize(requestLocale(req), "Please sign in to continue.", "请先登录"),
+    );
     const renewal = sessionRenewal(
       current,
       config.sessionIdleTtl,
@@ -159,29 +178,49 @@ export async function createPlatform(
   }
   // Private research access is determined only by immutable user identity.
   // Legacy membership rows are retained for rollback, but never grant access.
-  async function spaceOwner(user, workspace, db = pool) {
-    check(/^[0-9a-f-]{36}$/.test(workspace), 404, "工作空间不存在");
+  async function spaceOwner(user, workspace, db = pool, locale = "en") {
+    check(
+      /^[0-9a-f-]{36}$/.test(workspace),
+      404,
+      localize(locale, "Workspace not found.", "工作空间不存在"),
+    );
     const { rows } = await db.query(
       "SELECT id FROM workspaces WHERE id=$1 AND created_by=$2",
       [workspace, user],
     );
-    check(rows.length, 404, "工作空间不存在");
+    check(
+      rows.length,
+      404,
+      localize(locale, "Workspace not found.", "工作空间不存在"),
+    );
   }
   async function access(req, workspace, websocket = false, res = null) {
     const s = await session(req, res);
-    await spaceOwner(s.user_id, workspace);
+    await spaceOwner(s.user_id, workspace, pool, requestLocale(req, s));
     const url = new URL(req.url, config.origin);
     check(
       permitted(req.method, url.pathname),
       403,
-      "此操作不允许通过科研网关访问",
+      localize(
+        requestLocale(req),
+        "This action is not allowed through the research gateway.",
+        "此操作不允许通过科研网关访问",
+      ),
     );
     if (
       config.opencodeConfigFile &&
       /^\/api\/local-models(?:\/|$)/.test(url.pathname) &&
       !["GET", "HEAD"].includes(req.method)
     )
-      check(s.is_admin, 403, "仅系统管理员可配置 OpenCode 模型");
+      check(
+        s.is_admin,
+        403,
+        localize(
+          requestLocale(req),
+          "Only system administrators can configure AI models.",
+          "仅系统管理员可配置 AI 模型",
+        ),
+      );
     if (websocket || !["GET", "HEAD"].includes(req.method))
       sameOrigin(req, workspaceOrigin(config, workspace));
     return { s };
@@ -192,17 +231,41 @@ export async function createPlatform(
       "SELECT workspace_id FROM personal_spaces WHERE user_id=$1",
       [s.user_id],
     );
-    check(rows.length, 409, "个人空间正在准备，请刷新页面");
+    check(
+      rows.length,
+      409,
+      localize(
+        requestLocale(req),
+        "Personal space is being prepared. Refresh the page and try again.",
+        "个人空间正在准备，请刷新页面",
+      ),
+    );
     const workspace = rows[0].workspace_id;
-    await spaceOwner(s.user_id, workspace);
+    await spaceOwner(s.user_id, workspace, pool, requestLocale(req, s));
     const path = new URL(req.url, config.origin).pathname;
-    check(permitted(req.method, path), 403, "此操作不允许通过科研网关访问");
+    check(
+      permitted(req.method, path),
+      403,
+      localize(
+        requestLocale(req),
+        "This action is not allowed through the research gateway.",
+        "此操作不允许通过科研网关访问",
+      ),
+    );
     if (
       config.opencodeConfigFile &&
       /^\/api\/local-models(?:\/|$)/.test(path) &&
       !["GET", "HEAD"].includes(req.method)
     )
-      check(s.is_admin, 403, "仅系统管理员可配置 OpenCode 模型");
+      check(
+        s.is_admin,
+        403,
+        localize(
+          requestLocale(req),
+          "Only system administrators can configure AI models.",
+          "仅系统管理员可配置 AI 模型",
+        ),
+      );
     if (websocket || !["GET", "HEAD"].includes(req.method))
       sameOrigin(req, config.origin.origin);
     return { s, workspace };
@@ -290,9 +353,13 @@ export async function createPlatform(
       check(
         s.email === config.researchOwnerEmail,
         403,
-        "该账号无权访问此文献入口",
+        localize(
+          requestLocale(req),
+          "This account cannot access this literature portal.",
+          "该账号无权访问此文献入口",
+        ),
       );
-    await limit(`sso-authorize:${s.user_id}`, 120, 60);
+    await limit(`sso-authorize:${s.user_id}`, 120, 60, requestLocale(req, s));
     const url = new URL(req.url, config.origin);
     check(url.searchParams.get("client_id") === "deeplit", 400);
     const redirectUri = url.searchParams.get("redirect_uri") || "";
@@ -355,7 +422,7 @@ export async function createPlatform(
       requestId: null,
     };
   }
-  async function staticFile(res, directory, pathname) {
+  async function staticFile(res, directory, pathname, locale = "en") {
     check(!pathname.includes("\\") && !pathname.includes("\0"), 400);
     const path = resolve(directory, `.${pathname}`);
     check(path === directory || path.startsWith(directory + sep), 404);
@@ -363,7 +430,11 @@ export async function createPlatform(
     try {
       if (!(await stat(file)).isFile()) file = resolve(directory, "index.html");
     } catch {
-      if (extname(pathname)) throw new HttpError(404, "文件不存在");
+      if (extname(pathname))
+        throw new HttpError(
+          404,
+          localize(locale, "File not found.", "文件不存在"),
+        );
       file = resolve(directory, "index.html");
     }
     const types = {
@@ -448,7 +519,7 @@ export async function createPlatform(
     : opencodeSettings(config.opencodeConfigFile, config.opencodeAdminUrl);
   async function changePassword(req, res, s) {
     const b = await input(req);
-    await limit(`password:${s.user_id}`, 5, 900);
+    await limit(`password:${s.user_id}`, 5, 900, requestLocale(req, s));
     const next = await passwordHash(b.password);
     const revoked = await transaction(pool, async (db) => {
       const user = await db.query(
@@ -459,7 +530,11 @@ export async function createPlatform(
         user.rows[0] &&
           (await verifyPassword(b.current, user.rows[0].password_hash)),
         403,
-        "当前密码错误",
+        localize(
+          requestLocale(req),
+          "Current password is incorrect.",
+          "当前密码错误",
+        ),
       );
       const sessions = await db.query(
         "SELECT token_hash FROM platform_sessions WHERE user_id=$1",
@@ -487,7 +562,15 @@ export async function createPlatform(
     return json(res, { ok: true });
   }
   async function handleAdminOpencode(req, res, s) {
-    check(s.is_admin, 403, "仅系统管理员可配置 OpenCode 模型");
+    check(
+      s.is_admin,
+      403,
+      localize(
+        requestLocale(req),
+        "Only system administrators can configure AI models.",
+        "仅系统管理员可配置 AI 模型",
+      ),
+    );
     check(["GET", "POST"].includes(req.method), 405);
     if (req.method === "GET") return json(res, await modelSettings.read());
     const settings = await input(req);
@@ -507,7 +590,11 @@ export async function createPlatform(
           : ["disconnect", "verify"]
         ).includes(settings.action),
       400,
-      "不支持的模型配置操作",
+      localize(
+        requestLocale(req),
+        "Unsupported model configuration action.",
+        "不支持的模型配置操作",
+      ),
     );
     const disconnect = settings.action === "disconnect";
     const verify = settings.action === "verify";
@@ -516,7 +603,7 @@ export async function createPlatform(
       settings.action === "probeModels" ||
       settings.action === "probeOpenCodeFreeModels"
     )
-      await limit(`model-verify:${s.user_id}`, 12, 60);
+      await limit(`model-verify:${s.user_id}`, 12, 60, requestLocale(req, s));
     const saved = await modelSettings[
       config.tokenQuota.enabled
         ? settings.action || "save"
@@ -564,8 +651,21 @@ export async function createPlatform(
     if (!path.startsWith(prefix)) return false;
     res.setHeader("cache-control", "private, no-store");
     const identity = await localClient.authenticateBearer(req);
-    check(identity.is_admin, 403, "仅系统管理员可访问系统管理");
-    await limit(`admin-users:${identity.user_id}`, 180, 60);
+    check(
+      identity.is_admin,
+      403,
+      localize(
+        requestLocale(req),
+        "Administrator access required.",
+        "仅系统管理员可访问系统管理",
+      ),
+    );
+    await limit(
+      `admin-users:${identity.user_id}`,
+      180,
+      60,
+      requestLocale(req, identity),
+    );
     const mappedPath = `/api/platform/admin/${path.slice(prefix.length)}`;
     if (await quotaRoutes(req, res, mappedPath, identity, null)) return true;
     if (mappedPath === "/api/platform/admin/opencode") {
@@ -573,7 +673,14 @@ export async function createPlatform(
       return true;
     }
     if (await accounts.admin(req, res, mappedPath, identity)) return true;
-    throw new HttpError(404, "管理接口不存在");
+    throw new HttpError(
+      404,
+      localize(
+        requestLocale(req),
+        "Admin endpoint not found.",
+        "管理接口不存在",
+      ),
+    );
   }
   async function accountBrowserRequests(
     req,
@@ -590,16 +697,44 @@ export async function createPlatform(
         "access-control-allow-methods",
         "GET, POST, PATCH, DELETE, OPTIONS",
       );
-      res.setHeader("access-control-allow-headers", "content-type");
+      res.setHeader(
+        "access-control-allow-headers",
+        "content-type, x-orx-locale",
+      );
       res.writeHead(204);
       return res.end();
     }
     const s = currentSession || (await session(req, res));
-    await limit(`admin-users:${s.user_id}`, 180, 60);
+    await limit(`admin-users:${s.user_id}`, 180, 60, requestLocale(req, s));
     const path = new URL(req.url, config.origin).pathname;
     if (await localClient.handleBrowserPortal(req, res, path, s)) return;
     if (await quotaRoutes(req, res, path, s, origin)) return;
     if (await paperTracking.handleBrowser(req, res, path, s)) return;
+    if (path === "/api/platform/me/preferences") {
+      check(req.method === "PATCH", 405);
+      const b = await input(req);
+      const nextLocale = parseLocaleTag(b.locale);
+      check(
+        nextLocale,
+        400,
+        localize(
+          requestLocale(req, s),
+          'Unsupported locale; expected "en" or "zh-CN".',
+          "不支持的语言设置，仅支持 en 或 zh-CN。",
+        ),
+      );
+      await pool.query("UPDATE platform_users SET locale=$1 WHERE id=$2", [
+        nextLocale,
+        s.user_id,
+      ]);
+      // Tracking runs happen in the background; keep all topics (including paused
+      // ones resumed later) in step with the user's interface language.
+      await pool.query(
+        "UPDATE track_subscriptions SET language=$1 WHERE user_id=$2",
+        [nextLocale, s.user_id],
+      );
+      return json(res, { locale: nextLocale });
+    }
     if (path === "/api/platform/password") {
       check(req.method === "POST", 405);
       return await changePassword(req, res, s);
@@ -614,7 +749,7 @@ export async function createPlatform(
     baseUri = "'none'",
   ) =>
     `default-src 'self'; script-src ${scriptSources.join(" ")}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self' blob:; object-src 'none'; base-uri ${baseUri}; frame-ancestors 'none'; form-action 'self' ${config.origin.protocol}//*.${config.origin.host}`;
-  const server = http.createServer(async (req, res) => {
+  async function handleRequest(req, res) {
     res.setHeader("cache-control", "no-store");
     res.setHeader("referrer-policy", "no-referrer");
     res.setHeader("x-content-type-options", "nosniff");
@@ -648,9 +783,14 @@ export async function createPlatform(
       if (requestedWorkspace) {
         const workspace = requestedWorkspace;
         if (path === "/_platform/enter" && req.method === "GET")
-          return await staticFile(res, publicDir, "/workspace-enter.html");
+          return await staticFile(
+            res,
+            publicDir,
+            "/workspace-enter.html",
+            requestLocale(req),
+          );
         if (path === "/workspace-enter.js" && req.method === "GET")
-          return await staticFile(res, publicDir, path);
+          return await staticFile(res, publicDir, path, requestLocale(req));
         if (path === "/_platform/enter" && req.method === "POST") {
           workspaceEntryOrigin(req, workspaceOrigin(config, workspace));
           const params = new URLSearchParams(
@@ -661,13 +801,34 @@ export async function createPlatform(
               `DELETE FROM launch_tickets WHERE token_hash=$1 AND workspace_id=$2 AND expires_at>now() RETURNING session_hash`,
               [hash(params.get("ticket") || ""), workspace],
             );
-            check(rows[0], 401, "工作空间链接已过期，请重新打开");
+            check(
+              rows[0],
+              401,
+              localize(
+                requestLocale(req),
+                "Workspace link has expired. Open it again.",
+                "工作空间链接已过期，请重新打开",
+              ),
+            );
             const root = await db.query(
               `SELECT s.* FROM platform_sessions s JOIN platform_users u ON u.id=s.user_id WHERE token_hash=$1 AND expires_at>now() AND NOT u.disabled`,
               [rows[0].session_hash],
             );
-            check(root.rows[0], 401, "请重新登录");
-            await spaceOwner(root.rows[0].user_id, workspace, db);
+            check(
+              root.rows[0],
+              401,
+              localize(
+                requestLocale(req),
+                "Please sign in again.",
+                "请重新登录",
+              ),
+            );
+            await spaceOwner(
+              root.rows[0].user_id,
+              workspace,
+              db,
+              requestLocale(req),
+            );
             return newSession(
               db,
               root.rows[0].user_id,
@@ -686,7 +847,7 @@ export async function createPlatform(
           return res.end();
         }
         const s = await session(req, res);
-        await spaceOwner(s.user_id, workspace);
+        await spaceOwner(s.user_id, workspace, pool, requestLocale(req, s));
         if (
           /^\/api\/platform\/(?:token-quota|password|local-nodes|local-client\/devices(?:\/[^/]+)?|history-index(?:\/[^/]+)?|paper-tracking(?:\/.*)?|admin\/(?:token-quotas(?:\/reconcile)?|users(?:\/[0-9a-f-]{36}\/(?:password|role|delete))?|opencode))$/.test(
             path,
@@ -703,7 +864,12 @@ export async function createPlatform(
         if (path === "/_platform/activity" && req.method === "POST") {
           check(config.privateSpaces && config.managed, 404);
           sameOrigin(req, workspaceOrigin(config, workspace));
-          await limit(`runtime:${workspace}:${s.user_id}`, 60, 60);
+          await limit(
+            `runtime:${workspace}:${s.user_id}`,
+            60,
+            60,
+            requestLocale(req, s),
+          );
           const data = await input(req);
           await transaction(pool, async (db) => {
             const prepared = await preparePersonalSpace(
@@ -733,6 +899,7 @@ export async function createPlatform(
               name: s.name,
               email: s.email,
               isAdmin: s.is_admin,
+              locale: normalizeLocale(s.locale),
             },
             canAccessResearch: true,
           });
@@ -831,7 +998,15 @@ export async function createPlatform(
             }
           } else {
             tunnel = tunnels.get(workspace);
-            check(tunnel, 503, "执行器离线，请联系工作空间管理员");
+            check(
+              tunnel,
+              503,
+              localize(
+                requestLocale(req),
+                "The executor is offline. Contact the workspace administrator.",
+                "执行器离线，请联系工作空间管理员",
+              ),
+            );
             if (path !== "/api/events")
               await leaseRuntime(
                 pool,
@@ -845,6 +1020,7 @@ export async function createPlatform(
             `api-${policy.bucket}:${workspace}:${s.user_id}`,
             policy.maximum,
             60,
+            requestLocale(req, s),
           );
           if (!["GET", "HEAD"].includes(req.method))
             await audit(
@@ -860,7 +1036,7 @@ export async function createPlatform(
           return;
         }
         check(req.method === "GET" || req.method === "HEAD", 405);
-        return await staticFile(res, config.ui, path);
+        return await staticFile(res, config.ui, path, requestLocale(req));
       }
       // The shared UI never chooses a tenant: the authenticated user selects it.
       if (
@@ -894,6 +1070,7 @@ export async function createPlatform(
           `api-${policy.bucket}:${workspace}:${s.user_id}`,
           policy.maximum,
           60,
+          requestLocale(req, s),
         );
         if (!["GET", "HEAD"].includes(req.method))
           await audit(
@@ -928,6 +1105,7 @@ export async function createPlatform(
           `sso-service:${path}:${hash(req.socket.remoteAddress || "")}`,
           path === "/api/auth/sso/session" ? 6000 : 300,
           60,
+          requestLocale(req),
         );
         const b = await input(req);
         if (path === "/api/auth/sso/exchange") {
@@ -995,7 +1173,7 @@ export async function createPlatform(
         String(req.headers.authorization || "").trim(),
       );
       if (
-        /^\/api\/platform\/(?:token-quota|password|local-nodes|local-client\/devices(?:\/[^/]+)?|history-index(?:\/[^/]+)?|paper-tracking(?:\/.*)?|admin\/(?:token-quotas(?:\/reconcile)?|users(?:\/[0-9a-f-]{36}\/(?:password|role|delete))?|opencode))$/.test(
+        /^\/api\/platform\/(?:me\/preferences|token-quota|password|local-nodes|local-client\/devices(?:\/[^/]+)?|history-index(?:\/[^/]+)?|paper-tracking(?:\/.*)?|admin\/(?:token-quotas(?:\/reconcile)?|users(?:\/[0-9a-f-]{36}\/(?:password|role|delete))?|opencode))$/.test(
           path,
         ) &&
         !(
@@ -1025,7 +1203,10 @@ export async function createPlatform(
             "access-control-allow-methods",
             "GET, POST, DELETE, OPTIONS",
           );
-          res.setHeader("access-control-allow-headers", "content-type");
+          res.setHeader(
+            "access-control-allow-headers",
+            "content-type, x-orx-locale",
+          );
           res.writeHead(204);
           return res.end();
         }
@@ -1044,13 +1225,22 @@ export async function createPlatform(
             !config.researchOwnerEmail ||
             s.email === config.researchOwnerEmail;
           if (path === "/api/platform/browser-session")
-            check(canAccessResearch, 403, "该账号无权访问此研究空间");
+            check(
+              canAccessResearch,
+              403,
+              localize(
+                requestLocale(req),
+                "This account cannot access this research space.",
+                "该账号无权访问此研究空间",
+              ),
+            );
           return json(res, {
             user: {
               id: s.user_id,
               email: s.email,
               name: s.name,
               isAdmin: s.is_admin,
+              locale: normalizeLocale(s.locale),
             },
             canAccessResearch,
             privateResearch: !!config.sharedOriginSpaces,
@@ -1077,7 +1267,14 @@ export async function createPlatform(
           res.setHeader("set-cookie", sessionCookie("", config.secure, 0));
           return json(res, { ok: true });
         }
-        throw new HttpError(405, "不支持的操作");
+        throw new HttpError(
+          405,
+          localize(
+            requestLocale(req),
+            "Unsupported operation.",
+            "不支持的操作",
+          ),
+        );
       }
       if (
         config.sharedOriginSpaces &&
@@ -1136,15 +1333,20 @@ export async function createPlatform(
               res,
               publicDir,
               path === "/_account/login" ? "/" : path,
+              requestLocale(req),
             );
-          check(!path.startsWith("/api/"), 404, "接口不存在");
-          return await staticFile(res, config.ui, path);
+          check(
+            !path.startsWith("/api/"),
+            404,
+            localize(requestLocale(req), "Endpoint not found.", "接口不存在"),
+          );
+          return await staticFile(res, config.ui, path, requestLocale(req));
         }
         if (config.privateSpaces && path === "/projects") {
           res.writeHead(303, { location: "/" });
           return res.end();
         }
-        return await staticFile(res, publicDir, path);
+        return await staticFile(res, publicDir, path, requestLocale(req));
       }
       if (!["GET", "HEAD"].includes(req.method))
         sameOrigin(req, config.origin.origin);
@@ -1154,10 +1356,16 @@ export async function createPlatform(
           `login-ip:${hash(req.socket.remoteAddress || "")}`,
           40,
           900,
+          requestLocale(req),
         );
         const b = await input(req);
         const address = email(b.email);
-        await limit(`login-email:${hash(address)}`, 10, 900);
+        await limit(
+          `login-email:${hash(address)}`,
+          10,
+          900,
+          requestLocale(req),
+        );
         const secret = await transaction(pool, async (db) => {
           // Serialize authentication with password reset/change for this user.
           const { rows } = await db.query(
@@ -1168,7 +1376,15 @@ export async function createPlatform(
             b.password,
             rows[0]?.password_hash,
           );
-          check(valid && !rows[0].disabled, 401, "邮箱或密码错误");
+          check(
+            valid && !rows[0].disabled,
+            401,
+            localize(
+              requestLocale(req),
+              "Incorrect email or password.",
+              "邮箱或密码错误",
+            ),
+          );
           const secret = await newSession(db, rows[0].id, req.headers.host);
           await db.query(
             "UPDATE platform_users SET last_login_at=now() WHERE id=$1",
@@ -1188,6 +1404,7 @@ export async function createPlatform(
           `register-ip:${hash(req.socket.remoteAddress || "")}`,
           120,
           3600,
+          requestLocale(req),
         );
         const b = await input(req);
         const address = email(b.email);
@@ -1197,9 +1414,10 @@ export async function createPlatform(
         let secret;
         try {
           secret = await transaction(pool, async (db) => {
+            const initialLocale = requestLocale(req);
             await db.query(
-              "INSERT INTO platform_users(id,email,name,password_hash,last_login_at) VALUES($1,$2,$3,$4,now())",
-              [user, address, name, encoded],
+              "INSERT INTO platform_users(id,email,name,password_hash,locale,last_login_at) VALUES($1,$2,$3,$4,$5,now())",
+              [user, address, name, encoded, initialLocale],
             );
             await ensurePersonalSpace(db, user);
             if (config.tokenQuota.enabled)
@@ -1210,7 +1428,14 @@ export async function createPlatform(
           });
         } catch (error) {
           if (error.code === "23505")
-            throw new HttpError(409, "该邮箱已注册，请直接登录");
+            throw new HttpError(
+              409,
+              localize(
+                requestLocale(req),
+                "This email is already registered. Please sign in instead.",
+                "该邮箱已注册，请直接登录",
+              ),
+            );
           throw error;
         }
         res.setHeader(
@@ -1220,11 +1445,26 @@ export async function createPlatform(
         return json(res, { ok: true }, 201);
       }
       if (path === "/api/platform/invites/accept")
-        throw new HttpError(404, "团队邀请功能已移除");
+        throw new HttpError(
+          404,
+          localize(
+            requestLocale(req),
+            "Team invitations have been removed.",
+            "团队邀请功能已移除",
+          ),
+        );
       const s = await session(req, res);
-      await limit(`portal:${s.user_id}`, 180, 60);
+      await limit(`portal:${s.user_id}`, 180, 60, requestLocale(req, s));
       if (path === "/api/platform/storage") {
-        check(req.method === "GET", 405, "服务器存储仅支持查看");
+        check(
+          req.method === "GET",
+          405,
+          localize(
+            requestLocale(req),
+            "Server storage is read-only.",
+            "服务器存储仅支持查看",
+          ),
+        );
         return json(res, await storageSettings(config, s));
       }
       if (await quotaRoutes(req, res, path, s)) return;
@@ -1245,12 +1485,17 @@ export async function createPlatform(
           email: s.email,
           name: s.name,
           isAdmin: s.is_admin,
+          locale: normalizeLocale(s.locale),
         });
       if (path === "/api/platform/personal-space") {
         check(
           config.privateSpaces && config.managed,
           409,
-          "私人托管空间未启用",
+          localize(
+            requestLocale(req),
+            "Managed private spaces are not enabled.",
+            "私人托管空间未启用",
+          ),
         );
         check(["GET", "POST"].includes(req.method), 405);
         const retry =
@@ -1312,11 +1557,27 @@ export async function createPlatform(
           );
         }
         check(req.method === "POST", 405);
-        check(!config.privateSpaces, 403, "私人空间由平台自动创建");
+        check(
+          !config.privateSpaces,
+          403,
+          localize(
+            requestLocale(req),
+            "Private spaces are created automatically by the platform.",
+            "私人空间由平台自动创建",
+          ),
+        );
         const b = await input(req);
         const managed = b.mode === "managed";
         check(!b.mode || ["managed", "external"].includes(b.mode));
-        check(!managed || config.managed, 409, "平台托管暂未启用");
+        check(
+          !managed || config.managed,
+          409,
+          localize(
+            requestLocale(req),
+            "Platform-managed hosting is not enabled.",
+            "平台托管暂未启用",
+          ),
+        );
         const workspace = id();
         await transaction(pool, async (db) => {
           if (managed) {
@@ -1327,7 +1588,11 @@ export async function createPlatform(
             check(
               capacity.rows[0].n < (config.managedCapacity || 4),
               409,
-              "本地托管容量已满（4 个空间），请删除闲置空间后重试",
+              localize(
+                requestLocale(req),
+                "Managed local hosting is at capacity (4 spaces). Delete an idle space and try again.",
+                "本地托管容量已满（4 个空间），请删除闲置空间后重试",
+              ),
             );
           }
           await db.query(
@@ -1338,7 +1603,15 @@ export async function createPlatform(
             "SELECT count(*)::int AS n FROM workspaces WHERE created_by=$1",
             [s.user_id],
           );
-          check(count.rows[0].n < 10, 409, "每个账户最多创建 10 个工作空间");
+          check(
+            count.rows[0].n < 10,
+            409,
+            localize(
+              requestLocale(req),
+              "Each account can create at most 10 workspaces.",
+              "每个账户最多创建 10 个工作空间",
+            ),
+          );
           await db.query(
             "INSERT INTO workspaces(id,name,created_by) VALUES($1,$2,$3)",
             [workspace, text(b.name), s.user_id],
@@ -1363,7 +1636,7 @@ export async function createPlatform(
           await db.query("SELECT id FROM workspaces WHERE id=$1 FOR UPDATE", [
             workspace,
           ]);
-          await spaceOwner(s.user_id, workspace, db);
+          await spaceOwner(s.user_id, workspace, db, requestLocale(req, s));
           await db.query("UPDATE workspaces SET name=$2 WHERE id=$1", [
             workspace,
             name,
@@ -1380,9 +1653,25 @@ export async function createPlatform(
             "SELECT name FROM workspaces WHERE id=$1 FOR UPDATE",
             [workspace],
           );
-          check(found.rows[0], 404, "工作空间不存在");
-          await spaceOwner(s.user_id, workspace, db);
-          check(b.name === found.rows[0].name, 409, "空间名称不匹配");
+          check(
+            found.rows[0],
+            404,
+            localize(
+              requestLocale(req),
+              "Workspace not found.",
+              "工作空间不存在",
+            ),
+          );
+          await spaceOwner(s.user_id, workspace, db, requestLocale(req, s));
+          check(
+            b.name === found.rows[0].name,
+            409,
+            localize(
+              requestLocale(req),
+              "Workspace name does not match.",
+              "空间名称不匹配",
+            ),
+          );
           await db.query(
             "UPDATE workspace_runtimes SET desired='deleted',checked_at=NULL WHERE workspace_id=$1",
             [workspace],
@@ -1440,27 +1729,51 @@ export async function createPlatform(
       const match = path.match(
         /^\/api\/platform\/workspaces\/([0-9a-f-]{36})\/(launch|runner|runtime|audit)$/,
       );
-      check(match, 404, "接口不存在");
+      check(
+        match,
+        404,
+        localize(requestLocale(req), "Endpoint not found.", "接口不存在"),
+      );
       const [, workspace, action] = match;
       check(
         !config.privateSpaces || action !== "runner",
         403,
-        "私人空间的连接由平台管理",
+        localize(
+          requestLocale(req),
+          "Connections for private spaces are managed by the platform.",
+          "私人空间的连接由平台管理",
+        ),
       );
-      await spaceOwner(s.user_id, workspace);
+      await spaceOwner(s.user_id, workspace, pool, requestLocale(req, s));
       if (action === "runtime") {
         if (req.method === "POST") {
-          check(config.managed, 409, "平台托管暂未启用");
+          check(
+            config.managed,
+            409,
+            localize(
+              requestLocale(req),
+              "Platform-managed hosting is not enabled.",
+              "平台托管暂未启用",
+            ),
+          );
           await transaction(pool, async (db) => {
             await db.query("SELECT id FROM workspaces WHERE id=$1 FOR UPDATE", [
               workspace,
             ]);
-            await spaceOwner(s.user_id, workspace, db);
+            await spaceOwner(s.user_id, workspace, db, requestLocale(req, s));
             const result = await db.query(
               "UPDATE workspace_runtimes SET status='queued',error=NULL,checked_at=NULL WHERE workspace_id=$1 AND desired='running' AND status='failed' RETURNING workspace_id",
               [workspace],
             );
-            check(result.rows.length, 409, "仅失败的托管环境可以重试");
+            check(
+              result.rows.length,
+              409,
+              localize(
+                requestLocale(req),
+                "Only failed managed environments can be retried.",
+                "仅失败的托管环境可以重试",
+              ),
+            );
             await audit(db, s.user_id, workspace, "runtime.retry");
           });
         } else check(req.method === "GET", 405);
@@ -1468,7 +1781,15 @@ export async function createPlatform(
           "SELECT status,error,checked_at FROM workspace_runtimes WHERE workspace_id=$1",
           [workspace],
         );
-        check(rows[0], 404, "该空间使用自有设备");
+        check(
+          rows[0],
+          404,
+          localize(
+            requestLocale(req),
+            "This space uses its own device.",
+            "该空间使用自有设备",
+          ),
+        );
         return json(res, { ...rows[0], online: tunnels.has(workspace) });
       }
       if (action === "runner" && req.method !== "GET") {
@@ -1476,7 +1797,15 @@ export async function createPlatform(
           "SELECT workspace_id FROM workspace_runtimes WHERE workspace_id=$1",
           [workspace],
         );
-        check(!managed.rows.length, 409, "托管空间的连接凭据由平台自动管理");
+        check(
+          !managed.rows.length,
+          409,
+          localize(
+            requestLocale(req),
+            "Connection credentials for managed spaces are managed automatically by the platform.",
+            "托管空间的连接凭据由平台自动管理",
+          ),
+        );
       }
       if (action === "launch" && req.method === "POST") {
         const ticket = token();
@@ -1507,7 +1836,7 @@ export async function createPlatform(
           await db.query("SELECT id FROM workspaces WHERE id=$1 FOR UPDATE", [
             workspace,
           ]);
-          await spaceOwner(s.user_id, workspace, db);
+          await spaceOwner(s.user_id, workspace, db, requestLocale(req, s));
           await db.query(
             `INSERT INTO runners(id,workspace_id,token_hash,expires_at) VALUES($1,$2,$3,now()+interval '90 days') ON CONFLICT(workspace_id) DO UPDATE SET token_hash=excluded.token_hash,expires_at=excluded.expires_at,last_seen=NULL`,
             [id(), workspace, hash(secret)],
@@ -1526,7 +1855,7 @@ export async function createPlatform(
           await db.query("SELECT id FROM workspaces WHERE id=$1 FOR UPDATE", [
             workspace,
           ]);
-          await spaceOwner(s.user_id, workspace, db);
+          await spaceOwner(s.user_id, workspace, db, requestLocale(req, s));
           await db.query("DELETE FROM runners WHERE workspace_id=$1", [
             workspace,
           ]);
@@ -1542,7 +1871,10 @@ export async function createPlatform(
         );
         return json(res, rows);
       }
-      throw new HttpError(405, "不支持的操作");
+      throw new HttpError(
+        405,
+        localize(requestLocale(req), "Unsupported operation.", "不支持的操作"),
+      );
     } catch (error) {
       if (res.headersSent) return res.destroy();
       const failedPath = new URL(req.url, config.origin).pathname;
@@ -1574,6 +1906,7 @@ export async function createPlatform(
           res.setHeader(headerName, headerValue);
         }
       }
+      const errLocale = requestLocale(req);
       json(
         res,
         failedPath.startsWith("/api/platform/model-gateway/")
@@ -1582,7 +1915,11 @@ export async function createPlatform(
                 message:
                   error instanceof HttpError
                     ? error.message
-                    : "模型网关暂不可用",
+                    : localize(
+                        errLocale,
+                        "Model gateway is temporarily unavailable.",
+                        "模型网关暂不可用",
+                      ),
                 type:
                   error.status === 402
                     ? "insufficient_quota"
@@ -1593,7 +1930,13 @@ export async function createPlatform(
             }
           : {
               error:
-                error instanceof HttpError ? error.message : "服务暂不可用",
+                error instanceof HttpError
+                  ? error.message
+                  : localize(
+                      errLocale,
+                      "Service is temporarily unavailable.",
+                      "服务暂不可用",
+                    ),
               ...(error instanceof HttpError && error.code
                 ? { code: error.code }
                 : {}),
@@ -1603,89 +1946,113 @@ export async function createPlatform(
       if (!error.status)
         console.error("Platform request failed", error.code || error.name);
     }
+  }
+  const server = http.createServer((req, res) => {
+    void runWithRequestLocale(requestLocale(req), () =>
+      handleRequest(req, res),
+    );
   });
-  server.on("upgrade", async (req, socket, head) => {
-    try {
-      const localDockerRunner =
-        config.origin.hostname === "localhost" &&
-        req.url === "/_platform/runner" &&
-        req.headers.host === `host.docker.internal:${config.port}`;
-      let workspace = localDockerRunner
-        ? null
-        : hostWorkspace(config, req.headers.host);
-      if (!workspace && req.url === "/_platform/runner") {
-        check(!req.headers.origin, 403);
-        const secret = req.headers.authorization?.replace(/^Bearer /, "") || "";
-        const { rows } = await pool.query(
-          "SELECT * FROM runners WHERE token_hash=$1 AND expires_at>now()",
-          [hash(secret)],
-        );
-        check(rows[0], 401);
-        const runner = rows[0];
-        check(!tunnels.has(runner.workspace_id), 409, "执行器已连接");
-        if (config.managed)
-          await pool.query(
-            "UPDATE workspace_runtimes SET status='ready',error=NULL,checked_at=now() WHERE workspace_id=$1 AND desired='running' AND status='starting'",
-            [runner.workspace_id],
+  server.on("upgrade", (req, socket, head) => {
+    void runWithRequestLocale(requestLocale(req), async () => {
+      try {
+        const localDockerRunner =
+          config.origin.hostname === "localhost" &&
+          req.url === "/_platform/runner" &&
+          req.headers.host === `host.docker.internal:${config.port}`;
+        let workspace = localDockerRunner
+          ? null
+          : hostWorkspace(config, req.headers.host);
+        if (!workspace && req.url === "/_platform/runner") {
+          check(!req.headers.origin, 403);
+          const secret =
+            req.headers.authorization?.replace(/^Bearer /, "") || "";
+          const { rows } = await pool.query(
+            "SELECT * FROM runners WHERE token_hash=$1 AND expires_at>now()",
+            [hash(secret)],
           );
-        wss.handleUpgrade(req, socket, head, (ws) => {
-          const tunnel = new Tunnel(ws);
-          tunnels.set(runner.workspace_id, tunnel);
-          if (config.tokenQuota.enabled) {
-            tunnel.notify({ type: "sync-model-config" });
-          }
-          ws.on("pong", () => {
-            ws.alive = true;
-          });
-          ws.alive = true;
-          const interval = setInterval(async () => {
-            try {
-              const valid = await pool.query(
-                "UPDATE runners SET last_seen=now() WHERE id=$1 AND token_hash=$2 AND expires_at>now() RETURNING id",
-                [runner.id, runner.token_hash],
-              );
-              if (!valid.rows.length || !ws.alive) return ws.terminate();
-              ws.alive = false;
-              ws.ping();
-            } catch {
-              ws.terminate();
+          check(rows[0], 401);
+          const runner = rows[0];
+          check(
+            !tunnels.has(runner.workspace_id),
+            409,
+            localize(
+              requestLocale(req),
+              "Executor is already connected.",
+              "执行器已连接",
+            ),
+          );
+          if (config.managed)
+            await pool.query(
+              "UPDATE workspace_runtimes SET status='ready',error=NULL,checked_at=now() WHERE workspace_id=$1 AND desired='running' AND status='starting'",
+              [runner.workspace_id],
+            );
+          wss.handleUpgrade(req, socket, head, (ws) => {
+            const tunnel = new Tunnel(ws);
+            tunnels.set(runner.workspace_id, tunnel);
+            if (config.tokenQuota.enabled) {
+              tunnel.notify({ type: "sync-model-config" });
             }
-          }, 15000);
-          ws.on("close", () => {
-            clearInterval(interval);
-            if (tunnels.get(runner.workspace_id) === tunnel)
-              tunnels.delete(runner.workspace_id);
+            ws.on("pong", () => {
+              ws.alive = true;
+            });
+            ws.alive = true;
+            const interval = setInterval(async () => {
+              try {
+                const valid = await pool.query(
+                  "UPDATE runners SET last_seen=now() WHERE id=$1 AND token_hash=$2 AND expires_at>now() RETURNING id",
+                  [runner.id, runner.token_hash],
+                );
+                if (!valid.rows.length || !ws.alive) return ws.terminate();
+                ws.alive = false;
+                ws.ping();
+              } catch {
+                ws.terminate();
+              }
+            }, 15000);
+            ws.on("close", () => {
+              clearInterval(interval);
+              if (tunnels.get(runner.workspace_id) === tunnel)
+                tunnels.delete(runner.workspace_id);
+            });
           });
-        });
-      } else {
-        let s, authorize;
-        if (!workspace && config.sharedOriginSpaces) {
-          const selected = await personalAccess(req, true);
-          workspace = selected.workspace;
-          s = selected.s;
-          authorize = () => personalAccess(req, true);
         } else {
-          check(workspace, 404);
-          ({ s } = await access(req, workspace, true));
-          authorize = () => access(req, workspace, true);
-        }
-        check(/\/terminal(?:\?|$)/.test(req.url), 403, "仅允许科研终端连接");
-        const tunnel = tunnels.get(workspace);
-        check(tunnel, 503);
-        await leaseRuntime(pool, workspace, socket, true);
-        wss.handleUpgrade(req, socket, head, (ws) => {
-          try {
-            tunnel.socket(req, ws, s.token_hash, authorize);
-          } catch {
-            ws.close(1013);
+          let s, authorize;
+          if (!workspace && config.sharedOriginSpaces) {
+            const selected = await personalAccess(req, true);
+            workspace = selected.workspace;
+            s = selected.s;
+            authorize = () => personalAccess(req, true);
+          } else {
+            check(workspace, 404);
+            ({ s } = await access(req, workspace, true));
+            authorize = () => access(req, workspace, true);
           }
-        });
+          check(
+            /\/terminal(?:\?|$)/.test(req.url),
+            403,
+            localize(
+              requestLocale(req),
+              "Only research terminal connections are allowed.",
+              "仅允许科研终端连接",
+            ),
+          );
+          const tunnel = tunnels.get(workspace);
+          check(tunnel, 503);
+          await leaseRuntime(pool, workspace, socket, true);
+          wss.handleUpgrade(req, socket, head, (ws) => {
+            try {
+              tunnel.socket(req, ws, s.token_hash, authorize);
+            } catch {
+              ws.close(1013);
+            }
+          });
+        }
+      } catch (error) {
+        socket.end(
+          `HTTP/1.1 ${error.status || 503} Rejected\r\nConnection: close\r\n\r\n`,
+        );
       }
-    } catch (error) {
-      socket.end(
-        `HTTP/1.1 ${error.status || 503} Rejected\r\nConnection: close\r\n\r\n`,
-      );
-    }
+    });
   });
   server.requestTimeout = 30000;
   server.headersTimeout = 15000;

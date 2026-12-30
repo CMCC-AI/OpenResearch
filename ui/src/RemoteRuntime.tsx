@@ -36,7 +36,7 @@ import {
   type RuntimeInfo,
 } from "./api";
 import { ltr } from "./i18n";
-import { setLocale } from "./locale";
+import { setLocale, useLocale } from "./locale";
 import { m } from "./paraglide/messages.js";
 import { isLocale } from "./paraglide/runtime.js";
 import { setThemePreference } from "./theme";
@@ -155,7 +155,7 @@ function applyRemotePreferences(runtime: RuntimeInfo) {
     setThemePreference(theme);
   }
   if (!hasStoredPreference("orx:locale") && locale && isLocale(locale)) {
-    setLocale(locale);
+    setLocale(locale, { syncRemote: false });
   }
 }
 
@@ -519,6 +519,7 @@ function RemoteOverlay({ children }: { children: ReactNode }) {
 }
 
 export function RuntimeRoot() {
+  useLocale();
   useSyncExternalStore(subscribeWorkspace, getWorkspaceGeneration);
   useEffect(() => subscribeWorkspace(() => {
     resetGlobalWorkspace();

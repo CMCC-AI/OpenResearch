@@ -7,7 +7,6 @@ import {
   DEMO_PROJECT_ID,
   isQuickChatProject,
   QUICK_CHAT_PROJECT_ID,
-  QUICK_CHAT_PROJECT_NAME,
   type ChatSession,
   type Project,
   type RuntimeInfo,
@@ -15,6 +14,7 @@ import {
 } from "../../api";
 import { markDemoSessionRead } from "../../demoSessionState";
 import { m } from "../../paraglide/messages.js";
+import { useLocale } from "../../locale";
 import { ProductSidebar } from "../../product/ProductNav";
 import { listChatSessionsQuery, readSidebarChatPage } from "../../queries/chat";
 import { deletedSessionIds, workspaceKey } from "../../queries/client";
@@ -92,6 +92,7 @@ export function ChatRail({
   onRemoveSession: (session: ChatSession) => void;
 }) {
   const navigate = useNavigate();
+  const locale = useLocale();
   const { data: rawSidebarProjects = [] } = useQuery({ ...listProjectsQuery(), enabled: !embedded });
   const sidebarProjects = useMemo(
     () => rawSidebarProjects.filter((project) => !isQuickChatProject(project)),
@@ -148,7 +149,7 @@ export function ChatRail({
 
   const quickChatProject = useMemo<Project>(() => ({
     id: QUICK_CHAT_PROJECT_ID,
-    name: QUICK_CHAT_PROJECT_NAME,
+    name: m.quick_chat_name(),
     slug: "__quick_chat__",
     githubOwner: "",
     githubRepo: "",
@@ -160,7 +161,7 @@ export function ChatRail({
     artifactsDir: "",
     createdAt: 0,
     updatedAt: 0,
-  }), []);
+  }), [locale]);
 
   const quickChatSessionsQuery = useQuery({
     ...listChatSessionsQuery(QUICK_CHAT_PROJECT_ID),

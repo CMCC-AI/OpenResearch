@@ -1,4 +1,5 @@
 import { BookmarkPlus, MessageSquare, Pause, Play, Sparkles, X } from "lucide-react";
+import { m } from "../../paraglide/messages.js";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { DANMAKU_CATEGORY_META, DANMAKU_PERSONA_META } from "./danmakuSchema";
 import type {
@@ -221,7 +222,7 @@ export default function PaperDanmakuOverlay({
               opacity: preferences.opacity,
               animationDuration: `${entry.durationSec}s`,
             }}
-            title="点击向 AI 深入追问这条弹幕"
+            title={m.dmk_ask_tip()}
             className={`lit-danmaku-marquee pointer-events-auto absolute inline-flex cursor-pointer items-center gap-2 whitespace-nowrap rounded-full border px-3 py-1 shadow-control backdrop-blur-xs transition-shadow hover:shadow-floating ${fontMeta.text} ${personaAccent[entry.item.persona]}`}
           >
             <span className="rounded-full bg-primary-subtle px-1.5 py-0.5 text-xs font-medium text-primary">
@@ -248,7 +249,7 @@ export default function PaperDanmakuOverlay({
                 </span>
                 <button
                   type="button"
-                  aria-label="关闭此条提示"
+                  aria-label={m.dmk_close_aria()}
                   onClick={() =>
                     setBubbleEntries((prev) => prev.filter((e) => e.instanceId !== entry.instanceId))
                   }
@@ -265,7 +266,7 @@ export default function PaperDanmakuOverlay({
                   className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-primary-subtle px-2 py-1 text-xs font-medium text-primary hover:opacity-90"
                 >
                   <Sparkles size={12} />
-                  追问 AI
+                  {m.dmk_ask_ai()}
                 </button>
                 {onSaveNote && (
                   <button
@@ -274,7 +275,7 @@ export default function PaperDanmakuOverlay({
                     className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border-variant px-2 py-1 text-xs text-subtext hover:bg-surface hover:text-text"
                   >
                     <BookmarkPlus size={12} />
-                    记笔记
+                    {m.dmk_save_note()}
                   </button>
                 )}
               </div>
@@ -291,7 +292,7 @@ export default function PaperDanmakuOverlay({
           className="inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 hover:bg-surface hover:text-text"
         >
           {paused ? <Play size={12} /> : <Pause size={12} />}
-          {paused ? "继续" : "暂停"}
+          {paused ? m.dmk_resume() : m.dmk_pause()}
         </button>
         <span className="h-3 w-px bg-border-variant" />
         <button
@@ -300,7 +301,7 @@ export default function PaperDanmakuOverlay({
           className="inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 hover:bg-surface hover:text-text"
         >
           <MessageSquare size={12} />
-          {preferences.mode === "marquee" ? "切气泡" : "切弹幕"}
+          {preferences.mode === "marquee" ? m.dmk_to_bubble() : m.dmk_to_marquee()}
         </button>
       </div>
     </div>

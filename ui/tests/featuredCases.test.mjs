@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
+import { zhMessages } from "./paraglideMock.mjs";
 import { snapshotMessages } from "../src/product/caseSnapshot.ts";
 import * as markdownTarget from "../src/markdownTarget.ts";
 import * as markdownNormalization from "../src/markdownNormalization.ts";
@@ -14,7 +15,7 @@ const require=createRequire(import.meta.url);
 function load(path,stubs) {
   const source=readFileSync(new URL(path,import.meta.url),"utf8");
   const code=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
-  const exports={};new Function("require","exports",code)((name)=>name in stubs?stubs[name]:/\.(svg|png|webp)$/.test(name)?{default:name}:require(name),exports);return exports;
+  const exports={};new Function("require","exports",code)((name)=>name in stubs?stubs[name]:name.endsWith("/paraglide/messages.js")?zhMessages:name.endsWith("/locale")?{useLocale:()=>"zh-CN",withLocaleHeaders:(h={})=>({...h,"X-ORX-Locale":"zh-CN"})}:/\.(svg|png|webp)$/.test(name)?{default:name}:require(name),exports);return exports;
 }
 const detail={id:"case-1",title:"一个真实项目",summary:"已完成的研究",category:"人工智能",status:"published",revision:1,files:[{id:"file-1",name:"成果.html",size:10,sha256:"abc"}],snapshot:{sessions:[{title:"原有研究会话",messages:[{id:"message-1",parentId:null,role:"assistant",createdAt:1,content:'<script>window.executed=true</script>\n![private](/api/projects/private/file/raw?p=secret)\n工具输出：完整结果'}]}]}};
 let mountedWorkspace = null;

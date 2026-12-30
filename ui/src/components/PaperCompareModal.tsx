@@ -14,6 +14,7 @@ import {
   type ComparePapersResponse,
   type LiteratureHit,
 } from "../api";
+import { m } from "../paraglide/messages.js";
 import { MathText } from "./MathText";
 
 export function PaperCompareModal({
@@ -54,7 +55,7 @@ export function PaperCompareModal({
       })
       .catch((err: unknown) => {
         if (err instanceof DOMException && err.name === "AbortError") return;
-        setError(err instanceof Error ? err.message : "横向对比生成失败");
+        setError(err instanceof Error ? err.message : m.compare_failed());
         setLoading(false);
       });
     return () => controller.abort();
@@ -98,24 +99,24 @@ export function PaperCompareModal({
       <section
         role="dialog"
         aria-modal="true"
-        aria-label="多篇论文横向对比矩阵"
+        aria-label={m.compare_dialog_aria()}
         className="relative flex max-h-[calc(100vh-3rem)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-border bg-background shadow-modal"
       >
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border-variant px-5 py-3.5">
           <div className="flex flex-wrap items-center gap-2">
             <Table2 size={16} className="text-primary" />
             <h3 className="m-0 text-sm font-semibold text-text">
-              AI 多论文横向对比矩阵（{Math.min(papers.length, 6)} 篇）
+              {m.compare_heading({ count: Math.min(papers.length, 6) })}
             </h3>
             {data?.configured && data.model && (
               <span className="rounded-full border border-border-variant bg-surface px-2.5 py-0.5 text-xs text-subtext">
-                由 {data.model} 生成
+                {m.compare_generated_by({ model: data.model })}
               </span>
             )}
           </div>
           <button
             type="button"
-            aria-label="关闭对比矩阵"
+            aria-label={m.compare_close_aria()}
             onClick={onClose}
             className="rounded-lg p-1 text-muted hover:bg-surface hover:text-text"
           >
@@ -127,7 +128,7 @@ export function PaperCompareModal({
           {loading && (
             <div className="flex flex-col items-center justify-center gap-3 py-16 text-sm text-subtext">
               <span className="h-6 w-6 animate-spin rounded-full border-2 border-border border-t-primary" />
-              <span>正在提炼各篇核心问题、架构设计、评测基准与收益边界…</span>
+              <span>{m.compare_loading()}</span>
             </div>
           )}
 
@@ -146,7 +147,7 @@ export function PaperCompareModal({
                     to="/admin/opencode"
                     className="font-medium text-primary no-underline hover:underline"
                   >
-                    前往配置大模型 →
+                    {m.compare_configure_llm()}
                   </Link>
                 </div>
               )}
@@ -155,12 +156,12 @@ export function PaperCompareModal({
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>
                     <tr className="border-b border-border-variant bg-surface text-subtext">
-                      <th className="px-3 py-2.5 font-semibold">论文</th>
-                      <th className="px-3 py-2.5 font-semibold">核心问题</th>
-                      <th className="px-3 py-2.5 font-semibold">架构与方法</th>
-                      <th className="px-3 py-2.5 font-semibold">评测基准</th>
-                      <th className="px-3 py-2.5 font-semibold">效果与成本增益</th>
-                      <th className="px-3 py-2.5 font-semibold">局限性</th>
+                      <th className="px-3 py-2.5 font-semibold">{m.compare_col_paper()}</th>
+                      <th className="px-3 py-2.5 font-semibold">{m.compare_col_problem()}</th>
+                      <th className="px-3 py-2.5 font-semibold">{m.compare_col_arch()}</th>
+                      <th className="px-3 py-2.5 font-semibold">{m.compare_col_bench()}</th>
+                      <th className="px-3 py-2.5 font-semibold">{m.compare_col_gains()}</th>
+                      <th className="px-3 py-2.5 font-semibold">{m.compare_col_limits()}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border-variant">
@@ -187,7 +188,7 @@ export function PaperCompareModal({
                 <div className="rounded-xl border border-border-variant bg-primary-subtle p-4 text-xs leading-relaxed text-text">
                   <div className="mb-1 inline-flex items-center gap-1.5 font-semibold text-primary">
                     <Sparkles size={13} />
-                    综合对比结论与选型建议
+                    {m.compare_synthesis_title()}
                   </div>
                   <p className="m-0 text-subtext">{data.synthesis}</p>
                 </div>
@@ -204,7 +205,7 @@ export function PaperCompareModal({
               className="inline-flex items-center gap-1.5 rounded-lg border border-border-variant bg-background px-3 py-1.5 text-subtext hover:border-primary hover:text-primary"
             >
               {copied ? <Check size={13} /> : <Copy size={13} />}
-              {copied ? "已复制 Markdown" : "复制 Markdown 表格"}
+              {copied ? m.compare_copied() : m.compare_copy()}
             </button>
             <div className="flex flex-wrap items-center gap-2">
               {hasTargetProject && (
@@ -215,7 +216,7 @@ export function PaperCompareModal({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-border-variant bg-background px-3 py-1.5 font-medium text-text hover:border-primary disabled:opacity-50"
                 >
                   <FolderPlus size={13} />
-                  {saving ? "保存中…" : "保存矩阵至项目"}
+                  {saving ? m.compare_saving() : m.compare_save_to_project()}
                 </button>
               )}
               <button
@@ -227,7 +228,7 @@ export function PaperCompareModal({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 font-medium text-background"
               >
                 <MessageSquarePlus size={13} />
-                带入对话继续追问
+                {m.compare_continue_chat()}
               </button>
             </div>
           </footer>

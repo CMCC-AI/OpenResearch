@@ -3,6 +3,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import ts from "typescript";
+import { zhMessages } from "./paraglideMock.mjs";
 import { zipSync, gzipSync, strToU8 } from "fflate";
 import { inferFilePresentation, structuredPreviewKind } from "../src/filePreview.ts";
 import { decodePreviewText, readPreviewResponse } from "../src/previewText.ts";
@@ -10,7 +11,7 @@ import { floatingMenuPlacement } from "../src/floatingMenu.ts";
 const require = createRequire(import.meta.url);
 const source = readFileSync(new URL("../src/structuredPreview.ts", import.meta.url), "utf8");
 const exports = {};
-new Function("require", "exports", ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText)((id) => id === "./previewText" ? { decodePreviewText } : require(id), exports);
+new Function("require", "exports", ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText)((id) => id === "./paraglide/messages.js" ? { m: zhMessages } : id === "./previewText" ? { decodePreviewText } : require(id), exports);
 const { parseDelimited, zipDirectory, parseStructuredFile } = exports;
 
 test("common formats have consistent extension fallbacks when server metadata is unavailable", () => {

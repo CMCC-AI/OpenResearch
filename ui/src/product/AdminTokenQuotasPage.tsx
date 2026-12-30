@@ -3,6 +3,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CheckCircle2, Gauge, Search, Sparkles, Clock } from "lucide-react";
 import { Badge, Button, Input } from "../components/ui";
+import { m } from "../paraglide/messages.js";
 import { useAuthSession } from "./AuthSession";
 import { QuotaUsage } from "./PersonalSettingsPage";
 import {
@@ -49,9 +50,9 @@ function QuotaEditor({
       await reload();
       setKey(quotaRequestKey());
       setReason("");
-      setMessage("月额度已保存，本月已用和在途消费保留。");
+      setMessage(m.atq_saved_msg());
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "保存失败");
+      setError(cause instanceof Error ? cause.message : m.atq_save_failed());
     } finally {
       setBusy(false);
     }
@@ -81,7 +82,7 @@ function QuotaEditor({
               </p>
             </div>
           </div>
-          <Badge size="small">账期 {quota.period}</Badge>
+          <Badge size="small">{m.atq_period_badge({ period: quota.period })}</Badge>
         </div>
 
         <QuotaUsage quota={quota} />
@@ -93,7 +94,7 @@ function QuotaEditor({
           <div className="grid grid-cols-2 gap-4 max-md:grid-cols-1">
             <label className="flex flex-col gap-1.5 text-sm font-medium text-text">
               <span className="flex items-center justify-between gap-2">
-                <span>每月 Token 额度</span>
+                <span>{m.atq_monthly_limit()}</span>
                 {Number.isFinite(parsedMonthly) && parsedMonthly >= 0 && (
                   <span className="font-mono text-xs font-normal text-subtext tabular-nums">
                     {parsedMonthly.toLocaleString()} tokens
@@ -116,10 +117,10 @@ function QuotaEditor({
             </label>
 
             <label className="flex flex-col gap-1.5 text-sm font-medium text-text">
-              <span>调整原因</span>
+              <span>{m.atq_reason()}</span>
               <Input
                 value={reason}
-                placeholder="例如：科研项目扩容 / 月度重置"
+                placeholder={m.atq_reason_ph()}
                 onChange={(e) => {
                   setReason(e.target.value);
                   setKey(quotaRequestKey());
@@ -134,7 +135,7 @@ function QuotaEditor({
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border-variant bg-surface/60 px-3 py-2 text-xs text-subtext">
             <Sparkles size={14} className="shrink-0 text-primary" />
             <span>
-              配置同时作用于本月和以后月份；设为 0 将禁止发起新的平台付费模型请求。免费模型不消耗此额度。
+              {m.atq_policy_note()}
             </span>
           </div>
 
@@ -150,7 +151,7 @@ function QuotaEditor({
           )}
           <div className="flex justify-end">
             <Button type="submit" variant="primary" disabled={busy}>
-              {busy ? "正在保存…" : "保存月额度"}
+              {busy ? m.atq_saving() : m.atq_save_limit_btn()}
             </Button>
           </div>
         </form>
@@ -159,20 +160,20 @@ function QuotaEditor({
       <section className="rounded-xl border border-border bg-background p-5 shadow-xs">
         <div className="mb-3 flex items-center justify-between gap-3">
           <div>
-            <h2 className="m-0 text-base font-semibold text-text">待确认请求</h2>
+            <h2 className="m-0 text-base font-semibold text-text">{m.atq_pending_title()}</h2>
             <p className="mb-0 mt-1 text-xs text-subtext">
-              核实供应商用量后补账；填 0 表示确认未产生用量，不会自动退回不明消费。
+              {m.atq_pending_desc()}
             </p>
           </div>
           <Badge size="small" variant={pending.length > 0 ? "warning" : "default"}>
-            {pending.length} 条待核实
+            {m.atq_pending_count({ count: pending.length })}
           </Badge>
         </div>
 
         {!pending.length ? (
           <div className="flex items-center gap-2.5 rounded-lg border border-border-variant bg-surface/40 px-4 py-5 text-sm text-subtext">
             <CheckCircle2 size={16} className="text-accent-green" />
-            <span>暂无待确认请求</span>
+            <span>{m.atq_pending_empty()}</span>
           </div>
         ) : (
           <div className="flex flex-col gap-3">
@@ -220,7 +221,7 @@ function ReconcileForm({
       });
       await reload();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "补账失败");
+      setError(cause instanceof Error ? cause.message : m.atq_reconcile_failed());
     } finally {
       setBusy(false);
     }
@@ -238,18 +239,18 @@ function ReconcileForm({
             <Badge size="small" variant="warning">{request.state}</Badge>
           </div>
           <p className="mb-0 mt-1 break-all font-mono text-xs text-subtext">
-            {request.period} · 请求 {request.id} · 上游：{request.upstream_request_id || "未返回"}
+            {m.atq_req_meta({ period: request.period, id: request.id, upstream: request.upstream_request_id || m.atq_upstream_none() })}
           </p>
         </div>
         <div className="flex items-center gap-1.5 rounded-md border border-border-variant bg-background px-2.5 py-1 text-xs tabular-nums text-text">
           <Clock size={12} className="text-muted" />
-          <span>预占 {request.reserved.toLocaleString()}</span>
+          <span>{m.atq_reserved_label({ amount: request.reserved.toLocaleString() })}</span>
         </div>
       </div>
 
       <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
         <label className="flex flex-col gap-1 text-xs font-medium text-text">
-          实际 Token 用量
+          {m.atq_actual_tokens()}
           <Input
             name="actualTokens"
             type="number"
@@ -261,11 +262,11 @@ function ReconcileForm({
           />
         </label>
         <label className="flex flex-col gap-1 text-xs font-medium text-text">
-          补账依据
+          {m.atq_reconcile_reason()}
           <Input
             name="reason"
             maxLength={500}
-            placeholder="例如：上游账单核对结果"
+            placeholder={m.atq_reconcile_reason_ph()}
             required
             disabled={busy}
           />
@@ -279,7 +280,7 @@ function ReconcileForm({
       )}
       <div className="flex justify-end">
         <Button type="submit" size="small" variant="primary" disabled={busy}>
-          {busy ? "处理中…" : "确认并补账"}
+          {busy ? m.aoc_processing() : m.atq_reconcile_btn()}
         </Button>
       </div>
     </form>
@@ -314,17 +315,17 @@ export function AdminTokenQuotasPage({
       <main className="min-h-0 flex-1 overflow-y-auto px-6 py-7 max-md:px-4">
         <div className="mx-auto flex max-w-290 flex-col gap-6">
           <header className="flex flex-col gap-1">
-            <h1 className="m-0 text-2xl font-semibold tracking-tight text-text">Token 额度</h1>
+            <h1 className="m-0 text-2xl font-semibold tracking-tight text-text">{m.atq_page_title()}</h1>
             <p className="m-0 text-sm text-subtext">
-              按用户邮箱查询并配置每月 Token 额度，核对待确认的模型请求用量。
+              {m.atq_page_desc()}
             </p>
           </header>
           <WebPortalNotice
             accountUrl={authAccountUrl || accountUrl}
             targetPath="/admin/quotas"
             headingId="web-quotas-admin-title"
-            description="当前桌面客户端通过本机令牌登录，出于安全边界暂不直接调用平台额度管理接口（该接口仅允许网页端同源会话访问）。请使用系统浏览器打开平台网页管理后台进行操作。"
-            openLabel="在浏览器中打开额度管理"
+            description={m.atq_desktop_desc()}
+            openLabel={m.atq_desktop_open_label()}
           />
         </div>
       </main>
@@ -335,9 +336,9 @@ export function AdminTokenQuotasPage({
     <main className="min-h-0 flex-1 overflow-y-auto px-6 py-7 max-md:px-4">
       <div className="mx-auto flex max-w-290 flex-col gap-6">
         <header className="flex flex-col gap-1">
-          <h1 className="m-0 text-2xl font-semibold tracking-tight text-text">Token 额度</h1>
+          <h1 className="m-0 text-2xl font-semibold tracking-tight text-text">{m.atq_page_title()}</h1>
           <p className="m-0 text-sm text-subtext">
-            按用户邮箱查询并配置每月 Token 额度，核对待确认的模型请求用量。
+            {m.atq_page_desc()}
           </p>
         </header>
 
@@ -353,9 +354,9 @@ export function AdminTokenQuotasPage({
           <div className="relative min-w-60 flex-1">
             <Search size={15} className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-muted" />
             <Input
-              aria-label="用户邮箱"
+              aria-label={m.atq_email_aria()}
               type="email"
-              placeholder="输入用户邮箱，例如 researcher@example.com"
+              placeholder={m.atq_email_ph()}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               className="h-9 ps-9"
@@ -363,23 +364,23 @@ export function AdminTokenQuotasPage({
             />
           </div>
           <Button type="submit" variant="primary">
-            查询用户
+            {m.atq_lookup_btn()}
           </Button>
         </form>
 
         {!selected && (
           <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-background/60 px-6 py-12 text-center">
             <Gauge size={28} className="text-muted" />
-            <p className="m-0 text-sm font-medium text-text">输入用户邮箱以管理额度</p>
+            <p className="m-0 text-sm font-medium text-text">{m.atq_empty_title()}</p>
             <p className="m-0 text-xs text-subtext">
-              也可以从「用户管理」列表右侧直接点击对应用户的「Token 额度」快捷进入。
+              {m.atq_empty_hint()}
             </p>
           </div>
         )}
 
         {selected && result.isPending && (
           <p role="status" className="text-sm text-subtext">
-            正在加载额度…
+            {m.atq_loading()}
           </p>
         )}
 

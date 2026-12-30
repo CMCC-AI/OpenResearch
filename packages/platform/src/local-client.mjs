@@ -14,6 +14,7 @@ import {
   sameOrigin,
   token,
 } from "./security.mjs";
+import { t } from "./i18n.mjs";
 
 const MAX_LOCAL_TOKENS_PER_USER = 10;
 const BASE64URL_43 = /^[A-Za-z0-9_-]{43}$/;
@@ -58,13 +59,16 @@ export function sanitizeHeartbeatPayload(payload) {
   check(
     payload && typeof payload === "object" && !Array.isArray(payload),
     400,
-    "节点心跳载荷格式无效",
+    t("Invalid node heartbeat payload format.", "节点心跳载荷格式无效"),
   );
   const rawJson = JSON.stringify(payload);
   check(
     Buffer.byteLength(rawJson, "utf8") <= 64 * 1024,
     413,
-    "节点心跳载荷超过 64 KB 限制",
+    t(
+      "Node heartbeat payload exceeds the 64 KB limit.",
+      "节点心跳载荷超过 64 KB 限制",
+    ),
   );
   const nodeId = UUID_RE.test(String(payload.nodeId || ""))
     ? String(payload.nodeId)
@@ -148,11 +152,26 @@ function parseAuthorizeParams({
   check(
     isValidLoopbackRedirect(redirectUri),
     400,
-    "本地客户端回调地址必须是有效的本机回环地址",
+    t(
+      "Local client redirect URI must be a valid loopback address.",
+      "本地客户端回调地址必须是有效的本机回环地址",
+    ),
   );
-  check(BASE64URL_43.test(state || ""), 400, "授权状态参数无效");
-  check(BASE64URL_43.test(codeChallenge || ""), 400, "PKCE 校验参数无效");
-  check(codeChallengeMethod === "S256", 400, "仅支持 S256 PKCE");
+  check(
+    BASE64URL_43.test(state || ""),
+    400,
+    t("Invalid authorization state parameter.", "授权状态参数无效"),
+  );
+  check(
+    BASE64URL_43.test(codeChallenge || ""),
+    400,
+    t("Invalid PKCE challenge parameter.", "PKCE 校验参数无效"),
+  );
+  check(
+    codeChallengeMethod === "S256",
+    400,
+    t("Only S256 PKCE is supported.", "仅支持 S256 PKCE"),
+  );
   return {
     redirectUri,
     state,
@@ -427,12 +446,20 @@ export async function revokeDeviceForUser(
   deviceId,
   currentTokenId = null,
 ) {
-  check(UUID_RE.test(deviceId || ""), 400, "设备 ID 无效");
+  check(
+    UUID_RE.test(deviceId || ""),
+    400,
+    t("Invalid device ID.", "设备 ID 无效"),
+  );
   const res = await pool.query(
     "DELETE FROM local_client_tokens WHERE id=$1 AND user_id=$2",
     [deviceId, userId],
   );
-  check(res.rowCount > 0, 404, "未找到对应的本机设备令牌");
+  check(
+    res.rowCount > 0,
+    404,
+    t("Matching local device token not found.", "未找到对应的本机设备令牌"),
+  );
   return {
     ok: true,
     revokedCurrent: Boolean(currentTokenId && deviceId === currentTokenId),
@@ -461,11 +488,21 @@ export function localClientRoutes({
   }
 
   async function authenticateBearer(req) {
-    check(!req.headers.origin, 403, "本地客户端接口不接受浏览器来源");
+    check(
+      !req.headers.origin,
+      403,
+      t(
+        "Local client endpoints do not accept browser origins.",
+        "本地客户端接口不接受浏览器来源",
+      ),
+    );
     const match = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(
       req.headers.authorization || "",
     );
-    if (!match) throw invalidBearer("本地客户端令牌无效");
+    if (!match)
+      throw invalidBearer(
+        t("Invalid local client token.", "本地客户端令牌无效"),
+      );
     const { rows } = await pool.query(
       `SELECT t.id AS token_id,t.user_id,t.workspace_id,u.email,u.name,u.is_admin,
               n.id AS node_id
@@ -475,7 +512,13 @@ export function localClientRoutes({
        WHERE t.token_hash=$1 AND t.expires_at>now() AND NOT u.disabled AND u.deleted_at IS NULL`,
       [hash(match[1])],
     );
-    if (!rows[0]) throw invalidBearer("本地客户端令牌已过期或已撤销");
+    if (!rows[0])
+      throw invalidBearer(
+        t(
+          "Local client token has expired or been revoked.",
+          "本地客户端令牌已过期或已撤销",
+        ),
+      );
     void pool
       .query("UPDATE local_client_tokens SET last_used_at=now() WHERE id=$1", [
         rows[0].token_id,
@@ -549,7 +592,7 @@ export function localClientRoutes({
         json(res, { ok: true });
         return true;
       }
-      check(false, 405, "不支持的操作");
+      check(false, 405, t("Unsupported operation.", "不支持的操作"));
       return true;
     },
 
@@ -604,7 +647,7 @@ export function localClientRoutes({
           json(res, { item });
           return true;
         }
-        check(false, 405, "不支持的操作");
+        check(false, 405, t("Unsupported operation.", "不支持的操作"));
       }
       const historyMatch = /^\/api\/platform\/history-index\/([^/]+)$/.exec(
         path,
@@ -660,14 +703,25 @@ export function localClientRoutes({
 
       if (path === "/api/platform/local-client/refresh") {
         check(req.method === "POST", 405);
-        check(!req.headers.origin, 403, "令牌刷新不接受浏览器来源");
+        check(
+          !req.headers.origin,
+          403,
+          t(
+            "Token refresh does not accept browser origins.",
+            "令牌刷新不接受浏览器来源",
+          ),
+        );
         await limit(
           `local-refresh:${hash(req.socket.remoteAddress || "")}`,
           60,
           60,
         );
         const b = await input(req);
-        check(BASE64URL_43.test(b.refreshToken || ""), 401, "刷新令牌无效");
+        check(
+          BASE64URL_43.test(b.refreshToken || ""),
+          401,
+          t("Invalid refresh token.", "刷新令牌无效"),
+        );
         const nextAccess = token();
         const nextRefresh = token();
         const nextExpiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
@@ -697,7 +751,14 @@ export function localClientRoutes({
               nextRefreshExpiresAt,
             ],
           );
-          check(rows[0], 401, "刷新令牌已过期，请重新登录");
+          check(
+            rows[0],
+            401,
+            t(
+              "Refresh token has expired. Please sign in again.",
+              "刷新令牌已过期，请重新登录",
+            ),
+          );
           await audit(
             db,
             rows[0].user_id,
@@ -776,7 +837,7 @@ export function localClientRoutes({
           json(res, { item });
           return true;
         }
-        check(false, 405, "不支持的操作");
+        check(false, 405, t("Unsupported operation.", "不支持的操作"));
       }
 
       const bearerHistoryMatch =
@@ -811,19 +872,34 @@ export function localClientRoutes({
 
       if (path === "/api/platform/local-client/exchange") {
         check(req.method === "POST", 405);
-        check(!req.headers.origin, 403, "授权换码不接受浏览器来源");
+        check(
+          !req.headers.origin,
+          403,
+          t(
+            "Authorization code exchange does not accept browser origins.",
+            "授权换码不接受浏览器来源",
+          ),
+        );
         await limit(
           `local-exchange:${hash(req.socket.remoteAddress || "")}`,
           60,
           60,
         );
         const b = await input(req);
-        check(BASE64URL_43.test(b.code || ""), 401, "授权码无效");
-        check(BASE64URL_43.test(b.verifier || ""), 401, "校验码无效");
+        check(
+          BASE64URL_43.test(b.code || ""),
+          401,
+          t("Invalid authorization code.", "授权码无效"),
+        );
+        check(
+          BASE64URL_43.test(b.verifier || ""),
+          401,
+          t("Invalid code verifier.", "校验码无效"),
+        );
         check(
           isValidLoopbackRedirect(b.redirectUri || ""),
           401,
-          "回调地址无效",
+          t("Invalid redirect URI.", "回调地址无效"),
         );
         const result = await transaction(pool, async (db) => {
           const consumed = await db.query(
@@ -833,19 +909,30 @@ export function localClientRoutes({
             [hash(b.code)],
           );
           const issued = consumed.rows[0];
-          check(issued, 401, "授权码已过期，请重新发起本机连接");
+          check(
+            issued,
+            401,
+            t(
+              "Authorization code has expired. Start local client connection again.",
+              "授权码已过期，请重新发起本机连接",
+            ),
+          );
           check(
             issued.redirect_uri === b.redirectUri &&
               pkce(b.verifier) === issued.code_challenge,
             401,
-            "授权校验失败",
+            t("Authorization verification failed.", "授权校验失败"),
           );
           const users = await db.query(
             "SELECT id,email,name,is_admin,disabled,deleted_at FROM platform_users WHERE id=$1 FOR UPDATE",
             [issued.user_id],
           );
           const user = users.rows[0];
-          check(user && !user.disabled && !user.deleted_at, 401, "账号不可用");
+          check(
+            user && !user.disabled && !user.deleted_at,
+            401,
+            t("Account is unavailable.", "账号不可用"),
+          );
           const tokenResult = await issueLocalClientToken(db, {
             userId: user.id,
             deviceName: issued.device_name,
@@ -937,7 +1024,7 @@ export function localClientRoutes({
           json(res, { redirectUrl: destination.href });
           return true;
         }
-        check(false, 405, "不支持的操作");
+        check(false, 405, t("Unsupported operation.", "不支持的操作"));
         return true;
       }
 

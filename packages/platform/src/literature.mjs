@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import { once } from "node:events";
+import { localize, requestLocale } from "./i18n.mjs";
 import { ensurePersonalSpace } from "./personal-spaces.mjs";
 import {
   allowsEofWithoutDone,
@@ -57,20 +58,28 @@ export function signDeepXivHeaders(
   return headers;
 }
 
-export function validateChatPayload(raw) {
+export function validateChatPayload(raw, locale = "zh-CN") {
   check(
     raw && typeof raw === "object" && !Array.isArray(raw),
     400,
-    "聊天请求体无效",
+    localize(locale, "Invalid chat request body", "聊天请求体无效"),
   );
   const paperId = typeof raw.paperId === "string" ? raw.paperId.trim() : "";
-  check(ARXIV_OR_PAPER_ID_RE.test(paperId), 400, "paperId 格式无效");
+  check(
+    ARXIV_OR_PAPER_ID_RE.test(paperId),
+    400,
+    localize(locale, "Invalid paperId format", "paperId 格式无效"),
+  );
   check(
     Array.isArray(raw.messages) &&
       raw.messages.length >= 1 &&
       raw.messages.length <= MAX_CHAT_MESSAGES,
     400,
-    `消息条数必须在 1 到 ${MAX_CHAT_MESSAGES} 之间`,
+    localize(
+      locale,
+      `Message count must be between 1 and ${MAX_CHAT_MESSAGES}`,
+      `消息条数必须在 1 到 ${MAX_CHAT_MESSAGES} 之间`,
+    ),
   );
   let totalChars = 0;
   const messages = [];
@@ -82,16 +91,28 @@ export function validateChatPayload(raw) {
         (item.role === "user" || item.role === "assistant") &&
         typeof item.content === "string",
       400,
-      "消息格式无效",
+      localize(locale, "Invalid message format.", "消息格式无效"),
     );
     const content = item.content.trim();
     check(
       content.length > 0 && content.length <= MAX_CHAT_MESSAGE_CHARS,
       400,
-      `单条消息不能为空且不超过 ${MAX_CHAT_MESSAGE_CHARS} 字符`,
+      localize(
+        locale,
+        `Each message must be non-empty and at most ${MAX_CHAT_MESSAGE_CHARS} characters`,
+        `单条消息不能为空且不超过 ${MAX_CHAT_MESSAGE_CHARS} 字符`,
+      ),
     );
     totalChars += content.length;
-    check(totalChars <= MAX_CHAT_TOTAL_CHARS, 400, "对话上下文总长度超限");
+    check(
+      totalChars <= MAX_CHAT_TOTAL_CHARS,
+      400,
+      localize(
+        locale,
+        "Conversation context is too long.",
+        "对话上下文总长度超限",
+      ),
+    );
     messages.push({ role: item.role, content });
   }
   const quotedText =
@@ -118,7 +139,8 @@ export function validateChatPayload(raw) {
   };
 }
 
-function buildLiteratureSystemPrompt(context, quotedText) {
+function buildLiteratureSystemPrompt(context, quotedText, locale = "en") {
+  const isZh = locale === "zh-CN";
   const sections = [
     `You are MobileSci DeepXiv AI, an expert academic research assistant helping a researcher deeply understand a specific scientific paper.`,
     `**Paper ID**: ${context.id}`,
@@ -129,7 +151,7 @@ function buildLiteratureSystemPrompt(context, quotedText) {
   }
   if (context.blogSectionsText) {
     sections.push(
-      `**Structured Chinese Overview**:\n${context.blogSectionsText}`,
+      `**Structured Paper Overview**:\n${context.blogSectionsText}`,
     );
   }
   if (context.pdfExcerpt) {
@@ -138,18 +160,21 @@ function buildLiteratureSystemPrompt(context, quotedText) {
   if (quotedText) {
     sections.push(`**User-Selected Excerpt**:\n"""\n${quotedText}\n"""`);
   }
+  const defaultLangClause = isZh
+    ? "defaulting to clear academic Chinese when asked in Chinese"
+    : "defaulting to clear academic English unless the user asks in another language";
   sections.push(
     `Instructions:
 1. Ground your explanation strictly in the paper's actual claims, methods, equations, figures, and tables.
 2. When citing specific parts, use concise references like [Sec X.X], [Page N], [Fig X], [Eq X], or [Table X].
 3. Support LaTeX math using $...$ for inline and $$...$$ for display formulas.
-4. Answer in the same language as the user's question (defaulting to clear academic Chinese when asked in Chinese).
+4. Answer in the same language as the user's question (${defaultLangClause}).
 5. If a detail is absent from the provided excerpts, state clearly what is missing rather than fabricating results.`,
   );
   return sections.join("\n\n");
 }
 
-function parseLiteratureRoute(suffix) {
+function parseLiteratureRoute(suffix, locale = "zh-CN") {
   if (suffix === "" || suffix === "/") return { kind: "unknown" };
   if (suffix === "/status") return { kind: "status" };
   if (suffix === "/chat") return { kind: "chat" };
@@ -185,7 +210,11 @@ function parseLiteratureRoute(suffix) {
   const assetMatch = /^\/assets\/([^/]+)$/.exec(suffix);
   if (assetMatch) {
     const filename = decodeURIComponent(assetMatch[1]);
-    check(FILENAME_RE.test(filename), 400, "无效的 PDF 文件名");
+    check(
+      FILENAME_RE.test(filename),
+      400,
+      localize(locale, "Invalid PDF filename", "无效的 PDF 文件名"),
+    );
     return {
       kind: "stream",
       internalPath: `/internal/assets/${encodeURIComponent(filename)}`,
@@ -196,7 +225,11 @@ function parseLiteratureRoute(suffix) {
   const pdfMatch = /^\/papers\/([^/]+)\/pdf$/.exec(suffix);
   if (pdfMatch) {
     const paperId = decodeURIComponent(pdfMatch[1]);
-    check(ARXIV_OR_PAPER_ID_RE.test(paperId), 400, "无效的论文 ID");
+    check(
+      ARXIV_OR_PAPER_ID_RE.test(paperId),
+      400,
+      localize(locale, "Invalid paper ID", "无效的论文 ID"),
+    );
     return {
       kind: "stream",
       internalPath: `/internal/papers/${encodeURIComponent(paperId)}/pdf`,
@@ -207,7 +240,11 @@ function parseLiteratureRoute(suffix) {
   const danmakuMatch = /^\/papers\/([^/]+)\/danmaku$/.exec(suffix);
   if (danmakuMatch) {
     const paperId = decodeURIComponent(danmakuMatch[1]);
-    check(ARXIV_OR_PAPER_ID_RE.test(paperId), 400, "无效的论文 ID");
+    check(
+      ARXIV_OR_PAPER_ID_RE.test(paperId),
+      400,
+      localize(locale, "Invalid paper ID", "无效的论文 ID"),
+    );
     return {
       kind: "proxy",
       internalPath: `/internal/papers/${encodeURIComponent(paperId)}/danmaku`,
@@ -218,7 +255,11 @@ function parseLiteratureRoute(suffix) {
   const ingestMatch = /^\/papers\/([^/]+)\/ingest$/.exec(suffix);
   if (ingestMatch) {
     const paperId = decodeURIComponent(ingestMatch[1]);
-    check(ARXIV_OR_PAPER_ID_RE.test(paperId), 400, "无效的论文 ID");
+    check(
+      ARXIV_OR_PAPER_ID_RE.test(paperId),
+      400,
+      localize(locale, "Invalid paper ID", "无效的论文 ID"),
+    );
     return {
       kind: "proxy",
       internalPath: `/internal/papers/${encodeURIComponent(paperId)}/ingest`,
@@ -229,7 +270,11 @@ function parseLiteratureRoute(suffix) {
   const paperMatch = /^\/papers\/([^/]+)$/.exec(suffix);
   if (paperMatch) {
     const paperId = decodeURIComponent(paperMatch[1]);
-    check(ARXIV_OR_PAPER_ID_RE.test(paperId), 400, "无效的论文 ID");
+    check(
+      ARXIV_OR_PAPER_ID_RE.test(paperId),
+      400,
+      localize(locale, "Invalid paper ID", "无效的论文 ID"),
+    );
     return {
       kind: "proxy",
       internalPath: `/internal/papers/${encodeURIComponent(paperId)}`,
@@ -251,12 +296,20 @@ export function literatureRoutes({
 }) {
   const activeChatsByUser = new Map();
 
-  function requireConfigured() {
-    check(config.literatureApi, 503, "文献精读服务未配置");
+  function requireConfigured(locale = "zh-CN") {
+    check(
+      config.literatureApi,
+      503,
+      localize(
+        locale,
+        "Literature reading service is not configured",
+        "文献精读服务未配置",
+      ),
+    );
     return config.literatureApi;
   }
 
-  async function resolveChatCatalog() {
+  async function resolveChatCatalog(locale = "en") {
     if (config.tokenQuota?.enabled && config.tokenQuota.modelsFile) {
       try {
         const doc = await loadQuotaDocument(config.tokenQuota.modelsFile, {
@@ -265,7 +318,9 @@ export function literatureRoutes({
         const models = doc.models.map((m) => ({
           id: m.id,
           name: m.name || m.id,
-          providerName: m.providerName || "平台额度模型",
+          providerName:
+            m.providerName ||
+            localize(locale, "Platform quota model", "平台额度模型"),
         }));
         const defaultFromDiscover = doc.discoverDefaultModel
           ? doc.discoverDefaultModel.split("/").slice(1).join("/")
@@ -300,7 +355,13 @@ export function literatureRoutes({
     return {
       quotaEnabled: false,
       chatModels: fallbackKey
-        ? [{ id: fallbackModel, name: fallbackModel, providerName: "默认模型" }]
+        ? [
+            {
+              id: fallbackModel,
+              name: fallbackModel,
+              providerName: localize(locale, "Default model", "默认模型"),
+            },
+          ]
         : [],
       defaultChatModel: fallbackKey ? fallbackModel : null,
       rawModels: [],
@@ -314,17 +375,19 @@ export function literatureRoutes({
       user = null,
       reqBody = null,
       headers = {},
+      locale = null,
       signal = undefined,
       timeoutMs = 20_000,
     },
   ) {
-    const api = requireConfigured();
+    const api = requireConfigured(locale);
     const signed = signDeepXivHeaders(api.secret, {
       method,
       pathAndQuery: internalPathWithQuery,
       user,
     });
-    const fetchHeaders = new Headers({ ...headers, ...signed });
+    const extra = locale ? { "x-orx-locale": locale } : {};
+    const fetchHeaders = new Headers({ ...headers, ...extra, ...signed });
     const url = `${api.origin}${internalPathWithQuery}`;
     const combinedSignal = signal
       ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
@@ -338,8 +401,8 @@ export function literatureRoutes({
     });
   }
 
-  async function handleStatus(res) {
-    const catalog = await resolveChatCatalog();
+  async function handleStatus(res, locale = "zh-CN") {
+    const catalog = await resolveChatCatalog(locale);
     if (!config.literatureApi) {
       json(res, {
         connected: false,
@@ -347,7 +410,11 @@ export function literatureRoutes({
         quotaEnabled: catalog.quotaEnabled,
         chatModels: catalog.chatModels,
         defaultChatModel: catalog.defaultChatModel,
-        message: "文献精读服务未配置",
+        message: localize(
+          locale,
+          "Literature reading service is not configured",
+          "文献精读服务未配置",
+        ),
       });
       return true;
     }
@@ -364,7 +431,17 @@ export function literatureRoutes({
         quotaEnabled: catalog.quotaEnabled,
         chatModels: catalog.chatModels,
         defaultChatModel: catalog.defaultChatModel,
-        message: connected ? "文献精读服务已连接" : "文献精读服务暂不可用",
+        message: connected
+          ? localize(
+              locale,
+              "Literature reading service connected",
+              "文献精读服务已连接",
+            )
+          : localize(
+              locale,
+              "Literature reading service is temporarily unavailable",
+              "文献精读服务暂不可用",
+            ),
       });
       return true;
     } catch {
@@ -374,13 +451,23 @@ export function literatureRoutes({
         quotaEnabled: catalog.quotaEnabled,
         chatModels: catalog.chatModels,
         defaultChatModel: catalog.defaultChatModel,
-        message: "无法连接文献精读服务",
+        message: localize(
+          locale,
+          "Unable to reach literature reading service",
+          "无法连接文献精读服务",
+        ),
       });
       return true;
     }
   }
 
-  async function handleStreamProxy(req, res, internalPathWithQuery, user) {
+  async function handleStreamProxy(
+    req,
+    res,
+    internalPathWithQuery,
+    user,
+    locale = "zh-CN",
+  ) {
     check(req.method === "GET" || req.method === "HEAD", 405);
     const forwardHeaders = {};
     for (const key of [
@@ -402,11 +489,19 @@ export function literatureRoutes({
       upstream = await callDeepXiv(req.method, internalPathWithQuery, {
         user,
         headers: forwardHeaders,
+        locale,
         signal: abort.signal,
         timeoutMs: 45_000,
       });
     } catch {
-      throw new HttpError(502, "文献 PDF 服务暂不可用");
+      throw new HttpError(
+        502,
+        localize(
+          locale,
+          "Literature PDF service is temporarily unavailable",
+          "文献 PDF 服务暂不可用",
+        ),
+      );
     }
 
     const outHeaders = { ...SECURITY_HEADERS };
@@ -442,11 +537,17 @@ export function literatureRoutes({
     return true;
   }
 
-  async function handleJsonProxy(req, res, internalPathWithQuery, user) {
+  async function handleJsonProxy(
+    req,
+    res,
+    internalPathWithQuery,
+    user,
+    locale = "zh-CN",
+  ) {
     check(
       ["GET", "POST", "PATCH", "DELETE"].includes(req.method),
       405,
-      "不支持的请求方法",
+      localize(locale, "Unsupported request method", "不支持的请求方法"),
     );
     let rawBody = null;
     const headers = {};
@@ -466,11 +567,19 @@ export function literatureRoutes({
         user,
         reqBody: rawBody && rawBody.length > 0 ? rawBody : undefined,
         headers,
+        locale,
         signal: abort.signal,
         timeoutMs: 25_000,
       });
     } catch {
-      throw new HttpError(502, "文献精读服务暂不可用，请稍后重试");
+      throw new HttpError(
+        502,
+        localize(
+          locale,
+          "Literature reading service is temporarily unavailable. Please try again later.",
+          "文献精读服务暂不可用，请稍后重试",
+        ),
+      );
     }
 
     const payload = Buffer.from(await upstream.arrayBuffer());
@@ -486,12 +595,20 @@ export function literatureRoutes({
     return true;
   }
 
-  async function handleChat(req, res, user) {
-    check(req.method === "POST", 405, "仅支持 POST");
+  async function handleChat(req, res, user, locale = "zh-CN") {
+    check(
+      req.method === "POST",
+      405,
+      localize(locale, "Only POST is supported", "仅支持 POST"),
+    );
     check(
       req.headers["content-type"]?.split(";")[0] === "application/json",
       415,
-      "仅支持 application/json",
+      localize(
+        locale,
+        "Only application/json is supported",
+        "仅支持 application/json",
+      ),
     );
     await limit(`lit-chat:${user.user_id}`, 30, 60);
 
@@ -499,7 +616,11 @@ export function literatureRoutes({
     check(
       inFlight < MAX_CONCURRENT_CHATS_PER_USER,
       429,
-      "您当前有正在进行的论文问答，请稍候再试",
+      localize(
+        locale,
+        "You already have a paper Q&A session in progress. Please try again shortly.",
+        "您当前有正在进行的论文问答，请稍候再试",
+      ),
     );
 
     let parsed;
@@ -509,11 +630,14 @@ export function literatureRoutes({
       );
     } catch (error) {
       if (error instanceof HttpError) throw error;
-      throw new HttpError(400, "JSON 格式无效");
+      throw new HttpError(
+        400,
+        localize(locale, "Invalid JSON payload", "JSON 格式无效"),
+      );
     }
-    const payload = validateChatPayload(parsed);
+    const payload = validateChatPayload(parsed, locale);
 
-    const catalog = await resolveChatCatalog();
+    const catalog = await resolveChatCatalog(locale);
     const quotaMode = catalog.quotaEnabled;
     let selectedModel = null;
     let fallbackBaseUrl = "";
@@ -523,7 +647,15 @@ export function literatureRoutes({
     if (quotaMode) {
       const targetId = payload.model || catalog.defaultChatModel;
       selectedModel = catalog.rawModels.find((m) => m.id === targetId);
-      check(selectedModel, 400, "所选模型未开放或平台尚未配置模型");
+      check(
+        selectedModel,
+        400,
+        localize(
+          locale,
+          "Selected model is not available, or the platform has not configured any model.",
+          "所选模型未开放或平台尚未配置模型",
+        ),
+      );
     } else {
       fallbackApiKey =
         process.env.LITERATURE_CHAT_API_KEY || process.env.QWEN_API_KEY || "";
@@ -536,7 +668,15 @@ export function literatureRoutes({
         process.env.LITERATURE_CHAT_MODEL ||
         process.env.QWEN_MODEL ||
         "qwen3.7-max";
-      check(fallbackApiKey, 503, "当前环境未配置论文问答模型");
+      check(
+        fallbackApiKey,
+        503,
+        localize(
+          locale,
+          "No paper Q&A model is configured in this environment.",
+          "当前环境未配置论文问答模型",
+        ),
+      );
     }
 
     // Fetch grounded context from DeepXiv API (best-effort fallback to client hints)
@@ -557,7 +697,7 @@ export function literatureRoutes({
         const ctxRes = await callDeepXiv(
           "GET",
           `/internal/papers/${encodeURIComponent(payload.paperId)}/context${queryStr}`,
-          { user, timeoutMs: 10_000 },
+          { user, locale, timeoutMs: 10_000 },
         );
         if (ctxRes.ok) {
           const fetched = await ctxRes.json();
@@ -573,6 +713,7 @@ export function literatureRoutes({
     const systemPrompt = buildLiteratureSystemPrompt(
       context,
       payload.quotedText,
+      locale,
     );
     const llmMessages = [
       { role: "system", content: systemPrompt },
@@ -658,9 +799,21 @@ export function literatureRoutes({
           quotaMode ? 424 : 502,
           quotaRequestId
             ? settled
-              ? `模型连接未建立，本次预占已释放，请稍后重试。请求标识：${quotaRequestId}`
-              : `模型连接中断，用量待确认，请勿连续重试。请求标识：${quotaRequestId}`
-            : "论文问答模型暂不可用，请稍后重试",
+              ? localize(
+                  locale,
+                  `Model connection was not established; this reservation has been released. Please try again later. Request ID: ${quotaRequestId}`,
+                  `模型连接未建立，本次预占已释放，请稍后重试。请求标识：${quotaRequestId}`,
+                )
+              : localize(
+                  locale,
+                  `Model connection was interrupted; usage is pending confirmation. Do not retry repeatedly. Request ID: ${quotaRequestId}`,
+                  `模型连接中断，用量待确认，请勿连续重试。请求标识：${quotaRequestId}`,
+                )
+            : localize(
+                locale,
+                "Paper Q&A model is temporarily unavailable. Please try again later.",
+                "论文问答模型暂不可用，请稍后重试",
+              ),
         );
       });
 
@@ -683,7 +836,11 @@ export function literatureRoutes({
         }
         throw new HttpError(
           quotaMode ? 424 : 502,
-          "上游模型暂时无法响应，请稍后重试",
+          localize(
+            locale,
+            "Upstream model is temporarily unresponsive. Please try again later.",
+            "上游模型暂时无法响应，请稍后重试",
+          ),
         );
       }
 
@@ -769,7 +926,11 @@ export function literatureRoutes({
       )
         throw new HttpError(
           424,
-          `论文问答请求未完成，用量待确认。请求标识：${quotaRequestId}`,
+          localize(
+            locale,
+            `Paper Q&A request did not complete; usage is pending confirmation. Request ID: ${quotaRequestId}`,
+            `论文问答请求未完成，用量待确认。请求标识：${quotaRequestId}`,
+          ),
         );
       throw error;
     } finally {
@@ -784,16 +945,21 @@ export function literatureRoutes({
   }
 
   async function dispatch(req, res, suffix, userResolver, isLocalClient) {
-    const route = parseLiteratureRoute(suffix);
-    if (route.kind === "unknown") throw new HttpError(404, "文献接口不存在");
+    const reqLocale = requestLocale(req);
+    const route = parseLiteratureRoute(suffix, reqLocale);
+    if (route.kind === "unknown")
+      throw new HttpError(
+        404,
+        localize(reqLocale, "Literature endpoint not found", "文献接口不存在"),
+      );
     if (route.kind === "status") {
       check(req.method === "GET", 405);
       if (isLocalClient) await userResolver(true);
-      return await handleStatus(res);
+      return await handleStatus(res, reqLocale);
     }
     if (route.kind === "chat") {
       const user = await userResolver(true);
-      return await handleChat(req, res, user);
+      return await handleChat(req, res, user, requestLocale(req, user));
     }
 
     const mustAuth =
@@ -803,15 +969,22 @@ export function literatureRoutes({
         req.method !== "GET" &&
         req.method !== "HEAD");
     const user = await userResolver(mustAuth);
+    const locale = requestLocale(req, user);
     if (user) {
       await limit(`literature:${user.user_id}`, 360, 60);
     }
     const url = new URL(req.url, config.origin);
     const internalPathWithQuery = `${route.internalPath}${url.search}`;
     if (route.kind === "stream") {
-      return await handleStreamProxy(req, res, internalPathWithQuery, user);
+      return await handleStreamProxy(
+        req,
+        res,
+        internalPathWithQuery,
+        user,
+        locale,
+      );
     }
-    return await handleJsonProxy(req, res, internalPathWithQuery, user);
+    return await handleJsonProxy(req, res, internalPathWithQuery, user, locale);
   }
 
   /** Web browser handler: /api/platform/literature/* */
@@ -834,7 +1007,10 @@ export function literatureRoutes({
         "access-control-allow-methods",
         "GET, HEAD, POST, PATCH, DELETE, OPTIONS",
       );
-      res.setHeader("access-control-allow-headers", "content-type, range");
+      res.setHeader(
+        "access-control-allow-headers",
+        "content-type, range, x-orx-locale",
+      );
       res.writeHead(204);
       res.end();
       return true;

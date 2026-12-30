@@ -41,22 +41,50 @@ fn agent_json(
 }
 
 /// 挂载技能的存在性校验：与 MCP 一致，在 API/CLI 入口做，store 只负责持久化。
-fn validate_user_skill_refs(skill_names: &[String]) -> crate::error::Result<()> {
+fn validate_user_skill_refs(
+    skill_names: &[String],
+    locale: crate::locale::Locale,
+) -> crate::error::Result<()> {
     let uploaded = crate::local::user_skills::list_uploaded();
     for name in skill_names {
         if !uploaded.iter().any(|skill| &skill.name == name) {
-            return Err(crate::error::anyhow!("未知技能: {name}"));
+            return Err(if locale == crate::locale::Locale::ZhCn {
+                crate::error::anyhow!("未知技能: {name}")
+            } else {
+                crate::error::anyhow!("Unknown skill: {name}")
+            });
         }
     }
     Ok(())
 }
 
+#[cfg(test)]
 fn built_in_agents() -> Vec<Value> {
+    built_in_agents_for_locale(crate::locale::Locale::effective_local())
+}
+
+fn built_in_agents_for_locale(locale: crate::locale::Locale) -> Vec<Value> {
+    let is_zh = locale == crate::locale::Locale::ZhCn;
     let skills = crate::local::agent_skills::skills(crate::local::agent_skills::SkillSet::Local)
         .into_iter()
         .map(|skill| json!({"name":skill.name,"description":skill.description}))
         .collect::<Vec<_>>();
-    crate::local::research::ROLES
+    let tool_permissions = if is_zh {
+        json!([
+            "实际工具权限由主会话和 Agent 引擎决定，不设置角色独立白名单",
+            "禁止自行派生其他专家",
+            "实验必须通过受管的 orx exp run，不得用 Bash 直接启动训练或评测",
+            "不得自行批准 G1–G4",
+        ])
+    } else {
+        json!([
+            "Actual tool permissions are governed by the main session and execution engine",
+            "Never spawn other experts yourself",
+            "Experiments must run through managed orx exp run, never directly in a shell",
+            "Never approve G1–G4 yourself",
+        ])
+    };
+    crate::local::research::roles_for_locale(locale)
         .iter()
         .map(|(id, prompt)| {
             let (name, description) = crate::local::research::role_brief(id, prompt);
@@ -68,12 +96,7 @@ fn built_in_agents() -> Vec<Value> {
                 "icon": "",
                 "mcpServers": [],
                 "userSkills": [],
-                "toolPermissions": [
-                    "实际工具权限由主会话和 Agent 引擎决定，不设置角色独立白名单",
-                    "禁止自行派生其他专家",
-                    "实验必须通过受管的 orx exp run，不得用 Bash 直接启动训练或评测",
-                    "不得自行批准 G1–G4",
-                ],
+                "toolPermissions": tool_permissions.clone(),
                 "skills": skills.clone(),
                 "version": 0,
                 "builtIn": true,
@@ -113,10 +136,11 @@ mod tests {
     }
 }
 
-pub(super) async fn agents() -> ApiResult {
+pub(super) async fn agents(headers: HeaderMap) -> ApiResult {
+    let locale = crate::locale::Locale::from_headers(&headers);
     blocking_api(move || {
         let store = Store::open()?;
-        let mut agents = built_in_agents();
+        let mut agents = built_in_agents_for_locale(locale);
         let attachments = store.list_workflow_agent_mcps()?;
         let skill_attachments = store.list_skill_bindings()?;
         for agent in store.list_workflow_agents()? {
@@ -139,10 +163,11 @@ pub(super) async fn agents() -> ApiResult {
     .await
 }
 
-pub(super) async fn create_agent(Json(input): Json<AgentInput>) -> ApiResult {
+pub(super) async fn create_agent(headers: HeaderMap, Json(input): Json<AgentInput>) -> ApiResult {
+    let locale = crate::locale::Locale::from_headers(&headers);
     blocking_api(move || {
         crate::local::mcp_registry::validate_mcp_refs(&input.mcp_servers).map_err(bad_request)?;
-        validate_user_skill_refs(&input.user_skills).map_err(bad_request)?;
+        validate_user_skill_refs(&input.user_skills, locale).map_err(bad_request)?;
         let store = Store::open()?;
         let agent = store.create_workflow_agent(input).map_err(bad_request)?;
         let mcps = store.workflow_agent_mcp_ids(&agent.id)?;
@@ -156,12 +181,14 @@ pub(super) async fn create_agent(Json(input): Json<AgentInput>) -> ApiResult {
 }
 
 pub(super) async fn update_agent(
+    headers: HeaderMap,
     Path(id): Path<String>,
     Json(input): Json<AgentInput>,
 ) -> ApiResult {
+    let locale = crate::locale::Locale::from_headers(&headers);
     blocking_api(move || {
         crate::local::mcp_registry::validate_mcp_refs(&input.mcp_servers).map_err(bad_request)?;
-        validate_user_skill_refs(&input.user_skills).map_err(bad_request)?;
+        validate_user_skill_refs(&input.user_skills, locale).map_err(bad_request)?;
         let store = Store::open()?;
         let agent = store
             .update_workflow_agent(&id, input)
@@ -217,9 +244,11 @@ pub(super) struct OperatorSeed {
 /// 等待期借 `/api/events` 广播 `agentDraft.progress` 阶段事件（datadir.move 同款
 /// 管道），前端右侧按真实动作推进过程清单。
 pub(super) async fn generate_agent_draft(
+    headers: HeaderMap,
     State(state): State<AppState>,
     Json(req): Json<DraftGenerationRequest>,
 ) -> ApiResult {
+    let header_locale = crate::locale::Locale::from_headers(&headers);
     let request_id = req.request_id.trim().to_string();
     // 算子目录随请求带入：清单由前端持有（ui/public 静态文件），服务端不另存。
     let operators = req
@@ -232,7 +261,8 @@ pub(super) async fn generate_agent_draft(
         })
         .filter(|op| !op.key.is_empty())
         .collect::<Vec<_>>();
-    let (intent, locale) = draft_intent(req)?;
+    let (intent, locale) = draft_intent(req, header_locale)?;
+    let inv_locale = crate::locale::Locale::from_tag(&locale).unwrap_or(header_locale);
     let chat = state.chat.clone();
     // progress 与正文快照闭包各自克隆一份 chat/request_id，谁也不把原值 move 走。
     let progress = {
@@ -244,11 +274,12 @@ pub(super) async fn generate_agent_draft(
             );
         }
     };
-    let inventories =
-        tokio::task::spawn_blocking(move || local::agent_draft::inventories(&Store::open()?))
-            .await
-            .map_err(|e| ApiError::from(anyhow!("agent draft task failed: {e}")))?
-            .map_err(ApiError::from)?;
+    let inventories = tokio::task::spawn_blocking(move || {
+        local::agent_draft::inventories_for_locale(&Store::open()?, inv_locale)
+    })
+    .await
+    .map_err(|e| ApiError::from(anyhow!("agent draft task failed: {e}")))?
+    .map_err(ApiError::from)?;
     let mut inventories = inventories;
     inventories.operators = operators;
     progress(local::agent_draft::DraftStage::Inventory);
@@ -298,11 +329,14 @@ pub(super) async fn generate_agent_draft(
 /// 已消毒为可通过结构校验的 DAG，坐标由前端按依赖分层补齐。等待期按真实节点
 /// 广播 `workflowDraft.progress`，前端和 AI 建专家一样有过程清单。
 pub(super) async fn generate_workflow_draft(
+    headers: HeaderMap,
     State(state): State<AppState>,
     Json(req): Json<DraftGenerationRequest>,
 ) -> ApiResult {
+    let header_locale = crate::locale::Locale::from_headers(&headers);
     let request_id = req.request_id.trim().to_string();
-    let (intent, locale) = draft_intent(req)?;
+    let (intent, locale) = draft_intent(req, header_locale)?;
+    let inv_locale = crate::locale::Locale::from_tag(&locale).unwrap_or(header_locale);
     let chat = state.chat.clone();
     let progress = {
         let (chat, request_id) = (chat.clone(), request_id.clone());
@@ -367,13 +401,12 @@ pub(super) async fn generate_workflow_draft(
         done_when: Some(std::sync::Arc::new(local::workflow_draft::reply_complete)),
         cancel: Some(cancel.clone()),
     };
-    let agents =
-        tokio::task::spawn_blocking(
-            move || local::workflow_draft::agent_inventory(&Store::open()?),
-        )
-        .await
-        .map_err(|e| ApiError::from(anyhow!("workflow draft task failed: {e}")))?
-        .map_err(ApiError::from)?;
+    let agents = tokio::task::spawn_blocking(move || {
+        local::workflow_draft::agent_inventory_for_locale(&Store::open()?, inv_locale)
+    })
+    .await
+    .map_err(|e| ApiError::from(anyhow!("workflow draft task failed: {e}")))?
+    .map_err(ApiError::from)?;
     progress(local::draft_support::DraftStage::Inventory);
     let draft = local::workflow_draft::generate(&intent, &locale, &agents, progress, Some(sink))
         .await
@@ -392,10 +425,13 @@ pub(super) async fn generate_workflow_draft(
 /// 分流节点判断标准的 AI 润色：一次 headless 模型调用（最长 120s），只回一段文字；
 /// 分支、走向和落不落稿都留在编辑器里。客户端断开即取消，不让模型调用在后台白跑。
 pub(super) async fn polish_route_criteria(
+    headers: HeaderMap,
     Json(req): Json<local::route_criteria::PolishRequest>,
 ) -> ApiResult {
     let locale = if req.locale.trim().is_empty() {
-        "en".to_string()
+        crate::locale::Locale::from_headers(&headers)
+            .as_tag()
+            .to_string()
     } else {
         req.locale.trim().to_string()
     };
@@ -414,23 +450,40 @@ pub(super) async fn polish_route_criteria(
     Ok(Json(json!({ "criteria": criteria })))
 }
 
-fn draft_intent(req: DraftGenerationRequest) -> std::result::Result<(String, String), ApiError> {
+fn draft_intent(
+    req: DraftGenerationRequest,
+    header_locale: crate::locale::Locale,
+) -> std::result::Result<(String, String), ApiError> {
+    let locale = if req.locale.trim().is_empty() {
+        header_locale
+    } else {
+        crate::locale::Locale::from_tag(req.locale.trim()).unwrap_or(header_locale)
+    };
+    let is_zh = locale == crate::locale::Locale::ZhCn;
     let intent = req.intent.trim().to_string();
     if intent.is_empty() {
-        return Err(bad_request("请先用一句话描述要生成的内容"));
+        return Err(bad_request(if is_zh {
+            "请先用一句话描述要生成的内容"
+        } else {
+            "Please describe what you want to generate in one sentence first."
+        }));
     }
     if intent.chars().count() > local::draft_support::INTENT_CHARS {
-        return Err(bad_request(format!(
-            "描述请控制在 {} 字以内",
-            local::draft_support::INTENT_CHARS
-        )));
+        return Err(bad_request(if is_zh {
+            format!("描述请控制在 {} 字以内", local::draft_support::INTENT_CHARS)
+        } else {
+            format!(
+                "Please keep the description under {} characters.",
+                local::draft_support::INTENT_CHARS
+            )
+        }));
     }
-    let locale = if req.locale.trim().is_empty() {
-        "en".to_string()
+    let locale_tag = if req.locale.trim().is_empty() {
+        locale.as_tag().to_string()
     } else {
         req.locale.trim().to_string()
     };
-    Ok((intent, locale))
+    Ok((intent, locale_tag))
 }
 
 /// 能力中心的技能视图：内置 orx-* 模块与用户技能（上传 + 镜像）合并成一份只读列表，
@@ -606,16 +659,26 @@ pub(super) struct SubmitDraft {
 }
 
 pub(super) async fn submit_draft(
+    headers: HeaderMap,
     Path(session_id): Path<String>,
     Json(request): Json<SubmitDraft>,
 ) -> ApiResult {
+    let is_zh = crate::locale::Locale::from_headers(&headers) == crate::locale::Locale::ZhCn;
     blocking_api(move || {
         let objective = request.objective.trim();
         if objective.is_empty() {
-            return Err(bad_request("请填写研究目标"));
+            return Err(bad_request(if is_zh {
+                "请填写研究目标"
+            } else {
+                "Please enter a research objective."
+            }));
         }
         if objective.len() > 24000 {
-            return Err(bad_request("研究目标不能超过 24000 个字符"));
+            return Err(bad_request(if is_zh {
+                "研究目标不能超过 24000 个字符"
+            } else {
+                "Research objective must not exceed 24,000 characters."
+            }));
         }
         let store = Store::open()?;
         let (study_id, version, deduplicated) = store

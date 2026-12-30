@@ -260,7 +260,7 @@ const S_FEEDBACK: AgentSkill = AgentSkill {
 
 const S_METABOLOMICS: AgentSkill = AgentSkill {
     name: "orx-metabolomics",
-    description: "Run deterministic environmental-exposure metabolomics workflows via `orx metabolomics` (RAW/mzML conversion, MS-DIAL annotation, sample review, QC, differential stats, MetaboAnalystR pathway enrichment, contaminant screening, mechanism evidence chains, and Chinese scientific reports). Use whenever the user works in the metabolomics workbench or asks to analyze LC-MS/MS metabolomics data.",
+    description: "Run deterministic environmental-exposure metabolomics workflows via `orx metabolomics` (RAW/mzML conversion, MS-DIAL annotation, sample review, QC, differential stats, MetaboAnalystR pathway enrichment, contaminant screening, mechanism evidence chains, and scientific reports). Use whenever the user works in the metabolomics workbench or asks to analyze LC-MS/MS metabolomics data.",
     content: METABOLOMICS,
     resources: &[],
 };

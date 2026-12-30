@@ -21,6 +21,7 @@ if __package__ in {None, ""}:
 from analysis.statistics import DifferentialConfig, run_differential_analysis
 from analysis.repeated_measures import RepeatedMeasuresConfig, run_repeated_measures_analysis
 from analysis.differential_inputs import validate_qc_report
+from i18n import t as _t
 from storage_paths import resolve_path, resolve_output_path, safe_replace, safe_unlink
 
 
@@ -271,8 +272,8 @@ def run_differential_pipeline(
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="运行 M06 独立组、配对或三时间点整体差异统计。")
-    parser.add_argument("--qc-dir", help="同一次 M05 运行目录；须显式指定 --design。")
+    parser = argparse.ArgumentParser(description=_t("运行 M06 独立组、配对或三时间点整体差异统计。", "Run M06 independent, paired, or three-timepoint overall differential statistics."))
+    parser.add_argument("--qc-dir", help=_t("同一次 M05 运行目录；须显式指定 --design。", "M05 run directory; --design must be specified explicitly."))
     parser.add_argument("--qc-matrix", help="M05 qc_matrix.csv")
     parser.add_argument(
         "--analysis-metadata", help="M05 qc_analysis_metadata.csv"
@@ -282,21 +283,21 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--qc-report", help="M05 qc_report.json")
     parser.add_argument("--allow-legacy", action="store_true", default=None,
-                        help="显式允许旧版 M05；不提供原生面积检出/插补证据。")
-    parser.add_argument("--reference", help="两组比较的参照组名称")
-    parser.add_argument("--target", help="两组比较的目标组名称")
+                        help=_t("显式允许旧版 M05；不提供原生面积检出/插补证据。", "Explicitly allow legacy M05 without native peak-area detection/imputation provenance."))
+    parser.add_argument("--reference", help=_t("两组比较的参照组名称", "Reference group name for two-group comparison"))
+    parser.add_argument("--target", help=_t("两组比较的目标组名称", "Target group name for two-group comparison"))
     parser.add_argument("--output-dir", default="outputs/differential")
     parser.add_argument(
         "--config-json",
-        help="可选 JSON 文件；键名须符合当前设计的 DifferentialConfig 或 RepeatedMeasuresConfig。",
+        help=_t("可选 JSON 文件；键名须符合当前设计的 DifferentialConfig 或 RepeatedMeasuresConfig。", "Optional JSON file matching DifferentialConfig or RepeatedMeasuresConfig for the selected design."),
     )
     parser.add_argument("--design", choices=("independent", "paired", "repeated_measures"),
-                        help="默认 independent；paired 为配对 t；repeated_measures 为三时间点 ANOVA+GG。")
-    parser.add_argument("--subject-column", help="配对/重复测量的人员字段，默认 subject_id。")
-    parser.add_argument("--min-pairs", type=int, help="每个 feature 最小配对数，默认3。")
+                        help=_t("默认 independent；paired 为配对 t；repeated_measures 为三时间点 ANOVA+GG。", "Defaults to independent; paired uses paired t-test; repeated_measures uses 3-timepoint ANOVA+GG."))
+    parser.add_argument("--subject-column", help=_t("配对/重复测量的人员字段，默认 subject_id。", "Subject ID column for paired/repeated-measures designs (default: subject_id)."))
+    parser.add_argument("--min-pairs", type=int, help=_t("每个 feature 最小配对数，默认3。", "Minimum number of pairs per feature (default: 3)."))
     parser.add_argument("--groups", nargs=3, metavar=("TIME1", "TIME2", "TIME3"),
-                        help="整体检验的三个时间点，如 A B C；不推定实际年份或等间隔。")
-    parser.add_argument("--min-subjects", type=int, help="整体检验每个 feature 最少完整人员数，默认3。")
+                        help=_t("整体检验的三个时间点，如 A B C；不推定实际年份或等间隔。", "Three ordered timepoints for the overall test (e.g., A B C); no calendar spacing assumed."))
+    parser.add_argument("--min-subjects", type=int, help=_t("整体检验每个 feature 最少完整人员数，默认3。", "Minimum complete subjects per feature for the overall test (default: 3)."))
     parser.add_argument("--overwrite", action="store_true")
     return parser
 

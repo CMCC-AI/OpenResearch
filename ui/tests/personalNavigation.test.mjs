@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import ts from "typescript";
+import { zhMessages } from "./paraglideMock.mjs";
 import * as readOnlyApi from "../src/readOnlyApi.ts";
 import { httpErrorMessage } from "../src/httpError.ts";
 import { validateApiResponse } from "../src/apiValidation.ts";
@@ -16,7 +17,7 @@ function load(path, stubs) {
   new Function("require", "exports", code)((name) => name === "./runtimeRequest" ? runtimeRequest : name in stubs ? stubs[name] : require(name), exports);
   return exports;
 }
-const messages = new Proxy({}, { get: (_, key) => () => key });
+const messages = zhMessages;
 const unusedGroupControls = { QuickChatGroupControls: () => null, useCollapsedSidebarGroups: () => [[], () => {}] };
 function fixture() {
   const client = load("../src/queries/client.ts", { "../readOnlyApi": readOnlyApi });
@@ -102,7 +103,7 @@ test("existing project and chat actions stay writable in the personal cache whil
     await f.api.deleteProject("source", false, true);
     assert.equal(requests.length, 6);
     assert.deepEqual(requests.map((request) => request.method), ["PATCH", "POST", "PATCH", "PATCH", "DELETE", "DELETE"]);
-    await assert.rejects(f.api.updateProject("source", { name: "Cannot edit case" }), /仅供浏览/);
+    await assert.rejects(f.api.updateProject("source", { name: "Cannot edit case" }), /read-only/i);
     assert.equal(requests.length, 6, "case writes must never reach the live API");
     assert.equal((await f.api.listProjects())[0].name, "Case");
   } finally { globalThis.fetch = originalFetch; f.cleanup(); }
@@ -167,10 +168,10 @@ test("the original sidebar renders project menus and new-chat controls while a c
     assert.ok(html.includes("我的项目"));
     assert.ok(html.includes("我的对话"));
     assert.ok(html.includes('aria-haspopup="menu"'));
-    assert.ok(html.includes("sidebar_project_details"));
-    assert.ok(html.includes("chat_panel_new_chat"));
-    assert.ok(html.includes("activity_edit"));
-    assert.ok(html.includes("projects_home_delete_project_action"));
+    assert.ok(html.includes(zhMessages.sidebar_project_details({ name: "我的项目" })));
+    assert.ok(html.includes(zhMessages.chat_panel_new_chat()));
+    assert.ok(html.includes(zhMessages.activity_edit()));
+    assert.ok(html.includes(zhMessages.projects_home_delete_project_action()));
     assert.equal(html.includes("Case"), false);
     assert.match(html, /aria-expanded="true"[^>]*>.*?快速对话<\/span>/);
     assert.match(html, /我的快速会话/);
@@ -179,7 +180,7 @@ test("the original sidebar renders project menus and new-chat controls while a c
     } });
     const collapsedHtml = renderToStaticMarkup(React.createElement(ResearchProjectNavigation, { enabled: true }));
     assert.match(collapsedHtml, /aria-expanded="false"[^>]*>.*?快速对话<\/span>/);
-    assert.match(collapsedHtml, /chat_panel_new_chat · 快速对话/);
+    assert.match(collapsedHtml, /新对话 · 快速对话/);
     assert.match(collapsedHtml, /我的对话/);
     assert.doesNotMatch(collapsedHtml, /我的快速会话/);
   } finally {

@@ -560,11 +560,13 @@ pub(super) async fn platform_gateway_cases(headers: HeaderMap) -> Response {
     if let Err(err) = require_loopback_get_origin(&headers) {
         return err.into_response();
     }
+    let locale = crate::locale::Locale::from_headers(&headers);
     match local::platform_gateway::proxy_public_case_request(
         reqwest::Method::GET,
         "/api/platform/local-client/cases",
         None,
         None,
+        Some(locale.as_tag()),
     )
     .await
     {
@@ -581,12 +583,14 @@ pub(super) async fn platform_gateway_case_detail(
     if let Err(err) = require_loopback_get_origin(&headers) {
         return err.into_response();
     }
+    let locale = crate::locale::Locale::from_headers(&headers);
     if !local::platform_gateway::is_valid_uuid(&id) {
-        return (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": "案例不存在或尚未发布" })),
-        )
-            .into_response();
+        let msg = if locale == crate::locale::Locale::ZhCn {
+            "案例不存在或尚未发布"
+        } else {
+            "Case not found or not yet published"
+        };
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": msg }))).into_response();
     }
     let meta_only = query.meta.as_deref() == Some("1");
     let path_suffix = if meta_only {
@@ -609,6 +613,7 @@ pub(super) async fn platform_gateway_case_detail(
         &path_suffix,
         accept_encoding,
         None,
+        Some(locale.as_tag()),
     )
     .await
     {
@@ -626,10 +631,16 @@ pub(super) async fn platform_gateway_case_asset(
     if let Err(err) = require_loopback_get_origin(&headers) {
         return err.into_response();
     }
+    let locale = crate::locale::Locale::from_headers(&headers);
+    let not_found_msg = if locale == crate::locale::Locale::ZhCn {
+        "案例文件不存在或案例已下架"
+    } else {
+        "Case file not found or case is unpublished"
+    };
     let Some(name) = query.name.as_deref() else {
         return (
             StatusCode::NOT_FOUND,
-            Json(json!({ "error": "案例文件不存在或案例已下架" })),
+            Json(json!({ "error": not_found_msg })),
         )
             .into_response();
     };
@@ -638,7 +649,7 @@ pub(super) async fn platform_gateway_case_asset(
     {
         return (
             StatusCode::NOT_FOUND,
-            Json(json!({ "error": "案例文件不存在或案例已下架" })),
+            Json(json!({ "error": not_found_msg })),
         )
             .into_response();
     }
@@ -656,8 +667,14 @@ pub(super) async fn platform_gateway_case_asset(
         "/api/platform/local-client/cases/{id}/assets?name={}",
         urlencoding::encode(name)
     );
-    match local::platform_gateway::proxy_public_case_request(req_method, &path_suffix, None, range)
-        .await
+    match local::platform_gateway::proxy_public_case_request(
+        req_method,
+        &path_suffix,
+        None,
+        range,
+        Some(locale.as_tag()),
+    )
+    .await
     {
         Ok(upstream) => stream_case_proxy_response(upstream, is_head),
         Err(err) => case_proxy_error_response(err),
@@ -671,14 +688,16 @@ pub(super) async fn platform_gateway_case_file(
     if let Err(err) = require_loopback_get_origin(&headers) {
         return err.into_response();
     }
+    let locale = crate::locale::Locale::from_headers(&headers);
     if !local::platform_gateway::is_valid_uuid(&id)
         || !local::platform_gateway::is_valid_uuid(&file_id)
     {
-        return (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": "成果文件不存在或案例已下架" })),
-        )
-            .into_response();
+        let msg = if locale == crate::locale::Locale::ZhCn {
+            "成果文件不存在或案例已下架"
+        } else {
+            "Artifact file not found or case is unpublished"
+        };
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": msg }))).into_response();
     }
     let path_suffix = format!("/api/platform/local-client/cases/{id}/files/{file_id}");
     match local::platform_gateway::proxy_public_case_request(
@@ -686,6 +705,7 @@ pub(super) async fn platform_gateway_case_file(
         &path_suffix,
         None,
         None,
+        Some(locale.as_tag()),
     )
     .await
     {
@@ -733,12 +753,14 @@ pub(super) async fn platform_gateway_literature_proxy(
     } else {
         Some((body_bytes.to_vec(), content_type))
     };
+    let locale = crate::locale::Locale::from_headers(&headers);
     match local::platform_gateway::proxy_literature_request(
         req_method,
         &rest,
         raw_query.as_deref(),
         raw_body,
         range,
+        Some(locale.as_tag()),
     )
     .await
     {
@@ -779,26 +801,31 @@ async fn forward_paper_tracking_proxy(
     } else {
         require_loopback_origin(&headers)?;
     }
+    let locale = crate::locale::Locale::from_headers(&headers);
     let req_method = match method {
         axum::http::Method::GET => reqwest::Method::GET,
         axum::http::Method::POST => reqwest::Method::POST,
         axum::http::Method::PATCH => reqwest::Method::PATCH,
         axum::http::Method::DELETE => reqwest::Method::DELETE,
-        _ => return Err(bad_request("不支持的请求方法")),
+        _ => {
+            return Err(bad_request(
+                locale.text("Unsupported request method", "不支持的请求方法"),
+            ))
+        }
     };
     let payload = if body_bytes.is_empty() || is_read {
         None
     } else {
-        Some(
-            serde_json::from_slice::<Value>(&body_bytes)
-                .map_err(|_| bad_request("请求体不是合法 JSON"))?,
-        )
+        Some(serde_json::from_slice::<Value>(&body_bytes).map_err(|_| {
+            bad_request(locale.text("Request body is not valid JSON", "请求体不是合法 JSON"))
+        })?)
     };
     let data = local::platform_gateway::proxy_paper_tracking(
         req_method,
         rest,
         raw_query.as_deref(),
         payload,
+        Some(locale.as_tag()),
     )
     .await
     .map_err(|e| bad_request(e.to_string()))?;

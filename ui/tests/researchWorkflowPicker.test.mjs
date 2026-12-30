@@ -4,6 +4,9 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import React from "react";
 import ts from "typescript";
+import { zhMessages } from "./paraglideMock.mjs";
+import { overwriteGetLocale } from "../src/paraglide/runtime.js";
+overwriteGetLocale(() => "zh-CN");
 import * as research from "../src/research.ts";
 import { searchWorkflows } from "../src/workflow/model.ts";
 
@@ -14,7 +17,7 @@ function transpile(path) {
 const code = transpile("../src/components/WorkModeSwitch.tsx");
 const searchCode = transpile("../src/workflow/WorkflowSearch.tsx");
 const searchBoxExports = {};
-new Function("require", "exports", searchCode)((name) => require(name), searchBoxExports);
+new Function("require", "exports", searchCode)((name) => (name === "../paraglide/messages.js" ? { m: zhMessages } : require(name)), searchBoxExports);
 
 // 列表数据可按用例改写，紧凑菜单的搜索框阈值行为依赖条目数量。
 let savedWorkflows = [{ id: "wf-1", name: "文献流水线", tasks: [] }, { id: "wf-2", name: "复现流水线", tasks: [] }];
@@ -23,6 +26,7 @@ if (globalThis.document === undefined) globalThis.document = { body: {} };
 
 const exported = {};
 new Function("require", "exports", code)((name) => {
+  if (name === "../paraglide/messages.js") return { m: zhMessages };
   if (name === "../research") return research;
   if (name === "./ModelPicker") return { usePopover: () => ({ open: true, setOpen() {}, ref: { current: null } }) };
   if (name === "react-dom") return { createPortal: (node) => node };

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronRight, Folder, FolderOpen, MessageCircle, MoreHorizontal, Plus, SlidersHorizontal, Users } from "lucide-react";
-import { QUICK_CHAT_PROJECT_NAME, type ChatSession } from "../api";
+import type { ChatSession } from "../api";
 import { m } from "../paraglide/messages.js";
 import { usePopover } from "./ModelPicker";
 import { IconButton, MenuItem, Tooltip } from "./ui";
@@ -57,8 +57,8 @@ export function QuickChatGroupControls({ collapsed, busy, onToggle, onNewChat }:
   onNewChat: () => void;
 }) {
   return <>
-    <SidebarGroupToggle name={QUICK_CHAT_PROJECT_NAME} collapsed={collapsed} busy={busy} onToggle={onToggle} quickChat />
-    <SidebarGroupNewChat name={QUICK_CHAT_PROJECT_NAME} onClick={onNewChat} />
+    <SidebarGroupToggle name={m.quick_chat_name()} collapsed={collapsed} busy={busy} onToggle={onToggle} quickChat />
+    <SidebarGroupNewChat name={m.quick_chat_name()} onClick={onNewChat} />
   </>;
 }
 

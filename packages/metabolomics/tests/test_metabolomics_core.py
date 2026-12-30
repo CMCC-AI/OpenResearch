@@ -859,6 +859,642 @@ class MetabolomicsCoreTest(unittest.TestCase):
         self.assertIn("comparison's complete family.", md)
         self.assertNotIn("&#x27;", md)
 
+    def test_english_llm_prompts_overclaim_guards_and_cli_locale(self) -> None:
+        import contextlib
+        import hashlib
+        import io
+        import re
+        from types import SimpleNamespace
+
+        import pandas as pd
+
+        import llm
+        from analysis.reporting import _context_value, validate_differential
+        from tools.metabolite_summary_tool import ProgressReporter
+        from tools.sample_metadata_tool import parse_description
+
+        cjk = re.compile(r"[\u4e00-\u9fff]")
+        saved_env = {
+            key: os.environ.get(key)
+            for key in (
+                "ORX_LOCALE",
+                "ORX_METABOLOMICS_API_KEY",
+                "OPENAI_API_KEY",
+                "ORX_METABOLOMICS_BASE_URL",
+                "OPENAI_BASE_URL",
+                "ORX_METABOLOMICS_MODEL",
+                "MODEL_NAME",
+            )
+        }
+        try:
+            os.environ["ORX_LOCALE"] = "en"
+            for key in saved_env:
+                if key != "ORX_LOCALE":
+                    os.environ.pop(key, None)
+
+            with self.assertRaises(ValueError) as cfg_err:
+                llm.load_model_config()
+            self.assertIsNone(cjk.search(str(cfg_err.exception)))
+
+            captured_abstract = []
+            abstract_client = SimpleNamespace(
+                model_name="stub-llm",
+                invoke=lambda msgs: (
+                    captured_abstract.append(msgs)
+                    or SimpleNamespace(content='{"relations":[]}')
+                ),
+            )
+            _, abs_meta = llm.extract_abstract(
+                {"pmid": "12345", "title": "Test", "abstract": "No relations."},
+                client=abstract_client,
+            )
+            self.assertIsNone(cjk.search(captured_abstract[0][0]["content"]))
+            self.assertEqual(
+                abs_meta["prompt_sha256"],
+                hashlib.sha256(llm.get_abstract_prompt().encode()).hexdigest(),
+            )
+
+            mech_hyp = [
+                {
+                    "candidate_id": "H1",
+                    "analysis_id": "A1",
+                    "process_label": "Lipid metabolism",
+                    "limitations": ["Small cohort"],
+                    "evidence_gaps": ["No exposure measurement"],
+                    "evidence_dimensions": ["statistical"],
+                    "alternative_explanations": ["Diet"],
+                }
+            ]
+            mech_tables = {
+                "mechanism_relations": pd.DataFrame(
+                    [
+                        {
+                            "candidate_id": "H1",
+                            "analysis_id": "A1",
+                            "entity_type": "compound",
+                            "entity_id": "C001",
+                            "identity_label": "CompoundA",
+                            "process_label": "Lipid metabolism",
+                            "relation_label": "associated_with",
+                            "significant": True,
+                            "observed_direction": "up",
+                            "expected_direction": "up",
+                            "stance": "support",
+                            "role": "anchor",
+                            "reason": "match",
+                            "evidence_text": "Observed association",
+                            "source_id": "S1",
+                            "source_group_id": "G1",
+                            "source_locator": "p1",
+                            "knowledge_id": "K1",
+                            "evidence_id": "E1",
+                        }
+                    ]
+                )
+            }
+            captured_mech = []
+            mech_client = SimpleNamespace(
+                model_name="stub-llm",
+                invoke=lambda msgs: (
+                    captured_mech.append(msgs)
+                    or SimpleNamespace(
+                        content=json.dumps(
+                            {
+                                "drafts": [
+                                    {
+                                        "candidate_id": "H1",
+                                        "interpretation": "This proves that CompoundA drives Lipid metabolism.",
+                                        "alternative_explanations": ["Confounding"],
+                                        "validation_prediction": "Check targeted assay.",
+                                        "validation_suggestions": ["Follow-up cohort"],
+                                    }
+                                ]
+                            }
+                        )
+                    )
+                ),
+            )
+            with self.assertRaises(ValueError) as mech_err:
+                llm.express_mechanisms(mech_hyp, mech_tables, {"title": "Study"}, client=mech_client)
+            self.assertIsNone(cjk.search(captured_mech[0][0]["content"]))
+            self.assertIsNone(cjk.search(str(mech_err.exception)))
+
+            captured_narr = []
+            narr_client = SimpleNamespace(
+                model_name="stub-llm",
+                invoke=lambda msgs: (
+                    captured_narr.append(msgs)
+                    or SimpleNamespace(
+                        content=json.dumps(
+                            {
+                                "claims": [
+                                    {
+                                        "title": "Overclaimed hypothesis",
+                                        "interpretation": "The pathway is activated by CompoundA.",
+                                        "evidence_ids": ["E1", "K1"],
+                                        "limitations": ["Observational"],
+                                        "validation_suggestions": ["Targeted validation"],
+                                    }
+                                ]
+                            }
+                        )
+                    )
+                ),
+            )
+            narr_data = {
+                "study": {"title": "Study"},
+                "analyses": [
+                    {
+                        "analysis_id": "A1",
+                        "design": "independent",
+                        "sample_counts": {"treated": 3, "control": 3},
+                        "summary": {},
+                        "input_provenance": {},
+                    }
+                ],
+            }
+            narr_tables = {
+                "evidence": pd.DataFrame(
+                    [
+                        {
+                            "evidence_id": "E1",
+                            "kind": "feature",
+                            "analysis_id": "A1",
+                            "comparison": "T vs C",
+                            "ion_mode": "pos",
+                            "entity_id": "F1",
+                            "name": "CompoundA",
+                            "significant": True,
+                            "p_value": 0.01,
+                            "fdr": 0.02,
+                            "log2fc": 1.2,
+                            "annotation_basis": "ms2",
+                            "quality_flags": "",
+                        }
+                    ]
+                ),
+                "knowledge_evidence": pd.DataFrame(
+                    [
+                        {
+                            "knowledge_id": "K1",
+                            "analysis_id": "A1",
+                            "entity_type": "compound",
+                            "entity_id": "F1",
+                            "data_evidence_id": "E1",
+                            "evidence_text": "Reported association",
+                            "source_id": "S1",
+                            "source_locator": "p1",
+                            "significant": True,
+                        }
+                    ]
+                ),
+            }
+            with self.assertRaises(ValueError) as narr_err:
+                llm.generate_report_narrative(narr_data, narr_tables, 10, client=narr_client)
+            self.assertIsNone(cjk.search(captured_narr[0][0]["content"]))
+            self.assertIsNone(cjk.search(str(narr_err.exception)))
+
+            captured_meta = []
+            meta_model = SimpleNamespace(
+                invoke=lambda msgs: (
+                    captured_meta.append(msgs)
+                    or SimpleNamespace(tool_calls=[])
+                )
+            )
+            inv = pd.DataFrame([{"sample_id": "S1_POS", "relative_path": "S1_POS.mzML"}])
+            parse_description("S1 is treated sample", model=meta_model, inventory=inv)
+            self.assertIsNone(cjk.search(captured_meta[0][0]["content"]))
+            self.assertIsNone(cjk.search(captured_meta[0][1]["content"]))
+
+            self.assertEqual(_context_value("未提供"), "Not provided")
+            self.assertEqual(_context_value("未记录"), "Not recorded")
+
+            diff_table = pd.DataFrame(
+                [
+                    {
+                        "feature_id": "F1",
+                        "p_value": 0.01,
+                        "fdr_bh": 0.02,
+                        "significant": True,
+                        "test_status": "ok",
+                    }
+                ]
+            )
+            with self.assertRaises(ValueError) as diff_err:
+                validate_differential(
+                    diff_table,
+                    {
+                        "success": True,
+                        "pipeline": "differential_analysis",
+                        "analysis_design": "independent",
+                        "comparison": {"reference_group": "ctrl", "target_group": "case"},
+                        "thresholds": {"fdr": 0.05, "absolute_log2fc": 1.0},
+                    },
+                    "independent",
+                )
+            self.assertIn("two-group M06", str(diff_err.exception))
+            self.assertIsNone(cjk.search(str(diff_err.exception)))
+
+            buf_en = io.StringIO()
+            with contextlib.redirect_stderr(buf_en):
+                ProgressReporter(interval=60).write("started")
+            self.assertIn("[Metabolite Summary]", buf_en.getvalue())
+
+            os.environ["ORX_LOCALE"] = "zh-CN"
+            self.assertEqual(_context_value("Not provided"), "未提供")
+            self.assertEqual(_context_value("Not recorded"), "未记录")
+            buf_zh = io.StringIO()
+            with contextlib.redirect_stderr(buf_zh):
+                ProgressReporter(interval=60).write("开始")
+            self.assertIn("[代谢物汇总]", buf_zh.getvalue())
+        finally:
+            for key, value in saved_env.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+
+    def test_sample_metadata_schema_and_tool_payload_follow_locale(self) -> None:
+        import re
+        from unittest.mock import patch
+
+        import llm
+        from tools.sample_metadata_tool import SampleMetadataRules
+
+        cjk = re.compile(r"[\u4e00-\u9fff]")
+        prev_locale = os.environ.get("ORX_LOCALE")
+        try:
+            os.environ["ORX_LOCALE"] = "en"
+            en_schema = SampleMetadataRules.model_json_schema()
+            self.assertIsNone(cjk.search(json.dumps(en_schema, ensure_ascii=False)))
+
+            captured_payload: dict[str, object] = {}
+
+            class _FakeResponse:
+                status_code = 200
+
+                def json(self) -> dict[str, object]:
+                    return {"choices": [{"message": {"content": "", "tool_calls": []}}]}
+
+            def _fake_post(_url: str, headers: dict[str, str], json: dict[str, object], timeout: float) -> _FakeResponse:
+                captured_payload.update(json)
+                return _FakeResponse()
+
+            cfg = llm.ModelConfig(api_key="test", base_url="http://example.invalid/v1", model_name="test-model")
+            client = llm.OpenAICompatibleClient(cfg).bind_tools([SampleMetadataRules])
+            with patch.object(llm.requests, "post", side_effect=_fake_post):
+                client.invoke([{"role": "user", "content": "S1 is control"}])
+
+            tools_payload = captured_payload["tools"]
+            self.assertIsInstance(tools_payload, list)
+            fn_payload = tools_payload[0]["function"]  # type: ignore[index]
+            self.assertIsNone(cjk.search(json.dumps(fn_payload, ensure_ascii=False)))
+
+            # Switching back to zh-CN (and unset) in the same process restores exact Chinese copy
+            for locale_value in ("zh-CN", None):
+                if locale_value is None:
+                    os.environ.pop("ORX_LOCALE", None)
+                else:
+                    os.environ["ORX_LOCALE"] = locale_value
+                zh_schema = SampleMetadataRules.model_json_schema()
+                self.assertEqual(zh_schema["description"], "从用户原话提取可审核的规则；不确定信息保留空白和问题。")
+                self.assertEqual(
+                    zh_schema["$defs"]["MetadataRule"]["properties"]["evidence"]["description"],
+                    "用户描述中直接支持本规则的原文片段",
+                )
+        finally:
+            if prev_locale is None:
+                os.environ.pop("ORX_LOCALE", None)
+            else:
+                os.environ["ORX_LOCALE"] = prev_locale
+
+    def test_english_overclaim_guard_allows_negated_cautious_prose(self) -> None:
+        from types import SimpleNamespace
+
+        import pandas as pd
+
+        import llm
+
+        prev_locale = os.environ.get("ORX_LOCALE")
+        try:
+            os.environ["ORX_LOCALE"] = "en"
+            mech_hyp = [
+                {
+                    "candidate_id": "H1",
+                    "analysis_id": "A1",
+                    "process_label": "Lipid metabolism",
+                    "limitations": ["Small cohort"],
+                    "evidence_gaps": ["No exposure measurement"],
+                    "evidence_dimensions": ["statistical"],
+                    "alternative_explanations": ["Diet"],
+                }
+            ]
+            mech_tables = {
+                "mechanism_relations": pd.DataFrame(
+                    [
+                        {
+                            "candidate_id": "H1",
+                            "analysis_id": "A1",
+                            "entity_type": "compound",
+                            "entity_id": "C001",
+                            "identity_label": "CompoundA",
+                            "process_label": "Lipid metabolism",
+                            "relation_label": "associated_with",
+                            "significant": True,
+                            "observed_direction": "up",
+                            "expected_direction": "up",
+                            "stance": "support",
+                            "role": "anchor",
+                            "reason": "match",
+                            "evidence_text": "Observed association",
+                            "source_id": "S1",
+                            "source_group_id": "G1",
+                            "source_locator": "p1",
+                            "knowledge_id": "K1",
+                            "evidence_id": "E1",
+                        }
+                    ]
+                )
+            }
+            narr_data = {
+                "study": {"title": "Study"},
+                "analyses": [
+                    {
+                        "analysis_id": "A1",
+                        "design": "independent",
+                        "sample_counts": {"treated": 3, "control": 3},
+                        "summary": {},
+                        "input_provenance": {},
+                    }
+                ],
+            }
+            narr_tables = {
+                "evidence": pd.DataFrame(
+                    [
+                        {
+                            "evidence_id": "E1",
+                            "kind": "feature",
+                            "analysis_id": "A1",
+                            "comparison": "T vs C",
+                            "ion_mode": "pos",
+                            "entity_id": "F1",
+                            "name": "CompoundA",
+                            "significant": True,
+                            "p_value": 0.01,
+                            "fdr": 0.02,
+                            "log2fc": 1.2,
+                            "annotation_basis": "ms2",
+                            "quality_flags": "",
+                        }
+                    ]
+                ),
+                "knowledge_evidence": pd.DataFrame(
+                    [
+                        {
+                            "knowledge_id": "K1",
+                            "analysis_id": "A1",
+                            "entity_type": "compound",
+                            "entity_id": "F1",
+                            "data_evidence_id": "E1",
+                            "evidence_text": "Reported association",
+                            "source_id": "S1",
+                            "source_locator": "p1",
+                            "significant": True,
+                        }
+                    ]
+                ),
+            }
+
+            allowed_sentences = (
+                "It has not been confirmed that CompoundA drives Lipid metabolism.",
+                "No study has proved that CompoundA activates this process.",
+                "It remains unclear whether the pathway is activated, and the analysis cannot assign a probability of mechanism.",
+                "This candidate is not already validated.",
+                "It is unlikely that the pathway is activated.",
+                "The results suggest that the pathway is activated.",
+                "This observation may indicate that the pathway is inhibited.",
+                "It is possible that the pathway is activated.",
+                "CompoundA (e.g., lipid species) may associate with lipid metabolism.",
+            )
+            for sentence in allowed_sentences:
+                mech_client = SimpleNamespace(
+                    model_name="stub-llm",
+                    invoke=lambda _msgs, s=sentence: SimpleNamespace(
+                        content=json.dumps(
+                            {
+                                "drafts": [
+                                    {
+                                        "candidate_id": "H1",
+                                        "interpretation": s,
+                                        "alternative_explanations": ["Confounding"],
+                                        "validation_prediction": "Check targeted assay.",
+                                        "validation_suggestions": ["Follow-up cohort"],
+                                    }
+                                ]
+                            }
+                        )
+                    ),
+                )
+                claims, _ = llm.express_mechanisms(mech_hyp, mech_tables, {"title": "Study"}, client=mech_client)
+                self.assertEqual(claims[0]["interpretation"], sentence)
+
+                narr_client = SimpleNamespace(
+                    model_name="stub-llm",
+                    invoke=lambda _msgs, s=sentence: SimpleNamespace(
+                        content=json.dumps(
+                            {
+                                "claims": [
+                                    {
+                                        "title": "Cautious hypothesis",
+                                        "interpretation": s,
+                                        "evidence_ids": ["E1", "K1"],
+                                        "limitations": ["Observational"],
+                                        "validation_suggestions": ["Targeted validation"],
+                                    }
+                                ]
+                            }
+                        )
+                    ),
+                )
+                narr_claims, _ = llm.generate_report_narrative(narr_data, narr_tables, 10, client=narr_client)
+                self.assertEqual(narr_claims[0]["interpretation"], sentence)
+
+            blocked_mech_sentences = (
+                "This proves that CompoundA drives Lipid metabolism.",
+                "These findings prove that CompoundA drives lipid metabolism.",
+                "These data confirm that CompoundA drives lipid metabolism.",
+                "These results demonstrate that CompoundA drives lipid metabolism.",
+                "This study proves causality between CompoundA and lipid metabolism.",
+                "No confounding was found. This proves that CompoundA drives Lipid metabolism.",
+                "Although not all samples matched, the pathway is activated by CompoundA.",
+                "The candidate is already validated.",
+                "The probability of mechanism is high.",
+                "See doi.org/10.1000/xyz",
+                "Visit www.example.com",
+                "Fetch ftp://example.org/data",
+                "Reported in PMID 123456",
+            )
+            for sentence in blocked_mech_sentences:
+                mech_client = SimpleNamespace(
+                    model_name="stub-llm",
+                    invoke=lambda _msgs, s=sentence: SimpleNamespace(
+                        content=json.dumps(
+                            {
+                                "drafts": [
+                                    {
+                                        "candidate_id": "H1",
+                                        "interpretation": s,
+                                        "alternative_explanations": ["Confounding"],
+                                        "validation_prediction": "Check targeted assay.",
+                                        "validation_suggestions": ["Follow-up cohort"],
+                                    }
+                                ]
+                            }
+                        )
+                    ),
+                )
+                with self.assertRaises(ValueError, msg=f"Expected rejection for: {sentence}"):
+                    llm.express_mechanisms(mech_hyp, mech_tables, {"title": "Study"}, client=mech_client)
+
+            for sentence in (
+                "This proves that CompoundA drives Lipid metabolism.",
+                "These findings prove that CompoundA drives lipid metabolism.",
+                "These data confirm that CompoundA drives lipid metabolism.",
+                "These results demonstrate that CompoundA drives lipid metabolism.",
+                "This study proves causality between CompoundA and lipid metabolism.",
+                "No confounding was found. This proves that CompoundA drives Lipid metabolism.",
+                "Although not all samples matched, the pathway is activated by CompoundA.",
+                "See doi.org/10.1000/xyz",
+                "Visit www.example.com",
+                "Fetch ftp://example.org/data",
+                "Reported in PMID 123456",
+            ):
+                narr_client = SimpleNamespace(
+                    model_name="stub-llm",
+                    invoke=lambda _msgs, s=sentence: SimpleNamespace(
+                        content=json.dumps(
+                            {
+                                "claims": [
+                                    {
+                                        "title": "Overclaimed hypothesis",
+                                        "interpretation": s,
+                                        "evidence_ids": ["E1", "K1"],
+                                        "limitations": ["Observational"],
+                                        "validation_suggestions": ["Targeted validation"],
+                                    }
+                                ]
+                            }
+                        )
+                    ),
+                )
+                with self.assertRaises(ValueError, msg=f"Expected narrative rejection for: {sentence}"):
+                    llm.generate_report_narrative(narr_data, narr_tables, 10, client=narr_client)
+        finally:
+            if prev_locale is None:
+                os.environ.pop("ORX_LOCALE", None)
+            else:
+                os.environ["ORX_LOCALE"] = prev_locale
+
+    def test_cli_help_has_no_cjk_in_english_mode(self) -> None:
+        import contextlib
+        import io
+        import re
+
+        from tools.differential_analysis_tool import _build_parser as build_diff_parser
+        from tools.mechanism_inference_tool import main as mech_main
+        from tools.qc_tool import _build_parser as build_qc_parser
+
+        cjk = re.compile(r"[\u4e00-\u9fff]")
+        prev_locale = os.environ.get("ORX_LOCALE")
+        try:
+            os.environ["ORX_LOCALE"] = "en"
+            for help_text in (build_diff_parser().format_help(), build_qc_parser().format_help()):
+                self.assertIsNone(cjk.search(help_text), help_text)
+
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                with self.assertRaises(SystemExit) as ctx:
+                    orx_metabolomics.main(["--help"])
+                self.assertEqual(ctx.exception.code, 0)
+            self.assertIsNone(cjk.search(buf.getvalue()), buf.getvalue())
+
+            mech_buf = io.StringIO()
+            with contextlib.redirect_stdout(mech_buf), patch_argv(["mechanism_inference_tool.py", "--help"]):
+                with self.assertRaises(SystemExit) as ctx:
+                    mech_main()
+                self.assertEqual(ctx.exception.code, 0)
+            self.assertIsNone(cjk.search(mech_buf.getvalue()), mech_buf.getvalue())
+        finally:
+            if prev_locale is None:
+                os.environ.pop("ORX_LOCALE", None)
+            else:
+                os.environ["ORX_LOCALE"] = prev_locale
+
+    def test_high_frequency_errors_follow_locale(self) -> None:
+        import re
+
+        import pandas as pd
+
+        import storage_paths
+        from tools.evidence_io import publish, require_columns
+        from tools.mechanism_inference_tool import run_mechanism_pipeline
+        from tools.report_writer_tool import ReportSources
+
+        cjk = re.compile(r"[\u4e00-\u9fff]")
+        prev_locale = os.environ.get("ORX_LOCALE")
+        outside_path = self.root / "outside_secret.csv"
+        outside_path.write_text("x\n1\n", encoding="utf-8")
+        existing_dir = self.output_dir / "existing_run"
+        existing_dir.mkdir(exist_ok=True)
+        try:
+            os.environ["ORX_LOCALE"] = "en"
+            with self.assertRaises(ValueError) as in_err:
+                storage_paths.resolve_input_path(outside_path)
+            self.assertIsNone(cjk.search(str(in_err.exception)))
+
+            with self.assertRaises(ValueError) as out_err:
+                storage_paths.resolve_output_path(outside_path)
+            self.assertIsNone(cjk.search(str(out_err.exception)))
+
+            with self.assertRaises(ValueError) as col_err:
+                require_columns(pd.DataFrame({"a": [1]}), ["a", "b"], "observations table")
+            self.assertIsNone(cjk.search(str(col_err.exception)))
+
+            with self.assertRaises(FileExistsError) as pub_err:
+                publish(existing_dir, "test_pipe", "manifest.json", {}, ReportSources(), {})
+            self.assertIsNone(cjk.search(str(pub_err.exception)))
+
+            with self.assertRaises(FileExistsError) as mech_err:
+                run_mechanism_pipeline(output_dir=existing_dir, mechanism_input={})
+            self.assertIsNone(cjk.search(str(mech_err.exception)))
+
+            # Chinese default behavior preserved for both zh-CN and unset
+            for locale_value in ("zh-CN", None):
+                if locale_value is None:
+                    os.environ.pop("ORX_LOCALE", None)
+                else:
+                    os.environ["ORX_LOCALE"] = locale_value
+                with self.assertRaises(ValueError) as zh_in:
+                    storage_paths.resolve_input_path(outside_path)
+                self.assertIn("输入路径必须位于", str(zh_in.exception))
+                with self.assertRaises(ValueError) as zh_col:
+                    require_columns(pd.DataFrame({"a": [1]}), ["a", "b"], "观测表")
+                self.assertIn("缺少字段", str(zh_col.exception))
+                with self.assertRaises(FileExistsError) as zh_pub:
+                    publish(existing_dir, "test_pipe", "manifest.json", {}, ReportSources(), {})
+                self.assertIn("输出目录已存在", str(zh_pub.exception))
+        finally:
+            if prev_locale is None:
+                os.environ.pop("ORX_LOCALE", None)
+            else:
+                os.environ["ORX_LOCALE"] = prev_locale
+
+
+def patch_argv(argv: list[str]):
+    from unittest.mock import patch
+
+    return patch.object(sys, "argv", argv)
+
 
 if __name__ == "__main__":
     unittest.main()

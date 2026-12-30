@@ -19,6 +19,8 @@ import {
   X,
 } from "lucide-react";
 import { Link } from "@tanstack/react-router";
+import { useLocale } from "../../locale";
+import { m } from "../../paraglide/messages.js";
 import { buildDeepReadHookPrompt } from "./trackingApi";
 import type {
   ArticleVersionSummary,
@@ -56,12 +58,14 @@ interface ArticleEvidenceDrawerProps {
   onRequestBlockTopic: (item: TrackingDeliveryItem) => void;
 }
 
-const DOWNVOTE_REASONS: { value: DownvoteReason; label: string }[] = [
-  { value: "off_topic", label: "方向偏了" },
-  { value: "incremental", label: "太水·增量微调" },
-  { value: "duplicate", label: "已看类似" },
-  { value: "block_topic", label: "屏蔽此类主题" },
-];
+function getDownvoteReasons(): { value: DownvoteReason; label: string }[] {
+  return [
+    { value: "off_topic", label: m.tracking_reason_off_topic() },
+    { value: "incremental", label: m.tracking_reason_incremental() },
+    { value: "duplicate", label: m.tracking_reason_duplicate() },
+    { value: "block_topic", label: m.tracking_reason_block_topic() },
+  ];
+}
 
 export function ArticleEvidenceDrawer({
   open,
@@ -89,6 +93,9 @@ export function ArticleEvidenceDrawer({
   onDownvote,
   onRequestBlockTopic,
 }: ArticleEvidenceDrawerProps) {
+  const locale = useLocale();
+  const listSep = locale === "zh-CN" ? "\u3001" : ", ";
+  const downvoteReasons = getDownvoteReasons();
   const [customQuestion, setCustomQuestion] = useState("");
   const [showAbstract, setShowAbstract] = useState(false);
   const [showReasons, setShowReasons] = useState(false);
@@ -182,26 +189,28 @@ export function ArticleEvidenceDrawer({
             {item.paper.title}
           </h3>
           <p className="mt-1.5 mb-0 text-xs text-subtext">
-            {item.paper.authors.slice(0, 4).join("、")}
-            {item.paper.authors.length > 4 ? " 等" : ""}
+            {item.paper.authors.slice(0, 4).join(listSep)}
+            {item.paper.authors.length > 4 ? m.tracking_et_al() : ""}
             {item.paper.affiliations.length > 0 && (
               <span className="text-muted">
                 {" "}
-                / {item.paper.affiliations.slice(0, 2).join("、")}
+                / {item.paper.affiliations.slice(0, 2).join(listSep)}
               </span>
             )}
           </p>
         </div>
 
         <section className="rounded-xl bg-highlight/60 p-4">
-          <div className="text-xs font-medium text-primary">纳入本文依据</div>
+          <div className="text-xs font-medium text-primary">
+            {m.tracking_drawer_included_reason()}
+          </div>
           <p className="mt-1 mb-0 text-sm leading-relaxed text-pretty text-text">
             {item.personalizedRationale}
           </p>
           {item.tldr && (
             <>
               <div className="mt-3 text-xs font-medium text-subtext">
-                一句话核心贡献
+                {m.tracking_core_contribution()}
               </div>
               <p className="mt-1 mb-0 text-xs leading-relaxed text-subtext">
                 {item.tldr}
@@ -218,7 +227,11 @@ export function ArticleEvidenceDrawer({
               onClick={() => setShowAbstract((v) => !v)}
               className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-muted hover:text-text"
             >
-              <span>{showAbstract ? "收起原始摘要" : "展开原始摘要"}</span>
+              <span>
+                {showAbstract
+                  ? m.tracking_collapse_abstract()
+                  : m.tracking_expand_abstract()}
+              </span>
               <ChevronDown
                 size={12}
                 className={`transition-transform ${showAbstract ? "rotate-180" : ""}`}
@@ -235,14 +248,14 @@ export function ArticleEvidenceDrawer({
         <section>
           <div className="flex items-center gap-1.5 text-xs font-semibold text-text">
             <Sparkles size={13} className="text-primary" aria-hidden="true" />
-            <span>精读追问</span>
+            <span>{m.tracking_drawer_hooks_heading()}</span>
           </div>
           <div className="mt-2.5 space-y-2">
             {(item.deepReadHooks.length > 0
               ? item.deepReadHooks
               : [
-                  "该论文的核心假设在真实规模场景下是否成立，关键开销瓶颈在哪里？",
-                  "与主流强基线对比的实验设置是否公平？关键消融缺失了哪些维度？",
+                  m.tracking_default_hook_1(),
+                  m.tracking_default_hook_2(),
                 ]
             ).map((hook, idx) => (
               <button
@@ -276,7 +289,7 @@ export function ArticleEvidenceDrawer({
                   launchDeepRead(item, customQuestion);
                 }
               }}
-              placeholder="输入自定义精读追问…"
+              placeholder={m.tracking_drawer_custom_q_placeholder()}
               className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-text placeholder:text-muted focus-visible:border-primary focus-visible:outline-none"
             />
             <button
@@ -285,7 +298,7 @@ export function ArticleEvidenceDrawer({
               className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-white hover:bg-primary-hover"
             >
               <Send size={12} />
-              <span>精读</span>
+              <span>{m.tracking_drawer_deep_read_btn()}</span>
             </button>
           </div>
         </section>
@@ -302,7 +315,7 @@ export function ArticleEvidenceDrawer({
             }`}
           >
             <ThumbsUp size={12} />
-            <span>很准</span>
+            <span>{m.tracking_upvote_label()}</span>
           </button>
           <div className="relative">
             <button
@@ -312,11 +325,11 @@ export function ArticleEvidenceDrawer({
               className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border-variant bg-background px-2.5 py-1.5 text-xs text-subtext hover:border-border hover:text-text"
             >
               <ThumbsDown size={12} />
-              <span>不准</span>
+              <span>{m.tracking_downvote_short()}</span>
             </button>
             {showReasons && (
               <div className="absolute bottom-full start-0 z-20 mb-1.5 w-40 rounded-xl border border-border bg-background p-1 shadow-popover">
-                {DOWNVOTE_REASONS.map((r) => (
+                {downvoteReasons.map((r) => (
                   <button
                     key={r.value}
                     type="button"
@@ -350,13 +363,19 @@ export function ArticleEvidenceDrawer({
             }`}
           >
             <Pin size={12} />
-            <span>{isSeed ? "已设种子" : "设为种子"}</span>
+            <span>
+              {isSeed ? m.tracking_seed_already() : m.tracking_seed_set()}
+            </span>
           </button>
           <button
             type="button"
             disabled={busy}
             onClick={() => onToggleBookmark(item)}
-            aria-label={isBookmarked ? "取消收藏" : "收藏"}
+            aria-label={
+              isBookmarked
+                ? m.tracking_bookmark_remove()
+                : m.tracking_bookmark_add()
+            }
             className={`inline-flex cursor-pointer items-center justify-center rounded-lg border p-1.5 ${
               isBookmarked
                 ? "border-accent-amber bg-accent-amber-subtle text-accent-amber"
@@ -372,7 +391,11 @@ export function ArticleEvidenceDrawer({
             className="ms-auto inline-flex items-center gap-1 rounded-lg border border-border-variant bg-background px-2.5 py-1.5 text-xs text-subtext no-underline hover:text-text"
           >
             <FileText size={12} />
-            <span>{isOpenAlex ? "原文" : "PDF"}</span>
+            <span>
+              {isOpenAlex
+                ? m.tracking_original_text()
+                : m.tracking_pdf_label()}
+            </span>
           </a>
           {item.paper.codeUrls[0] && (
             <a
@@ -391,7 +414,7 @@ export function ArticleEvidenceDrawer({
               params={{ paperId: deepXivPaperId }}
               className="inline-flex items-center gap-1 rounded-lg border border-primary/30 bg-primary-subtle px-2.5 py-1.5 text-xs font-medium text-primary no-underline hover:bg-highlight"
             >
-              <span>论文精读</span>
+              <span>{m.tracking_paper_deep_read()}</span>
               <ArrowUpRight size={12} />
             </Link>
           )}
@@ -405,7 +428,7 @@ export function ArticleEvidenceDrawer({
       className="fixed inset-0 z-50 flex justify-end bg-modal-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="证据文献与采编审计"
+      aria-label={m.tracking_drawer_aria()}
       onClick={onClose}
     >
       <div
@@ -424,7 +447,7 @@ export function ArticleEvidenceDrawer({
               }`}
             >
               <BookOpen size={12} />
-              <span>引文精读</span>
+              <span>{m.tracking_drawer_tab_paper()}</span>
             </button>
             <button
               type="button"
@@ -436,7 +459,11 @@ export function ArticleEvidenceDrawer({
               }`}
             >
               <Library size={12} />
-              <span>证据库 ({allLibraryEntries.length})</span>
+              <span>
+                {m.tracking_drawer_tab_library({
+                  count: allLibraryEntries.length,
+                })}
+              </span>
             </button>
             <button
               type="button"
@@ -449,7 +476,7 @@ export function ArticleEvidenceDrawer({
             >
               <History size={12} />
               <span>
-                历史版本
+                {m.tracking_drawer_tab_history()}
                 {historyVersions.length > 0
                   ? ` (${historyVersions.length})`
                   : ""}
@@ -465,13 +492,13 @@ export function ArticleEvidenceDrawer({
               }`}
             >
               <Filter size={12} />
-              <span>采编审计</span>
+              <span>{m.tracking_drawer_tab_audit()}</span>
             </button>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="关闭抽屉"
+            aria-label={m.tracking_drawer_close_aria()}
             className="flex size-8 cursor-pointer items-center justify-center rounded-lg text-muted hover:bg-surface hover:text-text"
           >
             <X size={16} />
@@ -484,7 +511,7 @@ export function ArticleEvidenceDrawer({
               renderPaperDetail(selectedItem)
             ) : (
               <div className="py-12 text-center text-xs text-muted">
-                选择正文角标或证据库中的文献查看详情。
+                {m.tracking_drawer_paper_empty()}
               </div>
             ))}
 
@@ -493,10 +520,10 @@ export function ArticleEvidenceDrawer({
               <div className="flex flex-wrap gap-1.5 text-xs">
                 {(
                   [
-                    ["all", "全部"],
-                    ["bookmarked", "已收藏"],
-                    ["deep_reading", "已精读"],
-                    ["seed", "种子"],
+                    ["all", m.tracking_drawer_filter_all()],
+                    ["bookmarked", m.tracking_drawer_filter_bookmarked()],
+                    ["deep_reading", m.tracking_drawer_filter_deep_reading()],
+                    ["seed", m.tracking_drawer_filter_seed()],
                   ] as const
                 ).map(([val, label]) => (
                   <button
@@ -537,14 +564,18 @@ export function ArticleEvidenceDrawer({
                         {item.paper.hasCode && (
                           <span className="text-accent-green">Code</span>
                         )}
-                        {isSeed && <span className="text-primary">种子</span>}
+                        {isSeed && (
+                          <span className="text-primary">
+                            {m.tracking_seed_badge()}
+                          </span>
+                        )}
                       </div>
                     </div>
                   </button>
                 ))}
                 {filteredLibrary.length === 0 && (
                   <div className="py-8 text-center text-xs text-muted">
-                    当前筛选条件下暂无沉淀文献。
+                    {m.tracking_drawer_library_empty()}
                   </div>
                 )}
               </div>
@@ -558,7 +589,7 @@ export function ArticleEvidenceDrawer({
                   const isCurrent = ver.version === viewingVersion;
                   const isLatest = ver.version === latestVersion;
                   const formattedTime = ver.createdAt
-                    ? new Date(ver.createdAt).toLocaleString("zh-CN", {
+                    ? new Date(ver.createdAt).toLocaleString(locale, {
                         month: "2-digit",
                         day: "2-digit",
                         hour: "2-digit",
@@ -585,12 +616,12 @@ export function ArticleEvidenceDrawer({
                         </span>
                         {isLatest && (
                           <span className="rounded bg-accent-green-subtle px-1.5 py-0.5 font-medium text-accent-green">
-                            最新
+                            {m.tracking_drawer_version_latest()}
                           </span>
                         )}
                         {isCurrent && (
                           <span className="rounded bg-surface px-1.5 py-0.5 font-medium text-text">
-                            当前查看
+                            {m.tracking_drawer_version_current()}
                           </span>
                         )}
                         {ver.batchDate && (
@@ -609,7 +640,9 @@ export function ArticleEvidenceDrawer({
                       )}
                       <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs text-muted">
                         <span className="tabular-nums">
-                          累计沉淀 {ver.totalPapersIntegrated} 篇文献
+                          {m.tracking_drawer_version_papers({
+                            count: ver.totalPapersIntegrated,
+                          })}
                         </span>
                         {formattedTime && (
                           <>
@@ -623,7 +656,7 @@ export function ArticleEvidenceDrawer({
                 })
               ) : (
                 <div className="py-12 text-center text-xs text-muted">
-                  暂无历史版本记录。
+                  {m.tracking_drawer_history_empty()}
                 </div>
               )}
             </div>
@@ -634,36 +667,50 @@ export function ArticleEvidenceDrawer({
               <div className="space-y-4 text-xs">
                 <section className="rounded-xl border border-border-variant bg-surface/60 p-4 space-y-2">
                   <div className="font-semibold text-text">
-                    最新批次 {latestRun.batchDate} 漏斗审计
+                    {m.tracking_drawer_audit_title({
+                      date: latestRun.batchDate,
+                    })}
                   </div>
                   <div className="grid grid-cols-4 gap-2 text-center tabular-nums">
                     <div className="rounded-lg bg-background p-2">
                       <div className="text-base font-semibold text-text">
                         {latestRun.scannedCount}
                       </div>
-                      <div className="text-muted">全量底池</div>
+                      <div className="text-muted">
+                        {m.tracking_drawer_audit_pool()}
+                      </div>
                     </div>
                     <div className="rounded-lg bg-background p-2">
                       <div className="text-base font-semibold text-text">
                         {latestRun.l1CandidateCount}
                       </div>
-                      <div className="text-muted">L1 粗召回</div>
+                      <div className="text-muted">
+                        {m.tracking_drawer_audit_l1()}
+                      </div>
                     </div>
                     <div className="rounded-lg bg-background p-2">
                       <div className="text-base font-semibold text-text">
                         {latestRun.l2PassedCount}
                       </div>
-                      <div className="text-muted">L2 精排</div>
+                      <div className="text-muted">
+                        {m.tracking_drawer_audit_l2()}
+                      </div>
                     </div>
                     <div className="rounded-lg bg-background p-2">
                       <div className="text-base font-semibold text-primary">
                         {latestRun.selectedCount}
                       </div>
-                      <div className="text-muted">L3 入选</div>
+                      <div className="text-muted">
+                        {m.tracking_drawer_audit_l3()}
+                      </div>
                     </div>
                   </div>
                   <div className="flex flex-wrap gap-3 pt-1 text-muted">
-                    <span>耗时 {(latestRun.durationMs / 1000).toFixed(1)}s</span>
+                    <span>
+                      {m.tracking_drawer_audit_duration({
+                        sec: (latestRun.durationMs / 1000).toFixed(1),
+                      })}
+                    </span>
                   </div>
                   {(latestRun.funnelMeta.l2Stats ||
                     latestRun.funnelMeta.l2Mode ||
@@ -680,7 +727,10 @@ export function ArticleEvidenceDrawer({
                           L2: LLM {latestRun.funnelMeta.l2Stats.llmBatches}/
                           {latestRun.funnelMeta.l2Stats.totalBatches}
                           {latestRun.funnelMeta.l2Stats.fallbackBatches > 0
-                            ? `（降级 ${latestRun.funnelMeta.l2Stats.fallbackBatches} 批）`
+                            ? m.tracking_drawer_audit_fallback_batches({
+                                count:
+                                  latestRun.funnelMeta.l2Stats.fallbackBatches,
+                              })
                             : ""}
                         </span>
                       ) : latestRun.funnelMeta.l2Mode ? (
@@ -704,9 +754,9 @@ export function ArticleEvidenceDrawer({
                         >
                           L3:{" "}
                           {latestRun.funnelMeta.l3Mode.includes("fallback")
-                            ? "启发式降级"
+                            ? m.tracking_drawer_audit_l3_fallback()
                             : latestRun.funnelMeta.l3Mode === "llm"
-                              ? "LLM 严选"
+                              ? m.tracking_drawer_audit_l3_llm()
                               : latestRun.funnelMeta.l3Mode}
                         </span>
                       )}
@@ -731,7 +781,9 @@ export function ArticleEvidenceDrawer({
                 {latestRun.discardedNotes.length > 0 && (
                   <section className="space-y-1.5">
                     <div className="font-semibold text-text">
-                      终审淘汰与去重（{latestRun.discardedNotes.length}）
+                      {m.tracking_drawer_audit_discarded({
+                        count: latestRun.discardedNotes.length,
+                      })}
                     </div>
                     {latestRun.discardedNotes.map((n, i) => (
                       <div
@@ -750,7 +802,7 @@ export function ArticleEvidenceDrawer({
                 {latestRun.nearMissPapers.length > 0 && (
                   <section className="space-y-1.5">
                     <div className="font-semibold text-text">
-                      未达门槛候选前 5 篇
+                      {m.tracking_drawer_audit_nearmiss()}
                     </div>
                     {latestRun.nearMissPapers.map((nm) => (
                       <div
@@ -771,7 +823,7 @@ export function ArticleEvidenceDrawer({
               </div>
             ) : (
               <div className="py-12 text-center text-xs text-muted">
-                尚未运行采编漏斗。
+                {m.tracking_drawer_audit_empty()}
               </div>
             ))}
         </div>

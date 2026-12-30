@@ -1,10 +1,11 @@
 import { useState, type CSSProperties } from "react";
-import { anthropicInsights } from "./landingContent";
+import { m } from "../paraglide/messages.js";
+import { getLandingContent } from "./landingContent";
 import { landingAsset } from "./landingAssets";
 
 export function AnthropicInsightsSection() {
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const { topics, footnote } = anthropicInsights;
+  const { topics, footnote } = getLandingContent().anthropicInsights;
   const active = topics[selectedIndex] ?? topics[0];
 
   return (
@@ -15,10 +16,8 @@ export function AnthropicInsightsSection() {
     >
       <div className="section-heading">
         <p className="eyebrow">AI FOR SCIENCE INSIGHTS</p>
-        <h2 id="insights-title">洞察高频科研需求，构建核心能力底座</h2>
-        <p className="section-description">
-          超六成科研对话集中在科学数据分析与科学论文撰写，MobileSci 为此构建专属算子与智能体矩阵。
-        </p>
+        <h2 id="insights-title">{m.landing_insights_title()}</h2>
+        <p className="section-description">{m.landing_insights_desc()}</p>
       </div>
 
       <div className="insights-open-layout">
@@ -27,14 +26,14 @@ export function AnthropicInsightsSection() {
           aria-labelledby="insights-chart-caption"
         >
           <figcaption id="insights-chart-caption" className="insights-chart-caption">
-            <strong>研究者使用 AI 科研任务分布</strong>
-            <span>按科研任务 Topic 占比（%）</span>
+            <strong>{m.landing_insights_chart_title()}</strong>
+            <span>{m.landing_insights_chart_sub()}</span>
           </figcaption>
 
           <div
             className="insights-plot"
             role="group"
-            aria-label="Anthropic 科研任务分布柱状图，展示科学数据分析 33.7%、科学论文撰写 32.0%、数据采集 11.5%、构思与假设 4.2%"
+            aria-label={m.landing_insights_plot_aria()}
           >
             <div className="insights-gridlines" aria-hidden="true">
               <span>40%</span>
@@ -85,7 +84,7 @@ export function AnthropicInsightsSection() {
             sizes="(max-width: 960px) 92vw, 560px"
             width="1280"
             height="956"
-            alt="MobileSci 高频能力矩阵：100+ 科学数据算子（数据清洗、统计检验、科研绘图）与 50+ Agents（文献精读、证据写作、独立审稿）"
+            alt={m.landing_insights_art_alt()}
             loading="lazy"
             decoding="async"
           />

@@ -11,6 +11,7 @@ import {
   SECURITY_HEADERS,
   workspaceOrigin,
 } from "./security.mjs";
+import { t } from "./i18n.mjs";
 import { body } from "./tunnel.mjs";
 
 export function configuration(env = process.env) {
@@ -235,7 +236,7 @@ export const input = async (req) => {
     return value;
   } catch (error) {
     if (error instanceof HttpError) throw error;
-    throw new HttpError(400, "JSON 格式无效");
+    throw new HttpError(400, t("Invalid JSON format.", "JSON 格式无效"));
   }
 };
 export const audit = (db, actor, workspace, action, resource = null) =>

@@ -7,6 +7,7 @@ import {
   SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
+import { m } from "../../paraglide/messages.js";
 import { useEffect, useRef, useState } from "react";
 import {
   DANMAKU_CATEGORIES,
@@ -47,33 +48,33 @@ export interface DanmakuControlPopoverProps {
 }
 
 const PERSONA_OPTIONS: Array<{ value: DanmakuPersonaFilter; label: string }> = [
-  { value: "all", label: "全部视角" },
+  { value: "all", get label() { return m.dmk_all_personas(); } },
   { value: "mentor", label: DANMAKU_PERSONA_META.mentor.label },
   { value: "reviewer", label: DANMAKU_PERSONA_META.reviewer.label },
   { value: "concise", label: DANMAKU_PERSONA_META.concise.label },
 ];
 
 const MODE_OPTIONS: Array<{ value: DanmakuDisplayMode; label: string }> = [
-  { value: "marquee", label: "顶部弹幕" },
-  { value: "bubble", label: "伴读气泡" },
+  { value: "marquee", get label() { return m.dmk_mode_marquee(); } },
+  { value: "bubble", get label() { return m.dmk_mode_bubble(); } },
 ];
 
 const DENSITY_OPTIONS: Array<{ value: DanmakuDensity; label: string }> = [
-  { value: "gentle", label: "轻柔" },
-  { value: "normal", label: "适中" },
-  { value: "dense", label: "丰富" },
+  { value: "gentle", get label() { return m.dmk_density_gentle(); } },
+  { value: "normal", get label() { return m.dmk_density_normal(); } },
+  { value: "dense", get label() { return m.dmk_density_dense(); } },
 ];
 
 const FONT_OPTIONS: Array<{ value: DanmakuFontSize; label: string }> = [
-  { value: "sm", label: "小" },
-  { value: "md", label: "中" },
-  { value: "lg", label: "大" },
+  { value: "sm", get label() { return m.dmk_size_sm(); } },
+  { value: "md", get label() { return m.dmk_size_md(); } },
+  { value: "lg", get label() { return m.dmk_size_lg(); } },
 ];
 
 const AREA_OPTIONS: Array<{ value: DanmakuDisplayArea; label: string }> = [
-  { value: "top", label: "顶部 1/4" },
-  { value: "half", label: "上半屏" },
-  { value: "full", label: "全屏" },
+  { value: "top", get label() { return m.dmk_area_top(); } },
+  { value: "half", get label() { return m.dmk_area_half(); } },
+  { value: "full", get label() { return m.dmk_area_full(); } },
 ];
 
 export default function DanmakuControlPopover({
@@ -134,7 +135,7 @@ export default function DanmakuControlPopover({
           }`}
         >
           <MessageSquare size={13} />
-          <span>伴读</span>
+          <span>{m.dmk_btn_label()}</span>
           {preferences.enabled && anchorItems.length > 0 && (
             <span className="rounded-full bg-primary px-1.5 text-xs tabular-nums text-background">
               {anchorItems.length}
@@ -144,7 +145,7 @@ export default function DanmakuControlPopover({
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
-          aria-label="伴读弹幕设置"
+          aria-label={m.dmk_settings_aria()}
           aria-expanded={open}
           className="inline-flex cursor-pointer items-center gap-0.5 border-s border-border px-2 py-1.5 text-xs text-subtext hover:bg-surface hover:text-text"
         >
@@ -158,7 +159,7 @@ export default function DanmakuControlPopover({
           <div className="flex items-center justify-between border-b border-border-variant pb-2.5">
             <div className="flex items-center gap-1.5 text-sm font-semibold text-text">
               <Sparkles size={14} className="text-primary" />
-              AI 伴读弹幕
+              {m.dmk_title()}
               {totalDanmakuCount > 0 && (
                 <span className="text-xs font-normal text-muted">({totalDanmakuCount})</span>
               )}
@@ -172,12 +173,12 @@ export default function DanmakuControlPopover({
                     className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs text-subtext hover:bg-surface hover:text-text"
                   >
                     {paused ? <Play size={12} /> : <Pause size={12} />}
-                    {paused ? "继续" : "暂停"}
+                    {paused ? m.dmk_resume() : m.dmk_pause()}
                   </button>
                   <button
                     type="button"
                     onClick={onReplayAnchor}
-                    title="重播本页弹幕"
+                    title={m.dmk_replay_tip()}
                     className="inline-flex cursor-pointer items-center rounded-md p-1 text-subtext hover:bg-surface hover:text-text"
                   >
                     <RotateCcw size={12} />
@@ -190,17 +191,17 @@ export default function DanmakuControlPopover({
           {status !== "ready" && (
             <div className="mt-3 rounded-xl border border-border-variant bg-surface p-3 text-xs text-subtext">
               {status === "pending" || isGenerating ? (
-                <p className="m-0">正在后台生成伴读弹幕，完成后将自动呈现…</p>
+                <p className="m-0">{m.dmk_pending()}</p>
               ) : (
                 <div className="flex items-center justify-between gap-2">
-                  <span>该论文暂未生成伴读弹幕</span>
+                  <span>{m.dmk_none()}</span>
                   {canGenerate && (
                     <button
                       type="button"
                       onClick={onRequestGenerate}
                       className="shrink-0 cursor-pointer rounded-lg bg-primary px-2.5 py-1 text-xs font-medium text-background"
                     >
-                      立即生成
+                      {m.dmk_generate_now()}
                     </button>
                   )}
                 </div>
@@ -211,7 +212,7 @@ export default function DanmakuControlPopover({
           <div className="mt-3 space-y-3 text-xs">
             {/* Mode */}
             <div className="flex items-center justify-between gap-2">
-              <span className="text-subtext">展示形态</span>
+              <span className="text-subtext">{m.dmk_lbl_mode()}</span>
               <div className="inline-flex rounded-lg bg-surface p-0.5">
                 {MODE_OPTIONS.map((opt) => (
                   <button
@@ -232,7 +233,7 @@ export default function DanmakuControlPopover({
 
             {/* Persona */}
             <div>
-              <div className="mb-1.5 text-subtext">伴读视角</div>
+              <div className="mb-1.5 text-subtext">{m.dmk_lbl_persona()}</div>
               <div className="grid grid-cols-2 gap-1.5">
                 {PERSONA_OPTIONS.map((opt) => (
                   <button
@@ -254,7 +255,7 @@ export default function DanmakuControlPopover({
             {/* Density + Font + Area */}
             <div className="grid grid-cols-3 gap-2">
               <div>
-                <div className="mb-1 text-subtext">密度</div>
+                <div className="mb-1 text-subtext">{m.dmk_lbl_density()}</div>
                 <select
                   value={preferences.density}
                   onChange={(e) => onChangePreferences({ density: e.target.value as DanmakuDensity })}
@@ -266,7 +267,7 @@ export default function DanmakuControlPopover({
                 </select>
               </div>
               <div>
-                <div className="mb-1 text-subtext">字号</div>
+                <div className="mb-1 text-subtext">{m.dmk_lbl_size()}</div>
                 <select
                   value={preferences.fontSize}
                   onChange={(e) => onChangePreferences({ fontSize: e.target.value as DanmakuFontSize })}
@@ -278,7 +279,7 @@ export default function DanmakuControlPopover({
                 </select>
               </div>
               <div>
-                <div className="mb-1 text-subtext">区域</div>
+                <div className="mb-1 text-subtext">{m.dmk_lbl_area()}</div>
                 <select
                   value={preferences.displayArea}
                   onChange={(e) => onChangePreferences({ displayArea: e.target.value as DanmakuDisplayArea })}
@@ -294,7 +295,7 @@ export default function DanmakuControlPopover({
             {/* Speed & Opacity sliders */}
             <div className="space-y-2">
               <label className="flex items-center justify-between text-subtext">
-                <span>速度</span>
+                <span>{m.dmk_lbl_speed()}</span>
                 <span className="tabular-nums text-text">
                   {preferences.speed.toFixed(1)}x · {formatDanmakuSpeedLabel(preferences.speed)}
                 </span>
@@ -309,7 +310,7 @@ export default function DanmakuControlPopover({
                 className="w-full accent-primary"
               />
               <label className="flex items-center justify-between text-subtext">
-                <span>不透明度</span>
+                <span>{m.dmk_lbl_opacity()}</span>
                 <span className="tabular-nums text-text">{Math.round(preferences.opacity * 100)}%</span>
               </label>
               <input
@@ -325,7 +326,7 @@ export default function DanmakuControlPopover({
 
             {/* Category filter chips */}
             <div>
-              <div className="mb-1.5 text-subtext">内容分类</div>
+              <div className="mb-1.5 text-subtext">{m.dmk_lbl_cats()}</div>
               <div className="flex flex-wrap gap-1.5">
                 {DANMAKU_CATEGORIES.map((cat) => {
                   const active = !preferences.hiddenCategories.includes(cat);
@@ -351,13 +352,13 @@ export default function DanmakuControlPopover({
             {anchorItems.length > 0 && (
               <div className="border-t border-border-variant pt-2.5">
                 <div className="mb-1.5 flex items-center justify-between text-subtext">
-                  <span>{anchorLabel}提示（{anchorItems.length}）</span>
+                  <span>{m.dmk_anchor_count({ label: anchorLabel, count: anchorItems.length })}</span>
                   <button
                     type="button"
                     onClick={onResetPreferences}
                     className="cursor-pointer text-primary hover:underline"
                   >
-                    恢复默认
+                    {m.dmk_reset()}
                   </button>
                 </div>
                 <div className="max-h-36 space-y-1.5 overflow-y-auto">

@@ -137,8 +137,8 @@ export function ComposerActionBar({
       <IconButton
         type="button"
         className="composer-attach"
-        title="上传文件或 ZIP（支持多选）"
-        aria-label="上传文件或 ZIP（支持多选）"
+        title={m.start_panel_upload_files_title()}
+        aria-label={m.start_panel_upload_files_title()}
         onClick={() => fileInputRef.current?.click()}
       >
         <FileUp size={16} />
@@ -158,8 +158,8 @@ export function ComposerActionBar({
       />
       <IconButton
         type="button"
-        title="上传整个文件夹"
-        aria-label="上传整个文件夹"
+        title={m.start_panel_upload_folder_title()}
+        aria-label={m.start_panel_upload_folder_title()}
         onClick={() => folderInputRef.current?.click()}
       >
         <FolderUp size={16} />

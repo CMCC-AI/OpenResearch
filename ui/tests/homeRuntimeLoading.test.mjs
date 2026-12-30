@@ -4,6 +4,7 @@ import React from "react";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import * as jsx from "react/jsx-runtime";
+import { zhMessages } from "./paraglideMock.mjs";
 
 const source = readFileSync(new URL("../src/routePages.tsx", import.meta.url), "utf8");
 const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -21,6 +22,7 @@ function home(projects, state) {
     "./components/UpdateBanner": { useUpdateStatus: () => ({ status: null }) },
     "./components/ProjectsHome": { ProjectsHome: "ProjectsHome" },
     "./product/ProductNav": { PlatformFrame: "PlatformFrame" },
+    "./paraglide/messages.js": { m: zhMessages },
   };
   const exports = {};
   new Function("require", "exports", code)(name => mocks[name] ?? empty, exports);

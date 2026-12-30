@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 import * as jsx from "react/jsx-runtime";
 
+import { zhMessages } from "./paraglideMock.mjs";
+
 function loadWebPortalNotice() {
   const output = ts.transpileModule(readFileSync(new URL("../src/product/WebPortalNotice.tsx", import.meta.url), "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
@@ -13,6 +15,7 @@ function loadWebPortalNotice() {
     "react/jsx-runtime": jsx,
     "@tanstack/react-router": { Link: "a" },
     "lucide-react": { ExternalLink: "span" },
+    "../paraglide/messages.js": { m: zhMessages },
   };
   new Function("require", "exports", output)((id) => { assert.ok(id in deps, id); return deps[id]; }, exports);
   return exports;
@@ -79,6 +82,7 @@ function page({ projects = [], projectState = "success", status = "draft", resea
       uploadCaseCover: async (...args) => { calls.push(["cover", ...args]); return { ok: true, cover: "asset:cover-abc.png", name: "cover-abc.png" }; },
     },
     "./WebPortalNotice": loadWebPortalNotice(),
+    "../paraglide/messages.js": zhMessages,
   };
   const webPortalNotice = loadWebPortalNotice();
   dependencies["./WebPortalNotice"] = { WebPortalNotice: (props) => webPortalNotice.WebPortalNotice(props) };

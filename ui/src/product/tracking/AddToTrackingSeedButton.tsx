@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Loader2, Pin } from "lucide-react";
+import { m } from "../../paraglide/messages.js";
 import { useOptionalAuthSession } from "../AuthSession";
 import {
   addSeedToSubscription,
@@ -73,13 +74,15 @@ export function AddToTrackingSeedButton({
       await queryClient.invalidateQueries({
         queryKey: ["paper-tracking", "subscriptions"],
       });
-      setNotice(`已加入「${name}」`);
+      setNotice(m.tracking_seed_added({ name }));
       setTimeout(() => {
         setOpen(false);
         setNotice(null);
       }, 1100);
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "添加失败");
+      setNotice(
+        err instanceof Error ? err.message : m.tracking_seed_add_failed(),
+      );
     } finally {
       setAddingId(null);
     }
@@ -97,13 +100,13 @@ export function AddToTrackingSeedButton({
           }
           setOpen((v) => !v);
         }}
-        title="加入论文追踪种子"
+        title={m.tracking_seed_btn_title()}
         className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border-variant bg-background text-subtext transition-colors hover:border-primary hover:text-primary ${
           compact ? "px-2 py-1 text-xs" : "px-2.5 py-1.5 text-xs"
         }`}
       >
         <Pin size={12} aria-hidden="true" />
-        <span>加入追踪种子</span>
+        <span>{m.tracking_seed_btn_label()}</span>
       </button>
 
       {open && (
@@ -113,12 +116,12 @@ export function AddToTrackingSeedButton({
           className="absolute end-0 bottom-full z-30 mb-1.5 w-60 rounded-xl border border-border bg-background p-2 shadow-popover"
         >
           <div className="px-2 pb-1.5 text-xs font-medium text-subtext">
-            选择要锚定的追踪主题
+            {m.tracking_seed_menu_title()}
           </div>
           {subsQuery.isLoading ? (
             <div className="flex items-center gap-2 px-2 py-2 text-xs text-muted">
               <Loader2 size={12} className="animate-spin" />
-              <span>加载主题中…</span>
+              <span>{m.tracking_seed_loading()}</span>
             </div>
           ) : subsQuery.data?.subscriptions.length ? (
             <div className="space-y-1">
@@ -155,7 +158,7 @@ export function AddToTrackingSeedButton({
               }}
               className="flex w-full cursor-pointer items-center justify-center rounded-lg bg-primary-subtle px-3 py-2 text-xs font-medium text-primary hover:bg-highlight"
             >
-              以此论文创建首个追踪主题
+              {m.tracking_seed_create_first()}
             </button>
           )}
           {notice && (

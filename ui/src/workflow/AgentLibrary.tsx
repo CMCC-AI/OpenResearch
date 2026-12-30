@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Bot, Check, Plus, Search, Sparkle, Sparkles, Trash2, X } from "lucide-react";
+import { m } from "../paraglide/messages.js";
 import { createWorkflowAgent, deleteWorkflowAgent, generateWorkflowAgentDraft, updateWorkflowAgent } from "../api";
 import { createClientTurnId } from "../clientTurnId";
 import { onAgentDraftDelta, onAgentDraftProgress } from "../events";
@@ -21,10 +22,10 @@ const emptyAgent: WorkflowAgentInput = { name: "", description: "", prompt: "", 
 /** 生成期间的阶段文案；key 与后端 agentDraft.progress 事件的 stage 一一对应，
  * 只进 sr-only 供读屏播报，页面上由星星与流式文字表达进度。 */
 const DRAFT_STAGES = [
-  { key: "inventory", label: "整理可用的专家、工具和技能" },
-  { key: "engine", label: "启动生成引擎" },
-  { key: "writing", label: "AI 正在撰写专家设定" },
-  { key: "reviewing", label: "检查并整理草稿" },
+  { key: "inventory", get label() { return m.wf_al_stage_inventory(); } },
+  { key: "engine", get label() { return m.wf_al_stage_engine(); } },
+  { key: "writing", get label() { return m.wf_al_stage_writing(); } },
+  { key: "reviewing", get label() { return m.wf_al_stage_reviewing(); } },
 ] as const;
 
 /** 流式正文里已经能确定的一个字段：text 是当前可见文本，done 表示 JSON 字符串已闭合。 */
@@ -118,17 +119,17 @@ export function AgentDraftPreview({ fields, stage, startedAt, now }: {
       </div>
     </div>;
   };
-  return <div className="flex w-full flex-col gap-6" role="status" aria-label="正在创建专家">
+  return <div className="flex w-full flex-col gap-6" role="status" aria-label={m.wf_al_creating_aria()}>
     <span className="sr-only">
-      {DRAFT_STAGES[current]?.label ?? DRAFT_STAGES[0].label}{stage === "writing" && elapsed > 0 ? `，已等待 ${elapsed} 秒` : ""}
+      {DRAFT_STAGES[current]?.label ?? DRAFT_STAGES[0].label}{stage === "writing" && elapsed > 0 ? m.wf_al_waited_sec({ sec: elapsed }) : ""}
     </span>
-    <FormSection title="基本信息">
+    <FormSection title={m.wf_al_sec_basic()}>
       <div className="flex flex-col gap-4">
-        {cell("name", "名称")}
-        {cell("description", "能力说明")}
+        {cell("name", m.wf_al_label_name())}
+        {cell("description", m.wf_al_label_desc())}
       </div>
     </FormSection>
-    <FormSection title="角色提示词" count={promptText ? `${promptText.length}/24000` : undefined}>
+    <FormSection title={m.wf_al_sec_prompt()} count={promptText ? `${promptText.length}/24000` : undefined}>
       <div ref={promptRef} className="flex max-h-72 min-h-48 items-start overflow-y-auto rounded-md border border-border bg-background px-3 py-2.5 text-sm leading-relaxed text-text">
         {fields?.prompt
           ? <span className="whitespace-pre-wrap break-words">{promptText}{writing === "prompt" && caret}</span>
@@ -196,11 +197,11 @@ function AgentIconPicker({ value, onChange }: { value: string; onChange: (icon: 
   ].join(" ");
   return <div className="flex flex-col gap-1.5">
     <div className="flex items-baseline justify-between gap-2 text-sm">
-      <span id={labelId} className="text-text">图标</span>
-      <span className="text-xs text-muted">{value ? "已选定" : "不选则自动分配"}</span>
+      <span id={labelId} className="text-text">{m.wf_al_icon_label()}</span>
+      <span className="text-xs text-muted">{value ? m.wf_al_icon_selected() : m.wf_al_icon_auto_hint()}</span>
     </div>
     <div role="radiogroup" aria-labelledby={labelId} className="flex flex-wrap items-center gap-2">
-      <button type="button" role="radio" aria-checked={!value} title="自动分配" onClick={() => onChange("")} className={`${tile(!value)} ${value ? "text-subtext" : "text-primary"}`}>
+      <button type="button" role="radio" aria-checked={!value} title={m.wf_al_icon_auto_title()} onClick={() => onChange("")} className={`${tile(!value)} ${value ? "text-subtext" : "text-primary"}`}>
         <Bot size={18} aria-hidden="true" />
       </button>
       {customAvatarPool.map((name) => <button key={name} type="button" role="radio" aria-checked={value === name} title={name} onClick={() => onChange(name)} className={tile(value === name)}>
@@ -226,11 +227,11 @@ export function AgentForm({ form, typed, mcpServers, userSkills, operators = [],
     const snippet = buildAgentPromptSnippetForOperators([op], operatorBaseUrl);
     const current = (typed ? typed.prompt : form.prompt).trim();
     if (current.includes(op.scriptPath)) {
-      showAlert(`提示词中已包含算子「${op.name}」的调用说明`, "info");
+      showAlert(m.wf_al_op_exists({ name: op.name }), "info");
       return;
     }
     edit("prompt", current ? `${current}\n\n${snippet}` : snippet);
-    showAlert(`已将算子「${op.name}」调用规范写入角色提示词`, "success");
+    showAlert(m.wf_al_op_inserted({ name: op.name }), "success");
   }
   const nameValue = typed ? typed.name : form.name;
   const descriptionValue = typed ? typed.description : form.description;
@@ -245,34 +246,34 @@ export function AgentForm({ form, typed, mcpServers, userSkills, operators = [],
   const visibleUserSkills = userSkills.filter((skill) => matchesNeedle(skill.name, skill.description, skillNeedle));
   return <div className="flex w-full flex-col gap-5">
     <div className="flex min-w-0 flex-col gap-6">
-      <FormSection title="基本信息">
+      <FormSection title={m.wf_al_sec_basic()}>
           <div className="flex flex-col gap-1.5">
             <div className="flex items-baseline justify-between gap-2 text-sm">
-              <label htmlFor={`${fieldId}-name`} className="text-text">名称</label>
+              <label htmlFor={`${fieldId}-name`} className="text-text">{m.wf_al_label_name()}</label>
               <span className="text-xs tabular-nums text-muted">{nameValue.length}/120</span>
             </div>
-            <Input id={`${fieldId}-name`} data-initial-focus value={nameValue} maxLength={120} placeholder="例如：论文统计审查员" onChange={(event) => edit("name", event.target.value)} />
+            <Input id={`${fieldId}-name`} data-initial-focus value={nameValue} maxLength={120} placeholder={m.wf_al_placeholder_name()} onChange={(event) => edit("name", event.target.value)} />
           </div>
           <AgentIconPicker value={form.icon} onChange={(icon) => onFormChange({ ...form, icon })} />
           <div className="flex flex-col gap-1.5">
             <div className="flex items-baseline justify-between gap-2 text-sm">
-              <label htmlFor={`${fieldId}-description`} className="text-text">能力说明</label>
+              <label htmlFor={`${fieldId}-description`} className="text-text">{m.wf_al_label_desc()}</label>
               <span className="text-xs tabular-nums text-muted">{descriptionValue.length}/2048</span>
             </div>
-            <Input id={`${fieldId}-description`} value={descriptionValue} maxLength={2048} placeholder="用于识别该 Agent 的职责和适用范围" onChange={(event) => edit("description", event.target.value)} />
+            <Input id={`${fieldId}-description`} value={descriptionValue} maxLength={2048} placeholder={m.wf_al_placeholder_desc()} onChange={(event) => edit("description", event.target.value)} />
           </div>
         </FormSection>
-        <FormSection title="角色提示词" count={`${promptValue.length}/24000`}>
-          <label htmlFor={`${fieldId}-prompt`} className="sr-only">角色提示词</label>
-          <textarea id={`${fieldId}-prompt`} className="min-h-64 resize-y rounded-md border border-border bg-background p-3 text-sm leading-relaxed text-text outline-none focus:border-text" value={promptValue} maxLength={24000} placeholder="说明这个专家的职责、怎么使用证据、要输出什么、不能做什么" onChange={(event) => edit("prompt", event.target.value)} />
+        <FormSection title={m.wf_al_sec_prompt()} count={`${promptValue.length}/24000`}>
+          <label htmlFor={`${fieldId}-prompt`} className="sr-only">{m.wf_al_sec_prompt()}</label>
+          <textarea id={`${fieldId}-prompt`} className="min-h-64 resize-y rounded-md border border-border bg-background p-3 text-sm leading-relaxed text-text outline-none focus:border-text" value={promptValue} maxLength={24000} placeholder={m.wf_al_placeholder_prompt()} onChange={(event) => edit("prompt", event.target.value)} />
         </FormSection>
-        <FormSection title="MCP 服务" hint="该专家工作时可以调用这些服务" count={mcpServers.length > 0 ? `已选 ${form.mcpServers.length}/${mcpServers.length}` : undefined}>
+        <FormSection title={m.wf_al_sec_mcp()} hint={m.wf_al_sec_mcp_hint()} count={mcpServers.length > 0 ? m.wf_al_selected_ratio({ selected: form.mcpServers.length, total: mcpServers.length }) : undefined}>
           {mcpServers.length === 0
-            ? <EmptyHint>还没有登记 MCP 服务；可先到 MCP 页添加，或在对话里让 AI 提议。</EmptyHint>
+            ? <EmptyHint>{m.wf_al_mcp_empty()}</EmptyHint>
             : <>
-              {mcpServers.length > 4 && <FilterInput value={mcpQuery} onChange={setMcpQuery} placeholder="搜索服务名称或说明" label="搜索 MCP 服务" />}
+              {mcpServers.length > 4 && <FilterInput value={mcpQuery} onChange={setMcpQuery} placeholder={m.wf_al_search_mcp_ph()} label={m.wf_al_search_mcp_aria()} />}
               {visibleMcpServers.length === 0
-                ? <EmptyHint>没有匹配「{mcpQuery.trim()}」的 MCP 服务。</EmptyHint>
+                ? <EmptyHint>{m.wf_al_no_mcp_match({ query: mcpQuery.trim() })}</EmptyHint>
                 : <div className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
                   {visibleMcpServers.map((server) => <ToggleCard
                     key={server.id}
@@ -285,13 +286,13 @@ export function AgentForm({ form, typed, mcpServers, userSkills, operators = [],
                 </div>}
             </>}
         </FormSection>
-        <FormSection title="使用的技能" hint="未勾选的技能不生效" count={userSkills.length > 0 ? `已选 ${form.userSkills.length}/${userSkills.length}` : undefined}>
+        <FormSection title={m.wf_al_sec_skills()} hint={m.wf_al_sec_skills_hint()} count={userSkills.length > 0 ? m.wf_al_selected_ratio({ selected: form.userSkills.length, total: userSkills.length }) : undefined}>
           {userSkills.length === 0
-            ? <EmptyHint>还没有上传技能；可先到 Skills 页上传，或在对话里让 AI 登记。</EmptyHint>
+            ? <EmptyHint>{m.wf_al_skills_empty()}</EmptyHint>
             : <>
-              {userSkills.length > 4 && <FilterInput value={skillQuery} onChange={setSkillQuery} placeholder="搜索技能名称或说明" label="搜索技能" />}
+              {userSkills.length > 4 && <FilterInput value={skillQuery} onChange={setSkillQuery} placeholder={m.wf_al_search_skills_ph()} label={m.wf_al_search_skills_aria()} />}
               {visibleUserSkills.length === 0
-                ? <EmptyHint>没有匹配「{skillQuery.trim()}」的技能。</EmptyHint>
+                ? <EmptyHint>{m.wf_al_no_skill_match({ query: skillQuery.trim() })}</EmptyHint>
                 : <div className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
                   {visibleUserSkills.map((skill) => <ToggleCard
                     key={skill.name}
@@ -303,7 +304,7 @@ export function AgentForm({ form, typed, mcpServers, userSkills, operators = [],
                 </div>}
             </>}
         </FormSection>
-        {operators.length > 0 && <FormSection title="挂载科学工具算子" hint="点击算子即可把对应的拉取与运行规范插入角色提示词">
+        {operators.length > 0 && <FormSection title={m.wf_al_sec_ops()} hint={m.wf_al_sec_ops_hint()}>
           <div className="flex flex-wrap gap-1.5">
             {operators.map((op) => (
               <Button key={op.id} size="small" variant="ghost" onClick={() => insertOperator(op)}>+ {op.name}</Button>
@@ -327,19 +328,19 @@ function AgentDraftSection({ open, busy, intent, operators, onToggle, onIntentCh
   onGenerate: () => void;
 }) {
   if (!open) return <div className="flex flex-wrap items-center gap-2.5">
-    <Button onClick={onToggle}><Sparkles size={15} />AI 帮我建</Button>
-    <span className="text-xs text-subtext">说一句话，AI 帮你填好这份表单</span>
+    <Button onClick={onToggle}><Sparkles size={15} />{m.wf_al_ai_btn()}</Button>
+    <span className="text-xs text-subtext">{m.wf_al_ai_sub()}</span>
   </div>;
-  return <FormSection title="AI 帮我建" action={<Button size="small" variant="ghost" onClick={onToggle}>收起</Button>}>
+  return <FormSection title={m.wf_al_ai_btn()} action={<Button size="small" variant="ghost" onClick={onToggle}>{m.wf_al_ai_collapse()}</Button>}>
     <div className="flex flex-col gap-2">
-      <textarea className="min-h-24 resize-y rounded-md border border-border bg-background p-2.5 text-sm text-text outline-none focus:border-text" value={intent} placeholder="这个专家要负责什么？" onChange={(event) => onIntentChange(event.target.value)} />
+      <textarea className="min-h-24 resize-y rounded-md border border-border bg-background p-2.5 text-sm text-text outline-none focus:border-text" value={intent} placeholder={m.wf_al_ai_ph()} onChange={(event) => onIntentChange(event.target.value)} />
       <p className="m-0 text-xs text-subtext">
-        比如：帮我建一个专门做质谱寻峰与代谢组学分析的专家。
-        {operators.length > 0 && "需要科学工具算子时 AI 会按任务自动关联，并写好真实脚本的调用说明。"}
+        {m.wf_al_ai_example()}
+        {operators.length > 0 && m.wf_al_ai_ops_note()}
       </p>
       <div className="flex items-center justify-end">
         <Button size="small" variant="primary" disabled={!intent.trim() || busy} onClick={onGenerate}>
-          {busy ? <span className="flex items-center gap-2"><Spinner />生成中…</span> : "生成草稿"}
+          {busy ? <span className="flex items-center gap-2"><Spinner />{m.wf_al_generating()}</span> : m.wf_al_generate_draft()}
         </Button>
       </div>
     </div>
@@ -374,10 +375,10 @@ export function AgentFormDrawer({ selected, form, typed, busy, drafting, draftSt
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   useDialogFocus(dialogRef, onClose);
-  const title = drafting ? "正在创建这个专家" : selected ? `编辑 ${selected.name}` : "创建自定义 Agent";
+  const title = drafting ? m.wf_al_drawer_creating() : selected ? m.wf_al_drawer_edit({ name: selected.name }) : m.wf_al_drawer_create();
   const hint = drafting
-    ? "生成完成后草稿会自动填进这份表单，确认或修改后再保存。"
-    : selected ? "修改名称、提示词和挂载能力，保存后立即生效。" : "填写名称与角色设定，保存后就能加入工作流。";
+    ? m.wf_al_hint_creating()
+    : selected ? m.wf_al_hint_edit() : m.wf_al_hint_create();
   const canSave = Boolean(form.name.trim() && form.prompt.trim());
   return <>
     <div aria-hidden="true" className="agent-drawer-backdrop absolute inset-0 z-30" onClick={onClose} />
@@ -394,7 +395,7 @@ export function AgentFormDrawer({ selected, form, typed, busy, drafting, draftSt
           <h2 id={titleId} className="m-0 text-base font-normal text-text">{title}</h2>
           <p className="mb-0 mt-1 text-xs leading-relaxed text-subtext">{hint}</p>
         </div>
-        <IconButton aria-label="关闭" title="关闭" disabled={busy} onClick={onClose}><X size={16} /></IconButton>
+        <IconButton aria-label={m.wf_ab_close()} title={m.wf_ab_close()} disabled={busy} onClick={onClose}><X size={16} /></IconButton>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
         {drafting
@@ -405,15 +406,15 @@ export function AgentFormDrawer({ selected, form, typed, busy, drafting, draftSt
             </div>}
       </div>
       {drafting && onStopDraft && <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border px-5 py-3">
-        <span className="text-xs text-subtext">不想等了可以停下，已写的一句话会保留。</span>
-        <Button variant="ghost" onClick={onStopDraft}>停止生成</Button>
+        <span className="text-xs text-subtext">{m.wf_al_draft_stop_hint()}</span>
+        <Button variant="ghost" onClick={onStopDraft}>{m.wf_al_draft_stop_btn()}</Button>
       </footer>}
       {!drafting && <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border px-5 py-3">
-        <div>{selected && !selected.builtIn && <Button variant="danger" disabled={busy} onClick={onDelete}><Trash2 size={14} />删除</Button>}</div>
+        <div>{selected && !selected.builtIn && <Button variant="danger" disabled={busy} onClick={onDelete}><Trash2 size={14} />{m.wf_mcp_delete_btn()}</Button>}</div>
         <div className="flex items-center gap-2">
-          <Button variant="ghost" disabled={busy} onClick={onClose}>取消</Button>
+          <Button variant="ghost" disabled={busy} onClick={onClose}>{m.wf_al_cancel()}</Button>
           <Button variant="primary" disabled={busy || !canSave} onClick={onSave}>
-            {busy ? <span className="flex items-center gap-2"><Spinner />保存中…</span> : selected ? "保存" : "创建 Agent"}
+            {busy ? <span className="flex items-center gap-2"><Spinner />{m.wf_al_saving()}</span> : selected ? m.wf_al_save() : m.wf_al_create_btn()}
           </Button>
         </div>
       </footer>}
@@ -640,7 +641,7 @@ export function AgentLibrary({ agents, mcpServers = [], userSkills = [], operato
       await onChanged();
       // 保存后回到列表：新卡片直接出现在左侧，不用再点一次关闭。
       closeForm();
-      showAlert(selected ? "Agent 已保存" : "自定义 Agent 已创建", "success");
+      showAlert(selected ? m.wf_al_saved_ok() : m.wf_al_created_ok(), "success");
     } catch (error) {
       showAlert(error instanceof Error ? error.message : String(error), "error");
     } finally {
@@ -649,7 +650,7 @@ export function AgentLibrary({ agents, mcpServers = [], userSkills = [], operato
   }
 
   async function remove(agent: WorkflowAgent) {
-    if (!window.confirm(`删除自定义 Agent“${agent.name}”？已经在跑的计划仍保留当时的提示词。`)) return;
+    if (!window.confirm(m.wf_al_confirm_delete({ name: agent.name }))) return;
     setBusy(true);
     setDraft(null);
     setTyping(null);
@@ -675,20 +676,20 @@ export function AgentLibrary({ agents, mcpServers = [], userSkills = [], operato
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="m-0 text-lg font-normal">Agents</h2>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <Button variant="primary" className="rounded-full border-text bg-text text-background [&:hover:not(:disabled)]:border-text [&:hover:not(:disabled)]:bg-text/90" onClick={() => openForm(null)}><Plus size={15} />新建 Agent</Button>
+          <Button variant="primary" className="rounded-full border-text bg-text text-background [&:hover:not(:disabled)]:border-text [&:hover:not(:disabled)]:bg-text/90" onClick={() => openForm(null)}><Plus size={15} />{m.wf_al_new_btn()}</Button>
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <AgentSourceTabs value={source} counts={sourceCounts} onChange={setSource} />
-        <AgentSearchField value={query} onChange={setQuery} label="搜索 Agent" />
+        <AgentSearchField value={query} onChange={setQuery} label={m.wf_al_search_aria()} />
       </div>
       {/* 专家组只归属内置专家：内置页里再细分，全部和自定义页不显示这排无效筛选。 */}
       {source === "builtin" && filters.length > 1 && <AgentGroupTabs options={filters} value={activeFilter} onChange={setFilter} />}
     </header>
     {agents.length === 0
-      ? <p className="m-0 text-sm text-subtext">内置专家随产品发布；自定义 Agent 点右上角「新建 Agent」创建。</p>
+      ? <p className="m-0 text-sm text-subtext">{m.wf_al_empty_all()}</p>
       : visible.length === 0
-        ? <p className="m-0 text-sm text-subtext">{source === "custom" ? "还没有自定义 Agent，点右上角「新建 Agent」创建。" : "没有匹配的 Agent，换个关键词或切回「全部」。"}</p>
+        ? <p className="m-0 text-sm text-subtext">{source === "custom" ? m.wf_al_empty_custom() : m.wf_al_empty_match()}</p>
         : <AgentSections
           agents={visible}
           activeFilter={activeFilter}

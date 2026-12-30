@@ -214,7 +214,7 @@ export function WorktreeTab({
             <CodeTabNote>{m.worktree_tab_loading()}</CodeTabNote>
           ) : filesTree.dirs.size === 0 && filesTree.files.length === 0 ? (
             filterQuery.trim() ? (
-              <CodeTabNote>没有匹配的文件</CodeTabNote>
+              <CodeTabNote>{m.code_no_match()}</CodeTabNote>
             ) : (
               <WorkspaceEmptyState
                 icon={FolderOpen}

@@ -107,6 +107,20 @@ pub(crate) fn set_persisted_account_url(account_url: Option<String>) -> std::io:
     })
 }
 
+pub(crate) fn persisted_dashboard_locale() -> Option<String> {
+    load_settings()
+        .and_then(|s| s.dashboard_locale)
+        .filter(|s| !s.trim().is_empty())
+}
+
+pub(crate) fn set_persisted_dashboard_locale(locale: Option<String>) -> std::io::Result<()> {
+    mutate_settings(|s| {
+        s.dashboard_locale = locale
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    })
+}
+
 pub(crate) fn compute_default() -> Option<(String, Option<String>)> {
     let s = load_settings()?;
     let backend = s.default_backend.filter(|b| !b.is_empty())?;

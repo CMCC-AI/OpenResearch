@@ -146,6 +146,7 @@ export async function updateTopicArticleFromBatch({
   batchDate,
   newPapers,
   onProgress = null,
+  locale = "zh-CN",
 }) {
   const normalizedDate = formatDateKey(batchDate);
   if (!Array.isArray(newPapers) || newPapers.length === 0) {
@@ -187,6 +188,7 @@ export async function updateTopicArticleFromBatch({
     subscription,
     existingArticle,
     previousEntries,
+    locale,
     newPapers: newPapers.map((p) => ({
       arxivBaseId: p.arxivBaseId || p.arxiv_base_id,
       title: p.title,
@@ -223,14 +225,20 @@ export async function updateTopicArticleFromBatch({
   const finalTitle =
     clean.title ||
     existingArticle?.title ||
-    `${subscription.name}：前沿进展与技术脉络综述`;
+    (locale === "en"
+      ? `${subscription.name}: Frontier Progress & Synthesis`
+      : `${subscription.name}：前沿进展与技术脉络综述`);
   const finalSubtitle =
     clean.subtitle ||
     existingArticle?.subtitle ||
-    `持续追踪 ${subscription.name} 方向核心突破与方法演进`;
+    (locale === "en"
+      ? `Continuous tracking of core breakthroughs and evolving methods in ${subscription.name}`
+      : `持续追踪 ${subscription.name} 方向核心突破与方法演进`);
   const finalHeadline =
     clean.chronicleHeadline ||
-    `${normalizedDate} 追踪更新：新增 ${newPaperIds.length} 篇核心文献`;
+    (locale === "en"
+      ? `${normalizedDate} update: ${newPaperIds.length} new core papers`
+      : `${normalizedDate} 追踪更新：新增 ${newPaperIds.length} 篇核心文献`);
 
   const entryId = randomUUID();
   const newEntrySnapshot = {

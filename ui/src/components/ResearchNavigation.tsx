@@ -8,7 +8,7 @@ import { listChatSessionsQuery } from "../queries/chat";
 import { useLocale } from "../locale";
 import { taskLocation } from "../workspaceState";
 import { useSessionNavigation } from "../useSessionNavigation";
-import { QUICK_CHAT_PROJECT_ID, QUICK_CHAT_PROJECT_NAME, isQuickChatProject, deleteChatSession, renameChatSession, setChatSessionArchived, type ChatSession } from "../api";
+import { QUICK_CHAT_PROJECT_ID, isQuickChatProject, deleteChatSession, renameChatSession, setChatSessionArchived, type ChatSession } from "../api";
 import { deleteSessionEndingResearch, researchBlocksSessionDelete } from "../deleteSession";
 import { ProjectInfoCard } from "./ProjectInfoCard";
 import { QuickChatGroupControls, SessionFilterMenu, SessionRow, useCollapsedSidebarGroups, type SessionFilter } from "./NativeSidebarRows";
@@ -101,7 +101,7 @@ export function ResearchProjectNavigation({ enabled }: { enabled: boolean }) {
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       // 进行中的研究会挡住删除：给出一键结束本轮研究并删除的入口，和项目侧栏保持一致。
-      const alertId = showAlert(reason, "error", researchBlocksSessionDelete(reason) ? {
+      const alertId = showAlert(reason, "error", researchBlocksSessionDelete(error) ? {
         action: { label: m.chat_end_research_then_delete(), onClick: () => { dismissAlert(alertId); void act(() => deleteSessionEndingResearch(session.id, true), session); } },
       } : undefined);
     }
@@ -119,8 +119,8 @@ export function ResearchProjectNavigation({ enabled }: { enabled: boolean }) {
     onRename={(title) => void act(() => renameChatSession(session.id, title, true), session)}
     onSetArchived={(archived) => void act(() => setChatSessionArchived(session.id, archived, true), session)}
     onDelete={() => void removeSession(session)} />;
-  const skeleton = <div role="status" aria-busy="true" aria-label="正在准备项目列表" className="flex flex-col gap-2.5 px-2 py-1">
-    <p className="m-0 text-xs text-subtext">正在准备项目列表…</p>
+  const skeleton = <div role="status" aria-busy="true" aria-label={m.nav_preparing_projects()} className="flex flex-col gap-2.5 px-2 py-1">
+    <p className="m-0 text-xs text-subtext">{m.nav_preparing_projects_ellipsis()}</p>
     <div aria-hidden="true" className="flex flex-col gap-2 motion-safe:animate-pulse">
       <div className="h-4 w-3/4 rounded bg-panel" />
       <div className="ms-3 h-3.5 w-2/3 rounded bg-panel" />
@@ -133,9 +133,9 @@ export function ResearchProjectNavigation({ enabled }: { enabled: boolean }) {
     <div className="research-projects flex min-h-0 flex-1 flex-col">
       <div className={sidebarClasses.heading}><h2 className={sidebarClasses.label}>{grouping === "projects" ? m.projects_home_projects() : m.chat_all_sessions()}</h2><div className={sidebarClasses.actions}><IconButton size="small" aria-label={m.projects_home_new_project()} onClick={() => void navigate({ to: "/projects", search: { new: true } })}><FolderPlus size={15} /></IconButton><SessionFilterMenu value={filter} onChange={setFilter} grouping={grouping} onGroupingChange={(next) => { setGrouping(next); try { localStorage.setItem("sidebar-grouping", next); } catch { /* optional */ } }} /></div></div>
       <div className="rail-body min-h-0 flex-1 overflow-y-auto">
-        {projects.isPlaceholderData && <p role="status" className="m-0 px-2 pb-1 text-xs text-subtext">正在唤醒工作环境，同步最新项目…</p>}
-        {!enabled && !projects.data ? <p className="px-2 text-xs text-subtext">返回工作区后加载研究项目</p> : projects.error ? <div className="px-2 text-xs text-accent-red">项目读取失败<Button size="small" onClick={() => void projects.refetch()}>重试</Button></div> : projects.isPending ? skeleton : grouping === "list" ? <>{matching([...sessions.flatMap((query) => query.data ?? []), ...(quickChatSessions.data ?? [])]).map(renderSession)}{(sessions.some((query) => query.isPending) || quickChatSessions.isPending) && <p className={`m-0 ${sidebarClasses.status}`}>正在读取会话…</p>}{(sessions.some((query) => query.error) || quickChatSessions.error) && <Button size="small" onClick={() => { sessions.forEach((query) => { if (query.error) void query.refetch(); }); if (quickChatSessions.error) void quickChatSessions.refetch(); }}>重试会话列表</Button>}</> : <>
-          {!sorted.length && <p className="px-2 text-xs text-subtext">尚无项目，点击上方按钮新建</p>}
+        {projects.isPlaceholderData && <p role="status" className="m-0 px-2 pb-1 text-xs text-subtext">{m.nav_waking_sync()}</p>}
+        {!enabled && !projects.data ? <p className="px-2 text-xs text-subtext">{m.nav_return_for_projects()}</p> : projects.error ? <div className="px-2 text-xs text-accent-red">{m.nav_projects_failed()}<Button size="small" onClick={() => void projects.refetch()}>{m.app_retry()}</Button></div> : projects.isPending ? skeleton : grouping === "list" ? <>{matching([...sessions.flatMap((query) => query.data ?? []), ...(quickChatSessions.data ?? [])]).map(renderSession)}{(sessions.some((query) => query.isPending) || quickChatSessions.isPending) && <p className={`m-0 ${sidebarClasses.status}`}>{m.nav_loading_sessions()}</p>}{(sessions.some((query) => query.error) || quickChatSessions.error) && <Button size="small" onClick={() => { sessions.forEach((query) => { if (query.error) void query.refetch(); }); if (quickChatSessions.error) void quickChatSessions.refetch(); }}>{m.nav_retry_sessions()}</Button>}</> : <>
+          {!sorted.length && <p className="px-2 text-xs text-subtext">{m.nav_no_projects()}</p>}
           {[...sorted.map((project, index) => ({ project, query: sessions[index] })), { project: null, query: quickChatSessions }].map(({ project, query }) => {
             const id = project?.id ?? QUICK_CHAT_PROJECT_ID;
             const rows = matching(query.data ?? []);
@@ -143,7 +143,7 @@ export function ResearchProjectNavigation({ enabled }: { enabled: boolean }) {
             const isCollapsed = collapsed.includes(id);
             const busy = rows.some((session) => session.busy);
             const onToggle = () => toggleCollapsed(id);
-            return <section key={id} aria-label={project ? `项目 ${project.name}` : QUICK_CHAT_PROJECT_NAME}>
+            return <section key={id} aria-label={project ? m.nav_project_aria({ name: project.name }) : m.quick_chat_name()}>
               <div className={sidebarClasses.project}>
                 {project ? <ProjectInfoCard
                   personal
@@ -166,9 +166,9 @@ export function ResearchProjectNavigation({ enabled }: { enabled: boolean }) {
                 />}
               </div>
               {!isCollapsed && <div className={sidebarClasses.indent}>
-                {!enabled && !query.data ? <p className={`m-0 ${sidebarClasses.status}`}>返回工作区后加载会话</p>
-                  : query.isPending ? <p className={`m-0 ${sidebarClasses.status}`}>正在读取会话…</p>
-                  : query.error ? <Button size="small" onClick={() => void query.refetch()}>重试会话列表</Button>
+                {!enabled && !query.data ? <p className={`m-0 ${sidebarClasses.status}`}>{m.nav_return_for_sessions()}</p>
+                  : query.isPending ? <p className={`m-0 ${sidebarClasses.status}`}>{m.nav_loading_sessions()}</p>
+                  : query.error ? <Button size="small" onClick={() => void query.refetch()}>{m.nav_retry_sessions()}</Button>
                   : !rows.length ? <p className={`m-0 ${sidebarClasses.status}`}>{filter === "archived" ? m.chat_no_archived_sessions() : m.chat_no_sessions_yet()}</p>
                   : rows.slice(0, limit).map(renderSession)}
                 {rows.length > limit && <ResearchNavigationMore indented={false} onClick={() => setLimits((current) => ({ ...current, [id]: limit + 6 }))} />}

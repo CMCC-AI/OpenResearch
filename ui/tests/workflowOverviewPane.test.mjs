@@ -5,6 +5,9 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
+import { zhMessages } from "./paraglideMock.mjs";
+import { overwriteGetLocale } from "../src/paraglide/runtime.js";
+overwriteGetLocale(() => "zh-CN");
 import * as overview from "../src/workflow/overview.ts";
 import * as research from "../src/research.ts";
 import * as graph from "../src/workflow/graph.ts";
@@ -16,7 +19,7 @@ const require = createRequire(import.meta.url);
 const compile = (file) => ts.transpileModule(readFileSync(new URL(file, import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
 const load = (file, mocks) => {
   const exported = {};
-  new Function("require", "exports", compile(file))((id) => (id in mocks ? mocks[id] : require(id)), exported);
+  new Function("require", "exports", compile(file))((id) => (id in mocks ? mocks[id] : id === "../paraglide/messages.js" ? { m: zhMessages } : require(id)), exported);
   return exported;
 };
 const count = (markup, needle) => markup.split(needle).length - 1;

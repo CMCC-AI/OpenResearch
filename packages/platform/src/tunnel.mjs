@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { WebSocket } from "ws";
 import { HttpError, check } from "./security.mjs";
+import { t } from "./i18n.mjs";
 
 export const MAX_BODY = 8 * 1024 * 1024;
 export const MAX_MATERIAL_UPLOAD = 32 * 1024 * 1024;
@@ -51,7 +52,7 @@ export async function body(req, max = MAX_BODY) {
   const chunks = [];
   for await (const chunk of req) {
     size += chunk.length;
-    check(size <= max, 413, "请求体过大");
+    check(size <= max, 413, t("Request body is too large.", "请求体过大"));
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
@@ -77,7 +78,11 @@ export class Tunnel {
     });
   }
   open(message, handler) {
-    check(this.pending.size < 64, 429, "工作空间并发已达上限");
+    check(
+      this.pending.size < 64,
+      429,
+      t("Workspace concurrency limit reached.", "工作空间并发已达上限"),
+    );
     const id = randomUUID();
     this.pending.set(id, handler);
     try {
@@ -108,10 +113,14 @@ export class Tunnel {
     }
   }
   async http(req, res, session, authorize) {
+    const interruptedError = t(
+      "Executor connection interrupted.",
+      "执行器连接中断",
+    );
     check(
       this.reading < 8 && this.pending.size < 64,
       429,
-      "工作空间并发已达上限",
+      t("Workspace concurrency limit reached.", "工作空间并发已达上限"),
     );
     this.reading++;
     let payload;
@@ -138,7 +147,7 @@ export class Tunnel {
     const fail = () => {
       if (!res.headersSent) {
         res.writeHead(502, { "content-type": "application/json" });
-        res.end('{"error":"执行器连接中断"}');
+        res.end(JSON.stringify({ error: interruptedError }));
       } else res.destroy();
       cleanup();
     };

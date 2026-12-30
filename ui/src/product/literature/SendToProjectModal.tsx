@@ -1,3 +1,4 @@
+import { m } from "../../paraglide/messages.js";
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Check, FileText, FolderPlus, Loader2, Sparkles, X } from "lucide-react";
@@ -13,28 +14,28 @@ function buildBlogMarkdown(paper: LiteraturePaper): string {
   const blog = paper.blog;
   if (!blog) return "";
   const lines = [
-    `# ${paper.title}（中文深度解读）`,
+    m.spm_md_title({ title: paper.title }),
     "",
     `- arXiv ID: \`${paper.id}\``,
-    `- 作者: ${paper.authors.map((a) => a.name).join(", ")}`,
-    paper.date ? `- 日期: ${paper.date}` : "",
-    paper.githubUrl ? `- 代码仓库: ${paper.githubUrl}` : "",
+    m.spm_md_authors({ authors: paper.authors.map((a) => a.name).join(", ") }),
+    paper.date ? m.spm_md_date({ date: paper.date }) : "",
+    paper.githubUrl ? m.spm_md_repo({ url: paper.githubUrl }) : "",
     "",
     `> ${blog.dek}`,
     "",
-    "## AI 摘要",
+    `## ${m.blog_tab_summary()}`,
     blog.summary,
     "",
-    "## 研究问题",
+    `## ${m.blog_tab_problem()}`,
     blog.problem,
     "",
-    "## 核心方法",
+    `## ${m.blog_tab_method()}`,
     blog.method,
     "",
-    "## 关键结果",
+    `## ${m.blog_tab_results()}`,
     blog.results,
     "",
-    "## 阅读要点",
+    `## ${m.blog_tab_takeaways()}`,
     blog.takeaways,
   ];
   for (const sec of blog.sections) {
@@ -48,13 +49,13 @@ function buildBlogMarkdown(paper: LiteraturePaper): string {
 
 function buildNotesMarkdown(paper: LiteraturePaper, notes: LiteratureNote[]): string {
   const lines = [
-    `# ${paper.title} — 阅读划线与笔记`,
+    m.spm_notes_title({ title: paper.title }),
     "",
     `arXiv ID: \`${paper.id}\``,
     "",
   ];
   for (const note of notes) {
-    const loc = note.kind === "standalone" ? "独立笔记" : `第 ${note.pageNumber} 页`;
+    const loc = note.kind === "standalone" ? m.ps_note_type_free() : m.pdf_page_label({ page: note.pageNumber });
     lines.push(`## ${loc}`);
     if (note.kind !== "standalone" && note.text) {
       lines.push(`> ${note.text}`, "");
@@ -98,8 +99,8 @@ export default function SendToProjectModal({
   const [includePdf, setIncludePdf] = useState(true);
   const [includeBlog, setIncludeBlog] = useState(Boolean(paper.blog));
   const [includeNotes, setIncludeNotes] = useState(notes.length > 0);
-  const [goal, setGoal] = useState(
-    `请基于已登记的论文材料《${paper.title}》（arXiv:${paper.id}），先通过 orx materials 阅读论文全文与我的笔记，梳理核心方法、关键实验与可复现细节。`,
+  const [goal, setGoal] = useState<string>(
+    m.spm_default_prompt({ title: paper.title, id: paper.id }),
   );
   const [submitting, setSubmitting] = useState(false);
   const [progress, setProgress] = useState("");
@@ -115,7 +116,7 @@ export default function SendToProjectModal({
     try {
       let projectId = resolvedProjectId;
       if (effectiveMode === "new" || !projectId) {
-        setProgress("正在创建科研项目…");
+        setProgress(m.spm_creating());
         const trimmedName = newProjectName.trim() || `Paper ${paper.id}`;
         const slug =
           trimmedName
@@ -154,12 +155,12 @@ export default function SendToProjectModal({
       const safeId = paper.id.replace(/[^a-zA-Z0-9._-]/g, "_");
 
       if (includePdf) {
-        setProgress("正在获取论文 PDF 并登记为项目材料…");
+        setProgress(m.spm_fetching_pdf());
         const pdfRes = await fetch(literaturePdfUrl(apiBase, paper), {
           credentials: "include",
         });
         if (!pdfRes.ok) {
-          throw new Error(`无法下载论文 PDF（HTTP ${pdfRes.status}）`);
+          throw new Error(m.spm_pdf_failed({ status: pdfRes.status }));
         }
         const blob = await pdfRes.blob();
         const fileName = `${safeId}.pdf`;
@@ -182,7 +183,7 @@ export default function SendToProjectModal({
       }
 
       if (files.length > 0) {
-        setProgress(`正在上传 ${files.length} 份材料到项目知识库…`);
+        setProgress(m.spm_uploading({ count: files.length }));
         const attachments = pendingMaterials(files, paths);
         await prepareMaterialAttachments(projectId, attachments);
       }
@@ -194,7 +195,7 @@ export default function SendToProjectModal({
         params: { projectId },
       });
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "导入材料到科研项目失败");
+      setError(err instanceof Error ? err.message : m.spm_failed());
     } finally {
       setSubmitting(false);
       setProgress("");
@@ -205,7 +206,7 @@ export default function SendToProjectModal({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="将论文与精读成果导入科研项目"
+      aria-label={m.spm_dialog_aria()}
       className="fixed inset-0 z-50 flex items-center justify-center bg-modal-backdrop p-4"
       onClick={onClose}
     >
@@ -216,12 +217,12 @@ export default function SendToProjectModal({
         <div className="flex items-center justify-between gap-3 border-b border-border-variant pb-3">
           <div className="flex items-center gap-2">
             <FolderPlus size={18} className="text-primary" />
-            <h2 className="m-0 text-base font-semibold text-text">发送到科研项目</h2>
+            <h2 className="m-0 text-base font-semibold text-text">{m.spm_title()}</h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="关闭弹窗"
+            aria-label={m.spm_close_aria()}
             className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg text-muted hover:bg-surface hover:text-text"
           >
             <X size={16} />
@@ -231,7 +232,7 @@ export default function SendToProjectModal({
         <div className="mt-4 space-y-4 text-xs">
           {/* Target project */}
           <div>
-            <div className="mb-1.5 font-medium text-text">目标科研项目</div>
+            <div className="mb-1.5 font-medium text-text">{m.spm_target_lbl()}</div>
             {userProjects.length > 0 && (
               <div className="mb-2 inline-flex rounded-lg bg-surface p-0.5">
                 <button
@@ -241,7 +242,7 @@ export default function SendToProjectModal({
                     effectiveMode === "existing" ? "bg-background text-primary shadow-xs" : "text-subtext"
                   }`}
                 >
-                  导入已有项目
+                  {m.spm_mode_existing()}
                 </button>
                 <button
                   type="button"
@@ -250,7 +251,7 @@ export default function SendToProjectModal({
                     effectiveMode === "new" ? "bg-background text-primary shadow-xs" : "text-subtext"
                   }`}
                 >
-                  新建项目
+                  {m.spm_mode_new()}
                 </button>
               </div>
             )}
@@ -271,7 +272,7 @@ export default function SendToProjectModal({
               <input
                 value={newProjectName}
                 onChange={(e) => setNewProjectName(e.target.value)}
-                placeholder="输入新建科研项目名称…"
+                placeholder={m.spm_new_name_ph()}
                 className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-text focus:border-primary focus:outline-none"
               />
             )}
@@ -279,7 +280,7 @@ export default function SendToProjectModal({
 
           {/* Materials selection */}
           <div>
-            <div className="mb-1.5 font-medium text-text">登记为项目材料（`orx materials`）</div>
+            <div className="mb-1.5 font-medium text-text">{m.spm_materials_lbl()}</div>
             <div className="space-y-2 rounded-xl border border-border-variant bg-surface/50 p-3">
               <label className="flex cursor-pointer items-center gap-2 text-text">
                 <input
@@ -289,7 +290,7 @@ export default function SendToProjectModal({
                   className="accent-primary"
                 />
                 <FileText size={14} className="text-primary" />
-                <span>论文原文 PDF（`literature/{paper.id}.pdf`）</span>
+                <span>{m.spm_mat_pdf({ id: paper.id })}</span>
               </label>
 
               {paper.blog && (
@@ -301,7 +302,7 @@ export default function SendToProjectModal({
                     className="accent-primary"
                   />
                   <Sparkles size={14} className="text-primary" />
-                  <span>中文深度解读摘要（`literature/{paper.id}-blog.md`）</span>
+                  <span>{m.spm_mat_blog({ id: paper.id })}</span>
                 </label>
               )}
 
@@ -314,7 +315,7 @@ export default function SendToProjectModal({
                     className="accent-primary"
                   />
                   <Check size={14} className="text-accent-green" />
-                  <span>我的划线与批注（共 {notes.length} 条，`literature/{paper.id}-notes.md`）</span>
+                  <span>{m.spm_mat_notes({ count: notes.length, id: paper.id })}</span>
                 </label>
               )}
             </div>
@@ -322,7 +323,7 @@ export default function SendToProjectModal({
 
           {/* Initial prompt */}
           <div>
-            <div className="mb-1.5 font-medium text-text">预填科研对话指令（进入项目后可再编辑）</div>
+            <div className="mb-1.5 font-medium text-text">{m.spm_prompt_lbl()}</div>
             <textarea
               rows={3}
               value={goal}
@@ -347,7 +348,7 @@ export default function SendToProjectModal({
               onClick={onClose}
               className="cursor-pointer rounded-lg border border-border px-3.5 py-1.5 text-xs font-medium text-text hover:bg-surface disabled:opacity-50"
             >
-              取消
+              {m.ps_cancel()}
             </button>
             <button
               type="button"
@@ -356,7 +357,7 @@ export default function SendToProjectModal({
               className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-4 py-1.5 text-xs font-medium text-background hover:opacity-90 disabled:opacity-50"
             >
               {submitting && <Loader2 size={13} className="animate-spin" />}
-              {submitting ? "正在导入…" : "导入并进入项目"}
+              {submitting ? m.spm_importing() : m.spm_import_btn()}
             </button>
           </div>
         </div>

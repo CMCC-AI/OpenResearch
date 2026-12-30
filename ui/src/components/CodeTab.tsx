@@ -142,7 +142,7 @@ export function CodeTab({
                 {error ? m.common_failed_to_load({ error: ltr(error) }) : m.common_loading()}
               </CodeTabNote>
             ) : tree.dirs.size === 0 && tree.files.length === 0 ? (
-              <CodeTabNote>{filterQuery.trim() ? "没有匹配的文件" : m.code_tab_no_files()}</CodeTabNote>
+              <CodeTabNote>{filterQuery.trim() ? m.code_no_match() : m.code_tab_no_files()}</CodeTabNote>
             ) : (
               <div className="file-tree py-1.5 px-0 text-sm">
                 <TreeLevel

@@ -6,13 +6,20 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 
+import { zhMessages } from "./paraglideMock.mjs";
+
 const require = createRequire(import.meta.url);
 function load(file, mocks) {
   const code = ts.transpileModule(readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
   const exports = {};
-  new Function("require", "exports", code)((id) => id in mocks ? mocks[id] : require(id), exports);
+  const allMocks = {
+    "../paraglide/messages.js": { m: zhMessages },
+    "../locale": { setLocale: () => {}, useLocale: () => "zh-CN", LOCALE_DISPLAY_NAMES: { en: "English", "zh-CN": "简体中文" } },
+    ...mocks,
+  };
+  new Function("require", "exports", code)((id) => id in allMocks ? allMocks[id] : require(id), exports);
   return exports;
 }
 
@@ -29,7 +36,7 @@ test("account settings open via modal without legacy flat compute/home menu entr
       "@tanstack/react-router": { useNavigate: () => (target) => navigations.push(target) },
       "../api": { getPlatformGatewayQuota: async () => ({ enabled: false }) },
       "../desktopBridge": { isNativeDesktop: () => true, settingsShortcutLabel: () => "⌘," },
-      "../locale": { setLocale: () => {}, useLocale: () => "zh-CN" },
+      "../locale": { setLocale: () => {}, useLocale: () => "zh-CN", LOCALE_DISPLAY_NAMES: { en: "English", "zh-CN": "简体中文" } },
       "../paraglide/runtime.js": { isLocale: () => true },
       "../product/AuthSession": {
         useAuthSession: () => ({
@@ -78,7 +85,7 @@ test("AccountMenu collapsed mode renders avatar trigger and side popover positio
     "@tanstack/react-router": { useNavigate: () => () => {} },
     "../api": { getPlatformGatewayQuota: async () => ({ enabled: false }) },
     "../desktopBridge": { isNativeDesktop: () => false, settingsShortcutLabel: () => "Ctrl+," },
-    "../locale": { setLocale: () => {}, useLocale: () => "zh-CN" },
+    "../locale": { setLocale: () => {}, useLocale: () => "zh-CN", LOCALE_DISPLAY_NAMES: { en: "English", "zh-CN": "简体中文" } },
     "../paraglide/runtime.js": { isLocale: () => true },
     "../product/AuthSession": {
       useAuthSession: () => ({

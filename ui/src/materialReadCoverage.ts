@@ -1,6 +1,7 @@
 import type { MaterialPackage } from "./materialReader";
 import { projectRequest } from "./readOnlyApi";
 import { readPreviewResponse } from "./previewText";
+import { m } from "./paraglide/messages.js";
 
 export interface CoverageFilter { source?: string; session?: string; study?: string }
 export interface CoverageGroup {
@@ -15,10 +16,14 @@ export interface MaterialCoverage {
   measuredAt: number; coverage: { groups: CoverageGroup[]; consideredEvents: number; excluded: Record<string, number>; meaning: string };
 }
 export const exclusionLabels: Record<string, string> = {
-  readFailed: "读取失败", outputPending: "输出待确认", outputFailed: "输出失败", invalidReceipt: "记录无效",
-  invalidOrEmptySelection: "选区无效或为空", unknownView: "旧记录或解析身份未知",
+  get readFailed() { return m.mat_cov_excl_read_failed(); },
+  get outputPending() { return m.mat_cov_excl_output_pending(); },
+  get outputFailed() { return m.mat_cov_excl_output_failed(); },
+  get invalidReceipt() { return m.mat_cov_excl_invalid_receipt(); },
+  get invalidOrEmptySelection() { return m.mat_cov_excl_invalid_selection(); },
+  get unknownView() { return m.mat_cov_excl_unknown_view(); },
 };
-function invalid(): never { throw new Error("读取范围记录的来源、范围或版本不一致，无法展示。请刷新或检查后端版本。"); }
+function invalid(): never { throw new Error(m.mat_cov_invalid()); }
 const object = (v: unknown): Record<string, unknown> => v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : invalid();
 const integer = (v: unknown, minimum = 0): v is number => Number.isSafeInteger(v) && Number(v) >= minimum;
 const hash = (v: unknown) => typeof v === "string" && /^[a-f0-9]{64}$/.test(v);
@@ -90,14 +95,14 @@ export async function loadMaterialCoverage(material: MaterialPackage, filter: Co
   const response = await projectRequest(coverageUrl(material.id, filter), { signal, cache: "no-store" });
   const { bytes, truncated } = await readPreviewResponse(response, 2 * 1024 * 1024);
   signal.throwIfAborted();
-  if (truncated) throw new Error("读取记录太多，一次展示不完；请按文件或只看当前会话缩小范围。");
+  if (truncated) throw new Error(m.mat_cov_truncated());
   let value: unknown;
   try { value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
-  catch { throw new Error("读取记录数据无法解析，请更新后重试。"); }
+  catch { throw new Error(m.mat_cov_parse_failed()); }
   if (!response.ok) {
-    if (response.status === 404) throw new Error("当前环境还不提供读取记录，无法据此判断专家是否读过。");
+    if (response.status === 404) throw new Error(m.mat_cov_not_supported());
     const detail = object(value).error;
-    throw new Error(typeof detail === "string" ? detail.slice(0, 2048) : `读取范围查询失败（HTTP ${response.status}）`);
+    throw new Error(typeof detail === "string" ? detail.slice(0, 2048) : m.mat_cov_query_failed({ status: response.status }));
   }
   return parseMaterialCoverage(value, material, filter);
 }

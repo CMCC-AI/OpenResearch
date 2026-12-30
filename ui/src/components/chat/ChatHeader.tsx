@@ -75,7 +75,7 @@ export function ChatHeader({
         </div>
         {readOnly && !embedded && (
           <select
-            aria-label="案例对话"
+            aria-label={m.chat_case_aria()}
             value={activeId ?? ""}
             onChange={(event) => onActiveSessionChange(event.target.value)}
             className="min-w-0 max-w-60 rounded-md border border-border bg-background px-2 py-1 text-sm text-text"
@@ -180,7 +180,7 @@ export function ChatPaneFallback({
     return (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-8 text-center text-subtext">
         <Users size={22} aria-hidden="true" />
-        <p className="m-0">暂无执行记录，专家的处理过程会显示在这里。</p>
+        <p className="m-0">{m.chat_no_exec_records()}</p>
       </div>
     );
   }
@@ -194,7 +194,7 @@ export function ChatPaneFallback({
   }
   return (
     <div className="flex min-h-0 flex-1 items-center justify-center p-8 text-sm text-subtext">
-      {readOnly ? "暂无对话记录。" : "暂无消息，可在下方继续对话。"}
+      {readOnly ? m.chat_no_messages_readonly() : m.chat_no_messages_empty()}
     </div>
   );
 }

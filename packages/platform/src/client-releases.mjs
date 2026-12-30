@@ -2,6 +2,7 @@ import { createReadStream } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
 import { check, HttpError, SECURITY_HEADERS } from "./security.mjs";
+import { t } from "./i18n.mjs";
 
 const ALLOWED_CHANNELS = new Set(["production", "staging", "development"]);
 const ALLOWED_PLATFORMS = new Set([
@@ -76,30 +77,44 @@ export function validateReleaseManifest(raw) {
   check(
     raw && typeof raw === "object" && !Array.isArray(raw),
     500,
-    "客户端版本清单格式无效",
+    t("Invalid client release manifest format.", "客户端版本清单格式无效"),
   );
-  check(raw.schemaVersion === 1, 500, "不支持的客户端版本清单协议版本");
+  check(
+    raw.schemaVersion === 1,
+    500,
+    t(
+      "Unsupported client release manifest schema version.",
+      "不支持的客户端版本清单协议版本",
+    ),
+  );
   check(
     typeof raw.product === "string" && raw.product.trim().length > 0,
     500,
-    "客户端版本清单缺少 product",
+    t(
+      "Client release manifest is missing product.",
+      "客户端版本清单缺少 product",
+    ),
   );
-  check(ALLOWED_CHANNELS.has(raw.channel), 500, "客户端发布通道无效");
+  check(
+    ALLOWED_CHANNELS.has(raw.channel),
+    500,
+    t("Invalid client release channel.", "客户端发布通道无效"),
+  );
   check(
     typeof raw.version === "string" &&
       /^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z._-]+)?$/.test(raw.version),
     500,
-    "客户端版本号无效",
+    t("Invalid client version.", "客户端版本号无效"),
   );
   check(
     typeof raw.tag === "string" && SAFE_TAG_RE.test(raw.tag),
     500,
-    "客户端版本标签无效",
+    t("Invalid client version tag.", "客户端版本标签无效"),
   );
   check(
     typeof raw.publishedAt === "string" && raw.publishedAt.length > 0,
     500,
-    "客户端发布时间无效",
+    t("Invalid client release time.", "客户端发布时间无效"),
   );
   const minSupportedVersion =
     raw.minSupportedVersion == null ? null : String(raw.minSupportedVersion);
@@ -109,7 +124,7 @@ export function validateReleaseManifest(raw) {
         minSupportedVersion,
       ),
       500,
-      "最低兼容版本号无效",
+      t("Invalid minimum compatible version.", "最低兼容版本号无效"),
     );
   }
   let releaseNotes = null;
@@ -117,7 +132,7 @@ export function validateReleaseManifest(raw) {
     check(
       typeof raw.releaseNotes === "object" && !Array.isArray(raw.releaseNotes),
       500,
-      "更新日志格式无效",
+      t("Invalid changelog format.", "更新日志格式无效"),
     );
     const summary =
       typeof raw.releaseNotes.summary === "string"
@@ -140,33 +155,40 @@ export function validateReleaseManifest(raw) {
       typeof raw.platforms === "object" &&
       !Array.isArray(raw.platforms),
     500,
-    "客户端平台清单格式无效",
+    t("Invalid client platform manifest format.", "客户端平台清单格式无效"),
   );
   const platforms = {};
   for (const [key, item] of Object.entries(raw.platforms)) {
-    check(ALLOWED_PLATFORMS.has(key), 500, `未知平台标识：${key}`);
+    check(
+      ALLOWED_PLATFORMS.has(key),
+      500,
+      t(`Unknown platform identifier: ${key}`, `未知平台标识：${key}`),
+    );
     check(
       item && typeof item === "object" && !Array.isArray(item),
       500,
-      `平台条目无效：${key}`,
+      t(`Invalid platform entry: ${key}`, `平台条目无效：${key}`),
     );
     check(
       typeof item.os === "string" &&
         ["macos", "windows", "linux"].includes(item.os),
       500,
-      `平台系统标识无效：${key}`,
+      t(`Invalid platform OS identifier: ${key}`, `平台系统标识无效：${key}`),
     );
     check(
       Array.isArray(item.arch) &&
         item.arch.length > 0 &&
         item.arch.every((a) => typeof a === "string" && a.trim().length > 0),
       500,
-      `平台架构列表无效：${key}`,
+      t(
+        `Invalid platform architecture list: ${key}`,
+        `平台架构列表无效：${key}`,
+      ),
     );
     check(
       typeof item.label === "string" && item.label.trim().length > 0,
       500,
-      `平台名称无效：${key}`,
+      t(`Invalid platform name: ${key}`, `平台名称无效：${key}`),
     );
     check(
       typeof item.filename === "string" &&
@@ -174,28 +196,32 @@ export function validateReleaseManifest(raw) {
         item.filename !== "." &&
         item.filename !== "..",
       500,
-      `安装包文件名无效：${key}`,
+      t(`Invalid installer filename: ${key}`, `安装包文件名无效：${key}`),
     );
-    check(isSafeArtifactUrl(item.url), 500, `安装包下载地址无效：${key}`);
+    check(
+      isSafeArtifactUrl(item.url),
+      500,
+      t(`Invalid installer download URL: ${key}`, `安装包下载地址无效：${key}`),
+    );
     check(
       Number.isSafeInteger(item.size) && item.size >= 0,
       500,
-      `安装包大小无效：${key}`,
+      t(`Invalid installer size: ${key}`, `安装包大小无效：${key}`),
     );
     check(
       typeof item.sha256 === "string" && SHA256_RE.test(item.sha256),
       500,
-      `安装包校验和无效：${key}`,
+      t(`Invalid installer checksum: ${key}`, `安装包校验和无效：${key}`),
     );
     check(
       typeof item.installerType === "string" && item.installerType.length > 0,
       500,
-      `安装包类型无效：${key}`,
+      t(`Invalid installer type: ${key}`, `安装包类型无效：${key}`),
     );
     check(
       ALLOWED_UPDATE_MODES.has(item.autoUpdateMode),
       500,
-      `更新模式无效：${key}`,
+      t(`Invalid update mode: ${key}`, `更新模式无效：${key}`),
     );
     platforms[key] = {
       os: item.os,
@@ -295,7 +321,13 @@ async function readManifestBundle(releasesDir) {
   try {
     parsed = JSON.parse(manifestRaw);
   } catch {
-    throw new HttpError(500, "客户端版本清单 JSON 解析失败");
+    throw new HttpError(
+      500,
+      t(
+        "Failed to parse client release manifest JSON.",
+        "客户端版本清单 JSON 解析失败",
+      ),
+    );
   }
   const manifest = validateReleaseManifest(parsed);
   let signature = null;
@@ -331,7 +363,10 @@ export function clientReleaseRoutes({ config }) {
         applyStrictCors(req, res, config);
         if (req.method === "OPTIONS") {
           res.setHeader("access-control-allow-methods", "GET, HEAD, OPTIONS");
-          res.setHeader("access-control-allow-headers", "content-type");
+          res.setHeader(
+            "access-control-allow-headers",
+            "content-type, x-orx-locale",
+          );
           res.writeHead(204);
           res.end();
           return true;
@@ -396,7 +431,12 @@ export function clientReleaseRoutes({ config }) {
           jsonNoCache(
             req,
             res,
-            { error: "当前环境暂未发布该平台客户端安装包" },
+            {
+              error: t(
+                "No client installer has been published for this platform yet.",
+                "当前环境暂未发布该平台客户端安装包",
+              ),
+            },
             404,
           );
           return true;
@@ -415,14 +455,24 @@ export function clientReleaseRoutes({ config }) {
       );
       if (releaseMatch) {
         check(req.method === "GET" || req.method === "HEAD", 405);
-        check(Boolean(config.clientReleasesDir), 404, "客户端安装包目录未配置");
+        check(
+          Boolean(config.clientReleasesDir),
+          404,
+          t(
+            "Client releases directory is not configured.",
+            "客户端安装包目录未配置",
+          ),
+        );
         let tag;
         let filename;
         try {
           tag = decodeURIComponent(releaseMatch[1]);
           filename = decodeURIComponent(releaseMatch[2]);
         } catch {
-          throw new HttpError(400, "下载路径编码无效");
+          throw new HttpError(
+            400,
+            t("Invalid download path encoding.", "下载路径编码无效"),
+          );
         }
         if (
           !SAFE_TAG_RE.test(tag) ||
@@ -430,19 +480,24 @@ export function clientReleaseRoutes({ config }) {
           filename === "." ||
           filename === ".."
         ) {
-          throw new HttpError(404, "文件不存在");
+          throw new HttpError(404, t("File not found.", "文件不存在"));
         }
         const rootDir = resolve(config.clientReleasesDir);
         const filePath = resolve(rootDir, tag, filename);
-        check(filePath.startsWith(rootDir + sep), 404, "文件不存在");
+        check(
+          filePath.startsWith(rootDir + sep),
+          404,
+          t("File not found.", "文件不存在"),
+        );
         let info;
         try {
           info = await stat(filePath);
         } catch (error) {
-          if (error?.code === "ENOENT") throw new HttpError(404, "文件不存在");
+          if (error?.code === "ENOENT")
+            throw new HttpError(404, t("File not found.", "文件不存在"));
           throw error;
         }
-        check(info.isFile(), 404, "文件不存在");
+        check(info.isFile(), 404, t("File not found.", "文件不存在"));
         const ext = extname(filename).toLowerCase();
         const headers = {
           ...SECURITY_HEADERS,

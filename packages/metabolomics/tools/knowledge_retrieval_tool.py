@@ -14,6 +14,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from analysis.knowledge_retrieval import (ARTICLE_COLUMNS, RELATION_COLUMNS, STATUS_COLUMNS, RetrievalInput, split_pmids)
+from i18n import t as _t
 from storage_paths import portable_path, resolve_input_path, resolve_output_path
 from tools.ctd_client import obtain_snapshot, select_relations, sha256, snapshot_header
 from tools.pubmed_client import PubMedClient, SourceError
@@ -33,7 +34,7 @@ def run_knowledge_retrieval(manifest_path: str | Path | None = None, output_dir:
     if isinstance(timeout_seconds, bool) or not 0 < timeout_seconds <= 300:
         raise ValueError("timeout_seconds 必须在 (0,300] 范围内。")
     if not isinstance(refresh_ctd, bool):
-        raise ValueError("refresh_ctd 必须为布尔值。")
+        raise ValueError(_t("refresh_ctd 必须为布尔值。", "refresh_ctd must be a boolean."))
     inputs = []
     if manifest_path is not None:
         path = resolve_input_path(manifest_path)
@@ -42,10 +43,10 @@ def run_knowledge_retrieval(manifest_path: str | Path | None = None, output_dir:
     spec = RetrievalInput.model_validate(retrieval_input)
     destination = resolve_output_path(output_dir)
     if destination.exists():
-        raise FileExistsError("检索输出目录已存在，请使用新目录。")
+        raise FileExistsError(_t("检索输出目录已存在，请使用新目录。", "Retrieval output directory already exists; use a new directory."))
     cache = resolve_output_path(ctd_cache_dir)
     if cache.is_relative_to(destination) or destination.is_relative_to(cache):
-        raise ValueError("CTD 缓存与本次输出目录不得互相包含。")
+        raise ValueError(_t("CTD 缓存与本次输出目录不得互相包含。", "The CTD cache and output directory must not contain each other."))
     local_paths = {key: resolve_input_path(value) for key, value in spec.ctd_local_files.items()}
     mock_file = resolve_input_path(spec.pubmed_mock_csv) if spec.pubmed_mock_csv else None
     if any(path.is_relative_to(destination) for path in [*local_paths.values(), *([mock_file] if mock_file else [])]):

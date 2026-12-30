@@ -1,4 +1,5 @@
 import type { ChatSession } from "./api";
+import { m } from "./paraglide/messages.js";
 import { expertRoles, type ResearchStudy } from "./research.ts";
 
 /** Generated helpers are reached through their parent, never removed from storage. */
@@ -25,7 +26,7 @@ export function expertSessionContext(session: ChatSession | undefined, study: Re
   const task = study?.plans.slice().reverse().flatMap((plan) => plan.tasks).find((task) => task.sessionId === session.id);
   return {
     mainSessionId: study?.sessionId ?? session.parentSessionId,
-    name: task ? task.agent?.name ?? expertRoles[task.role] ?? "专家子对话" : "专家子对话",
+    name: task ? task.agent?.name ?? expertRoles[task.role] ?? m.research_expert_subchat() : m.research_expert_subchat(),
     task: task?.brief ?? null,
   };
 }

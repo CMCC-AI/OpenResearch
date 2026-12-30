@@ -7,6 +7,7 @@ import * as routing from "@tanstack/react-router";
 import * as react from "react";
 import * as jsx from "react/jsx-runtime";
 import ts from "typescript";
+import { zhMessages } from "./paraglideMock.mjs";
 import * as workspace from "../src/workspaceState.ts";
 
 // Run complete route modules with UI-only dependencies stubbed; route definitions stay real.
@@ -52,6 +53,7 @@ function loadModule(filename, api = {}, remembered = null) {
       if (id === "../product/ManageCasesPage") return { ManageCasesPage: () => null };
       if (id === "../components/ui") return { Spinner: () => null };
       if (id === "../product/ProductNav") return { PlatformFrame: () => null };
+      if (id === "../paraglide/messages.js") return { m: zhMessages };
       if (id === "../workflow/WorkflowStudio") return { WorkflowStudio: () => null };
       if (id.startsWith("./routes/")) return load(new URL(`${id}.tsx`, url));
       throw new Error(`Unexpected dependency: ${id}`);
@@ -128,6 +130,17 @@ test("retired deliverables bookmarks redirect to the project conversation", () =
   }
 });
 
+test("download route redirects to the embedded landing download section", () => {
+  const { Route } = loadModule("routes/download.tsx");
+  assert.throws(() => Route.options.beforeLoad({}), (error) => {
+    assert.equal(routing.isRedirect(error), true);
+    assert.equal(error.options.to, "/");
+    assert.equal(error.options.hash, "download");
+    assert.equal(error.options.replace, true);
+    return true;
+  });
+});
+
 test("hidden configuration tabs are rejected by the settings route guard", () => {
   const { Route } = loadModule("routes/projects.$projectId.settings.$tab.tsx");
   for (const tab of ["environment", "%65nvironment"]) assert.throws(() => Route.options.beforeLoad({ params: { tab } }), routing.isNotFound);
@@ -159,6 +172,8 @@ test("Native literature routes resolve dual-mode API base and stay in-app withou
   const mocks = {
     "../../appBasePath": { appHref: (p) => p },
     "../CloudWorkspace": { isCloudWorkspace: () => false },
+    "../../locale": { withLocaleHeaders: (h) => new Headers(h) },
+    "../../paraglide/messages.js": { m: zhMessages },
   };
   globalThis.location = new URL("http://localhost:5201/literature");
   new Function("require", "exports", code)((id) => {

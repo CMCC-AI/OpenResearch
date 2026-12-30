@@ -10,6 +10,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
+import { m } from "../../paraglide/messages.js";
 import { buildDeepReadHookPrompt } from "./trackingApi";
 import type { TrackingDeliveryItem } from "./trackingTypes";
 
@@ -70,13 +71,15 @@ export function DeepReadDrawer({
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
               <span className="inline-flex items-center gap-1 rounded-md bg-primary-subtle px-2 py-0.5 font-medium text-primary">
                 <BookOpen size={12} aria-hidden="true" />
-                精读启动舱
+                {m.tracking_deepread_drawer_badge()}
               </span>
               <span className="font-mono tabular-nums">
                 arXiv:{item.arxivBaseId}
               </span>
               <span className="tabular-nums text-subtext">
-                L3 严选分 {item.l3QualityScore.toFixed(1)}
+                {m.tracking_deepread_drawer_score({
+                  score: item.l3QualityScore.toFixed(1),
+                })}
               </span>
             </div>
             <h2
@@ -89,7 +92,7 @@ export function DeepReadDrawer({
           <button
             type="button"
             onClick={onClose}
-            aria-label="关闭精读启动舱"
+            aria-label={m.tracking_deepread_drawer_close_aria()}
             className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-text"
           >
             <X size={16} />
@@ -98,14 +101,16 @@ export function DeepReadDrawer({
 
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5 space-y-5">
           <section className="rounded-xl border border-border-variant bg-surface p-4">
-            <div className="text-xs font-medium text-subtext">命中依据</div>
+            <div className="text-xs font-medium text-subtext">
+              {m.tracking_deepread_drawer_rationale()}
+            </div>
             <p className="mt-1.5 mb-0 text-sm leading-relaxed text-text">
               {item.personalizedRationale}
             </p>
             {item.tldr && (
               <>
                 <div className="mt-3 text-xs font-medium text-subtext">
-                  一句话核心贡献
+                  {m.tracking_core_contribution()}
                 </div>
                 <p className="mt-1 mb-0 text-sm leading-relaxed text-subtext">
                   {item.tldr}
@@ -117,17 +122,17 @@ export function DeepReadDrawer({
           <section>
             <div className="flex items-center gap-1.5 text-sm font-semibold text-text">
               <Sparkles size={14} className="text-primary" aria-hidden="true" />
-              <span>预设技术追问（点击直接发起精读）</span>
+              <span>{m.tracking_deepread_drawer_hooks_title()}</span>
             </div>
             <p className="mt-1 mb-3 text-xs text-subtext">
-              根据论文方法与追踪边界生成，点击任一卡片将自动携带论文 PDF 链接进入科研对话。
+              {m.tracking_deepread_drawer_hooks_hint()}
             </p>
             <div className="space-y-2.5">
               {(item.deepReadHooks.length > 0
                 ? item.deepReadHooks
                 : [
-                    "本文的核心假设在真实规模场景下是否成立？有哪些关键开销瓶颈？",
-                    "与主流强基线对比的实验设置是否公平？关键消融缺失了哪些维度？",
+                    m.tracking_default_hook_1(),
+                    m.tracking_default_hook_2(),
                   ]
               ).map((hook, idx) => (
                 <button
@@ -157,7 +162,7 @@ export function DeepReadDrawer({
               htmlFor="custom-deep-read-q"
               className="block text-sm font-semibold text-text"
             >
-              或输入你的自定义追问
+              {m.tracking_deepread_drawer_custom_label()}
             </label>
             <div className="mt-2 flex flex-col gap-2">
               <textarea
@@ -165,7 +170,7 @@ export function DeepReadDrawer({
                 rows={3}
                 value={customQuestion}
                 onChange={(e) => setCustomQuestion(e.target.value)}
-                placeholder="例如：对比这篇与我项目里现有方案在显存占用上的差异…"
+                placeholder={m.tracking_deepread_drawer_custom_placeholder()}
                 className="w-full resize-none rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm text-text placeholder:text-muted focus-visible:border-primary focus-visible:outline-none"
               />
               <div className="flex flex-wrap items-center gap-2">
@@ -177,8 +182,8 @@ export function DeepReadDrawer({
                   <Send size={14} aria-hidden="true" />
                   <span>
                     {customQuestion.trim()
-                      ? "带追问发起精读"
-                      : "发起综合全文精读"}
+                      ? m.tracking_deepread_drawer_submit_question()
+                      : m.tracking_deepread_drawer_submit_full()}
                   </span>
                 </button>
               </div>
@@ -193,7 +198,7 @@ export function DeepReadDrawer({
               className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-text no-underline transition-colors hover:bg-surface"
             >
               <FileText size={13} aria-hidden="true" />
-              <span>打开 arXiv PDF</span>
+              <span>{m.tracking_open_arxiv_pdf()}</span>
             </a>
             {item.paper.codeUrls[0] && (
               <a
@@ -203,7 +208,7 @@ export function DeepReadDrawer({
                 className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-text no-underline transition-colors hover:bg-surface"
               >
                 <Code2 size={13} aria-hidden="true" />
-                <span>开源代码</span>
+                <span>{m.tracking_open_source_code()}</span>
                 <ArrowUpRight size={12} className="text-muted" aria-hidden="true" />
               </a>
             )}
@@ -213,7 +218,7 @@ export function DeepReadDrawer({
                 params={{ paperId: deepXivPaperId }}
                 className="ms-auto inline-flex items-center gap-1.5 rounded-lg border border-primary/30 bg-primary-subtle px-3 py-1.5 text-xs font-medium text-primary no-underline transition-colors hover:bg-highlight"
               >
-                <span>论文精读</span>
+                <span>{m.tracking_paper_deep_read()}</span>
                 <ArrowUpRight size={13} aria-hidden="true" />
               </Link>
             )}

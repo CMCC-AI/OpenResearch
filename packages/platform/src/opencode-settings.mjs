@@ -1,6 +1,7 @@
 import { readFile, writeFile, rename, unlink } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { check, HttpError } from "./security.mjs";
+import { t } from "./i18n.mjs";
 
 const packages = new Set([
   "@ai-sdk/openai-compatible",
@@ -16,7 +17,7 @@ const field = (value, max = 2048) => {
       value.length <= max &&
       !/[\x00-\x1f]/.test(value),
     400,
-    "配置字段格式不正确",
+    t("Invalid configuration field format.", "配置字段格式不正确"),
   );
   return value.trim();
 };
@@ -39,26 +40,51 @@ export function opencodeSettings(file, apiUrl = "") {
       check(
         response.ok,
         502,
-        "OpenCode 配置服务拒绝请求，请检查服务状态和版本",
+        t(
+          "Model configuration service rejected the request; check service status and version.",
+          "模型配置服务拒绝请求，请检查服务状态和版本",
+        ),
       );
       return response.status === 204 ? null : await response.json();
     } catch (error) {
       if (error instanceof HttpError) throw error;
       if (["TimeoutError", "AbortError"].includes(error.name))
-        throw new HttpError(504, "模型验证超时，请检查服务状态后重试");
-      throw new HttpError(502, "无法连接 OpenCode 配置服务，请联系管理员");
+        throw new HttpError(
+          504,
+          t(
+            "Model verification timed out; check service status and try again.",
+            "模型验证超时，请检查服务状态后重试",
+          ),
+        );
+      throw new HttpError(
+        502,
+        t(
+          "Unable to connect to the model configuration service; contact an administrator.",
+          "无法连接模型配置服务，请联系管理员",
+        ),
+      );
     }
   }
   async function load() {
     if (apiUrl) return api("global/config");
-    check(file, 503, "服务器尚未启用网页模型配置，请配置共享目录后重新部署");
+    check(
+      file,
+      503,
+      t(
+        "Web model configuration is not enabled on the server; configure the shared directory and redeploy.",
+        "服务器尚未启用网页模型配置，请配置共享目录后重新部署",
+      ),
+    );
     try {
       const value = JSON.parse(await readFile(file, "utf8"));
       check(
         object(value) &&
           (value.provider === undefined || object(value.provider)),
         409,
-        "现有 OpenCode 配置格式不支持网页编辑",
+        t(
+          "The existing model configuration format does not support web editing.",
+          "现有模型配置格式不支持网页编辑",
+        ),
       );
       return value;
     } catch (error) {
@@ -66,7 +92,10 @@ export function opencodeSettings(file, apiUrl = "") {
       if (error instanceof HttpError) throw error;
       throw new HttpError(
         409,
-        "无法读取 OpenCode 配置，请检查文件权限及 JSON 格式",
+        t(
+          "Unable to read model configuration; check file permissions and JSON format.",
+          "无法读取模型配置，请检查文件权限及 JSON 格式",
+        ),
       );
     }
   }
@@ -159,7 +188,13 @@ export function opencodeSettings(file, apiUrl = "") {
       await audit();
       await rename(temporary, file);
     } catch {
-      throw new HttpError(500, "保存失败，请检查服务器配置目录权限后重试");
+      throw new HttpError(
+        500,
+        t(
+          "Save failed; check server configuration directory permissions and try again.",
+          "保存失败，请检查服务器配置目录权限后重试",
+        ),
+      );
     } finally {
       await unlink(temporary).catch(() => {});
     }
@@ -170,7 +205,10 @@ export function opencodeSettings(file, apiUrl = "") {
       /^[a-zA-Z0-9_-]+$/.test(id) &&
         !["__proto__", "constructor", "prototype"].includes(id),
       400,
-      "供应商 ID 仅支持字母、数字、下划线和连字符",
+      t(
+        "Provider ID only supports letters, digits, underscores, and hyphens.",
+        "供应商 ID 仅支持字母、数字、下划线和连字符",
+      ),
     );
     return id;
   }
@@ -182,10 +220,17 @@ export function opencodeSettings(file, apiUrl = "") {
     },
     verify(data, audit = async () => {}) {
       const operation = pending.then(async () => {
-        check(apiUrl, 503, "模型验证需要启用 OpenCode 配置服务");
+        check(
+          apiUrl,
+          503,
+          t(
+            "Model verification requires the model configuration service.",
+            "模型验证需要启用模型配置服务",
+          ),
+        );
         const providerId = validateProviderId(data.providerId);
         const modelId = field(data.modelId, 256);
-        check(modelId, 400, "请选择已保存的模型");
+        check(modelId, 400, t("Select a saved model.", "请选择已保存的模型"));
         const config = await load();
         const catalog = await api("provider");
         const provider = catalogProviders(config, catalog).find(
@@ -194,21 +239,27 @@ export function opencodeSettings(file, apiUrl = "") {
         check(
           provider?.connected && provider.models.includes(modelId),
           400,
-          "请先保存并启用该供应商和模型，再进行验证",
+          t(
+            "Save and enable this provider and model before verifying.",
+            "请先保存并启用该供应商和模型，再进行验证",
+          ),
         );
         await audit();
         const started = Date.now();
         let session;
         try {
           session = await api("session", "POST", {
-            title: "模型接入验证",
+            title: t("Model Access Verification", "模型接入验证"),
             permission: [{ permission: "*", pattern: "*", action: "deny" }],
           });
           check(
             typeof session?.id === "string" &&
               /^ses[a-zA-Z0-9_-]+$/.test(session.id),
             502,
-            "模型验证会话创建失败",
+            t(
+              "Failed to create model verification session.",
+              "模型验证会话创建失败",
+            ),
           );
           const result = await api(
             `session/${session.id}/message`,
@@ -223,25 +274,39 @@ export function opencodeSettings(file, apiUrl = "") {
           );
           const error = result?.info?.error;
           const status = error?.data?.statusCode;
-          let message = "模型未返回有效文本，请检查模型能力和服务配置";
+          let message = t(
+            "Model returned no valid text; check model capabilities and service configuration.",
+            "模型未返回有效文本，请检查模型能力和服务配置",
+          );
           let code = "invalid_response";
           if (error) {
             code = "upstream_error";
-            message = "模型调用失败，请检查供应商状态、接口类型和模型配置";
+            message = t(
+              "Model call failed; check provider status, API type, and model configuration.",
+              "模型调用失败，请检查供应商状态、接口类型和模型配置",
+            );
             if (
               status === 401 ||
               status === 403 ||
               error.name === "ProviderAuthError"
             ) {
               code = "authentication_failed";
-              message =
-                "鉴权失败：请检查密钥是否有效，以及是否属于当前供应商接口";
+              message = t(
+                "Authentication failed: check whether the API key is valid and belongs to this provider.",
+                "鉴权失败：请检查密钥是否有效，以及是否属于当前供应商接口",
+              );
             } else if (status === 404) {
               code = "model_not_found";
-              message = "模型或接口不存在：请核对模型 ID 与 Base URL";
+              message = t(
+                "Model or endpoint not found: verify the model ID and Base URL.",
+                "模型或接口不存在：请核对模型 ID 与 Base URL",
+              );
             } else if (status === 429) {
               code = "rate_limited";
-              message = "请求受限：请检查余额、额度或频率限制";
+              message = t(
+                "Request limited: check balance, quota, or rate limits.",
+                "请求受限：请检查余额、额度或频率限制",
+              );
             }
           } else if (
             result?.parts?.some(
@@ -254,7 +319,10 @@ export function opencodeSettings(file, apiUrl = "") {
               modelId,
               checkedAt: new Date().toISOString(),
               durationMs: Date.now() - started,
-              message: "模型调用验证成功",
+              message: t(
+                "Model call verification succeeded.",
+                "模型调用验证成功",
+              ),
             };
           }
           return {
@@ -330,12 +398,23 @@ export function opencodeSettings(file, apiUrl = "") {
           /^[a-zA-Z0-9_-]+$/.test(providerId) &&
             !["__proto__", "constructor", "prototype"].includes(providerId),
           400,
-          "供应商 ID 仅支持字母、数字、下划线和连字符",
+          t(
+            "Provider ID only supports letters, digits, underscores, and hyphens.",
+            "供应商 ID 仅支持字母、数字、下划线和连字符",
+          ),
         );
         const npm = field(data.npm, 100);
-        check(packages.has(npm), 400, "不支持的接口类型");
+        check(
+          packages.has(npm),
+          400,
+          t("Unsupported API type.", "不支持的接口类型"),
+        );
         const modelId = field(data.modelId, 256);
-        check(modelId && !/[{}]/.test(modelId), 400, "请填写有效的模型 ID");
+        check(
+          modelId && !/[{}]/.test(modelId),
+          400,
+          t("Enter a valid model ID.", "请填写有效的模型 ID"),
+        );
         const catalog = apiUrl ? await api("provider") : {};
         const known = (catalog.all || []).some(
           (provider) => provider.id === providerId,
@@ -346,7 +425,10 @@ export function opencodeSettings(file, apiUrl = "") {
           try {
             url = new URL(baseUrl);
           } catch {
-            throw new HttpError(400, "请填写有效的模型服务地址");
+            throw new HttpError(
+              400,
+              t("Enter a valid model service URL.", "请填写有效的模型服务地址"),
+            );
           }
           check(
             ["http:", "https:"].includes(url.protocol) &&
@@ -356,16 +438,29 @@ export function opencodeSettings(file, apiUrl = "") {
               !url.hash &&
               !/[{}]/.test(baseUrl),
             400,
-            "模型服务地址必须是 HTTP 或 HTTPS 地址，不能包含凭据、查询参数或占位符",
+            t(
+              "Model service URL must be HTTP(S) and must not contain credentials, query parameters, or placeholders.",
+              "模型服务地址必须是 HTTP 或 HTTPS 地址，不能包含凭据、查询参数或占位符",
+            ),
           );
         } else
           check(
             npm !== "@ai-sdk/openai-compatible" || known,
             400,
-            "自定义兼容接口必须填写服务地址",
+            t(
+              "Custom compatible APIs require a service URL.",
+              "自定义兼容接口必须填写服务地址",
+            ),
           );
         const apiKey = field(data.apiKey ?? "", 8192);
-        check(!/[{}]/.test(apiKey), 400, "API Key 不能包含配置占位符");
+        check(
+          !/[{}]/.test(apiKey),
+          400,
+          t(
+            "API Key cannot contain configuration placeholders.",
+            "API Key 不能包含配置占位符",
+          ),
+        );
         const config = await load();
         const providers = config.provider ?? {};
         const existing = providers[providerId] ?? {};
@@ -379,7 +474,10 @@ export function opencodeSettings(file, apiUrl = "") {
             (existing.options === undefined || object(existing.options)) &&
             (existing.models === undefined || object(existing.models)),
           409,
-          "现有供应商配置格式不支持网页编辑",
+          t(
+            "The existing provider configuration format does not support web editing.",
+            "现有供应商配置格式不支持网页编辑",
+          ),
         );
         const provider = {
           ...existing,

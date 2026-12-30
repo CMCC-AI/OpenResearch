@@ -99,6 +99,7 @@ export interface LiteraturePaper {
   githubUrl?: string;
   githubStars?: number;
   blog?: PaperBlogContent;
+  blogLanguage?: "en" | "zh-CN";
   danmaku?: PaperDanmakuContent;
 }
 
@@ -114,6 +115,8 @@ export interface UserPaperState {
   lastReadAt: string;
   noteCount: number;
 }
+
+import { m } from "../../paraglide/messages.js";
 
 export interface LibraryPaper extends LiteraturePaper {
   bookmarked: boolean;
@@ -236,12 +239,12 @@ export interface HighlightSwatch {
  * without embedding raw CSS color literals in TS/TSX files.
  */
 export const HIGHLIGHT_SWATCHES: readonly HighlightSwatch[] = [
-  { key: "yellow", label: "明黄", storedCode: "yellow", bgClass: "bg-lit-hl-yellow", cssVar: "var(--lit-hl-yellow)" },
-  { key: "pink", label: "浅粉", storedCode: "pink", bgClass: "bg-lit-hl-pink", cssVar: "var(--lit-hl-pink)" },
-  { key: "green", label: "薄荷", storedCode: "green", bgClass: "bg-lit-hl-green", cssVar: "var(--lit-hl-green)" },
-  { key: "blue", label: "天蓝", storedCode: "blue", bgClass: "bg-lit-hl-blue", cssVar: "var(--lit-hl-blue)" },
-  { key: "purple", label: "浅紫", storedCode: "purple", bgClass: "bg-lit-hl-purple", cssVar: "var(--lit-hl-purple)" },
-  { key: "orange", label: "杏橙", storedCode: "orange", bgClass: "bg-lit-hl-orange", cssVar: "var(--lit-hl-orange)" },
+  { key: "yellow", get label() { return m.lit_hl_yellow(); }, storedCode: "yellow", bgClass: "bg-lit-hl-yellow", cssVar: "var(--lit-hl-yellow)" },
+  { key: "pink", get label() { return m.lit_hl_pink(); }, storedCode: "pink", bgClass: "bg-lit-hl-pink", cssVar: "var(--lit-hl-pink)" },
+  { key: "green", get label() { return m.lit_hl_green(); }, storedCode: "green", bgClass: "bg-lit-hl-green", cssVar: "var(--lit-hl-green)" },
+  { key: "blue", get label() { return m.lit_hl_blue(); }, storedCode: "blue", bgClass: "bg-lit-hl-blue", cssVar: "var(--lit-hl-blue)" },
+  { key: "purple", get label() { return m.lit_hl_purple(); }, storedCode: "purple", bgClass: "bg-lit-hl-purple", cssVar: "var(--lit-hl-purple)" },
+  { key: "orange", get label() { return m.lit_hl_orange(); }, storedCode: "orange", bgClass: "bg-lit-hl-orange", cssVar: "var(--lit-hl-orange)" },
 ] as const;
 
 const LEGACY_COLOR_LOOKUP: Record<string, HighlightSwatchKey> = {

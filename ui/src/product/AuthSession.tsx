@@ -17,9 +17,10 @@ import type { RuntimeInfo } from "../api";
 import { onPlatformGatewayEvent } from "../events";
 import { Spinner } from "../components/ui";
 import { isCloudWorkspace } from "./CloudWorkspace";
+import { normalizeLocale, registerAccountLocaleSync, setLocale, withLocaleHeaders } from "../locale";
 import type { StoragePolicy } from "../storagePolicy";
 
-type AccountUser = { id: string; name: string; email: string; isAdmin?: boolean };
+type AccountUser = { id: string; name: string; email: string; isAdmin?: boolean; locale?: string };
 
 export type AuthSessionSource = "cookie" | "gateway";
 
@@ -70,6 +71,25 @@ export function AuthSessionProvider({
   const [gwSyncVersion, setGwSyncVersion] = useState(0);
 
   useEffect(() => {
+    if (!user || !accountUrl) {
+      registerAccountLocaleSync(null);
+      return;
+    }
+    const target = cloud ? "/api/platform/me/preferences" : `${accountUrl}/api/platform/me/preferences`;
+    registerAccountLocaleSync((next) => {
+      void fetch(target, {
+        method: "PATCH",
+        credentials: "include",
+        headers: withLocaleHeaders({ "content-type": "application/json", "X-Orx-Locale": next, "Accept-Language": next }),
+        body: JSON.stringify({ locale: next }),
+      }).catch(() => {
+        // Best-effort account preference sync.
+      });
+    });
+    return () => registerAccountLocaleSync(null);
+  }, [accountUrl, cloud, user]);
+
+  useEffect(() => {
     if (cloud) return;
     return onPlatformGatewayEvent(() => {
       setGwSyncVersion((v) => v + 1);
@@ -88,6 +108,7 @@ export function AuthSessionProvider({
     setStorage(null);
     fetch(cloud ? "/_platform/context" : `${accountUrl}/api/platform/catalog-session`, {
       credentials: "include",
+      headers: withLocaleHeaders(),
       signal: controller.signal,
     })
       .then(async (response) => {
@@ -146,6 +167,11 @@ export function AuthSessionProvider({
       .then(({ session, source }) => {
         if (controller.signal.aborted) return;
         setUser(session?.user ?? null);
+        if (session?.user?.locale) {
+          let hasLocal = false;
+          try { hasLocal = localStorage.getItem("orx:locale") !== null; } catch { /* ignore */ }
+          if (!hasLocal) setLocale(normalizeLocale(session.user.locale), { syncRemote: false });
+        }
         setSessionSource(source);
         setPrivateResearch(!!session?.privateResearch);
         setCanAccessResearch(session?.canAccessResearch ?? Boolean(session));

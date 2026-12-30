@@ -5,6 +5,7 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
+import { zhMessages } from "./paraglideMock.mjs";
 
 const require = createRequire(import.meta.url);
 
@@ -16,6 +17,7 @@ function loadModule(file, mocks) {
   new Function("require", "exports", code)(
     (id) => {
       if (id in mocks) return mocks[id];
+      if (id === "../paraglide/messages.js") return zhMessages;
       if (/\.(webp|svg|png)$/.test(id)) return { default: id };
       return require(id);
     },
@@ -43,7 +45,7 @@ test("disciplines catalog covers the 4 partner universities and 6 co-built platf
 
 test("filterDisciplinePlatforms filters by discipline, university, and keyword queries", () => {
   const byDiscipline = dataModule.filterDisciplinePlatforms(dataModule.DISCIPLINE_PLATFORMS, {
-    discipline: "安全对抗",
+    discipline: "agent_security",
   });
   assert.equal(byDiscipline.length, 1);
   assert.equal(byDiscipline[0].universityName, "西安交通大学");
@@ -129,7 +131,7 @@ test("DisciplinesPage renders all 4 universities, 6 platforms, workflow shelf, a
 
 test("WORKFLOW_SHELF_ITEMS covers categories, universities, valid DAGs, and filters cleanly", () => {
   assert.equal(dataModule.WORKFLOW_SHELF_ITEMS.length, 6);
-  const categories = new Set(dataModule.WORKFLOW_SHELF_ITEMS.map((item) => item.category));
+  const categories = new Set(dataModule.WORKFLOW_SHELF_ITEMS.map((item) => dataModule.workflowShelfCategoryLabel(item.category)));
   assert.deepEqual([...categories].sort(), ["文献与综述", "数据分析", "计算与仿真"].sort());
   const universities = new Set(dataModule.WORKFLOW_SHELF_ITEMS.map((item) => item.universityId));
   assert.deepEqual([...universities].sort(), ["bupt", "pku", "seu", "xjtu"].sort());
@@ -179,6 +181,7 @@ test("ProductSidebar renders the /disciplines navigation link regardless of pers
       "../components/ui": { IconButton: () => null },
       "../components/ResearchNavigation": { ResearchProjectNavigation: () => null },
       "../components/AccountMenu": { AccountMenu: () => null },
+      "../paraglide/messages.js": { m: zhMessages },
     };
     new Function("require", "exports", code)(
       (id) => (id in mocks ? mocks[id] : /\.(svg|png)$/.test(id) ? { default: id } : require(id)),

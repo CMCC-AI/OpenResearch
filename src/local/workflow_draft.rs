@@ -15,8 +15,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use serde::Deserialize;
 
 use super::draft_support::{
-    built_in_picks, clip, custom_agent_picks, first_json_object, generation_agent, staged,
-    DraftStage, Pick, GENERATION_TIMEOUT,
+    built_in_picks_for_locale, clip, custom_agent_picks, first_json_object, generation_agent,
+    staged, DraftStage, Pick, GENERATION_TIMEOUT,
 };
 use super::harness::{OneShot, OneShotQuality, OneShotSink};
 use crate::error::{anyhow, Result};
@@ -54,10 +54,18 @@ pub struct GeneratedWorkflow {
 
 /// 本机可用专家清单（内置 + 自定义），节点只引用这里的 id。
 /// store 访问由调用侧包在 spawn_blocking 里。
-pub fn agent_inventory(store: &Store) -> Result<Vec<Pick>> {
-    let mut agents = built_in_picks();
+pub fn agent_inventory_for_locale(
+    store: &Store,
+    locale: crate::locale::Locale,
+) -> Result<Vec<Pick>> {
+    let mut agents = built_in_picks_for_locale(locale);
     agents.extend(custom_agent_picks(store)?);
     Ok(agents)
+}
+
+#[cfg(test)]
+pub fn agent_inventory(store: &Store) -> Result<Vec<Pick>> {
+    agent_inventory_for_locale(store, crate::locale::Locale::effective_local())
 }
 
 /// 生成一份可通过结构校验的流程草稿。引擎不可用、模型超时或两稿都违反硬约束
@@ -70,9 +78,14 @@ pub async fn generate(
     on_stage: impl Fn(DraftStage) + Send + Sync,
     sink: Option<OneShotSink>,
 ) -> Result<GeneratedWorkflow> {
-    let (harness, model, reasoning) = generation_agent()
-        .await
-        .ok_or_else(|| anyhow!("没有可用的对话引擎；请先在对话设置里登录一个引擎"))?;
+    let is_zh = crate::locale::Locale::from_tag(locale) == Some(crate::locale::Locale::ZhCn);
+    let (harness, model, reasoning) = generation_agent().await.ok_or_else(|| {
+        if is_zh {
+            anyhow!("没有可用的对话引擎；请先在对话设置里登录一个引擎")
+        } else {
+            anyhow!("No available chat engine. Please sign in to an engine in chat settings first.")
+        }
+    })?;
     let prompt = generation_prompt(intent, locale, agents);
     // 快档位先写一稿：成形比默认档位快四五倍，只是偶尔在分流连线这类机械契约上出错。
     // 校验不过就换默认档位（加档位之前的行为）重来一次，兜住成稿率。
@@ -97,7 +110,13 @@ pub async fn generate(
                     Some(sink) => harness.one_shot_streaming(request, sink.clone()).await,
                     None => harness.one_shot(request).await,
                 }
-                .map_err(|e| anyhow!("引擎调用失败：{e}"))
+                .map_err(|e| {
+                    if is_zh {
+                        anyhow!("引擎调用失败：{e}")
+                    } else {
+                        anyhow!("Engine call failed: {e}")
+                    }
+                })
             })
         },
         || {

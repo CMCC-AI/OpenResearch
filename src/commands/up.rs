@@ -105,8 +105,8 @@ use background::{
     spawn_background_tasks, spawn_restart_when_idle, Active, DRAINING,
 };
 use guards::{
-    bad_request, enforce_hosted_mode, hosted_mode_enabled, not_found, reject_if_moving,
-    reject_if_stopping, require_remote_auth, ApiError, ApiResult,
+    bad_request, coded_error_response, enforce_hosted_mode, hosted_mode_enabled, not_found,
+    reject_if_moving, reject_if_stopping, require_remote_auth, ApiError, ApiResult,
 };
 #[cfg(test)]
 use guards::{is_hosted_mode_blocked_path, is_remote_callback_route, remote_route_forbidden};
@@ -995,6 +995,10 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
         .route(
             "/api/settings/ui-state",
             get(settings::ui_state).post(settings::set_ui_state),
+        )
+        .route(
+            "/api/settings/locale",
+            get(settings::locale_settings).put(settings::set_locale_settings),
         )
         .route(
             "/api/projects/{id}/ui-state",

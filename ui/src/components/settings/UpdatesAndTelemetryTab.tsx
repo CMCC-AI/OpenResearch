@@ -11,6 +11,7 @@ import {
   type InstalledCli,
 } from "../../api";
 import { ltr } from "../../i18n";
+import { useLocale } from "../../locale";
 import { m } from "../../paraglide/messages.js";
 import { formatFileSize } from "../../product/clientReleases";
 import { useRestartApp, useUpdateStatus } from "../UpdateBanner";
@@ -22,7 +23,7 @@ import {
 } from "./shared";
 
 const CHANNEL_LABELS: Record<InstallChannel, () => string> = {
-  product: () => "产品发行版",
+  product: m.updates_channel_product,
   installer: m.updates_channel_installer,
   "app-bundle": m.updates_channel_app,
   appimage: m.updates_channel_appimage,
@@ -33,13 +34,14 @@ const CHANNEL_LABELS: Record<InstallChannel, () => string> = {
   unknown: m.updates_channel_unknown,
 };
 
-const RELEASE_CHANNEL_LABELS: Record<string, string> = {
-  production: "生产通道",
-  staging: "预发通道",
-  development: "开发通道",
+const RELEASE_CHANNEL_LABELS: Record<string, () => string> = {
+  production: m.updates_release_production,
+  staging: m.updates_release_staging,
+  development: m.updates_release_development,
 };
 
 export function UpdatesTab({ showInstallCli = true }: { showInstallCli?: boolean } = {}) {
+  const locale = useLocale();
   const setAutoUpdateApiMutation = useMutation({
     mutationFn: (args: Parameters<typeof setAutoUpdateApi>) => setAutoUpdateApi(...args),
   });
@@ -86,7 +88,7 @@ export function UpdatesTab({ showInstallCli = true }: { showInstallCli?: boolean
     status.downloadedPath && status.downloadedVersion === status.latest,
   );
   const channelText = status.releaseChannel
-    ? `${CHANNEL_LABELS[status.channel]()} · ${RELEASE_CHANNEL_LABELS[status.releaseChannel] ?? status.releaseChannel}`
+    ? `${CHANNEL_LABELS[status.channel]()} · ${RELEASE_CHANNEL_LABELS[status.releaseChannel]?.() ?? status.releaseChannel}`
     : CHANNEL_LABELS[status.channel]();
 
   return (
@@ -102,7 +104,7 @@ export function UpdatesTab({ showInstallCli = true }: { showInstallCli?: boolean
             {status.signatureVerified && (
               <span className="inline-flex items-center gap-1 rounded-full bg-accent-green-subtle px-2 py-0.5 text-xs font-medium text-accent-green">
                 <ShieldCheck size={11} />
-                Ed25519 已验签
+                {m.updates_signature_verified()}
               </span>
             )}
           </div>
@@ -114,19 +116,19 @@ export function UpdatesTab({ showInstallCli = true }: { showInstallCli?: boolean
           <div>
             <div className="project-default-title text-base font-medium">
               {status.updateAvailable
-                ? `发现新版本 v${status.latest}`
+                ? m.updates_new_version_found({ version: status.latest ?? "" })
                 : status.lastError
-                  ? "上次检查失败"
-                  : "检查软件更新"}
+                  ? m.updates_last_check_failed()
+                  : m.updates_check_title()}
             </div>
             <p>
               {status.forceUpdate
-                ? `当前版本低于最低兼容版本 v${status.minSupportedVersion}，请尽快升级。`
+                ? m.updates_force_desc({ version: status.minSupportedVersion ?? "" })
                 : status.updateAvailable
-                  ? "已有可用更新，下载并校验后即可安装。"
+                  ? m.updates_available_desc()
                   : status.checkedAt
-                    ? `上次检查时间：${new Date(status.checkedAt * 1000).toLocaleString()}`
-                    : "从当前部署环境同源获取最新版本与校验信息。"}
+                    ? m.updates_last_checked({ time: new Date(status.checkedAt * 1000).toLocaleString(locale) })
+                    : m.updates_default_desc()}
             </p>
           </div>
           <Button
@@ -136,7 +138,7 @@ export function UpdatesTab({ showInstallCli = true }: { showInstallCli?: boolean
             onClick={() => void run("check", () => checkForUpdates().then(apply))}
           >
             <RefreshCw size={13} className={busy === "check" ? "animate-spin" : ""} />
-            <span className="ms-1">{busy === "check" ? "检查中…" : "检查更新"}</span>
+            <span className="ms-1">{busy === "check" ? m.updates_checking() : m.updates_check_button()}</span>
           </Button>
         </div>
 
@@ -213,18 +215,20 @@ export function UpdatesTab({ showInstallCli = true }: { showInstallCli?: boolean
                 {isDownloaded && <CheckCircle2 size={15} className="text-accent-green" />}
                 <span>
                   {isDownloaded
-                    ? `v${status.latest} 安装包已下载并通过校验`
+                    ? m.updates_installer_downloaded({ version: status.latest ?? "" })
                     : status.updateAvailable
-                      ? `下载 v${status.latest} 安装包升级`
-                      : "安装包引导更新"}
+                      ? m.updates_installer_available({ version: status.latest ?? "" })
+                      : m.updates_installer_guided()}
                 </span>
               </div>
               <p>
                 {isDownloaded
-                  ? `文件位置：${status.downloadedPath}。点击右侧按钮打开安装包完成覆盖升级。`
+                  ? m.updates_installer_downloaded_desc({ path: status.downloadedPath ?? "" })
                   : status.updateAvailable
-                    ? `将下载完整安装包${status.assetSize ? `（${formatFileSize(status.assetSize)}）` : ""}并校验 SHA-256，保障内置引擎与界面同步更新。`
-                    : "当前平台未配置商业代码签名证书，有新版本时将引导下载并校验完整安装包。"}
+                    ? m.updates_installer_available_desc({
+                        size: status.assetSize ? ` (${formatFileSize(status.assetSize)})` : "",
+                      })
+                    : m.updates_installer_guided_desc()}
               </p>
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -235,7 +239,7 @@ export function UpdatesTab({ showInstallCli = true }: { showInstallCli?: boolean
                   rel="noreferrer"
                   className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-background px-3 text-xs font-medium text-text no-underline hover:bg-surface"
                 >
-                  <span>下载页</span>
+                  <span>{m.updates_download_page()}</span>
                   <ExternalLink size={12} />
                 </a>
               )}
@@ -248,7 +252,7 @@ export function UpdatesTab({ showInstallCli = true }: { showInstallCli?: boolean
                     disabled={locked}
                     onClick={() => void run("open", () => openUpdateInstaller())}
                   >
-                    {busy === "open" ? "正在打开…" : "打开安装包升级"}
+                    {busy === "open" ? m.updates_opening() : m.updates_open_installer()}
                   </Button>
                 ) : (
                   <Button
@@ -261,8 +265,10 @@ export function UpdatesTab({ showInstallCli = true }: { showInstallCli?: boolean
                     <Download size={13} />
                     <span className="ms-1">
                       {busy === "apply"
-                        ? "下载中…"
-                        : `下载安装包${status.assetSize ? ` (${formatFileSize(status.assetSize)})` : ""}`}
+                        ? m.updates_downloading()
+                        : m.updates_download_installer({
+                            size: status.assetSize ? ` (${formatFileSize(status.assetSize)})` : "",
+                          })}
                     </span>
                   </Button>
                 )

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { zhMessages } from "./paraglideMock.mjs";
 
 // 示例工厂互相依赖（exampleWorkflows → exampleMetabolomics → model），源码用 bundler 风格的
 // 无扩展名导入，node 的类型剥离不解析它：按本仓库测试惯例转译后手工接线，model 用真实现。
@@ -9,9 +10,10 @@ const transpile = (path) => ts.transpileModule(readFileSync(new URL(path, import
 const instantiate = (code, resolve) => { const exports_ = {}; new Function("require", "exports", code)(resolve, exports_); return exports_; };
 const unexpected = (name) => { throw new Error(`意外的依赖：${name}`); };
 
-const model = instantiate(transpile("../src/workflow/model.ts"), unexpected);
-const metabolomics = instantiate(transpile("../src/workflow/exampleMetabolomics.ts"), (name) => (name === "./model" ? model : unexpected(name)));
-const examples = instantiate(transpile("../src/workflow/exampleWorkflows.ts"), (name) => (name === "./model" ? model : name === "./exampleMetabolomics" ? metabolomics : unexpected(name)));
+const messagesMock = { m: zhMessages };
+const model = instantiate(transpile("../src/workflow/model.ts"), (name) => (name === "../paraglide/messages.js" ? messagesMock : unexpected(name)));
+const metabolomics = instantiate(transpile("../src/workflow/exampleMetabolomics.ts"), (name) => (name === "./model" ? model : name === "../paraglide/messages.js" ? messagesMock : unexpected(name)));
+const examples = instantiate(transpile("../src/workflow/exampleWorkflows.ts"), (name) => (name === "./model" ? model : name === "./exampleMetabolomics" ? metabolomics : name === "../paraglide/messages.js" ? messagesMock : unexpected(name)));
 const WORKFLOW_EXAMPLES = examples.WORKFLOW_EXAMPLES;
 
 // 内置角色全集（src/local/research.rs ROLES）。

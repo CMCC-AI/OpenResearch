@@ -1,4 +1,5 @@
 import "pdfjs-dist/legacy/web/pdf_viewer.css";
+import { m } from "../../paraglide/messages.js";
 import {
   getDocument,
   PDFWorker,
@@ -199,7 +200,7 @@ function PdfPageCanvas({
                 <button
                   key={`${note.id}-${idx}`}
                   type="button"
-                  title={note.note ? `${note.text}\n批注：${note.note}` : note.text}
+                  title={note.note ? m.pdf_note_tip({ text: note.text, note: note.note }) : note.text}
                   onClick={(e) => {
                     e.stopPropagation();
                     onSelectNote?.(note);
@@ -226,7 +227,7 @@ function PdfPageCanvas({
         </>
       ) : (
         <div className="flex h-full w-full items-center justify-center bg-surface text-xs text-muted">
-          第 {pageNumber} 页
+          {m.pdf_page_label({ page: pageNumber })}
         </div>
       )}
     </div>
@@ -327,7 +328,7 @@ export default function LiteraturePdfReader({
       (err: unknown) => {
         if (!cancelled) {
           setLoadProgress(null);
-          setLoadError(err instanceof Error ? err.message : "PDF 加载失败，请稍后重试");
+          setLoadError(err instanceof Error ? err.message : m.pdf_load_failed());
         }
       },
     );
@@ -479,7 +480,7 @@ export default function LiteraturePdfReader({
       {loadProgress && (
         <div className="mx-auto mb-4 max-w-md rounded-xl border border-border-variant bg-background px-4 py-3 text-xs text-subtext shadow-xs">
           <div className="flex items-center justify-between">
-            <span>正在按需分片加载 PDF…</span>
+            <span>{m.pdf_loading()}</span>
             <span className="tabular-nums text-muted">
               {formatBytes(loadProgress.loaded)}
               {loadProgress.total > 0 ? ` / ${formatBytes(loadProgress.total)}` : ""}
@@ -499,7 +500,7 @@ export default function LiteraturePdfReader({
           role="alert"
           className="mx-auto my-12 max-w-lg rounded-2xl border border-accent-amber bg-accent-amber-subtle px-5 py-4 text-sm text-text"
         >
-          <p className="m-0 font-medium">无法加载 PDF 原文</p>
+          <p className="m-0 font-medium">{m.pdf_cannot_load()}</p>
           <p className="mt-1 mb-0 text-xs text-subtext">{loadError}</p>
         </div>
       )}
@@ -536,8 +537,8 @@ export default function LiteraturePdfReader({
               <button
                 key={swatch.key}
                 type="button"
-                title={`高亮（${swatch.label}）`}
-                aria-label={`高亮 ${swatch.label}`}
+                title={m.pdf_hl_tip({ label: swatch.label })}
+                aria-label={m.pdf_hl_aria({ label: swatch.label })}
                 onClick={() => {
                   setSelectedColor(swatch.storedCode);
                   commitHighlight(swatch.storedCode);
@@ -553,7 +554,7 @@ export default function LiteraturePdfReader({
               className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-text hover:bg-surface"
             >
               <Highlighter size={13} />
-              批注
+              {m.pdf_annotate()}
             </button>
             <button
               type="button"
@@ -567,7 +568,7 @@ export default function LiteraturePdfReader({
               className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-text hover:bg-surface"
             >
               <Languages size={13} />
-              翻译
+              {m.pdf_translate()}
             </button>
             <button
               type="button"
@@ -581,11 +582,11 @@ export default function LiteraturePdfReader({
               className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-primary-subtle px-2 py-1 text-xs font-medium text-primary hover:opacity-90"
             >
               <Sparkles size={13} />
-              问 AI
+              {m.dmk_ask_ai()}
             </button>
             <button
               type="button"
-              aria-label="关闭选区操作"
+              aria-label={m.pdf_close_sel()}
               onClick={clearSelection}
               className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted hover:bg-surface hover:text-text"
             >
@@ -605,14 +606,14 @@ export default function LiteraturePdfReader({
                 autoFocus
                 value={noteDraft}
                 onChange={(e) => setNoteDraft(e.target.value)}
-                placeholder="输入高亮批注…"
+                placeholder={m.pdf_note_ph()}
                 className="min-w-0 flex-1 rounded-lg border border-border bg-surface px-2.5 py-1 text-xs text-text focus:border-primary focus:outline-none"
               />
               <button
                 type="submit"
                 className="shrink-0 cursor-pointer rounded-lg bg-primary px-2.5 py-1 text-xs font-medium text-background"
               >
-                保存
+                {m.pdf_save()}
               </button>
             </form>
           )}

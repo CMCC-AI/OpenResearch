@@ -1,3 +1,5 @@
+import { m } from "./paraglide/messages.js";
+
 /** Structural on purpose, so this stays dependency-free and directly testable;
  * the `ChatMessage` wire type satisfies it. */
 export interface TreeNode {
@@ -75,8 +77,8 @@ export function formatTranscriptDateLabel(
   yesterdayDate.setDate(yesterdayDate.getDate() - 1);
   const yesterday = transcriptDayKey(yesterdayDate.getTime());
   const isZh = locale.toLowerCase().startsWith("zh");
-  if (day === today) return isZh ? "今天" : "Today";
-  if (day === yesterday) return isZh ? "昨天" : "Yesterday";
+  if (day === today) return m.date_today({}, { locale: isZh ? "zh-CN" : "en" });
+  if (day === yesterday) return m.date_yesterday({}, { locale: isZh ? "zh-CN" : "en" });
   const sameYear = new Date(timestamp).getFullYear() === new Date(now).getFullYear();
   return new Intl.DateTimeFormat(locale, {
     ...(sameYear ? {} : { year: "numeric" }),

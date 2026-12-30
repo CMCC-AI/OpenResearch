@@ -1,3 +1,5 @@
+import { t } from "./i18n.mjs";
+
 const ARXIV_API_ENDPOINT = "https://export.arxiv.org/api/query";
 const HF_DAILY_PAPERS_ENDPOINT = "https://huggingface.co/api/daily_papers";
 const OPENALEX_WORKS_ENDPOINT = "https://api.openalex.org/works";
@@ -409,7 +411,12 @@ async function fetchSingleArxivCategory(
       signal: controller.signal,
     });
     if (!res.ok) {
-      throw new Error(`arXiv API (${category}) 返回 HTTP ${res.status}`);
+      throw new Error(
+        t(
+          `arXiv API (${category}) returned HTTP ${res.status}`,
+          `arXiv API (${category}) 返回 HTTP ${res.status}`,
+        ),
+      );
     }
     const xml = await res.text();
     return parseArxivAtomFeed(xml);
@@ -481,7 +488,12 @@ export async function fetchHuggingFaceDailyPapers({
       signal: controller.signal,
     });
     if (!res.ok) {
-      throw new Error(`HuggingFace Daily Papers 返回 HTTP ${res.status}`);
+      throw new Error(
+        t(
+          `HuggingFace Daily Papers returned HTTP ${res.status}`,
+          `HuggingFace Daily Papers 返回 HTTP ${res.status}`,
+        ),
+      );
     }
     const payload = await res.json();
     return parseHuggingFaceDailyPapers(payload);
@@ -530,7 +542,12 @@ export async function fetchOpenAlexRecentWorks({
       signal: controller.signal,
     });
     if (!res.ok) {
-      throw new Error(`OpenAlex API 返回 HTTP ${res.status}`);
+      throw new Error(
+        t(
+          `OpenAlex API returned HTTP ${res.status}`,
+          `OpenAlex API 返回 HTTP ${res.status}`,
+        ),
+      );
     }
     const payload = await res.json();
     return parseOpenAlexWorks(payload, { fallbackCategories: categories });
@@ -562,7 +579,12 @@ export async function fetchArxivByIds(
       signal: controller.signal,
     });
     if (!res.ok) {
-      throw new Error(`arXiv API 查询种子论文失败（HTTP ${res.status}）`);
+      throw new Error(
+        t(
+          `arXiv API seed paper lookup failed (HTTP ${res.status})`,
+          `arXiv API 查询种子论文失败（HTTP ${res.status}）`,
+        ),
+      );
     }
     const xml = await res.text();
     return parseArxivAtomFeed(xml);
@@ -716,7 +738,10 @@ export async function syncDailyArxivPool({
         .filter((r) => r.status === "rejected")
         .map((r) => r.reason?.message || String(r.reason))
         .join("; ");
-      throw new Error(reasons || "所有论文源均未返回论文");
+      throw new Error(
+        reasons ||
+          t("All paper sources returned no papers.", "所有论文源均未返回论文"),
+      );
     }
 
     const mergedMap = new Map();

@@ -60,7 +60,7 @@ export * from "./api/chat";
 export * from "./api/researchWorkflow";
 
 export const QUICK_CHAT_PROJECT_ID = "quick-chat";
-export const QUICK_CHAT_PROJECT_NAME = "快速对话";
+export const QUICK_CHAT_PROJECT_NAME = "\u5feb\u901f\u5bf9\u8bdd"; // i18n-legacy-cjk: backend/legacy project name, render via m.quick_chat_name()
 
 export interface Project {
   id: string;
@@ -89,6 +89,10 @@ export interface Project {
 
 export function isQuickChatProject(project?: Pick<Project, "id" | "isQuickChat"> | null): boolean {
   return Boolean(project && (project.isQuickChat || project.id === QUICK_CHAT_PROJECT_ID));
+}
+
+export function projectDisplayName(project: Pick<Project, "id" | "name" | "isQuickChat">): string {
+  return isQuickChatProject(project) ? m.quick_chat_name() : project.name;
 }
 
 export interface Experiment {
@@ -1492,7 +1496,7 @@ export async function getCloudLocalNodes(
 ): Promise<CloudLocalNode[]> {
   const url = baseUrl ? `${baseUrl.replace(/\/$/, "")}/api/platform/local-nodes` : "/api/platform/local-nodes";
   const res = await fetch(url, { credentials: "include", cache: "no-store", signal });
-  if (!res.ok) throw new Error(`加载本地节点失败（HTTP ${res.status}）`);
+  if (!res.ok) throw new Error(m.api_load_local_nodes_failed({ status: res.status }));
   const data = (await res.json()) as { nodes?: CloudLocalNode[] };
   return data.nodes ?? [];
 }
@@ -1505,7 +1509,7 @@ export async function getCloudLocalDevices(
     ? `${baseUrl.replace(/\/$/, "")}/api/platform/local-client/devices`
     : "/api/platform/local-client/devices";
   const res = await fetch(url, { credentials: "include", cache: "no-store", signal });
-  if (!res.ok) throw new Error(`加载已绑定设备失败（HTTP ${res.status}）`);
+  if (!res.ok) throw new Error(m.api_load_devices_failed({ status: res.status }));
   const data = (await res.json()) as { devices?: LocalDeviceInfo[] };
   return data.devices ?? [];
 }
@@ -1515,7 +1519,7 @@ export async function revokeCloudLocalDevice(baseUrl: string, id: string): Promi
     ? `${baseUrl.replace(/\/$/, "")}/api/platform/local-client/devices/${encodeURIComponent(id)}`
     : `/api/platform/local-client/devices/${encodeURIComponent(id)}`;
   const res = await fetch(url, { method: "DELETE", credentials: "include" });
-  if (!res.ok) throw new Error(`吊销设备失败（HTTP ${res.status}）`);
+  if (!res.ok) throw new Error(m.api_revoke_device_failed({ status: res.status }));
 }
 
 export async function getCloudHistoryIndex(
@@ -1524,7 +1528,7 @@ export async function getCloudHistoryIndex(
 ): Promise<HistoryIndexEntry[]> {
   const url = baseUrl ? `${baseUrl.replace(/\/$/, "")}/api/platform/history-index` : "/api/platform/history-index";
   const res = await fetch(url, { credentials: "include", cache: "no-store", signal });
-  if (!res.ok) throw new Error(`加载云端历史失败（HTTP ${res.status}）`);
+  if (!res.ok) throw new Error(m.api_load_cloud_history_failed({ status: res.status }));
   const data = (await res.json()) as { items?: HistoryIndexEntry[] };
   return data.items ?? [];
 }
@@ -1534,7 +1538,7 @@ export async function deleteCloudHistoryIndex(baseUrl: string, id: string): Prom
     ? `${baseUrl.replace(/\/$/, "")}/api/platform/history-index/${encodeURIComponent(id)}`
     : `/api/platform/history-index/${encodeURIComponent(id)}`;
   const res = await fetch(url, { method: "DELETE", credentials: "include" });
-  if (!res.ok) throw new Error(`删除历史记录失败（HTTP ${res.status}）`);
+  if (!res.ok) throw new Error(m.api_delete_history_failed({ status: res.status }));
 }
 
 export const getPlatformGatewayQuota = (signal?: AbortSignal) =>

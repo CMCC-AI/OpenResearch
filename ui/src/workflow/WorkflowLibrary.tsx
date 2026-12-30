@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
+import { m } from "../paraglide/messages.js";
 import { deleteWorkflow, listWorkflows, timeAgo } from "../api";
 import { queryClient, workspaceKey } from "../queries/client";
 import { Button, IconButton, showAlert, Spinner } from "../components/ui";
@@ -17,13 +18,15 @@ export function WorkflowLibrary({ onEdit, onUseExample, examplesDisabled = false
   /** 专家清单尚未加载完时禁用示例卡，避免按空清单解析占位符后冻进草稿。 */
   examplesDisabled?: boolean;
 }) {
+
   const drafts = useQuery({ queryKey: workspaceKey("workflowList"), queryFn: ({ signal }) => listWorkflows(signal) });
+
   const [search, setSearch] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [removing, setRemoving] = useState<WorkflowDraft | null>(null);
   // 库对全部项目共享：projectId 只记录创建来源，这里仅作展示，不限制查看与编辑。
   const all = drafts.data ?? [];
-  const matched = searchWorkflows(all, search).map((draft) => ({ draft, source: draft.projectId === "" ? "全局工作流" : "项目工作流", experts: new Set(draft.tasks.map((task) => task.role)).size }));
+  const matched = searchWorkflows(all, search).map((draft) => ({ draft, source: draft.projectId === "" ? m.wf_lib_src_global() : m.wf_lib_src_project(), experts: new Set(draft.tasks.map((task) => task.role)).size }));
 
   function invalidateLibrary() {
     void queryClient.invalidateQueries({ queryKey: workspaceKey("workflowList") });
@@ -34,7 +37,7 @@ export function WorkflowLibrary({ onEdit, onUseExample, examplesDisabled = false
     try {
       await deleteWorkflow(draft.id);
       invalidateLibrary();
-      showAlert("工作流已删除", "success");
+      showAlert(m.wf_lib_deleted_ok(), "success");
     } catch (error) {
       showAlert(error instanceof Error ? error.message : String(error), "error");
     } finally {
@@ -47,10 +50,10 @@ export function WorkflowLibrary({ onEdit, onUseExample, examplesDisabled = false
     <div className="min-h-0 flex-1 overflow-y-auto px-7 py-10 [@media((max-width:_960px))]:px-5 max-sm:px-4">
     <div className="mx-auto flex w-full max-w-280 flex-col gap-6">
       <header className="flex flex-wrap items-center justify-between gap-4 win-titlebar:pe-38">
-        <h1 className="product-page-title m-0">工作流</h1>
-        <Button variant="primary" size="small" className="shrink-0 rounded-full border-text bg-text text-background [&:hover:not(:disabled)]:border-text [&:hover:not(:disabled)]:bg-text/90" onClick={() => onEdit(null)}><Plus size={14} />新建工作流</Button>
+        <h1 className="product-page-title m-0">{m.wf_page_title()}</h1>
+        <Button variant="primary" size="small" className="shrink-0 rounded-full border-text bg-text text-background [&:hover:not(:disabled)]:border-text [&:hover:not(:disabled)]:bg-text/90" onClick={() => onEdit(null)}><Plus size={14} />{m.wf_lib_new_btn()}</Button>
       </header>
-      {drafts.isPending ? <p role="status" className="flex items-center gap-2 text-sm text-subtext"><Spinner />正在读取工作流库…</p> : drafts.error ? <ErrorState title="工作流读取失败" detail={drafts.error.message} onRetry={() => void drafts.refetch()} /> : all.length === 0 ? <section className="wf-empty">
+      {drafts.isPending ? <p role="status" className="flex items-center gap-2 text-sm text-subtext"><Spinner />{m.wf_lib_loading()}</p> : drafts.error ? <ErrorState title={m.wf_cwc_load_err()} detail={drafts.error.message} onRetry={() => void drafts.refetch()} /> : all.length === 0 ? <section className="wf-empty">
         <div className="wf-empty-art" aria-hidden="true">
           <svg viewBox="0 0 240 132" fill="none" role="presentation">
             <defs>
@@ -87,36 +90,36 @@ export function WorkflowLibrary({ onEdit, onUseExample, examplesDisabled = false
           </svg>
         </div>
         <div className="wf-empty-text">
-          <h2 className="wf-empty-title">把研究方法，编排成可复用的流程</h2>
-          <p className="wf-empty-desc">画布上组合专家与任务、连好步骤，保存后所有项目都能在聊天里让 AI 按这条流程执行。</p>
+          <h2 className="wf-empty-title">{m.wf_lib_empty_title()}</h2>
+          <p className="wf-empty-desc">{m.wf_lib_empty_desc()}</p>
         </div>
         <div className="wf-empty-steps">
-          <div className="wf-empty-step"><span className="wf-empty-step-num">1</span><span><b>编排画布</b><small>把专家和任务拖进画布，连成一条流程</small></span></div>
-          <div className="wf-empty-step"><span className="wf-empty-step-num">2</span><span><b>在对话中执行</b><small>保存后即可在聊天中按流程自动推进</small></span></div>
+          <div className="wf-empty-step"><span className="wf-empty-step-num">1</span><span><b>{m.wf_lib_step1_t()}</b><small>{m.wf_lib_step1_d()}</small></span></div>
+          <div className="wf-empty-step"><span className="wf-empty-step-num">2</span><span><b>{m.wf_lib_step2_t()}</b><small>{m.wf_lib_step2_d()}</small></span></div>
         </div>
-        <Button variant="primary" className="rounded-full border-text bg-text text-background [&:hover:not(:disabled)]:border-text [&:hover:not(:disabled)]:bg-text/90" onClick={() => onEdit(null)}><Plus size={14} />新建工作流</Button>
+        <Button variant="primary" className="rounded-full border-text bg-text text-background [&:hover:not(:disabled)]:border-text [&:hover:not(:disabled)]:bg-text/90" onClick={() => onEdit(null)}><Plus size={14} />{m.wf_lib_new_btn()}</Button>
       </section> : <>
         <WorkflowSearchBox value={search} onChange={setSearch} matched={matched.length} total={all.length} />
-        {matched.length === 0 ? <p role="status" className="m-0 text-sm text-subtext">没有匹配「{search.trim()}」的工作流，换个关键词试试。</p> : <div className="grid grid-cols-3 gap-x-6 gap-y-3 max-lg:grid-cols-2 max-sm:grid-cols-1">
+        {matched.length === 0 ? <p role="status" className="m-0 text-sm text-subtext">{m.wf_cwc_no_match({ query: search.trim() })}</p> : <div className="grid grid-cols-3 gap-x-6 gap-y-3 max-lg:grid-cols-2 max-sm:grid-cols-1">
           {matched.map(({ draft, source, experts }) => <article key={draft.id} className="capability-card group relative flex min-w-0 flex-col rounded-lg p-4">
             <button type="button" onClick={() => onEdit(draft.id)} className="m-0 flex min-w-0 flex-1 cursor-pointer flex-col border-0 bg-transparent p-0 text-start">
               <WorkflowCardIcon name={draft.name} seed={draft.id} />
               <strong className="product-page-card-title mt-3 break-words line-clamp-1">{draft.name}</strong>
               <span className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
-                <span>{draft.tasks.length} 个任务</span>
-                <span>{experts} 位专家</span>
+                <span>{m.wf_cwc_task_count({ count: draft.tasks.length })}</span>
+                <span>{m.wf_lib_expert_count({ count: experts })}</span>
                 <span>{source}</span>
                 <span>{timeAgo(draft.updatedAt)}</span>
               </span>
             </button>
             <div className="absolute end-3 top-3 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 max-sm:opacity-100">
-              <IconButton size="small" aria-label={`删除 ${draft.name}`} title="删除" disabled={busyId === draft.id} onClick={() => setRemoving(draft)}><Trash2 size={14} /></IconButton>
+              <IconButton size="small" aria-label={m.wf_lib_del_aria({ name: draft.name })} title={m.wf_mcp_delete_btn()} disabled={busyId === draft.id} onClick={() => setRemoving(draft)}><Trash2 size={14} /></IconButton>
             </div>
           </article>)}
         </div>}
       </>}
-      <section aria-label="示例流程" className="flex flex-col gap-3">
-        <h2 className="m-0 text-sm font-medium text-subtext">示例流程</h2>
+      <section aria-label={m.wf_lib_examples_title()} className="flex flex-col gap-3">
+        <h2 className="m-0 text-sm font-medium text-subtext">{m.wf_lib_examples_title()}</h2>
         <div className="grid grid-cols-2 gap-x-6 gap-y-3 max-sm:grid-cols-1">
           {WORKFLOW_EXAMPLES.map((example) => <article key={example.id} data-example={example.id} className="capability-card relative flex min-w-0 flex-col rounded-lg p-4">
             <button type="button" data-example={example.id} disabled={examplesDisabled} onClick={() => onUseExample?.(example)} className="m-0 flex min-w-0 flex-1 cursor-pointer flex-col border-0 bg-transparent p-0 text-start disabled:cursor-wait disabled:opacity-60">
@@ -124,9 +127,9 @@ export function WorkflowLibrary({ onEdit, onUseExample, examplesDisabled = false
               <strong className="product-page-card-title mt-3 break-words line-clamp-1">{example.title}</strong>
               <span className="mt-1 mb-0 line-clamp-2 text-xs leading-relaxed text-muted">{example.description}</span>
               <span className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
-                <span>{example.taskCount} 个任务</span>
-                <span>{example.expertCount} 位专家</span>
-                <span className="rounded-full bg-background px-2 py-0.5 text-subtext">示例</span>
+                <span>{m.wf_cwc_task_count({ count: example.taskCount })}</span>
+                <span>{m.wf_lib_expert_count({ count: example.expertCount })}</span>
+                <span className="rounded-full bg-background px-2 py-0.5 text-subtext">{m.wf_lib_example_badge()}</span>
               </span>
             </button>
           </article>)}
@@ -135,11 +138,11 @@ export function WorkflowLibrary({ onEdit, onUseExample, examplesDisabled = false
     </div>
     </div>
     {removing && <ConfirmDialog
-      title="删除工作流"
-      description={<>确定删除工作流「{removing.name}」？已登记的研究计划不受影响。</>}
-      confirmLabel="删除"
+      title={m.wf_lib_del_title()}
+      description={<>{m.wf_lib_del_desc({ name: removing.name })}</>}
+      confirmLabel={m.wf_mcp_delete_btn()}
       danger
-      pendingLabel="删除中…"
+      pendingLabel={m.wf_lib_deleting()}
       onConfirm={() => removeDraft(removing)}
       onClose={() => setRemoving(null)}
     />}

@@ -225,7 +225,11 @@ pub fn normalize_topic_token(word: &str) -> String {
     }
 }
 
-pub fn infer_fallback_topics(papers: &[crate::LitHit], query: Option<&str>) -> Vec<String> {
+pub fn infer_fallback_topics(
+    papers: &[crate::LitHit],
+    query: Option<&str>,
+    is_zh: bool,
+) -> Vec<String> {
     let mut df: HashMap<String, usize> = HashMap::new();
     let mut per_paper_tokens: Vec<Vec<String>> = Vec::with_capacity(papers.len());
     let query_tokens: HashSet<String> = query
@@ -271,7 +275,12 @@ pub fn infer_fallback_topics(papers: &[crate::LitHit], query: Option<&str>) -> V
                 .max_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)));
             match best {
                 Some((_, w)) => capitalize_word(&w),
-                None => "综合研究".to_string(),
+                None => (if is_zh {
+                    "综合研究"
+                } else {
+                    "General Research"
+                })
+                .to_string(),
             }
         })
         .collect()
@@ -374,7 +383,26 @@ pub fn build_paper_graph_with_query(
     papers: &[crate::LitHit],
     query: Option<&str>,
 ) -> (PaperGraph, DeterministicBrief, Vec<(String, Vec<usize>)>) {
-    let fallback_topics = infer_fallback_topics(papers, query);
+    build_paper_graph_with_locale(papers, query, "zh-CN")
+}
+
+pub fn build_paper_graph_with_locale(
+    papers: &[crate::LitHit],
+    query: Option<&str>,
+    locale: &str,
+) -> (PaperGraph, DeterministicBrief, Vec<(String, Vec<usize>)>) {
+    let is_zh = locale.trim().to_ascii_lowercase().starts_with("zh");
+    let general_label = if is_zh {
+        "综合研究"
+    } else {
+        "General Research"
+    };
+    let other_label = if is_zh {
+        "其他方向"
+    } else {
+        "Other Topics"
+    };
+    let fallback_topics = infer_fallback_topics(papers, query, is_zh);
     let raw_labels: Vec<String> = papers
         .iter()
         .enumerate()
@@ -389,7 +417,7 @@ pub fn build_paper_graph_with_query(
 
     let mut label_counts: HashMap<String, usize> = HashMap::new();
     for label in &raw_labels {
-        if label != "综合研究" {
+        if label != general_label {
             *label_counts.entry(label.clone()).or_insert(0) += 1;
         }
     }
@@ -403,7 +431,7 @@ pub fn build_paper_graph_with_query(
             if top_labels.contains(&l) {
                 l
             } else {
-                "其他方向".to_string()
+                other_label.to_string()
             }
         })
         .collect();
@@ -414,7 +442,7 @@ pub fn build_paper_graph_with_query(
 
     for (idx, paper) in papers.iter().enumerate() {
         let label = assigned_labels[idx].clone();
-        let cluster_id = if label == "其他方向" {
+        let cluster_id = if label == other_label {
             "other".to_string()
         } else {
             slugify_cluster(&label)
@@ -465,7 +493,7 @@ pub fn build_paper_graph_with_query(
                     .unwrap_or(0)
                     .cmp(&papers[a].citations.unwrap_or(0))
             });
-            let id = if label == "其他方向" {
+            let id = if label == other_label {
                 "other".to_string()
             } else {
                 slugify_cluster(label)
@@ -508,7 +536,7 @@ pub fn build_paper_graph_with_query(
                         target: nodes[target_idx].key.clone(),
                         kind: "cites".to_string(),
                         weight: 3,
-                        label: Some("引用".to_string()),
+                        label: Some((if is_zh { "引用" } else { "Cites" }).to_string()),
                     });
                 }
             }
@@ -547,7 +575,7 @@ pub fn build_paper_graph_with_query(
                         target: nodes[j].key.clone(),
                         kind: "shared_author".to_string(),
                         weight: shared_authors,
-                        label: Some("同作者".to_string()),
+                        label: Some((if is_zh { "同作者" } else { "Co-author" }).to_string()),
                     });
                 }
             }
@@ -562,7 +590,11 @@ pub fn build_paper_graph_with_query(
                 target: nodes[j].key.clone(),
                 kind: "co_cited".to_string(),
                 weight: shared,
-                label: Some(format!("共引 {shared}")),
+                label: Some(if is_zh {
+                    format!("共引 {shared}")
+                } else {
+                    format!("Co-cited {shared}")
+                }),
             });
         }
     }
@@ -589,7 +621,7 @@ pub fn build_paper_graph_with_query(
                         target: nodes[b].key.clone(),
                         kind: "shared_topic".to_string(),
                         weight: 1,
-                        label: Some("同主题".to_string()),
+                        label: Some((if is_zh { "同主题" } else { "Same Topic" }).to_string()),
                     });
                 }
             }
@@ -667,7 +699,12 @@ pub fn build_paper_graph_with_query(
             citations: None,
             votes: None,
             cluster_id: "root".to_string(),
-            cluster_label: "检索主题".to_string(),
+            cluster_label: (if is_zh {
+                "检索主题"
+            } else {
+                "Search Topic"
+            })
+            .to_string(),
             kind: "topic".to_string(),
             has_code: false,
             has_oa: false,
@@ -719,7 +756,7 @@ pub fn build_paper_graph_with_query(
                 target: topic_key.clone(),
                 kind: "belongs_to".to_string(),
                 weight: 2,
-                label: Some("子方向".to_string()),
+                label: Some((if is_zh { "子方向" } else { "Subtopic" }).to_string()),
             });
         }
         for (idx, node) in nodes.iter().take(papers.len()).enumerate() {
@@ -781,7 +818,7 @@ pub fn build_paper_graph_with_query(
             citations: None,
             votes: None,
             cluster_id: "artifact".to_string(),
-            cluster_label: "开源代码".to_string(),
+            cluster_label: (if is_zh { "开源代码" } else { "Open Source" }).to_string(),
             kind: "artifact".to_string(),
             has_code: true,
             has_oa: false,
@@ -802,7 +839,7 @@ pub fn build_paper_graph_with_query(
                 target: key.clone(),
                 kind: "implements".to_string(),
                 weight: 2,
-                label: Some("开源".to_string()),
+                label: Some((if is_zh { "开源" } else { "Code" }).to_string()),
             });
         }
     }
@@ -824,7 +861,7 @@ pub fn build_paper_graph_with_query(
             citations: None,
             votes: None,
             cluster_id: "artifact".to_string(),
-            cluster_label: "评测基准".to_string(),
+            cluster_label: (if is_zh { "评测基准" } else { "Benchmark" }).to_string(),
             kind: "artifact".to_string(),
             has_code: false,
             has_oa: false,
@@ -845,7 +882,7 @@ pub fn build_paper_graph_with_query(
                 target: key.clone(),
                 kind: "evaluates_on".to_string(),
                 weight: 1,
-                label: Some("评测".to_string()),
+                label: Some((if is_zh { "评测" } else { "Eval" }).to_string()),
             });
         }
     }
@@ -885,7 +922,7 @@ pub fn build_paper_graph_with_query(
             citations: None,
             votes: None,
             cluster_id: "author".to_string(),
-            cluster_label: "核心作者".to_string(),
+            cluster_label: (if is_zh { "核心作者" } else { "Key Author" }).to_string(),
             kind: "author".to_string(),
             has_code: false,
             has_oa: false,
@@ -959,5 +996,57 @@ mod tests {
         assert!(!graph.clusters.is_empty());
         assert!(!summary.clusters.is_empty());
         assert!(graph.edges.iter().any(|e| e.kind == "authored"));
+    }
+
+    #[test]
+    fn build_paper_graph_with_locale_localizes_labels_without_changing_cluster_ids() {
+        let papers = vec![
+            sample_hit("p1", "CRISPR Base Editing Survey", "2024", "Alice Smith"),
+            sample_hit(
+                "p2",
+                "Prime Editing in Primary Cells",
+                "2025",
+                "Alice Smith",
+            ),
+        ];
+        let (zh_graph, _, _) =
+            build_paper_graph_with_locale(&papers, Some("crispr editing"), "zh-CN");
+        let (en_graph, _, _) = build_paper_graph_with_locale(&papers, Some("crispr editing"), "en");
+
+        let zh_ids: Vec<&str> = zh_graph.clusters.iter().map(|c| c.id.as_str()).collect();
+        let en_ids: Vec<&str> = en_graph.clusters.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(zh_ids, en_ids);
+
+        assert!(en_graph
+            .nodes
+            .iter()
+            .filter(|n| n.kind == "author")
+            .all(|n| n.cluster_label == "Key Author"));
+        assert!(en_graph
+            .edges
+            .iter()
+            .filter(|e| e.kind == "shared_author")
+            .all(|e| e.label.as_deref() == Some("Co-author")));
+        if let Some(root) = en_graph.nodes.iter().find(|n| n.key == "query:root") {
+            assert_eq!(root.cluster_label, "Search Topic");
+        }
+        assert!(en_graph
+            .edges
+            .iter()
+            .filter(|e| e.id.starts_with("root-topic-"))
+            .all(|e| e.label.as_deref() == Some("Subtopic")));
+        let has_cjk = |s: &str| s.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
+        for n in &en_graph.nodes {
+            assert!(
+                !has_cjk(&n.cluster_label),
+                "unexpected CJK in node cluster_label: {}",
+                n.cluster_label
+            );
+        }
+        for e in &en_graph.edges {
+            if let Some(label) = &e.label {
+                assert!(!has_cjk(label), "unexpected CJK in edge label: {}", label);
+            }
+        }
     }
 }

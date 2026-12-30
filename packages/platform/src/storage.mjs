@@ -1,4 +1,5 @@
 import { check } from "./security.mjs";
+import { t } from "./i18n.mjs";
 
 export function storageAccess(config, session, workspace = false) {
   return {
@@ -36,7 +37,10 @@ export async function storageSettings(config, session, fetcher = fetch) {
       response.ok &&
         response.headers.get("content-type")?.includes("application/json"),
       502,
-      "无法读取服务器存储信息，请稍后重试",
+      t(
+        "Unable to read server storage information. Please try again later.",
+        "无法读取服务器存储信息，请稍后重试",
+      ),
     );
     data = await response.json();
     check(
@@ -47,7 +51,14 @@ export async function storageSettings(config, session, fetcher = fetch) {
       "服务器存储信息格式异常",
     );
   } catch {
-    check(false, 502, "无法读取服务器存储信息，请稍后重试");
+    check(
+      false,
+      502,
+      t(
+        "Unable to read server storage information. Please try again later.",
+        "无法读取服务器存储信息，请稍后重试",
+      ),
+    );
   }
   return { ...access, current: data.current, source: data.source };
 }

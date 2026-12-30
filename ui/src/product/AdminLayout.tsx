@@ -2,12 +2,13 @@ import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import { ShieldCheck, Star, Users, Gauge, Cpu, ArrowLeft, LogOut, ExternalLink } from "lucide-react";
 import { useAuthSession } from "./AuthSession";
 import { stripAppBase } from "../appBasePath";
+import { m } from "../paraglide/messages.js";
 
 const NAV_ITEMS = [
-  { to: "/admin/users" as const, label: "用户管理", description: "账号、角色与安全", Icon: Users },
-  { to: "/admin/quotas" as const, label: "Token 额度", description: "月度配额与补账", Icon: Gauge },
-  { to: "/admin/cases" as const, label: "精选案例管理", description: "公开案例与成果", Icon: Star },
-  { to: "/admin/opencode" as const, label: "大模型接入", description: "网关与免费模型", Icon: Cpu },
+  { to: "/admin/users" as const, get label() { return m.admin_nav_users(); }, get description() { return m.admin_nav_users_desc(); }, Icon: Users },
+  { to: "/admin/quotas" as const, get label() { return m.admin_nav_quotas(); }, get description() { return m.admin_nav_quotas_desc(); }, Icon: Gauge },
+  { to: "/admin/cases" as const, get label() { return m.admin_nav_cases(); }, get description() { return m.admin_nav_cases_desc(); }, Icon: Star },
+  { to: "/admin/opencode" as const, get label() { return m.admin_nav_opencode(); }, get description() { return m.admin_nav_opencode_desc(); }, Icon: Cpu },
 ];
 
 /** One administration shell; private research permissions remain independent. */
@@ -22,15 +23,15 @@ export function AdminLayout() {
           <div className="flex size-12 items-center justify-center rounded-xl bg-accent-red-subtle text-accent-red">
             <ShieldCheck size={24} />
           </div>
-          <h1 className="m-0 text-xl font-semibold text-text">无权访问系统管理</h1>
+          <h1 className="m-0 text-xl font-semibold text-text">{m.admin_forbidden_title()}</h1>
           <p role="alert" className="m-0 text-sm text-subtext">
-            系统管理仅对系统管理员开放。如需权限请联系平台管理员。
+            {m.admin_forbidden_desc()}
           </p>
           <Link
             to="/cases"
             className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-background no-underline transition-colors hover:bg-primary-hover"
           >
-            返回精选案例
+            {m.admin_back_cases()}
           </Link>
         </div>
       </main>
@@ -52,14 +53,14 @@ export function AdminLayout() {
               <ShieldCheck size={17} />
             </span>
             <span className="min-w-0">
-              <span className="block truncate text-sm font-semibold leading-tight">系统管理</span>
-              <span className="block truncate text-xs text-muted">平台控制台</span>
+              <span className="block truncate text-sm font-semibold leading-tight">{m.admin_title()}</span>
+              <span className="block truncate text-xs text-muted">{m.admin_console_subtitle()}</span>
             </span>
           </Link>
         </div>
 
         <nav
-          aria-label="系统管理导航"
+          aria-label={m.admin_nav_aria()}
           className="flex flex-1 flex-col gap-1 overflow-y-auto p-2.5 max-md:flex-row max-md:flex-wrap max-md:gap-1.5"
         >
           {NAV_ITEMS.map(({ to, label, Icon }) => {
@@ -91,7 +92,7 @@ export function AdminLayout() {
             className="flex items-center gap-2 rounded-xl border border-border-variant/80 bg-background/70 px-3 py-2 text-xs font-medium text-text no-underline transition-colors hover:bg-background"
           >
             <ArrowLeft size={14} className="text-primary" />
-            <span>{canAccessResearch ? "返回科研工作台" : "查看公共案例"}</span>
+            <span>{canAccessResearch ? m.admin_back_workbench() : m.admin_view_public_cases()}</span>
           </Link>
 
           <div className="flex items-center gap-2.5 rounded-xl px-1.5 py-1">
@@ -104,7 +105,7 @@ export function AdminLayout() {
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
                 <span className="truncate text-sm font-medium text-text">{user.name}</span>
-                <span className="inline-flex shrink-0 items-center rounded-full bg-surface px-1.5 py-px text-xs text-subtext">管理员</span>
+                <span className="inline-flex shrink-0 items-center rounded-full bg-surface px-1.5 py-px text-xs text-subtext">{m.admin_role_admin_short()}</span>
               </div>
               <span className="block truncate text-xs text-subtext">{user.email}</span>
             </div>
@@ -116,7 +117,7 @@ export function AdminLayout() {
             className="flex items-center gap-2 rounded-xl px-3 py-1.5 text-start text-xs text-subtext transition-colors hover:bg-danger-hover hover:text-accent-red"
           >
             <LogOut size={14} />
-            <span>退出登录</span>
+            <span>{m.admin_logout()}</span>
           </button>
         </div>
       </aside>
@@ -124,7 +125,7 @@ export function AdminLayout() {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <header className="flex h-15 shrink-0 items-center justify-between gap-4 border-b border-border-variant/70 px-6 max-md:px-4 win-titlebar:pe-38">
           <div className="flex min-w-0 items-center gap-2 text-sm">
-            <span className="text-muted">系统管理</span>
+            <span className="text-muted">{m.admin_title()}</span>
             <span aria-hidden="true" className="text-muted">/</span>
             <span className="truncate font-medium text-text">{currentNav.label}</span>
           </div>
@@ -135,14 +136,14 @@ export function AdminLayout() {
                 className="hidden items-center gap-1.5 rounded-lg border border-border-variant bg-background px-2.5 py-1.5 text-xs font-medium text-text no-underline shadow-xs transition-colors hover:bg-surface max-md:inline-flex"
               >
                 <ArrowLeft size={13} />
-                <span>工作台</span>
+                <span>{m.admin_workbench_short()}</span>
               </Link>
             )}
             <Link
               to="/cases"
               className="inline-flex items-center gap-1.5 rounded-lg border border-border-variant bg-background px-3 py-1.5 text-xs font-medium text-text no-underline shadow-xs transition-colors hover:bg-surface"
             >
-              <span>查看公共案例</span>
+              <span>{m.admin_view_public_cases()}</span>
               <ExternalLink size={12} className="text-muted" />
             </Link>
           </div>

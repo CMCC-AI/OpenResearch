@@ -1040,6 +1040,7 @@ struct AuthedRequest<'a> {
     raw_body: Option<(Vec<u8>, Option<String>)>,
     accept_encoding: Option<&'a str>,
     range: Option<&'a str>,
+    locale: Option<&'a str>,
 }
 
 async fn send_authed_response(
@@ -1067,6 +1068,11 @@ async fn send_authed_response(
         }
         if let Some(range_val) = request.range {
             req = req.header(reqwest::header::RANGE, range_val);
+        }
+        if let Some(loc) = request.locale {
+            req = req
+                .header(crate::locale::HEADER_ORX_LOCALE, loc)
+                .header(reqwest::header::ACCEPT_LANGUAGE, loc);
         }
         req.send()
     };
@@ -1116,6 +1122,15 @@ async fn send_authed_json(
     path_suffix: &str,
     body: Option<Value>,
 ) -> Result<Value> {
+    send_authed_json_with_locale(method, path_suffix, body, None).await
+}
+
+async fn send_authed_json_with_locale(
+    method: reqwest::Method,
+    path_suffix: &str,
+    body: Option<Value>,
+    locale: Option<&str>,
+) -> Result<Value> {
     let Some(mut state) = read_state()? else {
         return Err(anyhow!("尚未连接云端账号"));
     };
@@ -1132,6 +1147,7 @@ async fn send_authed_json(
             raw_body: None,
             accept_encoding: None,
             range: None,
+            locale,
         },
     )
     .await?
@@ -1166,6 +1182,7 @@ pub async fn proxy_public_case_request(
     path_suffix: &str,
     accept_encoding: Option<&str>,
     range: Option<&str>,
+    locale: Option<&str>,
 ) -> Result<reqwest::Response> {
     let Some(mut state) = read_state()? else {
         return Err(anyhow!("尚未连接云端账号"));
@@ -1183,6 +1200,7 @@ pub async fn proxy_public_case_request(
             raw_body: None,
             accept_encoding,
             range,
+            locale,
         },
     )
     .await?
@@ -1244,6 +1262,7 @@ pub async fn proxy_literature_request(
     query: Option<&str>,
     raw_body: Option<(Vec<u8>, Option<String>)>,
     range: Option<&str>,
+    locale: Option<&str>,
 ) -> Result<reqwest::Response> {
     if !is_valid_literature_proxy_path(&method, literature_path) {
         return Err(anyhow!("不支持的文献代理路径"));
@@ -1269,6 +1288,7 @@ pub async fn proxy_literature_request(
             raw_body,
             accept_encoding: None,
             range,
+            locale,
         },
     )
     .await?
@@ -1354,6 +1374,7 @@ pub async fn proxy_admin_request(
             raw_body,
             accept_encoding,
             range,
+            locale: None,
         },
     )
     .await?
@@ -1491,9 +1512,10 @@ pub async fn proxy_paper_tracking(
     subpath: &str,
     raw_query: Option<&str>,
     body: Option<Value>,
+    locale: Option<&str>,
 ) -> Result<Value> {
     let path = build_paper_tracking_path(subpath, raw_query)?;
-    send_authed_json(method, &path, body).await
+    send_authed_json_with_locale(method, &path, body, locale).await
 }
 
 pub async fn disconnect() -> Result<()> {
@@ -2697,6 +2719,7 @@ mod tests {
             "/api/platform/local-client/cases",
             None,
             None,
+            None,
         )
         .await
         .unwrap_err();
@@ -2904,6 +2927,7 @@ mod tests {
         let resp = proxy_public_case_request(
             reqwest::Method::GET,
             "/api/platform/local-client/cases",
+            None,
             None,
             None,
         )

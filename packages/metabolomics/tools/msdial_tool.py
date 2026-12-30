@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from i18n import t as _t
 
 try:
     from tools.msdial_method import (
@@ -65,7 +66,10 @@ except ModuleNotFoundError:  # 兼容直接运行 python tools/msdial_tool.py
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="使用 MS-DIAL 处理 DDA mzML，并按方法文件配置执行本地 MSP 谱库注释。"
+        description=_t(
+            "使用 MS-DIAL 处理 DDA mzML，并按方法文件配置执行本地 MSP 谱库注释。",
+            "Process DDA mzML files with MS-DIAL and run local MSP spectral annotation per the method file.",
+        )
     )
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--input-dir", type=Path)
@@ -79,12 +83,12 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--alignment-reference-file-id", type=int, default=0)
     parser.add_argument("--msdial-path", type=Path)
-    parser.add_argument("--run-id", help="自定义唯一运行标识。")
-    parser.add_argument("--timeout-seconds", type=float, help="子进程总时限；默认 MSDIAL_TIMEOUT_SECONDS 或 21600。")
-    parser.add_argument("--stall-timeout-seconds", type=float, help="无 CPU/读写/真实输出活动时限；默认 900，0 禁用。")
+    parser.add_argument("--run-id", help=_t("自定义唯一运行标识。", "Custom unique run identifier."))
+    parser.add_argument("--timeout-seconds", type=float, help=_t("子进程总时限；默认 MSDIAL_TIMEOUT_SECONDS 或 21600。", "Total subprocess timeout in seconds (default: MSDIAL_TIMEOUT_SECONDS or 21600)."))
+    parser.add_argument("--stall-timeout-seconds", type=float, help=_t("无 CPU/读写/真实输出活动时限；默认 900，0 禁用。", "Stall timeout without CPU/I/O/output activity in seconds (default: 900; 0 disables)."))
     parser.add_argument("--progress-interval-seconds", type=float, default=30.0)
     parser.add_argument(
-        "--save-project", action="store_true", help="额外生成可供 GUI 打开的项目文件。"
+        "--save-project", action="store_true", help=_t("额外生成可供 GUI 打开的项目文件。", "Also generate a project file that can be opened in the MS-DIAL GUI.")
     )
     return parser.parse_args()
 

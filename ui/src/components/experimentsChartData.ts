@@ -1,4 +1,5 @@
 import type { Experiment, Run } from "../api";
+import { m } from "../paraglide/messages.js";
 
 export type MetricDirection = "maximize" | "minimize";
 
@@ -81,7 +82,7 @@ export function inferMetricDirection(metricName: string): MetricDirection {
 }
 
 export function metricDisplayLabel(metricKey: string): string {
-  return metricKey === RUNTIME_METRIC_KEY ? "运行耗时 (s)" : metricKey;
+  return metricKey === RUNTIME_METRIC_KEY ? m.exp_chart_runtime_label() : metricKey;
 }
 
 export interface ExperimentChartOption {

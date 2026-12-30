@@ -99,6 +99,7 @@ test("literatureRoutes proxies JSON, streams PDF byte-ranges, and charges token 
       userName: req.headers["x-mobilesci-internal-user-name"] || null,
       sig: req.headers["x-mobilesci-internal-sig"] || null,
       range: req.headers.range || null,
+      locale: req.headers["x-orx-locale"] || null,
     });
     if (req.url === "/healthz") {
       res.writeHead(200, { "content-type": "application/json" });
@@ -321,4 +322,24 @@ test("literatureRoutes proxies JSON, streams PDF byte-ranges, and charges token 
     ),
     "李研究员",
   );
+
+  // 5. Verify x-orx-locale: en is forwarded to DeepXiv and switches chat system prompt
+  const enChatRes = await fetch(
+    `${base}/api/platform/local-client/literature/chat`,
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-orx-locale": "en",
+      },
+      body: JSON.stringify({
+        paperId: "2501.00001",
+        messages: [{ role: "user", content: "What is the core method?" }],
+      }),
+    },
+  );
+  assert.equal(enChatRes.status, 200);
+  await enChatRes.text();
+  assert.equal(seenDeepXiv.at(-1).locale, "en");
+  assert.match(llmBody.messages[0].content, /clear academic English/);
 });

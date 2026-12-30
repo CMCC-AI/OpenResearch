@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
+import { m } from "../paraglide/messages.js";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   ArrowLeft,
@@ -136,15 +137,15 @@ import {
 } from "./discoverWorkflows";
 
 const sources: { id: LiteratureSource | "all"; label: string }[] = [
-  { id: "all", label: "全部渠道" },
+  { id: "all", get label() { return m.dp_all_sources(); } },
   ...literatureSources.map(({ id, name }) => ({ id, label: name })),
 ];
 
 const scopes: { id: DiscoveryScope; label: string }[] = [
-  { id: "all", label: "全学科" },
-  { id: "ai", label: "AI / 计算机" },
-  { id: "biomed", label: "生物医学" },
-  { id: "engineering", label: "工程与系统" },
+  { id: "all", get label() { return m.disc_scope_all(); } },
+  { id: "ai", get label() { return m.disc_scope_ai(); } },
+  { id: "biomed", get label() { return m.disc_scope_biomed(); } },
+  { id: "engineering", get label() { return m.disc_scope_eng(); } },
 ];
 
 type SortMode = DiscoverSortMode;
@@ -153,10 +154,10 @@ type ViewMode = DiscoverViewMode;
 type SourceRuntimeState = DiscoverSourceRuntimeState;
 
 const SCOPE_SHORT_LABEL: Record<DiscoveryScope, string> = {
-  all: "全学科",
-  ai: "AI / 计算机",
-  biomed: "生物医学",
-  engineering: "工程与系统",
+  get all() { return m.disc_scope_all(); },
+  get ai() { return m.disc_scope_ai(); },
+  get biomed() { return m.disc_scope_biomed(); },
+  get engineering() { return m.disc_scope_eng(); },
 };
 
 function countCorePapers(list: LiteratureHit[]): number {
@@ -254,8 +255,8 @@ function DatabaseIntroductions({ defaultExpanded = false }: { defaultExpanded?: 
         >
           <div className="flex min-w-0 items-center gap-2">
             <Database size={14} className="shrink-0 text-primary" aria-hidden="true" />
-            <h2 id="database-introduction-title" className="m-0 shrink-0 text-xs font-medium text-text">学术数据源</h2>
-            <span className="truncate text-xs text-subtext">已接入 {totalCount} 个学术库</span>
+            <h2 id="database-introduction-title" className="m-0 shrink-0 text-xs font-medium text-text">{m.dp_sources_heading()}</h2>
+            <span className="truncate text-xs text-subtext">{m.dp_sources_count({ count: totalCount })}</span>
           </div>
           <div className="flex shrink-0 items-center gap-3">
             <div className="hidden items-center gap-1 md:flex" aria-hidden="true">
@@ -274,7 +275,7 @@ function DatabaseIntroductions({ defaultExpanded = false }: { defaultExpanded?: 
               )}
             </div>
             <span className="inline-flex items-center gap-1 text-xs font-medium text-primary">
-              <span>{expanded ? "收起" : "查看全部"}</span>
+              <span>{expanded ? m.dp_collapse() : m.dp_show_all()}</span>
               <ChevronDown
                 size={14}
                 aria-hidden="true"
@@ -292,7 +293,7 @@ function DatabaseIntroductions({ defaultExpanded = false }: { defaultExpanded?: 
                   href={url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  aria-label={`访问 ${name} 官网`}
+                  aria-label={m.dp_visit_site_aria({ name })}
                   className="group flex min-w-0 items-start gap-2.5 rounded-lg border border-border-variant bg-surface/40 px-2.5 py-2 text-text no-underline transition-colors hover:border-primary hover:bg-primary-subtle/40"
                 >
                   <span className="mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-md border border-border-variant bg-background">
@@ -317,7 +318,7 @@ function DatabaseIntroductions({ defaultExpanded = false }: { defaultExpanded?: 
                   href={url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  aria-label={`访问 ${name} 官网`}
+                  aria-label={m.dp_visit_site_aria({ name })}
                   className="group flex min-w-0 items-start gap-2.5 rounded-lg border border-border-variant bg-surface/40 px-2.5 py-2 text-text no-underline transition-colors hover:border-primary hover:bg-primary-subtle/40"
                 >
                   <span className="mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-md border border-border-variant bg-background">
@@ -467,7 +468,7 @@ function PaperCard({
       setShowZhAbstract(true);
       onSummaryLoaded?.(res);
     } catch (err: unknown) {
-      setSummaryError(err instanceof Error ? err.message : "中文速读生成失败");
+      setSummaryError(err instanceof Error ? err.message : m.dp_summary_failed());
     } finally {
       setSummaryLoading(false);
     }
@@ -476,7 +477,7 @@ function PaperCard({
   const authorsLabel =
     paper.authors && paper.authors.length > 0
       ? paper.authors.length > 3
-        ? `${paper.authors.slice(0, 3).join(", ")} 等`
+        ? `${paper.authors.slice(0, 3).join(", ")}${m.disc_wf_et_al()}`
         : paper.authors.join(", ")
       : null;
 
@@ -511,7 +512,7 @@ function PaperCard({
           )}
           {paperKind !== "method" && (
             <span className="rounded-full bg-accent-blue-subtle px-2 py-0.5 text-xs font-medium text-accent-blue">
-              {paperKind === "survey" ? "综述 Survey" : "基准 Benchmark"}
+              {paperKind === "survey" ? m.dp_kind_survey() : m.dp_kind_benchmark()}
             </span>
           )}
         </div>
@@ -541,7 +542,7 @@ function PaperCard({
       {summaryData?.configured && (summaryData.zhTldr || (summaryData.tags && summaryData.tags.length > 0)) && (
         <div className="mt-3 rounded-lg border border-border-variant bg-primary-subtle px-3 py-2 text-xs">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-semibold text-primary">中文速读</span>
+            <span className="font-semibold text-primary">{m.dp_summary_title()}</span>
             {summaryData.zhTldr && <span className="text-text">{summaryData.zhTldr}</span>}
           </div>
           {summaryData.tags && summaryData.tags.length > 0 && (
@@ -571,12 +572,12 @@ function PaperCard({
       {showBatchTldr && (batchTldrText || batchTldrLoading) && (
         <div className="mt-3 flex items-start gap-2 rounded-lg border border-primary/30 bg-primary-subtle px-3 py-2 text-xs">
           <span className="shrink-0 rounded bg-background px-1.5 py-0.5 font-semibold text-primary">
-            中文结论
+            {m.dp_summary_tldr()}
           </span>
           {batchTldrText ? (
             <span className="text-text">{batchTldrText}</span>
           ) : (
-            <span className="text-muted">正在提炼核心方法与关键指标…</span>
+            <span className="text-muted">{m.dp_summary_loading()}</span>
           )}
         </div>
       )}
@@ -605,7 +606,7 @@ function PaperCard({
               onClick={() => setAbstractExpanded((expanded) => !expanded)}
               className="inline-flex items-center gap-1 rounded-sm text-sm font-medium text-primary focus-visible:outline-2 focus-visible:outline-primary"
             >
-              {abstractExpanded ? "收起摘要" : "展开完整摘要"}
+              {abstractExpanded ? m.dp_abs_collapse() : m.dp_abs_expand()}
               <ChevronDown size={14} className={abstractExpanded ? "rotate-180" : ""} aria-hidden="true" />
             </button>
             {hasZhAbstract && (
@@ -614,7 +615,7 @@ function PaperCard({
                 onClick={() => setShowZhAbstract((v) => !v)}
                 className="text-xs font-medium text-primary hover:underline"
               >
-                {showZhAbstract ? "查看英文原文摘要" : "切换中文精简摘要"}
+                {showZhAbstract ? m.dp_abs_show_orig() : m.dp_abs_show_zh()}
               </button>
             )}
           </div>
@@ -632,28 +633,28 @@ function PaperCard({
           {paper.citations !== undefined && (
             <span className="inline-flex items-center gap-1">
               <Quote size={13} />
-              {paper.citations} 次引用
+              {m.dp_citations_count({ count: paper.citations })}
             </span>
           )}
-          {paper.votes !== undefined && <span>{paper.votes} 社区评价</span>}
+          {paper.votes !== undefined && <span>{m.dp_votes_count({ count: paper.votes })}</span>}
           {safeGithubUrl && (
             <a href={safeGithubUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary no-underline hover:underline">
               <Code2 size={13} />
-              GitHub 源码
+              {m.disc_github_code()}
               <ExternalLink size={11} />
             </a>
           )}
           {safeProjectUrl && (
             <a href={safeProjectUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary no-underline hover:underline">
               <Globe size={13} />
-              项目主页
+              {m.disc_project_page()}
               <ExternalLink size={11} />
             </a>
           )}
           {safeOaUrl && (
             <a href={safeOaUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary no-underline hover:underline">
               <BookOpen size={13} />
-              开放全文
+              {m.disc_open_access()}
               <ExternalLink size={11} />
             </a>
           )}
@@ -667,7 +668,7 @@ function PaperCard({
               className="inline-flex items-center gap-1 rounded-md border border-primary bg-primary-subtle px-2.5 py-1 text-xs font-medium text-primary hover:opacity-90"
             >
               <BookOpen size={13} />
-              一键精读
+              {m.graph_drawer_deep_read()}
             </button>
           )}
           {paper.arxivId && (
@@ -680,7 +681,7 @@ function PaperCard({
             className="inline-flex items-center gap-1 rounded-md border border-border-variant bg-surface px-2.5 py-1 text-xs text-subtext hover:border-primary hover:text-primary disabled:opacity-60"
           >
             <Languages size={13} />
-            {summaryLoading ? "速读中…" : hasZhAbstract ? (showZhAbstract ? "原文摘要" : "中文摘要") : "中文速读"}
+            {summaryLoading ? m.dp_btn_summarizing() : hasZhAbstract ? (showZhAbstract ? m.dp_btn_orig_abs() : m.dp_btn_zh_abs()) : m.dp_btn_summarize()}
           </button>
           {onToggleSelect && (
             <button
@@ -693,7 +694,7 @@ function PaperCard({
               }`}
             >
               {selected ? <Check size={13} /> : <Plus size={13} />}
-              {selected ? "已选" : "对比"}
+              {selected ? m.dp_btn_selected() : m.dp_btn_compare()}
             </button>
           )}
           {onSaveToProject && (
@@ -701,8 +702,8 @@ function PaperCard({
               type="button"
               disabled={savingToProject}
               onClick={onSaveToProject}
-              title="收入项目知识库"
-              aria-label="收入项目知识库"
+              title={m.dp_save_to_project()}
+              aria-label={m.dp_save_to_project()}
               className="inline-flex items-center justify-center rounded-md border border-border-variant bg-surface p-1.5 text-subtext hover:border-primary hover:text-primary disabled:opacity-60"
             >
               <BookmarkPlus size={14} />
@@ -712,8 +713,8 @@ function PaperCard({
             <button
               type="button"
               onClick={onOpenContext}
-              title="在知识图谱与引文脉络中查看"
-              aria-label="引文脉络"
+              title={m.dp_citations_graph_tip()}
+              aria-label={m.dp_citations_graph()}
               className="inline-flex items-center justify-center rounded-md border border-border-variant bg-surface p-1.5 text-subtext hover:border-primary hover:text-primary"
             >
               <GitBranch size={14} />
@@ -725,8 +726,8 @@ function PaperCard({
               aria-expanded={citeOpen}
               aria-controls={citePopoverId}
               onClick={() => setCiteOpen((v) => !v)}
-              title={copiedCite ? (copiedCite === "bib" ? "已复制 BibTeX" : "已复制 GB/T 7714") : "导出引用格式"}
-              aria-label="导出引用"
+              title={copiedCite ? (copiedCite === "bib" ? m.dp_copied_bib() : m.dp_copied_gbt()) : m.dp_cite_export_tip()}
+              aria-label={m.dp_cite_export()}
               className={`inline-flex items-center gap-1 rounded-md border p-1.5 text-xs ${
                 copiedCite
                   ? "border-accent-green bg-accent-green-subtle text-accent-green"
@@ -746,14 +747,14 @@ function PaperCard({
                   onClick={() => void copyCitation("bib")}
                   className="rounded-md px-2.5 py-1.5 text-left text-text hover:bg-surface hover:text-primary"
                 >
-                  复制 BibTeX
+                  {m.dp_copy_bib()}
                 </button>
                 <button
                   type="button"
                   onClick={() => void copyCitation("gbt")}
                   className="rounded-md px-2.5 py-1.5 text-left text-text hover:bg-surface hover:text-primary"
                 >
-                  复制 GB/T 7714
+                  {m.dp_copy_gbt()}
                 </button>
               </div>
             )}
@@ -1184,7 +1185,7 @@ export function DiscoverPage() {
     if (!resolvedProjectId) {
       setWorkflowNotice({
         kind: "error",
-        text: "当前暂无可用研究项目，请先前往「科研项目」创建一个项目后再收藏文献。",
+        text: m.dp_no_project_save(),
       });
       return;
     }
@@ -1197,13 +1198,13 @@ export function DiscoverPage() {
       await prepareMaterialAttachments(resolvedProjectId, pendingMaterials(files));
       setWorkflowNotice({
         kind: "ok",
-        text: `已将 ${targetPapers.length} 篇论文摘要与链接收藏至项目「${targetProject?.name ?? resolvedProjectId}」材料知识库。`,
+        text: m.dp_saved_papers_msg({ count: targetPapers.length, name: targetProject?.name ?? resolvedProjectId }),
         projectId: resolvedProjectId,
       });
     } catch (err: unknown) {
       setWorkflowNotice({
         kind: "error",
-        text: err instanceof Error ? err.message : "收藏到项目知识库失败",
+        text: err instanceof Error ? err.message : m.dp_save_papers_failed(),
       });
     } finally {
       setSavingKey(null);
@@ -1255,7 +1256,7 @@ export function DiscoverPage() {
     if (!resolvedProjectId) {
       setWorkflowNotice({
         kind: "error",
-        text: "请先前往「科研项目」创建一个项目后再保存研究简报。",
+        text: m.dp_no_project_brief(),
       });
       return;
     }
@@ -1267,13 +1268,13 @@ export function DiscoverPage() {
       await prepareMaterialAttachments(resolvedProjectId, pendingMaterials([file]));
       setWorkflowNotice({
         kind: "ok",
-        text: `已将研究简报保存至项目「${targetProject?.name ?? resolvedProjectId}」材料知识库。`,
+        text: m.dp_saved_brief_msg({ name: targetProject?.name ?? resolvedProjectId }),
         projectId: resolvedProjectId,
       });
     } catch (err: unknown) {
       setWorkflowNotice({
         kind: "error",
-        text: err instanceof Error ? err.message : "保存研究简报失败",
+        text: err instanceof Error ? err.message : m.dp_save_brief_failed(),
       });
     } finally {
       setSavingBrief(false);
@@ -1287,7 +1288,7 @@ export function DiscoverPage() {
     await prepareMaterialAttachments(resolvedProjectId, pendingMaterials([file]));
     setWorkflowNotice({
       kind: "ok",
-      text: `已将横向对比矩阵保存至项目「${targetProject?.name ?? resolvedProjectId}」知识库。`,
+      text: m.dp_saved_matrix_msg({ name: targetProject?.name ?? resolvedProjectId }),
       projectId: resolvedProjectId,
     });
   };
@@ -1300,13 +1301,13 @@ export function DiscoverPage() {
       await createWorkflow(buildTopicRadarWorkflow(query, scope), resolvedProjectId || "");
       setWorkflowNotice({
         kind: "ok",
-        text: `已创建研究主题雷达工作流「主题追踪：${query.trim().slice(0, 20)}」，可在「工作流」中按周期自动追踪增量论文。`,
+        text: m.dp_created_radar_msg({ query: query.trim().slice(0, 20) }),
         workflowsLink: true,
       });
     } catch (err: unknown) {
       setWorkflowNotice({
         kind: "error",
-        text: err instanceof Error ? err.message : "创建研究雷达工作流失败",
+        text: err instanceof Error ? err.message : m.dp_create_radar_failed(),
       });
     } finally {
       setSubscribingRadar(false);
@@ -1408,7 +1409,7 @@ export function DiscoverPage() {
           next[s] = { status: "loading", count: 0 };
         }
         for (const s of ev.disabledSources) {
-          next[s] = { status: "disabled", count: 0, error: "已在设置中关闭" };
+          next[s] = { status: "disabled", count: 0, error: m.dp_src_disabled() };
         }
         setSourceStates(next);
       },
@@ -1442,7 +1443,7 @@ export function DiscoverPage() {
       if (err instanceof DOMException && err.name === "AbortError") return;
       setIsStreaming(false);
       setHasCompleted(true);
-      setStreamError(err instanceof Error ? err.message : "检索请求失败");
+      setStreamError(err instanceof Error ? err.message : m.dp_search_failed());
     });
 
     return () => {
@@ -1501,7 +1502,7 @@ export function DiscoverPage() {
       })
       .catch((err: unknown) => {
         if (err instanceof DOMException && err.name === "AbortError") return;
-        setGraphError(err instanceof Error ? err.message : "知识图谱生成失败，请稍后重试");
+        setGraphError(err instanceof Error ? err.message : m.dp_graph_failed());
         setGraphLoading(false);
         setClusteringLoading(false);
       });
@@ -1547,7 +1548,7 @@ export function DiscoverPage() {
     )
       .then((res) => {
         if (!res.configured) {
-          setBatchTldrNotice(res.message || "未接入论文发现大模型，请前往「大模型接入」配置。");
+          setBatchTldrNotice(res.message || m.dp_batch_tldr_no_model());
           setShowBatchTldr(false);
           return;
         }
@@ -1555,7 +1556,7 @@ export function DiscoverPage() {
       })
       .catch((err: unknown) => {
         if (err instanceof DOMException && err.name === "AbortError") return;
-        setBatchTldrNotice(err instanceof Error ? err.message : "批量中文结论生成失败");
+        setBatchTldrNotice(err instanceof Error ? err.message : m.dp_batch_tldr_failed());
       })
       .finally(() => {
         setBatchTldrLoadingKeys((prev) => {
@@ -1607,7 +1608,7 @@ export function DiscoverPage() {
         [target]: {
           status: "error",
           count: 0,
-          error: err instanceof Error ? err.message : "重试失败",
+          error: err instanceof Error ? err.message : m.dp_retry_failed(),
         },
       }));
     }
@@ -1920,12 +1921,12 @@ export function DiscoverPage() {
 
   const sortModeLabel =
     sortMode === "recency"
-      ? "发表时间"
+      ? m.dp_sort_recency()
       : sortMode === "citations"
-        ? "引用数"
+        ? m.dp_sort_citations()
         : sortMode === "votes"
-          ? "社区热度"
-          : "综合相关";
+          ? m.dp_sort_votes()
+          : m.dp_sort_relevance();
 
   const clearAllFilters = () => {
     setFilterSource(null);
@@ -2084,7 +2085,7 @@ export function DiscoverPage() {
     } catch (err: unknown) {
       setWorkflowNotice({
         kind: "error",
-        text: err instanceof Error ? `导出失败：${err.message}` : "导出失败",
+        text: err instanceof Error ? m.dp_export_failed({ error: err.message }) : m.dp_export_failed_short(),
       });
     } finally {
       setExportBusy(false);
@@ -2097,7 +2098,7 @@ export function DiscoverPage() {
     anchors: AnchorHighlight[];
   }) => {
     setCreateProjectSeed(seed);
-    setNewProjectName(`研究：${(query || "前沿探索").trim().slice(0, 24)}`);
+    setNewProjectName(m.dp_new_project_prefix({ topic: (query || m.dp_default_topic()).trim().slice(0, 24) }));
     setCreateProjectError(null);
   };
 
@@ -2106,7 +2107,7 @@ export function DiscoverPage() {
     if (!createProjectSeed || creatingProject) return;
     const trimmedName = newProjectName.trim();
     if (!trimmedName) {
-      setCreateProjectError("请输入项目名称");
+      setCreateProjectError(m.dp_project_name_required());
       return;
     }
     setCreatingProject(true);
@@ -2171,7 +2172,7 @@ export function DiscoverPage() {
       stageComposerDraft(
         generation,
         `${created.project.id}:new`,
-        `我刚基于「${query}」的研究简报与必读路线创建了本项目，已导入 ${papersToSeed.length} 篇核心文献资料。请帮我梳理已导入文献的核心方法差异，并规划下一步可验证的实验与代码实现路线。`,
+        m.dp_create_project_prompt({ query, count: papersToSeed.length }),
       );
       setCreateProjectSeed(null);
       void navigate({
@@ -2179,14 +2180,14 @@ export function DiscoverPage() {
         params: { projectId: created.project.id },
       });
     } catch (err: unknown) {
-      setCreateProjectError(err instanceof Error ? err.message : "创建研究项目失败");
+      setCreateProjectError(err instanceof Error ? err.message : m.dp_create_project_failed());
     } finally {
       setCreatingProject(false);
     }
   };
 
   return (
-    <PlatformFrame title="论文发现">
+    <PlatformFrame title={m.dp_page_title()}>
       <main
         ref={mainScrollRef}
         onScroll={(ev) => {
@@ -2204,7 +2205,7 @@ export function DiscoverPage() {
         <div className="mx-auto max-w-280">
           {!hasActiveSearch && (
             <header className="mb-5">
-              <h1 className="product-page-title m-0">寻找下一项研究的起点</h1>
+              <h1 className="product-page-title m-0">{m.dp_hero_title()}</h1>
             </header>
           )}
 
@@ -2230,8 +2231,8 @@ export function DiscoverPage() {
                   <button
                     type="button"
                     onClick={returnToDiscoverHome}
-                    title="返回发现首页"
-                    aria-label="返回发现首页"
+                    title={m.dp_back_home()}
+                    aria-label={m.dp_back_home()}
                     className="inline-flex size-7 shrink-0 items-center justify-center rounded-md border border-border-variant bg-surface text-subtext hover:border-primary hover:text-primary"
                   >
                     <ArrowLeft size={14} />
@@ -2245,15 +2246,15 @@ export function DiscoverPage() {
                   className={`min-w-0 flex-1 border-0 bg-transparent px-0 focus:border-0 ${
                     hasActiveSearch ? "py-1.5 text-sm" : "py-2 text-base"
                   }`}
-                  placeholder="输入研究问题、主题、方法或论文标题…"
+                  placeholder={m.dp_search_ph()}
                 />
                 {!hasActiveSearch && (
                   <div ref={searchOptionsRef} className="relative inline-flex items-center">
                     <button
                       type="button"
                       aria-expanded={searchOptionsOpen}
-                      aria-label="数据源与学科范围"
-                      title="数据源与学科范围"
+                      aria-label={m.dp_sources_scope_aria()}
+                      title={m.dp_sources_scope_aria()}
                       onClick={() => setSearchOptionsOpen((v) => !v)}
                       className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
                         source !== "all" || scope !== "all" || searchOptionsOpen
@@ -2276,11 +2277,11 @@ export function DiscoverPage() {
                     {searchOptionsOpen && (
                       <div
                         role="region"
-                        aria-label="检索范围与渠道"
+                        aria-label={m.dp_scope_channel_aria()}
                         className="absolute top-full right-0 z-30 mt-2 w-104 max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-background p-3.5 text-xs shadow-elevated"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-medium text-text">学科范围</span>
+                          <span className="font-medium text-text">{m.dp_scope_heading()}</span>
                           {(source !== "all" || scope !== "all") && (
                             <button
                               type="button"
@@ -2290,7 +2291,7 @@ export function DiscoverPage() {
                               }}
                               className="text-primary hover:underline"
                             >
-                              恢复默认
+                              {m.dp_reset_default()}
                             </button>
                           )}
                         </div>
@@ -2311,7 +2312,7 @@ export function DiscoverPage() {
                           ))}
                         </div>
                         <div className="mt-3 border-t border-border-variant pt-3">
-                          <span className="font-medium text-text">学术数据源</span>
+                          <span className="font-medium text-text">{m.dp_sources_heading()}</span>
                           <div className="mt-2 flex flex-wrap gap-1.5">
                             {sources.map((item) => (
                               <button
@@ -2352,7 +2353,7 @@ export function DiscoverPage() {
                         }`}
                       >
                         <span className="max-w-28 truncate">
-                          {scopes.find((item) => item.id === scope)?.label ?? "全学科"}
+                          {scopes.find((item) => item.id === scope)?.label ?? m.disc_scope_all()}
                         </span>
                         <ChevronDown
                           size={12}
@@ -2362,7 +2363,7 @@ export function DiscoverPage() {
                       {scopeMenuOpen && (
                         <div
                           role="menu"
-                          aria-label="学科范围"
+                          aria-label={m.dp_scope_heading()}
                           className="absolute top-full right-0 z-30 mt-2 w-52 rounded-xl border border-border bg-background p-1.5 text-xs shadow-elevated"
                         >
                           {scopes.map((item) => {
@@ -2394,10 +2395,10 @@ export function DiscoverPage() {
                     <div ref={toolsMenuRef} className="relative inline-flex items-center">
                       <button
                         type="button"
-                        aria-label="更多检索工具"
+                        aria-label={m.dp_more_tools_aria()}
                         aria-haspopup="menu"
                         aria-expanded={toolsMenuOpen}
-                        title="检索式改写、订阅追踪、导出与来源状态"
+                        title={m.dp_more_tools_tip()}
                         onClick={() => {
                           setScopeMenuOpen(false);
                           if (toolsMenuOpen) closeToolsMenu();
@@ -2434,7 +2435,7 @@ export function DiscoverPage() {
                       {toolsMenuOpen && (
                         <div
                           role="menu"
-                          aria-label="更多检索工具"
+                          aria-label={m.dp_more_tools_aria()}
                           className="absolute top-full right-0 z-30 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-background p-1.5 text-xs shadow-elevated"
                         >
                           {toolsMenuPage === "root" && (
@@ -2450,7 +2451,7 @@ export function DiscoverPage() {
                                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start text-text hover:bg-surface disabled:opacity-50"
                               >
                                 <Wand2 size={14} className="shrink-0 text-subtext" />
-                                <span className="flex-1">{rewriteLoading ? "改写中…" : "检索式改写"}</span>
+                                <span className="flex-1">{rewriteLoading ? m.dp_rewriting() : m.dp_rewrite()}</span>
                               </button>
                               <button
                                 type="button"
@@ -2463,7 +2464,7 @@ export function DiscoverPage() {
                                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start text-text hover:bg-surface disabled:opacity-50"
                               >
                                 <BellPlus size={14} className="shrink-0 text-subtext" />
-                                <span className="flex-1">{subscribingRadar ? "保存中…" : "订阅追踪"}</span>
+                                <span className="flex-1">{subscribingRadar ? m.dp_saving() : m.dp_subscribe_radar()}</span>
                               </button>
                               {(activeSourcesOrder.length > 0 || (papers.length > 0 && !isStreaming) || historyList.length > 0) && (
                                 <div className="my-1 border-t border-border-variant" />
@@ -2485,11 +2486,11 @@ export function DiscoverPage() {
                                     }`}
                                     aria-hidden="true"
                                   />
-                                  <span className="flex-1">检索源状态</span>
+                                  <span className="flex-1">{m.dp_source_status()}</span>
                                   <span className="tabular-nums text-muted">
                                     {isStreaming
                                       ? `${doneSourcesCount}/${activeSourcesOrder.length}`
-                                      : `${hitSources.length}/${activeSourcesOrder.length} 命中`}
+                                      : m.dp_hits_ratio({ hit: hitSources.length, total: activeSourcesOrder.length })}
                                   </span>
                                   <ChevronRight size={13} className="shrink-0 text-muted" />
                                 </button>
@@ -2503,7 +2504,7 @@ export function DiscoverPage() {
                                   className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start text-text hover:bg-surface disabled:opacity-50"
                                 >
                                   <Download size={14} className="shrink-0 text-subtext" />
-                                  <span className="flex-1">{exportBusy ? "导出中…" : "一键导出"}</span>
+                                  <span className="flex-1">{exportBusy ? m.dp_exporting() : m.graph_export_btn()}</span>
                                   <ChevronRight size={13} className="shrink-0 text-muted" />
                                 </button>
                               )}
@@ -2515,7 +2516,7 @@ export function DiscoverPage() {
                                   className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start text-text hover:bg-surface"
                                 >
                                   <History size={14} className="shrink-0 text-subtext" />
-                                  <span className="flex-1">最近探索</span>
+                                  <span className="flex-1">{m.dp_recent_searches()}</span>
                                   <span className="tabular-nums text-muted">{historyList.length}</span>
                                   <ChevronRight size={13} className="shrink-0 text-muted" />
                                 </button>
@@ -2531,9 +2532,9 @@ export function DiscoverPage() {
                                   className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-subtext hover:bg-surface hover:text-text"
                                 >
                                   <ArrowLeft size={12} />
-                                  <span>返回</span>
+                                  <span>{m.dp_back()}</span>
                                 </button>
-                                <span className="font-medium text-text">检索源状态</span>
+                                <span className="font-medium text-text">{m.dp_source_status()}</span>
                                 {errorCount > 0 && !isStreaming ? (
                                   <button
                                     type="button"
@@ -2541,7 +2542,7 @@ export function DiscoverPage() {
                                     className="inline-flex items-center gap-1 rounded border border-border-variant bg-surface px-2 py-0.5 text-primary hover:border-primary"
                                   >
                                     <RefreshCw size={11} />
-                                    重试失败源
+                                    {m.dp_retry_failed_sources()}
                                   </button>
                                 ) : (
                                   <span className="w-8" />
@@ -2549,10 +2550,10 @@ export function DiscoverPage() {
                               </div>
                               <div className="mb-2 text-subtext">
                                 {[
-                                  `${hitSources.length} 命中`,
-                                  emptySources.length > 0 ? `${emptySources.length} 无命中` : null,
-                                  errorCount > 0 ? `${errorCount} 异常` : null,
-                                  disabledSources.length > 0 ? `${disabledSources.length} 未启用` : null,
+                                  m.dp_stat_hit({ count: hitSources.length }),
+                                  emptySources.length > 0 ? m.dp_stat_empty({ count: emptySources.length }) : null,
+                                  errorCount > 0 ? m.dp_stat_error({ count: errorCount }) : null,
+                                  disabledSources.length > 0 ? m.dp_stat_disabled({ count: disabledSources.length }) : null,
                                 ]
                                   .filter(Boolean)
                                   .join(" · ")}
@@ -2593,13 +2594,13 @@ export function DiscoverPage() {
                                         {state.status === "ok" && (
                                           <span className="font-medium text-text">{state.count}</span>
                                         )}
-                                        {state.status === "error" && <span>异常</span>}
+                                        {state.status === "error" && <span>{m.dp_error_label()}</span>}
                                       </button>
                                       {state.status === "error" && (
                                         <button
                                           type="button"
                                           onClick={() => void retrySource(src)}
-                                          aria-label={`重试 ${LIT_SOURCE_NAME[src]}`}
+                                          aria-label={m.dp_retry_source_aria({ name: LIT_SOURCE_NAME[src] })}
                                           className="ml-0.5 inline-flex items-center rounded-sm p-0.5 text-accent-red hover:bg-background"
                                         >
                                           <RefreshCw size={11} />
@@ -2618,7 +2619,7 @@ export function DiscoverPage() {
                                   }}
                                   className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
                                 >
-                                  {showDatabases ? "收起数据源介绍" : "数据源介绍"}
+                                  {showDatabases ? m.dp_hide_databases() : m.dp_show_databases()}
                                 </button>
                               </div>
                             </div>
@@ -2632,9 +2633,9 @@ export function DiscoverPage() {
                                   className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-subtext hover:bg-surface hover:text-text"
                                 >
                                   <ArrowLeft size={12} />
-                                  <span>返回</span>
+                                  <span>{m.dp_back()}</span>
                                 </button>
-                                <span className="font-medium text-text">一键导出</span>
+                                <span className="font-medium text-text">{m.graph_export_btn()}</span>
                                 <span className="w-8" />
                               </div>
                               <button
@@ -2645,8 +2646,8 @@ export function DiscoverPage() {
                                 }}
                                 className="flex flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-surface"
                               >
-                                <span className="font-medium text-text">交互式单文件 HTML</span>
-                                <span className="text-muted">离线保留图谱点击卡片、外链与简报</span>
+                                <span className="font-medium text-text">{m.dp_exp_html_t()}</span>
+                                <span className="text-muted">{m.dp_exp_html_d()}</span>
                               </button>
                               <button
                                 type="button"
@@ -2656,8 +2657,8 @@ export function DiscoverPage() {
                                 }}
                                 className="flex flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-surface"
                               >
-                                <span className="font-medium text-text">完整研究包 Markdown</span>
-                                <span className="text-muted">简报 + Mermaid 图谱 + 论文 + BibTeX</span>
+                                <span className="font-medium text-text">{m.dp_exp_pack_t()}</span>
+                                <span className="text-muted">{m.dp_exp_pack_d()}</span>
                               </button>
                               <button
                                 type="button"
@@ -2668,8 +2669,8 @@ export function DiscoverPage() {
                                 }}
                                 className="flex flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-surface disabled:opacity-45"
                               >
-                                <span className="font-medium text-text">知识图谱 SVG（可点击）</span>
-                                <span className="text-muted">矢量清晰，点击论文节点跳原文</span>
+                                <span className="font-medium text-text">{m.dp_exp_svg_t()}</span>
+                                <span className="text-muted">{m.dp_exp_svg_d()}</span>
                               </button>
                               <button
                                 type="button"
@@ -2680,8 +2681,8 @@ export function DiscoverPage() {
                                 }}
                                 className="flex flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-surface disabled:opacity-45"
                               >
-                                <span className="font-medium text-text">知识图谱 PNG（2x 高清）</span>
-                                <span className="text-muted">直接插入 PPT 或学术报告</span>
+                                <span className="font-medium text-text">{m.dp_exp_png_t()}</span>
+                                <span className="text-muted">{m.dp_exp_png_d()}</span>
                               </button>
                               <button
                                 type="button"
@@ -2691,8 +2692,8 @@ export function DiscoverPage() {
                                 }}
                                 className="flex flex-col rounded-lg border-t border-border-variant px-2.5 pt-2 pb-1.5 text-left hover:bg-surface"
                               >
-                                <span className="font-medium text-primary">核心文献 BibTeX (.bib)</span>
-                                <span className="text-muted">导出当前 {corePapers.length} 篇文献引用</span>
+                                <span className="font-medium text-primary">{m.dp_exp_bib_t()}</span>
+                                <span className="text-muted">{m.dp_exp_bib_d({ count: corePapers.length })}</span>
                               </button>
                             </div>
                           )}
@@ -2705,15 +2706,15 @@ export function DiscoverPage() {
                                   className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-subtext hover:bg-surface hover:text-text"
                                 >
                                   <ArrowLeft size={12} />
-                                  <span>返回</span>
+                                  <span>{m.dp_back()}</span>
                                 </button>
-                                <span className="font-medium text-text">最近探索 ({historyList.length})</span>
+                                <span className="font-medium text-text">{m.dp_recent_searches()} ({historyList.length})</span>
                                 <button
                                   type="button"
                                   onClick={() => void handleClearHistory()}
                                   className="text-muted hover:text-text"
                                 >
-                                  清空
+                                  {m.dp_clear()}
                                 </button>
                               </div>
                               <div className="max-h-72 space-y-1 overflow-y-auto">
@@ -2742,18 +2743,18 @@ export function DiscoverPage() {
                                           {item.query}
                                         </div>
                                         <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted">
-                                          <span>{item.corePaperCount} 篇</span>
+                                          <span>{m.dp_count_papers({ count: item.corePaperCount })}</span>
                                           {item.scope !== "all" && (
                                             <span>· {SCOPE_SHORT_LABEL[item.scope]}</span>
                                           )}
                                           {item.hasGraph && (
                                             <span className="rounded bg-background px-1.5 py-0.5 text-subtext">
-                                              图谱
+                                              {m.dp_has_graph()}
                                             </span>
                                           )}
                                           {item.hasBrief && (
                                             <span className="rounded bg-primary-subtle px-1.5 py-0.5 text-primary">
-                                              简报
+                                              {m.dp_has_brief()}
                                             </span>
                                           )}
                                           <span>{formatRelativeTimeZh(item.updatedAt)}</span>
@@ -2762,8 +2763,8 @@ export function DiscoverPage() {
                                       <div className="flex shrink-0 items-center gap-0.5 pt-0.5">
                                         <button
                                           type="button"
-                                          title="重新联网检索"
-                                          aria-label={`重新检索 ${item.query}`}
+                                          title={m.dp_rerun_tip()}
+                                          aria-label={m.dp_rerun_aria({ query: item.query })}
                                           onClick={() => {
                                             closeToolsMenu();
                                             handleRefreshHistory(item);
@@ -2774,8 +2775,8 @@ export function DiscoverPage() {
                                         </button>
                                         <button
                                           type="button"
-                                          title="删除此记录"
-                                          aria-label={`删除 ${item.query}`}
+                                          title={m.dp_delete_tip()}
+                                          aria-label={m.dp_delete_aria({ query: item.query })}
                                           onClick={() => void handleDeleteHistory(item.id)}
                                           className="rounded p-1 text-muted hover:bg-background hover:text-accent-red"
                                         >
@@ -2799,7 +2800,7 @@ export function DiscoverPage() {
                   }`}
                   type="submit"
                 >
-                  搜索论文
+                  {m.dp_search_btn()}
                 </button>
               </div>
 
@@ -2807,7 +2808,7 @@ export function DiscoverPage() {
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border-variant pt-2 text-xs">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="rounded bg-surface px-2 py-0.5 text-subtext">
-                      排序：{sortModeLabel}
+                      {m.dp_sort_prefix({ label: sortModeLabel })}
                     </span>
                     {filterSource && (
                       <button
@@ -2815,7 +2816,7 @@ export function DiscoverPage() {
                         onClick={() => setFilterSource(null)}
                         className="rounded-full bg-primary-subtle px-2 py-0.5 font-medium text-primary"
                       >
-                        仅看 {LIT_SOURCE_NAME[filterSource]} ✕
+                        {m.dp_only_source({ name: LIT_SOURCE_NAME[filterSource] })}
                       </button>
                     )}
                     {activeClusterLabel && (
@@ -2824,7 +2825,7 @@ export function DiscoverPage() {
                         onClick={() => setActiveClusterId(null)}
                         className="rounded-full bg-primary-subtle px-2 py-0.5 font-medium text-primary"
                       >
-                        方向：{activeClusterLabel} ✕
+                        {m.dp_cluster_chip({ label: activeClusterLabel })}
                       </button>
                     )}
                     {onlyWithCode && (
@@ -2833,7 +2834,7 @@ export function DiscoverPage() {
                         onClick={() => setOnlyWithCode(false)}
                         className="rounded-full bg-primary-subtle px-2 py-0.5 text-primary"
                       >
-                        有源码 ✕
+                        {m.dp_chip_code()}
                       </button>
                     )}
                     {onlyOpenAccess && (
@@ -2842,7 +2843,7 @@ export function DiscoverPage() {
                         onClick={() => setOnlyOpenAccess(false)}
                         className="rounded-full bg-primary-subtle px-2 py-0.5 text-primary"
                       >
-                        开放全文 ✕
+                        {m.dp_chip_oa()}
                       </button>
                     )}
                     {onlyTopVenue && (
@@ -2851,7 +2852,7 @@ export function DiscoverPage() {
                         onClick={() => setOnlyTopVenue(false)}
                         className="rounded-full bg-primary-subtle px-2 py-0.5 text-primary"
                       >
-                        顶会/顶刊 ✕
+                        {m.dp_chip_top()}
                       </button>
                     )}
                     {paperTypeFilter !== "all" && (
@@ -2860,7 +2861,7 @@ export function DiscoverPage() {
                         onClick={() => setPaperTypeFilter("all")}
                         className="rounded-full bg-primary-subtle px-2 py-0.5 text-primary"
                       >
-                        类型：{paperTypeFilter} ✕
+                        {m.dp_chip_type({ type: paperTypeFilter })}
                       </button>
                     )}
                     {minCitations > 0 && (
@@ -2869,7 +2870,7 @@ export function DiscoverPage() {
                         onClick={() => setMinCitations(0)}
                         className="rounded-full bg-primary-subtle px-2 py-0.5 text-primary"
                       >
-                        引用 ≥ {minCitations} ✕
+                        {m.dp_chip_cites({ count: minCitations })}
                       </button>
                     )}
                     {timeWindow !== "all" && (
@@ -2878,7 +2879,7 @@ export function DiscoverPage() {
                         onClick={() => setTimeWindow("all")}
                         className="rounded-full bg-primary-subtle px-2 py-0.5 text-primary"
                       >
-                        {timeWindow === "1y" ? "近一年" : "近三年"} ✕
+                        {timeWindow === "1y" ? m.dp_time_1y() : m.dp_time_3y()} ✕
                       </button>
                     )}
                     {hasAnyFilter && (
@@ -2887,7 +2888,7 @@ export function DiscoverPage() {
                         onClick={clearAllFilters}
                         className="text-muted hover:text-primary"
                       >
-                        重置筛选
+                        {m.dp_reset_filters()}
                       </button>
                     )}
                   </div>
@@ -2904,11 +2905,11 @@ export function DiscoverPage() {
                       <Network size={12} />
                       {viewMode === "list"
                         ? graphLoading
-                          ? "构建图谱中…"
+                          ? m.dp_graph_building()
                           : graphData
-                            ? "切换知识图谱"
-                            : "生成知识图谱"
-                        : "切回论文列表"}
+                            ? m.dp_graph_switch()
+                            : m.dp_graph_generate()
+                        : m.dp_back_to_list()}
                     </button>
                     {isScrolled && (
                       <button
@@ -2919,7 +2920,7 @@ export function DiscoverPage() {
                         className="inline-flex items-center gap-1 rounded border border-border-variant bg-surface px-2 py-0.5 text-subtext hover:border-primary hover:text-primary"
                       >
                         <ArrowUp size={12} />
-                        回到顶部
+                        {m.dp_scroll_top()}
                       </button>
                     )}
                   </div>
@@ -2930,16 +2931,16 @@ export function DiscoverPage() {
 
           {hasActiveSearch && rewriteSuggestion?.needsRewrite && !rewriteDismissed && (
             <section
-              aria-label="AI 改写"
+              aria-label={m.dp_ai_rewrite_aria()}
               className="mt-2 rounded-lg border border-primary/30 bg-primary-subtle px-3 py-2 text-xs"
             >
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex shrink-0 items-center gap-1 font-medium text-primary">
                   <Wand2 size={12} />
-                  AI 改写
+                  {m.dp_ai_rewrite_label()}
                 </span>
                 <input
-                  aria-label="编辑中英双语布尔扩展检索式"
+                  aria-label={m.dp_rewrite_input_aria()}
                   value={rewriteEditedText}
                   onChange={(e) => setRewriteEditedText(e.target.value)}
                   className="min-w-60 flex-1 rounded-md border border-border bg-background px-2.5 py-1 font-mono text-xs text-text"
@@ -2949,12 +2950,12 @@ export function DiscoverPage() {
                   onClick={applyRewriteSearch}
                   className="rounded-md bg-primary px-2.5 py-1 font-medium text-background hover:opacity-90"
                 >
-                  重检
+                  {m.dp_rewrite_apply()}
                 </button>
                 <button
                   type="button"
-                  title="保持原词"
-                  aria-label="保持原词"
+                  title={m.dp_rewrite_keep()}
+                  aria-label={m.dp_rewrite_keep()}
                   onClick={() => setRewriteDismissed(true)}
                   className="rounded p-1 text-muted hover:bg-background hover:text-text"
                 >
@@ -2979,11 +2980,11 @@ export function DiscoverPage() {
           )}
 
           {!hasActiveSearch && historyList.length > 0 && (
-            <section aria-label="最近探索" className="mt-5">
+            <section aria-label={m.dp_recent_searches()} className="mt-5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
                   <History size={14} className="text-muted" aria-hidden="true" />
-                  <h2 className="m-0 text-sm font-normal text-subtext">最近探索</h2>
+                  <h2 className="m-0 text-sm font-normal text-subtext">{m.dp_recent_searches()}</h2>
                   <span className="text-sm text-muted">· {historyList.length}</span>
                 </div>
                 <div className="flex items-center gap-3 text-xs">
@@ -2993,7 +2994,7 @@ export function DiscoverPage() {
                       onClick={() => setHistoryExpandedAll((v) => !v)}
                       className="text-subtext hover:text-primary hover:underline"
                     >
-                      {historyExpandedAll ? "收起" : `展开全部 (${historyList.length})`}
+                      {historyExpandedAll ? m.dp_collapse() : m.dp_expand_all({ count: historyList.length })}
                     </button>
                   )}
                   <button
@@ -3001,7 +3002,7 @@ export function DiscoverPage() {
                     onClick={() => void handleClearHistory()}
                     className="text-muted hover:text-text"
                   >
-                    清空
+                    {m.dp_clear()}
                   </button>
                 </div>
               </div>
@@ -3024,8 +3025,8 @@ export function DiscoverPage() {
                       <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                         <button
                           type="button"
-                          title="重新联网检索"
-                          aria-label={`重新检索 ${item.query}`}
+                          title={m.dp_rerun_tip()}
+                          aria-label={m.dp_rerun_aria({ query: item.query })}
                           onClick={() => handleRefreshHistory(item)}
                           className="rounded p-0.5 text-muted hover:bg-surface hover:text-primary"
                         >
@@ -3033,8 +3034,8 @@ export function DiscoverPage() {
                         </button>
                         <button
                           type="button"
-                          title="删除此记录"
-                          aria-label={`删除 ${item.query}`}
+                          title={m.dp_delete_tip()}
+                          aria-label={m.dp_delete_aria({ query: item.query })}
                           onClick={() => void handleDeleteHistory(item.id)}
                           className="rounded p-0.5 text-muted hover:bg-surface hover:text-accent-red"
                         >
@@ -3045,11 +3046,11 @@ export function DiscoverPage() {
                     <button
                       type="button"
                       disabled={restoringHistoryId === item.id}
-                      title="点击恢复历史检索快照"
+                      title={m.dp_restore_snap_tip()}
                       onClick={() => void handleRestoreHistory(item)}
                       className="mt-1.5 flex w-full min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap bg-transparent p-0 text-left text-xs text-muted disabled:opacity-60"
                     >
-                      <span className="shrink-0">{item.corePaperCount} 篇</span>
+                      <span className="shrink-0">{m.dp_count_papers({ count: item.corePaperCount })}</span>
                       {item.scope !== "all" && (
                         <span className="shrink-0">· {SCOPE_SHORT_LABEL[item.scope]}</span>
                       )}
@@ -3058,12 +3059,12 @@ export function DiscoverPage() {
                       )}
                       {item.hasGraph && (
                         <span className="shrink-0 rounded bg-surface px-1.5 py-0.5 text-subtext">
-                          图谱
+                          {m.dp_has_graph()}
                         </span>
                       )}
                       {item.hasBrief && (
                         <span className="shrink-0 rounded bg-primary-subtle px-1.5 py-0.5 text-primary">
-                          简报
+                          {m.dp_has_brief()}
                         </span>
                       )}
                       <span className="min-w-0 truncate">· {formatRelativeTimeZh(item.updatedAt)}</span>
@@ -3107,7 +3108,7 @@ export function DiscoverPage() {
                     params={{ projectId: workflowNotice.projectId }}
                     className="font-medium text-primary no-underline hover:underline"
                   >
-                    前往项目查看 →
+                    {m.dp_view_project()}
                   </Link>
                 )}
                 {workflowNotice.workflowsLink && (
@@ -3115,7 +3116,7 @@ export function DiscoverPage() {
                     to="/workflows"
                     className="font-medium text-primary no-underline hover:underline"
                   >
-                    前往工作流 →
+                    {m.dp_view_workflows()}
                   </Link>
                 )}
                 <button
@@ -3123,7 +3124,7 @@ export function DiscoverPage() {
                   onClick={() => setWorkflowNotice(null)}
                   className="text-muted hover:text-text"
                 >
-                  关闭
+                  {m.disc_close()}
                 </button>
               </div>
             </div>
@@ -3170,7 +3171,7 @@ export function DiscoverPage() {
                   }`}
                 >
                   <List size={14} />
-                  论文列表 ({corePapers.length})
+                  {m.dp_tab_list({ count: corePapers.length })}
                 </button>
                 <button
                   type="button"
@@ -3183,7 +3184,7 @@ export function DiscoverPage() {
                   }`}
                 >
                   <Network size={14} />
-                  {graphLoading ? "构建图谱中…" : graphData ? "知识图谱" : "生成知识图谱"}
+                  {graphLoading ? m.dp_graph_building() : graphData ? m.dp_tab_graph() : m.dp_graph_generate()}
                 </button>
               </div>
             </div>
@@ -3193,16 +3194,16 @@ export function DiscoverPage() {
             <section className="mt-4">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <h2 className="product-page-section-title m-0">检索结果</h2>
+                  <h2 className="product-page-section-title m-0">{m.dp_results_title()}</h2>
                   {indexedFilteredPapers.length !== corePapers.length && (
                     <span className="text-sm text-muted">
-                      已筛出 {indexedFilteredPapers.length} / {corePapers.length} 篇
+                      {m.dp_results_filtered({ shown: indexedFilteredPapers.length, total: corePapers.length })}
                     </span>
                   )}
                   {isStreaming && (
                     <span className="inline-flex items-center gap-1.5 text-xs text-primary">
                       <span className="h-3 w-3 animate-spin rounded-full border-2 border-border border-t-primary" />
-                      同步补全中
+                      {m.dp_syncing_more()}
                     </span>
                   )}
                 </div>
@@ -3219,7 +3220,7 @@ export function DiscoverPage() {
                       }`}
                     >
                       <Sparkles size={13} />
-                      中文核心结论
+                      {m.dp_summary_tldr()}
                     </button>
                     <button
                       type="button"
@@ -3230,7 +3231,7 @@ export function DiscoverPage() {
                           : "border-border-variant bg-background text-subtext"
                       }`}
                     >
-                      仅看有源码
+                      {m.dp_filter_code()}
                     </button>
                     <button
                       type="button"
@@ -3241,7 +3242,7 @@ export function DiscoverPage() {
                           : "border-border-variant bg-background text-subtext"
                       }`}
                     >
-                      仅看开放全文
+                      {m.dp_filter_oa()}
                     </button>
                     <button
                       type="button"
@@ -3252,50 +3253,50 @@ export function DiscoverPage() {
                           : "border-border-variant bg-background text-subtext"
                       }`}
                     >
-                      顶会/顶刊
+                      {m.dp_filter_top()}
                     </button>
                     <select
-                      aria-label="文献类型筛选"
+                      aria-label={m.dp_filter_type_aria()}
                       value={paperTypeFilter}
                       onChange={(e) => setPaperTypeFilter(e.target.value as "all" | PaperCategoryKind)}
                       className="rounded-md border border-border-variant bg-background px-2 py-1 text-xs text-subtext"
                     >
-                      <option value="all">全部类型</option>
-                      <option value="survey">综述 Survey</option>
-                      <option value="benchmark">基准 Benchmark</option>
-                      <option value="method">方法 Method</option>
+                      <option value="all">{m.dp_filter_type_all()}</option>
+                      <option value="survey">{m.dp_kind_survey()}</option>
+                      <option value="benchmark">{m.dp_kind_benchmark()}</option>
+                      <option value="method">{m.dp_kind_method()}</option>
                     </select>
                     <select
-                      aria-label="最低引用数筛选"
+                      aria-label={m.dp_filter_cites_aria()}
                       value={minCitations}
                       onChange={(e) => setMinCitations(Number(e.target.value))}
                       className="rounded-md border border-border-variant bg-background px-2 py-1 text-xs text-subtext"
                     >
-                      <option value={0}>不限引用数</option>
-                      <option value={10}>引用 ≥ 10</option>
-                      <option value={50}>引用 ≥ 50</option>
-                      <option value={100}>引用 ≥ 100</option>
+                      <option value={0}>{m.dp_filter_cites_any()}</option>
+                      <option value={10}>{m.dp_filter_cites_ge({ count: 10 })}</option>
+                      <option value={50}>{m.dp_filter_cites_ge({ count: 50 })}</option>
+                      <option value={100}>{m.dp_filter_cites_ge({ count: 100 })}</option>
                     </select>
                     <select
-                      aria-label="发表时间筛选"
+                      aria-label={m.dp_filter_time_aria()}
                       value={timeWindow}
                       onChange={(e) => setTimeWindow(e.target.value as TimeWindow)}
                       className="rounded-md border border-border-variant bg-background px-2 py-1 text-xs text-subtext"
                     >
-                      <option value="all">全部时间</option>
-                      <option value="1y">近一年</option>
-                      <option value="3y">近三年</option>
+                      <option value="all">{m.dp_filter_time_all()}</option>
+                      <option value="1y">{m.dp_time_1y()}</option>
+                      <option value="3y">{m.dp_time_3y()}</option>
                     </select>
                     <select
-                      aria-label="排序方式"
+                      aria-label={m.dp_sort_aria()}
                       value={sortMode}
                       onChange={(e) => setSortMode(e.target.value as SortMode)}
                       className="rounded-md border border-border-variant bg-background px-2 py-1 text-xs text-subtext"
                     >
-                      <option value="relevance">最新/综合排序</option>
-                      <option value="recency">按发表时间</option>
-                      <option value="citations">按引用数</option>
-                      <option value="votes">按社区热度</option>
+                      <option value="relevance">{m.dp_sort_opt_rel()}</option>
+                      <option value="recency">{m.dp_sort_opt_date()}</option>
+                      <option value="citations">{m.dp_sort_opt_cites()}</option>
+                      <option value="votes">{m.dp_sort_opt_votes()}</option>
                     </select>
                   </div>
                 )}
@@ -3331,7 +3332,7 @@ export function DiscoverPage() {
                 ) : graphLoading ? (
                   <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-border-variant bg-background px-6 py-16 text-center">
                     <span className="h-6 w-6 animate-spin rounded-full border-2 border-border border-t-primary" />
-                    <p className="m-0 text-sm text-subtext">正在分析文献引用与主题关联，构建知识图谱…</p>
+                    <p className="m-0 text-sm text-subtext">{m.dp_graph_loading_msg()}</p>
                   </div>
                 ) : graphError ? (
                   <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-accent-red/40 bg-accent-red-subtle/40 px-6 py-14 text-center">
@@ -3342,28 +3343,28 @@ export function DiscoverPage() {
                         onClick={generateKnowledgeGraph}
                         className="rounded-lg bg-primary px-4 py-1.5 text-xs font-medium text-background hover:bg-primary-hover"
                       >
-                        重试生成
+                        {m.dp_retry_gen()}
                       </button>
                       <button
                         type="button"
                         onClick={() => setViewMode("list")}
                         className="rounded-lg border border-border-variant bg-background px-4 py-1.5 text-xs text-subtext hover:text-text"
                       >
-                        返回论文列表
+                        {m.dp_return_list()}
                       </button>
                     </div>
                   </div>
                 ) : (
                   <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-border-variant bg-background px-6 py-16 text-center">
                     <Network size={28} className="text-muted" aria-hidden="true" />
-                    <p className="m-0 text-sm text-subtext">点击生成当前检索结果的知识图谱</p>
+                    <p className="m-0 text-sm text-subtext">{m.dp_graph_empty_msg()}</p>
                     <button
                       type="button"
                       disabled={isStreaming || corePapers.length === 0}
                       onClick={generateKnowledgeGraph}
                       className="rounded-lg bg-primary px-4 py-1.5 text-xs font-medium text-background hover:bg-primary-hover disabled:opacity-50"
                     >
-                      生成知识图谱
+                      {m.dp_graph_generate()}
                     </button>
                   </div>
                 )
@@ -3404,14 +3405,14 @@ export function DiscoverPage() {
                     <div className="mt-4 rounded-xl border border-border-variant bg-surface px-4 py-3">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                         <span className="text-subtext">
-                          已折叠 <strong className="text-text">{foldedPapers.length}</strong> 篇低相关文献
+                          {m.dp_folded_prefix()} <strong className="text-text">{foldedPapers.length}</strong> {m.dp_folded_suffix()}
                         </span>
                         <button
                           type="button"
                           onClick={() => setFoldedExpanded((v) => !v)}
                           className="inline-flex items-center gap-1 rounded-md border border-border-variant bg-background px-2.5 py-1 font-medium text-primary hover:border-primary"
                         >
-                          {foldedExpanded ? "收起" : "展开查看"}
+                          {foldedExpanded ? m.dp_collapse() : m.dp_expand_view()}
                           <ChevronDown size={13} className={foldedExpanded ? "rotate-180" : ""} />
                         </button>
                       </div>
@@ -3454,41 +3455,41 @@ export function DiscoverPage() {
                 <div className="py-14 text-center text-subtext">
                   <BookOpen className="mx-auto mb-3" />
                   {papers.length > 0
-                    ? "当前筛选条件下暂无匹配论文，请放宽筛选条件或切换学科范围。"
-                    : "没有找到论文，请尝试更具体的关键词。"}
+                    ? m.dp_empty_filtered()
+                    : m.dp_empty_none()}
                 </div>
               )}
             </section>
           )}
           {selectedPapers.length > 0 && (
             <aside
-              aria-label="多选论文工作流操作栏"
+              aria-label={m.dp_batch_bar_aria()}
               className="sticky bottom-4 z-30 mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary bg-background px-4 py-3 shadow-elevated"
             >
               <div className="flex flex-wrap items-center gap-2.5 text-xs">
                 <span className="rounded-full bg-primary-subtle px-2.5 py-1 font-semibold text-primary">
-                  已选 {selectedPapers.length} 篇论文
+                  {m.dp_selected_count({ count: selectedPapers.length })}
                 </span>
                 <button
                   type="button"
                   onClick={() => setSelectedPapersMap({})}
                   className="text-muted hover:text-text"
                 >
-                  清空选择
+                  {m.dp_clear_selection()}
                 </button>
               </div>
 
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 {userProjects.length > 0 && (
                   <select
-                    aria-label="选择目标研究项目"
+                    aria-label={m.dp_select_project_aria()}
                     value={resolvedProjectId}
                     onChange={(e) => setTargetProjectId(e.target.value)}
                     className="rounded-md border border-border-variant bg-surface px-2.5 py-1.5 text-xs text-text"
                   >
                     {userProjects.map((project) => (
                       <option key={project.id} value={project.id}>
-                        项目：{project.name}
+                        {m.dp_project_opt({ name: project.name })}
                       </option>
                     ))}
                   </select>
@@ -3500,7 +3501,7 @@ export function DiscoverPage() {
                   className="inline-flex items-center gap-1.5 rounded-lg border border-border-variant bg-surface px-3 py-1.5 font-medium text-text hover:border-primary disabled:opacity-50"
                 >
                   <FolderPlus size={13} />
-                  {batchSaving ? "入库中…" : "批量收入项目"}
+                  {batchSaving ? m.dp_batch_saving() : m.dp_batch_save()}
                 </button>
                 <div className="inline-flex items-center overflow-hidden rounded-lg border border-border-variant bg-surface">
                   <button
@@ -3509,13 +3510,13 @@ export function DiscoverPage() {
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 font-medium text-text hover:text-primary"
                   >
                     {batchCopiedBibtex ? <Check size={13} className="text-accent-green" /> : <Copy size={13} />}
-                    {batchCopiedBibtex ? `已复制 ${selectedPapers.length} 条 BibTeX` : "批量导出 BibTeX"}
+                    {batchCopiedBibtex ? m.dp_batch_copied_bib({ count: selectedPapers.length }) : m.dp_batch_copy_bib()}
                   </button>
                   <button
                     type="button"
                     onClick={handleDownloadBatchBibtex}
-                    title="下载 .bib 文件"
-                    aria-label="下载 .bib 文件"
+                    title={m.dp_download_bib()}
+                    aria-label={m.dp_download_bib()}
                     className="border-l border-border-variant px-2 py-1.5 text-subtext hover:text-primary"
                   >
                     <Download size={13} />
@@ -3528,7 +3529,7 @@ export function DiscoverPage() {
                     className="inline-flex items-center gap-1.5 rounded-lg border border-primary bg-primary-subtle px-3 py-1.5 font-medium text-primary hover:opacity-90"
                   >
                     <Table2 size={13} />
-                    AI 横向对比
+                    {m.dp_ai_compare()}
                   </button>
                 )}
                 <button
@@ -3537,7 +3538,7 @@ export function DiscoverPage() {
                   className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 font-medium text-background"
                 >
                   <MessageSquarePlus size={13} />
-                  {selectedPapers.length >= 2 ? "发起对比对话" : "带入新对话研读"}
+                  {selectedPapers.length >= 2 ? m.dp_start_compare_chat() : m.dp_start_read_chat()}
                 </button>
               </div>
             </aside>
@@ -3549,7 +3550,7 @@ export function DiscoverPage() {
               onClick={() => setDrawerPaperIndex(null)}
             >
               <aside
-                aria-label="引文脉络与图谱联动抽屉"
+                aria-label={m.dp_drawer_aria()}
                 onClick={(ev) => ev.stopPropagation()}
                 className="flex h-full w-full max-w-2xl flex-col border-l border-border bg-background shadow-elevated win-titlebar:pt-8"
               >
@@ -3570,7 +3571,7 @@ export function DiscoverPage() {
                   </div>
                   <button
                     type="button"
-                    aria-label="关闭引文脉络抽屉"
+                    aria-label={m.dp_drawer_close_aria()}
                     onClick={() => setDrawerPaperIndex(null)}
                     className="rounded-md p-1 text-muted hover:bg-surface hover:text-text"
                   >
@@ -3593,7 +3594,7 @@ export function DiscoverPage() {
                             : "text-subtext hover:text-text"
                         }`}
                       >
-                        知识图谱定位
+                        {m.dp_drawer_tab_graph()}
                       </button>
                     )}
                     <button
@@ -3605,7 +3606,7 @@ export function DiscoverPage() {
                           : "text-subtext hover:text-text"
                       }`}
                     >
-                      上下游引文明细
+                      {m.dp_drawer_tab_snowball()}
                     </button>
                   </div>
                   <div className="flex items-center gap-2">
@@ -3615,7 +3616,7 @@ export function DiscoverPage() {
                       className="inline-flex items-center gap-1 rounded-md border border-primary bg-primary-subtle px-2.5 py-1 font-medium text-primary"
                     >
                       <BookOpen size={12} />
-                      一键精读
+                      {m.graph_drawer_deep_read()}
                     </button>
                     {papers[drawerPaperIndex].arxivId && (
                       <AddToTrackingSeedButton
@@ -3632,7 +3633,7 @@ export function DiscoverPage() {
                         }}
                         className="rounded-md border border-border-variant bg-background px-2.5 py-1 text-subtext hover:text-primary"
                       >
-                        切至全屏图谱
+                        {m.dp_drawer_fullscreen()}
                       </button>
                     )}
                   </div>
@@ -3665,7 +3666,7 @@ export function DiscoverPage() {
                     ) : graphLoading ? (
                       <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-border-variant bg-surface/40 px-4 py-12 text-center">
                         <span className="h-5 w-5 animate-spin rounded-full border-2 border-border border-t-primary" />
-                        <p className="m-0 text-xs text-subtext">正在构建知识图谱…</p>
+                        <p className="m-0 text-xs text-subtext">{m.dp_drawer_graph_loading()}</p>
                       </div>
                     ) : graphError ? (
                       <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-accent-red/40 bg-accent-red-subtle/40 px-4 py-12 text-center">
@@ -3675,19 +3676,19 @@ export function DiscoverPage() {
                           onClick={generateKnowledgeGraph}
                           className="rounded-lg bg-primary px-3.5 py-1.5 text-xs font-medium text-background hover:bg-primary-hover"
                         >
-                          重试生成
+                          {m.dp_retry_gen()}
                         </button>
                       </div>
                     ) : (
                       <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-border-variant bg-surface/40 px-4 py-12 text-center">
-                        <p className="m-0 text-xs text-subtext">尚未生成知识图谱</p>
+                        <p className="m-0 text-xs text-subtext">{m.dp_drawer_graph_empty()}</p>
                         <button
                           type="button"
                           disabled={isStreaming || corePapers.length === 0}
                           onClick={generateKnowledgeGraph}
                           className="rounded-lg bg-primary px-3.5 py-1.5 text-xs font-medium text-background hover:bg-primary-hover disabled:opacity-50"
                         >
-                          生成知识图谱
+                          {m.dp_graph_generate()}
                         </button>
                       </div>
                     )
@@ -3711,7 +3712,7 @@ export function DiscoverPage() {
               >
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="m-0 text-base font-semibold text-text">
-                    一键基于发现成果创建研究项目
+                    {m.dp_create_modal_title()}
                   </h3>
                   <button
                     type="button"
@@ -3723,34 +3724,36 @@ export function DiscoverPage() {
                   </button>
                 </div>
                 <p className="mt-1.5 mb-0 text-xs text-subtext">
-                  自动新建本地科研工作区，并把当前研究简报、必读路线与核心论文资料打包导入项目材料知识库。
+                  {m.dp_create_modal_desc()}
                 </p>
 
                 <label className="mt-4 flex flex-col gap-1.5 text-xs font-medium text-text">
-                  项目名称
+                  {m.dp_create_modal_name_lbl()}
                   <input
                     autoFocus
                     value={newProjectName}
                     onChange={(e) => setNewProjectName(e.target.value)}
                     className="rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text"
-                    placeholder="输入研究项目名称…"
+                    placeholder={m.dp_create_modal_name_ph()}
                   />
                 </label>
 
                 <div className="mt-3 rounded-lg border border-border-variant bg-surface p-3 text-xs text-subtext">
-                  <div className="font-medium text-text">将自动导入以下材料：</div>
+                  <div className="font-medium text-text">{m.dp_create_modal_imports()}</div>
                   <ul className="mt-1.5 mb-0 list-disc space-y-1 pl-4">
-                    {createProjectSeed.briefText && <li>研究简报 Markdown 文档</li>}
+                    {createProjectSeed.briefText && <li>{m.dp_create_modal_brief_item()}</li>}
                     {(createProjectSeed.anchors.length > 0 || createProjectSeed.starterPapers.length > 0) && (
                       <li>
-                        新手必读路线（{createProjectSeed.anchors.length} 篇共引奠基 + {createProjectSeed.starterPapers.length} 篇推荐精读）
+                        {m.dp_create_modal_starter_item({ anchors: createProjectSeed.anchors.length, papers: createProjectSeed.starterPapers.length })}
                       </li>
                     )}
                     <li>
-                      {(createProjectSeed.starterPapers.length > 0
-                        ? createProjectSeed.starterPapers
-                        : corePapers.slice(0, 5)
-                      ).slice(0, 6).length} 篇核心论文摘要与源码/全文链接
+                      {m.dp_create_modal_papers_item({
+                        count: (createProjectSeed.starterPapers.length > 0
+                          ? createProjectSeed.starterPapers
+                          : corePapers.slice(0, 5)
+                        ).slice(0, 6).length,
+                      })}
                     </li>
                   </ul>
                 </div>
@@ -3768,7 +3771,7 @@ export function DiscoverPage() {
                     onClick={() => setCreateProjectSeed(null)}
                     className="rounded-lg border border-border-variant bg-surface px-3.5 py-2 text-xs text-subtext hover:text-text"
                   >
-                    取消
+                    {m.dp_cancel()}
                   </button>
                   <button
                     type="submit"
@@ -3776,7 +3779,7 @@ export function DiscoverPage() {
                     className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-medium text-background disabled:opacity-60"
                   >
                     <FolderPlus size={14} />
-                    {creatingProject ? "正在创建并导入…" : "立即创建并进入项目"}
+                    {creatingProject ? m.dp_creating_project() : m.dp_create_project_confirm()}
                   </button>
                 </div>
               </form>
@@ -3793,7 +3796,7 @@ export function DiscoverPage() {
             onSaveMarkdownToProject={handleSaveCompareMatrix}
             onContinueInChat={(markdown) =>
               stagePromptAndNavigate(
-                `基于以下选定论文的横向对比矩阵，请进一步帮我深入分析与制定实验/复现方案：\n\n${markdown}`,
+                m.dp_compare_followup_prompt({ markdown }),
               )
             }
           />

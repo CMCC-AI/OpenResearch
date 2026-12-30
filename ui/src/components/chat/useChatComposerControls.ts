@@ -355,7 +355,7 @@ export function useChatComposerControls({
   }
 
   async function uploadSendMaterials(pending: ComposerAttachment[]) {
-    if (uploadingMaterialsRef.current) throw new Error("材料正在上传，请稍候。");
+    if (uploadingMaterialsRef.current) throw new Error(m.composer_materials_uploading());
     uploadingMaterialsRef.current = true;
     setUploadingMaterials(pending.some((a) => a.file));
     try {
@@ -673,7 +673,7 @@ export function useChatComposerControls({
     const command = shellCommand;
     if (!command) return;
     if (!activeId && researchMode === "workflow" && !workflowDraftId) {
-      setSettingsError("请先选择一条工作流，再运行命令。");
+      setSettingsError(m.composer_select_workflow_cmd());
       return;
     }
     setSettingsError(null);

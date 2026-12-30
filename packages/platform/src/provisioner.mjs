@@ -1,4 +1,5 @@
 import http from "node:http";
+import { t } from "./i18n.mjs";
 import { pathToFileURL } from "node:url";
 import { createPool, transaction } from "./db.mjs";
 import { hash, token, id } from "./security.mjs";
@@ -419,7 +420,10 @@ export async function reconcile(db, job, env = process.env, call = docker) {
       workspace,
       state,
       health === "unhealthy"
-        ? "研究环境健康检查失败，请重试或联系管理员"
+        ? t(
+            "Research environment health check failed. Retry or contact an administrator.",
+            "研究环境健康检查失败，请重试或联系管理员",
+          )
         : null,
     ],
   );
@@ -461,7 +465,13 @@ async function main() {
         await pool
           .query(
             "UPDATE workspace_runtimes SET status='failed',error=$2,checked_at=now() WHERE workspace_id=$1",
-            [workspace, "环境准备失败，请重试；管理员可检查供给服务日志"],
+            [
+              workspace,
+              t(
+                "Environment preparation failed. Retry; administrators can inspect the provisioner logs.",
+                "环境准备失败，请重试；管理员可检查供给服务日志",
+              ),
+            ],
           )
           .catch(() => {});
     }

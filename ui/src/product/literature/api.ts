@@ -1,4 +1,6 @@
+import { m } from "../../paraglide/messages.js";
 import { appHref } from "../../appBasePath";
+import { withLocaleHeaders } from "../../locale";
 import { isCloudWorkspace } from "../CloudWorkspace";
 import type { AuthSessionSource } from "../AuthSession";
 import type {
@@ -56,6 +58,7 @@ async function litJson<T>(
 ): Promise<T> {
   const res = await fetch(litUrl(base, path), {
     ...init,
+    headers: withLocaleHeaders(init.headers),
     credentials: "include",
     cache: "no-store",
   });
@@ -65,7 +68,7 @@ async function litJson<T>(
       message?: string;
     } | null;
     throw new Error(
-      errBody?.message || errBody?.error || `请求失败（HTTP ${res.status}）`,
+      errBody?.message || errBody?.error || m.lit_err_request({ status: res.status }),
     );
   }
   return res.json() as Promise<T>;
@@ -137,7 +140,7 @@ export function ingestLiteraturePaper(
 ): Promise<{ paper: LiteraturePaper; inCorpus: boolean; queuedJobs: number }> {
   return litJson(base, `/papers/${encodeURIComponent(paperId)}/ingest`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: withLocaleHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(hint),
   });
 }
@@ -205,7 +208,7 @@ export function mutateUserLibrary(
 ): Promise<{ item: UserPaperState | null }> {
   return litJson(base, "/library", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: withLocaleHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(payload),
   });
 }
@@ -234,7 +237,7 @@ export function savePaperNote(
 ): Promise<{ notes: LiteratureNote[] }> {
   return litJson(base, "/notes", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: withLocaleHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ paperId, note, hint }),
   });
 }
@@ -246,7 +249,7 @@ export function updatePaperNote(
 ): Promise<{ updated: boolean }> {
   return litJson(base, "/notes", {
     method: "PATCH",
-    headers: { "Content-Type": "application/json" },
+    headers: withLocaleHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ id, note }),
   });
 }
@@ -281,7 +284,7 @@ export function createPaperComment(
 ): Promise<LiteratureComment> {
   return litJson(base, "/comments", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: withLocaleHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(payload),
   });
 }
@@ -312,7 +315,7 @@ export function updateLiteratureProfile(
 ): Promise<{ userId: string; name: string; interests: string[] }> {
   return litJson(base, "/profile", {
     method: "PATCH",
-    headers: { "Content-Type": "application/json" },
+    headers: withLocaleHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ interests }),
   });
 }
@@ -337,7 +340,7 @@ export async function streamPaperChat(
     method: "POST",
     credentials: "include",
     cache: "no-store",
-    headers: { "Content-Type": "application/json" },
+    headers: withLocaleHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(payload),
     signal,
   });
@@ -351,7 +354,7 @@ export async function streamPaperChat(
       message?: string;
     } | null;
     throw new Error(
-      errBody?.message || errBody?.error || `论文问答请求失败（HTTP ${res.status}）`,
+      errBody?.message || errBody?.error || m.lit_err_chat({ status: res.status }),
     );
   }
   if (!res.body) return;

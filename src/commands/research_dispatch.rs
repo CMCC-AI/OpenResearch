@@ -129,22 +129,36 @@ pub(crate) fn task_dispatch_prompt(
     {
         return route_judge_prompt(store, study, entry);
     }
+    let is_zh = crate::locale::Locale::effective_local() == crate::locale::Locale::ZhCn;
     let existing_runs_note = if entry.spec.role == "as-experiment-operator"
         && !entry.run_ids.is_empty()
     {
-        format!(
+        if is_zh {
+            format!(
                 "\n注意：该任务的真实实验运行已完成（Run ID: {}），请勿重复执行 `orx exp run`；请直接读取已有运行日志与结果并生成上述声明产物文件。",
                 entry.run_ids.join(", ")
             )
+        } else {
+            format!(
+                "\nNote: the experiment run for this task is already complete (Run ID: {}). Do not re-run `orx exp run`; read the existing logs/results and generate the declared output files.",
+                entry.run_ids.join(", ")
+            )
+        }
     } else {
         String::new()
     };
     let inputs_note = bound_inputs_note(study, entry)?;
     let verdict_note = if entry.spec.gate_downstream {
         let sidecar = crate::store::research::verdict_path_for(&entry.spec.outputs[0]);
-        format!(
-            "\n本任务启用结论把关：完成全部声明产物后，必须另外生成结论文件 {sidecar}（研究根目录相对路径，UTF-8 JSON），内容为 {{\"verdict\":\"pass\",\"reasons\":[]}} 或 {{\"verdict\":\"blocked\",\"reasons\":[\"具体阻塞项…\"]}}；结论为 blocked 时 reasons 必须给出可执行的修订意见，否则无法通过验收。"
-        )
+        if is_zh {
+            format!(
+                "\n本任务启用结论把关：完成全部声明产物后，必须另外生成结论文件 {sidecar}（研究根目录相对路径，UTF-8 JSON），内容为 {{\"verdict\":\"pass\",\"reasons\":[]}} 或 {{\"verdict\":\"blocked\",\"reasons\":[\"具体阻塞项…\"]}}；结论为 blocked 时 reasons 必须给出可执行的修订意见，否则无法通过验收。"
+            )
+        } else {
+            format!(
+                "\nDownstream gating is enabled: after writing all declared outputs, also write {sidecar} (relative to study root, UTF-8 JSON) containing {{\"verdict\":\"pass\",\"reasons\":[]}} or {{\"verdict\":\"blocked\",\"reasons\":[\"actionable blocker...\"]}}."
+            )
+        }
     } else {
         String::new()
     };
@@ -152,22 +166,45 @@ pub(crate) fn task_dispatch_prompt(
         .rework_feedback
         .as_ref()
         .map(|feedback| {
-            format!("\n上一轮结论为阻塞，本轮为返工修订。返工意见（请针对性修改）：{feedback}")
+            if is_zh {
+                format!("\n上一轮结论为阻塞，本轮为返工修订。返工意见（请针对性修改）：{feedback}")
+            } else {
+                format!(
+                    "\nThe previous review was blocked. Address this rework feedback: {feedback}"
+                )
+            }
         })
         .unwrap_or_default();
+    let sep = if is_zh { "、" } else { ", " };
+    let role_prompt = crate::local::research::task_role(store, entry)?;
     // 专家挂载的 MCP 服务由执行引擎在会话层原生加载（见 chat 注入链路），不进提示词。
-    Ok(format!(
-        "执行研究任务 {}。独立完成角色职责，读取声明的依赖产物，全部输出写入 {}（必须生成以下相对路径文件：{}），完成后调用 `orx research finish --file <json-path>` 登记验收。{}{}{}{}\n{}\n{}",
-        entry.spec.id,
-        store.research_root(study)?.display(),
-        entry.spec.outputs.join("、"),
-        existing_runs_note,
-        inputs_note,
-        verdict_note,
-        rework_note,
-        entry.spec.brief,
-        crate::local::research::task_role(store, entry)?
-    ))
+    if is_zh {
+        Ok(format!(
+            "执行研究任务 {}。独立完成角色职责，读取声明的依赖产物，全部输出写入 {}（必须生成以下相对路径文件：{}），完成后调用 `orx research finish --file <json-path>` 登记验收。{}{}{}{}\n{}\n{}",
+            entry.spec.id,
+            store.research_root(study)?.display(),
+            entry.spec.outputs.join(sep),
+            existing_runs_note,
+            inputs_note,
+            verdict_note,
+            rework_note,
+            entry.spec.brief,
+            role_prompt
+        ))
+    } else {
+        Ok(format!(
+            "Execute research task {}. Fulfill your role independently, read declared dependencies, and write all outputs under {} (required relative paths: {}). When finished, call `orx research finish --file <json-path>`.{}{}{}{}\n{}\n{}",
+            entry.spec.id,
+            store.research_root(study)?.display(),
+            entry.spec.outputs.join(sep),
+            existing_runs_note,
+            inputs_note,
+            verdict_note,
+            rework_note,
+            entry.spec.brief,
+            role_prompt
+        ))
+    }
 }
 
 /// 任务勾选的上游输入清单：列出路径与哈希前缀，派发时注入提示词。
@@ -176,6 +213,7 @@ fn bound_inputs_note(
     study: &crate::store::research::Study,
     entry: &crate::store::research::ResearchTask,
 ) -> Result<String> {
+    let is_zh = crate::locale::Locale::effective_local() == crate::locale::Locale::ZhCn;
     let mut inputs_note = String::new();
     if !entry.spec.inputs.is_empty() {
         let mut lines = Vec::new();
@@ -188,27 +226,47 @@ fn bound_inputs_note(
                 .flat_map(|task| task.artifacts.iter())
                 .find(|artifact| &artifact.path == path);
             match artifact {
-                Some(artifact) => lines.push(format!(
-                    "- {}（sha256 前 12 位：{}）",
-                    artifact.path,
-                    &artifact.sha256[..artifact.sha256.len().min(12)]
-                )),
+                Some(artifact) => {
+                    let prefix = &artifact.sha256[..artifact.sha256.len().min(12)];
+                    if is_zh {
+                        lines.push(format!(
+                            "- {}（sha256 前 12 位：{}）",
+                            artifact.path, prefix
+                        ));
+                    } else {
+                        lines.push(format!("- {} (sha256: {})", artifact.path, prefix));
+                    }
+                }
                 // 汇合任务的输入可能挂在被跳过的分流分支上：不当作必须读取，
                 // 单独说明一句，免得专家去找一个本次根本不存在的文件。
                 None => skipped.push(path.as_str()),
             }
         }
         if !lines.is_empty() {
-            inputs_note = format!(
-                "\n必须读取的上游输入产物（研究根目录相对路径，验收会核对未被改动）：\n{}",
-                lines.join("\n")
-            );
+            inputs_note = if is_zh {
+                format!(
+                    "\n必须读取的上游输入产物（研究根目录相对路径，验收会核对未被改动）：\n{}",
+                    lines.join("\n")
+                )
+            } else {
+                format!(
+                    "\nRequired upstream input artifacts (relative to study root, verified unmodified):\n{}",
+                    lines.join("\n")
+                )
+            };
         }
         if !skipped.is_empty() {
-            inputs_note.push_str(&format!(
-                "\n以下输入本次未产出（对应分支可能已被跳过），可忽略：{}",
-                skipped.join("、")
-            ));
+            if is_zh {
+                inputs_note.push_str(&format!(
+                    "\n以下输入本次未产出（对应分支可能已被跳过），可忽略：{}",
+                    skipped.join("、")
+                ));
+            } else {
+                inputs_note.push_str(&format!(
+                    "\nThe following inputs were not produced in this run (branch may have been skipped) and can be ignored: {}",
+                    skipped.join(", ")
+                ));
+            }
         }
     }
     Ok(inputs_note)
@@ -221,12 +279,19 @@ fn route_judge_prompt(
     study: &crate::store::research::Study,
     entry: &crate::store::research::ResearchTask,
 ) -> Result<String> {
+    let is_zh = crate::locale::Locale::effective_local() == crate::locale::Locale::ZhCn;
     let route = entry
         .spec
         .route
         .as_ref()
         .filter(|route| route.is_agent_judged())
-        .ok_or_else(|| anyhow!("任务 {} 不是智能体判断的分流节点", entry.spec.id))?;
+        .ok_or_else(|| {
+            if is_zh {
+                anyhow!("任务 {} 不是智能体判断的分流节点", entry.spec.id)
+            } else {
+                anyhow!("Task {} is not an agent-judged routing node", entry.spec.id)
+            }
+        })?;
     let plan = study.plan()?;
     // 选项是全部直连的下游任务：判断记录里填其中之一的任务 id。
     let options = plan
@@ -239,7 +304,17 @@ fn route_judge_prompt(
                 .iter()
                 .any(|dep| dep == &entry.spec.id)
         })
-        .map(|candidate| format!("- {}「{}」", candidate.spec.id, candidate.spec.brief.trim()))
+        .map(|candidate| {
+            if is_zh {
+                format!("- {}「{}」", candidate.spec.id, candidate.spec.brief.trim())
+            } else {
+                format!(
+                    "- {} (\"{}\")",
+                    candidate.spec.id,
+                    candidate.spec.brief.trim()
+                )
+            }
+        })
         .collect::<Vec<_>>()
         .join("\n");
     let inputs = bound_inputs_note(study, entry)?
@@ -247,23 +322,44 @@ fn route_judge_prompt(
         .replace(
             "必须读取的上游输入产物（研究根目录相对路径，验收会核对未被改动）：",
             "必须读取的材料（研究根目录相对路径）：",
+        )
+        .replace(
+            "Required upstream input artifacts (relative to study root, verified unmodified):",
+            "Required materials (relative to study root):",
         );
     let inputs = if inputs.is_empty() {
-        "（没有指定材料，只按判断标准本身判断）".to_string()
+        if is_zh {
+            "（没有指定材料，只按判断标准本身判断）".to_string()
+        } else {
+            "(No specific materials listed; evaluate using the criteria alone.)".to_string()
+        }
     } else {
         inputs
     };
     let decision_path = crate::store::research::route_decision_path_for(&entry.spec.id);
-    Ok(format!(
-        "执行流程判断 {}（{}）。你是流程管控智能体：这一步不做研究，只按下面的判断标准决定流程继续哪一个下游任务。\n\n判断标准：\n{}\n\n可选去向（只能选其中一个，判断记录里填它的任务 id）：\n{}\n\n{}\n\n第一步，写判断记录：在 {} 下生成相对路径文件 {}，内容为 {{\"branch\":\"<其中一个任务 id>\",\"reason\":\"一两句话，说明依据了哪些材料里的什么内容\"}}；按标准判断不了时 branch 填空字符串，并在 reason 里说明原因。\n第二步，登记验收：登记命令要的是另一份文件，格式和判断记录不同——在研究目录之外（比如系统临时目录）写一个 {{\"success\":true,\"summary\":\"一句话结论\"}}，再执行 `orx research finish --file <这份登记文件的路径>`；不要把判断记录传给登记命令。\n只读取上面列出的材料，不要探索其他文件；除判断记录外，不要在研究目录里创建或修改任何文件。",
-        entry.spec.id,
-        entry.spec.brief,
-        route.criteria.trim(),
-        options,
-        inputs,
-        store.research_root(study)?.display(),
-        decision_path,
-    ))
+    if is_zh {
+        Ok(format!(
+            "执行流程判断 {}（{}）。你是流程管控智能体：这一步不做研究，只按下面的判断标准决定流程继续哪一个下游任务。\n\n判断标准：\n{}\n\n可选去向（只能选其中一个，判断记录里填它的任务 id）：\n{}\n\n{}\n\n第一步，写判断记录：在 {} 下生成相对路径文件 {}，内容为 {{\"branch\":\"<其中一个任务 id>\",\"reason\":\"一两句话，说明依据了哪些材料里的什么内容\"}}；按标准判断不了时 branch 填空字符串，并在 reason 里说明原因。\n第二步，登记验收：登记命令要的是另一份文件，格式和判断记录不同——在研究目录之外（比如系统临时目录）写一个 {{\"success\":true,\"summary\":\"一句话结论\"}}，再执行 `orx research finish --file <这份登记文件的路径>`；不要把判断记录传给登记命令。\n只读取上面列出的材料，不要探索其他文件；除判断记录外，不要在研究目录里创建或修改任何文件。",
+            entry.spec.id,
+            entry.spec.brief,
+            route.criteria.trim(),
+            options,
+            inputs,
+            store.research_root(study)?.display(),
+            decision_path,
+        ))
+    } else {
+        Ok(format!(
+            "Execute routing decision {} ({}). You are a flow-control agent: do not perform research; use only the criteria below to pick one downstream task.\n\nCriteria:\n{}\n\nOptions (choose one task id):\n{}\n\n{}\n\nStep 1: write {} under {} containing {{\"branch\":\"<task id>\",\"reason\":\"1-2 sentences citing the material evidence\"}} (or empty branch with explanation if undecidable).\nStep 2: write a separate finish JSON outside the study root containing {{\"success\":true,\"summary\":\"one-line conclusion\"}} and run `orx research finish --file <path>`.\nRead only the listed materials and create no other files in the study directory.",
+            entry.spec.id,
+            entry.spec.brief,
+            route.criteria.trim(),
+            options,
+            inputs,
+            decision_path,
+            store.research_root(study)?.display(),
+        ))
+    }
 }
 
 /// 提交就绪的实验节点：前置完成、契约已绑定且 G2/G3 已批准、尚无运行时，

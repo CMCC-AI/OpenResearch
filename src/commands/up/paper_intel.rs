@@ -40,13 +40,29 @@ pub(super) fn extract_json_object(raw: &str) -> &str {
     stripped
 }
 
+#[cfg(test)]
 pub(super) fn parse_llm_cluster_assignments(
     raw: &str,
     paper_count: usize,
 ) -> Option<Vec<(String, Vec<usize>)>> {
+    parse_llm_cluster_assignments_localized(raw, paper_count, "zh-CN")
+}
+
+pub(super) fn parse_llm_cluster_assignments_localized(
+    raw: &str,
+    paper_count: usize,
+    locale: &str,
+) -> Option<Vec<(String, Vec<usize>)>> {
     if paper_count == 0 {
         return None;
     }
+    let is_zh = locale.trim().to_ascii_lowercase().starts_with("zh");
+    let max_label_chars = if is_zh { 18 } else { 40 };
+    let other_label = if is_zh {
+        "其他方向"
+    } else {
+        "Other Topics"
+    };
     let parsed: Value = serde_json::from_str(extract_json_object(raw)).ok()?;
     let clusters_arr = parsed["clusters"].as_array()?;
     let mut assigned = vec![false; paper_count];
@@ -71,7 +87,7 @@ pub(super) fn parse_llm_cluster_assignments(
             }
         }
         if !indices.is_empty() {
-            result.push((label.chars().take(18).collect(), indices));
+            result.push((label.chars().take(max_label_chars).collect(), indices));
         }
     }
 
@@ -84,7 +100,7 @@ pub(super) fn parse_llm_cluster_assignments(
         .filter_map(|(idx, used)| (!used).then_some(idx))
         .collect();
     if !remaining.is_empty() {
-        result.push(("其他方向".to_string(), remaining));
+        result.push((other_label.to_string(), remaining));
     }
     Some(result)
 }
@@ -93,6 +109,7 @@ async fn cluster_papers_with_llm(
     entry: &DiscoverModelEntry,
     query: Option<&str>,
     papers: &[crate::client::LitHit],
+    locale: crate::locale::Locale,
 ) -> Option<Vec<(String, Vec<usize>)>> {
     if papers.len() < 3 {
         return None;
@@ -107,31 +124,51 @@ async fn cluster_papers_with_llm(
             listing.push(format!("[{}] {}", idx + 1, p.title));
         }
     }
+    let is_zh = locale == crate::locale::Locale::ZhCn;
     let topic_hint = query
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or("学术检索");
-    let prompt = format!(
-        "针对检索主题「{topic_hint}」，请将以下 [1]..[{count}] 篇论文按研究问题与方法聚类为 4–5 个中文研究子方向。\n\
-        要求：\n\
-        - label 使用简练统一的中文方向名（≤14字，例如「Coding Agent 架构与框架」「评测基准与成本分析」「自进化与协同优化」「具身与领域应用」）；\n\
-        - 请将全部 [1]..[{count}] 篇论文逐一归入最贴切的一个方向，尽量不要遗漏（仅将完全不相关的极少数例外留空）；\n\
-        - papers 为归属于该方向的 1-based 编号数组；\n\
-        - 严格输出 JSON（不要代码块或多余文字）：{{\"clusters\": [{{\"label\": \"...\", \"papers\": [1, 2]}}]}}\n\n{}",
-        listing.join("\n")
+        .unwrap_or(if is_zh {
+            "学术检索"
+        } else {
+            "academic search"
+        });
+    let prompt = if is_zh {
+        format!(
+            "针对检索主题「{topic_hint}」，请将以下 [1]..[{count}] 篇论文按研究问题与方法聚类为 4–5 个中文研究子方向。\n\
+            要求：\n\
+            - label 使用简练统一的中文方向名（≤14字，例如「Coding Agent 架构与框架」「评测基准与成本分析」「自进化与协同优化」「具身与领域应用」）；\n\
+            - 请将全部 [1]..[{count}] 篇论文逐一归入最贴切的一个方向，尽量不要遗漏（仅将完全不相关的极少数例外留空）；\n\
+            - papers 为归属于该方向的 1-based 编号数组；\n\
+            - 严格输出 JSON（不要代码块或多余文字）：{{\"clusters\": [{{\"label\": \"...\", \"papers\": [1, 2]}}]}}\n\n{}",
+            listing.join("\n")
+        )
+    } else {
+        format!(
+            "For the search topic \"{topic_hint}\", cluster papers [1]..[{count}] into 4–5 concise English research subtopics based on research problem and methodology.\n\
+            Requirements:\n\
+            - Use short, consistent English topic labels (<= 5 words, e.g., \"Agent Architectures\", \"Benchmarks & Cost\", \"Self-Evolution\", \"Embodied Applications\").\n\
+            - Assign every paper [1]..[{count}] to its best-fitting subtopic (leave out only clearly unrelated outliers).\n\
+            - `papers` must be an array of 1-based paper indices.\n\
+            - Output strict JSON only (no markdown fences): {{\"clusters\": [{{\"label\": \"...\", \"papers\": [1, 2]}}]}}\n\n{}",
+            listing.join("\n")
+        )
+    };
+    let system_prompt = locale.text(
+        "You are an academic literature clustering assistant. Return valid JSON only.",
+        "你是学术文献主题聚类助手，只返回合法 JSON。",
     );
-
     let content = call_discover_llm_text(
         entry,
-        "你是学术文献主题聚类助手，只返回合法 JSON。",
+        system_prompt,
         &prompt,
         LLM_JSON_TIMEOUT,
         Some(0.1),
-        "主题聚类请求",
+        locale.text("Topic clustering request", "主题聚类请求"),
     )
     .await
     .ok()?;
-    parse_llm_cluster_assignments(&content, papers.len())
+    parse_llm_cluster_assignments_localized(&content, papers.len(), locale.as_tag())
 }
 
 #[allow(dead_code)]
@@ -152,7 +189,11 @@ fn apply_semantic_clusters(
     let mut non_other_ids: Vec<String> = Vec::new();
 
     for (cluster_idx, (label, indices)) in assignments.into_iter().enumerate() {
-        let cluster_id = if label == "其他方向" {
+        let normalized_label = label.trim().to_ascii_lowercase();
+        let cluster_id = if label == "其他方向"
+            || normalized_label == "other"
+            || normalized_label == "other topics"
+        {
             "other".to_string()
         } else {
             format!("llm-{}-{}", cluster_idx, slugify_cluster(&label))
@@ -264,9 +305,12 @@ fn apply_semantic_clusters(
     summary.cluster_mode = "llm".to_string();
 }
 
-pub(super) async fn build_graph_api(Json(req): Json<BuildGraphReq>) -> ApiResult {
+pub(super) async fn build_graph_api(
+    crate::locale::RequestLocale(locale): crate::locale::RequestLocale,
+    Json(req): Json<BuildGraphReq>,
+) -> ApiResult {
     let (mut graph, mut summary, anchors) =
-        build_paper_graph_with_query(&req.papers, req.query.as_deref());
+        build_paper_graph_with_locale(&req.papers, req.query.as_deref(), locale.as_tag());
     let should_resolve = req.resolve_anchors.unwrap_or(true);
 
     let resolved_res = if should_resolve && !anchors.is_empty() {
@@ -317,7 +361,9 @@ pub(super) async fn build_graph_api(Json(req): Json<BuildGraphReq>) -> ApiResult
                 citations: anchor_hit.citations,
                 votes: None,
                 cluster_id: "anchor".to_string(),
-                cluster_label: "共引奠基锚点".to_string(),
+                cluster_label: locale
+                    .text("Foundational Anchor", "共引奠基锚点")
+                    .to_string(),
                 kind: "anchor".to_string(),
                 has_code: false,
                 has_oa: anchor_hit.oa_url.is_some(),
@@ -339,7 +385,7 @@ pub(super) async fn build_graph_api(Json(req): Json<BuildGraphReq>) -> ApiResult
                         target: anchor_key.clone(),
                         kind: "cites".to_string(),
                         weight: 2,
-                        label: Some("奠基引用".to_string()),
+                        label: Some(locale.text("Foundational Ref", "奠基引用").to_string()),
                     });
                 }
             }
@@ -366,7 +412,10 @@ pub(super) struct ClusterPapersReq {
     model: Option<String>,
 }
 
-pub(super) async fn cluster_papers_api(Json(req): Json<ClusterPapersReq>) -> ApiResult {
+pub(super) async fn cluster_papers_api(
+    crate::locale::RequestLocale(locale): crate::locale::RequestLocale,
+    Json(req): Json<ClusterPapersReq>,
+) -> ApiResult {
     let Some(entry) = resolve_discover_target(req.model.as_deref(), false)? else {
         return Ok(Json(json!({
             "configured": false,
@@ -374,7 +423,7 @@ pub(super) async fn cluster_papers_api(Json(req): Json<ClusterPapersReq>) -> Api
         })));
     };
     let Some(assignments) =
-        cluster_papers_with_llm(&entry, req.query.as_deref(), &req.papers).await
+        cluster_papers_with_llm(&entry, req.query.as_deref(), &req.papers, locale).await
     else {
         return Ok(Json(json!({
             "configured": true,
@@ -386,7 +435,8 @@ pub(super) async fn cluster_papers_api(Json(req): Json<ClusterPapersReq>) -> Api
         .into_iter()
         .enumerate()
         .map(|(cluster_idx, (label, paper_indices))| {
-            let id = if label == "其他方向" {
+            let norm = label.trim().to_ascii_lowercase();
+            let id = if label == "其他方向" || norm == "other" || norm == "other topics" {
                 "other".to_string()
             } else {
                 format!("llm-{}-{}", cluster_idx, slugify_cluster(&label))
@@ -427,7 +477,10 @@ pub(super) struct BatchTldrReq {
     model: Option<String>,
 }
 
-pub(super) async fn batch_tldr_api(Json(req): Json<BatchTldrReq>) -> ApiResult {
+pub(super) async fn batch_tldr_api(
+    crate::locale::RequestLocale(locale): crate::locale::RequestLocale,
+    Json(req): Json<BatchTldrReq>,
+) -> ApiResult {
     if req.papers.is_empty() {
         return Ok(Json(json!({ "configured": true, "items": {} })));
     }
@@ -435,9 +488,13 @@ pub(super) async fn batch_tldr_api(Json(req): Json<BatchTldrReq>) -> ApiResult {
         return Ok(Json(json!({
             "configured": false,
             "items": {},
-            "message": "尚未接入可用大模型，请前往「系统管理员 → 大模型接入」配置后使用。",
+            "message": locale.text(
+                "No LLM is configured yet. Go to Admin → Model Settings to configure a model.",
+                "尚未接入可用大模型，请前往「系统管理员 → 大模型接入」配置后使用。",
+            ),
         })));
     };
+    let is_zh = locale == crate::locale::Locale::ZhCn;
     let batch: Vec<&BatchTldrItem> = req.papers.iter().take(10).collect();
     let mut listing = Vec::with_capacity(batch.len());
     for (i, item) in batch.iter().enumerate() {
@@ -449,10 +506,11 @@ pub(super) async fn batch_tldr_api(Json(req): Json<BatchTldrReq>) -> ApiResult {
             .map(|t| format!(" | TLDR: {t}"))
             .unwrap_or_default();
         listing.push(format!(
-            "[{}] {}{}\n摘要：{}",
+            "[{}] {}{}\n{}{}",
             i + 1,
             item.title.trim(),
             tldr_note,
+            locale.text("Abstract: ", "摘要："),
             abs
         ));
     }
@@ -461,20 +519,36 @@ pub(super) async fn batch_tldr_api(Json(req): Json<BatchTldrReq>) -> ApiResult {
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or("科研检索");
-    let prompt = format!(
-        "针对主题「{topic}」，请为以下 {} 篇论文各提炼 1 条高密度中文核心结论（≤55字），格式尽量包含「研究目标/方法 + 核心结论或指标」。\n\
-        严格返回 JSON（不要代码块）：{{\"items\": [{{\"index\": 1, \"tldr\": \"...\"}}]}}\n\n{}",
-        batch.len(),
-        listing.join("\n\n")
-    );
+        .unwrap_or(if is_zh {
+            "科研检索"
+        } else {
+            "research search"
+        });
+    let prompt = if is_zh {
+        format!(
+            "针对主题「{topic}」，请为以下 {} 篇论文各提炼 1 条高密度中文核心结论（≤55字），格式尽量包含「研究目标/方法 + 核心结论或指标」。\n\
+            严格返回 JSON（不要代码块）：{{\"items\": [{{\"index\": 1, \"tldr\": \"...\"}}]}}\n\n{}",
+            batch.len(),
+            listing.join("\n\n")
+        )
+    } else {
+        format!(
+            "For the topic \"{topic}\", distill one dense English takeaway (<= 30 words) for each of the {} papers below, highlighting method + key finding or metric.\n\
+            Return strict JSON only (no markdown fences): {{\"items\": [{{\"index\": 1, \"tldr\": \"...\"}}]}}\n\n{}",
+            batch.len(),
+            listing.join("\n\n")
+        )
+    };
     let content = call_discover_llm_text(
         &entry,
-        "你是学术文献结构化摘要助手，只返回合法 JSON。",
+        locale.text(
+            "You are a structured academic summarization assistant. Return valid JSON only.",
+            "你是学术文献结构化摘要助手，只返回合法 JSON。",
+        ),
         &prompt,
         LLM_JSON_TIMEOUT,
         Some(0.1),
-        "批量 TL;DR 请求",
+        locale.text("Batch TL;DR request", "批量 TL;DR 请求"),
     )
     .await?;
     let parsed =
@@ -531,7 +605,10 @@ fn deterministic_query_rewrite(query: &str) -> Value {
     })
 }
 
-pub(super) async fn rewrite_query_api(Json(req): Json<RewriteQueryReq>) -> ApiResult {
+pub(super) async fn rewrite_query_api(
+    crate::locale::RequestLocale(locale): crate::locale::RequestLocale,
+    Json(req): Json<RewriteQueryReq>,
+) -> ApiResult {
     let trimmed = req.query.trim();
     if trimmed.is_empty() {
         return Err(bad_request("query is required"));
@@ -540,27 +617,48 @@ pub(super) async fn rewrite_query_api(Json(req): Json<RewriteQueryReq>) -> ApiRe
         return Ok(Json(deterministic_query_rewrite(trimmed)));
     };
     let scope_hint = req.scope.as_deref().unwrap_or("all");
-    let prompt = format!(
-        "用户正在学术论文搜索引擎中检索：「{trimmed}」（当前学科范围：{scope_hint}）。\n\
-        请判断该检索词是否属于：1) 中文自然语言研究问题（需翻译并扩展为英文学术检索词），2) 单薄易歧义词（如 harness / agent / scale），或 3) 过长口语描述。\n\
-        若是，请给出高质量中英双语布尔扩展式与建议学科；若原本已经是清晰的英文学术短语，则将 needsRewrite 设为 false。\n\
-        严格输出 JSON（不要代码块）：\n\
-        {{\n\
-          \"needsRewrite\": true,\n\
-          \"reason\": \"一句话解释为何建议改写（≤30字）\",\n\
-          \"englishQuery\": \"适合多数据库直接检索的 3-6 个英文关键词\",\n\
-          \"booleanQuery\": \"(\\\"term1\\\" OR \\\"term2\\\") AND (\\\"term3\\\" OR \\\"term4\\\")\",\n\
-          \"suggestedScope\": \"ai | biomed | engineering | all\",\n\
-          \"keywords\": [\"关键词1\", \"关键词2\", \"关键词3\", \"关键词4\"]\n\
-        }}"
-    );
+    let is_zh = locale == crate::locale::Locale::ZhCn;
+    let prompt = if is_zh {
+        format!(
+            "用户正在学术论文搜索引擎中检索：「{trimmed}」（当前学科范围：{scope_hint}）。\n\
+            请判断该检索词是否属于：1) 中文自然语言研究问题（需翻译并扩展为英文学术检索词），2) 单薄易歧义词（如 harness / agent / scale），或 3) 过长口语描述。\n\
+            若是，请给出高质量中英双语布尔扩展式与建议学科；若原本已经是清晰的英文学术短语，则将 needsRewrite 设为 false。\n\
+            严格输出 JSON（不要代码块）：\n\
+            {{\n\
+              \"needsRewrite\": true,\n\
+              \"reason\": \"一句话解释为何建议改写（≤30字）\",\n\
+              \"englishQuery\": \"适合多数据库直接检索的 3-6 个英文关键词\",\n\
+              \"booleanQuery\": \"(\\\"term1\\\" OR \\\"term2\\\") AND (\\\"term3\\\" OR \\\"term4\\\")\",\n\
+              \"suggestedScope\": \"ai | biomed | engineering | all\",\n\
+              \"keywords\": [\"关键词1\", \"关键词2\", \"关键词3\", \"关键词4\"]\n\
+            }}"
+        )
+    } else {
+        format!(
+            "The user is searching an academic paper engine for: \"{trimmed}\" (current scope: {scope_hint}).\n\
+            Determine whether this query is: (1) a non-English natural-language question, (2) a vague/ambiguous single term (e.g., harness / agent / scale), or (3) overly conversational phrasing.\n\
+            If so, provide a high-quality English academic keyword expansion and Boolean query; otherwise set needsRewrite to false.\n\
+            Output strict JSON only (no markdown fences):\n\
+            {{\n\
+              \"needsRewrite\": true,\n\
+              \"reason\": \"Short English explanation (<= 15 words)\",\n\
+              \"englishQuery\": \"3-6 focused English keywords suitable for multi-database search\",\n\
+              \"booleanQuery\": \"(\\\"term1\\\" OR \\\"term2\\\") AND (\\\"term3\\\" OR \\\"term4\\\")\",\n\
+              \"suggestedScope\": \"ai | biomed | engineering | all\",\n\
+              \"keywords\": [\"keyword1\", \"keyword2\", \"keyword3\", \"keyword4\"]\n\
+            }}"
+        )
+    };
     let Ok(content) = call_discover_llm_text(
         &entry,
-        "你是学术检索式优化专家，只返回合法 JSON。",
+        locale.text(
+            "You are an academic search query optimization expert. Return valid JSON only.",
+            "你是学术检索式优化专家，只返回合法 JSON。",
+        ),
         &prompt,
         LLM_FAST_TIMEOUT,
         Some(0.1),
-        "检索式改写请求",
+        locale.text("Query rewrite request", "检索式改写请求"),
     )
     .await
     else {
@@ -678,7 +776,27 @@ async fn send_deterministic_brief_fallback(
     summary: &DeterministicBrief,
     reason: &str,
 ) {
-    let fallback = build_deterministic_fallback_markdown(query, papers, summary, Some(reason));
+    send_deterministic_brief_fallback_localized(
+        tx,
+        query,
+        papers,
+        summary,
+        reason,
+        crate::locale::Locale::ZhCn,
+    )
+    .await;
+}
+
+async fn send_deterministic_brief_fallback_localized(
+    tx: &tokio::sync::mpsc::Sender<Event>,
+    query: &str,
+    papers: &[crate::client::LitHit],
+    summary: &DeterministicBrief,
+    reason: &str,
+    locale: crate::locale::Locale,
+) {
+    let fallback =
+        build_deterministic_fallback_markdown(query, papers, summary, Some(reason), locale);
     let _ = tx
         .send(
             Event::default()
@@ -1418,64 +1536,128 @@ fn build_deterministic_fallback_markdown(
     papers: &[crate::client::LitHit],
     summary: &DeterministicBrief,
     reason: Option<&str>,
+    locale: crate::locale::Locale,
 ) -> String {
+    let is_zh = locale == crate::locale::Locale::ZhCn;
     let mut lines = Vec::new();
-    lines.push(format!(
-        "### 「{query}」检索态势速览（共 {} 篇去重文献）",
-        summary.total_papers
-    ));
-    lines.push(String::new());
-    lines.push(format!(
-        "- **数据分布**：开放全文（OA）{} 篇 · 附开源代码 {} 篇 · 共引奠基锚点 {} 篇。",
-        summary.open_access_count, summary.open_source_count, summary.anchor_count
-    ));
-    if let Some(top) = &summary.top_cited {
+    if is_zh {
         lines.push(format!(
-            "- **高引代表作**：[{}] 《{}》（{}，{} 次引用）",
-            top.paper_index,
-            top.title,
-            top.year.as_deref().unwrap_or("年份未知"),
-            top.citations.unwrap_or(0)
+            "### 「{query}」检索态势速览（共 {} 篇去重文献）",
+            summary.total_papers
         ));
-    }
-    if let Some(newest) = &summary.newest {
-        lines.push(format!(
-            "- **最新进展**：[{}] 《{}》（{}）",
-            newest.paper_index,
-            newest.title,
-            newest.year.as_deref().unwrap_or("近期")
-        ));
-    }
-    if !summary.clusters.is_empty() {
         lines.push(String::new());
-        lines.push("### 自动主题聚类".to_string());
-        for cluster in summary.clusters.iter().take(5) {
-            let refs: Vec<String> = papers
-                .iter()
-                .enumerate()
-                .filter(|(idx, p)| {
-                    let key = paper_node_key(p, *idx);
-                    cluster.representative_keys.contains(&key)
-                })
-                .map(|(idx, p)| format!("[{}] {}", idx + 1, p.title))
-                .collect();
-            if refs.is_empty() {
-                lines.push(format!("- **{}**（{} 篇）", cluster.label, cluster.count));
-            } else {
-                lines.push(format!(
-                    "- **{}**（{} 篇）：{}",
-                    cluster.label,
-                    cluster.count,
-                    refs.join("；")
-                ));
+        lines.push(format!(
+            "- **数据分布**：开放全文（OA）{} 篇 · 附开源代码 {} 篇 · 共引奠基锚点 {} 篇。",
+            summary.open_access_count, summary.open_source_count, summary.anchor_count
+        ));
+        if let Some(top) = &summary.top_cited {
+            lines.push(format!(
+                "- **高引代表作**：[{}] 《{}》（{}，{} 次引用）",
+                top.paper_index,
+                top.title,
+                top.year.as_deref().unwrap_or("年份未知"),
+                top.citations.unwrap_or(0)
+            ));
+        }
+        if let Some(newest) = &summary.newest {
+            lines.push(format!(
+                "- **最新进展**：[{}] 《{}》（{}）",
+                newest.paper_index,
+                newest.title,
+                newest.year.as_deref().unwrap_or("近期")
+            ));
+        }
+        if !summary.clusters.is_empty() {
+            lines.push(String::new());
+            lines.push("### 自动主题聚类".to_string());
+            for cluster in summary.clusters.iter().take(5) {
+                let refs: Vec<String> = papers
+                    .iter()
+                    .enumerate()
+                    .filter(|(idx, p)| {
+                        let key = paper_node_key(p, *idx);
+                        cluster.representative_keys.contains(&key)
+                    })
+                    .map(|(idx, p)| format!("[{}] {}", idx + 1, p.title))
+                    .collect();
+                if refs.is_empty() {
+                    lines.push(format!("- **{}**（{} 篇）", cluster.label, cluster.count));
+                } else {
+                    lines.push(format!(
+                        "- **{}**（{} 篇）：{}",
+                        cluster.label,
+                        cluster.count,
+                        refs.join("；")
+                    ));
+                }
             }
         }
+        lines.push(String::new());
+        let hint = reason.unwrap_or(
+            "当前环境未接入可用大模型，已自动生成结构化统计简报；请前往「系统管理员 → 大模型接入」配置平台模型后启用 AI 深度综述结论。",
+        );
+        lines.push(format!("> {hint}"));
+    } else {
+        lines.push(format!(
+            "### Search Landscape for \"{query}\" ({} deduplicated papers)",
+            summary.total_papers
+        ));
+        lines.push(String::new());
+        lines.push(format!(
+            "- **Coverage**: {} open-access · {} with code · {} foundational anchors.",
+            summary.open_access_count, summary.open_source_count, summary.anchor_count
+        ));
+        if let Some(top) = &summary.top_cited {
+            lines.push(format!(
+                "- **Most cited**: [{}] *{}* ({}, {} citations)",
+                top.paper_index,
+                top.title,
+                top.year.as_deref().unwrap_or("unknown year"),
+                top.citations.unwrap_or(0)
+            ));
+        }
+        if let Some(newest) = &summary.newest {
+            lines.push(format!(
+                "- **Latest**: [{}] *{}* ({})",
+                newest.paper_index,
+                newest.title,
+                newest.year.as_deref().unwrap_or("recent")
+            ));
+        }
+        if !summary.clusters.is_empty() {
+            lines.push(String::new());
+            lines.push("### Automatic Topic Clusters".to_string());
+            for cluster in summary.clusters.iter().take(5) {
+                let refs: Vec<String> = papers
+                    .iter()
+                    .enumerate()
+                    .filter(|(idx, p)| {
+                        let key = paper_node_key(p, *idx);
+                        cluster.representative_keys.contains(&key)
+                    })
+                    .map(|(idx, p)| format!("[{}] {}", idx + 1, p.title))
+                    .collect();
+                if refs.is_empty() {
+                    lines.push(format!(
+                        "- **{}** ({} papers)",
+                        cluster.label, cluster.count
+                    ));
+                } else {
+                    lines.push(format!(
+                        "- **{}** ({} papers): {}",
+                        cluster.label,
+                        cluster.count,
+                        refs.join("; ")
+                    ));
+                }
+            }
+        }
+        lines.push(String::new());
+        let hint = reason.unwrap_or(
+            "No LLM is configured yet; showing a structured statistical summary. Configure a platform model in Admin → Model Settings to enable AI literature briefings.",
+        );
+        lines.push(format!("> {hint}"));
     }
-    lines.push(String::new());
-    let hint = reason.unwrap_or(
-        "当前环境未接入可用大模型，已自动生成结构化统计简报；请前往「系统管理员 → 大模型接入」配置平台模型后启用 AI 深度综述结论。",
-    );
-    lines.push(format!("> {hint}"));
     lines.join("\n")
 }
 
@@ -1489,6 +1671,7 @@ pub(super) struct DiscoverBriefReq {
 }
 
 pub(super) async fn discover_brief_stream_api(
+    crate::locale::RequestLocale(locale): crate::locale::RequestLocale,
     Json(req): Json<DiscoverBriefReq>,
 ) -> std::result::Result<Sse<impl Stream<Item = std::result::Result<Event, Infallible>>>, ApiError>
 {
@@ -1500,7 +1683,7 @@ pub(super) async fn discover_brief_stream_api(
         return Err(bad_request("papers must not be empty"));
     }
 
-    let (_, summary, _) = build_paper_graph(&req.papers);
+    let (_, summary, _) = build_paper_graph_with_locale(&req.papers, None, locale.as_tag());
     let llm_entry = resolve_discover_target(req.model.as_deref(), true)?;
     let papers = req.papers;
 
@@ -1543,7 +1726,8 @@ pub(super) async fn discover_brief_stream_api(
         }
 
         let Some(entry) = llm_entry else {
-            let fallback = build_deterministic_fallback_markdown(&query, &papers, &summary, None);
+            let fallback =
+                build_deterministic_fallback_markdown(&query, &papers, &summary, None, locale);
             let _ = tx
                 .send(
                     Event::default()
@@ -1581,28 +1765,55 @@ pub(super) async fn discover_brief_stream_api(
             ));
         }
 
+        let is_zh = locale == crate::locale::Locale::ZhCn;
         let cluster_note = summary
             .clusters
             .iter()
-            .map(|c| format!("{} ({}篇)", c.label, c.count))
+            .map(|c| {
+                if is_zh {
+                    format!("{} ({}篇)", c.label, c.count)
+                } else {
+                    format!("{} ({})", c.label, c.count)
+                }
+            })
             .collect::<Vec<_>>()
-            .join("、");
+            .join(if is_zh { "、" } else { ", " });
 
-        let prompt = format!(
-            "请基于以下针对关键词「{query}」检索到的真实论文，用中文撰写一份精炼、客观的研究简报。\n\
-            检索主题分布：{cluster_note}\n\n\
-            严格规则：\n\
-            1. 只能依据下方编号论文 [1]..[12] 的事实作答，禁止编造未提供的结论或数字。\n\
-            2. 每条核心观点或代表作必须附带内联引用编号（例如 [1]、[2][5]）。\n\
-            3. 按以下四个小节输出简洁 Markdown：\n\
-               ### 一句话研究现状\n\
-               ### 主流技术路线与代表作\n\
-               ### 学界共识与现存瓶颈\n\
-               ### 推荐阅读路径\n\n\
-            论文列表：\n{}",
-            context_lines.join("\n\n")
+        let prompt = if is_zh {
+            format!(
+                "请基于以下针对关键词「{query}」检索到的真实论文，用中文撰写一份精炼、客观的研究简报。\n\
+                检索主题分布：{cluster_note}\n\n\
+                严格规则：\n\
+                1. 只能依据下方编号论文 [1]..[12] 的事实作答，禁止编造未提供的结论或数字。\n\
+                2. 每条核心观点或代表作必须附带内联引用编号（例如 [1]、[2][5]）。\n\
+                3. 按以下四个小节输出简洁 Markdown：\n\
+                   ### 一句话研究现状\n\
+                   ### 主流技术路线与代表作\n\
+                   ### 学界共识与现存瓶颈\n\
+                   ### 推荐阅读路径\n\n\
+                论文列表：\n{}",
+                context_lines.join("\n\n")
+            )
+        } else {
+            format!(
+                "Write a concise, objective English research briefing based strictly on the real papers retrieved for \"{query}\".\n\
+                Topic distribution: {cluster_note}\n\n\
+                Strict rules:\n\
+                1. Ground every statement solely in papers [1]..[12] below; never fabricate metrics or claims.\n\
+                2. Attach inline citations to every key point or representative paper (e.g., [1], [2][5]).\n\
+                3. Output clean Markdown with these four headings:\n\
+                   ### Snapshot\n\
+                   ### Key Approaches & Representative Works\n\
+                   ### Consensus & Open Challenges\n\
+                   ### Suggested Reading Path\n\n\
+                Papers:\n{}",
+                context_lines.join("\n\n")
+            )
+        };
+        let system = locale.text(
+            "You are a rigorous academic literature analyst skilled at synthesizing research landscapes with strict [n] inline citations.",
+            "你是一位严谨的科研文献分析专家，擅长从多篇论文摘要中提炼研究脉络与结论，并严格标注 [n] 引用。",
         );
-        let system = "你是一位严谨的科研文献分析专家，擅长从多篇论文摘要中提炼研究脉络与结论，并严格标注 [n] 引用。";
 
         let mut emitted_content = false;
         match &entry.transport {
@@ -1630,12 +1841,16 @@ pub(super) async fn discover_brief_stream_api(
                     .await;
 
                 let Ok(res) = req_res else {
-                    send_deterministic_brief_fallback(
+                    send_deterministic_brief_fallback_localized(
                         &tx,
                         &query,
                         &papers,
                         &summary,
-                        "模型接口连接失败，已自动切换为确定性统计简报。",
+                        locale.text(
+                            "Model endpoint connection failed; switched to a deterministic statistical summary.",
+                            "模型接口连接失败，已自动切换为确定性统计简报。",
+                        ),
+                        locale,
                     )
                     .await;
                     return;
@@ -1644,16 +1859,27 @@ pub(super) async fn discover_brief_stream_api(
                 if !res.status().is_success() {
                     let status = res.status();
                     let reason = if status == reqwest::StatusCode::PAYMENT_REQUIRED {
-                        "Token 额度不足，无法生成 AI 研究简报，可切换至免费模型或联系管理员调整额度。"
+                        locale
+                            .text(
+                                "Insufficient token quota to generate an AI briefing. Switch to a free model or contact your admin.",
+                                "Token 额度不足，无法生成 AI 研究简报，可切换至免费模型或联系管理员调整额度。",
+                            )
                             .to_string()
-                    } else {
+                    } else if is_zh {
                         format!(
                             "模型接口返回状态 {}，已自动切换为确定性统计简报。",
                             status.as_u16()
                         )
+                    } else {
+                        format!(
+                            "Model endpoint returned HTTP {}; switched to a deterministic statistical summary.",
+                            status.as_u16()
+                        )
                     };
-                    send_deterministic_brief_fallback(&tx, &query, &papers, &summary, &reason)
-                        .await;
+                    send_deterministic_brief_fallback_localized(
+                        &tx, &query, &papers, &summary, &reason, locale,
+                    )
+                    .await;
                     return;
                 }
 
@@ -1854,35 +2080,57 @@ pub(super) struct QuickSummaryReq {
     model: Option<String>,
 }
 
-pub(super) async fn quick_summary_api(Json(req): Json<QuickSummaryReq>) -> ApiResult {
+pub(super) async fn quick_summary_api(
+    crate::locale::RequestLocale(locale): crate::locale::RequestLocale,
+    Json(req): Json<QuickSummaryReq>,
+) -> ApiResult {
     if req.title.trim().is_empty() {
         return Err(bad_request("title is required"));
     }
     let Some(entry) = resolve_discover_target(req.model.as_deref(), true)? else {
         return Ok(Json(json!({
             "configured": false,
-            "message": "未检测到可用的模型配置，请前往「系统管理员 → 大模型接入」配置平台模型。",
+            "message": locale.text(
+                "No usable model configuration found. Configure platform models in Admin → Model Settings.",
+                "未检测到可用的模型配置，请前往「系统管理员 → 大模型接入」配置平台模型。",
+            ),
         })));
     };
-
-    let user_content = format!(
-        "请阅读以下论文标题与摘要，输出严格的 JSON 对象（不要加 markdown 代码块），包含三个字段：\n\
-        - \"zhTldr\": 一句话中文核心贡献（不超过40字）\n\
-        - \"zhAbstract\": 中文精简摘要（2-4句，准确概括方法与核心结果）\n\
-        - \"tags\": 2到3个简短中文技术标签数组（例如 [\"方法创新\", \"Benchmark\", \"Agent\"]）\n\n\
-        Title: {}\nTLDR: {}\nAbstract: {}",
-        req.title.trim(),
-        req.tldr.as_deref().unwrap_or(""),
-        req.abstract_text.chars().take(2000).collect::<String>()
-    );
+    let is_zh = locale == crate::locale::Locale::ZhCn;
+    let user_content = if is_zh {
+        format!(
+            "请阅读以下论文标题与摘要，输出严格的 JSON 对象（不要加 markdown 代码块），包含三个字段：\n\
+            - \"zhTldr\": 一句话中文核心贡献（不超过40字）\n\
+            - \"zhAbstract\": 中文精简摘要（2-4句，准确概括方法与核心结果）\n\
+            - \"tags\": 2到3个简短中文技术标签数组（例如 [\"方法创新\", \"Benchmark\", \"Agent\"]）\n\n\
+            Title: {}\nTLDR: {}\nAbstract: {}",
+            req.title.trim(),
+            req.tldr.as_deref().unwrap_or(""),
+            req.abstract_text.chars().take(2000).collect::<String>()
+        )
+    } else {
+        format!(
+            "Read the paper title and abstract below and return a strict JSON object (no markdown fences) with three fields:\n\
+            - \"zhTldr\": One-sentence English core contribution (<= 22 words)\n\
+            - \"zhAbstract\": Concise English summary (2-4 sentences covering method and key results)\n\
+            - \"tags\": Array of 2-3 short English technical tags (e.g., [\"New Method\", \"Benchmark\", \"Agent\"])\n\n\
+            Title: {}\nTLDR: {}\nAbstract: {}",
+            req.title.trim(),
+            req.tldr.as_deref().unwrap_or(""),
+            req.abstract_text.chars().take(2000).collect::<String>()
+        )
+    };
 
     let content = call_discover_llm_text(
         &entry,
-        "你是严谨的学术论文速读助手，只返回合法 JSON。",
+        locale.text(
+            "You are a rigorous academic paper assistant. Return valid JSON only.",
+            "你是严谨的学术论文速读助手，只返回合法 JSON。",
+        ),
         &user_content,
         LLM_JSON_TIMEOUT,
         Some(0.1),
-        "模型请求",
+        locale.text("Model request", "模型请求"),
     )
     .await?;
     let content = content.trim();
@@ -1921,11 +2169,17 @@ pub(super) struct EnrichGraphReq {
     model: Option<String>,
 }
 
-pub(super) async fn enrich_graph_api(Json(req): Json<EnrichGraphReq>) -> ApiResult {
+pub(super) async fn enrich_graph_api(
+    crate::locale::RequestLocale(locale): crate::locale::RequestLocale,
+    Json(req): Json<EnrichGraphReq>,
+) -> ApiResult {
     let Some(entry) = resolve_discover_target(req.model.as_deref(), true)? else {
         return Ok(Json(json!({
             "configured": false,
-            "message": "尚未接入可用大模型，请前往「系统管理员 → 大模型接入」配置后启用 AI 语义关系抽取。",
+            "message": locale.text(
+                "No LLM is configured yet. Configure a model in Admin → Model Settings to enable AI relation extraction.",
+                "尚未接入可用大模型，请前往「系统管理员 → 大模型接入」配置后启用 AI 语义关系抽取。",
+            ),
             "nodes": [],
             "edges": [],
         })));
@@ -1945,25 +2199,42 @@ pub(super) async fn enrich_graph_api(Json(req): Json<EnrichGraphReq>) -> ApiResu
         let abs: String = p.abstract_.chars().take(280).collect();
         listing.push(format!("[{}] {} — {}", idx + 1, p.title, abs));
     }
-    let prompt = format!(
-        "针对研究关键词「{}」，分析以下编号论文 [1]..[{}] 之间的技术演进与方法关系，输出严格 JSON（不含代码块）：\n\
-        {{\n\
-          \"relations\": [{{\"from\": 1, \"to\": 2, \"kind\": \"improves|compares|extends|contrasts\", \"label\": \"≤8字中文关系\"}}],\n\
-          \"methods\": [{{\"paper\": 1, \"name\": \"核心方法或基准名\", \"kind\": \"method|benchmark\"}}]\n\
-        }}\n\
-        仅输出有明确依据的关系（最多 8 条 relations，最多 10 个 methods）。\n\n{}",
-        req.query.trim(),
-        papers_slice.len(),
-        listing.join("\n")
-    );
+    let prompt = if locale == crate::locale::Locale::ZhCn {
+        format!(
+            "针对研究关键词「{}」，分析以下编号论文 [1]..[{}] 之间的技术演进与方法关系，输出严格 JSON（不含代码块）：\n\
+            {{\n\
+              \"relations\": [{{\"from\": 1, \"to\": 2, \"kind\": \"improves|compares|extends|contrasts\", \"label\": \"≤8字中文关系\"}}],\n\
+              \"methods\": [{{\"paper\": 1, \"name\": \"核心方法或基准名\", \"kind\": \"method|benchmark\"}}]\n\
+            }}\n\
+            仅输出有明确依据的关系（最多 8 条 relations，最多 10 个 methods）。\n\n{}",
+            req.query.trim(),
+            papers_slice.len(),
+            listing.join("\n")
+        )
+    } else {
+        format!(
+            "For the research query \"{}\", analyze technical evolution and methodological relationships among papers [1]..[{}]. Output strict JSON only (no markdown fences):\n\
+            {{\n\
+              \"relations\": [{{\"from\": 1, \"to\": 2, \"kind\": \"improves|compares|extends|contrasts\", \"label\": \"concise English relation (<= 4 words)\"}}],\n\
+              \"methods\": [{{\"paper\": 1, \"name\": \"core method or benchmark name\", \"kind\": \"method|benchmark\"}}]\n\
+            }}\n\
+            Include only well-grounded links (at most 8 relations, at most 10 methods).\n\n{}",
+            req.query.trim(),
+            papers_slice.len(),
+            listing.join("\n")
+        )
+    };
 
     let content = call_discover_llm_text(
         &entry,
-        "你是严谨的科研知识图谱抽取助手，只返回合法 JSON。",
+        locale.text(
+            "You are a rigorous scientific knowledge graph extraction assistant. Return valid JSON only.",
+            "你是严谨的科研知识图谱抽取助手，只返回合法 JSON。",
+        ),
         &prompt,
         LLM_HEAVY_TIMEOUT,
         Some(0.1),
-        "AI 图谱增强请求",
+        locale.text("AI graph enrichment request", "AI 图谱增强请求"),
     )
     .await?;
     let content = content.trim();
@@ -2200,21 +2471,34 @@ fn deterministic_compare_rows(papers: &[crate::client::LitHit]) -> Vec<CompareRo
         .collect()
 }
 
-pub(super) async fn compare_papers_api(Json(req): Json<ComparePapersReq>) -> ApiResult {
+pub(super) async fn compare_papers_api(
+    crate::locale::RequestLocale(locale): crate::locale::RequestLocale,
+    Json(req): Json<ComparePapersReq>,
+) -> ApiResult {
     let papers: Vec<crate::client::LitHit> = req.papers.into_iter().take(6).collect();
     if papers.is_empty() {
-        return Err(bad_request("请至少选择 1 篇论文进行对比"));
+        return Err(bad_request(locale.text(
+            "Select at least 1 paper to compare",
+            "请至少选择 1 篇论文进行对比",
+        )));
     }
 
+    let is_zh = locale == crate::locale::Locale::ZhCn;
     let fallback_rows = deterministic_compare_rows(&papers);
     let Some(entry) = resolve_discover_target(req.model.as_deref(), true)? else {
         let md = build_compare_markdown(
             &fallback_rows,
-            "尚未接入大模型，当前展示基于论文元数据的基础对照表。",
+            locale.text(
+                "No LLM is configured yet; showing a baseline comparison table from paper metadata.",
+                "尚未接入大模型，当前展示基于论文元数据的基础对照表。",
+            ),
         );
         return Ok(Json(json!({
             "configured": false,
-            "message": "尚未接入可用大模型，请前往「系统管理员 → 大模型接入」配置后获取 AI 深度横向对比分析。",
+            "message": locale.text(
+                "No LLM is configured yet. Configure a model in Admin → Model Settings to unlock deep AI comparison.",
+                "尚未接入可用大模型，请前往「系统管理员 → 大模型接入」配置后获取 AI 深度横向对比分析。",
+            ),
             "rows": fallback_rows,
             "synthesis": "",
             "markdown": md,
@@ -2232,13 +2516,18 @@ pub(super) async fn compare_papers_api(Json(req): Json<ComparePapersReq>) -> Api
             .take(500)
             .collect();
         listing.push(format!(
-            "[{}] 《{}》 ({}, source={}, code={}, oa={})\n摘要：{}",
+            "[{}] \"{}\" ({}, source={}, code={}, oa={})\n{}{}",
             idx + 1,
             p.title,
-            p.publication_date.as_deref().unwrap_or("未知日期"),
+            p.publication_date
+                .as_deref()
+                .unwrap_or(locale.text("unknown date", "未知日期")),
             p.source,
-            p.github_repo.as_deref().unwrap_or("无"),
-            p.oa_url.as_deref().unwrap_or("无"),
+            p.github_repo
+                .as_deref()
+                .unwrap_or(locale.text("none", "无")),
+            p.oa_url.as_deref().unwrap_or(locale.text("none", "无")),
+            locale.text("Abstract: ", "摘要："),
             abs
         ));
     }
@@ -2247,36 +2536,66 @@ pub(super) async fn compare_papers_api(Json(req): Json<ComparePapersReq>) -> Api
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or("多篇候选文献");
+        .unwrap_or(if is_zh {
+            "多篇候选文献"
+        } else {
+            "candidate papers"
+        });
 
-    let prompt = format!(
-        "围绕研究方向「{query_hint}」，请对以下 [1]..[{}] 篇论文进行横向对比，严格输出 JSON（不要代码块）：\n\
-        {{\n\
-          \"rows\": [\n\
+    let prompt = if is_zh {
+        format!(
+            "围绕研究方向「{query_hint}」，请对以下 [1]..[{}] 篇论文进行横向对比，严格输出 JSON（不要代码块）：\n\
             {{\n\
-              \"paperIndex\": 0,\n\
-              \"title\": \"简短论文标题\",\n\
-              \"coreProblem\": \"核心痛点/问题（≤35字）\",\n\
-              \"architecture\": \"核心架构与方法设计（≤45字）\",\n\
-              \"benchmarks\": \"评测基准/数据集（≤30字）\",\n\
-              \"gains\": \"效果与成本增益（≤35字）\",\n\
-              \"limitations\": \"主要局限或适用边界（≤35字）\"\n\
+              \"rows\": [\n\
+                {{\n\
+                  \"paperIndex\": 0,\n\
+                  \"title\": \"简短论文标题\",\n\
+                  \"coreProblem\": \"核心痛点/问题（≤35字）\",\n\
+                  \"architecture\": \"核心架构与方法设计（≤45字）\",\n\
+                  \"benchmarks\": \"评测基准/数据集（≤30字）\",\n\
+                  \"gains\": \"效果与成本增益（≤35字）\",\n\
+                  \"limitations\": \"主要局限或适用边界（≤35字）\"\n\
+                }}\n\
+              ],\n\
+              \"synthesis\": \"100字以内中文综合对比结论与优先精读建议（引用 [1] 等编号）\"\n\
             }}\n\
-          ],\n\
-          \"synthesis\": \"100字以内中文综合对比结论与优先精读建议（引用 [1] 等编号）\"\n\
-        }}\n\
-        注意 paperIndex 为 0-based 整数且覆盖全部候选论文。\n\n{}",
-        papers.len(),
-        listing.join("\n\n")
-    );
+            注意 paperIndex 为 0-based 整数且覆盖全部候选论文。\n\n{}",
+            papers.len(),
+            listing.join("\n\n")
+        )
+    } else {
+        format!(
+            "For the research direction \"{query_hint}\", compare papers [1]..[{}] side by side. Output strict JSON only (no markdown fences):\n\
+            {{\n\
+              \"rows\": [\n\
+                {{\n\
+                  \"paperIndex\": 0,\n\
+                  \"title\": \"Short paper title\",\n\
+                  \"coreProblem\": \"Core problem (<= 20 words)\",\n\
+                  \"architecture\": \"Architecture & method (<= 25 words)\",\n\
+                  \"benchmarks\": \"Benchmarks / datasets (<= 15 words)\",\n\
+                  \"gains\": \"Key gains & efficiency (<= 20 words)\",\n\
+                  \"limitations\": \"Main limitations or scope (<= 20 words)\"\n\
+                }}\n\
+              ],\n\
+              \"synthesis\": \"Concise English synthesis and recommended reading order (< 80 words, citing [1], etc.)\"\n\
+            }}\n\
+            Note: paperIndex is 0-based and must cover every candidate paper.\n\n{}",
+            papers.len(),
+            listing.join("\n\n")
+        )
+    };
 
     let content = call_discover_llm_text(
         &entry,
-        "你是严谨的科研文献横向评测助手，只输出合法 JSON。",
+        locale.text(
+            "You are a rigorous academic comparison assistant. Return valid JSON only.",
+            "你是严谨的科研文献横向评测助手，只输出合法 JSON。",
+        ),
         &prompt,
         LLM_HEAVY_TIMEOUT,
         Some(0.15),
-        "AI 横向对比请求",
+        locale.text("AI comparison request", "AI 横向对比请求"),
     )
     .await?;
     let parsed: Value =

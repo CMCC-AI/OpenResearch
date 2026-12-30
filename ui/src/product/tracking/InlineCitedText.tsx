@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { m } from "../../paraglide/messages.js";
 import type { TrackingDeliveryItem } from "./trackingTypes";
 
 interface InlineCitedTextProps {
@@ -30,7 +31,7 @@ export function InlineCitedText({
         key={`${paperId}-${idx}`}
         type="button"
         title={`[${num}] ${title}`}
-        aria-label={`查看引文 ${num}：${title}`}
+        aria-label={m.tracking_cite_aria({ num, title })}
         onClick={() => onSelectPaper(paperId)}
         className="mx-0.5 inline-flex h-4.5 min-w-4.5 cursor-pointer items-center justify-center rounded px-1 align-super font-mono text-xs font-medium leading-none tabular-nums bg-primary-subtle text-primary transition-colors hover:bg-primary hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
       >

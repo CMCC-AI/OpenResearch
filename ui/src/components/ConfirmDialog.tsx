@@ -1,8 +1,9 @@
 import { useId, useRef, useState, type ReactNode } from "react";
+import { m } from "../paraglide/messages.js";
 import { Button, Spinner } from "./ui";
 import { useDialogFocus } from "./useDialogFocus";
 
-export function ConfirmDialog({ title, description, confirmLabel = "确认", cancelLabel = "取消", pendingLabel = "处理中…", danger = false, onConfirm, onClose }: {
+export function ConfirmDialog({ title, description, confirmLabel = m.confirm_default(), cancelLabel = m.confirm_cancel(), pendingLabel = m.confirm_pending(), danger = false, onConfirm, onClose }: {
   title: string;
   description: ReactNode;
   confirmLabel?: string;

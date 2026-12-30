@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { overwriteGetLocale } from '../src/paraglide/runtime.js';
 import { selectedArtifactPaths, selectedCaseArtifacts, artifactSelectionSummary } from '../src/product/caseArtifacts.ts';
+overwriteGetLocale(() => 'zh-CN');
 const root = 'research/study/paper';
 const file = (path, size=5) => ({name:path.split('/').at(-1), path, size, isDir:false});
 const listing = entries => ({scope:'conversation-results',sessionId:'s',dir:'/results',truncated:false,roots:[{path:'research/study',title:'Study'}],entries});

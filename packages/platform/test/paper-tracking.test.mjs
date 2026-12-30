@@ -31,6 +31,7 @@ import {
   sanitizeL3Selection,
 } from "../src/paper-tracking-funnel.mjs";
 import { paperTrackingRoutes } from "../src/paper-tracking-routes.mjs";
+import { runWithRequestLocale } from "../src/i18n.mjs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1087,7 +1088,7 @@ test("createTrackingAiClient enforces capability payload, caches 400 fallback, a
       [{ arxivBaseId: "2612.2", title: "KV", abstract: "KV cache" }],
     );
     assert.equal(exhaustedOut.mode, "heuristic-fallback");
-    assert.ok(exhaustedOut.reason.includes("耗尽输出额度"));
+    assert.ok(exhaustedOut.reason.includes("exhausted the output budget"));
 
     // L4 streaming triggers onProgress and parses marked output
     const progressEvents = [];
@@ -1411,4 +1412,243 @@ test("loadTopicArticleBundle counts only unintegrated deliveries in pendingDeliv
     userId: "user-1",
   });
   assert.equal(bundle.pendingDeliveryCount, 1);
+});
+
+test("GET /api/platform/paper-tracking/meta returns English metadata for x-orx-locale: en", async () => {
+  const routes = paperTrackingRoutes({
+    config: { origin: new URL("https://mobilesci.example.com") },
+    pool: { query: async () => ({ rows: [] }) },
+    json: (res, data, status = 200) => {
+      res.status = status;
+      res.body = data;
+    },
+    limit: async () => {},
+    aiClientOverride: {
+      hasEmbedding: false,
+      modelsInfo: { fast: null, reasoning: null, embedding: null },
+    },
+  });
+  const req = createMockReq("GET", "/api/platform/paper-tracking/meta");
+  req.headers["x-orx-locale"] = "en";
+  const res = createMockRes();
+  await routes.handleBrowser(req, res, "/api/platform/paper-tracking/meta", {
+    user_id: "user-1",
+  });
+  assert.equal(res.status, 200);
+  const data = res.body;
+  assert.ok(Array.isArray(data.categories) && data.categories.length > 0);
+  assert.ok(Array.isArray(data.quickExcludes) && data.quickExcludes.length > 0);
+  assert.ok(Array.isArray(data.templates) && data.templates.length > 0);
+  const cjk = /[\u4e00-\u9fff]/;
+  for (const cat of data.categories) {
+    assert.ok(
+      !cjk.test(cat.label),
+      `expected English category label, got ${cat.label}`,
+    );
+  }
+  for (const ex of data.quickExcludes) {
+    assert.ok(!cjk.test(ex), `expected English quickExclude, got ${ex}`);
+  }
+  for (const tpl of data.templates) {
+    assert.ok(
+      !cjk.test(tpl.name),
+      `expected English template name, got ${tpl.name}`,
+    );
+  }
+});
+
+test("English paper-tracking LLM prompts, fallbacks, and HTTP errors contain no CJK", async () => {
+  const cjk = /[\u4e00-\u9fff]/;
+  const captured = [];
+  const makeJsonResponse = (obj) =>
+    new Response(
+      JSON.stringify({
+        choices: [{ message: { content: JSON.stringify(obj) } }],
+      }),
+      {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      },
+    );
+  const fetchMock = async (_url, init) => {
+    const body = JSON.parse(String(init?.body || "{}"));
+    captured.push(body.messages || []);
+    const systemMsg = body.messages?.[0]?.content || "";
+    if (systemMsg.includes("academic screening reviewer")) {
+      return makeJsonResponse({ evaluations: [] });
+    }
+    if (systemMsg.includes("dedicated research assistant")) {
+      return makeJsonResponse({
+        daily_brief_headline: "OK",
+        selected_papers: [],
+        discarded_notes: [],
+      });
+    }
+    return new Response(
+      JSON.stringify({
+        choices: [
+          {
+            message: {
+              content: `===META_JSON===
+{"article_title":"Test","article_subtitle":"Sub","chronicle_headline":"Head","chronicle_delta_summary":"Delta","key_threads":[],"open_questions":[]}
+===OVERVIEW_MD===
+Overview text.
+===CHRONICLE_MD===
+### Section
+Body text.`,
+            },
+          },
+        ],
+      }),
+      {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      },
+    );
+  };
+
+  const mockEndpoint = {
+    baseUrl: "https://llm.example.test/v1",
+    apiKey: "test-key",
+    model: "test-model",
+  };
+  const aiWithModel = createTrackingAiClient(
+    { fast: mockEndpoint, reasoning: mockEndpoint },
+    { fetchImpl: fetchMock },
+  );
+  const samplePaper = {
+    arxivBaseId: "2612.90001",
+    source: "arxiv",
+    title: "Fast World Model Planning",
+    abstract: "We present a fast world model planning approach with code.",
+    categories: ["cs.RO"],
+    authors: ["Ada Lovelace"],
+    affiliations: ["Example Lab"],
+    hasCode: true,
+    codeUrls: ["https://github.com/example/repo"],
+    communityUpvotes: 12,
+    paperType: "method",
+    l2FinalScore: 8.5,
+    relevance: 9,
+    novelty: 8,
+    practicality: 9,
+    briefReason: "Matches tracked topic",
+  };
+
+  await runWithRequestLocale("en", async () => {
+    await aiWithModel.scoreL2Batch(
+      {
+        locale: "en",
+        trackerName: "World Models",
+        intentDescription: "Track world models for robotic planning.",
+        coreTopics: ["world models", "planning"],
+        methodPreferences: ["open source"],
+        strictBoundaries: ["exclude pure surveys"],
+        negativeFilters: ["survey"],
+        downvoteHint: "",
+      },
+      [samplePaper],
+    );
+    await aiWithModel.curateL3Brief({
+      locale: "en",
+      trackerName: "World Models",
+      intentDescription: "Track world models for robotic planning.",
+      strictBoundaries: ["exclude pure surveys"],
+      negativeFilters: ["survey"],
+      trackedEntities: {},
+      dailyQuota: 3,
+      qualityThreshold: 7.0,
+      strictMode: true,
+      seedPapers: [],
+      recentUpvotedPapers: [],
+      recentDownvotedPapers: [
+        { title: "Off-topic survey", reason_tag: "too broad" },
+      ],
+      candidates: [samplePaper],
+    });
+    await aiWithModel.synthesizeTopicArticle({
+      locale: "en",
+      subscription: {
+        name: "World Models",
+        intent_description: "Track world models for robotic planning.",
+      },
+      existingArticle: null,
+      previousEntries: [],
+      newPapers: [samplePaper],
+      batchDate: "2026-12-30",
+    });
+  });
+
+  assert.equal(captured.length, 3);
+  for (const msgs of captured) {
+    assert.ok(!cjk.test(msgs[0].content), "system prompt must not contain CJK");
+    assert.ok(!cjk.test(msgs[1].content), "user prompt must not contain CJK");
+  }
+
+  // Heuristic fallbacks with no model endpoints configured
+  const aiHeuristic = createTrackingAiClient({});
+  await runWithRequestLocale("en", async () => {
+    const profile = await aiHeuristic.extractStructuredProfile(
+      "World models for robotics; exclude pure surveys",
+      { locale: "en" },
+    );
+    const phrase = await aiHeuristic.extractBlockPhrase(
+      { title: "A Survey on Robots", paperType: "survey" },
+      { locale: "en" },
+    );
+    const l2 = await aiHeuristic.scoreL2Batch(
+      {
+        locale: "en",
+        trackerName: "World Models",
+        intentDescription: "World models for robotics",
+        coreTopics: ["world models"],
+      },
+      [samplePaper],
+    );
+    const l3 = await aiHeuristic.curateL3Brief({
+      locale: "en",
+      trackerName: "World Models",
+      dailyQuota: 2,
+      qualityThreshold: 6.0,
+      strictMode: true,
+      candidates: [samplePaper],
+    });
+    const article = await aiHeuristic.synthesizeTopicArticle({
+      locale: "en",
+      subscription: { name: "World Models" },
+      newPapers: [samplePaper],
+      batchDate: "2026-12-30",
+    });
+    for (const value of [profile, phrase, l2, l3, article]) {
+      assert.ok(
+        !cjk.test(JSON.stringify(value)),
+        `unexpected CJK in English heuristic output: ${JSON.stringify(value)}`,
+      );
+    }
+  });
+
+  // HTTP 500 error message under English locale
+  const failingAi = createTrackingAiClient(
+    { fast: mockEndpoint },
+    {
+      fetchImpl: async () =>
+        new Response("upstream error", {
+          status: 500,
+          headers: { "content-type": "text/plain" },
+        }),
+    },
+  );
+  await runWithRequestLocale("en", async () => {
+    const out = await failingAi.scoreL2Batch(
+      {
+        locale: "en",
+        trackerName: "World Models",
+        intentDescription: "World models",
+      },
+      [samplePaper],
+    );
+    assert.equal(out.mode, "heuristic-fallback");
+    assert.ok(out.reason.includes("LLM request failed (HTTP 500)"));
+    assert.ok(!cjk.test(out.reason));
+  });
 });

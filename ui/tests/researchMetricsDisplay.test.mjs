@@ -5,6 +5,9 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
+import { zhMessages } from "./paraglideMock.mjs";
+import { overwriteGetLocale } from "../src/paraglide/runtime.js";
+overwriteGetLocale(() => "zh-CN");
 import * as research from "../src/research.ts";
 import { reconcileFlowNodes } from "../src/flowNodes.ts";
 import * as workflowGraph from "../src/workflow/graph.ts";
@@ -14,6 +17,7 @@ const require = createRequire(import.meta.url);
 const source = readFileSync(new URL("../src/components/ResearchTeamDag.tsx", import.meta.url), "utf8");
 const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
 const mocks = {
+  "../paraglide/messages.js": { m: zhMessages },
   "../api": { fmtTokens: (value) => String(value) },
   "../appBasePath": { appHref: (value) => value },
   "../research": research,

@@ -385,7 +385,7 @@ function FileChip({
                 }}
               >
                 <FileCode size={13} className="shrink-0 text-subtext" aria-hidden="true" />
-                <span>打开文件</span>
+                <span>{m.md_open_file()}</span>
               </button>
               <button
                 type="button"
@@ -397,7 +397,7 @@ function FileChip({
                 }}
               >
                 <Plus size={13} className="shrink-0 text-subtext" aria-hidden="true" />
-                <span>在新标签页固定打开</span>
+                <span>{m.md_pin_new_tab()}</span>
               </button>
             </>
           )}
@@ -412,7 +412,7 @@ function FileChip({
             ) : (
               <Copy size={13} className="shrink-0 text-subtext" aria-hidden="true" />
             )}
-            <span>复制相对路径</span>
+            <span>{m.md_copy_rel_path()}</span>
           </button>
         </div>,
         document.body,

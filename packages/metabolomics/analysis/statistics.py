@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field, fields
 from typing import Any, Literal, Mapping
 
+from i18n import t as _t
+
 import numpy as np
 import pandas as pd
 from scipy import stats
@@ -39,7 +41,7 @@ class DifferentialConfig:
         if type(self.allow_legacy) is not bool:
             raise ValueError("allow_legacy must be boolean.")
         if self.analysis_design not in {"independent", "paired"}:
-            raise ValueError("analysis_design 仅支持 independent/paired。")
+            raise ValueError(_t("analysis_design 仅支持 independent/paired。", "analysis_design only supports independent/paired."))
         raw_covs = self.covariates
         if isinstance(raw_covs, str):
             cov_list = [raw_covs.strip()] if raw_covs.strip() else []
@@ -47,12 +49,12 @@ class DifferentialConfig:
             cov_list = [str(c).strip() for c in (raw_covs or ()) if str(c).strip()]
         reserved = {"sample_id", "group", "biological_id", "sample_type"}
         if any(c in reserved for c in cov_list):
-            raise ValueError(f"covariates 不能包含保留字段：{sorted(reserved & set(cov_list))}")
+            raise ValueError(_t(f"covariates 不能包含保留字段：{sorted(reserved & set(cov_list))}", f"covariates cannot contain reserved fields: {sorted(reserved & set(cov_list))}"))
         dedup_covs = tuple(dict.fromkeys(cov_list))
         object.__setattr__(self, "covariates", dedup_covs)
         paired = self.analysis_design == "paired"
         if paired and dedup_covs:
-            raise ValueError("paired 设计暂不支持协变量调整，请使用 independent 设计或先进行受试者内差值分析。")
+            raise ValueError(_t("paired 设计暂不支持协变量调整，请使用 independent 设计或先进行受试者内差值分析。", "Covariate adjustment is not supported for paired designs; use the independent design or compute within-subject differences first."))
         expected_test = "paired_t" if paired else ("ols_covariate_adjusted" if dedup_covs else "welch_t")
         expected_effect = "cohen_dz" if paired else "hedges_g"
         if self.test_method is None:
@@ -61,34 +63,34 @@ class DifferentialConfig:
             object.__setattr__(self, "effect_size_method", expected_effect)
         if self.test_method != expected_test:
             raise ValueError(
-                f"设计 {self.analysis_design!r} 要求 test_method={expected_test!r}。"
+                _t(f"设计 {self.analysis_design!r} 要求 test_method={expected_test!r}。", f"Design {self.analysis_design!r} requires test_method={expected_test!r}.")
             )
         if self.effect_size_method != expected_effect:
             raise ValueError(
-                f"设计 {self.analysis_design!r} 要求 effect_size_method={expected_effect!r}。"
+                _t(f"设计 {self.analysis_design!r} 要求 effect_size_method={expected_effect!r}。", f"Design {self.analysis_design!r} requires effect_size_method={expected_effect!r}.")
             )
         if self.alternative != "two_sided":
-            raise ValueError("M06 仅支持 alternative='two_sided'。")
+            raise ValueError(_t("M06 仅支持 alternative='two_sided'。", "M06 only supports alternative='two_sided'."))
         if self.fdr_method != "fdr_bh":
-            raise ValueError("M06 仅支持 fdr_method='fdr_bh'。")
+            raise ValueError(_t("M06 仅支持 fdr_method='fdr_bh'。", "M06 only supports fdr_method='fdr_bh'."))
         if not 0 < self.fdr_threshold < 1:
-            raise ValueError("fdr_threshold 必须位于 0 到 1 之间。")
+            raise ValueError(_t("fdr_threshold 必须位于 0 到 1 之间。", "fdr_threshold must be between 0 and 1."))
         if not np.isfinite(self.log2fc_threshold) or self.log2fc_threshold < 0:
-            raise ValueError("log2fc_threshold 必须是非负有限数。")
+            raise ValueError(_t("log2fc_threshold 必须是非负有限数。", "log2fc_threshold must be a non-negative finite number."))
         if self.min_samples_per_group < 2:
-            raise ValueError("min_samples_per_group 至少为 2。")
+            raise ValueError(_t("min_samples_per_group 至少为 2。", "min_samples_per_group must be at least 2."))
         if isinstance(self.min_pairs, bool) or not isinstance(self.min_pairs, int):
-            raise ValueError("min_pairs 必须是整数。")
+            raise ValueError(_t("min_pairs 必须是整数。", "min_pairs must be an integer."))
         if self.min_pairs < 2:
-            raise ValueError("min_pairs 至少为 2。")
+            raise ValueError(_t("min_pairs 至少为 2。", "min_pairs must be at least 2."))
         minimum = self.min_pairs if paired else self.min_samples_per_group
         if self.small_sample_warning_threshold < minimum:
-            raise ValueError("small_sample_warning_threshold 不能小于当前设计的最小样本量。")
+            raise ValueError(_t("small_sample_warning_threshold 不能小于当前设计的最小样本量。", "small_sample_warning_threshold cannot be smaller than the minimum sample size for this design."))
         if not isinstance(self.subject_column, str) or not self.subject_column.strip():
-            raise ValueError("subject_column 必须为非空字段名。")
+            raise ValueError(_t("subject_column 必须为非空字段名。", "subject_column must be a non-empty field name."))
         object.__setattr__(self, "subject_column", self.subject_column.strip())
         if not 0 < self.confidence_level < 1:
-            raise ValueError("confidence_level 必须位于 0 到 1 之间。")
+            raise ValueError(_t("confidence_level 必须位于 0 到 1 之间。", "confidence_level must be between 0 and 1."))
 
     @classmethod
     def from_mapping(
@@ -100,11 +102,11 @@ class DifferentialConfig:
         allowed = {item.name for item in fields(cls)}
         unknown = sorted(set(values) - allowed)
         if unknown:
-            raise ValueError(f"未知 M06 配置参数：{', '.join(unknown)}")
+            raise ValueError(_t(f"未知 M06 配置参数：{', '.join(unknown)}", f"Unknown M06 configuration parameters: {', '.join(unknown)}"))
         try:
             return cls(**dict(values))
         except TypeError as exc:
-            raise ValueError(f"M06 配置格式无效：{exc}") from exc
+            raise ValueError(_t(f"M06 配置格式无效：{exc}", f"Invalid M06 configuration: {exc}")) from exc
 
 
 @dataclass(slots=True)
@@ -135,10 +137,10 @@ def _prepare_metadata(
     missing = sorted(required - set(metadata.columns))
     if missing:
         raise ValueError(
-            "qc_analysis_metadata 缺少必需字段：" + ", ".join(missing)
+            _t("qc_analysis_metadata 缺少必需字段：", "qc_analysis_metadata is missing required fields: ") + ", ".join(missing)
         )
     if metadata.empty:
-        raise ValueError("qc_analysis_metadata 为空。")
+        raise ValueError(_t("qc_analysis_metadata 为空。", "qc_analysis_metadata is empty."))
 
     prepared = metadata.copy()
     prepared["sample_id"] = prepared["sample_id"].astype("string").str.strip()
@@ -153,22 +155,22 @@ def _prepare_metadata(
         prepared["replicate_type"].astype("string").str.strip().str.lower()
     )
     if prepared["sample_id"].isna().any() or prepared["sample_id"].eq("").any():
-        raise ValueError("qc_analysis_metadata 的 sample_id 不能为空。")
+        raise ValueError(_t("qc_analysis_metadata 的 sample_id 不能为空。", "qc_analysis_metadata sample_id cannot be empty."))
     duplicated = prepared.loc[
         prepared["sample_id"].duplicated(), "sample_id"
     ].tolist()
     if duplicated:
-        raise ValueError(f"qc_analysis_metadata 的 sample_id 重复：{duplicated}")
+        raise ValueError(_t(f"qc_analysis_metadata 的 sample_id 重复：{duplicated}", f"qc_analysis_metadata has duplicate sample_id values: {duplicated}"))
     if not prepared["sample_type"].eq("sample").all():
-        raise ValueError("M06 输入元数据只能包含 M05 输出的生物学 Sample。")
+        raise ValueError(_t("M06 输入元数据只能包含 M05 输出的生物学 Sample。", "M06 input metadata may contain only biological Sample rows output by M05."))
     if prepared["biological_id"].isna().any() or prepared["biological_id"].eq("").any():
-        raise ValueError("qc_analysis_metadata 的 biological_id 不能为空。")
+        raise ValueError(_t("qc_analysis_metadata 的 biological_id 不能为空。", "qc_analysis_metadata biological_id cannot be empty."))
     duplicated_units = prepared.loc[
         prepared["biological_id"].duplicated(), "biological_id"
     ].tolist()
     if duplicated_units:
         raise ValueError(
-            "M06 的 biological_id 必须一行一个独立单位；重复值："
+            _t("M06 的 biological_id 必须一行一个独立单位；重复值：", "M06 biological_id must identify one independent unit per row; duplicated values: ")
             + ", ".join(map(str, duplicated_units))
         )
     independent_labels = {"biological_unit", "independent", "biological"}
@@ -178,25 +180,24 @@ def _prepare_metadata(
     )
     if not prepared["replicate_type"].isin(accepted_labels).all():
         raise ValueError(
-            "M06 只接受 biological_unit/independent 等已聚合访视单位；"
-            "paired 模式额外接受 longitudinal。请先用 M05 聚合技术重复。"
+            _t("M06 只接受 biological_unit/independent 等已聚合访视单位；paired 模式额外接受 longitudinal。请先用 M05 聚合技术重复。", "M06 only accepts aggregated visit units such as biological_unit/independent; paired mode additionally accepts longitudinal. Aggregate technical replicates in M05 first.")
         )
     if prepared["group"].isna().any() or prepared["group"].eq("").any():
-        raise ValueError("qc_analysis_metadata 的 group 不能为空。")
+        raise ValueError(_t("qc_analysis_metadata 的 group 不能为空。", "qc_analysis_metadata group cannot be empty."))
     subject_column = config.subject_column
     if config.analysis_design == "paired":
         if subject_column not in prepared:
-            raise ValueError(f"配对设计缺少人员标识字段：{subject_column}")
+            raise ValueError(_t(f"配对设计缺少人员标识字段：{subject_column}", f"Paired design is missing the subject identifier field: {subject_column}"))
         prepared[subject_column] = prepared[subject_column].astype("string").str.strip()
         if prepared[subject_column].isna().any() or prepared[subject_column].eq("").any():
-            raise ValueError(f"配对设计的 {subject_column} 不能为空。")
+            raise ValueError(_t(f"配对设计的 {subject_column} 不能为空。", f"Paired design {subject_column} cannot be empty."))
         if prepared.duplicated([subject_column, "group"]).any():
-            raise ValueError("同一人员、同一时间点只能有一个分析值；请先聚合技术重复。")
+            raise ValueError(_t("同一人员、同一时间点只能有一个分析值；请先聚合技术重复。", "Only one analysis value is allowed per subject and timepoint; aggregate technical replicates first."))
     elif subject_column in prepared:
         subjects = prepared[subject_column].astype("string").str.strip()
         usable = subjects.notna() & subjects.ne("")
         if subjects.loc[usable].duplicated().any():
-            raise ValueError("独立设计发现重复人员标识；重复测量应使用 paired 模式。")
+            raise ValueError(_t("独立设计发现重复人员标识；重复测量应使用 paired 模式。", "Duplicate subject identifiers found in an independent design; repeated measures should use paired mode."))
 
     metadata_ids = set(prepared["sample_id"].astype(str))
     missing_matrix_columns = sorted(metadata_ids - sample_columns)
@@ -204,19 +205,18 @@ def _prepare_metadata(
     if missing_matrix_columns or extra_matrix_columns:
         details: list[str] = []
         if missing_matrix_columns:
-            details.append("矩阵缺少 " + ", ".join(missing_matrix_columns))
+            details.append(_t("矩阵缺少 ", "Matrix is missing: ") + ", ".join(missing_matrix_columns))
         if extra_matrix_columns:
-            details.append("元数据缺少 " + ", ".join(extra_matrix_columns))
-        raise ValueError("qc_matrix 与分析元数据样本不一致：" + "；".join(details))
+            details.append(_t("元数据缺少 ", "Metadata is missing: ") + ", ".join(extra_matrix_columns))
+        raise ValueError(_t("qc_matrix 与分析元数据样本不一致：", "qc_matrix samples do not match analysis metadata: ") + _t("；", "; ").join(details))
 
     groups = set(prepared["group"].dropna().astype(str))
     expected_groups = {reference_group, target_group}
     if config.analysis_design == "paired" and not expected_groups.issubset(groups):
-        raise ValueError(f"指定的时间点不存在：实际={sorted(groups)}，指定={sorted(expected_groups)}。")
+        raise ValueError(_t(f"指定的时间点不存在：实际={sorted(groups)}，指定={sorted(expected_groups)}。", f"Specified timepoints are missing: actual={sorted(groups)}, expected={sorted(expected_groups)}."))
     if config.analysis_design == "independent" and groups != expected_groups:
         raise ValueError(
-            "M06 v1 要求输入恰好包含指定的两个组；"
-            f"实际={sorted(groups)}，指定={sorted(expected_groups)}。"
+            _t("M06 v1 要求输入恰好包含指定的两个组；", "M06 v1 requires the input to contain exactly the two specified groups; ") + f"actual={sorted(groups)}, expected={sorted(expected_groups)}."
         )
     reference_ids = prepared.loc[
         prepared["group"].eq(reference_group), "sample_id"
@@ -230,8 +230,7 @@ def _prepare_metadata(
     ):
         if config.analysis_design == "independent" and len(identifiers) < config.min_samples_per_group:
             raise ValueError(
-                f"组 {group!r} 只有 {len(identifiers)} 个独立样本；"
-                f"至少需要 {config.min_samples_per_group} 个。"
+                _t(f"组 {group!r} 只有 {len(identifiers)} 个独立样本；至少需要 {config.min_samples_per_group} 个。", f"Group {group!r} has only {len(identifiers)} independent samples; at least {config.min_samples_per_group} are required.")
             )
     return prepared, reference_ids, target_ids
 
@@ -252,24 +251,24 @@ def _prepare_feature_tables(
     if not qc_matrix.columns.is_unique or not qc_feature_metrics.columns.is_unique:
         raise ValueError("M05 feature tables must have unique columns.")
     if "feature_id" not in qc_matrix.columns:
-        raise ValueError("qc_matrix 缺少 feature_id。")
+        raise ValueError(_t("qc_matrix 缺少 feature_id。", "qc_matrix is missing feature_id."))
     if "feature_id" not in qc_feature_metrics.columns:
-        raise ValueError("qc_feature_metrics 缺少 feature_id。")
+        raise ValueError(_t("qc_feature_metrics 缺少 feature_id。", "qc_feature_metrics is missing feature_id."))
     if qc_matrix.empty:
-        raise ValueError("qc_matrix 为空。")
+        raise ValueError(_t("qc_matrix 为空。", "qc_matrix is empty."))
     qc_matrix = qc_matrix.copy()
     qc_feature_metrics = qc_feature_metrics.copy()
     for table in (qc_matrix, qc_feature_metrics):
         table["feature_id"] = table["feature_id"].astype("string").str.strip()
     if (qc_matrix["feature_id"].isna().any() or qc_matrix["feature_id"].eq("").any()
             or qc_matrix["feature_id"].duplicated().any()):
-        raise ValueError("qc_matrix 的 feature_id 必须非空且唯一。")
+        raise ValueError(_t("qc_matrix 的 feature_id 必须非空且唯一。", "qc_matrix feature_id must be non-empty and unique."))
     if (
         qc_feature_metrics["feature_id"].isna().any()
         or qc_feature_metrics["feature_id"].eq("").any()
         or qc_feature_metrics["feature_id"].duplicated().any()
     ):
-        raise ValueError("qc_feature_metrics 的 feature_id 必须非空且唯一。")
+        raise ValueError(_t("qc_feature_metrics 的 feature_id 必须非空且唯一。", "qc_feature_metrics feature_id must be non-empty and unique."))
 
     sample_columns = [column for column in qc_matrix.columns if str(column) in sample_ids]
     feature_columns = [column for column in qc_matrix.columns if column not in sample_columns]
@@ -279,10 +278,10 @@ def _prepare_feature_tables(
     if invalid_numeric.any().any():
         invalid_columns = invalid_numeric.columns[invalid_numeric.any()].astype(str).tolist()
         raise ValueError(
-            "qc_matrix 样本列包含非数值内容：" + ", ".join(invalid_columns)
+            _t("qc_matrix 样本列包含非数值内容：", "qc_matrix sample columns contain non-numeric values: ") + ", ".join(invalid_columns)
         )
     if np.isinf(values.to_numpy(dtype=float)).any():
-        raise ValueError("qc_matrix 样本列包含正无穷或负无穷。")
+        raise ValueError(_t("qc_matrix 样本列包含正无穷或负无穷。", "qc_matrix sample columns contain positive or negative infinity."))
 
     metrics = qc_feature_metrics.copy()
     matrix_ids = set(qc_matrix["feature_id"])
@@ -290,7 +289,7 @@ def _prepare_feature_tables(
     missing_metrics = matrix_ids - metric_ids
     if missing_metrics:
         preview = list(missing_metrics)[:10]
-        raise ValueError(f"qc_feature_metrics 缺少 feature_id：{preview}")
+        raise ValueError(_t(f"qc_feature_metrics 缺少 feature_id：{preview}", f"qc_feature_metrics is missing feature_id values: {preview}"))
     quality_names = {
         "biological_detection_rate_max",
         "biological_detection_rate_min",
@@ -452,7 +451,7 @@ def _calculate_covariate_adjusted_statistics(
     sample_order = reference_ids + target_ids
     missing_covs = [c for c in config.covariates if c not in meta_idx.columns]
     if missing_covs:
-        raise ValueError(f"元数据缺少指定的协变量列：{', '.join(missing_covs)}")
+        raise ValueError(_t(f"元数据缺少指定的协变量列：{', '.join(missing_covs)}", f"Metadata is missing specified covariate columns: {', '.join(missing_covs)}"))
     base_design = pd.DataFrame(index=sample_order)
     base_design["__group_target"] = [0.0] * len(reference_ids) + [1.0] * len(target_ids)
     for cov in config.covariates:
@@ -573,7 +572,7 @@ def _match_subject_pairs(
     matched_count = int(pairs["pair_status"].eq("matched").sum())
     if matched_count < config.min_pairs:
         raise ValueError(
-            f"仅有 {matched_count} 个完整配对；至少需要 {config.min_pairs} 对。"
+            _t(f"仅有 {matched_count} 个完整配对；至少需要 {config.min_pairs} 对。", f"Only {matched_count} complete pairs found; at least {config.min_pairs} are required.")
         )
     return pairs.loc[:, [
         "subject_id", "reference_group", "target_group",
@@ -715,8 +714,7 @@ def _design_diagnostics(
                 diagnostics["injection_order_separated_by_group"] = separated
                 if separated:
                     warnings.append(
-                        "两个组的进样顺序范围完全分离，组别效应与进样顺序混杂；"
-                        "结果不得直接解释为生物学差异。"
+                        _t("两个组的进样顺序范围完全分离，组别效应与进样顺序混杂；结果不得直接解释为生物学差异。", "Injection order ranges of the two groups are fully separated, so group effects are confounded with injection order; results must not be interpreted directly as biological differences.")
                     )
     if "batch" in metadata:
         batches = metadata["batch"].astype("string").str.strip()
@@ -729,7 +727,7 @@ def _design_diagnostics(
                 diagnostics["batch_group_confounded"] = not bool(shared)
                 if not shared and cross.shape[1] > 1:
                     warnings.append(
-                        "未发现同时包含两个组的 batch，组别与批次可能完全混杂。"
+                        _t("未发现同时包含两个组的 batch，组别与批次可能完全混杂。", "No batch containing both groups was found; group effects may be fully confounded with batch.")
                     )
     return diagnostics, warnings
 
@@ -752,9 +750,9 @@ def run_differential_analysis(
     paired = selected_config.analysis_design == "paired"
     reference_group, target_group = str(reference_group).strip(), str(target_group).strip()
     if not reference_group or not target_group:
-        raise ValueError("reference_group 和 target_group 不能为空。")
+        raise ValueError(_t("reference_group 和 target_group 不能为空。", "reference_group and target_group cannot be empty."))
     if reference_group == target_group:
-        raise ValueError("reference_group 和 target_group 必须不同。")
+        raise ValueError(_t("reference_group 和 target_group 必须不同。", "reference_group and target_group must be different."))
     processing = _validate_report(qc_report, selected_config)
     candidate_sample_columns = {
         str(column) for column in qc_matrix.columns if column not in qc_feature_metrics.columns
@@ -814,23 +812,22 @@ def run_differential_analysis(
     group_counts = {reference_group: len(reference_ids), target_group: len(target_ids)}
     if paired:
         if len(reference_ids) <= selected_config.small_sample_warning_threshold:
-            warnings.append(f"仅有 {len(reference_ids)} 个完整配对，统计功效有限且结果不稳定。")
+            warnings.append(_t(f"仅有 {len(reference_ids)} 个完整配对，统计功效有限且结果不稳定。", f"Only {len(reference_ids)} complete pairs; statistical power is limited and results may be unstable."))
         excluded_count = int(pairing_manifest["pair_status"].ne("matched").sum())
         if excluded_count:
-            warnings.append(f"{excluded_count} 名人员缺少本次比较的一次访视，已排除并记录。")
+            warnings.append(_t(f"{excluded_count} 名人员缺少本次比较的一次访视，已排除并记录。", f"{excluded_count} subjects are missing one visit for this comparison and were excluded and recorded."))
         if ignored_groups:
-            warnings.append("本次比较未使用时间点：" + ", ".join(ignored_groups))
+            warnings.append(_t("本次比较未使用时间点：", "Timepoints not used in this comparison: ") + ", ".join(ignored_groups))
         if processing.get("imputation") not in {None, "none"}:
             warnings.append(
-                "配对检验使用 M05 填补后的强度；n_pairs 表示处理后有效配对，"
-                "不等于原始双侧均检出的配对数。"
+                _t("配对检验使用 M05 填补后的强度；n_pairs 表示处理后有效配对，不等于原始双侧均检出的配对数。", "The paired test uses intensities after M05 imputation; n_pairs is the number of valid pairs after processing, not the number of pairs originally detected in both modes.")
             )
-        warnings.append("配对 t 检验假定人员间独立且差值分布适用；未自动按正态性检验切换方法。")
+        warnings.append(_t("配对 t 检验假定人员间独立且差值分布适用；未自动按正态性检验切换方法。", "The paired t-test assumes independence between subjects and an appropriate difference distribution; it does not automatically switch methods based on normality tests."))
     else:
         for group, count in group_counts.items():
             if count <= selected_config.small_sample_warning_threshold:
                 warnings.append(
-                    f"组 {group!r} 仅有 {count} 个独立样本，统计功效有限且结果不稳定。"
+                    _t(f"组 {group!r} 仅有 {count} 个独立样本，统计功效有限且结果不稳定。", f"Group {group!r} has only {count} independent samples; statistical power is limited and results may be unstable.")
                 )
     selected_ids = set(reference_ids) | set(target_ids)
     diagnostic_metadata = metadata.loc[metadata["sample_id"].isin(selected_ids)]
@@ -842,9 +839,9 @@ def run_differential_analysis(
         diagnostics["independent_two_group_assumption"] = False
         diagnostics["subject_column"] = selected_config.subject_column
         if not diagnostics["injection_order_available"]:
-            diagnostic_warnings.append("缺少进样顺序，不能评估时间点与进样顺序混杂。")
+            diagnostic_warnings.append(_t("缺少进样顺序，不能评估时间点与进样顺序混杂。", "Injection order is missing; confounding with timepoint cannot be assessed."))
         if not diagnostics["batch_available"]:
-            diagnostic_warnings.append("缺少批次信息，不能评估时间点与批次混杂。")
+            diagnostic_warnings.append(_t("缺少批次信息，不能评估时间点与批次混杂。", "Batch information is missing; confounding with timepoint cannot be assessed."))
     warnings = list(dict.fromkeys([*warnings, *diagnostic_warnings]))
 
     valid_tests = int(np.isfinite(results["p_value"].to_numpy(dtype=float)).sum())

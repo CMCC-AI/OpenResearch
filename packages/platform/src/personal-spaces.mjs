@@ -1,4 +1,5 @@
 import { check, id } from "./security.mjs";
+import { t } from "./i18n.mjs";
 
 // Caller locks the user row (registration already owns its inserted row).
 export async function ensurePersonalSpace(db, user) {
@@ -25,7 +26,7 @@ export async function preparePersonalSpace(db, user, _capacity, retry = false) {
     "SELECT id FROM platform_users WHERE id=$1 AND NOT disabled FOR UPDATE",
     [user],
   );
-  check(found.rows.length, 401, "请重新登录");
+  check(found.rows.length, 401, t("Please sign in again.", "请重新登录"));
   const workspace = await ensurePersonalSpace(db, user);
   const runtime = await db.query(
     "SELECT status,desired FROM workspace_runtimes WHERE workspace_id=$1",

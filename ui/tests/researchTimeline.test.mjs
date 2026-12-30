@@ -66,6 +66,9 @@ test("TaskDetails only offers 在对话中查看 for timeline tasks and passes t
     "../research": research,
     "../queries/invalidation": { invalidateFamilies() {} },
     "../api": {},
+    "../paraglide/messages.js": {
+      m: new Proxy({}, { get: (_t, key) => () => key === "rwfp_inspect_in_chat" ? "在对话中查看" : String(key) }),
+    },
     "./ReadOnlyWorkspace": { useReadOnlyWorkspace: () => false },
     "./ui": { Button: ({ children, onClick }) => React.createElement("button", { onClick }, children) },
   };

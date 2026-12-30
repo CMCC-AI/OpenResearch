@@ -3,13 +3,14 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import ts from "typescript";
+import { zhMessages } from "./paraglideMock.mjs";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseMetricCitation } from "../src/metricCitation.ts";
 const fixture = () => ({ selection: { evidenceId: "00000000-0000-4000-8000-000000000001", name: "accuracy", split: "validation", step: 0 }, snapshotSha256: "a".repeat(64), reportSha256: "b".repeat(64), sourceSha256: "c".repeat(64), commitSha: "d".repeat(40), runId: "run", experimentId: "exp", producerVersion: "synthetic-fixture", measuredAt: 1, registeredAt: 2, unit: "1", value: 0.9 });
 const require = createRequire(import.meta.url), exported = {};
 const source = readFileSync(new URL("../src/components/MetricCitationSource.tsx", import.meta.url), "utf8");
-new Function("require", "exports", ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText)(id => id === "../metricCitation" ? { parseMetricCitation } : require(id), exported);
+new Function("require", "exports", ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText)(id => id === "../paraglide/messages.js" ? { m: zhMessages } : id === "../metricCitation" ? { parseMetricCitation } : require(id), exported);
 const render = citation => renderToStaticMarkup(React.createElement(exported.MetricCitationSource, { citation }));
 test("metric citations show a fixed point and identity without normalizing units or fetching live data", () => {
   const original = globalThis.fetch;let calls = 0;

@@ -1,5 +1,44 @@
 import { readFile } from "node:fs/promises";
 import { ARXIV_CATEGORY_CATALOG } from "./paper-tracking-presets.mjs";
+import { t } from "./i18n.mjs";
+
+const L2_SYSTEM_PROMPT_EN = `You are an academic screening reviewer for the Paper Tracking system. Score newly published papers objectively and strictly against the user's explicit tracking rules.
+
+### Scoring Rubric (integers 0–10, maintain strong discrimination, do not inflate)
+1. relevance (fit to tracking scope, 0–10 — primary dimension):
+   - 9–10: Directly addresses the user's core research question, specified methods, or seed papers.
+   - 7–8: Strong match inside the user's defined subtopic with direct reference value.
+   - 4–6: Only shares broad domain vocabulary; actual problem or method drifts outside scope (score conservatively).
+   - 0–3: Unrelated to the tracking topic.
+2. novelty (methodological originality, 0–10):
+   - 9–10: Clear breakthrough algorithm, architecture innovation, or rigorous theoretical contribution.
+   - 7–8: Solid, convincing technical improvement beyond simple module stacking.
+   - 4–6: Incremental fine-tuning, wrapper application, or routine narrow-setting experiments.
+   - 0–3: Weak or lacking substantive methodological increment.
+3. practicality (experimental rigor & usefulness, 0–10):
+   - 8–10: Open code/weights or thorough ablations on strong benchmarks / real systems.
+   - 5–7: Clean experimental design and clear method details, moderate scale or no code yet.
+   - 0–4: Weak experiments, missing baselines, or purely conceptual.
+4. hard_exclude (boolean veto):
+   - Set true if the paper clearly hits an explicit negative filter or violates a strict boundary; otherwise false.
+
+### Output Constraints
+- Return valid JSON only: {"evaluations":[{"paper_id":"...","relevance":0,"novelty":0,"practicality":0,"hard_exclude":false,"brief_reason":"..."}]}
+- Evaluate every input paper_id; never omit or invent IDs.
+- Keep brief_reason concise (<= 15 English words).`;
+
+const L3_SYSTEM_PROMPT_EN = `You are a dedicated research assistant for the Paper Tracking system. From the L2 candidate pool, strictly apply the user's explicit tracking rules and feedback history to curate the final selection and produce a high-signal daily brief.
+
+### Five Strict Rules
+1. Zero Off-Topic Tolerance: Include only papers truly within the user's tracking scope.
+2. Quality Over Quota: When strict mode is enabled, never lower the bar to fill quota; return selected_papers: [] if none qualify.
+3. Anti-Redundancy: When multiple papers tackle the same narrow problem with similar approaches, keep only the strongest one and record the rest in discarded_notes.
+4. Grounded Personalized Rationale: 20–45 English words, no filler; anchor directly to the tracking rules, seed papers, or liked papers (never fabricate titles).
+5. Deep-Read Hooks: Generate 2 sharp, concrete technical follow-up questions (deep_read_hooks) for each selected paper.
+
+### Output Requirement
+Return valid JSON only:
+{"daily_brief_headline":"...","selected_papers":[{"paper_id":"...","rank":1,"match_type":"core_match","l3_quality_score":8.5,"personalized_rationale":"...","tldr":"...","tags":["..."],"deep_read_hooks":["...","..."]}],"discarded_notes":[{"paper_id":"...","reason":"..."}]}`;
 
 const L2_SYSTEM_PROMPT = `你是「论文追踪」系统的学术初筛评审员。你的任务是严格依据【用户显式追踪规则】，对一批新发布的学术论文进行客观、克制的多维度打分。
 
@@ -400,15 +439,24 @@ function formatAbortErrorMessage({
   reasoningLen,
 }) {
   if (abortReason === "wall_timeout") {
-    return `LLM 响应超时（${Math.round(timeoutMs / 1000)}s，已接收正文 ${contentLen} 字符 / 思考 ${reasoningLen} 字符）`;
+    return t(
+      `LLM response timed out (${Math.round(timeoutMs / 1000)}s; received ${contentLen} chars of content / ${reasoningLen} chars of reasoning)`,
+      `LLM 响应超时（${Math.round(timeoutMs / 1000)}s，已接收正文 ${contentLen} 字符 / 思考 ${reasoningLen} 字符）`,
+    );
   }
   if (abortReason === "idle_timeout") {
-    return `LLM 响应流停滞超时（${Math.round(idleTimeoutMs / 1000)}s 无新数据）`;
+    return t(
+      `LLM response stream stalled (${Math.round(idleTimeoutMs / 1000)}s without new data)`,
+      `LLM 响应流停滞超时（${Math.round(idleTimeoutMs / 1000)}s 无新数据）`,
+    );
   }
   if (abortReason === "reasoning_budget_exceeded") {
-    return `LLM 思考内容过长（已超 ${maxReasoningChars} 字符仍未输出正文），已中止`;
+    return t(
+      `LLM reasoning exceeded the budget (over ${maxReasoningChars} chars without content); aborted`,
+      `LLM 思考内容过长（已超 ${maxReasoningChars} 字符仍未输出正文），已中止`,
+    );
   }
-  return "LLM 请求已中止";
+  return t("LLM request aborted", "LLM 请求已中止");
 }
 
 async function invokeChatCompletion(
@@ -430,7 +478,12 @@ async function invokeChatCompletion(
 ) {
   const endpoint = normalizeEndpoint(rawEndpoint);
   if (!endpoint) {
-    throw new Error("未配置可用的 LLM 模型端点");
+    throw new Error(
+      t(
+        "No usable LLM model endpoint is configured.",
+        "未配置可用的 LLM 模型端点",
+      ),
+    );
   }
   const caps = getEndpointCapabilities(endpoint);
   const effectiveMaxTokens = endpoint.maxOutputTokens
@@ -546,14 +599,20 @@ async function invokeChatCompletion(
         continue;
       }
       throw new Error(
-        `LLM 调用失败（HTTP ${res.status}）${errText ? `: ${errText.slice(0, 160)}` : ""}`,
+        t(
+          `LLM request failed (HTTP ${res.status})${errText ? `: ${errText.slice(0, 160)}` : ""}`,
+          `LLM 调用失败（HTTP ${res.status}）${errText ? `: ${errText.slice(0, 160)}` : ""}`,
+        ),
       );
     }
 
     if (!res || !res.ok) {
       const errText = res ? await res.text().catch(() => "") : "";
       throw new Error(
-        `LLM 调用失败（HTTP ${res?.status ?? "unknown"}）${errText ? `: ${errText.slice(0, 160)}` : ""}`,
+        t(
+          `LLM request failed (HTTP ${res?.status ?? "unknown"})${errText ? `: ${errText.slice(0, 160)}` : ""}`,
+          `LLM 调用失败（HTTP ${res?.status ?? "unknown"}）${errText ? `: ${errText.slice(0, 160)}` : ""}`,
+        ),
       );
     }
 
@@ -578,7 +637,7 @@ async function invokeChatCompletion(
       chunkCount = 1;
     } else {
       if (!res.body) {
-        throw new Error("LLM 响应流为空");
+        throw new Error(t("LLM response stream is empty.", "LLM 响应流为空"));
       }
       let buf = "";
       const decoder = new TextDecoder();
@@ -661,11 +720,19 @@ async function invokeChatCompletion(
     }
 
     if (streamError && !content.trim()) {
-      throw new Error(`LLM 流式响应错误: ${streamError}`);
+      throw new Error(
+        t(
+          `LLM stream response error: ${streamError}`,
+          `LLM 流式响应错误: ${streamError}`,
+        ),
+      );
     }
     if (!content.trim() && finishReason === "length" && reasoningLen > 0) {
       throw new Error(
-        `LLM 思考阶段耗尽输出额度（${endpoint.outputParameter}=${effectiveMaxTokens}，思考 ${reasoningLen} 字符，正文为空）`,
+        t(
+          `LLM reasoning exhausted the output budget (${endpoint.outputParameter}=${effectiveMaxTokens}; ${reasoningLen} chars of reasoning, empty content)`,
+          `LLM 思考阶段耗尽输出额度（${endpoint.outputParameter}=${effectiveMaxTokens}，思考 ${reasoningLen} 字符，正文为空）`,
+        ),
       );
     }
     return content;
@@ -767,7 +834,8 @@ export function tokenizeForMatching(text) {
   );
 }
 
-function heuristicExtractProfile(intentDescription) {
+function heuristicExtractProfile(intentDescription, locale = "zh-CN") {
+  const isEn = locale === "en";
   const text = String(intentDescription || "").trim();
   const lower = text.toLowerCase();
   const segments = text
@@ -777,23 +845,44 @@ function heuristicExtractProfile(intentDescription) {
   const coreTopics = segments.slice(0, 5);
   const methodPreferences = [];
   if (/开源|code|权重|weights/.test(lower))
-    methodPreferences.push("优先开源实现");
+    methodPreferences.push(
+      isEn ? "Prefer open-source implementations" : "优先开源实现",
+    );
   if (/实测|消融|集群|真机|benchmark/.test(lower))
-    methodPreferences.push("量化消融与实测验证");
-  if (/理论|proof|bound/.test(lower)) methodPreferences.push("严谨理论推导");
+    methodPreferences.push(
+      isEn
+        ? "Quantitative ablations and real-world validation"
+        : "量化消融与实测验证",
+    );
+  if (/理论|proof|bound/.test(lower))
+    methodPreferences.push(
+      isEn ? "Rigorous theoretical analysis" : "严谨理论推导",
+    );
   if (/系统|算子|kernel|架构|延迟|吞吐/.test(lower))
-    methodPreferences.push("系统级架构与算子优化");
+    methodPreferences.push(
+      isEn
+        ? "System-level architecture and operator optimization"
+        : "系统级架构与算子优化",
+    );
   if (!methodPreferences.length)
-    methodPreferences.push("方法扎实且具备实验对比");
+    methodPreferences.push(
+      isEn
+        ? "Solid methods with experimental comparisons"
+        : "方法扎实且具备实验对比",
+    );
 
   const strictBoundaries = [];
   for (const m of text.matchAll(
-    /(?:排除|不要|不看|仅关注|只关注)([^，。；\n]{2,20})/g,
+    /(?:排除|不要|不看|仅关注|只关注|exclude|avoid|only\s+focus\s+on|focus\s+only\s+on)\s*[:：]?\s*([^，。；,;.\n]{2,80})/gi,
   )) {
     strictBoundaries.push(m[0].trim());
   }
   if (!strictBoundaries.length)
-    strictBoundaries.push("严格围绕所填核心方向，排除泛领域擦边论文");
+    strictBoundaries.push(
+      isEn
+        ? "Stay strictly within the core direction and exclude broad adjacent-topic papers"
+        : "严格围绕所填核心方向，排除泛领域擦边论文",
+    );
 
   const suggestedCategories = [];
   /** @type {Array<[RegExp, string[]]>} */
@@ -828,7 +917,9 @@ function heuristicExtractProfile(intentDescription) {
     suggestedCategories.push("cs.AI", "cs.LG", "cs.CL");
   const validCodes = new Set(ARXIV_CATEGORY_CATALOG.map((c) => c.code));
   return {
-    core_topics: coreTopics.length ? coreTopics : ["核心研究主题"],
+    core_topics: coreTopics.length
+      ? coreTopics
+      : [isEn ? "Core Research Topic" : "核心研究主题"],
     method_preferences: methodPreferences,
     strict_boundaries: strictBoundaries.slice(0, 4),
     suggested_categories: suggestedCategories
@@ -847,7 +938,8 @@ function splitChronicleSections(chronicleMd) {
     const body = buffer.join("\n").trim();
     if (body) {
       sections.push({
-        heading: currentHeading || "本期核心观察",
+        heading:
+          currentHeading || t("Key Observations This Issue", "本期核心观察"),
         body,
         cited_ids: [],
       });
@@ -1018,15 +1110,20 @@ export function createTrackingAiClient(
       return results;
     },
 
-    async extractStructuredProfile(intentDescription) {
+    async extractStructuredProfile(
+      intentDescription,
+      { locale = "zh-CN" } = {},
+    ) {
       const desc = String(intentDescription || "").trim();
-      if (!fast) return heuristicExtractProfile(desc);
+      const isEn = locale === "en";
+      if (!fast) return heuristicExtractProfile(desc, locale);
       try {
         const content = await invokeChatCompletion(fast, {
           op: "profile",
-          system:
-            '你是科研论文追踪配置助手。根据用户的自然语言描述，提炼结构化追踪边界。仅输出合法 JSON：{"core_topics":[3-5个短标签],"method_preferences":[2-4个短标签],"strict_boundaries":[2-3条硬边界说明],"suggested_categories":[2-5个arXiv分类代码]}。',
-          user: `用户描述：\n${desc}`,
+          system: isEn
+            ? 'You are a research paper tracking assistant. From the user\'s description, extract structured tracking boundaries in concise English. Return valid JSON only: {"core_topics":[3-5 short tags],"method_preferences":[2-4 short tags],"strict_boundaries":[2-3 hard boundary statements],"suggested_categories":[2-5 arXiv category codes]}.'
+            : '你是科研论文追踪配置助手。根据用户的自然语言描述，提炼结构化追踪边界。仅输出合法 JSON：{"core_topics":[3-5个短标签],"method_preferences":[2-4个短标签],"strict_boundaries":[2-3条硬边界说明],"suggested_categories":[2-5个arXiv分类代码]}。',
+          user: isEn ? `User description:\n${desc}` : `用户描述：\n${desc}`,
           temperature: 0.1,
           maxTokens: 800,
           timeoutMs: 45_000,
@@ -1037,7 +1134,7 @@ export function createTrackingAiClient(
         });
         const parsed = extractJsonObject(content);
         if (!parsed || !Array.isArray(parsed.core_topics)) {
-          return heuristicExtractProfile(desc);
+          return heuristicExtractProfile(desc, locale);
         }
         const validCodes = new Set(ARXIV_CATEGORY_CATALOG.map((c) => c.code));
         return {
@@ -1056,7 +1153,7 @@ export function createTrackingAiClient(
                 .map(String)
                 .filter((c) => validCodes.has(c))
                 .slice(0, 6)
-            : heuristicExtractProfile(desc).suggested_categories,
+            : heuristicExtractProfile(desc, locale).suggested_categories,
           mode: "llm",
         };
       } catch (err) {
@@ -1064,28 +1161,36 @@ export function createTrackingAiClient(
           "[paper-tracking] extractProfile fallback:",
           err?.message || err,
         );
-        return heuristicExtractProfile(desc);
+        return heuristicExtractProfile(desc, locale);
       }
     },
 
-    async extractBlockPhrase(paper) {
+    async extractBlockPhrase(paper, { locale = "zh-CN" } = {}) {
+      const isEn = locale === "en";
       const fallback = () => {
         const title = String(paper?.title || "").trim();
         const typeLabel =
           paper?.paperType === "survey"
-            ? "纯 Survey 综述"
+            ? isEn
+              ? "Pure survey papers"
+              : "纯 Survey 综述"
             : paper?.paperType === "benchmark"
-              ? "纯数据集 / Benchmark"
+              ? isEn
+                ? "Datasets / benchmarks only"
+                : "纯数据集 / Benchmark"
               : title.split(/[:：]/)[0].slice(0, 24).trim();
-        return typeLabel || "同类偏题主题";
+        return typeLabel || (isEn ? "Off-topic subarea" : "同类偏题主题");
       };
       if (!fast) return fallback();
       try {
         const content = await invokeChatCompletion(fast, {
           op: "block-phrase",
-          system:
-            '请把以下论文所代表的研究子方向/套路提炼为一个适合放入“负向排除规则”的简短中文短语（6~14个字）。仅输出 JSON：{"phrase":"..."}',
-          user: `标题：${paper?.title || ""}\n摘要：${String(paper?.abstract || "").slice(0, 600)}`,
+          system: isEn
+            ? 'Distill the subtopic/pattern represented by this paper into a short English negative-filter phrase (2–5 words). Return JSON only: {"phrase":"..."}'
+            : '请把以下论文所代表的研究子方向/套路提炼为一个适合放入“负向排除规则”的简短中文短语（6~14个字）。仅输出 JSON：{"phrase":"..."}',
+          user: isEn
+            ? `Title: ${paper?.title || ""}\nAbstract: ${String(paper?.abstract || "").slice(0, 600)}`
+            : `标题：${paper?.title || ""}\n摘要：${String(paper?.abstract || "").slice(0, 600)}`,
           temperature: 0.1,
           maxTokens: 160,
           timeoutMs: 30_000,
@@ -1103,6 +1208,7 @@ export function createTrackingAiClient(
     },
 
     async scoreL2Batch(ruleContext, batchPapers) {
+      const isEn = ruleContext.locale === "en";
       const heuristic = () => {
         const queryTokens = new Set(
           tokenizeForMatching(
@@ -1175,16 +1281,28 @@ export function createTrackingAiClient(
             practicality,
             hard_exclude: hardExclude,
             brief_reason: hardExclude
-              ? "命中负向排除规则，直接淘汰"
+              ? isEn
+                ? "Matches a negative exclusion rule; excluded"
+                : "命中负向排除规则，直接淘汰"
               : p.isEntityHit
-                ? "命中关注作者/机构且契合方向"
+                ? isEn
+                  ? "Matches tracked authors/institutions and the topic direction"
+                  : "命中关注作者/机构且契合方向"
                 : titleHits >= 2
                   ? p.hasCode
-                    ? "标题核心概念精准命中且已开源"
-                    : "标题核心概念与追踪主题高度契合"
+                    ? isEn
+                      ? "Core title concepts match precisely and code is available"
+                      : "标题核心概念精准命中且已开源"
+                    : isEn
+                      ? "Core title concepts closely match the tracked topic"
+                      : "标题核心概念与追踪主题高度契合"
                   : p.hasCode
-                    ? "摘要与追踪方向相关且附带开源代码"
-                    : "与追踪主题概念匹配",
+                    ? isEn
+                      ? "Abstract is relevant to the tracked direction and code is available"
+                      : "摘要与追踪方向相关且附带开源代码"
+                    : isEn
+                      ? "Matches tracked topic concepts"
+                      : "与追踪主题概念匹配",
           };
         });
       };
@@ -1204,7 +1322,19 @@ export function createTrackingAiClient(
         )
         .join("\n");
 
-      const userPrompt = `### 【用户显式追踪规则】
+      const userPrompt = isEn
+        ? `### [User Explicit Tracking Rules]
+- Topic name: ${ruleContext.trackerName}
+- Natural-language tracking description: ${ruleContext.intentDescription}
+- Core focus tags: ${(ruleContext.coreTopics || []).join(", ") || "None"}
+- Preferred methods: ${(ruleContext.methodPreferences || []).join(", ") || "None"}
+- Strict boundary constraints: ${(ruleContext.strictBoundaries || []).join("; ") || "None"}
+- Negative exclusion rules (set hard_exclude=true if matched): ${(ruleContext.negativeFilters || []).join("; ") || "None"}
+- Recent explicit downvote hint (this topic only): ${ruleContext.downvoteHint || "None"}
+
+### [Papers to Review (${batchPapers.length} total)]
+${papersText}`
+        : `### 【用户显式追踪规则】
 - 追踪主题名称：${ruleContext.trackerName}
 - 自然语言追踪描述：${ruleContext.intentDescription}
 - 核心焦点标签：${(ruleContext.coreTopics || []).join("、") || "无"}
@@ -1219,7 +1349,10 @@ ${papersText}`;
       try {
         const content = await invokeChatCompletion(fast, {
           op: "L2",
-          system: L2_SYSTEM_PROMPT,
+          system:
+            ruleContext.locale === "en"
+              ? L2_SYSTEM_PROMPT_EN
+              : L2_SYSTEM_PROMPT,
           user: userPrompt,
           temperature: 0.1,
           maxTokens: 2048,
@@ -1236,7 +1369,7 @@ ${papersText}`;
           return {
             evaluations: heuristic(),
             mode: "heuristic-fallback",
-            reason: "L2 返回 JSON 解析失败",
+            reason: t("L2 returned invalid JSON", "L2 返回 JSON 解析失败"),
           };
         }
         return { evaluations: parsed.evaluations, mode: "llm" };
@@ -1248,6 +1381,7 @@ ${papersText}`;
     },
 
     async curateL3Brief(l3Context) {
+      const isEn = l3Context.locale === "en";
       const heuristic = () => {
         const qualified = (l3Context.candidates || []).filter(
           (c) =>
@@ -1262,21 +1396,33 @@ ${papersText}`;
             reason:
               l3Context.strictMode &&
               c.l2FinalScore < l3Context.qualityThreshold
-                ? `低于质量线 ${l3Context.qualityThreshold.toFixed(1)}（L2 分 ${c.l2FinalScore.toFixed(1)}）`
-                : "超出当日配额上限",
+                ? isEn
+                  ? `Below the quality threshold ${l3Context.qualityThreshold.toFixed(1)} (L2 score ${c.l2FinalScore.toFixed(1)})`
+                  : `低于质量线 ${l3Context.qualityThreshold.toFixed(1)}（L2 分 ${c.l2FinalScore.toFixed(1)}）`
+                : isEn
+                  ? "Exceeds the daily quota"
+                  : "超出当日配额上限",
           }));
         return {
           daily_brief_headline: picked.length
-            ? `在「${l3Context.trackerName}」方向筛选出 ${picked.length} 篇高相关论文${l3Context.strictMode ? "（已通过严选质量线）" : "（宽松模式按综合分排序）"}。`
-            : `当前底池中暂无达到「${l3Context.trackerName}」严选质量线（${l3Context.qualityThreshold.toFixed(1)} 分）的论文。`,
+            ? isEn
+              ? `Selected ${picked.length} highly relevant papers for "${l3Context.trackerName}"${l3Context.strictMode ? " (passed the strict quality threshold)" : " (ranked by composite score in relaxed mode)"}.`
+              : `在「${l3Context.trackerName}」方向筛选出 ${picked.length} 篇高相关论文${l3Context.strictMode ? "（已通过严选质量线）" : "（宽松模式按综合分排序）"}。`
+            : isEn
+              ? `No papers in the current pool meet the "${l3Context.trackerName}" quality threshold (${l3Context.qualityThreshold.toFixed(1)} points).`
+              : `当前底池中暂无达到「${l3Context.trackerName}」严选质量线（${l3Context.qualityThreshold.toFixed(1)} 分）的论文。`,
           selected_papers: picked.map((c, idx) => ({
             paper_id: c.arxivBaseId,
             rank: idx + 1,
             match_type: c.isEntityHit ? "entity_hit" : "core_match",
             l3_quality_score: Number(c.l2FinalScore.toFixed(1)),
             personalized_rationale: c.isEntityHit
-              ? `命中你追踪的作者/机构，且紧扣「${l3Context.trackerName}」方向；${c.briefReason}。`
-              : `与「${l3Context.trackerName}」追踪描述高度契合，${c.hasCode ? "附带开源实现，" : ""}${c.briefReason}。`,
+              ? isEn
+                ? `Matches a tracked author/institution and aligns with "${l3Context.trackerName}"; ${c.briefReason}.`
+                : `命中你追踪的作者/机构，且紧扣「${l3Context.trackerName}」方向；${c.briefReason}。`
+              : isEn
+                ? `Closely aligns with the "${l3Context.trackerName}" tracking description; ${c.hasCode ? "with an open-source implementation; " : ""}${c.briefReason}.`
+                : `与「${l3Context.trackerName}」追踪描述高度契合，${c.hasCode ? "附带开源实现，" : ""}${c.briefReason}。`,
             tldr: String(c.abstract || "")
               .split(/(?<=[.!?。！？])\s+/)
               .slice(0, 1)
@@ -1284,17 +1430,28 @@ ${papersText}`;
               .slice(0, 180),
             tags: [
               c.paperType === "system"
-                ? "系统优化"
+                ? isEn
+                  ? "System Optimization"
+                  : "系统优化"
                 : c.paperType === "theory"
-                  ? "理论分析"
-                  : "核心方法",
-              ...(c.hasCode ? ["已开源"] : []),
-              ...(c.isEntityHit ? ["关注实体"] : []),
+                  ? isEn
+                    ? "Theory Analysis"
+                    : "理论分析"
+                  : isEn
+                    ? "Core Method"
+                    : "核心方法",
+              ...(c.hasCode ? [isEn ? "Open Source" : "已开源"] : []),
+              ...(c.isEntityHit ? [isEn ? "Tracked Entity" : "关注实体"] : []),
             ].slice(0, 3),
-            deep_read_hooks: [
-              "该论文的核心假设在真实规模或分布偏移场景下是否仍然成立，关键瓶颈在哪里？",
-              "与主流强基线相比，本文在计算/显存开销与消融实验的公平性上有哪些需要核查的细节？",
-            ],
+            deep_read_hooks: isEn
+              ? [
+                  "Does the paper's core hypothesis still hold at real-world scale or under distribution shift, and where is the key bottleneck?",
+                  "Compared with strong baselines, which details of compute/memory cost and ablation fairness need verification?",
+                ]
+              : [
+                  "该论文的核心假设在真实规模或分布偏移场景下是否仍然成立，关键瓶颈在哪里？",
+                  "与主流强基线相比，本文在计算/显存开销与消融实验的公平性上有哪些需要核查的细节？",
+                ],
           })),
           discarded_notes: discarded,
           mode: "heuristic",
@@ -1309,7 +1466,11 @@ ${papersText}`;
         .map((s) => `  * [${s.title}]`)
         .join("\n");
       const downText = (l3Context.recentDownvotedPapers || [])
-        .map((s) => `  * [${s.title}] -> 原因: ${s.reason_tag || "不感兴趣"}`)
+        .map((s) =>
+          isEn
+            ? `  * [${s.title}] -> Reason: ${s.reason_tag || "Not interested"}`
+            : `  * [${s.title}] -> 原因: ${s.reason_tag || "不感兴趣"}`,
+        )
         .join("\n");
       const candText = (l3Context.candidates || [])
         .map(
@@ -1326,7 +1487,28 @@ ${papersText}`;
         )
         .join("\n");
 
-      const userPrompt = `### 【1. 本追踪主题显式配置】
+      const userPrompt = isEn
+        ? `### [1. Explicit Configuration for This Tracking Topic]
+- Topic name: ${l3Context.trackerName}
+- Natural-language tracking description: ${l3Context.intentDescription}
+- Strict boundary constraints: ${(l3Context.strictBoundaries || []).join("; ") || "None"}
+- Negative exclusion rules: ${(l3Context.negativeFilters || []).join("; ") || "None"}
+- Tracked entities: ${JSON.stringify(l3Context.trackedEntities || {})}
+- Daily quota (daily_quota): ${l3Context.dailyQuota} papers
+- Quality threshold (quality_threshold): ${l3Context.qualityThreshold.toFixed(1)} / 10.0
+- Strict mode (quality over quota): ${l3Context.strictMode ? "Enabled" : "Disabled"}
+
+### [2. Explicit Anchor Memory for This Topic (User Actions Only)]
+- Seed papers set by user:
+${seedText || "  * None"}
+- Explicitly upvoted papers (last 14 days):
+${upText || "  * None"}
+- Explicitly downvoted papers & avoid list (last 14 days):
+${downText || "  * None"}
+
+### [3. Today's L2 Candidate Paper Pool (${(l3Context.candidates || []).length} total)]
+${candText}`
+        : `### 【1. 本追踪主题显式配置】
 - 追踪主题名称：${l3Context.trackerName}
 - 自然语言追踪描述：${l3Context.intentDescription}
 - 严格边界限制：${(l3Context.strictBoundaries || []).join("；") || "无"}
@@ -1350,7 +1532,8 @@ ${candText}`;
       try {
         const content = await invokeChatCompletion(reasoning, {
           op: "L3",
-          system: L3_SYSTEM_PROMPT,
+          system:
+            l3Context.locale === "en" ? L3_SYSTEM_PROMPT_EN : L3_SYSTEM_PROMPT,
           user: userPrompt,
           temperature: 0.25,
           maxTokens: 4096,
@@ -1367,7 +1550,7 @@ ${candText}`;
           return {
             ...heuristic(),
             mode: "heuristic-fallback",
-            reason: "L3 返回 JSON 解析失败",
+            reason: t("L3 returned invalid JSON", "L3 返回 JSON 解析失败"),
           };
         }
         return { ...parsed, mode: "llm" };
@@ -1385,11 +1568,13 @@ ${candText}`;
       newPapers = [],
       batchDate,
       onProgress = null,
+      locale = "zh-CN",
     }) {
+      const isEn = locale === "en";
       const heuristic = () => {
         const grouped = new Map();
         for (const p of newPapers) {
-          const key = p.tags?.[0] || "核心进展";
+          const key = p.tags?.[0] || (isEn ? "Key Advances" : "核心进展");
           if (!grouped.has(key)) grouped.set(key, []);
           grouped.get(key).push(p);
         }
@@ -1403,24 +1588,36 @@ ${candText}`;
         const threads = Array.from(grouped.entries())
           .slice(0, 4)
           .map(([heading, list]) => ({
-            heading: `${heading}方向演进`,
-            summary: `本期在该方向收录 ${list.length} 篇代表性工作，重点围绕「${list[0].title}」等切入点展开验证 ${citeInline(list)}。`,
-            takeaways: [
-              `代表论文：${list[0].title.slice(0, 60)}`,
-              list.some((p) => p.hasCode)
-                ? "该方向已有开源实现可供复现与消融"
-                : "目前以方法与基准验证为主",
-            ],
+            heading: isEn
+              ? `${heading}: Direction Evolution`
+              : `${heading}方向演进`,
+            summary: isEn
+              ? `This issue includes ${list.length} representative works in this direction, validating key entry points around "${list[0].title}" ${citeInline(list)}.`
+              : `本期在该方向收录 ${list.length} 篇代表性工作，重点围绕「${list[0].title}」等切入点展开验证 ${citeInline(list)}。`,
+            takeaways: isEn
+              ? [
+                  `Representative paper: ${list[0].title.slice(0, 60)}`,
+                  list.some((p) => p.hasCode)
+                    ? "Open-source implementations are available for reproduction and ablation"
+                    : "Currently dominated by method and benchmark validation",
+                ]
+              : [
+                  `代表论文：${list[0].title.slice(0, 60)}`,
+                  list.some((p) => p.hasCode)
+                    ? "该方向已有开源实现可供复现与消融"
+                    : "目前以方法与基准验证为主",
+                ],
             cited_ids: list.map((p) => p.arxivBaseId),
           }));
         const sections = Array.from(grouped.entries())
           .slice(0, 3)
           .map(([heading, list]) => ({
-            heading: `${heading}新进展`,
+            heading: isEn ? `${heading}: New Progress` : `${heading}新进展`,
             body: list
-              .map(
-                (p) =>
-                  `${p.title}（${p.hasCode ? "已开源" : "暂未开源"}）针对关键瓶颈提出改进：${String(p.tldr || p.abstract || "").slice(0, 140)} [[${p.arxivBaseId}]]。`,
+              .map((p) =>
+                isEn
+                  ? `${p.title} (${p.hasCode ? "open source" : "not yet open source"}) addresses key bottlenecks: ${String(p.tldr || p.abstract || "").slice(0, 140)} [[${p.arxivBaseId}]].`
+                  : `${p.title}（${p.hasCode ? "已开源" : "暂未开源"}）针对关键瓶颈提出改进：${String(p.tldr || p.abstract || "").slice(0, 140)} [[${p.arxivBaseId}]]。`,
               )
               .join(""),
             cited_ids: list.map((p) => p.arxivBaseId),
@@ -1428,22 +1625,39 @@ ${candText}`;
         return {
           article_title:
             existingArticle?.title ||
-            `${subscription.name}：持续演进的技术全景与进展档案`,
-          article_subtitle: `围绕「${subscription.name}」持续沉淀高质量研究，本期新增 ${newPapers.length} 篇（其中 ${openCount} 篇开源）`,
-          executive_overview: `本专题围绕「${subscription.name}」进行持续跟踪与结构化积累。${batchDate} 批次共纳入 ${newPapers.length} 篇高相关论文 ${citeInline(newPapers)}，其中 ${openCount} 篇已提供开源代码或权重。核心关注点正从单一模块微调转向系统级可控性、泛化验证与高效闭环评估。`,
+            (isEn
+              ? `${subscription.name}: Evolving Technical Landscape & Progress Archive`
+              : `${subscription.name}：持续演进的技术全景与进展档案`),
+          article_subtitle: isEn
+            ? `Continuously curating high-quality research around "${subscription.name}"; ${newPapers.length} new papers this issue (${openCount} open source)`
+            : `围绕「${subscription.name}」持续沉淀高质量研究，本期新增 ${newPapers.length} 篇（其中 ${openCount} 篇开源）`,
+          executive_overview: isEn
+            ? `This topic continuously tracks and structures research around "${subscription.name}". Batch ${batchDate} includes ${newPapers.length} highly relevant papers ${citeInline(newPapers)}, with ${openCount} providing open-source code or weights. Focus is shifting from isolated fine-tuning toward system-level controllability, generalization validation, and efficient closed-loop evaluation.`
+            : `本专题围绕「${subscription.name}」进行持续跟踪与结构化积累。${batchDate} 批次共纳入 ${newPapers.length} 篇高相关论文 ${citeInline(newPapers)}，其中 ${openCount} 篇已提供开源代码或权重。核心关注点正从单一模块微调转向系统级可控性、泛化验证与高效闭环评估。`,
           key_threads: threads,
           open_questions: [
             {
-              question: "新方法在真实复杂环境与长程任务下的稳定性边界在哪里？",
-              context: `需结合本期新入库论文的实验设置进一步核查分布外泛化与算力开销 ${topIds
-                .slice(0, 2)
-                .map((id) => `[[${id}]]`)
-                .join("")}。`,
+              question: isEn
+                ? "Where are the stability boundaries of new methods in real-world complex environments and long-horizon tasks?"
+                : "新方法在真实复杂环境与长程任务下的稳定性边界在哪里？",
+              context: isEn
+                ? `Further verify out-of-distribution generalization and compute cost against this batch's experimental setups ${topIds
+                    .slice(0, 2)
+                    .map((id) => `[[${id}]]`)
+                    .join("")}.`
+                : `需结合本期新入库论文的实验设置进一步核查分布外泛化与算力开销 ${topIds
+                    .slice(0, 2)
+                    .map((id) => `[[${id}]]`)
+                    .join("")}。`,
               cited_ids: topIds.slice(0, 2),
             },
           ],
-          chronicle_headline: `${batchDate} 更新：${newPapers.length} 篇新进展纳入「${subscription.name}」`,
-          chronicle_delta_summary: `本期从多源底池严选 ${newPapers.length} 篇新论文并入主题脉络，涵盖 ${Array.from(grouped.keys()).slice(0, 3).join("、")} 等关键子方向。`,
+          chronicle_headline: isEn
+            ? `${batchDate} update: ${newPapers.length} new advances added to "${subscription.name}"`
+            : `${batchDate} 更新：${newPapers.length} 篇新进展纳入「${subscription.name}」`,
+          chronicle_delta_summary: isEn
+            ? `Selected ${newPapers.length} new papers from the multi-source pool into the topic map, covering ${Array.from(grouped.keys()).slice(0, 3).join(", ")} and other key subtopics.`
+            : `本期从多源底池严选 ${newPapers.length} 篇新论文并入主题脉络，涵盖 ${Array.from(grouped.keys()).slice(0, 3).join("、")} 等关键子方向。`,
           chronicle_sections: sections,
           mode: "heuristic",
         };
@@ -1452,12 +1666,20 @@ ${candText}`;
       if (!reasoning) return heuristic();
 
       const existingSection = existingArticle
-        ? `### 【既有活体综述（当前版本 v${existingArticle.version}）】
+        ? isEn
+          ? `### [Existing Living Review (Current Version v${existingArticle.version})]
+- Current title: ${existingArticle.title}
+- Current executive overview:\n${String(existingArticle.executive_overview || "")}
+- Existing key threads: ${JSON.stringify((existingArticle.key_threads || []).slice(0, 4))}
+- Recent updates: ${previousEntries.map((e) => `[#${e.entry_number} ${e.batch_date}] ${e.headline}`).join("; ") || "None"}`
+          : `### 【既有活体综述（当前版本 v${existingArticle.version}）】
 - 当前标题：${existingArticle.title}
 - 当前全景导语：\n${String(existingArticle.executive_overview || "")}
 - 既有核心脉络：${JSON.stringify((existingArticle.key_threads || []).slice(0, 4))}
 - 历史最近更新：${previousEntries.map((e) => `[#${e.entry_number} ${e.batch_date}] ${e.headline}`).join("；") || "无"}`
-        : "### 【既有活体综述】\n当前为首次创刊（v1），请为读者搭好第一版通俗、有脉络、能一口气读懂的全景综述。";
+        : isEn
+          ? "### [Existing Living Review]\nThis is the inaugural issue (v1). Build the first clear, structured, engaging panoramic overview for readers."
+          : "### 【既有活体综述】\n当前为首次创刊（v1），请为读者搭好第一版通俗、有脉络、能一口气读懂的全景综述。";
 
       // 1M context window: pass FULL paper abstracts without truncation
       const papersSection = newPapers
@@ -1473,7 +1695,22 @@ ${candText}`;
         )
         .join("\n");
 
-      const systemPrompt = `你是 MobileSci 的金牌科技科普专栏主编，擅长把艰深的前沿 AI 论文写成像《晚点 / 极客公园 / 机器之心》那样**外行小白能一口气看懂、内行专家看了也点头认可**的深度连载文章。
+      const systemPrompt = isEn
+        ? `You are the lead science editor at MobileSci, turning frontier AI papers into lucid, deeply engaging serialized articles that both newcomers and domain experts love to read.
+
+### Writing Rules
+1. **Plain, vivid academic English**: Avoid dry abstract-paraphrasing. Whenever introducing a technical term or acronym, explain it clearly with an intuitive analogy on first mention.
+2. **Problem-driven narrative**: Start from the real-world bottleneck -> group the new works into key breakthroughs -> include one crisp **Markdown comparison table** (Approach | Plain-language idea | Problem solved | Code) -> close with honest limitations and open challenges.
+3. **Zero citation hallucinations**: Cite only real input IDs inline as \`[[paper_id]]\` (e.g., \`[[2612.40964]]\`). Never invent IDs.
+4. **Output strictly using these three markers (no JSON wrapper around prose):**
+
+===META_JSON===
+{"article_title":"Compelling 6–12 word title","article_subtitle":"One-sentence subtitle summarizing the core theme","chronicle_headline":"Concise update headline","chronicle_delta_summary":"40–80 word summary of what moved forward in this batch, citing [[paper_id]]","key_threads":[{"heading":"Short technical thread","summary":"40–70 word explanation citing [[paper_id]]","takeaways":["Takeaway 1","Takeaway 2"],"cited_ids":["id"]}],"open_questions":[{"question":"Open challenge question","context":"Brief context citing [[paper_id]]","cited_ids":["id"]}]}
+===OVERVIEW_MD===
+(180–300 words of accessible Markdown overview framing the field and how this batch fits together, using **bold**, a \`> blockquote\`, and [[paper_id]] citations.)
+===CHRONICLE_MD===
+(700–1200 words of structured Markdown analysis across 3–4 \`### headings\`, including one standard Markdown comparison table and [[paper_id]] citations.)`
+        : `你是 MobileSci 的金牌科技科普专栏主编，擅长把艰深的前沿 AI 论文写成像《晚点 / 极客公园 / 机器之心》那样**外行小白能一口气看懂、内行专家看了也点头认可**的深度连载文章。
 
 ### 写作铁律（最重要！）
 1. **绝对说人话，拒绝论文翻译腔与英文堆砌**：
@@ -1500,7 +1737,17 @@ ${candText}`;
 ### 冷静看边界：离真正好用还差哪几步？
 正文多段落、有节奏感、穿插生活比喻、**加粗关键结论**、列表要点和 \`[[paper_id]]\` 引用。）`;
 
-      const userPrompt = `### 【追踪主题边界】
+      const userPrompt = isEn
+        ? `### [Tracking Topic Boundaries]
+- Topic name: ${subscription.name}
+- Tracking description: ${subscription.intent_description}
+- Batch date: ${batchDate}
+
+${existingSection}
+
+### [Full Details of Newly Selected Papers This Issue (${newPapers.length} total; cite strictly by paper_id)]
+${papersSection}`
+        : `### 【追踪主题边界】
 - 主题名称：${subscription.name}
 - 追踪描述：${subscription.intent_description}
 - 本期批次日期：${batchDate}
@@ -1536,7 +1783,11 @@ ${papersSection}`;
           head: rawStr.slice(0, 500),
           tail: rawStr.slice(-400),
         });
-        throw new Error("大模型返回的文章格式解析失败，请点击重新撰写重试");
+        throw new Error(
+          isEn
+            ? "Failed to parse the generated article format. Click Rewrite to retry."
+            : "大模型返回的文章格式解析失败，请点击重新撰写重试",
+        );
       }
       return parsed;
     },

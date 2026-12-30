@@ -1,6 +1,7 @@
 import { BookOpen, Calendar, ExternalLink, Quote } from "lucide-react";
 import { useEffect, useState } from "react";
 import { fetchPaperSnowball, type LiteratureHit, type SnowballResponse } from "../api";
+import { m } from "../paraglide/messages.js";
 import { paperUrl } from "./LitSourceLogo";
 import { MathText } from "./MathText";
 
@@ -38,7 +39,7 @@ export function PaperSnowballPanel({ paper }: { paper: LiteratureHit }) {
       .catch((err: unknown) => {
         if (err instanceof DOMException && err.name === "AbortError") return;
         setLoading(false);
-        setError(err instanceof Error ? err.message : "引文脉络加载失败");
+        setError(err instanceof Error ? err.message : m.snowball_load_failed());
       });
     return () => controller.abort();
   }, [paper.id, paper.openalexId, paper.doi, paper.arxivId, paper.title]);
@@ -47,7 +48,7 @@ export function PaperSnowballPanel({ paper }: { paper: LiteratureHit }) {
     return (
       <div className="mt-3 rounded-lg border border-border-variant bg-surface px-3.5 py-3 text-xs text-subtext">
         <span className="mr-2 inline-block h-3 w-3 animate-spin rounded-full border-2 border-border border-t-primary align-middle" />
-        正在通过 OpenAlex 解析施引文献、参考文献与相似论文…
+        {m.snowball_loading()}
       </div>
     );
   }
@@ -63,9 +64,9 @@ export function PaperSnowballPanel({ paper }: { paper: LiteratureHit }) {
   if (!data) return null;
 
   const tabs: { id: SnowballTab; label: string; items: LiteratureHit[] }[] = [
-    { id: "citations", label: "施引文献（谁引用了它）", items: data.citations },
-    { id: "references", label: "参考文献（它基于谁）", items: data.references },
-    { id: "related", label: "相似论文", items: data.related },
+    { id: "citations", label: m.snowball_tab_citations(), items: data.citations },
+    { id: "references", label: m.snowball_tab_references(), items: data.references },
+    { id: "related", label: m.snowball_tab_related(), items: data.related },
   ];
   const activeItems = tabs.find((t) => t.id === tab)?.items ?? [];
 
@@ -103,7 +104,7 @@ export function PaperSnowballPanel({ paper }: { paper: LiteratureHit }) {
 
       {activeItems.length === 0 ? (
         <p className="m-0 py-3 text-center text-xs text-muted">
-          该维度暂无索引记录，可切换其他标签查看。
+          {m.snowball_empty()}
         </p>
       ) : (
         <div className="grid gap-2">
@@ -131,7 +132,7 @@ export function PaperSnowballPanel({ paper }: { paper: LiteratureHit }) {
                   {item.citations !== undefined && (
                     <span className="inline-flex items-center gap-1">
                       <Quote size={11} />
-                      {item.citations} 次引用
+                      {m.snowball_citations_count({ count: item.citations })}
                     </span>
                   )}
                   {item.venue && <span>{item.venue}</span>}
@@ -145,7 +146,7 @@ export function PaperSnowballPanel({ paper }: { paper: LiteratureHit }) {
                   className="inline-flex shrink-0 items-center gap-1 text-primary no-underline hover:underline"
                 >
                   <BookOpen size={11} />
-                  全文
+                  {m.snowball_full_text()}
                 </a>
               )}
             </div>

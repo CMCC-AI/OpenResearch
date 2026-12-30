@@ -5,6 +5,8 @@ import { createRequire } from "node:module";
 import React from "react";
 import ts from "typescript";
 import { renderToStaticMarkup } from "react-dom/server";
+import { overwriteGetLocale } from "../src/paraglide/runtime.js";
+overwriteGetLocale(() => "zh-CN");
 import { expertSessionContext, isSidebarSession, mainSessionId } from "../src/researchSessions.ts";
 import { readTranscriptScroll, rememberTranscriptScroll } from "../src/transcriptScrollMemory.ts";
 
@@ -44,7 +46,8 @@ test("transcript reading positions remain isolated by conversation and workspace
 const require = createRequire(import.meta.url);
 const source = readFileSync(new URL("../src/components/ExpertConversationHeader.tsx", import.meta.url), "utf8");
 const exported = {};
-new Function("require", "exports", ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText)(require, exported);
+import { zhMessages } from "./paraglideMock.mjs";
+new Function("require", "exports", ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText)(id => id === "../paraglide/messages.js" ? { m: zhMessages } : require(id), exported);
 
 test("expert header exposes a return action and the Chinese task identity", () => {
   let returned = false;

@@ -183,6 +183,19 @@ impl IntoResponse for ApiError {
     }
 }
 
+/// JSON error response carrying a stable machine-readable `code` alongside the message.
+pub(super) fn coded_error_response(
+    status: StatusCode,
+    code: &'static str,
+    message: impl Into<String>,
+) -> Response {
+    (
+        status,
+        Json(json!({ "error": message.into(), "code": code })),
+    )
+        .into_response()
+}
+
 impl From<crate::error::Error> for ApiError {
     fn from(err: crate::error::Error) -> Self {
         Self(StatusCode::INTERNAL_SERVER_ERROR, err.to_string())

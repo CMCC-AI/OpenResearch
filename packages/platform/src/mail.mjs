@@ -1,5 +1,6 @@
 import nodemailer from "nodemailer";
 import { check } from "./security.mjs";
+import { localize } from "./i18n.mjs";
 
 export function resetMailer(env = process.env) {
   if (!env.SMTP_HOST) return null;
@@ -29,11 +30,19 @@ export function resetMailer(env = process.env) {
     disableFileAccess: true,
     disableUrlAccess: true,
   });
-  return ({ to, url }) =>
+  return ({ to, url, locale = "en" }) =>
     transport.sendMail({
       from: env.SMTP_FROM,
       to,
-      subject: "MobileSci 密码重置",
-      text: `你申请了 MobileSci 密码重置。请在 20 分钟内打开以下链接：\n\n${url}\n\n链接仅可使用一次。如果不是你本人申请，请忽略此邮件。`,
+      subject: localize(
+        locale,
+        "MobileSci Password Reset",
+        "MobileSci 密码重置",
+      ),
+      text: localize(
+        locale,
+        `You requested a MobileSci password reset. Open the link below within 20 minutes:\n\n${url}\n\nThis link can only be used once. If you did not request this, you can safely ignore this email.`,
+        `你申请了 MobileSci 密码重置。请在 20 分钟内打开以下链接：\n\n${url}\n\n链接仅可使用一次。如果不是你本人申请，请忽略此邮件。`,
+      ),
     });
 }

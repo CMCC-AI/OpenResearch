@@ -48,6 +48,7 @@ import { Button, Spinner } from "../components/ui";
 import { PANEL_MIN_WIDTH, panelMaxWidth } from "../panelLayout";
 import { MetabolomicsReviewPanel } from "./MetabolomicsReviewPanel";
 import type { MetabolomicsDrawerTab } from "./metabolomicsCatalog";
+import { m } from "../paraglide/messages.js";
 
 const DRAWER_WIDTH_KEY = "metabolomics-drawer-width";
 const DRAWER_DEFAULT_WIDTH = 480;
@@ -83,31 +84,31 @@ function formatBytes(bytes: number): string {
 type ArtifactCategory = "all" | "report" | "figure" | "table" | "other";
 
 const ARTIFACT_CATEGORY_LABELS: { id: ArtifactCategory; label: string }[] = [
-  { id: "all", label: "全部" },
-  { id: "report", label: "报告" },
-  { id: "figure", label: "图表" },
-  { id: "table", label: "表格" },
-  { id: "other", label: "其他" },
+  { id: "all", get label() { return m.meta_drw_cat_all(); } },
+  { id: "report", get label() { return m.meta_drw_cat_report(); } },
+  { id: "figure", get label() { return m.meta_drw_cat_figure(); } },
+  { id: "table", get label() { return m.meta_drw_cat_table(); } },
+  { id: "other", get label() { return m.meta_drw_cat_other(); } },
 ];
 
 const ARTIFACT_GROUP_META: Record<string, { label: string; order: number; defaultOpen?: boolean }> = {
-  report: { label: "报告与总结", order: 1, defaultOpen: true },
-  supplemental: { label: "补充分析", order: 2, defaultOpen: true },
-  workspace: { label: "对话与工作区产物", order: 3, defaultOpen: true },
-  figures: { label: "发表级科研图表", order: 4, defaultOpen: true },
-  delivery: { label: "科研交付打包", order: 5, defaultOpen: true },
-  pathway: { label: "通路富集", order: 6 },
-  pathway_mapping: { label: "KEGG 通路映射", order: 7 },
-  differential: { label: "差异分析", order: 8 },
-  qc: { label: "质控 QC", order: 9 },
-  metabolite_summary: { label: "代谢物汇总", order: 10 },
-  environmental_screening: { label: "环境筛查", order: 11 },
-  exposome_integration: { label: "暴露-代谢关联与 AOP", order: 12 },
-  mechanism_review: { label: "机制知识审核", order: 13 },
-  mechanism: { label: "机制分析", order: 14 },
-  metadata: { label: "样本分组", order: 15 },
-  msdial: { label: "MS-DIAL 注释", order: 16 },
-  msconvert: { label: "格式转码", order: 17 },
+  report: { get label() { return m.meta_drw_grp_report(); }, order: 1, defaultOpen: true },
+  supplemental: { get label() { return m.meta_drw_grp_supplemental(); }, order: 2, defaultOpen: true },
+  workspace: { get label() { return m.meta_drw_grp_workspace(); }, order: 3, defaultOpen: true },
+  figures: { get label() { return m.meta_drw_grp_figures(); }, order: 4, defaultOpen: true },
+  delivery: { get label() { return m.meta_drw_grp_delivery(); }, order: 5, defaultOpen: true },
+  pathway: { get label() { return m.meta_drw_grp_pathway(); }, order: 6 },
+  pathway_mapping: { get label() { return m.meta_drw_grp_pathway_mapping(); }, order: 7 },
+  differential: { get label() { return m.meta_drw_grp_differential(); }, order: 8 },
+  qc: { get label() { return m.meta_drw_grp_qc(); }, order: 9 },
+  metabolite_summary: { get label() { return m.meta_drw_grp_metabolite_summary(); }, order: 10 },
+  environmental_screening: { get label() { return m.meta_drw_grp_environmental_screening(); }, order: 11 },
+  exposome_integration: { get label() { return m.meta_drw_grp_exposome_integration(); }, order: 12 },
+  mechanism_review: { get label() { return m.meta_drw_grp_mechanism_review(); }, order: 13 },
+  mechanism: { get label() { return m.meta_drw_grp_mechanism(); }, order: 14 },
+  metadata: { get label() { return m.meta_drw_grp_metadata(); }, order: 15 },
+  msdial: { get label() { return m.meta_drw_grp_msdial(); }, order: 16 },
+  msconvert: { get label() { return m.meta_drw_grp_msconvert(); }, order: 17 },
 };
 
 function isWorkspaceArtifactItem(item: Pick<MetabolomicsArtifactItem, "path" | "source">): boolean {
@@ -149,7 +150,7 @@ function artifactGroupInfo(item: MetabolomicsArtifactItem): { key: string; label
   const subParts = parts.slice(start + (key === "_root" ? 0 : 1), -1);
   return {
     key,
-    label: meta?.label ?? (key === "_root" ? "其他产物" : key),
+    label: meta?.label ?? (key === "_root" ? m.meta_drw_grp_other() : key),
     order: meta?.order ?? 99,
     subPath: subParts.join("/"),
   };
@@ -244,7 +245,7 @@ function MetabolomicsArtifactMarkdown({
       />
       {truncated && (
         <p className="m-0 mt-3 border-t border-divider-faint pt-2 text-xs text-muted">
-          当前文档超过在线预览上限（60,000 字符），完整内容请点击右上角下载后查看。
+          {m.meta_drw_md_truncated()}
         </p>
       )}
     </div>
@@ -256,7 +257,7 @@ function StageBadge({ status }: { status: "completed" | "running" | "failed" | "
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-accent-green-subtle px-2 py-0.5 text-xs font-medium text-accent-green">
         <CheckCircle2 size={11} aria-hidden="true" />
-        完成
+        {m.meta_drw_stage_completed()}
       </span>
     );
   }
@@ -264,7 +265,7 @@ function StageBadge({ status }: { status: "completed" | "running" | "failed" | "
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-accent-blue-subtle px-2 py-0.5 text-xs font-medium text-primary">
         <Spinner />
-        运行中
+        {m.meta_drw_stage_running()}
       </span>
     );
   }
@@ -272,7 +273,7 @@ function StageBadge({ status }: { status: "completed" | "running" | "failed" | "
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-accent-red-subtle px-2 py-0.5 text-xs font-medium text-accent-red">
         <ShieldAlert size={11} aria-hidden="true" />
-        失败/中断
+        {m.meta_drw_stage_failed()}
       </span>
     );
   }
@@ -280,11 +281,11 @@ function StageBadge({ status }: { status: "completed" | "running" | "failed" | "
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-accent-amber-subtle px-2 py-0.5 text-xs font-medium text-accent-amber">
         <ShieldAlert size={11} aria-hidden="true" />
-        待审
+        {m.meta_drw_stage_needs_review()}
       </span>
     );
   }
-  return <span className="inline-flex items-center rounded-full bg-surface px-2 py-0.5 text-xs text-muted">待运行</span>;
+  return <span className="inline-flex items-center rounded-full bg-surface px-2 py-0.5 text-xs text-muted">{m.meta_drw_stage_pending()}</span>;
 }
 
 export function MetabolomicsDrawer({
@@ -429,10 +430,10 @@ export function MetabolomicsDrawer({
   const combinedArtifacts = [...(workspace?.artifacts ?? []), ...workspaceArtifacts];
   const runningJobsCount = jobs.filter((j) => j.status === "running" || j.status === "queued").length;
   const drawerTabs: { id: MetabolomicsDrawerTab; label: string; count?: number; warn?: boolean }[] = [
-    { id: "data", label: "数据与工具", count: runningJobsCount || workspace?.mounts.length || undefined },
-    { id: "reviews", label: "科研审核", count: pendingReviewsCount || undefined, warn: pendingReviewsCount > 0 },
-    { id: "artifacts", label: "产物", count: combinedArtifacts.length || undefined },
-    { id: "env", label: "环境" },
+    { id: "data", label: m.meta_drw_tab_data(), count: runningJobsCount || workspace?.mounts.length || undefined },
+    { id: "reviews", label: m.meta_drw_tab_reviews(), count: pendingReviewsCount || undefined, warn: pendingReviewsCount > 0 },
+    { id: "artifacts", label: m.meta_drw_tab_artifacts(), count: combinedArtifacts.length || undefined },
+    { id: "env", label: m.meta_drw_tab_env() },
   ];
 
   const mspMissing = Boolean(isDesktopLocal && localManifest?.database && !localManifest.database.mspReady);
@@ -486,10 +487,10 @@ export function MetabolomicsDrawer({
     return (
       <section className="flex shrink-0 flex-col gap-2 rounded-xl border border-border-variant bg-surface/50 p-3 text-xs">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-subtext">不上传原始数据，仅将轻量摘要与报告归档到云端历史：</span>
+          <span className="text-subtext">{m.meta_drw_archive_hint()}</span>
           <Button size="small" disabled={archivingSummary || !selectedProjectId} onClick={() => void onArchiveSummary()}>
             <CloudUpload size={12} />
-            {archivingSummary ? "归档中…" : "归档到云端"}
+            {archivingSummary ? m.meta_drw_archiving() : m.meta_drw_archive_btn()}
           </Button>
         </div>
         {archiveFeedback && (
@@ -503,14 +504,14 @@ export function MetabolomicsDrawer({
           >
             <span>
               {archiveFeedback.message}
-              {archiveFeedback.archivedAt ? `（${archiveFeedback.archivedAt}）` : ""}
+              {archiveFeedback.archivedAt ? ` (${archiveFeedback.archivedAt})` : ""}
             </span>
             {archiveFeedback.ok && historyHref && (
               <a
                 href={historyHref}
                 className="font-medium text-primary underline hover:opacity-80"
               >
-                查看云端历史
+                {m.meta_drw_archive_view()}
               </a>
             )}
           </div>
@@ -522,62 +523,65 @@ export function MetabolomicsDrawer({
   const renderMountSection = () => (
     <section className="flex flex-col gap-3 border-t border-divider-faint pt-4">
       <div>
-        <h3 className="m-0 text-xs font-semibold text-text">挂载质谱数据目录（不经 HTTP 拷贝大文件）</h3>
+        <h3 className="m-0 text-xs font-semibold text-text">{m.meta_drw_mount_title()}</h3>
         <p className="m-0 mt-1 text-xs leading-relaxed text-subtext">
-          优先挂载 <code>.mzML</code> 或 <code>MS-DIAL</code> 导出表；支持 Thermo <code>.raw</code>（Linux 快路径）、
-          Agilent <code>.d</code>、SCIEX <code>.wiff</code>、Shimadzu <code>.lcd</code>（按批次 Wine 转码）。
+          {m.meta_drw_mount_desc_pre()}<code>.mzML</code>{m.meta_drw_mount_desc_or()}<code>MS-DIAL</code>{m.meta_drw_mount_desc_mid()}<code>.raw</code>{m.meta_drw_mount_desc_fast()}<code>.d</code>, SCIEX <code>.wiff</code>, Shimadzu <code>.lcd</code>{m.meta_drw_mount_desc_tail()}
         </p>
       </div>
       <form onSubmit={onMount} className="flex flex-col gap-2">
-        <label htmlFor="metabolomics-mount-path" className="sr-only">质谱数据目录路径</label>
+        <label htmlFor="metabolomics-mount-path" className="sr-only">{m.meta_drw_mount_path_aria()}</label>
         <div className="flex items-center gap-1.5">
           <input
             id="metabolomics-mount-path"
             value={mountPath}
             onChange={(e) => onMountPathChange(e.target.value)}
-            placeholder="/data/cohort_mzml 或 D:\\Data\\mzML"
+            placeholder={m.meta_drw_mount_path_ph()}
             className="min-w-0 flex-1 rounded-xl border border-border-variant bg-surface px-3 py-2 text-xs text-text focus:border-primary focus:outline-none"
           />
           {onPickMountFolder && (
             <Button type="button" size="small" disabled={scanning} onClick={() => void onPickMountFolder()}>
-              选目录
+              {m.meta_drw_pick_folder()}
             </Button>
           )}
         </div>
-        <label htmlFor="metabolomics-mount-label" className="sr-only">显示别名</label>
+        <label htmlFor="metabolomics-mount-label" className="sr-only">{m.meta_drw_mount_label_aria()}</label>
         <input
           id="metabolomics-mount-label"
           value={mountLabel}
           onChange={(e) => onMountLabelChange(e.target.value)}
-          placeholder="显示别名（可选，例如：暴露队列正离子）"
+          placeholder={m.meta_drw_mount_label_ph()}
           className="rounded-xl border border-border-variant bg-surface px-3 py-2 text-xs text-text focus:border-primary focus:outline-none"
         />
         <div className="flex flex-wrap gap-2">
           <Button type="button" size="small" variant="default" disabled={scanning || !mountPath.trim()} onClick={onScan}>
-            扫描预览
+            {m.meta_drw_scan_preview()}
           </Button>
           <Button type="submit" size="small" variant="primary" disabled={scanning || creatingProject || !mountPath.trim()}>
             <FolderPlus size={13} />
-            {selectedProjectId ? "扫描并挂载" : "新建项目并挂载"}
+            {selectedProjectId ? m.meta_drw_scan_and_mount() : m.meta_drw_create_and_mount()}
           </Button>
         </div>
       </form>
 
       {scanPreview && (
         <div className="rounded-xl border border-accent-blue-border bg-accent-blue-subtle p-3 text-xs">
-          <div className="font-semibold text-text">预扫描：{scanPreview.recommendedLabel}</div>
+          <div className="font-semibold text-text">{m.meta_drw_prescan_label({ label: scanPreview.recommendedLabel })}</div>
           <p className="m-0 mt-1 text-subtext">
-            原始：{scanPreview.counts.raw} · mzML：{scanPreview.counts.mzml} · MS-DIAL：{scanPreview.counts.msdialArtifacts} ·
-            不支持：{scanPreview.counts.unsupported}
+            {m.meta_drw_prescan_counts({
+              raw: scanPreview.counts.raw,
+              mzml: scanPreview.counts.mzml,
+              msdial: scanPreview.counts.msdialArtifacts,
+              unsupported: scanPreview.counts.unsupported,
+            })}
           </p>
         </div>
       )}
 
       {selectedProjectId && (
         <div className="space-y-1.5">
-          <div className="text-xs font-medium text-subtext">已挂载目录（{workspace?.mounts.length ?? 0}）</div>
+          <div className="text-xs font-medium text-subtext">{m.meta_drw_mounted_count({ count: workspace?.mounts.length ?? 0 })}</div>
           {(!workspace || workspace.mounts.length === 0) ? (
-            <p className="m-0 text-xs text-muted">暂无挂载目录。</p>
+            <p className="m-0 text-xs text-muted">{m.meta_drw_mounted_empty()}</p>
           ) : (
             workspace.mounts.map((mount) => (
               <div
@@ -594,7 +598,7 @@ export function MetabolomicsDrawer({
                 <button
                   type="button"
                   onClick={() => onUnmount(mount.path)}
-                  title="卸载目录"
+                  title={m.meta_drw_unmount_title()}
                   className="cursor-pointer rounded-lg p-1 text-muted hover:bg-background hover:text-accent-red"
                 >
                   <Trash2 size={13} aria-hidden="true" />
@@ -610,7 +614,7 @@ export function MetabolomicsDrawer({
   return (
     <aside
       ref={asideRef}
-      aria-label="代谢组学侧边面板"
+      aria-label={m.meta_drw_aside_aria()}
       style={expanded ? undefined : ({ "--drawer-width": `${drawerWidth}px` } as CSSProperties)}
       className={`relative flex min-h-0 w-full shrink-0 flex-col border-s border-border-variant bg-background ${
         resizing ? "" : "transition-[width] duration-150"
@@ -619,13 +623,13 @@ export function MetabolomicsDrawer({
       <div
         role="separator"
         aria-orientation="vertical"
-        aria-label="拖拽调整侧栏宽度"
-        title="拖拽调整侧栏宽度"
+        aria-label={m.meta_drw_resize_aria()}
+        title={m.meta_drw_resize_aria()}
         onPointerDown={startDrawerResize}
         className="panel-resizer absolute start-0 top-0 bottom-0 z-30 hidden w-1.5 cursor-col-resize [&:hover]:bg-resizer-hover [&:active]:bg-resizer-hover md:block"
       />
       <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border-variant px-4">
-        <div className="flex items-center gap-1" role="tablist" aria-label="侧栏切换">
+        <div className="flex items-center gap-1" role="tablist" aria-label={m.meta_drw_tabs_aria()}>
           {drawerTabs.map((tab) => {
             const active = activeTab === tab.id;
             return (
@@ -657,8 +661,8 @@ export function MetabolomicsDrawer({
           <button
             type="button"
             onClick={() => setExpanded((prev) => !prev)}
-            title={expanded ? "还原标准侧栏宽度" : "加宽侧栏以便审核或预览"}
-            aria-label={expanded ? "还原侧栏宽度" : "切换宽屏侧栏"}
+            title={expanded ? m.meta_drw_expand_restore() : m.meta_drw_expand_wide()}
+            aria-label={expanded ? m.meta_drw_expand_restore_aria() : m.meta_drw_expand_wide_aria()}
             className="hidden h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-subtext hover:bg-surface hover:text-text md:inline-flex"
           >
             {expanded ? <Minimize2 size={13} aria-hidden="true" /> : <Maximize2 size={13} aria-hidden="true" />}
@@ -666,8 +670,8 @@ export function MetabolomicsDrawer({
           <button
             type="button"
             onClick={onRefresh}
-            title="刷新工作区状态"
-            aria-label="刷新工作区状态"
+            title={m.meta_drw_refresh_aria()}
+            aria-label={m.meta_drw_refresh_aria()}
             className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-subtext hover:bg-surface hover:text-text"
           >
             <RefreshCw size={13} aria-hidden="true" />
@@ -675,8 +679,8 @@ export function MetabolomicsDrawer({
           <button
             type="button"
             onClick={onClose}
-            title="收起侧栏"
-            aria-label="收起侧栏"
+            title={m.meta_drw_close_aria()}
+            aria-label={m.meta_drw_close_aria()}
             className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-subtext hover:bg-surface hover:text-text"
           >
             <X size={14} aria-hidden="true" />
@@ -694,20 +698,20 @@ export function MetabolomicsDrawer({
         {!selectedProjectId && activeTab === "data" ? (
           <div className="flex flex-col gap-5">
             <div className="rounded-xl border border-border-variant bg-surface/60 p-3.5 text-xs">
-              <div className="font-semibold text-text">尚未选择或新建代谢组学研究项目</div>
+              <div className="font-semibold text-text">{m.meta_drw_no_proj_title()}</div>
               <p className="m-0 mt-1 leading-relaxed text-subtext">
-                可直接选择本地质谱数据目录并自动创建轻量分析工作区（只读挂载，不拷贝大文件），或先新建空白项目。
+                {m.meta_drw_no_proj_desc()}
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
                 {isDesktopLocal && onOpenLocalFolder && (
                   <Button size="small" variant="primary" disabled={creatingProject} onClick={onOpenLocalFolder}>
                     <FolderPlus size={13} />
-                    新建工作区并选择目录挂载
+                    {m.meta_drw_create_mount_local()}
                   </Button>
                 )}
                 {onCreateProject && (
                   <Button size="small" disabled={creatingProject} onClick={onCreateProject}>
-                    新建空白分析项目
+                    {m.meta_drw_create_blank()}
                   </Button>
                 )}
               </div>
@@ -716,16 +720,19 @@ export function MetabolomicsDrawer({
             {mspMissing && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-accent-amber-border bg-accent-amber-subtle p-3 text-xs">
                 <span className="text-text">
-                  MSP 谱库未就绪（{localManifest!.database!.presentMspCount}/{localManifest!.database!.requiredMspCount}），请绑定含 4 个官方 .msp 文件的目录。
+                  {m.meta_drw_msp_missing({
+                    present: localManifest!.database!.presentMspCount,
+                    required: localManifest!.database!.requiredMspCount,
+                  })}
                 </span>
                 <div className="flex gap-1.5">
                   {onPickDatabaseDir && (
                     <Button size="small" variant="primary" onClick={() => void onPickDatabaseDir()}>
-                      选择 MSP 谱库目录
+                      {m.meta_drw_pick_msp()}
                     </Button>
                   )}
                   <Button size="small" onClick={() => onSelectTab("env")}>
-                    前往环境配置
+                    {m.meta_drw_goto_env()}
                   </Button>
                 </div>
               </div>
@@ -736,7 +743,7 @@ export function MetabolomicsDrawer({
             {isDesktopLocal && localManifest && localManifest.discoveredDatasets.length > 0 && onMountDiscoveredDataset && (
               <section className="flex flex-col gap-2 border-t border-divider-faint pt-4 text-xs">
                 <div className="font-semibold text-text">
-                  自动识别样本批次（{localManifest.discoveredDatasets.length}）
+                  {m.meta_drw_discovered_title({ count: localManifest.discoveredDatasets.length })}
                 </div>
                 {localManifest.discoveredDatasets.map((ds) => (
                   <div
@@ -750,7 +757,7 @@ export function MetabolomicsDrawer({
                       </div>
                     </div>
                     <Button size="small" disabled={creatingProject} onClick={() => void onMountDiscoveredDataset(ds.path, ds.name)}>
-                      新建并挂载
+                      {m.meta_drw_new_and_mount()}
                     </Button>
                   </div>
                 ))}
@@ -759,17 +766,17 @@ export function MetabolomicsDrawer({
           </div>
         ) : !selectedProjectId && activeTab !== "env" ? (
           <div className="flex flex-col items-center gap-3 py-8 text-center text-xs text-subtext">
-            <p className="m-0">请先选择或新建一个代谢组学研究项目。</p>
+            <p className="m-0">{m.meta_drw_select_proj_hint()}</p>
             <div className="flex flex-wrap justify-center gap-2">
               {isDesktopLocal && onOpenLocalFolder && (
                 <Button size="small" variant="primary" disabled={creatingProject} onClick={onOpenLocalFolder}>
                   <FolderPlus size={13} />
-                  新建工作区并选择目录挂载
+                  {m.meta_drw_create_mount_local()}
                 </Button>
               )}
               {onCreateProject && (
                 <Button size="small" disabled={creatingProject} onClick={onCreateProject}>
-                  新建空白分析项目
+                  {m.meta_drw_create_blank()}
                 </Button>
               )}
             </div>
@@ -779,23 +786,26 @@ export function MetabolomicsDrawer({
             {mspMissing && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-accent-amber-border bg-accent-amber-subtle p-3 text-xs">
                 <span className="text-text">
-                  MSP 谱库未就绪（{localManifest!.database!.presentMspCount}/{localManifest!.database!.requiredMspCount}），请绑定含 4 个官方 .msp 文件的目录。
+                  {m.meta_drw_msp_missing({
+                    present: localManifest!.database!.presentMspCount,
+                    required: localManifest!.database!.requiredMspCount,
+                  })}
                 </span>
                 <div className="flex gap-1.5">
                   {onPickDatabaseDir && (
                     <Button size="small" variant="primary" onClick={() => void onPickDatabaseDir()}>
-                      选择 MSP 谱库目录
+                      {m.meta_drw_pick_msp()}
                     </Button>
                   )}
                   <Button size="small" onClick={() => onSelectTab("env")}>
-                    前往环境配置
+                    {m.meta_drw_goto_env()}
                   </Button>
                 </div>
               </div>
             )}
 
             <section className="flex flex-col gap-2">
-              <div className="text-xs font-semibold text-text">分析管线进度</div>
+              <div className="text-xs font-semibold text-text">{m.meta_drw_pipeline_title()}</div>
               <div className="grid grid-cols-1 gap-1.5">
                 {(workspace?.stages ?? []).map((stage) => (
                   <div
@@ -819,7 +829,7 @@ export function MetabolomicsDrawer({
 
             <details className="rounded-xl border border-border-variant bg-surface/40 p-3 text-xs">
               <summary className="cursor-pointer font-semibold text-text">
-                确定性生信工具直跑控制台（{tools.length || 17} 工具）
+                {m.meta_drw_tool_console_title({ count: tools.length || 17 })}
               </summary>
               <div className="mt-3 flex flex-col gap-2.5">
                 <select
@@ -843,8 +853,8 @@ export function MetabolomicsDrawer({
                   <Button size="small" variant="primary" disabled={toolBusy} onClick={onRunTool}>
                     {toolBusy ? <Spinner /> : <Play size={12} />}
                     {selectedTool === "convert_raw_data" || selectedTool === "run_msdial_annotation"
-                      ? "后台异步执行"
-                      : "执行工具"}
+                      ? m.meta_drw_run_async()
+                      : m.meta_drw_run_tool()}
                   </Button>
                 </div>
                 {toolOutput && (
@@ -864,18 +874,18 @@ export function MetabolomicsDrawer({
               const statusLabel = (job: MetabolomicsJobRecord): string => {
                 if (job.status === "queued") {
                   const pos = queuedOrder.get(job.id);
-                  return pos ? `排队第 ${pos} 位` : "排队中";
+                  return pos ? m.meta_drw_job_queued_pos({ pos }) : m.meta_drw_job_queued();
                 }
-                if (job.status === "running") return "运行中";
-                if (job.status === "completed") return "已完成";
-                if (job.status === "failed") return "失败";
-                if (job.status === "cancelled") return "已取消";
-                if (job.status === "interrupted") return "已中断";
+                if (job.status === "running") return m.meta_drw_job_running();
+                if (job.status === "completed") return m.meta_drw_job_completed();
+                if (job.status === "failed") return m.meta_drw_job_failed();
+                if (job.status === "cancelled") return m.meta_drw_job_cancelled();
+                if (job.status === "interrupted") return m.meta_drw_job_interrupted();
                 return job.status;
               };
               return (
               <section className="flex flex-col gap-2 border-t border-divider-faint pt-4">
-                <div className="text-xs font-semibold text-text">后台异步任务（{jobs.length}）</div>
+                <div className="text-xs font-semibold text-text">{m.meta_drw_jobs_title({ count: jobs.length })}</div>
                 <div className="space-y-2">
                   {jobs.slice(0, 8).map((job) => {
                     const active = job.status === "running" || job.status === "queued";
@@ -904,8 +914,8 @@ export function MetabolomicsDrawer({
                         </div>
                         {job.phase && (
                           <div className="mt-1 text-subtext">
-                            阶段：{job.phase}
-                            {job.currentItem ? ` · 当前样本：${job.currentItem}` : ""}
+                            {m.meta_drw_job_phase({ phase: job.phase })}
+                            {job.currentItem ? m.meta_drw_job_current({ item: job.currentItem }) : ""}
                           </div>
                         )}
                         {job.message && <div className="mt-0.5 text-muted">{job.message}</div>}
@@ -913,7 +923,7 @@ export function MetabolomicsDrawer({
                           <div className="mt-2 flex justify-end">
                             <Button size="small" onClick={() => void onCancelJob(job.id)}>
                               <Square size={11} />
-                              {job.status === "queued" ? "取消排队" : "停止任务树"}
+                              {job.status === "queued" ? m.meta_drw_job_cancel_queued() : m.meta_drw_job_stop_tree()}
                             </Button>
                           </div>
                         )}
@@ -952,14 +962,14 @@ export function MetabolomicsDrawer({
                       className="inline-flex items-center gap-1 rounded-lg border border-border-variant bg-background px-2 py-1 text-xs font-medium text-text no-underline hover:border-primary"
                     >
                       <Download size={12} aria-hidden="true" />
-                      下载
+                      {m.meta_drw_download()}
                     </a>
                     {onClearExternalArtifact && (
                       <button
                         type="button"
                         onClick={onClearExternalArtifact}
-                        title="关闭外部文件预览"
-                        aria-label="关闭外部文件预览"
+                        title={m.meta_drw_close_ext_aria()}
+                        aria-label={m.meta_drw_close_ext_aria()}
                         className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-subtext hover:bg-background hover:text-text"
                       >
                         <X size={13} aria-hidden="true" />
@@ -970,7 +980,7 @@ export function MetabolomicsDrawer({
                 {externalArtifact.loading && (
                   <div className="flex items-center gap-2 py-3 text-xs text-subtext">
                     <Spinner />
-                    <span>正在读取文件内容…</span>
+                    <span>{m.meta_drw_reading_file()}</span>
                   </div>
                 )}
                 {externalArtifact.error && (
@@ -1015,7 +1025,7 @@ export function MetabolomicsDrawer({
             {combinedArtifacts.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-14 text-center text-xs text-subtext">
                 <Database size={28} className="text-muted" aria-hidden="true" />
-                <p className="m-0 mt-2">尚未生成分析产物或报告。</p>
+                <p className="m-0 mt-2">{m.meta_drw_artifacts_empty()}</p>
               </div>
             ) : (() => {
               const allArtifacts = combinedArtifacts;
@@ -1061,15 +1071,15 @@ export function MetabolomicsDrawer({
                         type="search"
                         value={artifactQuery}
                         onChange={(e) => setArtifactQuery(e.target.value)}
-                        placeholder="搜索文件名或目录…"
-                        aria-label="搜索分析产物"
+                        placeholder={m.meta_drw_search_ph()}
+                        aria-label={m.meta_drw_search_aria()}
                         className="w-full rounded-xl border border-border-variant bg-surface py-1.5 pl-8 pr-7 text-xs text-text placeholder:text-muted focus:border-primary focus:outline-none"
                       />
                       {artifactQuery && (
                         <button
                           type="button"
                           onClick={() => setArtifactQuery("")}
-                          aria-label="清空搜索"
+                          aria-label={m.meta_drw_clear_search_aria()}
                           className="absolute right-2 cursor-pointer rounded p-0.5 text-muted hover:text-text"
                         >
                           <X size={12} aria-hidden="true" />
@@ -1077,7 +1087,7 @@ export function MetabolomicsDrawer({
                       )}
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-1.5">
-                      <div className="flex flex-wrap gap-1.5" role="group" aria-label="产物类型筛选">
+                      <div className="flex flex-wrap gap-1.5" role="group" aria-label={m.meta_drw_cat_filter_aria()}>
                         {ARTIFACT_CATEGORY_LABELS.map((cat) => {
                           const active = artifactCategory === cat.id;
                           const count = categoryCounts[cat.id];
@@ -1115,21 +1125,21 @@ export function MetabolomicsDrawer({
                               const zipPath = typeof artifacts?.delivery_zip === "string" ? artifacts.delivery_zip : undefined;
                               setBundleNotice({
                                 kind: "ok",
-                                text: typeof res.message === "string" ? res.message : "科研交付包已生成。",
+                                text: typeof res.message === "string" ? res.message : m.meta_drw_bundle_ok(),
                                 path: zipPath,
                               });
                               onRefresh();
                             } catch (cause) {
                               setBundleNotice({
                                 kind: "err",
-                                text: cause instanceof Error ? cause.message : "生成交付包失败",
+                                text: cause instanceof Error ? cause.message : m.meta_drw_bundle_err(),
                               });
                             } finally {
                               setBundleBusy(false);
                             }
                           }}
                         >
-                          {bundleBusy ? "打包中…" : "生成交付包 (ZIP)"}
+                          {bundleBusy ? m.meta_drw_bundle_busy() : m.meta_drw_bundle_btn()}
                         </Button>
                       )}
                     </div>
@@ -1148,7 +1158,7 @@ export function MetabolomicsDrawer({
                             download
                             className="font-medium underline"
                           >
-                            下载 ZIP
+                            {m.meta_drw_download_zip()}
                           </a>
                         )}
                       </div>
@@ -1156,7 +1166,7 @@ export function MetabolomicsDrawer({
                   </div>
 
                   {groups.length === 0 ? (
-                    <p className="m-0 py-6 text-center text-xs text-muted">未找到匹配的产物文件。</p>
+                    <p className="m-0 py-6 text-center text-xs text-muted">{m.meta_drw_artifacts_nomatch()}</p>
                   ) : (
                     <div
                       className={
@@ -1266,14 +1276,14 @@ export function MetabolomicsDrawer({
                             className="inline-flex items-center gap-1 rounded-lg border border-border-variant bg-surface px-2.5 py-1 text-xs font-medium text-text no-underline hover:border-primary"
                           >
                             <Download size={12} aria-hidden="true" />
-                            下载
+                            {m.meta_drw_download()}
                           </a>
                           {onClearArtifact && (
                             <button
                               type="button"
                               onClick={onClearArtifact}
-                              title="收起预览"
-                              aria-label="收起预览"
+                              title={m.meta_drw_collapse_preview_aria()}
+                              aria-label={m.meta_drw_collapse_preview_aria()}
                               className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-subtext hover:bg-surface hover:text-text"
                             >
                               <X size={13} aria-hidden="true" />
@@ -1284,12 +1294,12 @@ export function MetabolomicsDrawer({
                       {artifactPreviewLoading && (
                         <div className="flex items-center gap-2 py-4 text-xs text-subtext">
                           <Spinner />
-                          <span>正在加载预览…</span>
+                          <span>{m.meta_drw_loading_preview()}</span>
                         </div>
                       )}
                       {Boolean(artifactPreviewError) && (
                         <p className="m-0 text-xs text-accent-red">
-                          {artifactPreviewError instanceof Error ? artifactPreviewError.message : "无法预览该文件"}
+                          {artifactPreviewError instanceof Error ? artifactPreviewError.message : m.meta_drw_preview_err()}
                         </p>
                       )}
                       {artifactPreview && (
@@ -1321,18 +1331,25 @@ export function MetabolomicsDrawer({
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 font-semibold text-text">
                       <Cpu size={13} className="text-primary" aria-hidden="true" />
-                      本机算力与磁盘资源（{localManifest.hostname}）
+                      {m.meta_drw_env_host_title({ host: localManifest.hostname })}
                     </div>
                     {onRescanLocal && (
                       <Button size="small" onClick={onRescanLocal}>
-                        重新扫描
+                        {m.meta_drw_rescan()}
                       </Button>
                     )}
                   </div>
                   <p className="m-0 mt-1 text-subtext">
-                    {localManifest.hardware.os}/{localManifest.hardware.arch} · {localManifest.hardware.cpuCores} 核 CPU
+                    {m.meta_drw_env_hw_summary({
+                      os: localManifest.hardware.os,
+                      arch: localManifest.hardware.arch,
+                      cores: localManifest.hardware.cpuCores,
+                    })}
                     {localManifest.hardware.totalMemoryBytes
-                      ? ` · 内存 ${formatBytes(localManifest.hardware.totalMemoryBytes)}（可用 ${formatBytes(localManifest.hardware.availableMemoryBytes ?? 0)}）`
+                      ? m.meta_drw_env_mem({
+                          total: formatBytes(localManifest.hardware.totalMemoryBytes),
+                          avail: formatBytes(localManifest.hardware.availableMemoryBytes ?? 0),
+                        })
                       : ""}
                   </p>
                   <div className="mt-2 space-y-1">
@@ -1342,7 +1359,10 @@ export function MetabolomicsDrawer({
                         <div key={v.mountPoint} className="flex items-center justify-between text-xs">
                           <span className="truncate font-mono text-subtext">{v.mountPoint}</span>
                           <span className={low ? "font-medium text-accent-amber" : "text-text"}>
-                            可用 {formatBytes(v.availableBytes)} / {formatBytes(v.totalBytes)}
+                            {m.meta_drw_env_disk_free({
+                              avail: formatBytes(v.availableBytes),
+                              total: formatBytes(v.totalBytes),
+                            })}
                           </span>
                         </div>
                       );
@@ -1351,7 +1371,7 @@ export function MetabolomicsDrawer({
                 </div>
 
                 <div className="rounded-xl border border-border-variant bg-surface/50 p-3">
-                  <div className="font-semibold text-text">Windows / 本机专业软件与运行时发现</div>
+                  <div className="font-semibold text-text">{m.meta_drw_env_sw_title()}</div>
                   <div className="mt-2 space-y-2.5">
                     {localManifest.software
                       .filter((sw) =>
@@ -1377,7 +1397,7 @@ export function MetabolomicsDrawer({
                                     : "bg-accent-amber-subtle text-accent-amber"
                                 }`}
                               >
-                                {sw.ready ? `已就绪 (${sw.source})` : sw.id === "dotnet" || sw.id === "rscript" ? "待配置/可选" : "未就绪"}
+                                {sw.ready ? m.meta_drw_env_sw_ready({ source: sw.source }) : sw.id === "dotnet" || sw.id === "rscript" ? m.meta_drw_env_sw_opt() : m.meta_drw_env_sw_missing()}
                               </span>
                             </div>
                             <p className="m-0 mt-1 text-muted">{sw.hint}</p>
@@ -1395,16 +1415,16 @@ export function MetabolomicsDrawer({
                                   }
                                   placeholder={
                                     sw.id === "python"
-                                      ? "指定独立 venv 目录或 python.exe"
+                                      ? m.meta_drw_env_sw_ph_py()
                                       : sw.id === "msdial"
-                                        ? "指定 MSDIALCUI.exe 或解压目录"
-                                        : `指定 ${sw.id} 安装目录或可执行文件`
+                                        ? m.meta_drw_env_sw_ph_msdial()
+                                        : m.meta_drw_env_sw_ph_other({ id: sw.id })
                                   }
                                   className="min-w-0 flex-1 rounded-lg border border-border-variant bg-surface px-2 py-1 font-mono text-xs text-text focus:border-primary focus:outline-none"
                                 />
                                 {onPickSoftwareFolder && (
                                   <Button size="small" onClick={() => void onPickSoftwareFolder(sw.id)}>
-                                    选目录
+                                    {m.meta_drw_pick_folder()}
                                   </Button>
                                 )}
                                 <Button
@@ -1413,7 +1433,7 @@ export function MetabolomicsDrawer({
                                     void onSaveSoftwarePath(sw.id, (swEdits[sw.id] ?? "").trim() || null)
                                   }
                                 >
-                                  保存
+                                  {m.meta_drw_save()}
                                 </Button>
                               </div>
                             )}
@@ -1432,7 +1452,7 @@ export function MetabolomicsDrawer({
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-text">MSP 谱库与参考库目录</span>
+                      <span className="font-semibold text-text">{m.meta_drw_env_msp_title()}</span>
                       <span
                         className={`rounded-full px-1.5 py-0.5 text-xs ${
                           localManifest.database.mspReady
@@ -1440,12 +1460,15 @@ export function MetabolomicsDrawer({
                             : "bg-accent-amber-subtle text-accent-amber"
                         }`}
                       >
-                        {localManifest.database.presentMspCount}/{localManifest.database.requiredMspCount} MSP 就绪
+                        {m.meta_drw_env_msp_count({
+                          present: localManifest.database.presentMspCount,
+                          required: localManifest.database.requiredMspCount,
+                        })}
                       </span>
                     </div>
                     {!localManifest.database.mspReady && (
                       <p className="m-0 mt-1.5 rounded-lg bg-accent-amber-subtle px-2.5 py-1.5 text-xs text-text">
-                        安装包默认不含大型 .msp 谱库文件；请点击下方「选目录」绑定含 4 个官方 .msp 文件的谱库目录（或配置用户级环境变量 <code>METABOLOMICS_DATABASE_DIR</code>）。
+                        {m.meta_drw_env_msp_note_pre()}<code>METABOLOMICS_DATABASE_DIR</code>).
                       </p>
                     )}
                     {localManifest.database.path && (
@@ -1460,7 +1483,7 @@ export function MetabolomicsDrawer({
                             {file.name}
                           </span>
                           <span className={file.present ? "text-accent-green" : "text-accent-amber"}>
-                            {file.present ? formatBytes(file.sizeBytes ?? 0) : "缺失"}
+                            {file.present ? formatBytes(file.sizeBytes ?? 0) : m.meta_drw_env_msp_file_missing()}
                           </span>
                         </div>
                       ))}
@@ -1470,12 +1493,12 @@ export function MetabolomicsDrawer({
                         <input
                           value={dbDirDraft ?? localManifest.database.path ?? ""}
                           onChange={(e) => setDbDirDraft(e.target.value)}
-                          placeholder="输入或选择含 4 个官方 .msp 的谱库目录"
+                          placeholder={m.meta_drw_env_msp_ph()}
                           className="min-w-0 flex-1 rounded-lg border border-border-variant bg-background px-2 py-1 font-mono text-xs text-text focus:border-primary focus:outline-none"
                         />
                         {onPickDatabaseDir && (
                           <Button size="small" onClick={() => void onPickDatabaseDir()}>
-                            选目录
+                            {m.meta_drw_pick_folder()}
                           </Button>
                         )}
                         <Button
@@ -1486,7 +1509,7 @@ export function MetabolomicsDrawer({
                             void onSaveDatabaseDir(nextVal);
                           }}
                         >
-                          保存
+                          {m.meta_drw_save()}
                         </Button>
                       </div>
                     )}
@@ -1495,10 +1518,10 @@ export function MetabolomicsDrawer({
 
                 <div className="rounded-xl border border-border-variant bg-surface/50 p-3">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-text">授权数据根目录与发现批次</span>
+                    <span className="font-semibold text-text">{m.meta_drw_env_roots_title()}</span>
                     {onPickRootFolder && (
                       <Button size="small" onClick={() => void onPickRootFolder()}>
-                        选择目录授权
+                        {m.meta_drw_env_roots_pick()}
                       </Button>
                     )}
                   </div>
@@ -1507,7 +1530,7 @@ export function MetabolomicsDrawer({
                       <input
                         value={rootDraft}
                         onChange={(e) => setRootDraft(e.target.value)}
-                        placeholder="输入 D:\\MassSpecData 添加自动扫描根目录"
+                        placeholder={m.meta_drw_env_roots_ph()}
                         className="min-w-0 flex-1 rounded-lg border border-border-variant bg-background px-2 py-1 font-mono text-xs text-text focus:border-primary focus:outline-none"
                       />
                       <Button
@@ -1519,7 +1542,7 @@ export function MetabolomicsDrawer({
                           void onAddRoot(v);
                         }}
                       >
-                        添加
+                        {m.meta_drw_add()}
                       </Button>
                     </div>
                   )}
@@ -1535,7 +1558,7 @@ export function MetabolomicsDrawer({
                               type="button"
                               onClick={() => void onRemoveRoot(root.id)}
                               className="cursor-pointer text-muted hover:text-accent-red"
-                              aria-label={`移除授权目录 ${root.label}`}
+                              aria-label={m.meta_drw_env_roots_rm_aria({ label: root.label })}
                             >
                               <Trash2 size={12} />
                             </button>
@@ -1547,7 +1570,7 @@ export function MetabolomicsDrawer({
                   {localManifest.discoveredDatasets.length > 0 && (
                     <div className="mt-2 space-y-1.5 border-t border-border-variant pt-2">
                       <div className="text-xs font-medium text-subtext">
-                        自动识别样本批次（{localManifest.discoveredDatasets.length}）
+                        {m.meta_drw_discovered_title({ count: localManifest.discoveredDatasets.length })}
                       </div>
                       {localManifest.discoveredDatasets.map((ds) => (
                         <div
@@ -1558,7 +1581,7 @@ export function MetabolomicsDrawer({
                             <div className="truncate font-medium text-text">{ds.name}</div>
                             <div className="truncate text-muted">
                               raw:{ds.rawCount} · mzML:{ds.mzmlCount} · {formatBytes(ds.totalBytes)}
-                              {!ds.spaceSufficient ? " · 磁盘空间紧张" : ""}
+                              {!ds.spaceSufficient ? m.meta_drw_env_low_space() : ""}
                             </div>
                           </div>
                           {onMountDiscoveredDataset && (
@@ -1567,7 +1590,7 @@ export function MetabolomicsDrawer({
                               disabled={creatingProject}
                               onClick={() => void onMountDiscoveredDataset(ds.path, ds.name)}
                             >
-                              {selectedProjectId ? "挂载" : "新建并挂载"}
+                              {selectedProjectId ? m.meta_drw_mount_btn() : m.meta_drw_new_and_mount()}
                             </Button>
                           )}
                         </div>
@@ -1581,43 +1604,46 @@ export function MetabolomicsDrawer({
             {!env ? (
               <div className="flex items-center gap-2 py-6 text-subtext">
                 <Spinner />
-                <span>探测代谢组学引擎环境中…</span>
+                <span>{m.meta_drw_env_probing()}</span>
               </div>
             ) : (
               <>
                 <div className="rounded-xl border border-border-variant bg-surface/50 p-3">
-                  <div className="font-semibold text-text">宿主机与执行模式</div>
+                  <div className="font-semibold text-text">{m.meta_drw_env_mode_title()}</div>
                   <p className="m-0 mt-1 text-subtext">
-                    架构：{env.architecture}（{env.isX86_64 ? "原生 x86_64 就绪" : "非 x86_64，MS-DIAL/Wine 建议由 x86_64 Linux 节点运行"}）
+                    {m.meta_drw_env_arch_line({
+                      arch: env.architecture,
+                      note: env.isX86_64 ? m.meta_drw_env_arch_ok() : m.meta_drw_env_arch_warn(),
+                    })}
                   </p>
                   <p className="m-0 mt-0.5 text-muted">
-                    Python {env.python.version} · {env.python.scientificDeps ? "科学依赖已就绪" : "缺少依赖"}
+                    Python {env.python.version} · {env.python.scientificDeps ? m.meta_drw_env_py_ok() : m.meta_drw_env_py_miss()}
                   </p>
                 </div>
                 <div className="rounded-xl border border-border-variant bg-surface/50 p-3">
-                  <div className="font-semibold text-text">原始格式转码双后端</div>
-                  <p className="m-0 mt-1 text-subtext">原生 msconvert：{env.converters.msconvertLocalReady ? "就绪" : "未配置"}</p>
-                  <p className="m-0 mt-0.5 text-subtext">ThermoRawFileParser：{env.converters.thermoNativeReady ? "就绪" : "未检测到"}</p>
-                  <p className="m-0 mt-0.5 text-subtext">Wine pwiz 容器：{env.converters.pwizWineContainerImage ? "按需可用" : "未就绪"}</p>
+                  <div className="font-semibold text-text">{m.meta_drw_env_conv_title()}</div>
+                  <p className="m-0 mt-1 text-subtext">{m.meta_drw_env_conv_local({ state: env.converters.msconvertLocalReady ? m.meta_drw_env_state_ready() : m.meta_drw_env_state_unconf() })}</p>
+                  <p className="m-0 mt-0.5 text-subtext">{m.meta_drw_env_conv_thermo({ state: env.converters.thermoNativeReady ? m.meta_drw_env_state_ready() : m.meta_drw_env_state_undet() })}</p>
+                  <p className="m-0 mt-0.5 text-subtext">{m.meta_drw_env_conv_wine({ state: env.converters.pwizWineContainerImage ? m.meta_drw_env_state_avail() : m.meta_drw_env_state_not_ready() })}</p>
                 </div>
                 <div className="rounded-xl border border-border-variant bg-surface/50 p-3">
-                  <div className="font-semibold text-text">MS-DIAL 与谱库</div>
-                  <p className="m-0 mt-1 text-subtext">ConsoleApp：{env.msdial.ready ? "就绪" : "未检测到（可从导出矩阵起点开始）"}</p>
-                  <p className="m-0 mt-0.5 text-subtext">MSP 谱库：{env.msdial.mspLibrariesReady ? "已挂载" : "未找到全量 MSP 库"}</p>
+                  <div className="font-semibold text-text">{m.meta_drw_env_msdial_title()}</div>
+                  <p className="m-0 mt-1 text-subtext">ConsoleApp: {env.msdial.ready ? m.meta_drw_env_state_ready() : m.meta_drw_env_msdial_undet()}</p>
+                  <p className="m-0 mt-0.5 text-subtext">{m.meta_drw_env_msdial_lib({ state: env.msdial.mspLibrariesReady ? m.meta_drw_env_msdial_lib_ok() : m.meta_drw_env_msdial_lib_miss() })}</p>
                 </div>
                 <div className="rounded-xl border border-border-variant bg-surface/50 p-3">
-                  <div className="font-semibold text-text">MetaboAnalystR 通路分析</div>
+                  <div className="font-semibold text-text">{m.meta_drw_env_pathway_title()}</div>
                   <p className="m-0 mt-1 text-subtext">
-                    MetaboAnalystR：{env.pathway.metaboAnalystRReady ? `就绪${env.pathway.metaboAnalystRVersion ? ` (${env.pathway.metaboAnalystRVersion})` : ""}` : "未安装"}
+                    MetaboAnalystR: {env.pathway.metaboAnalystRReady ? `${m.meta_drw_env_state_ready()}${env.pathway.metaboAnalystRVersion ? ` (${env.pathway.metaboAnalystRVersion})` : ""}` : m.meta_drw_env_pathway_miss()}
                     {env.pathway.rVersion ? ` · R ${env.pathway.rVersion}` : ""}
                   </p>
-                  <p className="m-0 mt-0.5 text-subtext">本地 hsa 库：{env.pathway.hsaLibraryReady ? "已内置" : "缺失"}</p>
+                  <p className="m-0 mt-0.5 text-subtext">{m.meta_drw_env_pathway_hsa({ state: env.pathway.hsaLibraryReady ? m.meta_drw_env_pathway_hsa_ok() : m.meta_drw_env_pathway_hsa_miss() })}</p>
                   {env.pathway.metaboAnalystRVersionWarning && (
                     <p className="m-0 mt-1 text-accent-amber">{env.pathway.metaboAnalystRVersionWarning}</p>
                   )}
                 </div>
                 <div className="rounded-xl border border-border-variant bg-surface/50 p-3 text-subtext">
-                  <HardDrive size={13} className="mb-1 inline-block text-primary" aria-hidden="true" /> 工具目录：{env.paths.databaseRoot || env.paths.projectRoot || "未定位"}
+                  <HardDrive size={13} className="mb-1 inline-block text-primary" aria-hidden="true" /> {m.meta_drw_env_tools_dir({ dir: env.paths.databaseRoot || env.paths.projectRoot || m.meta_drw_env_tools_unloc() })}
                 </div>
               </>
             )}
@@ -1674,14 +1700,14 @@ function ArtifactPreviewBody({
         </div>
         <div className="flex items-center justify-between text-xs text-subtext">
           <span>
-            第 {preview.rows.length ? offset + 1 : 0}–{offset + preview.rows.length} 行
+            {m.meta_drw_tbl_range({ start: preview.rows.length ? offset + 1 : 0, end: offset + preview.rows.length })}
           </span>
           <div className="flex gap-1.5">
             <Button size="small" variant="default" disabled={offset === 0} onClick={() => onOffsetChange(Math.max(0, offset - 50))}>
-              上一页
+              {m.meta_rev_prev_page()}
             </Button>
             <Button size="small" variant="default" disabled={!preview.hasMore} onClick={() => onOffsetChange(offset + 50)}>
-              下一页
+              {m.meta_rev_next_page()}
             </Button>
           </div>
         </div>

@@ -13,6 +13,8 @@ import {
   Undo2,
 } from "lucide-react";
 import { Link } from "@tanstack/react-router";
+import { useLocale } from "../../locale";
+import { m } from "../../paraglide/messages.js";
 import type { DownvoteReason, TrackingDeliveryItem } from "./trackingTypes";
 
 interface TrackingPaperCardProps {
@@ -31,12 +33,34 @@ interface TrackingPaperCardProps {
   onMarkViewed?: (item: TrackingDeliveryItem) => void;
 }
 
-const DOWNVOTE_REASONS: { value: DownvoteReason; label: string; hint: string }[] = [
-  { value: "off_topic", label: "方向偏了", hint: "降权此类研究子方向" },
-  { value: "incremental", label: "太水·增量微调", hint: "拉高新颖性与实验门槛" },
-  { value: "duplicate", label: "已看类似", hint: "同质化内容折叠降权" },
-  { value: "block_topic", label: "屏蔽此类主题", hint: "提炼短语后确认加入排除" },
-];
+function getDownvoteReasons(): {
+  value: DownvoteReason;
+  label: string;
+  hint: string;
+}[] {
+  return [
+    {
+      value: "off_topic",
+      label: m.tracking_reason_off_topic(),
+      hint: m.tracking_reason_off_topic_hint(),
+    },
+    {
+      value: "incremental",
+      label: m.tracking_reason_incremental(),
+      hint: m.tracking_reason_incremental_hint(),
+    },
+    {
+      value: "duplicate",
+      label: m.tracking_reason_duplicate(),
+      hint: m.tracking_reason_duplicate_hint(),
+    },
+    {
+      value: "block_topic",
+      label: m.tracking_reason_block_topic(),
+      hint: m.tracking_reason_block_topic_hint(),
+    },
+  ];
+}
 
 function renderAnchoredRationale(text: string): ReactNode {
   const segments = text.split(/(\[[^\[\]]{2,80}\])/g);
@@ -70,6 +94,9 @@ export function TrackingPaperCard({
   onUndoDismiss,
   onMarkViewed,
 }: TrackingPaperCardProps) {
+  const locale = useLocale();
+  const listSep = locale === "zh-CN" ? "\u3001" : ", ";
+  const downvoteReasons = getDownvoteReasons();
   const [showReasonMenu, setShowReasonMenu] = useState(false);
   const [showAbstract, setShowAbstract] = useState(false);
   const reasonMenuRef = useRef<HTMLDivElement | null>(null);
@@ -99,12 +126,12 @@ export function TrackingPaperCard({
     return (
       <article className="flex items-center justify-between gap-3 rounded-xl border border-border-variant bg-surface/60 px-4 py-2.5 text-xs text-muted">
         <div className="min-w-0 truncate">
-          <span>已折叠：</span>
+          <span>{m.tracking_card_collapsed()}</span>
           <span className="text-subtext">{item.paper.title}</span>
           {item.feedback?.reasonTag && (
             <span className="ms-2 rounded bg-panel px-1.5 py-0.5 text-muted">
-              {DOWNVOTE_REASONS.find((r) => r.value === item.feedback?.reasonTag)
-                ?.label || "不感兴趣"}
+              {downvoteReasons.find((r) => r.value === item.feedback?.reasonTag)
+                ?.label || m.tracking_downvote_label()}
             </span>
           )}
         </div>
@@ -114,7 +141,7 @@ export function TrackingPaperCard({
           className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-subtext transition-colors hover:bg-background hover:text-text"
         >
           <Undo2 size={12} aria-hidden="true" />
-          <span>恢复显示</span>
+          <span>{m.tracking_card_restore()}</span>
         </button>
       </article>
     );
@@ -149,8 +176,8 @@ export function TrackingPaperCard({
         {item.status === "unread" && (
           <span
             className="size-1.5 rounded-full bg-primary"
-            title="未读"
-            aria-label="未读"
+            title={m.tracking_card_unread()}
+            aria-label={m.tracking_card_unread()}
           />
         )}
         <span
@@ -160,7 +187,9 @@ export function TrackingPaperCard({
               : "bg-primary-subtle text-primary"
           }`}
         >
-          {item.matchType === "entity_hit" ? "关注实体" : "精准命中"}
+          {item.matchType === "entity_hit"
+            ? m.tracking_card_entity_hit()
+            : m.tracking_card_exact_match()}
         </span>
         {item.paper.categories.slice(0, 2).map((cat) => (
           <span
@@ -211,12 +240,12 @@ export function TrackingPaperCard({
           </button>
         </h3>
         <p className="mt-1.5 mb-0 text-xs text-subtext">
-          {item.paper.authors.slice(0, 4).join("、")}
-          {item.paper.authors.length > 4 ? " 等" : ""}
+          {item.paper.authors.slice(0, 4).join(listSep)}
+          {item.paper.authors.length > 4 ? m.tracking_et_al() : ""}
           {item.paper.affiliations.length > 0 && (
             <span className="text-muted">
               {" "}
-              / {item.paper.affiliations.slice(0, 2).join("、")}
+              / {item.paper.affiliations.slice(0, 2).join(listSep)}
             </span>
           )}
           <span className="ms-2 font-mono text-muted">
@@ -227,7 +256,9 @@ export function TrackingPaperCard({
 
       {/* Anchored rationale */}
       <div className="rounded-xl bg-highlight/60 px-4 py-3">
-        <div className="text-xs font-medium text-primary">为什么推给你</div>
+        <div className="text-xs font-medium text-primary">
+          {m.tracking_card_why_recommended()}
+        </div>
         <p className="mt-1 mb-0 text-sm leading-relaxed text-pretty text-text">
           {renderAnchoredRationale(item.personalizedRationale)}
         </p>
@@ -236,7 +267,9 @@ export function TrackingPaperCard({
       {/* TL;DR and tags */}
       {item.tldr && (
         <p className="m-0 text-sm leading-relaxed text-pretty text-subtext">
-          <span className="font-medium text-text">核心贡献：</span>
+          <span className="font-medium text-text">
+            {m.tracking_core_contribution_label()}
+          </span>
           {item.tldr}
         </p>
       )}
@@ -255,7 +288,11 @@ export function TrackingPaperCard({
             }}
             className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-muted transition-colors hover:text-text"
           >
-            <span>{showAbstract ? "收起原始摘要" : "展开原始摘要"}</span>
+            <span>
+              {showAbstract
+                ? m.tracking_collapse_abstract()
+                : m.tracking_expand_abstract()}
+            </span>
             <ChevronDown
               size={12}
               className={`transition-transform ${showAbstract ? "rotate-180" : ""}`}
@@ -292,9 +329,11 @@ export function TrackingPaperCard({
         >
           <BookOpen size={13} aria-hidden="true" />
           <span>
-            一键精读
+            {m.tracking_card_one_click_read()}
             {item.deepReadHooks.length > 0
-              ? `（含 ${item.deepReadHooks.length} 个追问）`
+              ? m.tracking_card_one_click_hooks({
+                  count: item.deepReadHooks.length,
+                })
               : ""}
           </span>
         </button>
@@ -305,7 +344,7 @@ export function TrackingPaperCard({
             params={{ paperId: deepXivPaperId }}
             className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-text no-underline transition-colors hover:bg-surface"
           >
-            <span>论文精读</span>
+            <span>{m.tracking_paper_deep_read()}</span>
             <ArrowUpRight size={12} className="text-muted" aria-hidden="true" />
           </Link>
         )}
@@ -315,7 +354,7 @@ export function TrackingPaperCard({
             type="button"
             disabled={busy}
             onClick={() => onUpvote(item)}
-            title="很准（正向微调次日排序）"
+            title={m.tracking_upvote_title()}
             className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
               isUpvoted
                 ? "border-accent-green bg-accent-green-subtle font-medium text-accent-green"
@@ -323,7 +362,7 @@ export function TrackingPaperCard({
             }`}
           >
             <ThumbsUp size={13} aria-hidden="true" />
-            <span>很准</span>
+            <span>{m.tracking_upvote_label()}</span>
           </button>
 
           <div className="relative" ref={reasonMenuRef}>
@@ -331,12 +370,12 @@ export function TrackingPaperCard({
               type="button"
               disabled={busy}
               onClick={() => setShowReasonMenu((v) => !v)}
-              title="不感兴趣（选择原因）"
+              title={m.tracking_downvote_title()}
               aria-expanded={showReasonMenu}
               className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border-variant bg-background px-2.5 py-1.5 text-xs text-subtext transition-colors hover:border-border hover:text-text"
             >
               <ThumbsDown size={13} aria-hidden="true" />
-              <span>不感兴趣</span>
+              <span>{m.tracking_downvote_label()}</span>
             </button>
 
             {showReasonMenu && (
@@ -344,7 +383,7 @@ export function TrackingPaperCard({
                 role="menu"
                 className="absolute end-0 bottom-full z-20 mb-2 w-56 rounded-xl border border-border bg-background p-1.5 shadow-popover"
               >
-                {DOWNVOTE_REASONS.map((r) => (
+                {downvoteReasons.map((r) => (
                   <button
                     key={r.value}
                     type="button"
@@ -388,7 +427,11 @@ export function TrackingPaperCard({
             type="button"
             disabled={busy || isSeed}
             onClick={() => onAddSeed(item)}
-            title={isSeed ? "已设为当前主题种子论文" : "设为种子论文（永久正向锚点）"}
+            title={
+              isSeed
+                ? m.tracking_card_seed_active_title()
+                : m.tracking_card_seed_add_title()
+            }
             className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
               isSeed
                 ? "border-primary/30 bg-primary-subtle font-medium text-primary"
@@ -396,15 +439,25 @@ export function TrackingPaperCard({
             }`}
           >
             <Pin size={13} aria-hidden="true" />
-            <span>{isSeed ? "已设种子" : "设为种子"}</span>
+            <span>
+              {isSeed ? m.tracking_seed_already() : m.tracking_seed_set()}
+            </span>
           </button>
 
           <button
             type="button"
             disabled={busy}
             onClick={() => onToggleBookmark(item)}
-            title={isBookmarked ? "取消收藏" : "收藏"}
-            aria-label={isBookmarked ? "取消收藏" : "收藏"}
+            title={
+              isBookmarked
+                ? m.tracking_bookmark_remove()
+                : m.tracking_bookmark_add()
+            }
+            aria-label={
+              isBookmarked
+                ? m.tracking_bookmark_remove()
+                : m.tracking_bookmark_add()
+            }
             className={`inline-flex cursor-pointer items-center justify-center rounded-lg border p-1.5 transition-colors ${
               isBookmarked
                 ? "border-accent-amber bg-accent-amber-subtle text-accent-amber"
@@ -418,8 +471,16 @@ export function TrackingPaperCard({
             href={pdfHref}
             target="_blank"
             rel="noreferrer"
-            title={isOpenAlex ? "打开论文页面" : "打开 PDF"}
-            aria-label={isOpenAlex ? "打开论文页面" : "打开 PDF"}
+            title={
+              isOpenAlex
+                ? m.tracking_open_paper_page()
+                : m.tracking_open_pdf()
+            }
+            aria-label={
+              isOpenAlex
+                ? m.tracking_open_paper_page()
+                : m.tracking_open_pdf()
+            }
             className="inline-flex items-center justify-center rounded-lg border border-border-variant bg-background p-1.5 text-subtext no-underline transition-colors hover:border-border hover:text-text"
           >
             <FileText size={13} aria-hidden="true" />

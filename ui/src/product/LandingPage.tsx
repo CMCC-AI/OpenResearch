@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import type { Dispatch, SetStateAction, RefObject, KeyboardEvent, ReactNode } from "react";
-import { Link, useNavigate } from "@tanstack/react-router";
-import { Search, Lightbulb, FlaskConical, Code2, ChartNoAxesCombined, ArrowRight, ArrowUpRight, ArrowDown, Play, Pause, X, Check, Copy, Users as UsersThree, GitBranch, ShieldCheck, RefreshCw as ArrowsClockwise, Layers as Stack, CircleCheck as CheckCircle } from "lucide-react";
+import { useLocation, useNavigate } from "@tanstack/react-router";
+import { Search, Lightbulb, FlaskConical, Code2, ChartNoAxesCombined, ArrowRight, ArrowUpRight, ArrowDown, Play, Pause, X, Check, Copy, Users as UsersThree, GitBranch, ShieldCheck, RefreshCw as ArrowsClockwise, Layers as Stack, CircleCheck as CheckCircle, Globe } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { stages, mechanisms, trinity, prompts } from "./landingContent";
+import { LOCALE_DISPLAY_NAMES, setLocale, useLocale } from "../locale";
+import { m } from "../paraglide/messages.js";
+import { getLandingContent } from "./landingContent";
 import { ResearchDiagram } from "./LandingResearchDiagram";
 import { WorkflowJourney } from "./WorkflowJourney";
 import { AnthropicInsightsSection } from "./AnthropicInsightsSection";
 import { BenchmarkComparison } from "./BenchmarkComparison";
+import { HeroDownloadDropdown, LandingDownloadSection } from "./LandingDownload";
 import { landingAsset } from "./landingAssets";
 import { useAuthSession } from "./AuthSession";
 import "./landing.css";
@@ -101,9 +104,9 @@ function Brand({ footer = false }: { footer?: boolean }) {
     <a
       href="#top"
       className={`brand ${footer ? "brand-footer" : ""}`}
-      aria-label="MobileSci 首页"
+      aria-label={m.landing_brand_home_aria()}
     >
-      <img src={landingAsset("jiutian.webp")} width="32" height="32" alt="九天" />
+      <img src={landingAsset("jiutian.webp")} width="32" height="32" alt={m.landing_jiutian_alt()} />
       <strong>MobileSci</strong>
     </a>
   );
@@ -114,12 +117,12 @@ function ProductVideo() {
   const reduced = useReduced();
   const [selected, setSelected] = useState(0);
   const [playing, setPlaying] = useState(true);
-  const screens = [
-    ["showcase-chat", "新对话与科研工作台"],
-    ["showcase-discover", "多源论文发现"],
-    ["showcase-reading", "论文精读与伴读"],
-    ["showcase-capabilities", "科研能力全景"],
-    ["showcase-experts", "任务专家团调度"],
+  const screens: [string, string][] = [
+    ["showcase-chat", m.landing_screen_chat()],
+    ["showcase-discover", m.landing_screen_discover()],
+    ["showcase-reading", m.landing_screen_reading()],
+    ["showcase-capabilities", m.landing_screen_capabilities()],
+    ["showcase-experts", m.landing_screen_experts()],
   ];
   useEffect(() => {
     if (!visible || !playing || reduced) return;
@@ -128,19 +131,19 @@ function ProductVideo() {
         setSelected((i) => (i + 1) % screens.length);
     }, 4800);
     return () => clearInterval(timer);
-  }, [visible, playing, reduced, selected]);
+  }, [visible, playing, reduced, selected, screens.length]);
   return (
     <div className="hero-showcase" ref={ref}>
       <div className="showcase-top">
         <span>
-          <i className="status-dot" /> MobileSci 科研工作台
+          <i className="status-dot" /> {m.landing_showcase_workspace()}
         </span>
-        <span className="tour-label">产品界面导览</span>
+        <span className="tour-label">{m.landing_showcase_tour()}</span>
       </div>
       <div
         className="carousel-window"
-        aria-roledescription="轮播"
-        aria-label="MobileSci 产品界面"
+        aria-roledescription={m.landing_showcase_carousel_role()}
+        aria-label={m.landing_showcase_carousel_aria()}
       >
         <div
           className="carousel-track"
@@ -154,7 +157,7 @@ function ProductVideo() {
             >
               <Media
                 name={image}
-                alt={`MobileSci ${title}界面`}
+                alt={m.landing_showcase_alt({ title })}
                 priority={i === 0}
               />
             </div>
@@ -163,12 +166,12 @@ function ProductVideo() {
       </div>
       <div className="carousel-toolbar">
         <span className="carousel-current">{screens[selected][1]}</span>
-        <div className="carousel-dots" aria-label="选择产品界面">
-          {screens.map(([, title], i) => (
+        <div className="carousel-dots" aria-label={m.landing_showcase_dots_aria()}>
+          {screens.map(([image, title], i) => (
             <button
-              key={title}
+              key={image}
               className={selected === i ? "active" : ""}
-              aria-label={`查看${title}`}
+              aria-label={m.landing_showcase_view_aria({ title })}
               aria-pressed={selected === i}
               onClick={() => {
                 setSelected(i);
@@ -179,35 +182,32 @@ function ProductVideo() {
         </div>
         <button
           className="carousel-play"
-          aria-label={playing ? "暂停产品导览" : "播放产品导览"}
+          aria-label={playing ? m.landing_showcase_pause() : m.landing_showcase_play()}
           onClick={() => setPlaying((v) => !v)}
         >
-          {playing ? (
-            <Pause size={14} />
-          ) : (
-            <Play size={14} />
-          )}
+          {playing ? <Pause size={14} /> : <Play size={14} />}
         </button>
       </div>
     </div>
   );
 }
 function Workflow({ onOpen }: { onOpen: () => void }) {
+  const { stages } = getLandingContent();
   const steps = [
-    { icon: Search, capabilities: "论文发现、文献精读、文献综述" },
-    { icon: Lightbulb, capabilities: "Idea 澄清、新颖性检查、假设形成" },
-    { icon: FlaskConical, capabilities: "方法设计、实验设计、指标与基线" },
-    { icon: Code2, capabilities: "论文复现、实验执行、失败诊断" },
-    { icon: ChartNoAxesCombined, capabilities: "结果分析、科研绘图、论文写作" },
+    { icon: Search, capabilities: m.landing_workflow_step_1() },
+    { icon: Lightbulb, capabilities: m.landing_workflow_step_2() },
+    { icon: FlaskConical, capabilities: m.landing_workflow_step_3() },
+    { icon: Code2, capabilities: m.landing_workflow_step_4() },
+    { icon: ChartNoAxesCombined, capabilities: m.landing_workflow_step_5() },
   ];
 
   return (
     <section id="workflow" className="section workflow doubao-skill-section" aria-labelledby="workflow-title">
       <div className="workflow-journey-layout">
         <div className="workflow-journey-copy">
-          <h2 id="workflow-title">让研究，<br />一步步深入。</h2>
-          <p className="workflow-overview-description">从读懂已有研究，到检验自己的想法。五个阶段彼此衔接，让每一步都有清晰的方法与依据。</p>
-          <ol className="workflow-stage-list" aria-label="五大研究阶段与关键能力">
+          <h2 id="workflow-title">{m.landing_workflow_title_1()}<br />{m.landing_workflow_title_2()}</h2>
+          <p className="workflow-overview-description">{m.landing_workflow_desc()}</p>
+          <ol className="workflow-stage-list" aria-label={m.landing_workflow_list_aria()}>
             {steps.map((step, index) => {
               const Icon = step.icon;
               return <li key={stages[index].id}>
@@ -226,19 +226,20 @@ function Workflow({ onOpen }: { onOpen: () => void }) {
   );
 }
 function Mechanisms() {
+  const { mechanisms } = getLandingContent();
   const [selected, setSelected] = useState(0);
   return (
     <section className="section advantages doubao-delivery-section" id="technology">
       <SectionHeading
         eyebrow="BUILT FOR REAL RESEARCH"
-        title="核心技术优势，让复杂研究持续向前"
-        description="四项核心能力，支撑长程科研稳定执行与可信交付。"
+        title={m.landing_tech_title()}
+        description={m.landing_tech_desc()}
       />
       <div className="doubao-delivery-layout">
         <div
           className="doubao-delivery-tabs"
           role="tablist"
-          aria-label="核心技术优势"
+          aria-label={m.landing_tech_tabs_aria()}
           aria-orientation="vertical"
           onKeyDown={handleTabKeys}
         >
@@ -247,7 +248,7 @@ function Mechanisms() {
             const isSelected = selected === i;
             return (
               <button
-                key={item.label}
+                key={item.icon}
                 type="button"
                 role="tab"
                 id={`advantage-${i}`}
@@ -279,6 +280,7 @@ function Mechanisms() {
   );
 }
 function Trinity() {
+  const { trinity } = getLandingContent();
   const [selected, setSelected] = useState(0);
   const item = trinity[selected];
   return (
@@ -286,14 +288,14 @@ function Trinity() {
       <div className="section">
         <SectionHeading
           eyebrow="THREE PILLARS. ONE RESEARCH EXPERIENCE."
-          title="科研工具 × 科学算力 × 科学数据"
-          description="三位一体，让研究的想法、执行与积累彼此支撑。"
+          title={m.landing_trinity_title()}
+          description={m.landing_trinity_desc()}
         />
         <div className="trinity-layout">
           <div
             className="trinity-illustration"
             role="tablist"
-            aria-label="三位一体能力"
+            aria-label={m.landing_trinity_tabs_aria()}
             onKeyDown={handleTabKeys}
           >
             <img
@@ -303,13 +305,13 @@ function Trinity() {
               sizes="(max-width: 760px) 90vw, 42vw"
               width="1254"
               height="1254"
-              alt="三位一体原创三角雕塑：科研工具、科学算力与科学数据共同支撑 MobileSci"
+              alt={m.landing_trinity_alt()}
               loading="lazy"
               decoding="async"
             />
             {trinity.map((x, i) => (
               <button
-                key={x.name}
+                key={x.en}
                 className={`trinity-image-tab image-tab-${i}`}
                 id={`pillar-${i}`}
                 role="tab"
@@ -343,7 +345,7 @@ function Trinity() {
               ))}
             </div>
             <span className="pillar-hint">
-              点击图中三项能力，探索每一份支撑 <ArrowRight size={14} />
+              {m.landing_trinity_hint()} <ArrowRight size={14} />
             </span>
           </div>
         </div>
@@ -355,6 +357,7 @@ function Benchmark() {
   return <BenchmarkComparison />;
 }
 function PromptWall({ onPrompt }: { onPrompt: (title: string, body: string) => void }) {
+  const { prompts } = getLandingContent();
   const ref = useRef<HTMLDivElement>(null);
   const visible = useVisible(ref);
   return (
@@ -362,8 +365,8 @@ function PromptWall({ onPrompt }: { onPrompt: (title: string, body: string) => v
       <div className="section prompt-heading">
         <SectionHeading
           eyebrow="A STARTING POINT FOR EVERY QUESTION"
-          title="让每一个科研问题，都有一个开始"
-          description="从日常文献理解，到复杂实验探索。选择一项任务，看看 MobileSci 怎样接续你的研究。"
+          title={m.landing_prompt_title()}
+          description={m.landing_prompt_desc()}
         />
       </div>
       <div className="prompt-viewport">
@@ -372,7 +375,7 @@ function PromptWall({ onPrompt }: { onPrompt: (title: string, body: string) => v
             {[...row, ...row].map(([title, body], i) => (
               <button
                 className="prompt-card"
-                key={`${title}-${i}`}
+                key={`${r}-${i}`}
                 onClick={() => onPrompt(title, body)}
                 tabIndex={i >= row.length ? -1 : 0}
                 aria-hidden={i >= row.length ? true : undefined}
@@ -414,7 +417,7 @@ function DialogContent({ modal, setModal }: { modal: Modal | null; setModal: Sta
   return (
     <dialog
       ref={ref}
-      aria-label={modal?.title || "研究详情"}
+      aria-label={modal?.title || m.landing_modal_default_title()}
       className={`site-dialog ${modal?.type === "image" ? "image-dialog" : ""}`}
       onCancel={() => setModal(null)}
       onClick={(e) => {
@@ -424,18 +427,18 @@ function DialogContent({ modal, setModal }: { modal: Modal | null; setModal: Sta
       <button
         className="dialog-close"
         onClick={() => setModal(null)}
-        aria-label="关闭弹窗"
+        aria-label={m.landing_modal_close_aria()}
       >
         <X size={22} />
       </button>
       {modal?.type === "image" ? (
         <>
           <h2>{modal.title}</h2>
-          {modal.asset ? <div className="workflow-detail-scroll" tabIndex={0} role="region" aria-label="科研全流程大图，可横向滚动">
-            <img className="workflow-detail-image" src={landingAsset(modal.image)} width="1440" height="1056" alt="五大科研阶段及代表环节：发现与理解、构思与定义、方法与实验设计、实现与验证、分析与表达。" />
+          {modal.asset ? <div className="workflow-detail-scroll" tabIndex={0} role="region" aria-label={m.landing_modal_scroll_aria()}>
+            <img className="workflow-detail-image" src={landingAsset(modal.image)} width="1440" height="1056" alt={m.landing_modal_workflow_alt()} />
           </div> : <Media name={modal.image} alt={modal.title} />}
           <p className="dialog-caption">
-            {modal.asset ? "五大研究阶段 · 小屏幕可横向滑动查看" : "MobileSci 产品设计界面 · 保持原始比例"}
+            {modal.asset ? m.landing_modal_caption_workflow() : m.landing_modal_caption_screen()}
           </p>
         </>
       ) : modal?.type === "prompt" ? (
@@ -446,7 +449,7 @@ function DialogContent({ modal, setModal }: { modal: Modal | null; setModal: Sta
           <div className="dialog-actions">
             <button className="button button-dark" onClick={copy}>
               {copied ? <Check size={17} /> : <Copy size={17} />}{" "}
-              {copied ? "已复制研究问题" : "复制研究问题"}
+              {copied ? m.landing_modal_copied() : m.landing_modal_copy()}
             </button>
             <button
               className="text-button"
@@ -457,12 +460,10 @@ function DialogContent({ modal, setModal }: { modal: Modal | null; setModal: Sta
                   ?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
               }}
             >
-              查看相关能力 <ArrowRight size={17} />
+              {m.landing_modal_view_caps()} <ArrowRight size={17} />
             </button>
           </div>
-          <p className="dialog-caption">
-            将问题带入你的研究，或继续探索科研全流程。
-          </p>
+          <p className="dialog-caption">{m.landing_modal_footer_hint()}</p>
         </>
       ) : null}
     </dialog>
@@ -497,12 +498,30 @@ function useScrollReveal() {
   }, []);
 }
 export function LandingPage() {
+  const locale = useLocale();
+  const nextLocale = locale === "zh-CN" ? "en" : "zh-CN";
+  const { stages } = getLandingContent();
   const pageRef = useRef<HTMLDivElement>(null);
   const { loading, user, login } = useAuthSession();
   const navigate = useNavigate();
+  const location = useLocation();
   const startResearch = () => {
     if (user) void navigate({ to: "/projects", search: {} });
     else login();
+  };
+  const scrollToSection = (id: string, behavior?: ScrollBehavior) => {
+    const page = pageRef.current;
+    const target = document.getElementById(id);
+    if (!page || !target) return;
+    const prefersReduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const top = Math.max(
+      0,
+      target.getBoundingClientRect().top - page.getBoundingClientRect().top + page.scrollTop - 88,
+    );
+    page.scrollTo({
+      top,
+      behavior: behavior ?? (prefersReduced ? "auto" : "smooth"),
+    });
   };
   useScrollReveal();
   const [scrolled, setScrolled] = useState(false),
@@ -515,24 +534,49 @@ export function LandingPage() {
     sync();
     return () => page.removeEventListener("scroll", sync);
   }, []);
+  useEffect(() => {
+    const rawHash = location.hash?.replace(/^#/, "");
+    if (!rawHash) return;
+    const raf = window.requestAnimationFrame(() => {
+      scrollToSection(rawHash, "auto");
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [location.hash]);
   return (
-    <div ref={pageRef} className="product-landing h-full overflow-y-auto" lang="zh-CN">
-      <a className="skip-link" href="#workflow">
-        跳转到产品内容
-      </a>
+    <div ref={pageRef} className="product-landing h-full overflow-y-auto" lang={locale}>
+      <a className="skip-link" href="#workflow">{m.landing_skip_to_content()}</a>
       <header className={`site-header ${scrolled ? "light" : ""}`}>
         <Brand />
-        <nav aria-label="页面导航">
-          <a href="#workflow">科研能力</a>
-          <a href="#technology">核心优势</a>
-          <a href="#insights">科研洞察</a>
-          <a href="#trinity">三位一体</a>
-          <a href="#benchmark">能力验证</a>
-          <Link to="/download">下载客户端</Link>
+        <nav aria-label={m.landing_nav_aria()}>
+          <a href="#workflow">{m.landing_nav_workflow()}</a>
+          <a href="#technology">{m.landing_nav_technology()}</a>
+          <a href="#insights">{m.landing_nav_insights()}</a>
+          <a href="#trinity">{m.landing_nav_trinity()}</a>
+          <a href="#benchmark">{m.landing_nav_benchmark()}</a>
+          <a
+            href="#download"
+            onClick={(event) => {
+              event.preventDefault();
+              scrollToSection("download");
+            }}
+          >
+            {m.landing_nav_download()}
+          </a>
         </nav>
-        <button className="nav-cta" type="button" disabled={loading} onClick={startResearch}>
-          开始探索 <ArrowUpRight size={14} />
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-current/20 bg-transparent px-2.5 py-1 text-xs font-medium text-inherit transition-opacity hover:opacity-80"
+            aria-label={m.landing_switch_lang_aria()}
+            onClick={() => setLocale(nextLocale)}
+          >
+            <Globe size={13} aria-hidden="true" />
+            <span>{LOCALE_DISPLAY_NAMES[nextLocale]}</span>
+          </button>
+          <button className="nav-cta" type="button" disabled={loading} onClick={startResearch}>
+            {m.landing_nav_cta()} <ArrowUpRight size={14} />
+          </button>
+        </div>
       </header>
       <main>
         <section id="top" className="hero">
@@ -540,7 +584,7 @@ export function LandingPage() {
             <img
               className="hero-mark"
               src={landingAsset("science-mark.webp")}
-              alt="MobileSci 玻璃科学雕塑"
+              alt={m.landing_hero_mark_alt()}
               width="133"
               height="133"
               fetchPriority="high"
@@ -548,55 +592,49 @@ export function LandingPage() {
             <p className="hero-product">
               <strong>MobileSci</strong>
               <span>AI for Science</span>
-              <span>AI 原生科研应用平台</span>
+              <span>{m.landing_hero_subtitle()}</span>
             </p>
             <h1>
-              <span>从一个 Idea，</span>
-              <span>到一篇 Paper</span>
+              <span>{m.landing_hero_title_1()}</span>
+              <span>{m.landing_hero_title_2()}</span>
             </h1>
             <p className="hero-description">
-              连接文献、代码、数据与实验，
+              {m.landing_hero_desc_1()}
               <br className="mobile-break" />
-              让科研智能体与你共同推进每一次研究
+              {m.landing_hero_desc_2()}
             </p>
-            <div className="flex flex-wrap items-center justify-center gap-3">
-              <button className="button button-white hero-cta" disabled={loading} onClick={startResearch}>
-                开始一项研究 <ArrowRight size={18} />
+            <div className="hero-cta-group">
+              <button className="button button-white" disabled={loading} onClick={startResearch}>
+                {m.landing_hero_cta()} <ArrowRight size={18} />
               </button>
-              <Link to="/download" className="button button-white hero-cta no-underline">
-                下载桌面端
-              </Link>
+              <HeroDownloadDropdown onJumpToSection={() => scrollToSection("download")} />
             </div>
             <a className="hero-explore" href="#workflow">
-              探索 AI 原生科研应用平台 <ArrowDown size={13} />
+              {m.landing_hero_explore()} <ArrowDown size={13} />
             </a>
           </div>
           <ProductVideo />
           <div className="hero-trust">
             <span>
-              从任何阶段进入，
+              {m.landing_hero_trust_1()}
               <br className="mobile-break" />
-              在同一项目中持续研究
+              {m.landing_hero_trust_2()}
             </span>
             <div>
               <strong>5</strong>
-              <span>科研阶段</span>
+              <span>{m.landing_stat_stages()}</span>
             </div>
             <div>
-              <strong>
-                20<span>+</span>
-              </strong>
-              <span>科研环节</span>
+              <strong>20<span>+</span></strong>
+              <span>{m.landing_stat_steps()}</span>
             </div>
             <div>
-              <strong>
-                50<span>+</span>
-              </strong>
-              <span>专业智能体</span>
+              <strong>50<span>+</span></strong>
+              <span>{m.landing_stat_agents()}</span>
             </div>
           </div>
         </section>
-        <Workflow onOpen={() => setModal({ type: "image", image: "workflow-journey-1440.webp", title: "科研全流程", asset: true })} />
+        <Workflow onOpen={() => setModal({ type: "image", image: "workflow-journey-1440.webp", title: m.landing_workflow_modal_title(), asset: true })} />
         <Mechanisms />
         <AnthropicInsightsSection />
         <Trinity />
@@ -604,6 +642,7 @@ export function LandingPage() {
         <PromptWall
           onPrompt={(title, body) => setModal({ type: "prompt", title, body, stage: Math.max(0, stages.findIndex((item) => item.tags.includes(title))) })}
         />
+        <LandingDownloadSection onStartResearch={startResearch} loading={loading} />
         <section className="closing" id="explore">
           <img
             src={landingAsset("science-mark.webp")}
@@ -613,29 +652,29 @@ export function LandingPage() {
             loading="lazy"
           />
           <h2>
-            下一个研究问题，
+            {m.landing_closing_title_1()}
             <br className="mobile-break" />
-            从这里向前一步
+            {m.landing_closing_title_2()}
           </h2>
           <p>
-            面向高校师生、科研院所与企业研发团队
+            {m.landing_closing_desc_1()}
             <br />
-            让科研智能体、科学算力与科学数据，成为你的研究助力。
+            {m.landing_closing_desc_2()}
           </p>
           <button className="button button-dark" disabled={loading} onClick={startResearch}>
-            探索 MobileSci <ArrowRight size={18} />
+            {m.landing_closing_cta()} <ArrowRight size={18} />
           </button>
-          <span className="closing-note">科研工具 × 科学算力 × 科学数据</span>
+          <span className="closing-note">{m.landing_closing_note()}</span>
         </section>
       </main>
       <footer>
         <Brand footer />
-        <span>中国移动 · 数据能力研发中心</span>
+        <span>{m.landing_footer_org()}</span>
         <span className="footer-copyright">
           © {new Date().getFullYear()} MobileSci
         </span>
         <a href="#top">
-          返回顶部 <ArrowUpRight size={14} />
+          {m.landing_footer_top()} <ArrowUpRight size={14} />
         </a>
       </footer>
       <DialogContent modal={modal} setModal={setModal} />

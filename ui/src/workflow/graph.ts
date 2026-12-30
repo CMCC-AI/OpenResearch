@@ -1,3 +1,4 @@
+import { m } from "../paraglide/messages.js";
 import { currentDecisions, researchDeliveryConfirmed, type ResearchStudy, type WorkflowState } from "../research.ts";
 import { approvalGateId, DELIVERY_GATE_ID, SCOPE_GATE_ID, type FlowPoint, type WorkflowSystemLink, type WorkflowTask } from "./model.ts";
 
@@ -31,9 +32,9 @@ export interface WorkflowGraphEdge {
  *  它们是纯展示的研究开始/研究结束标记，帮助理解编排，不参与执行，也没有任何确认功能。 */
 function fixedChainCatalog(): { id: string; data: SystemNodeData }[] {
   return [
-    { id: systemNodeIds.scope, data: { kind: "start", title: "研究开始", description: "逻辑起点：计划登记后自动开跑，无需人工确认", label: "流程起点" } },
-    { id: systemNodeIds.delivery, data: { kind: "end", title: "研究结束", description: "逻辑终点：全部任务验收后自动交付", label: "流程终点" } },
-    { id: systemNodeIds.output, data: { kind: "output", title: "研究交付", description: "交付后由研究负责人在当前对话总结成果", label: "运行时生成" } },
+    { id: systemNodeIds.scope, data: { kind: "start", title: m.wf_sys_start_title(), description: m.wf_sys_start_desc(), label: m.wf_sys_start_label() } },
+    { id: systemNodeIds.delivery, data: { kind: "end", title: m.wf_sys_end_title(), description: m.wf_sys_end_desc(), label: m.wf_sys_end_label() } },
+    { id: systemNodeIds.output, data: { kind: "output", title: m.wf_sys_output_title(), description: m.wf_sys_output_desc(), label: m.wf_sys_output_label() } },
   ];
 }
 
@@ -73,7 +74,7 @@ export function buildWorkflowGraph(tasks: WorkflowTask[], positions: Record<stri
   add(systemNodeIds.scope, { x: minX, y: minY - 180 }, fixedData.get(systemNodeIds.scope)!);
   for (const [index, task] of tasks.entries()) {
     if (task.requiresApproval) add(approvalNodeId(task.id), { x: taskPositions[index].x, y: taskPositions[index].y + 200 }, {
-      kind: "approval", title: "任务后人工确认", description: `确认 ${task.id} 的产物后放行下游任务`, gate: `G5:${task.id}`, taskId: task.id, label: "运行时确认",
+      kind: "approval", title: m.wf_sys_approval_title(), description: m.wf_sys_approval_desc({ taskId: task.id }), gate: `G5:${task.id}`, taskId: task.id, label: m.wf_sys_approval_label(),
     });
   }
   add(systemNodeIds.delivery, { x: minX, y: maxY + 400 }, fixedData.get(systemNodeIds.delivery)!);
@@ -121,27 +122,27 @@ export function systemNodeForStudy(data: SystemNodeData, study: ResearchStudy): 
   const decisions = currentDecisions(study);
   const decision = [...decisions].reverse().find((item) => item.gate === data.gate && (!task || taskScopeMatches(item.scope, task.id, task.summary, task.artifacts)));
   let state: WorkflowState = "waiting";
-  let label = data.kind === "input" ? "来自本次研究" : data.kind === "output" ? "等待交付" : "等待生成确认项";
+  let label = data.kind === "input" ? m.wf_sys_state_from_study() : data.kind === "output" ? m.wf_sys_state_await_delivery() : m.wf_sys_state_await_item();
   if (data.kind === "input") state = "completed";
   // 逻辑起点：研究已登记即为已开跑；它是展示标记，不代表任何人工确认。
-  if (data.kind === "start") { state = "completed"; label = "已开跑"; }
+  if (data.kind === "start") { state = "completed"; label = m.wf_sys_state_started(); }
   if (decision) {
     state = decision.status === "approved" ? "completed" : "blocked";
-    label = decision.status === "approved" ? "已批准当前版本" : decision.status === "rejected" ? "已拒绝 · 等待处理" : "等待你确认";
+    label = decision.status === "approved" ? m.wf_sys_state_approved() : decision.status === "rejected" ? m.wf_sys_state_rejected() : m.wf_sys_state_await_you();
   }
-  if (task && task.state !== "completed") { state = "waiting"; label = "等待任务产物验收"; }
+  if (task && task.state !== "completed") { state = "waiting"; label = m.wf_sys_state_await_task(); }
   if (data.kind === "end" || data.kind === "output") {
     const delivered = researchDeliveryConfirmed(study);
     if (delivered) {
       state = "completed";
-      label = data.kind === "output" ? "成果已确认" : "研究已交付";
+      label = data.kind === "output" ? m.wf_sys_state_delivered_out() : m.wf_sys_state_delivered_end();
     } else if (data.kind === "end") {
       state = "waiting";
-      label = "等待全部任务验收";
+      label = m.wf_sys_state_await_all();
     }
-    if (study.evidenceReviewRequired || study.deliveryError) { state = "blocked"; label = study.evidenceReviewRequired ? "结论已修改 · 等待重新审查" : "交付受阻 · 查看研究面板"; }
+    if (study.evidenceReviewRequired || study.deliveryError) { state = "blocked"; label = study.evidenceReviewRequired ? m.wf_sys_state_review_changed() : m.wf_sys_state_delivery_blocked(); }
   }
-  if (study.status === "stopped" && state !== "completed") { state = "stopped"; label = "研究已停止"; }
+  if (study.status === "stopped" && state !== "completed") { state = "stopped"; label = m.wf_sys_state_stopped(); }
   return { ...data, state, label };
 }
 

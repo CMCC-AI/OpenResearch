@@ -19,6 +19,7 @@ from scipy.linalg import helmert
 from statsmodels.stats.multitest import multipletests
 
 from analysis.differential_inputs import evidence_counts, input_provenance, prepare_evidence
+from i18n import t as _t
 
 from analysis.statistics import (
     DifferentialConfig,
@@ -45,35 +46,35 @@ class RepeatedMeasuresConfig:
         if type(self.allow_legacy) is not bool:
             raise ValueError("allow_legacy must be boolean.")
         if self.analysis_design != "repeated_measures":
-            raise ValueError("整体检验要求 analysis_design='repeated_measures'。")
+            raise ValueError(_t("整体检验要求 analysis_design='repeated_measures'。", "The overall test requires analysis_design='repeated_measures'."))
         if not isinstance(self.groups, (list, tuple)) or len(self.groups) != 3:
-            raise ValueError("groups 必须显式指定三个不同的时间点。")
+            raise ValueError(_t("groups 必须显式指定三个不同的时间点。", "groups must explicitly specify three distinct timepoints."))
         if any(not isinstance(g, str) or not g.strip() for g in self.groups):
-            raise ValueError("groups 中的时间点必须为非空字符串。")
+            raise ValueError(_t("groups 中的时间点必须为非空字符串。", "Timepoints in groups must be non-empty strings."))
         groups = tuple(g.strip() for g in self.groups)
         if len(set(groups)) != 3:
-            raise ValueError("groups 必须指定三个不同的时间点。")
+            raise ValueError(_t("groups 必须指定三个不同的时间点。", "groups must specify three distinct timepoints."))
         object.__setattr__(self, "groups", groups)
         if not isinstance(self.subject_column, str) or not self.subject_column.strip():
-            raise ValueError("subject_column 必须为非空字段名。")
+            raise ValueError(_t("subject_column 必须为非空字段名。", "subject_column must be a non-empty field name."))
         object.__setattr__(self, "subject_column", self.subject_column.strip())
         for name in ("min_subjects", "small_sample_warning_threshold"):
             count = getattr(self, name)
             if isinstance(count, bool) or not isinstance(count, int) or count < 3:
-                raise ValueError(f"{name} 必须为至少 3 的整数。")
+                raise ValueError(_t(f"{name} 必须为至少 3 的整数。", f"{name} must be an integer of at least 3."))
         if isinstance(self.fdr_threshold, bool) or not 0 < self.fdr_threshold < 1:
-            raise ValueError("fdr_threshold 必须位于 0 到 1 之间。")
+            raise ValueError(_t("fdr_threshold 必须位于 0 到 1 之间。", "fdr_threshold must be between 0 and 1."))
 
     @classmethod
     def from_mapping(cls, values: Mapping[str, Any] | None) -> "RepeatedMeasuresConfig":
         settings = dict(values or {})
         unknown = sorted(set(settings) - {item.name for item in fields(cls)})
         if unknown:
-            raise ValueError("整体检验不支持的配置参数：" + ", ".join(unknown))
+            raise ValueError(_t("整体检验不支持的配置参数：", "Unsupported overall-test configuration parameters: ") + ", ".join(unknown))
         try:
             return cls(**settings)
         except TypeError as exc:
-            raise ValueError(f"整体检验配置格式无效：{exc}") from exc
+            raise ValueError(_t(f"整体检验配置格式无效：{exc}", f"Invalid overall-test configuration: {exc}")) from exc
 
 
 @dataclass(slots=True)
@@ -103,7 +104,7 @@ def _match_repeated_subjects(
     ]
     count = int(manifest["subject_status"].eq("complete").sum())
     if count < config.min_subjects:
-        raise ValueError(f"仅有 {count} 名三时间点完整人员；至少需要 {config.min_subjects} 名。")
+        raise ValueError(_t(f"仅有 {count} 名三时间点完整人员；至少需要 {config.min_subjects} 名。", f"Only {count} subjects are complete across all three timepoints; at least {config.min_subjects} are required."))
     return manifest
 
 
@@ -220,7 +221,7 @@ def run_repeated_measures_analysis(
     )
     missing_groups = set(config.groups) - set(metadata["group"])
     if missing_groups:
-        raise ValueError("指定的时间点不存在：" + ", ".join(sorted(missing_groups)))
+        raise ValueError(_t("指定的时间点不存在：", "Specified timepoints are missing: ") + ", ".join(sorted(missing_groups)))
     feature_metadata, values, quality = _prepare_feature_tables(
         qc_matrix, qc_feature_metrics, set(metadata["sample_id"].astype(str))
     )
@@ -246,19 +247,19 @@ def run_repeated_measures_analysis(
     if evidence is None:
         warnings.append("Legacy M05 compatibility enabled: native detection and imputation evidence unavailable.")
     if excluded_count:
-        warnings.append(f"{excluded_count} 名人员缺少指定时间点访视，已在清单记录并排除。")
+        warnings.append(_t(f"{excluded_count} 名人员缺少指定时间点访视，已在清单记录并排除。", f"{excluded_count} subjects are missing a specified timepoint visit; recorded in the manifest and excluded."))
     if ignored_groups:
-        warnings.append("整体检验未使用时间点：" + ", ".join(ignored_groups))
+        warnings.append(_t("整体检验未使用时间点：", "Timepoints not used by the overall test: ") + ", ".join(ignored_groups))
     if complete_count <= config.small_sample_warning_threshold:
-        warnings.append(f"仅有 {complete_count} 名完整人员，统计功效有限。")
+        warnings.append(_t(f"仅有 {complete_count} 名完整人员，统计功效有限。", f"Only {complete_count} complete subjects; statistical power is limited."))
     if table["n_subjects_missing_feature"].gt(0).any():
-        warnings.append("部分 feature 存在非有限值，按 feature 排除任一时间点缺失的人员。")
+        warnings.append(_t("部分 feature 存在非有限值，按 feature 排除任一时间点缺失的人员。", "Some features have non-finite values; subjects missing any timepoint are excluded per feature."))
     if processing.get("imputation") not in {None, "none"}:
-        warnings.append("检验使用 M05 填补后的强度；n_subjects 不等于原始三个时间点均检出的人员数。")
+        warnings.append(_t("检验使用 M05 填补后的强度；n_subjects 不等于原始三个时间点均检出的人员数。", "The test uses intensities after M05 imputation; n_subjects is not the number of subjects originally detected at all three timepoints."))
     source_config = qc_report.get("config", {})
     if any(source_config.get(key) is False for key in ("apply_qc_detection_filter", "apply_qc_rsd_filter")):
-        warnings.append("来源 M05 关闭了部分 QC 过滤；整体显著不代表技术重复性合格。")
-    warnings.append("人员间须独立；需评估残差分布、异常值和缺失机制。GG 校正不解决填补偏差或仪器漂移。")
+        warnings.append(_t("来源 M05 关闭了部分 QC 过滤；整体显著不代表技术重复性合格。", "Source M05 disabled some QC filters; overall significance does not imply technical reproducibility passed."))
+    warnings.append(_t("人员间须独立；需评估残差分布、异常值和缺失机制。GG 校正不解决填补偏差或仪器漂移。", "Subjects must be independent; assess residual distribution, outliers, and missingness mechanisms. GG correction does not fix imputation bias or instrument drift."))
     diagnostics: dict[str, Any] = {"analysis_unit": "subject", "time_factor": "categorical", "pairwise_design_checks": {}}
     selected = metadata.loc[metadata[config.subject_column].isin(
         manifest.loc[manifest["subject_status"].eq("complete"), "subject_id"]
@@ -270,9 +271,9 @@ def run_repeated_measures_analysis(
         diagnostics["pairwise_design_checks"][f"{a} / {b}"] = diagnostic
         warnings.extend(f"{a}/{b}: {note}" for note in notes)
     if not any(d["injection_order_available"] for d in diagnostics["pairwise_design_checks"].values()):
-        warnings.append("缺少进样顺序，不能评估时间点与进样顺序混杂。")
+        warnings.append(_t("缺少进样顺序，不能评估时间点与进样顺序混杂。", "Injection order is missing; confounding with timepoint cannot be assessed."))
     if not any(d["batch_available"] for d in diagnostics["pairwise_design_checks"].values()):
-        warnings.append("缺少批次信息，不能评估时间点与批次混杂。")
+        warnings.append(_t("缺少批次信息，不能评估时间点与批次混杂。", "Batch information is missing; confounding with timepoint cannot be assessed."))
     warnings = list(dict.fromkeys(warnings))
     valid_count = int(np.isfinite(table["p_value"]).sum())
     summary = {

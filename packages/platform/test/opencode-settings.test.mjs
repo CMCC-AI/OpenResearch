@@ -163,6 +163,7 @@ test("HTTP model settings require administrator permission and trusted origin", 
         origin: config.origin.origin,
         cookie: "orx_session=test",
         "content-type": "application/json",
+        "accept-language": "zh-CN",
       },
       body: "{}",
     });

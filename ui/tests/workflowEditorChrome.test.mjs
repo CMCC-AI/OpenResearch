@@ -4,6 +4,9 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import React from "react";
 import ts from "typescript";
+import { zhMessages } from "./paraglideMock.mjs";
+import { overwriteGetLocale } from "../src/paraglide/runtime.js";
+overwriteGetLocale(() => "zh-CN");
 import * as model from "../src/workflow/model.ts";
 import * as tidy from "../src/workflow/tidy.ts";
 const require = createRequire(import.meta.url);
@@ -98,6 +101,8 @@ function harness({ projectId, sessionId = null, nameSlot = null, savedDraft = nu
       listWorkflowSkills: async () => [],
       listMcpServers: async () => [],
     };
+    if (name === "../paraglide/messages.js") return { m: zhMessages };
+    if (name === "../locale") return { useLocale: () => "zh-CN" };
     return require(name);
   }, exported);
   // 工作流库是字符串桩：手动触发 onEdit 进入编辑器。渲染始终从

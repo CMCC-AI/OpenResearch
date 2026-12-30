@@ -260,6 +260,7 @@ export function sanitizeL3Selection({
   dailyQuota,
   qualityThreshold,
   strictMode = true,
+  locale = "zh-CN",
 }) {
   const candidateMap = new Map(
     (candidates || []).map((c) => [c.arxivBaseId, c]),
@@ -294,7 +295,10 @@ export function sanitizeL3Selection({
     if (!paperId || !candidateMap.has(paperId)) {
       rejectedByGuard.push({
         paper_id: paperId || "unknown",
-        reason: "防幻觉拦截：paper_id 不在本轮 L2 候选池内",
+        reason:
+          locale === "en"
+            ? "Hallucination guard: paper_id is not in this round's L2 candidate pool"
+            : "防幻觉拦截：paper_id 不在本轮 L2 候选池内",
       });
       continue;
     }
@@ -309,7 +313,10 @@ export function sanitizeL3Selection({
     if (strictMode && qualityScore < qualityThreshold) {
       rejectedByGuard.push({
         paper_id: paperId,
-        reason: `宁缺毋滥拦截：L3 综合分 ${qualityScore.toFixed(1)} 低于质量线 ${qualityThreshold.toFixed(1)}`,
+        reason:
+          locale === "en"
+            ? `Quality gate: L3 score ${qualityScore.toFixed(1)} is below threshold ${qualityThreshold.toFixed(1)}`
+            : `宁缺毋滥拦截：L3 综合分 ${qualityScore.toFixed(1)} 低于质量线 ${qualityThreshold.toFixed(1)}`,
       });
       continue;
     }
@@ -324,7 +331,10 @@ export function sanitizeL3Selection({
     });
     rationale = rationale.replace(/\s{2,}/g, " ").trim();
     if (!rationale) {
-      rationale = "与当前追踪主题的核心研究问题及方法边界高度契合。";
+      rationale =
+        locale === "en"
+          ? "Strongly aligned with the core research question and methodological scope of this topic."
+          : "与当前追踪主题的核心研究问题及方法边界高度契合。";
     }
 
     const matchType =
@@ -479,14 +489,17 @@ export async function runTrackingFunnelForSubscription({
   batchDate = new Date().toISOString().slice(0, 10),
   lookbackDays = 14,
   onProgress = null,
+  locale = "zh-CN",
 }) {
+  const isEn = locale === "en";
   const startMs = Date.now();
   const subRes = await pool.query(
     `SELECT * FROM track_subscriptions WHERE id = $1`,
     [subscriptionId],
   );
   const sub = subRes.rows[0];
-  if (!sub) throw new Error("追踪主题不存在");
+  if (!sub)
+    throw new Error(isEn ? "Tracking topic not found" : "追踪主题不存在");
 
   await recomputeExplicitCentroids(pool, subscriptionId);
   const refreshed = (
@@ -508,7 +521,9 @@ export async function runTrackingFunnelForSubscription({
   const papers = papersRes.rows;
   onProgress?.({
     stage: "screening",
-    stageMessage: `已加载 ${papers.length} 篇候选文献，正在按追踪规则严选…`,
+    stageMessage: isEn
+      ? `Loaded ${papers.length} candidate papers, screening against your rules…`
+      : `已加载 ${papers.length} 篇候选文献，正在按追踪规则严选…`,
     scannedCount: papers.length,
   });
   const sourceBreakdown = {};
@@ -606,9 +621,15 @@ export async function runTrackingFunnelForSubscription({
     downvoteHint: recentDownvoted.length
       ? recentDownvoted
           .slice(0, 6)
-          .map((d) => `${d.title}（${d.reason_tag || "不感兴趣"}）`)
-          .join("；")
-      : "暂无",
+          .map((d) =>
+            isEn
+              ? `${d.title} (${d.reason_tag || "not interested"})`
+              : `${d.title}（${d.reason_tag || "不感兴趣"}）`,
+          )
+          .join(isEn ? "; " : "；")
+      : isEn
+        ? "None"
+        : "暂无",
   };
 
   const batches = [];
@@ -654,7 +675,10 @@ export async function runTrackingFunnelForSubscription({
     batches,
     L2_CONCURRENCY,
     async (batch) => {
-      const out = await aiClient.scoreL2Batch(l2RuleContext, batch);
+      const out = await aiClient.scoreL2Batch(
+        { ...l2RuleContext, locale },
+        batch,
+      );
       const mode = out.mode || "heuristic";
       if (mode === "llm") {
         l2Stats.llmBatches += 1;
@@ -740,14 +764,20 @@ export async function runTrackingFunnelForSubscription({
       relevance: x.relevance,
       novelty: x.novelty,
       practicality: x.practicality,
-      briefReason: x.briefReason || "未达到进入终选的综合分阈值",
+      briefReason:
+        x.briefReason ||
+        (isEn
+          ? "Below the composite score threshold for final selection"
+          : "未达到进入终选的综合分阈值"),
     }));
 
   // L3 Final Curation
   let l3Mode = "none";
   let l3FallbackReason = null;
   let sanitized = {
-    headline: `今日扫描 ${papers.length} 篇 arXiv 论文，未发现满足「${refreshed.name}」严选门槛的论文。`,
+    headline: isEn
+      ? `Scanned ${papers.length} arXiv papers today; none met the curation threshold for "${refreshed.name}".`
+      : `今日扫描 ${papers.length} 篇 arXiv 论文，未发现满足「${refreshed.name}」严选门槛的论文。`,
     selectedPapers: [],
     discardedNotes: [],
   };
@@ -766,6 +796,7 @@ export async function runTrackingFunnelForSubscription({
       recentUpvotedPapers: recentUpvoted,
       recentDownvotedPapers: recentDownvoted,
       candidates: l2Passed,
+      locale,
     });
     l3Mode = rawL3.mode || l3Mode;
     l3FallbackReason = rawL3.reason || null;
@@ -779,6 +810,7 @@ export async function runTrackingFunnelForSubscription({
       dailyQuota: refreshed.daily_quota,
       qualityThreshold: refreshed.quality_threshold,
       strictMode: refreshed.strict_mode,
+      locale,
     });
   }
 
@@ -893,7 +925,9 @@ export async function runTrackingFunnelForSubscription({
     const selectedCount = sanitized.selectedPapers.length;
     onProgress?.({
       stage: "writing",
-      stageMessage: `已严选 ${selectedCount} 篇高相关论文，正在撰写专题文章…`,
+      stageMessage: isEn
+        ? `Curated ${selectedCount} relevant papers, drafting topic synthesis…`
+        : `已严选 ${selectedCount} 篇高相关论文，正在撰写专题文章…`,
       scannedCount: papers.length,
       selectedCount,
     });
@@ -916,13 +950,18 @@ export async function runTrackingFunnelForSubscription({
         subscription: refreshed,
         batchDate,
         newPapers: newPapersForArticle,
+        locale,
         onProgress: ({ contentLen }) => {
           onProgress?.({
             stage: "writing",
             stageMessage:
               contentLen > 0
-                ? `已严选 ${selectedCount} 篇高相关论文，正在撰写专题文章（已生成约 ${contentLen} 字）…`
-                : `已严选 ${selectedCount} 篇高相关论文，正在构思文章脉络…`,
+                ? isEn
+                  ? `Curated ${selectedCount} relevant papers, drafting topic synthesis (~${contentLen} chars)…`
+                  : `已严选 ${selectedCount} 篇高相关论文，正在撰写专题文章（已生成约 ${contentLen} 字）…`
+                : isEn
+                  ? `Curated ${selectedCount} relevant papers, outlining article structure…`
+                  : `已严选 ${selectedCount} 篇高相关论文，正在构思文章脉络…`,
             scannedCount: papers.length,
             selectedCount,
           });

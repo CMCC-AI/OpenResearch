@@ -636,7 +636,7 @@ export function ChatPanel({
         if (current) {
           if (pendingClientTurn.current?.id === row.id) pendingClientTurn.current = null;
           setPendingRecovery(null);
-          setAttachError((value) => value?.startsWith("发送结果尚未确认") || value === "上次发送仍未确认，请先核实结果或放弃本地记录。" ? null : value);
+          setAttachError((value) => value === m.chat_prev_send_unconfirmed() || value === m.chat_send_unconfirmed_check() || value === m.chat_send_unconfirmed_retry() ? null : value);
           if (samePendingComposer(entryComposer, row.composer) && samePendingComposer(composerLiveRef.current, entryComposer)) {
             composerLiveRef.current = { ...entryComposer, draft: "", attachments: [], annotations: [] };
             setDraft(""); setAttachments([]); setAnnotations([]);
@@ -666,7 +666,7 @@ export function ChatPanel({
     if (!row || row.scope !== pendingStorageScope || composerScopeRef.current.activeId !== row.sessionId || hasPendingFlight(row.key)) return;
     const live = composerLiveRef.current;
     if ((live.draft || live.attachments.length || live.annotations.length) && !samePendingComposer(live, row.composer)) {
-      setAttachError("编辑区已有内容，请先保留或清空后恢复上次草稿。");
+      setAttachError(m.chat_draft_conflict());
       return;
     }
     composerLiveRef.current = row.composer;
@@ -702,11 +702,11 @@ export function ChatPanel({
 
   /** Create the session a first message (or `!` command) lands in and open it. */
   async function openNewSession(selectionArg: ModelSelection, planMode: boolean | undefined, objective = draft, mode: WorkMode = researchMode) {
-    if (mode === "workflow" && !workflowDraftId) throw new Error("请先选择一条工作流，再开始。");
+    if (mode === "workflow" && !workflowDraftId) throw new Error(m.chat_select_workflow_start());
     const scope = composerScopeRef.current;
     const visit = projectVisitRef.current;
     const researchOption = mode === "workflow"
-      ? { mode: "team" as const, objective: objective.trim() || "工作流研究", workflowDraftId }
+      ? { mode: "team" as const, objective: objective.trim() || m.route_workflow_research(), workflowDraftId }
       : mode === "normal"
         ? null
         : { mode, objective: objective.trim() || researchModes[mode], workflowDraftId };
@@ -939,7 +939,7 @@ export function ChatPanel({
     onRespond: readOnly ? undefined : (answer) => {
       void respondChat(sessionId, answer)
         .finally(() => { void queryClient.invalidateQueries({ queryKey: getChatMessagesQuery(sessionId).queryKey }); })
-        .catch((error) => showAlert(`专家请求回复失败：${error instanceof Error ? error.message : String(error)}`, "error"));
+        .catch((error) => showAlert(m.chat_expert_question_failed({ error: error instanceof Error ? error.message : String(error) }), "error"));
     },
     predictTextTail: running,
   });
@@ -1068,7 +1068,7 @@ export function ChatPanel({
     if (pendingLoading || (activeId && pendingStorageScope && hasPendingFlight(pendingKey(pendingStorageScope, activeId)))) return;
     if (activeId && stopRequests.current.has(activeId)) return;
     if (!activeId && researchMode === "workflow" && !workflowDraftId) {
-      setAttachError("请先在上方选择一条工作流，再发送。");
+      setAttachError(m.chat_select_workflow_send());
       return;
     }
     const originalText = draft.trim();
@@ -1191,7 +1191,7 @@ export function ChatPanel({
       JSON.stringify(JSON.parse(pendingClientTurn.current.signature).workspace) === JSON.stringify(sessionsOptions.queryKey) &&
       pendingClientTurn.current.signature !== turnSignature
     ) {
-      setAttachError("上次发送仍未确认，请先核实结果或放弃本地记录。");
+      setAttachError(m.chat_prev_send_unconfirmed());
       return;
     }
     const retryingSubmission = pendingClientTurn.current?.signature === turnSignature ? pendingClientTurn.current : null;
@@ -1226,7 +1226,7 @@ export function ChatPanel({
       const persisted = await pendingJournal.save(row);
       pendingSaved = row;
       if (inSourceScope()) {
-        if (!persisted) setAttachError("浏览器无法持久保存恢复记录；本次仅在当前页面保留，请勿刷新。");
+        if (!persisted) setAttachError(m.chat_recovery_volatile());
       }
     };
     const finishPendingSubmission = async (sid: string) => {
@@ -1234,7 +1234,7 @@ export function ChatPanel({
       if (inSourceScope() && pendingClientTurn.current?.id === clientTurnId) pendingClientTurn.current = null;
       if (inSourceScope()) {
         setPendingRecovery((current) => current?.id === clientTurnId ? null : current);
-        setAttachError((current) => current === "浏览器无法持久保存恢复记录；本次仅在当前页面保留，请勿刷新。" ? null : current);
+        setAttachError((current) => current === m.chat_recovery_volatile() ? null : current);
       }
     };
     let deliveryAttempted = false;
@@ -1306,7 +1306,7 @@ export function ChatPanel({
           if (resolution === "rejected") await finishPendingSubmission(sid);
           if (error instanceof PendingConflictError) setPendingRefresh((value) => value + 1);
           if (resolution === "unknown" && pendingSaved) setPendingRecovery(pendingSaved);
-          setAttachError(resolution === "unknown" ? "发送结果尚未确认，请先检查对话与排队消息，避免重复提交。" : error instanceof Error ? error.message : String(error));
+          setAttachError(resolution === "unknown" ? m.chat_send_unconfirmed_check() : error instanceof Error ? error.message : String(error));
           clearFailedPlanCommand();
           restoreComposer();
         }
@@ -1418,7 +1418,7 @@ export function ChatPanel({
         if (!sid) return;
         if (resolution === "unknown") {
           if (pendingSaved) setPendingRecovery(pendingSaved);
-          if (inSourceScope()) setAttachError("发送结果尚未确认，请检查对话与排队消息后再重试。");
+          if (inSourceScope()) setAttachError(m.chat_send_unconfirmed_retry());
           await reseedSession(sid);
           return;
         }
@@ -1556,7 +1556,7 @@ export function ChatPanel({
                   <Transcript
                     key={activeId}
                     sessionKey={activeId ?? undefined}
-                    speaker={conversationStudy ? "研究负责人" : null}
+                    speaker={conversationStudy ? m.chat_speaker_lead() : null}
                     guests={timelineGuests}
                     renderGuest={renderTimelineGuest}
                     scrollRef={threadRef}
@@ -1653,7 +1653,7 @@ export function ChatPanel({
           {pendingPlan && !(revisingPlan && pendingPlan.promptId === revisingPlan.promptId) && (
             <PlanStrip
               synthesized={pendingPlan.synthesized}
-              agentLabel={activeSession ? "科研助手" : m.chat_the_agent()}
+              agentLabel={activeSession ? m.chat_assistant_label() : m.chat_the_agent()}
               showResumeModes={false}
               onView={(intent) => openPlan?.(pendingPlan.plan, pendingPlan.promptId, intent)}
               onApprove={(resumeMode) =>
@@ -1770,10 +1770,10 @@ export function ChatPanel({
                     pendingQuestion
                       ? m.chat_type_custom_answer()
                       : steering && activeHarness
-                        ? m.chat_steer_placeholder({ harness: "科研助手", shortcut: ltr(queueChord) })
+                        ? m.chat_steer_placeholder({ harness: m.chat_assistant_label(), shortcut: ltr(queueChord) })
                         : composerSelection && !activeHarness?.agentReady
-                          ? m.chat_harness_unavailable({ harness: "模型服务" })
-                          : conversationStatus?.placeholder ?? (conversationStudy ? "向研究负责人补充要求或提问" : "请输入您的研究内容，输入/使用命令和技能")
+                          ? m.chat_harness_unavailable({ harness: m.chat_model_service_label() })
+                          : conversationStatus?.placeholder ?? (conversationStudy ? m.chat_lead_placeholder() : m.start_panel_placeholder())
                   }
                   rows={2}
                   onPaste={onComposerPaste}
@@ -1786,7 +1786,7 @@ export function ChatPanel({
                     const scope = composerScopeRef.current;
                     void droppedMaterials(e.dataTransfer).then((entries) => {
                       if (composerScopeRef.current.projectId === scope.projectId && composerScopeRef.current.activeId === scope.activeId) addMaterialEntries(entries);
-                      else setAttachError("会话已切换，请在目标会话重新选择材料。");
+                      else setAttachError(m.chat_session_switched_materials());
                     }).catch((error) => setAttachError(String(error)));
                   }}
                   onChange={(e) => {
@@ -1893,7 +1893,7 @@ export function ChatPanel({
 
               {busy && steering && !bashActive && !pendingQuestion && draft.trim().length > 0 && (
                 <div className="px-3 pb-1 text-xs text-muted">
-                  Enter 实时纠偏 · {queueChord} 加入队列
+                  {m.chat_enter_steer_hint({ chord: queueChord })}
                 </div>
               )}
 

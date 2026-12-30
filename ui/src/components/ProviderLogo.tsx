@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { m } from "../paraglide/messages.js";
 import type { HarnessModel } from "../api";
 import { cn } from "./ui/cn";
 
@@ -24,19 +25,19 @@ export interface ProviderMeta {
 }
 
 const PROVIDER_META: Record<ProviderKey, Omit<ProviderMeta, "groupId">> = {
-  jiutian: { key: "jiutian", label: "九天 Jiutian" },
+  jiutian: { key: "jiutian", get label() { return m.provider_jiutian(); } },
   moonshot: { key: "moonshot", label: "Kimi / Moonshot" },
   deepseek: { key: "deepseek", label: "DeepSeek" },
   openai: { key: "openai", label: "OpenAI" },
   anthropic: { key: "anthropic", label: "Anthropic" },
-  zhipuai: { key: "zhipuai", label: "智谱 GLM" },
-  dashscope: { key: "dashscope", label: "通义千问 Qwen" },
+  zhipuai: { key: "zhipuai", get label() { return m.provider_zhipuai(); } },
+  dashscope: { key: "dashscope", get label() { return m.provider_dashscope(); } },
   google: { key: "google", label: "Google Gemini" },
   openrouter: { key: "openrouter", label: "OpenRouter" },
-  siliconflow: { key: "siliconflow", label: "硅基流动 SiliconFlow" },
-  opencode: { key: "opencode", label: "免费模型" },
-  local: { key: "local", label: "本地模型" },
-  other: { key: "other", label: "其他模型" },
+  siliconflow: { key: "siliconflow", get label() { return m.provider_siliconflow(); } },
+  opencode: { key: "opencode", get label() { return m.provider_free_models(); } },
+  local: { key: "local", get label() { return m.provider_local_models(); } },
+  other: { key: "other", get label() { return m.provider_other_models(); } },
 };
 
 function normalizeProviderKey(rawProvider: string, modelId: string): ProviderKey {

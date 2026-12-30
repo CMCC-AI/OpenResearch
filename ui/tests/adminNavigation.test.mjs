@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
+import { zhMessages } from "./paraglideMock.mjs";
 const require=createRequire(import.meta.url);
 function layout(user, canAccessResearch=false) {
   const code=ts.transpileModule(readFileSync(new URL("../src/product/AdminLayout.tsx",import.meta.url),"utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
@@ -12,6 +13,7 @@ function layout(user, canAccessResearch=false) {
     "@tanstack/react-router": { Link:({to,children,...props})=>React.createElement("a",{href:to,...props},children),Outlet:()=>React.createElement("div",null,"protected-management-content"),useRouterState:({select})=>select({location:{pathname:"/mobilesci/admin/cases"}}) },
     "./AuthSession":{useAuthSession:()=>({user,canAccessResearch,logout:async()=>{}})},
     "../appBasePath":{stripAppBase:(path)=>path.replace(/^\/mobilesci/,"")},
+    "../paraglide/messages.js": { m: zhMessages },
   };
   new Function("require","exports",code)((id)=>id in mocks?mocks[id]:require(id),exports);
   return renderToStaticMarkup(React.createElement(exports.AdminLayout));
@@ -47,6 +49,7 @@ function loadProductNav(user, canAccessResearch = true, pathname = "/mobilesci/p
     "../components/ui": { IconButton: () => null },
     "../components/ResearchNavigation": { ResearchProjectNavigation: () => null },
     "../components/AccountMenu": { AccountMenu: () => null },
+    "../paraglide/messages.js": { m: zhMessages },
   };
   new Function("require", "exports", code)((id) => id in mocks ? mocks[id] : /\.(svg|png)$/.test(id) ? { default: id } : require(id), exports);
   return exports;
@@ -134,7 +137,10 @@ test("desktop gateway sessions direct admin pages to web portal and disable admi
     return exports;
   };
   const router = { Link: ({ to, children, ...props }) => React.createElement("a", { href: to, ...props }, children) };
-  const notice = transpile("../src/product/WebPortalNotice.tsx", { "@tanstack/react-router": router });
+  const notice = transpile("../src/product/WebPortalNotice.tsx", {
+    "@tanstack/react-router": router,
+    "../paraglide/messages.js": { m: zhMessages },
+  });
   const queryCalls = [];
   const rq = {
     useQuery: (options) => {
@@ -158,6 +164,8 @@ test("desktop gateway sessions direct admin pages to web portal and disable admi
     "./FeaturedCases": { useCasesBase: () => "/api/platform-gateway" },
     "./featuredCasesApi": { caseRequest: async () => ({}), caseWrite: async () => ({}) },
     "./WebPortalNotice": notice,
+    "../paraglide/messages.js": { m: zhMessages },
+    "../locale": { useLocale: () => "zh-CN", formatDateTime: (v) => String(v), formatDate: (v) => String(v) },
   };
 
   const users = transpile("../src/product/AdminUsersPage.tsx", common);
@@ -220,6 +228,7 @@ test("workflows route omits the duplicate global header bar above its own tabs a
     },
     "../product/ProductNav": { PlatformFrame },
     "../workflow/WorkflowStudio": { WorkflowStudio: () => null },
+    "../paraglide/messages.js": { m: zhMessages },
   };
   new Function("require", "exports", code)((id) => (id in mocks ? mocks[id] : require(id)), exports);
   const html = renderToStaticMarkup(React.createElement(exports.Route.options.component));

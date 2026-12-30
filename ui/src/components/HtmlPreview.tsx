@@ -296,7 +296,7 @@ export function HtmlPreview({
             onClick={openInNewTab}
           >
             <ExternalLink size={12} aria-hidden="true" />
-            <span>在新标签页打开</span>
+            <span>{m.html_open_new_tab()}</span>
           </button>
         </div>
       )}

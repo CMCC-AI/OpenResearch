@@ -1,3 +1,4 @@
+import { m } from "../../paraglide/messages.js";
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -254,11 +255,11 @@ export default function PaperDetailWorkspace({
     setIngestNotice(null);
     try {
       await ingestLiteraturePaper(apiBase, paperId, paperHint);
-      setIngestNotice("已收录进精读库并加入后台 PDF / 中文解读 / 弹幕加工队列。");
+      setIngestNotice(m.pd_ingested());
       void queryClient.invalidateQueries({ queryKey: ["literature-native", "paper", apiBase, paperId] });
       void queryClient.invalidateQueries({ queryKey: ["literature-native", "danmaku", apiBase, paperId] });
     } catch (err: unknown) {
-      setIngestNotice(err instanceof Error ? err.message : "收录失败，请稍后重试");
+      setIngestNotice(err instanceof Error ? err.message : m.pd_ingest_failed());
     } finally {
       setIngesting(false);
     }
@@ -316,9 +317,9 @@ export default function PaperDetailWorkspace({
     setPanelTab("ai");
     setQuoted({
       text: sel.text,
-      label: `PDF 第 ${sel.pageNumber} 页`,
+      label: m.pd_pdf_page_lbl({ page: sel.pageNumber }),
       autoQuestion: translate
-        ? "请将上面引用的这段论文内容精准翻译为流畅的学术中文，并简要解释其中的专业术语。"
+        ? m.pd_translate_prompt_full()
         : undefined,
     });
   };
@@ -328,13 +329,13 @@ export default function PaperDetailWorkspace({
     setPanelTab("ai");
     setQuoted({
       text: item.evidenceQuote || item.text,
-      label: "AI 伴读弹幕",
-      autoQuestion: item.followUpPrompt || `请结合论文详细解释：${item.text}`,
+      label: m.dmk_title(),
+      autoQuestion: item.followUpPrompt || m.pd_dmk_followup({ text: item.text }),
     });
   };
 
   const handleSaveDanmakuNote = (item: PaperDanmakuItem) => {
-    void handleAddStandaloneNote(`[伴读摘录] ${item.text}${item.evidenceQuote ? `\n原文依据：${item.evidenceQuote}` : ""}`);
+    void handleAddStandaloneNote(m.pd_dmk_note({ text: item.text, quote: item.evidenceQuote ? m.pd_dmk_quote({ quote: item.evidenceQuote }) : "" }));
     setPanelOpen(true);
     setPanelTab("notes");
   };
@@ -370,7 +371,7 @@ export default function PaperDetailWorkspace({
               className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-border-variant px-2.5 py-1.5 text-xs font-medium text-subtext no-underline transition-colors hover:bg-surface hover:text-text"
             >
               <ArrowLeft size={14} />
-              <span>精读广场</span>
+              <span>{m.pd_breadcrumb_home()}</span>
             </Link>
             <div className="min-w-0">
               <h1 className="m-0 max-w-md truncate text-sm font-semibold text-text">
@@ -378,7 +379,7 @@ export default function PaperDetailWorkspace({
               </h1>
               <div className="flex items-center gap-2 text-xs text-muted">
                 <span className="font-mono">{paperId}</span>
-                {paper?.pdfStoredLocally && <span className="text-accent-green">本地高速 PDF</span>}
+                {paper?.pdfStoredLocally && <span className="text-accent-green">{m.pd_local_fast_pdf()}</span>}
                 {paper?.arxivUrl && (
                   <a
                     href={paper.arxivUrl}
@@ -407,7 +408,7 @@ export default function PaperDetailWorkspace({
                 }`}
               >
                 <FileText size={13} />
-                原文 PDF
+                {m.pd_tab_pdf()}
               </button>
               <button
                 type="button"
@@ -419,7 +420,7 @@ export default function PaperDetailWorkspace({
                 }`}
               >
                 <BookOpen size={13} />
-                深度解读
+                {m.lit_badge_deep_dive()}
                 {paper?.blog && <span className="size-1.5 rounded-full bg-primary" />}
               </button>
             </div>
@@ -431,7 +432,7 @@ export default function PaperDetailWorkspace({
                   type="button"
                   disabled={pageNumber <= 1}
                   onClick={() => jumpToPage(pageNumber - 1)}
-                  aria-label="上一页"
+                  aria-label={m.lit_prev_page()}
                   className="cursor-pointer rounded p-0.5 text-subtext hover:bg-background hover:text-text disabled:opacity-35"
                 >
                   <ChevronLeft size={14} />
@@ -443,7 +444,7 @@ export default function PaperDetailWorkspace({
                   type="button"
                   disabled={numPages > 0 && pageNumber >= numPages}
                   onClick={() => jumpToPage(pageNumber + 1)}
-                  aria-label="下一页"
+                  aria-label={m.lit_next_page()}
                   className="cursor-pointer rounded p-0.5 text-subtext hover:bg-background hover:text-text disabled:opacity-35"
                 >
                   <ChevronRight size={14} />
@@ -452,7 +453,7 @@ export default function PaperDetailWorkspace({
                 <button
                   type="button"
                   onClick={() => setScale((s) => Math.max(0.6, Math.round((s - 0.15) * 100) / 100))}
-                  aria-label="缩小"
+                  aria-label={m.pd_zoom_out()}
                   className="cursor-pointer rounded p-0.5 text-subtext hover:bg-background hover:text-text"
                 >
                   <ZoomOut size={13} />
@@ -461,7 +462,7 @@ export default function PaperDetailWorkspace({
                 <button
                   type="button"
                   onClick={() => setScale((s) => Math.min(2.0, Math.round((s + 0.15) * 100) / 100))}
-                  aria-label="放大"
+                  aria-label={m.pd_zoom_in()}
                   className="cursor-pointer rounded p-0.5 text-subtext hover:bg-background hover:text-text"
                 >
                   <ZoomIn size={13} />
@@ -478,7 +479,7 @@ export default function PaperDetailWorkspace({
                 canGenerate={Boolean(danmakuQuery.data?.canGenerate)}
                 isGenerating={generatingDanmaku}
                 totalDanmakuCount={danmakuContent?.items.length ?? 0}
-                anchorLabel={activeTab === "paper" ? `第 ${pageNumber} 页` : "当前章节"}
+                anchorLabel={activeTab === "paper" ? m.pdf_page_label({ page: pageNumber }) : m.pd_current_section()}
                 anchorItems={anchorDanmakuItems}
                 onChangePreferences={updateDanmakuPrefs}
                 onResetPreferences={resetDanmakuPrefs}
@@ -495,7 +496,7 @@ export default function PaperDetailWorkspace({
                 <button
                   type="button"
                   onClick={() => void toggleLibraryFlag("bookmarked", Boolean(viewerState?.bookmarked))}
-                  title={viewerState?.bookmarked ? "取消收藏" : "收藏到我的文库"}
+                  title={viewerState?.bookmarked ? m.lit_unbookmark() : m.lit_bookmark_to_lib()}
                   className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-1.5 text-xs transition-colors ${
                     viewerState?.bookmarked
                       ? "border-primary bg-primary-subtle text-primary"
@@ -507,7 +508,7 @@ export default function PaperDetailWorkspace({
                 <button
                   type="button"
                   onClick={() => void toggleLibraryFlag("liked", Boolean(viewerState?.liked))}
-                  title={viewerState?.liked ? "取消点赞" : "点赞论文"}
+                  title={viewerState?.liked ? m.lit_unlike() : m.pd_like_paper()}
                   className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-1.5 text-xs transition-colors ${
                     viewerState?.liked
                       ? "border-accent-red bg-accent-red-subtle text-accent-red"
@@ -519,7 +520,7 @@ export default function PaperDetailWorkspace({
                 <a
                   href={literaturePdfUrl(apiBase, paper)}
                   download={`${paper.id}.pdf`}
-                  title="下载 PDF"
+                  title={m.pd_download_pdf()}
                   className="inline-flex items-center rounded-lg border border-border-variant p-1.5 text-subtext hover:bg-surface hover:text-text"
                 >
                   <Download size={13} />
@@ -527,7 +528,7 @@ export default function PaperDetailWorkspace({
                 <button
                   type="button"
                   onClick={() => void copyShareUrl()}
-                  title="复制站内精读链接"
+                  title={m.pd_copy_link()}
                   className="inline-flex cursor-pointer items-center rounded-lg border border-border-variant p-1.5 text-subtext hover:bg-surface hover:text-text"
                 >
                   {copiedLink ? <Check size={13} className="text-accent-green" /> : <Share2 size={13} />}
@@ -538,7 +539,7 @@ export default function PaperDetailWorkspace({
                   className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-background transition-opacity hover:opacity-90"
                 >
                   <FolderPlus size={13} />
-                  <span>导入科研项目</span>
+                  <span>{m.pd_send_project()}</span>
                 </button>
               </>
             )}
@@ -546,7 +547,7 @@ export default function PaperDetailWorkspace({
             <button
               type="button"
               onClick={() => setPanelOpen((v) => !v)}
-              title={panelOpen ? "收起右侧协作栏" : "展开右侧协作栏"}
+              title={panelOpen ? m.pd_collapse_panel() : m.pd_expand_panel()}
               className="inline-flex cursor-pointer items-center rounded-lg border border-border-variant p-1.5 text-subtext hover:bg-surface hover:text-text"
             >
               {panelOpen ? <PanelRightClose size={14} /> : <PanelRightOpen size={14} />}
@@ -558,7 +559,7 @@ export default function PaperDetailWorkspace({
         {detailQuery.data && !inCorpus && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-accent-blue-border bg-accent-blue-subtle px-4 py-2 text-xs text-text">
             <span>
-              该 arXiv 论文尚未进入精选库，已为您实时直连原文 PDF。收录后将自动排队生成本地高速缓存、中文深度解读与 AI 伴读弹幕。
+              {m.pd_not_in_corpus()}
             </span>
             <button
               type="button"
@@ -566,7 +567,7 @@ export default function PaperDetailWorkspace({
               onClick={() => void handleIngestOnDemand()}
               className="shrink-0 cursor-pointer rounded-lg bg-primary px-3 py-1 font-medium text-background disabled:opacity-50"
             >
-              {ingesting ? "正在收录…" : "收录并生成深度解读"}
+              {ingesting ? m.pd_ingesting() : m.pd_ingest_btn()}
             </button>
           </div>
         )}
@@ -579,18 +580,18 @@ export default function PaperDetailWorkspace({
         {/* Main reading stage + side panel */}
         {detailQuery.isLoading ? (
           <div className="flex flex-1 items-center justify-center text-sm text-subtext">
-            正在加载论文精读工作台…
+            {m.pd_loading()}
           </div>
         ) : detailQuery.error || !paper ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
             <p className="m-0 text-sm font-medium text-text">
-              {detailQuery.error instanceof Error ? detailQuery.error.message : "未能找到该论文"}
+              {detailQuery.error instanceof Error ? detailQuery.error.message : m.pd_not_found()}
             </p>
             <Link
               to="/literature"
               className="rounded-lg border border-border px-4 py-2 text-xs font-medium text-text no-underline hover:bg-surface"
             >
-              返回论文精读广场
+              {m.pd_back_to_lit()}
             </Link>
           </div>
         ) : (
@@ -655,10 +656,10 @@ export default function PaperDetailWorkspace({
               <aside className="flex min-h-0 w-96 max-w-full shrink-0 flex-col border-s border-border-variant bg-background">
                 <div role="tablist" className="grid grid-cols-4 border-b border-border-variant bg-surface/50 p-1 text-xs">
                   {([
-                    ["ai", "AI 问答", Sparkles],
-                    ["notes", `笔记${notes.length ? ` (${notes.length})` : ""}`, StickyNote],
-                    ["discussion", "讨论", MessageSquare],
-                    ["similar", "相似", BookOpen],
+                    ["ai", m.pd_tab_ai(), Sparkles],
+                    ["notes", `${m.pd_tab_notes()}${notes.length ? ` (${notes.length})` : ""}`, StickyNote],
+                    ["discussion", m.pd_tab_disc(), MessageSquare],
+                    ["similar", m.pd_tab_similar(), BookOpen],
                   ] as const).map(([key, label, Icon]) => (
                     <button
                       key={key}

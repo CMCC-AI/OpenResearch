@@ -1,4 +1,5 @@
 import { ArrowDown, ArrowUp, TrendingUp } from "lucide-react";
+import { m } from "../paraglide/messages.js";
 import { useEffect, useMemo, useState } from "react";
 import type { Experiment, Run } from "../api";
 import type { TabOpenIntent } from "../tabPreview";
@@ -65,8 +66,8 @@ export function ExperimentsChart({
     return (
       <WorkspaceEmptyState
         icon={TrendingUp}
-        title="暂无可绘制的实验指标"
-        description="当实验运行完成并产出数值指标（Markdown 表格或 key: value）或耗时记录后，这里会自动绘制优化爬山曲线。"
+        title={m.exp_chart_empty_title()}
+        description={m.exp_chart_empty_desc()}
       />
     );
   }
@@ -111,9 +112,9 @@ export function ExperimentsChart({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <label className="flex items-center gap-1.5 text-xs text-subtext">
-            <span>指标</span>
+            <span>{m.exp_chart_metric_label()}</span>
             <select
-              aria-label="选择趋势图指标"
+              aria-label={m.exp_chart_metric_aria()}
               value={activeMetric}
               onChange={(event) => setSelectedMetric(event.target.value)}
               className="h-7 rounded border border-border bg-panel px-2 text-xs text-text focus:border-primary focus:outline-none"
@@ -127,7 +128,7 @@ export function ExperimentsChart({
           </label>
           <button
             type="button"
-            aria-label="切换优化方向"
+            aria-label={m.exp_chart_dir_aria()}
             onClick={() =>
               setDirectionOverride((prev) => ({
                 ...prev,
@@ -139,12 +140,12 @@ export function ExperimentsChart({
             {direction === "maximize" ? (
               <>
                 <ArrowUp size={12} className="text-accent-green" aria-hidden="true" />
-                <span>越高越好</span>
+                <span>{m.exp_chart_higher_better()}</span>
               </>
             ) : (
               <>
                 <ArrowDown size={12} className="text-primary" aria-hidden="true" />
-                <span>越低越好</span>
+                <span>{m.exp_chart_lower_better()}</span>
               </>
             )}
           </button>
@@ -152,17 +153,17 @@ export function ExperimentsChart({
 
         <div className="flex flex-wrap items-center gap-4 text-xs">
           <span className="text-subtext">
-            数据点 <strong className="font-mono text-text">{series.points.length}</strong>
+            {m.exp_chart_points()} <strong className="font-mono text-text">{series.points.length}</strong>
           </span>
           <span className="text-subtext">
-            当前最佳{" "}
+            {m.exp_chart_best_prefix()}{" "}
             <strong className="font-mono text-primary">
               {series.bestPoint ? fmtVal(series.bestPoint.value) : "—"}
             </strong>
             {series.bestPoint ? ` (${series.bestPoint.slug})` : ""}
           </span>
           <span className="text-subtext">
-            较基线变化 <strong className="font-mono text-text">{deltaText}</strong>
+            {m.exp_chart_delta()} <strong className="font-mono text-text">{deltaText}</strong>
           </span>
         </div>
       </div>
@@ -172,7 +173,7 @@ export function ExperimentsChart({
           viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
           className="h-auto w-full max-w-full"
           role="img"
-          aria-label={`${metricDisplayLabel(activeMetric)} 实验指标爬山趋势图`}
+          aria-label={m.exp_chart_svg_aria({ metric: metricDisplayLabel(activeMetric) })}
         >
           {ticks.map((tick) => {
             const y = yOf(tick);
@@ -233,7 +234,7 @@ export function ExperimentsChart({
                   if (exp) onOpen(exp, "preview");
                 }}
               >
-                <title>{`${pt.label} · ${fmtVal(pt.value)}${pt.isGlobalBest ? "（当前最佳）" : ""}`}</title>
+                <title>{`${pt.label} · ${fmtVal(pt.value)}${pt.isGlobalBest ? m.exp_chart_best_suffix() : ""}`}</title>
                 <circle cx={cx} cy={cy} r={12} fill="transparent" />
                 {pt.isGlobalBest && (
                   <circle
@@ -276,7 +277,7 @@ export function ExperimentsChart({
               <span className="font-mono text-muted">#{activePoint.index + 1}</span>
               <span className="truncate font-medium text-text">{activePoint.label}</span>
               {activePoint.isGlobalBest && (
-                <span className="rounded bg-primary-subtle px-1.5 py-0.5 text-primary">最佳</span>
+                <span className="rounded bg-primary-subtle px-1.5 py-0.5 text-primary">{m.exp_chart_best_badge()}</span>
               )}
             </div>
             <span className="font-mono tabular-nums text-text">

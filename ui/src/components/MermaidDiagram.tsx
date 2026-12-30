@@ -1,4 +1,5 @@
 import { Check, Code2, Copy, Eye } from "lucide-react";
+import { m } from "../paraglide/messages.js";
 import { useEffect, useId, useState } from "react";
 import { buildMermaidInitConfig } from "./mermaidHelpers";
 
@@ -76,7 +77,7 @@ export function MermaidDiagram({
       .catch((cause) => {
         if (!cancelled) {
           setSvg(null);
-          setError(cause instanceof Error ? cause.message : "Mermaid 语法错误");
+          setError(cause instanceof Error ? cause.message : m.mermaid_syntax_error());
         }
       });
 
@@ -105,7 +106,7 @@ export function MermaidDiagram({
               onClick={() => setShowSource((prev) => !prev)}
             >
               {showSource ? <Eye size={12} aria-hidden="true" /> : <Code2 size={12} aria-hidden="true" />}
-              <span>{showSource ? "图表" : "源码"}</span>
+              <span>{showSource ? m.mermaid_view_diagram() : m.mermaid_view_source()}</span>
             </button>
           )}
           <button
@@ -114,14 +115,14 @@ export function MermaidDiagram({
             onClick={copySource}
           >
             {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
-            <span>{copied ? "已复制" : "复制"}</span>
+            <span>{copied ? m.mermaid_copied() : m.mermaid_copy()}</span>
           </button>
         </div>
       </div>
 
       {streaming ? (
         <div className="p-3">
-          <div className="mb-1.5 text-xs text-muted">图表生成中…</div>
+          <div className="mb-1.5 text-xs text-muted">{m.mermaid_generating()}</div>
           <pre className="m-0 overflow-x-auto border-0 bg-transparent p-0 font-mono text-xs text-subtext">
             <code>{code}</code>
           </pre>
@@ -133,7 +134,7 @@ export function MermaidDiagram({
       ) : error ? (
         <div className="p-3">
           <div role="alert" className="mb-2 inline-flex rounded border border-accent-red/40 bg-accent-red/10 px-2 py-0.5 text-xs text-accent-red">
-            图表渲染失败，已回退显示源码：{error}
+            {m.mermaid_render_failed({ error })}
           </div>
           <pre className="m-0 overflow-x-auto border-0 bg-transparent p-0 font-mono text-sm text-text">
             <code>{code}</code>
@@ -146,7 +147,7 @@ export function MermaidDiagram({
           dangerouslySetInnerHTML={{ __html: svg }}
         />
       ) : (
-        <div className="p-3 text-xs text-muted">正在渲染图表…</div>
+        <div className="p-3 text-xs text-muted">{m.mermaid_rendering()}</div>
       )}
     </div>
   );

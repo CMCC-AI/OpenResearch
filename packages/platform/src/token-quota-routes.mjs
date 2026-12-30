@@ -1,7 +1,9 @@
 import { check, sameOrigin } from "./security.mjs";
 import { tokenInteger } from "./token-quotas.mjs";
+import { localize, requestLocale } from "./i18n.mjs";
 export function tokenQuotaRoutes({ config, pool, quota, input, json }) {
   return async (req, res, path, s, trustedOrigin = config.origin.origin) => {
+    const locale = requestLocale(req, s);
     if (path === "/api/platform/token-quota") {
       check(req.method === "GET", 405);
       json(
@@ -14,8 +16,20 @@ export function tokenQuotaRoutes({ config, pool, quota, input, json }) {
     }
     const prefix = "/api/platform/admin/token-quotas";
     if (path !== prefix && path !== prefix + "/reconcile") return false;
-    check(s.is_admin, 403, "仅系统管理员可配置用户额度");
-    check(config.tokenQuota.enabled, 409, "Token 配额尚未启用");
+    check(
+      s.is_admin,
+      403,
+      localize(
+        locale,
+        "Only system administrators can configure user quotas.",
+        "仅系统管理员可配置用户额度",
+      ),
+    );
+    check(
+      config.tokenQuota.enabled,
+      409,
+      localize(locale, "Token quotas are not enabled.", "Token 配额尚未启用"),
+    );
     check(["GET", "POST"].includes(req.method), 405);
     const value =
       req.method === "GET"
@@ -26,7 +40,7 @@ export function tokenQuotaRoutes({ config, pool, quota, input, json }) {
     check(
       typeof value.email === "string" && value.email.length <= 254,
       400,
-      "请填写用户邮箱",
+      localize(locale, "Enter the user email address.", "请填写用户邮箱"),
     );
     const user = (
       await pool.query(
@@ -34,7 +48,7 @@ export function tokenQuotaRoutes({ config, pool, quota, input, json }) {
         [value.email.trim().toLowerCase()],
       )
     ).rows[0];
-    check(user, 404, "用户不存在");
+    check(user, 404, localize(locale, "User not found.", "用户不存在"));
     if (path === prefix + "/reconcile") {
       check(
         req.method === "POST" &&
@@ -42,7 +56,7 @@ export function tokenQuotaRoutes({ config, pool, quota, input, json }) {
           value.reason.trim().length > 0 &&
           value.reason.length <= 500,
         400,
-        "请填写补账原因",
+        localize(locale, "Enter a reconciliation reason.", "请填写补账原因"),
       );
       check(
         typeof value.requestId === "string" &&
@@ -50,7 +64,7 @@ export function tokenQuotaRoutes({ config, pool, quota, input, json }) {
             value.requestId,
           ),
         400,
-        "请求标识无效",
+        localize(locale, "Invalid request ID.", "请求标识无效"),
       );
       const request = (
         await pool.query(
@@ -58,7 +72,11 @@ export function tokenQuotaRoutes({ config, pool, quota, input, json }) {
           [value.requestId, user.id],
         )
       ).rows[0];
-      check(request, 404, "用户请求不存在");
+      check(
+        request,
+        404,
+        localize(locale, "User request not found.", "用户请求不存在"),
+      );
       await quota.settle(
         request.id,
         tokenInteger(value.actualTokens),

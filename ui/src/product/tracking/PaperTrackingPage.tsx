@@ -28,6 +28,8 @@ import {
   prepareMaterialAttachments,
 } from "../../materialUploads";
 import { getWorkspaceGeneration } from "../../queries/client";
+import { useLocale } from "../../locale";
+import { m } from "../../paraglide/messages.js";
 import { useOptionalAuthSession } from "../AuthSession";
 import { briefToMarkdownFile } from "../discoverWorkflows";
 import { PlatformFrame } from "../ProductNav";
@@ -64,6 +66,7 @@ import type {
 } from "./trackingTypes";
 
 export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
+  const locale = useLocale();
   const auth = useOptionalAuthSession();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -116,7 +119,7 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
   };
 
   const metaQuery = useQuery({
-    queryKey: ["paper-tracking", "meta", baseUrl],
+    queryKey: ["paper-tracking", "meta", baseUrl, locale],
     queryFn: ({ signal }) => fetchTrackingMeta(baseUrl, signal),
     staleTime: 300_000,
     retry: false,
@@ -234,9 +237,9 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
           await queryClient.invalidateQueries({
             queryKey: ["paper-tracking", "article"],
           });
-          showToast("ok", "追踪规则已更新，后台正在自动重新筛选并生成文章");
+          showToast("ok", m.tracking_toast_updated_running());
         } else {
-          showToast("ok", "追踪规则已更新");
+          showToast("ok", m.tracking_toast_updated());
         }
       } else {
         const res = await createTrackingSubscription(baseUrl, payload);
@@ -248,10 +251,7 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
         await queryClient.invalidateQueries({
           queryKey: ["paper-tracking", "article"],
         });
-        showToast(
-          "ok",
-          "追踪主题已创建，后台已自动开始同步文献并撰写首篇文章",
-        );
+        showToast("ok", m.tracking_toast_created());
       }
       if (initialSeed) {
         void navigate({
@@ -276,9 +276,12 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
       await queryClient.invalidateQueries({
         queryKey: ["paper-tracking", "meta"],
       });
-      showToast("ok", "已启动后台更新，完成后将自动刷新文章");
+      showToast("ok", m.tracking_toast_run_started());
     } catch (err) {
-      showToast("error", err instanceof Error ? err.message : "启动更新失败");
+      showToast(
+        "error",
+        err instanceof Error ? err.message : m.tracking_toast_run_failed(),
+      );
     } finally {
       setRunningSub(false);
     }
@@ -292,9 +295,12 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
       await queryClient.invalidateQueries({
         queryKey: ["paper-tracking", "article"],
       });
-      showToast("ok", "已启动后台撰写，完成后将自动呈现文章");
+      showToast("ok", m.tracking_toast_synth_started());
     } catch (err) {
-      showToast("error", err instanceof Error ? err.message : "启动撰写失败");
+      showToast(
+        "error",
+        err instanceof Error ? err.message : m.tracking_toast_synth_failed(),
+      );
     } finally {
       setRunningSub(false);
     }
@@ -311,10 +317,15 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
       });
       showToast(
         "ok",
-        nextStatus === "paused" ? "已暂停每日追踪" : "已恢复每日追踪",
+        nextStatus === "paused"
+          ? m.tracking_toast_paused()
+          : m.tracking_toast_resumed(),
       );
     } catch (err) {
-      showToast("error", err instanceof Error ? err.message : "操作失败");
+      showToast(
+        "error",
+        err instanceof Error ? err.message : m.tracking_toast_action_failed(),
+      );
     }
   };
 
@@ -328,9 +339,12 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
         queryKey: ["paper-tracking", "subscriptions"],
       });
       setSelectedSubId(null);
-      showToast("ok", "已删除追踪主题及文章档案");
+      showToast("ok", m.tracking_toast_deleted());
     } catch (err) {
-      showToast("error", err instanceof Error ? err.message : "删除失败");
+      showToast(
+        "error",
+        err instanceof Error ? err.message : m.tracking_toast_delete_failed(),
+      );
     }
   };
 
@@ -359,14 +373,14 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
     a.download = `${activeSub.name}-v${articleQuery.data.article.version}.md`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast("ok", "已导出为 Markdown 文件");
+    showToast("ok", m.tracking_toast_exported());
   };
 
   const handleSaveToProject = async () => {
     if (!activeSub || !articleQuery.data?.article) return;
     const targetProject = projectsQuery.data?.[0];
     if (!targetProject) {
-      showToast("error", "请先前往「新对话」创建一个科研项目后再存入材料库");
+      showToast("error", m.tracking_toast_need_project());
       return;
     }
     setSavingToProject(true);
@@ -382,10 +396,18 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
       );
       showToast(
         "ok",
-        `已将活体文章 v${articleQuery.data.article.version} 存入项目「${targetProject.name}」材料库`,
+        m.tracking_toast_saved_to_project({
+          version: articleQuery.data.article.version,
+          name: targetProject.name,
+        }),
       );
     } catch (err) {
-      showToast("error", err instanceof Error ? err.message : "存入项目失败");
+      showToast(
+        "error",
+        err instanceof Error
+          ? err.message
+          : m.tracking_toast_save_project_failed(),
+      );
     } finally {
       setSavingToProject(false);
     }
@@ -412,7 +434,10 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
         queryKey: ["paper-tracking", "article"],
       });
     } catch (err) {
-      showToast("error", err instanceof Error ? err.message : "操作失败");
+      showToast(
+        "error",
+        err instanceof Error ? err.message : m.tracking_toast_action_failed(),
+      );
     } finally {
       setBusyPaperId(null);
     }
@@ -426,9 +451,15 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
       await queryClient.invalidateQueries({
         queryKey: ["paper-tracking", "subscriptions"],
       });
-      showToast("ok", `已将 ${item.arxivBaseId} 设为种子论文`);
+      showToast(
+        "ok",
+        m.tracking_toast_seed_added({ id: item.arxivBaseId }),
+      );
     } catch (err) {
-      showToast("error", err instanceof Error ? err.message : "添加种子失败");
+      showToast(
+        "error",
+        err instanceof Error ? err.message : m.tracking_toast_seed_add_failed(),
+      );
     } finally {
       setBusyPaperId(null);
     }
@@ -447,9 +478,12 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
       await queryClient.invalidateQueries({
         queryKey: ["paper-tracking", "article"],
       });
-      showToast("ok", "已记录正向偏好，将在下次更新中生效");
+      showToast("ok", m.tracking_toast_upvote_ok());
     } catch (err) {
-      showToast("error", err instanceof Error ? err.message : "提交失败");
+      showToast(
+        "error",
+        err instanceof Error ? err.message : m.tracking_toast_submit_failed(),
+      );
     } finally {
       setBusyPaperId(null);
     }
@@ -475,11 +509,14 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
       showToast(
         "ok",
         reason === "incremental"
-          ? "已提高本主题新颖度门槛"
-          : "已记录负向反馈，下次更新将自动避开",
+          ? m.tracking_toast_downvote_novelty()
+          : m.tracking_toast_downvote_ok(),
       );
     } catch (err) {
-      showToast("error", err instanceof Error ? err.message : "提交失败");
+      showToast(
+        "error",
+        err instanceof Error ? err.message : m.tracking_toast_submit_failed(),
+      );
     } finally {
       setBusyPaperId(null);
     }
@@ -526,9 +563,15 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
       await queryClient.invalidateQueries({
         queryKey: ["paper-tracking", "subscriptions"],
       });
-      showToast("ok", `已将「${phrase.trim()}」加入硬排除规则`);
+      showToast(
+        "ok",
+        m.tracking_toast_block_added({ phrase: phrase.trim() }),
+      );
     } catch (err) {
-      showToast("error", err instanceof Error ? err.message : "添加失败");
+      showToast(
+        "error",
+        err instanceof Error ? err.message : m.tracking_toast_block_failed(),
+      );
     } finally {
       setBusyPaperId(null);
     }
@@ -586,16 +629,18 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
         queryKey: ["paper-tracking", "meta"],
       });
       if (article) {
-        showToast("ok", "专题文章已自动生成并更新");
+        showToast("ok", m.tracking_toast_article_updated());
       }
     }
     prevJobRef.current = { subId: activeSub.id, status: curStatus };
   }, [activeSub?.id, activeJob?.status, article?.version]);
 
   const formatElapsed = (sec: number) => {
-    const m = Math.floor(sec / 60);
+    const m_ = Math.floor(sec / 60);
     const s = sec % 60;
-    return m > 0 ? `${m}分${String(s).padStart(2, "0")}秒` : `${s}秒`;
+    return m_ > 0
+      ? m.tracking_elapsed_min_sec({ m: m_, s: String(s).padStart(2, "0") })
+      : m.tracking_elapsed_sec({ s });
   };
 
   const stageIndex =
@@ -606,7 +651,7 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
         : 0;
 
   return (
-    <PlatformFrame title="论文追踪">
+    <PlatformFrame title={m.tracking_page_title()}>
       <main className="min-h-0 flex-1 overflow-y-auto px-7 py-8 [@media((max-width:_960px))]:px-5 max-sm:px-4">
         <div className="mx-auto max-w-220 space-y-6">
           {toast && (
@@ -640,11 +685,13 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                 className="mt-0.5 shrink-0 text-accent-amber"
               />
               <div>
-                <div className="font-semibold">暂无法连接到论文追踪服务</div>
+                <div className="font-semibold">
+                  {m.tracking_service_error_title()}
+                </div>
                 <p className="mt-1 mb-0 text-xs text-subtext">
                   {subsQuery.error instanceof Error
                     ? subsQuery.error.message
-                    : "请确认已登录平台账户，或稍后重试。"}
+                    : m.tracking_service_error_hint()}
                 </p>
               </div>
             </section>
@@ -654,9 +701,11 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
           {subsQuery.isSuccess && subscriptions.length === 0 && (
             <div className="space-y-8 py-4">
               <header className="max-w-2xl">
-                <h1 className="product-page-title m-0">论文追踪</h1>
+                <h1 className="product-page-title m-0">
+                  {m.tracking_page_title()}
+                </h1>
                 <p className="mt-2.5 mb-0 text-sm leading-relaxed text-subtext">
-                  围绕关注方向持续跟踪前沿文献，自动更新专题综述。
+                  {m.tracking_page_subtitle()}
                 </p>
                 <div className="mt-5">
                   <button
@@ -670,7 +719,7 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                     className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-primary px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-primary-hover"
                   >
                     <Plus size={16} aria-hidden="true" />
-                    <span>创建首个追踪主题</span>
+                    <span>{m.tracking_create_first_btn()}</span>
                   </button>
                 </div>
               </header>
@@ -683,7 +732,7 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                       className="text-primary"
                       aria-hidden="true"
                     />
-                    <span>或从科研方向预置模板开始</span>
+                    <span>{m.tracking_templates_heading()}</span>
                   </div>
                   <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                     {meta.templates.map((tpl) => (
@@ -703,7 +752,9 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                             {tpl.name}
                           </span>
                           <span className="text-xs text-muted">
-                            每期上限 {tpl.dailyQuota} 篇
+                            {m.tracking_template_quota({
+                              count: tpl.dailyQuota,
+                            })}
                           </span>
                         </div>
                         <p className="mt-1.5 mb-3 text-xs leading-relaxed text-subtext">
@@ -770,7 +821,10 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                     >
                       <Plus size={13} aria-hidden="true" />
                       <span>
-                        新建（{subscriptions.length}/{maxTrackers}）
+                        {m.tracking_new_btn({
+                          count: subscriptions.length,
+                          max: maxTrackers,
+                        })}
                       </span>
                     </button>
                   )}
@@ -784,7 +838,7 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                   >
                     <History size={12} aria-hidden="true" />
                     <span className="tabular-nums">
-                      历史版本 ({historyVersions.length})
+                      {m.tracking_history_btn({ count: historyVersions.length })}
                     </span>
                   </button>
                   <button
@@ -794,7 +848,7 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                   >
                     <Library size={12} aria-hidden="true" />
                     <span className="tabular-nums">
-                      证据库 ({libraryCount})
+                      {m.tracking_library_btn({ count: libraryCount })}
                     </span>
                   </button>
                   <button
@@ -802,20 +856,20 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                     onClick={() => void handleTogglePause(activeSub)}
                     title={
                       activeSub.trackStatus === "paused"
-                        ? "恢复每日追踪"
-                        : "暂停每日追踪"
+                        ? m.tracking_resume_title()
+                        : m.tracking_pause_title()
                     }
                     className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border-variant bg-background px-2.5 py-1.5 text-xs text-subtext hover:border-border hover:text-text"
                   >
                     {activeSub.trackStatus === "paused" ? (
                       <>
                         <Play size={12} />
-                        <span>恢复</span>
+                        <span>{m.tracking_resume_btn()}</span>
                       </>
                     ) : (
                       <>
                         <Pause size={12} />
-                        <span>暂停</span>
+                        <span>{m.tracking_pause_btn()}</span>
                       </>
                     )}
                   </button>
@@ -830,12 +884,12 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                     className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border-variant bg-background px-2.5 py-1.5 text-xs text-subtext hover:border-border hover:text-text"
                   >
                     <SlidersHorizontal size={12} />
-                    <span>规则</span>
+                    <span>{m.tracking_rules_btn()}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setDeleteConfirmSub(activeSub)}
-                    aria-label="删除当前追踪主题"
+                    aria-label={m.tracking_delete_aria()}
                     className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-border-variant bg-background p-1.5 text-muted hover:border-accent-red hover:text-accent-red"
                   >
                     <Trash2 size={12} />
@@ -861,11 +915,13 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                       className="mt-0.5 shrink-0 text-accent-amber"
                     />
                     <div>
-                      <div className="font-semibold">加载文章失败</div>
+                      <div className="font-semibold">
+                        {m.tracking_load_article_error()}
+                      </div>
                       <p className="mt-1 mb-0 text-xs text-subtext">
                         {articleQuery.error instanceof Error
                           ? articleQuery.error.message
-                          : "请稍后重试，历史文章记录已保留在服务端。"}
+                          : m.tracking_load_article_hint()}
                       </p>
                     </div>
                   </div>
@@ -875,7 +931,7 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                     className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-text hover:bg-surface"
                   >
                     <RefreshCw size={12} />
-                    <span>重新加载</span>
+                    <span>{m.tracking_reload_btn()}</span>
                   </button>
                 </section>
               )}
@@ -891,20 +947,30 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                           className="animate-spin text-primary"
                           aria-hidden="true"
                         />
-                        <span>正在后台生成「{activeSub.name}」</span>
+                        <span>
+                          {m.tracking_generating_title({
+                            name: activeSub.name,
+                          })}
+                        </span>
                       </div>
                       <p className="m-0 text-xs text-subtext">
                         {activeJob?.stageMessage ||
-                          "正在同步最新多源文献并筛选高相关研究…"}
+                          m.tracking_generating_default_msg()}
                       </p>
                     </div>
                     <span className="rounded-lg bg-surface px-2.5 py-1 font-mono text-xs tabular-nums text-subtext">
-                      已运行 {formatElapsed(elapsedSec)}
+                      {m.tracking_elapsed_label({
+                        time: formatElapsed(elapsedSec),
+                      })}
                     </span>
                   </div>
 
                   <ol className="mt-6 grid list-none grid-cols-1 gap-3 p-0 md:grid-cols-3">
-                    {["文献同步", "精准筛选", "深度撰写"].map((label, idx) => {
+                    {[
+                      m.tracking_stage_sync(),
+                      m.tracking_stage_screen(),
+                      m.tracking_stage_write(),
+                    ].map((label, idx) => {
                       const done = idx < stageIndex;
                       const current = idx === stageIndex;
                       return (
@@ -962,11 +1028,11 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                         />
                         <div>
                           <div className="text-sm font-semibold text-text">
-                            首篇文章后台生成失败
+                            {m.tracking_first_gen_failed()}
                           </div>
                           <p className="mt-1 mb-0 text-xs text-subtext">
                             {activeJob.error ||
-                              "生成过程中出现异常，请稍后重试。"}
+                              m.tracking_first_gen_failed_hint()}
                           </p>
                         </div>
                       </div>
@@ -982,7 +1048,7 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                               className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-3.5 py-1.5 text-xs font-medium text-white hover:bg-primary-hover disabled:opacity-50"
                             >
                               <Sparkles size={12} />
-                              <span>重新撰写文章</span>
+                              <span>{m.tracking_resynthesize_btn()}</span>
                             </button>
                             <button
                               type="button"
@@ -993,7 +1059,7 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                               className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-text hover:bg-surface disabled:opacity-50"
                             >
                               <RefreshCw size={12} />
-                              <span>重新筛选并撰写</span>
+                              <span>{m.tracking_rescreen_write_btn()}</span>
                             </button>
                           </>
                         ) : (
@@ -1006,7 +1072,7 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                             className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-3.5 py-1.5 text-xs font-medium text-white hover:bg-primary-hover disabled:opacity-50"
                           >
                             <RefreshCw size={12} />
-                            <span>重新尝试</span>
+                            <span>{m.tracking_retry_attempt_btn()}</span>
                           </button>
                         )}
                       </div>
@@ -1028,10 +1094,16 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                     />
                     <h2 className="mt-4 mb-0 text-lg font-semibold text-text">
                       {bundle?.pendingDeliveryCount
-                        ? `已筛选出 ${bundle.pendingDeliveryCount} 篇文献，尚未完成文章撰写`
+                        ? m.tracking_empty_pending({
+                            count: bundle.pendingDeliveryCount,
+                          })
                         : latestRun && latestRun.selectedCount === 0
-                          ? `已扫描 ${latestRun.scannedCount} 篇，暂无符合当前条件的论文`
-                          : `「${activeSub.name}」尚未启动后台采编`}
+                          ? m.tracking_empty_zero_match({
+                              count: latestRun.scannedCount,
+                            })
+                          : m.tracking_empty_not_started({
+                              name: activeSub.name,
+                            })}
                     </h2>
                     <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
                       {bundle?.pendingDeliveryCount ? (
@@ -1042,7 +1114,7 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                           className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-primary px-5 py-2.5 text-sm font-medium text-white hover:bg-primary-hover disabled:opacity-50"
                         >
                           <Sparkles size={14} />
-                          <span>立即生成主题文章</span>
+                          <span>{m.tracking_generate_now_btn()}</span>
                         </button>
                       ) : latestRun && latestRun.selectedCount === 0 ? (
                         <button
@@ -1056,7 +1128,7 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                           className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-primary px-5 py-2.5 text-sm font-medium text-white hover:bg-primary-hover"
                         >
                           <SlidersHorizontal size={14} />
-                          <span>调整追踪规则</span>
+                          <span>{m.tracking_adjust_rules_btn()}</span>
                         </button>
                       ) : null}
                       <button
@@ -1068,8 +1140,8 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                         <RefreshCw size={14} />
                         <span>
                           {latestRun && latestRun.selectedCount === 0
-                            ? "再次检查新文献"
-                            : "启动后台采编"}
+                            ? m.tracking_check_new_btn()
+                            : m.tracking_start_pipeline_btn()}
                         </span>
                       </button>
                     </div>
@@ -1088,11 +1160,13 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                         />
                         <span className="font-medium">
                           {activeJob?.stageMessage ||
-                            "后台正在拉取最新文献并更新文章…"}
+                            m.tracking_bg_updating_default()}
                         </span>
                       </div>
                       <span className="font-mono tabular-nums text-subtext">
-                        已运行 {formatElapsed(elapsedSec)}
+                        {m.tracking_elapsed_label({
+                          time: formatElapsed(elapsedSec),
+                        })}
                       </span>
                     </div>
                   )}
@@ -1105,7 +1179,10 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                       <div className="flex items-center gap-2">
                         <AlertCircle size={13} className="text-accent-amber" />
                         <span>
-                          最近一次后台更新失败：{activeJob.error || "请稍后重试"}
+                          {m.tracking_bg_update_failed({
+                            error:
+                              activeJob.error || m.tracking_please_retry_later(),
+                          })}
                         </span>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -1119,7 +1196,7 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                               }
                               className="cursor-pointer rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium text-primary hover:bg-surface disabled:opacity-50"
                             >
-                              重试撰写
+                              {m.tracking_retry_write_btn()}
                             </button>
                             <button
                               type="button"
@@ -1129,7 +1206,7 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                               }
                               className="cursor-pointer rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium text-text hover:bg-surface disabled:opacity-50"
                             >
-                              重新筛选
+                              {m.tracking_rescreen_btn()}
                             </button>
                           </>
                         ) : (
@@ -1141,7 +1218,7 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                             }
                             className="cursor-pointer rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium text-primary hover:bg-surface disabled:opacity-50"
                           >
-                            重试
+                            {m.tracking_retry()}
                           </button>
                         )}
                       </div>
@@ -1152,11 +1229,15 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                       <div className="flex flex-wrap items-center gap-2">
                         <History size={13} className="text-accent-amber" />
                         <span className="font-medium">
-                          正在查看历史版本 v{article.version}
+                          {m.tracking_viewing_history({
+                            version: article.version,
+                          })}
                         </span>
                         {article.lastBatchDate && (
                           <span className="text-subtext">
-                            更新于 {article.lastBatchDate}
+                            {m.tracking_updated_on({
+                              date: article.lastBatchDate,
+                            })}
                           </span>
                         )}
                       </div>
@@ -1165,7 +1246,9 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                         onClick={() => setSelectedVersion(null)}
                         className="cursor-pointer rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium text-primary hover:bg-surface"
                       >
-                        返回最新版本 v{latestVersion}
+                        {m.tracking_back_to_latest({
+                          version: latestVersion ?? article.version,
+                        })}
                       </button>
                     </div>
                   )}
@@ -1176,24 +1259,30 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                       <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
                         <button
                           type="button"
-                          title="查看历史版本"
+                          title={m.tracking_view_history_title()}
                           onClick={() => openDrawerTab("history")}
                           className="cursor-pointer rounded-md bg-primary-subtle px-2 py-0.5 font-mono font-semibold text-primary transition-colors hover:bg-primary hover:text-white"
                         >
                           v{article.version}
                         </button>
                         <span className="tabular-nums">
-                          持续更新 {article.totalUpdates} 期
+                          {m.tracking_meta_updates({
+                            count: article.totalUpdates,
+                          })}
                         </span>
                         <span className="text-border">·</span>
                         <span className="tabular-nums">
-                          累计沉淀 {article.totalPapersIntegrated} 篇文献
+                          {m.tracking_meta_papers({
+                            count: article.totalPapersIntegrated,
+                          })}
                         </span>
                         {article.lastBatchDate && (
                           <>
                             <span className="text-border">·</span>
                             <span className="tabular-nums">
-                              最近更新 {article.lastBatchDate}
+                              {m.tracking_meta_last_updated({
+                                date: article.lastBatchDate,
+                              })}
                             </span>
                           </>
                         )}
@@ -1203,7 +1292,7 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                         onClick={() => openDrawerTab("audit")}
                         className="cursor-pointer text-xs text-muted underline-offset-4 hover:text-primary hover:underline"
                       >
-                        采编审计
+                        {m.tracking_audit_link()}
                       </button>
                     </div>
 
@@ -1231,8 +1320,8 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                         )}
                         <span>
                           {runningSub || isJobRunning
-                            ? "后台更新中…"
-                            : "立即更新进展"}
+                            ? m.tracking_updating_btn()
+                            : m.tracking_update_now_btn()}
                         </span>
                       </button>
                       <button
@@ -1245,7 +1334,7 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                         className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-text transition-colors hover:bg-surface"
                       >
                         <MessageSquare size={13} className="text-primary" />
-                        <span>基于本文对话</span>
+                        <span>{m.tracking_discuss_article_btn()}</span>
                       </button>
                       <button
                         type="button"
@@ -1258,7 +1347,7 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                         ) : (
                           <FolderPlus size={13} />
                         )}
-                        <span>存入项目</span>
+                        <span>{m.tracking_save_to_project_btn()}</span>
                       </button>
                       <button
                         type="button"
@@ -1266,12 +1355,12 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                         className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border-variant bg-background px-3 py-1.5 text-xs text-subtext transition-colors hover:border-border hover:text-text"
                       >
                         <Download size={13} />
-                        <span>导出 Markdown</span>
+                        <span>{m.tracking_export_md_btn()}</span>
                       </button>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5 border-t border-border-variant pt-3 text-xs text-muted">
-                      <span>追踪边界：</span>
+                      <span>{m.tracking_boundary_label()}</span>
                       {activeSub.arxivCategories.slice(0, 4).map((cat) => (
                         <span
                           key={cat}
@@ -1281,11 +1370,15 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                         </span>
                       ))}
                       <span className="ms-1 tabular-nums">
-                        {activeSub.seedPaperIds.length} 篇种子
+                        {m.tracking_seed_count({
+                          count: activeSub.seedPaperIds.length,
+                        })}
                       </span>
                       <span className="text-border">·</span>
                       <span className="tabular-nums">
-                        {activeSub.negativeFilters.length} 项排除
+                        {m.tracking_exclude_count({
+                          count: activeSub.negativeFilters.length,
+                        })}
                       </span>
                     </div>
                   </header>
@@ -1294,7 +1387,7 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                   <section className="rounded-2xl border border-border-variant bg-surface/50 px-7 py-6">
                     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-primary">
-                        领域全景导读
+                        {m.tracking_section_overview()}
                       </span>
                     </div>
                     <ArticleProseRenderer
@@ -1309,7 +1402,7 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                   {article.keyThreads.length > 0 && (
                     <section className="space-y-4">
                       <h2 className="m-0 text-xl font-semibold text-text">
-                        核心技术脉络
+                        {m.tracking_section_threads()}
                       </h2>
                       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                         {article.keyThreads.map((thread, idx) => (
@@ -1352,7 +1445,7 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                   {article.openQuestions.length > 0 && (
                     <section className="space-y-3">
                       <h2 className="m-0 text-xl font-semibold text-text">
-                        关键分歧与研究前沿
+                        {m.tracking_section_questions()}
                       </h2>
                       <div className="divide-y divide-border-variant overflow-hidden rounded-2xl border border-border-variant bg-background">
                         {article.openQuestions.map((oq, idx) => (
@@ -1394,7 +1487,9 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                               className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-border-variant bg-surface px-2.5 py-1.5 text-xs font-medium text-primary transition-colors hover:border-primary hover:bg-primary-subtle"
                             >
                               <MessageSquare size={12} />
-                              <span>以此切入对话</span>
+                              <span>
+                                {m.tracking_discuss_question_btn()}
+                              </span>
                             </button>
                           </div>
                         ))}
@@ -1406,11 +1501,13 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                   <section className="space-y-5 border-t border-border-variant pt-8">
                     <div className="flex flex-wrap items-end justify-between gap-2">
                       <h2 className="m-0 text-xl font-semibold text-text">
-                        研究进展编年史
+                        {m.tracking_section_chronicle()}
                       </h2>
                       {latestRun && latestRun.selectedCount === 0 && (
                         <span className="rounded-lg bg-surface px-2.5 py-1 text-xs text-muted">
-                          最近扫描 {latestRun.scannedCount} 篇，无新增入库文献
+                          {m.tracking_recent_scan_empty({
+                            count: latestRun.scannedCount,
+                          })}
                         </span>
                       )}
                     </div>
@@ -1427,18 +1524,25 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                           <header className="space-y-1.5">
                             <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
                               <span className="font-mono font-semibold tabular-nums text-text">
-                                更新 #{String(entry.entryNumber).padStart(2, "0")}
+                                {m.tracking_entry_number({
+                                  num: String(entry.entryNumber).padStart(
+                                    2,
+                                    "0",
+                                  ),
+                                })}
                               </span>
                               <span className="tabular-nums">
                                 {entry.batchDate}
                               </span>
                               {idx === 0 && (
                                 <span className="rounded bg-primary-subtle px-1.5 py-0.5 font-medium text-primary">
-                                  最新进展
+                                  {m.tracking_entry_latest()}
                                 </span>
                               )}
                               <span className="rounded bg-surface px-1.5 py-0.5 tabular-nums text-subtext">
-                                纳入 {entry.paperIds.length} 篇
+                                {m.tracking_entry_papers_count({
+                                  count: entry.paperIds.length,
+                                })}
                               </span>
                             </div>
                             <h3 className="m-0 text-xl font-bold leading-snug text-pretty text-text">
@@ -1478,7 +1582,7 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                           {entry.paperIds.length > 0 && (
                             <div className="flex flex-wrap items-center gap-1.5 border-t border-border-variant pt-3">
                               <span className="me-1 text-xs text-muted">
-                                本期支撑文献：
+                                {m.tracking_entry_refs_label()}
                               </span>
                               {entry.paperIds.map((pid) => {
                                 const num = citationIndex[pid];
@@ -1575,10 +1679,10 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
           >
             <div className="flex items-center gap-2 text-sm font-semibold text-text">
               <Trash2 size={16} className="text-accent-red" />
-              <span>确认删除追踪主题</span>
+              <span>{m.tracking_delete_modal_title()}</span>
             </div>
             <p className="mt-2 mb-4 text-xs leading-relaxed text-subtext">
-              删除「{deleteConfirmSub.name}」后，相关文章与历史记录将一并移除。
+              {m.tracking_delete_modal_desc({ name: deleteConfirmSub.name })}
             </p>
             <div className="flex justify-end gap-2">
               <button
@@ -1586,14 +1690,14 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                 onClick={() => setDeleteConfirmSub(null)}
                 className="cursor-pointer rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-text hover:bg-surface"
               >
-                取消
+                {m.tracking_cancel()}
               </button>
               <button
                 type="button"
                 onClick={() => void confirmDeleteSub()}
                 className="cursor-pointer rounded-lg bg-accent-red px-3.5 py-1.5 text-xs font-medium text-white hover:opacity-90"
               >
-                确认删除
+                {m.tracking_delete_confirm_btn()}
               </button>
             </div>
           </div>
@@ -1613,10 +1717,10 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
           >
             <div className="flex items-center gap-2 text-sm font-semibold text-text">
               <ShieldAlert size={16} className="text-accent-red" />
-              <span>确认屏蔽此类主题</span>
+              <span>{m.tracking_block_modal_title()}</span>
             </div>
             <p className="mt-2 mb-3 text-xs leading-relaxed text-subtext">
-              确认将以下短语加入排除规则：
+              {m.tracking_block_modal_desc()}
             </p>
             <input
               type="text"
@@ -1628,7 +1732,9 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                 )
               }
               placeholder={
-                blockDialog.loading ? "正在提炼排除短语…" : "输入排除短语"
+                blockDialog.loading
+                  ? m.tracking_block_extracting()
+                  : m.tracking_block_placeholder()
               }
               className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm text-text focus-visible:border-primary focus-visible:outline-none"
             />
@@ -1638,7 +1744,7 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                 onClick={() => setBlockDialog(null)}
                 className="cursor-pointer rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-text hover:bg-surface"
               >
-                取消
+                {m.tracking_cancel()}
               </button>
               <button
                 type="button"
@@ -1646,7 +1752,7 @@ export function PaperTrackingPage({ initialSeed }: { initialSeed?: string }) {
                 onClick={() => void confirmBlockTopic()}
                 className="cursor-pointer rounded-lg bg-accent-red px-3.5 py-1.5 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
               >
-                确认加入排除规则
+                {m.tracking_block_confirm_btn()}
               </button>
             </div>
           </div>

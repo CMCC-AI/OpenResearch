@@ -1,3 +1,4 @@
+import { m } from "../../paraglide/messages.js";
 import { Link } from "@tanstack/react-router";
 import {
   ArrowRight,
@@ -48,10 +49,10 @@ interface ChatEntry {
 }
 
 const STARTER_PROMPTS = [
-  "用通俗的语言总结这篇论文的核心创新与贡献",
-  "拆解论文的方法架构与关键公式推导",
-  "分析实验设计的强项与可能存在的局限性",
-  "这项工作如何复现？列出关键超参数与基线",
+  m.ps_prompt_1(),
+  m.ps_prompt_2(),
+  m.ps_prompt_3(),
+  m.ps_prompt_4(),
 ];
 
 export function PaperAiChatPanel({
@@ -134,7 +135,7 @@ export function PaperAiChatPanel({
       if (quoted) onClearQuoted();
     } catch (err: unknown) {
       if (!(err instanceof DOMException && err.name === "AbortError")) {
-        const msg = err instanceof Error ? err.message : "AI 问答暂时不可用";
+        const msg = err instanceof Error ? err.message : m.ps_chat_unavail();
         setError(msg);
         setMessages((prev) =>
           prev.filter((m) => !(m.id === assistantId && m.content.trim() === "")),
@@ -165,12 +166,12 @@ export function PaperAiChatPanel({
       <div className="flex items-center justify-between gap-2 border-b border-border-variant px-3.5 py-2 text-xs">
         <div className="flex min-w-0 items-center gap-1.5 text-subtext">
           <Sparkles size={13} className="shrink-0 text-primary" />
-          <span className="truncate">{quotaEnabled ? "平台额度模型" : "论文问答"}</span>
+          <span className="truncate">{quotaEnabled ? m.ps_quota_model() : m.ps_paper_qa()}</span>
         </div>
         <div className="flex items-center gap-1.5">
           {chatModels.length > 0 && (
             <select
-              aria-label="选择论文问答模型"
+              aria-label={m.ps_select_model()}
               value={selectedModel || defaultModel || chatModels[0].id}
               onChange={(e) => setSelectedModel(e.target.value)}
               className="max-w-36 truncate rounded-md border border-border bg-surface px-2 py-0.5 text-xs text-text"
@@ -186,7 +187,7 @@ export function PaperAiChatPanel({
               onClick={() => setMessages([])}
               className="cursor-pointer rounded px-1.5 py-0.5 text-muted hover:bg-surface hover:text-text"
             >
-              清空
+              {m.ps_clear()}
             </button>
           )}
         </div>
@@ -197,7 +198,7 @@ export function PaperAiChatPanel({
         {messages.length === 0 && (
           <div className="space-y-3">
             <div className="rounded-xl border border-border-variant bg-surface/60 p-3.5 text-xs leading-relaxed text-subtext">
-              已载入论文摘要、结构化解读与正文上下文。你可以直接提问，或在 PDF / 中文解读中划选段落点击「问 AI」或点击伴读弹幕深入追问。
+              {m.ps_intro()}
             </div>
             <div className="space-y-1.5">
               {STARTER_PROMPTS.map((prompt) => (
@@ -233,7 +234,7 @@ export function PaperAiChatPanel({
                 </Markdown>
               </div>
             ) : (
-              <span className="text-xs text-muted">正在结合论文正文思考…</span>
+              <span className="text-xs text-muted">{m.ps_thinking()}</span>
             )}
           </div>
         ))}
@@ -250,13 +251,13 @@ export function PaperAiChatPanel({
         {quoted && (
           <div className="mb-2 flex items-start justify-between gap-2 rounded-lg border border-accent-blue-border bg-accent-blue-subtle px-2.5 py-1.5 text-xs">
             <div className="min-w-0">
-              <div className="font-medium text-primary">引用 · {quoted.label}</div>
+              <div className="font-medium text-primary">{m.ps_quote_prefix({ label: quoted.label })}</div>
               <p className="m-0 line-clamp-2 text-subtext">{quoted.text}</p>
             </div>
             <button
               type="button"
               onClick={onClearQuoted}
-              aria-label="取消引用"
+              aria-label={m.ps_cancel_quote()}
               className="shrink-0 cursor-pointer text-muted hover:text-text"
             >
               <X size={13} />
@@ -274,14 +275,14 @@ export function PaperAiChatPanel({
                 void sendMessage(input);
               }
             }}
-            placeholder="围绕这篇论文提问…（Enter 发送，Shift+Enter 换行）"
+            placeholder={m.ps_input_ph()}
             className="min-w-0 flex-1 resize-none rounded-xl border border-border bg-surface px-3 py-2 text-xs text-text placeholder:text-muted focus:border-primary focus:outline-none"
           />
           {streaming ? (
             <button
               type="button"
               onClick={() => abortRef.current?.abort()}
-              aria-label="停止生成"
+              aria-label={m.ps_stop()}
               className="inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl bg-accent-red text-background"
             >
               <Square size={14} />
@@ -290,7 +291,7 @@ export function PaperAiChatPanel({
             <button
               type="submit"
               disabled={!input.trim()}
-              aria-label="发送问题"
+              aria-label={m.ps_send()}
               className="inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl bg-primary text-background disabled:opacity-40"
             >
               <Send size={14} />
@@ -356,9 +357,9 @@ export function PaperNotesPanel({
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center gap-1 border-b border-border-variant px-3.5 py-2 text-xs">
         {([
-          ["all", `全部 (${notes.length})`],
-          ["highlight", "划线"],
-          ["standalone", "笔记"],
+          ["all", m.ps_note_all({ count: notes.length })],
+          ["highlight", m.ps_note_hl()],
+          ["standalone", m.ps_note_standalone()],
         ] as const).map(([key, label]) => (
           <button
             key={key}
@@ -377,7 +378,7 @@ export function PaperNotesPanel({
         {filtered.length === 0 ? (
           <div className="py-10 text-center text-xs text-muted">
             <StickyNote size={22} className="mx-auto mb-2 opacity-60" />
-            在 PDF 中划选文字即可创建高亮与批注，或在下方直接记下独立笔记。
+            {m.ps_note_empty()}
           </div>
         ) : (
           filtered.map((note) => {
@@ -400,12 +401,12 @@ export function PaperNotesPanel({
                       style={{ backgroundColor: swatch.cssVar }}
                       className="inline-block size-2.5 rounded-full border border-border"
                     />
-                    {note.kind === "standalone" ? "独立笔记" : `第 ${note.pageNumber} 页`}
+                    {note.kind === "standalone" ? m.ps_note_type_free() : m.pdf_page_label({ page: note.pageNumber })}
                   </span>
                   <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
                     <button
                       type="button"
-                      aria-label="编辑笔记"
+                      aria-label={m.ps_note_edit()}
                       onClick={() => {
                         setEditingId(note.id);
                         setEditText(note.note || note.text);
@@ -416,7 +417,7 @@ export function PaperNotesPanel({
                     </button>
                     <button
                       type="button"
-                      aria-label="删除笔记"
+                      aria-label={m.ps_note_del()}
                       onClick={() => void removeNote(note.id)}
                       className="cursor-pointer rounded p-1 text-muted hover:bg-accent-red-subtle hover:text-accent-red"
                     >
@@ -448,7 +449,7 @@ export function PaperNotesPanel({
                         onClick={() => setEditingId(null)}
                         className="cursor-pointer rounded-md px-2 py-1 text-subtext hover:bg-surface"
                       >
-                        取消
+                        {m.ps_cancel()}
                       </button>
                       <button
                         type="button"
@@ -456,7 +457,7 @@ export function PaperNotesPanel({
                         className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-primary px-2.5 py-1 font-medium text-background"
                       >
                         <Check size={12} />
-                        保存
+                        {m.pdf_save()}
                       </button>
                     </div>
                   </div>
@@ -479,7 +480,7 @@ export function PaperNotesPanel({
             rows={2}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder="记录一条论文阅读笔记或灵感…"
+            placeholder={m.ps_note_ph()}
             className="min-w-0 flex-1 resize-none rounded-xl border border-border bg-surface px-3 py-2 text-xs text-text placeholder:text-muted focus:border-primary focus:outline-none"
           />
           <button
@@ -488,7 +489,7 @@ export function PaperNotesPanel({
             className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1 rounded-xl bg-primary px-3 text-xs font-medium text-background disabled:opacity-40"
           >
             <Plus size={14} />
-            保存
+            {m.pdf_save()}
           </button>
         </div>
       </form>
@@ -549,11 +550,11 @@ export function PaperDiscussionPanel({
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3.5">
         {loading ? (
-          <p className="text-center text-xs text-muted">正在加载讨论…</p>
+          <p className="text-center text-xs text-muted">{m.ps_disc_loading()}</p>
         ) : comments.length === 0 ? (
           <div className="py-10 text-center text-xs text-muted">
             <MessageSquare size={22} className="mx-auto mb-2 opacity-60" />
-            还没有讨论，来发表第一条学术点评吧。
+            {m.ps_disc_empty()}
           </div>
         ) : (
           comments.map((comment) => (
@@ -570,7 +571,7 @@ export function PaperDiscussionPanel({
                 onClick={() => setReplyTo(comment)}
                 className="mt-1.5 cursor-pointer text-xs text-primary hover:underline"
               >
-                回复
+                {m.ps_reply()}
               </button>
               {comment.replies && comment.replies.length > 0 && (
                 <div className="mt-2.5 space-y-2 border-s-2 border-border-variant ps-3">
@@ -593,7 +594,7 @@ export function PaperDiscussionPanel({
       <form onSubmit={submit} className="border-t border-border-variant p-3">
         {replyTo && (
           <div className="mb-1.5 flex items-center justify-between rounded-lg bg-surface px-2.5 py-1 text-xs text-subtext">
-            <span>回复 {replyTo.author.name}</span>
+            <span>{m.ps_reply_to({ name: replyTo.author.name })}</span>
             <button type="button" onClick={() => setReplyTo(null)} className="cursor-pointer text-muted">
               <X size={12} />
             </button>
@@ -604,7 +605,7 @@ export function PaperDiscussionPanel({
             rows={2}
             value={content}
             onChange={(e) => setContent(e.target.value)}
-            placeholder="分享你的阅读见解、复现经验或审稿观点…"
+            placeholder={m.ps_disc_ph()}
             className="min-w-0 flex-1 resize-none rounded-xl border border-border bg-surface px-3 py-2 text-xs text-text placeholder:text-muted focus:border-primary focus:outline-none"
           />
           <button
@@ -648,11 +649,11 @@ export function SimilarPapersPanel({
   return (
     <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3.5">
       {loading ? (
-        <p className="text-center text-xs text-muted">正在查找相关论文…</p>
+        <p className="text-center text-xs text-muted">{m.ps_sim_loading()}</p>
       ) : items.length === 0 ? (
         <div className="py-10 text-center text-xs text-muted">
           <BookMarked size={22} className="mx-auto mb-2 opacity-60" />
-          暂无相似精读论文推荐。
+          {m.ps_sim_empty()}
         </div>
       ) : (
         items.map((item) => (
@@ -665,7 +666,7 @@ export function SimilarPapersPanel({
             <div className="flex items-center gap-1.5 text-xs text-muted">
               {item.blog && (
                 <span className="rounded bg-primary-subtle px-1.5 py-0.5 font-medium text-primary">
-                  深度解读
+                  {m.lit_badge_deep_dive()}
                 </span>
               )}
               <span className="truncate">{item.categories.slice(0, 2).join(" · ")}</span>

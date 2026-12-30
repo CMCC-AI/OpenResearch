@@ -197,6 +197,8 @@ function apiBase(accountUrl?: string | null): string {
   return typeof location !== "undefined" ? location.origin : "";
 }
 
+import { m } from "../paraglide/messages.js";
+
 export async function fetchLatestClientRelease(
   accountUrl?: string | null,
   signal?: AbortSignal,
@@ -207,7 +209,7 @@ export async function fetchLatestClientRelease(
     cache: "no-store",
   });
   if (!res.ok) {
-    throw new Error(`获取客户端版本信息失败（HTTP ${res.status}）`);
+    throw new Error(m.client_releases_fetch_failed({ status: String(res.status) }));
   }
   return (await res.json()) as ClientReleaseResponse;
 }
@@ -235,30 +237,33 @@ export interface ClientPlatformCard {
   isRecommended: boolean;
 }
 
-export const ALL_PLATFORM_SLOTS: {
+export function getAllPlatformSlots(): {
   key: string;
   os: "macos" | "windows" | "linux";
   label: string;
   subtitle: string;
-}[] = [
-  { key: "darwin-universal", os: "macos", label: "macOS 通用版", subtitle: "Apple Silicon (M1–M4) & Intel" },
-  { key: "windows-x64", os: "windows", label: "Windows (64 位)", subtitle: "Windows 10 / 11 · 内置 WebView2 引导" },
-  { key: "linux-x64", os: "linux", label: "Linux (x86_64)", subtitle: "AppImage · glibc 2.35+" },
-  { key: "linux-arm64", os: "linux", label: "Linux (ARM64)", subtitle: "AppImage · aarch64" },
-];
+}[] {
+  return [
+    { key: "darwin-universal", os: "macos", label: m.client_releases_macos_universal(), subtitle: "Apple Silicon (M1–M4) & Intel" },
+    { key: "windows-x64", os: "windows", label: m.client_releases_win_x64(), subtitle: m.client_releases_win_x64_sub() },
+    { key: "linux-x64", os: "linux", label: m.client_releases_linux_x64(), subtitle: "AppImage · glibc 2.35+" },
+    { key: "linux-arm64", os: "linux", label: m.client_releases_linux_arm64(), subtitle: "AppImage · aarch64" },
+  ];
+}
 
 export function buildPlatformCards(
   manifest: ClientReleaseManifest | null | undefined,
   recommended: { key: string; artifact: ClientPlatformArtifact } | null,
 ): ClientPlatformCard[] {
   const platforms = manifest?.platforms;
+  const slots = getAllPlatformSlots();
   const cards: ClientPlatformCard[] = [];
 
   if (platforms?.["darwin-universal"]) {
     cards.push({
       key: "darwin-universal",
       os: "macos",
-      label: "macOS 通用版",
+      label: m.client_releases_macos_universal(),
       subtitle: "Apple Silicon (M1–M4) & Intel",
       artifact: platforms["darwin-universal"],
       isRecommended: recommended?.key === "darwin-universal",
@@ -268,7 +273,7 @@ export function buildPlatformCards(
       cards.push({
         key: "darwin-arm64",
         os: "macos",
-        label: "macOS (Apple Silicon)",
+        label: m.client_releases_macos_arm64(),
         subtitle: "Apple Silicon (M1–M4) · arm64",
         artifact: platforms["darwin-arm64"],
         isRecommended: recommended?.key === "darwin-arm64",
@@ -278,7 +283,7 @@ export function buildPlatformCards(
       cards.push({
         key: "darwin-x64",
         os: "macos",
-        label: "macOS (Intel)",
+        label: m.client_releases_macos_x64(),
         subtitle: "Intel Mac · x86_64",
         artifact: platforms["darwin-x64"],
         isRecommended: recommended?.key === "darwin-x64",
@@ -288,14 +293,14 @@ export function buildPlatformCards(
     cards.push({
       key: "darwin-universal",
       os: "macos",
-      label: "macOS 通用版",
+      label: m.client_releases_macos_universal(),
       subtitle: "Apple Silicon (M1–M4) & Intel",
       artifact: null,
       isRecommended: false,
     });
   }
 
-  for (const slot of ALL_PLATFORM_SLOTS.slice(1)) {
+  for (const slot of slots.slice(1)) {
     cards.push({
       ...slot,
       artifact: platforms?.[slot.key] ?? null,
@@ -304,4 +309,36 @@ export function buildPlatformCards(
   }
 
   return cards;
+}
+
+export function formatPlatformLinkLabel(
+  key: string,
+  artifact: ClientPlatformArtifact,
+): string {
+  switch (key) {
+    case "darwin-arm64":
+      return m.client_releases_macos_arm64();
+    case "darwin-x64":
+      return m.client_releases_macos_x64();
+    case "darwin-universal":
+      return m.client_releases_macos_universal();
+    case "windows-x64":
+      return m.client_releases_win_x64();
+    case "linux-x64":
+      return m.client_releases_linux_x64();
+    case "linux-arm64":
+      return m.client_releases_linux_arm64();
+    default: {
+      const osName =
+        artifact.os === "macos"
+          ? "macOS"
+          : artifact.os === "windows"
+            ? "Windows"
+            : "Linux";
+      if (artifact.arch?.length) {
+        return `${osName} (${artifact.arch.join(" / ")})`;
+      }
+      return artifact.label || osName;
+    }
+  }
 }

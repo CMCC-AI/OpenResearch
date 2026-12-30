@@ -33,6 +33,7 @@ export interface Paper {
   githubUrl?: string;
   githubStars?: number;
   blog?: PaperBlogContent;
+  blogLanguage?: 'en' | 'zh-CN';
   danmaku?: PaperDanmakuContent;
 }
 

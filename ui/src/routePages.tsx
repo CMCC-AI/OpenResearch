@@ -120,18 +120,18 @@ export function ProjectsPage() {
       if (generation !== getWorkspaceGeneration()) return;
       const mode = draft.workMode ?? "normal";
       // 工作流模式在底层仍编译为专家团模式 + 绑定的工作流；没挑工作流就不开始。
-      if (mode === "workflow" && !draft.workflowDraftId) throw new Error("请先选择一条工作流，再开始研究。");
+      if (mode === "workflow" && !draft.workflowDraftId) throw new Error(m.route_select_workflow_first());
       const options = {
         ...selection,
         autonomy: state?.preferredAutonomy ?? undefined,
-        ...(mode !== "normal" ? { research: { mode: mode === "workflow" ? "team" : mode, objective: draft.draft.trim() || (mode === "workflow" ? "工作流研究" : researchModes[mode]), ...(draft.workflowDraftId ? { workflowDraftId: draft.workflowDraftId } : {}) } } : {}),
+        ...(mode !== "normal" ? { research: { mode: mode === "workflow" ? "team" : mode, objective: draft.draft.trim() || (mode === "workflow" ? m.route_workflow_research() : researchModes[mode]), ...(draft.workflowDraftId ? { workflowDraftId: draft.workflowDraftId } : {}) } } : {}),
       };
       const direct = canStartQuestionDirectly(draft);
       const signature = JSON.stringify([projectId, draft.draft.trim(), mode, draft.workflowDraftId ?? null]);
       const savedAttempt = questionAttempts.current.get(projectId);
       const previous = savedAttempt?.generation === generation ? savedAttempt : null;
       if (previous && (!direct || previous.signature !== signature)) {
-        throw new Error("上次问题的发送结果尚未确认，请先重试原问题，再继续其他研究。");
+        throw new Error(m.route_unconfirmed_prev());
       }
       const session = previous?.session ?? await createChatSession(projectId, selection.harness, options);
       if (generation !== getWorkspaceGeneration()) return;
@@ -172,7 +172,7 @@ export function ProjectsPage() {
   const beginQuickChat = (draft: ComposerStash) => beginConversation(QUICK_CHAT_PROJECT_ID, draft);
 
   return (
-    <PlatformFrame title="新对话 · AI 原生科研工作台" projectId={projects?.some((project) => project.id === start.project) ? start.project : undefined}>
+    <PlatformFrame title={m.route_new_chat_title()} projectId={projects?.some((project) => project.id === start.project) ? start.project : undefined}>
     <div className="app flex flex-col flex-1 min-h-0">
       {runtime.kind === "local" && !isCloudWorkspace() && <><OfflineBanner /><UpdateBanner status={status} /></>}
       {error && (!projects || !state) ? <RouteFailure error={error} reset={retry} />

@@ -3,6 +3,7 @@ import { useRouter, useRouterState } from "@tanstack/react-router";
 import App from "../App";
 import { stripAppBase } from "../appBasePath";
 import { PlatformFrame } from "./ProductNav";
+import { m } from "../paraglide/messages.js";
 import { clearProjectWorkspaceCache, seedProjectWorkspaceCache } from "../useProjectWorkspace";
 import { resetGlobalWorkspace } from "../workspacePersistence";
 import { useRuntime } from "../RemoteRuntime";
@@ -41,5 +42,5 @@ export function ReadOnlyProject({ id, base, admin, workspace }: { id: string; ba
     return () => { unsubscribe(); dispose(); };
   }, [id, base, admin, workspace, router]);
   const data = useMemo<ReadOnlyWorkspaceData>(() => ({ native: true, sourceFilesRetained: Boolean(workspace.fileScope), preview: admin, caseId: id, initialSessionId: workspace.sessionId, research: {}, messages: {} }), [id, workspace.sessionId, workspace.fileScope, admin]);
-  return ready ? <ReadOnlyWorkspaceContext value={data}><div className="case-content-enter flex h-full min-h-0 flex-col"><div className="min-h-0 flex-1"><App projectId={workspace.projectId} runtime={runtime} pane={pane} /></div></div></ReadOnlyWorkspaceContext> : <PlatformFrame title="研究过程"><p className="p-6 text-sm text-subtext">正在打开项目历史记录…</p></PlatformFrame>;
+  return ready ? <ReadOnlyWorkspaceContext value={data}><div className="case-content-enter flex h-full min-h-0 flex-col"><div className="min-h-0 flex-1"><App projectId={workspace.projectId} runtime={runtime} pane={pane} /></div></div></ReadOnlyWorkspaceContext> : <PlatformFrame title={m.readonly_page_title()}><p className="p-6 text-sm text-subtext">{m.readonly_loading_history()}</p></PlatformFrame>;
 }

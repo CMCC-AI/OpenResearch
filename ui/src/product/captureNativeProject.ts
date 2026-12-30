@@ -1,4 +1,5 @@
 import { runtimeFetch } from "../runtimeRequest";
+import { m } from "../paraglide/messages.js";
 import type { ChatSession, Project, ProjectArtifacts, CodeTree, Run, Experiment, ProjectFile } from "../api";
 import { canonicalRequest } from "../readOnlyApi";
 import type { NativeProjectSnapshot } from "./nativeProjectSnapshot";
@@ -12,7 +13,7 @@ const encode = (bytes: Uint8Array) => { let value = ""; for (let at = 0; at < by
 export async function captureNativeProject(projectId: string, progress: (message: string) => void = () => {}, sourceSessionId?: string, artifactPaths?: string[]): Promise<NativeCapture> {
   const workspace: NativeProjectSnapshot = { version: 1, ...(sourceSessionId ? { sourceSessionId } : {}), projectId, sessionId: "", responses: {}, assets: {} };
   if (artifactPaths !== undefined) {
-    if (!sourceSessionId) throw new Error("请选择一个主对话后再选择成果。");
+    if (!sourceSessionId) throw new Error(m.case_cap_pick_session());
     workspace.fileScope = { kind: "conversation-results", artifactPaths: selectedArtifactPaths(artifactPaths) };
   }
   const scopedFiles = workspace.fileScope;
@@ -22,7 +23,7 @@ export async function captureNativeProject(projectId: string, progress: (message
     const key = canonicalRequest(path);
     if (key in workspace.responses) return workspace.responses[key] as T;
     const response = await runtimeFetch(path, { credentials: "include", cache: "no-store" });
-    if (!response.ok) throw new Error(`项目资源读取失败（${response.status}）：${path}`);
+    if (!response.ok) throw new Error(m.case_cap_res_failed({ status: response.status, path }));
     const value = await response.json() as T;
     workspace.responses[key] = value;
     return value;
@@ -33,40 +34,40 @@ export async function captureNativeProject(projectId: string, progress: (message
   async function captureCoverage(id: string, files: { id: string }[]) {
     const base = `/api/materials/${encodeURIComponent(id)}/coverage`;
     if (missingCoverage.has(base) || base in workspace.responses) return;
-    progress("正在复制材料读取范围记录…");
+    progress(m.case_cap_copying_coverage());
     for (const path of [base, ...files.map(file => `${base}?source=${encodeURIComponent(file.id)}`)]) {
       const response = await runtimeFetch(path, { credentials: "include", cache: "no-store" });
       if (response.status === 404 && path === base) {
         const detail = await response.json().catch(() => null);
         if (detail?.error === "route not found") { missingCoverage.add(base); return; }
-        throw new Error("材料读取范围资源已丢失，不能省略发布。");
+        throw new Error(m.case_cap_coverage_lost());
       }
-      if (!response.ok) throw new Error(`材料读取范围未复制完整（${response.status}），请缩小记录范围或检查后端后重试。`);
+      if (!response.ok) throw new Error(m.case_cap_coverage_incomplete({ status: response.status }));
       workspace.responses[canonicalRequest(path)] = await response.json();
     }
   }
   async function asset(path: string, filename: string) {
     const key = canonicalRequest(path);
     if (workspace.assets[key]) return;
-    progress(`正在复制原项目文件：${filename}`);
+    progress(m.case_cap_copying_file({ name: filename }));
     const response = await runtimeFetch(path, { credentials: "include", cache: "no-store" });
-    if (!response.ok) throw new Error(`原项目文件读取失败（${response.status}）：${filename}`);
+    if (!response.ok) throw new Error(m.case_cap_file_failed({ status: response.status, name: filename }));
     const reader = response.body?.getReader();
     const chunks: Uint8Array[] = []; let size = 0;
-    if (reader) for (;;) { const {done,value}=await reader.read(); if(done)break; size+=value.byteLength; if(size>128*1024*1024){await reader.cancel();throw new Error(`文件超过 128 MB，不能省略发布：${filename}`);}chunks.push(value); }
+    if (reader) for (;;) { const {done,value}=await reader.read(); if(done)break; size+=value.byteLength; if(size>128*1024*1024){await reader.cancel();throw new Error(m.case_cap_file_too_large({ name: filename }));}chunks.push(value); }
     const bytes = new Uint8Array(size); let offset = 0; for (const chunk of chunks) {bytes.set(chunk,offset);offset+=chunk.byteLength;}
     const digest = await sha256Hex(bytes);
     const extension = filename.match(/\.[a-z0-9]{1,10}$/i)?.[0] || ".bin";
     const name = `native-${digest}${extension}`;
-    if (!assets.some((file)=>file.name===name)) { total+=size; if(total>512*1024*1024 || assets.length>=2000)throw new Error("完整项目文件超过发布上限，不能省略文件发布。"); assets.push({name,content:encode(bytes)}); }
+    if (!assets.some((file)=>file.name===name)) { total+=size; if(total>512*1024*1024 || assets.length>=2000)throw new Error(m.case_cap_total_too_large()); assets.push({name,content:encode(bytes)}); }
     workspace.assets[key]=name;
   }
   const source = (await read<{projects:Project[]}>("/api/projects")).projects.find((project)=>project.id===projectId);
-  if(!source)throw new Error("无权读取案例原项目，或原项目已被删除。");
+  if(!source)throw new Error(m.case_cap_no_project());
   workspace.responses["/api/projects"]={projects:[source]};
   const sessionPath = `/api/chat/sessions?projectId=${projectId}`;
   const allSessions = (await read<{sessions:ChatSession[]}>(sessionPath)).sessions;
-  if (sourceSessionId && !allSessions.some(session => session.id === sourceSessionId)) throw new Error("所选对话已不存在，不能生成案例。");
+  if (sourceSessionId && !allSessions.some(session => session.id === sourceSessionId)) throw new Error(m.case_cap_no_session());
   const selectedIds = new Set(sourceSessionId ? [sourceSessionId] : allSessions.map(session => session.id));
   const researchRunIds = new Set<string>();
   // Include expert descendants and sessions referenced by their research plans.
@@ -74,7 +75,7 @@ export async function captureNativeProject(projectId: string, progress: (message
     const previousSize = selectedIds.size;
     for (const session of allSessions) if (session.parentSessionId && selectedIds.has(session.parentSessionId)) selectedIds.add(session.id);
     for (const session of allSessions.filter(session => selectedIds.has(session.id))) {
-      if (session.busy) throw new Error("所选范围仍有运行中的会话，请结束后再同步。");
+      if (session.busy) throw new Error(m.case_cap_busy_session());
       const research = await read<{study?: import("../research").ResearchStudy | null; runs?: Run[]}>(`/api/research/sessions/${session.id}`);
       for (const run of research.runs ?? []) researchRunIds.add(run.id);
       for (const plan of research.study?.plans ?? []) for (const task of plan.tasks) {
@@ -94,10 +95,10 @@ export async function captureNativeProject(projectId: string, progress: (message
   const runs = allRuns.filter(run => !sourceSessionId || experimentIds.has(run.experimentId));
   workspace.responses[canonicalRequest(experimentPath)] = { experiments };
   workspace.responses[`/api/projects/${projectId}/runs`] = { runs };
-  if(runs.some((run)=>run.status==="running"||run.status==="starting"))throw new Error("所选范围仍有运行中的实验，请结束后再同步。");
+  if(runs.some((run)=>run.status==="running"||run.status==="starting"))throw new Error(m.case_cap_busy_run());
   const state = await read<{lastTaskId:string|null}>(`/api/projects/${projectId}/ui-state`);
   workspace.sessionId = sourceSessionId || (state.lastTaskId && selectedIds.has(state.lastTaskId) ? state.lastTaskId : before.sessions.find((session)=>!session.parentSessionId)?.id || before.sessions[0]?.id || "");
-  if(!workspace.sessionId)throw new Error("原项目没有会话历史。");
+  if(!workspace.sessionId)throw new Error(m.case_cap_no_history());
   if (sourceSessionId) workspace.responses[`/api/projects/${projectId}/ui-state`] = { lastTaskId: sourceSessionId };
   const global = await read<{workspace:unknown}>("/api/settings/ui-state");
   workspace.responses["/api/settings/ui-state"]={...global,workspace:sourceSessionId ? null : global.workspace};
@@ -111,10 +112,10 @@ export async function captureNativeProject(projectId: string, progress: (message
     ? await selectedCaseArtifacts(projectId, sourceSessionId!, scopedFiles.artifactPaths, runtimeFetch)
     : await read<ProjectArtifacts>(`/api/projects/${projectId}/files`);
   workspace.responses[`/api/projects/${projectId}/files`] = artifacts;
-  if(artifacts.truncated)throw new Error("原项目成果列表未读取完整，不能省略发布。");
+  if(artifacts.truncated)throw new Error(m.case_cap_artifacts_incomplete());
   async function tree(query: string) {
     const listing=await read<CodeTree>(`/api/projects/${projectId}/code-tree${query ? `?${query}` : ""}`);
-    if(listing.truncated)throw new Error("原项目文件列表未读取完整，不能省略发布。");
+    if(listing.truncated)throw new Error(m.case_cap_tree_incomplete());
     for(const path of listing.entries) {
       const params=new URLSearchParams(query);params.set("path",path);
       const file=await read<ProjectFile>(`/api/projects/${projectId}/file?${params}`);
@@ -143,9 +144,9 @@ export async function captureNativeProject(projectId: string, progress: (message
     }};
   await copyArtifacts(artifacts.entries);
   for(const session of before.sessions) {
-    progress(`正在复制原会话：${session.title || session.id}`);
+    progress(m.case_cap_copying_session({ title: session.title || session.id }));
     const messages=await read<{messages:{parts:{type:string;text?:string;name?:string}[]}[];queued:unknown[]}>(`/api/chat/sessions/${session.id}/messages`);
-    if(messages.queued?.length)throw new Error("原项目还有排队消息，请处理后再同步。");
+    if(messages.queued?.length)throw new Error(m.case_cap_queued());
     const saved = (workspace.responses[canonicalRequest(sessionPath)] as {sessions:ChatSession[]}).sessions.find(row => row.id === session.id)!;
     workspace.responses[`/api/chat/sessions/${session.id}`]={session: saved};
     await read(`/api/research/sessions/${session.id}`);
@@ -163,21 +164,21 @@ export async function captureNativeProject(projectId: string, progress: (message
   for(const run of runs){
     await read(`/api/runs/${run.id}/diff`);
     const chunks:Uint8Array[]=[];let offset=0;
-    for(;;){const response=await read<{dataBase64:string;nextOffset:number;eof:boolean}>(`/api/runs/${run.id}/log?offset=${offset}`);const chunk=Uint8Array.from(atob(response.dataBase64),(char)=>char.charCodeAt(0));chunks.push(chunk);if(response.eof)break;if(response.nextOffset<=offset)throw new Error("运行日志未读取完整。");offset=response.nextOffset;}
+    for(;;){const response=await read<{dataBase64:string;nextOffset:number;eof:boolean}>(`/api/runs/${run.id}/log?offset=${offset}`);const chunk=Uint8Array.from(atob(response.dataBase64),(char)=>char.charCodeAt(0));chunks.push(chunk);if(response.eof)break;if(response.nextOffset<=offset)throw new Error(m.case_cap_log_incomplete());offset=response.nextOffset;}
     const size=chunks.reduce((sum,chunk)=>sum+chunk.length,0);const bytes=new Uint8Array(size);offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
     workspace.responses[canonicalRequest(`/api/runs/${run.id}/log?offset=0`)]={dataBase64:encode(bytes),nextOffset:size,eof:true};
   }
   const after=await runtimeFetch(`/api/chat/sessions?projectId=${projectId}`,{credentials:"include",cache:"no-store"}).then((response)=>response.json()) as typeof before;
   const scopedAfter = { sessions: sourceSessionId ? after.sessions.filter(session => selectedIds.has(session.id) || selectedIds.has(session.parentSessionId ?? "")) : after.sessions };
-  if(JSON.stringify(scopedAfter)!==JSON.stringify(before))throw new Error("复制期间原项目会话发生变化，请重试。");
+  if(JSON.stringify(scopedAfter)!==JSON.stringify(before))throw new Error(m.case_cap_session_changed());
   // All package summaries must overlap one stable interval, including CLI
   // reads that do not update a chat's timestamp. Ignore observation timestamps.
   for (const [path, captured] of Object.entries(workspace.responses)) {
     if (!/^\/api\/materials\/[^/]+\/coverage$/.test(path)) continue;
     const response = await runtimeFetch(path, { credentials: "include", cache: "no-store" });
-    if (!response.ok) throw new Error("材料读取范围复核失败，不能省略发布。");
+    if (!response.ok) throw new Error(m.case_cap_coverage_recheck_failed());
     const latest = await response.json();
-    if (JSON.stringify(latest.coverage) !== JSON.stringify((captured as { coverage: unknown }).coverage)) throw new Error("复制期间材料读取记录发生变化，请重试。");
+    if (JSON.stringify(latest.coverage) !== JSON.stringify((captured as { coverage: unknown }).coverage)) throw new Error(m.case_cap_coverage_changed());
   }
   return {workspace,assets};
 }

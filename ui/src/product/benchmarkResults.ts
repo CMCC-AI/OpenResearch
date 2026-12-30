@@ -1,3 +1,5 @@
+import { m } from "../paraglide/messages.js";
+
 /** Public comparable-task results. Detailed provenance is kept in docs/product/benchmark-comparison.md. */
 export const benchmarkComparison = [
   { name: "Open Science", uplift: 31.0 },
@@ -5,8 +7,6 @@ export const benchmarkComparison = [
   { name: "Codex CLI", uplift: 48.0 },
   { name: "OpenClaw", uplift: 78.5 },
 ] as const;
-
-export const benchmarkFields = ["能源", "生命科学", "化学", "信息科学"] as const;
 
 /** Each field is independently normalized to MobileSci=100; these are not absolute scores. */
 export const benchmarkProducts = [
@@ -17,9 +17,20 @@ export const benchmarkProducts = [
   { name: "OpenClaw", values: [69.0, 63.7, 3.5, 24.6] },
 ] as const;
 
-export const benchmarkFieldNotes = [
-  "能源研究中的仿真、参数识别与成本分析。",
-  "生命科学中的数据建模、配方预测与优化。",
-  "化学研究中的结构数据处理与专业建模。",
-  "信息科学中的论文理解、多步推导与方法验证。",
-] as const;
+export function getBenchmarkFields(): readonly string[] {
+  return [
+    m.landing_bench_field_energy(),
+    m.landing_bench_field_life(),
+    m.landing_bench_field_chem(),
+    m.landing_bench_field_info(),
+  ];
+}
+
+export function getBenchmarkFieldNotes(): readonly string[] {
+  return [
+    m.landing_bench_note_energy(),
+    m.landing_bench_note_life(),
+    m.landing_bench_note_chem(),
+    m.landing_bench_note_info(),
+  ];
+}

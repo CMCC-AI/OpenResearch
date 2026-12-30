@@ -9,6 +9,7 @@ import pandas as pd
 from analysis.knowledge_retrieval import InputModel, stable_id
 from analysis.reporting import ReportInput
 from analysis.mechanism import SUPPORTED_ANNOTATIONS
+from i18n import t as _t
 from tools.evidence_io import require_columns
 
 
@@ -35,7 +36,7 @@ class BindingInput(InputModel):
 def bind_experiment(spec: BindingInput, data: dict, tables: dict[str, pd.DataFrame], entities: pd.DataFrame,
                     relations: pd.DataFrame, evidence: pd.DataFrame, identities: pd.DataFrame,
                     raw_tables: dict[str, pd.DataFrame]) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    require_columns(identities, IDENTITY_COLUMNS, "身份映射")
+    require_columns(identities, IDENTITY_COLUMNS, _t("身份映射", "identity mapping"))
     identities = identities.copy()
     if "kind" not in identities:
         identities["kind"] = "feature"

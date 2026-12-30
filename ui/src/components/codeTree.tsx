@@ -258,8 +258,8 @@ export function FileTreeFilterBar({
           ref={inputRef}
           type="search"
           value={query}
-          placeholder="筛选文件 (⌘F)"
-          aria-label="筛选文件"
+          placeholder={m.code_filter_placeholder()}
+          aria-label={m.code_filter_aria()}
           className="h-6 w-full rounded border border-border bg-panel ps-6.5 pe-6 text-xs text-text placeholder:text-muted focus:border-primary focus:outline-none"
           onChange={(event) => onQueryChange(event.target.value)}
           onKeyDown={(event) => {
@@ -286,7 +286,7 @@ export function FileTreeFilterBar({
         {query && (
           <button
             type="button"
-            aria-label="清除筛选"
+            aria-label={m.code_filter_clear()}
             className="absolute end-1 inline-flex h-4 w-4 items-center justify-center rounded text-muted hover:bg-background hover:text-text"
             onClick={() => {
               onQueryChange("");

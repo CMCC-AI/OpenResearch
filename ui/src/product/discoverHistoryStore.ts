@@ -1,3 +1,5 @@
+import { m } from "../paraglide/messages.js";
+import { getLocale } from "../paraglide/runtime.js";
 import type {
   BriefMetaEvent,
   BuildGraphResponse,
@@ -595,12 +597,12 @@ export function formatRelativeTimeZh(
   now = Date.now(),
 ): string {
   const diff = Math.max(0, now - timestamp);
-  if (diff < 60_000) return "刚刚";
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
-  if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)} 天前`;
+  if (diff < 60_000) return m.disc_hist_just_now();
+  if (diff < 3_600_000) return m.disc_hist_mins_ago({ count: Math.floor(diff / 60_000) });
+  if (diff < 86_400_000) return m.disc_hist_hours_ago({ count: Math.floor(diff / 3_600_000) });
+  if (diff < 7 * 86_400_000) return m.disc_hist_days_ago({ count: Math.floor(diff / 86_400_000) });
   const date = new Date(timestamp);
-  return `${date.getMonth() + 1}月${date.getDate()}日`;
+  return date.toLocaleDateString(getLocale(), { month: "short", day: "numeric" });
 }
 
 export function __resetDiscoverHistoryMemoryForTests(): void {

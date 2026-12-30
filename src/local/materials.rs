@@ -942,6 +942,16 @@ fn abort_upload_at(root: &Path, id: &str, project: &str, upload_id: &str) -> Res
     Ok(())
 }
 
+/// Returns true when a material upload error indicates a missing or expired chunk session.
+pub(crate) fn is_upload_session_missing(err: &crate::error::Error) -> bool {
+    let msg = err.to_string();
+    msg.contains("分片上传会话不存在")
+        || msg
+            .to_ascii_lowercase()
+            .contains("upload session not found")
+        || msg.to_ascii_lowercase().contains("upload session expired")
+}
+
 pub fn abort_upload(id: &str, project: &str, upload_id: &str) -> Result<()> {
     abort_upload_at(&root(), id, project, upload_id)
 }

@@ -12,7 +12,14 @@ export const WORKBENCH_ROUTES: readonly WorkbenchRouteEntry[] = [
   {
     id: "metabolomics",
     route: "/apps/metabolomics",
-    matchesSession: (session) => session.title?.trim() === "环境暴露代谢组学工作台",
+    matchesSession: (session) => {
+      const title = session.title?.trim();
+      return (
+        title === "\u73af\u5883\u66b4\u9732\u4ee3\u8c22\u7ec4\u5b66\u5de5\u4f5c\u53f0" || // i18n-legacy-cjk
+        title === "Environmental Exposure Metabolomics Workbench" ||
+        title === "Environmental Exposome Metabolomics Workbench"
+      );
+    },
   },
 ];
 

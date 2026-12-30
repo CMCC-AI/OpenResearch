@@ -4,13 +4,14 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import React from "react";
 import ts from "typescript";
+import { zhMessages } from "./paraglideMock.mjs";
 
 const require = createRequire(import.meta.url);
 function load(path, mocks) {
   const source = readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   const exports = {};
-  new Function("require", "exports", "requestAnimationFrame", code)((id) => id in mocks ? mocks[id] : require(id), exports, () => {});
+  new Function("require", "exports", "requestAnimationFrame", code)((id) => id === "../paraglide/messages.js" ? { m: zhMessages } : id in mocks ? mocks[id] : require(id), exports, () => {});
   return exports;
 }
 const commands = load("composerCommands.ts", { "./paraglide/messages.js": { m: new Proxy({}, { get: (_, key) => () => key }) } });

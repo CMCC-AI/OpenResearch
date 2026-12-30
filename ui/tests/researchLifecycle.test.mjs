@@ -5,6 +5,9 @@ import { createRequire } from "node:module";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
+import { zhMessages } from "./paraglideMock.mjs";
+import { overwriteGetLocale } from "../src/paraglide/runtime.js";
+overwriteGetLocale(() => "zh-CN");
 import * as research from "../src/research.ts";
 
 const require = createRequire(import.meta.url);
@@ -21,7 +24,7 @@ function setup({ status = "active", readOnly = false, failure = null, disabled =
   let refetches = 0;
   const study = { id: "study", projectId: "proj", sessionId: "lead", mode: "team", status, plans: [...previousPlans, { version: 7, tasks, summary: "scope", workflow }], decisions, claims: [], deliveryError, staleReviewTaskIds, claimChanges };
   const bindings = {
-    ...research, require,
+    ...research, require, m: zhMessages,
     useState: initial => [initial, value => { if (typeof value === "string") errors.push(value); }],
     Suspense: ({ children }) => React.createElement(React.Fragment, null, children),
     useReadOnlyWorkspace: () => readOnly,
@@ -80,7 +83,7 @@ test("blocked delivery names the stale reviewers and explains why it blocks", ()
   const claimChanges = [{ claimId: "claim", action: "withdrawn", reason: "标定失效，结论不再成立" }];
   const app = setup({ deliveryError: error, tasks, staleReviewTaskIds: ["review", "audit"], claimChanges });
   assert.match(app.html, /还不能确认交付：审查之后结论发生了变化/);
-  assert.match(app.html, /独立审稿专家、引用审计专家签「没问题」时看的是修改前的结论，之后有 1 条结论被撤回或替代（原因：标定失效，结论不再成立）/);
+  assert.match(app.html, /独立审稿专家[,、] ?引用审计专家签「没问题」时看的是修改前的结论，之后有 1 条结论被撤回或替代（原因：标定失效，结论不再成立）/);
   assert.match(app.html, /现在的结论还没有被重新审查，直接交付会把没审过的内容当成审过的/);
   // 没走修订登记的变化退回兜底说法，不虚构条数与原因。
   const bare = setup({ deliveryError: error, tasks, staleReviewTaskIds: ["review", "audit"] });

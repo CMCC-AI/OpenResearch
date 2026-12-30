@@ -2,6 +2,7 @@
 // 编辑画布负责编排；这里只回答"有哪些节点、大概做什么、走到哪一步"。
 import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 import { Bot, Diamond, Flag, FlaskConical, PackageCheck, Play, ShieldCheck, UserRound } from "lucide-react";
+import { m } from "../paraglide/messages.js";
 import type { WorkflowState } from "../research";
 import { layoutOverview, overviewDisplayLinks, routeOverview, type OverviewItem, type OverviewLink, type OverviewRoute } from "./overview";
 import { layoutOverviewElk, type OverviewElkResult } from "./overviewElk";
@@ -96,7 +97,7 @@ export function WorkflowOverview({ nodes, edges, selected, currentIds, onSelect,
       if (!cancelled) setComputed(result);
     }).catch((error: unknown) => {
       if (cancelled) return;
-      console.error("工作流总览的 ELK 布局失败", error);
+      console.error("Failed to compute workflow overview ELK layout", error);
       const layout = layoutOverview(nodes, displayEdges, size);
       setComputed({ layout, routes: routeOverview(layout, displayEdges) });
     });
@@ -132,7 +133,7 @@ export function WorkflowOverview({ nodes, edges, selected, currentIds, onSelect,
   });
   useImperativeHandle(ref, () => ({ locate }));
 
-  return <div ref={scrollRef} role="group" aria-label="工作流总览" aria-busy={!layout} className="h-full w-full min-w-0 overflow-auto overscroll-contain bg-surface">
+  return <div ref={scrollRef} role="group" aria-label={m.wf_ov_aria()} aria-busy={!layout} className="h-full w-full min-w-0 overflow-auto overscroll-contain bg-surface">
     <div className="relative" style={{ width: Math.max(size.width, (layout?.width ?? 0) * (layout?.scale ?? 1)), height: Math.max(size.height, (layout?.height ?? 0) * (layout?.scale ?? 1)) }}>
       {layout && routes && <div className="absolute" style={{ left: layout.offsetX, top: layout.offsetY, width: layout.width, height: layout.height, transform: `scale(${layout.scale})`, transformOrigin: "top left" }}>
         <svg className="absolute inset-0 overflow-visible" width={layout.width} height={layout.height} aria-hidden="true">

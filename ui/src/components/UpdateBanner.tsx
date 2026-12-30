@@ -196,17 +196,17 @@ export function UpdateBanner({ status }: { status: UpdateStatus | null }) {
         {actionError
           ? actionError
           : status.forceUpdate
-            ? `当前客户端版本过低（${status.current}），请升级至 v${targetVersion} 后继续使用云端能力`
-            : `发现新版本 v${targetVersion}`}
+            ? m.update_banner_version_too_old({ current: status.current, target: targetVersion })
+            : m.update_banner_new_version({ target: targetVersion })}
       </span>
       {status.downloadUrl && (
         isDownloaded ? (
           <Button type="button" size="small" variant="primary" disabled={busy !== null} onClick={() => void handleOpen()}>
-            {busy === "open" ? "正在打开…" : "打开安装包升级"}
+            {busy === "open" ? m.update_banner_opening_installer() : m.update_banner_open_installer()}
           </Button>
         ) : (
           <Button type="button" size="small" variant="primary" disabled={busy !== null} onClick={() => void handleDownload()}>
-            {busy === "download" ? "正在下载…" : "下载更新"}
+            {busy === "download" ? m.update_banner_downloading() : m.update_banner_download()}
           </Button>
         )
       )}

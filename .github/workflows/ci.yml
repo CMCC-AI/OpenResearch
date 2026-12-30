@@ -213,6 +213,9 @@ jobs:
 
       - name: Committed UI bundle matches source
         working-directory: ui
+        env:
+          # The localized message catalog makes Rollup exceed Node's default heap.
+          NODE_OPTIONS: --max-old-space-size=6144
         run: |
           pnpm exec vite build
           node ../scripts/check-ui-budget.mjs

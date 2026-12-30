@@ -30,19 +30,20 @@
         var saved = null;
         try { saved = localStorage.getItem("orx:locale"); } catch (e) {}
         var browserPreferences = navigator.languages || [navigator.language];
-        var supported = ["en", "zh-CN", "fa", "ar", "es", "hi", "pl"];
+        var supported = ["en", "zh-CN"];
         var match = function (tag) {
           if (!tag) return null;
-          var normalized = String(tag).toLowerCase();
+          var cleaned = String(tag).trim().split(/[.@]/)[0].toLowerCase();
+          if (cleaned === "zh" || cleaned.indexOf("zh-") === 0 || cleaned.indexOf("zh_") === 0) return "zh-CN";
+          if (cleaned === "en" || cleaned.indexOf("en-") === 0 || cleaned.indexOf("en_") === 0) return "en";
           for (var j = 0; j < supported.length; j += 1) {
-            if (supported[j].toLowerCase() === normalized) return supported[j];
+            if (supported[j].toLowerCase() === cleaned) return supported[j];
           }
           return null;
         };
         var locale = match(saved);
         for (var i = 0; !locale && i < browserPreferences.length; i += 1) {
-          var preference = browserPreferences[i];
-          locale = match(preference) || match(String(preference).split("-")[0]);
+          locale = match(browserPreferences[i]);
         }
         locale = locale || "en";
         document.documentElement.lang = locale;
@@ -95,8 +96,8 @@
         100% { transform: translateX(320%); }
       }
     </style>
-    <script type="module" crossorigin src="./assets/index-PhIsvjRY.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-Du8N09xQ.css">
+    <script type="module" crossorigin src="./assets/index-DAN6QT0b.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-dB6WK3aq.css">
   </head>
   <body>
     <div

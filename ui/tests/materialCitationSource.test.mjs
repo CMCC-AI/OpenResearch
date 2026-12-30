@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
+import { zhMessages } from "./paraglideMock.mjs";
 const require = createRequire(import.meta.url);
 const source = readFileSync(new URL("../src/components/MaterialCitationSource.tsx", import.meta.url), "utf8");
 const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText + "\nexports.Selection = CitationSelection;";
@@ -19,7 +20,7 @@ function setup() {
   };
   const loadMaterialCitation = (value, signal) => new Promise((resolve, reject) => calls.push({ value, signal, resolve, reject }));
   const exported = {};
-  const mocks = { react: hooks, "../materialCitation": { loadMaterialCitation, citationRange: value => `第 ${value.offset} 行` }, "./ui": { Button: "button", Spinner: "span" } };
+  const mocks = { "../paraglide/messages.js": { m: zhMessages }, react: hooks, "../materialCitation": { loadMaterialCitation, citationRange: value => `第 ${value.offset} 行` }, "./ui": { Button: "button", Spinner: "span" } };
   new Function("require", "exports", code)(id => mocks[id] ?? require(id), exported);
   return {
     calls,

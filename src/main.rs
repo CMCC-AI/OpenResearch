@@ -28,6 +28,7 @@ mod input_sets;
 #[allow(dead_code)]
 mod local;
 mod local_settings;
+mod locale;
 mod net;
 mod output;
 mod paths;

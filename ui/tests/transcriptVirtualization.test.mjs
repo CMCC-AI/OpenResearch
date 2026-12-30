@@ -220,7 +220,7 @@ test("research conversations state who is answering above each reply", () => {
   const js = ts.transpileModule(declaration.getText(messagePartsFile), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
   }).outputText;
-  const SpeakerLabel = new Function("React", "Users", "researchLeadAvatarSrc", `${js}\nreturn SpeakerLabel;`)(React, props => React.createElement("svg", props), () => "/research-experts/research-lead.png");
+  const SpeakerLabel = new Function("React", "Users", "researchLeadAvatarSrc", "m", `${js}\nreturn SpeakerLabel;`)(React, props => React.createElement("svg", props), () => "/research-experts/research-lead.png", { chat_speaker_lead: () => "研究负责人" });
   const html = renderToStaticMarkup(React.createElement(SpeakerLabel, { name: "研究负责人" }));
   assert.match(html, /data-speaker-name="研究负责人"/);
   assert.match(html, />研究负责人</);

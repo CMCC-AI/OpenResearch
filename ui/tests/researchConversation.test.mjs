@@ -5,6 +5,9 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
+import { zhMessages } from "./paraglideMock.mjs";
+import { overwriteGetLocale } from "../src/paraglide/runtime.js";
+overwriteGetLocale(() => "zh-CN");
 import * as research from "../src/research.ts";
 import { researchTimelineActive } from "../src/researchTimeline.ts";
 import { activePath } from "../src/transcriptTree.ts";
@@ -38,6 +41,7 @@ function load({ histories = {}, file = { content: "Report", binary: false, trunc
     "./ResearchWorkflowParts": { HumanSubmitForm: ({ task }) => React.createElement("textarea", { "data-human-submit": task.id }) },
     "./Md": { Md: ({ text }) => React.createElement("span", null, text) },
     "./ui": { Button: ({ active, variant, size, children, ...props }) => React.createElement("button", props, children), ButtonLink: ({ children, href }) => React.createElement("a", { href }, children), Spinner: () => null },
+    "../paraglide/messages.js": { m: zhMessages },
   };
   new Function("require", "exports", code)(id => id in mocks ? mocks[id] : require(id), exported);
   const renderMessage = (message, sessionId) => React.createElement("span", { "data-session": sessionId }, message.parts.filter(part => part.type === "text").map(part => part.text).join(""));

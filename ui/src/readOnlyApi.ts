@@ -1,4 +1,5 @@
 import { runtimeFetch } from "./runtimeRequest.ts";
+import { m } from "./paraglide/messages.js";
 import type { NativeProjectSnapshot } from "./product/nativeProjectSnapshot";
 /** A scoped data source for the real project UI. Never intercepts global fetch. */
 export interface ReadOnlyApi {
@@ -11,7 +12,7 @@ export interface ReadOnlyApi {
 let current: ReadOnlyApi | null = null;
 export const getReadOnlyApi = () => current;
 export function installReadOnlyApi(api: ReadOnlyApi) {
-  if (current && current !== api) throw new Error("另一个只读项目正在打开");
+  if (current && current !== api) throw new Error(m.readonly_another_open());
   current = api;
   return () => { if (current === api) current = null; };
 }
@@ -47,11 +48,11 @@ export function createReadOnlyProjectApi({ id, base, admin, workspace }: { id: s
           if (branch) {
             const branchKey = `/api/chat/sessions/${branch[1]}/messages`;
             const saved = responses[branchKey] as { messages: {id:string}[]; activeLeafId: string } | undefined;
-            if (!saved?.messages.some((message) => message.id === body.leafId)) return json({ error: "分支不存在" }, 404);
+            if (!saved?.messages.some((message) => message.id === body.leafId)) return json({ error: m.readonly_branch_not_found() }, 404);
             responses[branchKey] = { ...saved, activeLeafId: body.leafId };
             return json({ ok: true });
           }
-          return json({ error: "此案例仅供浏览，不能更改项目或执行操作。" }, 403);
+          return json({ error: m.readonly_forbidden() }, 403);
         }
         if (key in responses) return json(responses[key]);
         const parsed = new URL(url, "http://snapshot.invalid");
@@ -72,7 +73,7 @@ export function createReadOnlyProjectApi({ id, base, admin, workspace }: { id: s
           return json({ path: parsed.searchParams.get("path") ?? "", content: "", truncated: false, binary: false, notFound: true });
         }
         if (parsed.pathname === "/api/skills") return json({ skills: [], importing: false });
-        return json({ error: "这份项目副本中没有该资源。" }, 404);
+        return json({ error: m.readonly_resource_missing() }, 404);
       },
     };
 }

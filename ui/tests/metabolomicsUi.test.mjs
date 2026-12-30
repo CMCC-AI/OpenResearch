@@ -5,10 +5,11 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
+import { enMessages, zhMessages } from "./paraglideMock.mjs";
 
 const require = createRequire(import.meta.url);
 
-function loadDrawer() {
+function loadDrawer(messages = zhMessages, locale = "zh-CN") {
   const code = ts.transpileModule(
     readFileSync(new URL("../src/product/MetabolomicsDrawer.tsx", import.meta.url), "utf8"),
     { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } },
@@ -16,6 +17,9 @@ function loadDrawer() {
   const exports = {};
   const icons = new Proxy({}, { get: () => () => null });
   const mocks = {
+    "../paraglide/messages.js": { m: messages },
+    "../paraglide/runtime.js": { getLocale: () => locale },
+    "../locale": { useLocale: () => locale },
     "../components/Md": {
       Md: ({ text, resolveImageSrc }) => {
         const match = /!\[[^\]]*\]\(([^"\s)]+)/.exec(text ?? "");
@@ -161,9 +165,11 @@ test("MetabolomicsDrawer renders running stage badge with fine-grained detail an
 test("LocalEngineBanner and ModelPicker hide OpenCode branding and bundled install controls", () => {
   const bannerSource = readFileSync(new URL("../src/components/LocalEngineBanner.tsx", import.meta.url), "utf8");
   const pickerSource = readFileSync(new URL("../src/components/ModelPicker.tsx", import.meta.url), "utf8");
+  const zh = JSON.parse(readFileSync(new URL("../messages/zh-CN.json", import.meta.url), "utf8"));
   assert.ok(!bannerSource.includes("OpenCode"));
   assert.ok(bannerSource.includes("engine.bundled"));
-  assert.ok(bannerSource.includes("重新运行客户端安装包修复"));
+  assert.ok(bannerSource.includes("m.engine_banner_bundled_missing"));
+  assert.ok(zh.engine_banner_bundled_missing.includes("重新运行客户端安装包修复"));
   assert.ok(!pickerSource.includes("一键安装 OpenCode"));
   assert.ok(!pickerSource.includes("修复 OpenCode"));
   assert.ok(pickerSource.includes("!harness.bundled"));
@@ -347,6 +353,8 @@ test("MetabolomicsDrawer renders wide toggle, artifacts cloud archive feedback, 
 
 test("MetabolomicsWorkbench and ReviewPanel support bulk exclude and interactive file/image previews", () => {
   const wbSource = readFileSync(new URL("../src/product/MetabolomicsWorkbench.tsx", import.meta.url), "utf8");
+  const zh = JSON.parse(readFileSync(new URL("../messages/zh-CN.json", import.meta.url), "utf8"));
+  const en = JSON.parse(readFileSync(new URL("../messages/en.json", import.meta.url), "utf8"));
   assert.equal(wbSource.includes("migrateLocalProjectsOwner"), false);
   assert.ok(wbSource.includes('navigate({ to: "/apps/metabolomics", search: {}, replace: true })'));
   const reviewSource = readFileSync(new URL("../src/product/MetabolomicsReviewPanel.tsx", import.meta.url), "utf8");
@@ -356,29 +364,46 @@ test("MetabolomicsWorkbench and ReviewPanel support bulk exclude and interactive
   assert.ok(wbSource.includes("win-titlebar:pe-38"));
   assert.ok(wbSource.includes("workspace-tools-card"));
   assert.ok(wbSource.includes("floatingCardVisible"));
+  assert.ok(wbSource.includes("hasConversation && drawerTab === null && workspaceWide"));
+  assert.ok(wbSource.includes("max-w-294"));
+  assert.ok(wbSource.includes("research-home-inner"));
+  assert.ok(wbSource.includes("max-w-readable"));
+  assert.ok(!wbSource.includes("max-w-3xl"));
+  assert.ok(!wbSource.includes("metabolomics-workbench.svg"));
+  assert.ok(wbSource.includes("chip.description"));
+  for (const key of ["meta_wb_subtitle", "meta_wb_scenarios_title", "meta_wb_starters_title", "meta_wb_back_disciplines"]) {
+    assert.ok(typeof zh[key] === "string" && zh[key].length > 0, `missing zh key ${key}`);
+    assert.ok(typeof en[key] === "string" && en[key].length > 0, `missing en key ${key}`);
+  }
   assert.ok(wbSource.includes("workspace-tools absolute end-3.5 top-4 z-30"));
-  assert.ok(wbSource.indexOf("在本地客户端打开") < wbSource.indexOf("workspace-tools-card"));
-  assert.ok(wbSource.includes("数据与工具"));
+  assert.ok(wbSource.indexOf("m.meta_wb_open_desktop()") < wbSource.indexOf("workspace-tools-card"));
+  assert.ok(wbSource.includes("m.meta_wb_nav_data()"));
+  assert.ok(zh.meta_wb_nav_data.includes("数据与工具"));
+  assert.ok(en.meta_wb_nav_data.includes("Data & Tools"));
+  assert.ok(!wbSource.includes("orx-metabolomics ·"));
   assert.ok(wbSource.includes("onOpenFile={handleOpenWorkbenchFile}"));
   assert.ok(wbSource.includes("resolveImageSrc={resolveWorkbenchImageSrc}"));
-  assert.ok(reviewSource.includes("全选全表有效候选"));
+  assert.ok(reviewSource.includes("m.meta_rev_select_all_valid"));
+  assert.ok(zh.meta_rev_select_all_valid.includes("全选全表有效候选"));
   assert.ok(reviewSource.includes("exclude_unmatched"));
   assert.ok(reviewSource.includes('"excluded"'));
-  assert.ok(reviewSource.includes("审核状态筛选"));
+  assert.ok(reviewSource.includes("m.meta_rev_filter_aria()"));
   assert.ok(reviewSource.includes("evidence_text"));
   const drawerSource = readFileSync(new URL("../src/product/MetabolomicsDrawer.tsx", import.meta.url), "utf8");
-  assert.ok(drawerSource.includes("生成交付包 (ZIP)"));
-  assert.ok(drawerSource.includes("发表级科研图表"));
+  assert.ok(drawerSource.includes("m.meta_drw_bundle_btn()"));
+  assert.ok(zh.meta_drw_bundle_btn.includes("生成交付包 (ZIP)"));
+  assert.ok(zh.meta_drw_grp_figures.includes("发表级科研图表"));
   assert.ok(wbSource.includes("workspaceErrorMessage"));
-  assert.ok(wbSource.includes("当前登录态无法打开该历史项目"));
-  assert.ok(wbSource.includes("重新登录账号"));
-  assert.ok(wbSource.includes("正在加载历史项目与对话…"));
-  assert.ok(wbSource.includes("历史对话加载失败"));
+  assert.ok(wbSource.includes("m.meta_wb_ws_err_auth()"));
+  assert.ok(zh.meta_wb_ws_err_auth.includes("当前登录态无法打开该历史项目"));
+  assert.ok(wbSource.includes("m.meta_wb_relogin()"));
+  assert.ok(wbSource.includes("m.meta_wb_hist_loading()"));
+  assert.ok(wbSource.includes("m.meta_wb_hist_err_title()"));
   assert.ok(wbSource.includes("!r.alreadyApproved && r.pendingCount > 0"));
-  assert.ok(reviewSource.includes("暂无候选"));
+  assert.ok(reviewSource.includes("m.meta_rev_badge_none()"));
   assert.ok(reviewSource.includes("doc.total === 0"));
   assert.ok(reviewSource.includes('doc.kind === "metadata"'));
-  assert.ok(reviewSource.includes("请填写一句实际科研理由"));
+  assert.ok(reviewSource.includes("m.meta_rev_incomplete_hint()"));
   assert.ok(wbSource.includes("explicitUrlSessionId"));
   const appSource = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
   const routeSource = readFileSync(new URL("../src/routes/apps.metabolomics.tsx", import.meta.url), "utf8");
@@ -389,4 +414,39 @@ test("MetabolomicsWorkbench and ReviewPanel support bulk exclude and interactive
   assert.ok(navSource.includes("workbenchRouteForSession(session)"));
   assert.ok(routingSource.includes('route: "/apps/metabolomics"'));
   assert.ok(routingSource.includes("WORKBENCH_ROUTES"));
+});
+
+test("MetabolomicsDrawer renders English copy in en locale", () => {
+  const MetabolomicsDrawer = loadDrawer(enMessages, "en");
+  const html = renderToStaticMarkup(React.createElement(MetabolomicsDrawer, baseProps));
+  assert.ok(html.includes("Create Workspace &amp; Mount Folder"));
+  assert.ok(html.includes("Create Blank Project"));
+  assert.ok(html.includes("MSP libraries not ready (0/4)"));
+  assert.ok(html.includes("Data &amp; Tools"));
+  assert.ok(!/[\u4e00-\u9fff]/.test(html), "English drawer render should not contain CJK text");
+});
+
+test("workbenchRouteForSession matches Chinese and both English metabolomics workbench titles", () => {
+  const code = ts.transpileModule(
+    readFileSync(new URL("../src/product/workbenchRouting.ts", import.meta.url), "utf8"),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
+  ).outputText;
+  const exported = {};
+  new Function("require", "exports", code)((id) => require(id), exported);
+  const { workbenchRouteForSession } = exported;
+
+  for (const title of [
+    "环境暴露代谢组学工作台",
+    "Environmental Exposure Metabolomics Workbench",
+    "Environmental Exposome Metabolomics Workbench",
+  ]) {
+    assert.deepEqual(
+      workbenchRouteForSession({ projectId: "p1", id: "s1", title }),
+      { to: "/apps/metabolomics", search: { project: "p1", session: "s1" } },
+    );
+  }
+  assert.equal(
+    workbenchRouteForSession({ projectId: "p1", id: "s2", title: "General research chat" }),
+    null,
+  );
 });

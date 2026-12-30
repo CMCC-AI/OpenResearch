@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { overwriteGetLocale } from "../src/paraglide/runtime.js";
+overwriteGetLocale(() => "zh-CN");
 import { layoutOverview, overviewDisplayLinks, overviewLabelWidth, overviewMetrics, overviewRanks, routeOverview } from "../src/workflow/overview.ts";
 
 // 一份带确认点、分流和跨行依赖的样本：覆盖真实草稿里出现过的几种连线形态。

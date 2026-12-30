@@ -1,0 +1,1 @@
+import{g as t}from"./index-DAN6QT0b.js";const _=()=>"Next",a=()=>"下一页",l=((n={},e={})=>(e.locale??t())==="zh-CN"?a():_()),c=()=>"Previous",r=()=>"上一页",p=((n={},e={})=>(e.locale??t())==="zh-CN"?r():c());export{l as a,p as m};

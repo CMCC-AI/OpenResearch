@@ -22,6 +22,7 @@ from tools.msdial_native_reader import (
     SOURCE_REVISION, iter_peak_groups, read_alignment_spots, rt_minutes,
 )
 from tools.msdial_parser_tool import _find_header_row
+from i18n import t as _t
 from storage_paths import resolve_path, resolve_output_path, safe_replace
 from workflow_cancellation import raise_if_cancelled
 
@@ -187,7 +188,7 @@ def export_peak_areas(
     destination = _output_dir(output_dir if output_dir is not None else source)
     paths = {name: destination / filename for name, filename in FILENAMES.items()}
     if not overwrite and any(path.exists() for path in paths.values()):
-        raise FileExistsError("面积结果已存在；请使用新目录或显式 --overwrite。")
+        raise FileExistsError(_t("面积结果已存在；请使用新目录或显式 --overwrite。", "Peak-area results already exist; use a new directory or pass --overwrite explicitly."))
     alignment, container, properties, heights = _inputs(source)
     notify("读取标准峰高与原生对齐表，检查特征和样本。")
     matrix, reference = _reference(alignment, heights)

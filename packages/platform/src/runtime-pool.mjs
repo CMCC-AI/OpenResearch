@@ -1,12 +1,22 @@
 // All admission, request leases and suspension use the same transaction lock.
 // A slot is a running process, never an account or a persistent data directory.
 import { id, check, HttpError } from "./security.mjs";
+import { t } from "./i18n.mjs";
 import { transaction } from "./db.mjs";
 
 function pendingRuntime() {
-  return Object.assign(new HttpError(503, "请求暂未完成，请稍后重试"), {
-    runtimePending: true,
-  });
+  return Object.assign(
+    new HttpError(
+      503,
+      t(
+        "The request is not complete yet. Please try again later.",
+        "请求暂未完成，请稍后重试",
+      ),
+    ),
+    {
+      runtimePending: true,
+    },
+  );
 }
 
 // Called only after authorization, before reading/forwarding any request body.
@@ -34,8 +44,19 @@ export async function personalRuntimeTunnel(
       row = { status: "waiting", desired: "running" };
     }
     if (row) {
-      check(row.desired === "running", 409, "此操作暂不可用");
-      check(row.status !== "failed", 503, "请求暂未完成，请稍后重试");
+      check(
+        row.desired === "running",
+        409,
+        t("This operation is currently unavailable.", "此操作暂不可用"),
+      );
+      check(
+        row.status !== "failed",
+        503,
+        t(
+          "The request is not complete yet. Please try again later.",
+          "请求暂未完成，请稍后重试",
+        ),
+      );
       if (wake && ["waiting", "sleeping"].includes(row.status))
         await db.query(
           "UPDATE workspace_runtimes SET status='waiting',requested_at=coalesce(requested_at,now()),last_requested_at=now(),last_used_at=now() WHERE workspace_id=$1",

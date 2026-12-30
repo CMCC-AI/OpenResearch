@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { Loader2, Plus, Sparkles, X } from "lucide-react";
+import { useLocale } from "../../locale";
+import { m } from "../../paraglide/messages.js";
 import { extractTrackingProfile, resolveSeedPapers } from "./trackingApi";
 import type {
   SeedPaperSummary,
@@ -60,7 +62,7 @@ function TagInputGroup({
             <span>{tag}</span>
             <button
               type="button"
-              aria-label={`移除 ${tag}`}
+              aria-label={m.tracking_editor_remove_tag_aria({ tag })}
               onClick={() => onChange(tags.filter((t) => t !== tag))}
               className="cursor-pointer text-muted hover:text-text"
             >
@@ -109,6 +111,8 @@ export function TrackerEditorModal({
   onClose,
   onSave,
 }: TrackerEditorModalProps) {
+  const locale = useLocale();
+  const listSep = locale === "zh-CN" ? "\u3001" : ", ";
   const [name, setName] = useState("");
   const [intentDescription, setIntentDescription] = useState("");
   const [profile, setProfile] = useState<StructuredProfile>({
@@ -178,7 +182,14 @@ export function TrackerEditorModal({
       method_preferences: [],
       strict_boundaries: [],
     });
-    setNegativeFilters(["纯 Survey 综述", "纯数据集 / Benchmark"]);
+    setNegativeFilters(
+      quickExcludes.length >= 2
+        ? quickExcludes.slice(0, 2)
+        : [
+            m.tracking_default_exclude_survey(),
+            m.tracking_default_exclude_dataset(),
+          ],
+    );
     setSelectedCats(["cs.AI", "cs.LG"]);
     setDailyQuota(8);
     setQualityThreshold(7.0);
@@ -223,7 +234,7 @@ export function TrackerEditorModal({
 
   const handleExtract = async () => {
     if (intentDescription.trim().length < 10) {
-      setError("请先输入至少 10 字的追踪描述");
+      setError(m.tracking_editor_err_intent_short());
       return;
     }
     setExtracting(true);
@@ -239,7 +250,11 @@ export function TrackerEditorModal({
         setSelectedCats(res.suggested_categories);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "结构化提炼失败");
+      setError(
+        err instanceof Error
+          ? err.message
+          : m.tracking_editor_err_extract_failed(),
+      );
     } finally {
       setExtracting(false);
     }
@@ -247,12 +262,12 @@ export function TrackerEditorModal({
 
   const handleResolveSeed = async () => {
     const raw = seedInput
-      .split(/[\s,;，；]+/)
+      .split(/[\s,;\uff0c\uff1b]+/)
       .map((s) => s.trim())
       .filter(Boolean);
     if (!raw.length) return;
     if (seedPapers.length + raw.length > maxSeeds) {
-      setError(`最多锚定 ${maxSeeds} 篇种子论文`);
+      setError(m.tracking_editor_err_max_seeds({ max: maxSeeds }));
       return;
     }
     setResolvingSeed(true);
@@ -260,7 +275,11 @@ export function TrackerEditorModal({
     try {
       const res = await resolveSeedPapers(baseUrl, raw);
       if (res.invalid.length > 0) {
-        setError(`无法识别以下 arXiv ID/链接：${res.invalid.join("、")}`);
+        setError(
+          m.tracking_editor_err_invalid_arxiv({
+            list: res.invalid.join(listSep),
+          }),
+        );
       }
       if (res.papers.length > 0) {
         const merged = [...seedPapers];
@@ -273,7 +292,11 @@ export function TrackerEditorModal({
         setSeedInput("");
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "解析种子论文失败");
+      setError(
+        err instanceof Error
+          ? err.message
+          : m.tracking_editor_err_resolve_failed(),
+      );
     } finally {
       setResolvingSeed(false);
     }
@@ -298,15 +321,15 @@ export function TrackerEditorModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) {
-      setError("请输入追踪主题名称");
+      setError(m.tracking_editor_err_name_required());
       return;
     }
     if (intentDescription.trim().length < 10) {
-      setError("请输入至少 10 字的自然语言追踪描述");
+      setError(m.tracking_editor_err_intent_required());
       return;
     }
     if (selectedCats.length === 0) {
-      setError("请至少选择一个 arXiv 学科分类");
+      setError(m.tracking_editor_err_cat_required());
       return;
     }
     setError(null);
@@ -332,7 +355,9 @@ export function TrackerEditorModal({
       );
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "保存失败");
+      setError(
+        err instanceof Error ? err.message : m.tracking_editor_err_save_failed(),
+      );
     }
   };
 
@@ -351,12 +376,14 @@ export function TrackerEditorModal({
       >
         <header className="flex shrink-0 items-center justify-between border-b border-border-variant px-6 py-4">
           <h2 id="tracker-editor-title" className="m-0 text-base font-semibold text-text">
-            {editing ? "编辑追踪主题规则" : "新建论文追踪主题"}
+            {editing
+              ? m.tracking_editor_title_edit()
+              : m.tracking_editor_title_new()}
           </h2>
           <button
             type="button"
             onClick={onClose}
-            aria-label="关闭"
+            aria-label={m.tracking_close()}
             className="flex size-8 cursor-pointer items-center justify-center rounded-lg text-muted hover:bg-surface hover:text-text"
           >
             <X size={16} />
@@ -367,7 +394,7 @@ export function TrackerEditorModal({
           {!editing && templates.length > 0 && (
             <div>
               <div className="mb-2 text-xs font-medium text-subtext">
-                从预置模板快速填充
+                {m.tracking_editor_templates_label()}
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {templates.map((tpl) => (
@@ -386,7 +413,7 @@ export function TrackerEditorModal({
 
           <div>
             <label htmlFor="tracker-name" className="block text-sm font-medium text-text">
-              追踪主题名称
+              {m.tracking_editor_name_label()}
             </label>
             <input
               id="tracker-name"
@@ -394,7 +421,7 @@ export function TrackerEditorModal({
               maxLength={100}
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="例如：大模型推理系统加速"
+              placeholder={m.tracking_editor_name_placeholder()}
               className="mt-1.5 w-full rounded-xl border border-border bg-background px-3.5 py-2 text-sm text-text placeholder:text-muted focus-visible:border-primary focus-visible:outline-none"
             />
           </div>
@@ -402,7 +429,7 @@ export function TrackerEditorModal({
           <div>
             <div className="flex items-center justify-between">
               <label htmlFor="tracker-intent" className="text-sm font-medium text-text">
-                自然语言追踪描述
+                {m.tracking_editor_intent_label()}
               </label>
               <button
                 type="button"
@@ -415,7 +442,7 @@ export function TrackerEditorModal({
                 ) : (
                   <Sparkles size={12} />
                 )}
-                <span>提炼结构化边界</span>
+                <span>{m.tracking_editor_extract_btn()}</span>
               </button>
             </div>
             <textarea
@@ -424,7 +451,7 @@ export function TrackerEditorModal({
               maxLength={1000}
               value={intentDescription}
               onChange={(e) => setIntentDescription(e.target.value)}
-              placeholder="描述你关注的具体研究问题、偏好方法论、以及要排除的擦边方向（建议 20~500 字）…"
+              placeholder={m.tracking_editor_intent_placeholder()}
               className="mt-1.5 w-full resize-none rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm text-text placeholder:text-muted focus-visible:border-primary focus-visible:outline-none"
             />
             <div className="mt-1 text-end text-xs tabular-nums text-muted">
@@ -434,26 +461,26 @@ export function TrackerEditorModal({
 
           <section className="rounded-xl border border-border-variant bg-surface/60 p-4 space-y-3">
             <div className="text-xs font-semibold text-text">
-              结构化边界标签（可直接增删微调）
+              {m.tracking_editor_profile_title()}
             </div>
             <TagInputGroup
-              label="核心焦点"
+              label={m.tracking_editor_core_topics()}
               tags={profile.core_topics}
-              placeholder="添加核心主题"
+              placeholder={m.tracking_editor_core_topics_ph()}
               onChange={(core_topics) => setProfile((p) => ({ ...p, core_topics }))}
             />
             <TagInputGroup
-              label="偏好方法论"
+              label={m.tracking_editor_method_prefs()}
               tags={profile.method_preferences}
-              placeholder="添加方法偏好"
+              placeholder={m.tracking_editor_method_prefs_ph()}
               onChange={(method_preferences) =>
                 setProfile((p) => ({ ...p, method_preferences }))
               }
             />
             <TagInputGroup
-              label="严格边界限制"
+              label={m.tracking_editor_strict_bounds()}
               tags={profile.strict_boundaries}
-              placeholder="添加硬边界"
+              placeholder={m.tracking_editor_strict_bounds_ph()}
               onChange={(strict_boundaries) =>
                 setProfile((p) => ({ ...p, strict_boundaries }))
               }
@@ -462,8 +489,15 @@ export function TrackerEditorModal({
 
           <section>
             <div className="mb-1.5 flex items-center justify-between text-sm font-medium text-text">
-              <span>种子论文锚定（{seedPapers.length}/{maxSeeds}）</span>
-              <span className="text-xs font-normal text-muted">永久正向锚点</span>
+              <span>
+                {m.tracking_editor_seeds_title({
+                  count: seedPapers.length,
+                  max: maxSeeds,
+                })}
+              </span>
+              <span className="text-xs font-normal text-muted">
+                {m.tracking_editor_seeds_hint()}
+              </span>
             </div>
             <div className="flex gap-2">
               <input
@@ -476,7 +510,7 @@ export function TrackerEditorModal({
                     void handleResolveSeed();
                   }
                 }}
-                placeholder="粘贴 arXiv ID 或链接，如 2401.12345"
+                placeholder={m.tracking_editor_seeds_placeholder()}
                 className="min-w-0 flex-1 rounded-xl border border-border bg-background px-3 py-2 text-xs text-text placeholder:text-muted focus-visible:border-primary focus-visible:outline-none"
               />
               <button
@@ -486,7 +520,7 @@ export function TrackerEditorModal({
                 className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-xl border border-border bg-surface px-3.5 py-2 text-xs font-medium text-text hover:bg-panel disabled:opacity-50"
               >
                 {resolvingSeed && <Loader2 size={12} className="animate-spin" />}
-                <span>解析添加</span>
+                <span>{m.tracking_editor_seeds_resolve_btn()}</span>
               </button>
             </div>
             {seedPapers.length > 0 && (
@@ -509,7 +543,9 @@ export function TrackerEditorModal({
                           prev.filter((p) => p.arxivBaseId !== seed.arxivBaseId),
                         )
                       }
-                      aria-label={`移除种子 ${seed.arxivBaseId}`}
+                      aria-label={m.tracking_editor_remove_seed_aria({
+                        id: seed.arxivBaseId,
+                      })}
                       className="shrink-0 cursor-pointer text-muted hover:text-accent-red"
                     >
                       <X size={13} />
@@ -522,7 +558,7 @@ export function TrackerEditorModal({
 
           <section>
             <div className="mb-2 text-sm font-medium text-text">
-              负向排除规则（L2 一票否决）
+              {m.tracking_editor_excludes_title()}
             </div>
             <div className="mb-2 flex flex-wrap gap-1.5">
               {quickExcludes.map((item) => {
@@ -544,9 +580,9 @@ export function TrackerEditorModal({
               })}
             </div>
             <TagInputGroup
-              label="自定义排除短语"
+              label={m.tracking_editor_custom_exclude_label()}
               tags={negativeFilters.filter((x) => !quickExcludes.includes(x))}
-              placeholder="输入排除词回车"
+              placeholder={m.tracking_editor_custom_exclude_ph()}
               onChange={(custom) =>
                 setNegativeFilters([
                   ...negativeFilters.filter((x) => quickExcludes.includes(x)),
@@ -558,7 +594,9 @@ export function TrackerEditorModal({
 
           <section>
             <div className="mb-2 text-sm font-medium text-text">
-              arXiv 学科分类（已选 {selectedCats.length} 项）
+              {m.tracking_editor_categories_title({
+                count: selectedCats.length,
+              })}
             </div>
             <div className="flex flex-wrap gap-1.5">
               {categories.map((cat) => {
@@ -584,9 +622,9 @@ export function TrackerEditorModal({
           <section className="grid grid-cols-1 gap-4 rounded-xl border border-border-variant bg-surface/50 p-4 sm:grid-cols-3">
             <div>
               <div className="flex items-center justify-between text-xs text-subtext">
-                <span>每日推送上限</span>
+                <span>{m.tracking_editor_daily_quota()}</span>
                 <span className="font-semibold tabular-nums text-text">
-                  {dailyQuota} 篇
+                  {m.tracking_editor_quota_unit({ count: dailyQuota })}
                 </span>
               </div>
               <input
@@ -600,7 +638,7 @@ export function TrackerEditorModal({
             </div>
             <div>
               <div className="flex items-center justify-between text-xs text-subtext">
-                <span>绝对质量线</span>
+                <span>{m.tracking_editor_quality_line()}</span>
                 <span className="font-semibold tabular-nums text-text">
                   {qualityThreshold.toFixed(1)} / 10
                 </span>
@@ -617,8 +655,12 @@ export function TrackerEditorModal({
             </div>
             <label className="flex cursor-pointer items-center justify-between gap-2 text-xs text-text">
               <span>
-                <div className="font-medium">宁缺毋滥严格模式</div>
-                <div className="text-muted">低于质量线绝不凑数</div>
+                <div className="font-medium">
+                  {m.tracking_editor_strict_mode()}
+                </div>
+                <div className="text-muted">
+                  {m.tracking_editor_strict_mode_hint()}
+                </div>
               </span>
               <input
                 type="checkbox"
@@ -635,26 +677,28 @@ export function TrackerEditorModal({
               onClick={() => setShowAdvanced((v) => !v)}
               className="cursor-pointer text-xs font-medium text-subtext hover:text-text"
             >
-              {showAdvanced ? "收起关注实体追踪 ▴" : "配置关注实体（作者 / 机构 / 开源项目） ▾"}
+              {showAdvanced
+                ? m.tracking_editor_entities_hide()
+                : m.tracking_editor_entities_show()}
             </button>
             {showAdvanced && (
               <div className="mt-3 space-y-3 rounded-xl border border-border-variant bg-surface/50 p-4">
                 <TagInputGroup
-                  label="关注作者"
+                  label={m.tracking_editor_entity_authors()}
                   tags={entityAuthors}
-                  placeholder="如 Tri Dao"
+                  placeholder={m.tracking_editor_entity_authors_ph()}
                   onChange={setEntityAuthors}
                 />
                 <TagInputGroup
-                  label="关注机构 / 实验室"
+                  label={m.tracking_editor_entity_orgs()}
                   tags={entityOrgs}
-                  placeholder="如 DeepSeek"
+                  placeholder={m.tracking_editor_entity_orgs_ph()}
                   onChange={setEntityOrgs}
                 />
                 <TagInputGroup
-                  label="关注开源项目"
+                  label={m.tracking_editor_entity_repos()}
                   tags={entityRepos}
-                  placeholder="如 vllm"
+                  placeholder={m.tracking_editor_entity_repos_ph()}
                   onChange={setEntityRepos}
                 />
               </div>
@@ -677,7 +721,7 @@ export function TrackerEditorModal({
             onClick={onClose}
             className="cursor-pointer rounded-xl border border-border bg-background px-4 py-2 text-sm text-text hover:bg-surface"
           >
-            取消
+            {m.tracking_cancel()}
           </button>
           <button
             type="submit"
@@ -685,7 +729,11 @@ export function TrackerEditorModal({
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-primary px-5 py-2 text-sm font-medium text-white transition-colors hover:bg-primary-hover disabled:opacity-50"
           >
             {saving && <Loader2 size={14} className="animate-spin" />}
-            <span>{editing ? "保存规则" : "创建并启用追踪"}</span>
+            <span>
+              {editing
+                ? m.tracking_editor_save_btn()
+                : m.tracking_editor_create_btn()}
+            </span>
           </button>
         </footer>
       </form>

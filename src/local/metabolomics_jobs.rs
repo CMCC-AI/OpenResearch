@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use crate::error::{anyhow, Result};
 use crate::local::chat::ChatHost;
 use crate::local::metabolomics::{
-    build_engine_command, load_workbench_state, project_outputs_dir, record_recent_run,
+    build_engine_command_for_locale, load_workbench_state, project_outputs_dir, record_recent_run,
 };
 use crate::local::model::LocalProject;
 use crate::store::local_jobs::LocalJobRecord;
@@ -187,13 +187,19 @@ impl MetabolomicsJobManager {
         let Ok(queued) = store.list_queued_local_jobs() else {
             return;
         };
+        let locale = crate::locale::Locale::effective_local();
+        let is_en = locale == crate::locale::Locale::En;
         for record in queued {
             let Some(project) = store.get_local_project(&record.project_id).ok().flatten() else {
                 let _ = store.finish_local_job(
                     &record.id,
                     "cancelled",
                     Some("cancelled"),
-                    Some("项目已不存在，已跳过重启续排任务"),
+                    Some(if is_en {
+                        "Project no longer exists; skipped resuming queued task after restart"
+                    } else {
+                        "项目已不存在，已跳过重启续排任务"
+                    }),
                     None,
                     None,
                 );
@@ -212,7 +218,7 @@ impl MetabolomicsJobManager {
             let chat_clone = chat.clone();
             tokio::spawn(async move {
                 manager
-                    .execute_job_task(chat_clone, project, record, log_path)
+                    .execute_job_task(chat_clone, project, record, log_path, locale)
                     .await;
             });
         }
@@ -222,6 +228,20 @@ impl MetabolomicsJobManager {
         project: &LocalProject,
         tool_name: &str,
         ignore_space_warning: bool,
+    ) -> Result<()> {
+        Self::preflight_disk_space_for_locale(
+            project,
+            tool_name,
+            ignore_space_warning,
+            crate::locale::Locale::effective_local(),
+        )
+    }
+
+    pub fn preflight_disk_space_for_locale(
+        project: &LocalProject,
+        tool_name: &str,
+        ignore_space_warning: bool,
+        locale: crate::locale::Locale,
     ) -> Result<()> {
         if ignore_space_warning
             || !matches!(tool_name, "convert_raw_data" | "run_msdial_annotation")
@@ -247,9 +267,15 @@ impl MetabolomicsJobManager {
         if avail < required {
             let avail_gb = avail as f64 / (1024.0 * 1024.0 * 1024.0);
             let req_gb = required as f64 / (1024.0 * 1024.0 * 1024.0);
-            return Err(anyhow!(
-                "输出目录所在磁盘剩余空间不足（可用 {avail_gb:.2} GB，建议至少 {req_gb:.2} GB）；请清理空间或将项目建在大容量数据盘上（如确需继续可传 ignoreSpaceWarning=true）。"
-            ));
+            return Err(anyhow!(if locale == crate::locale::Locale::En {
+                format!(
+                    "Insufficient disk space in output directory ({avail_gb:.2} GB free, {req_gb:.2} GB recommended). Free up space or move the project to a larger volume (pass ignoreSpaceWarning=true to continue)."
+                )
+            } else {
+                format!(
+                    "输出目录所在磁盘剩余空间不足（可用 {avail_gb:.2} GB，建议至少 {req_gb:.2} GB）；请清理空间或将项目建在大容量数据盘上（如确需继续可传 ignoreSpaceWarning=true）。"
+                )
+            }));
         }
         Ok(())
     }
@@ -263,7 +289,30 @@ impl MetabolomicsJobManager {
         arguments: Value,
         ignore_space_warning: bool,
     ) -> Result<LocalJobRecord> {
-        Self::preflight_disk_space(&project, &tool_name, ignore_space_warning)?;
+        self.enqueue_and_start_for_locale(
+            chat,
+            project,
+            owner_user_id,
+            tool_name,
+            arguments,
+            ignore_space_warning,
+            crate::locale::Locale::effective_local(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn enqueue_and_start_for_locale(
+        &self,
+        chat: Arc<ChatHost>,
+        project: LocalProject,
+        owner_user_id: Option<String>,
+        tool_name: String,
+        arguments: Value,
+        ignore_space_warning: bool,
+        locale: crate::locale::Locale,
+    ) -> Result<LocalJobRecord> {
+        let is_en = locale == crate::locale::Locale::En;
+        Self::preflight_disk_space_for_locale(&project, &tool_name, ignore_space_warning, locale)?;
 
         let job_id = format!("mjob_{}", uuid::Uuid::new_v4().simple());
         let out_dir = project_outputs_dir(&project);
@@ -276,12 +325,21 @@ impl MetabolomicsJobManager {
         let should_queue = self
             .semaphore_for(lane)
             .is_some_and(|sem| sem.available_permits() == 0);
-        let queued_message = match lane {
-            ResourceLane::MsdialRam => {
+        let queued_message = match (lane, is_en) {
+            (ResourceLane::MsdialRam, true) => {
+                "Queued: waiting for the previous MS-DIAL job to finish (preventing OOM)"
+            }
+            (ResourceLane::MsdialRam, false) => {
                 "排队中：等待前一 MS-DIAL 任务完成后自动启动（避免内存耗尽）"
             }
-            ResourceLane::ConvertIo => "排队中：等待前一转码任务完成后自动启动（避免磁盘争抢）",
-            ResourceLane::Lightweight => "排队中",
+            (ResourceLane::ConvertIo, true) => {
+                "Queued: waiting for the previous conversion job to finish (avoiding disk contention)"
+            }
+            (ResourceLane::ConvertIo, false) => {
+                "排队中：等待前一转码任务完成后自动启动（避免磁盘争抢）"
+            }
+            (ResourceLane::Lightweight, true) => "Queued",
+            (ResourceLane::Lightweight, false) => "排队中",
         };
         let record = LocalJobRecord {
             id: job_id.clone(),
@@ -296,6 +354,8 @@ impl MetabolomicsJobManager {
             progress_percent: None,
             message: Some(if should_queue {
                 queued_message.to_string()
+            } else if is_en {
+                format!("Queued and starting {tool_name}")
             } else {
                 format!("已入队启动 {tool_name}")
             }),
@@ -317,7 +377,7 @@ impl MetabolomicsJobManager {
         let record_for_task = record.clone();
         tokio::spawn(async move {
             manager
-                .execute_job_task(chat, project, record_for_task, log_path)
+                .execute_job_task(chat, project, record_for_task, log_path, locale)
                 .await;
         });
 
@@ -330,7 +390,9 @@ impl MetabolomicsJobManager {
         project: LocalProject,
         record: LocalJobRecord,
         log_path: PathBuf,
+        locale: crate::locale::Locale,
     ) {
+        let is_en = locale == crate::locale::Locale::En;
         let job_id = record.id.clone();
         let tool_name = record.tool_name.clone();
         let args_json = record.arguments_json.clone();
@@ -347,7 +409,11 @@ impl MetabolomicsJobManager {
         if let Ok(store) = Store::open() {
             match store.get_local_job(&job_id) {
                 Ok(Some(current)) if current.status == "queued" => {
-                    let msg = format!("轮到执行，正在启动 {tool_name}");
+                    let msg = if is_en {
+                        format!("Starting queued task {tool_name}")
+                    } else {
+                        format!("轮到执行，正在启动 {tool_name}")
+                    };
                     if store
                         .mark_local_job_running(&job_id, Some(&msg))
                         .unwrap_or(false)
@@ -374,7 +440,7 @@ impl MetabolomicsJobManager {
 
         let join = tokio::task::spawn_blocking(move || -> Result<Value> {
             let state = load_workbench_state(&proj_clone).unwrap_or_default();
-            let mut cmd = build_engine_command(
+            let mut cmd = build_engine_command_for_locale(
                 Some(&proj_clone),
                 Some(&state),
                 &[
@@ -384,6 +450,7 @@ impl MetabolomicsJobManager {
                     "--args-json".to_string(),
                     args_json,
                 ],
+                locale,
             )?;
             let out_file = std::fs::File::create(&log_path)?;
             let err_file = out_file.try_clone()?;
@@ -449,14 +516,27 @@ impl MetabolomicsJobManager {
                     .rev()
                     .collect::<Vec<_>>()
                     .join("\n");
-                return Err(anyhow!(
-                    "任务执行失败（退出码 {:?}）：{}",
-                    exit_status.code(),
-                    tail.trim()
-                ));
+                return Err(anyhow!(if is_en {
+                    format!(
+                        "Task failed (exit code {:?}): {}",
+                        exit_status.code(),
+                        tail.trim()
+                    )
+                } else {
+                    format!(
+                        "任务执行失败（退出码 {:?}）：{}",
+                        exit_status.code(),
+                        tail.trim()
+                    )
+                }));
             }
-            extract_last_json_object(&raw_output)
-                .ok_or_else(|| anyhow!("任务退出成功但未解析到 JSON 结果输出"))
+            extract_last_json_object(&raw_output).ok_or_else(|| {
+                anyhow!(if is_en {
+                    "Task exited successfully but produced no JSON result output"
+                } else {
+                    "任务退出成功但未解析到 JSON 结果输出"
+                })
+            })
         })
         .await;
 
@@ -491,7 +571,13 @@ impl MetabolomicsJobManager {
                     .get("message")
                     .and_then(Value::as_str)
                     .map(str::to_string)
-                    .or_else(|| Some("执行完成".to_string()));
+                    .or_else(|| {
+                        Some(if is_en {
+                            "Completed".to_string()
+                        } else {
+                            "执行完成".to_string()
+                        })
+                    });
                 let serialized = serde_json::to_string(&result).ok();
                 record_recent_run(&project, &record.tool_name, &result);
                 let _ = store.finish_local_job(
@@ -519,7 +605,11 @@ impl MetabolomicsJobManager {
                 );
             }
             Err(join_err) => {
-                let msg = format!("后台任务线程异常：{join_err}");
+                let msg = if is_en {
+                    format!("Background task thread failed: {join_err}")
+                } else {
+                    format!("后台任务线程异常：{join_err}")
+                };
                 let _ = store.finish_local_job(
                     &job_id,
                     "failed",
@@ -536,10 +626,24 @@ impl MetabolomicsJobManager {
     }
 
     pub fn cancel_job(&self, chat: &Arc<ChatHost>, job_id: &str) -> Result<LocalJobRecord> {
+        self.cancel_job_for_locale(chat, job_id, crate::locale::Locale::effective_local())
+    }
+
+    pub fn cancel_job_for_locale(
+        &self,
+        chat: &Arc<ChatHost>,
+        job_id: &str,
+        locale: crate::locale::Locale,
+    ) -> Result<LocalJobRecord> {
+        let is_en = locale == crate::locale::Locale::En;
         let store = Store::open()?;
-        let job = store
-            .get_local_job(job_id)?
-            .ok_or_else(|| anyhow!("未找到任务：{job_id}"))?;
+        let job = store.get_local_job(job_id)?.ok_or_else(|| {
+            anyhow!(if is_en {
+                format!("Job not found: {job_id}")
+            } else {
+                format!("未找到任务：{job_id}")
+            })
+        })?;
         if let Some(handle) = self
             .running
             .lock()
@@ -555,13 +659,21 @@ impl MetabolomicsJobManager {
             job_id,
             "cancelled",
             Some("cancelled"),
-            Some("用户已取消任务并终止子进程树"),
+            Some(if is_en {
+                "Cancelled by user and terminated process tree"
+            } else {
+                "用户已取消任务并终止子进程树"
+            }),
             None,
             None,
         )?;
-        let updated = store
-            .get_local_job(job_id)?
-            .ok_or_else(|| anyhow!("任务不存在：{job_id}"))?;
+        let updated = store.get_local_job(job_id)?.ok_or_else(|| {
+            anyhow!(if is_en {
+                format!("Job does not exist: {job_id}")
+            } else {
+                format!("任务不存在：{job_id}")
+            })
+        })?;
         emit_job_event(chat, &updated);
         Ok(updated)
     }

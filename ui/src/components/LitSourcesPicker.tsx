@@ -49,9 +49,9 @@ export function LitSourcesList() {
         );
       })}
       <div className="mt-1 flex flex-col border-t border-border pt-1">
-        {externalLiteratureSources.map(({ id, name, url }) => <a key={id} href={url} target="_blank" rel="noopener noreferrer" aria-label={`${name} 官网检索（新窗口）`} className="flex items-center justify-between gap-3 rounded-md px-2 py-2 text-sm text-text no-underline hover:bg-surface">
+        {externalLiteratureSources.map(({ id, name, url }) => <a key={id} href={url} target="_blank" rel="noopener noreferrer" aria-label={m.lit_picker_ext_aria({ name })} className="flex items-center justify-between gap-3 rounded-md px-2 py-2 text-sm text-text no-underline hover:bg-surface">
           <span className="inline-flex items-center gap-2"><Database size={16} />{name}</span>
-          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs text-subtext">官网检索<ExternalLink size={12} /></span>
+          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs text-subtext">{m.lit_picker_ext_label()}<ExternalLink size={12} /></span>
         </a>)}
       </div>
     </div>

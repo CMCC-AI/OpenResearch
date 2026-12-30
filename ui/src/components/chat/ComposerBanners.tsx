@@ -228,7 +228,7 @@ export function ComposerBoxBanners({
         </div>
       )}
       {uploadingMaterials && (
-        <div className="px-3 pt-2 text-sm text-subtext" role="status">正在上传研究材料，请稍候…</div>
+        <div className="px-3 pt-2 text-sm text-subtext" role="status">{m.composer_uploading_materials()}</div>
       )}
       {errorText && (
         <div className="composer-attach-error pt-1.5 px-3 pb-0 text-sm text-accent-red" role="alert">
@@ -236,18 +236,18 @@ export function ComposerBoxBanners({
         </div>
       )}
       {pendingLoading && (
-        <div className="px-3 pt-2 text-sm text-subtext" role="status">正在核实待确认请求…</div>
+        <div className="px-3 pt-2 text-sm text-subtext" role="status">{m.composer_verifying_pending()}</div>
       )}
       {pendingRecovery?.sessionId === activeId && pendingRecovery.scope === pendingStorageScope && (
         <div className="flex flex-wrap items-center gap-2 px-3 pt-2 text-sm text-subtext" role="status">
-          <span>上次发送尚未确认，重试将保留原请求身份。放弃记录不会撤回已发送的请求。</span>
+          <span>{m.composer_pending_warning()}</span>
           <button
             type="button"
             className="underline"
             disabled={pendingLoading || hasPendingFlight(pendingRecovery.key)}
             onClick={onRefreshPending}
           >
-            核实发送结果
+            {m.composer_verify_result()}
           </button>
           <button
             type="button"
@@ -255,7 +255,7 @@ export function ComposerBoxBanners({
             disabled={pendingLoading || hasPendingFlight(pendingRecovery.key)}
             onClick={onRestorePendingRecovery}
           >
-            恢复上次草稿与设置
+            {m.composer_restore_draft()}
           </button>
           <button
             type="button"
@@ -263,7 +263,7 @@ export function ComposerBoxBanners({
             disabled={pendingLoading || hasPendingFlight(pendingRecovery.key)}
             onClick={onDiscardPendingRecovery}
           >
-            仅放弃本地记录
+            {m.composer_discard_local()}
           </button>
         </div>
       )}

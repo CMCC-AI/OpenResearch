@@ -147,7 +147,7 @@ export function HarnessesTab({ remote }: { remote: boolean }) {
             <div className="spacer flex-1" />
             {!remote && !h.catalogPending && !h.bundled && (!h.installed || h.installBroken) && (
               <Button size="small" variant="primary" onClick={() => setSetupHarness(h)} disabled={!setupCommands.data} aria-haspopup="dialog">
-                <SquareTerminal size={14} /> {h.installBroken ? "修复安装" : "一键安装"}
+                <SquareTerminal size={14} /> {h.installBroken ? m.settings_harness_repair_install() : m.settings_harness_quick_install()}
               </Button>
             )}
             {!remote && !h.catalogPending && h.installed && !h.installBroken && !h.authenticated && !h.needsConfigRepair && h.authMethod !== "local" && h.authMethod !== "apiKey" && h.authState !== "unsupported" && (

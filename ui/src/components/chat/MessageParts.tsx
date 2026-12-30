@@ -351,7 +351,7 @@ export const Message = memo(function Message({
         )}
         <div dir="auto" className="msg-user max-w-full bg-panel rounded-[16px] py-2.5 px-[15px] text-base whitespace-pre-wrap wrap-anywhere [&_.skill-chip]:align-baseline">
           <MessageWithChips text={text} isCommand={isCommand} />
-          {readOnly && !readOnly.native && message.parts.filter((part) => part.type === "image").map((part) => <div key={part.id} className="mt-2 text-sm text-subtext">附件：{part.name || "原会话附件"}（请在已公开文件中查看）</div>)}
+          {readOnly && !readOnly.native && message.parts.filter((part) => part.type === "image").map((part) => <div key={part.id} className="mt-2 text-sm text-subtext">{m.msg_attachment_readonly({ name: part.name || m.msg_attachment_unnamed() })}</div>)}
           {images.length > 0 && (
             <div className="msg-images flex flex-wrap gap-1.5 mt-2 [&_img]:max-w-55 [&_img]:max-h-40 [&_img]:border [&_img]:border-border-variant [&_img]:rounded-xs [&_img]:block">
               {images.map((a, i) => (
@@ -361,7 +361,7 @@ export const Message = memo(function Message({
               ))}
             </div>
           )}
-          {message.parts.filter(p => p.type === "pending-material").map(p => <span key={p.id} className="mt-2 text-xs text-subtext">{p.name} · 正在发送</span>)}
+          {message.parts.filter(p => p.type === "pending-material").map(p => <span key={p.id} className="mt-2 text-xs text-subtext">{m.msg_material_sending({ name: p.name ?? "" })}</span>)}
           {message.parts.filter(p => p.type === "material" && p.text).map(p => <MaterialChip key={p.id} id={p.text!} />)}
           {files.length > 0 && (
             <div className="msg-files flex flex-wrap gap-1.5 mt-2">
@@ -447,7 +447,7 @@ export const Message = memo(function Message({
 function SpeakerLabel({ name }: { name: string }) {
   return (
     <div className="msg-speaker mb-2 flex items-center gap-2.5 text-sm font-medium text-text" data-speaker-name={name}>
-      {name === "研究负责人"
+      {name === "\u7814\u7a76\u8d1f\u8d23\u4eba" || name === m.chat_speaker_lead() // i18n-legacy-cjk
         ? <img src={researchLeadAvatarSrc()} alt="" className="size-7 shrink-0 rounded-lg border border-border bg-background object-cover" />
         : <Users size={15} className="shrink-0" aria-hidden="true" />}
       <span className="min-w-0 truncate">{name}</span>

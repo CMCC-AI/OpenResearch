@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 // Match the repository's native TS tests while replacing only the runtime transport boundary.
 let source = await readFile(new URL("../src/materialUploads.ts", import.meta.url), "utf8");
 source = source.replace('import { projectRequest } from "./readOnlyApi";', 'const projectRequest = (...args) => globalThis.materialRequest(...args);');
+source = source.replace('import { m } from "./paraglide/messages.js";', `import { m } from "${new URL("../src/paraglide/messages.js", import.meta.url).href}";`);
 const { stripTypeScriptTypes } = await import("node:module");
 const module = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(source)).toString("base64")}`);
 const { pendingMaterials, prepareMaterialAttachments, validateMaterialFiles, droppedMaterials, MAX_MATERIAL_FILE, MAX_MATERIAL_ARCHIVE, MATERIAL_CHUNK_SIZE } = module;
@@ -158,5 +159,5 @@ test("ordinary drops work when directory entry APIs are unavailable", async () =
 
 
 test("unreadable drop items report an error instead of silently losing materials", async () => {
-  await assert.rejects(droppedMaterials({ items: [{ kind: "file", getAsFile: () => null }], files: [] }), /选择按钮/);
+  await assert.rejects(droppedMaterials({ items: [{ kind: "file", getAsFile: () => null }], files: [] }), /file or folder buttons/i);
 });

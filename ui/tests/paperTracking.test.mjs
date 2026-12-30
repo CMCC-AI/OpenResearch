@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { zhMessages } from "./paraglideMock.mjs";
 
 function loadTrackingApi() {
   const source = readFileSync(
@@ -18,6 +19,7 @@ function loadTrackingApi() {
   const mocks = {
     "../../appBasePath": { appHref: (p) => p },
     "../CloudWorkspace": { isCloudWorkspace: () => false },
+    "../../paraglide/messages.js": { m: zhMessages },
   };
   new Function("require", "exports", code)((id) => {
     if (id in mocks) return mocks[id];

@@ -21,6 +21,7 @@ function authGate(pathname, user, loading = false, canAccessResearch = true, pri
     "react/jsx-runtime": jsx,
     "@tanstack/react-router": { Navigate: "Navigate", useRouterState: ({ select }) => select({ location: { pathname } }) },
     "../components/ui": { Spinner: "Spinner" },
+    "../locale": { normalizeLocale: (v) => v, registerAccountLocaleSync: () => {}, setLocale: () => {}, withLocaleHeaders: (h) => h },
     "./PersonalResearchGate": { PersonalResearchGate: "PersonalResearchGate" },
     "./CloudWorkspace": { isCloudWorkspace: () => false },
   };
@@ -138,6 +139,7 @@ test("sameAccountOrigin compares normalized origins accurately", () => {
     "react/jsx-runtime": jsx,
     "@tanstack/react-router": { Navigate: "Navigate", useRouterState: () => "/" },
     "../components/ui": { Spinner: "Spinner" },
+    "../locale": { normalizeLocale: (v) => v, registerAccountLocaleSync: () => {}, setLocale: () => {}, withLocaleHeaders: (h) => h },
     "./PersonalResearchGate": { PersonalResearchGate: "PersonalResearchGate" },
     "./CloudWorkspace": { isCloudWorkspace: () => false },
   };

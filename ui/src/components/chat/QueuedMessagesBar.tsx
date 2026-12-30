@@ -77,7 +77,7 @@ export function QueuedMessagesBar({
                   value={draft}
                   autoFocus
                   disabled={isSaving}
-                  aria-label="编辑排队消息"
+                  aria-label={m.queue_edit_aria()}
                   onChange={(event) => setDraft(event.target.value)}
                   onKeyDown={(event) => {
                     if (event.nativeEvent.isComposing) return;
@@ -93,8 +93,8 @@ export function QueuedMessagesBar({
                 />
                 <button
                   type="button"
-                  title="保存"
-                  aria-label="保存编辑"
+                  title={m.queue_save_title()}
+                  aria-label={m.queue_save_aria()}
                   disabled={isSaving || !draft.trim()}
                   onClick={() => void saveEdit(q.id)}
                   className="shrink-0 inline-flex items-center justify-center w-5 h-5 p-0 border-0 rounded-full text-primary cursor-pointer disabled:opacity-50 [&:hover:not(:disabled)]:bg-surface"
@@ -103,8 +103,8 @@ export function QueuedMessagesBar({
                 </button>
                 <button
                   type="button"
-                  title="取消"
-                  aria-label="取消编辑"
+                  title={m.queue_cancel_title()}
+                  aria-label={m.queue_cancel_aria()}
                   disabled={isSaving}
                   onClick={cancelEdit}
                   className="shrink-0 inline-flex items-center justify-center w-5 h-5 p-0 border-0 rounded-full text-muted cursor-pointer disabled:opacity-50 [&:hover:not(:disabled)]:bg-surface [&:hover:not(:disabled)]:text-text"
@@ -127,8 +127,8 @@ export function QueuedMessagesBar({
                 {onEditQueued && (
                   <button
                     type="button"
-                    title="编辑排队消息"
-                    aria-label="编辑排队消息"
+                    title={m.queue_edit_aria()}
+                    aria-label={m.queue_edit_aria()}
                     disabled={retryingQueuedId !== null || savingId !== null}
                     onClick={() => startEdit(q)}
                     className="shrink-0 inline-flex items-center justify-center w-4 h-4 p-0 border-0 rounded-full text-muted cursor-pointer disabled:opacity-50 [&:hover:not(:disabled)]:text-text"

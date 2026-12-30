@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { gzip } from "node:zlib";
 import { transaction } from "./db.mjs";
+import { parseLocaleTag, t } from "./i18n.mjs";
 import { body } from "./tunnel.mjs";
 import {
   check,
@@ -26,7 +27,95 @@ const CASE_JSON_LIMIT = NATIVE_METADATA_LIMIT + 1024 * 1024;
 const uuid = (value) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 const fields =
-  "id,title,summary,category,cover,status,revision,sort_order,created_at,updated_at,published_at";
+  "id,title,summary,category,cover,locale,translations,status,revision,sort_order,created_at,updated_at,published_at";
+const SUPPORTED_CASE_LOCALES = ["en", "zh-CN"];
+function normalizeCaseLocale(value) {
+  if (value === undefined || value === null || value === "") return null;
+  check(typeof value === "string", 400, "Invalid case locale");
+  const normalized = parseLocaleTag(value);
+  check(normalized, 400, "Invalid case locale");
+  return normalized;
+}
+function normalizeTranslations(value) {
+  if (value === undefined || value === null) return null;
+  check(
+    value && typeof value === "object" && !Array.isArray(value),
+    400,
+    "Invalid case translations",
+  );
+  const out = {};
+  for (const [key, entry] of Object.entries(value)) {
+    check(
+      SUPPORTED_CASE_LOCALES.includes(key),
+      400,
+      "Unsupported translation locale",
+    );
+    if (entry === null || entry === undefined) continue;
+    check(
+      typeof entry === "object" && !Array.isArray(entry),
+      400,
+      "Invalid translation entry",
+    );
+    const cleaned = {};
+    if (typeof entry.title === "string") {
+      const trimmed = entry.title.trim();
+      if (trimmed) {
+        check(trimmed.length <= 200, 400, "Translation title too long");
+        cleaned.title = trimmed;
+      }
+    }
+    if (typeof entry.summary === "string") {
+      const trimmed = entry.summary.trim();
+      if (trimmed) {
+        check(trimmed.length <= 4000, 400, "Translation summary too long");
+        cleaned.summary = trimmed;
+      }
+    }
+    if (typeof entry.category === "string") {
+      const trimmed = entry.category.trim();
+      if (trimmed) {
+        check(trimmed.length <= 80, 400, "Translation category too long");
+        cleaned.category = trimmed;
+      }
+    }
+    if (Object.keys(cleaned).length > 0) {
+      out[key] = cleaned;
+    }
+  }
+  return out;
+}
+function projectCaseForLocale(row, locale, { admin = false } = {}) {
+  if (!row || typeof row !== "object") return row;
+  const caseLocale = row.locale || "zh-CN";
+  const translations =
+    row.translations &&
+    typeof row.translations === "object" &&
+    !Array.isArray(row.translations)
+      ? row.translations
+      : {};
+  if (admin || !locale || locale === caseLocale) {
+    return { ...row, locale: caseLocale, translations };
+  }
+  const tr = translations[locale];
+  if (!tr || typeof tr !== "object") {
+    return { ...row, locale: caseLocale, translations };
+  }
+  return {
+    ...row,
+    locale: caseLocale,
+    translations,
+    title:
+      typeof tr.title === "string" && tr.title.trim() ? tr.title : row.title,
+    summary:
+      typeof tr.summary === "string" && tr.summary.trim()
+        ? tr.summary
+        : row.summary,
+    category:
+      typeof tr.category === "string" && tr.category.trim()
+        ? tr.category
+        : row.category,
+  };
+}
 const COVER_PATTERN =
   /^(?:preset:[a-z0-9_-]{1,40}|asset:(?:native|cover)-[0-9a-f]{64}\.(?:png|jpg|jpeg|webp|svg))$/i;
 function normalizeCover(value) {
@@ -34,7 +123,7 @@ function normalizeCover(value) {
   check(
     typeof value === "string" && COVER_PATTERN.test(value.trim()),
     400,
-    "封面标识格式无效",
+    t("Invalid cover reference format.", "封面标识格式无效"),
   );
   return value.trim();
 }
@@ -63,7 +152,14 @@ export const jsonbString = (value) => JSON.stringify(jsonbSafe(value));
 // Only allowlisted metadata reaches the public copy. Conversation text is kept
 // verbatim for administrator review, including any paths it already contains.
 function validateParts(parts, depth = 0) {
-  check(Array.isArray(parts) && depth <= 32, 400, "消息片段格式无效或嵌套过深");
+  check(
+    Array.isArray(parts) && depth <= 32,
+    400,
+    t(
+      "Invalid message part format or nesting too deep.",
+      "消息片段格式无效或嵌套过深",
+    ),
+  );
   for (const part of parts) {
     check(part && typeof part === "object" && !Array.isArray(part));
     check(typeof part.id === "string" && part.id.length <= 200);
@@ -124,7 +220,10 @@ function normalizeRuns(value) {
     check(
       ["done", "failed", "cancelled"].includes(run.status),
       400,
-      "实验仍在执行，不能生成完成项目快照",
+      t(
+        "Experiments are still running; cannot capture a completed project snapshot.",
+        "实验仍在执行，不能生成完成项目快照",
+      ),
     );
     return {
       id: string(run.id, 100),
@@ -235,11 +334,21 @@ function normalizeStudy(study, sessionIds) {
       );
     }),
   };
-  check(result.sessionId, 400, "研究记录必须关联已保存的案例会话");
+  check(
+    result.sessionId,
+    400,
+    t(
+      "Research records must reference a saved case session.",
+      "研究记录必须关联已保存的案例会话",
+    ),
+  );
   check(
     Buffer.byteLength(JSON.stringify(result), "utf8") <= 2 * 1024 * 1024,
     413,
-    "研究状态超过 2 MB，不能截断发布",
+    t(
+      "Research state exceeds 2 MB; it cannot be truncated for publishing.",
+      "研究状态超过 2 MB，不能截断发布",
+    ),
   );
   return result;
 }
@@ -257,7 +366,10 @@ export function normalizeNativeWorkspace(value) {
       projects.length === 1 &&
       projects[0].id === value.projectId,
     400,
-    "项目副本必须且只能包含当前项目",
+    t(
+      "The project copy must contain exactly the current project.",
+      "项目副本必须且只能包含当前项目",
+    ),
   );
   const sessions = Object.values(value.responses).find((response) =>
     Array.isArray(response?.sessions),
@@ -276,7 +388,10 @@ export function normalizeNativeWorkspace(value) {
     check(
       value.sourceSessionId === value.sessionId,
       400,
-      "案例来源对话必须为当前会话",
+      t(
+        "The case source conversation must be the current session.",
+        "案例来源对话必须为当前会话",
+      ),
     );
   }
   const sessionIds = new Set(sessions.map((session) => session.id));
@@ -297,7 +412,7 @@ export function normalizeNativeWorkspace(value) {
         paths.length <= 200 &&
         new Set(paths).size === paths.length,
       400,
-      "案例成果范围无效",
+      t("Invalid case artifact scope.", "案例成果范围无效"),
     );
     const roots = new Set();
     for (const session of sessions) {
@@ -319,7 +434,10 @@ export function normalizeNativeWorkspace(value) {
           [...roots].some((root) => path.startsWith(root + "/")),
       ),
       400,
-      "只能公开所选对话关联的成果子目录或文件",
+      t(
+        "Only artifact subdirectories or files linked to the selected conversations can be published.",
+        "只能公开所选对话关联的成果子目录或文件",
+      ),
     );
     const listing = value.responses[`/api/projects/${value.projectId}/files`];
     check(
@@ -329,7 +447,7 @@ export function normalizeNativeWorkspace(value) {
         Array.isArray(listing.entries) &&
         listing.truncated === false,
       400,
-      "案例成果清单不完整",
+      t("Case artifact manifest is incomplete.", "案例成果清单不完整"),
     );
     const nodes = new Set();
     let count = 0,
@@ -348,7 +466,7 @@ export function normalizeNativeWorkspace(value) {
             !nodes.has(entry.path) &&
             (!parent || entry.path.startsWith(parent + "/")),
           400,
-          "成果路径无效或重复",
+          t("Invalid or duplicate artifact path.", "成果路径无效或重复"),
         );
         nodes.add(entry.path);
         if (entry.isDir) {
@@ -360,7 +478,10 @@ export function normalizeNativeWorkspace(value) {
                 entry.path.startsWith(path + "/"),
             ),
             400,
-            "成果目录超出所选范围",
+            t(
+              "Artifact directory is outside the selected scope.",
+              "成果目录超出所选范围",
+            ),
           );
           visit(entry.children ?? [], entry.path);
         } else {
@@ -370,7 +491,10 @@ export function normalizeNativeWorkspace(value) {
                 path === entry.path || entry.path.startsWith(path + "/"),
             ),
             400,
-            "成果文件超出所选范围",
+            t(
+              "Artifact file is outside the selected scope.",
+              "成果文件超出所选范围",
+            ),
           );
           check(
             Number.isSafeInteger(entry.size) &&
@@ -383,13 +507,27 @@ export function normalizeNativeWorkspace(value) {
             `/api/projects/${value.projectId}/files/file?path=${encodeURIComponent(entry.path)}`,
           );
           const name = value.assets[raw];
-          check(typeof name === "string", 400, "所选成果文件尚未复制完整");
+          check(
+            typeof name === "string",
+            400,
+            t(
+              "Selected artifact file has not finished copying.",
+              "所选成果文件尚未复制完整",
+            ),
+          );
           scopedAssetKeys.add(raw);
           const absolute = canonical(
             `/api/files/abs/raw?path=${encodeURIComponent(listing.dir.replace(/\/$/, "") + "/" + entry.path)}`,
           );
           if (value.assets[absolute] !== undefined)
-            check(value.assets[absolute] === name, 400, "成果文件引用不一致");
+            check(
+              value.assets[absolute] === name,
+              400,
+              t(
+                "Artifact file references are inconsistent.",
+                "成果文件引用不一致",
+              ),
+            );
           scopedAssetKeys.add(absolute);
         }
       }
@@ -400,7 +538,10 @@ export function normalizeNativeWorkspace(value) {
         count <= 2000 &&
         bytes <= NATIVE_TOTAL_LIMIT,
       413,
-      "所选成果超限或清单缺失",
+      t(
+        "Selected artifacts exceed limits or manifest is missing.",
+        "所选成果超限或清单缺失",
+      ),
     );
     fileScope = { kind: "conversation-results", artifactPaths: paths };
   }
@@ -427,13 +568,35 @@ export function normalizeNativeWorkspace(value) {
   const allowed =
     /^\/api\/(?:projects(?:\/activity|\/[^/?]+(?:\/(?:ui-state|experiments|runs|files|code-tree|file))?)?|chat\/sessions(?:\/[^/?]+(?:\/(?:messages|worktree))?)?|research\/sessions\/[^/?]+|materials\/[^/?]+(?:\/coverage)?|settings\/(?:ui-state|compute)|files\/abs|harnesses|skills|runs\/[^/?]+\/(?:diff|log)|experiments\/[^/?]+\/diff)(?:\?|$)/;
   for (const [path, response] of Object.entries(value.responses)) {
-    check(allowed.test(path), 400, "项目副本含不支持的资源");
+    check(
+      allowed.test(path),
+      400,
+      t(
+        "Project copy contains unsupported resources.",
+        "项目副本含不支持的资源",
+      ),
+    );
     const route = new URL(path, "http://snapshot.invalid").pathname;
     const project = route.match(/^\/api\/projects\/([^/]+)/);
     if (project && project[1] !== "activity")
-      check(project[1] === value.projectId, 400, "项目副本混入其他项目资源");
+      check(
+        project[1] === value.projectId,
+        400,
+        t(
+          "Project copy mixes in resources from another project.",
+          "项目副本混入其他项目资源",
+        ),
+      );
     const chat = route.match(/^\/api\/(?:chat|research)\/sessions\/([^/]+)/);
-    if (chat) check(sessionIds.has(chat[1]), 400, "项目副本混入其他会话资源");
+    if (chat)
+      check(
+        sessionIds.has(chat[1]),
+        400,
+        t(
+          "Project copy mixes in resources from another session.",
+          "项目副本混入其他会话资源",
+        ),
+      );
     const run = route.match(/^\/api\/runs\/([^/]+)/);
     if (run) check(runIds.has(run[1]));
     const experiment = route.match(/^\/api\/experiments\/([^/]+)/);
@@ -444,16 +607,29 @@ export function normalizeNativeWorkspace(value) {
         !/^\/api\/projects\/[^/]+\/file$/.test(route) &&
           route !== "/api/files/abs",
         400,
-        "对话成果案例不能混入项目工作区文件",
+        t(
+          "Conversation artifact cases cannot include project workspace files.",
+          "对话成果案例不能混入项目工作区文件",
+        ),
       );
       if (route.endsWith("/code-tree"))
         check(
           Array.isArray(response.entries) && response.entries.length === 0,
           400,
-          "项目工作区文件应留在原项目",
+          t(
+            "Project workspace files should stay in the original project.",
+            "项目工作区文件应留在原项目",
+          ),
         );
       if (route.endsWith("/worktree"))
-        check(response.exists === false, 400, "工作区应留在原项目");
+        check(
+          response.exists === false,
+          400,
+          t(
+            "Workspace should stay in the original project.",
+            "工作区应留在原项目",
+          ),
+        );
     }
     const material = route.match(/^\/api\/materials\/([^/]+)$/);
     if (material) {
@@ -465,9 +641,16 @@ export function normalizeNativeWorkspace(value) {
           response.id === materialId &&
           response.projectId === value.projectId,
         400,
-        "项目副本混入其他项目或未引用的材料",
+        t(
+          "Project copy mixes in another project or unreferenced materials.",
+          "项目副本混入其他项目或未引用的材料",
+        ),
       );
-      check(Array.isArray(response.files), 400, "材料文件清单无效");
+      check(
+        Array.isArray(response.files),
+        400,
+        t("Invalid material file manifest.", "材料文件清单无效"),
+      );
       const fileIds = new Set();
       for (const file of response.files) {
         check(
@@ -476,7 +659,7 @@ export function normalizeNativeWorkspace(value) {
             /^[a-z0-9_-]{1,100}$/i.test(file.id) &&
             !fileIds.has(file.id),
           400,
-          "材料文件标识无效或重复",
+          t("Invalid or duplicate material file ID.", "材料文件标识无效或重复"),
         );
         fileIds.add(file.id);
         const assetName =
@@ -489,7 +672,10 @@ export function normalizeNativeWorkspace(value) {
               : typeof assetName === "string" &&
                 assetName.startsWith(`native-${file.sha256}.`)),
           400,
-          "材料原文件副本缺失或哈希不一致",
+          t(
+            "Material source file copy is missing or hash mismatch.",
+            "材料原文件副本缺失或哈希不一致",
+          ),
         );
       }
       materials.set(materialId, fileIds);
@@ -508,13 +694,19 @@ export function normalizeNativeWorkspace(value) {
     check(
       materials.has(id) && (source === null || materials.get(id).has(source)),
       400,
-      "读取范围不属于案例材料",
+      t(
+        "Read scope does not belong to case materials.",
+        "读取范围不属于案例材料",
+      ),
     );
     check(
       path ===
         `/api/materials/${id}/coverage${source === null ? "" : `?source=${encodeURIComponent(source)}`}`,
       400,
-      "读取范围查询必须属于完整材料包或其中来源",
+      t(
+        "Read scope query must belong to the complete material package or its sources.",
+        "读取范围查询必须属于完整材料包或其中来源",
+      ),
     );
     check(
       response.schemaVersion === 1 &&
@@ -524,7 +716,7 @@ export function normalizeNativeWorkspace(value) {
         response.session === null &&
         response.study === null,
       400,
-      "读取范围副本身份不一致",
+      t("Read scope copy identity mismatch.", "读取范围副本身份不一致"),
     );
     const coverage = response.coverage;
     check(
@@ -535,7 +727,10 @@ export function normalizeNativeWorkspace(value) {
         coverage.consideredEvents >= 0 &&
         coverage.consideredEvents <= 10000,
       400,
-      "读取范围副本超限或不完整",
+      t(
+        "Read scope copy exceeds limits or is incomplete.",
+        "读取范围副本超限或不完整",
+      ),
     );
     for (const group of coverage.groups) {
       const scope = group?.scope;
@@ -551,13 +746,23 @@ export function normalizeNativeWorkspace(value) {
           scope.format === file.format &&
           ["text", "pdf", "notebook"].includes(scope.format),
         400,
-        "读取范围混入其他来源或版本",
+        t(
+          "Read scope mixes in other sources or versions.",
+          "读取范围混入其他来源或版本",
+        ),
       );
     }
   }
   for (const [path, name] of Object.entries(value.assets)) {
     if (fileScope)
-      check(scopedAssetKeys.has(path), 400, "案例混入未选择的成果或原始上传件");
+      check(
+        scopedAssetKeys.has(path),
+        400,
+        t(
+          "Case mixes in unselected artifacts or original uploads.",
+          "案例混入未选择的成果或原始上传件",
+        ),
+      );
     check(
       /^\/api\/(?:projects\/[^/?]+\/(?:file\/raw|files\/file)|chat\/attachments\/[^/?]+|files\/abs\/raw|research\/studies\/[^/?]+\/package|materials\/[^/?]+\/[^/?]+\/download)(?:\?|$)/.test(
         path,
@@ -570,7 +775,10 @@ export function normalizeNativeWorkspace(value) {
       check(
         materialAsset && materials.get(materialAsset[1])?.has(materialAsset[2]),
         400,
-        "材料下载资源不属于已复制的材料清单",
+        t(
+          "Material download resource does not belong to the copied material manifest.",
+          "材料下载资源不属于已复制的材料清单",
+        ),
       );
     check(
       typeof name === "string" &&
@@ -580,7 +788,10 @@ export function normalizeNativeWorkspace(value) {
   check(
     Buffer.byteLength(JSON.stringify(value), "utf8") <= NATIVE_METADATA_LIMIT,
     413,
-    "案例快照超过 64 MiB，不能截断研究记录发布",
+    t(
+      "Case snapshot exceeds 64 MiB; research records cannot be truncated for publishing.",
+      "案例快照超过 64 MiB，不能截断研究记录发布",
+    ),
   );
   return {
     version: 1,
@@ -610,14 +821,21 @@ export function normalizeCase(value) {
       value.sessions.length > 0 &&
       value.sessions.length <= 500,
     400,
-    "需要包含项目的研究对话，最多 500 个会话",
+    t(
+      "Research conversations including the project are required, with at most 500 sessions.",
+      "需要包含项目的研究对话，最多 500 个会话",
+    ),
   );
   const sessionIds = new Set(
     value.sessions.map(
       (session, index) => session?.id ?? `session-${index + 1}`,
     ),
   );
-  check(sessionIds.size === value.sessions.length, 400, "会话 ID 重复");
+  check(
+    sessionIds.size === value.sessions.length,
+    400,
+    t("Duplicate session IDs.", "会话 ID 重复"),
+  );
   const runs = value.runs == null ? undefined : normalizeRuns(value.runs);
   let count = 0;
   const sessions = value.sessions.map((session, index) => {
@@ -633,7 +851,7 @@ export function normalizeCase(value) {
     check(
       identifiers.size === session.messages.length,
       400,
-      "对话消息 ID 重复",
+      t("Duplicate message IDs.", "对话消息 ID 重复"),
     );
     if (session.id != null)
       check(
@@ -692,7 +910,10 @@ export function normalizeCase(value) {
           typeof message.content === "string" &&
             Buffer.byteLength(message.content, "utf8") <= 2 * 1024 * 1024,
           413,
-          "单条消息超过 2 MB，不能截断发布",
+          t(
+            "A message exceeds 2 MB and cannot be truncated for publishing.",
+            "单条消息超过 2 MB，不能截断发布",
+          ),
         );
         check(
           message.parentId == null ||
@@ -704,7 +925,10 @@ export function normalizeCase(value) {
             Buffer.byteLength(JSON.stringify(message.parts), "utf8") <=
               2 * 1024 * 1024,
             413,
-            "单条消息片段超过 2 MB，不能截断发布",
+            t(
+              "A message part exceeds 2 MB and cannot be truncated for publishing.",
+              "单条消息片段超过 2 MB，不能截断发布",
+            ),
           );
           validateParts(message.parts);
         }
@@ -725,7 +949,10 @@ export function normalizeCase(value) {
   check(
     count > 0 && count <= 50000,
     400,
-    "案例需要包含研究记录，最多 50,000 条消息",
+    t(
+      "A case requires research records with at most 50,000 messages.",
+      "案例需要包含研究记录，最多 50,000 条消息",
+    ),
   );
   return {
     sessions,
@@ -775,10 +1002,13 @@ export async function caseInput(req, maxBytes = CASE_JSON_LIMIT) {
       check(
         false,
         413,
-        `案例请求超过 ${Math.floor(maxBytes / 1024 / 1024)} MiB 上限，请检查所选对话范围`,
+        t(
+          `Case request exceeds the ${Math.floor(maxBytes / 1024 / 1024)} MiB limit; check the selected conversation scope.`,
+          `案例请求超过 ${Math.floor(maxBytes / 1024 / 1024)} MiB 上限，请检查所选对话范围`,
+        ),
       );
     if (error.status) throw error;
-    check(false, 400, "JSON 格式无效");
+    check(false, 400, t("Invalid JSON format.", "JSON 格式无效"));
   }
   check(value && typeof value === "object" && !Array.isArray(value));
   return value;
@@ -789,8 +1019,11 @@ export {
   list,
   NATIVE_FILE_LIMIT,
   NATIVE_TOTAL_LIMIT,
+  normalizeCaseLocale,
   normalizeCover,
+  normalizeTranslations,
   object,
+  projectCaseForLocale,
   string,
   uuid,
 };

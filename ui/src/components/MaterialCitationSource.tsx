@@ -1,13 +1,14 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { citationRange, loadMaterialCitation, type MaterialCitation } from "../materialCitation";
+import { m } from "../paraglide/messages.js";
 import { Button, Spinner } from "./ui";
 
 export function MaterialCitationSource({ citation }: { citation: MaterialCitation }) {
   const [open, setOpen] = useState(false);
   const id = useId();
   return <div className="mt-2 min-w-0">
-    <Button size="small" aria-expanded={open} aria-controls={id} aria-label={`查看原文选区：${citation.path}`} onClick={() => setOpen(value => !value)}>{open ? "收起原文选区" : "查看原文选区"}</Button>
-    {open && <div id={id} role="region" aria-label={`引用原文：${citation.path}`} className="mt-2 min-w-0 rounded-lg border border-border bg-background p-3">
+    <Button size="small" aria-expanded={open} aria-controls={id} aria-label={m.mat_cite_view_aria({ path: citation.path })} onClick={() => setOpen(value => !value)}>{open ? m.mat_cite_hide() : m.mat_cite_view()}</Button>
+    {open && <div id={id} role="region" aria-label={m.mat_cite_region_aria({ path: citation.path })} className="mt-2 min-w-0 rounded-lg border border-border bg-background p-3">
       <CitationSelection key={citation.readEventId} citation={citation} />
     </div>}
   </div>;
@@ -44,13 +45,13 @@ function CitationSelection({ citation }: { citation: MaterialCitation }) {
   return <>
     <p className="break-words text-sm font-medium">{citation.path}</p>
     <p className="mt-1 text-xs text-subtext">{citation.source} · {citationRange(citation)}</p>
-    <p className="mt-1 text-xs text-subtext">只展示该引用的原文选区；浏览不代表 AI 已阅读或结论已通过审查。</p>
-    <details className="mt-2 text-xs text-subtext"><summary className="cursor-pointer">来源与版本</summary><dl className="mt-1 space-y-1">
-      <div className="break-all">材料包：{citation.packageId}</div><div className="break-all">原件 SHA-256：{citation.sha256}</div><div className="break-all">选区 SHA-256：{citation.contentSha256}</div><div className="break-all">原始读取记录：{citation.readEventId}</div>
-      <div className="break-all">读取会话：{citation.readerSessionId ?? "手工终端，未关联 Agent 会话"}</div>
+    <p className="mt-1 text-xs text-subtext">{m.mat_cite_note()}</p>
+    <details className="mt-2 text-xs text-subtext"><summary className="cursor-pointer">{m.mat_cite_provenance()}</summary><dl className="mt-1 space-y-1">
+      <div className="break-all">{m.mat_cite_package({ id: citation.packageId })}</div><div className="break-all">{m.mat_cite_file_sha({ sha: citation.sha256 })}</div><div className="break-all">{m.mat_cite_excerpt_sha({ sha: citation.contentSha256 })}</div><div className="break-all">{m.mat_cite_event({ id: citation.readEventId })}</div>
+      <div className="break-all">{m.mat_cite_session({ session: citation.readerSessionId ?? m.mat_cite_manual_session() })}</div>
     </dl></details>
-    {error ? <div ref={retryBoxRef} className="mt-3 space-y-2"><p role="alert" className="break-words text-sm text-accent-red">{error}</p><Button size="small" onClick={() => { focusAfterRetry.current = true; setAttempt(value => value + 1); }}>重新核验</Button></div>
-      : content === null ? <div role="status" className="mt-3 flex items-center gap-2 text-sm text-subtext"><Spinner />正在核验引用原文…</div>
-        : <pre ref={contentRef} aria-label="已核验的原文选区" tabIndex={0} className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded border border-border bg-surface p-3 text-xs">{content}</pre>}
+    {error ? <div ref={retryBoxRef} className="mt-3 space-y-2"><p role="alert" className="break-words text-sm text-accent-red">{error}</p><Button size="small" onClick={() => { focusAfterRetry.current = true; setAttempt(value => value + 1); }}>{m.mat_cite_reverify()}</Button></div>
+      : content === null ? <div role="status" className="mt-3 flex items-center gap-2 text-sm text-subtext"><Spinner />{m.mat_cite_verifying()}</div>
+        : <pre ref={contentRef} aria-label={m.mat_cite_verified_aria()} tabIndex={0} className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded border border-border bg-surface p-3 text-xs">{content}</pre>}
   </>;
 }

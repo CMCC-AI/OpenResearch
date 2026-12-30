@@ -1,6 +1,7 @@
 import { syncDailyArxivPool } from "./paper-tracking-arxiv.mjs";
 import { runTrackingFunnelForSubscription } from "./paper-tracking-funnel.mjs";
 import { ALL_DEFAULT_SYNC_CATEGORIES } from "./paper-tracking-presets.mjs";
+import { parseLocaleTag, runWithRequestLocale } from "./i18n.mjs";
 
 const SCHEDULER_LOCK_KEY = 721988;
 
@@ -58,7 +59,10 @@ export function startPaperTrackingScheduler({ pool, getAiClient }) {
       executedSlots.add(slotKey);
 
       const subsRes = await pool.query(
-        `SELECT id, arxiv_categories FROM track_subscriptions WHERE track_status = 'active'`,
+        `SELECT s.id, s.arxiv_categories, s.language, u.locale AS user_locale
+         FROM track_subscriptions s
+         LEFT JOIN platform_users u ON u.id = s.user_id
+         WHERE s.track_status = 'active'`,
       );
       if (!subsRes.rows.length) return;
       const categories = Array.from(
@@ -75,12 +79,19 @@ export function startPaperTrackingScheduler({ pool, getAiClient }) {
         batchDate: clock.date,
       });
       for (const sub of subsRes.rows) {
-        await runTrackingFunnelForSubscription({
-          pool,
-          aiClient,
-          subscriptionId: sub.id,
-          batchDate: clock.date,
-        }).catch(() => {});
+        const locale =
+          parseLocaleTag(sub.language) ||
+          parseLocaleTag(sub.user_locale) ||
+          "zh-CN";
+        await runWithRequestLocale(locale, () =>
+          runTrackingFunnelForSubscription({
+            pool,
+            aiClient,
+            subscriptionId: sub.id,
+            batchDate: clock.date,
+            locale,
+          }),
+        ).catch(() => {});
       }
     } finally {
       if (locked) {

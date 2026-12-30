@@ -2,12 +2,16 @@ import { readFile, writeFile, rename, unlink } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { check, HttpError } from "./security.mjs";
 import { validateQuotaModels } from "./model-gateway.mjs";
+import { t } from "./i18n.mjs";
 
 const revision = (text) => createHash("sha256").update(text).digest("hex");
 export function normalizeDiscoverModelPreference(value) {
   if (value === null) return null;
   if (typeof value !== "string")
-    throw new HttpError(400, "论文发现模型格式无效");
+    throw new HttpError(
+      400,
+      t("Invalid Paper Discovery model format.", "论文发现模型格式无效"),
+    );
   const trimmed = value.trim();
   if (!trimmed) return null;
   const slash = trimmed.indexOf("/");
@@ -17,7 +21,10 @@ export function normalizeDiscoverModelPreference(value) {
     slash <= 0 ||
     slash >= trimmed.length - 1
   )
-    throw new HttpError(400, "论文发现模型格式无效");
+    throw new HttpError(
+      400,
+      t("Invalid Paper Discovery model format.", "论文发现模型格式无效"),
+    );
   return trimmed;
 }
 const MODELS_DEV_URL = "https://models.dev/api.json";
@@ -189,7 +196,7 @@ function validateProviderId(providerId) {
       /^[a-zA-Z0-9_-]{1,100}$/.test(providerId) &&
       !["__proto__", "prototype", "constructor"].includes(providerId),
     400,
-    "模型供应商标识无效",
+    t("Invalid model provider ID.", "模型供应商标识无效"),
   );
   return providerId;
 }
@@ -200,7 +207,7 @@ function validateApiKey(apiKey) {
         apiKey.length <= 8192 &&
         !/[\x00-\x1f{}]/.test(apiKey)),
     400,
-    "API Key 格式不正确",
+    t("Invalid API Key format.", "API Key 格式不正确"),
   );
 }
 function validateBaseUrl(baseUrl) {
@@ -210,7 +217,7 @@ function validateBaseUrl(baseUrl) {
       baseUrl.length <= 2048 &&
       !/[\x00-\x1f{}]/.test(baseUrl),
     400,
-    "模型字段格式不正确",
+    t("Invalid model field format.", "模型字段格式不正确"),
   );
   let url;
   try {
@@ -218,7 +225,10 @@ function validateBaseUrl(baseUrl) {
   } catch {
     throw new HttpError(
       400,
-      "模型配置无效：请检查别名、接口地址、密钥、能力及上下文和输出上限",
+      t(
+        "Invalid model configuration: check alias, base URL, API key, capabilities, and context/output limits.",
+        "模型配置无效：请检查别名、接口地址、密钥、能力及上下文和输出上限",
+      ),
     );
   }
   check(
@@ -231,7 +241,10 @@ function validateBaseUrl(baseUrl) {
         url.hostname.toLowerCase(),
       ),
     400,
-    "模型配置无效：请检查别名、接口地址、密钥、能力及上下文和输出上限",
+    t(
+      "Invalid model configuration: check alias, base URL, API key, capabilities, and context/output limits.",
+      "模型配置无效：请检查别名、接口地址、密钥、能力及上下文和输出上限",
+    ),
   );
   return baseUrl;
 }
@@ -299,7 +312,13 @@ export function quotaModelSettings(file, { fetcher = fetch } = {}) {
       validateQuotaModels(document, { allowEmpty: true });
       return { document, revision: revision(text) };
     } catch {
-      throw new HttpError(503, "平台模型配置不可用，请检查清单文件及权限");
+      throw new HttpError(
+        503,
+        t(
+          "Platform model configuration is unavailable; check the manifest file and permissions.",
+          "平台模型配置不可用，请检查清单文件及权限",
+        ),
+      );
     }
   }
   function summary(state) {
@@ -373,7 +392,10 @@ export function quotaModelSettings(file, { fetcher = fetch } = {}) {
       check(
         data.revision === state.revision,
         409,
-        "模型清单已更新，请刷新页面后重试",
+        t(
+          "The model manifest was updated; refresh the page and try again.",
+          "模型清单已更新，请刷新页面后重试",
+        ),
       );
       const models = state.document.models;
       if (action === "connectProvider") {
@@ -384,7 +406,7 @@ export function quotaModelSettings(file, { fetcher = fetch } = {}) {
               data.providerName.length <= 2048 &&
               !/[\x00-\x1f{}]/.test(data.providerName),
             400,
-            "模型字段格式不正确",
+            t("Invalid model field format.", "模型字段格式不正确"),
           );
         const baseUrl = validateBaseUrl(data.baseUrl);
         validateApiKey(data.apiKey);
@@ -401,7 +423,10 @@ export function quotaModelSettings(file, { fetcher = fetch } = {}) {
         check(
           typeof resolvedApiKey === "string" && resolvedApiKey.length > 0,
           400,
-          "首次连接供应商必须填写 API Key",
+          t(
+            "An API Key is required when connecting a provider for the first time.",
+            "首次连接供应商必须填写 API Key",
+          ),
         );
         const providerName =
           (typeof data.providerName === "string" && data.providerName.trim()) ||
@@ -431,12 +456,16 @@ export function quotaModelSettings(file, { fetcher = fetch } = {}) {
         check(
           Object.hasOwn(providers, providerId) || matchingCount > 0,
           404,
-          "供应商不存在",
+          t("Provider not found.", "供应商不存在"),
         );
         const remaining = models.filter(
           (m) => (m.providerId || "mobilesci") !== providerId,
         );
-        check(remaining.length >= 1, 400, "至少保留一个可用模型");
+        check(
+          remaining.length >= 1,
+          400,
+          t("Keep at least one available model.", "至少保留一个可用模型"),
+        );
         state.document.models = remaining;
         if (
           state.document.providers &&
@@ -449,12 +478,16 @@ export function quotaModelSettings(file, { fetcher = fetch } = {}) {
         check(
           Array.isArray(data.models) && data.models.length <= 100,
           400,
-          "OpenCode 免费模型列表无效",
+          t("Invalid built-in free model list.", "内置免费模型列表无效"),
         );
         const normalized = [];
         const seen = new Set();
         for (const raw of data.models) {
-          check(typeof raw === "string", 400, "OpenCode 免费模型 ID 无效");
+          check(
+            typeof raw === "string",
+            400,
+            t("Invalid built-in free model ID.", "内置免费模型 ID 无效"),
+          );
           const trimmed = raw.trim();
           const id = trimmed.startsWith("opencode/")
             ? trimmed.slice("opencode/".length).trim()
@@ -463,7 +496,7 @@ export function quotaModelSettings(file, { fetcher = fetch } = {}) {
             /^[a-zA-Z0-9_.:-]{1,120}$/.test(id) &&
               !["__proto__", "prototype", "constructor"].includes(id),
             400,
-            "OpenCode 免费模型 ID 无效",
+            t("Invalid built-in free model ID.", "内置免费模型 ID 无效"),
           );
           if (!seen.has(id)) {
             seen.add(id);
@@ -483,7 +516,10 @@ export function quotaModelSettings(file, { fetcher = fetch } = {}) {
           check(
             typeof data.model === "string",
             400,
-            "论文发现默认模型格式无效",
+            t(
+              "Invalid Paper Discovery default model format.",
+              "论文发现默认模型格式无效",
+            ),
           );
           const ref = data.model.trim();
           const parts = ref.split("/");
@@ -495,21 +531,31 @@ export function quotaModelSettings(file, { fetcher = fetch } = {}) {
                 ["__proto__", "prototype", "constructor"].includes(p),
               ),
             400,
-            "论文发现默认模型格式无效",
+            t(
+              "Invalid Paper Discovery default model format.",
+              "论文发现默认模型格式无效",
+            ),
           );
           check(
             isEnabledDiscoverModel(state.document, ref),
             400,
-            "所选论文发现默认模型未启用",
+            t(
+              "The selected Paper Discovery default model is not enabled.",
+              "所选论文发现默认模型未启用",
+            ),
           );
           state.document.discoverDefaultModel = ref;
         }
       } else {
         const index = models.findIndex((m) => m.id === data.id);
         if (action === "remove" || action === "default") {
-          check(index >= 0, 404, "模型不存在");
+          check(index >= 0, 404, t("Model not found.", "模型不存在"));
           if (action === "remove") {
-            check(models.length > 1, 400, "至少保留一个可用模型");
+            check(
+              models.length > 1,
+              400,
+              t("Keep at least one available model.", "至少保留一个可用模型"),
+            );
             models.splice(index, 1);
             pruneDiscoverDefaultModel(state.document);
           } else models.unshift(...models.splice(index, 1));
@@ -517,7 +563,10 @@ export function quotaModelSettings(file, { fetcher = fetch } = {}) {
           check(
             data.npm === undefined || data.npm === "@ai-sdk/openai-compatible",
             400,
-            "额度网关仅支持 OpenAI 兼容接口",
+            t(
+              "The quota gateway only supports OpenAI-compatible APIs.",
+              "额度网关仅支持 OpenAI 兼容接口",
+            ),
           );
           const existing = models[index] || {};
           const model = { ...existing };
@@ -537,7 +586,7 @@ export function quotaModelSettings(file, { fetcher = fetch } = {}) {
                   model[key].length <= 2048 &&
                   !/[\x00-\x1f{}]/.test(model[key]),
                 400,
-                "模型字段格式不正确",
+                t("Invalid model field format.", "模型字段格式不正确"),
               );
           validateApiKey(data.apiKey);
           const providerId = model.providerId || "mobilesci";
@@ -578,7 +627,10 @@ export function quotaModelSettings(file, { fetcher = fetch } = {}) {
       } catch {
         throw new HttpError(
           400,
-          "模型配置无效：请检查别名、接口地址、密钥、能力及上下文和输出上限",
+          t(
+            "Invalid model configuration: check alias, base URL, API key, capabilities, and context/output limits.",
+            "模型配置无效：请检查别名、接口地址、密钥、能力及上下文和输出上限",
+          ),
         );
       }
       const text = JSON.stringify(state.document, null, 2) + "\n";
@@ -589,7 +641,10 @@ export function quotaModelSettings(file, { fetcher = fetch } = {}) {
         check(
           revision(await readFile(file, "utf8")) === state.revision,
           409,
-          "模型清单已更新，请刷新页面后重试",
+          t(
+            "The model manifest was updated; refresh the page and try again.",
+            "模型清单已更新，请刷新页面后重试",
+          ),
         );
         await audit();
         await rename(temporary, file);
@@ -597,7 +652,10 @@ export function quotaModelSettings(file, { fetcher = fetch } = {}) {
         if (error instanceof HttpError) throw error;
         throw new HttpError(
           500,
-          "保存失败，请检查模型清单目录为平台专用可写挂载",
+          t(
+            "Save failed; ensure the model manifest directory is a platform-dedicated writable mount.",
+            "保存失败，请检查模型清单目录为平台专用可写挂载",
+          ),
         );
       } finally {
         await unlink(temporary).catch(() => {});
@@ -633,7 +691,10 @@ export function quotaModelSettings(file, { fetcher = fetch } = {}) {
     check(
       typeof apiKey === "string" && apiKey.length > 0 && !/[\r\n]/.test(apiKey),
       400,
-      "探测模型列表需要有效的 API Key",
+      t(
+        "Probing the model list requires a valid API Key.",
+        "探测模型列表需要有效的 API Key",
+      ),
     );
     await audit();
     let payload;
@@ -650,16 +711,28 @@ export function quotaModelSettings(file, { fetcher = fetch } = {}) {
       check(
         response.ok,
         502,
-        "供应商模型列表探测失败，请检查接口地址与 API Key",
+        t(
+          "Provider model list probe failed; check the base URL and API Key.",
+          "供应商模型列表探测失败，请检查接口地址与 API Key",
+        ),
       );
       payload = await response.json();
     } catch (error) {
       if (error instanceof HttpError) throw error;
       if (["TimeoutError", "AbortError"].includes(error?.name))
-        throw new HttpError(504, "供应商模型探测超时，请稍后重试");
+        throw new HttpError(
+          504,
+          t(
+            "Provider model probe timed out. Please try again later.",
+            "供应商模型探测超时，请稍后重试",
+          ),
+        );
       throw new HttpError(
         502,
-        "供应商模型列表探测失败，请检查接口地址与 API Key",
+        t(
+          "Provider model list probe failed; check the base URL and API Key.",
+          "供应商模型列表探测失败，请检查接口地址与 API Key",
+        ),
       );
     }
     const items = Array.isArray(payload?.data)
@@ -759,22 +832,41 @@ export function quotaModelSettings(file, { fetcher = fetch } = {}) {
         redirect: "error",
         signal: AbortSignal.timeout(15000),
       });
-      check(response.ok, 502, "获取 OpenCode 官方模型目录失败，请稍后重试");
+      check(
+        response.ok,
+        502,
+        t(
+          "Failed to fetch the official free model catalog. Please try again later.",
+          "获取官方免费模型目录失败，请稍后重试",
+        ),
+      );
       payload = await response.json();
     } catch (error) {
       if (error instanceof HttpError) throw error;
       if (["TimeoutError", "AbortError"].includes(error?.name))
-        throw new HttpError(504, "探测 OpenCode 官方模型超时，请稍后重试");
+        throw new HttpError(
+          504,
+          t(
+            "Probing the official free models timed out. Please try again later.",
+            "探测官方免费模型超时，请稍后重试",
+          ),
+        );
       throw new HttpError(
         502,
-        "获取 OpenCode 官方模型目录失败，请检查网络连接",
+        t(
+          "Failed to fetch the official free model catalog; check the network connection.",
+          "获取官方免费模型目录失败，请检查网络连接",
+        ),
       );
     }
     const rawModels = payload?.opencode?.models;
     check(
       rawModels && typeof rawModels === "object" && !Array.isArray(rawModels),
       502,
-      "OpenCode 官方模型目录格式无效",
+      t(
+        "Invalid official free model catalog format.",
+        "官方免费模型目录格式无效",
+      ),
     );
     const catalog = [];
     for (const [rawId, entry] of Object.entries(rawModels)) {
@@ -795,11 +887,21 @@ export function quotaModelSettings(file, { fetcher = fetch } = {}) {
       catalog.push({
         id,
         name,
-        description: "OpenCode 官方免费模型（不消耗平台 Token 额度）",
+        description: t(
+          "Built-in free model (does not consume platform token quota)",
+          "内置免费模型（不消耗平台 Token 额度）",
+        ),
       });
     }
     catalog.sort((a, b) => a.id.localeCompare(b.id));
-    check(catalog.length > 0, 502, "未在 OpenCode 官方目录中发现免费模型");
+    check(
+      catalog.length > 0,
+      502,
+      t(
+        "No free models found in the official free model catalog.",
+        "未在官方免费模型目录中发现免费模型",
+      ),
+    );
 
     const operation = pending.then(async () => {
       const state = await load();
@@ -811,7 +913,10 @@ export function quotaModelSettings(file, { fetcher = fetch } = {}) {
         check(
           revision(await readFile(file, "utf8")) === state.revision,
           409,
-          "模型清单已更新，请刷新页面后重试",
+          t(
+            "The model manifest was updated; refresh the page and try again.",
+            "模型清单已更新，请刷新页面后重试",
+          ),
         );
         await audit();
         await rename(temporary, file);
@@ -819,7 +924,10 @@ export function quotaModelSettings(file, { fetcher = fetch } = {}) {
         if (error instanceof HttpError) throw error;
         throw new HttpError(
           500,
-          "保存失败，请检查模型清单目录为平台专用可写挂载",
+          t(
+            "Save failed; ensure the model manifest directory is a platform-dedicated writable mount.",
+            "保存失败，请检查模型清单目录为平台专用可写挂载",
+          ),
         );
       } finally {
         await unlink(temporary).catch(() => {});

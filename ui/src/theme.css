@@ -434,8 +434,8 @@
 .research-objective::placeholder { color: var(--muted); }
 .research-start-composer:focus-within { border-color: color-mix(in srgb, var(--workbench-blue) 35%, var(--workbench-border)); }
 .research-start-mode select { border-color: transparent; padding: 0.25rem; font-size: 0.75rem; }
-.research-start-mode [aria-label="工作模式切换"] > .flex { gap: 0.5rem; }
-.research-start-mode [aria-label="工作模式切换"] { display: flex; flex-wrap: wrap; align-items: center; column-gap: 1rem; }
+.research-start-mode .research-work-mode-group > .flex { gap: 0.5rem; }
+.research-start-mode .research-work-mode-group { display: flex; flex-wrap: wrap; align-items: center; column-gap: 1rem; }
 .research-start-mode p { flex: 1 1 20rem; margin-block: 0.25rem; font-size: 0.6875rem; }
 .research-start-mode details { flex-basis: 100%; order: 1; }
 .research-start-toolbar { border-color: var(--workbench-border); }
@@ -665,6 +665,58 @@
   .research-home-project-picker > div { max-width: 120px; }
 }
 
+/* Environmental exposure metabolomics workbench: aligned with research home. */
+.metabolomics-brand-mark {
+  width: 3.5rem;
+  height: 3.5rem;
+  border-radius: 1rem;
+  color: var(--workbench-on-blue);
+  background: linear-gradient(135deg, var(--workbench-blue-bright), var(--workbench-blue));
+  box-shadow: var(--shadow-elevated);
+}
+.metabolomics-context-btn {
+  background: #f4f8ff;
+}
+.metabolomics-context-btn:hover {
+  background: color-mix(in srgb, var(--workbench-blue) 8%, var(--surface));
+}
+.metabolomics-context-btn-warn {
+  background: var(--accent-amber-subtle);
+  color: var(--accent-amber);
+}
+.metabolomics-context-btn-warn:hover {
+  background: color-mix(in srgb, var(--accent-amber) 14%, var(--accent-amber-subtle));
+}
+.metabolomics-stage-card {
+  border-color: var(--workbench-border);
+  background: var(--base);
+  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+.metabolomics-stage-card:hover {
+  border-color: var(--accent-blue-border);
+  background: var(--surface-bright);
+}
+.metabolomics-stage-card.is-selected {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary-subtle) 55%, var(--base));
+}
+:root[data-theme="dark"] .metabolomics-context-btn {
+  background: var(--surface);
+}
+:root[data-theme="dark"] .metabolomics-stage-card.is-selected {
+  background: color-mix(in srgb, var(--primary-subtle) 70%, var(--base));
+}
+@media (max-width: 640px) {
+  .metabolomics-brand-mark {
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: 0.875rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .metabolomics-stage-card { transition: none; }
+}
+
 /* Research team palette from Figma 1071:637. */
 :root {
   --research-team-text: #3c4055;
@@ -882,6 +934,47 @@
   --landing-insights-bar-1: linear-gradient(180deg, #6aa8ff, #2f7ef7);
   --landing-insights-bar-2: linear-gradient(180deg, #b6d4fd, #8bb9fa);
   --landing-insights-bar-3: linear-gradient(180deg, #d7e7fe, #b9d5fb);
+
+  /* Embedded landing download experience tokens (MobileSci sapphire + cool paper). */
+  --landing-dl-surface: #f5f8fd;
+  --landing-dl-surface-border: #e3ecf8;
+  --landing-dl-tile-bg: #f6f8fc;
+  --landing-dl-tile-border: #e6ecf5;
+  --landing-dl-tile-hover-bg: #eef3fb;
+  --landing-dl-tile-current-bg: #edf4ff;
+  --landing-dl-tile-current-border: #bfd6fb;
+  --landing-dl-tile-current-ribbon-bg: #dbe9fe;
+  --landing-dl-tile-current-ribbon-text: #1c5ed6;
+  --landing-dl-tile-web-bg: #f5f7fb;
+  --landing-dl-tile-disabled-bg: #f8f9fb;
+  --landing-dl-tile-disabled-text: #9aa4b4;
+  --landing-dl-arrow-bg: #151823;
+  --landing-dl-arrow-fg: #ffffff;
+  --landing-dl-hero-btn-bg: rgba(16, 20, 31, 0.86);
+  --landing-dl-hero-btn-hover: #10141f;
+  --landing-dl-hero-btn-border: rgba(255, 255, 255, 0.24);
+  --landing-dl-hero-btn-shadow: rgba(3, 15, 40, 0.28);
+  --landing-dl-menu-bg: #ffffff;
+  --landing-dl-menu-border: rgba(15, 23, 42, 0.09);
+  --landing-dl-menu-shadow: 0 2px 6px rgba(15, 23, 42, 0.04), 0 14px 36px -6px rgba(15, 23, 42, 0.16);
+  --landing-dl-menu-item-hover: #f3f6fb;
+  --landing-dl-menu-divider: #edf0f5;
+  --landing-dl-badge-bg: #e8f1ff;
+  --landing-dl-badge-text: #1c5ed6;
+  --landing-dl-signed-bg: #e8f7ee;
+  --landing-dl-signed-text: #157347;
+  --landing-dl-staging-bg: #fff8e6;
+  --landing-dl-staging-border: #f5d68a;
+  --landing-dl-staging-text: #7c5200;
+  --landing-dl-error-bg: #fdf2f3;
+  --landing-dl-error-border: #f5c6cb;
+  --landing-dl-error-text: #c93442;
+  --landing-dl-tab-track: #f2f5fa;
+  --landing-dl-arch-active-bg: #f4f8ff;
+  --landing-dl-arch-active-border: #2768ef;
+  --landing-dl-arch-ring: rgba(39, 104, 239, 0.14);
+  --landing-dl-terminal-prompt: #5eead4;
+  --landing-dl-terminal-out: #cbd9ee;
 }
 
 /* Discipline plaza (学科广场). */

@@ -54,6 +54,7 @@ pub use parts::{
     upsert_preserving_children,
 };
 pub use session_ops::cleanup_session_worktree;
+pub(crate) use session_ops::{is_research_active_delete_error, RESEARCH_ACTIVE_ERR_CODE};
 pub(crate) use shell::{kill_agent_tree, kill_shell_group};
 pub(crate) use tree::list_messages_with_store;
 pub use tree::{reconcile_unfinished_turns, ForkKind};

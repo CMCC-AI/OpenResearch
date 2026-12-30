@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Download, RefreshCw } from "lucide-react";
 import { getPlatformGateway } from "../api";
 import { useRuntime } from "../RemoteRuntime";
+import { m } from "../paraglide/messages.js";
 import { useOptionalAuthSession } from "../product/AuthSession";
 import { isCloudHostEnvironment } from "../product/CloudWorkspace";
 import { getHarnessesQuery, getHarnessSetupCommandsQuery, refreshHarness } from "../queries/settings";
@@ -36,13 +37,13 @@ export function LocalEngineBanner({ className = "" }: { className?: string }) {
   const gatewayReady = Boolean(gw?.connected && gw.gatewayEnabled && gw.modelCount > 0);
   const message = engine.bundled
     ? engine.installBroken
-      ? "内置本地 AI 引擎启动异常，请重新运行客户端安装包修复后点击「重新检测」。"
-      : "内置本地 AI 引擎组件缺失（可能被安全软件拦截），请重新运行客户端安装包修复后点击「重新检测」。"
+      ? m.engine_banner_bundled_broken()
+      : m.engine_banner_bundled_missing()
     : gatewayReady
-      ? `云端模型网关已连通（${gw!.modelCount} 个模型可用），但本地 AI 执行引擎尚未就绪，暂无法展示模型或发起对话。`
+      ? m.engine_banner_gateway_ready({ count: String(gw!.modelCount) })
       : engine.installBroken
-        ? "检测到本地 AI 执行引擎异常，请一键修复后重新检测。"
-        : "本地 AI 执行引擎尚未就绪，部署后即可自动加载模型并开始科研对话。";
+        ? m.engine_banner_broken()
+        : m.engine_banner_missing();
 
   const handleRecheck = async () => {
     setRechecking(true);
@@ -74,18 +75,18 @@ export function LocalEngineBanner({ className = "" }: { className?: string }) {
               onClick={() => setSetupOpen(true)}
             >
               <Download size={12} aria-hidden="true" />
-              {engine.installBroken ? "修复引擎" : "一键部署引擎"}
+              {engine.installBroken ? m.engine_banner_repair() : m.engine_banner_setup()}
             </Button>
           )}
           <Button size="small" disabled={rechecking} onClick={() => void handleRecheck()}>
             <RefreshCw size={12} className={rechecking ? "animate-spin" : ""} aria-hidden="true" />
-            重新检测
+            {m.engine_banner_recheck()}
           </Button>
         </div>
       </div>
       {!engine.bundled && setupOpen && setupCommands?.opencode && (
         <HarnessSetupDialog
-          harness={{ ...engine, name: "本地 AI 引擎" }}
+          harness={{ ...engine, name: m.engine_banner_name() }}
           commands={setupCommands.opencode}
           onReady={() => {
             void refreshHarness("opencode");

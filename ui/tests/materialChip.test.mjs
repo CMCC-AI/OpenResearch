@@ -17,6 +17,9 @@ new Function("require", "exports", code)((id) => {
   if (id === "react") return { ...React, useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot() };
   if (id === "../materialNavigation") return materialNavigation;
   if (id === "../queries/client") return { getWorkspaceGeneration: () => 0, subscribeWorkspace: () => () => {} };
+  if (id === "../paraglide/messages.js") return {
+    m: new Proxy({}, { get: (_t, key) => () => key === "mat_chip_out_of_scope" ? "这份材料不在当前研究范围；需要修订计划才能让专家读到。" : String(key) }),
+  };
   return require(id);
 }, exported);
 const { MaterialChip } = exported;

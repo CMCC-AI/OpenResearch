@@ -1,3 +1,4 @@
+import { m } from "../../paraglide/messages.js";
 import type {
   DanmakuDensity,
   DanmakuDisplayArea,
@@ -49,36 +50,36 @@ export const DANMAKU_PERSONA_META: Record<
   { label: string; shortLabel: string; description: string }
 > = {
   mentor: {
-    label: "学术导师",
-    shortLabel: "导师",
-    description: "注重直觉解释、思路串讲与阅读导航",
+    get label() { return m.dmk_persona_mentor(); },
+    get shortLabel() { return m.dmk_persona_mentor_s(); },
+    get description() { return m.dmk_persona_mentor_d(); },
   },
   reviewer: {
-    label: "审稿视角",
-    shortLabel: "审稿",
-    description: "关注实验对比、假设边界与潜在局限",
+    get label() { return m.dmk_persona_reviewer(); },
+    get shortLabel() { return m.dmk_persona_reviewer_s(); },
+    get description() { return m.dmk_persona_reviewer_d(); },
   },
   concise: {
-    label: "极简要点",
-    shortLabel: "要点",
-    description: "提炼关键结论、数据指标与术语背景",
+    get label() { return m.dmk_persona_concise(); },
+    get shortLabel() { return m.dmk_persona_concise_s(); },
+    get description() { return m.dmk_persona_concise_d(); },
   },
 };
 
 export const DANMAKU_CATEGORY_META: Record<PaperDanmakuCategory, { label: string }> = {
-  navigation: { label: "导航" },
-  intuition: { label: "直觉" },
-  critique: { label: "审稿" },
-  background: { label: "背景" },
-  takeaway: { label: "要点" },
+  navigation: { get label() { return m.dmk_cat_nav(); } },
+  intuition: { get label() { return m.dmk_cat_intuition(); } },
+  critique: { get label() { return m.dmk_cat_critique(); } },
+  background: { get label() { return m.dmk_cat_bg(); } },
+  takeaway: { get label() { return m.dmk_cat_takeaway(); } },
 };
 
 export function formatDanmakuSpeedLabel(speed: number): string {
-  if (speed <= 0.7) return "慢速";
-  if (speed <= 0.9) return "较慢";
-  if (speed <= 1.15) return "适中";
-  if (speed <= 1.45) return "较快";
-  return "快速";
+  if (speed <= 0.7) return m.dmk_speed_slow();
+  if (speed <= 0.9) return m.dmk_speed_slower();
+  if (speed <= 1.15) return m.dmk_speed_normal();
+  if (speed <= 1.45) return m.dmk_speed_faster();
+  return m.dmk_speed_fast();
 }
 
 const VALID_MODES = new Set<DanmakuDisplayMode>(["marquee", "bubble"]);

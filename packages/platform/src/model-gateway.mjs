@@ -3,13 +3,17 @@ import { once } from "node:events";
 import { hash, check, HttpError } from "./security.mjs";
 import { body, MAX_BODY } from "./tunnel.mjs";
 import { tokenInteger } from "./token-quotas.mjs";
+import { t } from "./i18n.mjs";
 
 export function quotaConfiguration(env) {
   check(
     env.TOKEN_QUOTAS_ENABLED === undefined ||
       ["true", "false"].includes(env.TOKEN_QUOTAS_ENABLED),
     500,
-    "TOKEN_QUOTAS_ENABLED 必须为 true 或 false",
+    t(
+      "TOKEN_QUOTAS_ENABLED must be true or false.",
+      "TOKEN_QUOTAS_ENABLED 必须为 true 或 false",
+    ),
   );
   const enabled = env.TOKEN_QUOTAS_ENABLED === "true";
   const monthlyTokens = Number(
@@ -22,7 +26,10 @@ export function quotaConfiguration(env) {
         env.PRIVATE_USER_SPACES === "true" &&
         env.MANAGED_EXECUTORS === "true",
       500,
-      "Token 配额需要私人托管空间和 TOKEN_QUOTA_MODELS_FILE",
+      t(
+        "Token quotas require private spaces and TOKEN_QUOTA_MODELS_FILE.",
+        "Token 配额需要私人托管空间和 TOKEN_QUOTA_MODELS_FILE",
+      ),
     );
   return {
     enabled,
@@ -65,7 +72,10 @@ export async function loadQuotaDocument(file, options = {}) {
   try {
     document = JSON.parse(await readFile(file, "utf8"));
   } catch {
-    throw new HttpError(503, "平台模型配置不可用");
+    throw new HttpError(
+      503,
+      t("Platform model configuration is unavailable.", "平台模型配置不可用"),
+    );
   }
   validateQuotaModels(document, options);
   return {
@@ -101,7 +111,7 @@ export function validateQuotaModels(document, { allowEmpty = false } = {}) {
       (allowEmpty ? document.models.length >= 0 : document.models.length > 0) &&
       document.models.length <= 100,
     503,
-    "平台模型列表无效",
+    t("Invalid platform model list.", "平台模型列表无效"),
   );
   const seen = new Set();
   for (const model of document.models) {
@@ -112,7 +122,7 @@ export function validateQuotaModels(document, { allowEmpty = false } = {}) {
         !["__proto__", "prototype", "constructor"].includes(model.id) &&
         !seen.has(model.id),
       503,
-      "模型别名无效或重复",
+      t("Invalid or duplicate model alias.", "模型别名无效或重复"),
     );
     seen.add(model.id);
     check(
@@ -122,7 +132,7 @@ export function validateQuotaModels(document, { allowEmpty = false } = {}) {
             model.providerId,
           )),
       503,
-      "模型供应商标识无效",
+      t("Invalid model provider ID.", "模型供应商标识无效"),
     );
     if (model.opencode !== undefined) {
       check(
@@ -133,14 +143,17 @@ export function validateQuotaModels(document, { allowEmpty = false } = {}) {
           JSON.stringify(model.opencode).length <= 32768 &&
           safeMetadata(model.opencode),
         503,
-        "公开模型能力配置无效或包含认证字段",
+        t(
+          "Invalid public model capability configuration or contains authentication fields.",
+          "公开模型能力配置无效或包含认证字段",
+        ),
       );
       for (const key of ["reasoning", "attachment", "temperature", "tool_call"])
         check(
           model.opencode[key] === undefined ||
             typeof model.opencode[key] === "boolean",
           503,
-          "模型能力格式无效",
+          t("Invalid model capability format.", "模型能力格式无效"),
         );
     }
     if (model.headers !== undefined)
@@ -167,7 +180,10 @@ export function validateQuotaModels(document, { allowEmpty = false } = {}) {
               !/[\r\n]/.test(value),
           ),
         503,
-        "供应商请求头配置无效",
+        t(
+          "Invalid provider request header configuration.",
+          "供应商请求头配置无效",
+        ),
       );
 
     check(
@@ -178,13 +194,13 @@ export function validateQuotaModels(document, { allowEmpty = false } = {}) {
         model.apiKey.length > 0 &&
         !/[\r\n]/.test(model.apiKey),
       503,
-      "模型认证配置无效",
+      t("Invalid model authentication configuration.", "模型认证配置无效"),
     );
     let url;
     try {
       url = new URL(model.baseUrl);
     } catch {
-      throw new HttpError(503, "模型地址无效");
+      throw new HttpError(503, t("Invalid model URL.", "模型地址无效"));
     }
     check(
       ["https:", "http:"].includes(url.protocol) &&
@@ -193,7 +209,7 @@ export function validateQuotaModels(document, { allowEmpty = false } = {}) {
         !url.search &&
         !url.hash,
       503,
-      "模型地址无效",
+      t("Invalid model URL.", "模型地址无效"),
     );
     check(
       Number.isSafeInteger(model.contextTokens) &&
@@ -203,13 +219,16 @@ export function validateQuotaModels(document, { allowEmpty = false } = {}) {
         model.maxOutputTokens > 0 &&
         model.maxOutputTokens <= model.contextTokens,
       503,
-      "请配置可信的模型上下文和输出上限",
+      t(
+        "Configure trusted model context and output limits.",
+        "请配置可信的模型上下文和输出上限",
+      ),
     );
     check(
       !model.outputParameter ||
         ["max_tokens", "max_completion_tokens"].includes(model.outputParameter),
       503,
-      "输出上限字段无效",
+      t("Invalid output limit field.", "输出上限字段无效"),
     );
   }
   if (document.providers !== undefined) {
@@ -218,7 +237,7 @@ export function validateQuotaModels(document, { allowEmpty = false } = {}) {
         typeof document.providers === "object" &&
         !Array.isArray(document.providers),
       503,
-      "供应商配置无效",
+      t("Invalid provider configuration.", "供应商配置无效"),
     );
     for (const [providerId, provider] of Object.entries(document.providers)) {
       check(
@@ -228,20 +247,20 @@ export function validateQuotaModels(document, { allowEmpty = false } = {}) {
           typeof provider === "object" &&
           !Array.isArray(provider),
         503,
-        "模型供应商标识无效",
+        t("Invalid model provider ID.", "模型供应商标识无效"),
       );
       check(
         typeof provider.apiKey === "string" &&
           provider.apiKey.length > 0 &&
           !/[\r\n]/.test(provider.apiKey),
         503,
-        "模型认证配置无效",
+        t("Invalid model authentication configuration.", "模型认证配置无效"),
       );
       let url;
       try {
         url = new URL(provider.baseUrl);
       } catch {
-        throw new HttpError(503, "模型地址无效");
+        throw new HttpError(503, t("Invalid model URL.", "模型地址无效"));
       }
       check(
         ["https:", "http:"].includes(url.protocol) &&
@@ -250,7 +269,7 @@ export function validateQuotaModels(document, { allowEmpty = false } = {}) {
           !url.search &&
           !url.hash,
         503,
-        "模型地址无效",
+        t("Invalid model URL.", "模型地址无效"),
       );
       if (provider.discoveredModels !== undefined)
         check(
@@ -264,7 +283,7 @@ export function validateQuotaModels(document, { allowEmpty = false } = {}) {
                 !/[\x00-\x1f{}]/.test(m),
             ),
           503,
-          "探测模型列表无效",
+          t("Invalid probed model list.", "探测模型列表无效"),
         );
     }
   }
@@ -279,7 +298,7 @@ export function validateQuotaModels(document, { allowEmpty = false } = {}) {
             !["__proto__", "prototype", "constructor"].includes(id),
         ),
       503,
-      "OpenCode 免费模型列表无效",
+      t("Invalid built-in free model list.", "内置免费模型列表无效"),
     );
   }
   if (document.availableOpenCodeFreeModels !== undefined) {
@@ -297,14 +316,41 @@ export function validateQuotaModels(document, { allowEmpty = false } = {}) {
             item.name.length <= 200,
         ),
       503,
-      "OpenCode 免费模型目录缓存无效",
+      t(
+        "Invalid built-in free model catalog cache.",
+        "内置免费模型目录缓存无效",
+      ),
     );
   }
   for (const [field, label] of [
-    ["discoverDefaultModel", "论文发现默认模型配置无效"],
-    ["trackingEmbeddingModel", "论文追踪 Embedding 模型配置无效"],
-    ["trackingFastModel", "论文追踪 L2 初筛模型配置无效"],
-    ["trackingReasoningModel", "论文追踪 L3 终选模型配置无效"],
+    [
+      "discoverDefaultModel",
+      t(
+        "Invalid Paper Discovery default model configuration.",
+        "论文发现默认模型配置无效",
+      ),
+    ],
+    [
+      "trackingEmbeddingModel",
+      t(
+        "Invalid Paper Tracking embedding model configuration.",
+        "论文追踪 Embedding 模型配置无效",
+      ),
+    ],
+    [
+      "trackingFastModel",
+      t(
+        "Invalid Paper Tracking L2 screening model configuration.",
+        "论文追踪 L2 初筛模型配置无效",
+      ),
+    ],
+    [
+      "trackingReasoningModel",
+      t(
+        "Invalid Paper Tracking L3 selection model configuration.",
+        "论文追踪 L3 终选模型配置无效",
+      ),
+    ],
   ]) {
     if (document[field] !== undefined && document[field] !== null) {
       check(typeof document[field] === "string", 503, label);
@@ -353,7 +399,7 @@ export function publicModelConfig(
     const id = model.providerId || "mobilesci";
     if (!groups.has(id))
       groups.set(id, {
-        name: model.providerName || "平台额度模型",
+        name: model.providerName || t("Platform quota model", "平台额度模型"),
         npm: "@ai-sdk/openai-compatible",
         options: {
           baseURL: `${base.replace(/\/$/, "")}/api/platform/model-gateway/v1`,
@@ -436,11 +482,22 @@ export function modelGateway({
   fetcher = fetch,
 }) {
   async function identity(req) {
-    check(!req.headers.origin, 403, "模型网关不接受浏览器来源");
+    check(
+      !req.headers.origin,
+      403,
+      t(
+        "Model gateway does not accept browser origins.",
+        "模型网关不接受浏览器来源",
+      ),
+    );
     const match = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(
       req.headers.authorization || "",
     );
-    check(match, 401, "模型网关凭据无效");
+    check(
+      match,
+      401,
+      t("Invalid model gateway credentials.", "模型网关凭据无效"),
+    );
     const tokenHash = hash(match[1]);
     let row = (
       await pool.query(
@@ -464,7 +521,11 @@ export function modelGateway({
           .catch(() => {});
       }
     }
-    check(row, 401, "模型网关凭据已失效");
+    check(
+      row,
+      401,
+      t("Model gateway credentials have expired.", "模型网关凭据已失效"),
+    );
     return {
       workspace_id: row.workspace_id,
       user_id: row.user_id,
@@ -475,7 +536,14 @@ export function modelGateway({
     const configPath = "/api/platform/runner/model-config";
     const prefix = "/api/platform/model-gateway/v1";
     if (path !== configPath && !path.startsWith(prefix + "/")) return false;
-    check(settings.enabled, 404, "Token 配额模型网关未启用");
+    check(
+      settings.enabled,
+      404,
+      t(
+        "Token quota model gateway is not enabled.",
+        "Token 配额模型网关未启用",
+      ),
+    );
     const user = await identity(req);
     await limit(`model-gateway:${user.user_id}`, 120, 60);
     const { models, opencodeFreeModels, discoverDefaultModel } =
@@ -510,7 +578,7 @@ export function modelGateway({
     check(
       path === prefix + "/chat/completions" && req.method === "POST",
       404,
-      "不支持的模型接口",
+      t("Unsupported model API.", "不支持的模型接口"),
     );
     check(
       req.headers["content-type"]?.split(";")[0] === "application/json",
@@ -521,17 +589,20 @@ export function modelGateway({
       input = JSON.parse((await body(req, MAX_BODY)).toString());
     } catch (error) {
       if (error instanceof HttpError) throw error;
-      throw new HttpError(400, "模型请求 JSON 无效");
+      throw new HttpError(
+        400,
+        t("Invalid model request JSON.", "模型请求 JSON 无效"),
+      );
     }
     check(input && typeof input === "object" && !Array.isArray(input), 400);
     const model = models.find((m) => m.id === input.model);
-    check(model, 400, "该模型未开放");
+    check(model, 400, t("This model is not available.", "该模型未开放"));
     check(
       Array.isArray(input.messages) &&
         input.messages.length > 0 &&
         input.messages.length <= 1000,
       400,
-      "消息列表无效",
+      t("Invalid message list.", "消息列表无效"),
     );
     check(
       input.messages.every(
@@ -551,21 +622,28 @@ export function modelGateway({
           !("audio" in m),
       ),
       400,
-      "模型消息内容格式无效",
+      t("Invalid model message content format.", "模型消息内容格式无效"),
     );
     check(
       input.stream === undefined || typeof input.stream === "boolean",
       400,
-      "stream 格式无效",
+      t("Invalid stream format.", "stream 格式无效"),
     );
-    check(input.n === undefined || input.n === 1, 400, "仅支持单个响应");
+    check(
+      input.n === undefined || input.n === 1,
+      400,
+      t("Only a single response (n=1) is supported.", "仅支持单个响应"),
+    );
     const requested =
       input.max_completion_tokens ?? input.max_tokens ?? model.maxOutputTokens;
     tokenInteger(requested);
     check(
       requested > 0 && requested <= model.maxOutputTokens,
       400,
-      "请求输出上限超过模型配置",
+      t(
+        "Requested output limit exceeds the model configuration.",
+        "请求输出上限超过模型配置",
+      ),
     );
     // Reserve a conservative bound, not an untrusted client token estimate.
     // The configured provider must enforce its advertised context/output limits.
@@ -647,8 +725,14 @@ export function modelGateway({
         throw new HttpError(
           424,
           settled
-            ? `模型连接未建立，本次预占已释放。请稍后重试。请求标识：${request}`
-            : `模型连接中断，用量待确认，请勿连续重试。请求标识：${request}`,
+            ? t(
+                `Model connection was not established; this reservation has been released. Please try again later. Request ID: ${request}`,
+                `模型连接未建立，本次预占已释放。请稍后重试。请求标识：${request}`,
+              )
+            : t(
+                `Model connection was interrupted; usage is pending confirmation. Do not retry repeatedly. Request ID: ${request}`,
+                `模型连接中断，用量待确认，请勿连续重试。请求标识：${request}`,
+              ),
         );
       });
       await quota.upstream(
@@ -664,7 +748,10 @@ export function modelGateway({
         }
         throw new HttpError(
           424,
-          "上游模型拒绝请求，请联系管理员并提供配额请求标识",
+          t(
+            "Upstream model rejected the request; contact an administrator and provide the quota request ID.",
+            "上游模型拒绝请求，请联系管理员并提供配额请求标识",
+          ),
         );
       }
       if (!payload.stream) {
@@ -672,14 +759,21 @@ export function modelGateway({
         let bytes = 0;
         for await (const chunk of upstream.body) {
           bytes += chunk.length;
-          check(bytes <= 16 * 1024 * 1024, 502, "模型响应过大");
+          check(
+            bytes <= 16 * 1024 * 1024,
+            502,
+            t("Model response is too large.", "模型响应过大"),
+          );
           chunks.push(chunk);
         }
         let result;
         try {
           result = JSON.parse(Buffer.concat(chunks).toString());
         } catch {
-          throw new HttpError(502, "模型响应格式无效");
+          throw new HttpError(
+            502,
+            t("Invalid model response format.", "模型响应格式无效"),
+          );
         }
         const used = nativeUsage(result);
         if (used !== null) {
@@ -691,7 +785,7 @@ export function modelGateway({
         check(
           upstream.headers.get("content-type")?.startsWith("text/event-stream"),
           502,
-          "模型流格式无效",
+          t("Invalid model stream format.", "模型流格式无效"),
         );
         res.writeHead(200, {
           "content-type": "text/event-stream",
@@ -704,7 +798,11 @@ export function modelGateway({
           invalid = false;
         upstreamChunks: for await (const chunk of upstream.body) {
           buffer += decoder.decode(chunk, { stream: true });
-          check(buffer.length <= 1024 * 1024, 502, "模型流事件过大");
+          check(
+            buffer.length <= 1024 * 1024,
+            502,
+            t("Model stream event is too large.", "模型流事件过大"),
+          );
           let split;
           while ((split = /\r?\n\r?\n/.exec(buffer))) {
             const frame = buffer.slice(0, split.index);

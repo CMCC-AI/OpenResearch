@@ -29,49 +29,49 @@ import skillTileBg4 from "../assets/workbench/skill-tile-4.png";
 type Icon = typeof Workflow;
 
 const WORKFLOW_ICON_GROUPS: Array<{ pattern: RegExp; icons: Icon[] }> = [
-  { pattern: /基因|蛋白|细胞|组学|生物|临床|医学|病理|免疫/, icons: [
+  { pattern: /\u57fa\u56e0|\u86cb\u767d|\u7ec6\u80de|\u7ec4\u5b66|\u751f\u7269|\u4e34\u5e8a|\u533b\u5b66|\u75c5\u7406|\u514d\u75ab|gene|protein|cell|omic|bio|clinical|medic|patholog|immun/, icons: [ // i18n-legacy-cjk
     Dna, HeartPulse, Stethoscope, Syringe, Pill, Leaf, Sprout, Bug, Fish, Flower2,
   ] },
-  { pattern: /代谢|质谱|光谱|化学|定量|反应|实验|合成/, icons: [
+  { pattern: /\u4ee3\u8c22|\u8d28\u8c31|\u5149\u8c31|\u5316\u5b66|\u5b9a\u91cf|\u53cd\u5e94|\u5b9e\u9a8c|\u5408\u6210|metabol|mass spec|lc-ms|spectra|chem|quant|reaction|assay|synth/, icons: [ // i18n-legacy-cjk
     FlaskConical, FlaskRound, TestTube, TestTubeDiagonal, TestTubes, Pipette, Microscope, Beaker, Atom, Magnet,
   ] },
-  { pattern: /综述|文献|论文阅读|精读|阅读|引用/, icons: [
+  { pattern: /\u7efc\u8ff0|\u6587\u732e|\u8bba\u6587\u9605\u8bfb|\u7cbe\u8bfb|\u9605\u8bfb|\u5f15\u7528|review|literature|paper|reading|cit/, icons: [ // i18n-legacy-cjk
     BookOpen, BookMarked, BookCopy, Library, LibraryBig, BookOpenCheck, ScrollText, BookmarkCheck, NotebookText, NotebookPen,
   ] },
-  { pattern: /组会|汇报|演示|讲解|讲稿|幻灯|ppt/, icons: [
+  { pattern: /\u7ec4\u4f1a|\u6c47\u62a5|\u6f14\u793a|\u8bb2\u89e3|\u8bb2\u7a3f|\u5e7b\u706f|ppt|meeting|present|slide|deck|talk|briefing/, icons: [ // i18n-legacy-cjk
     Presentation, Monitor, Projector, ScreenShare, TvMinimalPlay, Megaphone, MessagesSquare, MessageSquareText, Speech, Video,
   ] },
-  { pattern: /排版|格式|文件|文档|表格|归档|整理|手册/, icons: [
+  { pattern: /\u6392\u7248|\u683c\u5f0f|\u6587\u4ef6|\u6587\u6863|\u8868\u683c|\u5f52\u6863|\u6574\u7406|\u624b\u518c|format|doc|file|table|archive|manual|handbook/, icons: [ // i18n-legacy-cjk
     FileText, FileSpreadsheet, FileCode2, Files, ClipboardList, ListChecks, Table2, PenLine, PenTool, PencilRuler,
   ] },
-  { pattern: /代码|编程|仓库|git|开发|脚本/, icons: [
+  { pattern: /\u4ee3\u7801|\u7f16\u7a0b|\u4ed3\u5e93|git|\u5f00\u53d1|\u811a\u672c|code|program|repo|dev|script/, icons: [ // i18n-legacy-cjk
     CodeXml, Code, SquareTerminal, Terminal, Braces, Binary, GitBranch, GitFork, GitMerge, GitCommitHorizontal,
   ] },
-  { pattern: /人工智能|大模型|机器学习|深度学习|智能体|神经网络|llm|\bai\b/, icons: [
+  { pattern: /\u4eba\u5de5\u667a\u80fd|\u5927\u6a21\u578b|\u673a\u5668\u5b66\u4e60|\u6df1\u5ea6\u5b66\u4e60|\u667a\u80fd\u4f53|\u795e\u7ecf\u7f51\u7edc|llm|\bai\b|machine learning|deep learning|agent|neural/, icons: [ // i18n-legacy-cjk
     BrainCircuit, Brain, Sparkles, Bot, WandSparkles, Lightbulb, Puzzle, Component, Shapes, Hexagon,
   ] },
-  { pattern: /算力|计算|集群|服务器|数据库|模型部署|高性能|超算/, icons: [
+  { pattern: /\u7b97\u529b|\u8ba1\u7b97|\u96c6\u7fa4|\u670d\u52a1\u5668|\u6570\u636e\u5e93|\u6a21\u578b\u90e8\u7f72|\u9ad8\u6027\u80fd|\u8d85\u7b97|compute|cluster|server|database|deploy|hpc/, icons: [ // i18n-legacy-cjk
     Cpu, Server, Database, HardDrive, Cloud, Container, Network, Workflow, Layers, Blocks,
   ] },
-  { pattern: /审稿|评审|质控|质量|审计|校验|把关|合规/, icons: [
+  { pattern: /\u5ba1\u7a3f|\u8bc4\u5ba1|\u8d28\u63a7|\u8d28\u91cf|\u5ba1\u8ba1|\u6821\u9a8c|\u628a\u5173|\u5408\u89c4|audit|quality|\bqc\b|validat|compliance|peer review/, icons: [ // i18n-legacy-cjk
     ShieldCheck, BadgeCheck, CheckCheck, Scale, ListTodo, Target, Eye, ScanEye, ListTree, ClipboardCheck,
   ] },
-  { pattern: /分流|分支|编排|流程|调度|自动化/, icons: [
+  { pattern: /\u5206\u6d41|\u5206\u652f|\u7f16\u6392|\u6d41\u7a0b|\u8c03\u5ea6|\u81ea\u52a8\u5316|route|branch|orchestrat|workflow|pipeline|schedul|automat/, icons: [ // i18n-legacy-cjk
     Route, Split, Merge, Shuffle, Repeat, Repeat1, ArrowLeftRight, ArrowUpDown, GitPullRequest, Webhook,
   ] },
-  { pattern: /搜索|检索|调研|探索|发现|路线|选题|地理|生态/, icons: [
+  { pattern: /\u641c\u7d22|\u68c0\u7d22|\u8c03\u7814|\u63a2\u7d22|\u53d1\u73b0|\u8def\u7ebf|\u9009\u9898|\u5730\u7406|\u751f\u6001|search|retriev|explor|discover|survey|roadmap|ecolog/, icons: [ // i18n-legacy-cjk
     Search, SearchCheck, ScanSearch, Compass, Map, Globe, Telescope, Binoculars, Radar, LocateFixed,
   ] },
-  { pattern: /计划|任务|项目|进度|日程|排期/, icons: [
+  { pattern: /\u8ba1\u5212|\u4efb\u52a1|\u9879\u76ee|\u8fdb\u5ea6|\u65e5\u7a0b|\u6392\u671f|plan|task|project|progress|schedule|timeline/, icons: [ // i18n-legacy-cjk
     FolderKanban, KanbanSquare, CalendarClock, Clock, Timer, History, BellRing, Flag, AlarmClock, ListFilter,
   ] },
-  { pattern: /复现|reproduc|快照|备份|版本|环境/, icons: [
+  { pattern: /\u590d\u73b0|reproduc|\u5feb\u7167|\u5907\u4efd|\u7248\u672c|\u73af\u5883|snapshot|backup|version|env/, icons: [ // i18n-legacy-cjk
     RotateCcw, RefreshCw, Package, PackageCheck, Archive, Lock, KeyRound, Shield, Save, DatabaseBackup,
   ] },
-  { pattern: /成果|报告|交付|指标|绩效|增长|输出/, icons: [
+  { pattern: /\u6210\u679c|\u62a5\u544a|\u4ea4\u4ed8|\u6307\u6807|\u7ee9\u6548|\u589e\u957f|\u8f93\u51fa|report|deliver|metric|outcome|output|result/, icons: [ // i18n-legacy-cjk
     Trophy, Crown, Gem, Rocket, Zap, Send, Download, Upload, Link2, Share2,
   ] },
-  { pattern: /数据|统计|分析|绘图|图表|可视化/, icons: [
+  { pattern: /\u6570\u636e|\u7edf\u8ba1|\u5206\u6790|\u7ed8\u56fe|\u56fe\u8868|\u53ef\u89c6\u5316|data|stat|analy|plot|chart|visual/, icons: [ // i18n-legacy-cjk
     ChartColumn, ChartPie, ChartLine, ChartArea, TrendingUp, Activity, Spline, ChartScatter, ChartColumnBig, Sigma,
   ] },
 ];

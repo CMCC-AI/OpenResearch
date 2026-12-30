@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from itertools import combinations
 from typing import Any, Callable
 
+from i18n import t as _t
+
 import numpy as np
 import pandas as pd
 
@@ -23,24 +25,24 @@ class SummaryConfig:
 
     def __post_init__(self) -> None:
         if isinstance(self.groups, str) or len(self.groups) != 3:
-            raise ValueError("groups 必须显式提供三个有序时间点。")
+            raise ValueError(_t("groups 必须显式提供三个有序时间点。", "groups must explicitly provide three ordered timepoints."))
         if any(not isinstance(g, str) or not g.strip() or g != g.strip() for g in self.groups):
-            raise ValueError("groups 必须为非空、无首尾空格的字符串。")
+            raise ValueError(_t("groups 必须为非空、无首尾空格的字符串。", "groups must be non-empty strings without leading or trailing whitespace."))
         if len(set(self.groups)) != 3:
-            raise ValueError("groups 不得重复。")
+            raise ValueError(_t("groups 不得重复。", "groups must not contain duplicates."))
         object.__setattr__(self, "groups", tuple(self.groups))
         if not isinstance(self.subject_column, str) or not self.subject_column.strip():
-            raise ValueError("subject_column 不能为空。")
+            raise ValueError(_t("subject_column 不能为空。", "subject_column cannot be empty."))
         for key in ("minimum_detection_rate", "suggestion_rt_tolerance"):
             value = getattr(self, key)
             if isinstance(value, bool) or not isinstance(value, (float, int)) or not np.isfinite(value):
-                raise ValueError(f"{key} 必须为有限数值。")
+                raise ValueError(_t(f"{key} 必须为有限数值。", f"{key} must be a finite number."))
         if not 0 < self.minimum_detection_rate <= 1 or self.suggestion_rt_tolerance < 0:
-            raise ValueError("检出率范围应为 (0,1]，RT 容差须非负。")
+            raise ValueError(_t("检出率范围应为 (0,1]，RT 容差须非负。", "Detection rate must be in (0, 1] and RT tolerance must be non-negative."))
         if (isinstance(self.minimum_complete_subjects, bool)
                 or not isinstance(self.minimum_complete_subjects, int)
                 or self.minimum_complete_subjects < 3):
-            raise ValueError("minimum_complete_subjects 必须为至少 3 的整数。")
+            raise ValueError(_t("minimum_complete_subjects 必须为至少 3 的整数。", "minimum_complete_subjects must be an integer of at least 3."))
 
 
 @dataclass
@@ -79,28 +81,28 @@ def _bools(values: pd.Series, label: str, allow_missing: bool = False) -> pd.Ser
     valid = text.isin(["true", "false", "1", "0"])
     missing = values.isna() | text.eq("").fillna(False)
     if ((~valid) & ~(missing if allow_missing else False)).any():
-        raise ValueError(f"{label} 包含无效布尔值。")
+        raise ValueError(_t(f"{label} 包含无效布尔值。", f"{label} contains invalid boolean values."))
     return text.map({"true": True, "false": False, "1": True, "0": False}).astype("boolean")
 
 
 def _indexed(table: pd.DataFrame, label: str) -> pd.DataFrame:
     if "feature_id" not in table:
-        raise ValueError(f"{label} 缺少 feature_id。")
+        raise ValueError(_t(f"{label} 缺少 feature_id。", f"{label} is missing feature_id."))
     result = table.copy()
     ids = result["feature_id"].astype("string").str.strip()
     if ids.isna().any() or ids.eq("").any() or ids.duplicated().any():
-        raise ValueError(f"{label} feature_id 必须非空且唯一。")
+        raise ValueError(_t(f"{label} feature_id 必须非空且唯一。", f"{label} feature_id must be non-empty and unique."))
     result["feature_id"] = ids
     return result.set_index("feature_id", drop=False)
 
 
 def _numeric(table: pd.DataFrame, columns: list[str], label: str) -> pd.DataFrame:
     if not set(columns).issubset(table.columns):
-        raise ValueError(f"{label} 缺少分析样本列。")
+        raise ValueError(_t(f"{label} 缺少分析样本列。", f"{label} is missing analysis sample columns."))
     original = table[columns]
     result = original.apply(pd.to_numeric, errors="coerce")
     if (original.notna() & result.isna()).any().any() or np.isinf(result.to_numpy(float)).any():
-        raise ValueError(f"{label} 含非数值或无穷强度。")
+        raise ValueError(_t(f"{label} 含非数值或无穷强度。", f"{label} contains non-numeric or infinite intensities."))
     return result
 
 
@@ -116,49 +118,49 @@ def _annotation_basis(row: pd.Series) -> str:
 
 def _prepare_mode(data: ModeInput, config: SummaryConfig) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     if data.ion_mode not in {"pos", "neg"}:
-        raise ValueError("ion_mode 必须为 pos 或 neg。")
+        raise ValueError(_t("ion_mode 必须为 pos 或 neg。", "ion_mode must be pos or neg."))
     report = data.qc_report
     processing = report.get("processing", {})
     if report.get("success") is not True or report.get("pipeline") != "metabolomics_qc":
-        raise ValueError("需要成功的 M05 报告。")
+        raise ValueError(_t("需要成功的 M05 报告。", "A successful M05 report is required."))
     if report.get("schema_version", 1) >= 2 and report.get("ready_for_statistics") is not True:
         raise ValueError("M05 is not ready for statistical interpretation; inspect QC diagnostics.")
     if processing.get("data_scale") != "log2":
-        raise ValueError("需要 log2 尺度的纵向访视矩阵。")
+        raise ValueError(_t("需要 log2 尺度的纵向访视矩阵。", "A longitudinal visit matrix on the log2 scale is required."))
     if report.get("schema_version", 1) < 2 and processing.get("replicate_aggregation") != "none":
-        raise ValueError("旧 M05 的聚合矩阵缺少访视层原始证据，不能直接汇总。")
+        raise ValueError(_t("旧 M05 的聚合矩阵缺少访视层原始证据，不能直接汇总。", "Legacy M05 aggregated matrices lack visit-level raw evidence and cannot be summarized directly."))
     meta = data.metadata.copy()
     required = ["sample_id", config.subject_column, "group", "sample_type"]
     if not set(required).issubset(meta):
-        raise ValueError("分析元数据缺少 sample_id/subject/group/sample_type。")
+        raise ValueError(_t("分析元数据缺少 sample_id/subject/group/sample_type。", "Analysis metadata is missing sample_id/subject/group/sample_type."))
     for col in required:
         meta[col] = meta[col].astype("string").str.strip()
         if meta[col].isna().any() or meta[col].eq("").any():
-            raise ValueError(f"元数据 {col} 不能为空。")
+            raise ValueError(_t(f"元数据 {col} 不能为空。", f"Metadata {col} cannot be empty."))
     if not meta["sample_type"].str.lower().eq("sample").all():
-        raise ValueError("分析元数据只能包含生物样本；QC/Blank 不参与时间比较。")
+        raise ValueError(_t("分析元数据只能包含生物样本；QC/Blank 不参与时间比较。", "Analysis metadata may contain only biological samples; QC/Blank do not participate in temporal comparisons."))
     if meta["sample_id"].duplicated().any() or meta.duplicated([config.subject_column, "group"]).any():
-        raise ValueError("存在重复样本或同一人员同一时间点多个样本。")
+        raise ValueError(_t("存在重复样本或同一人员同一时间点多个样本。", "Duplicate samples or multiple samples for the same subject and timepoint exist."))
     if "include" in meta and not _bools(meta["include"], "include").all():
-        raise ValueError("分析元数据包含已排除样本。")
+        raise ValueError(_t("分析元数据包含已排除样本。", "Analysis metadata contains excluded samples."))
     if set(meta["group"]) != set(config.groups):
-        raise ValueError("分析元数据组别必须恰好对应配置的三个时间点。")
+        raise ValueError(_t("分析元数据组别必须恰好对应配置的三个时间点。", "Analysis metadata groups must exactly match the three configured timepoints."))
     samples = meta["sample_id"].tolist()
     matrix = _indexed(data.matrix, "M05 processed")
     raw = _indexed(data.raw_matrix, "M05 raw")
     metrics = _indexed(data.metrics, "M05 metrics")
     if matrix.empty or set(matrix.index) != set(raw.index) or not set(matrix.index).issubset(metrics.index):
-        raise ValueError("M05 特征集合不一致或矩阵为空。")
+        raise ValueError(_t("M05 特征集合不一致或矩阵为空。", "M05 feature sets are inconsistent or the matrix is empty."))
     if set(matrix.columns) - set(metrics.columns) != set(samples):
-        raise ValueError("M05 矩阵样本与分析元数据不一致。")
+        raise ValueError(_t("M05 矩阵样本与分析元数据不一致。", "M05 matrix samples do not match analysis metadata."))
     raw = raw.loc[matrix.index]
     metric = metrics.loc[matrix.index]
     if "retained" not in metric or not _bools(metric["retained"], "retained").all():
-        raise ValueError("矩阵含未被 M05 保留的特征。")
+        raise ValueError(_t("矩阵含未被 M05 保留的特征。", "The matrix contains features not retained by M05."))
     values = _numeric(matrix, samples, "M05 processed")
     before = _numeric(raw, samples, "M05 raw")
     if (before < 0).any().any():
-        raise ValueError("插补前强度不得为负。")
+        raise ValueError(_t("插补前强度不得为负。", "Pre-imputation intensities cannot be negative."))
     limit = report.get("config", {}).get("detection_limit", 0)
     observed = before.notna() & before.gt(limit)
     native_detected = observed
@@ -166,7 +168,7 @@ def _prepare_mode(data: ModeInput, config: SummaryConfig) -> tuple[pd.DataFrame,
         original = _indexed(data.detection_matrix, "M05 detection").loc[matrix.index, samples]
         native_detected = original.apply(lambda col: _bools(col, "native detection").astype(bool))
     elif report.get("schema_version", 1) >= 2:
-        raise ValueError("新版 M05 需要 qc_detection_matrix.csv，以区分补峰和原始检出。")
+        raise ValueError(_t("新版 M05 需要 qc_detection_matrix.csv，以区分补峰和原始检出。", "New M05 requires qc_detection_matrix.csv to distinguish gap filling from native detection."))
     evidence = matrix.drop(columns=samples).copy()
     # 不把 annotation 中未找到的记录视为可靠鉴定；同名字段矛盾直接拒绝混用。
     if data.annotation is not None:
@@ -175,13 +177,13 @@ def _prepare_mode(data: ModeInput, config: SummaryConfig) -> tuple[pd.DataFrame,
             annotation = annotation.rename(columns={"Alignment ID": "feature_id"})
         annotation = _indexed(annotation, "MS-DIAL annotations")
         if not set(matrix.index).issubset(annotation.index):
-            raise ValueError("MS-DIAL 注释缺少 M05 特征。")
+            raise ValueError(_t("MS-DIAL 注释缺少 M05 特征。", "MS-DIAL annotations are missing M05 features."))
         annotation = annotation.loc[matrix.index]
         for col in annotation:
             if col in evidence:
                 equal = evidence[col].fillna("").astype(str).eq(annotation[col].fillna("").astype(str))
                 if not equal.all():
-                    raise ValueError(f"MS-DIAL 与 M05 注释字段不一致：{col}")
+                    raise ValueError(_t(f"MS-DIAL 与 M05 注释字段不一致：{col}", f"MS-DIAL and M05 annotation fields differ: {col}"))
             else:
                 evidence[col] = annotation[col]
     for col in metric:
@@ -204,7 +206,7 @@ def _prepare_mode(data: ModeInput, config: SummaryConfig) -> tuple[pd.DataFrame,
         rate = native_detected[selected].mean(axis=1)
         metric_name = f"detection_rate__{g}"
         if metric_name in metric and not np.allclose(rate, pd.to_numeric(metric[metric_name]), equal_nan=False):
-            raise ValueError(f"{g} 检出率与 M05 指标不一致，可能混用处理版本。")
+            raise ValueError(_t(f"{g} 检出率与 M05 指标不一致，可能混用处理版本。", f"Detection rate for {g} does not match M05 metrics; processing versions may be mixed."))
         evidence[f"pre_imputation_detection_rate__{g}"] = rate
         evidence[f"mean_log2__{g}"] = values[selected].mean(axis=1)
         evidence[f"n_nonmissing_before_imputation__{g}"] = observed[selected].sum(axis=1)
@@ -271,55 +273,55 @@ def _statistics(data: ModeInput, evidence: pd.DataFrame, config: SummaryConfig) 
     ids = set(evidence["feature_id"])
     for table, report in data.analyses:
         if report.get("success") is not True or report.get("pipeline") != "differential_analysis":
-            raise ValueError("需要成功的 M06 报告。")
+            raise ValueError(_t("需要成功的 M06 报告。", "A successful M06 report is required."))
         design = report.get("analysis_design")
         if report.get("config", {}).get("subject_column", "subject_id") != config.subject_column:
-            raise ValueError("M06 人员字段与汇总配置不同。")
+            raise ValueError(_t("M06 人员字段与汇总配置不同。", "M06 subject field differs from the summary configuration."))
         comparison = report.get("comparison", {})
         if design == "paired":
             reference, target = comparison.get("reference_group"), comparison.get("target_group")
             if reference not in config.groups or target not in config.groups or reference == target:
-                raise ValueError("配对比较组别无效。")
+                raise ValueError(_t("配对比较组别无效。", "Invalid paired comparison groups."))
             label = f"{target}_vs_{reference}"
         elif design == "repeated_measures":
             if tuple(comparison.get("groups", [])) != config.groups:
-                raise ValueError("整体检验时间点顺序与汇总配置不同。")
+                raise ValueError(_t("整体检验时间点顺序与汇总配置不同。", "Overall test timepoint order differs from the summary configuration."))
             reference, target, label = "", "", "overall"
         else:
-            raise ValueError("当前汇总只接受 paired 或 repeated_measures 纵向分析。")
+            raise ValueError(_t("当前汇总只接受 paired 或 repeated_measures 纵向分析。", "This summary only accepts paired or repeated_measures longitudinal analyses."))
         if label in seen:
-            raise ValueError(f"同模式重复的比较：{label}")
+            raise ValueError(_t(f"同模式重复的比较：{label}", f"Duplicate comparison for the same mode: {label}"))
         seen.add(label)
         provenance = report.get("input_provenance", {})
         for key in ("data_scale", "normalization", "imputation", "replicate_aggregation", "quantification_type", "area_type"):
             if key in provenance and provenance[key] != data.qc_report["processing"].get(key):
-                raise ValueError(f"M05/M06 处理配置不一致：{key}")
+                raise ValueError(_t(f"M05/M06 处理配置不一致：{key}", f"M05/M06 processing configuration differs: {key}"))
         checked = _indexed(table, f"M06 {label}")
         if set(checked.index) != ids:
-            raise ValueError("必须使用与 M05 特征集合一致的全量 differential_results.csv。")
+            raise ValueError(_t("必须使用与 M05 特征集合一致的全量 differential_results.csv。", "Use the full differential_results.csv with the same feature set as M05."))
         if report.get("summary", {}).get("input_features") != len(checked):
-            raise ValueError("M06 报告中的特征数与结果表不一致。")
+            raise ValueError(_t("M06 报告中的特征数与结果表不一致。", "Feature count in the M06 report does not match the results table."))
         if not {"p_value", "fdr_bh", "significant", "test_status"}.issubset(checked):
-            raise ValueError("M06 缺少必要统计字段。")
+            raise ValueError(_t("M06 缺少必要统计字段。", "M06 is missing required statistical fields."))
         for key in ("p_value", "fdr_bh"):
             number = pd.to_numeric(checked[key], errors="coerce")
             if (checked[key].notna() & number.isna()).any() or (number.notna() & ~number.between(0, 1)).any():
-                raise ValueError(f"无效 {key}。")
+                raise ValueError(_t(f"无效 {key}。", f"Invalid {key} values."))
             checked[key] = number
         checked["significant"] = _bools(checked["significant"], "M06 significant")
         if (checked["significant"] & checked["fdr_bh"].isna()).any():
-            raise ValueError("显著特征缺少 FDR。")
+            raise ValueError(_t("显著特征缺少 FDR。", "Significant features are missing FDR values."))
         threshold = report.get("thresholds", {}).get("fdr")
         if isinstance(threshold, bool) or not isinstance(threshold, (int, float)) or not 0 < threshold <= 1:
-            raise ValueError("M06 报告缺少有效 FDR 阈值。")
+            raise ValueError(_t("M06 报告缺少有效 FDR 阈值。", "M06 report is missing a valid FDR threshold."))
         expected_significant = checked["fdr_bh"].le(threshold) & checked["p_value"].notna()
         if design == "paired":
             cutoff = report.get("thresholds", {}).get("absolute_log2fc")
             if not isinstance(cutoff, (int, float)) or not np.isfinite(cutoff) or cutoff < 0 or "log2fc" not in checked:
-                raise ValueError("M06 配对报告缺少有效 FC 阈值或结果字段。")
+                raise ValueError(_t("M06 配对报告缺少有效 FC 阈值或结果字段。", "M06 paired report is missing a valid FC threshold or result fields."))
             expected_significant &= checked["log2fc"].abs().ge(cutoff)
         if not checked["significant"].eq(expected_significant).all():
-            raise ValueError("M06 significant 标记与报告阈值不一致。")
+            raise ValueError(_t("M06 significant 标记与报告阈值不一致。", "M06 significant flags do not match the report thresholds."))
         # 校验主要效应对应当前 M05 数值，避免同 ID 的不同运行被误接。
         matrix = _indexed(data.matrix, "M05")
         meta = data.metadata.copy()
@@ -330,10 +332,10 @@ def _statistics(data: ModeInput, evidence: pd.DataFrame, config: SummaryConfig) 
             diffs = matrix[pairs[target].tolist()].to_numpy(float) - matrix[pairs[reference].tolist()].to_numpy(float)
             expected = pd.Series(pd.DataFrame(diffs).mean(axis=1).to_numpy(), index=matrix.index)
             if "log2fc" not in checked or not np.allclose(checked["log2fc"], expected.loc[checked.index], equal_nan=True, rtol=1e-7, atol=1e-8):
-                raise ValueError("M06 log2FC 与当前 M05 配对数据不一致。")
+                raise ValueError(_t("M06 log2FC 与当前 M05 配对数据不一致。", "M06 log2FC does not match the current M05 paired data."))
             count = pd.Series(np.isfinite(diffs).sum(axis=1), index=matrix.index)
             if "n_pairs" not in checked or not np.array_equal(checked["n_pairs"], count.loc[checked.index]):
-                raise ValueError("M06 配对人数与当前 M05 不一致。")
+                raise ValueError(_t("M06 配对人数与当前 M05 不一致。", "M06 pair counts do not match the current M05."))
             raw = _indexed(data.raw_matrix, "M05 raw").loc[matrix.index]
             detection_limit = data.qc_report.get("config", {}).get("detection_limit", 0)
             raw_reference = raw[pairs[reference].tolist()].to_numpy(float)
@@ -346,12 +348,12 @@ def _statistics(data: ModeInput, evidence: pd.DataFrame, config: SummaryConfig) 
             complete_values = np.isfinite(cube).all(axis=2)
             counts = pd.Series(complete_values.sum(axis=1), index=matrix.index)
             if "n_subjects" not in checked or not np.array_equal(checked["n_subjects"], counts.loc[checked.index]):
-                raise ValueError("M06 整体检验人数与当前 M05 不一致。")
+                raise ValueError(_t("M06 整体检验人数与当前 M05 不一致。", "M06 overall test subject counts do not match the current M05."))
             for i, group in enumerate(config.groups):
                 means = pd.Series(pd.DataFrame(np.where(complete_values, cube[:, :, i], np.nan)).mean(axis=1).to_numpy(), index=matrix.index)
                 col = f"mean_log2__{group}"
                 if col not in checked or not np.allclose(checked[col], means.loc[checked.index], equal_nan=True, rtol=1e-7, atol=1e-8):
-                    raise ValueError("M06 整体检验均值与当前 M05 不一致。")
+                    raise ValueError(_t("M06 整体检验均值与当前 M05 不一致。", "M06 overall test means do not match the current M05."))
         for key in STAT_COLUMNS:
             if key not in checked:
                 checked[key] = np.nan
@@ -367,7 +369,7 @@ def _statistics(data: ModeInput, evidence: pd.DataFrame, config: SummaryConfig) 
         output["n_pairs_before_imputation"] = checked.get("n_pairs_before_imputation", np.nan)
         rows.append(output.reset_index(drop=True))
     if not rows:
-        raise ValueError("每个离子模式至少需要一个全量 M06 结果。")
+        raise ValueError(_t("每个离子模式至少需要一个全量 M06 结果。", "Each ion mode requires at least one full M06 result."))
     return pd.concat(rows, ignore_index=True)
 
 
@@ -383,21 +385,21 @@ def _apply_reviews(evidence: pd.DataFrame, reviews: pd.DataFrame | None) -> pd.D
     if reviews is None or reviews.empty:
         return result.reset_index(drop=True)
     if not set(REVIEW_COLUMNS).issubset(reviews):
-        raise ValueError("人工审核表字段不完整；请使用输出的 review_template.csv。")
+        raise ValueError(_t("人工审核表字段不完整；请使用输出的 review_template.csv。", "Manual review table fields are incomplete; use the generated review_template.csv."))
     review = reviews.copy().fillna("")
     review["feature_id"] = review["feature_id"].astype(str)
     review["feature_key"] = review["ion_mode"].astype(str) + ":" + review["feature_id"]
     if review["feature_key"].duplicated().any() or not set(review["feature_key"]).issubset(result.index):
-        raise ValueError("人工审核表含重复或不存在的特征。")
+        raise ValueError(_t("人工审核表含重复或不存在的特征。", "Manual review table contains duplicate or missing features."))
     for col in ("representative", "exclude", "standard_supported"):
         review[col] = _bools(review[col], col, allow_missing=True).fillna(False).astype(bool)
     for _, row in review.iterrows():
         if not any(str(row[k]).strip() for k in ("candidate_name", "structure_id", "group_id", "reviewer", "reviewed_at", "evidence")) and not any(row[k] for k in ("representative", "exclude", "standard_supported")):
             continue
         if any(not str(row[k]).strip() for k in ("reviewer", "reviewed_at", "evidence")):
-            raise ValueError("人工审核变更必须记录 reviewer、reviewed_at 和 evidence。")
+            raise ValueError(_t("人工审核变更必须记录 reviewer、reviewed_at 和 evidence。", "Manual review changes must record reviewer, reviewed_at, and evidence."))
         if pd.isna(pd.to_datetime(row["reviewed_at"], errors="coerce")):
-            raise ValueError("reviewed_at 不是有效日期。")
+            raise ValueError(_t("reviewed_at 不是有效日期。", "reviewed_at is not a valid date."))
         key = row["feature_key"]
         for col in ("candidate_name", "structure_id"):
             if str(row[col]).strip():
@@ -406,7 +408,7 @@ def _apply_reviews(evidence: pd.DataFrame, reviews: pd.DataFrame | None) -> pd.D
             result.at[key, "annotation_basis"] = "manual_candidate_reviewed"
         if row["standard_supported"]:
             if not result.at[key, "candidate_name"]:
-                raise ValueError("标准品支持声明必须有候选名称。")
+                raise ValueError(_t("标准品支持声明必须有候选名称。", "Reference-standard support claims require a candidate name."))
             result.at[key, "annotation_basis"] = "standard_support_reported_by_reviewer"
         if str(row["group_id"]).strip():
             result.at[key, "candidate_id"] = "reviewed:" + str(row["group_id"]).strip()
@@ -419,11 +421,11 @@ def _apply_reviews(evidence: pd.DataFrame, reviews: pd.DataFrame | None) -> pd.D
     for _, group in result.groupby("candidate_id", sort=False):
         structures = set(group["structure_id"]) - {""}
         if len(structures) > 1:
-            raise ValueError("人工合并组仍含冲突的结构标识；请先解决结构歧义。")
+            raise ValueError(_t("人工合并组仍含冲突的结构标识；请先解决结构歧义。", "Manually merged groups still contain conflicting structure identifiers; resolve structural ambiguity first."))
         if group["manual_representative"].sum() > 1:
-            raise ValueError("一个候选组只能指定一个代表特征。")
+            raise ValueError(_t("一个候选组只能指定一个代表特征。", "Each candidate group can designate only one representative feature."))
         if (group["manual_representative"] & group["excluded_by_review"]).any():
-            raise ValueError("排除特征不能指定为代表。")
+            raise ValueError(_t("排除特征不能指定为代表。", "Excluded features cannot be designated as representatives."))
     return result.reset_index(drop=True)
 
 
@@ -487,36 +489,38 @@ def run_metabolite_summary(
     config = config or SummaryConfig()
     progress = progress_callback or (lambda _: None)
     if not modes or len({m.ion_mode for m in modes}) != len(modes):
-        raise ValueError("必须提供至少一个模式，且模式不可重复。")
+        raise ValueError(_t("必须提供至少一个模式，且模式不可重复。", "Provide at least one mode, and modes cannot be duplicated."))
     evidence_parts, long_parts, stats_parts = [], [], []
     subject_sets = []
-    warnings = ["P/FDR 沿用特征层面的 M06 结果；未计算代谢物层面或跨比较联合 FDR。",
-                "插补前非缺失不等于原始峰检测成功；新版保留原生检出标记，旧版不能还原 gap filling。",
-                "丰度和倍数均为预处理后的相对信号；趋势标签为描述性均值趋势。",
-                "人工标准品支持声明按审核表记录，软件不独立核实实验凭据。"]
+    warnings = [
+        _t("P/FDR 沿用特征层面的 M06 结果；未计算代谢物层面或跨比较联合 FDR。", "P/FDR values reuse feature-level M06 results; metabolite-level or cross-comparison combined FDR was not computed."),
+        _t("插补前非缺失不等于原始峰检测成功；新版保留原生检出标记，旧版不能还原 gap filling。", "Non-missing before imputation does not equal native peak detection; new versions keep native detection flags, while legacy versions cannot recover gap filling."),
+        _t("丰度和倍数均为预处理后的相对信号；趋势标签为描述性均值趋势。", "Abundance and fold change are relative signals after preprocessing; trend labels describe mean trends."),
+        _t("人工标准品支持声明按审核表记录，软件不独立核实实验凭据。", "Manual reference-standard support claims are recorded from the review table; the software does not independently verify experimental evidence."),
+    ]
     for data in modes:
-        progress(f"{data.ion_mode}：校验输入与整理特征证据")
+        progress(_t(f"{data.ion_mode}：校验输入与整理特征证据", f"{data.ion_mode}: validating inputs and organizing feature evidence"))
         evidence, long, meta = _prepare_mode(data, config)
         subject_sets.append(set(zip(meta[config.subject_column], meta["group"])))
         stats = _statistics(data, evidence, config)
         for g1, g2 in combinations(config.groups, 2):
             if f"{g2}_vs_{g1}" not in set(stats["comparison"]):
-                warnings.append(f"{data.ion_mode} 未提供 {g2}_vs_{g1}；该阶段统计支持留空。")
+                warnings.append(_t(f"{data.ion_mode} 未提供 {g2}_vs_{g1}；该阶段统计支持留空。", f"{data.ion_mode} did not provide {g2}_vs_{g1}; statistical support for this stage is left blank."))
         if "overall" not in set(stats["comparison"]):
-            warnings.append(f"{data.ion_mode} 未提供三时间点整体检验；不声称已确认总体时间效应。")
+            warnings.append(_t(f"{data.ion_mode} 未提供三时间点整体检验；不声称已确认总体时间效应。", f"{data.ion_mode} did not provide a three-timepoint overall test; no overall time effect is claimed."))
         if "time_year" not in meta or meta["time_year"].isna().any():
-            warnings.append(f"{data.ion_mode} 实际年份未完整记录；仅按指定组别顺序描述。")
+            warnings.append(_t(f"{data.ion_mode} 实际年份未完整记录；仅按指定组别顺序描述。", f"{data.ion_mode} actual years are not fully recorded; descriptions follow the specified group order only."))
         if not evidence["qc_filter_status"].eq("enabled").all():
-            warnings.append(f"{data.ion_mode} QC 过滤未全部启用或未记录；不将其标为 QC 合格。")
+            warnings.append(_t(f"{data.ion_mode} QC 过滤未全部启用或未记录；不将其标为 QC 合格。", f"{data.ion_mode} QC filters were not fully enabled or recorded; this is not marked as QC-passed."))
         evidence_parts.append(evidence)
         long_parts.append(long)
         stats_parts.append(stats)
     if any(s != subject_sets[0] for s in subject_sets[1:]):
-        raise ValueError("POS/NEG 人员与时间点集合不同，不能作为同一纵向队列汇总。")
+        raise ValueError(_t("POS/NEG 人员与时间点集合不同，不能作为同一纵向队列汇总。", "POS/NEG subject and timepoint sets differ; they cannot be summarized as the same longitudinal cohort."))
     evidence = pd.concat(evidence_parts, ignore_index=True)
     statistics = pd.concat(stats_parts, ignore_index=True)
     long = pd.concat(long_parts, ignore_index=True)
-    progress(f"审核与代表特征选择：{len(evidence)} 个特征")
+    progress(_t(f"审核与代表特征选择：{len(evidence)} 个特征", f"Review and representative selection: {len(evidence)} features"))
     evidence = _representatives(_apply_reviews(evidence, reviews))
     significant = statistics.groupby("feature_key")["significant"].any()
     evidence["any_source_significant"] = evidence["feature_key"].map(significant).fillna(False).astype(bool)
@@ -525,7 +529,7 @@ def run_metabolite_summary(
         evidence["quantification_status"].eq("eligible_continuous") & evidence["annotation_basis"].isin(
             ["library_msms_supported", "standard_support_reported_by_reviewer"]) & ~evidence["excluded_by_review"],
         "priority_candidate", "exploratory_or_review")
-    progress("生成归组建议、变化表与人工审核清单")
+    progress(_t("生成归组建议、变化表与人工审核清单", "Generating grouping suggestions, change tables, and manual review checklist"))
     suggestions = _suggestions(evidence, config)
     mapping_columns = ["candidate_id", "candidate_name", "structure_id", "feature_key", "ion_mode", "feature_id",
                        "is_representative", "excluded_by_review", "grouping_status", "reviewer", "reviewed_at", "review_evidence"]
@@ -555,7 +559,7 @@ def run_metabolite_summary(
             reasons.append("excluded_by_reviewer")
         for reason in reasons:
             queue.append({"feature_key": row["feature_key"], "candidate_id": row["candidate_id"],
-                          "reason": reason, "detail": "保留原统计结果；需结合原始色谱、谱图及审核证据解释。"})
+                          "reason": reason, "detail": _t("保留原统计结果；需结合原始色谱、谱图及审核证据解释。", "Original statistics are retained; interpretation requires raw chromatography, spectra, and review evidence.")})
     for candidate, comparison in sorted(conflict_keys):
         queue.append({"feature_key": "", "candidate_id": candidate, "reason": "member_direction_conflict",
                       "detail": comparison})

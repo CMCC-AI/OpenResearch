@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
+import { zhMessages } from "./paraglideMock.mjs";
 
 const require = createRequire(import.meta.url);
 const file = ts.createSourceFile("ResearchPauseControl.tsx", readFileSync(new URL("../src/components/ResearchPauseControl.tsx", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -15,7 +16,7 @@ function load({ status = "active", readOnly = false, failure = null } = {}) {
   const buttons = [], calls = [], errors = [], invalidations = [];
   const study = { id: "study", sessionId: "lead", mode: "team", status, plans: [{ version: 7, tasks: [] }], decisions: [], claims: [] };
   const bindings = {
-    require,
+    require, m: zhMessages,
     useState: initial => {
       const slot = { value: initial };
       const set = value => { slot.value = typeof value === "function" ? value(slot.value) : value; if (typeof value === "string") errors.push(value); };

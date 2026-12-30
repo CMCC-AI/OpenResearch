@@ -701,7 +701,7 @@ export function ArtifactsTab({
         />
         <div className="ftree-scroll flex-1 min-h-0 overflow-y-auto file-tree py-1.5 px-0 text-sm">
           {filteredArtifacts && filteredArtifacts.entries.length === 0 && filterQuery.trim() ? (
-            <p className="files-truncated m-0 py-2 px-3.5 text-sm text-muted">没有匹配的产物</p>
+            <p className="files-truncated m-0 py-2 px-3.5 text-sm text-muted">{m.artifacts_no_match()}</p>
           ) : (
             tree(filteredArtifacts ? filteredArtifacts.entries : artifacts.entries)
           )}

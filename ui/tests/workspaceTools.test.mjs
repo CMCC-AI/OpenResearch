@@ -25,7 +25,7 @@ new Function("require", "exports", code)((name) => {
   if (name === "../queries/client") return { workspaceKey: (...parts) => parts.join(":") };
   if (name === "../queries/files") return { getSessionWorktreeQuery: () => ({ queryKey: [], queryFn: () => null }) };
   if (name === "./GitDiff") return { countChanges: () => ({ additions: 0, deletions: 0 }), parseDiffFiles: () => ({ failed: true, files: [] }) };
-  if (name === "../paraglide/messages.js") return { m: new Proxy({}, { get: () => () => "msg" }) };
+  if (name === "../paraglide/messages.js") return { m: new Proxy({}, { get: (_t, key) => () => key === "app_tab_workflow" ? "工作流" : String(key) }) };
   if (name === "./ui") return { IconButton: "IconButton", MenuItem: "MenuItem", StatusIndicator: "StatusIndicator" };
   if (name === "./ResearchPanel") return { ResearchPanel: "ResearchPanel" };
   if (name === "./EndResearchControl") return { EndResearchControl: "EndResearchControl" };

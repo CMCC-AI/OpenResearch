@@ -50,9 +50,9 @@ export function WorkspaceTools({ placement = "floating", expanded, experiments, 
   // 状态由研究面板那一行承担（见 ResearchPanel），普通/专家团对话不再出现，保持模式解耦。
   const items = [
     ...(readOnly || sessionId ? [] : [
-      { id: "workflow", label: "工作流", Icon: WorkflowIcon, onClick: onWorkflow },
+      { id: "workflow", label: m.app_tab_workflow(), Icon: WorkflowIcon, onClick: onWorkflow },
     ]),
-    { id: "materials", label: "研究材料", Icon: FolderOpen, onClick: onMaterials },
+    { id: "materials", label: m.app_tab_materials(), Icon: FolderOpen, onClick: onMaterials },
     { id: "files", label: m.app_files(), Icon: FolderOpen, onClick: onFiles },
     { id: "artifacts", label: m.app_artifacts(), Icon: Package, onClick: onArtifacts },
     { id: "experiments", label: m.app_experiments(), Icon: FlaskConical, onClick: onExperiments },

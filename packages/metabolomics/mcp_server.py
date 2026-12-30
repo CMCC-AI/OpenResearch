@@ -11,6 +11,7 @@ PACKAGE_ROOT = Path(__file__).resolve().parent
 if str(PACKAGE_ROOT) not in sys.path:
     sys.path.insert(0, str(PACKAGE_ROOT))
 
+from i18n import t as _t
 from orx_metabolomics import check_environment, scan_inputs, workspace_status
 from tool_catalog import TOOL_REGISTRY, TOOL_SPECS, run_tool
 
@@ -23,22 +24,31 @@ def _tool_definitions() -> list[dict[str, Any]]:
     defs = [
         {
             "name": "check_metabolomics_environment",
-            "description": "检测当前算力节点架构、格式转码器（ThermoRawFileParser / Wine ProteoWizard）、MS-DIAL、MetaboAnalystR 与本地谱库就绪状态。",
+            "description": _t(
+                "检测当前算力节点架构、格式转码器（ThermoRawFileParser / Wine ProteoWizard）、MS-DIAL、MetaboAnalystR 与本地谱库就绪状态。",
+                "Inspect host architecture, raw-format converters (ThermoRawFileParser / Wine ProteoWizard), MS-DIAL, MetaboAnalystR, and local spectral library readiness.",
+            ),
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
         },
         {
             "name": "scan_metabolomics_inputs",
-            "description": "扫描指定质谱数据目录（不读大文件正文），识别 .raw/.d/.wiff/.wiff2/.lcd、.mzML 或已有 MS-DIAL 导出表并推荐管线起点。",
+            "description": _t(
+                "扫描指定质谱数据目录（不读大文件正文），识别 .raw/.d/.wiff/.wiff2/.lcd、.mzML 或已有 MS-DIAL 导出表并推荐管线起点。",
+                "Scan an MS data directory (without reading large file bodies) to detect .raw/.d/.wiff/.wiff2/.lcd, .mzML, or existing MS-DIAL exports and recommend the pipeline entry stage.",
+            ),
             "inputSchema": {
                 "type": "object",
-                "properties": {"path": {"type": "string", "description": "待扫描的本地或挂载数据目录路径"}},
+                "properties": {"path": {"type": "string", "description": _t("待扫描的本地或挂载数据目录路径", "Local or mounted data directory path to scan")}},
                 "required": ["path"],
                 "additionalProperties": False,
             },
         },
         {
             "name": "get_metabolomics_workspace_status",
-            "description": "读取当前项目 outputs/ 下的 8 阶段状态、待科研审核表格列表和最近产物。",
+            "description": _t(
+                "读取当前项目 outputs/ 下的 8 阶段状态、待科研审核表格列表和最近产物。",
+                "Read the 8-stage pipeline status, pending scientific review tables, and recent artifacts under outputs/ for this project.",
+            ),
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
         },
     ]

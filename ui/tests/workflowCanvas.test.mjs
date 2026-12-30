@@ -4,6 +4,9 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import React from "react";
 import ts from "typescript";
+import { zhMessages } from "./paraglideMock.mjs";
+import { overwriteGetLocale } from "../src/paraglide/runtime.js";
+overwriteGetLocale(() => "zh-CN");
 import * as model from "../src/workflow/model.ts";
 import * as graph from "../src/workflow/graph.ts";
 import * as research from "../src/research.ts";
@@ -42,6 +45,7 @@ function harness(startDraft = model.createLiteratureDraft(), agents = [], extras
     "../components/ui": { Button: "Button", Spinner: "Spinner", Tooltip: "Tooltip" }, "../components/ui/Switch": { Switch: "Switch" },
     "./canvasText": canvasText, "./tidy": tidy, "./canvasNodeTypes": { workflowNodeTypes: {} }, "./formParts": formParts, "./WorkflowEdge": { WorkflowEdge: "WorkflowEdge" }, "./agentAvatar": agentAvatar, "./agentDisplay": agentDisplay,
     "../locale": { useLocale: () => "zh-CN" },
+    "../paraglide/messages.js": { m: zhMessages },
     "../api": { polishRouteCriteria: (body, signal) => { polish.calls.push(body); return polish.handler(body, signal); } },
   };
   new Function("require", "exports", code)(id => id in mocks ? mocks[id] : require(id), exported);

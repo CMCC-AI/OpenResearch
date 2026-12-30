@@ -347,7 +347,7 @@ export function useChatSessionOps({
       if (updated) await reseedSession(sid);
       return updated;
     } catch {
-      setSettingsError("更新排队消息失败");
+      setSettingsError(m.queue_update_failed());
       return false;
     }
   }
@@ -404,7 +404,7 @@ export function useChatSessionOps({
       await deleteChatSessionMutation.mutateAsync(session.id);
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
-      const alertId = showAlert(failed(reason), "error", researchBlocksSessionDelete(reason) ? {
+      const alertId = showAlert(failed(reason), "error", researchBlocksSessionDelete(err) ? {
         action: {
           label: m.chat_end_research_then_delete(),
           onClick: () => {

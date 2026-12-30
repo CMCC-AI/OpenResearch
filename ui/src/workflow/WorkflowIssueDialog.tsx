@@ -1,12 +1,13 @@
 import { useId, useRef } from "react";
 import { CircleAlert, Crosshair } from "lucide-react";
+import { m } from "../paraglide/messages.js";
 import { Button } from "../components/ui";
 import { useDialogFocus } from "../components/useDialogFocus";
 import type { WorkflowDraftIssue } from "./model";
 
 /** 工作流设计失败的统一弹窗：AI 排流程失败 / 校验不过 / 保存失败共用。
  *  校验不过按设计稿呈现：浅红编号问题卡 + 右侧「去定位」，底部「取消 + 去修改」。 */
-export function WorkflowIssueDialog({ title, message, issues, closeLabel = "关闭", cancelLabel, retryLabel, onRetry, onLocate, onClose }: {
+export function WorkflowIssueDialog({ title, message, issues, closeLabel = m.wf_ab_close(), cancelLabel, retryLabel, onRetry, onLocate, onClose }: {
   title: string;
   /** 一句话原因（生成、保存失败用）。 */
   message?: string;
@@ -49,7 +50,7 @@ export function WorkflowIssueDialog({ title, message, issues, closeLabel = "关�
         {!!issues?.length && <ul className="m-0 mt-4 flex max-h-72 list-none flex-col gap-2 overflow-y-auto px-6 py-0">
           {issues.map((issue, index) => <li key={`${index}-${issue.message}`} className="flex items-start justify-between gap-3 rounded-xl bg-accent-red-subtle px-4 py-4">
             <span className="min-w-0 break-words"><span aria-hidden="true">{index + 1} </span>{issue.message}</span>
-            {issue.taskIds?.length && onLocate && <Button size="small" variant="ghost" className="h-6 rounded-md px-1 font-normal text-accent-red [&:hover:not(:disabled)]:bg-transparent [&:hover:not(:disabled)]:text-accent-red" aria-label={`定位：${issue.message}`} onClick={() => locate(issue)}><Crosshair size={16} aria-hidden="true" />去定位</Button>}
+            {issue.taskIds?.length && onLocate && <Button size="small" variant="ghost" className="h-6 rounded-md px-1 font-normal text-accent-red [&:hover:not(:disabled)]:bg-transparent [&:hover:not(:disabled)]:text-accent-red" aria-label={m.wf_iss_locate_aria({ msg: issue.message })} onClick={() => locate(issue)}><Crosshair size={16} aria-hidden="true" />{m.wf_iss_go_locate()}</Button>}
           </li>)}
         </ul>}
       </div>

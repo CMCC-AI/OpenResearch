@@ -1,4 +1,5 @@
 import { check, id } from "./security.mjs";
+import { t } from "./i18n.mjs";
 
 const MAX_SUMMARY_BYTES = 64 * 1024;
 const MAX_REPORT_CHARS = 512 * 1024;
@@ -59,11 +60,22 @@ export async function upsertHistoryIndex(pool, userId, payload, options = {}) {
   const sourceKind =
     options.forceSourceKind ||
     (payload?.sourceKind === "local" ? "local" : "cloud");
-  check(["cloud", "local"].includes(sourceKind), 400, "历史来源类型无效");
+  check(
+    ["cloud", "local"].includes(sourceKind),
+    400,
+    t("Invalid history source kind.", "历史来源类型无效"),
+  );
   const externalRef = cleanText(payload?.externalRef, 128);
   const title = cleanText(payload?.title, 160);
-  check(externalRef, 400, "缺少外部关联标识 externalRef");
-  check(title, 400, "缺少历史记录标题");
+  check(
+    externalRef,
+    400,
+    t(
+      "Missing external reference externalRef.",
+      "缺少外部关联标识 externalRef",
+    ),
+  );
+  check(title, 400, t("Missing history record title.", "缺少历史记录标题"));
   const domain = cleanText(payload?.domain, 40, "general") || "general";
   const status = cleanText(payload?.status, 32, "completed") || "completed";
   const nodeId =
@@ -143,11 +155,19 @@ export async function upsertHistoryIndex(pool, userId, payload, options = {}) {
 }
 
 export async function deleteHistoryIndex(pool, userId, entryId) {
-  check(UUID_RE.test(entryId || ""), 400, "历史记录 ID 无效");
+  check(
+    UUID_RE.test(entryId || ""),
+    400,
+    t("Invalid history record ID.", "历史记录 ID 无效"),
+  );
   const res = await pool.query(
     "DELETE FROM user_history_index WHERE id=$1 AND user_id=$2",
     [entryId, userId],
   );
-  check(res.rowCount > 0, 404, "未找到对应的历史记录");
+  check(
+    res.rowCount > 0,
+    404,
+    t("History record not found.", "未找到对应的历史记录"),
+  );
   return { ok: true };
 }

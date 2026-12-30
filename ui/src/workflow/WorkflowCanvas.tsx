@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Background, Controls, ReactFlow, type Connection, type Edge, type EdgeChange, type NodeChange, type ReactFlowInstance } from "@xyflow/react";
 import { Bot, Check, FileText, FlaskConical, Frame, GitBranch, Info, LayoutGrid, Plus, ShieldCheck, Sparkles, Split, Trash2, UserRound, Users } from "lucide-react";
+import { m } from "../paraglide/messages.js";
 import { Button, Spinner, Tooltip } from "../components/ui";
 import { SwitchIndicator } from "../components/ui/Switch";
 import { polishRouteCriteria } from "../api";
@@ -205,8 +206,8 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, issue
       setTidyOffer((count) => count + 1);
       setFitToken((token) => token + 1);
     } catch (cause) {
-      console.error("整理工作流布局失败", cause);
-      setError("整理布局失败，请稍后再试");
+      console.error("Failed to tidy workflow layout", cause);
+      setError(m.wf_cv_tidy_err());
     } finally {
       setTidying(false);
     }
@@ -233,7 +234,7 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, issue
       width: frame.width,
       height: frame.height,
       zIndex: 0,
-      ariaLabel: `阶段分组 ${frame.title}`,
+      ariaLabel: m.wf_cv_aria_frame({ title: frame.title }),
       deletable: true,
       data: {
         frameId: frame.id,
@@ -251,7 +252,7 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, issue
           id: task.id,
           type: "route",
           position: graph.taskPositions[draft.tasks.indexOf(task)],
-          ariaLabel: `条件分流 ${task.id}`,
+          ariaLabel: m.wf_cv_aria_route({ id: task.id }),
           data: {
             taskId: task.id,
             brief: task.brief,
@@ -270,7 +271,7 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, issue
           id: task.id,
           type: "experiment",
           position: graph.taskPositions[draft.tasks.indexOf(task)],
-          ariaLabel: `实验节点 ${task.id}`,
+          ariaLabel: m.wf_cv_aria_exp({ id: task.id }),
           data: {
             taskId: task.id,
             brief: task.brief,
@@ -289,11 +290,11 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, issue
           id: task.id,
           type: "human",
           position: graph.taskPositions[draft.tasks.indexOf(task)],
-          ariaLabel: `人工任务 ${task.id}`,
+          ariaLabel: m.wf_cv_aria_human({ id: task.id }),
           data: {
             taskId: task.id,
             brief: task.brief,
-            output: task.outputs[0] ?? "产物",
+            output: task.outputs[0] ?? m.wf_cv_output_fallback(),
             dependencyCount: task.dependsOn.length,
             errors: issuesByTask.get(task.id),
             onDelete: () => {
@@ -307,7 +308,7 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, issue
         id: task.id,
         type: "agent",
         position: graph.taskPositions[draft.tasks.indexOf(task)],
-        ariaLabel: `专家任务 ${task.id}`,
+        ariaLabel: m.wf_cv_aria_agent({ id: task.id }),
         data: {
           taskId: task.id,
           // 旧草稿里残留的已下线节点没有专家：标题退回节点名，方便认出来删掉。
@@ -653,7 +654,7 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, issue
     const index = (draft.frames?.length ?? 0) + 1;
     const frame: WorkflowFrame = {
       id: `stage-${index}`,
-      title: `阶段 ${index}`,
+      title: m.wf_cv_stage_default({ index }),
       x: (center?.x ?? 0) - 240,
       y: (center?.y ?? 0) - 180,
       width: 480,
@@ -674,44 +675,44 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, issue
     {/* 顶部留白交给表头自己的 padding：表头要钉在卡片顶上，滑块全程在分隔线下方。 */}
     <aside className="wf-palette m-2 max-h-80 min-w-0 overflow-y-auto rounded-xl border border-border-variant px-3 pb-3 shadow-elevated xl:max-h-none xl:min-h-0">
       <div className="wf-palette-head">
-        <h2 className="m-0 text-base font-normal">节点库</h2>
+        <h2 className="m-0 text-base font-normal">{m.wf_cv_palette_title()}</h2>
       </div>
-      <section aria-label="阶段分组" className="wf-palette-group">
-        <h3 className="wf-palette-label"><Frame size={13} aria-hidden="true" />阶段分组</h3>
-        <button type="button" draggable title="拖到画布想圈的位置放置分组框；点击则加在当前视图中央。分组框只作展示，不影响执行" onDragStart={(event) => { event.dataTransfer.setData(FRAME_MIME, "frame"); event.dataTransfer.effectAllowed = "copy"; }} className="wf-palette-item" onClick={() => addFrame()}><span className="wf-palette-item-icon"><Frame size={15} /></span>添加阶段分组<Plus size={14} className="ms-auto shrink-0 text-subtext" /></button>
+      <section aria-label={m.wf_cv_sec_frame()} className="wf-palette-group">
+        <h3 className="wf-palette-label"><Frame size={13} aria-hidden="true" />{m.wf_cv_sec_frame()}</h3>
+        <button type="button" draggable title={m.wf_cv_add_frame_tip()} onDragStart={(event) => { event.dataTransfer.setData(FRAME_MIME, "frame"); event.dataTransfer.effectAllowed = "copy"; }} className="wf-palette-item" onClick={() => addFrame()}><span className="wf-palette-item-icon"><Frame size={15} /></span>{m.wf_cv_add_frame()}<Plus size={14} className="ms-auto shrink-0 text-subtext" /></button>
       </section>
-      <section aria-label="流程控制" className="wf-palette-group">
-        <h3 className="wf-palette-label"><GitBranch size={13} aria-hidden="true" />流程控制</h3>
-        <button type="button" disabled={!selectedTask || !!selectedTask.requiresApproval} title="先选择专家任务，再为它设置人工确认" className="wf-palette-item" onClick={addApproval}><span className="wf-palette-item-icon"><ShieldCheck size={15} /></span>任务后人工确认<Plus size={14} className="ms-auto shrink-0 text-subtext" /></button>
-        <Tooltip content="到这一步判断走哪边：由流程管控智能体按你写的标准选一条分支；向下连出的每条线是一条分支，可以起名" interactive className="w-full">
+      <section aria-label={m.wf_cv_sec_ctrl()} className="wf-palette-group">
+        <h3 className="wf-palette-label"><GitBranch size={13} aria-hidden="true" />{m.wf_cv_sec_ctrl()}</h3>
+        <button type="button" disabled={!selectedTask || !!selectedTask.requiresApproval} title={m.wf_cv_add_approval_tip()} className="wf-palette-item" onClick={addApproval}><span className="wf-palette-item-icon"><ShieldCheck size={15} /></span>{m.wf_cv_add_approval()}<Plus size={14} className="ms-auto shrink-0 text-subtext" /></button>
+        <Tooltip content={m.wf_cv_route_tip()} interactive className="w-full">
           <div draggable onDragStart={(event) => { event.dataTransfer.setData(ROUTE_MIME, "route"); event.dataTransfer.effectAllowed = "copy"; }} className="wf-palette-item w-full cursor-grab active:cursor-grabbing">
             <span className="wf-palette-item-icon"><Split size={15} /></span>
-            <strong className="min-w-0 flex-1 truncate text-sm font-normal text-text">条件分流</strong>
+            <strong className="min-w-0 flex-1 truncate text-sm font-normal text-text">{m.wf_label_route_fallback()}</strong>
           </div>
         </Tooltip>
       </section>
-      <section aria-label="实验" className="wf-palette-group">
-        <h3 className="wf-palette-label"><FlaskConical size={13} aria-hidden="true" />实验</h3>
-        <Tooltip content="系统直接跑实验，不用专家；开跑前先请你在聊天里确认，同意后自动运行，跑完检查产物文件是否齐全" interactive className="w-full">
+      <section aria-label={m.wf_cn_type_exp()} className="wf-palette-group">
+        <h3 className="wf-palette-label"><FlaskConical size={13} aria-hidden="true" />{m.wf_cn_type_exp()}</h3>
+        <Tooltip content={m.wf_cv_exp_tip()} interactive className="w-full">
           <div draggable onDragStart={(event) => { event.dataTransfer.setData(EXPERIMENT_MIME, "experiment"); event.dataTransfer.effectAllowed = "copy"; }} className="wf-palette-item w-full cursor-grab active:cursor-grabbing">
             <span className="wf-palette-item-icon"><FlaskConical size={15} /></span>
-            <strong className="min-w-0 flex-1 truncate text-sm font-normal text-text">实验节点</strong>
+            <strong className="min-w-0 flex-1 truncate text-sm font-normal text-text">{m.wf_label_exp_fallback()}</strong>
           </div>
         </Tooltip>
       </section>
-      <section aria-label="人工任务" className="wf-palette-group">
-        <h3 className="wf-palette-label"><UserRound size={13} aria-hidden="true" />人工任务</h3>
-        <Tooltip content="运行到这一步会停下来等你；在研究面板亲自提交文字产出后，流程继续" interactive className="w-full">
+      <section aria-label={m.wf_label_human_fallback()} className="wf-palette-group">
+        <h3 className="wf-palette-label"><UserRound size={13} aria-hidden="true" />{m.wf_label_human_fallback()}</h3>
+        <Tooltip content={m.wf_cv_human_tip()} interactive className="w-full">
           <div draggable onDragStart={(event) => { event.dataTransfer.setData(HUMAN_MIME, "human"); event.dataTransfer.effectAllowed = "copy"; }} className="wf-palette-item w-full cursor-grab active:cursor-grabbing">
             <span className="wf-palette-item-icon"><UserRound size={15} /></span>
-            <strong className="min-w-0 flex-1 truncate text-sm font-normal text-text">等你完成的一项</strong>
+            <strong className="min-w-0 flex-1 truncate text-sm font-normal text-text">{m.wf_new_human_brief()}</strong>
           </div>
         </Tooltip>
       </section>
-      <section aria-label="专家" className="wf-palette-group">
+      <section aria-label={m.wf_cv_sec_experts()} className="wf-palette-group">
         <div className="mb-1.5 flex items-center justify-between gap-2">
-          <h3 className="wf-palette-label !mb-0"><Users size={13} aria-hidden="true" />专家 <span className="text-xs">（{panelAgents.length}）</span></h3>
-          {onAddAgents && <Button size="small" variant="ghost" disabled={preview} onClick={onAddAgents}><Plus size={14} />添加</Button>}
+          <h3 className="wf-palette-label !mb-0"><Users size={13} aria-hidden="true" />{m.wf_cv_sec_experts()} <span className="text-xs">{m.wf_cv_count_paren({ count: panelAgents.length })}</span></h3>
+          {onAddAgents && <Button size="small" variant="ghost" disabled={preview} onClick={onAddAgents}><Plus size={14} />{m.wf_cv_add_btn()}</Button>}
         </div>
         <div role="list" className="flex flex-col gap-1">
           {panelAgents.map((agent) => {
@@ -720,13 +721,13 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, issue
             return <div key={agent.id} role="listitem" draggable={!preview} title={`${agent.name}\n${info.summary || info.brief}`} onDragStart={(event) => { event.dataTransfer.setData(AGENT_MIME, agent.id); event.dataTransfer.effectAllowed = "copy"; }} className={`wf-palette-item !min-h-10 ${preview ? "" : "cursor-grab active:cursor-grabbing"}`}>
               {avatar ? <img src={avatar} alt="" className="size-6 shrink-0 rounded-full object-cover" /> : <span className="wf-palette-item-icon"><Bot size={15} /></span>}
               <strong className="min-w-0 flex-1 truncate text-sm font-normal text-text" title={agent.name}>{info.title}</strong>
-              {onRemoveAgent && <Button size="small" variant="ghost" className="size-7 shrink-0 px-0 text-subtext hover:text-accent-red" disabled={preview} aria-label={`移除专家 ${agent.name}`} title="从当前工作流移除" onClick={() => onRemoveAgent(agent)}><Trash2 size={13} /></Button>}
+              {onRemoveAgent && <Button size="small" variant="ghost" className="size-7 shrink-0 px-0 text-subtext hover:text-accent-red" disabled={preview} aria-label={m.wf_cv_rm_expert_aria({ name: agent.name })} title={m.wf_cv_rm_expert_title()} onClick={() => onRemoveAgent(agent)}><Trash2 size={13} /></Button>}
             </div>;
           })}
         </div>
       </section>
     </aside>
-    <div ref={canvasRef} className="workflow-canvas relative min-h-120 min-w-0 border-b border-border xl:min-h-0 xl:border-b-0" aria-label="W1 工作流编辑画布" onDragOver={onDragOverCanvas} onDragLeave={onDragLeaveCanvas} onDrop={onDropCanvas}>
+    <div ref={canvasRef} className="workflow-canvas relative min-h-120 min-w-0 border-b border-border xl:min-h-0 xl:border-b-0" aria-label={m.wf_cv_canvas_aria()} onDragOver={onDragOverCanvas} onDragLeave={onDragLeaveCanvas} onDrop={onDropCanvas}>
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -778,150 +779,149 @@ export function WorkflowCanvas({ draft, agents, onChange, preview = false, issue
         <Controls showInteractive={false} position="bottom-right" />
       </ReactFlow>
       {!preview && <div className="absolute end-3 top-3 z-10">
-        <Tooltip content="按依赖把节点重新分层：G1 在前、G4 在后，同层并排，连线交叉尽量少。整理会挪动所有节点，可以撤销。">
-          <Button size="small" className="shadow-control-subtle" disabled={tidying || !draft.tasks.length} aria-label="整理布局" onClick={() => void tidyLayout()}>
-            {tidying ? <Spinner /> : <LayoutGrid size={14} aria-hidden="true" />}整理布局
+        <Tooltip content={m.wf_cv_tidy_tip()}>
+          <Button size="small" className="shadow-control-subtle" disabled={tidying || !draft.tasks.length} aria-label={m.wf_cv_tidy_btn()} onClick={() => void tidyLayout()}>
+            {tidying ? <Spinner /> : <LayoutGrid size={14} aria-hidden="true" />}{m.wf_cv_tidy_btn()}
           </Button>
         </Tooltip>
       </div>}
       {tidyOffer > 0 && <div role="status" className="absolute start-3 top-3 z-20 flex items-center gap-2 rounded-md border border-border bg-background px-2.5 py-1.5 text-sm shadow-control-subtle">
-        <Check size={14} className="text-accent-green" aria-hidden="true" />布局已整理
-        <button type="button" className="text-primary underline-offset-2 hover:underline" onClick={undoTidy}>撤销</button>
+        <Check size={14} className="text-accent-green" aria-hidden="true" />{m.wf_cv_tidied()}
+        <button type="button" className="text-primary underline-offset-2 hover:underline" onClick={undoTidy}>{m.wf_cv_undo()}</button>
       </div>}
       {dropActive && <div aria-hidden="true" className="pointer-events-none absolute inset-2 z-20 rounded-lg border-2 border-dashed border-primary/60 bg-primary/5" />}
       {edgeMenu && (() => {
         const edge = graph.edges.find((edge) => edge.id === edgeMenu.id);
-        // 任务依赖线和系统环节的手动连线可以删；系统维护的约束线只解释不可删。
         const editable = edge?.dependency || edge?.systemLink;
-        return <div data-edge-menu role="menu" aria-label="连线操作" className="absolute z-30 min-w-40 rounded-md border border-border bg-background p-1 text-sm shadow-control-subtle" style={{ left: edgeMenu.x, top: edgeMenu.y }}>
+        return <div data-edge-menu role="menu" aria-label={m.wf_cv_edge_menu_aria()} className="absolute z-30 min-w-40 rounded-md border border-border bg-background p-1 text-sm shadow-control-subtle" style={{ left: edgeMenu.x, top: edgeMenu.y }}>
           {editable
-            ? <button type="button" role="menuitem" className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-start text-accent-red hover:bg-surface" onClick={() => { onEdgesChange([{ id: edgeMenu.id, type: "remove" }]); setEdgeMenu(null); }}><Trash2 size={14} />删除连线</button>
-            : <p className="m-0 px-2 py-1.5 text-subtext">系统约束线，不可删除</p>}
+            ? <button type="button" role="menuitem" className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-start text-accent-red hover:bg-surface" onClick={() => { onEdgesChange([{ id: edgeMenu.id, type: "remove" }]); setEdgeMenu(null); }}><Trash2 size={14} />{m.wf_cv_del_edge()}</button>
+            : <p className="m-0 px-2 py-1.5 text-subtext">{m.wf_cv_sys_edge_locked()}</p>}
         </div>;
       })()}
       {error && <div role="alert" className="absolute inset-x-3 bottom-3 rounded-md border border-accent-red bg-background px-3 py-2 text-sm text-accent-red">{error}</div>}
     </div>
     {hasInspector && <aside className="m-2 min-w-0 overflow-y-auto rounded-xl border border-border-variant bg-background p-4 shadow-elevated xl:min-h-0">
       {selectedFrame ? <div className="flex flex-col gap-5 text-sm">
-        <InspectorHeader icon={<Frame size={15} />} hue="var(--subtext)" deleteLabel="删除阶段分组" onDelete={() => { onChange(removeWorkflowFrame(draft, selectedFrame.id)); setSelected(null); }}>
-          <span className="wf-node-type block leading-4">阶段分组</span>
-          <h2 className="m-0 truncate text-base font-medium text-text" title={selectedFrame.title || "阶段分组"}>{selectedFrame.title || "阶段分组"}</h2>
+        <InspectorHeader icon={<Frame size={15} />} hue="var(--subtext)" deleteLabel={m.wf_cn_del_frame()} onDelete={() => { onChange(removeWorkflowFrame(draft, selectedFrame.id)); setSelected(null); }}>
+          <span className="wf-node-type block leading-4">{m.wf_cv_sec_frame()}</span>
+          <h2 className="m-0 truncate text-base font-medium text-text" title={selectedFrame.title || m.wf_cv_sec_frame()}>{selectedFrame.title || m.wf_cv_sec_frame()}</h2>
         </InspectorHeader>
-        <label className="flex flex-col gap-1.5 text-sm">名称<input className="h-8 rounded-md border border-border bg-background px-2 text-sm text-text" value={selectedFrame.title} maxLength={60} onChange={(event) => onChange(updateWorkflowFrame(draft, selectedFrame.id, { title: event.target.value }))} /></label>
-        <p className="m-0 text-xs leading-5 text-subtext">分组框只是画布上的展示辅助，把节点圈成阶段；不进入执行计划，也不影响任何确认。</p>
+        <label className="flex flex-col gap-1.5 text-sm">{m.wf_cv_frame_title_label()}<input className="h-8 rounded-md border border-border bg-background px-2 text-sm text-text" value={selectedFrame.title} maxLength={60} onChange={(event) => onChange(updateWorkflowFrame(draft, selectedFrame.id, { title: event.target.value }))} /></label>
+        <p className="m-0 text-xs leading-5 text-subtext">{m.wf_cv_frame_desc()}</p>
       </div> : selectedSystem ? <div className="flex flex-col gap-3 text-sm">
         <h2 className="m-0 text-base font-normal">{selectedSystem.data.title}</h2>
-        <span className="text-xs text-subtext">{selectedSystem.data.taskId ? "任务检查点 · 随任务配置生成" : "逻辑节点 · 仅作展示"}</span>
+        <span className="text-xs text-subtext">{selectedSystem.data.taskId ? m.wf_cv_sys_cp_sub() : m.wf_cv_sys_logic_sub()}</span>
         <p className="m-0 leading-5 text-subtext">{selectedSystem.data.description}</p>
-        {selectedSystem.data.gate && <p className="m-0 leading-5 text-subtext">在聊天里的确认卡片上批准或拒绝，可以写原因；批准只对当前这版计划或产物有效。</p>}
-        {approvalTask && <><Button onClick={() => setSelected(approvalTask.id)}>查看任务 {approvalTask.id}</Button><Button onClick={() => { updateTask(approvalTask.id, { requiresApproval: false }); setSelected(approvalTask.id); }}>取消该任务的人工确认</Button></>}
-        {!selectedSystem.data.taskId && <p className="m-0 text-xs leading-4 text-subtext">固定在画布{selectedSystem.id === systemNodeIds.scope ? "最前面，默认不带连线，需要就手动拖：从它下方的圆点连到任务" : "最后面，默认不带连线，需要就手动拖：从任务下方的圆点连到它"}。连线只表示画布上的先后，不影响执行。</p>}
-        {selectedSystem.data.taskId && <p className="m-0 text-xs leading-4 text-subtext">默认不带连线，需要就手动拖：从所属任务下方的圆点连到它，再从它下方的圆点连向直接下游任务。连线只表示画布上的先后，运行时放行规则不受影响。</p>}
-        <p className="m-0 text-xs leading-5 text-subtext">{selectedSystem.data.taskId ? `${selectedSystem.data.label}。此处是草稿设计，不表示已批准。` : "逻辑节点帮助理解流程走向，不参与执行，也没有确认环节。"}</p>
+        {selectedSystem.data.gate && <p className="m-0 leading-5 text-subtext">{m.wf_cv_sys_gate_desc()}</p>}
+        {approvalTask && <><Button onClick={() => setSelected(approvalTask.id)}>{m.wf_cv_view_task({ id: approvalTask.id })}</Button><Button onClick={() => { updateTask(approvalTask.id, { requiresApproval: false }); setSelected(approvalTask.id); }}>{m.wf_cv_rm_approval()}</Button></>}
+        {!selectedSystem.data.taskId && <p className="m-0 text-xs leading-4 text-subtext">{selectedSystem.id === systemNodeIds.scope ? m.wf_cv_sys_start_hint() : m.wf_cv_sys_end_hint()}</p>}
+        {selectedSystem.data.taskId && <p className="m-0 text-xs leading-4 text-subtext">{m.wf_cv_sys_cp_hint()}</p>}
+        <p className="m-0 text-xs leading-5 text-subtext">{selectedSystem.data.taskId ? m.wf_cv_sys_cp_draft({ label: selectedSystem.data.label }) : m.wf_cv_sys_logic_note()}</p>
       </div> : selectedTask?.kind === "route" ? <div className="flex flex-col gap-5">
-        <InspectorHeader icon={<Split size={15} />} hue="var(--wf-node-route)" deleteLabel="删除分流节点" onDelete={() => deleteTask(selectedTask.id)}>
-          <span className="wf-node-type block leading-4">分流 · {selectedTask.id}</span>
-          <h2 className="m-0 truncate text-base font-medium text-text" title={selectedTask.brief || "条件分流"}>{selectedTask.brief || "条件分流"}</h2>
-          <p className="mb-0 mt-1 text-xs leading-relaxed text-subtext">运行到此处时由流程管控智能体按判断标准，在下游任务里选一个继续</p>
+        <InspectorHeader icon={<Split size={15} />} hue="var(--wf-node-route)" deleteLabel={m.wf_cv_del_route()} onDelete={() => deleteTask(selectedTask.id)}>
+          <span className="wf-node-type block leading-4">{m.wf_cn_type_route()} · {selectedTask.id}</span>
+          <h2 className="m-0 truncate text-base font-medium text-text" title={selectedTask.brief || m.wf_label_route_fallback()}>{selectedTask.brief || m.wf_label_route_fallback()}</h2>
+          <p className="mb-0 mt-1 text-xs leading-relaxed text-subtext">{m.wf_cv_route_desc()}</p>
         </InspectorHeader>
-        <label className="flex flex-col gap-1.5 text-sm">名称<input className="h-8 rounded-md border border-border bg-background px-2 text-sm text-text" value={selectedTask.brief} maxLength={120} onChange={(event) => updateTask(selectedTask.id, { brief: event.target.value })} /></label>
-        <FormSection title="判断标准" count={`${(selectedTask.route?.criteria ?? "").length}/24000`} action={<Button size="small" variant="ghost" title="让 AI 把判断标准写清楚；还没写时，按连出去的下游任务和前面的任务起草一版。结果填进下面的输入框，你可以再改。" disabled={polishing} onClick={() => void polishCriteria(selectedTask)}>{polishing ? <><Spinner />AI 正在润色…</> : <><Sparkles size={14} />AI 润色</>}</Button>}>
-          <textarea aria-label="判断标准" title="用大白话写清楚看什么、选哪个下游任务。它会原样交给流程管控智能体，并写进你确认的研究范围；改了标准需要重新确认。" className="min-h-28 resize-y rounded-md border border-border bg-background p-3 text-sm leading-relaxed text-text outline-none focus:border-text" placeholder={selectedChildren.length ? `例如：证据的方法和样本都达标继续「${selectedChildren[0]?.id}」；任何一项不达标继续「${selectedChildren[1]?.id}」` : "从分流节点向下连线，每条线就是一个可选去向；写清楚什么情况下选哪一条"} value={selectedTask.route?.criteria ?? ""} maxLength={24000} disabled={polishing} onChange={(event) => updateTask(selectedTask.id, { route: { ...selectedTask.route!, criteria: event.target.value } })} />
+        <label className="flex flex-col gap-1.5 text-sm">{m.wf_cv_frame_title_label()}<input className="h-8 rounded-md border border-border bg-background px-2 text-sm text-text" value={selectedTask.brief} maxLength={120} onChange={(event) => updateTask(selectedTask.id, { brief: event.target.value })} /></label>
+        <FormSection title={m.wf_cv_criteria_title()} count={`${(selectedTask.route?.criteria ?? "").length}/24000`} action={<Button size="small" variant="ghost" title={m.wf_cv_polish_tip()} disabled={polishing} onClick={() => void polishCriteria(selectedTask)}>{polishing ? <><Spinner />{m.wf_cv_polishing()}</> : <><Sparkles size={14} />{m.wf_cv_polish_btn()}</>}</Button>}>
+          <textarea aria-label={m.wf_cv_criteria_title()} title={m.wf_cv_criteria_tip()} className="min-h-28 resize-y rounded-md border border-border bg-background p-3 text-sm leading-relaxed text-text outline-none focus:border-text" placeholder={selectedChildren.length ? m.wf_cv_criteria_ph_children({ a: selectedChildren[0]?.id ?? "", b: selectedChildren[1]?.id ?? "" }) : m.wf_cv_criteria_ph_empty()} value={selectedTask.route?.criteria ?? ""} maxLength={24000} disabled={polishing} onChange={(event) => updateTask(selectedTask.id, { route: { ...selectedTask.route!, criteria: event.target.value } })} />
           {polishError && <p role="alert" className="m-0 text-xs leading-5 text-accent-red">{polishError}</p>}
         </FormSection>
         <details className="text-sm">
-          <summary className="cursor-pointer text-subtext">更多设置</summary>
+          <summary className="cursor-pointer text-subtext">{m.wf_cv_more_settings()}</summary>
           <div className="mt-3 flex flex-col gap-3">
             <div className="flex flex-col gap-1.5 text-sm">
               <div className="flex items-baseline justify-between gap-2">
-                <span title="流程管控智能体判断时会读这些文件；默认全选，可以取消勾选。">判断时要看</span>
-                {depOutputs.length > 0 && <span className="text-xs tabular-nums text-muted">已选 {selectedInputs.length}/{depOutputs.length}</span>}
+                <span title={m.wf_cv_inputs_route_tip()}>{m.wf_cv_inputs_route_label()}</span>
+                {depOutputs.length > 0 && <span className="text-xs tabular-nums text-muted">{m.wf_al_selected_ratio({ selected: selectedInputs.length, total: depOutputs.length })}</span>}
               </div>
               {depOutputs.length ? <div className="flex flex-col gap-0.5">
                 {depOutputs.map((output) => <OutputCheckRow key={output} output={output} checked={selectedInputs.includes(output)} onToggle={(checked) => updateTask(selectedTask.id, { inputs: checked ? [...selectedInputs, output] : selectedInputs.filter((path) => path !== output) })} />)}
-              </div> : <EmptyHint>还没有上游任务：先连线，智能体才有材料可看。</EmptyHint>}
+              </div> : <EmptyHint>{m.wf_cv_no_upstream_route()}</EmptyHint>}
             </div>
-            <label className="flex flex-col gap-1.5 text-sm">判断不了时怎么办<select title="智能体明确表示判断不了、或判断对话失败时怎么办：不选就停在这里等你，选了就直接继续所选任务。" className="h-8 rounded-md border border-border bg-background px-2 text-sm text-text" value={selectedTask.route?.defaultBranch ?? ""} onChange={(event) => updateTask(selectedTask.id, { route: { ...selectedTask.route!, defaultBranch: event.target.value || undefined } })}>
-              <option value="">停下来等我处理</option>
-              {selectedChildren.map((child) => <option key={child.id} value={child.id}>直接继续「{(agentNames.get(child.role) ?? child.brief) || child.id}」</option>)}
+            <label className="flex flex-col gap-1.5 text-sm">{m.wf_cv_fallback_label()}<select title={m.wf_cv_fallback_tip()} className="h-8 rounded-md border border-border bg-background px-2 text-sm text-text" value={selectedTask.route?.defaultBranch ?? ""} onChange={(event) => updateTask(selectedTask.id, { route: { ...selectedTask.route!, defaultBranch: event.target.value || undefined } })}>
+              <option value="">{m.wf_cv_fallback_pause()}</option>
+              {selectedChildren.map((child) => <option key={child.id} value={child.id}>{m.wf_cv_fallback_go({ name: (agentNames.get(child.role) ?? child.brief) || child.id })}</option>)}
             </select></label>
           </div>
         </details>
       </div> : selectedTask?.kind === "experiment" ? <div className="flex flex-col gap-5">
-        <InspectorHeader icon={<FlaskConical size={15} />} hue="var(--accent-green)" deleteLabel="删除实验节点" onDelete={() => deleteTask(selectedTask.id)}>
-          <span className="wf-node-type block leading-4">实验 · {selectedTask.id}</span>
-          <h2 className="m-0 truncate text-base font-medium text-text" title={selectedTask.brief || "实验节点"}>{selectedTask.brief || "实验节点"}</h2>
-          <p className="mb-0 mt-1 text-xs leading-relaxed text-subtext">不用专家，系统直接运行实验</p>
+        <InspectorHeader icon={<FlaskConical size={15} />} hue="var(--accent-green)" deleteLabel={m.wf_cv_del_exp()} onDelete={() => deleteTask(selectedTask.id)}>
+          <span className="wf-node-type block leading-4">{m.wf_cn_type_exp()} · {selectedTask.id}</span>
+          <h2 className="m-0 truncate text-base font-medium text-text" title={selectedTask.brief || m.wf_label_exp_fallback()}>{selectedTask.brief || m.wf_label_exp_fallback()}</h2>
+          <p className="mb-0 mt-1 text-xs leading-relaxed text-subtext">{m.wf_cv_exp_desc()}</p>
         </InspectorHeader>
-        <label className="flex flex-col gap-1.5 text-sm">名称<input className="h-8 rounded-md border border-border bg-background px-2 text-sm text-text" value={selectedTask.brief} maxLength={120} onChange={(event) => updateTask(selectedTask.id, { brief: event.target.value })} /></label>
-        <FormSection title="声明产物" count={declaredCount > 0 ? `${declaredCount} 项` : undefined}>
-          <textarea aria-label="声明产物" title="每行一个相对路径；跑完后逐个检查，文件缺失或为空都算这一步失败。" className="min-h-20 resize-y rounded-md border border-border bg-background p-3 font-mono text-sm leading-relaxed text-text outline-none focus:border-text" value={selectedTask.outputs.join("\n")} maxLength={2000} onChange={(event) => updateTask(selectedTask.id, { outputs: event.target.value.split("\n") })} />
+        <label className="flex flex-col gap-1.5 text-sm">{m.wf_cv_frame_title_label()}<input className="h-8 rounded-md border border-border bg-background px-2 text-sm text-text" value={selectedTask.brief} maxLength={120} onChange={(event) => updateTask(selectedTask.id, { brief: event.target.value })} /></label>
+        <FormSection title={m.wf_cv_outputs_title()} count={declaredCount > 0 ? m.wf_cv_item_count({ count: declaredCount }) : undefined}>
+          <textarea aria-label={m.wf_cv_outputs_title()} title={m.wf_cv_exp_outputs_tip()} className="min-h-20 resize-y rounded-md border border-border bg-background p-3 font-mono text-sm leading-relaxed text-text outline-none focus:border-text" value={selectedTask.outputs.join("\n")} maxLength={2000} onChange={(event) => updateTask(selectedTask.id, { outputs: event.target.value.split("\n") })} />
         </FormSection>
-        <p className="m-0 text-xs leading-5 text-subtext">开跑前你在聊天里确认要运行的代码、命令和算力；跑完缺文件或为空，后面的任务不会开始。</p>
+        <p className="m-0 text-xs leading-5 text-subtext">{m.wf_cv_exp_note()}</p>
       </div> : selectedTask?.kind === "human" ? <div className="flex flex-col gap-5">
-        <InspectorHeader icon={<UserRound size={15} />} hue="var(--accent-amber)" deleteLabel="删除人工任务" onDelete={() => deleteTask(selectedTask.id)}>
-          <span className="wf-node-type block leading-4">人工 · {selectedTask.id}</span>
-          <h2 className="m-0 truncate text-base font-medium text-text" title={selectedTask.brief || "人工任务"}>{selectedTask.brief || "人工任务"}</h2>
-          <p className="mb-0 mt-1 text-xs leading-relaxed text-subtext">运行到这一步会停下来等你提交</p>
+        <InspectorHeader icon={<UserRound size={15} />} hue="var(--accent-amber)" deleteLabel={m.wf_cv_del_human()} onDelete={() => deleteTask(selectedTask.id)}>
+          <span className="wf-node-type block leading-4">{m.wf_cn_type_human()} · {selectedTask.id}</span>
+          <h2 className="m-0 truncate text-base font-medium text-text" title={selectedTask.brief || m.wf_label_human_fallback()}>{selectedTask.brief || m.wf_label_human_fallback()}</h2>
+          <p className="mb-0 mt-1 text-xs leading-relaxed text-subtext">{m.wf_cv_human_desc()}</p>
         </InspectorHeader>
-        <FormSection title="任务说明" count={`${selectedTask.brief.length}/24000`}>
-          <textarea aria-label="任务说明" title="运行到这一步时，这段说明会显示在研究面板里。" className="min-h-32 resize-y rounded-md border border-border bg-background p-3 text-sm leading-relaxed text-text outline-none focus:border-text" value={selectedTask.brief} maxLength={24000} onChange={(event) => updateTask(selectedTask.id, { brief: event.target.value })} />
+        <FormSection title={m.wf_cv_human_brief_title()} count={`${selectedTask.brief.length}/24000`}>
+          <textarea aria-label={m.wf_cv_human_brief_title()} title={m.wf_cv_human_brief_tip()} className="min-h-32 resize-y rounded-md border border-border bg-background p-3 text-sm leading-relaxed text-text outline-none focus:border-text" value={selectedTask.brief} maxLength={24000} onChange={(event) => updateTask(selectedTask.id, { brief: event.target.value })} />
         </FormSection>
-        <label className="flex flex-col gap-1.5 text-sm">产出文件<input title="研究目录里的相对路径；你提交的文字会写进这个文件。" className="h-8 rounded-md border border-border bg-background px-2 font-mono text-sm text-text" value={selectedTask.outputs[0] ?? ""} maxLength={200} onChange={(event) => updateTask(selectedTask.id, { outputs: [event.target.value] })} /></label>
-        <p className="m-0 text-xs leading-5 text-subtext">轮到你时，在研究面板提交文字；写进上面的文件后流程继续。</p>
+        <label className="flex flex-col gap-1.5 text-sm">{m.wf_cv_human_output_label()}<input title={m.wf_cv_human_output_tip()} className="h-8 rounded-md border border-border bg-background px-2 font-mono text-sm text-text" value={selectedTask.outputs[0] ?? ""} maxLength={200} onChange={(event) => updateTask(selectedTask.id, { outputs: [event.target.value] })} /></label>
+        <p className="m-0 text-xs leading-5 text-subtext">{m.wf_cv_human_note()}</p>
       </div> : selectedTask ? <div className="flex flex-col gap-5">
-        <InspectorHeader icon={selectedAvatar ? <img src={selectedAvatar} alt="" className="size-full rounded-md object-cover" /> : <Bot size={15} />} hue="var(--primary)" deleteLabel="删除任务" onDelete={() => deleteTask(selectedTask.id)}>
-          <span className="wf-node-type block leading-4">专家 · {selectedTask.id}</span>
+        <InspectorHeader icon={selectedAvatar ? <img src={selectedAvatar} alt="" className="size-full rounded-md object-cover" /> : <Bot size={15} />} hue="var(--primary)" deleteLabel={m.wf_cv_del_task()} onDelete={() => deleteTask(selectedTask.id)}>
+          <span className="wf-node-type block leading-4">{m.wf_cn_type_agent()} · {selectedTask.id}</span>
           <h2 className="m-0 truncate text-base font-medium text-text" title={agentNames.get(selectedTask.role) || selectedTask.role || selectedTask.brief || selectedTask.id}>{agentNames.get(selectedTask.role) || selectedTask.role || selectedTask.brief || selectedTask.id}</h2>
         </InspectorHeader>
-        <FormSection title="任务简报" count={`${selectedTask.brief.length}/24000`}>
-          <textarea aria-label="任务简报" className="min-h-40 resize-y rounded-md border border-border bg-background p-3 text-sm leading-relaxed text-text outline-none focus:border-text" value={selectedTask.brief} maxLength={24000} onChange={(event) => updateTask(selectedTask.id, { brief: event.target.value })} />
+        <FormSection title={m.wf_cv_brief_title()} count={`${selectedTask.brief.length}/24000`}>
+          <textarea aria-label={m.wf_cv_brief_title()} className="min-h-40 resize-y rounded-md border border-border bg-background p-3 text-sm leading-relaxed text-text outline-none focus:border-text" value={selectedTask.brief} maxLength={24000} onChange={(event) => updateTask(selectedTask.id, { brief: event.target.value })} />
         </FormSection>
-        <FormSection title="产物">
+        <FormSection title={m.wf_cv_outputs_sec()}>
           <div className="flex flex-col gap-1.5 text-sm">
             <div className="flex items-baseline justify-between gap-2">
-              <span>声明产物</span>
-              {declaredCount > 0 && <span className="text-xs tabular-nums text-muted">{declaredCount} 项</span>}
+              <span>{m.wf_cv_outputs_title()}</span>
+              {declaredCount > 0 && <span className="text-xs tabular-nums text-muted">{m.wf_cv_item_count({ count: declaredCount })}</span>}
             </div>
-            <textarea aria-label="声明产物" title="每行一个相对路径；文件要写在研究目录里，不能和其他任务重复。" className="min-h-24 resize-y rounded-md border border-border bg-background p-3 font-mono text-sm leading-relaxed text-text outline-none focus:border-text" value={selectedTask.outputs.join("\n")} onChange={(event) => updateTask(selectedTask.id, { outputs: event.target.value.split("\n") })} />
+            <textarea aria-label={m.wf_cv_outputs_title()} title={m.wf_cv_outputs_agent_tip()} className="min-h-24 resize-y rounded-md border border-border bg-background p-3 font-mono text-sm leading-relaxed text-text outline-none focus:border-text" value={selectedTask.outputs.join("\n")} onChange={(event) => updateTask(selectedTask.id, { outputs: event.target.value.split("\n") })} />
           </div>
           <div className="flex flex-col gap-1.5 text-sm">
             <div className="flex items-baseline justify-between gap-2">
-              <span title="勾选后，任务开始时自动带上这些文件。">输入产物</span>
-              {depOutputs.length > 0 && <span className="text-xs tabular-nums text-muted">已选 {(selectedTask.inputs ?? []).length}/{depOutputs.length}</span>}
+              <span title={m.wf_cv_inputs_agent_tip()}>{m.wf_cv_inputs_agent_label()}</span>
+              {depOutputs.length > 0 && <span className="text-xs tabular-nums text-muted">{m.wf_al_selected_ratio({ selected: (selectedTask.inputs ?? []).length, total: depOutputs.length })}</span>}
             </div>
             {depOutputs.length ? <div className="flex flex-col gap-0.5">
               {depOutputs.map((output) => <OutputCheckRow key={output} output={output} checked={(selectedTask.inputs ?? []).includes(output)} onToggle={(checked) => {
                 const current = selectedTask.inputs ?? [];
                 updateTask(selectedTask.id, { inputs: checked ? [...current, output] : current.filter((path) => path !== output) });
               }} />)}
-            </div> : <EmptyHint>还没有上游任务：先连线，再从这里勾选要读取的上游产物。</EmptyHint>}
+            </div> : <EmptyHint>{m.wf_cv_no_upstream_agent()}</EmptyHint>}
           </div>
         </FormSection>
-        <FormSection title="流程控制">
-          <button type="button" role="switch" aria-checked={!!selectedTask.requiresApproval} title="任务完成后先暂停，研究负责人批准后，下游任务才会开始" className="flex min-h-9 w-full items-center justify-between gap-2 rounded-md px-1 text-start text-sm text-subtext hover:bg-surface" onClick={() => updateTask(selectedTask.id, { requiresApproval: !selectedTask.requiresApproval })}>
-            完成后需研究负责人确认
+        <FormSection title={m.wf_cv_flow_ctrl()}>
+          <button type="button" role="switch" aria-checked={!!selectedTask.requiresApproval} title={m.wf_cv_sw_approval_tip()} className="flex min-h-9 w-full items-center justify-between gap-2 rounded-md px-1 text-start text-sm text-subtext hover:bg-surface" onClick={() => updateTask(selectedTask.id, { requiresApproval: !selectedTask.requiresApproval })}>
+            {m.wf_cv_sw_approval()}
             <SwitchIndicator checked={!!selectedTask.requiresApproval} />
           </button>
-          <button type="button" role="switch" aria-checked={!!selectedTask.gateDownstream} title="结论把关：任务完成时给出结论（通过 / 有问题）；有问题时暂停下游并通知你" className="flex min-h-9 w-full items-center justify-between gap-2 rounded-md px-1 text-start text-sm text-subtext hover:bg-surface" onClick={() => updateTask(selectedTask.id, { gateDownstream: !selectedTask.gateDownstream, maxRework: selectedTask.gateDownstream ? 0 : selectedTask.maxRework })}>
-            结论有问题时暂停下游
+          <button type="button" role="switch" aria-checked={!!selectedTask.gateDownstream} title={m.wf_cv_sw_gate_tip()} className="flex min-h-9 w-full items-center justify-between gap-2 rounded-md px-1 text-start text-sm text-subtext hover:bg-surface" onClick={() => updateTask(selectedTask.id, { gateDownstream: !selectedTask.gateDownstream, maxRework: selectedTask.gateDownstream ? 0 : selectedTask.maxRework })}>
+            {m.wf_cv_sw_gate()}
             <SwitchIndicator checked={!!selectedTask.gateDownstream} />
           </button>
           {selectedTask.gateDownstream && <label className="flex flex-col gap-1.5 text-sm text-subtext">
-            <FieldLabel hint="系统带着问题说明重跑前置和下游任务，每轮单独记录；轮数上限会写进你确认的计划。">结论有问题时自动返工</FieldLabel>
+            <FieldLabel hint={m.wf_cv_rework_tip()}>{m.wf_cv_rework_label()}</FieldLabel>
             <select className="h-8 w-full rounded-md border border-border bg-background px-2 text-sm text-text" value={selectedTask.maxRework ?? 0} onChange={(event) => updateTask(selectedTask.id, { maxRework: Number(event.target.value) })}>
-              {Array.from({ length: MAX_REWORK + 1 }, (_, rounds) => <option key={rounds} value={rounds}>{rounds === 0 ? "不自动返工" : `最多 ${rounds} 轮`}</option>)}
+              {Array.from({ length: MAX_REWORK + 1 }, (_, rounds) => <option key={rounds} value={rounds}>{rounds === 0 ? m.wf_cv_rework_none() : m.wf_cv_rework_max({ rounds })}</option>)}
             </select>
           </label>}
           {selectedTask.dependsOn.length >= 2 && <label className="flex items-center justify-between gap-2 text-sm text-subtext">
-            汇合方式
+            {m.wf_cv_join_label()}
             <select className="h-8 rounded-md border border-border bg-background px-2 text-sm text-text" value={selectedTask.waitFor ?? "all"} onChange={(event) => updateTask(selectedTask.id, { waitFor: event.target.value === "any" ? "any" : undefined })}>
-              <option value="all">等全部前置完成</option>
-              <option value="any">任一前置完成即继续</option>
+              <option value="all">{m.wf_cv_join_all()}</option>
+              <option value="any">{m.wf_cv_join_any()}</option>
             </select>
           </label>}
         </FormSection>
-        {selectedTask.dependsOn.length > 0 && <p className="m-0 border-t border-border pt-3 text-xs leading-5 text-subtext">前置任务：{selectedTask.dependsOn.map((id) => draft.tasks.find((task) => task.id === id)).map((task) => task ? agentNames.get(task.role) ?? task.role : "").join("、")}</p>}
+        {selectedTask.dependsOn.length > 0 && <p className="m-0 border-t border-border pt-3 text-xs leading-5 text-subtext">{m.wf_cv_upstream_list({ names: selectedTask.dependsOn.map((id) => draft.tasks.find((task) => task.id === id)).map((task) => task ? agentNames.get(task.role) ?? task.role : "").join(", ") })}</p>}
       </div> : null}
     </aside>}
   </div>;

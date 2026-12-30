@@ -1,5 +1,39 @@
 use super::*;
 
+// --- locale settings --------------------------------------------------------
+
+pub(super) async fn locale_settings(
+    crate::locale::RequestLocale(header_locale): crate::locale::RequestLocale,
+) -> ApiResult {
+    let persisted = crate::local_settings::persisted_dashboard_locale();
+    let effective = crate::locale::Locale::effective_local();
+    Ok(Json(json!({
+        "locale": effective.as_tag(),
+        "persisted": persisted,
+        "requestLocale": header_locale.as_tag(),
+    })))
+}
+
+#[derive(Deserialize)]
+pub(super) struct SetLocaleReq {
+    locale: String,
+}
+
+pub(super) async fn set_locale_settings(Json(req): Json<SetLocaleReq>) -> ApiResult {
+    let locale = crate::locale::Locale::from_tag(&req.locale)
+        .ok_or_else(|| bad_request("Unsupported locale; expected \"en\" or \"zh-CN\"."))?;
+    let tag = locale.as_tag().to_string();
+    let saved_tag = tag.clone();
+    tokio::task::spawn_blocking(move || {
+        crate::local_settings::set_persisted_dashboard_locale(Some(saved_tag))
+    })
+    .await
+    .map_err(|e| ApiError::from(anyhow!("locale task failed: {e}")))?
+    .map_err(|e| ApiError::from(anyhow!("Failed to save locale setting: {e}")))?;
+    crate::locale::notify_locale_change(locale);
+    Ok(Json(json!({ "locale": tag })))
+}
+
 // --- env var settings -------------------------------------------------------
 
 /// Everything in `~/.openresearch/env`, values masked. `inProcessEnv` flags

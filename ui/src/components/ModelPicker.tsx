@@ -450,7 +450,7 @@ export function ModelPicker({
                                 setSetupOpen(true);
                               }}
                             >
-                              {harness.installBroken ? "修复引擎" : "一键部署引擎"}
+                              {harness.installBroken ? m.model_repair_engine() : m.model_deploy_engine()}
                             </MenuItem>
                           )}
                           <MenuItem
@@ -462,7 +462,7 @@ export function ModelPicker({
                               void refreshHarness(harness.id).finally(() => setRechecking(false));
                             }}
                           >
-                            {rechecking ? "检测中…" : "重新检测"}
+                            {rechecking ? m.model_rechecking() : m.model_recheck()}
                           </MenuItem>
                         </div>
                       )}
@@ -652,7 +652,7 @@ function ModelPickerOpenCodeSetupDialog({ harness, onClose }: { harness?: Harnes
   if (!harness || !commands?.opencode) return null;
   return (
     <HarnessSetupDialog
-      harness={{ ...harness, name: "本地 AI 引擎" }}
+      harness={{ ...harness, name: m.model_local_engine_name() }}
       commands={commands.opencode}
       onReady={() => {
         void refreshHarness("opencode");

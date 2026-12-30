@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { overwriteGetLocale } from "../src/paraglide/runtime.js";
 import { formatAgo, formatDuration, formatTaskTiming } from "../src/taskTiming.ts";
+
+overwriteGetLocale(() => "zh-CN");
 
 test("durations read in minutes and flag hour-scale stalls", () => {
   assert.equal(formatDuration(30_000), "不到 1 分钟");

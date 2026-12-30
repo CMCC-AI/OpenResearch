@@ -8,6 +8,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from i18n import t as _t
+
 
 PACKAGE_ROOT = Path(__file__).resolve().parent
 LOCAL_OUTPUTS_ROOT = PACKAGE_ROOT / "outputs"
@@ -28,7 +30,12 @@ PROJECT_ROOT = PACKAGE_ROOT
 def _raw_path(value: str | Path) -> Path:
     path = Path(os.path.expandvars(str(value))).expanduser()
     if os.name == "nt" and (path.drive or path.root) and not path.is_absolute():
-        raise ValueError("带盘符的路径必须完整，例如 E:/data；不能使用 E:data 或 /data。")
+        raise ValueError(
+            _t(
+                "带盘符的路径必须完整，例如 E:/data；不能使用 E:data 或 /data。",
+                "Paths with a drive letter must be complete (e.g., E:/data); E:data or /data is not allowed.",
+            )
+        )
     return path
 
 
@@ -69,12 +76,27 @@ def get_output_root() -> Path:
     path = _raw_path(configured) if configured else default_outputs
     root = (path if path.is_absolute() else base_root / path).resolve()
     if root == Path(root.anchor):
-        raise ValueError("METABOLOMICS_OUTPUT_ROOT 必须为独立结果目录，不能是磁盘根目录。")
+        raise ValueError(
+            _t(
+                "METABOLOMICS_OUTPUT_ROOT 必须为独立结果目录，不能是磁盘根目录。",
+                "METABOLOMICS_OUTPUT_ROOT must be a dedicated output directory, not a drive root.",
+            )
+        )
     if PACKAGE_ROOT.is_relative_to(root) or base_root.is_relative_to(root):
         if root != base_root:
-            raise ValueError("METABOLOMICS_OUTPUT_ROOT 必须为独立结果目录，不能是项目的上级目录。")
+            raise ValueError(
+                _t(
+                    "METABOLOMICS_OUTPUT_ROOT 必须为独立结果目录，不能是项目的上级目录。",
+                    "METABOLOMICS_OUTPUT_ROOT must be a dedicated output directory, not a parent of the project.",
+                )
+            )
     if os.name == "nt" and not Path(root.anchor).exists():
-        raise FileNotFoundError(f"输出磁盘不可访问：{root.anchor}；请连接磁盘或检查盘符。")
+        raise FileNotFoundError(
+            _t(
+                f"输出磁盘不可访问：{root.anchor}；请连接磁盘或检查盘符。",
+                f"Output drive is inaccessible: {root.anchor}; connect the drive or check the drive letter.",
+            )
+        )
     return root
 
 
@@ -127,7 +149,12 @@ def input_roots() -> tuple[Path, ...]:
 def resolve_input_path(value: str | Path) -> Path:
     path = resolve_path(value)
     if not any(path.is_relative_to(root) for root in input_roots()):
-        raise ValueError(f"输入路径必须位于项目目录内或 METABOLOMICS_INPUT_ROOTS 配置的数据目录内：{value}")
+        raise ValueError(
+            _t(
+                f"输入路径必须位于项目目录内或 METABOLOMICS_INPUT_ROOTS 配置的数据目录内：{value}",
+                f"Input path must be inside the project directory or a directory configured in METABOLOMICS_INPUT_ROOTS: {value}",
+            )
+        )
     return path
 
 
@@ -135,7 +162,12 @@ def resolve_output_path(value: str | Path, *, allow_root: bool = False) -> Path:
     path = resolve_path(value)
     roots = (get_output_root(), (get_project_root() / "outputs").resolve(), LOCAL_OUTPUTS_ROOT.resolve())
     if not any(path.is_relative_to(root) and (allow_root or path != root) for root in roots):
-        raise ValueError(f"输出必须位于 outputs/ 或 METABOLOMICS_OUTPUT_ROOT 下的独立子目录：{value}")
+        raise ValueError(
+            _t(
+                f"输出必须位于 outputs/ 或 METABOLOMICS_OUTPUT_ROOT 下的独立子目录：{value}",
+                f"Output must be a dedicated subdirectory under outputs/ or METABOLOMICS_OUTPUT_ROOT: {value}",
+            )
+        )
     return path
 
 

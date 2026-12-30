@@ -1,6 +1,6 @@
 import { Monitor, Moon, Sun } from "lucide-react";
 import { useChatWidth, type ChatWidth } from "../../chatWidth";
-import { setLocale, useLocale } from "../../locale";
+import { LOCALE_DISPLAY_NAMES, setLocale, useLocale } from "../../locale";
 import { m } from "../../paraglide/messages.js";
 import { isLocale, type Locale } from "../../paraglide/runtime.js";
 import { useThemePreference, type ThemePreference } from "../../theme";
@@ -28,8 +28,8 @@ const CHAT_WIDTH_OPTIONS: { value: ChatWidth; label: () => string }[] = [
 ];
 
 const LOCALE_CHOICES: { id: Locale; label: string }[] = [
-  { id: "en", label: "English" },
-  { id: "zh-CN", label: "简体中文" },
+  { id: "en", label: LOCALE_DISPLAY_NAMES.en },
+  { id: "zh-CN", label: LOCALE_DISPLAY_NAMES["zh-CN"] },
 ];
 
 export function AppearanceTab() {

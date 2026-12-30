@@ -4,11 +4,14 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import React from "react";
 import ts from "typescript";
+import { zhMessages } from "./paraglideMock.mjs";
+import { overwriteGetLocale } from "../src/paraglide/runtime.js";
+overwriteGetLocale(() => "zh-CN");
 import { createLiteratureDraft, generatedToDraftInput, layeredPositions, parsePartialTasks, searchWorkflows } from "../src/workflow/model.ts";
 const require = createRequire(import.meta.url);
 const code = ts.transpileModule(readFileSync(new URL("../src/workflow/WorkflowLibrary.tsx", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
 const searchBoxExports = {};
-new Function("require", "exports", ts.transpileModule(readFileSync(new URL("../src/workflow/WorkflowSearch.tsx", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText)((name) => require(name), searchBoxExports);
+new Function("require", "exports", ts.transpileModule(readFileSync(new URL("../src/workflow/WorkflowSearch.tsx", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText)((name) => (name === "../paraglide/messages.js" ? { m: zhMessages } : require(name)), searchBoxExports);
 const draft = (id, projectId, name = `方法 ${id}`) => ({ ...createLiteratureDraft(), id, projectId, name, createdAt: 1, updatedAt: 1 });
 const library = [draft("review", "", "综述流水线"), draft("bio", "project", "机制研究")];
 const searchable = [
@@ -49,6 +52,8 @@ function harness({ choices = library, error = null, examplesDisabled = false } =
       timeAgo: () => "刚刚",
       deleteWorkflow: async (id) => { calls.push(["delete", id]); return { ok: true }; },
     };
+    if (name === "../paraglide/messages.js") return { m: zhMessages };
+    if (name === "../locale") return { useLocale: () => "zh-CN" };
     return require(name);
   }, exported);
   const render = () => { cursor = 0; return nodes(exported.WorkflowLibrary({ onEdit: (...args) => calls.push(["edit", ...args]), onUseExample: (built) => calls.push(["useExample", built]), examplesDisabled })); };

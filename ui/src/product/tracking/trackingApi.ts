@@ -1,4 +1,5 @@
 import { appHref } from "../../appBasePath";
+import { m } from "../../paraglide/messages.js";
 import type { AuthSessionSource } from "../AuthSession";
 import { isCloudWorkspace } from "../CloudWorkspace";
 import type {
@@ -36,12 +37,33 @@ export function trackingEndpointUrl(base: string, path: string): string {
   return cleanPath ? `${cleanBase}/${cleanPath}` : cleanBase;
 }
 
+function withActiveLocaleHeaders(headers?: HeadersInit): Headers {
+  const merged = new Headers(headers);
+  let locale = "en";
+  try {
+    const raw =
+      (typeof localStorage !== "undefined" ? localStorage.getItem("orx:locale") : null) ||
+      (typeof document !== "undefined" ? document.documentElement.lang : null);
+    if (raw) {
+      const cleaned = raw.trim().split(/[.@]/)[0].trim().toLowerCase();
+      if (cleaned === "zh" || cleaned.startsWith("zh-") || cleaned.startsWith("zh_")) {
+        locale = "zh-CN";
+      }
+    }
+  } catch {
+    // Ignore storage access errors in restricted contexts.
+  }
+  if (!merged.has("x-orx-locale")) merged.set("X-Orx-Locale", locale);
+  if (!merged.has("accept-language")) merged.set("Accept-Language", locale);
+  return merged;
+}
+
 async function trackingRequest<T>(
   base: string,
   path: string,
   init: RequestInit = {},
 ): Promise<T> {
-  const headers = new Headers(init.headers);
+  const headers = withActiveLocaleHeaders(init.headers);
   if (init.body !== undefined && !headers.has("content-type")) {
     headers.set("content-type", "application/json");
   }
@@ -55,7 +77,9 @@ async function trackingRequest<T>(
     const err = (await response.json().catch(() => null)) as {
       error?: string;
     } | null;
-    throw new Error(err?.error || `请求失败（${response.status}）`);
+    throw new Error(
+      err?.error || m.tracking_request_failed({ status: response.status }),
+    );
   }
   return response.json() as Promise<T>;
 }
@@ -284,20 +308,22 @@ export function exportArticleToMarkdown(
     "",
     article.subtitle ? `> ${article.subtitle}` : "",
     "",
-    `- **追踪主题**：${subscription.name}`,
-    `- **当前版本**：v${article.version}`,
-    `- **累计更新**：${article.totalUpdates} 期`,
-    `- **沉淀文献**：${article.totalPapersIntegrated} 篇`,
-    article.lastBatchDate ? `- **最近更新**：${article.lastBatchDate}` : "",
+    m.tracking_md_topic({ name: subscription.name }),
+    m.tracking_md_version({ version: article.version }),
+    m.tracking_md_updates({ count: article.totalUpdates }),
+    m.tracking_md_papers({ count: article.totalPapersIntegrated }),
+    article.lastBatchDate
+      ? m.tracking_md_last_updated({ date: article.lastBatchDate })
+      : "",
     "",
-    "## 领域全景综述",
+    m.tracking_md_overview_heading(),
     "",
     fmt(article.executiveOverview),
     "",
   ];
 
   if (article.keyThreads.length > 0) {
-    lines.push("## 核心技术脉络", "");
+    lines.push(m.tracking_md_threads_heading(), "");
     for (const thread of article.keyThreads) {
       lines.push(`### ${thread.heading}`, "", fmt(thread.summary), "");
       for (const tk of thread.takeaways || []) {
@@ -308,7 +334,7 @@ export function exportArticleToMarkdown(
   }
 
   if (article.openQuestions.length > 0) {
-    lines.push("## 关键分歧与研究前沿", "");
+    lines.push(m.tracking_md_questions_heading(), "");
     for (const q of article.openQuestions) {
       lines.push(`- **${fmt(q.question)}**：${fmt(q.context)}`);
     }
@@ -316,10 +342,14 @@ export function exportArticleToMarkdown(
   }
 
   if (data.entries.length > 0) {
-    lines.push("## 研究进展编年史", "");
+    lines.push(m.tracking_md_chronicle_heading(), "");
     for (const entry of data.entries) {
       lines.push(
-        `### 更新 #${String(entry.entryNumber).padStart(2, "0")} · ${entry.batchDate} — ${entry.headline}`,
+        m.tracking_md_update_heading({
+          num: String(entry.entryNumber).padStart(2, "0"),
+          date: entry.batchDate,
+          headline: entry.headline,
+        }),
         "",
         `> ${fmt(entry.deltaSummary)}`,
         "",
@@ -341,7 +371,7 @@ export function exportArticleToMarkdown(
     .filter((line): line is string => Boolean(line));
 
   if (orderedRefs.length > 0) {
-    lines.push("## 参考文献", "", ...orderedRefs, "");
+    lines.push(m.tracking_md_refs_heading(), "", ...orderedRefs, "");
   }
 
   return lines.filter((line, i, arr) => !(line === "" && arr[i - 1] === "")).join("\n");
@@ -353,18 +383,29 @@ export function buildArticleDiscussionPrompt(
   focusQuestion?: string,
 ): string {
   const lines = [
-    `我正在持续追踪研究主题「${subscription.name}」（当前活体文章 v${article.version}，累计沉淀 ${article.totalPapersIntegrated} 篇文献）。`,
+    m.tracking_prompt_topic_intro({
+      name: subscription.name,
+      version: article.version,
+      count: article.totalPapersIntegrated,
+    }),
     "",
-    `### 主题全景摘要`,
+    m.tracking_prompt_overview_heading(),
     article.executiveOverview.replace(/\[\[([^\[\]\s]+)\]\]/g, "($1)"),
     "",
     article.keyThreads.length
-      ? `### 核心技术脉络\n${article.keyThreads.map((t) => `- **${t.heading}**：${t.summary.replace(/\[\[([^\[\]\s]+)\]\]/g, "($1)")}`).join("\n")}`
+      ? `${m.tracking_prompt_threads_heading()}\n${article.keyThreads
+          .map((t) =>
+            m.tracking_prompt_thread_item({
+              heading: t.heading,
+              summary: t.summary.replace(/\[\[([^\[\]\s]+)\]\]/g, "($1)"),
+            }),
+          )
+          .join("\n")}`
       : "",
     "",
     focusQuestion?.trim()
-      ? `请围绕以下开放研究问题展开深度剖析，给出可能的技术路径、实验验证思路与潜在风险：\n> ${focusQuestion.trim()}`
-      : "请结合上述研究脉络，帮我梳理接下来 3~6 个月最值得押注的技术突破口与可复现切入点。",
+      ? m.tracking_prompt_focus_question({ question: focusQuestion.trim() })
+      : m.tracking_prompt_default_question(),
   ];
   return lines.filter(Boolean).join("\n");
 }
@@ -374,22 +415,26 @@ export function buildDeepReadHookPrompt(
   focusQuestion?: string,
 ): string {
   const lines = [
-    "请对以下论文进行结构化深度精读：",
-    `- **标题**：${item.paper.title}`,
+    m.tracking_deepread_intro(),
+    m.tracking_deepread_title({ title: item.paper.title }),
     `- **arXiv ID**：${item.arxivBaseId}`,
     `- **PDF**：${item.paper.pdfUrl}`,
     item.paper.authors.length
-      ? `- **作者**：${item.paper.authors.slice(0, 6).join(", ")}`
+      ? m.tracking_deepread_authors({
+          authors: item.paper.authors.slice(0, 6).join(", "),
+        })
       : "",
     item.paper.codeUrls.length
-      ? `- **代码/资源**：${item.paper.codeUrls.slice(0, 2).join(" , ")}`
+      ? m.tracking_deepread_code({
+          urls: item.paper.codeUrls.slice(0, 2).join(" , "),
+        })
       : "",
-    `- **命中依据**：${item.personalizedRationale}`,
-    `- **核心摘要（TL;DR）**：${item.tldr}`,
+    m.tracking_deepread_rationale({ rationale: item.personalizedRationale }),
+    m.tracking_deepread_tldr({ tldr: item.tldr }),
     "",
     focusQuestion?.trim()
-      ? `请**优先围绕以下技术追问**结合论文原文与方法细节给出严谨剖析，再补充整体架构评估：\n> ${focusQuestion.trim()}`
-      : "请按「核心问题与假设边界 → 方法架构与关键创新 → 实验消融与基线公平性 → 对我当前研究的借鉴与局限」四部分展开深度精读。",
+      ? m.tracking_deepread_focus_question({ question: focusQuestion.trim() })
+      : m.tracking_deepread_default_question(),
   ];
   return lines.filter(Boolean).join("\n");
 }

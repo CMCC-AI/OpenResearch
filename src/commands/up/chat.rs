@@ -437,10 +437,21 @@ pub(super) async fn open_side_chat(
 pub(super) async fn delete_chat_session(
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> ApiResult {
-    reject_if_moving(&state)?;
-    state.chat.delete_session(&id).await?;
-    Ok(Json(json!({ "ok": true })))
+) -> Response {
+    if let Err(err) = reject_if_moving(&state) {
+        return err.into_response();
+    }
+    match state.chat.delete_session(&id).await {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(err) if crate::local::chat::is_research_active_delete_error(&err) => {
+            coded_error_response(
+                StatusCode::CONFLICT,
+                crate::local::chat::RESEARCH_ACTIVE_ERR_CODE,
+                err.to_string(),
+            )
+        }
+        Err(err) => ApiError::from(err).into_response(),
+    }
 }
 
 #[derive(Deserialize)]

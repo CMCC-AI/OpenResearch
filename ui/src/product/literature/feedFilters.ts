@@ -1,29 +1,31 @@
+import { m } from "../../paraglide/messages.js";
+
 export const FEED_SUBJECTS = [
-  { value: "", label: "全部学科" },
-  { value: "ai-ml", label: "AI 与机器学习" },
-  { value: "computer-science", label: "计算机科学" },
-  { value: "mathematics", label: "数学" },
-  { value: "physics", label: "物理" },
-  { value: "quantitative-biology", label: "定量生物" },
-  { value: "quantitative-finance", label: "量化金融" },
-  { value: "statistics", label: "统计学" },
-  { value: "electrical-engineering", label: "电子工程" },
-  { value: "economics", label: "经济学" },
+  { value: "", get label() { return m.lit_subj_all(); } },
+  { value: "ai-ml", get label() { return m.lit_subj_ai(); } },
+  { value: "computer-science", get label() { return m.lit_subj_cs(); } },
+  { value: "mathematics", get label() { return m.lit_subj_math(); } },
+  { value: "physics", get label() { return m.lit_subj_phys(); } },
+  { value: "quantitative-biology", get label() { return m.lit_subj_qbio(); } },
+  { value: "quantitative-finance", get label() { return m.lit_subj_qfin(); } },
+  { value: "statistics", get label() { return m.lit_subj_stat(); } },
+  { value: "electrical-engineering", get label() { return m.lit_subj_ee(); } },
+  { value: "economics", get label() { return m.lit_subj_econ(); } },
 ] as const;
 
 export const FEED_DATE_RANGES = [
-  { value: 0, label: "全部时间" },
-  { value: 3, label: "近 3 天" },
-  { value: 7, label: "近 7 天" },
-  { value: 30, label: "近 30 天" },
-  { value: 90, label: "近 90 天" },
+  { value: 0, get label() { return m.lit_date_all(); } },
+  { value: 3, get label() { return m.lit_date_3(); } },
+  { value: 7, get label() { return m.lit_date_7(); } },
+  { value: 30, get label() { return m.lit_date_30(); } },
+  { value: 90, get label() { return m.lit_date_90(); } },
 ] as const;
 
 export const FEED_SORT_OPTIONS = [
-  { value: "default", label: "默认排序" },
-  { value: "recent", label: "最新发布" },
-  { value: "liked", label: "最多点赞" },
-  { value: "code", label: "开源代码优先" },
+  { value: "default", get label() { return m.lit_sort_default(); } },
+  { value: "recent", get label() { return m.lit_sort_recent(); } },
+  { value: "liked", get label() { return m.lit_sort_liked(); } },
+  { value: "code", get label() { return m.lit_sort_code(); } },
 ] as const;
 
 export type FeedSubject = (typeof FEED_SUBJECTS)[number]["value"];

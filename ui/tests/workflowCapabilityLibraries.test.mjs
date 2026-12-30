@@ -5,6 +5,9 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
+import { zhMessages } from "./paraglideMock.mjs";
+import { overwriteGetLocale } from "../src/paraglide/runtime.js";
+overwriteGetLocale(() => "zh-CN");
 import * as skillLibrary from "../src/workflow/skillLibrary.ts";
 import * as agentDisplay from "../src/workflow/agentDisplay.ts";
 import { agentAvatarSrc } from "../src/workflow/agentAvatar.ts";
@@ -51,6 +54,8 @@ const mocks = {
   "../components/useDialogFocus": { useDialogFocus: () => {} },
   "../components/Md": { Md: ({ text }) => React.createElement("div", { "data-md": "true" }, text) },
   "../locale": { useLocale: () => "zh-CN" },
+  "../paraglide/messages.js": { m: zhMessages },
+  "../paraglide/runtime.js": { getLocale: () => "zh-CN" },
   "../useClock": { useClock: () => Date.now() },
   "../events": { onAgentDraftProgress: () => () => {}, onAgentDraftDelta: () => () => {} },
   "../clientTurnId": { createClientTurnId: () => "ct_test-request" },
@@ -83,7 +88,7 @@ test("McpLibrary is paste-first: import saves directly, entries list with enable
   const html = renderToStaticMarkup(React.createElement(McpLibrary));
   // 主路径：粘贴配置导入即保存，不再有手动字段表单。
   assert.match(html, /导入并保存/);
-  assert.match(html, /mcpServers JSON 与 Codex 的 TOML/);
+  assert.match(html, /mcpServers JSON 与 TOML 格式/);
   assert.match(html, /同名服务自动覆盖更新/);
   assert.doesNotMatch(html, /启动参数/);
   // 列表条目带启停状态与命令摘要；密钥值永不出现在页面上。

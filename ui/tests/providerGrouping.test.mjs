@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
+import { zhMessages } from "./paraglideMock.mjs";
 
 const require = createRequire(import.meta.url);
 
@@ -15,6 +16,7 @@ function loadProviderLogoModule() {
   ).outputText;
   const exports = {};
   const customRequire = (specifier) => {
+    if (specifier === "../paraglide/messages.js") return { m: zhMessages };
     if (specifier === "./ui/cn") return { cn: (...parts) => parts.filter(Boolean).join(" ") };
     return require(specifier);
   };
