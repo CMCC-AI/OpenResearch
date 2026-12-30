@@ -16,6 +16,15 @@ When changing authentication, organization, sandbox, or managed-compute APIs, in
 - Prefer canonical Tailwind utilities (`flex flex-col h-full min-h-0`) and project theme aliases (`bg-background`, `text-subtext`, `border-border`). Use arbitrary values only when no project utility exists, and preserve semantic marker classes when selectors or runtime behavior depend on them.
 - Before shipping, follow the checks in `.github/workflows/ci.yml`.
 
+## 交互设计与验收
+
+开发和评审用户可见功能时，遵循 [Nielsen Norman Group 的十项可用性原则](https://www.nngroup.com/articles/ten-usability-heuristics/)。按用户的实际任务检查适用项，并在交付时说明关键验证结果。
+
+- 及时反馈进度与结果。使用用户熟悉的术语和自然的阅读顺序，沿用产品内一致的控件、格式和行为。
+- 允许用户取消、返回或撤销。预防误操作，失败时保留已有成果，用直白的话说明问题和恢复办法。
+- 让操作和上下文容易辨认，减少记忆负担。让熟练用户能高效完成重复任务，按需提供简短、贴近当前任务的帮助。
+- 优先展示用户需要的结果。保持界面简洁，内部处理过程和调试信息不占用主要阅读区域。
+
 ## 本地测试策略
 
 - 本仓库是单 crate 构建，改 `src/` 后首次编译约 6–7 分钟；迭代时不要跑全量 `cargo test`，只跑单测：`cargo test --locked --bin orx`（热缓存约 1 分钟，1,600+ 项），按模块过滤用 `cargo test --locked --bin orx store::tests`。
