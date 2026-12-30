@@ -5985,5 +5985,14 @@
   "task_timing_hours_ago": "{hours} hr ago",
   "task_timing_elapsed": "Running for {duration}",
   "task_timing_no_output": "{elapsed} · No output yet",
-  "task_timing_last_output": "{elapsed} · Last output {ago}"
+  "task_timing_last_output": "{elapsed} · Last output {ago}",
+  "fc_sec_general_title": "General Research Cases",
+  "fc_sec_general_desc": "Covers general research workflows such as literature reviews, experiment reproduction, data analysis, and paper writing.",
+  "fc_sec_general_empty": "No general research cases yet. Cases published by administrators will appear here.",
+  "fc_sec_discipline_title": "Discipline Cases",
+  "fc_sec_discipline_desc": "Domain-specific study examples for metabolomics, bioinformatics, materials science, and more.",
+  "fc_sec_discipline_empty": "No discipline cases yet. Domain-specific study examples will be added soon.",
+  "fc_sec_workflow_title": "Workflow Cases",
+  "fc_sec_workflow_desc": "Multi-step automated research workflows, orchestrated nodes, and reusable pipeline templates.",
+  "fc_sec_workflow_empty": "No workflow cases yet. Reusable research workflow cases will be added soon."
 }

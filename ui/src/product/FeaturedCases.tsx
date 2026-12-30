@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { isCancelledError, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ArrowRight, BookOpen, ChevronRight, Search, SlidersHorizontal, X } from "lucide-react";
+import { ArrowRight, BookOpen, ChevronRight, FlaskConical, GitBranch, Search, SlidersHorizontal, Sparkles, X } from "lucide-react";
 import { appHref } from "../appBasePath";
 import { useLocale } from "../locale";
 import { m } from "../paraglide/messages.js";
@@ -210,6 +210,45 @@ function categoryBadgeClass(category: string) {
   return "";
 }
 
+export type CaseSectionId = "general" | "discipline" | "workflow";
+
+export const CASE_SECTIONS: ReadonlyArray<{
+  id: CaseSectionId;
+  readonly title: string;
+  readonly description: string;
+  readonly emptyText: string;
+  Icon: typeof Sparkles;
+}> = [
+  {
+    id: "general",
+    get title() { return m.fc_sec_general_title(); },
+    get description() { return m.fc_sec_general_desc(); },
+    get emptyText() { return m.fc_sec_general_empty(); },
+    Icon: Sparkles,
+  },
+  {
+    id: "discipline",
+    get title() { return m.fc_sec_discipline_title(); },
+    get description() { return m.fc_sec_discipline_desc(); },
+    get emptyText() { return m.fc_sec_discipline_empty(); },
+    Icon: FlaskConical,
+  },
+  {
+    id: "workflow",
+    get title() { return m.fc_sec_workflow_title(); },
+    get description() { return m.fc_sec_workflow_desc(); },
+    get emptyText() { return m.fc_sec_workflow_empty(); },
+    Icon: GitBranch,
+  },
+];
+
+export function classifyCaseSection(category: string): CaseSectionId {
+  const value = category.trim();
+  if (/\u5de5\u4f5c\u6d41|\u6d41\u7a0b|workflow|pipeline/i.test(value)) return "workflow"; // i18n-legacy-cjk
+  if (/\u5b66\u79d1|\u4ee3\u8c22|\u751f\u7269|\u751f\u4fe1|\u5316\u5b66|\u6750\u6599|\u533b\u5b66|\u4e34\u5e8a|\u7269\u7406|\u73af\u5883|\u5730\u5b66|\u5929\u6587|\u836f\u5b66|discipline|domain|metabolomics/i.test(value)) return "discipline"; // i18n-legacy-cjk
+  return "general";
+}
+
 function displayCaseSummary(item: FeaturedCase) {
   const summary = item.summary?.trim() ?? "";
   const title = item.title?.trim() ?? "";
@@ -275,6 +314,7 @@ export function ResearchCases({ fullPage = false }: { fullPage?: boolean }) {
   const categories = Array.from(categoryCounts.entries());
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const activeCategory = selectedCategory !== "__all__" && categoryCounts.has(selectedCategory) ? selectedCategory : "__all__";
+  const hasActiveFilter = activeCategory !== "__all__" || normalizedQuery.length > 0;
   const rows = fullPage
     ? allCases.filter((item) => {
         const category = item.category?.trim() || m.case_default_category();
@@ -287,6 +327,12 @@ export function ResearchCases({ fullPage = false }: { fullPage?: boolean }) {
         );
       })
     : allCases.slice(0, 3);
+  const groupedSections = fullPage
+    ? CASE_SECTIONS.map((section) => ({
+        ...section,
+        items: rows.filter((item) => classifyCaseSection(item.category?.trim() || m.case_default_category()) === section.id),
+      }))
+    : [];
 
   useEffect(() => () => {
     attemptRef.current += 1;
@@ -324,6 +370,87 @@ export function ResearchCases({ fullPage = false }: { fullPage?: boolean }) {
       setOpeningId(null);
       setCardError({ id: caseId, message: error instanceof Error ? error.message : String(error) });
     }
+  };
+
+  const renderCaseCard = (item: FeaturedCase, index: number) => {
+    const loadingCard = openingId === item.id;
+    const errorForCard = cardError?.id === item.id ? cardError.message : null;
+    const category = item.category?.trim() || m.case_default_category();
+    const isChineseSnapshot = locale === "en" && (item.locale ?? "zh-CN") === "zh-CN";
+    const summaryText = displayCaseSummary(item);
+    const dateText = formatCaseDate(item);
+    return (
+      <div key={item.id} className="min-w-0 flex flex-col">
+        <Link
+          to="/cases/$caseId"
+          params={{ caseId: item.id }}
+          aria-busy={loadingCard || undefined}
+          onPointerDown={() => prefetchCase(item.id)}
+          onFocus={() => prefetchCase(item.id)}
+          onClick={(event) => {
+            if (!base || !user || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+            const options = caseDetailQuery(base, user.id, item.id, false);
+            const state = queryClient.getQueryState(options.queryKey);
+            if (state?.data && !state.isInvalidated && Date.now() - state.dataUpdatedAt < options.staleTime) return;
+            event.preventDefault();
+            void openCase(item.id);
+          }}
+          className="research-case-link flex min-w-0 flex-1 flex-col rounded-2xl text-text no-underline focus-visible:outline-none"
+        >
+          <article className="research-case-card flex h-full flex-1 flex-col overflow-hidden rounded-2xl border border-border-variant bg-background shadow-hairline">
+            <div className="research-case-cover relative overflow-hidden bg-surface">
+              <img
+                src={resolveCaseCoverSrc(base, item, index)}
+                alt=""
+                className="research-case-cover-img block w-full object-cover"
+                loading="lazy"
+                onError={(event) => {
+                  const fallback = pickAutoCaseCover(item, index);
+                  if (event.currentTarget.src !== fallback) event.currentTarget.src = fallback;
+                }}
+              />
+              <span className={`research-case-badge ${categoryBadgeClass(category)}`}>
+                {category}
+              </span>
+              {isChineseSnapshot && (
+                <span className="absolute right-2.5 bottom-2.5 rounded-full bg-background/90 px-2 py-0.5 text-xs font-medium text-subtext border border-border-variant">
+                  {m.cases_chinese_content_badge()}
+                </span>
+              )}
+            </div>
+            <div className={`research-case-body flex flex-1 flex-col ${fullPage ? "p-5" : "p-4"}`}>
+              <strong className="research-case-title block text-base font-semibold leading-snug text-text line-clamp-2">
+                {item.title}
+              </strong>
+              <p className={`mt-2 mb-0 text-sm leading-relaxed text-subtext ${fullPage ? "line-clamp-3" : "line-clamp-2"}`}>
+                {summaryText}
+              </p>
+            </div>
+            <footer className={`research-case-footer mt-auto border-t border-divider-faint ${fullPage ? "px-5 py-3.5" : "px-4 py-3"}`}>
+              {loadingCard ? (
+                <CaseLoadingProgress progress={activeProgress} compact />
+              ) : (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate text-xs text-muted tabular-nums">
+                    {dateText ? m.cases_published_on({ date: dateText }) : m.cases_real_record()}
+                  </span>
+                  <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-primary">
+                    <span>{m.cases_view_detail()}</span>
+                    <ArrowRight size={14} aria-hidden="true" className="research-case-arrow" />
+                  </span>
+                </div>
+              )}
+            </footer>
+          </article>
+        </Link>
+        {errorForCard && !loadingCard && (
+          <div role="alert" className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-border-variant bg-background px-3 py-2 text-xs">
+            <span className="min-w-0 truncate text-accent-red">{errorForCard}</span>
+            <Button size="small" onClick={() => void openCase(item.id)}>{m.cases_retry()}</Button>
+          </div>
+        )}
+      </div>
+    );
   };
 
   return (
@@ -448,7 +575,7 @@ export function ResearchCases({ fullPage = false }: { fullPage?: boolean }) {
           <p className="m-0 text-base text-subtext">{m.cases_empty_all()}</p>
         </div>
       )}
-      {query.data && allCases.length > 0 && !rows.length && (
+      {fullPage && query.data && hasActiveFilter && allCases.length > 0 && !rows.length && (
         <div className="research-cases-empty flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border bg-background/60 px-6 py-12 text-center">
           <p className="m-0 text-sm text-subtext">{m.cases_empty_filtered()}</p>
           <Button
@@ -463,88 +590,53 @@ export function ResearchCases({ fullPage = false }: { fullPage?: boolean }) {
         </div>
       )}
 
-      {rows.length > 0 && (
-        <div className={`research-case-grid grid ${fullPage ? "grid-cols-3 gap-6 max-lg:grid-cols-2 max-sm:grid-cols-1" : "grid-cols-3 gap-5 max-lg:grid-cols-2 max-sm:grid-cols-1"}`}>
-          {rows.map((item, index) => {
-            const loadingCard = openingId === item.id;
-            const errorForCard = cardError?.id === item.id ? cardError.message : null;
-            const category = item.category?.trim() || m.case_default_category();
-            const isChineseSnapshot = locale === "en" && (item.locale ?? "zh-CN") === "zh-CN";
-            const summaryText = displayCaseSummary(item);
-            const dateText = formatCaseDate(item);
-            return (
-              <div key={item.id} className="min-w-0 flex flex-col">
-                <Link
-                  to="/cases/$caseId"
-                  params={{ caseId: item.id }}
-                  aria-busy={loadingCard || undefined}
-                  onPointerDown={() => prefetchCase(item.id)}
-                  onFocus={() => prefetchCase(item.id)}
-                  onClick={(event) => {
-                    if (!base || !user || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
-                    const options = caseDetailQuery(base, user.id, item.id, false);
-                    const state = queryClient.getQueryState(options.queryKey);
-                    if (state?.data && !state.isInvalidated && Date.now() - state.dataUpdatedAt < options.staleTime) return;
-                    event.preventDefault();
-                    void openCase(item.id);
-                  }}
-                  className="research-case-link flex min-w-0 flex-1 flex-col rounded-2xl text-text no-underline focus-visible:outline-none"
+      {fullPage && query.data && (
+        <div className="flex flex-col gap-10">
+          {groupedSections
+            .filter((section) => !hasActiveFilter || section.items.length > 0)
+            .map((section) => {
+              const SectionIcon = section.Icon;
+              return (
+                <section
+                  key={section.id}
+                  aria-labelledby={`cases-section-${section.id}`}
+                  className="flex flex-col gap-4"
                 >
-                  <article className="research-case-card flex h-full flex-1 flex-col overflow-hidden rounded-2xl border border-border-variant bg-background shadow-hairline">
-                    <div className="research-case-cover relative overflow-hidden bg-surface">
-                      <img
-                        src={resolveCaseCoverSrc(base, item, index)}
-                        alt=""
-                        className="research-case-cover-img block w-full object-cover"
-                        loading="lazy"
-                        onError={(event) => {
-                          const fallback = pickAutoCaseCover(item, index);
-                          if (event.currentTarget.src !== fallback) event.currentTarget.src = fallback;
-                        }}
-                      />
-                      <span className={`research-case-badge ${categoryBadgeClass(category)}`}>
-                        {category}
-                      </span>
-                      {isChineseSnapshot && (
-                        <span className="absolute right-2.5 bottom-2.5 rounded-full bg-background/90 px-2 py-0.5 text-xs font-medium text-subtext border border-border-variant">
-                          {m.cases_chinese_content_badge()}
+                  <div className="flex flex-wrap items-end justify-between gap-2 border-b border-border-variant pb-3">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <SectionIcon size={17} aria-hidden="true" className="shrink-0 text-primary" />
+                        <h2 id={`cases-section-${section.id}`} className="product-page-section-title m-0">
+                          {section.title}
+                        </h2>
+                        <span className="inline-flex items-center rounded-full bg-surface px-2 py-0.5 text-xs font-medium text-muted tabular-nums">
+                          {section.items.length}
                         </span>
-                      )}
+                      </div>
+                      <p className="mt-1 mb-0 text-xs text-subtext">{section.description}</p>
                     </div>
-                    <div className={`research-case-body flex flex-1 flex-col ${fullPage ? "p-5" : "p-4"}`}>
-                      <strong className="research-case-title block text-base font-semibold leading-snug text-text line-clamp-2">
-                        {item.title}
-                      </strong>
-                      <p className={`mt-2 mb-0 text-sm leading-relaxed text-subtext ${fullPage ? "line-clamp-3" : "line-clamp-2"}`}>
-                        {summaryText}
-                      </p>
-                    </div>
-                    <footer className={`research-case-footer mt-auto border-t border-divider-faint ${fullPage ? "px-5 py-3.5" : "px-4 py-3"}`}>
-                      {loadingCard ? (
-                        <CaseLoadingProgress progress={activeProgress} compact />
-                      ) : (
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="truncate text-xs text-muted tabular-nums">
-                            {dateText ? m.cases_published_on({ date: dateText }) : m.cases_real_record()}
-                          </span>
-                          <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-primary">
-                            <span>{m.cases_view_detail()}</span>
-                            <ArrowRight size={14} aria-hidden="true" className="research-case-arrow" />
-                          </span>
-                        </div>
-                      )}
-                    </footer>
-                  </article>
-                </Link>
-                {errorForCard && !loadingCard && (
-                  <div role="alert" className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-border-variant bg-background px-3 py-2 text-xs">
-                    <span className="min-w-0 truncate text-accent-red">{errorForCard}</span>
-                    <Button size="small" onClick={() => void openCase(item.id)}>{m.cases_retry()}</Button>
                   </div>
-                )}
-              </div>
-            );
-          })}
+                  {section.items.length > 0 ? (
+                    <div className="research-case-grid grid grid-cols-3 gap-6 max-lg:grid-cols-2 max-sm:grid-cols-1">
+                      {section.items.map((item, index) => renderCaseCard(item, index))}
+                    </div>
+                  ) : (
+                    <div className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-border bg-background/60 px-6 py-10 text-center">
+                      <div className="flex h-9 w-9 items-center justify-center rounded-full bg-surface text-muted">
+                        <SectionIcon size={16} aria-hidden="true" />
+                      </div>
+                      <p className="m-0 text-sm text-subtext">{section.emptyText}</p>
+                    </div>
+                  )}
+                </section>
+              );
+            })}
+        </div>
+      )}
+
+      {!fullPage && rows.length > 0 && (
+        <div className="research-case-grid grid grid-cols-3 gap-5 max-lg:grid-cols-2 max-sm:grid-cols-1">
+          {rows.map((item, index) => renderCaseCard(item, index))}
         </div>
       )}
     </section>

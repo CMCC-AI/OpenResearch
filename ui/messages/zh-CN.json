@@ -5985,5 +5985,14 @@
   "task_timing_hours_ago": "{hours} 小时前",
   "task_timing_elapsed": "已运行 {duration}",
   "task_timing_no_output": "{elapsed} · 暂无输出",
-  "task_timing_last_output": "{elapsed} · 最近输出 {ago}"
+  "task_timing_last_output": "{elapsed} · 最近输出 {ago}",
+  "fc_sec_general_title": "通用研究案例",
+  "fc_sec_general_desc": "覆盖文献综述、实验复现、数据分析与论文写作等通用科研场景。",
+  "fc_sec_general_empty": "暂无通用研究案例，管理员发布后会显示在这里。",
+  "fc_sec_discipline_title": "学科案例",
+  "fc_sec_discipline_desc": "面向代谢组学、生物信息、材料科学等垂直学科的专题研究示例。",
+  "fc_sec_discipline_empty": "暂无学科案例，后续将补充不同学科的专题研究示例。",
+  "fc_sec_workflow_title": "工作流案例",
+  "fc_sec_workflow_desc": "展示多步骤自动化科研工作流、编排节点与可复用流程模板。",
+  "fc_sec_workflow_empty": "暂无工作流案例，后续将补充可复用的科研工作流案例。"
 }

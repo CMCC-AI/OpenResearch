@@ -311,3 +311,24 @@ test("gateway sessions route public cases, covers, and read-only assets through 
   const previewHtml = renderToStaticMarkup(React.createElement(previewGw.CaseDetailPage, { caseId: detail.id, adminPreview: true }));
   assert.match(previewHtml, /请在网页管理后台预览案例草稿/);
 });
+
+test("full-page cases view organizes cases into general, discipline, and workflow sections", () => {
+  const generalCase = { id: "g1", title: "通用文献综述", summary: "跨学科综述", category: "文献综述", status: "published", revision: 1 };
+  const disciplineCase = { id: "d1", title: "非靶向代谢组分析", summary: "差异代谢物筛选", category: "代谢组学", status: "published", revision: 1 };
+  const workflowCase = { id: "w1", title: "自动化复现流程", summary: "端到端工作流", category: "工作流模板", status: "published", revision: 1 };
+
+  const view = components([generalCase, disciplineCase, workflowCase], false);
+  const html = renderToStaticMarkup(React.createElement(view.ResearchCases, { fullPage: true }));
+  const generalIdx = html.indexOf("通用研究案例");
+  const disciplineIdx = html.indexOf("学科案例");
+  const workflowIdx = html.indexOf("工作流案例");
+  assert.ok(generalIdx > -1 && disciplineIdx > generalIdx && workflowIdx > disciplineIdx);
+  assert.ok(html.indexOf("通用文献综述") > generalIdx && html.indexOf("通用文献综述") < disciplineIdx);
+  assert.ok(html.indexOf("非靶向代谢组分析") > disciplineIdx && html.indexOf("非靶向代谢组分析") < workflowIdx);
+  assert.ok(html.indexOf("自动化复现流程") > workflowIdx);
+
+  const emptySectionsView = components([generalCase], false);
+  const emptyHtml = renderToStaticMarkup(React.createElement(emptySectionsView.ResearchCases, { fullPage: true }));
+  assert.ok(emptyHtml.includes("暂无学科案例"));
+  assert.ok(emptyHtml.includes("暂无工作流案例"));
+});

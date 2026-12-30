@@ -29,6 +29,8 @@ export interface HarnessModel {
 
 const MODEL_DISPLAY_ALIASES: Record<string, string> = {
   jt236b: "jiutian-236b",
+  "deepseek-flash": "DeepSeek-V4.1 Flash",
+  "deepseek flash": "DeepSeek-V4.1 Flash",
 };
 
 function resolveModelDisplayAlias(id: string, displayName?: string): string | undefined {

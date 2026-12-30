@@ -870,7 +870,7 @@ export function DiscoverPage() {
   const [historyList, setHistoryList] = useState<DiscoverHistoryMeta[]>(() =>
     listDiscoverHistory(ownerKey),
   );
-  const [historyExpandedAll, setHistoryExpandedAll] = useState(false);
+  const [historyMenuOpen, setHistoryMenuOpen] = useState(false);
   const [restoringHistoryId, setRestoringHistoryId] = useState<string | null>(null);
 
   const [drawerPaperIndex, setDrawerPaperIndex] = useState<number | null>(null);
@@ -893,6 +893,7 @@ export function DiscoverPage() {
   const [exportBusy, setExportBusy] = useState(false);
 
   const searchOptionsRef = useRef<HTMLDivElement | null>(null);
+  const historyMenuRef = useRef<HTMLDivElement | null>(null);
   const scopeMenuRef = useRef<HTMLDivElement | null>(null);
   const toolsMenuRef = useRef<HTMLDivElement | null>(null);
   const retryControllers = useRef<Partial<Record<LiteratureSource, AbortController>>>({});
@@ -1726,7 +1727,7 @@ export function DiscoverPage() {
   );
 
   useEffect(() => {
-    if (!searchOptionsOpen && !scopeMenuOpen && !toolsMenuOpen) {
+    if (!searchOptionsOpen && !historyMenuOpen && !scopeMenuOpen && !toolsMenuOpen) {
       return;
     }
     const onPointerDown = (ev: PointerEvent) => {
@@ -1736,6 +1737,13 @@ export function DiscoverPage() {
         && !searchOptionsRef.current.contains(ev.target as Node)
       ) {
         setSearchOptionsOpen(false);
+      }
+      if (
+        historyMenuOpen
+        && historyMenuRef.current
+        && !historyMenuRef.current.contains(ev.target as Node)
+      ) {
+        setHistoryMenuOpen(false);
       }
       if (
         scopeMenuOpen
@@ -1755,6 +1763,7 @@ export function DiscoverPage() {
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") {
         setSearchOptionsOpen(false);
+        setHistoryMenuOpen(false);
         setScopeMenuOpen(false);
         closeToolsMenu();
       }
@@ -1765,7 +1774,7 @@ export function DiscoverPage() {
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [searchOptionsOpen, scopeMenuOpen, toolsMenuOpen, closeToolsMenu]);
+  }, [searchOptionsOpen, historyMenuOpen, scopeMenuOpen, toolsMenuOpen, closeToolsMenu]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -2249,91 +2258,205 @@ export function DiscoverPage() {
                   placeholder={m.dp_search_ph()}
                 />
                 {!hasActiveSearch && (
-                  <div ref={searchOptionsRef} className="relative inline-flex items-center">
-                    <button
-                      type="button"
-                      aria-expanded={searchOptionsOpen}
-                      aria-label={m.dp_sources_scope_aria()}
-                      title={m.dp_sources_scope_aria()}
-                      onClick={() => setSearchOptionsOpen((v) => !v)}
-                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
-                        source !== "all" || scope !== "all" || searchOptionsOpen
-                          ? "border-primary bg-primary-subtle font-medium text-primary"
-                          : "border-border-variant bg-surface text-subtext hover:border-primary hover:text-primary"
-                      }`}
-                    >
-                      <SlidersHorizontal size={14} />
-                      {(source !== "all" || scope !== "all") && (
-                        <span>
-                          {[
-                            source !== "all" ? sources.find((s) => s.id === source)?.label : null,
-                            scope !== "all" ? scopes.find((s) => s.id === scope)?.label : null,
-                          ]
-                            .filter(Boolean)
-                            .join(" · ")}
-                        </span>
-                      )}
-                    </button>
-                    {searchOptionsOpen && (
-                      <div
-                        role="region"
-                        aria-label={m.dp_scope_channel_aria()}
-                        className="absolute top-full right-0 z-30 mt-2 w-104 max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-background p-3.5 text-xs shadow-elevated"
+                  <>
+                    <div ref={searchOptionsRef} className="relative inline-flex items-center">
+                      <button
+                        type="button"
+                        aria-expanded={searchOptionsOpen}
+                        aria-label={m.dp_sources_scope_aria()}
+                        title={m.dp_sources_scope_aria()}
+                        onClick={() => {
+                          setHistoryMenuOpen(false);
+                          setSearchOptionsOpen((v) => !v);
+                        }}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
+                          source !== "all" || scope !== "all" || searchOptionsOpen
+                            ? "border-primary bg-primary-subtle font-medium text-primary"
+                            : "border-border-variant bg-surface text-subtext hover:border-primary hover:text-primary"
+                        }`}
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-medium text-text">{m.dp_scope_heading()}</span>
-                          {(source !== "all" || scope !== "all") && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSource("all");
-                                setScope("all");
-                              }}
-                              className="text-primary hover:underline"
-                            >
-                              {m.dp_reset_default()}
-                            </button>
-                          )}
-                        </div>
-                        <div className="mt-2 flex flex-wrap gap-1.5">
-                          {scopes.map((item) => (
-                            <button
-                              key={item.id}
-                              type="button"
-                              onClick={() => setScope(item.id)}
-                              className={`rounded-md border px-2.5 py-1 ${
-                                scope === item.id
-                                  ? "border-primary bg-primary-subtle font-medium text-primary"
-                                  : "border-border-variant bg-surface text-subtext hover:border-primary"
-                              }`}
-                            >
-                              {item.label}
-                            </button>
-                          ))}
-                        </div>
-                        <div className="mt-3 border-t border-border-variant pt-3">
-                          <span className="font-medium text-text">{m.dp_sources_heading()}</span>
+                        <SlidersHorizontal size={14} />
+                        {(source !== "all" || scope !== "all") && (
+                          <span>
+                            {[
+                              source !== "all" ? sources.find((s) => s.id === source)?.label : null,
+                              scope !== "all" ? scopes.find((s) => s.id === scope)?.label : null,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </span>
+                        )}
+                      </button>
+                      {searchOptionsOpen && (
+                        <div
+                          role="region"
+                          aria-label={m.dp_scope_channel_aria()}
+                          className="absolute top-full right-0 z-30 mt-2 w-104 max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-background p-3.5 text-xs shadow-elevated"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-medium text-text">{m.dp_scope_heading()}</span>
+                            {(source !== "all" || scope !== "all") && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSource("all");
+                                  setScope("all");
+                                }}
+                                className="text-primary hover:underline"
+                              >
+                                {m.dp_reset_default()}
+                              </button>
+                            )}
+                          </div>
                           <div className="mt-2 flex flex-wrap gap-1.5">
-                            {sources.map((item) => (
+                            {scopes.map((item) => (
                               <button
                                 key={item.id}
                                 type="button"
-                                onClick={() => setSource(item.id)}
-                                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 ${
-                                  source === item.id
+                                onClick={() => setScope(item.id)}
+                                className={`rounded-md border px-2.5 py-1 ${
+                                  scope === item.id
                                     ? "border-primary bg-primary-subtle font-medium text-primary"
                                     : "border-border-variant bg-surface text-subtext hover:border-primary"
                                 }`}
                               >
-                                {item.id !== "all" && <LitSourceLogo source={item.id} size={13} decorative />}
                                 {item.label}
                               </button>
                             ))}
                           </div>
+                          <div className="mt-3 border-t border-border-variant pt-3">
+                            <span className="font-medium text-text">{m.dp_sources_heading()}</span>
+                            <div className="mt-2 flex flex-wrap gap-1.5">
+                              {sources.map((item) => (
+                                <button
+                                  key={item.id}
+                                  type="button"
+                                  onClick={() => setSource(item.id)}
+                                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 ${
+                                    source === item.id
+                                      ? "border-primary bg-primary-subtle font-medium text-primary"
+                                      : "border-border-variant bg-surface text-subtext hover:border-primary"
+                                  }`}
+                                >
+                                  {item.id !== "all" && <LitSourceLogo source={item.id} size={13} decorative />}
+                                  {item.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
                         </div>
+                      )}
+                    </div>
+                    {historyList.length > 0 && (
+                      <div ref={historyMenuRef} className="relative inline-flex items-center">
+                        <button
+                          type="button"
+                          aria-haspopup="menu"
+                          aria-expanded={historyMenuOpen}
+                          aria-label={m.dp_recent_searches()}
+                          title={`${m.dp_recent_searches()} (${historyList.length})`}
+                          onClick={() => {
+                            setSearchOptionsOpen(false);
+                            setHistoryMenuOpen((v) => !v);
+                          }}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
+                            historyMenuOpen
+                              ? "border-primary bg-primary-subtle font-medium text-primary"
+                              : "border-border-variant bg-surface text-subtext hover:border-primary hover:text-primary"
+                          }`}
+                        >
+                          <History size={14} />
+                          <span className="tabular-nums">{historyList.length}</span>
+                        </button>
+                        {historyMenuOpen && (
+                          <div
+                            role="menu"
+                            aria-label={m.dp_recent_searches()}
+                            className="absolute top-full right-0 z-30 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-background p-2.5 text-xs shadow-elevated"
+                          >
+                            <div className="mb-2 flex items-center justify-between border-b border-border-variant pb-2">
+                              <span className="font-medium text-text">{m.dp_recent_searches()} ({historyList.length})</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setHistoryMenuOpen(false);
+                                  void handleClearHistory();
+                                }}
+                                className="text-muted hover:text-text"
+                              >
+                                {m.dp_clear()}
+                              </button>
+                            </div>
+                            <div className="max-h-72 space-y-1 overflow-y-auto">
+                              {historyList.map((item) => (
+                                <div
+                                  key={item.id}
+                                  className="group flex items-start justify-between gap-2 rounded-lg border border-border-variant bg-surface px-2.5 py-2 transition-colors hover:border-primary"
+                                >
+                                  <button
+                                    type="button"
+                                    disabled={restoringHistoryId === item.id}
+                                    onClick={() => {
+                                      setHistoryMenuOpen(false);
+                                      void handleRestoreHistory(item);
+                                    }}
+                                    className="min-w-0 flex-1 bg-transparent p-0 text-left disabled:opacity-60"
+                                  >
+                                    <div className="truncate font-medium text-text">
+                                      {item.query}
+                                    </div>
+                                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted">
+                                      <span>{m.dp_count_papers({ count: item.corePaperCount })}</span>
+                                      {item.scope !== "all" && (
+                                        <span>· {SCOPE_SHORT_LABEL[item.scope]}</span>
+                                      )}
+                                      {item.source !== "all" && (
+                                        <span>· {LIT_SOURCE_NAME[item.source]}</span>
+                                      )}
+                                      {item.hasGraph && (
+                                        <span className="rounded bg-background px-1.5 py-0.5 text-subtext">
+                                          {m.dp_has_graph()}
+                                        </span>
+                                      )}
+                                      {item.hasBrief && (
+                                        <span className="rounded bg-primary-subtle px-1.5 py-0.5 text-primary">
+                                          {m.dp_has_brief()}
+                                        </span>
+                                      )}
+                                      <span>{formatRelativeTimeZh(item.updatedAt)}</span>
+                                    </div>
+                                  </button>
+                                  <div className="flex shrink-0 items-center gap-0.5 pt-0.5">
+                                    <button
+                                      type="button"
+                                      title={m.dp_rerun_tip()}
+                                      aria-label={m.dp_rerun_aria({ query: item.query })}
+                                      onClick={() => {
+                                        setHistoryMenuOpen(false);
+                                        handleRefreshHistory(item);
+                                      }}
+                                      className="rounded p-1 text-muted hover:bg-background hover:text-primary"
+                                    >
+                                      <RefreshCw size={12} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      title={m.dp_delete_tip()}
+                                      aria-label={m.dp_delete_aria({ query: item.query })}
+                                      onClick={() => void handleDeleteHistory(item.id)}
+                                      className="rounded p-1 text-muted hover:bg-background hover:text-accent-red"
+                                    >
+                                      <X size={12} />
+                                    </button>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
-                  </div>
+                  </>
                 )}
                 {hasActiveSearch && (
                   <div className="flex shrink-0 items-center gap-1">
@@ -2976,102 +3099,6 @@ export function DiscoverPage() {
                   ))}
                 </div>
               )}
-            </section>
-          )}
-
-          {!hasActiveSearch && historyList.length > 0 && (
-            <section aria-label={m.dp_recent_searches()} className="mt-5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  <History size={14} className="text-muted" aria-hidden="true" />
-                  <h2 className="m-0 text-sm font-normal text-subtext">{m.dp_recent_searches()}</h2>
-                  <span className="text-sm text-muted">· {historyList.length}</span>
-                </div>
-                <div className="flex items-center gap-3 text-xs">
-                  {historyList.length > 8 && (
-                    <button
-                      type="button"
-                      onClick={() => setHistoryExpandedAll((v) => !v)}
-                      className="text-subtext hover:text-primary hover:underline"
-                    >
-                      {historyExpandedAll ? m.dp_collapse() : m.dp_expand_all({ count: historyList.length })}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => void handleClearHistory()}
-                    className="text-muted hover:text-text"
-                  >
-                    {m.dp_clear()}
-                  </button>
-                </div>
-              </div>
-              <div className="mt-2.5 grid grid-cols-4 gap-2.5 max-xl:grid-cols-3 max-md:grid-cols-2 max-sm:grid-cols-1">
-                {(historyExpandedAll ? historyList : historyList.slice(0, 8)).map((item) => (
-                  <div
-                    key={item.id}
-                    className="group min-w-0 rounded-xl border border-border-variant/75 bg-transparent px-3 py-2.5 transition-colors hover:border-primary/50 hover:bg-background/60"
-                  >
-                    <div className="flex items-center justify-between gap-1.5">
-                      <button
-                        type="button"
-                        disabled={restoringHistoryId === item.id}
-                        title={item.query}
-                        onClick={() => void handleRestoreHistory(item)}
-                        className="min-w-0 flex-1 truncate bg-transparent p-0 text-left text-sm font-normal text-text disabled:opacity-60"
-                      >
-                        {item.query}
-                      </button>
-                      <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                        <button
-                          type="button"
-                          title={m.dp_rerun_tip()}
-                          aria-label={m.dp_rerun_aria({ query: item.query })}
-                          onClick={() => handleRefreshHistory(item)}
-                          className="rounded p-0.5 text-muted hover:bg-surface hover:text-primary"
-                        >
-                          <RefreshCw size={12} />
-                        </button>
-                        <button
-                          type="button"
-                          title={m.dp_delete_tip()}
-                          aria-label={m.dp_delete_aria({ query: item.query })}
-                          onClick={() => void handleDeleteHistory(item.id)}
-                          className="rounded p-0.5 text-muted hover:bg-surface hover:text-accent-red"
-                        >
-                          <X size={12} />
-                        </button>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={restoringHistoryId === item.id}
-                      title={m.dp_restore_snap_tip()}
-                      onClick={() => void handleRestoreHistory(item)}
-                      className="mt-1.5 flex w-full min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap bg-transparent p-0 text-left text-xs text-muted disabled:opacity-60"
-                    >
-                      <span className="shrink-0">{m.dp_count_papers({ count: item.corePaperCount })}</span>
-                      {item.scope !== "all" && (
-                        <span className="shrink-0">· {SCOPE_SHORT_LABEL[item.scope]}</span>
-                      )}
-                      {item.source !== "all" && (
-                        <span className="shrink-0">· {LIT_SOURCE_NAME[item.source]}</span>
-                      )}
-                      {item.hasGraph && (
-                        <span className="shrink-0 rounded bg-surface px-1.5 py-0.5 text-subtext">
-                          {m.dp_has_graph()}
-                        </span>
-                      )}
-                      {item.hasBrief && (
-                        <span className="shrink-0 rounded bg-primary-subtle px-1.5 py-0.5 text-primary">
-                          {m.dp_has_brief()}
-                        </span>
-                      )}
-                      <span className="min-w-0 truncate">· {formatRelativeTimeZh(item.updatedAt)}</span>
-                    </button>
-                  </div>
-                ))}
-              </div>
             </section>
           )}
 

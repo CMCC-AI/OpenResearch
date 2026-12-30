@@ -94,3 +94,30 @@ test("groupModelsByProvider groups models by supplier and renders SVG logos", ()
     assert.match(svg, /aria-hidden="true"/);
   }
 });
+
+test("CmccRouter DeepSeek model splits into DeepSeek provider with V4.1 Flash label", () => {
+  const { groupModelsByProvider } = loadProviderLogoModule();
+  const { harnessModelLabel, modelLabel } = loadApiModelHelpers();
+
+  const models = [
+    { id: "CmccRouter/deepseek-flash", displayName: "DeepSeek Flash" },
+    { id: "CmccRouter/auto", displayName: "自动" },
+    { id: "CmccRouter/ds-route", displayName: "DeepSeek Flash" },
+    { id: "opencode/deepseek-v4.1-flash-free", displayName: "DeepSeek V4.1 Flash Free" },
+  ];
+
+  const groups = groupModelsByProvider(models);
+  assert.deepEqual(
+    groups.map((g) => ({ key: g.key, label: g.label, count: g.models.length })),
+    [
+      { key: "deepseek", label: "DeepSeek", count: 2 },
+      { key: "other", label: "CmccRouter", count: 1 },
+      { key: "opencode", label: "免费模型", count: 1 },
+    ],
+  );
+
+  assert.equal(harnessModelLabel({ id: "CmccRouter/deepseek-flash", displayName: "DeepSeek Flash" }), "DeepSeek-V4.1 Flash");
+  assert.equal(harnessModelLabel({ id: "CmccRouter/ds-route", displayName: "DeepSeek Flash" }), "DeepSeek-V4.1 Flash");
+  assert.equal(modelLabel("CmccRouter/deepseek-flash"), "DeepSeek-V4.1 Flash");
+  assert.equal(harnessModelLabel({ id: "opencode/deepseek-v4.1-flash-free", displayName: "DeepSeek V4.1 Flash Free" }), "DeepSeek V4.1 Flash Free");
+});

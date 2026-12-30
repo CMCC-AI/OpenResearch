@@ -1,1 +1,0 @@
-import{g as t}from"./index-DAN6QT0b.js";const n=e=>`Period ${e==null?void 0:e.period}`,o=e=>`账期 ${e==null?void 0:e.period}`,l=((e,r={})=>(r.locale??t())==="zh-CN"?o(e):n(e)),c=()=>"Saving…",_=()=>"正在保存…",d=((e={},r={})=>(r.locale??t())==="zh-CN"?_():c());export{l as a,d as b};
