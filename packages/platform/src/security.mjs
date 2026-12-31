@@ -24,6 +24,7 @@ export class HttpError extends Error {
     super(message);
     this.status = status;
     if (options.code) this.code = options.code;
+    if (options.type) this.errorType = options.type;
     if (options.headers) this.headers = options.headers;
   }
 }

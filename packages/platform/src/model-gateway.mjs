@@ -5,6 +5,102 @@ import { body, MAX_BODY } from "./tunnel.mjs";
 import { tokenInteger } from "./token-quotas.mjs";
 import { t } from "./i18n.mjs";
 
+async function readBoundedText(body, maxBytes = 16 * 1024) {
+  if (!body) return "";
+  const chunks = [];
+  let bytes = 0;
+  let reader;
+  try {
+    if (typeof body.getReader === "function") {
+      reader = body.getReader();
+      while (bytes < maxBytes) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        const buf = Buffer.from(value);
+        const remaining = maxBytes - bytes;
+        if (buf.length > remaining) {
+          chunks.push(buf.subarray(0, remaining));
+          bytes += remaining;
+          break;
+        }
+        chunks.push(buf);
+        bytes += buf.length;
+      }
+      return Buffer.concat(chunks).toString("utf8");
+    }
+    if (typeof body[Symbol.asyncIterator] === "function") {
+      for await (const chunk of body) {
+        if (!chunk) continue;
+        const buf = Buffer.from(chunk);
+        const remaining = maxBytes - bytes;
+        if (buf.length > remaining) {
+          chunks.push(buf.subarray(0, remaining));
+          bytes += remaining;
+          break;
+        }
+        chunks.push(buf);
+        bytes += buf.length;
+      }
+      return Buffer.concat(chunks).toString("utf8");
+    }
+    return "";
+  } catch {
+    return Buffer.concat(chunks).toString("utf8");
+  } finally {
+    if (reader) {
+      await reader.cancel().catch(() => {});
+      try {
+        reader.releaseLock?.();
+      } catch {
+        // Ignore release errors after cancel.
+      }
+    } else if (typeof body.cancel === "function") {
+      await body.cancel().catch(() => {});
+    } else if (typeof body.destroy === "function") {
+      try {
+        body.destroy();
+      } catch {
+        // Ignore destroy errors.
+      }
+    }
+  }
+}
+
+const OVERFLOW_EXCLUSION_RE =
+  /rate[\s_-]?limit|too many requests|throttl|tokens? per (?:min(?:ute)?|sec(?:ond)?|day|hour)|max_tokens must be less than|quota|insufficient_quota|\b(?:tpm|rpm)\b|限流|频次|频率|配额|额度/i;
+
+const CONTEXT_OVERFLOW_RE =
+  /context_length_exceeded|model_context_window_exceeded|context_window_exceeded|maximum context length|exceeds the (?:model(?:'s)? )?(?:maximum )?context|prompt (?:is )?too long|input (?:is )?too long|input length.*exceed|range of input length|token count exceeds|request too large.*context|too many tokens|context length.*exceed|tokens? exceed.*(?:limit|maximum|window|context)|(?:输入|上下文|提示词).{0,16}(?:过长|超长|超出|超过)/i;
+
+const PAYLOAD_TOO_LARGE_RE =
+  /payload too large|request entity too large|body too large|request payload is too large|请求体过大/i;
+
+export function classifyUpstreamRejection(status, rawText = "") {
+  if (status !== 400 && status !== 413 && status !== 422) return null;
+  const text = typeof rawText === "string" ? rawText : "";
+  if (text && OVERFLOW_EXCLUSION_RE.test(text)) return null;
+  if (text && CONTEXT_OVERFLOW_RE.test(text)) {
+    return {
+      status: 400,
+      code: "context_length_exceeded",
+      type: "invalid_request_error",
+      message:
+        "This model's maximum context length was exceeded. Please reduce the length of the messages.",
+    };
+  }
+  if (status === 413 || (text && PAYLOAD_TOO_LARGE_RE.test(text))) {
+    return {
+      status: 413,
+      code: "payload_too_large",
+      type: "invalid_request_error",
+      message:
+        "Request payload is too large. Please reduce the size of the messages.",
+    };
+  }
+  return null;
+}
+
 export function quotaConfiguration(env) {
   check(
     env.TOKEN_QUOTAS_ENABLED === undefined ||
@@ -598,12 +694,20 @@ export function modelGateway({
     const model = models.find((m) => m.id === input.model);
     check(model, 400, t("This model is not available.", "该模型未开放"));
     check(
-      Array.isArray(input.messages) &&
-        input.messages.length > 0 &&
-        input.messages.length <= 1000,
+      Array.isArray(input.messages) && input.messages.length > 0,
       400,
       t("Invalid message list.", "消息列表无效"),
     );
+    if (input.messages.length > 1000) {
+      throw new HttpError(
+        400,
+        "This model's maximum context length was exceeded. Please reduce the length of the messages.",
+        {
+          code: "context_length_exceeded",
+          type: "invalid_request_error",
+        },
+      );
+    }
     check(
       input.messages.every(
         (m) =>
@@ -741,10 +845,22 @@ export function modelGateway({
           upstream.headers.get("request-id"),
       );
       if (!upstream.ok) {
-        await upstream.body?.cancel();
+        const rejectionText = [400, 413, 422].includes(upstream.status)
+          ? await readBoundedText(upstream.body, 16 * 1024)
+          : (await upstream.body?.cancel(), "");
         if ([400, 401, 403, 404, 413, 422, 429].includes(upstream.status)) {
           await quota.settle(request, 0, null, "provider_rejected");
           settled = true;
+        }
+        const classified = classifyUpstreamRejection(
+          upstream.status,
+          rejectionText,
+        );
+        if (classified) {
+          throw new HttpError(classified.status, classified.message, {
+            code: classified.code,
+            type: classified.type,
+          });
         }
         throw new HttpError(
           424,

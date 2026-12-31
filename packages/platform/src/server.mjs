@@ -1907,6 +1907,22 @@ export async function createPlatform(
         }
       }
       const errLocale = requestLocale(req);
+      const gatewayType =
+        error instanceof HttpError && error.errorType
+          ? error.errorType
+          : error.status === 402
+            ? "insufficient_quota"
+            : error.status === 413
+              ? "invalid_request_error"
+              : "model_gateway_error";
+      const gatewayCode =
+        error instanceof HttpError && error.code
+          ? error.code
+          : error.status === 402
+            ? "insufficient_quota"
+            : error.status === 413
+              ? "payload_too_large"
+              : "gateway_error";
       json(
         res,
         failedPath.startsWith("/api/platform/model-gateway/")
@@ -1920,12 +1936,8 @@ export async function createPlatform(
                         "Model gateway is temporarily unavailable.",
                         "模型网关暂不可用",
                       ),
-                type:
-                  error.status === 402
-                    ? "insufficient_quota"
-                    : "model_gateway_error",
-                code:
-                  error.status === 402 ? "insufficient_quota" : "gateway_error",
+                type: gatewayType,
+                code: gatewayCode,
               },
             }
           : {

@@ -464,3 +464,73 @@ test("native verification uses saved routing, denies tools, redacts failures and
     await new Promise((resolve) => upstream.close(resolve));
   }
 });
+
+test("save validates and preserves optional model context and output limits", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "opencode-limits-"));
+  const file = join(dir, "opencode.json");
+  try {
+    const settings = opencodeSettings(file);
+    const saved = await settings.save({
+      providerId: "company",
+      npm: "@ai-sdk/openai-compatible",
+      baseUrl: "https://models.example.invalid/v1",
+      modelId: "long-ctx",
+      apiKey: draft.apiKey,
+      contextTokens: 200000,
+      maxOutputTokens: 16384,
+    });
+    assert.equal(saved.contextTokens, 200000);
+    assert.equal(saved.maxOutputTokens, 16384);
+
+    // Omitting limit fields preserves the previously configured limit.
+    const preserved = await settings.save({
+      providerId: "company",
+      npm: "@ai-sdk/openai-compatible",
+      baseUrl: "https://models.example.invalid/v1",
+      modelId: "long-ctx",
+      apiKey: "",
+    });
+    assert.equal(preserved.contextTokens, 200000);
+    assert.equal(preserved.maxOutputTokens, 16384);
+
+    const disk = JSON.parse(await readFile(file, "utf8"));
+    assert.deepEqual(disk.provider.company.models["long-ctx"].limit, {
+      context: 200000,
+      output: 16384,
+    });
+
+    await assert.rejects(
+      settings.save({
+        providerId: "company",
+        npm: "@ai-sdk/openai-compatible",
+        baseUrl: "https://models.example.invalid/v1",
+        modelId: "long-ctx",
+        contextTokens: 1000,
+        maxOutputTokens: 2000,
+      }),
+      { status: 400 },
+    );
+    await assert.rejects(
+      settings.save({
+        providerId: "company",
+        npm: "@ai-sdk/openai-compatible",
+        baseUrl: "https://models.example.invalid/v1",
+        modelId: "long-ctx",
+        contextTokens: 20000000,
+      }),
+      { status: 400 },
+    );
+    await assert.rejects(
+      settings.save({
+        providerId: "company",
+        npm: "@ai-sdk/openai-compatible",
+        baseUrl: "https://models.example.invalid/v1",
+        modelId: "long-ctx",
+        contextTokens: 0,
+      }),
+      { status: 400 },
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

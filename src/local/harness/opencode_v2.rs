@@ -167,20 +167,21 @@ pub(super) async fn run_turn(
         .filter_map(|m| m["id"].as_str().map(str::to_owned))
         .collect();
     let previous_model = last_assistant_model(&before);
-    let active_model = active_model_id(ctx.model.as_deref(), &before);
+    let mut active_model = active_model_id(ctx.model.as_deref(), &before);
+    let mut context_window = None;
     let model_context = if let Some(active_model) = active_model.as_deref() {
-        let (supports_image_input, has_vision_delegate) =
-            lookup_model_vision_status(&endpoint, active_model).await;
+        let capabilities = lookup_model_capabilities(&endpoint, active_model).await;
+        context_window = capabilities.context_window;
         format_model_context(
             active_model,
             previous_model.as_deref(),
-            supports_image_input,
-            has_vision_delegate,
+            capabilities.supports_image_input,
+            capabilities.has_vision_delegate,
         )
     } else {
         None
     };
-    let prompt_text = inject_model_context(&ctx.text, model_context.as_deref());
+    let mut prompt_text = inject_model_context(&ctx.text, model_context.as_deref());
     let prompt_id = format!("msg_{}", uuid::Uuid::new_v4().simple());
     ctx.persist_delivery(DeliveryState::Unknown)?;
     // A transport failure can follow durable admission. Never replay this POST.
@@ -194,7 +195,15 @@ pub(super) async fn run_turn(
         ctx.persist_delivery(DeliveryState::Accepted)?;
     }
     let mut result = drive_turn(
-        ctx, &endpoint, &native_id, &path, &prompt_id, admission, &previous, events,
+        ctx,
+        &endpoint,
+        &native_id,
+        &path,
+        &prompt_id,
+        admission,
+        &previous,
+        events,
+        context_window,
     )
     .await;
     if let Err(ref err) = result {
@@ -216,6 +225,11 @@ pub(super) async fn run_turn(
                             &json!({"model": {"providerID": provider, "id": id}}),
                         )
                         .await?;
+                        let retry_context_window =
+                            lookup_model_capabilities(&endpoint, &vision_model)
+                                .await
+                                .context_window;
+                        context_window = retry_context_window;
                         let retry_events = subscribe(&endpoint).await?;
                         let retry_before =
                             get(&endpoint, &endpoint.v2_export_path(&native_id)).await?;
@@ -230,6 +244,8 @@ pub(super) async fn run_turn(
                             true,
                         );
                         let retry_text = inject_model_context(&ctx.text, retry_context.as_deref());
+                        active_model = Some(vision_model.clone());
+                        prompt_text = retry_text.clone();
                         let retry_prompt_id = format!("msg_{}", uuid::Uuid::new_v4().simple());
                         ctx.persist_delivery(DeliveryState::Unknown)?;
                         let retry_admission = post(
@@ -250,11 +266,31 @@ pub(super) async fn run_turn(
                             retry_admission,
                             &retry_previous,
                             retry_events,
+                            retry_context_window,
                         )
                         .await;
                     }
                 }
             }
+        }
+    }
+    if let Err(ref err) = result {
+        let terminal_msg = ctx.terminal_error_message().unwrap_or("").to_string();
+        let err_msg = err.to_string();
+        if let Some(recovered) = recover_context_overflow(
+            ctx,
+            &endpoint,
+            &native_id,
+            &path,
+            active_model.as_deref(),
+            &prompt_text,
+            &terminal_msg,
+            &err_msg,
+            context_window,
+        )
+        .await
+        {
+            result = recovered;
         }
     }
     ctx.host.clear_opencode_steers(&ctx.session_id);
@@ -271,6 +307,7 @@ async fn drive_turn(
     admission: Result<()>,
     previous: &HashSet<String>,
     mut events: futures::stream::Peekable<BoxStream<'static, Result<Value>>>,
+    context_window: Option<u64>,
 ) -> Result<()> {
     let mut turn = Turn {
         endpoint,
@@ -283,6 +320,7 @@ async fn drive_turn(
         steps: Vec::new(),
         recorded: HashSet::new(),
         surfaced: HashSet::new(),
+        context_window,
     };
     let mut answered = ctx.host.prompt_answered.subscribe();
     turn.reconcile(ctx).await?;
@@ -375,6 +413,20 @@ async fn drive_turn(
             None if kind == "session.retry.scheduled" => {
                 if apply_retry_scheduled_event(ctx, native_id, data) {
                     stale = true;
+                    let _ = ctx.flush_active_async().await;
+                }
+            }
+            None if data["sessionID"].as_str() == Some(native_id)
+                && matches!(
+                    kind,
+                    "session.compaction.started"
+                        | "session.compaction.ended"
+                        | "session.compaction.failed"
+                ) =>
+            {
+                stale = true;
+                if kind == "session.compaction.started" {
+                    let _ = turn.reconcile(ctx).await;
                     let _ = ctx.flush_active_async().await;
                 }
             }
@@ -593,6 +645,7 @@ struct Turn<'a> {
     steps: Vec<Value>,
     recorded: HashSet<String>,
     surfaced: HashSet<String>,
+    context_window: Option<u64>,
 }
 
 impl Turn<'_> {
@@ -684,6 +737,7 @@ impl Turn<'_> {
             &current,
             self.previous,
             &mut self.recorded,
+            self.context_window,
         )
         .await?;
         if self.holds_prompt(&projection)? && ctx.delivery_state() != DeliveryState::Accepted {
@@ -739,11 +793,39 @@ async fn merge_projection(
     messages: &[Value],
     previous: &HashSet<String>,
     recorded: &mut HashSet<String>,
+    context_window: Option<u64>,
 ) -> Result<bool> {
     let mut answered = false;
-    for message in messages.iter().filter(|m| {
-        m["id"].as_str().is_some_and(|id| !previous.contains(id)) && m["type"] == "assistant"
-    }) {
+    for message in messages
+        .iter()
+        .filter(|m| m["id"].as_str().is_some_and(|id| !previous.contains(id)))
+    {
+        if message["type"] == "compaction" {
+            let Some(id) = message["id"].as_str() else {
+                continue;
+            };
+            let error = message
+                .get("error")
+                .filter(|value| !value.is_null())
+                .map(error_text);
+            // OpenCode reports a compaction's lifecycle in `status`, not `time.completed`.
+            let status = match message["status"].as_str() {
+                Some("failed") => "error",
+                _ if error.is_some() => "error",
+                Some("completed") => "completed",
+                _ => "running",
+            };
+            ctx.upsert_part(WirePart::tool(
+                format!("compact:{id}"),
+                "compacted",
+                status,
+                error,
+            ));
+            continue;
+        }
+        if message["type"] != "assistant" {
+            continue;
+        }
         if message.get("retry").is_none_or(Value::is_null)
             && message
                 .pointer("/time/completed")
@@ -766,7 +848,7 @@ async fn merge_projection(
         if let Some(used) = opencode_used_tokens(message.get("tokens")) {
             ctx.report_usage(ContextUsage {
                 used_tokens: used,
-                context_window: None,
+                context_window,
             });
         }
         if let Some(retry) = message.get("retry").filter(|retry| !retry.is_null()) {
@@ -1466,12 +1548,36 @@ fn active_model_id(configured: Option<&str>, projection: &Value) -> Option<Strin
         .or_else(|| last_assistant_model(projection))
 }
 
-async fn lookup_model_vision_status(
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct ActiveModelCapabilities {
+    supports_image_input: Option<bool>,
+    has_vision_delegate: bool,
+    context_window: Option<u64>,
+}
+
+fn model_context_window(model: &Value) -> Option<u64> {
+    let input = model
+        .pointer("/limit/input")
+        .and_then(Value::as_u64)
+        .filter(|value| *value > 0);
+    let context = model
+        .pointer("/limit/context")
+        .and_then(Value::as_u64)
+        .filter(|value| *value > 0);
+    match (input, context) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    }
+}
+
+async fn lookup_model_capabilities(
     endpoint: &AgentEndpoint,
     active_model: &str,
-) -> (Option<bool>, bool) {
+) -> ActiveModelCapabilities {
     let Some((provider, id)) = active_model.split_once('/') else {
-        return (None, false);
+        return ActiveModelCapabilities::default();
     };
     let Ok(response) = endpoint
         .client
@@ -1480,30 +1586,261 @@ async fn lookup_model_vision_status(
         .send()
         .await
     else {
-        return (None, false);
+        return ActiveModelCapabilities::default();
     };
     if !response.status().is_success() {
-        return (None, false);
+        return ActiveModelCapabilities::default();
     }
     let Ok(catalog) = response.json::<Value>().await else {
-        return (None, false);
+        return ActiveModelCapabilities::default();
     };
     let Some(entries) = catalog["data"].as_array() else {
-        return (None, false);
+        return ActiveModelCapabilities::default();
     };
-    let supports_image_input = entries
-        .iter()
-        .find(|entry| {
-            entry["providerID"].as_str() == Some(provider) && entry["id"].as_str() == Some(id)
-        })
-        .and_then(image_input);
+    let active_entry = entries.iter().find(|entry| {
+        entry["providerID"].as_str() == Some(provider) && entry["id"].as_str() == Some(id)
+    });
+    let supports_image_input = active_entry.and_then(image_input);
+    let context_window = active_entry.and_then(model_context_window);
     let has_vision_delegate = entries.iter().any(|entry| image_input(entry) == Some(true));
-    (supports_image_input, has_vision_delegate)
+    ActiveModelCapabilities {
+        supports_image_input,
+        has_vision_delegate,
+        context_window,
+    }
 }
 
 #[cfg(test)]
 async fn lookup_model_image_input(endpoint: &AgentEndpoint, active_model: &str) -> Option<bool> {
-    lookup_model_vision_status(endpoint, active_model).await.0
+    lookup_model_capabilities(endpoint, active_model)
+        .await
+        .supports_image_input
+}
+
+fn contains_ascii_word(haystack: &str, word: &str) -> bool {
+    let bytes = haystack.as_bytes();
+    let mut start = 0;
+    while let Some(offset) = haystack[start..].find(word) {
+        let pos = start + offset;
+        let end = pos + word.len();
+        let before_ok = pos == 0 || !bytes[pos - 1].is_ascii_alphanumeric();
+        let after_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+        if before_ok && after_ok {
+            return true;
+        }
+        start = pos + 1;
+    }
+    false
+}
+
+fn is_context_overflow_error(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    const EXCLUSIONS: &[&str] = &[
+        "rate limit",
+        "rate_limit",
+        "rate-limit",
+        "too many requests",
+        "throttl",
+        "tokens per min",
+        "tokens per sec",
+        "tokens per day",
+        "tokens per hour",
+        "token per min",
+        "token per day",
+        "max_tokens must be less than",
+        "insufficient_quota",
+        "quota",
+        "限流",
+        "频次",
+        "频率",
+        "配额",
+        "额度",
+    ];
+    if EXCLUSIONS.iter().any(|needle| lower.contains(needle))
+        || contains_ascii_word(&lower, "tpm")
+        || contains_ascii_word(&lower, "rpm")
+    {
+        return false;
+    }
+    const PATTERNS: &[&str] = &[
+        "context_length_exceeded",
+        "model_context_window_exceeded",
+        "context_window_exceeded",
+        "maximum context length",
+        "exceeds the context window",
+        "exceeds the model's context",
+        "exceeds the maximum context",
+        "prompt is too long",
+        "prompt too long",
+        "input is too long",
+        "range of input length",
+        "token count exceeds",
+        "too many tokens",
+        "payload too large",
+        "request entity too large",
+        "body too large",
+        "request payload is too large",
+        "请求体过大",
+    ];
+    if PATTERNS.iter().any(|needle| lower.contains(needle)) {
+        return true;
+    }
+    if lower.contains("context length") && lower.contains("exceed") {
+        return true;
+    }
+    if lower.contains("input length") && lower.contains("exceed") {
+        return true;
+    }
+    const ZH_SUBJECTS: &[&str] = &["输入", "上下文", "提示词"];
+    const ZH_OVERFLOW: &[&str] = &["过长", "超长", "超出", "超过"];
+    ZH_SUBJECTS.iter().any(|subject| {
+        if let Some(pos) = message.find(subject) {
+            let tail: String = message[pos + subject.len()..].chars().take(16).collect();
+            ZH_OVERFLOW.iter().any(|marker| tail.contains(marker))
+        } else {
+            false
+        }
+    })
+}
+
+fn turn_had_side_effect_or_output(parts: &[WirePart]) -> bool {
+    parts.iter().any(|part| match part.kind.as_str() {
+        "text" => part
+            .text
+            .as_deref()
+            .is_some_and(|text| !text.trim().is_empty()),
+        "tool" => !matches!(
+            part.tool.as_deref(),
+            Some("error" | "compacted" | "turn-retry" | "turn-recovery")
+        ),
+        _ => false,
+    })
+}
+
+fn native_compaction_failed_in_turn(parts: &[WirePart]) -> bool {
+    parts.iter().any(|part| {
+        part.kind == "tool"
+            && part.tool.as_deref() == Some("compacted")
+            && part
+                .state
+                .as_ref()
+                .is_some_and(|state| state.status == "error")
+    })
+}
+
+const COMPACTED_RECOVERY_PROMPT: &str = "\
+<orx-compacted-recovery>\
+The conversation context exceeded the model limit and was automatically compacted. \
+Continue from the compacted summary to complete the user's request without repeating \
+already-completed tool calls or side effects.\
+</orx-compacted-recovery>";
+
+#[allow(clippy::too_many_arguments)]
+async fn recover_context_overflow(
+    ctx: &mut TurnCtx,
+    endpoint: &AgentEndpoint,
+    native_id: &str,
+    path: &str,
+    active_model: Option<&str>,
+    original_prompt_text: &str,
+    terminal_msg: &str,
+    err_msg: &str,
+    context_window: Option<u64>,
+) -> Option<Result<()>> {
+    if !is_context_overflow_error(terminal_msg) && !is_context_overflow_error(err_msg) {
+        return None;
+    }
+    if native_compaction_failed_in_turn(&ctx.assistant.parts) {
+        return None;
+    }
+    let (provider, model_id) = active_model?.split_once('/')?;
+    let fallback_id = format!("compact:fallback:{}", uuid::Uuid::new_v4().simple());
+    ctx.upsert_part(WirePart::tool(
+        fallback_id.clone(),
+        "compacted",
+        "running",
+        None,
+    ));
+    let _ = ctx.flush_active_async().await;
+    if let Err(compact_err) =
+        crate::local::opencode::compact_v2(endpoint, native_id, provider, model_id).await
+    {
+        ctx.upsert_part(WirePart::tool(
+            fallback_id,
+            "compacted",
+            "error",
+            Some(compact_err.to_string()),
+        ));
+        let _ = ctx.flush_active_async().await;
+        return None;
+    }
+    let had_progress = turn_had_side_effect_or_output(&ctx.assistant.parts);
+    ctx.upsert_part(WirePart::tool(
+        fallback_id.clone(),
+        "compacted",
+        "completed",
+        None,
+    ));
+    ctx.clear_terminal_failure();
+    if !had_progress {
+        ctx.assistant.parts.retain(|part| {
+            !(part.kind == "tool"
+                && matches!(
+                    part.tool.as_deref(),
+                    Some("turn-retry" | "turn-recovery" | "error")
+                ))
+        });
+    }
+    let _ = ctx.flush_active_async().await;
+    let retry_events = match subscribe(endpoint).await {
+        Ok(events) => events,
+        Err(error) => return Some(Err(error)),
+    };
+    let retry_before = match get(endpoint, &endpoint.v2_export_path(native_id)).await {
+        Ok(before) => before,
+        Err(error) => return Some(Err(error)),
+    };
+    let retry_previous: HashSet<String> = match messages(&retry_before) {
+        Ok(msgs) => msgs
+            .iter()
+            .filter_map(|m| m["id"].as_str().map(str::to_owned))
+            .collect(),
+        Err(error) => return Some(Err(error)),
+    };
+    let retry_text = if had_progress {
+        COMPACTED_RECOVERY_PROMPT
+    } else {
+        original_prompt_text
+    };
+    let retry_prompt_id = format!("msg_{}", uuid::Uuid::new_v4().simple());
+    if let Err(error) = ctx.persist_delivery(DeliveryState::Unknown) {
+        return Some(Err(error));
+    }
+    let retry_admission = post(
+        endpoint,
+        &format!("{path}/prompt"),
+        &json!({"id": retry_prompt_id, "text": retry_text}),
+    )
+    .await;
+    if retry_admission.is_ok() {
+        if let Err(error) = ctx.persist_delivery(DeliveryState::Accepted) {
+            return Some(Err(error));
+        }
+    }
+    Some(
+        drive_turn(
+            ctx,
+            endpoint,
+            native_id,
+            path,
+            &retry_prompt_id,
+            retry_admission,
+            &retry_previous,
+            retry_events,
+            context_window,
+        )
+        .await,
+    )
 }
 
 fn is_image_input_rejected_error(message: &str) -> bool {
@@ -3594,6 +3931,7 @@ mod tests {
                             Ok(()),
                             &previous,
                             event_stream,
+                            None,
                         ),
                         driver
                     );
@@ -3713,6 +4051,413 @@ mod tests {
         assert_eq!(*cancelled.lock().unwrap(), [steer_inbox_id(&waiting)]);
         ctx.host.opencode.shutdown().await;
         server.abort();
+    }
+
+    #[test]
+    fn model_context_window_uses_smaller_positive_limit() {
+        assert_eq!(
+            model_context_window(&json!({"limit": {"input": 128000, "context": 200000}})),
+            Some(128000)
+        );
+        assert_eq!(
+            model_context_window(&json!({"limit": {"context": 64000}})),
+            Some(64000)
+        );
+        assert_eq!(
+            model_context_window(&json!({"limit": {"input": 0, "context": 32000}})),
+            Some(32000)
+        );
+        assert_eq!(model_context_window(&json!({})), None);
+    }
+
+    #[test]
+    fn context_overflow_error_matches_en_and_zh_with_exclusions() {
+        assert!(is_context_overflow_error("context_length_exceeded"));
+        assert!(is_context_overflow_error(
+            "This model's maximum context length is 128000 tokens."
+        ));
+        assert!(is_context_overflow_error(
+            "Range of input length should be [1, 131072]"
+        ));
+        assert!(is_context_overflow_error("输入内容过长，请缩减后重试"));
+        assert!(is_context_overflow_error("上下文长度超出限制"));
+        assert!(is_context_overflow_error("提示词过长"));
+        assert!(is_context_overflow_error("Payload Too Large"));
+        assert!(is_context_overflow_error(
+            "context_length_exceeded (trace: a9tpm2x)"
+        ));
+
+        assert!(!is_context_overflow_error(
+            "Rate limit exceeded: too many tokens per minute"
+        ));
+        assert!(!is_context_overflow_error("TPM limit exceeded"));
+        assert!(!is_context_overflow_error(
+            "max_tokens must be less than 8192"
+        ));
+        assert!(!is_context_overflow_error("insufficient_quota"));
+        assert!(!is_context_overflow_error("请求过于频繁，请稍后重试"));
+    }
+
+    #[tokio::test]
+    async fn lookup_model_capabilities_reads_context_window_and_vision() {
+        use axum::{routing::get, Json, Router};
+        let app = Router::new().route(
+            "/api/model",
+            get(|| async {
+                Json(json!({
+                    "data": [{
+                        "providerID": "p",
+                        "id": "m",
+                        "capabilities": { "input": ["text"] },
+                        "limit": { "input": 100000, "context": 128000 }
+                    }, {
+                        "providerID": "v",
+                        "id": "vision",
+                        "capabilities": { "input": ["text", "image"] }
+                    }]
+                }))
+            }),
+        );
+        let (endpoint, server) = catalog_server(app, false).await;
+        let caps = lookup_model_capabilities(&endpoint, "p/m").await;
+        assert_eq!(caps.supports_image_input, Some(false));
+        assert!(caps.has_vision_delegate);
+        assert_eq!(caps.context_window, Some(100000));
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn merge_projection_surfaces_compaction_parts_and_real_context_window() {
+        use axum::Router;
+        let (endpoint, server) = catalog_server(Router::new(), false).await;
+        let mut ctx = TurnCtx::test_stub();
+        let previous = HashSet::new();
+        let mut recorded = HashSet::new();
+        let messages = vec![
+            json!({
+                "id": "cmp_1",
+                "type": "compaction",
+                "status": "completed",
+                "time": { "created": 1 }
+            }),
+            json!({
+                "id": "cmp_2",
+                "type": "compaction",
+                "status": "failed",
+                "error": { "message": "summary failed" }
+            }),
+            json!({
+                "id": "cmp_3",
+                "type": "compaction",
+                "status": "running",
+                "time": { "created": 5 }
+            }),
+            json!({
+                "id": "ast_1",
+                "type": "assistant",
+                "time": { "created": 3, "completed": 4 },
+                "tokens": { "input": 1000, "output": 50, "cache": { "read": 200 } },
+                "content": [{ "type": "text", "text": "done" }]
+            }),
+        ];
+        let answered = merge_projection(
+            &mut ctx,
+            &endpoint,
+            "ses_1",
+            &messages,
+            &previous,
+            &mut recorded,
+            Some(128_000),
+        )
+        .await
+        .unwrap();
+        assert!(answered);
+        let usage = ctx.context_usage.as_ref().expect("context usage reported");
+        assert_eq!(usage.used_tokens, 1250);
+        assert_eq!(usage.context_window, Some(128_000));
+        let cmp1 = ctx
+            .assistant
+            .parts
+            .iter()
+            .find(|p| p.id == "compact:cmp_1")
+            .unwrap();
+        assert_eq!(cmp1.tool.as_deref(), Some("compacted"));
+        assert_eq!(cmp1.state.as_ref().unwrap().status, "completed");
+        let cmp2 = ctx
+            .assistant
+            .parts
+            .iter()
+            .find(|p| p.id == "compact:cmp_2")
+            .unwrap();
+        assert_eq!(cmp2.state.as_ref().unwrap().status, "error");
+        assert!(cmp2
+            .state
+            .as_ref()
+            .unwrap()
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("summary failed"));
+        assert!(native_compaction_failed_in_turn(&ctx.assistant.parts));
+        let cmp3 = ctx
+            .assistant
+            .parts
+            .iter()
+            .find(|p| p.id == "compact:cmp_3")
+            .unwrap();
+        assert_eq!(cmp3.state.as_ref().unwrap().status, "running");
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn recover_context_overflow_handles_skip_resend_recovery_and_compact_failure() {
+        use axum::{
+            response::sse::{Event, Sse},
+            routing::{get, post},
+            Json, Router,
+        };
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc, Mutex,
+        };
+
+        // Case 1: skip when native compaction already failed in this turn.
+        {
+            let (endpoint, server) = catalog_server(Router::new(), false).await;
+            let mut ctx = TurnCtx::test_stub();
+            ctx.upsert_part(WirePart::tool(
+                "compact:native",
+                "compacted",
+                "error",
+                Some("native compact failed".into()),
+            ));
+            let res = recover_context_overflow(
+                &mut ctx,
+                &endpoint,
+                "ses_1",
+                "/api/session/ses_1",
+                Some("p/m"),
+                "original",
+                "context_length_exceeded",
+                "",
+                Some(128_000),
+            )
+            .await;
+            assert!(res.is_none());
+            server.abort();
+        }
+
+        // Case 2: compact failure marks fallback part error and returns None.
+        {
+            let app = Router::new()
+                .route(
+                    "/api/session/ses_1/model",
+                    post(|| async { Json(json!({})) }),
+                )
+                .route(
+                    "/api/session/ses_1/compact",
+                    post(|| async {
+                        (
+                            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                            "compact boom",
+                        )
+                    }),
+                );
+            let (endpoint, server) = catalog_server(app, false).await;
+            let mut ctx = TurnCtx::test_stub();
+            let res = recover_context_overflow(
+                &mut ctx,
+                &endpoint,
+                "ses_1",
+                "/api/session/ses_1",
+                Some("p/m"),
+                "original",
+                "context_length_exceeded",
+                "",
+                Some(128_000),
+            )
+            .await;
+            assert!(res.is_none());
+            let fallback = ctx
+                .assistant
+                .parts
+                .iter()
+                .find(|p| p.id.starts_with("compact:fallback:"))
+                .unwrap();
+            assert_eq!(fallback.state.as_ref().unwrap().status, "error");
+            server.abort();
+        }
+
+        // Case 3 & 4: no-progress resends original prompt; with-progress sends recovery prompt.
+        for with_progress in [false, true] {
+            let prompts_seen = Arc::new(Mutex::new(Vec::<Value>::new()));
+            let compact_calls = Arc::new(AtomicUsize::new(0));
+            let prompts_ref = prompts_seen.clone();
+            let compact_ref = compact_calls.clone();
+            let last_prompt_id = Arc::new(Mutex::new(String::new()));
+            let last_id_ref = last_prompt_id.clone();
+            let sse_prompt_id = last_prompt_id.clone();
+            let prompt_ready = Arc::new(tokio::sync::Notify::new());
+            let sse_ready = prompt_ready.clone();
+
+            let app = Router::new()
+                .route(
+                    "/api/session/ses_1/model",
+                    post(|| async { Json(json!({})) }),
+                )
+                .route(
+                    "/api/session/ses_1/compact",
+                    post(move || {
+                        let c = compact_ref.clone();
+                        async move {
+                            c.fetch_add(1, Ordering::SeqCst);
+                            Json(json!({"data": {"id": "cmp_job"}}))
+                        }
+                    }),
+                )
+                .route(
+                    "/api/session/ses_1/message/{id}",
+                    get(|| async { Json(json!({"data": {"status": "completed"}})) }),
+                )
+                .route(
+                    "/api/experimental/session/ses_1/export",
+                    get(move || {
+                        let last = last_id_ref.clone();
+                        async move {
+                            let id = last.lock().unwrap().clone();
+                            let mut msgs = vec![json!({
+                                "id": "cmp_job",
+                                "type": "compaction",
+                                "status": "completed",
+                                "time": { "created": 1 }
+                            })];
+                            if !id.is_empty() {
+                                msgs.push(json!({"id": id, "type": "user"}));
+                                msgs.push(json!({
+                                    "id": "ast_after",
+                                    "type": "assistant",
+                                    "time": { "created": 3, "completed": 4 },
+                                    "content": [{"type": "text", "text": "recovered"}]
+                                }));
+                            }
+                            Json(json!({
+                                "data": {
+                                    "info": { "outcome": "succeeded" },
+                                    "messages": msgs
+                                }
+                            }))
+                        }
+                    }),
+                )
+                .route(
+                    "/api/session/ses_1/prompt",
+                    post(move |Json(body): Json<Value>| {
+                        let p = prompts_ref.clone();
+                        let last = last_prompt_id.clone();
+                        let notify = prompt_ready.clone();
+                        async move {
+                            if let Some(id) = body["id"].as_str() {
+                                *last.lock().unwrap() = id.to_string();
+                            }
+                            p.lock().unwrap().push(body);
+                            notify.notify_waiters();
+                            Json(json!({"data": {}}))
+                        }
+                    }),
+                )
+                .route(
+                    "/api/event",
+                    get(move || {
+                        let notify = sse_ready.clone();
+                        let prompt_id = sse_prompt_id.clone();
+                        async move {
+                            let stream = futures::stream::once(async {
+                                Ok::<_, std::convert::Infallible>(Event::default().data(
+                                    json!({ "type": "server.connected", "data": {} }).to_string(),
+                                ))
+                            })
+                            .chain(futures::stream::once(async move {
+                                notify.notified().await;
+                                let inbox_id = prompt_id.lock().unwrap().clone();
+                                Ok::<_, std::convert::Infallible>(
+                                    Event::default().data(
+                                        json!({
+                                            "type": "session.inbox.delivered",
+                                            "data": { "sessionID": "ses_1", "inboxID": inbox_id }
+                                        })
+                                        .to_string(),
+                                    ),
+                                )
+                            }))
+                            .chain(futures::stream::once(async {
+                                Ok::<_, std::convert::Infallible>(
+                                    Event::default().data(
+                                        json!({
+                                            "type": "session.execution.succeeded",
+                                            "data": { "sessionID": "ses_1" }
+                                        })
+                                        .to_string(),
+                                    ),
+                                )
+                            }));
+                            Sse::new(stream)
+                        }
+                    }),
+                )
+                .route(
+                    "/api/session/active",
+                    get(|| async { Json(json!({"data": {}})) }),
+                )
+                .route(
+                    "/api/session/ses_1/inbox",
+                    get(|| async { Json(json!({"data": []})) }),
+                )
+                .route(
+                    "/api/session/ses_1/permission",
+                    get(|| async { Json(json!({"data": []})) }),
+                )
+                .route(
+                    "/api/session/ses_1/form",
+                    get(|| async { Json(json!({"data": []})) }),
+                );
+
+            let (endpoint, server) = catalog_server(app, false).await;
+            let mut ctx = TurnCtx::test_stub();
+            ctx.mark_terminal_failure("opencode_terminal", "context_length_exceeded");
+            ctx.upsert_part(WirePart::tool("turn-retry", "turn-retry", "running", None));
+            if with_progress {
+                ctx.upsert_part(WirePart::tool("t1", "bash", "completed", None));
+            }
+            let res = recover_context_overflow(
+                &mut ctx,
+                &endpoint,
+                "ses_1",
+                "/api/session/ses_1",
+                Some("p/m"),
+                "ORIGINAL_USER_PROMPT",
+                "context_length_exceeded",
+                "",
+                Some(128_000),
+            )
+            .await
+            .expect("should attempt recovery");
+            res.expect("recovery turn should succeed");
+            assert_eq!(compact_calls.load(Ordering::SeqCst), 1);
+            let sent = prompts_seen.lock().unwrap();
+            assert_eq!(sent.len(), 1);
+            let text = sent[0]["text"].as_str().unwrap();
+            if with_progress {
+                assert!(text.contains("<orx-compacted-recovery>"));
+            } else {
+                assert_eq!(text, "ORIGINAL_USER_PROMPT");
+                assert!(!ctx
+                    .assistant
+                    .parts
+                    .iter()
+                    .any(|p| p.tool.as_deref() == Some("turn-retry")));
+            }
+            server.abort();
+        }
     }
 }
 

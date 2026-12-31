@@ -103,9 +103,19 @@ export function opencodeSettings(file, apiUrl = "") {
     const model = typeof config.model === "string" ? config.model : "";
     const slash = model.indexOf("/");
     const providerId = slash > 0 ? model.slice(0, slash) : "openresearch";
+    const modelId = slash > 0 ? model.slice(slash + 1) : "";
     const provider = config.provider?.[providerId];
     const providers = catalogProviders(config, catalog);
     const preset = providers.find((item) => item.id === providerId);
+    const limit = modelId ? provider?.models?.[modelId]?.limit : undefined;
+    const contextTokens =
+      Number.isSafeInteger(limit?.context) && limit.context > 0
+        ? limit.context
+        : undefined;
+    const maxOutputTokens =
+      Number.isSafeInteger(limit?.output) && limit.output > 0
+        ? limit.output
+        : undefined;
     return {
       enabled: true,
       providerId,
@@ -114,8 +124,10 @@ export function opencodeSettings(file, apiUrl = "") {
         typeof provider?.options?.baseURL === "string"
           ? provider.options.baseURL
           : preset?.baseUrl || "",
-      modelId: slash > 0 ? model.slice(slash + 1) : "",
+      modelId,
       hasApiKey: !!provider?.options?.apiKey,
+      ...(contextTokens !== undefined ? { contextTokens } : {}),
+      ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
       providers,
       ...(apiUrl ? { backend: "opencode" } : {}),
     };
@@ -461,6 +473,31 @@ export function opencodeSettings(file, apiUrl = "") {
             "API Key 不能包含配置占位符",
           ),
         );
+        const parseLimitField = (raw, labelEn, labelZh) => {
+          if (raw === undefined || raw === null || raw === "") return undefined;
+          check(
+            typeof raw === "number" &&
+              Number.isSafeInteger(raw) &&
+              raw > 0 &&
+              raw <= 10000000,
+            400,
+            t(
+              `${labelEn} must be a positive integer up to 10000000.`,
+              `${labelZh} 必须为 1–10000000 的整数`,
+            ),
+          );
+          return raw;
+        };
+        const contextTokens = parseLimitField(
+          data.contextTokens,
+          "Context window",
+          "上下文窗口",
+        );
+        const maxOutputTokens = parseLimitField(
+          data.maxOutputTokens,
+          "Max output tokens",
+          "最大输出 Token",
+        );
         const config = await load();
         const providers = config.provider ?? {};
         const existing = providers[providerId] ?? {};
@@ -479,6 +516,42 @@ export function opencodeSettings(file, apiUrl = "") {
             "现有供应商配置格式不支持网页编辑",
           ),
         );
+        const existingModel = existing.models?.[modelId] ?? { name: modelId };
+        const existingLimit = object(existingModel.limit)
+          ? existingModel.limit
+          : undefined;
+        const effectiveContext =
+          contextTokens ??
+          (Number.isSafeInteger(existingLimit?.context) &&
+          existingLimit.context > 0
+            ? existingLimit.context
+            : undefined);
+        if (maxOutputTokens !== undefined && effectiveContext !== undefined) {
+          check(
+            maxOutputTokens <= effectiveContext,
+            400,
+            t(
+              "Max output tokens cannot exceed the context window.",
+              "最大输出 Token 不能超过上下文窗口",
+            ),
+          );
+        }
+        const nextLimit =
+          contextTokens !== undefined || maxOutputTokens !== undefined
+            ? {
+                ...existingLimit,
+                ...(contextTokens !== undefined
+                  ? { context: contextTokens }
+                  : {}),
+                ...(maxOutputTokens !== undefined
+                  ? { output: maxOutputTokens }
+                  : {}),
+              }
+            : existingLimit;
+        const nextModel = {
+          ...existingModel,
+          ...(nextLimit ? { limit: nextLimit } : {}),
+        };
         const provider = {
           ...existing,
           // Native model entries may use different SDKs/endpoints under one
@@ -494,7 +567,7 @@ export function opencodeSettings(file, apiUrl = "") {
           },
           models: {
             ...existing.models,
-            [modelId]: existing.models?.[modelId] ?? { name: modelId },
+            [modelId]: nextModel,
           },
         };
         // Saving a provider as the default also makes it selectable when the
