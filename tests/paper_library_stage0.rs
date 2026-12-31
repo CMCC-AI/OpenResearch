@@ -629,9 +629,13 @@ async fn delete_removes_scope_immediately_and_preserves_history_citations() {
     let pdf_b = make_pdf(&["Cryogenic Nebula Beta stays at 41.2 kelvin in control group."]);
 
     let mut uploaded = Vec::new();
-    for (name, bytes) in [("del-alpha.pdf", &pdf_a), ("del-beta.pdf", &pdf_b)] {
+    for (name, folder, bytes) in [
+        ("del-alpha.pdf", "", &pdf_a),
+        ("del-beta.pdf", "材料方法/模型", &pdf_b),
+    ] {
         let res: Value = client
-            .post(format!("{base}/api/paper-library/upload?filename={name}"))
+            .post(format!("{base}/api/paper-library/upload"))
+            .query(&[("filename", name), ("folder", folder)])
             .body(bytes.clone())
             .send()
             .await
@@ -640,6 +644,7 @@ async fn delete_removes_scope_immediately_and_preserves_history_citations() {
             .await
             .unwrap();
         assert_eq!(res["item"]["parseStatus"], "parsed");
+        assert_eq!(res["item"]["folder"], folder, "{res}");
         uploaded.push(res["item"].clone());
     }
     let id_a = uploaded[0]["id"].as_str().unwrap().to_owned();
@@ -688,6 +693,7 @@ async fn delete_removes_scope_immediately_and_preserves_history_citations() {
         .unwrap();
     assert_eq!(items_after["items"].as_array().unwrap().len(), 1);
     assert_eq!(items_after["items"][0]["id"], id_b);
+    assert_eq!(items_after["items"][0]["folder"], "材料方法/模型");
 
     let search_deleted = client
         .post(format!("{base}/api/paper-library/search"))

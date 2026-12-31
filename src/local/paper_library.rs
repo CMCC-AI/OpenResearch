@@ -38,6 +38,7 @@ pub(crate) struct UploadOutcome {
 
 pub(crate) async fn ingest_upload(
     file_name: &str,
+    folder: &str,
     bytes: Vec<u8>,
     reference: Option<&crate::client::LitHit>,
 ) -> Result<UploadOutcome> {
@@ -52,11 +53,20 @@ pub(crate) async fn ingest_upload(
     }
     let sha = sha256_hex(&bytes);
     let safe_name = sanitize_file_name(file_name);
+    let raw_dir = file_name
+        .rsplit_once(['/', '\\'])
+        .map(|(d, _)| d)
+        .unwrap_or("");
+    let safe_folder = sanitize_folder(if folder.trim().is_empty() {
+        raw_dir
+    } else {
+        folder
+    });
     let bytes_for_seal = bytes.clone();
     let name_for_seal = safe_name.clone();
 
     enum SealResult {
-        Existing(LibraryItem),
+        Existing(Box<LibraryItem>),
         Sealed {
             project_id: String,
             package_id: String,
@@ -70,7 +80,7 @@ pub(crate) async fn ingest_upload(
         let store = Store::open()?;
         let project = projects::ensure_quick_chat_project(&store)?;
         if let Some(existing) = store.paper_library_find_by_sha(&sha)? {
-            return Ok(SealResult::Existing(existing));
+            return Ok(SealResult::Existing(Box::new(existing)));
         }
         let package = materials::create(&project.id)?;
         if let Err(error) =
@@ -118,7 +128,7 @@ pub(crate) async fn ingest_upload(
     else {
         if let SealResult::Existing(item) = seal {
             return Ok(UploadOutcome {
-                item,
+                item: *item,
                 duplicate: true,
             });
         }
@@ -196,6 +206,7 @@ pub(crate) async fn ingest_upload(
                 id: item_id,
                 title,
                 file_name: safe_name,
+                folder: safe_folder,
                 doi: reference.and_then(|hit| hit.doi.clone()),
                 project_id,
                 package_id,
@@ -225,6 +236,7 @@ pub(crate) async fn ingest_upload(
             id: item_id,
             title,
             file_name: safe_name,
+            folder: safe_folder,
             doi: reference.and_then(|hit| hit.doi.clone()),
             project_id,
             package_id,
@@ -458,6 +470,28 @@ async fn build_text_chunks(
 fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     format!("{:x}", Sha256::digest(bytes))
+}
+
+fn sanitize_folder(raw: &str) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for seg in raw.split(['/', '\\']) {
+        let seg = seg.trim();
+        if seg.is_empty() || seg == "." || seg == ".." {
+            continue;
+        }
+        let clean: String = seg
+            .chars()
+            .map(|c| if c == ':' || c.is_control() { '_' } else { c })
+            .take(60)
+            .collect();
+        if !clean.is_empty() {
+            parts.push(clean);
+        }
+        if parts.len() >= 8 {
+            break;
+        }
+    }
+    parts.join("/").chars().take(200).collect()
 }
 
 fn sanitize_file_name(raw: &str) -> String {
@@ -1027,5 +1061,8 @@ mod tests {
     fn sanitize_file_name_strips_dirs_and_colons() {
         assert_eq!(sanitize_file_name("../../a:b.pdf"), "a_b.pdf");
         assert_eq!(sanitize_file_name("目录/正常.pdf"), "正常.pdf");
+        assert_eq!(sanitize_folder("/材料/子方向/../基础/"), "材料/子方向/基础");
+        assert_eq!(sanitize_folder("../a:b\\子目录"), "a_b/子目录");
+        assert_eq!(sanitize_folder(""), "");
     }
 }

@@ -112,7 +112,7 @@ pub(super) async fn collect(
             hit.publication_date.as_deref().unwrap_or_default(),
             hit.abstract_.trim()
         );
-        let outcome = lib::ingest_upload("reference.txt", text.into_bytes(), Some(&hit))
+        let outcome = lib::ingest_upload("reference.txt", "", text.into_bytes(), Some(&hit))
             .await
             .map_err(bad_request)?;
         (outcome.item.id, outcome.duplicate)
@@ -154,6 +154,7 @@ pub(super) async fn delete_items(
 #[serde(rename_all = "camelCase")]
 pub(super) struct UploadQuery {
     filename: Option<String>,
+    folder: Option<String>,
 }
 
 pub(super) async fn upload(
@@ -164,7 +165,8 @@ pub(super) async fn upload(
     reject_if_stopping(&state)?;
     reject_if_moving(&state)?;
     let filename = query.filename.unwrap_or_else(|| "paper.pdf".to_string());
-    let outcome = lib::ingest_upload(&filename, body.to_vec(), None)
+    let folder = query.folder.unwrap_or_default();
+    let outcome = lib::ingest_upload(&filename, &folder, body.to_vec(), None)
         .await
         .map_err(bad_request)?;
     Ok((

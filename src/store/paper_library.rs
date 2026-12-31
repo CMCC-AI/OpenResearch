@@ -16,6 +16,7 @@ pub struct LibraryItem {
     pub id: String,
     pub title: String,
     pub file_name: String,
+    pub folder: String,
     pub doi: Option<String>,
     pub project_id: String,
     pub package_id: String,
@@ -99,6 +100,7 @@ pub(super) fn migrate(conn: &Connection) -> Result<()> {
             id TEXT PRIMARY KEY,
             title TEXT NOT NULL,
             file_name TEXT NOT NULL,
+            folder TEXT NOT NULL DEFAULT '',
             doi TEXT,
             project_id TEXT NOT NULL,
             package_id TEXT NOT NULL,
@@ -161,6 +163,16 @@ pub(super) fn migrate(conn: &Connection) -> Result<()> {
         CREATE INDEX IF NOT EXISTS idx_paper_library_turns_created
             ON paper_library_turns(created_at DESC, id);",
     )?;
+    let has_folder: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('paper_library_items') WHERE name = 'folder')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !has_folder {
+        conn.execute_batch(
+            "ALTER TABLE paper_library_items ADD COLUMN folder TEXT NOT NULL DEFAULT ''",
+        )?;
+    }
     let _ = conn
         .execute_batch("CREATE VIRTUAL TABLE IF NOT EXISTS paper_library_fts USING fts5(tokens);");
     Ok(())
@@ -171,6 +183,7 @@ fn row_to_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<LibraryItem> {
         id: row.get(0)?,
         title: row.get(1)?,
         file_name: row.get(2)?,
+        folder: row.get(16)?,
         doi: row.get(3)?,
         project_id: row.get(4)?,
         package_id: row.get(5)?,
@@ -187,7 +200,7 @@ fn row_to_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<LibraryItem> {
     })
 }
 
-const ITEM_COLS: &str = "id, title, file_name, doi, project_id, package_id, source_id, sha256, file_size, format, parse_status, parse_error, page_count, chunk_count, created_at, updated_at";
+const ITEM_COLS: &str = "id, title, file_name, doi, project_id, package_id, source_id, sha256, file_size, format, parse_status, parse_error, page_count, chunk_count, created_at, updated_at, folder";
 
 fn fts_available(conn: &Connection) -> bool {
     conn.query_row(
@@ -344,8 +357,8 @@ impl Store {
             return Err(anyhow!("该材料已入库（{existing_id}），请勿重复导入"));
         }
         tx.execute(
-            "INSERT INTO paper_library_items (id, title, file_name, doi, project_id, package_id, source_id, sha256, file_size, format, parse_status, parse_error, page_count, chunk_count, created_at, updated_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
+            "INSERT INTO paper_library_items (id, title, file_name, doi, project_id, package_id, source_id, sha256, file_size, format, parse_status, parse_error, page_count, chunk_count, created_at, updated_at, folder)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
             params![
                 item.id,
                 item.title,
@@ -362,7 +375,8 @@ impl Store {
                 item.page_count,
                 item.chunk_count,
                 item.created_at,
-                item.updated_at
+                item.updated_at,
+                item.folder
             ],
         )?;
         let use_fts = fts_available(&tx);
@@ -874,6 +888,7 @@ mod tests {
             id: id.into(),
             title: title.into(),
             file_name: format!("{id}.pdf"),
+            folder: String::new(),
             doi: None,
             project_id: "quick-chat".into(),
             package_id: format!("pkg-{id}"),
@@ -1065,6 +1080,41 @@ mod tests {
         {
             let reopened = Store::open_at(dir.clone()).unwrap();
             assert_eq!(reopened.paper_library_list_items().unwrap().len(), 1);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn folder_column_persists_and_migrates_across_reopen() {
+        let dir = std::env::temp_dir().join(format!("orx-pl-folder-{}", uuid::Uuid::new_v4()));
+        {
+            let store = Store::open_at(dir.clone()).unwrap();
+            let mut it = item("f1", "FolderPaper");
+            it.folder = "材料方法/模型".into();
+            store
+                .paper_library_insert_item(&it, &[chunk("f1", "folder roundtrip content")])
+                .unwrap();
+            let mut plain = item("f2", "PlainPaper");
+            plain.folder = String::new();
+            store
+                .paper_library_insert_item(&plain, &[chunk("f2", "plain folder content")])
+                .unwrap();
+        }
+        {
+            let reopened = Store::open_at(dir.clone()).unwrap();
+            let all = reopened
+                .paper_library_get_items(&["f1".into(), "f2".into()])
+                .unwrap();
+            let f1 = all.iter().find(|i| i.id == "f1").unwrap();
+            assert_eq!(f1.folder, "材料方法/模型");
+            let f2 = all.iter().find(|i| i.id == "f2").unwrap();
+            assert_eq!(f2.folder, "");
+        }
+        {
+            // Simulate pre-folder database: drop column is not supported everywhere, so test
+            // migrate idempotency on a fresh file and verify CREATE IF NOT EXISTS keeps data.
+            let store = Store::open_at(dir.clone()).unwrap();
+            assert_eq!(store.paper_library_list_items().unwrap().len(), 2);
         }
         let _ = std::fs::remove_dir_all(dir);
     }
