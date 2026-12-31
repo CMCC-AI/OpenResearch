@@ -1,12 +1,23 @@
-// 论文清单：行对应资料库论文，旧发现任务单独显示原始快照，AI 自动定列并抽取；
-// 列配置不进首屏，证据溯源在右侧栏看原文片段高亮与页码行区间。
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  BookOpen,
+  Check,
   ChevronDown,
-  ChevronRight,
+  Cpu,
   Download,
-  Play,
+  FlaskConical,
+  GripVertical,
+  History,
+  ListChecks,
+  Loader2,
+  Pencil,
+  Plus,
+  Quote,
+  Search,
+  SlidersHorizontal,
   Sparkles,
+  Telescope,
   Trash2,
   X,
 } from "lucide-react";
@@ -14,32 +25,29 @@ import {
   createExtraction,
   deleteExtraction,
   deriveExtractionColumns,
-  extractionExportUrl,
-  fetchExtractionFulltextStatus,
   getExtraction,
   getExtractionRecordSource,
   listExtractionRecords,
   listExtractions,
-  type ExtractionColumnDef,
-  type ExtractionFulltextStatusItem,
-  type PaperCacheStats,
-  type ExtractionPaperState,
   type ExtractionRecord,
   type ExtractionRun,
-  type ExtractionRunDetail,
   type LiteratureHit,
 } from "../api";
 import {
-  abstractRetryPapers,
   chipClasses,
-  defaultExtractionRequest,
   groupPaperColumnValues,
-  paperStatusChip,
   paperTitleContext,
   parseRunColumns,
   resolveCellDisplay,
   type ValueGroup,
 } from "../paperListView";
+import {
+  comparisonCsv,
+  comparisonGroups,
+  templates,
+  validateColumns,
+  type ComparisonColumn,
+} from "../paperComparison";
 
 export interface LibraryListItemMeta {
   fileName: string;
@@ -49,7 +57,8 @@ export interface LibraryListItemMeta {
 }
 
 interface PaperListPanelProps {
-  library?: {
+  library: {
+    allPapers: LiteratureHit[];
     selected: ReadonlySet<string>;
     statuses: ReadonlyMap<string, string>;
     itemMeta: ReadonlyMap<string, LibraryListItemMeta>;
@@ -58,13 +67,9 @@ interface PaperListPanelProps {
   ownerKey: string;
   query: string;
   papers: LiteratureHit[];
-  scopeLabel?: string | null;
+  visible: boolean;
   llmConfigured: boolean;
-  defaultOpen?: boolean;
-  clusters?: Array<{ id: string; label: string }>;
-  activeClusterId?: string | null;
-  onSelectCluster?: (clusterId: string | null) => void;
-  focusRequest?: { id: string; nonce: number } | null;
+  onToggle: (id: string) => void;
 }
 
 interface EvidenceSelection {
@@ -178,16 +183,10 @@ function SourcePassage({
             <div
               key={lineNo}
               ref={highlighted && lineNo === ls ? firstHighlightRef : undefined}
-              className={`flex gap-2 rounded px-1 ${
-                highlighted ? "bg-primary-subtle text-primary" : "text-text"
-              }`}
+              className={`flex gap-2 rounded px-1 ${highlighted ? "bg-primary-subtle text-primary" : "text-text"}`}
             >
-              <span className="w-8 shrink-0 select-none text-right tabular-nums text-muted">
-                {lineNo}
-              </span>
-              <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">
-                {lines[lineNo - 1] || " "}
-              </span>
+              <span className="w-8 shrink-0 select-none text-right tabular-nums text-muted">{lineNo}</span>
+              <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{lines[lineNo - 1] || " "}</span>
             </div>
           );
         })}
@@ -230,11 +229,7 @@ function EvidenceGroupCard({
           <div key={record.id}>
             <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-xs">
               {record.evidenceBasis !== "abstract" && (
-                <span
-                  className={chipClasses(
-                    record.verifyStatus === "verified" ? "green" : "amber",
-                  )}
-                >
+                <span className={chipClasses(record.verifyStatus === "verified" ? "green" : "amber")}>
                   {record.verifyStatus === "verified" ? "已核实" : "未核实"}
                 </span>
               )}
@@ -243,9 +238,13 @@ function EvidenceGroupCard({
               </span>
               <span className="text-muted">
                 {record.page > 0 && record.evidenceBasis !== "abstract"
-                  ? record.evidenceBasis === "html" ? `网页 · 正文第 ${record.page} 段` : record.evidenceBasis === "xml" ? `Europe PMC · 正文第 ${record.page} 段` : `第 ${record.page} 页 · 第 ${record.lineStart}${
-                      record.lineEnd > record.lineStart ? `–${record.lineEnd}` : ""
-                    } 行`
+                  ? record.evidenceBasis === "html"
+                    ? `网页 · 正文第 ${record.page} 段`
+                    : record.evidenceBasis === "xml"
+                      ? `Europe PMC · 正文第 ${record.page} 段`
+                      : `第 ${record.page} 页 · 第 ${record.lineStart}${
+                          record.lineEnd > record.lineStart ? `–${record.lineEnd}` : ""
+                        } 行`
                   : "摘要片段"}
               </span>
             </div>
@@ -302,12 +301,7 @@ function EvidenceSidebar({
     void Promise.all(
       entries.map(async ([page, rec]) => {
         try {
-          const src = await getExtractionRecordSource(
-            ownerKey,
-            selection.runId,
-            rec.id,
-            controller.signal,
-          );
+          const src = await getExtractionRecordSource(ownerKey, selection.runId, rec.id, controller.signal);
           return [page, src.lines] as const;
         } catch {
           return [page, [] as string[]] as const;
@@ -346,23 +340,13 @@ function EvidenceSidebar({
             <p className="mt-1 line-clamp-2 text-xs text-text">{selection.paperTitle}</p>
             <p className="mt-0.5 text-xs text-muted">字段：{selection.columnLabel}</p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-muted hover:text-text"
-            aria-label="关闭证据原文"
-          >
+          <button type="button" onClick={onClose} className="text-muted hover:text-text" aria-label="关闭证据原文">
             <X size={16} />
           </button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-2">
           {selection.groups.map((g, index) => (
-            <EvidenceGroupCard
-              key={`${g.value}-${index}`}
-              group={g}
-              pages={pages}
-              loadingPages={loading}
-            />
+            <EvidenceGroupCard key={`${g.value}-${index}`} group={g} pages={pages} loadingPages={loading} />
           ))}
         </div>
       </aside>
@@ -370,12 +354,126 @@ function EvidenceSidebar({
   );
 }
 
-function paperMetaLine(paper: LiteratureHit): string {
-  const parts: string[] = [];
-  if (paper.authors?.[0]) parts.push(paper.authors[0]);
-  if (paper.publicationDate) parts.push(paper.publicationDate.slice(0, 4));
-  if (paper.venue) parts.push(paper.venue);
-  return parts.join(" · ");
+const actions =
+  "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors hover:bg-surface disabled:cursor-not-allowed disabled:opacity-50";
+const primary = actions + " bg-primary text-background hover:bg-primary-hover";
+const inputStyle =
+  "w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-text focus:border-primary focus:outline-none";
+const icons = [BookOpen, Cpu, FlaskConical, Telescope, ListChecks, SlidersHorizontal];
+const busy = (run: ExtractionRun) => run.status === "running" || run.status === "pending";
+
+function ColumnEditor({
+  initial,
+  columns,
+  index,
+  count,
+  onSave,
+  onRemove,
+  onClose,
+}: {
+  initial: ComparisonColumn;
+  columns: ComparisonColumn[];
+  index: number;
+  count?: number;
+  onSave: (column: ComparisonColumn) => void;
+  onRemove: () => void;
+  onClose: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [label, setLabel] = useState(initial.label);
+  const [desc, setDesc] = useState(initial.desc ?? "");
+  const next = { ...initial, label: label.trim(), desc: desc.trim() };
+  const error = validateColumns([...columns.filter((_, i) => i !== index), next]);
+  useEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      aria-label="设置对比列"
+      className="m-auto w-full max-w-md rounded-2xl bg-background p-5 text-text shadow-elevated backdrop:bg-black/25"
+      onCancel={onClose}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!error) onSave(next);
+        }}
+      >
+        <div className="flex items-center justify-between">
+          <h3 className="text-base font-semibold">{index < 0 ? "添加列" : "编辑列"}</h3>
+          <button className={actions} type="button" onClick={onClose} aria-label="关闭">
+            <X size={16} />
+          </button>
+        </div>
+        <label className="block space-y-1.5 text-sm">
+          <span>列名</span>
+          <input
+            autoFocus
+            className={inputStyle}
+            placeholder="例如，是否开源"
+            value={label}
+            maxLength={64}
+            onChange={(e) => setLabel(e.target.value)}
+          />
+        </label>
+        {index < 0 && !label && (
+          <div className="flex flex-wrap gap-1">
+            {["是否开源", "样本量", "数据来源", "推理成本"]
+              .filter((name) => !columns.some((col) => col.label === name))
+              .map((name) => (
+                <button
+                  key={name}
+                  type="button"
+                  onClick={() => setLabel(name)}
+                  className="rounded-md bg-surface px-2 py-1 text-xs text-subtext hover:bg-primary-subtle hover:text-primary"
+                >
+                  {name}
+                </button>
+              ))}
+          </div>
+        )}
+        <label className="block space-y-1.5 text-sm">
+          <span>提取要求（可选）</span>
+          <textarea
+            rows={3}
+            className={inputStyle}
+            value={desc}
+            maxLength={500}
+            onChange={(e) => setDesc(e.target.value)}
+            placeholder="例如，摘录代码仓库地址或开源声明。没有明确证据时留空。"
+          />
+        </label>
+        {error && label && (
+          <p role="alert" className="text-xs text-accent-red">
+            {error}
+          </p>
+        )}
+        {count != null && (
+          <p className="text-xs text-subtext">仅为本次对比的 {count} 篇文献提取新列，保留已有结果。</p>
+        )}
+        <div className="flex items-center gap-2">
+          {index >= 0 && (
+            <button type="button" className={actions + " text-accent-red"} onClick={onRemove}>
+              移除列
+            </button>
+          )}
+          <button type="button" className={actions + " ml-auto"} onClick={onClose}>
+            取消
+          </button>
+          <button type="submit" className={primary} disabled={!!error}>
+            {count != null ? "添加并提取" : index < 0 ? "添加到表格" : "保存"}
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
 }
 
 export function PaperListPanel({
@@ -383,785 +481,622 @@ export function PaperListPanel({
   ownerKey,
   query,
   papers,
-  scopeLabel,
   llmConfigured,
-  defaultOpen = false,
-  clusters,
-  activeClusterId = null,
-  onSelectCluster,
-  focusRequest,
+  visible,
+  onToggle,
 }: PaperListPanelProps) {
-  const [open, setOpen] = useState(defaultOpen);
-  const [request, setRequest] = useState(() => defaultExtractionRequest(query));
-  const [previewColumns, setPreviewColumns] = useState<ExtractionColumnDef[]>([]);
-  const [previewForRequest, setPreviewForRequest] = useState("");
-  const [deriving, setDeriving] = useState(false);
-  const [previewError, setPreviewError] = useState("");
+  const [templateIndex, setTemplateIndex] = useState(0);
+  const [drafts, setDrafts] = useState<Record<number, ComparisonColumn[]>>({});
+  const draft = drafts[templateIndex] ?? templates[templateIndex].columns;
+  const setDraft = (fields: ComparisonColumn[]) => setDrafts((prev) => ({ ...prev, [templateIndex]: fields }));
+  const [question, setQuestion] = useState(query.slice(0, 500));
+  const [menu, setMenu] = useState(false);
+  const [retryColumn, setRetryColumn] = useState<ComparisonColumn | null>(null);
+  const [editor, setEditor] = useState<number | null>(null);
+  const dragged = useRef<number | null>(null);
+  const [dropIndex, setDropIndex] = useState<number | null>(null);
+  function moveColumn(from: number, to: number) {
+    if (from === to || to < 0 || to >= draft.length) return;
+    const fields = [...draft];
+    const [column] = fields.splice(from, 1);
+    fields.splice(to, 0, column);
+    setDraft(fields);
+  }
+  const [expanded, setExpanded] = useState(new Set<string>());
+  const [selectedId, setSelectedId] = useState("");
   const [notice, setNotice] = useState("");
-
-  const [runs, setRuns] = useState<ExtractionRun[]>([]);
-  const [selectedRunId, setSelectedRunId] = useState("");
-  const runOwner = ownerKey;
-  const [selectedDetail, setSelectedDetail] = useState<ExtractionRunDetail | null>(null);
-  const [records, setRecords] = useState<ExtractionRecord[]>([]);
-  const [supplements, setSupplements] = useState<Record<string, { url?: string; file?: File }>>({});
-  const [creating, setCreating] = useState(false);
-  const [cache, setCache] = useState<PaperCacheStats | null>(null);
-  const [fulltextMap, setFulltextMap] = useState<Record<string, ExtractionFulltextStatusItem>>({});
-  const [expandedPapers, setExpandedPapers] = useState<Set<string>>(new Set());
-  const [showExtractedColumns, setShowExtractedColumns] = useState(true);
-  const [evidenceSelection, setEvidenceSelection] = useState<EvidenceSelection | null>(null);
-  const [highlightedRowId, setHighlightedRowId] = useState<string | null>(null);
-  const rowRefs = useRef<Map<string, HTMLTableRowElement>>(new Map());
-
-  const targets = library ? papers.filter(p => library.selected.has(p.id)) : papers;
-  const targetKey = JSON.stringify(targets.map(p => p.id));
-  const papersRef = useRef(targets);
-  papersRef.current = targets;
-
+  const [working, setWorking] = useState(false);
+  const [evidence, setEvidence] = useState<EvidenceSelection | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const client = useQueryClient();
+  const key = ["paper-comparisons", ownerKey];
+  const history = useQuery({
+    queryKey: key,
+    queryFn: ({ signal }) => listExtractions(ownerKey, signal),
+    enabled: visible,
+    refetchInterval: (q) => (q.state.data?.some(busy) ? 3000 : false),
+  });
+  const groups = useMemo(() => comparisonGroups(history.data ?? []), [history.data]);
+  const current = groups.find((runs) => runs[0].id === selectedId) ?? [];
+  const root = current[0];
+  const details = useQueries({
+    queries: current.map((run) => ({
+      queryKey: [...key, run.id, run.status],
+      queryFn: async ({ signal }: { signal: AbortSignal }) => {
+        const [detail, records] = await Promise.all([
+          getExtraction(ownerKey, run.id, signal),
+          listExtractionRecords(ownerKey, run.id, signal),
+        ]);
+        return { detail, records };
+      },
+      enabled: visible,
+      staleTime: busy(run) ? 0 : Infinity,
+      refetchInterval: busy(run) ? 3000 : (false as const),
+    })),
+  });
+  const targets = library.allPapers.filter((p) => library.selected.has(p.id));
+  const original = details[0]?.data?.detail.papers ?? [];
+  const scope = root ? original : targets;
+  const columns = root
+    ? current.flatMap((run, i) => parseRunColumns(run).map((column) => ({ column, run, data: details[i]?.data })))
+    : draft.map((column) => ({ column, run: undefined, data: undefined }));
+  const loading = details.some((detail) => detail.isPending);
+  const running = current.some(busy);
+  const error = details.some((detail) => detail.isError);
+  const finished = !running && !working && !loading;
+  const template = templates[templateIndex];
+  const Icon = icons[templateIndex];
+  const latest = details.at(-1)?.data?.detail;
+  const completed = latest?.paperStates?.filter((state) => state.status !== "pending").length ?? 0;
+  const canAppend =
+    !!root &&
+    finished &&
+    !error &&
+    llmConfigured &&
+    !!original.length &&
+    original.every((p) => library.itemMeta.has(p.id));
+  const [scrollToColumn, setScrollToColumn] = useState(false);
   useEffect(() => {
-    setRequest(defaultExtractionRequest(query));
-    setPreviewColumns([]);
-    setPreviewForRequest("");
-  }, [query]);
-
-  // AI 定列预览：展开面板时按当前白话目标自动拆列，防抖且防过期响应。
+    if (!scrollToColumn || !visible) return;
+    const el = scroller.current;
+    if (el) el.scrollLeft = el.scrollWidth;
+    setScrollToColumn(false);
+  }, [scrollToColumn, visible, columns.length]);
   useEffect(() => {
-    if (!open || library || !llmConfigured || selectedRunId || !request.trim() || !papersRef.current.length) return;
-    let active = true;
-    const timer = window.setTimeout(() => {
-      const reqText = request.trim();
-      const ctx = paperTitleContext(papersRef.current);
-      setDeriving(true);
-      void deriveExtractionColumns(reqText, ctx)
-        .then((cols) => {
-          if (!active) return;
-          setPreviewColumns(cols);
-          setPreviewForRequest(reqText);
-          setPreviewError("");
-        })
-        .catch((e: unknown) => {
-          if (!active) return;
-          setPreviewError(e instanceof Error ? e.message : "AI 定列失败");
-        })
-        .finally(() => { if (active) setDeriving(false); });
-    }, 700);
-    return () => { active = false; window.clearTimeout(timer); };
-  }, [open, llmConfigured, selectedRunId, request, query, targetKey, library]);
+    if (!menu) return;
+    const outside = (e: PointerEvent) => {
+      if (!menuRef.current?.contains(e.target as Node)) setMenu(false);
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenu(false);
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [menu]);
 
-  const refreshRuns = useCallback(async () => {
-    try {
-      setRuns(await listExtractions(ownerKey));
-    } catch {
-      // 轮询失败静默等下一轮
-    }
-  }, [ownerKey]);
-
-  useEffect(() => {
-    if (!open) return;
-    void refreshRuns();
-  }, [open, refreshRuns]);
-
-  // 清单展开时批量查一次全文状态线索（本地缓存 + arXiv/OA + Unpaywall）。
-  const firstSixtyIds = papers
-    .slice(0, 60)
-    .map((p) => p.id)
-    .join(",");
-  useEffect(() => {
-    if (!open || library || papers.length === 0) return;
-    const controller = new AbortController();
-    void fetchExtractionFulltextStatus(papers.slice(0, 60), controller.signal)
-      .then(({items, cache}) => {
-        if (controller.signal.aborted) return;
-        setCache(cache);
-        const map: Record<string, ExtractionFulltextStatusItem> = {};
-        for (const it of items) map[it.id] = it;
-        setFulltextMap(map);
-      })
-      .catch(() => undefined);
-    return () => controller.abort();
-  }, [open, firstSixtyIds, selectedDetail?.status]);
-
-  // 选中任务的详情、逐篇状态与记录：运行中每 3 秒刷新一次直到完成。
-  useEffect(() => {
-    if (!open || !selectedRunId) {
-      setSelectedDetail(null);
-      setRecords([]);
+  function choose(id: string) {
+    setRetryColumn(null);
+    setSelectedId(id);
+    setNotice("");
+    setEvidence(null);
+    setMenu(false);
+    scroller.current?.scrollTo(0, 0);
+  }
+  async function start(extra?: ComparisonColumn) {
+    if (working || !scope.length || !llmConfigured || (root && !extra) || (extra && !canAppend)) return;
+    const fields = extra ? [{ ...extra, comparisonRoot: root.id }] : draft;
+    const invalid = validateColumns(fields);
+    if (invalid) {
+      setNotice(invalid);
       return;
     }
-    let stopped = false;
-    let timer: number | undefined;
-    const tick = async () => {
-      try {
-        const [detail, recs] = await Promise.all([
-          getExtraction(runOwner, selectedRunId),
-          listExtractionRecords(runOwner, selectedRunId),
-        ]);
-        if (stopped) return;
-        setSelectedDetail(detail);
-        setRecords(recs);
-        if (detail.status === "done" || detail.status === "failed") {
-          if (timer !== undefined) window.clearInterval(timer);
-          void refreshRuns();
-        }
-      } catch {
-        // 临时网络错误下轮重试
-      }
-    };
-    void tick();
-    timer = window.setInterval(() => {
-      void tick();
-    }, 3000);
-    return () => {
-      stopped = true;
-      if (timer !== undefined) window.clearInterval(timer);
-    };
-  }, [open, runOwner, selectedRunId, refreshRuns]);
-
-  const activeRun = useMemo<ExtractionRun | null>(() => {
-    if (!selectedRunId) return null;
-    return selectedDetail ?? runs.find((r) => r.id === selectedRunId) ?? null;
-  }, [selectedRunId, selectedDetail, runs]);
-
-  const activeColumns = useMemo(
-    () => (activeRun ? parseRunColumns(selectedDetail ?? activeRun) : previewColumns),
-    [activeRun, selectedDetail, previewColumns],
-  );
-
-  const paperStatesMap = useMemo(() => {
-    const map = new Map<string, ExtractionPaperState>();
-    for (const st of selectedDetail?.paperStates ?? []) map.set(st.paperId, st);
-    return map;
-  }, [selectedDetail]);
-
-  const listPapers = papers;
-  const listIds = useMemo(() => new Set(listPapers.map(p => p.id)), [listPapers]);
-  const runIds = useMemo(() => new Set(selectedDetail?.papers?.map(p => p.id)), [selectedDetail]);
-
-  const stateSummary = useMemo(() => {
-    const states = (selectedDetail?.paperStates ?? []).filter(s => !library || listIds.has(s.paperId));
-    if (states.length === 0) return null;
-    let full = 0;
-    let abs = 0;
-    let none = 0;
-    let failed = 0;
-    let pending = 0;
-    for (const s of states) {
-      if (s.status === "fulltext") full += 1;
-      else if (s.status === "abstract") abs += 1;
-      else if (s.status === "no_fulltext") none += 1;
-      else if (s.status === "failed") failed += 1;
-      else pending += 1;
-    }
-    return { full, abs, none, failed, pending };
-  }, [selectedDetail, library, listIds]);
-
-  const runningAny = runs.some((r) => r.status === "pending" || r.status === "running");
-
-  useEffect(() => {
-    if (!open || !runningAny) return;
-    const timer = window.setInterval(() => { void refreshRuns(); }, 3000);
-    return () => window.clearInterval(timer);
-  }, [open, runningAny, refreshRuns]);
-
-  const retryPapers = library ? [] : abstractRetryPapers(selectedDetail?.id === selectedRunId ? selectedDetail : null);
-
-  const handleStart = async (retry = false) => {
-    if (retry && !retryPapers.length) return;
-    if (creating || runningAny || (!retry && !papersRef.current.length)) return;
-    setCreating(true);
+    setWorking(true);
     setNotice("");
-    setEvidenceSelection(null);
     try {
-      const goal = retry && selectedDetail ? selectedDetail.query : request.trim() || defaultExtractionRequest(query);
-      const readyColumns =
-        previewForRequest === request.trim() && previewColumns.length > 0
-          ? previewColumns
-          : undefined;
-      const htmlByPaper: Record<string, string> = {};
-      const selectedPapers = (retry ? retryPapers : papersRef.current).map((paper) => {
-        const url = supplements[paper.id]?.url?.trim();
-        return url ? { ...paper, oaUrl: url } : paper;
-      });
-      let size = 0;
-      for (const paper of selectedPapers) {
-        const file = supplements[paper.id]?.file;
-        if (file) {
-          size += file.size;
-          if (size > 5 * 1024 * 1024) throw new Error("导入的网页总大小不能超过 5 MiB");
-          htmlByPaper[paper.id] = await file.text();
-        }
-      }
-      const created = await createExtraction({
-        htmlByPaper,
+      const goal = extra
+        ? [root.query, extra.label].join(" · ").slice(0, 1024)
+        : [template.name, question.trim()].filter(Boolean).join(" · ");
+      const run = await createExtraction({
         ownerKey,
         query: goal,
-        papers: selectedPapers,
-        columns: retry ? activeColumns : readyColumns,
-        refreshFulltext: retry,
+        papers: scope,
+        columns: fields,
       });
-      setSelectedDetail(created);
-      setRecords([]);
-      setExpandedPapers(new Set());
-      setSelectedRunId(created.id);
-      await refreshRuns();
+      await client.cancelQueries({ queryKey: key, exact: true });
+      client.setQueryData<ExtractionRun[]>(key, (prev = []) => [run, ...prev.filter((r) => r.id !== run.id)]);
+      if (extra) setScrollToColumn(true);
+      else choose(run.id);
     } catch (e) {
-      setNotice(`开始抽取失败：${e instanceof Error ? e.message : "请稍后重试"}`);
+      setNotice(e instanceof Error ? e.message : "提交失败，请重试");
+      if (extra) setRetryColumn(extra);
     } finally {
-      setCreating(false);
+      setWorking(false);
     }
-  };
-
-  const handleDelete = async (runId: string) => {
-    if (!window.confirm("删除这次抽取任务？抽出的记录会一起删掉。")) return;
+  }
+  async function suggest() {
+    if (draft.length && !confirm("重新生成会替换草稿中的列，已完成的对比不受影响。继续吗？")) return;
+    setWorking(true);
+    setNotice("");
     try {
-      await deleteExtraction(runOwner, runId);
-      if (selectedRunId === runId) setSelectedRunId("");
-      setNotice("");
-      await refreshRuns();
+      const fields = await deriveExtractionColumns(question.trim(), paperTitleContext(targets));
+      const invalid = validateColumns(fields);
+      if (invalid) setNotice(invalid);
+      else setDraft(fields);
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "生成列失败，可手动添加");
+    } finally {
+      setWorking(false);
+    }
+  }
+  async function remove() {
+    if (!confirm("删除这次对比和所有追加列？资料库中的原文会保留。")) return;
+    setWorking(true);
+    try {
+      for (const run of [...current].reverse()) await deleteExtraction(ownerKey, run.id);
+      choose("");
     } catch {
-      setNotice("删除失败，请稍后再试");
+      setNotice("部分结果未能删除，请刷新后重试。");
+    } finally {
+      await history.refetch();
+      setWorking(false);
     }
-  };
-
-  const openCellEvidence = (paper: LiteratureHit, col: ExtractionColumnDef, groups: ValueGroup[]) => {
-    if (!activeRun) return;
-    setEvidenceSelection({
-      key: `${activeRun.id}-${paper.id}-${col.key}-${Date.now()}`,
-      runId: activeRun.id,
-      paperTitle: paper.title,
-      columnLabel: col.label.trim(),
-      groups,
-    });
-  };
-
-  const openRecordEvidence = (paper: LiteratureHit, col: ExtractionColumnDef, record: ExtractionRecord) => {
-    if (!activeRun) return;
-    const value =
-      groupPaperColumnValues([record], paper.id, col.key)[0]?.value ||
-      record.valueRaw ||
-      "观测记录";
-    setEvidenceSelection({
-      key: `${activeRun.id}-${record.id}-${col.key}`,
-      runId: activeRun.id,
-      paperTitle: paper.title,
-      columnLabel: col.label.trim(),
-      groups: [{ value, records: [record] }],
-    });
-  };
-
-  const renderCell = (paper: LiteratureHit, col: ExtractionColumnDef) => {
-    if (selectedDetail && !runIds.has(paper.id)) return <span className="text-muted">未参与</span>;
-    const groups = groupPaperColumnValues(records, paper.id, col.key);
-    const display = resolveCellDisplay(
-      groups,
-      paperStatesMap.get(paper.id),
-      activeRun?.status,
-    );
-    if (display.kind === "values") {
-      const firstRec = display.groups[0].records[0];
-      const basisTag =
-        firstRec?.evidenceBasis === "abstract" ? (
-          <span className={chipClasses("amber")}>仅摘要</span>
-        ) : null;
-      if (display.groups.length === 1) {
-        return (
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => openCellEvidence(paper, col, display.groups)}
-              className="max-w-56 truncate text-left text-text hover:text-primary hover:underline"
-              title={`${display.groups[0].value}（点击查看原文依据）`}
-            >
-              {display.groups[0].value}
-            </button>
-            {basisTag}
-          </div>
-        );
-      }
+  }
+  function saveColumn(field: ComparisonColumn) {
+    setEditor(null);
+    if (root) {
+      setRetryColumn(null);
+      void start(field);
+    } else if (editor === -1) {
+      setDraft([...draft, field]);
+      setScrollToColumn(true);
+    } else setDraft(draft.map((c, i) => (i === editor ? field : c)));
+  }
+  function exportTable() {
+    const csv = comparisonCsv([
+      ["论文", "来源状态", ...columns.map((c) => c.column.label)],
+      ...original.map((p) => [
+        p.title,
+        library.statuses.get(p.id) ?? "",
+        ...columns.map(({ column, data }) =>
+          groupPaperColumnValues(data?.records ?? [], p.id, column.key)
+            .map((g) => g.value)
+            .join(" | "),
+        ),
+      ]),
+    ]);
+    const el = document.createElement("a");
+    el.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    el.download = "文献对比.csv";
+    el.click();
+    setTimeout(() => URL.revokeObjectURL(el.href), 1000);
+  }
+  function cell(paper: LiteratureHit, { column, data, run }: (typeof columns)[number]) {
+    if (!run)
+      return library.selected.has(paper.id) ? (
+        <span className="text-muted" aria-label="待提取">
+          —
+        </span>
+      ) : null;
+    if (!data) return <span className="text-muted">{error ? "读取失败" : "读取中…"}</span>;
+    const state = data.detail.paperStates?.find((s) => s.paperId === paper.id);
+    if (!state && !data.detail.papers?.some((p) => p.id === paper.id))
+      return <span className="text-muted">未参与</span>;
+    const values = groupPaperColumnValues(data.records, paper.id, column.key);
+    const display = resolveCellDisplay(values, state, data.detail.status);
+    if (display.kind === "values")
       return (
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => openCellEvidence(paper, col, display.groups)}
-            className="text-primary hover:underline"
-            aria-label={`查看 ${col.label} 的多条依据`}
-          >
-            {truncate(display.groups[0].value, 14)} 等 {display.groups.length} 条
-          </button>
-          {basisTag}
-        </div>
-      );
-    }
-    switch (display.kind) {
-      case "pending":
-        return <span className="text-muted">抽取中…</span>;
-      case "no_fulltext":
-        return (
-          <span className="text-muted" title={display.detail || "未获取全文"}>
-            未获取全文
+        <button
+          type="button"
+          title="查看原文依据"
+          onClick={() =>
+            setEvidence({
+              key: run.id + paper.id + column.key,
+              runId: run.id,
+              paperTitle: paper.title,
+              columnLabel: column.label,
+              groups: values,
+            })
+          }
+          className="group/cell w-full text-left leading-5 text-text transition-colors hover:text-primary"
+        >
+          <span className="line-clamp-4 wrap-anywhere">{values[0].value}</span>
+          <span className="mt-1 inline-flex items-center gap-1 text-xs text-subtext group-hover/cell:text-primary">
+            <Quote size={12} />
+            {values.length > 1
+              ? `共 ${values.length} 条`
+              : values[0].records[0].evidenceBasis === "abstract"
+                ? "摘要依据"
+                : "查看依据"}
           </span>
-        );
-      case "failed":
-        return <span className={chipClasses("red")}>失败</span>;
-      case "not_reported":
-        return <span className="text-muted">{display.basis === "abstract" ? "摘要未提及" : "候选段落未检出"}</span>;
-      default:
-        return <span className="text-muted">—</span>;
-    }
-  };
-
-  const focusNonce = focusRequest?.nonce;
-  const focusPaperId = focusRequest?.id;
-
-  useEffect(() => {
-    if (focusNonce === undefined || !focusPaperId) return;
-    setOpen(true);
-    const scrollTimer = window.setTimeout(() => {
-      const row = rowRefs.current.get(focusPaperId);
-      if (!row) return;
-      row.scrollIntoView({ block: "center", behavior: "smooth" });
-      setHighlightedRowId(focusPaperId);
-    }, 120);
-    const clearTimer = window.setTimeout(() => setHighlightedRowId(null), 3400);
-    return () => {
-      window.clearTimeout(scrollTimer);
-      window.clearTimeout(clearTimer);
-    };
-  }, [focusNonce, focusPaperId]);
-
-  const filterClusters = (clusters ?? []).filter((c) => c.id !== "other");
-  const visibleColumns = showExtractedColumns ? activeColumns : [];
-
+        </button>
+      );
+    if (display.kind === "pending")
+      return (
+        <span className="inline-flex items-center gap-1 text-primary">
+          <Loader2 size={13} className="animate-spin" />
+          提取中
+        </span>
+      );
+    if (display.kind === "failed")
+      return (
+        <span className="text-accent-red" title={state?.detail || run.error}>
+          提取失败
+        </span>
+      );
+    if (display.kind === "no_fulltext")
+      return (
+        <span className="text-muted" title={display.detail}>
+          无可用正文
+        </span>
+      );
+    return <span className="text-muted">{state?.status === "abstract" ? "摘要未提及" : "未检出"}</span>;
+  }
   return (
-    <section className="mt-4 rounded-xl border border-border-variant bg-surface">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between px-4 py-3 text-left"
-        aria-expanded={open}
-      >
-        <div className="flex items-center gap-2">
-          {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-          <span className="text-sm font-semibold text-text">论文清单</span>
-          <span className="text-xs text-muted">{listPapers.length} 篇</span>
-        </div>
-        {activeRun && listPapers.length > 0 && <span className={chipClasses(activeRun.status === "failed" ? "red" : activeRun.status === "running" ? "blue" : "green")}>
-          {activeRun.status === "done" ? "抽取完成" : activeRun.status === "failed" ? "任务失败" : "抽取中"}
-        </span>}
-      </button>
-
-      {open && (
-        <div className="space-y-4 border-t border-border-variant px-4 py-4">
-          {cache && (
-            <details className="text-xs leading-5 text-muted">
-              <summary className="cursor-pointer hover:text-text">
-                正文缓存 · {cache.documents} 篇 · {(cache.bytes / 1048576).toFixed(2)} / {cache.limitBytes / 1048576} MiB
-              </summary>
-              <p className="mt-1">
-                {cache.limitBytes === 0 ? "缓存已关闭。" : "正文自上次读取起保留 30 天，失败记录保留 24 小时。超限时优先清理最久未读的正文，直到占用降至上限的 80%。"}
-                自动获取的新 PDF 在内存中解析。缓存用量不含历史材料、上传文件、数据库开销和随研究记录保存的引用。
-              </p>
-            </details>
-          )}
-          {!llmConfigured && (
-            <p className="text-xs text-accent-amber">
-              还没接入模型，定列和抽取用不了。先去 设置 → 环境变量 填一个模型 API Key。
-            </p>
-          )}
-
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <input
-              type="text"
-              value={request}
-              onChange={(e) => setRequest(e.target.value)}
-              aria-label="想让 AI 抽什么"
-              placeholder="用一句话说要抽什么（可留空让 AI 按研究主题自动定）"
-              maxLength={500}
-              className="min-w-0 flex-1 rounded-lg border border-border-variant bg-background px-3 py-2 text-sm text-text"
-            />
-            <button
-              type="button"
-              disabled={creating || runningAny || !llmConfigured || targets.length === 0}
-              onClick={() => void handleStart()}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-background disabled:opacity-50"
-            >
-              <Play size={14} />
-              {creating ? "创建中…" : runningAny ? "抽取中…" : library ? `抽取已选 ${targets.length} 篇` : "开始抽取"}
-            </button>
-          </div>
-
-          {onSelectCluster && filterClusters.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 text-xs" data-testid="list-cluster-chips">
-              <span className="mr-1 text-muted">按聚类筛清单：</span>
-              <button
-                type="button"
-                aria-pressed={activeClusterId === null}
-                onClick={() => onSelectCluster(null)}
-                className={
-                  activeClusterId === null
-                    ? "rounded-full border border-primary bg-primary-subtle px-2.5 py-1 font-medium text-primary"
-                    : "rounded-full border border-border-variant bg-background px-2.5 py-1 text-subtext hover:border-primary hover:text-text"
-                }
-              >
-                全部方向
-              </button>
-              {filterClusters.map((cluster) => {
-                const active = activeClusterId === cluster.id;
+    <section aria-label="文献对比" className="flex min-h-0 flex-1 flex-col gap-3 pb-3 pt-3">
+      <div className="flex flex-wrap items-center gap-1">
+        <div ref={menuRef} className="relative">
+          <button
+            className={actions + " border border-border-variant text-text"}
+            type="button"
+            aria-expanded={menu}
+            disabled={working}
+            onClick={() => setMenu(!menu)}
+          >
+            {root ? <Plus size={15} /> : <Icon size={15} className="text-primary" />}
+            {root ? "新建对比" : template.name}
+            <ChevronDown size={14} />
+          </button>
+          {menu && (
+            <div className="absolute left-0 top-full z-30 mt-1 max-h-[min(28rem,60dvh)] w-80 max-w-[70vw] overflow-y-auto rounded-xl border border-border-variant bg-background p-1.5 shadow-elevated">
+              {templates.map((t, i) => {
+                const Symbol = icons[i];
                 return (
                   <button
-                    key={cluster.id}
                     type="button"
-                    aria-pressed={active}
-                    onClick={() => onSelectCluster(active ? null : cluster.id)}
-                    className={
-                      active
-                        ? "rounded-full border border-primary bg-primary-subtle px-2.5 py-1 font-medium text-primary"
-                        : "rounded-full border border-border-variant bg-background px-2.5 py-1 text-subtext hover:border-primary hover:text-text"
-                    }
+                    key={t.name}
+                    aria-label={t.name}
+                    className="flex w-full items-start gap-2.5 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-surface"
+                    onClick={() => {
+                      choose("");
+                      setTemplateIndex(i);
+                    }}
                   >
-                    {cluster.label}
+                    <Symbol size={16} className="mt-0.5 shrink-0 text-primary" />
+                    <span className="min-w-0 flex-1 text-sm font-medium text-text">
+                      <span>{t.name}</span>
+                      <span className="mt-1 block text-xs font-normal leading-5 text-subtext">
+                        {t.columns.map((c) => c.label).join(" · ") || "描述你想比较的内容，或自行添加列"}
+                      </span>
+                    </span>
+                    {!root && i === templateIndex && <Check size={15} className="text-primary" />}
                   </button>
                 );
               })}
             </div>
           )}
-
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-            <span>
-              {activeRun
-                ? `当前清单 ${listPapers.length} 篇 · 本次任务 ${runIds.size} 篇，仅在对应行展示结果`
-                : library
-                  ? `范围：资料库 · ${papers.length !== library.totalCount ? `只看已选 ${listPapers.length} / 共 ${library.totalCount}` : `共 ${papers.length}`} 篇`
-                  : `范围：${scopeLabel ? `聚类「${scopeLabel}」` : "当前检索范围"} · ${papers.length} 篇`}
-              {!activeRun && deriving ? " · AI 定列中…" : ""}
-            </span>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setShowExtractedColumns((v) => !v)}
-                className="rounded-md border border-border-variant bg-background px-2 py-1 text-xs text-text"
+        </div>
+        <button
+          type="button"
+          className={actions + " text-primary"}
+          onClick={() => setEditor(-1)}
+          disabled={working || columns.length >= 16 || (!!root && !canAppend)}
+        >
+          <Plus size={15} />
+          添加列
+        </button>
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
+          {groups.length > 0 && (
+            <label className="flex items-center gap-1 text-xs text-subtext">
+              <History size={14} />
+              <select
+                className="max-w-32 truncate border-0 bg-background px-1 py-1.5 text-xs sm:max-w-40"
+                aria-label="对比历史"
+                value={selectedId}
+                disabled={working}
+                onChange={(e) => choose(e.target.value)}
               >
-                {showExtractedColumns ? "收起抽取列" : "显示抽取列"}
+                <option value="">对比历史</option>
+                {groups.map(([r]) => (
+                  <option key={r.id} value={r.id}>
+                    {new Date(r.createdAt).toLocaleString("zh-CN", {
+                      month: "numeric",
+                      day: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}{" "}
+                    · {truncate(r.query, 22)} · {r.paperCount} 篇
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {root ? (
+            <>
+              <button
+                className={actions}
+                disabled={!finished || error}
+                onClick={exportTable}
+                title="导出所有对比列"
+                aria-label="导出 CSV"
+              >
+                <Download size={15} />
+                CSV
               </button>
-              {activeRun?.status === "done" && records.length > 0 && listPapers.length > 0 && (
-                <a
-                  href={extractionExportUrl(runOwner, activeRun.id)}
-                  download
-                  className="inline-flex items-center gap-1 rounded-md border border-border-variant bg-background px-2 py-1 text-xs text-text hover:text-primary"
-                  aria-label="导出 CSV"
-                >
-                  <Download size={13} /> 导出 CSV
-                </a>
-              )}
-            </div>
-          </div>
-
-          {!library && papers.length > 60 && <p className="text-xs text-muted">全文状态仅预查前 60 篇，其余论文仍可参与抽取。</p>}
-          {previewError && !selectedRunId && (
-            <p className="rounded-md bg-accent-amber-subtle px-2.5 py-1.5 text-xs text-accent-amber">
-              AI 定列暂时没成功（{previewError}）。可以直接点「开始抽取」让后台重试定列。
-            </p>
-          )}
-
-          {!selectedRunId && activeColumns.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5" data-testid="ai-column-chips">
-              <span className="mr-1 inline-flex items-center gap-1 text-xs text-muted">
-                <Sparkles size={12} /> AI 按这几列整理：
-              </span>
-              {activeColumns.map((col) => (
-                <span
-                  key={col.key}
-                  title={col.desc || col.label}
-                  className="rounded-md bg-background px-2 py-1 text-xs text-text"
-                >
-                  {col.label}
-                </span>
-              ))}
-            </div>
-          )}
-
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <select
-              value={selectedRunId}
-              onChange={(e) => {
-                setSelectedRunId(e.target.value);
-                setSelectedDetail(null);
-                setRecords([]);
-                setEvidenceSelection(null);
-                setExpandedPapers(new Set());
-              }}
-              aria-label="选择历史抽取任务"
-              className="max-w-full rounded-md border border-border-variant bg-background px-2 py-1 text-xs text-text"
+              <button
+                className={actions + " hover:text-accent-red"}
+                onClick={remove}
+                disabled={!finished}
+                aria-label="删除对比"
+                title="删除对比"
+              >
+                <Trash2 size={15} />
+              </button>
+            </>
+          ) : (
+            <button
+              className={primary}
+              disabled={!draft.length || !targets.length || working || !llmConfigured}
+              onClick={() => void start()}
             >
-              <option value="">当前论文清单（发起新抽取）</option>
-              {runs.slice(0, 15).map((r) => (
-                <option key={r.id} value={r.id}>
-                  {new Date(r.createdAt).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })} · {truncate(r.query, 18)} · {r.status === "done" ? "完成" : r.status === "failed" ? "失败" : "进行中"}
-                </option>
-              ))}
-            </select>
-            {activeRun && (
-              <button
-                type="button"
-                onClick={() => void handleDelete(activeRun.id)}
-                className="rounded-md p-1.5 text-muted hover:bg-surface hover:text-accent-red"
-                aria-label="删除任务"
-                title="删除任务"
-              >
-                <Trash2 size={14} />
-              </button>
-            )}
-            {stateSummary && activeRun && listPapers.length > 0 && (
-              <span className="text-muted">
-                {library ? "当前显示：" : ""}全文 {stateSummary.full} 篇 · 仅摘要 {stateSummary.abs} 篇 · 未获取全文 {stateSummary.none} 篇
-                {stateSummary.failed > 0 ? ` · 失败 ${stateSummary.failed}` : ""}
-                {stateSummary.pending > 0 && activeRun?.status !== "done" ? ` · 处理中 ${stateSummary.pending}` : ""}
-              </span>
-            )}
-            {retryPapers.length > 0 && (
-              <button
-                type="button"
-                disabled={creating || runningAny}
-                onClick={() => void handleStart(true)}
-                title="沿用原任务的问题和列，新建任务重新获取全文，保留原结果"
-                className="rounded-md border border-border-variant px-2 py-1 text-primary hover:bg-surface disabled:opacity-50"
-              >
-                重试仅摘要论文的全文（{retryPapers.length}）
-              </button>
-            )}
-          </div>
-
-          {notice && (
-            <p className="rounded-md bg-accent-amber-subtle px-2.5 py-1.5 text-xs text-accent-amber">
-              {notice}
-              <button type="button" onClick={() => setNotice("")} className="ml-2 underline">
-                关闭
-              </button>
-            </p>
+              {working ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}开始对比 ·{" "}
+              {targets.length} 篇
+            </button>
           )}
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="border-b border-border-variant text-left text-muted">
-                  <th className={`${library ? "min-w-48" : "min-w-64"} sticky left-0 z-10 bg-surface px-2 py-2 font-medium`}>论文</th>
-                  <th className="whitespace-nowrap px-2 py-2 font-medium">全文状态</th>
-                  <th className={`${library ? "min-w-40" : "min-w-56"} px-2 py-2 font-medium`}>摘要/要点</th>
-                  {visibleColumns.map((col) => (
-                    <th key={col.key} className="min-w-36 px-2 py-2 font-medium" title={col.desc}>
-                      {col.label}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {listPapers.length === 0 && (
-                  <tr>
-                    <td colSpan={3 + visibleColumns.length} className="px-4 py-8 text-center text-xs text-muted">
-                      {library ? "当前没有可显示的已选论文。取消「只看已选」，或在左侧文献目录中勾选论文。" : "当前范围没有论文。"}
-                    </td>
-                  </tr>
-                )}
-                {listPapers.map((paper) => {
-                  const expanded = expandedPapers.has(paper.id);
-                  const state = paperStatesMap.get(paper.id);
-                  const localStatus = library?.statuses.get(paper.id);
-                  const meta = library?.itemMeta.get(paper.id);
-                  const statusChip = localStatus && (localStatus === "解析失败" || !state) ? { label: localStatus, tone: "muted" as const } : paperStatusChip(
-                    state,
-                    activeRun?.status,
-                    fulltextMap[paper.id],
-                    paper,
-                  );
-                  const paperRecords = records.filter((r) => r.paperId === paper.id);
-                  const summaryText = paper.tldr || paper.abstract || meta?.fileName || "（无摘要）";
-                  return [
-                    <tr
-                      key={paper.id}
-                      ref={(el) => {
-                        if (el) rowRefs.current.set(paper.id, el);
-                        else rowRefs.current.delete(paper.id);
-                      }}
-                      className={`border-b border-border-variant align-top ${
-                        highlightedRowId === paper.id ? "bg-primary-subtle" : ""
-                      }`}
-                      data-highlighted={highlightedRowId === paper.id ? "true" : undefined}
-                    >
-                      <td className="sticky left-0 z-10 max-w-80 bg-surface px-2 py-2.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setExpandedPapers((prev) => {
-                              const next = new Set(prev);
-                              if (next.has(paper.id)) next.delete(paper.id);
-                              else next.add(paper.id);
-                              return next;
-                            })
-                          }
-                          className="flex w-full items-start gap-1.5 text-left font-medium text-text hover:text-primary"
-                          aria-expanded={expanded}
-                          aria-label={`${expanded ? "收起" : "展开"} ${paper.title}`}
-                        >
-                          {expanded ? (
-                            <ChevronDown size={13} className="mt-0.5 shrink-0" />
-                          ) : (
-                            <ChevronRight size={13} className="mt-0.5 shrink-0" />
-                          )}
-                          <span className="min-w-0">
-                            <span className="line-clamp-2">{paper.title}</span>
-                            <span className="mt-0.5 block text-xs font-normal text-muted">
-                              {meta ? `${paper.venue || "PDF"}${meta.pageCount > 0 ? ` · ${meta.pageCount} 页` : ""}` : paperMetaLine(paper) || "—"}
-                            </span>
-                          </span>
-                        </button>
-                        {expanded && !library && (
-                          <details className="mt-2 text-xs text-muted">
-                            <summary className="cursor-pointer">补充全文（可选）</summary>
-                            <p className="my-1">下次抽取时优先读取有权使用的网页文件，或尝试公开链接。</p>
-                            <input
-                              type="url"
-                              aria-label={`公开全文链接 ${paper.title}`}
-                              placeholder="https://…"
-                              className="w-full rounded border border-border bg-background px-2 py-1"
-                              value={supplements[paper.id]?.url ?? ""}
-                              onChange={(e) => {
-                                const url = e.currentTarget.value;
-                                setSupplements((prev) => ({ ...prev, [paper.id]: { ...prev[paper.id], url } }));
-                              }}
-                            />
-                            <input
-                              type="file"
-                              accept=".html,.htm,text/html"
-                              className="mt-1 w-full"
-                              aria-label={`导入网页正文 ${paper.title}`}
-                              onChange={(e) => {
-                                const file = e.currentTarget.files?.[0];
-                                setSupplements((prev) => ({ ...prev, [paper.id]: { ...prev[paper.id], file } }));
-                              }}
-                            />
-                            {supplements[paper.id]?.file && <button type="button" className="break-all text-primary" onClick={() => setSupplements((prev) => ({ ...prev, [paper.id]: { url: prev[paper.id]?.url } }))}>移除 {supplements[paper.id]?.file?.name}</button>}
-                          </details>
-                        )}
-                      </td>
-                      <td className="whitespace-nowrap px-2 py-2.5">
-                        <span
-                          className={chipClasses(statusChip.tone)}
-                          title={paperStatesMap.get(paper.id)?.detail || undefined}
-                        >
-                          {statusChip.label}
-                        </span>
-                        {state?.detail ? (
-                          <div className="mt-1 max-w-40 whitespace-normal text-xs text-muted">
-                            {state.detail}
-                          </div>
-                        ) : localStatus === "解析失败" && meta?.parseError ? (
-                          <div className="mt-1 max-w-40 whitespace-normal text-xs text-muted">{meta.parseError}</div>
-                        ) : null}
-                      </td>
-                      <td className="max-w-72 px-2 py-2.5 text-muted">
-                        <span className="line-clamp-2" title={paper.abstract || paper.tldr || meta?.fileName || ""}>
-                          {truncate(summaryText, 70)}
-                        </span>
-                      </td>
-                      {visibleColumns.map((col) => (
-                        <td key={col.key} className="px-2 py-2.5 align-top">
-                          {activeRun || !activeColumns.length ? (
-                            renderCell(paper, col)
-                          ) : (
-                            <span className="text-muted">—</span>
-                          )}
-                        </td>
-                      ))}
-                    </tr>,
-                    ...(expanded && (activeRun || library)
-                      ? [
-                          <tr key={`${paper.id}-detail`} className="border-b border-border-variant bg-background">
-                            <td colSpan={3 + visibleColumns.length} className="px-4 py-3">
-                              {meta && (
-                                <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
-                                  <span>文件：{meta.fileName}{meta.pageCount > 0 ? ` · ${meta.pageCount} 页` : ""}</span>
-                                  <a href={meta.downloadUrl} download className="inline-flex items-center gap-1 text-primary hover:underline">
-                                    <Download size={12} /> 下载原件
-                                  </a>
-                                </div>
-                              )}
-                              {!activeRun ? null : !runIds.has(paper.id) ? (
-                                <p className="text-xs text-muted">这篇论文未参与当前查看的任务（本次任务共 {runIds.size} 篇）。</p>
-                              ) : paperRecords.length === 0 ? (
-                                <p className="text-xs text-muted">这篇论文在该任务下没有抽出的记录{state?.detail ? `（${state.detail}）` : ""}。</p>
-                              ) : (
-                                <table className="w-full text-xs">
-                                  <thead>
-                                    <tr className="text-left text-muted">
-                                      {activeColumns.map((col) => (
-                                        <th key={col.key} className="px-2 py-1 font-medium">
-                                          {col.label}
-                                        </th>
-                                      ))}
-                                      <th className="px-2 py-1 font-medium">位置</th>
-                                      <th className="px-2 py-1 font-medium">来源/核实</th>
-                                    </tr>
-                                  </thead>
-                                  <tbody>
-                                    {paperRecords.map((rec) => (
-                                      <tr
-                                        key={rec.id}
-                                        className="border-t border-border-variant text-text hover:bg-surface"
-                                      >
-                                        {activeColumns.map((col) => {
-                                          const v =
-                                            groupPaperColumnValues([rec], paper.id, col.key)[0]?.value || "—";
-                                          return (
-                                            <td key={col.key} className="max-w-48 px-2 py-1.5">
-                                              <button
-                                                type="button"
-                                                onClick={() => openRecordEvidence(paper, col, rec)}
-                                                className="truncate text-left text-text hover:text-primary hover:underline"
-                                                title={`查看「${col.label}」原文依据：${v}`}
-                                              >
-                                                {v}
-                                              </button>
-                                            </td>
-                                          );
-                                        })}
-                                        <td className="whitespace-nowrap px-2 py-1.5 text-primary">
-                                          {rec.page > 0 && rec.evidenceBasis !== "abstract"
-                                            ? (rec.evidenceBasis === "xml" || rec.evidenceBasis === "html") ? `正文第${rec.page}段` : `第${rec.page}页·${rec.lineStart}${rec.lineEnd > rec.lineStart ? `-${rec.lineEnd}` : ""}行`
-                                            : "摘要"}
-                                        </td>
-                                        <td className="whitespace-nowrap px-2 py-1.5">
-                                          {rec.evidenceBasis === "abstract" ? (
-                                            <span className={chipClasses("amber")}>仅摘要</span>
-                                          ) : rec.verifyStatus === "verified" ? (
-                                            <span className={chipClasses("green")}>已核实</span>
-                                          ) : (
-                                            <span className={chipClasses("amber")}>未核实</span>
-                                          )}
-                                        </td>
-                                      </tr>
-                                    ))}
-                                  </tbody>
-                                </table>
-                              )}
-                            </td>
-                          </tr>,
-                        ]
-                      : []),
-                  ];
-                })}
-              </tbody>
-            </table>
-          </div>
+        </div>
+      </div>
+      {!root && (
+        <div className="flex items-center gap-2 rounded-xl border border-border-variant bg-surface px-3 py-1.5 focus-within:border-primary">
+          <Search size={15} className="shrink-0 text-muted" />
+          <input
+            className="min-w-0 flex-1 border-0 bg-transparent px-0 py-1.5 text-sm text-text outline-none"
+            aria-label="对比要求"
+            disabled={working}
+            value={question}
+            maxLength={500}
+            onChange={(e) => setQuestion(e.target.value)}
+            placeholder={
+              template.columns.length
+                ? "补充对比要求（可选），例如只关注长期记忆"
+                : "例如，对比数据集、记忆机制和推理成本"
+            }
+          />
+          {!template.columns.length && (
+            <button
+              className={actions + " text-primary"}
+              disabled={!question.trim() || !llmConfigured || working || !targets.length}
+              onClick={() => void suggest()}
+            >
+              <Sparkles size={14} />
+              生成列
+            </button>
+          )}
         </div>
       )}
-
-      {evidenceSelection && (
+      <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs text-subtext" role="status">
+        <span>
+          {root ? (
+            <>
+              {truncate(root.query, 50)} · {original.length || root.paperCount} 篇 · {columns.length} 列
+              {running ? ` · 已处理 ${completed} 篇` : loading ? " · 正在读取…" : " · 点击结果查看依据"}
+            </>
+          ) : (
+            <>
+              已选 {targets.length} / {library.totalCount} 篇 · {draft.length} 列 ·{" "}
+              {draft.length ? "点击列名编辑，拖动表头调序" : "添加列后开始对比"}
+            </>
+          )}
+        </span>
+        {root && (
+          <button className="text-primary hover:underline" onClick={() => choose("")} disabled={working}>
+            返回草稿
+          </button>
+        )}
+      </div>
+      {!llmConfigured && <p className="text-xs text-accent-amber">在设置中接入模型后，即可提取文献内容。</p>}
+      {root && !loading && original.some((p) => !library.itemMeta.has(p.id)) && (
+        <p className="text-xs text-accent-amber">原对比中的部分论文已移出资料库，请新建对比。</p>
+      )}
+      {columns.length >= 16 && <p className="text-xs text-subtext">已达到 16 列上限，可新建对比。</p>}
+      {(notice || error || history.isError || current.some((r) => r.status === "failed")) && (
+        <p role="alert" className="text-xs text-accent-red">
+          {notice ||
+            (error || history.isError
+              ? "未能读取对比结果。"
+              : current.find((r) => r.status === "failed")?.error || "部分列提取失败。")}
+          {(error || history.isError) && (
+            <button className="ml-2 underline" onClick={() => void client.invalidateQueries({ queryKey: key })}>
+              重新加载
+            </button>
+          )}
+          {notice && retryColumn && root && (
+            <button className="ml-2 underline" onClick={() => setEditor(-1)}>
+              重新编辑
+            </button>
+          )}
+        </p>
+      )}
+      <div ref={scroller} className="min-h-0 flex-1 overflow-auto rounded-xl border border-border-variant">
+        <table className="w-full border-separate border-spacing-0 text-left text-sm">
+          <thead className="sticky top-0 z-20">
+            <tr>
+              <th className="sticky left-0 z-10 w-64 min-w-36 border-b border-r border-border-variant bg-surface px-3 py-3 sm:min-w-52 font-medium text-text">
+                文献 <span className="ml-1 text-xs text-muted">{papers.length}</span>
+              </th>
+              {columns.map(({ column }, i) => (
+                <th
+                  key={column.key}
+                  draggable={!root && !working}
+                  onDragStart={(e) => {
+                    dragged.current = i;
+                    e.dataTransfer.effectAllowed = "move";
+                    e.dataTransfer.setData("text/plain", column.label);
+                  }}
+                  onDragOver={(e) => {
+                    if (dragged.current === null) return;
+                    e.preventDefault();
+                    setDropIndex(i);
+                  }}
+                  onDrop={(e) => {
+                    if (dragged.current === null) return;
+                    e.preventDefault();
+                    moveColumn(dragged.current, i);
+                    setDropIndex(null);
+                    dragged.current = null;
+                  }}
+                  onDragEnd={() => {
+                    dragged.current = null;
+                    setDropIndex(null);
+                  }}
+                  className={`min-w-40 border-b border-r border-border-variant px-3 py-2 font-medium text-text transition-colors sm:min-w-44 ${dropIndex === i ? "bg-primary-subtle" : "bg-surface"} ${root ? "" : "cursor-grab active:cursor-grabbing"}`}
+                >
+                  <button
+                    className="group flex w-full items-center justify-between gap-2 text-left enabled:hover:text-primary"
+                    disabled={!!root || working}
+                    onClick={() => setEditor(i)}
+                    title={root ? column.desc : "点击编辑，拖动或按 Alt + 左右方向键调序"}
+                    aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
+                    onKeyDown={(e) => {
+                      if (!e.altKey || !["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+                      e.preventDefault();
+                      const el = e.currentTarget;
+                      moveColumn(i, i + (e.key === "ArrowLeft" ? -1 : 1));
+                      requestAnimationFrame(() => {
+                        el.focus();
+                        el.scrollIntoView({ block: "nearest", inline: "center" });
+                      });
+                    }}
+                  >
+                    {!root && <GripVertical className="shrink-0 text-muted" size={13} />}
+                    <span className="min-w-0 flex-1 wrap-anywhere">{column.label}</span>
+                    {!root && <Pencil size={13} className="shrink-0 text-muted group-hover:text-primary" />}
+                  </button>
+                  {!root && column.desc && column.desc !== column.label && (
+                    <span
+                      className="mt-1 line-clamp-2 text-xs font-normal leading-4 text-subtext"
+                      title={column.desc}
+                    >
+                      {column.desc}
+                    </span>
+                  )}
+                </th>
+              ))}
+              <th className="min-w-28 border-b border-border-variant bg-surface px-2">
+                <button
+                  className={actions + " text-primary"}
+                  disabled={working || columns.length >= 16 || (!!root && !canAppend)}
+                  aria-label="在表尾添加列"
+                  onClick={() => setEditor(-1)}
+                >
+                  <Plus size={14} />
+                  添加列
+                </button>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {!papers.length && (
+              <tr>
+                <td className="p-4 text-xs text-subtext">请在左侧勾选文献，或取消「只看已选」。</td>
+              </tr>
+            )}
+            {papers.map((p) => {
+              const meta = library.itemMeta.get(p.id);
+              const open = expanded.has(p.id);
+              const status = library.statuses.get(p.id);
+              return (
+                <tr key={p.id} className="group align-top hover:bg-surface">
+                  <td className="sticky left-0 z-10 max-w-36 sm:max-w-64 border-b border-r border-border-variant bg-background px-3 py-4 group-hover:bg-surface">
+                    <div className="flex items-start gap-2">
+                      <input
+                        type="checkbox"
+                        aria-label={`选择 ${p.title}`}
+                        className="mt-1 shrink-0 accent-primary"
+                        disabled={status === "解析失败"}
+                        checked={library.selected.has(p.id)}
+                        onChange={() => onToggle(p.id)}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <button
+                          type="button"
+                          aria-expanded={open}
+                          className="w-full text-left font-medium leading-5 text-text hover:text-primary"
+                          onClick={() => {
+                            const next = new Set(expanded);
+                            if (open) next.delete(p.id);
+                            else next.add(p.id);
+                            setExpanded(next);
+                          }}
+                        >
+                          <span className={open ? "wrap-anywhere" : "line-clamp-3 wrap-anywhere"}>{p.title}</span>
+                          <span className="mt-1.5 flex items-center gap-1 text-xs font-normal text-subtext">
+                            <ChevronDown size={12} className={open ? "rotate-180" : ""} />
+                            {status}
+                            {meta && meta.pageCount > 0 ? ` · ${meta.pageCount} 页` : ""}
+                          </span>
+                        </button>
+                        {open && (
+                          <div className="mt-2 space-y-2 text-xs leading-5 text-subtext">
+                            <p className="wrap-anywhere">
+                              {meta?.parseError || p.tldr || p.abstract || meta?.fileName || "暂无摘要"}
+                            </p>
+                            {meta && (
+                              <a
+                                className="inline-flex items-center gap-1 text-primary"
+                                download
+                                href={meta.downloadUrl}
+                              >
+                                <Download size={12} />
+                                下载原件
+                              </a>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </td>
+                  {columns.map((c) => (
+                    <td
+                      key={c.column.key}
+                      className="max-w-72 border-b border-r border-border-variant px-3 py-4 text-xs leading-5"
+                    >
+                      {cell(p, c)}
+                    </td>
+                  ))}
+                  <td className="border-b border-border-variant" />
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {visible && editor !== null && (
+        <ColumnEditor
+          index={editor}
+          columns={columns.map((c) => c.column)}
+          count={root ? original.length : undefined}
+          initial={
+            columns[editor]?.column ??
+            (root ? retryColumn : null) ?? { key: "custom_" + Date.now().toString(36), label: "" }
+          }
+          onClose={() => setEditor(null)}
+          onSave={saveColumn}
+          onRemove={() => {
+            setDraft(draft.filter((_, i) => i !== editor));
+            setEditor(null);
+          }}
+        />
+      )}
+      {visible && evidence && (
         <EvidenceSidebar
-          key={evidenceSelection.key}
-          ownerKey={runOwner}
-          selection={evidenceSelection}
-          onClose={() => setEvidenceSelection(null)}
+          key={evidence.key}
+          ownerKey={ownerKey}
+          selection={evidence}
+          onClose={() => setEvidence(null)}
         />
       )}
     </section>

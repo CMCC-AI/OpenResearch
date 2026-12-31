@@ -601,3 +601,359 @@ async fn stage0_upload_ask_cite_and_restart_loop() {
 
     let _ = id_b;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn delete_removes_scope_immediately_and_preserves_history_citations() {
+    let root = std::env::temp_dir().join(format!("orx-pl-delete-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let mock_stop = Arc::new(AtomicBool::new(false));
+    let prompts = Arc::new(Mutex::new(Vec::new()));
+    let mock_port = spawn_mock_llm(prompts.clone(), mock_stop.clone());
+
+    let port = free_port();
+    let child = spawn_server(&root, port, mock_port);
+    let _cleanup = Cleanup {
+        root: root.clone(),
+        children: vec![child],
+        mock_stop,
+    };
+
+    let client = test_loopback_client();
+    let base = format!("http://127.0.0.1:{port}");
+    wait_server(&client, &base).await;
+
+    let pdf_a = make_pdf(&[
+        "Quantum Banana Delete Probe achieves 97.3 percent accuracy on ORX-DELETE-TEST.",
+        "Additional body text ensures paragraph chunking for retrieval evidence.",
+    ]);
+    let pdf_b = make_pdf(&["Cryogenic Nebula Beta stays at 41.2 kelvin in control group."]);
+
+    let mut uploaded = Vec::new();
+    for (name, bytes) in [("del-alpha.pdf", &pdf_a), ("del-beta.pdf", &pdf_b)] {
+        let res: Value = client
+            .post(format!("{base}/api/paper-library/upload?filename={name}"))
+            .body(bytes.clone())
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(res["item"]["parseStatus"], "parsed");
+        uploaded.push(res["item"].clone());
+    }
+    let id_a = uploaded[0]["id"].as_str().unwrap().to_owned();
+    let id_b = uploaded[1]["id"].as_str().unwrap().to_owned();
+    let pkg_a = uploaded[0]["packageId"].as_str().unwrap().to_owned();
+    let src_a = uploaded[0]["sourceId"].as_str().unwrap().to_owned();
+
+    let turn: Value = client
+        .post(format!("{base}/api/paper-library/ask"))
+        .json(&json!({
+            "itemIds": [id_a],
+            "question": "Quantum Banana 的准确率是多少？",
+            "model": "mock/mock-qa"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let turn_id = turn["id"].as_str().unwrap().to_owned();
+
+    let prompts_before = prompts.lock().unwrap().len();
+    let del: Value = client
+        .delete(format!("{base}/api/paper-library/items"))
+        .json(&json!({ "itemIds": [id_a, id_a, "missing-id"] }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(del["removed"], 1);
+
+    let items_after: Value = client
+        .get(format!("{base}/api/paper-library/items"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(items_after["items"].as_array().unwrap().len(), 1);
+    assert_eq!(items_after["items"][0]["id"], id_b);
+
+    let search_deleted = client
+        .post(format!("{base}/api/paper-library/search"))
+        .json(&json!({ "itemIds": [id_b, id_a], "query": "Banana" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(search_deleted.status(), reqwest::StatusCode::BAD_REQUEST);
+
+    let ask_deleted = client
+        .post(format!("{base}/api/paper-library/ask"))
+        .json(&json!({
+            "itemIds": [id_a], "question": "test", "model": "mock/mock-qa"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ask_deleted.status(), reqwest::StatusCode::BAD_REQUEST);
+
+    let empty_del = client
+        .delete(format!("{base}/api/paper-library/items"))
+        .json(&json!({ "itemIds": [] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(empty_del.status(), reqwest::StatusCode::BAD_REQUEST);
+
+    let task: Value = client
+        .post(format!("{base}/api/extractions"))
+        .json(&json!({
+            "ownerKey": "library:local", "query": "accuracy",
+            "papers": [{ "source": "library", "id": id_a, "title": uploaded[0]["title"], "abstract": "" }],
+            "columnsJson": r#"[{"key":"value","label":"数值"}]"#
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let run_id = task["id"].as_str().unwrap().to_owned();
+    let mut detail = task;
+    for _ in 0..100 {
+        if matches!(detail["status"].as_str(), Some("done" | "failed")) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        detail = client
+            .get(format!(
+                "{base}/api/extractions/item?owner=library:local&id={run_id}"
+            ))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+    }
+    assert_eq!(detail["paperStates"][0]["status"], "no_fulltext");
+    assert_eq!(
+        prompts.lock().unwrap().len(),
+        prompts_before,
+        "deleted item must never send prompts to the model"
+    );
+
+    let cite_after_del: Value = client
+        .get(format!("{base}/api/paper-library/citations/{turn_id}/1"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(cite_after_del["verified"], true, "{cite_after_del}");
+    assert!(cite_after_del["content"].as_str().unwrap().contains("97.3"));
+
+    let dl = client
+        .get(format!("{base}/api/materials/{pkg_a}/{src_a}/download"))
+        .send()
+        .await
+        .unwrap();
+    assert!(dl.status().is_success());
+
+    let reupload: Value = client
+        .post(format!(
+            "{base}/api/paper-library/upload?filename=del-alpha.pdf"
+        ))
+        .body(pdf_a)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(reupload["duplicate"], false);
+    assert_eq!(reupload["item"]["parseStatus"], "parsed");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn topics_keep_scope_across_restart_and_remove_only_the_membership() {
+    let root = std::env::temp_dir().join(format!("orx-topics-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let mock_stop = Arc::new(AtomicBool::new(false));
+    let mock_port = spawn_mock_llm(Arc::new(Mutex::new(vec![])), mock_stop.clone());
+    let port = free_port();
+    let mut cleanup = Cleanup {
+        root: root.clone(),
+        children: vec![spawn_server(&root, port, mock_port)],
+        mock_stop,
+    };
+    let client = test_loopback_client();
+    let base = format!("http://127.0.0.1:{port}");
+    wait_server(&client, &base).await;
+    let api = format!("{base}/api/paper-library");
+    let mut ids = vec![];
+    for i in 0..11 {
+        let doi = if i == 0 {
+            "DOI: 10.1234/Test0".to_owned()
+        } else if i == 10 {
+            "https://doi.org/10.1234/TEST0".to_owned()
+        } else {
+            format!("10.1234/test{i}")
+        };
+        let saved: Value = client
+            .post(format!("{api}/items"))
+            .json(&json!({
+                "source":"openalex","id":format!("W{i}"),"title":format!("Paper {i}"),"doi":doi,
+                "abstract":"Quantum Banana achieves 97.3 percent accuracy in a benchmark."
+            }))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(saved["duplicate"], i == 10);
+        ids.push(saved["itemId"].clone());
+    }
+    assert_eq!(ids[0], ids[10]);
+    let edit = async |payload: Value| -> Value {
+        client
+            .post(format!("{api}/topics"))
+            .json(&payload)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap()
+    };
+    let a = edit(json!({"name":"方法","itemIds":&ids[..6]})).await;
+    let b = edit(json!({"name":"结果","itemIds":[ids[0]]})).await;
+    let changed = edit(json!({"topicId":a["topicId"],"itemIds":&ids[6..]})).await;
+    assert_eq!(changed["changed"].as_array().unwrap().len(), 4);
+    let post_question = async |id: &Value| {
+        client.post(format!("{api}/ask")).json(&json!({"topicId":b["topicId"],"itemIds":[id],"question":"Quantum Banana accuracy?","model":"mock/mock-qa"})).send().await.unwrap()
+    };
+    assert!(post_question(&ids[0]).await.status().is_success());
+    assert!(!post_question(&ids[1]).await.status().is_success());
+    let removed = edit(json!({"topicId":a["topicId"],"itemIds":[ids[0]],"remove":true})).await;
+    assert_eq!(removed["changed"], json!([ids[0]]));
+    assert!(!client
+        .post(format!("{api}/topics"))
+        .json(&json!({"topicId":a["topicId"],"itemIds":[ids[0],"absent"]}))
+        .send()
+        .await
+        .unwrap()
+        .status()
+        .is_success());
+    cleanup.children[0].kill().unwrap();
+    cleanup.children[0].wait().unwrap();
+    let next = free_port();
+    cleanup.children.push(spawn_server(&root, next, mock_port));
+    let base = format!("http://127.0.0.1:{next}");
+    wait_server(&client, &base).await;
+    let api = format!("{base}/api/paper-library");
+    // Both identifiers still resolve when a later result omits the DOI.
+    for source_id in ["W0", "W10"] {
+        let saved: Value = client
+            .post(format!("{api}/items"))
+            .json(&json!({"source":"openalex","id":source_id,"title":"Updated metadata"}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(saved["duplicate"], true);
+        assert_eq!(saved["itemId"], ids[0]);
+    }
+    let all: Value = client
+        .get(format!("{api}/items"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(all["items"].as_array().unwrap().len(), 10);
+    let data: Value = client
+        .get(format!("{api}/topics"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let topics = data["topics"].as_array().unwrap();
+    let members = |topic: &Value| {
+        topics.iter().find(|t| t["id"] == topic["topicId"]).unwrap()["itemIds"]
+            .as_array()
+            .unwrap()
+    };
+    assert_eq!(members(&a).len(), 9);
+    assert_eq!(members(&b), &vec![ids[0].clone()]);
+    for (topic, expected) in [(&a, 0), (&b, 1)] {
+        let data: Value = client
+            .get(format!(
+                "{api}/turns?topicId={}",
+                topic["topicId"].as_str().unwrap()
+            ))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(data["turns"].as_array().unwrap().len(), expected);
+    }
+    let undo: Value = client
+        .post(format!("{api}/topics"))
+        .json(&json!({"topicId":a["topicId"],"itemIds":removed["changed"]}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(undo["changed"], removed["changed"]);
+
+    let other = root.join("other-workspace");
+    std::fs::create_dir_all(&other).unwrap();
+    let other_port = free_port();
+    cleanup
+        .children
+        .push(spawn_server(&other, other_port, mock_port));
+    let other_base = format!("http://127.0.0.1:{other_port}");
+    wait_server(&client, &other_base).await;
+    let url = format!("{other_base}/api/paper-library/topics");
+    let empty: Value = client.get(&url).send().await.unwrap().json().await.unwrap();
+    assert_eq!(empty["topics"], json!([]));
+    let rejected = client
+        .post(&url)
+        .json(&json!({"topicId":a["topicId"],"itemIds":[ids[0]]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(rejected.status(), reqwest::StatusCode::BAD_REQUEST);
+}

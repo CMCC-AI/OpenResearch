@@ -12,6 +12,7 @@ import {
   PanelLeftClose,
   Plus,
   Search,
+  Trash2,
   X,
 } from "lucide-react";
 import { IconButton, Input } from "../components/ui";
@@ -43,6 +44,8 @@ interface PaperLibrarySourcesProps {
   onToggleItem: (id: string) => void;
   onSelectMany: (ids: string[], selected: boolean) => void;
   onImport: (entries: ImportEntry[]) => void;
+  onRemoveFromTopic?: (item: SourceItem) => void;
+  onDeleteItem?: (item: SourceItem) => void;
   onCollapse: () => void;
   downloadUrl: (item: SourceItem) => string;
 }
@@ -164,6 +167,8 @@ export function PaperLibrarySources({
   onToggleItem,
   onSelectMany,
   onImport,
+  onRemoveFromTopic,
+  onDeleteItem,
   onCollapse,
   downloadUrl,
 }: PaperLibrarySourcesProps) {
@@ -466,10 +471,28 @@ export function PaperLibrarySources({
                   download={item.fileName}
                   title="下载原件"
                   aria-label={`下载 ${item.title}`}
-                  className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted opacity-0 transition-opacity group-hover:opacity-100 hover:bg-surface hover:text-text focus:opacity-100"
+                  className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-surface hover:text-text focus:opacity-100"
                 >
                   <Download size={12} />
                 </a>
+                {onRemoveFromTopic && (
+                  <button type="button" title="移出专题，保留资料" aria-label={`移出专题 ${item.title}`}
+                    onClick={() => onRemoveFromTopic(item)}
+                    className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted hover:bg-surface hover:text-text">
+                    <span aria-hidden="true">−</span>
+                  </button>
+                )}
+                {onDeleteItem && (
+                  <button
+                    type="button"
+                    onClick={() => onDeleteItem(item)}
+                    title="从资料库删除"
+                    aria-label={`删除 ${item.title}`}
+                    className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-surface hover:text-accent-red focus:opacity-100"
+                  >
+                    <Trash2 size={12} aria-hidden="true" />
+                  </button>
+                )}
                 <input
                   id={`pl-src-${item.id}`}
                   type="checkbox"

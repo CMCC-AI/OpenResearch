@@ -1,3 +1,4 @@
+import { LibraryTopicDialog, editTopic } from "./LibraryTopicDialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
@@ -1756,42 +1757,59 @@ export function DiscoverPage() {
           ? "社区热度"
           : "综合相关";
 
-  const [analysisProgress, setAnalysisProgress] = useState("");
-  const collectPapers = async (analyze = false) => {
+  const [collection, setCollection] = useState<{
+    owner: string;
+    analyze: boolean;
+    batch: LiteratureHit[];
+    saved: Map<number, { itemId: string; duplicate: boolean }>;
+  } | null>(null);
+  const collectPapers = (analyze = false) => {
     const batch = analyze ? scopedPapers : selectedPapers;
-    if (collecting || !batch.length) return;
+    if (!collecting && batch.length) setCollection({ owner: ownerKey, analyze, batch, saved: new Map() });
+  };
+  const saveCollection = async (topicId: string, label: string, report: (text: string) => void) => {
+    if (!collection || collection.owner !== ownerKey) return;
+    const { batch, saved, analyze } = collection;
     setCollecting(true);
-    const ids = new Set<string>();
-    let added = 0, existing = 0, failed = 0;
     try {
-      for (const paper of batch) {
-        if (analyze) setAnalysisProgress(`正在保存 ${added + existing + failed + 1} / ${batch.length} 篇…`);
+      let firstError = "";
+      for (const [index, paper] of batch.entries()) {
+        if (saved.has(index)) continue;
+        report(`正在保存 ${index + 1} / ${batch.length} 篇…`);
         try {
           const result = await post<{ duplicate: boolean; itemId: string }>(
             "/api/paper-library/items", paper, false, true,
           );
-          if (result.duplicate) existing++; else added++;
-          if (result.itemId) ids.add(result.itemId);
-        } catch { failed++; }
-      }
-      const summary = `新增 ${added} 篇，已有 ${existing} 篇`;
-      if (analyze) {
-        if (failed || !ids.size) {
-          setAnalysisProgress(failed
-            ? `${summary}，失败 ${failed} 篇。请重试，已保存的论文会保留。`
-            : "论文已保存，请更新并重启服务后重试，以便自动选中论文。");
-          return;
+          if (!result.itemId) throw new Error("请更新资料库服务后重试");
+          saved.set(index, result);
+        } catch (e) {
+          firstError ||= e instanceof Error ? e.message : String(e);
+          if (e instanceof Error && e.name === "AbortError") break;
         }
-        setAnalysisProgress("");
+      }
+      const added = [...saved.values()].filter(result => !result.duplicate).length;
+      const ids = [...new Set([...saved.values()].map(result => result.itemId))];
+      let summary = `资料库新增 ${added} 篇，已有 ${saved.size - added} 篇`;
+      if (topicId && ids.length) {
+        report(`正在加入「${label}」…`);
+        try {
+          await editTopic({ topicId, itemIds: ids });
+          summary += `。共 ${ids.length} 篇已在「${label}」`;
+        } catch (e) {
+          throw new Error(`${summary}。加入专题失败，可重试。 ${e instanceof Error ? e.message : String(e)}`);
+        }
+      }
+      if (saved.size < batch.length) {
+        throw new Error(`${summary}，失败 ${batch.length - saved.size} 篇。重试只会补存未成功的论文。 ${firstError}`);
+      }
+      if (analyze) {
         await navigate({
           to: "/paper-library",
-          state: { paperAnalysis: { ownerKey, ids: [...ids], query, summary } },
+          state: { paperAnalysis: { ownerKey, ids, query, summary, topicId } },
         });
-        return;
+      } else {
+        setWorkflowNotice({ kind: "ok", text: summary });
       }
-      setWorkflowNotice({ kind: failed ? "error" : "ok", text:
-        `资料库已保存书目及可用摘要：${summary}` +
-        (failed ? `，失败 ${failed} 篇，可重试` : "") });
     } finally {
       setCollecting(false);
     }
@@ -2068,6 +2086,8 @@ export function DiscoverPage() {
         </Link>
       }
     >
+      {collection?.owner === ownerKey && <LibraryTopicDialog owner={ownerKey} count={collection.batch.length}
+        allowAll onClose={() => setCollection(null)} onSave={saveCollection} />}
       <main
         ref={mainScrollRef}
         onScroll={(ev) => {
@@ -3277,7 +3297,7 @@ export function DiscoverPage() {
               {viewMode === "graph" && scopedPapers.length > 0 && (
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-variant bg-surface px-4 py-3">
                   <div className="text-sm text-subtext" role="status">
-                    {analysisProgress || `当前范围 ${scopedPapers.length} 篇 · 保存书目和可用摘要，已有论文不会重复加入`}
+                    {`当前范围 ${scopedPapers.length} 篇 · 保存书目和可用摘要，已有论文不会重复加入`}
                   </div>
                   <button
                     type="button"

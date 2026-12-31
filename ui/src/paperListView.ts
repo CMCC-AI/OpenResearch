@@ -1,4 +1,4 @@
-// 「论文清单」纯展示逻辑：零运行时依赖（只用 type import），方便 node --test 直跑。
+// 「文献对比」纯展示逻辑：零运行时依赖（只用 type import），方便 node --test 直跑。
 import type {
   ExtractionColumnDef,
   ExtractionFulltextStatusItem,

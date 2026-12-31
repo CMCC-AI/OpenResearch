@@ -521,6 +521,7 @@ struct PreparedEvidence {
 }
 
 pub(crate) struct AskInput {
+    pub topic_id: Option<String>,
     pub item_ids: Vec<String>,
     pub question: String,
     pub model: Option<String>,
@@ -537,10 +538,12 @@ pub(crate) async fn ask(input: AskInput) -> Result<LibraryTurn> {
     let item_ids = input.item_ids.clone();
     let query = question.clone();
     let ids_for_query = item_ids.clone();
+    let scope = input.topic_id.clone();
 
     let (items, scored): (Vec<LibraryItem>, Vec<ScoredChunk>) =
         crate::local::blocking::run(move || -> Result<_> {
             let store = Store::open()?;
+            store.check_library_scope(scope.as_deref(), &ids_for_query)?;
             let items = store.paper_library_get_items(&ids_for_query)?;
             if items.is_empty() {
                 return Err(anyhow!("所选论文不存在或已被移除"));
@@ -578,9 +581,11 @@ pub(crate) async fn ask(input: AskInput) -> Result<LibraryTurn> {
             created_at: now_ms(),
         };
         let t = turn.clone();
-        crate::local::blocking::run(move || Store::open()?.paper_library_insert_turn(&t))
-            .await
-            .map_err(|e| anyhow!(e.to_string()))??;
+        crate::local::blocking::run(move || {
+            Store::open()?.paper_library_insert_turn(&t, input.topic_id.as_deref())
+        })
+        .await
+        .map_err(|e| anyhow!(e.to_string()))??;
         return Ok(turn);
     }
 
@@ -695,6 +700,11 @@ pub(crate) async fn ask(input: AskInput) -> Result<LibraryTurn> {
         ));
     }
 
+    let scope = input.topic_id.clone();
+    let ids = item_ids.clone();
+    crate::local::blocking::run(move || Store::open()?.check_library_scope(scope.as_deref(), &ids))
+        .await
+        .map_err(|e| anyhow!(e.to_string()))??;
     let requested_model = input.model.clone();
     let (raw_answer, model_id) = crate::commands::up::paper_intel::complete_library_qa(
         requested_model.as_deref(),
@@ -757,9 +767,11 @@ pub(crate) async fn ask(input: AskInput) -> Result<LibraryTurn> {
         created_at: now_ms(),
     };
     let t = turn.clone();
-    crate::local::blocking::run(move || Store::open()?.paper_library_insert_turn(&t))
-        .await
-        .map_err(|e| anyhow!("保存问答记录失败：{e}"))??;
+    crate::local::blocking::run(move || {
+        Store::open()?.paper_library_insert_turn(&t, input.topic_id.as_deref())
+    })
+    .await
+    .map_err(|e| anyhow!("保存问答记录失败：{e}"))??;
     Ok(turn)
 }
 

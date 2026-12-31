@@ -1,3 +1,4 @@
+import { LibraryTopicDialog, editTopic, loadTopics, type LibraryTopic } from "./LibraryTopicDialog";
 import { useQuery } from "@tanstack/react-query";
 import { getDiscoverLlmSettings, type LiteratureHit } from "../api";
 import { PaperListPanel } from "../components/PaperListPanel";
@@ -5,7 +6,7 @@ import { useOptionalAuthSession } from "./AuthSession";
 import { normalizeOwnerKey } from "./discoverHistoryStore";
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ComponentType, type ReactNode } from "react";
 import { Link, useLocation } from "@tanstack/react-router";
-import { Check, CornerDownLeft, Copy, Download, Loader2, PanelLeftOpen, X } from "lucide-react";
+import { Check, CornerDownLeft, Copy, Download, Loader2, PanelLeftOpen, Trash2, X } from "lucide-react";
 import { Markdown as StreamingMarkdown } from "@clo/react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
@@ -15,14 +16,17 @@ import remarkRehype from "remark-rehype";
 import { unified } from "unified";
 import { get, json, writeResponse } from "../api/client";
 import { IconButton, showAlert } from "../components/ui";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { appBasePath } from "../appBasePath";
 import { normalizeMarkdownForRendering } from "../markdownNormalization";
 import { PlatformFrame } from "./ProductNav";
 import { PaperLibrarySources, type ImportEntry, type SourceItem } from "./PaperLibrarySources";
 
+type PaperAnalysis = { ownerKey: string; ids: string[]; query: string; summary: string; topicId?: string };
+
 declare module "@tanstack/react-router" {
   interface HistoryState {
-    paperAnalysis?: { ownerKey: string; ids: string[]; query: string; summary: string };
+    paperAnalysis?: PaperAnalysis;
   }
 }
 
@@ -244,6 +248,26 @@ export function PaperLibraryPage() {
   const ownerKey = normalizeOwnerKey(auth?.user?.id);
   const incoming = useLocation({ select: location => location.state.paperAnalysis });
   const analysis = incoming?.ownerKey === ownerKey ? incoming : undefined;
+  const [switched, setSwitched] = useState<{ owner: string; id: string } | null>(null);
+  const manual = switched?.owner === ownerKey;
+  const topicId = manual ? switched.id : analysis?.topicId ?? "";
+  return <LibraryWorkspace key={JSON.stringify([ownerKey, topicId])} ownerKey={ownerKey}
+    topicId={topicId} analysis={manual ? undefined : analysis}
+    onSwitch={id => setSwitched({ owner: ownerKey, id })} />;
+}
+
+function LibraryWorkspace({ ownerKey, topicId, analysis, onSwitch }: {
+  ownerKey: string;
+  topicId: string;
+  analysis?: PaperAnalysis;
+  onSwitch: (id: string) => void;
+}) {
+  const [topics, setTopics] = useState<LibraryTopic[]>([]);
+  const [dialog, setDialog] = useState<"create" | "add" | null>(null);
+  const [undo, setUndo] = useState<string[]>([]);
+  const [editing, setEditing] = useState(false);
+  const scopeKey = topicId ? `${ownerKey}:topic:${topicId}` : ownerKey;
+  const selectionKey = `paper-library:selection:${scopeKey}`;
   const [listOpen, setListOpen] = useState(Boolean(analysis));
   const [onlySelected, setOnlySelected] = useState(false);
   const [papers, setPapers] = useState<LiteratureHit[]>([]);
@@ -254,40 +278,77 @@ export function PaperLibraryPage() {
     staleTime: 10_000,
   });
   const [items, setItems] = useState<LibraryItem[]>([]);
-  const [selected, setSelected] = useState<Set<string> | null>(() => analysis ? new Set(analysis.ids) : null);
+  const [selected, setSelected] = useState<Set<string> | null>(() => {
+    if (analysis) return new Set(analysis.ids);
+    try {
+      const ids = JSON.parse(sessionStorage.getItem(selectionKey) ?? "null");
+      return Array.isArray(ids) ? new Set<string>(ids) : null;
+    } catch { return null; }
+  });
+  useEffect(() => {
+    if (selected) {
+      try { sessionStorage.setItem(selectionKey, JSON.stringify([...selected])); } catch { /* optional */ }
+    }
+  }, [selectionKey, selected]);
   const selectedSet = selected ?? new Set<string>();
   const [turns, setTurns] = useState<LibraryTurn[]>([]);
-  const questionDraftKey = `paper-library:question:${ownerKey}`;
+  const questionDraftKey = `paper-library:question:${scopeKey}`;
   const [question, setQuestion] = useState(() => {
-    try { return window.sessionStorage.getItem(`paper-library:question:${ownerKey}`) ?? ""; }
+    try { return window.sessionStorage.getItem(questionDraftKey) ?? ""; }
     catch { return ""; }
   });
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<SourceItem[] | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [uploadProgress, setUploadProgress] = useState({ done: 0, total: 0 });
   const [asking, setAsking] = useState(false);
   const [pendingQuestion, setPendingQuestion] = useState<string | null>(null);
   const [detail, setDetail] = useState<CitationDetail | null>(null);
+  const workspace = useRef<HTMLDivElement>(null);
+  const [compact, setCompact] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(true);
+  const [sourcesOverlay, setSourcesOverlay] = useState(false);
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => {
+      setCompact(entry.contentRect.width < (listOpen ? 880 : 610));
+    });
+    observer.observe(workspace.current!);
+    return () => observer.disconnect();
+  }, [listOpen]);
+  useEffect(() => {
+    if (!compact || !sourcesOverlay) return;
+    const close = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSourcesOverlay(false);
+    };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [compact, sourcesOverlay]);
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
   const threadRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const loadAll = useCallback(async () => {
-    const [itemsRes, turnsRes] = await Promise.all([
+    const suffix = topicId ? `?topicId=${encodeURIComponent(topicId)}` : "";
+    const [itemsRes, turnsRes, available] = await Promise.all([
       get<ItemsResponse>("/api/paper-library/items", undefined, true),
-      get<{ turns: LibraryTurn[] }>("/api/paper-library/turns", undefined, true),
+      get<{ turns: LibraryTurn[] }>(`/api/paper-library/turns${suffix}`, undefined, true),
+      loadTopics(),
     ]);
-    setItems(itemsRes.items);
-    setPapers(itemsRes.papers ?? []);
+    setTopics(available);
+    const members = new Set(available.find(t => t.id === topicId)?.itemIds);
+    const inScope = (item: { id: string }) => !topicId || members.has(item.id);
+    const scoped = itemsRes.items.filter(inScope);
+    setItems(scoped);
+    setPapers((itemsRes.papers ?? []).filter(inScope));
     setTurns(turnsRes.turns);
     setSelected((prev) => {
-      const valid = new Set(itemsRes.items.filter((i) => i.parseStatus === "parsed").map((i) => i.id));
+      const valid = new Set(scoped.filter((i) => i.parseStatus === "parsed").map((i) => i.id));
       if (prev === null) return valid;
       return new Set([...prev].filter((id) => valid.has(id)));
     });
-  }, []);
+  }, [topicId]);
 
   useEffect(() => {
     loadAll()
@@ -312,6 +373,14 @@ export function PaperLibraryPage() {
     parseError: item.parseError,
     downloadUrl: apiUrl(`/api/materials/${item.packageId}/${item.sourceId}/download`),
   }])), [items]);
+  const toggleItem = (id: string) =>
+    setSelected((prev) => {
+      if (!parsedIdSet.has(id)) return prev;
+      const next = new Set(prev ?? []);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   const orderedTurns = useMemo(() => [...turns].reverse(), [turns]);
 
   useEffect(() => {
@@ -327,6 +396,7 @@ export function PaperLibraryPage() {
     setUploadProgress({ done: 0, total: entries.length });
     const failures: string[] = [];
     const unparsed: string[] = [];
+    const imported = new Set<string>();
     let added = 0;
 
     for (const entry of entries) {
@@ -339,8 +409,9 @@ export function PaperLibraryPage() {
           true,
         );
         const outcome = await json<{ item: LibraryItem; duplicate: boolean }>(res);
+        imported.add(outcome.item.id);
         if (!outcome.duplicate) added += 1;
-        if (!outcome.duplicate && outcome.item.parseStatus === "parsed") {
+        if ((topicId || !outcome.duplicate) && outcome.item.parseStatus === "parsed") {
           setSelected((prev) => new Set([...(prev ?? []), outcome.item.id]));
         }
         if (outcome.item.parseStatus !== "parsed") unparsed.push(entry.file.name);
@@ -350,6 +421,13 @@ export function PaperLibraryPage() {
       setUploadProgress((p) => ({ ...p, done: p.done + 1 }));
     }
 
+    if (topicId && imported.size) {
+      try {
+        added = (await editTopic({ topicId, itemIds: [...imported] })).changed.length;
+      } catch {
+        failures.push("原件已保留在全部资料，请从那里重新加入专题");
+      }
+    }
     setUploading(false);
     setUploadProgress({ done: 0, total: 0 });
 
@@ -365,7 +443,7 @@ export function PaperLibraryPage() {
     } catch (e) {
       showAlert(e instanceof Error ? e.message : String(e), "error");
     }
-  }, [loadAll, uploading]);
+  }, [loadAll, uploading, topicId]);
 
   const openCitation = useCallback(async (turnId: string, number: number) => {
     try {
@@ -395,7 +473,7 @@ export function PaperLibraryPage() {
         {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ itemIds: [...selectedSet], question: q }),
+          body: JSON.stringify({ topicId: topicId || undefined, itemIds: [...selectedSet], question: q }),
         },
         true,
       );
@@ -411,6 +489,51 @@ export function PaperLibraryPage() {
     }
   };
 
+  const busy = editing || asking || uploading || loading || deleting;
+  const changeMembership = async (itemIds: string[], remove: boolean) => {
+    if (busy || !topicId || !itemIds.length) return;
+    setEditing(true);
+    try {
+      const { changed } = await editTopic({ topicId, itemIds, remove });
+      setUndo(remove ? changed : []);
+      if (!remove) setSelected(prev => new Set([...(prev ?? []), ...changed]));
+      await loadAll();
+    } catch (e) {
+      showAlert(e instanceof Error ? e.message : String(e), "error");
+    } finally {
+      setEditing(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    const targets = deleteTarget ?? [];
+    if (targets.length === 0 || deleting) return;
+    const ids = targets.map((t) => t.id);
+    setDeleting(true);
+    try {
+      const res = await writeResponse(
+        apiUrl("/api/paper-library/items"),
+        {
+          method: "DELETE",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ itemIds: ids }),
+        },
+        true,
+      );
+      const outcome = await json<{ removed: number }>(res);
+      const removedSet = new Set(ids);
+      setUndo([]);
+      setSelected((prev) => new Set([...(prev ?? [])].filter((id) => !removedSet.has(id))));
+      await loadAll();
+      showAlert(`已从资料库删除 ${outcome.removed} 篇文献`, "success");
+    } catch (e) {
+      showAlert(e instanceof Error ? e.message : String(e), "error");
+      try { await loadAll(); } catch { /* keep existing items on refresh failure */ }
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
     <PlatformFrame
       title={
@@ -423,39 +546,38 @@ export function PaperLibraryPage() {
         </div>
       }
     >
-      <div className="flex min-h-0 flex-1 bg-background">
-        {sourcesOpen ? (
-          <PaperLibrarySources
-            items={items}
-            selectedIds={selectedSet}
-            uploading={uploading}
-            uploadDone={uploadProgress.done}
-            uploadTotal={uploadProgress.total}
-            onToggleItem={(id) =>
-              setSelected((prev) => {
-                if (!parsedIdSet.has(id)) return prev;
-                const next = new Set(prev ?? []);
-                if (next.has(id)) next.delete(id);
-                else next.add(id);
-                return next;
-              })
-            }
-            onSelectMany={(ids, selectedFlag) =>
-              setSelected((prev) => {
-                const next = new Set(prev ?? []);
-                for (const id of ids) {
-                  if (!parsedIdSet.has(id)) continue;
-                  if (selectedFlag) next.add(id);
-                  else next.delete(id);
+      <div ref={workspace} className="relative flex min-h-0 flex-1 bg-background">
+        {(compact ? sourcesOverlay : sourcesOpen) ? (
+          <div className={compact ? "absolute inset-0 z-30 flex bg-black/15" : "contents"}>
+            {compact && <button className="absolute inset-0" aria-label="关闭来源目录" onClick={() => setSourcesOverlay(false)} />}
+            <div className={compact ? "relative flex" : "contents"}>
+              <PaperLibrarySources
+                items={items}
+                selectedIds={selectedSet}
+                uploading={uploading}
+                uploadDone={uploadProgress.done}
+                uploadTotal={uploadProgress.total}
+                onToggleItem={toggleItem}
+                onSelectMany={(ids, selectedFlag) =>
+                  setSelected((prev) => {
+                    const next = new Set(prev ?? []);
+                    for (const id of ids) {
+                      if (!parsedIdSet.has(id)) continue;
+                      if (selectedFlag) next.add(id);
+                      else next.delete(id);
+                    }
+                    return next;
+                  })
                 }
-                return next;
-              })
-            }
-            onImport={(entries) => void importFiles(entries)}
-            onCollapse={() => setSourcesOpen(false)}
-            downloadUrl={(item) => apiUrl(`/api/materials/${item.packageId}/${item.sourceId}/download`)}
-          />
-        ) : (
+                onRemoveFromTopic={topicId && !busy ? item => void changeMembership([item.id], true) : undefined}
+                onDeleteItem={item => { if (!busy) setDeleteTarget([item]); }}
+                onImport={(entries) => void importFiles(entries)}
+                onCollapse={() => compact ? setSourcesOverlay(false) : setSourcesOpen(false)}
+                downloadUrl={(item) => apiUrl(`/api/materials/${item.packageId}/${item.sourceId}/download`)}
+              />
+            </div>
+          </div>
+        ) : !compact && (
           <div className="flex w-11 shrink-0 flex-col items-center gap-1.5 border-r border-border-variant bg-surface py-3">
             <IconButton
               size="small"
@@ -470,31 +592,73 @@ export function PaperLibraryPage() {
         )}
 
         <main className="flex min-w-0 flex-1 flex-col bg-background">
-          <div className="flex flex-wrap items-center gap-2 border-b border-border-variant px-4 py-2">
-            {["调研对话", "论文清单"].map((label, index) => (
+          {dialog && <LibraryTopicDialog owner={ownerKey} count={selectedSet.size} createOnly={dialog === "create"}
+            onClose={() => setDialog(null)} onSave={async (id, label) => {
+              if (dialog === "create") return onSwitch(id);
+              const { changed } = await editTopic({ topicId: id, itemIds: [...selectedSet] });
+              showAlert(`「${label}」新增 ${changed.length} 篇，已有 ${selectedSet.size - changed.length} 篇`, "success");
+              await loadAll();
+            }} />}
+          <div className="flex flex-wrap items-center gap-3 border-b border-border-variant px-3 py-2 text-xs text-subtext">
+            <select aria-label="当前专题" disabled={busy} value={topicId} onChange={e => onSwitch(e.target.value)}
+              className="min-w-0 max-w-48 rounded-lg border border-border bg-background px-2 py-1.5 font-medium text-text">
+              <option value="">全部资料</option>
+              {topics.map(t => <option key={t.id} value={t.id}>{t.name}（{t.itemIds.length} 篇）</option>)}
+            </select>
+            <button type="button" disabled={busy} onClick={() => setDialog("create")} className="hover:text-primary">＋ 新建专题</button>
+            <button type="button" disabled={busy || !selectedSet.size} onClick={() => setDialog("add")}
+              className="text-primary disabled:opacity-50">加入专题 ({selectedSet.size})</button>
+            {topicId && <button type="button" disabled={busy || !selectedSet.size} onClick={() => void changeMembership([...selectedSet], true)}
+              className="hover:text-primary disabled:opacity-50">移出专题 ({selectedSet.size})</button>}
+          </div>
+          {!!undo.length && <div role="status" className="bg-surface px-3 py-2 text-xs text-subtext">
+            已移出 {undo.length} 篇，仍保留在全部资料。
+            <button type="button" disabled={busy} className="text-primary" onClick={() => void changeMembership(undo, false)}>撤销</button>
+          </div>}
+          <div className="flex flex-wrap items-center gap-1 border-b border-border-variant px-2 py-2 sm:gap-2 sm:px-4">
+            {compact && <IconButton size="small" aria-label="展开文献来源目录" title="展开文献来源目录" onClick={() => setSourcesOverlay(true)}>
+              <PanelLeftOpen size={15} />
+            </IconButton>}
+            {["调研对话", "文献对比"].map((label, index) => (
               <button type="button" key={label} aria-pressed={listOpen === Boolean(index)}
                 onClick={() => setListOpen(Boolean(index))}
-                className="rounded-lg px-3 py-1.5 text-sm text-subtext hover:bg-surface aria-pressed:bg-primary-subtle aria-pressed:font-medium aria-pressed:text-primary">
+                className="rounded-lg px-2 py-1.5 text-sm text-subtext hover:bg-surface sm:px-3 aria-pressed:bg-primary-subtle aria-pressed:font-medium aria-pressed:text-primary">
                 {label}
               </button>
             ))}
-            {listOpen && <label className={`ml-auto flex items-center gap-2 text-xs text-subtext ${!loading && papers.length === 0 ? "cursor-default opacity-60" : ""}`}>
-              <input type="checkbox" checked={onlySelected} disabled={loading || papers.length === 0} onChange={e => setOnlySelected(e.target.checked)} />
-              只看已选 ({selectedSet.size})
-            </label>}
+            {listOpen && (
+              <div className="ml-auto flex flex-wrap items-center gap-3">
+                <label className={`flex items-center gap-2 text-xs text-subtext ${!loading && papers.length === 0 ? "cursor-default opacity-60" : ""}`}>
+                  <input type="checkbox" checked={onlySelected} disabled={loading || papers.length === 0} onChange={e => setOnlySelected(e.target.checked)} />
+                  只看已选 ({selectedSet.size})
+                </label>
+                <button
+                  type="button"
+                  disabled={busy || selectedSet.size === 0}
+                  onClick={() => {
+                    const picked = items.filter((i) => selectedSet.has(i.id));
+                    if (picked.length > 0) setDeleteTarget(picked);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-border-variant px-2 py-1 text-xs text-subtext hover:border-accent-red hover:text-accent-red disabled:opacity-50"
+                >
+                  <Trash2 size={12} aria-hidden="true" />
+                  {deleting ? "删除中…" : `删除已选 (${selectedSet.size})`}
+                </button>
+              </div>
+            )}
           </div>
-          <div className={listOpen ? "min-h-0 flex-1 overflow-y-auto px-4 pb-6" : "hidden"}>
+          <div className={listOpen ? "flex min-h-0 flex-1 flex-col overflow-hidden px-2 sm:px-4" : "hidden"}>
             {analysis && !loading && <p role="status" className="mt-3 text-xs text-subtext">
-              {analysis.summary}。已按图谱范围勾选论文，可调整选择后开始抽取。
+              {analysis.summary}。已按图谱范围勾选论文，可选择模板开始对比。
             </p>}
             {loading ? <p className="py-4 text-sm text-muted">正在加载…</p> : !papers.length ? (
               <div className="my-4 rounded-xl border border-border-variant bg-surface px-4 py-10 text-center">
-                <p className="text-sm font-medium text-text">资料库还没有论文</p>
-                <p className="mt-1.5 text-xs text-muted">点击左侧「添加来源」上传 PDF，或到「论文发现」检索后加入资料库。</p>
+                <p className="text-sm font-medium text-text">{topicId ? "专题还没有论文" : "资料库还没有论文"}</p>
+                <p className="mt-1.5 text-xs text-muted">打开文献来源，点击「添加来源」上传 PDF，或到「论文发现」检索后加入资料库。</p>
               </div>
             ) : (
-              <PaperListPanel defaultOpen query={analysis?.query ?? ""} ownerKey={`library:${ownerKey}`}
-                key={ownerKey} library={{ selected: selectedSet, statuses, itemMeta, totalCount: papers.length }}
+              <PaperListPanel visible={listOpen} onToggle={toggleItem} query={analysis?.query ?? ""} ownerKey={`library:${scopeKey}`}
+                key={ownerKey} library={{ allPapers: papers, selected: selectedSet, statuses, itemMeta, totalCount: papers.length }}
                 papers={onlySelected ? papers.filter(p => selectedSet.has(p.id)) : papers}
                 llmConfigured={settings.data?.effective?.configured ?? false} />
             )}
@@ -617,6 +781,27 @@ export function PaperLibraryPage() {
           </div>
         </main>
       </div>
+      {deleteTarget && (
+        <ConfirmDialog
+          title={deleteTarget.length === 1 ? "从资料库删除这篇文献？" : `从资料库删除选中的 ${deleteTarget.length} 篇文献？`}
+          description={
+            <div className="space-y-1.5">
+              <p className="font-medium text-text">
+                {deleteTarget.slice(0, 3).map((i) => i.title).join("、")}
+                {deleteTarget.length > 3 ? ` 等 ${deleteTarget.length} 篇` : ""}
+              </p>
+              <p>
+                这会从整个资料库删除上述文献，并立即移出全部专题、勾选范围和检索问答范围（不只是移出当前专题）。历史回答及其引用原文仍可回看和下载核对；如需恢复，可重新上传同一文件。
+              </p>
+            </div>
+          }
+          confirmLabel="删除"
+          pendingLabel="删除中…"
+          danger
+          onClose={() => setDeleteTarget(null)}
+          onConfirm={handleConfirmDelete}
+        />
+      )}
       {detail && (
         <CitationAside
           key={`${detail.citation.packageId}-${detail.citation.page}-${detail.citation.lineStart}`}

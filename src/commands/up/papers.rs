@@ -1123,7 +1123,7 @@ pub(super) async fn discover_papers_stream_api(
     Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
 }
 
-fn normalized_doi(hit: &crate::client::LitHit) -> Option<String> {
+pub(super) fn normalized_doi(hit: &crate::client::LitHit) -> Option<String> {
     let raw = hit.doi.as_deref().or_else(|| {
         let id = hit.id.trim();
         (id.starts_with("10.") && id.contains('/')).then_some(id)

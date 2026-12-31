@@ -1371,13 +1371,19 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
         )
         .route(
             "/api/paper-library/items",
-            get(paper_library::list_items).post(paper_library::collect),
+            get(paper_library::list_items)
+                .post(paper_library::collect)
+                .delete(paper_library::delete_items),
         )
         .route(
             "/api/paper-library/upload",
             post(paper_library::upload)
                 .layer(DefaultBodyLimit::max(local::materials::max_file_bytes()))
                 .layer(middleware::from_fn(materials::limit_upload)),
+        )
+        .route(
+            "/api/paper-library/topics",
+            get(paper_library::topics).post(paper_library::edit_topic),
         )
         .route("/api/paper-library/search", post(paper_library::search))
         .route("/api/paper-library/ask", post(paper_library::ask))

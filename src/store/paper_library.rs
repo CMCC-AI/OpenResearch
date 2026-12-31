@@ -4,7 +4,7 @@
 
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::error::{anyhow, Result};
 
@@ -116,6 +116,20 @@ pub(super) fn migrate(conn: &Connection) -> Result<()> {
         );
         CREATE INDEX IF NOT EXISTS idx_paper_library_items_created
             ON paper_library_items(created_at DESC, id);
+        CREATE TABLE IF NOT EXISTS paper_library_topics (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS paper_library_members (
+            topic_id TEXT NOT NULL REFERENCES paper_library_topics(id) ON DELETE CASCADE,
+            item_id TEXT NOT NULL REFERENCES paper_library_items(id) ON DELETE CASCADE,
+            PRIMARY KEY(topic_id,item_id)
+        );
+        CREATE INDEX IF NOT EXISTS paper_library_members_item ON paper_library_members(item_id);
+        CREATE TABLE IF NOT EXISTS paper_library_origins (
+            source TEXT NOT NULL, source_id TEXT NOT NULL,
+            item_id TEXT NOT NULL REFERENCES paper_library_items(id) ON DELETE CASCADE,
+            PRIMARY KEY(source,source_id)
+        );
         CREATE TABLE IF NOT EXISTS paper_library_chunks (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             item_id TEXT NOT NULL REFERENCES paper_library_items(id) ON DELETE CASCADE,
@@ -139,6 +153,10 @@ pub(super) fn migrate(conn: &Connection) -> Result<()> {
             fallback TEXT,
             stats_json TEXT NOT NULL,
             created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS paper_library_turn_topics (
+            turn_id TEXT PRIMARY KEY REFERENCES paper_library_turns(id) ON DELETE CASCADE,
+            topic_id TEXT NOT NULL REFERENCES paper_library_topics(id)
         );
         CREATE INDEX IF NOT EXISTS idx_paper_library_turns_created
             ON paper_library_turns(created_at DESC, id);",
@@ -181,7 +199,134 @@ fn fts_available(conn: &Connection) -> bool {
     .unwrap_or(false)
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LibraryTopic {
+    pub id: String,
+    pub name: String,
+    pub item_ids: Vec<String>,
+}
+
 impl Store {
+    pub(crate) fn library_topics(&self) -> Result<Vec<LibraryTopic>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT t.id,t.name,m.item_id FROM paper_library_topics t
+             LEFT JOIN paper_library_members m ON t.id=m.topic_id
+             ORDER BY t.created_at DESC,t.id,m.item_id",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut topics: Vec<LibraryTopic> = vec![];
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            if topics.last().is_none_or(|topic| topic.id != id) {
+                topics.push(LibraryTopic {
+                    id,
+                    name: row.get(1)?,
+                    item_ids: vec![],
+                });
+            }
+            if let Some(item) = row.get::<_, Option<String>>(2)? {
+                topics.last_mut().unwrap().item_ids.push(item);
+            }
+        }
+        Ok(topics)
+    }
+
+    pub(crate) fn library_edit_topic(
+        &self,
+        topic: Option<&str>,
+        name: Option<&str>,
+        ids: &[String],
+        remove: bool,
+    ) -> Result<(String, Vec<String>)> {
+        let tx = self.begin()?;
+        let id = match (topic, name) {
+            (None, Some(name)) if !remove => {
+                let name = name.trim();
+                if name.is_empty() || name.chars().count() > 80 {
+                    return Err(anyhow!("专题名称需为 1 到 80 个字符"));
+                }
+                let id = uuid::Uuid::new_v4().to_string();
+                if tx.execute(
+                    "INSERT OR IGNORE INTO paper_library_topics VALUES (?1,?2,?3)",
+                    params![id, name, super::now_ms()],
+                )? == 0
+                {
+                    return Err(anyhow!("同名专题已存在，请选择已有专题"));
+                }
+                id
+            }
+            (Some(id), None) if !ids.is_empty() => {
+                if !tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM paper_library_topics WHERE id=?1)",
+                    [id],
+                    |r| r.get::<_, bool>(0),
+                )? {
+                    return Err(anyhow!("专题不存在，请刷新"));
+                }
+                id.to_owned()
+            }
+            _ => return Err(anyhow!("请指定新专题名称或已有专题和论文")),
+        };
+        let mut changed = vec![];
+        for item in ids {
+            if !tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM paper_library_items WHERE id=?1)",
+                [item],
+                |r| r.get::<_, bool>(0),
+            )? {
+                return Err(anyhow!("部分资料已失效，请刷新后重试"));
+            }
+            let sql = if remove {
+                "DELETE FROM paper_library_members WHERE topic_id=?1 AND item_id=?2"
+            } else {
+                "INSERT OR IGNORE INTO paper_library_members(topic_id,item_id) VALUES (?1,?2)"
+            };
+            if tx.execute(sql, params![id, item])? > 0 {
+                changed.push(item.clone());
+            }
+        }
+        tx.commit()?;
+        Ok((id, changed))
+    }
+
+    pub(crate) fn check_library_scope(&self, topic: Option<&str>, ids: &[String]) -> Result<()> {
+        if ids.is_empty() {
+            return Err(anyhow!("请先选择论文"));
+        }
+        let mut stmt=self.conn.prepare("SELECT EXISTS(SELECT 1 FROM paper_library_items i WHERE id=?1
+             AND (?2 IS NULL OR EXISTS(SELECT 1 FROM paper_library_members m WHERE m.topic_id=?2 AND m.item_id=i.id)))")?;
+        for id in ids {
+            if !stmt.query_row(params![id, topic], |r| r.get::<_, bool>(0))? {
+                return Err(anyhow!("资料已移出或不在当前范围，请刷新后重新选择"));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn library_reference(
+        &self,
+        source: &str,
+        source_id: &str,
+        doi: Option<&str>,
+    ) -> Result<Option<String>> {
+        Ok(self.conn.query_row(
+            "SELECT i.id FROM paper_library_items i LEFT JOIN paper_library_origins o ON o.item_id=i.id
+             WHERE (o.source=?1 AND o.source_id=?2) OR (?3 IS NOT NULL AND
+                 lower(trim(i.doi)) IN (?3,'https://doi.org/'||?3,'http://doi.org/'||?3,'doi:'||?3))
+             ORDER BY i.created_at,i.id LIMIT 1",params![source,source_id,doi],|r|r.get(0)).optional()?)
+    }
+
+    pub(crate) fn record_library_origin(
+        &self,
+        source: &str,
+        source_id: &str,
+        item: &str,
+    ) -> Result<()> {
+        self.conn.execute("INSERT OR IGNORE INTO paper_library_origins(source,source_id,item_id) VALUES (?1,?2,?3)", params![source,source_id,item])?;
+        Ok(())
+    }
+
     pub(crate) fn paper_library_insert_item(
         &self,
         item: &LibraryItem,
@@ -256,6 +401,53 @@ impl Store {
         )?;
         let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Remove items from library scope and search index while keeping sealed
+    /// material packages and historical turns/citations intact for review.
+    pub(crate) fn paper_library_delete_items(&self, ids: &[String]) -> Result<usize> {
+        let mut seen = HashSet::new();
+        let unique: Vec<&String> = ids
+            .iter()
+            .filter(|id| !id.trim().is_empty() && seen.insert((*id).clone()))
+            .collect();
+        if unique.is_empty() {
+            return Ok(0);
+        }
+        let tx = self.begin()?;
+        let use_fts = fts_available(&tx);
+        let mut removed = 0usize;
+        for id in unique {
+            if use_fts {
+                let chunk_ids: Vec<i64> = {
+                    let mut stmt =
+                        tx.prepare("SELECT id FROM paper_library_chunks WHERE item_id = ?1")?;
+                    let rows = stmt.query_map(params![id], |r| r.get(0))?;
+                    rows.collect::<rusqlite::Result<Vec<_>>>()?
+                };
+                for rowid in chunk_ids {
+                    tx.execute(
+                        "DELETE FROM paper_library_fts WHERE rowid = ?1",
+                        params![rowid],
+                    )?;
+                }
+            }
+            tx.execute(
+                "DELETE FROM paper_library_chunks WHERE item_id = ?1",
+                params![id],
+            )?;
+            tx.execute(
+                "DELETE FROM paper_library_members WHERE item_id = ?1",
+                params![id],
+            )?;
+            tx.execute(
+                "DELETE FROM paper_library_origins WHERE item_id = ?1",
+                params![id],
+            )?;
+            removed += tx.execute("DELETE FROM paper_library_items WHERE id = ?1", params![id])?;
+        }
+        tx.commit()?;
+        Ok(removed)
     }
 
     pub(crate) fn paper_library_list_items(&self) -> Result<Vec<LibraryItem>> {
@@ -484,8 +676,14 @@ impl Store {
         Ok(out)
     }
 
-    pub(crate) fn paper_library_insert_turn(&self, turn: &LibraryTurn) -> Result<()> {
-        self.conn.execute(
+    pub(crate) fn paper_library_insert_turn(
+        &self,
+        turn: &LibraryTurn,
+        topic: Option<&str>,
+    ) -> Result<()> {
+        let tx = self.begin()?;
+        self.check_library_scope(topic, &turn.item_ids)?;
+        tx.execute(
             "INSERT INTO paper_library_turns (id, question, answer, model, item_ids_json, citations_json, dropped_json, fallback, stats_json, created_at)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
             params![
@@ -501,6 +699,13 @@ impl Store {
                 turn.created_at,
             ],
         )?;
+        if let Some(id) = topic {
+            tx.execute(
+                "INSERT INTO paper_library_turn_topics(turn_id,topic_id) VALUES (?1,?2)",
+                params![turn.id, id],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -557,12 +762,16 @@ impl Store {
         }))
     }
 
-    pub(crate) fn paper_library_list_turns(&self, limit: usize) -> Result<Vec<LibraryTurn>> {
+    pub(crate) fn paper_library_list_turns(
+        &self,
+        limit: usize,
+        topic: Option<&str>,
+    ) -> Result<Vec<LibraryTurn>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id FROM paper_library_turns ORDER BY created_at DESC, id DESC LIMIT ?1",
+            "SELECT t.id FROM paper_library_turns t LEFT JOIN paper_library_turn_topics m ON t.id=m.turn_id WHERE m.topic_id IS ?2 ORDER BY t.created_at DESC, t.id DESC LIMIT ?1",
         )?;
         let ids: Vec<String> = stmt
-            .query_map(params![limit.min(200) as i64], |r| r.get(0))?
+            .query_map(params![limit.min(200) as i64, topic], |r| r.get(0))?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         let mut turns = Vec::new();
         for id in ids {
@@ -769,7 +978,7 @@ mod tests {
                 },
                 created_at: 12345,
             };
-            store.paper_library_insert_turn(&turn).unwrap();
+            store.paper_library_insert_turn(&turn, None).unwrap();
         }
         // Simulated restart: fresh Store handle over the same SQLite file.
         {
@@ -778,6 +987,84 @@ mod tests {
             let turn = reopened.paper_library_get_turn("turn-1").unwrap().unwrap();
             assert_eq!(turn.citations[0].quote, "saved snippet");
             assert_eq!(turn.dropped_citations, vec![99]);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn delete_removes_scope_and_fts_rows_but_keeps_turns() {
+        let dir = std::env::temp_dir().join(format!("orx-pl-del-{}", uuid::Uuid::new_v4()));
+        {
+            let store = Store::open_at(dir.clone()).unwrap();
+            store
+                .paper_library_insert_item(
+                    &item("a", "Alpha"),
+                    &[chunk("a", "quantum banana alpha marker only")],
+                )
+                .unwrap();
+            store
+                .paper_library_insert_item(
+                    &item("b", "Beta"),
+                    &[chunk("b", "quantum banana beta marker only")],
+                )
+                .unwrap();
+            let turn = LibraryTurn {
+                id: "turn-del".into(),
+                question: "q?".into(),
+                answer: "a [1]".into(),
+                model: "mock".into(),
+                item_ids: vec!["a".into()],
+                citations: Vec::new(),
+                dropped_citations: Vec::new(),
+                retrieval_fallback: None,
+                stats: CoverageStats {
+                    selected_count: 1,
+                    searchable_count: 1,
+                    unavailable_count: 0,
+                    retrieved_chunk_count: 1,
+                    cited_count: 0,
+                },
+                created_at: 1,
+            };
+            store.paper_library_insert_turn(&turn, None).unwrap();
+            let removed = store
+                .paper_library_delete_items(&[
+                    "a".into(),
+                    "a".into(),
+                    "missing".into(),
+                    "  ".into(),
+                ])
+                .unwrap();
+            assert_eq!(removed, 1);
+            assert_eq!(store.paper_library_delete_items(&[]).unwrap(), 0);
+            let list = store.paper_library_list_items().unwrap();
+            assert_eq!(list.len(), 1);
+            assert_eq!(list[0].id, "b");
+            assert!(store
+                .paper_library_search(&["a".into()], "alpha", 10)
+                .is_err());
+            assert!(store
+                .paper_library_search(&["b".into(), "a".into()], "quantum", 10)
+                .is_err());
+            let hits_b = store
+                .paper_library_search(&["b".into()], "beta marker", 10)
+                .unwrap();
+            assert_eq!(hits_b.len(), 1);
+            let after_hits = store
+                .paper_library_search(&["b".into()], "alpha", 10)
+                .unwrap();
+            assert!(
+                after_hits.iter().all(|h| h.chunk.item_id == "b"),
+                "{after_hits:?}"
+            );
+
+            assert!(store.paper_library_insert_turn(&turn, None).is_err());
+            assert_eq!(store.paper_library_delete_items(&["a".into()]).unwrap(), 0);
+            assert!(store.paper_library_get_turn("turn-del").unwrap().is_some());
+        }
+        {
+            let reopened = Store::open_at(dir.clone()).unwrap();
+            assert_eq!(reopened.paper_library_list_items().unwrap().len(), 1);
         }
         let _ = std::fs::remove_dir_all(dir);
     }

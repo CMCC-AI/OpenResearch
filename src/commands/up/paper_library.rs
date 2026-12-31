@@ -4,6 +4,49 @@
 use super::*;
 use crate::local::paper_library as lib;
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct TopicEdit {
+    topic_id: Option<String>,
+    name: Option<String>,
+    item_ids: Vec<String>,
+    #[serde(default)]
+    remove: bool,
+}
+
+pub(super) async fn topics() -> ApiResult {
+    blocking_task(|| -> ApiResult { Ok(Json(json!({"topics": Store::open()?.library_topics()?}))) })
+        .await
+        .map_err(ApiError::from)?
+}
+
+pub(super) async fn edit_topic(
+    State(state): State<AppState>,
+    Json(req): Json<TopicEdit>,
+) -> ApiResult {
+    reject_if_stopping(&state)?;
+    reject_if_moving(&state)?;
+    blocking_task(move || -> ApiResult {
+        let (topic_id, changed) = Store::open()?
+            .library_edit_topic(
+                req.topic_id.as_deref(),
+                req.name.as_deref(),
+                &req.item_ids,
+                req.remove,
+            )
+            .map_err(bad_request)?;
+        Ok(Json(json!({"topicId":topic_id,"changed":changed})))
+    })
+    .await
+    .map_err(ApiError::from)?
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct TopicQuery {
+    topic_id: Option<String>,
+}
+
 pub(super) async fn list_items() -> std::result::Result<Json<Value>, ApiError> {
     let value = blocking_task(|| -> std::result::Result<Value, ApiError> {
         let store = Store::open()?;
@@ -34,7 +77,7 @@ pub(super) async fn list_items() -> std::result::Result<Json<Value>, ApiError> {
 /// Save a citable discovery snapshot without downloading a PDF.
 pub(super) async fn collect(
     State(state): State<AppState>,
-    Json(hit): Json<crate::client::LitHit>,
+    Json(mut hit): Json<crate::client::LitHit>,
 ) -> std::result::Result<Json<Value>, ApiError> {
     reject_if_stopping(&state)?;
     reject_if_moving(&state)?;
@@ -42,22 +85,69 @@ pub(super) async fn collect(
     if title.is_empty() || hit.id.trim().is_empty() {
         return Err(bad_request("论文缺少标题或来源标识"));
     }
-    let text = format!(
-        "标题：{}\n来源：{} {}\nDOI：{}\n作者：{}\n发表日期：{}\n\n摘要：\n{}",
-        title,
-        hit.source,
-        hit.id,
-        hit.doi.as_deref().unwrap_or_default(),
-        hit.authors.join(", "),
-        hit.publication_date.as_deref().unwrap_or_default(),
-        hit.abstract_.trim()
-    );
-    let outcome = lib::ingest_upload("reference.txt", text.into_bytes(), Some(&hit))
+    // Serialize discovery saves so two tabs cannot seal the same reference concurrently.
+    static SAVE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _save = SAVE.lock().await;
+    let source = hit.source.trim().to_ascii_lowercase();
+    let source_id = hit.id.trim().to_owned();
+    hit.doi = super::papers::normalized_doi(&hit);
+    let doi = hit.doi.clone();
+    let existing = blocking_task({
+        let source = source.clone();
+        let source_id = source_id.clone();
+        move || Store::open()?.library_reference(&source, &source_id, doi.as_deref())
+    })
+    .await
+    .map_err(ApiError::from)??;
+    let (item_id, duplicate) = if let Some(id) = existing {
+        (id, true)
+    } else {
+        let text = format!(
+            "标题：{}\n来源：{} {}\nDOI：{}\n作者：{}\n发表日期：{}\n\n摘要：\n{}",
+            title,
+            hit.source,
+            hit.id,
+            hit.doi.as_deref().unwrap_or_default(),
+            hit.authors.join(", "),
+            hit.publication_date.as_deref().unwrap_or_default(),
+            hit.abstract_.trim()
+        );
+        let outcome = lib::ingest_upload("reference.txt", text.into_bytes(), Some(&hit))
+            .await
+            .map_err(bad_request)?;
+        (outcome.item.id, outcome.duplicate)
+    };
+    let id = item_id.clone();
+    blocking_task(move || Store::open()?.record_library_origin(&source, &source_id, &id))
         .await
-        .map_err(bad_request)?;
-    Ok(Json(
-        json!({"duplicate": outcome.duplicate, "itemId": outcome.item.id}),
-    ))
+        .map_err(ApiError::from)??;
+    Ok(Json(json!({"duplicate":duplicate,"itemId":item_id})))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct DeleteItemsReq {
+    item_ids: Vec<String>,
+}
+
+pub(super) async fn delete_items(
+    State(state): State<AppState>,
+    Json(req): Json<DeleteItemsReq>,
+) -> std::result::Result<Json<Value>, ApiError> {
+    reject_if_stopping(&state)?;
+    reject_if_moving(&state)?;
+    if req.item_ids.iter().all(|id| id.trim().is_empty()) {
+        return Err(bad_request("请指定要删除的资料"));
+    }
+    let item_ids = req.item_ids;
+    let removed = blocking_task(move || -> std::result::Result<usize, ApiError> {
+        Store::open()?
+            .paper_library_delete_items(&item_ids)
+            .map_err(bad_request)
+    })
+    .await
+    .map_err(ApiError::from)??;
+    Ok(Json(json!({ "removed": removed })))
 }
 
 #[derive(Deserialize)]
@@ -90,6 +180,7 @@ pub(super) async fn upload(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct SearchReq {
+    topic_id: Option<String>,
     item_ids: Vec<String>,
     query: String,
     limit: Option<usize>,
@@ -98,6 +189,13 @@ pub(super) struct SearchReq {
 pub(super) async fn search(
     Json(req): Json<SearchReq>,
 ) -> std::result::Result<Json<Value>, ApiError> {
+    if let Some(topic) = req.topic_id {
+        let ids = req.item_ids.clone();
+        blocking_task(move || Store::open()?.check_library_scope(Some(&topic), &ids))
+            .await
+            .map_err(ApiError::from)?
+            .map_err(bad_request)?;
+    }
     let hits = lib::search(req.item_ids, req.query, req.limit.unwrap_or(12).min(50))
         .await
         .map_err(bad_request)?;
@@ -107,6 +205,7 @@ pub(super) async fn search(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct AskReq {
+    topic_id: Option<String>,
     item_ids: Vec<String>,
     question: String,
     model: Option<String>,
@@ -118,6 +217,7 @@ pub(super) async fn ask(
 ) -> std::result::Result<Json<Value>, ApiError> {
     reject_if_stopping(&state)?;
     let turn = lib::ask(lib::AskInput {
+        topic_id: req.topic_id,
         item_ids: req.item_ids,
         question: req.question,
         model: req.model,
@@ -127,10 +227,14 @@ pub(super) async fn ask(
     Ok(Json(json!(turn)))
 }
 
-pub(super) async fn list_turns() -> std::result::Result<Json<Value>, ApiError> {
-    let value = blocking_task(|| -> std::result::Result<Value, ApiError> {
+pub(super) async fn list_turns(
+    Query(q): Query<TopicQuery>,
+) -> std::result::Result<Json<Value>, ApiError> {
+    let value = blocking_task(move || -> std::result::Result<Value, ApiError> {
         let store = Store::open()?;
-        let turns = store.paper_library_list_turns(50).map_err(bad_request)?;
+        let turns = store
+            .paper_library_list_turns(50, q.topic_id.as_deref())
+            .map_err(bad_request)?;
         Ok(json!({ "turns": turns }))
     })
     .await
