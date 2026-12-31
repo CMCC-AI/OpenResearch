@@ -1,0 +1,19 @@
+services:
+  ai4net-sim:
+    image: openresearch-ai4net-sim:buaa-v2
+    build:
+      context: .
+      dockerfile: Dockerfile.sim
+    network_mode: host
+    environment:
+      AI4NET_SIM_HOST: "127.0.0.1"
+      AI4NET_SIM_PORT: "7020"
+      AI4NET_SIM_TOKEN: "${AI4NET_SIM_TOKEN:?AI4NET_SIM_TOKEN is required}"
+      AI4NET_SIM_WORKERS: "4"
+    volumes:
+      - "${SIMAI_HOST_DIR:-/home/songz/SimAI}:/opt/SimAI:ro"
+    tmpfs:
+      - /tmp/ai4net-sim:size=2g
+    cpus: 4.0
+    mem_limit: 8g
+    restart: unless-stopped

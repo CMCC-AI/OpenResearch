@@ -144,8 +144,11 @@ const PASSTHROUGH_LITERATURE_ENV_KEYS = [
   "HF_TOKEN",
 ];
 
+const PASSTHROUGH_AI4NET_ENV_KEYS = ["AI4NET_SIM_URL", "AI4NET_SIM_TOKEN"];
+
 const SYNCED_RUNTIME_ENV_KEYS = [
   ...PASSTHROUGH_LITERATURE_ENV_KEYS,
+  ...PASSTHROUGH_AI4NET_ENV_KEYS,
   "ORX_DEEP_LITERATURE_URL",
   "ORX_DEEP_LITERATURE_WEB_URL",
   "HTTP_PROXY",
@@ -274,6 +277,10 @@ export function runtimeConfig(workspace, env) {
         ? ["NODE_USE_ENV_PROXY=1"]
         : []),
       ...PASSTHROUGH_LITERATURE_ENV_KEYS.flatMap((key) => {
+        const value = typeof env[key] === "string" ? env[key].trim() : "";
+        return value ? [`${key}=${value}`] : [];
+      }),
+      ...PASSTHROUGH_AI4NET_ENV_KEYS.flatMap((key) => {
         const value = typeof env[key] === "string" ? env[key].trim() : "";
         return value ? [`${key}=${value}`] : [];
       }),

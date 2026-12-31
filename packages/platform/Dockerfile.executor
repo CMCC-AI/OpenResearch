@@ -76,6 +76,7 @@ RUN npm ci --omit=dev --ignore-scripts --cache /tmp/npm-build-cache --registry=$
 COPY packages/platform/src ./src
 COPY --from=build /src/target/release/orx /usr/local/bin/orx
 COPY packages/metabolomics /opt/orx-metabolomics
+COPY packages/ai4net /opt/orx-ai4net
 COPY LICENSE /usr/share/doc/openresearch/LICENSE
 RUN mkdir -p /home/node/research /home/node/.runner-state /home/node/.config/opencode /home/node/.local/share /home/node/.local/state /home/node/.cache && chown -R node:node /home/node
 RUN orx-prepare-executor

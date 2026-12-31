@@ -6,6 +6,8 @@ import xjtuAgentSecurityCover from "../assets/disciplines/xjtu-agent-security.sv
 import buptTrustworthySciCover from "../assets/disciplines/bupt-trustworthy-sci.svg";
 import seuPrecisionHealthCover from "../assets/disciplines/seu-precision-health.webp";
 import metabolomicsWorkbenchCover from "../assets/disciplines/metabolomics-workbench.svg";
+import ai4netWorkbenchCover from "../assets/disciplines/ai4net-workbench.svg";
+import buaaAi4NetCover from "../assets/disciplines/buaa-ai4net.svg";
 import { m } from "../paraglide/messages.js";
 import type { UniversityId } from "./UniversityBadge";
 import { layeredPositions, type WorkflowDraftInput, type WorkflowTask } from "../workflow/model";
@@ -111,7 +113,7 @@ export interface DisciplineApp {
   capabilities: string[];
   cover: string;
   keywords: string[];
-  appRoute: "/apps/metabolomics";
+  appRoute: "/apps/metabolomics" | "/apps/ai4net";
   actionLabel: string;
 }
 
@@ -135,6 +137,25 @@ export const DISCIPLINE_APPS: readonly DisciplineApp[] = [
     appRoute: "/apps/metabolomics",
     get actionLabel() { return m.disc_app_metab_action(); },
   },
+  {
+    id: "ai4net-workbench",
+    get title() { return m.disc_app_ai4net_title(); },
+    get subtitle() { return m.disc_app_ai4net_sub(); },
+    discipline: "compute_power",
+    get badge() { return m.disc_app_ai4net_badge(); },
+    get capabilities() {
+      return [
+        m.disc_app_ai4net_cap1(),
+        m.disc_app_ai4net_cap2(),
+        m.disc_app_ai4net_cap3(),
+        m.disc_app_ai4net_cap4(),
+      ];
+    },
+    cover: ai4netWorkbenchCover,
+    keywords: ["AI4Network", "SimAI", "ns-3", "CCL", "RSICCL", "AllReduce", "AllGather", "DCQCN", "HPCC", "TIMELY", "ECMP", "RDMA", "RoCEv2", "BUAA", "\u667a\u7b97\u7f51\u7edc", "\u96c6\u5408\u901a\u4fe1", "\u62e5\u585e\u63a7\u5236", "\u8d1f\u8f7d\u5747\u8861", "\u5317\u822a"], // i18n-legacy-cjk
+    appRoute: "/apps/ai4net",
+    get actionLabel() { return m.disc_app_ai4net_action(); },
+  },
 ];
 
 export interface DisciplinePlatform {
@@ -152,7 +173,7 @@ export interface DisciplinePlatform {
   cover: string;
   keywords: string[];
   url?: string;
-  appRoute?: "/apps/metabolomics";
+  appRoute?: "/apps/metabolomics" | "/apps/ai4net";
   actionLabel?: string;
 }
 
@@ -189,6 +210,16 @@ export const UNIVERSITY_PARTNERS: readonly UniversityPartnerSummary[] = [
     get summary() { return m.disc_partner_seu_sum(); },
     get ecosystemRole() { return m.disc_partner_seu_role(); },
     get ecosystemProgress() { return m.disc_partner_seu_prog(); },
+  },
+  {
+    universityId: "buaa",
+    get universityName() { return m.disc_uni_buaa(); },
+    universityShort: "BUAA",
+    status: "key_cobuild",
+    get directions() { return [m.disc_partner_buaa_dir1()]; },
+    get summary() { return m.disc_partner_buaa_sum(); },
+    get ecosystemRole() { return m.disc_partner_buaa_role(); },
+    get ecosystemProgress() { return m.disc_partner_buaa_prog(); },
   },
   {
     universityId: "pku",
@@ -262,6 +293,46 @@ export const DISCIPLINE_PLATFORMS: readonly DisciplinePlatform[] = [
     url: undefined,
     appRoute: "/apps/metabolomics",
     get actionLabel() { return m.disc_app_metab_action(); },
+  },
+  {
+    id: "buaa-ai4net",
+    get title() { return m.disc_app_ai4net_title(); },
+    get subtitle() { return m.disc_plat_buaa_sub(); },
+    discipline: "compute_power",
+    universityId: "buaa",
+    get universityName() { return m.disc_uni_buaa(); },
+    universityShort: "BUAA",
+    status: "key_cobuild",
+    get ecosystemRole() { return m.disc_partner_buaa_role(); },
+    get ecosystemProgress() { return m.disc_partner_buaa_prog(); },
+    get highlights() { return [m.disc_plat_buaa_h1(), m.disc_plat_buaa_h2()]; },
+    cover: buaaAi4NetCover,
+    keywords: [
+      "BUAA",
+      "Beihang University",
+      "AI4Network",
+      "SimAI",
+      "ns-3",
+      "RSICCL",
+      "CCL",
+      "AllReduce",
+      "AllGather",
+      "DCQCN",
+      "HPCC",
+      "TIMELY",
+      "ECMP",
+      "RDMA",
+      "RoCEv2",
+      "\u5317\u822a", // i18n-legacy-cjk
+      "\u5317\u4eac\u822a\u7a7a\u822a\u5929\u5927\u5b66", // i18n-legacy-cjk
+      "\u667a\u7b97\u7f51\u7edc", // i18n-legacy-cjk
+      "\u96c6\u5408\u901a\u4fe1", // i18n-legacy-cjk
+      "\u62e5\u585e\u63a7\u5236", // i18n-legacy-cjk
+      "\u8d1f\u8f7d\u5747\u8861", // i18n-legacy-cjk
+    ],
+    url: undefined,
+    appRoute: "/apps/ai4net",
+    get actionLabel() { return m.disc_app_ai4net_action(); },
   },
   {
     id: "pku-embodied",

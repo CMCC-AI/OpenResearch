@@ -107,6 +107,7 @@ const PAPER: &str = include_str!("../../agent-skills/orx-paper/SKILL.md");
 const INSTANCES: &str = include_str!("../../agent-skills/orx-instances/SKILL.md");
 const FEEDBACK: &str = include_str!("../../agent-skills/orx-feedback/SKILL.md");
 const METABOLOMICS: &str = include_str!("../../agent-skills/orx-metabolomics/SKILL.md");
+const AI4NET: &str = include_str!("../../agent-skills/orx-ai4net/SKILL.md");
 const FIGURES: &str = include_str!("../../agent-skills/orx-figures/SKILL.md");
 const FIGURES_RESOURCES: &[AgentSkillResource] = &[
     AgentSkillResource {
@@ -265,6 +266,13 @@ const S_METABOLOMICS: AgentSkill = AgentSkill {
     resources: &[],
 };
 
+const S_AI4NET: AgentSkill = AgentSkill {
+    name: "orx-ai4net",
+    description: "Run deterministic AI for Network (AI4Network) workflows via `orx ai4net` (SimAI/ns-3 collective communication synthesis & lower/upper bounds, 11 RDMA/RoCEv2 congestion control protocols, 7 switch-side load-balancing algorithms, 5-panel bottleneck attribution, RSI distillation & gatekeeper verification, and publication-grade figures). Use whenever the user works in the AI4Network workbench or asks to simulate or optimize CCL/CC/LB network algorithms.",
+    content: AI4NET,
+    resources: &[],
+};
+
 /// The modules for a given set, in a stable order. Full adds `create`; every
 /// shared module uses the same canonical `SKILL.md`.
 pub fn skills(set: SkillSet) -> Vec<&'static AgentSkill> {
@@ -285,6 +293,7 @@ pub fn skills(set: SkillSet) -> Vec<&'static AgentSkill> {
             &S_SKILL_CREATOR,
             &S_LIT,
             &S_METABOLOMICS,
+            &S_AI4NET,
             &S_FEEDBACK,
         ],
         SkillSet::Full => vec![
@@ -304,6 +313,7 @@ pub fn skills(set: SkillSet) -> Vec<&'static AgentSkill> {
             &S_SKILL_CREATOR,
             &S_LIT,
             &S_METABOLOMICS,
+            &S_AI4NET,
             &S_FEEDBACK,
         ],
     }

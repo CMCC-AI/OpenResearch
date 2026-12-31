@@ -32,6 +32,10 @@ pub(super) fn project_json_with_artifacts_dir(
             "hasMetabolomicsWorkspace".into(),
             Value::Bool(local::metabolomics::project_has_metabolomics_workspace(p)),
         );
+        map.insert(
+            "hasAi4NetWorkspace".into(),
+            Value::Bool(local::ai4net::project_has_ai4net_workspace(p)),
+        );
     }
     v
 }
@@ -224,6 +228,8 @@ pub(super) struct CreateProjectReq {
     initialize_git: bool,
     #[serde(default)]
     metabolomics_workspace: bool,
+    #[serde(default)]
+    ai4net_workspace: bool,
     github_sync_enabled: Option<bool>,
     /// UI locale, for the starter prompts warmed up in the background.
     locale: Option<String>,
@@ -274,6 +280,7 @@ pub(super) async fn create_project(
     let shallow_clone = local::github::should_shallow_clone(repo_size_kb);
     let run_command = req.run_command;
     let metabolomics_workspace = req.metabolomics_workspace;
+    let ai4net_workspace = req.ai4net_workspace;
     let creation_guard = state.project_creation_lock.lock().await;
     let result = tokio::task::spawn_blocking(move || -> Result<local::model::LocalProject> {
         let store = Store::open()?;
@@ -306,6 +313,9 @@ pub(super) async fn create_project(
         }
         if metabolomics_workspace {
             local::metabolomics::ensure_workbench_state(&project)?;
+        }
+        if ai4net_workspace {
+            local::ai4net::ensure_workbench_state(&project)?;
         }
         Ok(project)
     })

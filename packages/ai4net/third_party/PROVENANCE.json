@@ -1,0 +1,11 @@
+{
+  "msccl_tools": {
+    "source": "https://github.com/Azure/msccl-tools",
+    "archive": "third_party/msccl-tools-main.zip",
+    "note": "public MSCCL/SCCL tool source used for the official PathEncoding smoke integration"
+  },
+  "simai": {
+    "path": "/home/wyx/kzy/SimAI",
+    "note": "pre-existing user deployment; prototype does not modify it"
+  }
+}

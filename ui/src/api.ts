@@ -73,6 +73,7 @@ export interface Project {
   path: string;
   isQuickChat?: boolean;
   hasMetabolomicsWorkspace?: boolean;
+  hasAi4NetWorkspace?: boolean;
   githubEnabled: boolean;
   githubUrl?: string | null;
   /** Absolute path of the project's artifacts directory, non-canonical to
@@ -233,6 +234,7 @@ export interface NewProject {
   requireNewFolder?: boolean;
   initializeGit?: boolean;
   metabolomicsWorkspace?: boolean;
+  ai4netWorkspace?: boolean;
   githubSyncEnabled?: boolean;
   /** UI locale for the starter prompts the server warms up on creation. */
   locale?: string;

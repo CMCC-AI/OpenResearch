@@ -1,0 +1,3 @@
+# Minimal dependencies for the role runtime and semantic/offline validation.
+# Native mode additionally needs an already-built SimAI installation and C++ toolchain.
+networkx>=3.4

@@ -104,6 +104,8 @@ enum Command {
     Metrics(commands::metrics::MetricsArgs),
     /// Run deterministic environmental-exposure metabolomics workflows and MCP bridge.
     Metabolomics(commands::metabolomics::MetabolomicsArgs),
+    /// Run deterministic AI for Network (CCL / CC / LB / RSI) workflows and MCP bridge.
+    Ai4net(commands::ai4net::Ai4NetArgs),
     /// Freeze explicitly selected inputs without launching experiments.
     Inputs(commands::inputs::InputsArgs),
 
@@ -1306,6 +1308,7 @@ async fn dispatch(command: Command) -> error::Result<()> {
         Command::Runs(args) => commands::runs::run(args).await,
         Command::Metrics(args) => commands::metrics::run(args).await,
         Command::Metabolomics(args) => commands::metabolomics::run(args).await,
+        Command::Ai4net(args) => commands::ai4net::run(args).await,
         Command::Inputs(args) => commands::inputs::run(args).await,
         Command::Logs(args) => commands::logs::run(args).await,
         Command::CreateExperiment(args) => commands::create_experiment::run(args).await,

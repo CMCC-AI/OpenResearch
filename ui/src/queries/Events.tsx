@@ -16,6 +16,7 @@ import {
   onChatEvent,
   onHarnessAuth,
   onHarnessCatalog,
+  onAi4NetJobEvent,
   onLocalServiceEvent,
   onMetabolomicsJobEvent,
   onPlatformGatewayEvent,
@@ -133,6 +134,10 @@ export function QueryEvents() {
       if (!isCurrentScope(scope)) return;
       invalidateFamilies(["metabolomicsJobs", "metabolomicsWorkspace"], scope, (q) => q.queryKey[3] === projectId);
     });
+    const offAi4NetJob = onAi4NetJobEvent((projectId) => {
+      if (!isCurrentScope(scope)) return;
+      invalidateFamilies(["ai4netJobs", "ai4netWorkspace"], scope, (q) => q.queryKey[3] === projectId);
+    });
     const offLocalSvc = onLocalServiceEvent(() => {
       void queryClient.invalidateQueries({ queryKey: ["local-service-manifest"] });
     });
@@ -153,6 +158,7 @@ export function QueryEvents() {
       offCatalog();
       offUpdate();
       offMetaJob();
+      offAi4NetJob();
       offLocalSvc();
       offGateway();
     };

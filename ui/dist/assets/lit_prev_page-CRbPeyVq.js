@@ -1,1 +1,0 @@
-import{g as t}from"./index-DWkd8Z3-.js";const _=()=>"Deep Dive",l=()=>"深度解读",p=((n={},e={})=>(e.locale??t())==="zh-CN"?l():_()),o=()=>"Next",c=()=>"下一页",u=((n={},e={})=>(e.locale??t())==="zh-CN"?c():o()),a=()=>"Previous",i=()=>"上一页",g=((n={},e={})=>(e.locale??t())==="zh-CN"?i():a());export{u as a,p as b,g as l};
