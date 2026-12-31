@@ -260,7 +260,7 @@ const S_FEEDBACK: AgentSkill = AgentSkill {
 
 const S_METABOLOMICS: AgentSkill = AgentSkill {
     name: "orx-metabolomics",
-    description: "Run deterministic environmental-exposure metabolomics workflows via `orx metabolomics` (RAW/mzML conversion, MS-DIAL annotation, sample review, QC, differential stats, MetaboAnalystR pathway enrichment, contaminant screening, mechanism evidence chains, and Chinese scientific reports). Use whenever the user works in the metabolomics workbench or asks to analyze LC-MS/MS metabolomics data.",
+    description: "Run deterministic environmental-exposure metabolomics workflows via `orx metabolomics` (RAW/mzML conversion, MS-DIAL annotation, sample review, QC, differential stats, MetaboAnalystR pathway enrichment, contaminant screening, mechanism evidence chains, and scientific reports). Use whenever the user works in the metabolomics workbench or asks to analyze LC-MS/MS metabolomics data.",
     content: METABOLOMICS,
     resources: &[],
 };
@@ -336,12 +336,55 @@ pub fn find_resource(
         .map(|resource| (skill, resource))
 }
 
+fn skill_refresh_lock_for(base: &Path) -> std::sync::Arc<std::sync::Mutex<()>> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, OnceLock};
+    static LOCKS: OnceLock<Mutex<HashMap<std::path::PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+    let key = crate::paths::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
+    let mut map = LOCKS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    map.entry(key)
+        .or_insert_with(|| Arc::new(Mutex::new(())))
+        .clone()
+}
+
+fn open_skill_refresh_file_lock(base: &Path) -> Result<fd_lock::RwLock<std::fs::File>> {
+    use sha2::{Digest, Sha256};
+    let canonical = crate::paths::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
+    let digest = Sha256::digest(canonical.to_string_lossy().as_bytes());
+    let hex: String = digest.iter().take(12).map(|b| format!("{b:02x}")).collect();
+    let dir = crate::store::data_dir().join("locks");
+    crate::paths::create_dir_all(&dir)?;
+    let path = dir.join(format!("skills-{hex}.lock"));
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|e| anyhow!("Could not open {}: {}", path.display(), e))?;
+    Ok(fd_lock::RwLock::new(file))
+}
+
 /// Write the [`SkillSet::Local`] modules as `<worktree>/<skills_dir_rel>/<name>/SKILL.md`,
 /// overwriting every file on every call (same freshness semantics as the
-/// playbook — zero drift). Returns `Err` on the first write failure; the caller
-/// treats it like a playbook-write error.
+/// playbook — zero drift). Serialized per canonical target directory across
+/// threads and processes without placing lock files inside the git worktree.
 pub fn ensure_session_skills(worktree: &Path, skills_dir_rel: &str) -> Result<()> {
     let base = worktree.join(skills_dir_rel);
+    std::fs::create_dir_all(&base)
+        .map_err(|e| anyhow!("Could not create {}: {}", base.display(), e))?;
+    let in_proc = skill_refresh_lock_for(&base);
+    let _in_proc_guard = in_proc.lock().unwrap_or_else(|e| e.into_inner());
+    let mut file_lock = open_skill_refresh_file_lock(&base)?;
+    let _file_guard = file_lock.write().map_err(|e| {
+        anyhow!(
+            "Could not lock skills refresh for {}: {}",
+            base.display(),
+            e
+        )
+    })?;
     for name in RETIRED_SKILL_NAMES {
         let dir = base.join(name);
         match std::fs::remove_dir_all(&dir) {
@@ -822,5 +865,27 @@ mod tests {
             ssh_config_checked >= 2,
             "ssh-config commands were not checked"
         );
+    }
+
+    #[test]
+    fn concurrent_ensure_session_skills_succeeds_without_worktree_lock_file() {
+        let dir = std::env::temp_dir().join(format!("orx-skill-lock-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                let target = dir.clone();
+                std::thread::spawn(move || ensure_session_skills(&target, ".agents/skills"))
+            })
+            .collect();
+        for handle in handles {
+            handle.join().unwrap().unwrap();
+        }
+        let skills_root = dir.join(".agents/skills");
+        assert!(skills_root.is_dir());
+        assert!(!skills_root.join(".orx-skills.lock").exists());
+        for skill in skills(SkillSet::Local) {
+            assert!(skills_root.join(skill.name).join("SKILL.md").is_file());
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -7,11 +7,11 @@ pub(super) async fn limit_upload(mut request: axum::extract::Request, next: Next
     static LIMIT: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> = std::sync::OnceLock::new();
     let limit = LIMIT.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(1)));
     let Ok(permit) = limit.clone().try_acquire_owned() else {
-        return (
+        return coded_error_response(
             StatusCode::TOO_MANY_REQUESTS,
-            Json(json!({"error":"材料上传繁忙，请稍后重试"})),
-        )
-            .into_response();
+            "UPLOAD_BUSY",
+            "材料上传繁忙，请稍后重试",
+        );
     };
     request.extensions_mut().insert(Arc::new(permit));
     next.run(request).await
@@ -25,11 +25,11 @@ pub(super) async fn limit_chunk_upload(
     static LIMIT: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> = std::sync::OnceLock::new();
     let limit = LIMIT.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(2)));
     let Ok(permit) = limit.clone().try_acquire_owned() else {
-        return (
+        return coded_error_response(
             StatusCode::TOO_MANY_REQUESTS,
-            Json(json!({"error":"分片上传并发繁忙，请稍后重试"})),
-        )
-            .into_response();
+            "UPLOAD_BUSY",
+            "分片上传并发繁忙，请稍后重试",
+        );
     };
     request.extensions_mut().insert(Arc::new(permit));
     next.run(request).await
@@ -105,17 +105,23 @@ pub(super) async fn upload_chunk(
     Path((project_id, id, upload_id, index)): Path<(String, String, String, usize)>,
     axum::Extension(permit): axum::Extension<Arc<tokio::sync::OwnedSemaphorePermit>>,
     body: axum::body::Bytes,
-) -> ApiResult {
-    blocking_api(move || {
+) -> Response {
+    let result = blocking_task(move || -> std::result::Result<Response, ApiError> {
         let _permit = permit;
         reject_if_stopping(&state)?;
         reject_if_moving(&state)?;
         project(&project_id)?;
-        let ack = material::upload_chunk(&id, &project_id, &upload_id, index, &body)
-            .map_err(bad_request)?;
-        Ok(Json(json!(ack)))
+        match material::upload_chunk(&id, &project_id, &upload_id, index, &body) {
+            Ok(ack) => Ok(Json(json!(ack)).into_response()),
+            Err(err) => Ok(material_error_response(err)),
+        }
     })
-    .await
+    .await;
+    match result {
+        Ok(Ok(resp)) => resp,
+        Ok(Err(err)) => err.into_response(),
+        Err(err) => ApiError::from(err).into_response(),
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -129,8 +135,8 @@ pub(super) async fn complete_upload(
     Path((project_id, id, upload_id)): Path<(String, String, String)>,
     axum::Extension(permit): axum::Extension<Arc<tokio::sync::OwnedSemaphorePermit>>,
     body: axum::body::Bytes,
-) -> ApiResult {
-    blocking_api(move || {
+) -> Response {
+    let result = blocking_task(move || -> std::result::Result<Response, ApiError> {
         let _permit = permit;
         reject_if_stopping(&state)?;
         reject_if_moving(&state)?;
@@ -140,12 +146,26 @@ pub(super) async fn complete_upload(
         } else {
             serde_json::from_slice(&body).map_err(bad_request)?
         };
-        let package =
-            material::complete_upload(&id, &project_id, &upload_id, req.sha256.as_deref())
-                .map_err(bad_request)?;
-        Ok(Json(json!(package)))
+        match material::complete_upload(&id, &project_id, &upload_id, req.sha256.as_deref()) {
+            Ok(package) => Ok(Json(json!(package)).into_response()),
+            Err(err) => Ok(material_error_response(err)),
+        }
     })
-    .await
+    .await;
+    match result {
+        Ok(Ok(resp)) => resp,
+        Ok(Err(err)) => err.into_response(),
+        Err(err) => ApiError::from(err).into_response(),
+    }
+}
+
+fn material_error_response(err: crate::error::Error) -> Response {
+    let code = if material::is_upload_session_missing(&err) {
+        "UPLOAD_SESSION_NOT_FOUND"
+    } else {
+        "MATERIAL_VALIDATION_ERROR"
+    };
+    coded_error_response(StatusCode::BAD_REQUEST, code, err.to_string())
 }
 
 pub(super) async fn abort_upload(

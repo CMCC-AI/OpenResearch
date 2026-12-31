@@ -26,13 +26,13 @@ jobs:
         env:
           BRANCH: ${{ github.ref_name }}
         run: |
-          node scripts/check-upstream-base.mjs
+          node scripts/check-product-release.mjs
           node --input-type=module <<'NODE'
           import { readFileSync } from 'node:fs';
           import assert from 'node:assert/strict';
-          const { productVersion } = JSON.parse(readFileSync('product-upstream.json', 'utf8'));
-          assert.equal(process.env.BRANCH, `release/mobilesci-${productVersion}`);
-          assert.ok(readFileSync(`release-notes/v${productVersion}.md`, 'utf8').trim());
+          const { version } = JSON.parse(readFileSync('product-release.json', 'utf8'));
+          assert.equal(process.env.BRANCH, `release/mobilesci-${version}`);
+          assert.ok(readFileSync(`release-notes/v${version}.md`, 'utf8').trim());
           NODE
 
   ci:
@@ -66,7 +66,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          version=$(node -p 'require("./product-upstream.json").productVersion')
+          version=$(node -p 'require("./product-release.json").version')
           tag="v${version}"
           if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
             test "$(git rev-list -n 1 "$tag")" = "$GITHUB_SHA"

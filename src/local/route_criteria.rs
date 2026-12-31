@@ -58,9 +58,14 @@ pub struct Upstream {
 /// 润色（或起草）判断标准。引擎不可用、模型超时或答非所问时返回带可读文案的错误；
 /// `sink.cancel` 在客户端断开时取消，模型子进程随之停掉。
 pub async fn polish(req: &PolishRequest, sink: OneShotSink) -> Result<String> {
-    let (harness, model, reasoning) = generation_agent()
-        .await
-        .ok_or_else(|| anyhow!("没有可用的对话引擎；请先在对话设置里登录一个引擎"))?;
+    let is_zh = crate::locale::Locale::from_tag(&req.locale) == Some(crate::locale::Locale::ZhCn);
+    let (harness, model, reasoning) = generation_agent().await.ok_or_else(|| {
+        if is_zh {
+            anyhow!("没有可用的对话引擎；请先在对话设置里登录一个引擎")
+        } else {
+            anyhow!("No available chat engine. Please sign in to an engine in chat settings first.")
+        }
+    })?;
     let prompt = polish_prompt(req);
     let raw = harness
         .one_shot_streaming(
@@ -75,10 +80,20 @@ pub async fn polish(req: &PolishRequest, sink: OneShotSink) -> Result<String> {
             sink,
         )
         .await
-        .map_err(|e| anyhow!("引擎调用失败：{e}"))?;
+        .map_err(|e| {
+            if is_zh {
+                anyhow!("引擎调用失败：{e}")
+            } else {
+                anyhow!("Engine call failed: {e}")
+            }
+        })?;
     let criteria = clean_reply(&raw);
     if criteria.is_empty() {
-        return Err(anyhow!("模型没有返回判断标准；请重试"));
+        return Err(if is_zh {
+            anyhow!("模型没有返回判断标准；请重试")
+        } else {
+            anyhow!("The model did not return decision criteria. Please retry.")
+        });
     }
     Ok(criteria)
 }

@@ -33,9 +33,9 @@ use crate::updates::{self, UpdateTarget};
 /// respawning on every command. A foreground run records too — a user who fixes
 /// the cause and updates by hand should not stay stuck behind the backoff.
 pub async fn run(args: crate::UpdateArgs) -> Result<()> {
-    if !updates::OFFICIAL_UPDATE_CHANNEL_ENABLED {
+    if !updates::update_checks_enabled() {
         return Err(anyhow!(
-            "This product build is updated through its own release package, not upstream `orx update`."
+            "Updates are disabled for this install (ORX_NO_UPDATE_CHECK / OPENRESEARCH_CLI_DISABLE_UPDATE)."
         ));
     }
     // Checked before `apply` so a switched-off install never records a failed
@@ -117,12 +117,26 @@ async fn apply(args: crate::UpdateArgs) -> Result<Outcome> {
             .map(|_| Outcome::Done);
     }
 
-    let latest = updates::fetch_latest(Duration::from_secs(10)).await?;
-    // Record what the release actually is before acting on it, so a cache that
-    // was wrong about being behind corrects itself on the next run instead of
-    // warning off a stale answer until the check TTL lapses.
-    updates::write_check_cache(&latest.version.to_string(), &latest.tag);
-    if !updates::is_outdated(&current, &latest.version) {
+    let Some(verified) = updates::fetch_platform_manifest(Duration::from_secs(10)).await? else {
+        if !args.background {
+            println!("orx {} is up to date.", current);
+        }
+        return Ok(Outcome::Done);
+    };
+    let latest = semver::Version::parse(&verified.manifest.version).map_err(|e| {
+        anyhow!(
+            "Could not parse published version {:?}: {}",
+            verified.manifest.version,
+            e
+        )
+    })?;
+    let artifact = updates::select_artifact_for_host(
+        &verified.manifest,
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+    );
+    updates::record_platform_manifest(&verified, artifact);
+    if !updates::is_outdated(&current, &latest) {
         if !args.background {
             println!("orx {} is up to date.", current);
         }
@@ -132,41 +146,27 @@ async fn apply(args: crate::UpdateArgs) -> Result<Outcome> {
     if args.dry_run {
         println!(
             "orx {} → {} is available. Re-run without --dry-run to update.",
-            current, latest.version
+            current, latest
         );
         return Ok(Outcome::Done);
     }
 
     if !args.background {
-        eprintln!("Updating orx {} → {} ...", current, latest.version);
+        eprintln!("Downloading MobileSci {} → {} ...", current, latest);
     }
-
-    // Pin the installer to the same release the manifest described, so the
-    // version we report is exactly the version that gets installed.
-    let installer = updates::fetch_release_asset(
-        &latest.tag,
-        &format!("{}-installer.{}", updates::APP_NAME, INSTALLER_EXT),
-        Duration::from_secs(60),
-    )
-    .await?;
-    run_installer(&target, &installer, args.background)?;
-
-    // Keep the update-check cache in sync so the warning doesn't fire on a stale
-    // answer, and so a running `orx up` learns a restart would pick this up.
-    updates::record_installed(&latest.version.to_string(), &latest.tag);
-    // The shell installer rewrites the receipt itself; orx did the Windows swap,
-    // so it fills in the version. The binary is already new: a warning, not a failure.
-    #[cfg(windows)]
-    if let UpdateTarget::Installer(_) = &target {
-        if let Err(e) = updates::record_receipt_version(&latest.version.to_string()) {
-            eprintln!(
-                "warning: orx was updated, but its install receipt at {} was not: {e}",
-                updates::receipt_path().display()
-            );
-        }
-    }
+    let status = updates::download_guided_installer().await?;
     if !args.background {
-        println!("✓ Updated orx {} → {}.", current, latest.version);
+        if let Some(path) = status.downloaded_path.as_deref() {
+            println!("✓ Downloaded and verified MobileSci {} at {}", latest, path);
+            #[cfg(windows)]
+            {
+                println!("Launch the installer to complete the upgrade (it updates all bundled components).");
+            }
+            #[cfg(not(windows))]
+            {
+                println!("Run the downloaded package to complete the upgrade.");
+            }
+        }
     }
     Ok(Outcome::Done)
 }
@@ -192,57 +192,4 @@ async fn defer(current: &semver::Version, background: bool) -> Result<Outcome> {
         );
     }
     Ok(Outcome::Deferred)
-}
-
-/// cargo-dist ships a shell installer and a PowerShell one.
-const INSTALLER_EXT: &str = if cfg!(windows) { "ps1" } else { "sh" };
-
-/// `sh <script>` rather than executing the file: immune to noexec /tmp mounts.
-/// The installer verifies artifact checksums and renames the new binary into
-/// place atomically; replacing a running orx is safe on macOS/Linux (old
-/// processes keep the old inode).
-#[cfg(not(windows))]
-fn run_installer(target: &UpdateTarget, installer: &[u8], quiet: bool) -> Result<()> {
-    let UpdateTarget::Installer(receipt) = target else {
-        return Err(anyhow!("This install is not managed by the installer."));
-    };
-    let script = std::env::temp_dir().join(format!("orx-installer-{}.sh", uuid::Uuid::new_v4()));
-    std::fs::write(&script, installer)?;
-    let mut cmd = std::process::Command::new("sh");
-    cmd.arg(&script)
-        .env("CARGO_DIST_FORCE_INSTALL_DIR", &receipt.install_prefix);
-    if !receipt.modify_path {
-        cmd.env("OPENRESEARCH_CLI_NO_MODIFY_PATH", "1");
-    }
-    if quiet {
-        // Nobody is watching this child, and its stdio is inherited from a
-        // terminal the user is still using.
-        cmd.stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-    }
-    let status = cmd.status();
-    let _ = std::fs::remove_file(&script);
-    let status = status.map_err(|e| anyhow!("Could not run the installer: {}", e))?;
-    if !status.success() {
-        return Err(anyhow!(
-            "The installer exited with {}. The previous orx is untouched.",
-            status
-        ));
-    }
-    Ok(())
-}
-
-/// Resolve where `orx.exe` lives for this target and hand it to `updates::windows`.
-#[cfg(windows)]
-fn run_installer(target: &UpdateTarget, installer: &[u8], quiet: bool) -> Result<()> {
-    let installed = match target {
-        UpdateTarget::Installer(receipt) => std::path::Path::new(&receipt.install_prefix)
-            .join("bin")
-            .join("orx.exe"),
-        UpdateTarget::Portable(dir) => dir.join("orx.exe"),
-        UpdateTarget::AppBundle(_) | UpdateTarget::AppImage(_) => {
-            return Err(anyhow!("This install is not managed by the installer."))
-        }
-    };
-    updates::windows::install(&installed, installer, quiet)
 }

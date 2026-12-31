@@ -17,6 +17,8 @@ import {
   Pencil,
 } from "lucide-react";
 import { Badge, Button, Input } from "../components/ui";
+import { useLocale } from "../locale";
+import { m } from "../paraglide/messages.js";
 import { useAuthSession } from "./AuthSession";
 import { useCasesBase } from "./FeaturedCases";
 import { caseRequest, caseWrite } from "./featuredCasesApi";
@@ -67,6 +69,7 @@ export function normalizeUserNote(value: string | null | undefined): string | nu
 }
 
 export function AdminUsersPage() {
+  const locale = useLocale();
   const base = useCasesBase();
   const { user, accountUrl, sessionSource, logout } = useAuthSession();
   const webAdminOnly = sessionSource === "gateway";
@@ -162,7 +165,7 @@ export function AdminUsersPage() {
     if (!detailUser) return;
     const normalized = normalizeUserNote(noteDraft);
     if (normalized && normalized.length > USER_NOTE_MAX_LENGTH) {
-      setNoteError(`备注不能超过 ${USER_NOTE_MAX_LENGTH} 个字符`);
+      setNoteError(m.au_note_too_long({ max: USER_NOTE_MAX_LENGTH }));
       return;
     }
     setNoteBusy(true);
@@ -178,8 +181,8 @@ export function AdminUsersPage() {
       setEditingNote(false);
       setMessage(
         response.user.note
-          ? `已更新 ${response.user.email} 的备注信息。`
-          : `已清空 ${response.user.email} 的备注信息。`,
+          ? m.au_note_updated({ email: response.user.email })
+          : m.au_note_cleared({ email: response.user.email }),
       );
       queryClient.setQueryData(
         ["admin-user-detail", base, user?.id, response.user.id],
@@ -187,7 +190,7 @@ export function AdminUsersPage() {
       );
       await queryClient.invalidateQueries({ queryKey: ["admin-users", base, user?.id] });
     } catch (cause) {
-      setNoteError(cause instanceof Error ? cause.message : "备注保存失败");
+      setNoteError(cause instanceof Error ? cause.message : m.au_note_save_failed());
     } finally {
       setNoteBusy(false);
     }
@@ -196,7 +199,7 @@ export function AdminUsersPage() {
   async function saveUser() {
     if (!target) return;
     if (action === "password" && password !== confirmation) {
-      setError("两次输入的新密码不一致");
+      setError(m.au_password_mismatch());
       return;
     }
     setBusy(true);
@@ -213,10 +216,10 @@ export function AdminUsersPage() {
       );
       setMessage(
         action === "password"
-          ? `已更新 ${target.email} 的密码，旧登录会话已退出。`
+          ? m.au_password_updated({ email: target.email })
           : action === "role"
-            ? `已将 ${target.email} 设为${isAdmin ? "系统管理员" : "普通用户"}，该用户需要重新登录。`
-            : `已删除 ${target.email} 的账号，关联研究数据和审计记录已保留。`,
+            ? m.au_role_updated({ email: target.email, role: isAdmin ? m.au_role_admin() : m.au_role_user() })
+            : m.au_user_deleted({ email: target.email }),
       );
       closeDialog();
       if (action !== "password") {
@@ -228,7 +231,7 @@ export function AdminUsersPage() {
       }
       if (response.reauthenticate) await logout();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "操作失败");
+      setError(cause instanceof Error ? cause.message : m.au_action_failed());
       setPassword("");
       setConfirmation("");
       setAdminPassword("");
@@ -238,14 +241,14 @@ export function AdminUsersPage() {
   }
 
   const formatDate = (value: string | null) =>
-    value ? new Date(value).toLocaleString("zh-CN") : "尚未登录";
+    value ? new Date(value).toLocaleString(locale) : m.au_never_logged_in();
 
   const summaryCards = data
     ? [
-        { label: "注册用户", value: data.summary.total, Icon: Users, tone: "bg-primary-subtle text-primary" },
-        { label: "正常账号", value: data.summary.enabled, Icon: UserCheck, tone: "bg-accent-green-subtle text-accent-green" },
-        { label: "停用账号", value: data.summary.disabled, Icon: UserX, tone: "bg-accent-red-subtle text-accent-red" },
-        { label: "系统管理员", value: data.summary.admins, Icon: ShieldCheck, tone: "bg-accent-blue-subtle text-accent-blue" },
+        { label: m.au_stat_total(), value: data.summary.total, Icon: Users, tone: "bg-primary-subtle text-primary" },
+        { label: m.au_stat_enabled(), value: data.summary.enabled, Icon: UserCheck, tone: "bg-accent-green-subtle text-accent-green" },
+        { label: m.au_stat_disabled(), value: data.summary.disabled, Icon: UserX, tone: "bg-accent-red-subtle text-accent-red" },
+        { label: m.au_stat_admins(), value: data.summary.admins, Icon: ShieldCheck, tone: "bg-accent-blue-subtle text-accent-blue" },
       ]
     : [];
 
@@ -254,17 +257,17 @@ export function AdminUsersPage() {
       <main className="min-h-0 flex-1 overflow-y-auto px-6 py-7 max-md:px-4">
         <div className="mx-auto flex max-w-290 flex-col gap-6">
           <header className="flex flex-col gap-1">
-            <h1 className="m-0 text-2xl font-semibold tracking-tight text-text">用户管理</h1>
+            <h1 className="m-0 text-2xl font-semibold tracking-tight text-text">{m.au_page_title()}</h1>
             <p className="m-0 text-sm text-subtext">
-              查看账号状态、管理角色权限、重置密码及维护备注信息。
+              {m.au_page_desc_short()}
             </p>
           </header>
           <WebPortalNotice
             accountUrl={accountUrl || base}
             targetPath="/admin/users"
             headingId="web-users-admin-title"
-            description="当前桌面客户端通过本机令牌登录，出于安全边界暂不直接调用平台用户管理接口（该接口仅允许网页端同源会话访问）。请使用系统浏览器打开平台网页管理后台进行操作。"
-            openLabel="在浏览器中打开用户管理"
+            description={m.au_desktop_desc()}
+            openLabel={m.au_desktop_open_label()}
           />
         </div>
       </main>
@@ -276,9 +279,9 @@ export function AdminUsersPage() {
       <div className="mx-auto flex max-w-290 flex-col gap-6">
         <header className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex flex-col gap-1">
-            <h1 className="m-0 text-2xl font-semibold tracking-tight text-text">用户管理</h1>
+            <h1 className="m-0 text-2xl font-semibold tracking-tight text-text">{m.au_page_title()}</h1>
             <p className="m-0 text-sm text-subtext">
-              管理注册账号、系统角色与登录密码。删除账号会禁止登录并保留关联研究数据及审计记录。
+              {m.au_page_desc()}
             </p>
           </div>
           <Button
@@ -287,7 +290,7 @@ export function AdminUsersPage() {
             onClick={() => void result.refetch()}
           >
             <RefreshCw size={14} className={result.isFetching ? "animate-spin" : undefined} />
-            <span>刷新列表</span>
+            <span>{m.au_refresh_btn()}</span>
           </Button>
         </header>
 
@@ -299,7 +302,7 @@ export function AdminUsersPage() {
             <span>{message}</span>
             <button
               type="button"
-              aria-label="关闭提示"
+              aria-label={m.au_dismiss_notice_aria()}
               onClick={() => setMessage("")}
               className="rounded p-1 text-subtext hover:bg-surface hover:text-text"
             >
@@ -309,7 +312,7 @@ export function AdminUsersPage() {
         )}
 
         {data && (
-          <section aria-label="用户概览" className="grid grid-cols-4 gap-4 max-md:grid-cols-2">
+          <section aria-label={m.au_overview_aria()} className="grid grid-cols-4 gap-4 max-md:grid-cols-2">
             {summaryCards.map(({ label, value, Icon, tone }) => (
               <div
                 key={label}
@@ -340,12 +343,12 @@ export function AdminUsersPage() {
           <div className="relative min-w-60 flex-1">
             <Search size={15} className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-muted" />
             <Input
-              aria-label="搜索用户"
+              aria-label={m.au_search_aria()}
               type="search"
               maxLength={120}
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="按姓名、邮箱或备注搜索用户…"
+              placeholder={m.au_search_ph()}
               className="h-9 ps-9"
             />
           </div>
@@ -359,17 +362,17 @@ export function AdminUsersPage() {
                 setPage(1);
               }}
             >
-              清空筛选
+              {m.au_clear_filter()}
             </Button>
           )}
           <Button type="submit" variant="primary">
-            搜索
+            {m.au_search_btn()}
           </Button>
         </form>
 
         {result.isFetching && !data && (
           <p role="status" className="text-sm text-subtext">
-            正在加载用户…
+            {m.au_loading()}
           </p>
         )}
 
@@ -380,7 +383,7 @@ export function AdminUsersPage() {
           >
             <span>{result.error.message}</span>
             <Button size="small" onClick={() => void result.refetch()}>
-              重试
+              {m.cases_retry()}
             </Button>
           </div>
         )}
@@ -395,11 +398,11 @@ export function AdminUsersPage() {
             >
               <table className="w-full border-collapse text-start text-sm">
                 <caption id="admin-users-table-caption" className="sr-only">
-                  平台注册用户列表
+                  {m.au_table_aria()}
                 </caption>
                 <thead className="sticky top-0 z-10 bg-surface/85 backdrop-blur-xs">
                   <tr>
-                    {["用户", "邮箱", "备注", "Token 额度", "系统角色", "账号状态", "注册时间", "最近登录", "操作"].map((label) => (
+                    {[m.au_col_user(), m.au_col_email(), m.au_col_note(), m.au_col_quota(), m.au_col_role(), m.au_col_status(), m.au_col_created(), m.au_col_last_login(), m.au_col_actions()].map((label) => (
                       <th
                         key={label}
                         scope="col"
@@ -448,7 +451,7 @@ export function AdminUsersPage() {
                               onClick={() => openDetail(item, true)}
                               className="text-xs text-muted hover:text-primary"
                             >
-                              未填写
+                              {m.au_note_empty()}
                             </button>
                           )}
                         </td>
@@ -456,10 +459,10 @@ export function AdminUsersPage() {
                           {quota?.enabled ? (
                             <div className="flex flex-col gap-0.5">
                               <span className="font-medium text-text">
-                                月额度 {(quota.monthlyLimit ?? 0).toLocaleString()}
+                                {m.au_quota_monthly({ amount: (quota.monthlyLimit ?? 0).toLocaleString() })}
                               </span>
                               <span className="text-subtext">
-                                可用{" "}
+                                {m.au_quota_available()}
                                 <span
                                   className={
                                     (quota.available ?? 0) === 0 ? "font-medium text-accent-red" : undefined
@@ -467,22 +470,22 @@ export function AdminUsersPage() {
                                 >
                                   {(quota.available ?? 0).toLocaleString()}
                                 </span>
-                                {" · "}已用 {(quota.used ?? 0).toLocaleString()}
-                                {(quota.reserved ?? 0) > 0 && ` · 在途 ${quota.reserved!.toLocaleString()}`}
+                                {" · "}{m.au_quota_used({ amount: (quota.used ?? 0).toLocaleString() })}
+                                {(quota.reserved ?? 0) > 0 && m.au_quota_reserved({ amount: quota.reserved!.toLocaleString() })}
                               </span>
                             </div>
                           ) : (
-                            <span className="text-muted">未启用</span>
+                            <span className="text-muted">{m.au_quota_disabled()}</span>
                           )}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3">
                           <Badge size="small" variant={item.is_admin ? "warning" : "default"}>
-                            {item.is_admin ? "系统管理员" : "普通用户"}
+                            {item.is_admin ? m.au_role_admin() : m.au_role_user()}
                           </Badge>
                         </td>
                         <td className="whitespace-nowrap px-4 py-3">
                           <Badge size="small" variant={item.disabled ? "error" : "success"}>
-                            {item.disabled ? "已停用" : "正常"}
+                            {item.disabled ? m.au_status_disabled() : m.au_status_active()}
                           </Badge>
                         </td>
                         <td className="whitespace-nowrap px-4 py-3 text-xs tabular-nums text-subtext">
@@ -498,7 +501,7 @@ export function AdminUsersPage() {
                               onClick={() => openDetail(item)}
                             >
                               <Eye size={12} />
-                              <span>详情</span>
+                              <span>{m.au_btn_detail()}</span>
                             </Button>
                             <Link
                               to="/admin/quotas"
@@ -506,7 +509,7 @@ export function AdminUsersPage() {
                               className="inline-flex h-7 items-center gap-1 rounded-sm border border-border-variant bg-surface/60 px-2.5 text-xs font-medium text-primary no-underline transition-colors hover:bg-primary-subtle"
                             >
                               <Gauge size={12} />
-                              <span>Token 额度</span>
+                              <span>{m.au_btn_quota()}</span>
                             </Link>
                             <Button
                               size="small"
@@ -518,7 +521,7 @@ export function AdminUsersPage() {
                               }}
                             >
                               <KeyRound size={12} />
-                              <span>改密</span>
+                              <span>{m.au_btn_password()}</span>
                             </Button>
                             <Button
                               size="small"
@@ -532,7 +535,7 @@ export function AdminUsersPage() {
                               }}
                             >
                               <UserCog size={12} />
-                              <span>角色</span>
+                              <span>{m.au_btn_role()}</span>
                             </Button>
                             <Button
                               size="small"
@@ -546,7 +549,7 @@ export function AdminUsersPage() {
                               }}
                             >
                               <Trash2 size={12} />
-                              <span>删除</span>
+                              <span>{m.au_btn_delete()}</span>
                             </Button>
                           </div>
                         </td>
@@ -558,15 +561,14 @@ export function AdminUsersPage() {
               {!data.users.length && (
                 <div className="flex flex-col items-center justify-center gap-2 py-12 text-center">
                   <Users size={28} className="text-muted" />
-                  <p className="m-0 text-sm text-subtext">没有匹配的用户。</p>
+                  <p className="m-0 text-sm text-subtext">{m.au_empty_users()}</p>
                 </div>
               )}
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 px-1 text-xs text-subtext">
               <span className="tabular-nums">
-                共 {data.total.toLocaleString()} 位用户 · 第 {page} /{" "}
-                {Math.max(1, Math.ceil(data.total / data.pageSize))} 页
+                {m.au_pagination({ total: data.total.toLocaleString(), page, pages: Math.max(1, Math.ceil(data.total / data.pageSize)) })}
               </span>
               <div className="flex gap-2">
                 <Button
@@ -574,14 +576,14 @@ export function AdminUsersPage() {
                   disabled={page === 1 || result.isFetching}
                   onClick={() => setPage((value) => value - 1)}
                 >
-                  上一页
+                  {m.au_prev_page()}
                 </Button>
                 <Button
                   size="small"
                   disabled={page * data.pageSize >= data.total || result.isFetching}
                   onClick={() => setPage((value) => value + 1)}
                 >
-                  下一页
+                  {m.au_next_page()}
                 </Button>
               </div>
             </div>
@@ -607,18 +609,18 @@ export function AdminUsersPage() {
               <div>
                 <h2 id="user-action-dialog-title" className="m-0 text-lg font-semibold text-text">
                   {action === "password"
-                    ? "修改用户密码"
+                    ? m.au_modal_password_title()
                     : action === "role"
-                      ? "配置系统角色"
-                      : "删除用户"}
+                      ? m.au_modal_role_title()
+                      : m.au_modal_delete_title()}
                 </h2>
                 <p className="mb-0 mt-1 break-all text-xs text-subtext">
-                  {target.name}（{target.email}）
+                  {target.name} ({target.email})
                 </p>
               </div>
               <button
                 type="button"
-                aria-label="关闭弹窗"
+                aria-label={m.au_modal_close_aria()}
                 disabled={busy}
                 onClick={closeDialog}
                 className="rounded-md p-1 text-muted transition-colors hover:bg-surface hover:text-text disabled:opacity-45"
@@ -629,10 +631,10 @@ export function AdminUsersPage() {
 
             <p className="m-0 rounded-lg border border-border-variant bg-surface/60 px-3 py-2.5 text-xs text-subtext">
               {action === "delete"
-                ? "删除后无法登录，关联研究数据和审计记录会保留，邮箱不能重新注册。"
+                ? m.au_modal_delete_desc()
                 : action === "role"
-                  ? "系统角色决定管理权限，不改变私人研究数据的访问权限。操作成功后，该用户需要重新登录。"
-                  : "设置新密码，原密码不会显示。操作成功后，该用户需要重新登录。"}
+                  ? m.au_modal_role_desc()
+                  : m.au_modal_password_desc()}
             </p>
 
             <form
@@ -643,7 +645,7 @@ export function AdminUsersPage() {
               }}
             >
               <label className="flex flex-col gap-1.5 text-sm font-medium text-text">
-                你的管理员当前密码
+                {m.au_admin_current_pw()}
                 <Input
                   autoFocus
                   type="password"
@@ -659,7 +661,7 @@ export function AdminUsersPage() {
               {action === "password" && (
                 <>
                   <label className="flex flex-col gap-1.5 text-sm font-medium text-text">
-                    用户新密码（至少 12 位）
+                    {m.au_new_pw()}
                     <Input
                       type="password"
                       autoComplete="new-password"
@@ -672,7 +674,7 @@ export function AdminUsersPage() {
                     />
                   </label>
                   <label className="flex flex-col gap-1.5 text-sm font-medium text-text">
-                    确认新密码
+                    {m.au_confirm_pw()}
                     <Input
                       type="password"
                       autoComplete="new-password"
@@ -689,22 +691,22 @@ export function AdminUsersPage() {
 
               {action === "role" && (
                 <label className="flex flex-col gap-1.5 text-sm font-medium text-text">
-                  系统角色
+                  {m.au_system_role()}
                   <select
                     value={isAdmin ? "admin" : "user"}
                     disabled={busy}
                     onChange={(event) => setIsAdmin(event.target.value === "admin")}
                     className="h-9 rounded-md border border-border bg-background px-2.5 text-sm text-text"
                   >
-                    <option value="user">普通用户</option>
-                    <option value="admin">系统管理员</option>
+                    <option value="user">{m.au_role_user()}</option>
+                    <option value="admin">{m.au_role_admin()}</option>
                   </select>
                 </label>
               )}
 
               {action === "delete" && (
                 <label className="flex flex-col gap-1.5 text-sm font-medium text-text">
-                  输入用户完整邮箱确认删除
+                  {m.au_confirm_email_label()}
                   <Input
                     type="email"
                     required
@@ -724,7 +726,7 @@ export function AdminUsersPage() {
 
               <div className="flex justify-end gap-2.5 pt-2">
                 <Button type="button" disabled={busy} onClick={closeDialog}>
-                  取消
+                  {m.mc_cancel()}
                 </Button>
                 <Button
                   type="submit"
@@ -732,12 +734,12 @@ export function AdminUsersPage() {
                   disabled={busy || (action === "delete" && deleteEmail !== target.email)}
                 >
                   {busy
-                    ? "正在保存…"
+                    ? m.atq_saving()
                     : action === "password"
-                      ? "保存新密码"
+                      ? m.au_save_new_pw()
                       : action === "role"
-                        ? "保存角色"
-                        : "确认删除用户"}
+                        ? m.au_save_role()
+                        : m.au_confirm_delete()}
                 </Button>
               </div>
             </form>
@@ -772,10 +774,10 @@ export function AdminUsersPage() {
                       {detailUser.name}
                     </h2>
                     <Badge size="small" variant={detailUser.is_admin ? "warning" : "default"}>
-                      {detailUser.is_admin ? "系统管理员" : "普通用户"}
+                      {detailUser.is_admin ? m.au_role_admin() : m.au_role_user()}
                     </Badge>
                     <Badge size="small" variant={detailUser.disabled ? "error" : "success"}>
-                      {detailUser.disabled ? "已停用" : "正常"}
+                      {detailUser.disabled ? m.au_status_disabled() : m.au_status_active()}
                     </Badge>
                   </div>
                   <p className="mb-0 mt-0.5 truncate font-mono text-xs text-subtext">
@@ -785,7 +787,7 @@ export function AdminUsersPage() {
               </div>
               <button
                 type="button"
-                aria-label="关闭用户详情"
+                aria-label={m.au_detail_close_aria()}
                 disabled={noteBusy}
                 onClick={closeDetail}
                 className="rounded-md p-1 text-muted transition-colors hover:bg-surface hover:text-text disabled:opacity-45"
@@ -796,25 +798,25 @@ export function AdminUsersPage() {
 
             {detailResult.error && (
               <p role="alert" className="m-0 rounded-lg border border-danger-notice-border bg-accent-red-subtle px-3 py-2 text-xs text-accent-red">
-                刷新用户详情失败：{detailResult.error.message}
+                {m.au_detail_refresh_failed({ error: detailResult.error.message })}
               </p>
             )}
 
             <dl className="m-0 grid grid-cols-3 gap-3 text-xs max-sm:grid-cols-1">
               <div className="rounded-xl border border-border-variant bg-surface/40 p-3">
-                <dt className="text-subtext">用户 ID</dt>
+                <dt className="text-subtext">{m.au_detail_user_id()}</dt>
                 <dd className="m-0 mt-1 truncate font-mono text-text" title={detailUser.id}>
                   {detailUser.id}
                 </dd>
               </div>
               <div className="rounded-xl border border-border-variant bg-surface/40 p-3">
-                <dt className="text-subtext">注册时间</dt>
+                <dt className="text-subtext">{m.au_col_created()}</dt>
                 <dd className="m-0 mt-1 tabular-nums text-text">
                   {formatDate(detailUser.created_at)}
                 </dd>
               </div>
               <div className="rounded-xl border border-border-variant bg-surface/40 p-3">
-                <dt className="text-subtext">最近登录</dt>
+                <dt className="text-subtext">{m.au_col_last_login()}</dt>
                 <dd className="m-0 mt-1 tabular-nums text-text">
                   {formatDate(detailUser.last_login_at)}
                 </dd>
@@ -824,9 +826,9 @@ export function AdminUsersPage() {
             <section className="flex flex-col gap-2.5 rounded-xl border border-border-variant bg-surface/40 p-4">
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <h3 className="m-0 text-sm font-semibold text-text">用户备注</h3>
+                  <h3 className="m-0 text-sm font-semibold text-text">{m.au_detail_note_title()}</h3>
                   <p className="m-0 text-xs text-subtext">
-                    用于记录用户身份、所属组织/单位等背景说明，仅管理员可见。
+                    {m.au_detail_note_desc()}
                   </p>
                 </div>
                 {!editingNote && (
@@ -839,7 +841,7 @@ export function AdminUsersPage() {
                     }}
                   >
                     <Pencil size={12} />
-                    <span>{detailUser.note ? "编辑备注" : "添加备注"}</span>
+                    <span>{detailUser.note ? m.au_detail_note_edit() : m.au_detail_note_add()}</span>
                   </Button>
                 )}
               </div>
@@ -853,13 +855,13 @@ export function AdminUsersPage() {
                   }}
                 >
                   <textarea
-                    aria-label="用户备注"
+                    aria-label={m.au_detail_note_title()}
                     rows={3}
                     maxLength={USER_NOTE_MAX_LENGTH}
                     value={noteDraft}
                     disabled={noteBusy}
                     onChange={(event) => setNoteDraft(event.target.value)}
-                    placeholder="请输入用户身份、所属组织/单位或背景说明（留空保存将清空备注）…"
+                    placeholder={m.au_detail_note_ph()}
                     className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-60"
                   />
                   {noteError && (
@@ -880,7 +882,7 @@ export function AdminUsersPage() {
                           disabled={noteBusy}
                           onClick={() => setNoteDraft("")}
                         >
-                          清空内容
+                          {m.au_detail_note_clear()}
                         </Button>
                       )}
                       <Button
@@ -893,10 +895,10 @@ export function AdminUsersPage() {
                           setNoteError("");
                         }}
                       >
-                        取消
+                        {m.mc_cancel()}
                       </Button>
                       <Button type="submit" size="small" variant="primary" disabled={noteBusy}>
-                        {noteBusy ? "正在保存…" : "保存备注"}
+                        {noteBusy ? m.atq_saving() : m.au_detail_note_save()}
                       </Button>
                     </div>
                   </div>
@@ -907,7 +909,7 @@ export function AdminUsersPage() {
                 </p>
               ) : (
                 <p className="m-0 rounded-lg border border-dashed border-border px-3 py-2.5 text-xs text-muted">
-                  暂无备注信息
+                  {m.au_detail_note_none()}
                 </p>
               )}
             </section>
@@ -915,9 +917,9 @@ export function AdminUsersPage() {
             <section className="flex flex-col gap-3 rounded-xl border border-border-variant bg-surface/40 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <h3 className="m-0 text-sm font-semibold text-text">Token 额度</h3>
+                  <h3 className="m-0 text-sm font-semibold text-text">{m.au_detail_quota_title()}</h3>
                   {detailUser.token_quota?.enabled && detailUser.token_quota.period && (
-                    <Badge size="small">账期 {detailUser.token_quota.period}</Badge>
+                    <Badge size="small">{m.atq_period_badge({ period: detailUser.token_quota.period })}</Badge>
                   )}
                 </div>
                 <Link
@@ -927,17 +929,17 @@ export function AdminUsersPage() {
                   className="inline-flex h-7 items-center gap-1 rounded-sm border border-border-variant bg-background px-2.5 text-xs font-medium text-primary no-underline transition-colors hover:bg-primary-subtle"
                 >
                   <Gauge size={12} />
-                  <span>调整额度与补账</span>
+                  <span>{m.au_detail_quota_manage()}</span>
                 </Link>
               </div>
 
               {detailUser.token_quota?.enabled ? (
                 <dl className="m-0 grid grid-cols-4 gap-2.5 text-xs max-sm:grid-cols-2">
                   {[
-                    ["月额度", (detailUser.token_quota.monthlyLimit ?? 0).toLocaleString()],
-                    ["已用", (detailUser.token_quota.used ?? 0).toLocaleString()],
-                    ["在途及待确认", (detailUser.token_quota.reserved ?? 0).toLocaleString()],
-                    ["可用", (detailUser.token_quota.available ?? 0).toLocaleString()],
+                    [m.au_detail_quota_monthly(), (detailUser.token_quota.monthlyLimit ?? 0).toLocaleString()],
+                    [m.au_detail_quota_used(), (detailUser.token_quota.used ?? 0).toLocaleString()],
+                    [m.au_detail_quota_reserved(), (detailUser.token_quota.reserved ?? 0).toLocaleString()],
+                    [m.au_detail_quota_available(), (detailUser.token_quota.available ?? 0).toLocaleString()],
                   ].map(([label, value]) => (
                     <div key={label} className="rounded-lg border border-border-variant bg-background p-2.5">
                       <dt className="text-subtext">{label}</dt>
@@ -949,14 +951,14 @@ export function AdminUsersPage() {
                 </dl>
               ) : (
                 <p className="m-0 text-xs text-muted">
-                  当前部署尚未启用平台 Token 额度。
+                  {m.au_detail_quota_disabled()}
                 </p>
               )}
             </section>
 
             <div className="flex justify-end gap-2 pt-1">
               <Button type="button" disabled={noteBusy} onClick={closeDetail}>
-                关闭
+                {m.tracking_close()}
               </Button>
             </div>
           </div>

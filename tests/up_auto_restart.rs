@@ -98,9 +98,9 @@ fn product_orx_up_ignores_installed_official_updates() {
     connection.read_to_string(&mut response).unwrap();
     let status: serde_json::Value =
         serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
-    assert_eq!(status["channel"], "product");
     assert_eq!(status["selfUpdates"], false);
     assert_eq!(status["restartRequired"], false);
+    assert_eq!(status["canRestart"], false);
     let relaunched = wait_for(Duration::from_secs(10), || marker.exists());
     let still_running = up.try_wait().unwrap().is_none();
     let _ = up.kill();

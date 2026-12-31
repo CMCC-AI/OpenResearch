@@ -15,7 +15,7 @@ local-artifacts-jobs = ["./sign-macos-cli", "./sign-windows-cli"]
 # so dist skips it; see macos/DISTRIBUTION.md before changing dist config.
 allow-dirty = ["ci"]
 # Verify packaged binaries and source CI before publishing.
-global-artifacts-jobs = ["./verify-build-channel", "./telemetry-contract", "./ci"]
+global-artifacts-jobs = ["./verify-build-channel", "./ci"]
 # The installers to generate for each app
 installers = ["shell", "powershell"]
 # Target platforms to build apps for (Rust target-triple syntax)

@@ -1,6 +1,6 @@
 ---
 name: orx-metabolomics
-description: "Run deterministic environmental-exposure metabolomics workflows via `orx metabolomics` (RAW/mzML conversion, MS-DIAL annotation, sample review, QC, differential stats, MetaboAnalystR pathway enrichment, contaminant screening, mechanism evidence chains, and Chinese scientific reports). Use whenever the user works in the metabolomics workbench or asks to analyze LC-MS/MS metabolomics data."
+description: "Run deterministic environmental-exposure metabolomics workflows via `orx metabolomics` (RAW/mzML conversion, MS-DIAL annotation, sample review, QC, differential stats, MetaboAnalystR pathway enrichment, contaminant screening, mechanism evidence chains, and scientific reports). Use whenever the user works in the metabolomics workbench or asks to analyze LC-MS/MS metabolomics data."
 ---
 
 # Environmental Exposure Metabolomics (`orx metabolomics`)
@@ -43,7 +43,7 @@ You are operating inside MobileSci's deterministic metabolomics engine. Always f
 - After running `prepare_sample_metadata`, `prepare_pathway_mapping`, or generating an identity mapping table:
   1. Stop the automated execution chain at that gate.
   2. Tell the user clearly what was drafted and where attention is needed (group counts, QC/Blank assignments, exclusions, or unmapped KEGG IDs).
-  3. Instruct them to inspect, edit, and sign off in the workbench **"科研审核"** tab.
+  3. Instruct them to inspect, edit, and sign off in the workbench **"Scientific Review" ("科研审核")** tab.
   4. Once the user confirms approval, inspect `orx metabolomics status` and resume the next stage.
 
 ## 5. Multi-timepoint exposure, classification & output paths
@@ -58,5 +58,5 @@ You are operating inside MobileSci's deterministic metabolomics engine. Always f
 
 ## 6. Literature & mechanism rigor
 
-- Combine `orx discover` (PubMed / OpenAlex / EuropePMC) with `retrieve_mechanism_knowledge` (PubMed + CTD toxicology snapshots), `extract_mechanism_relations`, `draft_mechanism_knowledge` (generates `needs_review` `knowledge.csv` for human review in the "科研审核" tab), `bind_experiment_evidence`, `build_mechanism_evidence_chains`, `infer_metabolomics_mechanisms`, and `generate_scientific_report`.
+- Combine `orx discover` (PubMed / OpenAlex / EuropePMC) with `retrieve_mechanism_knowledge` (PubMed + CTD toxicology snapshots), `extract_mechanism_relations`, `draft_mechanism_knowledge` (generates `needs_review` `knowledge.csv` for human review in the "Scientific Review" ("科研审核") tab), `bind_experiment_evidence`, `build_mechanism_evidence_chains`, `infer_metabolomics_mechanisms`, and `generate_scientific_report`.
 - **NEVER** auto-approve `knowledge.csv`, `compound_mapping.csv`, `sample_metadata.csv`, or identity review tables. Clearly distinguish candidate hypotheses (`needs_review`) from experimentally validated causal conclusions. Never alter statistical values or fabricate citations.

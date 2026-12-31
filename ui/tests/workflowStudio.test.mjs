@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { overwriteGetLocale } from "../src/paraglide/runtime.js";
+overwriteGetLocale(() => "zh-CN");
 import { addAgentTask, addExperimentTask, addHumanTask, addRouteTask, addWorkflowFrame, connectWorkflowTasks, createBlankDraft, createLiteratureDraft, migrateFixedRoutes, reconnectWorkflowTasks, removeWorkflowFrame, removeWorkflowTask, routeDecisionPath, updateWorkflowFrame, validateWorkflowDraft, workflowDraftWarnings, MAX_ROUTE_BRANCHES } from "../src/workflow/model.ts";
 import { parseDestination } from "../src/workspaceState.ts";
 

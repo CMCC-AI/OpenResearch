@@ -43,7 +43,7 @@ test("the offline journal accepts the standalone workflow work mode and rejects 
   assert.equal(reloaded.composer.workMode, "workflow");
   await journal.remove(row.scope, row.sessionId, row.id);
   await journal.save({ ...row, composer: { ...row.composer, workMode: "bogus" } });
-  await assert.rejects(journal.read(row.scope, row.sessionId), /无效/);
+  await assert.rejects(journal.read(row.scope, row.sessionId), /invalid/i);
 });
 
 test("account, account service, app base, runtime, project and session isolate pending records", async () => {
@@ -82,7 +82,7 @@ test("malformed records cannot restore composer state or cross the owner boundar
   for (const bad of [{ ...row, owner: "other" }, { ...row, signature: "{" }, { ...row, mode: "automatic" },
     { ...row, signature: JSON.stringify({ sessionId: "other", workspace: [], text: "" }) },
     { ...row, composer: { ...row.composer, annotations: [{ id: "a", text: 1 }] } }, { ...row, wire: null }]) {
-    rows.set(row.key, bad); await assert.rejects(journal.read(row.scope, row.sessionId), /记录无效/);
+    rows.set(row.key, bad); await assert.rejects(journal.read(row.scope, row.sessionId), /invalid/i);
   }
 });
 

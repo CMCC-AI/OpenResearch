@@ -22,6 +22,7 @@ if str(PACKAGE_ROOT) not in sys.path:
     sys.path.insert(0, str(PACKAGE_ROOT))
 
 import reviews
+from i18n import t as _t
 from storage_paths import (
     get_database_root,
     get_output_root,
@@ -50,6 +51,14 @@ REQUIRED_MSP_FILES = (
     "MSMS-Pos-GNPS.msp",
     "MSMS-Neg-GNPS.msp",
 )
+
+
+def _is_en() -> bool:
+    return os.environ.get("ORX_LOCALE", "").strip().lower().startswith("en")
+
+
+def _t(zh: str, en: str) -> str:
+    return en if _is_en() else zh
 
 
 def _probe_r_pathway_runtime(rscript: str | None) -> tuple[bool, str | None, str | None, str | None]:
@@ -82,10 +91,27 @@ def _probe_r_pathway_runtime(rscript: str | None) -> tuple[bool, str | None, str
         ma_ver = parts[3].strip() or None
         warn = None
         if has_ma and ma_ver and not ma_ver.startswith("4."):
-            warn = f"检测到 MetaboAnalystR {ma_ver}，当前脚本已针对 4.x（如 4.3.0）验证，主版本差异需关注接口兼容性"
+            warn = _t(
+                f"检测到 MetaboAnalystR {ma_ver}，当前脚本已针对 4.x（如 4.3.0）验证，主版本差异需关注接口兼容性",
+                f"Detected MetaboAnalystR {ma_ver}; current scripts are validated against 4.x (e.g. 4.3.0), please watch for API differences.",
+            )
         return has_ma and has_json, r_ver, ma_ver, warn
     except Exception:
         return False, None, None, None
+
+
+def _unsupported_hint(suffix: str) -> str | None:
+    if suffix == ".unifi":
+        return _t(
+            "Waters UNIFI 专有格式暂不支持容器内直转，请先在 UNIFI 工作站导出 .mzML 后直接导入。",
+            "Waters UNIFI proprietary format cannot be converted directly in container; export .mzML from the UNIFI workstation first.",
+        )
+    if suffix == ".uep":
+        return _t(
+            "Waters UNIFI 专有格式暂不支持容器内直转，请先在仪器工作站导出 .mzML 后直接导入。",
+            "Waters UNIFI proprietary format cannot be converted directly in container; export .mzML from the instrument workstation first.",
+        )
+    return None
 
 
 UNSUPPORTED_HINTS = {
@@ -234,7 +260,7 @@ def scan_inputs(target_dir: str | Path, max_depth: int = 3) -> dict[str, Any]:
     """扫描挂载数据目录（含 POS/NEG/Batch 子目录），识别 raw/mzML/MS-DIAL 矩阵与容量估算。"""
     source = Path(os.path.expandvars(str(target_dir))).expanduser().resolve()
     if not source.is_dir():
-        raise NotADirectoryError(f"数据目录不存在：{source}")
+        raise NotADirectoryError(_t(f"数据目录不存在：{source}", f"Data directory not found: {source}"))
 
     raw_items: list[dict[str, Any]] = []
     mzml_items: list[dict[str, Any]] = []
@@ -306,7 +332,7 @@ def scan_inputs(target_dir: str | Path, max_depth: int = 3) -> dict[str, Any]:
             elif entry.is_dir() and (entry / "processing_manifest.json").is_file():
                 msdial_artifacts.append({"name": rel_name, "path": str(entry), "isDirectory": True})
             elif suffix in UNSUPPORTED_HINTS:
-                unsupported_items.append({"name": rel_name, "reason": UNSUPPORTED_HINTS[suffix]})
+                unsupported_items.append({"name": rel_name, "reason": _unsupported_hint(suffix) or UNSUPPORTED_HINTS[suffix]})
             elif entry.is_dir() and depth < max_depth:
                 subdirs.append(rel_name)
                 queue.append((entry, depth + 1))
@@ -319,22 +345,40 @@ def scan_inputs(target_dir: str | Path, max_depth: int = 3) -> dict[str, Any]:
     )
     if has_msdial_areas:
         recommended_start = "qc_preprocessing"
-        recommended_label = "检测到 MS-DIAL 导出面积矩阵，可跳过转码与峰处理直接从“样本分组与 M05 质控”起步"
+        recommended_label = _t(
+            "检测到 MS-DIAL 导出面积矩阵，可跳过转码与峰处理直接从“样本分组与 M05 质控”起步",
+            "Detected MS-DIAL peak-area matrices; skip conversion/peak picking and start at Sample Metadata & M05 QC.",
+        )
     elif mzml_items:
         recommended_start = "msdial_annotation"
-        recommended_label = "检测到 .mzML 质谱文件，可直接从“MS-DIAL 峰处理与注释”起步"
+        recommended_label = _t(
+            "检测到 .mzML 质谱文件，可直接从“MS-DIAL 峰处理与注释”起步",
+            "Detected .mzML files; start directly at MS-DIAL Peak Picking & Annotation.",
+        )
     elif raw_items:
         has_vendor_wine = any(item["kind"] != "thermo_raw_file" for item in raw_items)
         recommended_start = "raw_conversion"
         if is_windows:
-            recommended_label = "检测到质谱原始数据，将通过本机 Windows ProteoWizard msconvert 原生转码为 .mzML"
+            recommended_label = _t(
+                "检测到质谱原始数据，将通过本机 Windows ProteoWizard msconvert 原生转码为 .mzML",
+                "Detected raw MS data; will convert to .mzML via native Windows ProteoWizard msconvert.",
+            )
         elif has_vendor_wine:
-            recommended_label = "检测到非 Thermo 多厂商原始数据，将通过按批 Wine 容器转码为 .mzML"
+            recommended_label = _t(
+                "检测到非 Thermo 多厂商原始数据，将通过按批 Wine 容器转码为 .mzML",
+                "Detected non-Thermo vendor raw data; will convert to .mzML in batch Wine containers.",
+            )
         else:
-            recommended_label = "检测到 Thermo .raw 文件，将优先使用原生 Linux ThermoRawFileParser 快速转码"
+            recommended_label = _t(
+                "检测到 Thermo .raw 文件，将优先使用原生 Linux ThermoRawFileParser 快速转码",
+                "Detected Thermo .raw files; will prefer native Linux ThermoRawFileParser for fast conversion.",
+            )
     else:
         recommended_start = "unknown"
-        recommended_label = "当前目录未识别到受支持的 .raw/.d/.wiff/.wiff2/.lcd、.mzML 或 MS-DIAL 导出结果"
+        recommended_label = _t(
+            "当前目录未识别到受支持的 .raw/.d/.wiff/.wiff2/.lcd、.mzML 或 MS-DIAL 导出结果",
+            "No supported .raw/.d/.wiff/.wiff2/.lcd, .mzML, or MS-DIAL exports detected in this directory.",
+        )
 
     return {
         "directory": str(source),
@@ -431,10 +475,12 @@ def _pid_is_alive(pid: Any) -> bool:
 
 
 def _inspect_msdial_stage(msdial_root: Path) -> dict[str, Any]:
+    msdial_title = _t("2. 峰处理与注释", "2. Peak Picking & Annotation")
+    msdial_hint = _t("按正/负离子模式分别执行 MS-DIAL", "Run MS-DIAL separately for positive and negative modes")
     if not msdial_root.is_dir():
         return {
             "id": "msdial",
-            "title": "2. 峰处理与注释",
+            "title": msdial_title,
             "status": "pending",
             "detail": None,
             "stale": False,
@@ -442,7 +488,7 @@ def _inspect_msdial_stage(msdial_root: Path) -> dict[str, Any]:
             "requiresReview": False,
             "reviewed": False,
             "outputDir": None,
-            "hint": "按正/负离子模式分别执行 MS-DIAL",
+            "hint": msdial_hint,
         }
     manifests = sorted(
         msdial_root.rglob("processing_manifest.json"),
@@ -452,7 +498,7 @@ def _inspect_msdial_stage(msdial_root: Path) -> dict[str, Any]:
     if not manifests:
         return {
             "id": "msdial",
-            "title": "2. 峰处理与注释",
+            "title": msdial_title,
             "status": "pending",
             "detail": None,
             "stale": False,
@@ -460,7 +506,7 @@ def _inspect_msdial_stage(msdial_root: Path) -> dict[str, Any]:
             "requiresReview": False,
             "reviewed": False,
             "outputDir": None,
-            "hint": "按正/负离子模式分别执行 MS-DIAL",
+            "hint": msdial_hint,
         }
 
     runs: list[dict[str, Any]] = []
@@ -477,7 +523,7 @@ def _inspect_msdial_stage(msdial_root: Path) -> dict[str, Any]:
                     "polarity": None,
                     "status": "failed",
                     "phase": "failed",
-                    "message": "processing_manifest.json 解析失败",
+                    "message": _t("processing_manifest.json 解析失败", "Failed to parse processing_manifest.json"),
                     "stale": False,
                 }
             )
@@ -502,7 +548,10 @@ def _inspect_msdial_stage(msdial_root: Path) -> dict[str, Any]:
                 eff_status = "completed"
             else:
                 eff_status = "failed"
-                msg = msg or "processing_manifest 标记成功但缺少双口径峰面积矩阵文件"
+                msg = msg or _t(
+                    "processing_manifest 标记成功但缺少双口径峰面积矩阵文件",
+                    "processing_manifest reports success but dual peak-area matrices are missing",
+                )
         elif raw_status == "running":
             if isinstance(runner_pid, int) and runner_pid > 0 and _pid_check_available():
                 if _pid_is_alive(runner_pid):
@@ -510,13 +559,16 @@ def _inspect_msdial_stage(msdial_root: Path) -> dict[str, Any]:
                 else:
                     eff_status = "interrupted"
                     stale = True
-                    msg = msg or "MS-DIAL 运行进程已意外退出"
+                    msg = msg or _t("MS-DIAL 运行进程已意外退出", "MS-DIAL process exited unexpectedly")
             elif mtime_age <= 300.0 or _pid_is_alive(pid):
                 eff_status = "running"
             else:
                 eff_status = "interrupted"
                 stale = True
-                msg = msg or "运行记录长时间未更新且子进程已退出"
+                msg = msg or _t(
+                    "运行记录长时间未更新且子进程已退出",
+                    "Run record has not updated and the child process exited",
+                )
         else:
             eff_status = "failed"
 
@@ -548,25 +600,28 @@ def _inspect_msdial_stage(msdial_root: Path) -> dict[str, Any]:
     if running_runs:
         active = running_runs[0]
         stage_status = "running"
-        detail = f"{active['runId']}：{active['message']}"
+        detail = f"{active['runId']}: {active['message']}" if _is_en() else f"{active['runId']}：{active['message']}"
         if completed_runs:
-            detail += f"（已完成 {len(completed_runs)} 批）"
+            detail += _t(f"（已完成 {len(completed_runs)} 批）", f" ({len(completed_runs)} batch(es) completed)")
     elif failed_latest:
         fail = failed_latest[0]
         stage_status = "failed"
         stage_stale = bool(fail.get("stale"))
-        detail = f"{fail['runId']}：{fail['message']}"
+        detail = f"{fail['runId']}: {fail['message']}" if _is_en() else f"{fail['runId']}：{fail['message']}"
     elif completed_runs:
         stage_status = "completed"
         labels = [r["runId"] for r in completed_runs]
-        detail = f"已完成 {len(completed_runs)} 批（{', '.join(labels[:3])}）"
+        detail = _t(
+            f"已完成 {len(completed_runs)} 批（{', '.join(labels[:3])}）",
+            f"Completed {len(completed_runs)} batch(es) ({', '.join(labels[:3])})",
+        )
     else:
         stage_status = "pending"
         detail = None
 
     return {
         "id": "msdial",
-        "title": "2. 峰处理与注释",
+        "title": msdial_title,
         "status": stage_status,
         "detail": detail,
         "stale": stage_stale,
@@ -574,7 +629,7 @@ def _inspect_msdial_stage(msdial_root: Path) -> dict[str, Any]:
         "requiresReview": False,
         "reviewed": False,
         "outputDir": portable_path(msdial_root),
-        "hint": "按正/负离子模式分别执行 MS-DIAL",
+        "hint": msdial_hint,
     }
 
 
@@ -592,35 +647,38 @@ def workspace_status() -> dict[str, Any]:
 
     msdial_stage = _inspect_msdial_stage(out / "msdial")
     stages = [
-        _stage_entry("msconvert", "1. 格式转码", out / "msconvert"),
+        _stage_entry("msconvert", _t("1. 格式转码", "1. Format Conversion"), out / "msconvert"),
         msdial_stage,
         _stage_entry(
             "metadata",
-            "3. 样本分组审核",
+            _t("3. 样本分组审核", "3. Sample Group Review"),
             out / "metadata",
             requires_review=True,
             reviewed=metadata_reviewed,
-            ready_hint="需在科研审核台签字批准后才可进入质控",
+            ready_hint=_t(
+                "需在科研审核台签字批准后才可进入质控",
+                "Requires sign-off in Scientific Review before QC",
+            ),
         ),
-        _stage_entry("qc", "4. 质控与预处理", out / "qc"),
-        _stage_entry("differential", "5. 差异统计分析", out / "differential"),
+        _stage_entry("qc", _t("4. 质控与预处理", "4. QC & Preprocessing"), out / "qc"),
+        _stage_entry("differential", _t("5. 差异统计分析", "5. Differential Analysis"), out / "differential"),
         _stage_entry(
             "pathway",
-            "6. 代谢汇总与通路",
+            _t("6. 代谢汇总与通路", "6. Summary & Pathways"),
             out / "pathway" if (out / "pathway").is_dir() else out / "pathway_mapping",
             requires_review=True,
             reviewed=pathway_reviewed,
-            ready_hint="KEGG ID 映射须审核批准",
+            ready_hint=_t("KEGG ID 映射须审核批准", "KEGG ID mappings require approval"),
         ),
         _stage_entry(
             "mechanism",
-            "7. 环境筛查与机制",
+            _t("7. 环境筛查与机制", "7. Screening & Mechanisms"),
             out / "mechanism" if (out / "mechanism").is_dir() else out / "evidence_chains",
             requires_review=bool(mech_reviews),
             reviewed=identity_reviewed,
-            ready_hint="候选证据链、身份与机制知识审核",
+            ready_hint=_t("候选证据链、身份与机制知识审核", "Review evidence chains, identities & mechanisms"),
         ),
-        _stage_entry("report", "8. 中文科学报告", out / "report"),
+        _stage_entry("report", _t("8. 科学报告", "8. Scientific Report"), out / "report"),
     ]
 
     artifacts: list[dict[str, Any]] = []
@@ -696,12 +754,12 @@ def workspace_status() -> dict[str, Any]:
 def preview_artifact(rel_or_abs: str, offset: int = 0, limit: int = 50) -> dict[str, Any]:
     path = resolve_input_path(rel_or_abs)
     if not path.is_file():
-        raise FileNotFoundError(f"产物文件不存在：{rel_or_abs}")
+        raise FileNotFoundError(_t(f"产物文件不存在：{rel_or_abs}", f"Artifact file not found: {rel_or_abs}"))
     name = path.name.lower()
     if name.endswith((".png", ".jpg", ".jpeg", ".webp", ".svg")):
         return {"kind": "image", "path": portable_path(path), "name": path.name}
     if path.stat().st_size > 20 * 1024 * 1024:
-        return {"kind": "download", "message": "文件较大（>20 MB），请直接下载查看。", "path": portable_path(path)}
+        return {"kind": "download", "message": _t("文件较大（>20 MB），请直接下载查看。", "File is large (>20 MB). Download it to view."), "path": portable_path(path)}
     if name.endswith((".csv", ".tsv", ".csv.gz", ".tsv.gz")):
         table = pd.read_csv(
             path,
@@ -730,7 +788,7 @@ def preview_artifact(rel_or_abs: str, offset: int = 0, limit: int = 50) -> dict[
             "truncated": len(text) > 60000,
             "format": "markdown" if name.endswith(".md") else "plain",
         }
-    return {"kind": "download", "message": "当前格式不支持在线预览，请下载查看。", "path": portable_path(path)}
+    return {"kind": "download", "message": _t("当前格式不支持在线预览，请下载查看。", "This format does not support inline preview. Download it to view."), "path": portable_path(path)}
 
 
 def _json_input(args_json: str | None, args_file: Path | None) -> dict[str, Any]:
@@ -743,44 +801,44 @@ def _json_input(args_json: str | None, args_file: Path | None) -> dict[str, Any]
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="OpenResearch 代谢组学领域引擎 CLI")
+    parser = argparse.ArgumentParser(description=_t("MobileSci 代谢组学领域引擎 CLI", "MobileSci metabolomics domain engine CLI"))
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("check-env", help="检查本地/容器运行时环境、格式转码器、MS-DIAL 与 MetaboAnalystR 状态")
+    sub.add_parser("check-env", help=_t("检查本地/容器运行时环境、格式转码器、MS-DIAL 与 MetaboAnalystR 状态", "Check local/container runtime, converters, MS-DIAL, and MetaboAnalystR status"))
 
-    scan_p = sub.add_parser("scan-inputs", help="扫描指定数据目录的原始质谱文件、mzML 与导出矩阵")
+    scan_p = sub.add_parser("scan-inputs", help=_t("扫描指定数据目录的原始质谱文件、mzML 与导出矩阵", "Scan the data directory for raw MS files, mzML files, and exported matrices"))
     scan_p.add_argument("--path", required=True)
 
-    sub.add_parser("workspace-status", help="汇总当前项目输出目录的 8 阶段状态、待审核表和产物列表")
-    sub.add_parser("list-tools", help="列出全部确定性代谢组学生信工具")
+    sub.add_parser("workspace-status", help=_t("汇总当前项目输出目录的 8 阶段状态、待审核表和产物列表", "Summarize 8-stage workspace status, pending review tables, and artifacts"))
+    sub.add_parser("list-tools", help=_t("列出全部确定性代谢组学生信工具", "List all deterministic metabolomics bioinformatics tools"))
 
-    run_p = sub.add_parser("run-tool", help="运行指定的确定性代谢组学工具")
+    run_p = sub.add_parser("run-tool", help=_t("运行指定的确定性代谢组学工具", "Run the specified deterministic metabolomics tool"))
     run_p.add_argument("--tool", required=True, choices=sorted(TOOL_REGISTRY))
     run_p.add_argument("--args-json")
     run_p.add_argument("--args-file", type=Path)
 
-    sub.add_parser("review-list", help="列出当前项目下可审核 CSV 表")
+    sub.add_parser("review-list", help=_t("列出当前项目下可审核 CSV 表", "List reviewable CSV tables in the current project"))
 
-    r_get = sub.add_parser("review-get", help="读取单个审核表内容与校验报告")
+    r_get = sub.add_parser("review-get", help=_t("读取单个审核表内容与校验报告", "Read a single review table and its validation report"))
     r_get.add_argument("--file-id", required=True)
     r_get.add_argument("--offset", type=int, default=0)
     r_get.add_argument("--limit", type=int, default=50)
 
-    r_save = sub.add_parser("review-save", help="保存审核表草稿（带 SHA-256 并发锁与审计备份）")
+    r_save = sub.add_parser("review-save", help=_t("保存审核表草稿（带 SHA-256 并发锁与审计备份）", "Save review table draft with SHA-256 optimistic lock and audit backup"))
     r_save.add_argument("--file-id", required=True)
     r_save.add_argument("--payload-json")
     r_save.add_argument("--payload-file", type=Path)
 
-    r_val = sub.add_parser("review-validate", help="重新校验样本分组审核表")
+    r_val = sub.add_parser("review-validate", help=_t("重新校验样本分组审核表", "Re-validate the sample grouping review table"))
     r_val.add_argument("--file-id", required=True)
     r_val.add_argument("--sha256", required=True)
 
-    r_app = sub.add_parser("review-approve", help="签字批准审核表（仅限用户确认提交）")
+    r_app = sub.add_parser("review-approve", help=_t("签字批准审核表（仅限用户确认提交）", "Approve a review table (explicit user confirmation only)"))
     r_app.add_argument("--file-id", required=True)
     r_app.add_argument("--payload-json")
     r_app.add_argument("--payload-file", type=Path)
 
-    prev_p = sub.add_parser("preview-artifact", help="安全预览产物文件")
+    prev_p = sub.add_parser("preview-artifact", help=_t("安全预览产物文件", "Safely preview an artifact file"))
     prev_p.add_argument("--path", required=True)
     prev_p.add_argument("--offset", type=int, default=0)
     prev_p.add_argument("--limit", type=int, default=50)
@@ -832,7 +890,7 @@ def main(argv: list[str] | None = None) -> int:
                 body.get("options") or {},
             )
             doc = reviews.document(target)
-            doc["message"] = "审核已签字批准并记录审计日志。"
+            doc["message"] = _t("审核已签字批准并记录审计日志。", "Review approved and recorded in the audit log.")
             payload = doc
         elif args.command == "preview-artifact":
             payload = preview_artifact(args.path, offset=args.offset, limit=args.limit)

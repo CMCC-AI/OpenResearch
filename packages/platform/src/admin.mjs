@@ -4,7 +4,18 @@ import {
 } from "./personal-spaces.mjs";
 import { createPool, migrate, transaction } from "./db.mjs";
 import { email, text, id, passwordHash, check } from "./security.mjs";
+import { parseLocaleTag } from "./i18n.mjs";
 const pool = createPool(process.env.DATABASE_URL);
+const cliLocaleArg = process.argv
+  .find((arg) => arg.startsWith("--locale="))
+  ?.slice("--locale=".length);
+const initialLocale =
+  parseLocaleTag(cliLocaleArg) ||
+  parseLocaleTag(process.env.ORX_LOCALE) ||
+  parseLocaleTag(process.env.LC_ALL) ||
+  parseLocaleTag(process.env.LC_MESSAGES) ||
+  parseLocaleTag(process.env.LANG) ||
+  "en";
 try {
   const [, , command, address, name] = process.argv;
   if (command === "migrate") {
@@ -68,13 +79,14 @@ try {
       if (command === "create-user" || command === "create-admin") {
         const user = id();
         await db.query(
-          "INSERT INTO platform_users(id,email,name,password_hash,is_admin) VALUES($1,$2,$3,$4,$5)",
+          "INSERT INTO platform_users(id,email,name,password_hash,is_admin,locale) VALUES($1,$2,$3,$4,$5,$6)",
           [
             user,
             email(address),
             text(name),
             encoded,
             command === "create-admin",
+            initialLocale,
           ],
         );
         await ensurePersonalSpace(db, user);

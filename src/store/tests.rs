@@ -3378,3 +3378,261 @@ fn schema_fingerprint_covers_every_store_ddl_source() {
         "store DDL sources missing from build.rs fingerprint_store_schema: {missing:?}"
     );
 }
+
+#[test]
+fn hot_path_indexes_exist_and_are_used_by_query_planner() {
+    let dir = std::env::temp_dir().join(format!("orx-idx-test-{}", uuid::Uuid::new_v4()));
+    let store = Store::open_at(dir.clone()).unwrap();
+    let plan = |sql: &str| -> String {
+        let mut stmt = store
+            .conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap();
+        let rows: Vec<String> = stmt
+            .query_map([], |row| row.get::<_, String>(3))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        rows.join(" | ")
+    };
+    for (label, sql, expected_index) in [
+        (
+            "runs by status",
+            "SELECT * FROM runs WHERE status = 'running' ORDER BY updated_at DESC LIMIT 20",
+            "idx_runs_status_updated",
+        ),
+        (
+            "runs by project",
+            "SELECT * FROM runs WHERE project_id = 'p1' ORDER BY created_at DESC LIMIT 20",
+            "idx_runs_project_created",
+        ),
+        (
+            "runs by experiment",
+            "SELECT * FROM runs WHERE experiment_id = 'e1' ORDER BY created_at DESC LIMIT 20",
+            "idx_runs_experiment_created",
+        ),
+        (
+            "chat sessions by project",
+            "SELECT * FROM chat_sessions WHERE project_id = 'p1' ORDER BY updated_at DESC LIMIT 20",
+            "idx_chat_sessions_project_updated",
+        ),
+        (
+            "sidebar chat sessions",
+            "SELECT * FROM chat_sessions WHERE side_parent_session_id IS NULL AND parent_session_id IS NULL AND archived = 0 ORDER BY updated_at DESC, id DESC LIMIT 51",
+            "idx_chat_sessions_sidebar",
+        ),
+        (
+            "local experiments by project",
+            "SELECT * FROM local_experiments WHERE project_id = 'p1' ORDER BY updated_at DESC",
+            "idx_local_experiments_project_updated",
+        ),
+    ] {
+        let explained = plan(sql);
+        assert!(
+            explained.contains(expected_index),
+            "{label}: expected {expected_index} in query plan: {explained}"
+        );
+    }
+    let version: i64 = store
+        .conn
+        .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert!(version >= 2);
+    drop(store);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn finish_chat_message_confirms_persisted_completed_at() {
+    let dir = std::env::temp_dir().join(format!("orx-finish-confirm-{}", uuid::Uuid::new_v4()));
+    let store = Store::open_at(dir.clone()).unwrap();
+    let mut session = chat_session_fixture("s1");
+    session.project_id = "p1".into();
+    session.harness = "opencode".into();
+    session.permission_mode = Some("auto-approve".into());
+    store.create_chat_session(&session).unwrap();
+    let turn = StoredChatTurn {
+        id: "t1".into(),
+        session_id: "s1".into(),
+        user_message_id: None,
+        assistant_message_id: "m1".into(),
+        client_turn_id: "c1".into(),
+        request_hash: "h1".into(),
+        prepared_input: "hi".into(),
+        settings_json: "{}".into(),
+        state: "running".into(),
+        delivery_state: "accepted".into(),
+        attempt_count: 1,
+        next_retry_at: None,
+        error_kind: None,
+        error_message: None,
+        recovery_action: None,
+        recovered_by_turn_id: None,
+        created_at: 1,
+        updated_at: 1,
+    };
+    assert!(matches!(
+        store.admit_chat_turn(None, &turn).unwrap(),
+        ChatTurnAdmission::Inserted
+    ));
+    let message = StoredChatMessage {
+        id: "m1".into(),
+        session_id: "s1".into(),
+        role: "assistant".into(),
+        parts_json: r#"[{"id":"t0","type":"text","text":"done"}]"#.into(),
+        created_at: 1,
+        completed_at: Some(2),
+        parent_id: None,
+        base_native_session_id: None,
+        result_native_session_id: None,
+    };
+    assert!(store.finish_chat_message("t1", &message).unwrap().is_some());
+    let persisted: Option<i64> = store
+        .get_chat_message("m1")
+        .unwrap()
+        .and_then(|m| m.completed_at);
+    assert_eq!(persisted, Some(2));
+    drop(store);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn project_owner_context_and_migration_preserve_shared_pc_isolation() {
+    let dir = std::env::temp_dir().join(format!("orx-owner-mig-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = Store::open_at(dir.clone()).unwrap();
+
+    let make_project = |id: &str, name: &str| {
+        store
+            .create_local_project(&LocalProject {
+                id: id.into(),
+                name: name.into(),
+                slug: id.into(),
+                github_owner: String::new(),
+                github_repo: String::new(),
+                github_sync_enabled: false,
+                baseline_branch: "main".into(),
+                repo_path: format!("/tmp/{id}"),
+                run_command: None,
+                paper_id: None,
+                created_at: 1,
+                updated_at: 1,
+            })
+            .unwrap();
+    };
+    make_project("p-staging-same", "Same Email Staging");
+    make_project("p-other-user", "Colleague Project");
+    make_project("p-unowned", "Legacy Unowned");
+
+    store
+        .set_local_project_owner_context(
+            "p-staging-same",
+            Some("staging-uuid"),
+            Some("owner@research.local"),
+            Some("http://101.42.117.250:20281"),
+        )
+        .unwrap();
+    store
+        .set_local_project_owner_context(
+            "p-other-user",
+            Some("colleague-uuid"),
+            Some("colleague@research.local"),
+            Some("http://49.232.238.110:20281"),
+        )
+        .unwrap();
+
+    store
+        .insert_local_job(&super::local_jobs::LocalJobRecord {
+            id: "j-staging".into(),
+            project_id: "p-staging-same".into(),
+            owner_user_id: Some("staging-uuid".into()),
+            kind: "metabolomics".into(),
+            tool_name: "run_msdial_annotation".into(),
+            arguments_json: "{}".into(),
+            status: "completed".into(),
+            phase: None,
+            current_item: None,
+            progress_percent: None,
+            message: None,
+            pid: None,
+            log_path: None,
+            result_json: None,
+            error_text: None,
+            created_at: 1,
+            started_at: None,
+            updated_at: 1,
+            finished_at: Some(2),
+        })
+        .unwrap();
+
+    assert_eq!(
+        store
+            .count_same_email_other_owner_projects("prod-uuid", "OWNER@research.local")
+            .unwrap(),
+        1
+    );
+
+    let same_email_plan = super::projects::ProjectOwnerMigrationPlan {
+        target_user_id: "prod-uuid",
+        target_email: Some("owner@research.local"),
+        target_account_url: Some("http://49.232.238.110:20281"),
+        project_id: None,
+        from_owner_user_id: None,
+        include_unowned: false,
+        include_same_email: true,
+        include_other_owners: false,
+    };
+    let preview = store
+        .preview_local_projects_owner_migration(&same_email_plan)
+        .unwrap();
+    assert_eq!(preview.len(), 1);
+    assert_eq!(preview[0].id, "p-staging-same");
+
+    // Same-email auto-migration moves staging project + job, leaving colleague's project untouched.
+    let auto_mig = store
+        .migrate_local_projects_owner(&same_email_plan)
+        .unwrap();
+    assert_eq!(auto_mig.migrated_projects, 1);
+    assert_eq!(auto_mig.migrated_jobs, 1);
+    assert_eq!(auto_mig.old_owner_ids, vec!["staging-uuid"]);
+    assert_eq!(
+        store.get_local_project_owner("p-staging-same").unwrap(),
+        Some("prod-uuid".into())
+    );
+    assert_eq!(
+        store
+            .get_local_job("j-staging")
+            .unwrap()
+            .unwrap()
+            .owner_user_id,
+        Some("prod-uuid".into())
+    );
+    assert_eq!(
+        store.get_local_project_owner("p-other-user").unwrap(),
+        Some("colleague-uuid".into())
+    );
+    assert_eq!(store.get_local_project_owner("p-unowned").unwrap(), None);
+
+    // Explicit migration with include_unowned=true & include_other_owners=true moves remaining rows.
+    let full_plan = super::projects::ProjectOwnerMigrationPlan {
+        include_unowned: true,
+        include_other_owners: true,
+        ..same_email_plan
+    };
+    let full_preview = store
+        .preview_local_projects_owner_migration(&full_plan)
+        .unwrap();
+    assert_eq!(full_preview.len(), 2);
+    let full_mig = store.migrate_local_projects_owner(&full_plan).unwrap();
+    assert_eq!(full_mig.migrated_projects, 2);
+    assert_eq!(store.count_unowned_local_projects().unwrap(), 0);
+    assert_eq!(
+        store.get_local_project_owner("p-other-user").unwrap(),
+        Some("prod-uuid".into())
+    );
+
+    drop(store);
+    let _ = std::fs::remove_dir_all(dir);
+}

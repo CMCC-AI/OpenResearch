@@ -115,7 +115,7 @@ pub async fn prompts(project: &LocalProject, agent: &Agent, locale: &str) -> Sta
         move || {
             let files = list_files(Path::new(&project.repo_path));
             if is_blank(project.paper_id.as_deref(), &files) {
-                blank_brief(&project.name, &crate::telemetry::load_profile())
+                blank_brief(&project.name, &crate::local_settings::load_profile())
                     .map(|brief| (brief, Kind::Blank))
             } else {
                 Some((brief(&project, &files), Kind::Project))
@@ -545,7 +545,7 @@ fn brief_parts(
 
 /// A blank project's brief: its name and the researcher's onboarding profile,
 /// or `None` when the profile says nothing to tailor to.
-fn blank_brief(name: &str, profile: &crate::telemetry::ResearchProfile) -> Option<String> {
+fn blank_brief(name: &str, profile: &crate::local_settings::ResearchProfile) -> Option<String> {
     let areas: Vec<&str> = profile
         .research_areas
         .iter()
@@ -833,7 +833,7 @@ mod tests {
 
     #[test]
     fn blank_brief_reads_the_profile() {
-        use crate::telemetry::{ProfilePaper, ResearchProfile};
+        use crate::local_settings::{ProfilePaper, ResearchProfile};
         assert_eq!(blank_brief("idea", &ResearchProfile::default()), None);
         let only_other = ResearchProfile {
             research_areas: vec!["Other".into()],

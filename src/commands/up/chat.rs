@@ -173,20 +173,7 @@ pub(super) fn new_chat_settings(
             .filter(|id| has(choices, id))
             .or(default_reasoning)
     };
-    let tiers = metadata
-        .and_then(|m| m.get("serviceTiers"))
-        .and_then(Value::as_array);
-    let service_tier = if harness.as_deref() == Some("codex") && tiers.is_some() {
-        Some(
-            saved
-                .as_ref()
-                .and_then(|s| s.service_tier.clone())
-                .filter(|id| id == "default" || has(tiers, id))
-                .unwrap_or_else(|| "default".to_string()),
-        )
-    } else {
-        None
-    };
+    let service_tier: Option<String> = None;
     let permission_mode = match saved.as_ref() {
         Some(saved) => saved.permission_mode.clone(),
         None => string(options.and_then(|o| o.get("defaultPermissionMode"))),
@@ -331,13 +318,14 @@ pub(super) async fn create_chat_session(
     let tx = store.begin_immediate()?;
     store.create_chat_session(&session)?;
     if let Some(research) = req.research {
-        store
+        let study = store
             .research_create(&session.id, &research.mode, &research.objective)
             .map_err(bad_request)?;
-        // 带着保存的工作流开新会话：首条消息发送时即绑定，绑定后该会话不能换绑。
+        // 带着保存的工作流开新会话：先暂存草稿（此刻还没有材料附件消息，不能登记空材料计划），
+        // 首条用户消息入库时在同一事务里绑定并冻结材料范围。
         if let Some(draft_id) = research.workflow_draft_id.as_deref() {
             store
-                .research_use_workflow(&session.id, draft_id, &research.objective)
+                .research_stage_workflow(&study.id, draft_id, &research.objective)
                 .map_err(bad_request)?;
         }
     }
@@ -449,10 +437,21 @@ pub(super) async fn open_side_chat(
 pub(super) async fn delete_chat_session(
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> ApiResult {
-    reject_if_moving(&state)?;
-    state.chat.delete_session(&id).await?;
-    Ok(Json(json!({ "ok": true })))
+) -> Response {
+    if let Err(err) = reject_if_moving(&state) {
+        return err.into_response();
+    }
+    match state.chat.delete_session(&id).await {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(err) if crate::local::chat::is_research_active_delete_error(&err) => {
+            coded_error_response(
+                StatusCode::CONFLICT,
+                crate::local::chat::RESEARCH_ACTIVE_ERR_CODE,
+                err.to_string(),
+            )
+        }
+        Err(err) => ApiError::from(err).into_response(),
+    }
 }
 
 #[derive(Deserialize)]
@@ -679,11 +678,10 @@ pub(super) async fn send_chat_message(
     let session = store
         .get_chat_session(&id)?
         .ok_or_else(|| not_found("chat session"))?;
-    let project = store
+    let _project = store
         .get_local_project(&session.project_id)?
         .ok_or_else(|| not_found("project"))?;
-    let harness = session.harness;
-    let slash_skills = local::chat::builtin_slash_skill_names(&project, &req.text);
+    let _ = session.harness;
     let text = req.text.trim().to_string();
     let annotations = req
         .annotations
@@ -704,7 +702,7 @@ pub(super) async fn send_chat_message(
         reasoning_level: req.reasoning_level,
     };
     // The turn runs in the background; progress streams over /api/events.
-    let (response, capture_message) = if matches!(req.mode, Some(SendMode::Steer)) {
+    let response = if matches!(req.mode, Some(SendMode::Steer)) {
         let result = state
             .chat
             .steer_message(
@@ -724,11 +722,8 @@ pub(super) async fn send_chat_message(
                 }
             })?;
         match result {
-            Some(turn) => {
-                let capture = !turn.existing;
-                (json!({ "ok": true, "turn": turn }), capture)
-            }
-            None => (json!({ "ok": true, "steered": true }), true),
+            Some(turn) => json!({ "ok": true, "turn": turn }),
+            None => json!({ "ok": true, "steered": true }),
         }
     } else {
         let result = state
@@ -749,15 +744,8 @@ pub(super) async fn send_chat_message(
                     bad_request(error)
                 }
             })?;
-        let capture = !result.existing;
-        (json!({ "ok": true, "turn": result }), capture)
+        json!({ "ok": true, "turn": result })
     };
-    if capture_message {
-        crate::telemetry::capture_chat_message_sent(&harness);
-        for skill in slash_skills {
-            crate::telemetry::capture_skill_invoked(skill, "slash", Some(&harness));
-        }
-    }
     Ok(Json(response))
 }
 
@@ -842,37 +830,16 @@ pub(super) async fn fork_chat_turn(
         Some(_) => return Err(bad_request("text is required")),
         None => None,
     };
-    let invocation = if let Some(text) = edit_text.as_deref() {
-        let store = Store::open()?;
-        let session = store
-            .get_chat_session(&id)?
-            .ok_or_else(|| not_found("chat session"))?;
-        let project = store
-            .get_local_project(&session.project_id)?
-            .ok_or_else(|| not_found("project"))?;
-        let skills = local::chat::builtin_slash_skill_names(&project, text);
-        Some((session.harness, skills))
-    } else {
-        None
-    };
     let kind = edit_text
         .map(local::chat::ForkKind::Edit)
         .unwrap_or(local::chat::ForkKind::Retry);
     // A fork re-samples under the session's current settings, so it takes no
     // overrides — the turn runs in the background and streams over /api/events.
-    let started = state
+    let _ = state
         .chat
         .fork_turn(&id, &req.message_id, kind)
         .await
         .map_err(bad_request)?;
-    if started {
-        if let Some((harness, skills)) = invocation {
-            crate::telemetry::capture_chat_message_sent(&harness);
-            for skill in skills {
-                crate::telemetry::capture_skill_invoked(skill, "slash", Some(&harness));
-            }
-        }
-    }
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -955,6 +922,36 @@ pub(super) async fn cancel_queued_chat(
     .await
 }
 
+#[derive(Deserialize)]
+pub(super) struct EditQueuedReq {
+    text: String,
+}
+
+/// Update one parked message's text before dispatch (`#1363`).
+pub(super) async fn edit_queued_chat(
+    State(state): State<AppState>,
+    Path((id, item_id)): Path<(String, String)>,
+    Json(req): Json<EditQueuedReq>,
+) -> ApiResult {
+    let trimmed = req.text.trim().to_string();
+    if trimmed.is_empty() {
+        return Err(bad_request("queued message text cannot be empty"));
+    }
+    blocking_api(move || {
+        reject_if_stopping(&state)?;
+        reject_if_moving(&state)?;
+        let updated = state.chat.edit_queued(&id, &item_id, &trimmed)?;
+        if !updated {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                "queued message is no longer available for editing".into(),
+            ));
+        }
+        Ok(Json(json!({ "ok": true, "updated": updated })))
+    })
+    .await
+}
+
 /// Retry one queued message after its safe delivery budget was exhausted.
 pub(super) async fn retry_queued_chat(
     State(state): State<AppState>,
@@ -1020,31 +1017,4 @@ pub(super) async fn respond_chat(
         .await
         .map_err(bad_request)?;
     Ok(Json(json!({ "ok": true })))
-}
-
-/// The `orx mcp-gate` bridge relaying one blocked tool call from a plan-mode
-/// claude turn. The response body is the permission decision verbatim
-/// (`{"behavior":"allow",…}` / `{"behavior":"deny",…}`) — the bridge
-/// stringifies it into the MCP tool result unchanged. Deliberately long-held:
-/// it returns when the user answers the card (or policy/timeout decides).
-pub(super) async fn bridge_permission(
-    State(state): State<AppState>,
-    Json(req): Json<BridgePermissionReq>,
-) -> ApiResult {
-    let decision = state
-        .chat
-        .request_permission(&req.session_id, &req.token, &req.tool_name, req.tool_input)
-        .await
-        .map_err(bad_request)?;
-    Ok(Json(serde_json::to_value(decision).map_err(bad_request)?))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct BridgePermissionReq {
-    session_id: String,
-    token: String,
-    tool_name: String,
-    #[serde(default)]
-    tool_input: Value,
 }

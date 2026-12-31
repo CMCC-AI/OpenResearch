@@ -50,10 +50,13 @@ pub(super) fn ensure_project_access(store: &Store, id: &str) -> std::result::Res
     let owner = store.get_local_project_owner(id)?;
     let active = local::platform_gateway::active_user_id();
     if owner.as_deref() != active.as_deref() {
-        return Err(ApiError(
-            StatusCode::FORBIDDEN,
-            "当前账号无权访问其他账号的本地研究项目".into(),
-        ));
+        let msg = match (owner.as_deref(), active.as_deref()) {
+            (None, Some(_)) => "当前账号无权访问未认领的历史本地研究项目（请在账号设置页一键认领）",
+            (Some(_), Some(_)) => "当前账号无权访问其他账号或其他环境的本地研究项目",
+            (Some(_), None) => "当前未连接云端账号，无法访问已归属的本地研究项目",
+            (None, None) => "当前账号无权访问其他账号的本地研究项目",
+        };
+        return Err(ApiError(StatusCode::FORBIDDEN, msg.into()));
     }
     Ok(())
 }
@@ -208,7 +211,6 @@ pub(super) async fn pick_project_folder() -> ApiResult {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct CreateProjectReq {
-    creation_mode: Option<crate::telemetry::ProjectCreationMode>,
     name: String,
     path: String,
     run_command: Option<String>,
@@ -220,6 +222,8 @@ pub(super) struct CreateProjectReq {
     require_new_folder: bool,
     #[serde(default)]
     initialize_git: bool,
+    #[serde(default)]
+    metabolomics_workspace: bool,
     github_sync_enabled: Option<bool>,
     /// UI locale, for the starter prompts warmed up in the background.
     locale: Option<String>,
@@ -269,6 +273,7 @@ pub(super) async fn create_project(
     };
     let shallow_clone = local::github::should_shallow_clone(repo_size_kb);
     let run_command = req.run_command;
+    let metabolomics_workspace = req.metabolomics_workspace;
     let creation_guard = state.project_creation_lock.lock().await;
     let result = tokio::task::spawn_blocking(move || -> Result<local::model::LocalProject> {
         let store = Store::open()?;
@@ -288,8 +293,19 @@ pub(super) async fn create_project(
             },
         )?;
         if !hosted_mode_enabled() {
-            let owner = local::platform_gateway::active_user_id();
-            store.set_local_project_owner(&project.id, owner.as_deref())?;
+            if let Some(account) = local::platform_gateway::active_account() {
+                store.set_local_project_owner_context(
+                    &project.id,
+                    Some(&account.user_id),
+                    Some(&account.email),
+                    Some(&account.account_url),
+                )?;
+            } else {
+                store.set_local_project_owner_context(&project.id, None, None, None)?;
+            }
+        }
+        if metabolomics_workspace {
+            local::metabolomics::ensure_workbench_state(&project)?;
         }
         Ok(project)
     })
@@ -318,7 +334,6 @@ pub(super) async fn create_project(
     } else {
         (project, None)
     };
-    crate::telemetry::capture_project_created(true, req.creation_mode);
     Ok(Json(json!({
         "project": project_json(&project),
         "githubPublicationError": github_publication_error,
@@ -882,8 +897,6 @@ pub(super) async fn delete_project(
         state.chat.clear_queue(&session.id)?;
         let _ = state.chat.interrupt(&session.id).await;
         state.chat.opencode.kill_session(&session.id).await;
-        state.chat.codex.kill_session(&session.id).await;
-        state.chat.claude.forget_session(&session.id).await;
     }
     let mut protected = Vec::new();
     if options.delete_folder {

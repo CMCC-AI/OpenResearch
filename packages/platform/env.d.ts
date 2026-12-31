@@ -16,4 +16,6 @@ declare module "node:zlib";
 declare const process: any;
 declare const Buffer: any;
 declare function setTimeout(handler: (...args: any[]) => void, timeout?: number, ...args: any[]): any;
+declare function clearTimeout(id?: any): void;
 declare function setInterval(handler: (...args: any[]) => void, timeout?: number, ...args: any[]): any;
+declare function clearInterval(id?: any): void;

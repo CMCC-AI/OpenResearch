@@ -47,9 +47,11 @@ def health_headers(service):
     return {'Host':'61.136.101.179:20281'} if service=='platform' else None
 
 def validate_literature_config(config):
-    # This deployment serves literature under /deepxiv. A healthy platform with
-    # the old root callback still rejects every real literature SSO login.
+    # Native integrated mode (`LITERATURE_API_URL` + `LITERATURE_INTERNAL_SECRET`)
+    # serves literature inside MobileSci at `/literature` and needs no `/deepxiv` SSO callback.
     env=dict(value.split('=',1) for value in config.get('Env',[]))
+    if env.get('LITERATURE_API_URL') and len(env.get('LITERATURE_INTERNAL_SECRET',''))>=32:
+        return
     if env.get('DEEPLIT_ORIGIN') and env.get('DEEPLIT_WEB_PATH')!='/deepxiv':
         raise RuntimeError('Literature SSO requires DEEPLIT_WEB_PATH=/deepxiv in the platform and persisted Compose configuration; repair it before upgrading')
 def info(name): return json.loads(cmd('docker','inspect',name,capture=True))[0]

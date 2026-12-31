@@ -22,6 +22,7 @@ from dotenv import load_dotenv
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from i18n import t as _t
 from storage_paths import resolve_path, resolve_output_path, safe_replace
 from tools.mzml_polarity import audit_mzml_files, require_mzml_polarity
 from workflow_progress import ToolProgress, publish_tool_progress
@@ -457,10 +458,10 @@ def run_msdial(
     reference_id = validate_alignment_reference_file_id(alignment_reference_file_id)
     selected_run_id = run_id or datetime.now().strftime("%Y%m%d_%H%M%S")
     if selected_run_id in {".", ".."} or any(char in selected_run_id for char in "/\\:"):
-        raise ValueError("run_id 必须为单个目录名，不能包含路径分隔符。")
+        raise ValueError(_t("run_id 必须为单个目录名，不能包含路径分隔符。", "run_id must be a single directory name without path separators."))
     run_dir = resolve_output_path(output_root) / selected_run_id
     if run_dir.exists():
-        raise FileExistsError(f"运行目录已存在，请更换 --run-id：{run_dir}")
+        raise FileExistsError(_t(f"运行目录已存在，请更换 --run-id：{run_dir}", f"Run directory already exists; choose a different --run-id: {run_dir}"))
     run_dir.mkdir(parents=True)
     native_dir = run_dir / "raw_results"
     runtime_method = run_dir / RUNTIME_METHOD_FILENAME

@@ -11,17 +11,17 @@ import { fileURLToPath } from 'node:url'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const appOrigin = 'http://localhost:4791'
 const platformOrigin = 'http://localhost:5300'
-const literatureOrigin = 'http://localhost:3000'
+const literatureApiOrigin = 'http://127.0.0.1:3005'
 
 function usage() {
   return `Usage: node scripts/start-local.mjs [--deeplit-dir PATH] [--no-open] [--with-workers]
 
-Starts the local release on ${appOrigin}. Deep Literature defaults to ../DeepLiterature.
+Starts the local release on ${appOrigin}. DeepXiv defaults to in-repo packages/deepxiv.
 Existing secrets and database passwords are preserved. Changed .env files are backed up.`
 }
 
 function optionsFrom(argv) {
-  const options = { deeplitDir: path.resolve(root, '../DeepLiterature'), open: true, withWorkers: false }
+  const options = { deeplitDir: path.resolve(root, 'packages/deepxiv'), open: true, withWorkers: false }
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--deeplit-dir' && argv[i + 1]) options.deeplitDir = path.resolve(argv[++i])
     else if (argv[i] === '--no-open') options.open = false
@@ -72,23 +72,22 @@ function secret(content, key) {
 
 function configure(deeplitDir, withWorkers) {
   const platformEnv = path.join(root, 'packages/platform/.env')
-  const literatureEnv = path.join(deeplitDir, '.env.local')
+  const literatureEnv = path.join(deeplitDir, '.env')
   const platformOld = existsSync(platformEnv) ? readFileSync(platformEnv, 'utf8') : ''
   const literatureOld = existsSync(literatureEnv)
     ? readFileSync(literatureEnv, 'utf8')
-    : readFileSync(path.join(deeplitDir, '.env.production.example'), 'utf8')
+    : readFileSync(path.join(deeplitDir, '.env.example'), 'utf8')
   const literatureExisted = existsSync(literatureEnv)
-  const platformSso = secret(platformOld, 'DEEPLIT_SSO_CLIENT_SECRET')
-  const literatureSso = secret(literatureOld, 'DEEPLIT_SSO_CLIENT_SECRET')
-  if (platformSso && literatureSso && platformSso !== literatureSso) {
-    throw new Error('两端 DEEPLIT_SSO_CLIENT_SECRET 不一致；请先核对现有配置，脚本不会覆盖密钥。')
+  const platformSecret = secret(platformOld, 'LITERATURE_INTERNAL_SECRET')
+  const literatureSecret = secret(literatureOld, 'LITERATURE_INTERNAL_SECRET')
+  if (platformSecret && literatureSecret && platformSecret !== literatureSecret) {
+    throw new Error('两端 LITERATURE_INTERNAL_SECRET 不一致；请先核对现有配置，脚本不会覆盖密钥。')
   }
-  const sharedSecret = platformSso || literatureSso || randomBytes(32).toString('hex')
+  const sharedSecret = platformSecret || literatureSecret || randomBytes(32).toString('hex')
   const modelKey = secret(literatureOld, 'QWEN_API_KEY')
   if (withWorkers && !modelKey) {
-    throw new Error('--with-workers 需要在 Deep Literature .env.local 配置 QWEN_API_KEY。')
+    throw new Error('--with-workers 需要在 packages/deepxiv/.env 配置 QWEN_API_KEY。')
   }
-  // Older local Compose stacks used this fallback when .env.local had no password.
   const literaturePassword = secret(literatureOld, 'POSTGRES_PASSWORD')
     || (literatureExisted && !valueOf(literatureOld, 'POSTGRES_PASSWORD')
       ? 'deeplit-local-password'
@@ -97,29 +96,20 @@ function configure(deeplitDir, withWorkers) {
     PLATFORM_ORIGIN: platformOrigin,
     OPENRESEARCH_APP_ORIGIN: appOrigin,
     PLATFORM_DB_PASSWORD: secret(platformOld, 'PLATFORM_DB_PASSWORD') || randomBytes(32).toString('hex'),
-    DEEPLIT_ORIGIN: literatureOrigin,
-    DEEPLIT_SSO_CLIENT_SECRET: sharedSecret,
+    LITERATURE_API_URL: 'http://host.docker.internal:3005',
+    LITERATURE_INTERNAL_SECRET: sharedSecret,
   })
   const literatureNext = setValues(literatureOld, {
-    APP_PORT: '3000',
+    DEEPXIV_PORT: '127.0.0.1:3005',
     POSTGRES_PORT: '127.0.0.1:5433',
     POSTGRES_PASSWORD: literaturePassword,
-    DEEPLIT_AUTH_MODE: 'openresearch',
-    DEEPLIT_OPENRESEARCH_URL: 'http://host.docker.internal:5300',
-    DEEPLIT_OPENRESEARCH_PUBLIC_ORIGIN: platformOrigin,
-    DEEPLIT_OPENRESEARCH_APP_ORIGIN: appOrigin,
-    DEEPLIT_PUBLIC_ORIGIN: literatureOrigin,
-    DEEPLIT_SSO_CLIENT_SECRET: sharedSecret,
-    DEEPLIT_COOKIE_MODE: 'same-site',
-    DEEPLIT_SECURE_COOKIES: 'false',
-    DEEPLIT_PASSWORD_PEPPER: secret(literatureOld, 'DEEPLIT_PASSWORD_PEPPER') || randomBytes(32).toString('hex'),
-    CRON_SECRET: secret(literatureOld, 'CRON_SECRET') || randomBytes(32).toString('hex'),
+    LITERATURE_INTERNAL_SECRET: sharedSecret,
     QWEN_API_KEY: modelKey,
   })
   saveEnv(platformEnv, platformNext)
   saveEnv(literatureEnv, literatureNext)
   if (literaturePassword === 'deeplit-local-password') {
-    console.warn('沿用现有 Deep Literature 数据库的本地默认密码；请在迁移数据库密码后更新 .env.local。')
+    console.warn('沿用现有 DeepXiv 数据库的本地默认密码；请在迁移数据库密码后更新 .env。')
   }
   return { hasModelKey: Boolean(modelKey) }
 }
@@ -170,20 +160,18 @@ async function main() {
   const startWorkers = options.withWorkers || hasModelKey
   const services = startWorkers
     ? []
-    : ['db', 'migrate', 'web']
-  run('docker', ['compose', '--env-file', '.env.local', 'up', '-d', '--build', ...services], options.deeplitDir)
-  await waitFor(`${literatureOrigin}/api/papers?limit=1`, 'Deep Literature', 180_000)
+    : ['db', 'migrate', 'api']
+  run('docker', ['compose', '--env-file', '.env', 'up', '-d', '--build', ...services], options.deeplitDir)
+  await waitFor(`${literatureApiOrigin}/healthz`, 'DeepXiv API', 180_000)
 
-  console.log(`\n服务就绪：${appOrigin}  |  ${platformOrigin}  |  ${literatureOrigin}`)
-  if (!startWorkers) console.log('后台 Worker 未启动；需要自动采集和 Blog 时，在 .env.local 配置 QWEN_API_KEY 后重跑脚本。')
+  console.log(`\n服务就绪：${appOrigin}  |  ${platformOrigin}  |  ${literatureApiOrigin}`)
+  if (!startWorkers) console.log('后台 Worker 未启动；需要自动采集和 Blog/弹幕时，在 packages/deepxiv/.env 配置 QWEN_API_KEY 后重跑脚本。')
   console.log('本地 OpenResearch 在当前终端运行；按 Ctrl+C 停止它，Docker 服务继续运行。')
   const child = spawn(path.join(root, 'target/release/orx'), ['up', ...(options.open ? [] : ['--no-browser'])], {
     cwd: root,
     env: {
       ...process.env,
       ORX_ACCOUNT_URL: platformOrigin,
-      ORX_DEEP_LITERATURE_URL: 'http://127.0.0.1:3000',
-      ORX_DEEP_LITERATURE_WEB_URL: literatureOrigin,
     },
     stdio: 'inherit',
   })

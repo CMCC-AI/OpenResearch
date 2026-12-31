@@ -25,6 +25,11 @@ test("style lint allows theme aliases and theme color definitions", () => {
   assert.deepEqual(findStyleViolations(source, { allowRawColors: true }), []);
 });
 
+test("style lint ignores color-function names inside identifiers", () => {
+  const source = 'const label = m.disc_modal_core_collab(); const open = "collab()";';
+  assert.deepEqual(findStyleViolations(source), []);
+});
+
 test("style lint allows literal colors only in SVG paint attributes", () => {
   const source = '<svg fill="#123"><path stroke="rgb(1 2 3)" /><stop stopColor="#abcdef" /></svg>; const color = "#456";';
   assert.deepEqual(

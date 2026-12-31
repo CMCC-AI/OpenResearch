@@ -210,7 +210,7 @@ export function ModelPicker({
       let models = h.models;
       if (q) {
         models = models.filter((m) => {
-          const providerLabel = resolveModelProvider(m.id).label;
+          const providerLabel = resolveModelProvider(m.id, m.displayName).label;
           return `${m.id} ${harnessModelLabel(m)} ${providerLabel}`.toLowerCase().includes(q);
         });
       }
@@ -400,7 +400,7 @@ export function ModelPicker({
         {effectiveServiceTier === "priority" ? (
           <Zap size={14} fill="currentColor" aria-hidden="true" />
         ) : value?.model ? (
-          <ProviderLogo providerKey={resolveModelProvider(value.model).key} size={14} />
+          <ProviderLogo providerKey={resolveModelProvider(value.model, selected?.displayName).key} size={14} />
         ) : (
           <Sparkles size={14} className="shrink-0 text-muted" aria-hidden="true" />
         )}
@@ -450,7 +450,7 @@ export function ModelPicker({
                                 setSetupOpen(true);
                               }}
                             >
-                              {harness.installBroken ? "修复引擎" : "一键部署引擎"}
+                              {harness.installBroken ? m.model_repair_engine() : m.model_deploy_engine()}
                             </MenuItem>
                           )}
                           <MenuItem
@@ -462,7 +462,7 @@ export function ModelPicker({
                               void refreshHarness(harness.id).finally(() => setRechecking(false));
                             }}
                           >
-                            {rechecking ? "检测中…" : "重新检测"}
+                            {rechecking ? m.model_rechecking() : m.model_recheck()}
                           </MenuItem>
                         </div>
                       )}
@@ -471,7 +471,7 @@ export function ModelPicker({
                 }
 
                 const isSearching = filter.trim().length > 0;
-                const currentModelGroupId = value?.harness === harness.id && value?.model ? resolveModelProvider(value.model).groupId : null;
+                const currentModelGroupId = value?.harness === harness.id && value?.model ? resolveModelProvider(value.model, selected?.displayName).groupId : null;
                 const activeGroup =
                   providerGroups.find((pg) => pg.groupId === selectedProviderGroupId) ??
                   providerGroups.find((pg) => pg.groupId === currentModelGroupId) ??
@@ -652,7 +652,7 @@ function ModelPickerOpenCodeSetupDialog({ harness, onClose }: { harness?: Harnes
   if (!harness || !commands?.opencode) return null;
   return (
     <HarnessSetupDialog
-      harness={{ ...harness, name: "本地 AI 引擎" }}
+      harness={{ ...harness, name: m.model_local_engine_name() }}
       commands={commands.opencode}
       onReady={() => {
         void refreshHarness("opencode");

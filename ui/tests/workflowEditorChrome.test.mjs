@@ -4,6 +4,9 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import React from "react";
 import ts from "typescript";
+import { zhMessages } from "./paraglideMock.mjs";
+import { overwriteGetLocale } from "../src/paraglide/runtime.js";
+overwriteGetLocale(() => "zh-CN");
 import * as model from "../src/workflow/model.ts";
 import * as tidy from "../src/workflow/tidy.ts";
 const require = createRequire(import.meta.url);
@@ -16,7 +19,7 @@ const validDraft = {
 function nodes(tree) { return React.isValidElement(tree) ? [tree, ...React.Children.toArray(tree.props.children).flatMap(nodes)] : []; }
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-function harness({ projectId, sessionId = null, nameSlot = null, savedDraft = null, initialDraftId } = {}) {
+function harness({ projectId, sessionId = null, nameSlot = null, savedDraft = null, initialDraftId, workflows = [] } = {}) {
   let cursor = 0;
   const slots = [], calls = [], exported = {}, effects = [];
   let hookOptions = null;
@@ -39,6 +42,7 @@ function harness({ projectId, sessionId = null, nameSlot = null, savedDraft = nu
       const key = options.queryKey.join(":");
       if (key.startsWith("workflowAgents")) return query(agents);
       if (key.startsWith("workflowDraft")) return query(savedDraft);
+      if (key.startsWith("workflowList")) return query(workflows);
       if (key.startsWith("scientificOperatorsCatalog")) return query({ runtime: { baseUrl: "" }, domains: [], operators: [] });
       return query();
     } };
@@ -97,6 +101,8 @@ function harness({ projectId, sessionId = null, nameSlot = null, savedDraft = nu
       listWorkflowSkills: async () => [],
       listMcpServers: async () => [],
     };
+    if (name === "../paraglide/messages.js") return { m: zhMessages };
+    if (name === "../locale") return { useLocale: () => "zh-CN" };
     return require(name);
   }, exported);
   // 工作流库是字符串桩：手动触发 onEdit 进入编辑器。渲染始终从
@@ -123,7 +129,8 @@ test("editor opens with the default name and drops the removed chrome", () => {
   const { render, calls } = harness().openEditor(null);
   const tree = render();
   const toolbar = tree.find(node => node.type === "header");
-  assert.ok(!String(toolbar.props.className).includes("win-titlebar:pt-"), "工具栏已有全局页头护航，不再额外叠加 win-titlebar 顶距");
+  assert.ok(!String(toolbar.props.className).includes("win-titlebar:pt-"), "编辑器页头不加 win-titlebar 顶距");
+  assert.ok(String(toolbar.props.className).includes("win-titlebar:pe-38"), "无全局页头时编辑器顶栏自行避让 Windows 右上角窗口按钮");
   const nameInput = tree.find(node => node.type === "input" && node.props["aria-label"] === "工作流名称");
   assert.equal(nameInput.props.value, "未命名工作流");
   const text = JSON.stringify(tree);
@@ -148,6 +155,35 @@ test("renaming schedules the autosave and going back flushes it", async () => {
   assert.deepEqual(h.calls, [["schedule"], ["flush"]]);
   // 返回后回到工作流库总览（onBack 只是路由状态回退）。
   assert.ok(render().some(node => node.type === "WorkflowLibrary"));
+});
+
+test("duplicate workflow name shows a non-blocking hint with the (1) target and clears once unique", () => {
+  assert.equal(model.nextAvailableWorkflowName("通路梳理", ["通路梳理"]), "通路梳理 (1)");
+  assert.equal(model.nextAvailableWorkflowName("通路梳理", ["通路梳理", "通路梳理 (1)"]), "通路梳理 (2)");
+  assert.equal(model.nextAvailableWorkflowName("通路梳理 (1)", ["通路梳理 (1)"]), "通路梳理 (2)");
+  assert.equal(model.nextAvailableWorkflowName("新名字", ["通路梳理"]), "新名字");
+  // 与后端 workflow_name_stem / unique_workflow_name 对齐：括号前无空格不剥后缀，词干按 196 字节预算截断。
+  assert.equal(model.nextAvailableWorkflowName("流程(1)", ["流程(1)"]), "流程(1) (1)");
+  const longStem = "代".repeat(66);
+  const longTarget = `${"代".repeat(65)} (1)`;
+  assert.equal(model.nextAvailableWorkflowName(longStem, [longStem]), longTarget);
+  assert.ok(new TextEncoder().encode(longTarget).length <= 200);
+
+  const h = harness({ nameSlot: { id: "slot" }, workflows: [{ id: "other", name: "通路梳理" }] });
+  const { render } = h.openEditor(null);
+  const portalText = () => JSON.stringify(render().find(node => node.type === "portal"));
+  const input = () => {
+    const find = (tree) => (Array.isArray(tree) ? tree.flatMap(find) : tree && tree.type === "input" ? [tree] : React.Children.toArray(tree?.props?.children).flatMap(find));
+    return find(render().find(node => node.type === "portal"))[0];
+  };
+  assert.ok(!portalText().includes("重名，保存时加序号"));
+  input().props.onChange({ target: { value: "通路梳理" } });
+  assert.ok(portalText().includes("重名，保存时加序号"));
+  assert.ok(input().props.title.includes("通路梳理 (1)"));
+  assert.ok(h.calls.includes("schedule") || h.calls.some(call => Array.isArray(call) && call[0] === "schedule"));
+  // 改成未占用的名字后提示立即消失。
+  input().props.onChange({ target: { value: "通路梳理复现" } });
+  assert.ok(!portalText().includes("重名，保存时加序号"));
 });
 
 test("the name moves into the page-header slot when the shell provides one", () => {
@@ -260,6 +296,35 @@ test("generating over an existing flow asks before starting and keeps the workfl
   assert.deepEqual(h.calls, [["schedule"], ["start", "换一版"], ["schedule"]]);
   assert.equal(canvasDraft(render).name, "我的流程");
   assert.deepEqual(canvasDraft(render).tasks.map(task => task.id), ["search", "read", "write"]);
+  delete globalThis.window;
+});
+
+test("landing a generation over existing work offers a persistent way back", async () => {
+  globalThis.window = { confirm: () => true };
+  const h = harness();
+  const { render } = h.openEditor(null);
+  render().find(node => node.type === "WorkflowCanvas").props.onChange({ ...validDraft, name: "我的流程" });
+  promptOf(render).props.onGenerate("换一版");
+  render();
+  await h.hook().onGenerated(generated);
+  // 落稿后浮条常驻：不设定时器，等用户自己拿主意。
+  const undoButton = () => render().find(node => node.type === "button" && node.props.children === "回到上一版");
+  assert.ok(undoButton(), "替换旧画布后应出现「回到上一版」");
+  assert.ok(render().find(node => node.type === "button" && node.props.children === "知道了"), "浮条应带手动关闭");
+  undoButton().props.onClick();
+  // 整份换回旧画布；撤销本身算一次编辑，照常自动保存。
+  assert.deepEqual(h.calls, [["schedule"], ["start", "换一版"], ["schedule"], ["schedule"]]);
+  assert.equal(canvasDraft(render).name, "我的流程");
+  assert.deepEqual(canvasDraft(render).tasks.map(task => task.id), ["t1"]);
+  // 撤销后快照作废，浮条退场。
+  assert.equal(undoButton(), undefined);
+  // 空画布上的首次生成没有可丢内容，不出浮条。
+  const blank = harness();
+  const { render: renderBlank } = blank.openEditor(null);
+  promptOf(renderBlank).props.onGenerate("来一条流程");
+  renderBlank();
+  await blank.hook().onGenerated(generated);
+  assert.equal(renderBlank().find(node => node.type === "button" && node.props.children === "回到上一版"), undefined);
   delete globalThis.window;
 });
 

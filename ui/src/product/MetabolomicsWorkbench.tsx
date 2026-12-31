@@ -1,7 +1,9 @@
-import { Link, useSearch } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import {
+  ArrowLeft,
   ArrowUpRight,
   Check,
   ChevronDown,
@@ -71,7 +73,7 @@ import {
   type MetabolomicsScanResult,
 } from "../api/metabolomics";
 import { appHref } from "../appBasePath";
-import metabolomicsEmblem from "../assets/disciplines/metabolomics-workbench.svg";
+import { useFloatingMenuPosition } from "../useFloatingMenuPosition";
 import { ChatImageScope } from "../components/Md";
 import { chatImageTargets, isWindowsDrivePath, type ImageCandidate } from "../markdownTarget";
 import { ModelPicker, defaultSelection, usePopover } from "../components/ModelPicker";
@@ -113,6 +115,8 @@ import {
   METABOLOMICS_STARTERS,
   type MetabolomicsDrawerTab,
 } from "./metabolomicsCatalog";
+import { m } from "../paraglide/messages.js";
+import { getLocale } from "../paraglide/runtime.js";
 
 function flattenWorkspaceArtifactEntries(entries: ArtifactEntry[] | undefined): MetabolomicsArtifactItem[] {
   if (!entries?.length) return [];
@@ -202,12 +206,12 @@ async function previewWorkspaceArtifactFile(
     return { kind: "image", path: clean, name: item.name };
   }
   if (item.size > 20 * 1024 * 1024) {
-    return { kind: "download", message: "文件较大（>20 MB），请直接下载查看。", path: clean };
+    return { kind: "download", message: m.meta_wb_preview_too_large(), path: clean };
   }
   if (/\.(csv|tsv)$/i.test(lower)) {
     const res = await getArtifactFileText(projectId, relPath, signal);
     if (!res || res.binary) {
-      return { kind: "download", message: "当前格式不支持在线预览，请下载查看。", path: clean };
+      return { kind: "download", message: m.meta_wb_preview_unsupported(), path: clean };
     }
     const delimiter = lower.endsWith(".tsv") ? "\t" : ",";
     const parsed = parseDelimitedRows(res.content, delimiter, 1 + offset + limit + 1);
@@ -227,7 +231,7 @@ async function previewWorkspaceArtifactFile(
   if (/\.(md|markdown|mdx|json|txt|log|py|r|yaml|yml)$/i.test(lower)) {
     const res = await getArtifactFileText(projectId, relPath, signal);
     if (!res || res.binary) {
-      return { kind: "download", message: "当前格式不支持在线预览，请下载查看。", path: clean };
+      return { kind: "download", message: m.meta_wb_preview_unsupported(), path: clean };
     }
     return {
       kind: "text",
@@ -236,7 +240,7 @@ async function previewWorkspaceArtifactFile(
       format: /\.(md|markdown|mdx)$/i.test(lower) ? "markdown" : "plain",
     };
   }
-  return { kind: "download", message: "当前格式不支持在线预览，请下载查看。", path: clean };
+  return { kind: "download", message: m.meta_wb_preview_unsupported(), path: clean };
 }
 
 function normalizeWorkbenchTarget(
@@ -296,7 +300,9 @@ function ProjectSelectorButton({
   onNewProject: () => void;
   onOpenLocalFolder: () => void;
 }) {
-  const { open, setOpen, ref } = usePopover();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const { open, setOpen, ref } = usePopover(triggerRef);
+  const menuPosition = useFloatingMenuPosition(open, triggerRef, { preferredWidth: 256, align: "start" });
   const active = projects.find((p) => p.id === projectId);
   const lastActivity = new Map(activity.map((row) => [row.projectId, row.lastActivityAt]));
   const sorted = [...projects].sort(
@@ -306,64 +312,52 @@ function ProjectSelectorButton({
   );
 
   return (
-    <div ref={ref} className="relative w-fit max-w-full">
+    <div className="relative w-fit max-w-full">
       <button
+        ref={triggerRef}
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex h-7 max-w-60 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs text-subtext transition-colors hover:bg-surface hover:text-text"
+        className="metabolomics-context-btn inline-flex h-9 max-w-64 cursor-pointer items-center gap-1.5 rounded-xl px-3 text-xs font-medium text-text transition-colors"
       >
-        <FolderOpen size={13} className="shrink-0" aria-hidden="true" />
-        <span className="truncate">{active ? active.name : "自动创建分析项目"}</span>
+        <FolderOpen size={14} className="shrink-0 text-subtext" aria-hidden="true" />
+        <span className="truncate">{active ? active.name : m.meta_wb_proj_auto()}</span>
         <ChevronDown size={12} className="shrink-0 text-muted" aria-hidden="true" />
       </button>
-      {open && (
-        <div
-          role="menu"
-          aria-label="选择代谢组学项目"
-          className="absolute bottom-full start-0 z-50 mb-2 w-64 max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-background p-1.5 shadow-menu"
-        >
-          <div className="px-2 py-1 text-xs font-medium text-muted">归属研究项目</div>
-          <div className="max-h-56 overflow-y-auto pb-1">
-            {sorted.length === 0 ? (
-              <div className="px-2 py-2 text-xs text-subtext">暂无研究项目，发送指令时将自动新建</div>
-            ) : (
-              sorted.map((project) => (
-                <MenuItem
-                  key={project.id}
-                  role="menuitemradio"
-                  aria-checked={project.id === projectId}
-                  size="compact"
-                  className="text-xs"
-                  onClick={() => {
-                    setOpen(false);
-                    onSelect(project.id);
-                  }}
-                >
-                  <span className="truncate">{project.name}</span>
-                  {project.id === projectId && <Check size={13} className="shrink-0" />}
-                </MenuItem>
-              ))
-            )}
-          </div>
-          <div className="my-1 border-t border-border-variant" />
-          <MenuItem
-            role="menuitem"
-            size="compact"
-            className="text-xs"
-            disabled={creating}
-            onClick={() => {
-              setOpen(false);
-              onNewProject();
-            }}
+      {open &&
+        createPortal(
+          <div
+            ref={ref}
+            style={menuPosition ?? { visibility: "hidden" }}
+            role="menu"
+            aria-label={m.meta_wb_proj_aria()}
+            className="fixed z-1000 overflow-y-auto overscroll-contain rounded-xl border border-border bg-background p-1.5 shadow-dropdown"
           >
-            <span className="flex items-center gap-1.5">
-              <Plus size={13} />
-              新建代谢组学专用项目
-            </span>
-          </MenuItem>
-          {canOpenLocalFolder && (
+            <div className="px-2 py-1 text-xs font-medium text-muted">{m.meta_wb_proj_heading()}</div>
+            <div className="max-h-56 overflow-y-auto pb-1">
+              {sorted.length === 0 ? (
+                <div className="px-2 py-2 text-xs text-subtext">{m.meta_wb_proj_empty()}</div>
+              ) : (
+                sorted.map((project) => (
+                  <MenuItem
+                    key={project.id}
+                    role="menuitemradio"
+                    aria-checked={project.id === projectId}
+                    size="compact"
+                    className="text-xs"
+                    onClick={() => {
+                      setOpen(false);
+                      onSelect(project.id);
+                    }}
+                  >
+                    <span className="truncate">{project.name}</span>
+                    {project.id === projectId && <Check size={13} className="shrink-0" />}
+                  </MenuItem>
+                ))
+              )}
+            </div>
+            <div className="my-1 border-t border-border-variant" />
             <MenuItem
               role="menuitem"
               size="compact"
@@ -371,17 +365,34 @@ function ProjectSelectorButton({
               disabled={creating}
               onClick={() => {
                 setOpen(false);
-                onOpenLocalFolder();
+                onNewProject();
               }}
             >
               <span className="flex items-center gap-1.5">
-                <FolderOpen size={13} />
-                打开本地样本文件夹并挂载…
+                <Plus size={13} />
+                {m.meta_wb_proj_new()}
               </span>
             </MenuItem>
-          )}
-        </div>
-      )}
+            {canOpenLocalFolder && (
+              <MenuItem
+                role="menuitem"
+                size="compact"
+                className="text-xs"
+                disabled={creating}
+                onClick={() => {
+                  setOpen(false);
+                  onOpenLocalFolder();
+                }}
+              >
+                <span className="flex items-center gap-1.5">
+                  <FolderOpen size={13} />
+                  {m.meta_wb_proj_open_local()}
+                </span>
+              </MenuItem>
+            )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
@@ -414,6 +425,7 @@ function clearStoredProjectId(userId?: string | null): void {
 
 export function MetabolomicsWorkbench() {
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const runtime = useRuntime();
   const auth = useOptionalAuthSession();
   const activeUserId = auth?.user?.id ?? null;
@@ -499,13 +511,17 @@ export function MetabolomicsWorkbench() {
     () => (projectsQuery.data ?? []).filter((p) => !isQuickChatProject(p)),
     [projectsQuery.data],
   );
+  const metabolomicsProjects = useMemo(
+    () => researchProjects.filter((p) => Boolean(p.hasMetabolomicsWorkspace)),
+    [researchProjects],
+  );
 
-  const selectedProjectOwned = Boolean(
-    selectedProjectId && researchProjects.some((p) => p.id === selectedProjectId),
+  const selectedProjectIsMetabolomics = Boolean(
+    selectedProjectId && metabolomicsProjects.some((p) => p.id === selectedProjectId),
   );
   const canQueryWorkspace = Boolean(
     selectedProjectId &&
-      (selectedProjectOwned ||
+      (selectedProjectIsMetabolomics ||
         (Boolean(explicitUrlProjectId) && selectedProjectId === explicitUrlProjectId) ||
         projectsQuery.isError),
   );
@@ -532,19 +548,20 @@ export function MetabolomicsWorkbench() {
       }
       return;
     }
-    if (!researchProjects.length) {
+    if (!metabolomicsProjects.length) {
       if (selectedProjectId) {
         setSelectedProjectId("");
       }
       clearStoredProjectId(activeUserId);
       return;
     }
-    if (!selectedProjectId || !researchProjects.some((p) => p.id === selectedProjectId)) {
-      setSelectedProjectId(researchProjects[0].id);
+    if (!selectedProjectId || !metabolomicsProjects.some((p) => p.id === selectedProjectId)) {
+      setSelectedProjectId(metabolomicsProjects[0].id);
     }
   }, [
     activeUserId,
     explicitUrlProjectId,
+    metabolomicsProjects,
     projectsQuery.isSuccess,
     researchProjects,
     selectedProjectId,
@@ -555,14 +572,14 @@ export function MetabolomicsWorkbench() {
       clearStoredProjectId(activeUserId);
       return;
     }
-    if (!projectsQuery.isSuccess || !selectedProjectOwned) return;
+    if (!projectsQuery.isSuccess || !selectedProjectIsMetabolomics) return;
     try {
       localStorage.setItem(metabolomicsProjectStorageKey(activeUserId), selectedProjectId);
       localStorage.removeItem(METABOLOMICS_PROJECT_STORAGE_KEY);
     } catch {
       /* ignore */
     }
-  }, [activeUserId, projectsQuery.isSuccess, selectedProjectId, selectedProjectOwned]);
+  }, [activeUserId, projectsQuery.isSuccess, selectedProjectId, selectedProjectIsMetabolomics]);
 
   const envQuery = useQuery({
     queryKey: ["metabolomics", "environment"],
@@ -638,12 +655,29 @@ export function MetabolomicsWorkbench() {
     : null;
   const workspaceAuthBlocked = Boolean(
     workspaceErrorMessage &&
-      (!auth?.user || /403|无权访问|请先登录|未登录|已失效|已过期|已撤销/.test(workspaceErrorMessage)),
+      (!auth?.user || /403|\u65e0\u6743\u8bbf\u95ee|\u8bf7\u5148\u767b\u5f55|\u672a\u767b\u5f55|\u5df2\u5931\u6548|\u5df2\u8fc7\u671f|\u5df2\u64a4\u9500|unauthorized|forbidden|sign in|login|expired|revoked/i.test(workspaceErrorMessage)),
+  );
+  const blockedByOtherOwnerOrEnv = Boolean(
+    workspaceAuthBlocked &&
+      isDesktopLocal &&
+      auth?.user &&
+      localManifestQuery.data?.accountConnected,
   );
   const currentProject = useMemo(
     () => researchProjects.find((p) => p.id === selectedProjectId),
     [researchProjects, selectedProjectId],
   );
+  const selectorProjects = useMemo(() => {
+    if (
+      explicitUrlProjectId &&
+      currentProject &&
+      currentProject.id === explicitUrlProjectId &&
+      !metabolomicsProjects.some((p) => p.id === currentProject.id)
+    ) {
+      return [currentProject, ...metabolomicsProjects];
+    }
+    return metabolomicsProjects;
+  }, [currentProject, explicitUrlProjectId, metabolomicsProjects]);
   const [chatState, , messagesQuery] = useChatState(selectedProjectId || "__none__", sessionId);
   const sessionQuery = useQuery({
     queryKey: workspaceKey("metabolomicsSession", sessionId ?? ""),
@@ -806,17 +840,18 @@ export function MetabolomicsWorkbench() {
     try {
       const stamp = Date.now().toString(36);
       const created = await createProject({
-        name: customName?.trim() || `环境暴露代谢组学-${new Date().toISOString().slice(0, 10)}`,
+        name: customName?.trim() || m.meta_wb_default_proj_name({ date: new Date().toISOString().slice(0, 10) }),
         path: `~/MobileSci/metabolomics-${stamp}`,
         creationMode: "blank",
         createFolder: true,
         initializeGit: true,
+        metabolomicsWorkspace: true,
       });
       await qc.invalidateQueries({ queryKey: workspaceKey("listProjects") });
       setSelectedProjectId(created.project.id);
       return created.project.id;
     } catch (cause) {
-      showAlert(`创建项目失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+      showAlert(m.meta_wb_err_create_proj({ msg: cause instanceof Error ? cause.message : String(cause) }), "error");
       return null;
     } finally {
       setCreatingProject(false);
@@ -829,7 +864,7 @@ export function MetabolomicsWorkbench() {
       const picked = await pickProjectFolder();
       if (!picked) return null;
       const normalizedPicked = picked.replace(/[\\/]+$/, "");
-      const folderName = normalizedPicked.split(/[\\/]/).pop() || "本地代谢组学目录";
+      const folderName = normalizedPicked.split(/[\\/]/).pop() || m.meta_wb_default_folder_name();
       const asciiSlug = folderName
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, "-")
@@ -844,16 +879,17 @@ export function MetabolomicsWorkbench() {
         createFolder: true,
         requireNewFolder: true,
         initializeGit: true,
+        metabolomicsWorkspace: true,
       });
       const targetProjectId = created.project.id;
       await mountMetabolomicsDataset(targetProjectId, picked, folderName);
       await qc.invalidateQueries({ queryKey: workspaceKey("listProjects") });
       await qc.invalidateQueries({ queryKey: workspaceKey("metabolomicsWorkspace", targetProjectId) });
       setSelectedProjectId(targetProjectId);
-      showAlert(`已创建轻量分析工作区并只读挂载本地样本目录（不修改原始数据）：${folderName}`, "success");
+      showAlert(m.meta_wb_ok_open_local({ name: folderName }), "success");
       return targetProjectId;
     } catch (cause) {
-      showAlert(`打开本地文件夹失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+      showAlert(m.meta_wb_err_open_local({ msg: cause instanceof Error ? cause.message : String(cause) }), "error");
       return null;
     } finally {
       setCreatingProject(false);
@@ -875,7 +911,7 @@ export function MetabolomicsWorkbench() {
       setSelectedChipId(null);
       refreshWorkspace();
     } catch (cause) {
-      showAlert(`新建任务失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+      showAlert(m.meta_wb_err_new_task({ msg: cause instanceof Error ? cause.message : String(cause) }), "error");
     } finally {
       setSending(false);
     }
@@ -893,7 +929,7 @@ export function MetabolomicsWorkbench() {
         if (!createdId) return;
         projectId = createdId;
       }
-      const userPrompt = raw || "请扫描本次上传的材料文件，检查可用于代谢组学分析的数据起点并制定执行计划。";
+      const userPrompt = raw || m.meta_wb_default_upload_prompt();
 
       if (pendingFiles.length > 0) {
         const ensured = await dispatchMetabolomicsSession(projectId, {
@@ -901,7 +937,7 @@ export function MetabolomicsWorkbench() {
           model: selection?.model ?? undefined,
         });
         const uploaded = await prepareMaterialAttachments(projectId, pendingFiles);
-        const wrapped = `[代谢组学垂直工作台指令]\n请严格使用 \`orx-metabolomics\` 技能，通过 \`orx metabolomics status --project ${projectId}\` 与 \`orx metabolomics run <tool> --project ${projectId} --args-file <json>\`（Windows 下优先 \`--args-file\` / \`--args-base64\`，长任务自动入队并用 \`orx metabolomics job/cancel\` 查询或停止；严禁 \`Start-Process\` 或模糊 \`Stop-Process\` 杀 \`orx\` 进程，严禁手写统计脚本或自动批准审核表）执行确定性生信工具（如已附加研究材料包，可先读取材料原始目录并用 scan_inputs 探查）。\n\n用户需求：\n${userPrompt}`;
+        const wrapped = m.meta_wb_wrapped_prompt({ projectId, prompt: userPrompt });
         await sendChatMessage(
           ensured.session.id,
           wrapped,
@@ -924,7 +960,7 @@ export function MetabolomicsWorkbench() {
           prompt: userPrompt,
         });
         if (result.dispatchError) {
-          showAlert(`底层引擎派发失败：${result.dispatchError}`, "error");
+          showAlert(m.meta_wb_err_dispatch({ msg: result.dispatchError }), "error");
         } else if (!textOverride) {
           setPromptInput("");
         }
@@ -932,7 +968,7 @@ export function MetabolomicsWorkbench() {
       }
       refreshWorkspace();
     } catch (cause) {
-      showAlert(`启动底层执行引擎失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+      showAlert(m.meta_wb_err_start_engine({ msg: cause instanceof Error ? cause.message : String(cause) }), "error");
     } finally {
       setSending(false);
     }
@@ -946,7 +982,7 @@ export function MetabolomicsWorkbench() {
       const res = await scanMetabolomicsDirectory(trimmed, selectedProjectId || undefined);
       setScanPreview(res);
     } catch (cause) {
-      showAlert(`目录扫描失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+      showAlert(m.meta_wb_err_scan({ msg: cause instanceof Error ? cause.message : String(cause) }), "error");
     } finally {
       setScanning(false);
     }
@@ -969,7 +1005,7 @@ export function MetabolomicsWorkbench() {
         setScanning(false);
       }
     } catch (cause) {
-      showAlert(`选择数据目录失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+      showAlert(m.meta_wb_err_pick_data({ msg: cause instanceof Error ? cause.message : String(cause) }), "error");
     }
   };
 
@@ -993,7 +1029,7 @@ export function MetabolomicsWorkbench() {
       await qc.invalidateQueries({ queryKey: workspaceKey("metabolomicsWorkspace", targetProjectId) });
       refreshWorkspace();
     } catch (cause) {
-      showAlert(`挂载数据目录失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+      showAlert(m.meta_wb_err_mount({ msg: cause instanceof Error ? cause.message : String(cause) }), "error");
     } finally {
       setScanning(false);
     }
@@ -1009,14 +1045,14 @@ export function MetabolomicsWorkbench() {
         const job = await enqueueMetabolomicsJob(selectedProjectId, selectedTool, parsed);
         setToolOutput(JSON.stringify(job, null, 2));
         void qc.invalidateQueries({ queryKey: workspaceKey("metabolomicsJobs", selectedProjectId) });
-        showAlert(`已提交后台任务 ${job.id}，可在“数据与工具”面板查看进度与日志`, "info");
+        showAlert(m.meta_wb_ok_job_submitted({ id: job.id }), "info");
       } else {
         const result = await runMetabolomicsTool(selectedProjectId, selectedTool, parsed);
         setToolOutput(JSON.stringify(result, null, 2));
       }
       refreshWorkspace();
     } catch (cause) {
-      showAlert(`执行确定性工具失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+      showAlert(m.meta_wb_err_run_tool({ msg: cause instanceof Error ? cause.message : String(cause) }), "error");
     } finally {
       setToolBusy(false);
     }
@@ -1027,9 +1063,9 @@ export function MetabolomicsWorkbench() {
       await rescanLocalService();
       await qc.invalidateQueries({ queryKey: ["local-service-manifest"] });
       await qc.invalidateQueries({ queryKey: ["metabolomics", "environment"] });
-      showAlert("已完成本机软件、磁盘与数据目录扫描", "success");
+      showAlert(m.meta_wb_ok_rescan(), "success");
     } catch (cause) {
-      showAlert(`重扫本地服务失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+      showAlert(m.meta_wb_err_rescan({ msg: cause instanceof Error ? cause.message : String(cause) }), "error");
     }
   };
 
@@ -1038,9 +1074,9 @@ export function MetabolomicsWorkbench() {
       await setLocalSoftwarePath(id, path);
       await qc.invalidateQueries({ queryKey: ["local-service-manifest"] });
       await qc.invalidateQueries({ queryKey: ["metabolomics", "environment"] });
-      showAlert(path ? `已保存 ${id} 路径覆盖` : `已恢复 ${id} 自动探测`, "success");
+      showAlert(path ? m.meta_wb_ok_sw_saved({ id }) : m.meta_wb_ok_sw_reset({ id }), "success");
     } catch (cause) {
-      showAlert(`保存软件路径失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+      showAlert(m.meta_wb_err_sw_save({ msg: cause instanceof Error ? cause.message : String(cause) }), "error");
     }
   };
 
@@ -1049,7 +1085,7 @@ export function MetabolomicsWorkbench() {
       const picked = await pickProjectFolder();
       if (picked) await handleSaveSoftwarePath(id, picked);
     } catch (cause) {
-      showAlert(`选择软件目录失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+      showAlert(m.meta_wb_err_sw_pick({ msg: cause instanceof Error ? cause.message : String(cause) }), "error");
     }
   };
 
@@ -1060,12 +1096,15 @@ export function MetabolomicsWorkbench() {
       await qc.invalidateQueries({ queryKey: ["metabolomics", "environment"] });
       showAlert(
         path
-          ? `已配置谱库目录（${res.database.presentMspCount}/${res.database.requiredMspCount} MSP 就绪）`
-          : "已恢复默认谱库目录",
+          ? m.meta_wb_ok_db_saved({
+              present: res.database.presentMspCount,
+              required: res.database.requiredMspCount,
+            })
+          : m.meta_wb_ok_db_reset(),
         "success",
       );
     } catch (cause) {
-      showAlert(`配置谱库目录失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+      showAlert(m.meta_wb_err_db_save({ msg: cause instanceof Error ? cause.message : String(cause) }), "error");
     }
   };
 
@@ -1074,7 +1113,7 @@ export function MetabolomicsWorkbench() {
       const picked = await pickProjectFolder();
       if (picked) await handleSaveDatabaseDir(picked);
     } catch (cause) {
-      showAlert(`选择谱库目录失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+      showAlert(m.meta_wb_err_db_pick({ msg: cause instanceof Error ? cause.message : String(cause) }), "error");
     }
   };
 
@@ -1082,9 +1121,9 @@ export function MetabolomicsWorkbench() {
     try {
       await addAuthorizedRoot(path, label);
       await qc.invalidateQueries({ queryKey: ["local-service-manifest"] });
-      showAlert("已添加授权数据根目录并触发扫描", "success");
+      showAlert(m.meta_wb_ok_root_added(), "success");
     } catch (cause) {
-      showAlert(`添加数据目录失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+      showAlert(m.meta_wb_err_root_add({ msg: cause instanceof Error ? cause.message : String(cause) }), "error");
     }
   };
 
@@ -1093,7 +1132,7 @@ export function MetabolomicsWorkbench() {
       await removeAuthorizedRoot(id);
       await qc.invalidateQueries({ queryKey: ["local-service-manifest"] });
     } catch (cause) {
-      showAlert(`移除数据目录失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+      showAlert(m.meta_wb_err_root_rm({ msg: cause instanceof Error ? cause.message : String(cause) }), "error");
     }
   };
 
@@ -1102,7 +1141,7 @@ export function MetabolomicsWorkbench() {
       const picked = await pickProjectFolder();
       if (picked) await handleAddRoot(picked);
     } catch (cause) {
-      showAlert(`选择目录失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+      showAlert(m.meta_wb_err_root_pick({ msg: cause instanceof Error ? cause.message : String(cause) }), "error");
     }
   };
 
@@ -1116,9 +1155,9 @@ export function MetabolomicsWorkbench() {
     try {
       await mountMetabolomicsDataset(targetId, path, label);
       await qc.invalidateQueries({ queryKey: workspaceKey("metabolomicsWorkspace", targetId) });
-      showAlert(`已只读挂载数据集：${label}`, "success");
+      showAlert(m.meta_wb_ok_mounted_ds({ label }), "success");
     } catch (cause) {
-      showAlert(`挂载发现的数据集失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+      showAlert(m.meta_wb_err_mount_ds({ msg: cause instanceof Error ? cause.message : String(cause) }), "error");
     }
   };
 
@@ -1127,9 +1166,9 @@ export function MetabolomicsWorkbench() {
     try {
       await cancelMetabolomicsJob(selectedProjectId, jobId);
       await qc.invalidateQueries({ queryKey: workspaceKey("metabolomicsJobs", selectedProjectId) });
-      showAlert("已发送取消请求（含子进程树终止）", "info");
+      showAlert(m.meta_wb_ok_cancel_job(), "info");
     } catch (cause) {
-      showAlert(`取消任务失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+      showAlert(m.meta_wb_err_cancel_job({ msg: cause instanceof Error ? cause.message : String(cause) }), "error");
     }
   };
 
@@ -1144,18 +1183,18 @@ export function MetabolomicsWorkbench() {
       setArchiveFeedback({
         ok: true,
         title: archived.title,
-        message: "已将脱敏报告摘要归档至云端历史索引",
+        message: m.meta_wb_ok_archived(),
         archivedAt: new Date().toLocaleTimeString(),
       });
       void qc.invalidateQueries({ queryKey: ["cloud-history-index"] });
-      showAlert("已将脱敏报告摘要归档至云端历史索引", "success");
+      showAlert(m.meta_wb_ok_archived(), "success");
     } catch (cause) {
       const msg = cause instanceof Error ? cause.message : String(cause);
       setArchiveFeedback({
         ok: false,
-        message: `归档到云端失败：${msg}`,
+        message: m.meta_wb_err_archive({ msg }),
       });
-      showAlert(`归档到云端失败：${msg}`, "error");
+      showAlert(m.meta_wb_err_archive({ msg }), "error");
     } finally {
       setArchivingSummary(false);
     }
@@ -1272,7 +1311,7 @@ export function MetabolomicsWorkbench() {
           setExternalArtifact((cur) =>
             cur && cur.path === norm
               ? text === null
-                ? { ...cur, loading: false, error: "文件不存在或无法读取。" }
+                ? { ...cur, loading: false, error: m.meta_wb_err_file_missing() }
                 : { ...cur, loading: false, text }
               : cur,
           );
@@ -1280,7 +1319,7 @@ export function MetabolomicsWorkbench() {
         .catch((err) => {
           setExternalArtifact((cur) =>
             cur && cur.path === norm
-              ? { ...cur, loading: false, error: err instanceof Error ? err.message : "读取文件失败" }
+              ? { ...cur, loading: false, error: err instanceof Error ? err.message : m.meta_wb_err_file_read() }
               : cur,
           );
         });
@@ -1304,7 +1343,7 @@ export function MetabolomicsWorkbench() {
     METABOLOMICS_CATEGORIES.find((c) => c.id === activeCategoryId) ?? METABOLOMICS_CATEGORIES[0];
   const toggleDrawer = (tab: MetabolomicsDrawerTab) =>
     setDrawerTab((current) => (current === tab ? null : tab));
-  const floatingCardVisible = drawerTab === null && workspaceWide;
+  const floatingCardVisible = hasConversation && drawerTab === null && workspaceWide;
 
   const drawerNavItems: {
     id: MetabolomicsDrawerTab;
@@ -1316,80 +1355,49 @@ export function MetabolomicsWorkbench() {
   }[] = [
     {
       id: "data",
-      label: "数据与工具",
+      label: m.meta_wb_nav_data(),
       Icon: HardDrive,
-      badge: runningJobsCount > 0 ? `运行中 ${runningJobsCount}` : (workspace?.mounts.length ?? 0) > 0 ? workspace!.mounts.length : undefined,
+      badge: runningJobsCount > 0 ? m.meta_wb_nav_data_live({ count: runningJobsCount }) : (workspace?.mounts.length ?? 0) > 0 ? workspace!.mounts.length : undefined,
       live: runningJobsCount > 0,
     },
     {
       id: "reviews",
-      label: "科研审核",
+      label: m.meta_wb_nav_reviews(),
       Icon: ShieldAlert,
       badge: pendingReviewsCount > 0 ? pendingReviewsCount : undefined,
       warn: pendingReviewsCount > 0,
     },
     {
       id: "artifacts",
-      label: "产物报告",
+      label: m.meta_wb_nav_artifacts(),
       Icon: Package,
       badge: totalArtifactCount > 0 ? totalArtifactCount : undefined,
     },
     {
       id: "env",
-      label: "环境配置",
+      label: m.meta_wb_nav_env(),
       Icon: Cpu,
-      badge: mspMissing ? "MSP 未绑定" : env?.architecture,
+      badge: mspMissing ? m.meta_wb_nav_env_msp_warn() : env?.architecture,
       warn: mspMissing,
     },
   ];
 
   const renderComposer = (compact: boolean) => (
     <div className="w-full">
-      {!compact && (
-        <div className="relative mb-2.5 flex flex-wrap items-center gap-1.5 pe-14">
-          {activeCategory.chips.map((chip) => {
-            const Icon = chip.icon;
-            const selected = selectedChipId === chip.id;
-            return (
-              <button
-                key={chip.id}
-                type="button"
-                title={chip.description}
-                onClick={() => {
-                  setSelectedChipId(chip.id);
-                  setPromptInput(chip.prompt);
-                  requestAnimationFrame(() => draftRef.current?.focus());
-                }}
-                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
-                  selected
-                    ? "border-primary bg-primary-subtle text-primary"
-                    : "border-border-variant bg-background text-text hover:border-border-strong"
-                }`}
-              >
-                <Icon size={13} aria-hidden="true" className={selected ? "text-primary" : "text-subtext"} />
-                <span>{chip.label}</span>
-              </button>
-            );
-          })}
-          <img
-            src={metabolomicsEmblem}
-            alt="环境暴露代谢组学应用标识"
-            title="orx-metabolomics · 17 个确定性生信工具就绪"
-            width={48}
-            height={48}
-            className="pointer-events-none absolute -bottom-2 end-2 select-none"
-          />
-        </div>
-      )}
-
       <form
         onSubmit={(event) => {
           event.preventDefault();
           void handleSendPrompt();
         }}
-        className="@container research-home-composer !m-0 !max-w-none !w-full"
+        className={compact ? "@container m-0 w-full" : "@container research-home-composer !m-0 !max-w-none !w-full"}
       >
-        <div className="composer-box research-start-composer relative rounded-2xl border border-border-variant bg-background px-4 pt-3.5 pb-2.5">
+        <div
+          className={
+            compact
+              ? "composer-box relative flex flex-col rounded-xl border border-border bg-background px-3.5 pt-2.5 pb-2 shadow-elevated"
+              : "composer-box research-start-composer relative rounded-2xl border border-border-variant bg-background px-4 pt-4 pb-2.5"
+          }
+        >
           {matchedSkills.length > 0 && (
             <SkillMenu
               skills={matchedSkills}
@@ -1399,11 +1407,12 @@ export function MetabolomicsWorkbench() {
             />
           )}
           <label htmlFor="metabolomics-objective" className="sr-only">
-            代谢组学分析需求
+            {m.meta_wb_obj_aria()}
           </label>
           <textarea
             id="metabolomics-objective"
             ref={draftRef}
+            rows={compact ? 2 : undefined}
             value={promptInput}
             disabled={sending}
             onPaste={(event) => {
@@ -1460,12 +1469,14 @@ export function MetabolomicsWorkbench() {
             }}
             placeholder={
               compact
-                ? "继续描述分析步骤、样本分组修正或汇报口径（输入 / 调用技能）"
-                : "欢迎使用环境暴露代谢组学应用，请输入你的分析需求（输入 / 调用技能）"
+                ? m.meta_wb_ph_compact()
+                : m.meta_wb_ph_full()
             }
-            className={`block w-full resize-none border-0 bg-transparent p-0 text-sm text-text focus:border-0 focus:outline-none ${
-              compact ? "min-h-14" : "min-h-24 text-base"
-            }`}
+            className={
+              compact
+                ? "block min-h-14 max-h-44 w-full resize-none border-0 bg-transparent p-0 text-base leading-6 text-text field-sizing-content focus:border-0 focus:outline-none"
+                : "research-objective block min-h-24 w-full resize-none border-0 bg-transparent p-0 text-base text-text focus:border-0 focus:outline-none"
+            }
           />
 
           {attachments.length > 0 && (
@@ -1480,7 +1491,7 @@ export function MetabolomicsWorkbench() {
                   <span className="truncate">{file.name}</span>
                   <button
                     type="button"
-                    aria-label={`移除 ${file.name}`}
+                    aria-label={m.meta_wb_remove_file_aria({ name: file.name ?? "" })}
                     onClick={() => setAttachments(attachments.filter((_, i) => i !== index))}
                     className="inline-flex h-4 w-4 cursor-pointer items-center justify-center rounded-full text-muted hover:text-text"
                   >
@@ -1496,7 +1507,7 @@ export function MetabolomicsWorkbench() {
             type="file"
             multiple
             className="hidden"
-            aria-label="选择文件或 ZIP（支持多选）"
+            aria-label={m.meta_wb_upload_files_aria()}
             onChange={(event) => addFiles(event.target.files)}
           />
           <input
@@ -1507,39 +1518,36 @@ export function MetabolomicsWorkbench() {
             type="file"
             multiple
             className="hidden"
-            aria-label="上传样本文件夹"
+            aria-label={m.meta_wb_upload_folder_aria()}
             onChange={(event) => {
               addFiles(event.target.files);
               event.target.value = "";
             }}
           />
 
-          <div className="composer-actions research-start-toolbar flex min-h-11 flex-wrap items-center gap-1.5 border-t border-border-variant pt-2">
+          <div
+            className={
+              compact
+                ? "composer-actions flex min-h-11 flex-wrap items-center gap-2 border-t border-border-variant pt-2"
+                : "composer-actions research-start-toolbar flex min-h-12.5 flex-wrap items-center gap-2 border-t border-border-variant pt-2.5"
+            }
+          >
             <IconButton
               type="button"
-              title="上传文件或 ZIP（支持多选）"
-              aria-label="上传文件或 ZIP（支持多选）"
+              title={m.meta_wb_upload_files_aria()}
+              aria-label={m.meta_wb_upload_files_aria()}
               onClick={() => filePickerRef.current?.click()}
             >
               <FileUp size={16} />
             </IconButton>
             <IconButton
               type="button"
-              title="上传本地文件夹"
-              aria-label="上传本地文件夹"
+              title={m.meta_wb_upload_folder_btn()}
+              aria-label={m.meta_wb_upload_folder_btn()}
               onClick={() => folderPickerRef.current?.click()}
             >
               <FolderUp size={16} />
             </IconButton>
-            <button
-              type="button"
-              onClick={() => toggleDrawer("data")}
-              title="查看 17 个确定性代谢组学工具与流程阶段"
-              className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border-variant bg-surface px-2.5 text-xs font-medium text-primary transition-colors hover:border-primary"
-            >
-              <FlaskConical size={12} aria-hidden="true" />
-              <span>orx-metabolomics · {toolsQuery.data?.length ?? 17}</span>
-            </button>
 
             <div className="min-w-0 flex-1" />
 
@@ -1566,12 +1574,26 @@ export function MetabolomicsWorkbench() {
               onSelectAutonomy={(preferredAutonomy) => saveSelection.mutate({ preferredAutonomy })}
             />
 
+            <button
+              type="button"
+              onClick={() => toggleDrawer("data")}
+              title={m.meta_wb_tools_chip_title()}
+              className={
+                compact
+                  ? "inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-surface px-2.5 text-xs font-medium text-text transition-colors hover:bg-hover-subtle"
+                  : "inline-flex h-10 shrink-0 cursor-pointer items-center gap-2 rounded-xl bg-surface px-3 text-sm font-medium text-text transition-colors hover:bg-hover-subtle"
+              }
+            >
+              <FlaskConical size={compact ? 13 : 15} className="shrink-0 text-primary" aria-hidden="true" />
+              <span className="truncate">{m.meta_wb_tools_chip_label({ count: toolsQuery.data?.length ?? 17 })}</span>
+            </button>
+
             {sessionBusy && sessionId ? (
               <IconButton
                 type="button"
                 variant="default"
-                title="停止当前执行"
-                aria-label="停止当前执行"
+                title={m.meta_wb_stop_aria()}
+                aria-label={m.meta_wb_stop_aria()}
                 onClick={() => void interruptChat(sessionId)}
               >
                 <Square size={14} />
@@ -1581,8 +1603,8 @@ export function MetabolomicsWorkbench() {
                 type="submit"
                 variant="primary"
                 className="send-btn"
-                title="发送指令"
-                aria-label="发送指令"
+                title={m.meta_wb_send_aria()}
+                aria-label={m.meta_wb_send_aria()}
                 disabled={sending || (!promptInput.trim() && attachments.length === 0)}
               >
                 {sending ? <Spinner /> : <CornerDownLeft size={16} />}
@@ -1593,9 +1615,9 @@ export function MetabolomicsWorkbench() {
       </form>
 
       {/* 对话框下方上下文条：项目选择 + 挂载数据目录状态 + 审核提醒 */}
-      <div className="mt-2 flex flex-wrap items-center gap-2 px-1">
+      <div className="mt-2.5 flex flex-wrap items-center gap-2">
         <ProjectSelectorButton
-          projects={researchProjects}
+          projects={selectorProjects}
           activity={activityQuery.data ?? []}
           projectId={selectedProjectId}
           creating={creatingProject}
@@ -1604,37 +1626,33 @@ export function MetabolomicsWorkbench() {
           onNewProject={() => void createDedicatedProject()}
           onOpenLocalFolder={() => void openLocalFolderProject()}
         />
-        <span className="h-3.5 w-px bg-border-variant" aria-hidden="true" />
         <button
           type="button"
           onClick={() => toggleDrawer("data")}
-          className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs transition-colors ${
+          className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl px-3 text-xs font-medium transition-colors ${
             workspace?.mounts.length
-              ? "text-text hover:bg-surface"
-              : "text-accent-amber hover:bg-accent-amber-subtle"
+              ? "metabolomics-context-btn text-text"
+              : "metabolomics-context-btn-warn"
           }`}
         >
-          <HardDrive size={13} aria-hidden="true" />
+          <HardDrive size={14} aria-hidden="true" className={workspace?.mounts.length ? "text-subtext" : undefined} />
           <span>
             {workspace?.mounts.length
-              ? `已挂载 ${workspace.mounts.length} 个数据目录（${workspace.mounts[0].label}）`
-              : "选择 / 挂载质谱数据目录"}
+              ? m.meta_wb_mounted_btn({ count: workspace.mounts.length, label: workspace.mounts[0].label })
+              : m.meta_wb_mount_btn()}
           </span>
           <ChevronDown size={12} className="text-muted" aria-hidden="true" />
         </button>
 
         {pendingReviewsCount > 0 && (
-          <>
-            <span className="h-3.5 w-px bg-border-variant" aria-hidden="true" />
-            <button
-              type="button"
-              onClick={() => setDrawerTab("reviews")}
-              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg bg-accent-amber-subtle px-2.5 text-xs font-medium text-accent-amber"
-            >
-              <ShieldAlert size={12} aria-hidden="true" />
-              <span>待科研审核 ({pendingReviewsCount})</span>
-            </button>
-          </>
+          <button
+            type="button"
+            onClick={() => setDrawerTab("reviews")}
+            className="metabolomics-context-btn-warn inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl px-3 text-xs font-medium transition-colors"
+          >
+            <ShieldAlert size={14} aria-hidden="true" />
+            <span>{m.meta_wb_pending_reviews_btn({ count: pendingReviewsCount })}</span>
+          </button>
         )}
       </div>
     </div>
@@ -1642,37 +1660,35 @@ export function MetabolomicsWorkbench() {
 
   return (
     <PlatformFrame projectId={selectedProjectId || undefined}>
-      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-canvas">
+      <div className="research-home relative flex min-h-0 flex-1 flex-col overflow-hidden">
         {/* 顶部栏：与通用会话页头对齐，Windows 无边框窗口预留右侧标题栏按钮安全区 */}
-        <header
-          className={`flex h-16 shrink-0 items-center justify-between gap-4 bg-canvas px-4 sm:px-6 win-titlebar:pe-38 ${
-            hasConversation ? "border-b border-border-variant" : ""
-          }`}
-        >
+        <header className="product-header flex h-16 shrink-0 items-center justify-between gap-4 border-b border-border-variant px-4 sm:px-6 win-titlebar:pe-38">
           <div className="flex min-w-0 items-center gap-2.5">
-            <span className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full border border-border-variant bg-background px-3 py-1 text-xs font-medium text-text">
-              <img src={metabolomicsEmblem} alt="" width={16} height={16} className="shrink-0" />
-              <span>环境暴露代谢组学</span>
-              <Link
-                to="/disciplines"
-                title="退出应用，返回学科广场"
-                aria-label="退出应用，返回学科广场"
-                className="inline-flex h-4 w-4 items-center justify-center rounded-full text-muted no-underline transition-colors hover:bg-surface hover:text-text"
-              >
-                <X size={12} aria-hidden="true" />
-              </Link>
+            <Link
+              to="/disciplines"
+              title={m.meta_wb_exit_aria()}
+              aria-label={m.meta_wb_exit_aria()}
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 text-sm text-subtext no-underline transition-colors hover:bg-surface hover:text-text"
+            >
+              <ArrowLeft size={15} aria-hidden="true" />
+              <span className="max-sm:hidden">{m.meta_wb_back_disciplines()}</span>
+            </Link>
+            <span className="h-4 w-px shrink-0 bg-border-variant" aria-hidden="true" />
+            <span className="inline-flex min-w-0 items-center gap-2 text-sm font-medium text-text">
+              <FlaskConical size={15} className="shrink-0 text-primary" aria-hidden="true" />
+              <span className="truncate">{m.meta_wb_app_name()}</span>
             </span>
 
             {hasConversation && selectedProjectId && (
               <Button size="small" variant="default" className="shrink-0 whitespace-nowrap" disabled={sending} onClick={() => void handleNewTask()}>
                 <Plus size={12} />
-                新建任务
+                {m.meta_wb_new_task()}
               </Button>
             )}
           </div>
 
           {!floatingCardVisible && (
-            <nav aria-label="工作区工具" className="flex shrink-0 items-center justify-end gap-2">
+            <nav aria-label={m.meta_wb_tools_nav_aria()} className="flex shrink-0 items-center justify-end gap-2">
               {drawerNavItems.map(({ id, label, Icon, warn, live }) => (
                 <IconButton
                   key={id}
@@ -1700,11 +1716,11 @@ export function MetabolomicsWorkbench() {
                 <Link
                   to="/projects/$projectId/tasks/$sessionId"
                   params={{ projectId: selectedProjectId, sessionId }}
-                  title="在通用工作区打开完整会话（含文件树与终端）"
-                  aria-label="在通用工作区打开完整会话"
+                  title={m.meta_wb_full_session_title()}
+                  aria-label={m.meta_wb_full_session_aria()}
                   className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-border-variant bg-background px-2 text-xs text-subtext no-underline transition-colors hover:border-primary hover:text-primary"
                 >
-                  <span>完整会话</span>
+                  <span>{m.meta_wb_full_session()}</span>
                   <ArrowUpRight size={13} aria-hidden="true" />
                 </Link>
               )}
@@ -1712,7 +1728,6 @@ export function MetabolomicsWorkbench() {
           )}
         </header>
 
-        {/* 顶部通栏提示置于主体容器之外，确保右侧悬浮「工作区」卡片永不遮挡横幅按钮 */}
         <LocalEngineBanner />
         {isCloudHost && auth?.user && (() => {
           const onlineNodes = (cloudNodesQuery.data ?? []).filter((node) => node.online);
@@ -1736,7 +1751,9 @@ export function MetabolomicsWorkbench() {
                 {onlineNodes.length > 0 ? (
                   <>
                     <span className="font-medium text-text">
-                      本地节点在线：{onlineNodes.map((n) => `${n.deviceName} (${n.os})`).join("、")}
+                      {m.meta_wb_node_online({
+                        nodes: onlineNodes.map((n) => `${n.deviceName} (${n.os})`).join(getLocale() === "en" ? ", " : "\u3001"),
+                      })}
                     </span>
                     {primaryNode?.capabilities.software
                       ?.filter((sw) => sw.id === "msconvert" || sw.id === "msdial")
@@ -1749,28 +1766,38 @@ export function MetabolomicsWorkbench() {
                               : "border border-border-variant bg-background text-muted"
                           }`}
                         >
-                          {sw.name} {sw.ready ? "就绪" : "未就绪"}
+                          {sw.name} {sw.ready ? m.meta_wb_node_sw_ready() : m.meta_wb_node_sw_missing()}
                         </span>
                       ))}
                     {totalActiveJobs > 0 && (
                       <span className="rounded-full bg-accent-amber-subtle px-2 py-0.5 text-xs font-medium text-accent-amber">
-                        运行中任务 {totalActiveJobs}
+                        {m.meta_wb_node_jobs({ count: totalActiveJobs })}
                       </span>
                     )}
                   </>
                 ) : (
                   <span>
-                    数十 GB 质谱原始数据与 Windows ProteoWizard / MS-DIAL 需在本机桌面客户端运行
+                    {m.meta_wb_cloud_hint()}
                   </span>
                 )}
               </div>
-              <a
-                href={deeplinkHref}
-                className="inline-flex items-center gap-1 rounded-lg border border-border-variant bg-background px-2.5 py-1 text-xs font-medium text-primary no-underline transition-colors hover:border-primary"
-              >
-                <span>在本地客户端打开</span>
-                <ArrowUpRight size={12} aria-hidden="true" />
-              </a>
+              <div className="flex items-center gap-2">
+                {onlineNodes.length === 0 && (
+                  <Link
+                    to="/download"
+                    className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-xs font-medium text-background no-underline transition-colors hover:bg-primary-hover"
+                  >
+                    <span>{m.meta_wb_dl_desktop()}</span>
+                  </Link>
+                )}
+                <a
+                  href={deeplinkHref}
+                  className="inline-flex items-center gap-1 rounded-lg border border-border-variant bg-background px-2.5 py-1 text-xs font-medium text-primary no-underline transition-colors hover:border-primary"
+                >
+                  <span>{m.meta_wb_open_desktop()}</span>
+                  <ArrowUpRight size={12} aria-hidden="true" />
+                </a>
+              </div>
             </div>
           );
         })()}
@@ -1779,22 +1806,21 @@ export function MetabolomicsWorkbench() {
             role="alert"
             className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-accent-red/30 bg-surface px-4 py-2 text-xs text-text"
           >
-            <span className="min-w-0 flex-1">项目列表读取失败：{projectsErrorMessage}</span>
+            <span className="min-w-0 flex-1">{m.meta_wb_proj_list_err({ msg: projectsErrorMessage })}</span>
             <Button size="small" variant="default" onClick={() => void projectsQuery.refetch()}>
-              重试
+              {m.meta_wb_retry()}
             </Button>
           </div>
         )}
 
-        {/* 主体区域：中心主对话栏 + 可选右侧滑出检查面板 */}
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
           {floatingCardVisible && (
             <div className="workspace-tools absolute end-3.5 top-4 z-30">
               <nav
-                aria-label="工作区工具"
+                aria-label={m.meta_wb_tools_nav_aria()}
                 className="workspace-tools-card flex w-60 flex-col gap-0.5 rounded-xl border border-border bg-background px-1.5 py-2 shadow-elevated"
               >
-                <h2 className="m-0 px-2 pt-1 pb-2 text-sm font-normal text-subtext">工作区</h2>
+                <h2 className="m-0 px-2 pt-1 pb-2 text-sm font-normal text-subtext">{m.meta_wb_card_workspace()}</h2>
                 {drawerNavItems.map(({ id, label, Icon, badge, warn, live }) => (
                   <MenuItem key={id} className="min-h-7 py-1" onClick={() => setDrawerTab(id)}>
                     <span className="flex min-w-0 items-center gap-4">
@@ -1814,16 +1840,16 @@ export function MetabolomicsWorkbench() {
                 ))}
                 {sessionId && selectedProjectId && (
                   <div className="mt-2 border-t border-border/50 pt-3">
-                    <h2 className="m-0 px-2 pt-1 pb-2 text-sm font-normal text-subtext">当前会话</h2>
+                    <h2 className="m-0 px-2 pt-1 pb-2 text-sm font-normal text-subtext">{m.meta_wb_card_session()}</h2>
                     <Link
                       to="/projects/$projectId/tasks/$sessionId"
                       params={{ projectId: selectedProjectId, sessionId }}
-                      title="在通用工作区打开完整会话（含文件树与终端）"
+                      title={m.meta_wb_full_session_title()}
                       className="flex min-h-7 items-center justify-between gap-2 rounded-lg px-2 py-1 text-sm text-text no-underline transition-colors hover:bg-surface"
                     >
                       <span className="flex items-center gap-4">
                         <ArrowUpRight size={15} className="shrink-0" aria-hidden="true" />
-                        <span>完整会话</span>
+                        <span>{m.meta_wb_full_session()}</span>
                       </span>
                     </Link>
                   </div>
@@ -1832,7 +1858,7 @@ export function MetabolomicsWorkbench() {
             </div>
           )}
 
-          <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <main className={`flex min-h-0 flex-1 flex-col overflow-hidden ${floatingCardVisible ? "pe-64" : ""}`}>
             {workspaceErrorMessage ? (
               <div className="flex flex-1 flex-col items-center justify-center px-6 py-10">
                 <div
@@ -1843,30 +1869,65 @@ export function MetabolomicsWorkbench() {
                     <ShieldAlert size={18} className="mt-0.5 shrink-0 text-accent-amber" aria-hidden="true" />
                     <div className="min-w-0 flex-1">
                       <h2 className="m-0 text-base font-semibold text-text">
-                        {workspaceAuthBlocked ? "当前登录态无法打开该历史项目" : "无法加载代谢组学工作区"}
+                        {blockedByOtherOwnerOrEnv
+                          ? m.meta_wb_ws_err_other_owner()
+                          : workspaceAuthBlocked
+                            ? m.meta_wb_ws_err_auth()
+                            : m.meta_wb_ws_err_load()}
                       </h2>
                       <p className="m-0 mt-1 text-sm text-subtext">{workspaceErrorMessage}</p>
+                      {blockedByOtherOwnerOrEnv && (
+                        <p className="m-0 mt-1 text-xs text-muted">
+                          {m.meta_wb_ws_err_owner_desc()}
+                        </p>
+                      )}
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 pt-1">
-                    {workspaceAuthBlocked && auth?.login && (
-                      <Button size="small" variant="primary" onClick={() => auth.login()}>
-                        重新登录账号
+                    {blockedByOtherOwnerOrEnv ? (
+                      <Button
+                        size="small"
+                        variant="primary"
+                        onClick={() => {
+                          setSelectedProjectId("");
+                          clearStoredProjectId(activeUserId);
+                          void navigate({ to: "/apps/metabolomics", search: {}, replace: true });
+                        }}
+                      >
+                        {m.meta_wb_back_home()}
                       </Button>
+                    ) : (
+                      workspaceAuthBlocked &&
+                      auth?.login && (
+                        <Button size="small" variant="primary" onClick={() => auth.login()}>
+                          {m.meta_wb_relogin()}
+                        </Button>
+                      )
                     )}
                     <Button size="small" variant="default" onClick={() => void workspaceQuery.refetch()}>
-                      重试
+                      {m.meta_wb_retry()}
                     </Button>
-                    <Button
-                      size="small"
-                      variant="default"
-                      onClick={() => {
-                        setSelectedProjectId("");
-                        clearStoredProjectId(activeUserId);
-                      }}
-                    >
-                      返回工作台首页
-                    </Button>
+                    {!blockedByOtherOwnerOrEnv && (
+                      <Button
+                        size="small"
+                        variant="default"
+                        onClick={() => {
+                          setSelectedProjectId("");
+                          clearStoredProjectId(activeUserId);
+                          void navigate({ to: "/apps/metabolomics", search: {}, replace: true });
+                        }}
+                      >
+                        {m.meta_wb_back_home()}
+                      </Button>
+                    )}
+                    {blockedByOtherOwnerOrEnv && (
+                      <Link
+                        to="/settings/account"
+                        className="inline-flex h-7 items-center rounded-lg px-2 text-xs text-subtext no-underline hover:bg-surface hover:text-text"
+                      >
+                        {m.meta_wb_acct_settings()}
+                      </Link>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1876,14 +1937,14 @@ export function MetabolomicsWorkbench() {
                   role="alert"
                   className="flex w-full max-w-xl flex-col gap-3 rounded-2xl border border-border bg-background p-6"
                 >
-                  <h2 className="m-0 text-base font-semibold text-text">历史对话加载失败</h2>
+                  <h2 className="m-0 text-base font-semibold text-text">{m.meta_wb_hist_err_title()}</h2>
                   <p className="m-0 text-sm text-subtext">{historyErrorMessage}</p>
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     <Button size="small" variant="primary" onClick={() => void messagesQuery.refetch()}>
-                      重试加载对话
+                      {m.meta_wb_hist_retry()}
                     </Button>
                     <Button size="small" variant="default" onClick={() => refreshWorkspace()}>
-                      刷新工作区
+                      {m.meta_wb_hist_refresh()}
                     </Button>
                   </div>
                 </div>
@@ -1895,67 +1956,141 @@ export function MetabolomicsWorkbench() {
                 className="flex flex-1 items-center justify-center gap-2 px-6 py-10 text-sm text-subtext"
               >
                 <Spinner />
-                <span>正在加载历史项目与对话…</span>
+                <span>{m.meta_wb_hist_loading()}</span>
               </div>
             ) : !hasConversation ? (
-              <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-10">
-                <div className="flex w-full max-w-3xl flex-col items-center">
-                  <h1 className="m-0 text-center text-2xl font-semibold tracking-tight text-text sm:text-3xl">
-                    环境暴露代谢组学 · 让暴露分析科学又高效
-                  </h1>
+              <div className="home research-home flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
+                <div className="home-inner research-home-inner max-w-294 my-0 mx-auto pt-10 px-7 pb-16 [@media((max-width:_960px))]:px-5 max-sm:px-4">
+                  <section className="research-start mb-12" aria-labelledby="metabolomics-home-title">
+                    <header className="research-start-heading mb-8">
+                      <div className="flex items-start gap-4">
+                        <div className="metabolomics-brand-mark flex shrink-0 items-center justify-center" aria-hidden="true">
+                          <FlaskConical size={28} strokeWidth={1.9} />
+                        </div>
+                        <div className="min-w-0">
+                          <h1 id="metabolomics-home-title" className="product-page-title m-0">
+                            {m.meta_wb_headline()}
+                          </h1>
+                          <p className="m-0 mt-1.5 text-base leading-relaxed text-subtext">
+                            {m.meta_wb_subtitle()}
+                          </p>
+                        </div>
+                      </div>
+                    </header>
 
-                  {/* 居中领域阶段分类条（对齐 WorkBuddy 应用子场景栏） */}
-                  <div
-                    role="tablist"
-                    aria-label="代谢组学能力分类"
-                    className="mt-4 inline-flex flex-wrap items-center justify-center gap-1 rounded-full border border-border-variant bg-background p-1"
-                  >
-                    {METABOLOMICS_CATEGORIES.map((category) => {
-                      const active = category.id === activeCategoryId;
-                      return (
-                        <button
-                          key={category.id}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          onClick={() => {
-                            setActiveCategoryId(category.id);
-                            setSelectedChipId(null);
-                          }}
-                          className={`cursor-pointer rounded-full px-3.5 py-1 text-xs font-medium transition-colors ${
-                            active ? "bg-surface text-text" : "text-subtext hover:text-text"
-                          }`}
-                        >
-                          {category.label}
-                        </button>
-                      );
-                    })}
-                  </div>
+                    {renderComposer(false)}
+                  </section>
 
-                  {/* 主对话框及上方快捷能力胶囊 */}
-                  <div className="mt-7 w-full">{renderComposer(false)}</div>
-
-                  {/* 对话框下方推荐直达句（对齐 WorkBuddy 底部推荐示例胶囊） */}
-                  <div className="mt-6 flex w-full flex-col items-start gap-2">
-                    {METABOLOMICS_STARTERS.map((starter) => (
-                      <button
-                        key={starter.label}
-                        type="button"
-                        disabled={sending}
-                        onClick={() => void handleSendPrompt(starter.prompt)}
-                        className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-border-variant bg-background px-3.5 py-1.5 text-left text-xs text-subtext transition-colors hover:border-primary hover:text-text disabled:cursor-not-allowed disabled:opacity-60"
+                  <section aria-labelledby="metabolomics-scenarios-title" className="min-w-0">
+                    <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+                      <h2 id="metabolomics-scenarios-title" className="product-page-section-title m-0 text-text">
+                        {m.meta_wb_scenarios_title()}
+                      </h2>
+                      <div
+                        role="tablist"
+                        aria-label={m.meta_wb_cat_aria()}
+                        className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border-variant bg-surface p-1"
                       >
-                        <span className="truncate">{starter.label}</span>
-                        <ArrowUpRight size={12} className="shrink-0 text-muted" aria-hidden="true" />
-                      </button>
-                    ))}
-                  </div>
+                        {METABOLOMICS_CATEGORIES.map((category) => {
+                          const active = category.id === activeCategoryId;
+                          return (
+                            <button
+                              key={category.id}
+                              type="button"
+                              role="tab"
+                              aria-selected={active}
+                              onClick={() => {
+                                setActiveCategoryId(category.id);
+                                setSelectedChipId(null);
+                              }}
+                              className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                                active
+                                  ? "bg-background text-primary shadow-hairline"
+                                  : "text-subtext hover:text-text"
+                              }`}
+                            >
+                              {category.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div
+                      className={`grid grid-cols-1 gap-3.5 sm:grid-cols-2 ${
+                        activeCategory.chips.length === 5 ? "lg:grid-cols-5" : "lg:grid-cols-4"
+                      }`}
+                    >
+                      {activeCategory.chips.map((chip, index) => {
+                        const Icon = chip.icon;
+                        const selected = selectedChipId === chip.id;
+                        return (
+                          <button
+                            key={chip.id}
+                            type="button"
+                            aria-pressed={selected}
+                            onClick={() => {
+                              setSelectedChipId(chip.id);
+                              setPromptInput(chip.prompt);
+                              requestAnimationFrame(() => draftRef.current?.focus());
+                            }}
+                            className={`metabolomics-stage-card group flex min-h-36 cursor-pointer flex-col items-start gap-2.5 rounded-xl border p-4 text-start ${
+                              selected ? "is-selected" : ""
+                            }`}
+                          >
+                            <div className="flex w-full items-center justify-between gap-2">
+                              <span
+                                className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                                  selected
+                                    ? "bg-primary-subtle text-primary"
+                                    : "bg-surface text-subtext group-hover:text-primary"
+                                }`}
+                              >
+                                <Icon size={16} aria-hidden="true" />
+                              </span>
+                              {activeCategory.id === "all" && (
+                                <span className="text-xs font-medium tabular-nums text-muted">
+                                  {String(index + 1).padStart(2, "0")}
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-sm font-medium leading-snug text-text">{chip.label}</span>
+                            <span className="line-clamp-3 text-xs leading-relaxed text-subtext">
+                              {chip.description}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="mt-8">
+                      <h3 className="m-0 mb-3 text-sm font-medium text-subtext">{m.meta_wb_starters_title()}</h3>
+                      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                        {METABOLOMICS_STARTERS.map((starter) => (
+                          <button
+                            key={starter.label}
+                            type="button"
+                            disabled={sending}
+                            onClick={() => void handleSendPrompt(starter.prompt)}
+                            className="metabolomics-stage-card group flex cursor-pointer items-center justify-between gap-3 rounded-xl border px-4 py-3 text-start text-sm text-text disabled:cursor-not-allowed disabled:opacity-60"
+                          >
+                            <span className="line-clamp-2 min-w-0 leading-snug">{starter.label}</span>
+                            <ArrowUpRight
+                              size={15}
+                              aria-hidden="true"
+                              className="shrink-0 text-muted transition-colors group-hover:text-primary"
+                            />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </section>
                 </div>
               </div>
             ) : (
               <>
-                <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-                  <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
+                <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges] px-4 sm:px-6 py-5">
+                  <div className="mx-auto flex w-full max-w-readable flex-col gap-4">
                     <ChatImageScope projectId={selectedProjectId} sessionId={sessionId}>
                       {visibleMessages.map((message, index) => {
                         const isTail = index === visibleMessages.length - 1;
@@ -1987,8 +2122,8 @@ export function MetabolomicsWorkbench() {
                   </div>
                 </div>
 
-                <div className="shrink-0 border-t border-border-variant bg-canvas px-6 py-3">
-                  <div className="mx-auto w-full max-w-3xl">{renderComposer(true)}</div>
+                <div className="shrink-0 border-t border-border-variant px-4 sm:px-6 py-3">
+                  <div className="mx-auto w-full max-w-readable">{renderComposer(true)}</div>
                 </div>
               </>
             )}

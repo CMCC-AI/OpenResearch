@@ -1,4 +1,6 @@
 import { PersonalResearchGate } from "./PersonalResearchGate";
+import { withLocaleHeaders } from "../locale";
+import { m } from "../paraglide/messages.js";
 import { Spinner } from "../components/ui";
 import { useEffect, useState, type ReactNode } from "react";
 
@@ -28,10 +30,10 @@ export function CloudWorkspace({ children }: { children: ReactNode }) {
     const controller = new AbortController();
     const refresh = async () => {
       try {
-        const response = await fetch("/_platform/context", { signal: controller.signal, cache: "no-store" });
-        if (!response.ok) throw new Error("登录已过期或工作空间权限已变更，请返回平台重新进入。");
+        const response = await fetch("/_platform/context", { signal: controller.signal, headers: withLocaleHeaders(), cache: "no-store" });
+        if (!response.ok) throw new Error(m.cloud_session_expired());
         setContext(await response.json() as Context); setError(null);
-      } catch (cause) { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "无法连接平台"); }
+      } catch (cause) { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : m.cloud_connect_failed()); }
     };
     void refresh(); const timer = setInterval(() => void refresh(), 10_000);
     return () => { controller.abort(); clearInterval(timer); };
@@ -40,7 +42,7 @@ export function CloudWorkspace({ children }: { children: ReactNode }) {
   const portal = context?.portal || `${location.protocol}//${location.host.replace(/^[0-9a-f-]{36}\./, "")}`;
   if (error) return <main className="flex h-full flex-col items-center justify-center gap-4 bg-canvas px-6 text-text">
     <p role="alert" className="max-w-140 text-center text-subtext">{error}</p>
-    <a href={portal} className="rounded-lg bg-primary px-4 py-2 text-background no-underline">返回首页</a>
+    <a href={portal} className="rounded-lg bg-primary px-4 py-2 text-background no-underline">{m.cloud_back_home()}</a>
   </main>;
   if (!context) return <main className="flex h-full items-center justify-center bg-canvas"><Spinner /></main>;
   return context.privateSpaces

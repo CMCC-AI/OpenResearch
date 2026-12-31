@@ -1504,22 +1504,30 @@ async fn fetch_deep_literature_papers(
     Ok((page, web_url))
 }
 
-pub(super) async fn deep_literature_status() -> ApiResult {
+pub(super) async fn deep_literature_status(
+    crate::locale::RequestLocale(locale): crate::locale::RequestLocale,
+) -> ApiResult {
     match fetch_deep_literature_papers("", "hot", 1, 0).await {
         Ok((_, web_url)) => Ok(Json(json!({
             "connected": true,
             "webUrl": web_url,
-            "message": "Deep Literature 已连接",
+            "message": locale.text("Deep Literature connected", "Deep Literature 已连接"),
         }))),
         Err(_) => Ok(Json(json!({
             "connected": false,
             "webUrl": null,
-            "message": "文献服务暂不可用，请检查服务配置或稍后重试",
+            "message": locale.text(
+                "Literature service is temporarily unavailable. Check configuration or try again later.",
+                "文献服务暂不可用，请检查服务配置或稍后重试",
+            ),
         }))),
     }
 }
 
-pub(super) async fn deep_literature_papers(Query(q): Query<DeepLiteratureQ>) -> ApiResult {
+pub(super) async fn deep_literature_papers(
+    crate::locale::RequestLocale(locale): crate::locale::RequestLocale,
+    Query(q): Query<DeepLiteratureQ>,
+) -> ApiResult {
     let query = q.q.unwrap_or_default();
     let query = query.trim();
     validate_literature_query(query, q.offset.unwrap_or(0))?;
@@ -1534,7 +1542,12 @@ pub(super) async fn deep_literature_papers(Query(q): Query<DeepLiteratureQ>) -> 
         .map_err(|_| {
             ApiError(
                 StatusCode::BAD_GATEWAY,
-                "文献服务暂不可用，请稍后重试".to_string(),
+                locale
+                    .text(
+                        "Literature service is temporarily unavailable. Please try again later.",
+                        "文献服务暂不可用，请稍后重试",
+                    )
+                    .to_string(),
             )
         })?;
     let papers = page

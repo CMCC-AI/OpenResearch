@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
+import { zhMessages } from "./paraglideMock.mjs";
 import { snapshotMessages } from "../src/product/caseSnapshot.ts";
 import * as markdownTarget from "../src/markdownTarget.ts";
 import * as markdownNormalization from "../src/markdownNormalization.ts";
@@ -14,7 +15,7 @@ const require=createRequire(import.meta.url);
 function load(path,stubs) {
   const source=readFileSync(new URL(path,import.meta.url),"utf8");
   const code=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
-  const exports={};new Function("require","exports",code)((name)=>name in stubs?stubs[name]:/\.(svg|png|webp)$/.test(name)?{default:name}:require(name),exports);return exports;
+  const exports={};new Function("require","exports",code)((name)=>name in stubs?stubs[name]:name.endsWith("/paraglide/messages.js")?zhMessages:name.endsWith("/locale")?{useLocale:()=>"zh-CN",withLocaleHeaders:(h={})=>({...h,"X-ORX-Locale":"zh-CN"})}:/\.(svg|png|webp)$/.test(name)?{default:name}:require(name),exports);return exports;
 }
 const detail={id:"case-1",title:"一个真实项目",summary:"已完成的研究",category:"人工智能",status:"published",revision:1,files:[{id:"file-1",name:"成果.html",size:10,sha256:"abc"}],snapshot:{sessions:[{title:"原有研究会话",messages:[{id:"message-1",parentId:null,role:"assistant",createdAt:1,content:'<script>window.executed=true</script>\n![private](/api/projects/private/file/raw?p=secret)\n工具输出：完整结果'}]}]}};
 let mountedWorkspace = null;
@@ -28,6 +29,8 @@ const markdown = load("../src/components/Md.tsx", {
   "../tabPreview": {tabOpenGestureHandlers:()=>({})},
   "./ui": {}, "../api": {},
   "./InlineHtmlFigure": {InlineHtmlFigure:()=>{throw Error("No HTML figure in public snapshots")}},
+  "./MermaidDiagram": {MermaidDiagram:({code})=>React.createElement("pre",null,code)},
+  "./mermaidHelpers": {isMermaidLanguage:()=>false},
   "./ImageCarousel": {ImageCarousel:({children})=>children,ImageCarouselContext:React.createContext(null)},
   "../imageZoom": {}, "../markdownTarget": markdownTarget,
 });
@@ -307,4 +310,25 @@ test("gateway sessions route public cases, covers, and read-only assets through 
   const previewGw = components([detail], true, { data: detail, isPending: false, isFetching: false, error: null, refetch: async () => {} }, null, [detail], "gateway", "https://platform.example.com");
   const previewHtml = renderToStaticMarkup(React.createElement(previewGw.CaseDetailPage, { caseId: detail.id, adminPreview: true }));
   assert.match(previewHtml, /请在网页管理后台预览案例草稿/);
+});
+
+test("full-page cases view organizes cases into general, discipline, and workflow sections", () => {
+  const generalCase = { id: "g1", title: "通用文献综述", summary: "跨学科综述", category: "文献综述", status: "published", revision: 1 };
+  const disciplineCase = { id: "d1", title: "非靶向代谢组分析", summary: "差异代谢物筛选", category: "代谢组学", status: "published", revision: 1 };
+  const workflowCase = { id: "w1", title: "自动化复现流程", summary: "端到端工作流", category: "工作流模板", status: "published", revision: 1 };
+
+  const view = components([generalCase, disciplineCase, workflowCase], false);
+  const html = renderToStaticMarkup(React.createElement(view.ResearchCases, { fullPage: true }));
+  const generalIdx = html.indexOf("通用研究案例");
+  const disciplineIdx = html.indexOf("学科案例");
+  const workflowIdx = html.indexOf("工作流案例");
+  assert.ok(generalIdx > -1 && disciplineIdx > generalIdx && workflowIdx > disciplineIdx);
+  assert.ok(html.indexOf("通用文献综述") > generalIdx && html.indexOf("通用文献综述") < disciplineIdx);
+  assert.ok(html.indexOf("非靶向代谢组分析") > disciplineIdx && html.indexOf("非靶向代谢组分析") < workflowIdx);
+  assert.ok(html.indexOf("自动化复现流程") > workflowIdx);
+
+  const emptySectionsView = components([generalCase], false);
+  const emptyHtml = renderToStaticMarkup(React.createElement(emptySectionsView.ResearchCases, { fullPage: true }));
+  assert.ok(emptyHtml.includes("暂无学科案例"));
+  assert.ok(emptyHtml.includes("暂无工作流案例"));
 });

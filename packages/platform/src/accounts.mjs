@@ -1,4 +1,5 @@
 import { transaction } from "./db.mjs";
+import { localize, requestLocale } from "./i18n.mjs";
 import {
   check,
   email,
@@ -73,11 +74,13 @@ export function accountRoutes({
   const quotaEnabled = Boolean(config.tokenQuota?.enabled);
   const defaultQuotaLimit = Number(config.tokenQuota?.monthlyTokens ?? 2000000);
   const deliveries = new Set();
-  function deliver(user, secret) {
+  function deliver(user, secret, locale = "en") {
     const url = new URL("/_account/login", config.origin.origin);
     url.hash = `reset=${secret}`;
     const task = Promise.resolve()
-      .then(() => config.sendPasswordReset({ to: user.email, url: url.href }))
+      .then(() =>
+        config.sendPasswordReset({ to: user.email, url: url.href, locale }),
+      )
       .catch(async () => {
         await pool.query(
           "DELETE FROM password_reset_tokens WHERE token_hash=$1",
@@ -96,10 +99,15 @@ export function accountRoutes({
         return true;
       }
       if (path === "/api/platform/password/forgot" && req.method === "POST") {
+        const reqLocale = requestLocale(req);
         check(
           config.sendPasswordReset,
           503,
-          "邮件找回尚未启用，请联系管理员协助恢复账号",
+          localize(
+            reqLocale,
+            "Password recovery by email is not enabled. Contact an administrator to recover your account.",
+            "邮件找回尚未启用，请联系管理员协助恢复账号",
+          ),
         );
         await limit(
           `reset-ip:${hash(req.socket.remoteAddress || "")}`,
@@ -111,7 +119,7 @@ export function accountRoutes({
         const secret = token();
         const user = await transaction(pool, async (db) => {
           const { rows } = await db.query(
-            "SELECT id,email,password_version FROM platform_users WHERE email=$1 AND NOT disabled FOR UPDATE",
+            "SELECT id,email,locale,password_version FROM platform_users WHERE email=$1 AND NOT disabled FOR UPDATE",
             [address],
           );
           if (!rows[0]) return null;
@@ -125,15 +133,19 @@ export function accountRoutes({
           await audit(db, rows[0].id, null, "password.reset.request");
           return rows[0];
         });
-        if (user) deliver(user, secret);
+        if (user) deliver(user, secret, requestLocale(req, user));
         json(res, {
           ok: true,
-          message:
+          message: localize(
+            reqLocale,
+            "If this email is registered and active, you will receive a password reset link shortly. Please check your inbox and spam folder.",
             "如果该邮箱已注册且可用，你将收到密码重置邮件，请检查收件箱及垃圾邮件。",
+          ),
         });
         return true;
       }
       if (path === "/api/platform/password/reset" && req.method === "POST") {
+        const reqLocale = requestLocale(req);
         await limit(
           `reset-use:${hash(req.socket.remoteAddress || "")}`,
           20,
@@ -143,7 +155,11 @@ export function accountRoutes({
         check(
           typeof b.token === "string" && /^[A-Za-z0-9_-]{43}$/.test(b.token),
           400,
-          "重置链接无效或已过期，请重新申请",
+          localize(
+            reqLocale,
+            "Reset link is invalid or has expired. Please request a new one.",
+            "重置链接无效或已过期，请重新申请",
+          ),
         );
         const encoded = await passwordHash(b.password);
         const revoked = await transaction(pool, async (db) => {
@@ -152,7 +168,15 @@ export function accountRoutes({
             WHERE r.token_hash=$1 AND r.expires_at>now() AND NOT u.disabled AND r.password_version=u.password_version FOR UPDATE OF u,r`,
             [hash(b.token)],
           );
-          check(rows[0], 400, "重置链接无效或已过期，请重新申请");
+          check(
+            rows[0],
+            400,
+            localize(
+              reqLocale,
+              "Reset link is invalid or has expired. Please request a new one.",
+              "重置链接无效或已过期，请重新申请",
+            ),
+          );
           const user = rows[0].id;
           const sessions = await db.query(
             "SELECT token_hash FROM platform_sessions WHERE user_id=$1",
@@ -184,7 +208,16 @@ export function accountRoutes({
     },
     async admin(req, res, path, session) {
       if (!path.startsWith("/api/platform/admin/")) return false;
-      check(session.is_admin, 403, "仅系统管理员可访问");
+      const reqLocale = requestLocale(req, session);
+      check(
+        session.is_admin,
+        403,
+        localize(
+          reqLocale,
+          "Administrator access required.",
+          "仅系统管理员可访问",
+        ),
+      );
       const managementRoute = path.match(
         /^\/api\/platform\/admin\/users\/([0-9a-f-]{36})\/(role|delete)$/,
       );
@@ -194,12 +227,24 @@ export function accountRoutes({
         check(
           target !== session.user_id,
           400,
-          "不能删除当前账号或变更自己的系统角色",
+          localize(
+            reqLocale,
+            "You cannot delete your own account or change your own role.",
+            "不能删除当前账号或变更自己的系统角色",
+          ),
         );
         await limit(`admin-manage:${session.user_id}`, 20, 900);
         const b = await input(req);
         if (action === "role")
-          check(typeof b.isAdmin === "boolean", 400, "请选择有效的系统角色");
+          check(
+            typeof b.isAdmin === "boolean",
+            400,
+            localize(
+              reqLocale,
+              "Select a valid system role.",
+              "请选择有效的系统角色",
+            ),
+          );
         const revoked = await transaction(pool, async (db) => {
           const locked = await db.query(
             "SELECT id,email,password_hash,is_admin,disabled,deleted_at FROM platform_users WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE",
@@ -209,29 +254,57 @@ export function accountRoutes({
           check(
             actor?.is_admin && !actor.disabled,
             403,
-            "管理员权限已变更，请重新登录",
+            localize(
+              reqLocale,
+              "Administrator permissions have changed. Please sign in again.",
+              "管理员权限已变更，请重新登录",
+            ),
           );
           check(
             await verifyPassword(b.adminPassword, actor.password_hash),
             403,
-            "管理员当前密码不正确",
+            localize(
+              reqLocale,
+              "Current administrator password is incorrect.",
+              "管理员当前密码不正确",
+            ),
           );
           const user = locked.rows.find(
             (row) => row.id === target && !row.deleted_at,
           );
-          check(user, 404, "用户不存在或已删除");
+          check(
+            user,
+            404,
+            localize(
+              reqLocale,
+              "User not found or already deleted.",
+              "用户不存在或已删除",
+            ),
+          );
           if (action === "delete")
             check(
               b.email === user.email,
               400,
-              "请输入目标用户的完整邮箱以确认删除",
+              localize(
+                reqLocale,
+                "Enter the target user's full email address to confirm deletion.",
+                "请输入目标用户的完整邮箱以确认删除",
+              ),
             );
           const sessions = await db.query(
             "SELECT token_hash FROM platform_sessions WHERE user_id=$1",
             [target],
           );
           if (action === "role") {
-            check(!user.disabled, 400, "停用账号不能调整系统角色");
+            check(
+              !user.disabled,
+              400,
+              localize(
+                reqLocale,
+                "Disabled accounts cannot change system roles.",
+                "停用账号不能调整系统角色",
+              ),
+            );
             await db.query(
               "UPDATE platform_users SET is_admin=$2 WHERE id=$1",
               [target, b.isAdmin],
@@ -289,17 +362,25 @@ export function accountRoutes({
           check(
             actor?.is_admin && !actor.disabled,
             403,
-            "管理员权限已变更，请重新登录",
+            localize(
+              reqLocale,
+              "Administrator permissions have changed. Please sign in again.",
+              "管理员权限已变更，请重新登录",
+            ),
           );
           check(
             await verifyPassword(b.adminPassword, actor.password_hash),
             403,
-            "管理员当前密码不正确",
+            localize(
+              reqLocale,
+              "Current administrator password is incorrect.",
+              "管理员当前密码不正确",
+            ),
           );
           check(
             locked.rows.some((row) => row.id === target && !row.deleted_at),
             404,
-            "用户不存在",
+            localize(reqLocale, "User not found.", "用户不存在"),
           );
           const sessions = await db.query(
             "SELECT token_hash FROM platform_sessions WHERE user_id=$1",
@@ -346,13 +427,17 @@ export function accountRoutes({
         check(
           b.note === null || b.note === undefined || typeof b.note === "string",
           400,
-          "备注格式无效",
+          localize(reqLocale, "Invalid note format.", "备注格式无效"),
         );
         const trimmed = typeof b.note === "string" ? b.note.trim() : "";
         check(
           trimmed.length <= USER_NOTE_MAX_LENGTH,
           400,
-          `备注不能超过 ${USER_NOTE_MAX_LENGTH} 个字符`,
+          localize(
+            reqLocale,
+            `Note cannot exceed ${USER_NOTE_MAX_LENGTH} characters.`,
+            `备注不能超过 ${USER_NOTE_MAX_LENGTH} 个字符`,
+          ),
         );
         const noteValue = trimmed.length > 0 ? trimmed : null;
         const updated = await transaction(pool, async (db) => {
@@ -364,12 +449,24 @@ export function accountRoutes({
           check(
             actor?.is_admin && !actor.disabled,
             403,
-            "管理员权限已变更，请重新登录",
+            localize(
+              reqLocale,
+              "Administrator permissions have changed. Please sign in again.",
+              "管理员权限已变更，请重新登录",
+            ),
           );
           const user = locked.rows.find(
             (row) => row.id === target && !row.deleted_at,
           );
-          check(user, 404, "用户不存在或已删除");
+          check(
+            user,
+            404,
+            localize(
+              reqLocale,
+              "User not found or already deleted.",
+              "用户不存在或已删除",
+            ),
+          );
           await db.query("UPDATE platform_users SET note=$2 WHERE id=$1", [
             target,
             noteValue,
@@ -408,7 +505,15 @@ export function accountRoutes({
             ? formatManagedUser(rows.rows[0], quotaEnabled)
             : null;
         });
-        check(user, 404, "用户不存在或已删除");
+        check(
+          user,
+          404,
+          localize(
+            reqLocale,
+            "User not found or already deleted.",
+            "用户不存在或已删除",
+          ),
+        );
         json(res, user);
         return true;
       }

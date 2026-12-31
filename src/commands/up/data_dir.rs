@@ -118,10 +118,13 @@ pub(super) async fn set_data_dir(
     .map_err(|error| ApiError(StatusCode::CONFLICT, error.to_string()))?;
 
     state.chat.shutdown_harnesses().await;
+    let _pool_drain = state.store.drain_for_move();
     tokio::task::spawn_blocking(move || crate::config::set_settings_data_dir(Some(path)))
         .await
         .map_err(|e| ApiError::from(anyhow!("settings task failed: {e}")))??;
     *state.dashboard_lock.lock().unwrap() = Some(next_lock);
+    drop(_pool_drain);
+    state.event_hub.reset().await;
     state.chat.shutdown_harnesses().await;
     Ok(Json(data_dir_json()))
 }
@@ -199,6 +202,7 @@ pub(super) async fn move_data_dir(
     let move_claimed = move_store
         .claim_data_dir_move(&move_token, &state.chat.held_turn_leases())
         .unwrap_or(false);
+    drop(move_store);
     if !move_claimed {
         release(&state);
         return ApiError(
@@ -298,11 +302,14 @@ pub(super) async fn move_data_dir(
     // throttled progress onto the SSE broadcast, clear the flag when done.
     let flag = state.data_dir_move_in_progress.clone();
     let dashboard_lock = state.dashboard_lock.clone();
+    let store_pool = state.store.clone();
+    let event_hub = state.event_hub.clone();
     let target = std::path::PathBuf::from(path);
     tokio::spawn(async move {
         let _data_dir_guard = data_dir_guard;
         let _turn_lease_guard = turn_lease_guard;
         let _move_lock = move_lock;
+        let _pool_drain = store_pool.drain_for_move();
         use crate::local::datadir::MoveProgress;
         let chat_for_progress = chat.clone();
         // Throttle: forward at most one progress event per ~120ms of copy, but
@@ -331,6 +338,7 @@ pub(super) async fn move_data_dir(
         match result {
             Ok(Ok(outcome)) => {
                 *dashboard_lock.lock().unwrap() = Some(next_lock);
+                event_hub.reset().await;
                 // Close any child spawned while a cross-filesystem copy ran.
                 chat.shutdown_harnesses().await;
                 chat.emit_event("datadir.move.done", json!(outcome));

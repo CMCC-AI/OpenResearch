@@ -13,7 +13,7 @@ set -euo pipefail
 APPIMAGE="$(realpath "$1")"
 SANDBOX="$(mktemp -d)"
 LOG="$SANDBOX/app.log"
-export ORX_DATA_DIR="$SANDBOX/data" XDG_CONFIG_HOME="$SANDBOX/config" XDG_DATA_HOME="$SANDBOX/share"
+export MOBILESCI_DATA_DIR="$SANDBOX/data" ORX_DATA_DIR="$SANDBOX/data" XDG_CONFIG_HOME="$SANDBOX/config" XDG_DATA_HOME="$SANDBOX/share"
 export ORX_NO_UPDATE_CHECK=1 ORX_TELEMETRY_ENV=off
 # No FUSE on CI runners; the AppImage runs from a temporary extraction instead.
 export APPIMAGE_EXTRACT_AND_RUN=1
@@ -38,16 +38,16 @@ fail() {
 }
 
 for _ in $(seq 1 120); do
-  curl -fsS -o /dev/null http://127.0.0.1:4792/api/health && break
+  curl -fsS -o /dev/null http://127.0.0.1:4793/api/health && break
   kill -0 "$APP" 2>/dev/null || fail "The app exited before its dashboard came up."
   sleep 1
 done
-curl -fsS -o /dev/null http://127.0.0.1:4792/api/health || fail "The dashboard never answered on 4792."
+curl -fsS -o /dev/null http://127.0.0.1:4793/api/health || fail "The dashboard never answered on 4793."
 
 connected=
 for _ in $(seq 1 60); do
   # ss truncates process names to 15 characters: WebKitNetworkPr.
-  if ss -tnp 2>/dev/null | grep ':4792' | grep -q 'WebKitNetwork'; then
+  if ss -tnp 2>/dev/null | grep ':4793' | grep -q 'WebKitNetwork'; then
     connected=1
     break
   fi

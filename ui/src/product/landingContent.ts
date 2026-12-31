@@ -1,187 +1,184 @@
-export const stages = [
-  {
-    id: "discover",
-    label: "发现与理解",
-    en: "DISCOVER",
-    subtitle: "建立可信的研究认知",
-    title: "让值得研究的问题，浮出水面",
-    description:
-      "检索多源学术文献，精读方法与局限，在跨论文对照中建立课题脉络。",
-    color: "blue",
-    tags: ["论文发现", "论文精读", "跨论文问答", "文献综述", "研究地图"],
-    outcome: "一份有来源、有比较的研究认知与文献证据矩阵",
-    detail: "从文献中的假设、方法和证据出发，找到下一步可以验证的研究问题。",
-  },
-  {
-    id: "define",
-    label: "构思与定义",
-    en: "DEFINE",
-    subtitle: "把问题转化为可检验假设",
-    title: "把一个好想法，变成可验证的假设",
-    description:
-      "澄清模糊 Idea 与研究目标，查重定位近似工作并凝练可证伪假设。",
-    color: "mint",
-    tags: ["Idea 澄清", "新颖性检查", "假设形成", "研究问题定义"],
-    outcome: "一个边界清晰的问题，一条可被实验支持或否证的假设",
-    detail:
-      "不必先准备完整方案。让科研智能体与你一起，把想研究的事逐步讲清楚。",
-  },
-  {
-    id: "design",
-    label: "方法与实验设计",
-    en: "DESIGN",
-    subtitle: "形成可执行的研究方案",
-    title: "每一次实验，都知道在验证什么",
-    description:
-      "拆解方法与技术路线，提前冻结基线、对照、消融方案与算力可行性。",
-    color: "lavender",
-    tags: ["方法设计", "实验设计", "指标与基线", "资源可行性"],
-    outcome: "一份可冻结、可执行、可公平比较的研究计划",
-    detail: "将研究目标拆解为具体行动，让不同专业角色围绕同一个验证标准协作。",
-  },
-  {
-    id: "experiment",
-    label: "实现与验证",
-    en: "EXPERIMENT",
-    subtitle: "用代码、数据和实验检验",
-    title: "让研究计划，走进代码与实验",
-    description:
-      "接管项目代码与数据，复现论文基线，固定环境执行实验并诊断失败。",
-    color: "peach",
-    tags: ["代码与数据接管", "论文复现", "环境构建", "实验执行", "失败诊断"],
-    outcome: "真实代码、完整运行记录与可核验的实验结果",
-    detail:
-      "实验出现偏差时，回到实际依据，判断应该修复实现、优化方法，还是调整方向。",
-  },
-  {
-    id: "express",
-    label: "分析与表达",
-    en: "EXPRESS",
-    subtitle: "沉淀结果并接受评审",
-    title: "让每一个结论，都有证据可循",
-    description:
-      "完成定量分析与科研绘图，撰写可溯源论文初稿并执行引用与审稿核验。",
-    color: "ice",
-    tags: [
-      "结果分析",
-      "科研绘图",
-      "论文写作",
-      "引用核验",
-      "模拟审稿",
-    ],
-    outcome: "一份附带完整证据链、可审阅交付的论文与研究包",
-    detail:
-      "保留代码、数据、配置与日志，让图表和文字背后的研究过程也能被看见。",
-  },
-];
-export const mechanisms = [
-  {
-    label: "科研 Harness",
-    subtitle: "长程任务断点续跑，跨小时实验稳定不漂移。",
-    icon: "branch",
-  },
-  {
-    label: "RSI",
-    subtitle: "把实验反馈与诊断转化为受控迭代，持续进化。",
-    icon: "cycle",
-  },
-  {
-    label: "人机协同",
-    subtitle: "AI 承接繁复执行，关键假设与决策由研究者把关。",
-    icon: "users",
-  },
-  {
-    label: "可信科研",
-    subtitle: "代码、日志与原始证据全链路绑定，可核验复现。",
-    icon: "shield",
-  },
-];
+import { m } from "../paraglide/messages.js";
 
-export const anthropicInsights = {
-  topics: [
-    {
-      id: "analysis",
-      label: "科学数据分析",
-      share: 33.7,
-      humanBaseline: 27.6,
-      note: "科学数据分析占科研会话 33.7%，显著高于研究者日常 27.6% 的时间投入。",
+export interface LandingStage {
+  id: string;
+  label: string;
+  en: string;
+  subtitle: string;
+  title: string;
+  description: string;
+  color: string;
+  tags: string[];
+  outcome: string;
+  detail: string;
+}
+
+export interface LandingMechanism {
+  label: string;
+  subtitle: string;
+  icon: string;
+}
+
+export interface LandingInsightTopic {
+  id: string;
+  label: string;
+  share: number;
+  humanBaseline: number;
+  note: string;
+}
+
+export interface LandingTrinityItem {
+  name: string;
+  en: string;
+  headline: string;
+  text: string;
+  tags: string[];
+  icon: string;
+}
+
+export interface LandingContent {
+  stages: LandingStage[];
+  mechanisms: LandingMechanism[];
+  anthropicInsights: {
+    topics: LandingInsightTopic[];
+    footnote: string;
+  };
+  trinity: LandingTrinityItem[];
+  prompts: [string, string][];
+}
+
+const splitTags = (raw: string) => raw.split("|").map((s) => s.trim()).filter(Boolean);
+
+export function getLandingContent(): LandingContent {
+  return {
+    stages: [
+      {
+        id: "discover",
+        label: m.lp_stage_discover_label(),
+        en: "DISCOVER",
+        subtitle: m.lp_stage_discover_subtitle(),
+        title: m.lp_stage_discover_title(),
+        description: m.lp_stage_discover_desc(),
+        color: "blue",
+        tags: splitTags(m.lp_stage_discover_tags()),
+        outcome: m.lp_stage_discover_outcome(),
+        detail: m.lp_stage_discover_detail(),
+      },
+      {
+        id: "define",
+        label: m.lp_stage_define_label(),
+        en: "DEFINE",
+        subtitle: m.lp_stage_define_subtitle(),
+        title: m.lp_stage_define_title(),
+        description: m.lp_stage_define_desc(),
+        color: "mint",
+        tags: splitTags(m.lp_stage_define_tags()),
+        outcome: m.lp_stage_define_outcome(),
+        detail: m.lp_stage_define_detail(),
+      },
+      {
+        id: "design",
+        label: m.lp_stage_design_label(),
+        en: "DESIGN",
+        subtitle: m.lp_stage_design_subtitle(),
+        title: m.lp_stage_design_title(),
+        description: m.lp_stage_design_desc(),
+        color: "lavender",
+        tags: splitTags(m.lp_stage_design_tags()),
+        outcome: m.lp_stage_design_outcome(),
+        detail: m.lp_stage_design_detail(),
+      },
+      {
+        id: "experiment",
+        label: m.lp_stage_experiment_label(),
+        en: "EXPERIMENT",
+        subtitle: m.lp_stage_experiment_subtitle(),
+        title: m.lp_stage_experiment_title(),
+        description: m.lp_stage_experiment_desc(),
+        color: "peach",
+        tags: splitTags(m.lp_stage_experiment_tags()),
+        outcome: m.lp_stage_experiment_outcome(),
+        detail: m.lp_stage_experiment_detail(),
+      },
+      {
+        id: "express",
+        label: m.lp_stage_express_label(),
+        en: "EXPRESS",
+        subtitle: m.lp_stage_express_subtitle(),
+        title: m.lp_stage_express_title(),
+        description: m.lp_stage_express_desc(),
+        color: "ice",
+        tags: splitTags(m.lp_stage_express_tags()),
+        outcome: m.lp_stage_express_outcome(),
+        detail: m.lp_stage_express_detail(),
+      },
+    ],
+    mechanisms: [
+      { label: m.lp_mech_harness_label(), subtitle: m.lp_mech_harness_sub(), icon: "branch" },
+      { label: m.lp_mech_rsi_label(), subtitle: m.lp_mech_rsi_sub(), icon: "cycle" },
+      { label: m.lp_mech_collab_label(), subtitle: m.lp_mech_collab_sub(), icon: "users" },
+      { label: m.lp_mech_trust_label(), subtitle: m.lp_mech_trust_sub(), icon: "shield" },
+    ],
+    anthropicInsights: {
+      topics: [
+        { id: "analysis", label: m.lp_insight_analysis_label(), share: 33.7, humanBaseline: 27.6, note: m.lp_insight_analysis_note() },
+        { id: "writing", label: m.lp_insight_writing_label(), share: 32.0, humanBaseline: 16.0, note: m.lp_insight_writing_note() },
+        { id: "gathering", label: m.lp_insight_gathering_label(), share: 11.5, humanBaseline: 28.6, note: m.lp_insight_gathering_note() },
+        { id: "ideation", label: m.lp_insight_ideation_label(), share: 4.2, humanBaseline: 7.1, note: m.lp_insight_ideation_note() },
+      ],
+      footnote: m.lp_insight_footnote(),
     },
-    {
-      id: "writing",
-      label: "科学论文撰写",
-      share: 32.0,
-      humanBaseline: 16.0,
-      note: "科学论文撰写占科研会话 32.0%，约为研究者日常 16.0% 写作时间占比的两倍。",
-    },
-    {
-      id: "gathering",
-      label: "数据采集",
-      share: 11.5,
-      humanBaseline: 28.6,
-      note: "数据采集占科研会话 11.5%，多与文献检索及实验样本整理协同。",
-    },
-    {
-      id: "ideation",
-      label: "构思与假设",
-      share: 4.2,
-      humanBaseline: 7.1,
-      note: "构思与假设占科研会话 4.2%，亟需科研智能体协同拓展思路。",
-    },
-  ],
-  footnote: "来自于 Anthropic 研究报告 2025 年 10 月 5 号发布",
-};
-export const trinity = [
-  {
-    name: "科研工具",
-    en: "RESEARCH",
-    headline: "组织研究的每一步",
-    text: "以科研智能体与专业工具，连接文献、方法、代码、实验和成果，让研究围绕同一课题持续推进。",
-    tags: ["多智能体协作", "全流程科研", "项目工作空间"],
-    icon: "tools",
-  },
-  {
-    name: "科学算力",
-    en: "COMPUTE",
-    headline: "承接真正的实验计算",
-    text: "让研究计划与计算环境衔接，为模型训练、数值仿真与科学计算组织所需资源。",
-    tags: ["训练与仿真", "计算环境", "算力托管与调用"],
-    icon: "compute",
-  },
-  {
-    name: "科学数据",
-    en: "DATA",
-    headline: "让数据进入研究，也让研究留下积累",
-    text: "以科学数据支持分析与验证，并在明确的授权与合作约定下，沉淀实验记录、处理结果和可复用成果。",
-    tags: ["科学数据集", "实验记录", "研究资产沉淀"],
-    icon: "data",
-  },
-];
-export const prompts = [
-  [
-    "论文发现",
-    "围绕我的研究问题，寻找相关论文，按方法与研究方向建立阅读清单。",
-  ],
-  ["论文精读", "解释这篇论文的关键假设、核心方法、实验设计和适用边界。"],
-  ["跨论文问答", "对比这些论文如何回答同一个问题，标明分歧和各自的证据。"],
-  ["文献综述", "梳理课题中的方法演进、实验依据与仍未解决的问题。"],
-  ["研究地图", "把相关研究组织成一张地图，找到值得继续探索的空白。"],
-  ["Idea 澄清", "我有一个初步想法，帮我澄清研究对象、目标与可验证的条件。"],
-  ["新颖性检查", "检查这个想法与已有工作的联系，区分新贡献与已有方法。"],
-  ["假设形成", "将我的观察转化为一个可以通过实验支持或否证的假设。"],
-  ["研究问题定义", "明确问题的输入、输出、约束，以及怎样才算回答了它。"],
-  ["方法设计", "围绕这个假设比较可行方法，说明每条路线的依据与局限。"],
-  ["实验设计", "设计对照、消融与重复实验，让关键因素的作用能够被检验。"],
-  ["指标与基线", "选择适合课题的评价指标和基线，建立公平的比较条件。"],
-  ["资源可行性", "结合现有数据、计算预算和时间，制定可执行的实验计划。"],
-  ["代码与数据接管", "读懂现有项目的代码与数据结构，保留基线后继续研究。"],
-  ["论文复现", "根据论文实现核心方法，对照原文逐项验证实验结果。"],
-  ["环境构建", "整理依赖、运行入口与配置，建立可以重复执行的实验环境。"],
-  ["实验执行", "按计划运行实验，记录参数、状态与结果，及时发现异常。"],
-  ["失败诊断", "依据日志和结果定位失败原因，修复后重新验证。"],
-  ["结果分析", "比较实验差异、波动与适用条件，判断结果是否支持假设。"],
-  ["科研绘图", "根据实际实验数据制作清晰图表，保留对应的数据和生成代码。"],
-  ["论文写作", "把研究问题、方法与实验组织成论文草稿，让主张与证据对应。"],
-  ["引用核验", "核对关键引用的原始来源，检查它是否支持对应的研究主张。"],
-  ["模拟审稿", "审查论证与实验是否充分，指出最需要补充的证据。"],
-  ["研究包", "整理代码、数据、配置、日志、图表与报告，让研究可以交接与延续。"],
-];
+    trinity: [
+      {
+        name: m.lp_trinity_research_name(),
+        en: "RESEARCH",
+        headline: m.lp_trinity_research_headline(),
+        text: m.lp_trinity_research_text(),
+        tags: splitTags(m.lp_trinity_research_tags()),
+        icon: "tools",
+      },
+      {
+        name: m.lp_trinity_compute_name(),
+        en: "COMPUTE",
+        headline: m.lp_trinity_compute_headline(),
+        text: m.lp_trinity_compute_text(),
+        tags: splitTags(m.lp_trinity_compute_tags()),
+        icon: "compute",
+      },
+      {
+        name: m.lp_trinity_data_name(),
+        en: "DATA",
+        headline: m.lp_trinity_data_headline(),
+        text: m.lp_trinity_data_text(),
+        tags: splitTags(m.lp_trinity_data_tags()),
+        icon: "data",
+      },
+    ],
+    prompts: [
+      [m.lp_prompt_0_title(), m.lp_prompt_0_body()],
+      [m.lp_prompt_1_title(), m.lp_prompt_1_body()],
+      [m.lp_prompt_2_title(), m.lp_prompt_2_body()],
+      [m.lp_prompt_3_title(), m.lp_prompt_3_body()],
+      [m.lp_prompt_4_title(), m.lp_prompt_4_body()],
+      [m.lp_prompt_5_title(), m.lp_prompt_5_body()],
+      [m.lp_prompt_6_title(), m.lp_prompt_6_body()],
+      [m.lp_prompt_7_title(), m.lp_prompt_7_body()],
+      [m.lp_prompt_8_title(), m.lp_prompt_8_body()],
+      [m.lp_prompt_9_title(), m.lp_prompt_9_body()],
+      [m.lp_prompt_10_title(), m.lp_prompt_10_body()],
+      [m.lp_prompt_11_title(), m.lp_prompt_11_body()],
+      [m.lp_prompt_12_title(), m.lp_prompt_12_body()],
+      [m.lp_prompt_13_title(), m.lp_prompt_13_body()],
+      [m.lp_prompt_14_title(), m.lp_prompt_14_body()],
+      [m.lp_prompt_15_title(), m.lp_prompt_15_body()],
+      [m.lp_prompt_16_title(), m.lp_prompt_16_body()],
+      [m.lp_prompt_17_title(), m.lp_prompt_17_body()],
+      [m.lp_prompt_18_title(), m.lp_prompt_18_body()],
+      [m.lp_prompt_19_title(), m.lp_prompt_19_body()],
+      [m.lp_prompt_20_title(), m.lp_prompt_20_body()],
+      [m.lp_prompt_21_title(), m.lp_prompt_21_body()],
+      [m.lp_prompt_22_title(), m.lp_prompt_22_body()],
+      [m.lp_prompt_23_title(), m.lp_prompt_23_body()],
+    ],
+  };
+}

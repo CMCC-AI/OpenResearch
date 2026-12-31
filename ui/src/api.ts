@@ -60,7 +60,7 @@ export * from "./api/chat";
 export * from "./api/researchWorkflow";
 
 export const QUICK_CHAT_PROJECT_ID = "quick-chat";
-export const QUICK_CHAT_PROJECT_NAME = "快速对话";
+export const QUICK_CHAT_PROJECT_NAME = "\u5feb\u901f\u5bf9\u8bdd"; // i18n-legacy-cjk: backend/legacy project name, render via m.quick_chat_name()
 
 export interface Project {
   id: string;
@@ -89,6 +89,10 @@ export interface Project {
 
 export function isQuickChatProject(project?: Pick<Project, "id" | "isQuickChat"> | null): boolean {
   return Boolean(project && (project.isQuickChat || project.id === QUICK_CHAT_PROJECT_ID));
+}
+
+export function projectDisplayName(project: Pick<Project, "id" | "name" | "isQuickChat">): string {
+  return isQuickChatProject(project) ? m.quick_chat_name() : project.name;
 }
 
 export interface Experiment {
@@ -228,6 +232,7 @@ export interface NewProject {
   createFolder?: boolean;
   requireNewFolder?: boolean;
   initializeGit?: boolean;
+  metabolomicsWorkspace?: boolean;
   githubSyncEnabled?: boolean;
   /** UI locale for the starter prompts the server warms up on creation. */
   locale?: string;
@@ -1387,50 +1392,6 @@ export const disableProjectGithub = (projectId: string) =>
 export const pushProjectGithub = (projectId: string) =>
   post<{ project: Project; git: ProjectGitStatus }>(`/api/projects/${projectId}/github/push`);
 
-export interface TelemetrySettings {
-  enabled: boolean;
-  preferenceEnabled: boolean;
-  locked: boolean;
-  reason: string | null;
-}
-
-export const getTelemetry = (signal?: AbortSignal) => get<TelemetrySettings>("/api/settings/telemetry", signal);
-
-export const setTelemetry = (enabled: boolean) =>
-  post<TelemetrySettings>("/api/settings/telemetry", { enabled });
-
-export type OnboardingStep = "welcome" | "environment" | "profile";
-export type FirstActionSurface = "demo" | "project";
-export type FirstAction =
-  | "starter_click"
-  | "typed_prompt"
-  | "open_experiment"
-  | "open_file"
-  | "run_experiment"
-  | "create_experiment"
-  | "open_settings";
-
-type UiEvent =
-  | { name: "demo_welcome_choice"; choice: "explore_demo" | "create_project" | "dismiss" }
-  | { name: "onboarding_step_viewed"; step: OnboardingStep }
-  | { name: "demo_experiment_started"; kind: "curated" | "run"; experiment: string }
-  | { name: "project_starter_clicked"; slot: number }
-  | { name: "first_action"; surface: FirstActionSurface; action: FirstAction };
-
-/** Product events raised by the UI. Fire-and-forget: analytics must never
- * surface an error or block the interaction that triggered it. */
-export const captureUiEvent = (event: UiEvent): void => {
-  void post<{ ok: boolean }>("/api/telemetry/event", event).catch(() => {});
-};
-
-export const reportLocale = (locale: string, signal?: AbortSignal) =>
-  writeResponse("/api/telemetry/locale", {
-    method: "POST",
-    signal,
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ locale }),
-  }).then((r) => json<{ locale: string }>(r));
-
 export function timeAgo(ms: number): string {
   const s = Math.max(0, Math.floor((Date.now() - ms) / 1000));
   const format = new Intl.RelativeTimeFormat(getLocale(), { numeric: "always", style: "narrow" });
@@ -1508,6 +1469,9 @@ export function backendDetail(backend: Run["backend"]): string {
 export interface PlatformGatewayStatus {
   connected: boolean;
   accountUrl: string | null;
+  configuredAccountUrl?: string;
+  installerAccountUrl?: string | null;
+  accountUrlMismatch?: boolean;
   user: { id: string; email: string; name: string; isAdmin?: boolean } | null;
   deepLiteratureUrl: string | null;
   gatewayEnabled: boolean;
@@ -1596,6 +1560,7 @@ export interface LocalServiceManifest {
   accountUrl: string;
   offline: boolean;
   unownedProjectCount: number;
+  sameEmailOtherEnvProjectCount?: number;
   hardware: LocalHardwareInfo;
   software: LocalSoftwareStatus[];
   database?: MetabolomicsDatabaseStatus;
@@ -1694,7 +1659,7 @@ export const updatePlatformAccountUrl = (accountUrl: string | null) =>
     method: "PUT",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ accountUrl }),
-  }).then((r) => json<{ accountUrl: string }>(r));
+  }).then((r) => json<{ accountUrl: string; accountUrlMismatch?: boolean }>(r));
 
 export const getPlatformGatewayHistory = (signal?: AbortSignal) =>
   get<{ items: HistoryIndexEntry[] }>("/api/platform-gateway/history", signal).then((r) => r.items);
@@ -1744,7 +1709,10 @@ export const removeAuthorizedRoot = (id: string) =>
   );
 
 export const claimUnownedProjects = () =>
-  post<{ claimed: number }>("/api/local-service/projects/claim-unowned", {});
+  post<{ claimed: number; migratedJobs?: number; migratedRoots?: number }>(
+    "/api/local-service/projects/claim-unowned",
+    {},
+  );
 
 export async function getCloudLocalNodes(
   baseUrl: string,
@@ -1752,7 +1720,7 @@ export async function getCloudLocalNodes(
 ): Promise<CloudLocalNode[]> {
   const url = baseUrl ? `${baseUrl.replace(/\/$/, "")}/api/platform/local-nodes` : "/api/platform/local-nodes";
   const res = await fetch(url, { credentials: "include", cache: "no-store", signal });
-  if (!res.ok) throw new Error(`加载本地节点失败（HTTP ${res.status}）`);
+  if (!res.ok) throw new Error(m.api_load_local_nodes_failed({ status: res.status }));
   const data = (await res.json()) as { nodes?: CloudLocalNode[] };
   return data.nodes ?? [];
 }
@@ -1765,7 +1733,7 @@ export async function getCloudLocalDevices(
     ? `${baseUrl.replace(/\/$/, "")}/api/platform/local-client/devices`
     : "/api/platform/local-client/devices";
   const res = await fetch(url, { credentials: "include", cache: "no-store", signal });
-  if (!res.ok) throw new Error(`加载已绑定设备失败（HTTP ${res.status}）`);
+  if (!res.ok) throw new Error(m.api_load_devices_failed({ status: res.status }));
   const data = (await res.json()) as { devices?: LocalDeviceInfo[] };
   return data.devices ?? [];
 }
@@ -1775,7 +1743,7 @@ export async function revokeCloudLocalDevice(baseUrl: string, id: string): Promi
     ? `${baseUrl.replace(/\/$/, "")}/api/platform/local-client/devices/${encodeURIComponent(id)}`
     : `/api/platform/local-client/devices/${encodeURIComponent(id)}`;
   const res = await fetch(url, { method: "DELETE", credentials: "include" });
-  if (!res.ok) throw new Error(`吊销设备失败（HTTP ${res.status}）`);
+  if (!res.ok) throw new Error(m.api_revoke_device_failed({ status: res.status }));
 }
 
 export async function getCloudHistoryIndex(
@@ -1784,7 +1752,7 @@ export async function getCloudHistoryIndex(
 ): Promise<HistoryIndexEntry[]> {
   const url = baseUrl ? `${baseUrl.replace(/\/$/, "")}/api/platform/history-index` : "/api/platform/history-index";
   const res = await fetch(url, { credentials: "include", cache: "no-store", signal });
-  if (!res.ok) throw new Error(`加载云端历史失败（HTTP ${res.status}）`);
+  if (!res.ok) throw new Error(m.api_load_cloud_history_failed({ status: res.status }));
   const data = (await res.json()) as { items?: HistoryIndexEntry[] };
   return data.items ?? [];
 }
@@ -1794,7 +1762,7 @@ export async function deleteCloudHistoryIndex(baseUrl: string, id: string): Prom
     ? `${baseUrl.replace(/\/$/, "")}/api/platform/history-index/${encodeURIComponent(id)}`
     : `/api/platform/history-index/${encodeURIComponent(id)}`;
   const res = await fetch(url, { method: "DELETE", credentials: "include" });
-  if (!res.ok) throw new Error(`删除历史记录失败（HTTP ${res.status}）`);
+  if (!res.ok) throw new Error(m.api_delete_history_failed({ status: res.status }));
 }
 
 export const getPlatformGatewayQuota = (signal?: AbortSignal) =>

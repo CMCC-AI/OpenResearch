@@ -13,10 +13,7 @@ fn current_skill_set() -> SkillSet {
     }
 }
 
-fn capture_invocation(skill: &str) {
-    let harness = crate::local::chat::launching_chat_harness();
-    crate::telemetry::capture_skill_invoked(skill, "orx_skill", harness.as_deref());
-}
+fn capture_invocation(_skill: &str) {}
 
 pub async fn run(args: crate::SkillArgs) -> Result<()> {
     if let Some(path) = args.path {

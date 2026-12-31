@@ -27,8 +27,8 @@ test("catalog lint rejects missing files, key drift, and invalid values", async 
   const roots = [];
   try {
     const missingFile = await fixture(); roots.push(missingFile);
-    await unlink(join(missingFile, "messages/fa.json"));
-    expectFailure(missingFile, /fa: .*ENOENT/, "missing locale file");
+    await unlink(join(missingFile, "messages/zh-CN.json"));
+    expectFailure(missingFile, /zh-CN: .*ENOENT/, "missing locale file");
 
     const missingKey = await fixture(); roots.push(missingKey);
     const zhMissing = await catalog(missingKey, "zh-CN");
@@ -37,19 +37,19 @@ test("catalog lint rejects missing files, key drift, and invalid values", async 
     expectFailure(missingKey, /zh-CN: missing keys: common_save/, "missing key");
 
     const unexpectedKey = await fixture(); roots.push(unexpectedKey);
-    const faUnexpected = await catalog(unexpectedKey, "fa");
-    faUnexpected.unexpected_test_key = "اضافی";
-    await save(unexpectedKey, "fa", faUnexpected);
-    expectFailure(unexpectedKey, /fa: unexpected keys: unexpected_test_key/, "unexpected key");
+    const zhUnexpected = await catalog(unexpectedKey, "zh-CN");
+    zhUnexpected.unexpected_test_key = "اضافی";
+    await save(unexpectedKey, "zh-CN", zhUnexpected);
+    expectFailure(unexpectedKey, /zh-CN: unexpected keys: unexpected_test_key/, "unexpected key");
 
     for (const [name, value, expected] of [
       ["empty", "", /empty or non-string values: common_save/],
       ["non-string", 7, /empty or non-string values: common_save/],
     ]) {
       const root = await fixture(); roots.push(root);
-      const fa = await catalog(root, "fa");
-      fa.common_save = value;
-      await save(root, "fa", fa);
+      const zh = await catalog(root, "zh-CN");
+      zh.common_save = value;
+      await save(root, "zh-CN", zh);
       expectFailure(root, expected, name);
     }
   } finally {

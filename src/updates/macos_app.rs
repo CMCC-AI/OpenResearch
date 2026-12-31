@@ -23,34 +23,31 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use semver::Version;
-use serde::Deserialize;
-use sha2::{Digest, Sha256};
 
 use crate::error::{anyhow, Result};
 
-/// Release asset describing the published app build. Written by
-/// `.github/workflows/release-macos-app.yml` next to the DMG it describes.
-const MANIFEST_ASSET: &str = "macos-app.json";
-
-/// Apple Developer team the official builds are signed by (`alphaXiv Inc.`).
-/// Public — it is stamped into every signed binary — and it is the *expected*
-/// value, not a secret.
-const EXPECTED_TEAM_ID: &str = "9P69UXUJUK";
+/// Apple Developer team the official builds are signed by (injected at compile
+/// time via `ORX_MACOS_EXPECTED_TEAM_ID` once a Developer ID certificate is
+/// available). `None` keeps macOS on guided DMG updates instead of silent swap.
+pub fn expected_team_id() -> Option<&'static str> {
+    option_env!("ORX_MACOS_EXPECTED_TEAM_ID")
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+}
 
 /// The Developer ID requirement an official build satisfies: Apple's anchor, our
 /// team in the leaf, and the two OID markers that distinguish a Developer ID
 /// chain from any other Apple-issued one.
-fn signing_requirement() -> String {
+fn signing_requirement(team_id: &str) -> String {
     format!(
-        "anchor apple generic and certificate leaf[subject.OU] = \"{EXPECTED_TEAM_ID}\" \
+        "anchor apple generic and certificate leaf[subject.OU] = \"{team_id}\" \
          and certificate 1[field.1.2.840.113635.100.6.2.6] exists \
          and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
     )
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug)]
 pub struct AppManifest {
-    pub version: String,
     /// Release tag the asset is pinned to, so the download can't drift to a
     /// different release between the manifest fetch and the download.
     pub tag: String,
@@ -58,46 +55,52 @@ pub struct AppManifest {
     pub sha256: String,
 }
 
-/// Fetches the published app manifest; `Ok(None)` until the DMG is attached.
-pub async fn fetch_manifest(timeout: Duration) -> Result<Option<AppManifest>> {
-    super::fetch_app_manifest(MANIFEST_ASSET, timeout).await
-}
-
-/// Update the installed bundle at `root` in place.
+/// Update the installed bundle at `root` from the verified self-hosted platform
+/// release feed. When no Apple Developer ID team is configured or the published
+/// DMG is unsigned/unnotarized, falls back to downloading the DMG and guiding
+/// the user through drag-to-Applications replacement.
 pub async fn update(root: &Path, current: &Version, dry_run: bool, background: bool) -> Result<()> {
-    let published = fetch_manifest(Duration::from_secs(10)).await?;
-    let latest = published
-        .as_ref()
-        .map(|manifest| {
-            Version::parse(&manifest.version).map_err(|e| {
-                anyhow!(
-                    "Could not parse the published app version {:?}: {}",
-                    manifest.version,
-                    e
-                )
-            })
-        })
-        .transpose()?;
-
-    // Keep the cache honest even when this install can't apply the update: it is
-    // what the dashboard and the outdated warning read.
-    if let (Some(manifest), Some(latest)) = (&published, &latest) {
-        super::write_check_cache(&latest.to_string(), &manifest.tag);
-    }
-
-    let Some((manifest, latest)) = published
-        .zip(latest)
-        .filter(|(_, latest)| super::is_outdated(current, latest))
-    else {
+    let published = super::fetch_platform_manifest(Duration::from_secs(10)).await?;
+    let Some(verified) = published else {
         if !background {
             println!("MobileSci {} is up to date.", current);
         }
         return Ok(());
     };
+    let latest = Version::parse(&verified.manifest.version).map_err(|e| {
+        anyhow!(
+            "Could not parse the published app version {:?}: {}",
+            verified.manifest.version,
+            e
+        )
+    })?;
+    let artifact = super::select_artifact_for_host(
+        &verified.manifest,
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+    )
+    .cloned();
+
+    // Keep the cache honest even when this install can't apply the update: it is
+    // what the dashboard and the outdated warning read.
+    super::record_platform_manifest(&verified, artifact.as_ref());
+
+    if !super::is_outdated(current, &latest) {
+        if !background {
+            println!("MobileSci {} is up to date.", current);
+        }
+        return Ok(());
+    }
+    let Some(artifact) = artifact else {
+        return Err(anyhow!(
+            "{} has no macOS package for {}. Download MobileSci from {}.",
+            verified.manifest.tag,
+            std::env::consts::ARCH,
+            super::desktop_app_download_url()
+        ));
+    };
 
     if dry_run {
-        // Deliberately before the replaceability checks: reporting that a
-        // release exists shouldn't require a writable, signed install.
         println!(
             "MobileSci {} → {} is available. Re-run without --dry-run to update.",
             current, latest
@@ -105,23 +108,46 @@ pub async fn update(root: &Path, current: &Version, dry_run: bool, background: b
         return Ok(());
     }
 
-    ensure_replaceable(root).await?;
+    let can_in_place = expected_team_id().is_some() && artifact.signed && artifact.notarized;
+    if !can_in_place {
+        let status = super::download_guided_installer().await?;
+        if !background {
+            if let Some(path) = status.downloaded_path.as_deref() {
+                println!("✓ Downloaded MobileSci {} to {}", latest, path);
+                let _ = std::process::Command::new("/usr/bin/open")
+                    .arg(path)
+                    .spawn();
+                println!(
+                    "Open the DMG and drag MobileSci.app into /Applications to finish updating."
+                );
+            }
+        }
+        return Ok(());
+    }
+
+    let expected_team = expected_team_id().expect("checked above");
+    ensure_replaceable(root, expected_team).await?;
     if !background {
         eprintln!("Updating MobileSci {} → {} ...", current, latest);
     }
+
+    let download_url = super::resolve_artifact_url(&verified.feed_base_url, &artifact.url)?;
 
     // Stage beside the target so the final move is a same-filesystem rename.
     let parent = root
         .parent()
         .ok_or_else(|| anyhow!("{} has no parent directory", root.display()))?;
-    // A kill or reboot mid-update leaves ~500MB of staging behind, and this runs
-    // unattended for months — so clear any previous run's leftovers first.
     sweep_leftovers(parent, root);
     let staging = parent.join(format!(".MobileSci-update-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&staging)
         .map_err(|e| anyhow!("Could not create {}: {}", staging.display(), e))?;
 
-    let result = stage_verified_app(&manifest, &staging).await;
+    let manifest = AppManifest {
+        tag: verified.manifest.tag.clone(),
+        asset: artifact.filename.clone(),
+        sha256: artifact.sha256.clone(),
+    };
+    let result = stage_verified_app(&manifest, &download_url, expected_team, &staging).await;
     let staged = match result {
         Ok(staged) => staged,
         Err(err) => {
@@ -144,10 +170,8 @@ pub async fn update(root: &Path, current: &Version, dry_run: bool, background: b
 
 /// Refuse the installs where swapping the bundle is wrong or impossible, each
 /// with the action that fixes it.
-async fn ensure_replaceable(root: &Path) -> Result<()> {
+async fn ensure_replaceable(root: &Path, expected_team: &str) -> Result<()> {
     let display = root.display();
-    // Gatekeeper runs an un-moved quarantined app from a randomized read-only
-    // mount; the copy the user thinks they installed isn't at this path at all.
     if root
         .components()
         .any(|c| c.as_os_str() == "AppTranslocation")
@@ -160,8 +184,6 @@ async fn ensure_replaceable(root: &Path) -> Result<()> {
     let parent = root
         .parent()
         .ok_or_else(|| anyhow!("{display} has no parent directory"))?;
-    // Covers the read-only DMG the user never dragged out, without the false
-    // positive a `/Volumes/` path test would give an app on an external disk.
     match super::probe_writable(parent) {
         Ok(()) => {}
         Err(e) => {
@@ -173,14 +195,11 @@ async fn ensure_replaceable(root: &Path) -> Result<()> {
             ));
         }
     }
-    // Only an official signed build may pull in an official signed update: on an
-    // unsigned local build the signature check below would be the only thing
-    // standing between a developer's own app and a silent swap for a release.
-    if team_id(root).await.as_deref() != Some(EXPECTED_TEAM_ID) {
+    if team_id(root).await.as_deref() != Some(expected_team) {
         return Err(anyhow!(
-            "This MobileSci.app isn't an official signed build, so it won't update itself.\n\
-             Install the signed app from {}/releases/latest.",
-            super::REPO_URL
+            "This MobileSci.app isn't signed by the expected Developer ID ({expected_team}), \
+             so it won't replace itself silently.\nDownload the latest app from {}.",
+            super::desktop_app_download_url()
         ));
     }
     Ok(())
@@ -204,33 +223,23 @@ async fn team_id(root: &Path) -> Option<String> {
 
 /// Download the DMG, verify it, and copy the app out into `staging`. Returns the
 /// staged bundle's path.
-async fn stage_verified_app(manifest: &AppManifest, staging: &Path) -> Result<PathBuf> {
-    let dmg_bytes = super::fetch_release_asset(
-        &manifest.tag,
-        &manifest.asset,
-        // A universal, notarized app bundle is a large download on a slow link.
+async fn stage_verified_app(
+    manifest: &AppManifest,
+    download_url: &str,
+    expected_team: &str,
+    staging: &Path,
+) -> Result<PathBuf> {
+    let dmg = staging.join(&manifest.asset);
+    super::download_verified_artifact(
+        download_url,
+        &manifest.sha256,
+        &dmg,
         Duration::from_secs(600),
     )
     .await?;
 
-    let digest = format!("{:x}", Sha256::digest(&dmg_bytes));
-    if !digest.eq_ignore_ascii_case(manifest.sha256.trim()) {
-        return Err(anyhow!(
-            "The downloaded {} does not match the checksum published for {} \
-             (expected {}, got {}). Nothing was installed.",
-            manifest.asset,
-            manifest.tag,
-            manifest.sha256.trim(),
-            digest
-        ));
-    }
-
-    let dmg = staging.join(&manifest.asset);
-    std::fs::write(&dmg, &dmg_bytes)
-        .map_err(|e| anyhow!("Could not write {}: {}", dmg.display(), e))?;
-
     let mount = attach(&dmg).await?;
-    let staged = copy_verified_app(&mount, staging).await;
+    let staged = copy_verified_app(&mount, expected_team, staging).await;
     detach(&mount).await;
     let _ = std::fs::remove_file(&dmg);
     staged
@@ -238,7 +247,7 @@ async fn stage_verified_app(manifest: &AppManifest, staging: &Path) -> Result<Pa
 
 /// Verify the app on the mounted image and copy it into `staging`. Split from
 /// [`stage_verified_app`] so the image is detached on every path out.
-async fn copy_verified_app(mount: &Path, staging: &Path) -> Result<PathBuf> {
+async fn copy_verified_app(mount: &Path, expected_team: &str, staging: &Path) -> Result<PathBuf> {
     let source = mount.join("MobileSci.app");
     if !source.is_dir() {
         return Err(anyhow!(
@@ -254,7 +263,7 @@ async fn copy_verified_app(mount: &Path, staging: &Path) -> Result<PathBuf> {
             "--verify".into(),
             "--deep".into(),
             "--strict".into(),
-            format!("-R={}", signing_requirement()),
+            format!("-R={}", signing_requirement(expected_team)),
             source.to_string_lossy().into_owned(),
         ],
         "The downloaded app is not signed by the expected Developer ID",
@@ -518,10 +527,8 @@ mod tests {
 
     #[test]
     fn the_signing_requirement_pins_our_team_and_a_developer_id_chain() {
-        let req = signing_requirement();
-        // Anyone can get an Apple-issued certificate; without the team and the
-        // two Developer ID OID markers the anchor alone would accept theirs.
-        assert!(req.contains(EXPECTED_TEAM_ID), "{req}");
+        let req = signing_requirement("TESTTEAM12");
+        assert!(req.contains("TESTTEAM12"), "{req}");
         assert!(req.contains("anchor apple generic"), "{req}");
         assert!(req.contains("1.2.840.113635.100.6.2.6"), "{req}");
         assert!(req.contains("1.2.840.113635.100.6.1.13"), "{req}");

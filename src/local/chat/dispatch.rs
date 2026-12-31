@@ -428,16 +428,6 @@ impl ChatHost {
                     "chat.busy",
                     json!({ "sessionId": session_id, "busy": true }),
                 );
-                crate::telemetry::capture(
-                    "chat_recovery_action",
-                    json!({
-                        "harness": session.harness,
-                        "owner": "orx",
-                        "reason": "terminal_turn",
-                        "attempt": turn.attempt_count,
-                        "action": "retry",
-                    }),
-                );
                 let ctx = turn_ctx_from_stored(self.clone(), &session, project, &turn, assistant);
                 let launched = self.launch_turn_ctx(ctx, guard, None).await;
                 let submission = match launched {
@@ -532,16 +522,6 @@ impl ChatHost {
                         existing: true,
                     });
                 }
-                crate::telemetry::capture(
-                    "chat_recovery_action",
-                    json!({
-                        "harness": session.harness,
-                        "owner": "orx",
-                        "reason": "terminal_turn",
-                        "attempt": turn.attempt_count,
-                        "action": "continue",
-                    }),
-                );
                 Ok(SendMessageResult {
                     steered: false,
                     turn_id: recovered_by,
@@ -1329,6 +1309,7 @@ impl ChatHost {
         let context_project = project.clone();
         let context_session = session.clone();
         let context_images = saved_images;
+        let has_user_message = user_msg.is_some();
         let Some((turn_text, guard)) = self.reserved_store_phase(guard, move |store| {
         let project = context_project;
         let session = context_session;
@@ -1357,13 +1338,21 @@ impl ChatHost {
                 bootstrap.as_deref(),
                 session.goal.as_deref(),
                 Autonomy::from_stored(session.autonomy.as_deref()).turn_context(),
-                crate::local::demo::turn_context(&project.id),
+                None,
                 shell_context.as_deref(),
                 expanded,
             )
         });
-        if let Some(context) = crate::local::research::turn_context(store, &session.id)? {
-            turn_text.push_str(&context);
+        // 暂存工作流的会话在 admission 事务里绑定计划 v1 后由 admit_chat_turn 追加最新研究上下文，
+        // 这里跳过旧的「空计划自动判断模式」指令，避免负责人首轮同时收到两套矛盾指引。
+        let defer_workflow_context = has_user_message
+            && store.research_for_session(&session.id)?.is_some_and(|study| {
+                study.plans.is_empty() && study.pending_workflow_draft_id.is_some()
+            });
+        if !defer_workflow_context {
+            if let Some(context) = crate::local::research::turn_context(store, &session.id)? {
+                turn_text.push_str(&context);
+            }
         }
         // Materials are shared independently of harness-specific attachment support.
         turn_text.push_str(&crate::local::materials::session_context(store, &session.id)?);
@@ -1462,14 +1451,17 @@ impl ChatHost {
             }
         }
         let snapshot_fallback = session.clone();
-        let Some((session, guard)) = self
+        let snapshot_turn_id = turn_id.clone();
+        let Some(((session, stored_turn), guard)) = self
             .reserved_store_phase(guard, move |store| {
                 let _ = store.touch_chat_session(&snapshot_fallback.id);
-                Ok(store
+                let session = store
                     .get_chat_session(&snapshot_fallback.id)
                     .ok()
                     .flatten()
-                    .unwrap_or(snapshot_fallback))
+                    .unwrap_or(snapshot_fallback);
+                let stored_turn = store.get_chat_turn(&session.id, &snapshot_turn_id)?;
+                Ok((session, stored_turn))
             })
             .await?
         else {
@@ -1496,9 +1488,7 @@ impl ChatHost {
             guard.release().await;
             return Ok(TurnSubmission::NotStarted);
         }
-        if starts_session {
-            crate::telemetry::capture_chat_session_started(&session.harness);
-        }
+        let _ = starts_session;
         if let Some(user_msg) = user_msg.as_ref() {
             self.emit("chat.message", message_json(user_msg, &session.id));
         }
@@ -1514,7 +1504,7 @@ impl ChatHost {
             self.clone(),
             &session,
             project,
-            &turn,
+            stored_turn.as_ref().unwrap_or(&turn),
             WireMessage {
                 id: assistant_message_id,
                 role: "assistant".into(),

@@ -280,6 +280,24 @@ pub struct DatabaseBusy {
     pub path: PathBuf,
 }
 
+/// True when an exclusive migration lock is currently held on `path`'s `.orx-lock` sidecar.
+pub fn is_migrating(path: &Path) -> bool {
+    let Ok(normalized) = normalize_path(path) else {
+        return false;
+    };
+    let lock_path = sidecar(&normalized, ".orx-lock");
+    if !lock_path.exists() {
+        return false;
+    }
+    let Ok(file) = OpenOptions::new().read(true).write(true).open(&lock_path) else {
+        return false;
+    };
+    match file.try_lock_shared() {
+        Err(std::fs::TryLockError::WouldBlock) => true,
+        Ok(()) | Err(_) => false,
+    }
+}
+
 impl std::fmt::Display for DatabaseBusy {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(formatter, "OpenCode database {} is in use or migrating. Retry when chats are idle. To complete an upgrade, send a message in an OpenCode chat or restart orx", self.path.display())
@@ -889,5 +907,18 @@ mod tests {
         assert!(
             table_has_session(&open_readonly(&refreshed).unwrap(), "session", "history").unwrap()
         );
+    }
+
+    #[test]
+    fn is_migrating_reflects_exclusive_migration_lock() {
+        let fixture = Fixture::new();
+        let db = fixture.0.path().join("opencode.db");
+        Connection::open(&db).unwrap().execute_batch(V1).unwrap();
+        assert!(!is_migrating(&db));
+        let lease = DatabaseLease::acquire(&db, 2).unwrap();
+        assert!(lease.requires_migration());
+        assert!(is_migrating(&db));
+        drop(lease);
+        assert!(!is_migrating(&db));
     }
 }

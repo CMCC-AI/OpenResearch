@@ -1288,6 +1288,14 @@ pub(super) async fn local_machine_settings() -> ApiResult {
     Ok(Json(json!(hw)))
 }
 
+/// Live local host CPU, memory, and GPU utilization snapshot (instant, non-sleeping).
+pub(super) async fn local_machine_usage() -> ApiResult {
+    let usage = tokio::task::spawn_blocking(crate::jobs::localbox::live_usage)
+        .await
+        .map_err(|e| ApiError::from(anyhow!("hardware usage probe task failed: {e}")))?;
+    Ok(Json(json!(usage)))
+}
+
 /// The OpenResearch row's expanded detail. Network calls are fine here (the
 /// row is open) but each is individually best-effort — an offline machine
 /// still renders "signed in, status unknown" instead of an error page.

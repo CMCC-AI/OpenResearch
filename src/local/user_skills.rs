@@ -71,7 +71,7 @@ pub struct SkillDetail {
 /// Every entry path resolves the store through here, which is also where the
 /// retired per-project layout gets folded in: after the first run that costs one
 /// `is_dir`, and no other choke point covers the CLI and the dashboard alike.
-fn root() -> PathBuf {
+pub(crate) fn root() -> PathBuf {
     let root = crate::store::data_dir().join("user-skills");
     migrate_project_scoped(&root);
     root
@@ -355,7 +355,7 @@ pub fn save_zip(bytes: &[u8]) -> Result<UserSkill> {
     save_zip_in(&root(), bytes)
 }
 
-fn save_zip_in(root: &Path, bytes: &[u8]) -> Result<UserSkill> {
+pub(crate) fn save_zip_in(root: &Path, bytes: &[u8]) -> Result<UserSkill> {
     use std::io::{Cursor, Read};
 
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes))
@@ -1533,105 +1533,6 @@ mod tests {
     }
 
     #[test]
-    fn discovery_ignores_legacy_screening_and_preserves_exclusions_and_ownership() {
-        let agent_dir = temp_root();
-        let claude = crate::local::harness::chat_harness("claude-code").unwrap();
-        let codex = crate::local::harness::chat_harness("codex").unwrap();
-        for (path, name, body) in [
-            ("claude/poetry", "poetry", "CLAUDE"),
-            ("claude/hidden", "hidden", "EXCLUDED"),
-            ("plugin/plots", "plots", "PLUGIN"),
-            ("codex/poetry", "poetry", "CODEX"),
-        ] {
-            let dir = agent_dir.join(path);
-            fs::create_dir_all(&dir).unwrap();
-            fs::write(dir.join("SKILL.md"), skill_md(name).replace("body", body)).unwrap();
-        }
-        let discover = || {
-            let mut skills = Vec::new();
-            collect_mirrored(
-                &agent_dir.join("claude"),
-                claude.name(),
-                claude.id(),
-                false,
-                &mut skills,
-            );
-            collect_mirrored(
-                &agent_dir.join("plugin"),
-                "analysis",
-                claude.id(),
-                true,
-                &mut skills,
-            );
-            collect_mirrored(
-                &agent_dir.join("codex"),
-                codex.name(),
-                codex.id(),
-                false,
-                &mut skills,
-            );
-            skills
-        };
-        for legacy in [
-            None,
-            Some(r#"{"5bee4b29e1fdec424cf11f3f7a4c0c2525fa9cac4dc981ec2a205d473040dce2":false}"#),
-            Some("invalid json"),
-        ] {
-            let root = temp_root();
-            fs::create_dir_all(root.join("excluded")).unwrap();
-            fs::write(root.join("excluded/hidden"), b"").unwrap();
-            if let Some(legacy) = legacy {
-                fs::write(root.join("imports.json"), legacy).unwrap();
-            }
-            let all = available_mirrored(&root, discover(), None);
-            let native = available_mirrored(&root, discover(), Some(claude.id()));
-            assert_eq!(
-                list_in(&root, &native)
-                    .iter()
-                    .map(|skill| skill.name.as_str())
-                    .collect::<Vec<_>>(),
-                ["plots", "poetry"]
-            );
-            assert_eq!(
-                source_dirs(&root, &all),
-                source_dirs(&root, &native),
-                "global discovery and native discovery must resolve the same winning source"
-            );
-            assert_eq!(
-                source_dirs(&root, &native),
-                vec![
-                    ("plots".into(), agent_dir.join("plugin/plots")),
-                    ("poetry".into(), agent_dir.join("claude/poetry")),
-                ]
-            );
-            assert!(content_in(&root, &native, "poetry")
-                .unwrap()
-                .contains("CLAUDE"));
-            assert_eq!(
-                instructions_in(&root, &native, "plots", None, None).as_deref(),
-                Some("Use the `analysis:plots` skill.")
-            );
-            assert!(content_in(&root, &native, "hidden").is_none());
-            assert!(instructions_in(&root, &native, "hidden", None, None).is_none());
-            let foreign = available_mirrored(&root, discover(), Some(codex.id()));
-            assert_eq!(list_in(&root, &foreign).len(), 1);
-            assert!(content_in(&root, &foreign, "poetry")
-                .unwrap()
-                .contains("CODEX"));
-            assert!(instructions_in(&root, &foreign, "plots", None, None).is_none());
-            assert!(agent_dir.join("claude/hidden/SKILL.md").exists());
-            assert_eq!(
-                fs::read_to_string(root.join("imports.json"))
-                    .ok()
-                    .as_deref(),
-                legacy
-            );
-            let _ = fs::remove_dir_all(root);
-        }
-        let _ = fs::remove_dir_all(agent_dir);
-    }
-
-    #[test]
     fn frontmatter_parsing() {
         let fm = parse_frontmatter("---\nname: foo\ndescription: hi there\n---\n\nbody").unwrap();
         assert_eq!(fm.name, "foo");
@@ -2185,25 +2086,25 @@ mod tests {
         let repo = temp_root();
         let upload_md = skill_md_desc("shared", "UPLOAD SOURCE").replace("body", "UPLOAD SOURCE");
         save_skill_md_in(&root, upload_md.as_bytes()).unwrap();
-        let project_file = repo.join(".agents/skills/shared/SKILL.md");
+        let project_file = repo.join(".opencode/skills/shared/SKILL.md");
         fs::create_dir_all(project_file.parent().unwrap()).unwrap();
         fs::write(
             &project_file,
             skill_md_desc("shared", "PROJECT SOURCE").replace("body", "PROJECT SOURCE"),
         )
         .unwrap();
-        let session_file = repo.join("session/.agents/skills/shared/SKILL.md");
+        let session_file = repo.join("session/.opencode/skills/shared/SKILL.md");
         fs::create_dir_all(session_file.parent().unwrap()).unwrap();
         fs::write(&session_file, skill_md_desc("shared", "SESSION SOURCE")).unwrap();
         let session_repo = repo.join("session");
         crate::local::git::git(Some(&session_repo), &["init", "-q"]).unwrap();
         crate::local::git::git(
             Some(&session_repo),
-            &["add", ".agents/skills/shared/SKILL.md"],
+            &["add", ".opencode/skills/shared/SKILL.md"],
         )
         .unwrap();
 
-        let project = list_project_skills(&repo, Some("codex"));
+        let project = list_project_skills(&repo, Some("opencode"));
         assert_eq!(project.len(), 1);
         assert_eq!(project[0].name, "shared");
         assert_eq!(project[0].description, "PROJECT SOURCE");
@@ -2364,10 +2265,10 @@ mod tests {
             .unwrap()
             .set_len(MAX_TOTAL_BYTES + 1)
             .unwrap();
-        let dir = repo.join(".agents/skills");
+        let dir = repo.join(".opencode/skills");
         fs::create_dir_all(&dir).unwrap();
         std::os::unix::fs::symlink(&real, dir.join("linked")).unwrap();
-        let skills = list_project_skills(&repo, Some("codex"));
+        let skills = list_project_skills(&repo, Some("opencode"));
         assert_eq!(skills.len(), 1);
         assert_eq!(skills[0].name, "linked");
         let _ = fs::remove_dir_all(repo);

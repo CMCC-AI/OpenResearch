@@ -1,3 +1,4 @@
+import { m } from "../paraglide/messages.js";
 import experiment01 from "../assets/case-covers/experiment-01.webp";
 import experiment02 from "../assets/case-covers/experiment-02.webp";
 import experiment03 from "../assets/case-covers/experiment-03.webp";
@@ -89,86 +90,86 @@ export interface CaseCoverPreset {
 }
 
 export const CASE_COVER_TAGS: CaseCoverTag[] = [
-  { id: "experiment", label: "科研实践", categoryPreset: "科研实践" },
-  { id: "review", label: "文献综述", categoryPreset: "文献综述" },
-  { id: "reproduction", label: "实验复现", categoryPreset: "实验复现" },
-  { id: "analysis", label: "数据分析", categoryPreset: "数据分析" },
-  { id: "ideation", label: "课题构思", categoryPreset: "课题构思" },
-  { id: "computation", label: "数值仿真", categoryPreset: "数值仿真" },
+  { id: "experiment", get label() { return m.cover_tag_experiment(); }, get categoryPreset() { return m.cover_tag_experiment(); } },
+  { id: "review", get label() { return m.cover_tag_review(); }, get categoryPreset() { return m.cover_tag_review(); } },
+  { id: "reproduction", get label() { return m.cover_tag_reproduction(); }, get categoryPreset() { return m.cover_tag_reproduction(); } },
+  { id: "analysis", get label() { return m.cover_tag_analysis(); }, get categoryPreset() { return m.cover_tag_analysis(); } },
+  { id: "ideation", get label() { return m.cover_tag_ideation(); }, get categoryPreset() { return m.cover_tag_ideation(); } },
+  { id: "computation", get label() { return m.cover_tag_computation(); }, get categoryPreset() { return m.cover_tag_computation(); } },
 ];
 
 export const CASE_COVER_PRESETS: CaseCoverPreset[] = [
-  // 科研实践 / 科学实验 (10)
-  { id: "preset:experiment", label: "实验全流程看板", tag: "experiment", style: "diagram", src: experiment01 },
-  { id: "preset:experiment-2", label: "多组变量对照实验", tag: "experiment", style: "diagram", src: experiment02 },
-  { id: "preset:experiment-3", label: "微流控反应监测", tag: "experiment", style: "diagram", src: experiment03 },
-  { id: "preset:experiment-4", label: "训练与消融实验板", tag: "experiment", style: "diagram", src: experiment04 },
-  { id: "preset:experiment-5", label: "光谱与材料表征图", tag: "experiment", style: "diagram", src: experiment05 },
-  { id: "preset:experiment-6", label: "2.5D 立体实验台账", tag: "experiment", style: "isometric", src: experiment06 },
-  { id: "preset:experiment-7", label: "2.5D 自动化微孔实验", tag: "experiment", style: "isometric", src: experiment07 },
-  { id: "preset:experiment-8", label: "2.5D 多卡算力实验群", tag: "experiment", style: "isometric", src: experiment08 },
-  { id: "preset:experiment-9", label: "2.5D 精密光学测试台", tag: "experiment", style: "isometric", src: experiment09 },
-  { id: "preset:experiment-10", label: "2.5D 交叉验证实验盘", tag: "experiment", style: "isometric", src: experiment10 },
+  // Research Practice / Experiments (10)
+  { id: "preset:experiment", label: "Experiment Pipeline Board", tag: "experiment", style: "diagram", src: experiment01 },
+  { id: "preset:experiment-2", label: "Multi-Variable Control", tag: "experiment", style: "diagram", src: experiment02 },
+  { id: "preset:experiment-3", label: "Microfluidic Monitor", tag: "experiment", style: "diagram", src: experiment03 },
+  { id: "preset:experiment-4", label: "Training & Ablation Board", tag: "experiment", style: "diagram", src: experiment04 },
+  { id: "preset:experiment-5", label: "Spectral Characterization", tag: "experiment", style: "diagram", src: experiment05 },
+  { id: "preset:experiment-6", label: "2.5D Lab Ledger", tag: "experiment", style: "isometric", src: experiment06 },
+  { id: "preset:experiment-7", label: "2.5D Automated Microplate", tag: "experiment", style: "isometric", src: experiment07 },
+  { id: "preset:experiment-8", label: "2.5D Multi-GPU Cluster", tag: "experiment", style: "isometric", src: experiment08 },
+  { id: "preset:experiment-9", label: "2.5D Optical Test Bench", tag: "experiment", style: "isometric", src: experiment09 },
+  { id: "preset:experiment-10", label: "2.5D Cross-Validation Deck", tag: "experiment", style: "isometric", src: experiment10 },
 
-  // 文献综述 (10)
-  { id: "preset:review", label: "时间轴综述脉络", tag: "review", style: "diagram", src: review01 },
-  { id: "preset:review-2", label: "多维方法对比矩阵", tag: "review", style: "diagram", src: review02 },
-  { id: "preset:review-3", label: "文献引文网络图谱", tag: "review", style: "diagram", src: review03 },
-  { id: "preset:review-4", label: "系统筛选漏斗流程", tag: "review", style: "diagram", src: review04 },
-  { id: "preset:review-5", label: "跨学科主题共现图", tag: "review", style: "diagram", src: review05 },
-  { id: "preset:review-6", label: "2.5D 悬浮文献档案堆", tag: "review", style: "isometric", src: review06 },
-  { id: "preset:review-7", label: "2.5D 三层知识图谱塔", tag: "review", style: "isometric", src: review07 },
-  { id: "preset:review-8", label: "2.5D 证据链审阅桌面", tag: "review", style: "isometric", src: review08 },
-  { id: "preset:review-9", label: "2.5D 学科演进阶梯卡", tag: "review", style: "isometric", src: review09 },
-  { id: "preset:review-10", label: "2.5D 跨论文对比工作台", tag: "review", style: "isometric", src: review10 },
+  // Literature Review (10)
+  { id: "preset:review", label: "Timeline Survey Flow", tag: "review", style: "diagram", src: review01 },
+  { id: "preset:review-2", label: "Method Comparison Matrix", tag: "review", style: "diagram", src: review02 },
+  { id: "preset:review-3", label: "Citation Network Graph", tag: "review", style: "diagram", src: review03 },
+  { id: "preset:review-4", label: "Systematic Screening Funnel", tag: "review", style: "diagram", src: review04 },
+  { id: "preset:review-5", label: "Topic Co-occurrence Map", tag: "review", style: "diagram", src: review05 },
+  { id: "preset:review-6", label: "2.5D Floating Paper Stack", tag: "review", style: "isometric", src: review06 },
+  { id: "preset:review-7", label: "2.5D Knowledge Graph Tower", tag: "review", style: "isometric", src: review07 },
+  { id: "preset:review-8", label: "2.5D Evidence Review Desk", tag: "review", style: "isometric", src: review08 },
+  { id: "preset:review-9", label: "2.5D Field Evolution Steps", tag: "review", style: "isometric", src: review09 },
+  { id: "preset:review-10", label: "2.5D Cross-Paper Desk", tag: "review", style: "isometric", src: review10 },
 
-  // 实验复现 (10)
-  { id: "preset:reproduction", label: "2.5D 复现台账工作台", tag: "reproduction", style: "isometric", src: reproduction01 },
-  { id: "preset:reproduction-2", label: "双曲线一致度对标", tag: "reproduction", style: "diagram", src: reproduction02 },
-  { id: "preset:reproduction-3", label: "代码数据结论闭环", tag: "reproduction", style: "diagram", src: reproduction03 },
-  { id: "preset:reproduction-4", label: "多种子稳定性验证", tag: "reproduction", style: "diagram", src: reproduction04 },
-  { id: "preset:reproduction-5", label: "基线指标对照柱图", tag: "reproduction", style: "diagram", src: reproduction05 },
-  { id: "preset:reproduction-6", label: "2.5D 镜像双卡校验台", tag: "reproduction", style: "isometric", src: reproduction06 },
-  { id: "preset:reproduction-7", label: "2.5D 容器环境复现栈", tag: "reproduction", style: "isometric", src: reproduction07 },
-  { id: "preset:reproduction-8", label: "2.5D 消融复现矩阵板", tag: "reproduction", style: "isometric", src: reproduction08 },
-  { id: "preset:reproduction-9", label: "2.5D 多指标雷达复现盘", tag: "reproduction", style: "isometric", src: reproduction09 },
-  { id: "preset:reproduction-10", label: "端到端审计档案", tag: "reproduction", style: "diagram", src: reproduction10 },
+  // Reproduction (10)
+  { id: "preset:reproduction", label: "2.5D Reproduction Ledger", tag: "reproduction", style: "isometric", src: reproduction01 },
+  { id: "preset:reproduction-2", label: "Dual-Curve Alignment", tag: "reproduction", style: "diagram", src: reproduction02 },
+  { id: "preset:reproduction-3", label: "Code-Data-Claim Loop", tag: "reproduction", style: "diagram", src: reproduction03 },
+  { id: "preset:reproduction-4", label: "Multi-Seed Stability", tag: "reproduction", style: "diagram", src: reproduction04 },
+  { id: "preset:reproduction-5", label: "Baseline Bar Comparison", tag: "reproduction", style: "diagram", src: reproduction05 },
+  { id: "preset:reproduction-6", label: "2.5D Mirror Verification", tag: "reproduction", style: "isometric", src: reproduction06 },
+  { id: "preset:reproduction-7", label: "2.5D Container Repro Stack", tag: "reproduction", style: "isometric", src: reproduction07 },
+  { id: "preset:reproduction-8", label: "2.5D Ablation Matrix", tag: "reproduction", style: "isometric", src: reproduction08 },
+  { id: "preset:reproduction-9", label: "2.5D Multi-Metric Radar", tag: "reproduction", style: "isometric", src: reproduction09 },
+  { id: "preset:reproduction-10", label: "End-to-End Audit Archive", tag: "reproduction", style: "diagram", src: reproduction10 },
 
-  // 数据分析 (10)
-  { id: "preset:analysis", label: "趋势面积与柱状综合", tag: "analysis", style: "diagram", src: analysis01 },
-  { id: "preset:analysis-2", label: "多维聚类散点分布", tag: "analysis", style: "diagram", src: analysis02 },
-  { id: "preset:analysis-3", label: "相关性热力矩阵板", tag: "analysis", style: "diagram", src: analysis03 },
-  { id: "preset:analysis-4", label: "概率分布与小提琴图", tag: "analysis", style: "diagram", src: analysis04 },
-  { id: "preset:analysis-5", label: "多维度桑基流向图", tag: "analysis", style: "diagram", src: analysis05 },
-  { id: "preset:analysis-6", label: "2.5D 立体数据洞察台", tag: "analysis", style: "isometric", src: analysis06 },
-  { id: "preset:analysis-7", label: "2.5D 时序预测置信带", tag: "analysis", style: "isometric", src: analysis07 },
-  { id: "preset:analysis-8", label: "2.5D 高维降维投影台", tag: "analysis", style: "isometric", src: analysis08 },
-  { id: "preset:analysis-9", label: "2.5D 因果推断路径台", tag: "analysis", style: "isometric", src: analysis09 },
-  { id: "preset:analysis-10", label: "2.5D 多组学结构表征盘", tag: "analysis", style: "isometric", src: analysis10 },
+  // Data Analysis (10)
+  { id: "preset:analysis", label: "Area & Bar Trend Combo", tag: "analysis", style: "diagram", src: analysis01 },
+  { id: "preset:analysis-2", label: "Cluster Scatter Plot", tag: "analysis", style: "diagram", src: analysis02 },
+  { id: "preset:analysis-3", label: "Correlation Heatmap", tag: "analysis", style: "diagram", src: analysis03 },
+  { id: "preset:analysis-4", label: "Distribution & Violin Plot", tag: "analysis", style: "diagram", src: analysis04 },
+  { id: "preset:analysis-5", label: "Multi-Dim Sankey Flow", tag: "analysis", style: "diagram", src: analysis05 },
+  { id: "preset:analysis-6", label: "2.5D Data Insight Desk", tag: "analysis", style: "isometric", src: analysis06 },
+  { id: "preset:analysis-7", label: "2.5D Forecast Confidence", tag: "analysis", style: "isometric", src: analysis07 },
+  { id: "preset:analysis-8", label: "2.5D Embedding Projection", tag: "analysis", style: "isometric", src: analysis08 },
+  { id: "preset:analysis-9", label: "2.5D Causal Graph Desk", tag: "analysis", style: "isometric", src: analysis09 },
+  { id: "preset:analysis-10", label: "2.5D Multi-Omics Map", tag: "analysis", style: "isometric", src: analysis10 },
 
-  // 课题构思 (10)
-  { id: "preset:ideation", label: "中心放射课题构思网", tag: "ideation", style: "diagram", src: ideation01 },
-  { id: "preset:ideation-2", label: "假设演进思维分支树", tag: "ideation", style: "diagram", src: ideation02 },
-  { id: "preset:ideation-3", label: "研究空白四象限图", tag: "ideation", style: "diagram", src: ideation03 },
-  { id: "preset:ideation-4", label: "跨学科灵感交汇图", tag: "ideation", style: "diagram", src: ideation04 },
-  { id: "preset:ideation-5", label: "创新可行性气泡矩阵", tag: "ideation", style: "diagram", src: ideation05 },
-  { id: "preset:ideation-6", label: "2.5D 立体灵感卡片墙", tag: "ideation", style: "isometric", src: ideation06 },
-  { id: "preset:ideation-7", label: "2.5D 问题拆解阶梯塔", tag: "ideation", style: "isometric", src: ideation07 },
-  { id: "preset:ideation-8", label: "2.5D 多方案探索罗盘", tag: "ideation", style: "isometric", src: ideation08 },
-  { id: "preset:ideation-9", label: "2.5D 实验蓝图设计台", tag: "ideation", style: "isometric", src: ideation09 },
-  { id: "preset:ideation-10", label: "2.5D 创新概念演化轨", tag: "ideation", style: "isometric", src: ideation10 },
+  // Ideation (10)
+  { id: "preset:ideation", label: "Radial Ideation Web", tag: "ideation", style: "diagram", src: ideation01 },
+  { id: "preset:ideation-2", label: "Hypothesis Branch Tree", tag: "ideation", style: "diagram", src: ideation02 },
+  { id: "preset:ideation-3", label: "Research Gap Quadrant", tag: "ideation", style: "diagram", src: ideation03 },
+  { id: "preset:ideation-4", label: "Cross-Domain Convergence", tag: "ideation", style: "diagram", src: ideation04 },
+  { id: "preset:ideation-5", label: "Feasibility Bubble Matrix", tag: "ideation", style: "diagram", src: ideation05 },
+  { id: "preset:ideation-6", label: "2.5D Idea Card Wall", tag: "ideation", style: "isometric", src: ideation06 },
+  { id: "preset:ideation-7", label: "2.5D Problem Breakdown", tag: "ideation", style: "isometric", src: ideation07 },
+  { id: "preset:ideation-8", label: "2.5D Option Compass", tag: "ideation", style: "isometric", src: ideation08 },
+  { id: "preset:ideation-9", label: "2.5D Experiment Blueprint", tag: "ideation", style: "isometric", src: ideation09 },
+  { id: "preset:ideation-10", label: "2.5D Concept Evolution", tag: "ideation", style: "isometric", src: ideation10 },
 
-  // 数值仿真 (10)
-  { id: "preset:computation", label: "矩阵求解与双波面板", tag: "computation", style: "diagram", src: computation01 },
-  { id: "preset:computation-2", label: "有限元网格应力云图", tag: "computation", style: "diagram", src: computation02 },
-  { id: "preset:computation-3", label: "流体力学绕流流线场", tag: "computation", style: "diagram", src: computation03 },
-  { id: "preset:computation-4", label: "微分方程相空间轨线", tag: "computation", style: "diagram", src: computation04 },
-  { id: "preset:computation-5", label: "张量计算与神经架构", tag: "computation", style: "diagram", src: computation05 },
-  { id: "preset:computation-6", label: "2.5D 立体场仿真工作台", tag: "computation", style: "isometric", src: computation06 },
-  { id: "preset:computation-7", label: "2.5D 多物理场耦合层", tag: "computation", style: "isometric", src: computation07 },
-  { id: "preset:computation-8", label: "2.5D 分子动力学晶格台", tag: "computation", style: "isometric", src: computation08 },
-  { id: "preset:computation-9", label: "2.5D 算电协同调度拓扑", tag: "computation", style: "isometric", src: computation09 },
-  { id: "preset:computation-10", label: "2.5D 高性能求解器面板", tag: "computation", style: "isometric", src: computation10 },
+  // Simulation (10)
+  { id: "preset:computation", label: "Matrix Solver & Waves", tag: "computation", style: "diagram", src: computation01 },
+  { id: "preset:computation-2", label: "FEA Stress Mesh", tag: "computation", style: "diagram", src: computation02 },
+  { id: "preset:computation-3", label: "CFD Streamline Field", tag: "computation", style: "diagram", src: computation03 },
+  { id: "preset:computation-4", label: "Phase-Space Trajectory", tag: "computation", style: "diagram", src: computation04 },
+  { id: "preset:computation-5", label: "Tensor & Neural Graph", tag: "computation", style: "diagram", src: computation05 },
+  { id: "preset:computation-6", label: "2.5D Field Simulation", tag: "computation", style: "isometric", src: computation06 },
+  { id: "preset:computation-7", label: "2.5D Multiphysics Stack", tag: "computation", style: "isometric", src: computation07 },
+  { id: "preset:computation-8", label: "2.5D Molecular Lattice", tag: "computation", style: "isometric", src: computation08 },
+  { id: "preset:computation-9", label: "2.5D Compute-Power Grid", tag: "computation", style: "isometric", src: computation09 },
+  { id: "preset:computation-10", label: "2.5D HPC Solver Panel", tag: "computation", style: "isometric", src: computation10 },
 ];
 
 const PRESET_MAP = new Map(CASE_COVER_PRESETS.map((preset) => [preset.id, preset.src]));
@@ -187,12 +188,12 @@ function fnv1aHash(input: string): number {
 
 export function inferCaseCoverTag(item: { category?: string; title?: string }): CaseCoverTagId | null {
   const source = `${item.category ?? ""} ${item.title ?? ""}`;
-  if (/综述|文献|survey|review/i.test(source)) return "review";
-  if (/构思|idea|假设|灵感|探索|proposal|ideation/i.test(source)) return "ideation";
-  if (/数据|统计|预测|回归|实证|分析|analysis|forecast/i.test(source)) return "analysis";
-  if (/仿真|计算|算法|架构|模型|数值|simulation|compute/i.test(source)) return "computation";
-  if (/复现|reproduction/i.test(source)) return "reproduction";
-  if (/实验|测试|实践|benchmark|experiment/i.test(source)) return "experiment";
+  if (/\u7efc\u8ff0|\u6587\u732e|survey|review/i.test(source)) return "review";
+  if (/\u6784\u601d|idea|\u5047\u8bbe|\u7075\u611f|\u63a2\u7d22|proposal|ideation/i.test(source)) return "ideation";
+  if (/\u6570\u636e|\u7edf\u8ba1|\u9884\u6d4b|\u56de\u5f52|\u5b9e\u8bc1|\u5206\u6790|analysis|forecast/i.test(source)) return "analysis";
+  if (/\u4eff\u771f|\u8ba1\u7b97|\u7b97\u6cd5|\u67b6\u6784|\u6a21\u578b|\u6570\u503c|simulation|compute/i.test(source)) return "computation";
+  if (/\u590d\u73b0|reproduction/i.test(source)) return "reproduction";
+  if (/\u5b9e\u9a8c|\u6d4b\u8bd5|\u5b9e\u8df5|benchmark|experiment/i.test(source)) return "experiment";
   return null;
 }
 

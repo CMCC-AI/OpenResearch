@@ -7,7 +7,7 @@ import {
   GitCommitHorizontal,
   Terminal,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useClock } from "../useClock";
 import {
   experimentMonitoringError,
   fmtDuration,
@@ -69,14 +69,7 @@ export function ExperimentOverview({
   const hasLiveRun = runs.some(
     (run) => run.status === "running" || run.status === "starting",
   );
-  const [now, setNow] = useState(() => Date.now());
-
-  useEffect(() => {
-    if (!hasLiveRun) return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [hasLiveRun]);
+  const now = useClock(1000, hasLiveRun);
 
   return (
     <div className="experiment-overview absolute inset-0 overflow-y-auto bg-background [&_h1]:m-0 [&_h1]:text-text [&_h1]:text-xl [&_h1]:leading-tight">

@@ -1,3 +1,4 @@
+import { m as msg } from "../paraglide/messages.js";
 import type { ElkEdgeSection, ElkExtendedEdge, ElkNode, ElkPoint } from "elkjs/lib/elk.bundled.js";
 import { overviewDisplayLinks, overviewLabelWidth, overviewMetrics, overviewRanks, type OverviewItem, type OverviewLabel, type OverviewLayout, type OverviewLink, type OverviewRoute } from "./overview.ts";
 
@@ -84,7 +85,7 @@ export async function layoutOverviewElk(sourceItems: OverviewItem[], sourceLinks
     edges: links.map((link) => {
       const id = `${link.source}->${link.target}`;
       const backward = ranks.get(link.target)! <= ranks.get(link.source)!;
-      const text = link.label?.trim() || (backward ? "循环返回" : "");
+      const text = link.label?.trim() || (backward ? msg.wf_overview_loop_back() : "");
       return {
         id,
         sources: [link.source],
@@ -143,7 +144,7 @@ export async function layoutOverviewElk(sourceItems: OverviewItem[], sourceLinks
       path: edge.sections?.length
         ? edge.sections.map(splinePath).join("")
         : fallbackPath(sourceNode, targetNode),
-      label: labelOf(edge, link?.label?.trim() || (backward ? "循环返回" : undefined)),
+      label: labelOf(edge, link?.label?.trim() || (backward ? msg.wf_overview_loop_back() : undefined)),
     } satisfies OverviewRoute;
   });
   return { layout, routes: { edges } };

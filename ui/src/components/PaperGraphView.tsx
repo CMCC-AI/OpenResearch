@@ -35,6 +35,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { m } from "../paraglide/messages.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import {
@@ -88,11 +89,11 @@ const CLUSTER_TONES = [
 ] as const;
 
 const LAYER_OPTIONS: { kind: EntityKind; label: string }[] = [
-  { kind: "topic", label: "主题方向" },
-  { kind: "paper", label: "检索论文" },
-  { kind: "anchor", label: "奠基锚点" },
-  { kind: "artifact", label: "开源与基准" },
-  { kind: "author", label: "核心作者" },
+  { kind: "topic", get label() { return m.disc_mermaid_topics(); } },
+  { kind: "paper", get label() { return m.disc_node_paper(); } },
+  { kind: "anchor", get label() { return m.disc_node_anchor(); } },
+  { kind: "artifact", get label() { return m.disc_node_artifact_group(); } },
+  { kind: "author", get label() { return m.disc_node_author(); } },
 ];
 
 function clusterToneClass(
@@ -124,11 +125,11 @@ function TopicGraphNodeCard({ data, selected }: NodeProps<GraphFlowNode>) {
       <div className="flex items-center justify-between gap-2 text-xs">
         <span className="inline-flex items-center gap-1 font-medium text-primary">
           <Layers size={12} />
-          {isRoot ? "核心检索主题" : "研究子方向"}
+          {isRoot ? m.disc_node_root() : m.disc_node_topic()}
         </span>
         {item.count !== undefined && (
           <span className="rounded-full bg-background px-1.5 py-0.5 text-xs text-subtext">
-            {item.count} 篇
+            {m.disc_count_papers({ count: item.count ?? 0 })}
           </span>
         )}
       </div>
@@ -148,7 +149,7 @@ function PaperOrAnchorNodeCard({ data, selected }: NodeProps<GraphFlowNode>) {
       className={`w-60 rounded-xl border px-3 py-2.5 shadow-hairline transition-opacity ${
         isAnchor ? "border-dashed border-primary bg-surface" : "border-border bg-background"
       } ${selected || highlighted ? "ring-2 ring-primary" : ""} ${dimmed ? "opacity-40" : "opacity-100"}`}
-      title="双击节点可在图谱中展开其上下游引文"
+      title={m.graph_paper_tip()}
     >
       <Handle type="target" position={Position.Left} className="opacity-0" />
       <div className="mb-1 flex items-center justify-between gap-2 text-xs text-subtext">
@@ -159,7 +160,7 @@ function PaperOrAnchorNodeCard({ data, selected }: NodeProps<GraphFlowNode>) {
             </span>
           ) : (
             <span className="rounded bg-primary-subtle px-1.5 py-0.5 font-medium text-primary">
-              奠基锚点
+              {m.disc_node_anchor()}
             </span>
           )}
           <LitSourceLogo source={item.source} size={12} decorative />
@@ -171,11 +172,11 @@ function PaperOrAnchorNodeCard({ data, selected }: NodeProps<GraphFlowNode>) {
         <MathText text={item.title} />
       </div>
       <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted">
-        {item.citations !== undefined && <span>{item.citations} 引用</span>}
-        {item.hasCode && <span className="text-primary">有源码</span>}
+        {item.citations !== undefined && <span>{m.disc_count_citations({ count: item.citations })}</span>}
+        {item.hasCode && <span className="text-primary">{m.disc_has_code()}</span>}
         {item.hasOa && <span className="text-accent-green">OA</span>}
-        {expanding && <span className="text-primary">扩展引文中…</span>}
-        {!expanding && expanded && <span className="text-accent-blue">已展开引文</span>}
+        {expanding && <span className="text-primary">{m.graph_expanding()}</span>}
+        {!expanding && expanded && <span className="text-accent-blue">{m.graph_expanded()}</span>}
       </div>
       <Handle type="source" position={Position.Right} className="opacity-0" />
     </div>
@@ -186,10 +187,10 @@ function ArtifactGraphNodeCard({ data, selected }: NodeProps<GraphFlowNode>) {
   const { item, dimmed, highlighted } = data;
   const typeLabel =
     item.artifactType === "benchmark"
-      ? "评测基准"
+      ? m.disc_node_benchmark()
       : item.artifactType === "method"
-        ? "核心方法"
-        : "开源仓库";
+        ? m.disc_node_method()
+        : m.disc_node_repo();
   const Icon =
     item.artifactType === "benchmark"
       ? FlaskConical
@@ -210,7 +211,7 @@ function ArtifactGraphNodeCard({ data, selected }: NodeProps<GraphFlowNode>) {
         </span>
         {item.count !== undefined && item.count > 0 && (
           <span className="rounded bg-background px-1.5 py-0.5 text-xs text-subtext">
-            {item.count} 篇
+            {m.disc_count_papers({ count: item.count ?? 0 })}
           </span>
         )}
       </div>
@@ -236,7 +237,7 @@ function AuthorGraphNodeCard({ data, selected }: NodeProps<GraphFlowNode>) {
         </span>
         {item.count !== undefined && (
           <span className="shrink-0 rounded-full bg-background px-1.5 py-0.5 text-xs text-subtext">
-            {item.count} 篇
+            {m.disc_count_papers({ count: item.count ?? 0 })}
           </span>
         )}
       </div>
@@ -282,7 +283,7 @@ async function computePositions(
           ? "__topics__"
           : n.kind === "artifact" || n.kind === "author"
             ? "__entities__"
-            : n.year ?? "未知年份";
+            : n.year ?? m.disc_wf_unknown_year();
       const list = byColumn.get(colKey) ?? [];
       list.push(n);
       byColumn.set(colKey, list);
@@ -292,8 +293,8 @@ async function computePositions(
       if (b === "__topics__") return 1;
       if (a === "__entities__") return 1;
       if (b === "__entities__") return -1;
-      if (a === "未知年份") return 1;
-      if (b === "未知年份") return -1;
+      if (a === m.disc_wf_unknown_year()) return 1;
+      if (b === m.disc_wf_unknown_year()) return -1;
       return a.localeCompare(b);
     });
     columns.forEach((colKey, colIdx) => {
@@ -713,7 +714,7 @@ export function PaperGraphView({
 
         for (const cit of res.citations.slice(0, 5)) {
           const existingKey = existingTitleMap.get(cit.title.toLowerCase().trim());
-          const node = snowballHitToNode(cit, "施引文献");
+          const node = snowballHitToNode(cit, m.graph_citing_cluster());
           const targetKey = existingKey ?? node.key;
           if (!existingKey) newNodes.push(node);
           newEdges.push({
@@ -722,12 +723,12 @@ export function PaperGraphView({
             target: item.key,
             kind: "cites",
             weight: 1,
-            label: "施引",
+            label: m.graph_edge_cites(),
           });
         }
         for (const ref of res.references.slice(0, 5)) {
           const existingKey = existingTitleMap.get(ref.title.toLowerCase().trim());
-          const node = snowballHitToNode(ref, "参考文献");
+          const node = snowballHitToNode(ref, m.graph_ref_cluster());
           const targetKey = existingKey ?? node.key;
           if (!existingKey) newNodes.push(node);
           newEdges.push({
@@ -736,7 +737,7 @@ export function PaperGraphView({
             target: targetKey,
             kind: "cites",
             weight: 1,
-            label: "参考",
+            label: m.graph_edge_ref(),
           });
         }
 
@@ -750,7 +751,7 @@ export function PaperGraphView({
           }));
           setVisibleLayers((prev) => ({ ...prev, anchor: true }));
           setAiStatus({
-            text: `已为《${item.title.slice(0, 24)}${item.title.length > 24 ? "…" : ""}》扩展 ${res.citations.length} 篇施引与 ${res.references.length} 篇参考文献`,
+            text: m.graph_expanded_msg({ title: `${item.title.slice(0, 24)}${item.title.length > 24 ? "…" : ""}`, citing: res.citations.length, refs: res.references.length }),
           });
         } else {
           updateExtras((prev) =>
@@ -758,11 +759,11 @@ export function PaperGraphView({
               ? prev
               : { ...prev, expandedKeys: [...prev.expandedKeys, item.key] },
           );
-          setAiStatus({ text: "OpenAlex 暂无更多可展开的上下游引文" });
+          setAiStatus({ text: m.graph_no_more_cites() });
         }
       } catch (err: unknown) {
         setAiStatus({
-          text: err instanceof Error ? `引文扩展失败：${err.message}` : "引文扩展失败",
+          text: err instanceof Error ? m.graph_expand_failed({ error: err.message }) : m.graph_expand_failed_short(),
         });
       } finally {
         setExpandingKey(null);
@@ -779,7 +780,7 @@ export function PaperGraphView({
       const res = await enrichPaperGraph(query, papers, undefined, selectedModel ?? undefined);
       if (!res.configured) {
         setAiStatus({
-          text: res.message || "尚未配置论文发现模型，请前往系统管理员完成大模型接入。",
+          text: res.message || m.graph_no_model(),
           needsSetup: true,
         });
         return;
@@ -793,11 +794,11 @@ export function PaperGraphView({
         setVisibleLayers((prev) => ({ ...prev, artifact: true, topic: true }));
       }
       setAiStatus({
-        text: `已通过 ${res.model || "AI"} 提炼 ${res.nodes.length} 个方法/基准实体与 ${res.edges.length} 条语义演化关系`,
+        text: m.graph_enriched_msg({ model: res.model || "AI", nodes: res.nodes.length, edges: res.edges.length }),
       });
     } catch (err: unknown) {
       setAiStatus({
-        text: err instanceof Error ? err.message : "AI 语义增强请求失败",
+        text: err instanceof Error ? err.message : m.graph_enrich_failed(),
       });
     } finally {
       setEnrichLoading(false);
@@ -892,7 +893,7 @@ export function PaperGraphView({
       }
     } catch (err: unknown) {
       setAiStatus({
-        text: err instanceof Error ? `导出失败：${err.message}` : "图谱导出失败",
+        text: err instanceof Error ? m.graph_export_failed({ error: err.message }) : m.graph_export_failed_short(),
       });
     } finally {
       setExportBusy(false);
@@ -912,7 +913,7 @@ export function PaperGraphView({
         <div className="flex flex-wrap items-center gap-2.5">
           <span className="inline-flex items-center gap-1.5 font-medium text-text">
             <Network size={14} className="text-primary" />
-            多实体知识图谱（{visibleNodes.length} 节点 · {visibleEdges.length} 关系）
+            {m.graph_header_stats({ nodes: visibleNodes.length, edges: visibleEdges.length })}
           </span>
           <div className="flex flex-wrap items-center gap-1">
             {LAYER_OPTIONS.map(({ kind, label }) => {
@@ -945,7 +946,7 @@ export function PaperGraphView({
               className="inline-flex items-center gap-1 rounded-md border border-primary bg-primary-subtle px-2.5 py-1 font-medium text-primary disabled:opacity-50"
             >
               <Sparkles size={12} />
-              {enrichLoading ? "AI 解析关系中…" : "AI 语义增强"}
+              {enrichLoading ? m.graph_ai_enriching() : m.graph_ai_enrich()}
             </button>
           )}
           <button
@@ -957,7 +958,7 @@ export function PaperGraphView({
                 : "border-border-variant bg-surface text-subtext"
             }`}
           >
-            概念星图
+            {m.graph_view_constellation()}
           </button>
           <button
             type="button"
@@ -968,7 +969,7 @@ export function PaperGraphView({
                 : "border-border-variant bg-surface text-subtext"
             }`}
           >
-            年份演进时间轴
+            {m.graph_view_timeline()}
           </button>
           <div ref={exportMenuRef} className="relative inline-flex items-center">
             <button
@@ -977,16 +978,16 @@ export function PaperGraphView({
               aria-expanded={exportOpen}
               onClick={() => setExportOpen((v) => !v)}
               className="inline-flex items-center gap-1 rounded-md border border-border-variant bg-surface px-2.5 py-1 text-subtext hover:border-primary hover:text-primary disabled:opacity-50"
-              title="导出交互式 HTML、可点击 SVG、高清 PNG、Mermaid 或完整研究包"
+              title={m.graph_export_tip()}
             >
               <Download size={12} />
-              <span>{exportBusy ? "导出中…" : "一键导出"}</span>
+              <span>{exportBusy ? m.graph_exporting() : m.graph_export_btn()}</span>
               <ChevronDown size={11} className={exportOpen ? "rotate-180" : ""} />
             </button>
             {exportOpen && (
               <div
                 role="menu"
-                aria-label="导出图谱与研究结果"
+                aria-label={m.graph_export_aria()}
                 className="absolute top-full right-0 z-30 mt-1.5 flex w-60 flex-col gap-0.5 rounded-xl border border-border bg-background p-1.5 text-xs shadow-elevated"
               >
                 <button
@@ -994,40 +995,40 @@ export function PaperGraphView({
                   onClick={() => void handleGraphExport("html")}
                   className="flex flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-surface"
                 >
-                  <span className="font-medium text-text">交互式单文件 HTML</span>
-                  <span className="text-muted">保留节点点击卡片、外链与简报</span>
+                  <span className="font-medium text-text">{m.graph_export_html_t()}</span>
+                  <span className="text-muted">{m.graph_export_html_d()}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleGraphExport("svg")}
                   className="flex flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-surface"
                 >
-                  <span className="font-medium text-text">可点击矢量图 SVG</span>
-                  <span className="text-muted">无损放大，节点可直接点击跳原文</span>
+                  <span className="font-medium text-text">{m.graph_export_svg_t()}</span>
+                  <span className="text-muted">{m.graph_export_svg_d()}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleGraphExport("png")}
                   className="flex flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-surface"
                 >
-                  <span className="font-medium text-text">高清图片 PNG（2x）</span>
-                  <span className="text-muted">适合论文配图与汇报 PPT</span>
+                  <span className="font-medium text-text">{m.graph_export_png_t()}</span>
+                  <span className="text-muted">{m.graph_export_png_d()}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleGraphExport("mermaid")}
                   className="flex flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-surface"
                 >
-                  <span className="font-medium text-text">Mermaid 关系图 (.mmd)</span>
-                  <span className="text-muted">贴入飞书 / Notion / Obsidian</span>
+                  <span className="font-medium text-text">{m.graph_export_mmd_t()}</span>
+                  <span className="text-muted">{m.graph_export_mmd_d()}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleGraphExport("bundle")}
                   className="flex flex-col rounded-lg border-t border-border-variant px-2.5 pt-2 pb-1.5 text-left hover:bg-surface"
                 >
-                  <span className="font-medium text-primary">完整研究包 Markdown</span>
-                  <span className="text-muted">简报 + Mermaid + 清单 + BibTeX</span>
+                  <span className="font-medium text-primary">{m.graph_export_pack_t()}</span>
+                  <span className="text-muted">{m.graph_export_pack_d()}</span>
                 </button>
               </div>
             )}
@@ -1036,10 +1037,10 @@ export function PaperGraphView({
             type="button"
             onClick={() => setFullscreen((v) => !v)}
             className="inline-flex items-center gap-1 rounded-md border border-border-variant bg-surface px-2 py-1 text-subtext hover:text-text"
-            title={fullscreen ? "退出全屏 (Esc)" : "全屏工作台"}
+            title={fullscreen ? m.graph_fs_exit_tip() : m.graph_fs_enter_tip()}
           >
             {fullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-            <span>{fullscreen ? "退出全屏" : "全屏"}</span>
+            <span>{fullscreen ? m.disc_exit_fullscreen() : m.disc_fullscreen()}</span>
           </button>
         </div>
       </div>
@@ -1048,21 +1049,21 @@ export function PaperGraphView({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-variant bg-surface px-4 py-1.5 text-xs text-subtext">
         <div className="flex flex-wrap items-center gap-3">
           <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-3 rounded-full bg-primary" /> 引用
+            <span className="h-2 w-3 rounded-full bg-primary" /> {m.graph_leg_cites()}
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-3 rounded-full bg-accent-blue" /> 共引耦合
+            <span className="h-2 w-3 rounded-full bg-accent-blue" /> {m.graph_leg_cocited()}
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-3 rounded-full bg-accent-green" /> 改进 / 扩展
+            <span className="h-2 w-3 rounded-full bg-accent-green" /> {m.graph_leg_improves()}
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-3 rounded-full bg-accent-purple" /> 对比 / 分歧
+            <span className="h-2 w-3 rounded-full bg-accent-purple" /> {m.graph_leg_compares()}
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-3 rounded-full bg-accent-amber" /> 开源 / 基准 / 作者
+            <span className="h-2 w-3 rounded-full bg-accent-amber" /> {m.graph_leg_artifacts()}
           </span>
-          <span className="text-muted">· 双击论文或锚点节点可继续向外生长引文</span>
+          <span className="text-muted">{m.graph_leg_tip()}</span>
         </div>
 
         {aiStatus && (
@@ -1073,7 +1074,7 @@ export function PaperGraphView({
                 to="/admin/opencode"
                 className="font-medium text-primary no-underline hover:underline"
               >
-                去配置模型 →
+                {m.graph_configure_model()}
               </Link>
             )}
           </div>
@@ -1122,23 +1123,23 @@ export function PaperGraphView({
                 )}
                 {selectedNode.kind === "topic"
                   ? selectedNode.key === "query:root"
-                    ? "检索核心主题"
-                    : "研究子方向"
+                    ? m.graph_kind_root_detail()
+                    : m.graph_kind_sub_detail()
                   : selectedNode.kind === "anchor"
-                    ? "共引奠基锚点"
+                    ? m.disc_node_anchor()
                     : selectedNode.kind === "artifact"
                       ? selectedNode.artifactType === "benchmark"
-                        ? "评测基准"
+                        ? m.disc_node_benchmark()
                         : selectedNode.artifactType === "method"
-                          ? "核心方法"
-                          : "开源项目"
+                          ? m.disc_node_method()
+                          : m.disc_node_repo()
                       : selectedNode.kind === "author"
-                        ? "高产核心作者"
+                        ? m.graph_kind_author_detail()
                         : LIT_SOURCE_NAME[selectedNode.source]}
               </span>
               <button
                 type="button"
-                aria-label="关闭节点详情"
+                aria-label={m.graph_drawer_close_aria()}
                 onClick={() => setSelectedKey(null)}
                 className="rounded p-0.5 text-muted hover:bg-surface hover:text-text"
               >
@@ -1187,11 +1188,11 @@ export function PaperGraphView({
               {selectedNode.citations !== undefined && (
                 <span className="inline-flex items-center gap-1">
                   <Quote size={12} />
-                  {selectedNode.citations} 引用
+                  {m.disc_count_citations({ count: selectedNode.citations })}
                 </span>
               )}
               {selectedNode.count !== undefined && (
-                <span>关联 {selectedNode.count} 篇论文</span>
+                <span>{m.graph_drawer_linked_papers({ count: selectedNode.count })}</span>
               )}
               {selectedNode.venue && <span>{selectedNode.venue}</span>}
             </div>
@@ -1213,7 +1214,7 @@ export function PaperGraphView({
                         className="inline-flex items-center gap-1 rounded-md border border-primary bg-primary-subtle px-2 py-1 font-medium text-primary hover:opacity-90"
                       >
                         <BookOpen size={11} />
-                        一键精读
+                        {m.graph_drawer_deep_read()}
                       </button>
                     )}
                     {onSaveToProject && (
@@ -1223,7 +1224,7 @@ export function PaperGraphView({
                         className="inline-flex items-center gap-1 rounded-md border border-border-variant bg-surface px-2 py-1 text-text hover:border-primary"
                       >
                         <BookmarkPlus size={11} />
-                        收入项目
+                        {m.graph_drawer_save()}
                       </button>
                     )}
                     {onToggleSelect && (
@@ -1237,7 +1238,7 @@ export function PaperGraphView({
                         }`}
                       >
                         {selectedKeys?.has(paperSelectionKey(selectedBackingPaper)) ? <Check size={11} /> : <Plus size={11} />}
-                        {selectedKeys?.has(paperSelectionKey(selectedBackingPaper)) ? "已选对比" : "加入对比"}
+                        {selectedKeys?.has(paperSelectionKey(selectedBackingPaper)) ? m.graph_drawer_added_compare() : m.graph_drawer_add_compare()}
                       </button>
                     )}
                   </div>
@@ -1249,7 +1250,7 @@ export function PaperGraphView({
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 text-primary no-underline hover:underline"
                   >
-                    打开原文<ExternalLink size={11} />
+                    {m.disc_open_paper()}<ExternalLink size={11} />
                   </a>
                   {selectedNode.oaUrl && (
                     <a
@@ -1258,7 +1259,7 @@ export function PaperGraphView({
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 text-primary no-underline hover:underline"
                     >
-                      <BookOpen size={11} />开放全文
+                      <BookOpen size={11} />{m.disc_open_access()}
                     </a>
                   )}
                   {selectedNode.githubRepo && (
@@ -1268,7 +1269,7 @@ export function PaperGraphView({
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 text-primary no-underline hover:underline"
                     >
-                      <Code2 size={11} />源码
+                      <Code2 size={11} />{m.disc_html_code_short()}
                     </a>
                   )}
                   <button
@@ -1281,10 +1282,10 @@ export function PaperGraphView({
                   >
                     <GitBranch size={11} />
                     {expandingKey === selectedNode.key
-                      ? "扩展中…"
+                      ? m.graph_expanding_short()
                       : expandedSet.has(selectedNode.key)
-                        ? "已展开引文"
-                        : "展开引文"}
+                        ? "{m.graph_expanded()}"
+                        : m.graph_expand()}
                   </button>
                   {selectedNode.paperIndex !== undefined && onSelectPaperIndex && (
                     <button
@@ -1292,7 +1293,7 @@ export function PaperGraphView({
                       onClick={() => onSelectPaperIndex(selectedNode.paperIndex!)}
                       className="ml-auto rounded bg-primary-subtle px-2 py-0.5 font-medium text-primary"
                     >
-                      定位卡片 [{selectedNode.paperIndex + 1}]
+                      {m.graph_drawer_locate({ index: selectedNode.paperIndex + 1 })}
                     </button>
                   )}
                 </div>
@@ -1308,7 +1309,7 @@ export function PaperGraphView({
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 text-primary no-underline hover:underline"
                   >
-                    访问开源仓库<ExternalLink size={11} />
+                    {m.graph_drawer_visit_repo()}<ExternalLink size={11} />
                   </a>
                 </div>
               )}
@@ -1316,7 +1317,7 @@ export function PaperGraphView({
             {relatedPaperNodes.length > 0 && (
               <div className="mt-3 border-t border-border-variant pt-2.5">
                 <div className="mb-1.5 text-xs font-medium text-muted">
-                  直接关联节点 ({relatedPaperNodes.length})
+                  {m.graph_drawer_related({ count: relatedPaperNodes.length })}
                 </div>
                 <div className="flex max-h-36 flex-col gap-1 overflow-y-auto">
                   {relatedPaperNodes.slice(0, 8).map((rel) => (

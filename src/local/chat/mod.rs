@@ -48,16 +48,16 @@ pub use attachments::{
     attachments_dir, import_native_chat, session_json, ContextUsage, ImageAttachment,
     SavedAttachment, WireMessage,
 };
-pub use bridge::{PermissionDecision, PromptAnswer, ResumeCtx};
+pub use bridge::{PromptAnswer, ResumeCtx};
 pub use parts::{
     cleanup_session_transcript_artifacts, find_part_mut, record_chat_target,
     upsert_preserving_children,
 };
 pub use session_ops::cleanup_session_worktree;
+pub(crate) use session_ops::{is_research_active_delete_error, RESEARCH_ACTIVE_ERR_CODE};
 pub(crate) use shell::{kill_agent_tree, kill_shell_group};
 pub(crate) use tree::list_messages_with_store;
 pub use tree::{reconcile_unfinished_turns, ForkKind};
-pub(crate) use turn_ctx::record_native_invocations;
 pub use turn_guard::SessionDeletionLease;
 pub use turn_lifecycle::{RecoveryOverrides, TurnOverrides};
 pub use wire::{
@@ -72,9 +72,8 @@ pub(in crate::local::chat) use attachments::{
 #[allow(unused_imports)]
 pub(in crate::local::chat) use bridge::{
     ensure_annotation_answer_display, first_unresolved_permission_id,
-    first_unresolved_permission_in_parts, mark_prompt_resolved, plan_auto_policy,
-    resolve_stale_prompts, resolve_stale_prompts_in_parts, stamp_resolved, unresolved_prompt,
-    PendingGuard, PendingPermission, BRIDGE_ANSWER_TIMEOUT,
+    first_unresolved_permission_in_parts, mark_prompt_resolved, resolve_stale_prompts,
+    resolve_stale_prompts_in_parts, stamp_resolved, unresolved_prompt,
 };
 #[allow(unused_imports)]
 pub(in crate::local::chat) use parts::{
@@ -123,11 +122,6 @@ pub(in crate::local::chat) use turn_lifecycle::{
 pub struct ChatHost {
     /// Lazy opencode serve manager (only the opencode adapter spawns it).
     pub opencode: Arc<AgentHost>,
-    /// Lazy codex app-server manager (only the codex adapter spawns it).
-    pub codex: Arc<crate::local::codex::CodexHost>,
-    /// Persistent Claude Code child manager (one resident child per session;
-    /// only the claude adapter spawns it).
-    pub claude: Arc<crate::local::claude::ClaudeHost>,
     http: reqwest::Client,
     events: broadcast::Sender<(&'static str, Value)>,
     /// Sessions with a turn reserved, running, or settling after interruption.
@@ -167,32 +161,14 @@ pub struct ChatHost {
     msg_write: std::sync::Mutex<()>,
     /// The session id of each prompt card answered, for a running turn waiting on a local answer.
     pub(crate) prompt_answered: tokio::sync::broadcast::Sender<String>,
-    /// Outstanding permission-bridge requests, keyed by the prompt part id the
-    /// card was surfaced under. Sync mutex, never held across an await.
-    pending_permissions: std::sync::Mutex<HashMap<String, PendingPermission>>,
-    /// Claude can ask to run parallel tools in one model response. Review stays
-    /// sequential: each session holds this gate from card creation through the
-    /// user's answer, so later bridge requests cannot surface alongside it.
-    permission_review_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     /// Serializes terminal recovery per session so double-clicks converge on
     /// the first durable action before either request re-reads the failed turn.
     recovery_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
-    /// Per-session bridge token and immutable spawn-time Plan policy, minted
-    /// once per bridged child spawn (the
-    /// resident bridge carries it for the child's whole life — re-minting
-    /// mid-child would strand it). The rest of the localhost API is
-    /// unauthenticated, but this endpoint *grants tool permissions*, so the
-    /// bridge must echo the token its child was spawned with.
-    gate_tokens: std::sync::Mutex<HashMap<String, GateToken>>,
     /// Latest explicit Plan transition per session. The monotonic revision
     /// lets a detached queue item defer to a newer Enter/Exit operation.
     plan_changes: SessionRevisions<(u64, bool)>,
     permission_changes: SessionRevisions<(u64, String)>,
-    /// Sessions whose running turn surfaced a bridge card — checked (and
-    /// cleared) by the synthesized-plan-card fallback so it never double-cards
-    /// a turn the bridge already carded.
-    bridge_prompted: std::sync::Mutex<HashSet<String>>,
-    /// The port `orx up` bound, for the bridge env contract.
+    /// The port `orx up` bound, forwarded to the OpenCode host.
     up_port: std::sync::OnceLock<u16>,
     /// Messages the user sent while the session's turn was in flight, oldest
     /// first. `drain_queue` runs the front one when a turn finishes naturally;
@@ -387,12 +363,6 @@ impl NativeInterruptTarget {
             session: Arc::new(std::sync::Mutex::new(session)),
         }
     }
-}
-
-struct GateToken {
-    value: String,
-    plan_mode: bool,
-    bypass: bool,
 }
 
 enum TurnState {
@@ -1071,11 +1041,7 @@ fn expand_slash_skills(
 }
 
 impl ChatHost {
-    pub fn new(
-        opencode: Arc<AgentHost>,
-        codex: Arc<crate::local::codex::CodexHost>,
-        claude: Arc<crate::local::claude::ClaudeHost>,
-    ) -> Self {
+    pub fn new(opencode: Arc<AgentHost>) -> Self {
         let (events, _) = broadcast::channel(256);
         let mut restored_queue: HashMap<String, VecDeque<QueuedMessage>> = HashMap::new();
         if let Ok(rows) = Store::open().and_then(|store| store.list_queued_chat_messages()) {
@@ -1090,8 +1056,6 @@ impl ChatHost {
         }
         Self {
             opencode,
-            codex,
-            claude,
             http: crate::net::loopback_client()
                 .build()
                 .expect("loopback http client"),
@@ -1107,13 +1071,9 @@ impl ChatHost {
             respond_locks: Mutex::new(HashMap::new()),
             msg_write: std::sync::Mutex::new(()),
             prompt_answered: tokio::sync::broadcast::channel(16).0,
-            pending_permissions: std::sync::Mutex::new(HashMap::new()),
-            permission_review_locks: Mutex::new(HashMap::new()),
             recovery_locks: Mutex::new(HashMap::new()),
-            gate_tokens: std::sync::Mutex::new(HashMap::new()),
             plan_changes: SessionRevisions::default(),
             permission_changes: SessionRevisions::default(),
-            bridge_prompted: std::sync::Mutex::new(HashSet::new()),
             up_port: std::sync::OnceLock::new(),
             queued: std::sync::Mutex::new(restored_queue),
             queue_persistence: std::sync::Mutex::new(()),
@@ -1189,12 +1149,11 @@ impl ChatHost {
             .remove(session_id);
     }
 
-    /// Record the port `orx up` bound (once, at startup) so plan-mode turns can
-    /// hand it to the `orx mcp-gate` bridge.
+    /// Record the port `orx up` bound (once, at startup) and forward it to the
+    /// OpenCode host.
     pub fn set_up_port(&self, port: u16) {
         let _ = self.up_port.set(port);
         self.opencode.set_up_port(port);
-        self.codex.set_up_port(port);
     }
 
     /// The bound `orx up` port, if this host runs under a server (None in
@@ -1224,8 +1183,6 @@ impl ChatHost {
     /// back resolving the new one.
     pub async fn shutdown_harnesses(&self) {
         self.opencode.shutdown().await;
-        self.codex.shutdown().await;
-        self.claude.shutdown().await;
     }
 
     pub async fn busy_sessions(&self) -> Vec<String> {
@@ -1242,7 +1199,7 @@ impl ChatHost {
     }
 
     pub fn pending_permission_count(&self) -> usize {
-        self.pending_permissions.lock().unwrap().len()
+        0
     }
 
     pub async fn interrupt_all(self: &Arc<Self>) {
@@ -1360,9 +1317,8 @@ use session_env::child_path;
 #[cfg(all(test, unix))]
 use session_env::{bash_env_hook, zsh_startup_wrapper, zshenv_hook, BIN_DIR_ENV};
 pub use session_env::{
-    harness_log, in_local_session, launching_chat_harness, launching_chat_session, prepare_env,
-    set_chat_session_env, trusted_up_port, CHAT_HARNESS_ENV, CHAT_SESSION_ENV, LOCAL_SESSION_ENV,
-    UP_AUTH_TOKEN_ENV, UP_VERSION_ENV,
+    in_local_session, launching_chat_session, prepare_env, set_chat_session_env, trusted_up_port,
+    CHAT_HARNESS_ENV, CHAT_SESSION_ENV, LOCAL_SESSION_ENV, UP_AUTH_TOKEN_ENV, UP_VERSION_ENV,
 };
 pub(crate) use session_env::{set_up_auth_token, up_auth_token};
 pub use watcher::watch_runs;
@@ -1376,9 +1332,6 @@ use watcher::{
 
 #[cfg(test)]
 mod cap_tests;
-
-#[cfg(test)]
-mod bridge_tests;
 
 #[cfg(test)]
 mod run_wakeup_tests;

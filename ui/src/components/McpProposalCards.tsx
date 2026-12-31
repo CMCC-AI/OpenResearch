@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { m } from "../paraglide/messages.js";
 import { Plug } from "lucide-react";
 import { decideMcpProposal, listPendingMcpProposals } from "../api";
 import { queryClient, workspaceKey } from "../queries/client";
@@ -26,22 +27,22 @@ export function McpProposalCards({ sessionId }: { sessionId: string }) {
     }
   }
 
-  return <div className="flex flex-col gap-2 px-3 pb-1" aria-label="MCP 服务提案">
+  return <div className="flex flex-col gap-2 px-3 pb-1" aria-label={m.mcp_proposal_aria()}>
     {proposals.map((proposal) => {
       const payload = proposal.payload;
       return <div key={proposal.id} className="rounded-md border border-border bg-surface p-3 text-sm">
-        <p className="m-0 flex items-center gap-2 font-medium text-text"><Plug size={14} className="shrink-0 text-subtext" />AI 提议接入 MCP 服务「{proposal.name}」</p>
+        <p className="m-0 flex items-center gap-2 font-medium text-text"><Plug size={14} className="shrink-0 text-subtext" />{m.mcp_proposal_title({ name: proposal.name })}</p>
         {payload && <p className="mb-0 mt-1.5 break-all font-mono text-xs leading-relaxed text-subtext">
           {payload.transport === "stdio"
             ? [payload.command, ...payload.args].join(" ")
             : payload.url}
-          {Object.keys(payload.env ?? {}).length > 0 && <span className="ms-2">（环境变量：{Object.keys(payload.env).join("、")}）</span>}
+          {Object.keys(payload.env ?? {}).length > 0 && <span className="ms-2">{m.mcp_proposal_env({ keys: Object.keys(payload.env).join(", ") })}</span>}
         </p>}
         {proposal.rationale && <p className="mb-0 mt-1.5 leading-relaxed text-subtext">{proposal.rationale}</p>}
-        <p className="mb-0 mt-1.5 text-xs text-subtext">批准后会登记并启用该服务，可挂到自定义专家上，挂上后该专家即可使用。</p>
+        <p className="mb-0 mt-1.5 text-xs text-subtext">{m.mcp_proposal_desc()}</p>
         <div className="mt-2.5 flex items-center gap-2">
-          <Button variant="primary" onClick={() => void decide(proposal, true)}>批准接入</Button>
-          <Button onClick={() => void decide(proposal, false)}>拒绝</Button>
+          <Button variant="primary" onClick={() => void decide(proposal, true)}>{m.mcp_proposal_approve()}</Button>
+          <Button onClick={() => void decide(proposal, false)}>{m.mcp_proposal_reject()}</Button>
         </div>
       </div>;
     })}

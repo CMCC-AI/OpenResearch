@@ -10,6 +10,7 @@ from typing import Annotated, Any, Callable, Literal
 import pandas as pd
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
+from i18n import t as _t
 from analysis.pathway import PathwayConfig
 from storage_paths import portable_path, resolve_input_path, resolve_output_path
 from tools.differential_analysis_tool import run_differential_pipeline
@@ -71,9 +72,9 @@ def _collect_raw_files(input_path: Path) -> list[Path]:
         if files:
             return files
         raise FileNotFoundError(
-            f"输入目录中没有发现受支持的原始质谱数据（.raw/.d/.wiff/.wiff2/.lcd）：{input_path}"
+            _t(f"输入目录中没有发现受支持的原始质谱数据（.raw/.d/.wiff/.wiff2/.lcd）：{input_path}", f"No supported raw mass-spectrometry data (.raw/.d/.wiff/.wiff2/.lcd) found in input directory: {input_path}")
         )
-    raise FileNotFoundError(f"原始质谱数据或目录不存在：{input_path}")
+    raise FileNotFoundError(_t(f"原始质谱数据或目录不存在：{input_path}", f"Raw mass-spectrometry file or directory not found: {input_path}"))
 
 
 def _collect_mzml_files(input_path: Path) -> list[Path]:
@@ -83,25 +84,25 @@ def _collect_mzml_files(input_path: Path) -> list[Path]:
         files = discover_mzml_files(input_path)
         if files:
             return files
-        raise FileNotFoundError(f"输入目录中没有发现 mzML 文件：{input_path}")
-    raise FileNotFoundError(f"mzML 输入文件或目录不存在：{input_path}")
+        raise FileNotFoundError(_t(f"输入目录中没有发现 mzML 文件：{input_path}", f"No mzML files found in input directory: {input_path}"))
+    raise FileNotFoundError(_t(f"mzML 输入文件或目录不存在：{input_path}", f"mzML input file or directory not found: {input_path}"))
 
 
 def normalize_mzml_input(value: Any) -> str | list[str]:
     if isinstance(value, str):
         value = value.strip()
         if not value:
-            raise ValueError("input_path 不能为空。")
+            raise ValueError(_t("input_path 不能为空。", "input_path cannot be empty."))
         if not value.startswith("["):
             return value
         try:
             value = json.loads(value)
         except json.JSONDecodeError as exc:
-            raise ValueError("input_path 看起来是文件列表，但不是有效 JSON 数组；请使用真实字符串数组。") from exc
+            raise ValueError(_t("input_path 看起来是文件列表，但不是有效 JSON 数组；请使用真实字符串数组。", "input_path looks like a file list but is not a valid JSON array; use a real string array.")) from exc
     if not isinstance(value, list) or not value:
-        raise ValueError("input_path 必须是单个路径或非空的路径字符串数组。")
+        raise ValueError(_t("input_path 必须是单个路径或非空的路径字符串数组。", "input_path must be a single path or a non-empty array of path strings."))
     if any(not isinstance(item, str) or not item.strip() for item in value):
-        raise ValueError("input_path 数组的每一项都必须是非空路径字符串。")
+        raise ValueError(_t("input_path 数组的每一项都必须是非空路径字符串。", "Every item in the input_path array must be a non-empty path string."))
     return [item.strip() for item in value]
 
 
@@ -169,7 +170,7 @@ def tool_convert_raw_data(args: ConvertRawArgs) -> dict[str, object]:
             overwrite=args.overwrite,
         )
         if "status" not in table.columns:
-            raise ValueError("转码结果缺少 status 字段。")
+            raise ValueError(_t("转码结果缺少 status 字段。", "Conversion output is missing the status field."))
 
         counts = {
             status: int(count)
@@ -202,19 +203,26 @@ def tool_convert_raw_data(args: ConvertRawArgs) -> dict[str, object]:
 
         warnings: list[str] = []
         if skipped_count:
-            warnings.append(f"{skipped_count} 个已有 mzML 文件未覆盖并被跳过。")
+            warnings.append(_t(f"{skipped_count} 个已有 mzML 文件未覆盖并被跳过。", f"{skipped_count} existing mzML files were skipped because overwrite was not requested."))
         if failed_count:
-            warnings.append(f"{failed_count} 个原始输入转码失败，请查看 conversion_manifest.csv。")
+            warnings.append(_t(f"{failed_count} 个原始输入转码失败，请查看 conversion_manifest.csv。", f"{failed_count} raw inputs failed conversion; see conversion_manifest.csv."))
         if invalid_count:
-            warnings.append(f"{invalid_count} 个 mzML 未通过扫描离子模式审查，请查看 mzml_polarity_audit.csv。")
+            warnings.append(_t(f"{invalid_count} 个 mzML 未通过扫描离子模式审查，请查看 mzml_polarity_audit.csv。", f"{invalid_count} mzML files failed ion-mode audit; see mzml_polarity_audit.csv."))
         return {
             "success": failed_count == 0 and invalid_count == 0,
             "tool_name": tool_name,
             "status": status,
-            "message": (
-                f"RAW 转换完成：共 {len(table)} 个，成功 {success_count} 个，"
-                f"跳过 {skipped_count} 个，失败 {failed_count} 个。"
-                f" mzML 模式审查未通过 {invalid_count} 个。"
+            "message": _t(
+                (
+                    f"RAW 转换完成：共 {len(table)} 个，成功 {success_count} 个，"
+                    f"跳过 {skipped_count} 个，失败 {failed_count} 个。"
+                    f" mzML 模式审查未通过 {invalid_count} 个。"
+                ),
+                (
+                    f"RAW conversion complete: {len(table)} total, {success_count} succeeded, "
+                    f"{skipped_count} skipped, {failed_count} failed, "
+                    f"{invalid_count} failed mzML ion-mode audit."
+                ),
             ),
             "summary": {
                 "input_count": len(table),
@@ -304,10 +312,10 @@ def tool_parse_msdial_results(args: ParseMsdialArgs) -> dict[str, object]:
     try:
         source = resolve_input_path(args.native_dir)
         if not source.is_dir():
-            raise NotADirectoryError(f"MS-DIAL 原生结果目录不存在：{source}")
+            raise NotADirectoryError(_t(f"MS-DIAL 原生结果目录不存在：{source}", f"MS-DIAL native results directory not found: {source}"))
         selected_samples = [name.strip() for name in args.sample_names if name.strip()]
         if not selected_samples:
-            raise ValueError("至少需要提供一个样本名称。")
+            raise ValueError(_t("至少需要提供一个样本名称。", "At least one sample name is required."))
         destination = resolve_output_path(args.output_dir)
         expected_files = (
             "alignment_result.csv",
@@ -317,21 +325,21 @@ def tool_parse_msdial_results(args: ParseMsdialArgs) -> dict[str, object]:
         )
         existing = [name for name in expected_files if (destination / name).exists()]
         if existing and not args.overwrite:
-            raise FileExistsError(f"标准解析结果已存在，确认覆盖后再运行：{', '.join(existing)}")
+            raise FileExistsError(_t(f"标准解析结果已存在，确认覆盖后再运行：{', '.join(existing)}", f"Standard parsed results already exist; confirm overwrite before rerunning: {', '.join(existing)}"))
         destination.mkdir(parents=True, exist_ok=True)
         paths = export_standard_tables(source, destination, selected_samples)
         return {
             "success": True,
             "tool_name": tool_name,
             "status": "success",
-            "message": "MS-DIAL 原生结果已导出为项目标准 CSV。",
+            "message": _t("MS-DIAL 原生结果已导出为项目标准 CSV。", "MS-DIAL native results exported to standard project CSVs."),
             "summary": {
                 "sample_count": len(selected_samples),
                 "table_count": len(paths),
                 "overwrite": args.overwrite,
             },
             "artifacts": {name: portable_path(path) for name, path in paths.items()},
-            "warnings": ["已覆盖原有标准结果。"] if existing else [],
+            "warnings": [_t("已覆盖原有标准结果。", "Existing standard results were overwritten.")] if existing else [],
         }
     except EXPECTED_TOOL_ERRORS as exc:
         return _failure(tool_name, exc)
@@ -353,13 +361,13 @@ def tool_export_msdial_peak_areas(args: ExportMsdialAreasArgs) -> dict[str, obje
             "success": True,
             "status": "success",
             "tool_name": tool_name,
-            "message": "跨样本峰面积及审计文件已导出。",
+            "message": _t("跨样本峰面积及审计文件已导出。", "Cross-sample peak areas and audit files exported."),
             "summary": {"quantification_type": "area", "reintegration_performed": False},
             "artifacts": {
                 "msdial_run_dir": portable_path(source),
                 **{name: portable_path(path) for name, path in paths.items()},
             },
-            "warnings": ["积分准确性需独立核查；已有 QC 和差异结果仍使用峰高。"],
+            "warnings": [_t("积分准确性需独立核查；已有 QC 和差异结果仍使用峰高。", "Integration accuracy requires independent verification; existing QC and differential results still use peak heights.")],
         }
     except EXPECTED_TOOL_ERRORS as exc:
         return _failure(tool_name, exc)
@@ -403,7 +411,7 @@ def tool_run_metabolomics_qc(args: QcArgs) -> dict[str, object]:
     name = "run_metabolomics_qc"
     try:
         if args.parameters and "area_type" in args.parameters:
-            raise ValueError("请使用显式 area_type 参数，不要在 parameters 中重复传递。")
+            raise ValueError(_t("请使用显式 area_type 参数，不要在 parameters 中重复传递。", "Use the explicit area_type argument instead of repeating it in parameters."))
         result = run_qc_pipeline(
             resolve_input_path(args.msdial_run_dir),
             resolve_input_path(args.sample_metadata_path),
@@ -416,7 +424,7 @@ def tool_run_metabolomics_qc(args: QcArgs) -> dict[str, object]:
             "tool_name": name,
             "status": result.status,
             "ready_for_statistics": result.ready_for_statistics,
-            "message": f"M05 {result.status}: 保留 {result.summary['retained_features']} 个特征。",
+            "message": _t(f"M05 {result.status}: 保留 {result.summary['retained_features']} 个特征。", f"M05 {result.status}: {result.summary['retained_features']} features retained."),
             "summary": result.summary,
             "warnings": result.warnings,
             "artifacts": {
@@ -493,9 +501,15 @@ def tool_run_metabolomics_differential_analysis(args: DifferentialArgs) -> dict[
             "success": True,
             "tool_name": tool_name,
             "status": "success",
-            "message": (
-                f"M06 差异分析完成：检验 {result.summary['valid_tests']} 个 feature，"
-                f"显著 {result.summary['significant_features']} 个。"
+            "message": _t(
+                (
+                    f"M06 差异分析完成：检验 {result.summary['valid_tests']} 个 feature，"
+                    f"显著 {result.summary['significant_features']} 个。"
+                ),
+                (
+                    f"M06 differential analysis complete: {result.summary['valid_tests']} features tested, "
+                    f"{result.summary['significant_features']} significant."
+                ),
             ),
             "summary": result.summary,
             "artifacts": {
@@ -523,18 +537,18 @@ def tool_summarize_metabolite_changes(args: SummaryArgs) -> dict[str, object]:
         destination = resolve_output_path(args.output_dir)
         manifest_path = args.manifest_path
         if manifest_path and (args.summary_config is not None or args.modes is not None):
-            raise ValueError("manifest_path 不得与 summary_config/modes 混用。")
+            raise ValueError(_t("manifest_path 不得与 summary_config/modes 混用。", "manifest_path cannot be combined with summary_config/modes."))
         if not manifest_path:
             from analysis.metabolite_summary import SummaryConfig
 
             if "groups" not in (args.summary_config or {}):
-                raise ValueError("summary_config 必须显式指定三个有序 groups。")
+                raise ValueError(_t("summary_config 必须显式指定三个有序 groups。", "summary_config must explicitly specify three ordered groups."))
             SummaryConfig(**(args.summary_config or {}))
             if not args.modes:
-                raise ValueError("自动生成汇总清单需要 modes。")
+                raise ValueError(_t("自动生成汇总清单需要 modes。", "Generating a summary manifest automatically requires modes."))
             for mode in args.modes:
                 if mode.get("ion_mode") not in {"pos", "neg"}:
-                    raise ValueError("modes.ion_mode 必须为 pos/neg。")
+                    raise ValueError(_t("modes.ion_mode 必须为 pos/neg。", "modes.ion_mode must be pos/neg."))
                 resolve_input_path(str(mode["qc_dir"]))
                 for source in mode["analysis_dirs"]:  # type: ignore[index]
                     resolve_input_path(str(source))
@@ -543,7 +557,7 @@ def tool_summarize_metabolite_changes(args: SummaryArgs) -> dict[str, object]:
             destination.mkdir(parents=True, exist_ok=True)
             manifest_file = destination / "workflow_summary_manifest.json"
             if manifest_file.exists() and not args.overwrite:
-                raise FileExistsError("自动汇总清单已存在，请使用新输出目录。")
+                raise FileExistsError(_t("自动汇总清单已存在，请使用新输出目录。", "The automatic summary manifest already exists; use a new output directory."))
             manifest_file.write_text(
                 json.dumps(
                     {"schema_version": 1, "config": args.summary_config, "modes": args.modes},
@@ -563,7 +577,7 @@ def tool_summarize_metabolite_changes(args: SummaryArgs) -> dict[str, object]:
             "success": True,
             "tool_name": name,
             "status": "success",
-            "message": f"代谢物证据汇总完成：{result.summary['input_features']} 个特征；候选数量不等于唯一代谢物数量。",
+            "message": _t(f"代谢物证据汇总完成：{result.summary['input_features']} 个特征；候选数量不等于唯一代谢物数量。", f"Metabolite evidence summary complete: {result.summary['input_features']} features; candidate counts do not equal unique metabolite counts."),
             "summary": result.summary,
             "artifacts": {
                 "summary_dir": portable_path(destination),
@@ -600,7 +614,7 @@ def tool_prepare_pathway_mapping(args: PreparePathwayArgs) -> dict[str, object]:
                 "success": True,
                 "tool_name": name,
                 "status": result.status,
-                "message": f"已自动填写 {result.summary['auto_filled']} 个 KEGG ID 候选；请引导用户在工作台“科研审核”批准后继续通路分析。",
+                "message": _t(f"已自动填写 {result.summary['auto_filled']} 个 KEGG ID 候选；请引导用户在工作台“科研审核”批准后继续通路分析。", f"Auto-filled {result.summary['auto_filled']} KEGG ID candidates; ask the user to approve them in the workbench Scientific Review tab before pathway analysis."),
                 "summary": result.summary,
                 "warnings": result.warnings,
                 "artifacts": {
@@ -609,13 +623,13 @@ def tool_prepare_pathway_mapping(args: PreparePathwayArgs) -> dict[str, object]:
                 },
             }
         if args.reference_csv is not None or args.mapping_csv is not None:
-            raise ValueError("reference_csv/mapping_csv 需要设置 auto_fill=true。")
+            raise ValueError(_t("reference_csv/mapping_csv 需要设置 auto_fill=true。", "reference_csv/mapping_csv require auto_fill=true."))
         path = write_mapping_template(resolve_input_path(args.summary_dir), resolve_output_path(args.output_dir))
         return {
             "success": True,
             "tool_name": name,
             "status": "needs_review",
-            "message": "映射模板已生成，需用户在科研审核台核对并批准 KEGG ID 后继续通路分析。",
+            "message": _t("映射模板已生成，需用户在科研审核台核对并批准 KEGG ID 后继续通路分析。", "Mapping template generated; the user must review and approve KEGG IDs in Scientific Review before pathway analysis."),
             "summary": {},
             "warnings": [],
             "artifacts": {"compound_mapping": portable_path(path), "summary_dir": args.summary_dir},
@@ -662,7 +676,7 @@ def tool_run_metabolomics_pathway_analysis(args: PathwayArgs) -> dict[str, objec
             "success": True,
             "tool_name": name,
             "status": result.status,
-            "message": f"通路模块状态：{result.status}；completed 或 completed_no_significant_pathways 表示已完成正式计算。",
+            "message": _t(f"通路模块状态：{result.status}；completed 或 completed_no_significant_pathways 表示已完成正式计算。", f"Pathway module status: {result.status}; completed or completed_no_significant_pathways means formal computation finished."),
             "summary": result.summary,
             "warnings": result.warnings,
             "artifacts": {
@@ -694,7 +708,7 @@ def tool_screen_environmental_candidates(args: ScreeningArgs) -> dict[str, objec
     try:
         annotation = resolve_input_path(args.annotation_table)
         if not annotation.is_file():
-            raise FileNotFoundError(f"注释表不存在：{annotation}")
+            raise FileNotFoundError(_t(f"注释表不存在：{annotation}", f"Annotation table not found: {annotation}"))
         destination = resolve_output_path(args.output_dir)
         libraries = [resolve_input_path(path) for path in args.msp_libraries] if args.msp_libraries else None
         area_matrix = resolve_input_path(args.area_matrix) if args.area_matrix else None
@@ -717,7 +731,7 @@ def tool_screen_environmental_candidates(args: ScreeningArgs) -> dict[str, objec
         candidate_table = Path(result.candidate_table)
         warnings = []
         if result.candidate_count == 0:
-            warnings.append("本次规则筛查未发现环境污染物候选。")
+            warnings.append(_t("本次规则筛查未发现环境污染物候选。", "This rule-based screen found no environmental contaminant candidates."))
         artifacts = {
             "screened_table": portable_path(screened_table),
             "candidate_table": portable_path(candidate_table),
@@ -730,7 +744,7 @@ def tool_screen_environmental_candidates(args: ScreeningArgs) -> dict[str, objec
             "success": True,
             "tool_name": tool_name,
             "status": "success",
-            "message": f"环境污染物筛查完成：共 {result.total_features} 个特征，发现 {result.candidate_count} 个候选。",
+            "message": _t(f"环境污染物筛查完成：共 {result.total_features} 个特征，发现 {result.candidate_count} 个候选。", f"Environmental contaminant screening complete: {result.total_features} features, {result.candidate_count} candidates found."),
             "summary": {
                 "total_features": result.total_features,
                 "candidate_count": result.candidate_count,
@@ -774,7 +788,7 @@ def tool_generate_scientific_report(args: ReportArgs) -> dict[str, object]:
             "tool_name": name,
             "status": result.status,
             "review_status": "needs_review",
-            "message": "科学报告及证据附表已生成，解释与结论待研究者审核。",
+            "message": _t("科学报告及证据附表已生成，解释与结论待研究者审核。", "Scientific report and evidence tables generated; interpretations and conclusions await researcher review."),
             "summary": result.summary,
             "warnings": result.warnings,
             "artifacts": {key: portable_path(path) for key, path in result.artifacts.items()},
@@ -810,7 +824,7 @@ def tool_infer_metabolomics_mechanisms(args: MechanismArgs) -> dict[str, object]
             "tool_name": name,
             "status": result.status,
             "review_status": "needs_review",
-            "message": "机制候选、证据关系和验证建议已生成，假说待研究者审核。",
+            "message": _t("机制候选、证据关系和验证建议已生成，假说待研究者审核。", "Mechanism candidates, evidence relations, and validation suggestions generated; hypotheses await researcher review."),
             "summary": result.summary,
             "warnings": result.warnings,
             "artifacts": {key: portable_path(path) for key, path in result.artifacts.items()},
@@ -925,7 +939,7 @@ def tool_prepare_pathway_library(args: PreparePathwayLibraryArgs) -> dict[str, o
             "success": True,
             "tool_name": name,
             "status": "completed",
-            "message": f"已下载 {org} ({args.source}) 通路库快照：{saved}",
+            "message": _t(f"已下载 {org} ({args.source}) 通路库快照：{saved}", f"Downloaded {org} ({args.source}) pathway library snapshot: {saved}"),
             "summary": {"organism": org, "source": args.source},
             "artifacts": {"library_dir": str(saved)},
             "warnings": [],
@@ -1067,141 +1081,168 @@ def tool_export_delivery_bundle(args: DeliveryBundleArgs) -> dict[str, object]:
 @dataclass(frozen=True)
 class ToolSpec:
     name: str
-    description: str
+    description_zh: str
+    description_en: str
     schema: type[BaseModel]
     runner: Callable[[Any], dict[str, object]]
+
+    @property
+    def description(self) -> str:
+        return _t(self.description_zh, self.description_en)
 
 
 TOOL_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec(
         "convert_raw_data",
         "将多厂商质谱原始数据（.raw/.d/.wiff/.wiff2/.lcd）批量转码为 .mzML（Thermo 原生快路径 + Wine ProteoWizard 容器兜底）并审核离子模式。",
+        "Batch-convert vendor raw mass-spectrometry data (.raw/.d/.wiff/.wiff2/.lcd) to .mzML (native Thermo fast path with Wine ProteoWizard container fallback) and audit ion mode.",
         ConvertRawArgs,
         tool_convert_raw_data,
     ),
     ToolSpec(
         "run_msdial_annotation",
         "对单一离子模式（pos 或 neg）的 mzML 样本集调用 MS-DIAL 执行峰提取、去卷积、谱库注释、跨样本对齐、补峰及双口径峰面积导出。",
+        "Run MS-DIAL on a single-ion-mode (pos or neg) mzML set for peak picking, deconvolution, library annotation, cross-sample alignment, gap filling, and dual peak-area export.",
         RunMsdialArgs,
         tool_run_msdial_annotation,
     ),
     ToolSpec(
         "parse_msdial_results",
         "将外部已有的 MS-DIAL .mdalign 原生目录解析导出为项目标准 CSV（若已运行 run_msdial_annotation 则无需重复调用）。",
+        "Parse an existing external MS-DIAL .mdalign native directory into standard project CSVs (not needed if run_msdial_annotation was already run).",
         ParseMsdialArgs,
         tool_parse_msdial_results,
     ),
     ToolSpec(
         "export_msdial_peak_areas",
         "为已有 MS-DIAL 5.5 LC-MS 运行补导出零线与扣基线峰面积矩阵及审计文件。",
+        "Export zero and baseline-subtracted peak-area matrices and audit files for an existing MS-DIAL 5.5 LC-MS run.",
         ExportMsdialAreasArgs,
         tool_export_msdial_peak_areas,
     ),
     ToolSpec(
         "prepare_sample_metadata",
         "扫描数据目录并生成样本分组草稿（sample_metadata.csv），状态为 needs_review；必须由用户在工作台审核批准后才可用于 M05。",
+        "Scan a data directory and generate a sample metadata draft (sample_metadata.csv) with status needs_review; it must be approved by the user in the workbench before M05.",
         PrepareMetadataArgs,
         tool_prepare_sample_metadata,
     ),
     ToolSpec(
         "run_metabolomics_qc",
         "基于已人工审核的样本表和 MS-DIAL 面积矩阵执行 M05 质控过滤、预处理与技术重复聚合（需显式选择 area_type=zero 或 baseline）。",
+        "Run M05 QC filtering, preprocessing, and technical-replicate aggregation on the manually reviewed sample table and MS-DIAL area matrices (requires explicit area_type=zero or baseline).",
         QcArgs,
         tool_run_metabolomics_qc,
     ),
     ToolSpec(
         "run_metabolomics_differential_analysis",
         "基于 M05 输出矩阵执行独立组、配对或三时间点重复测量差异统计分析（M06）。",
+        "Run M06 differential statistics (independent groups, paired, or three-timepoint repeated measures) on M05 output matrices.",
         DifferentialArgs,
         tool_run_metabolomics_differential_analysis,
     ),
     ToolSpec(
         "summarize_metabolite_changes",
         "汇总三时间点纵向差异特征与候选代谢物证据，保留特征层面 FDR。",
+        "Summarize three-timepoint longitudinal differential features and candidate metabolite evidence while keeping feature-level FDR.",
         SummaryArgs,
         tool_summarize_metabolite_changes,
     ),
     ToolSpec(
         "prepare_pathway_mapping",
         "生成代谢物到 KEGG ID 的待审核映射表（可自动精确匹配），必须由用户在工作台批准后才可运行通路 ORA。",
+        "Generate a metabolite-to-KEGG-ID mapping table for review (automatic exact matching supported); the user must approve it in the workbench before pathway ORA.",
         PreparePathwayArgs,
         tool_prepare_pathway_mapping,
     ),
     ToolSpec(
         "run_metabolomics_pathway_analysis",
         "基于已审核 KEGG 映射调用本地 MetaboAnalystR（或先 prepare_only=true 准备输入）执行通路富集分析。",
+        "Run pathway enrichment with local MetaboAnalystR based on reviewed KEGG mappings (or set prepare_only=true to prepare inputs first).",
         PathwayArgs,
         tool_run_metabolomics_pathway_analysis,
     ),
     ToolSpec(
         "screen_environmental_candidates",
         "从 MS-DIAL 注释结果与本地 GNPS 谱库元数据筛查环境污染物候选及结构警示特征。",
+        "Screen environmental contaminant candidates and structural-alert features from MS-DIAL annotations and local GNPS library metadata.",
         ScreeningArgs,
         tool_screen_environmental_candidates,
     ),
     ToolSpec(
         "retrieve_mechanism_knowledge",
         "从 PubMed 与 CTD 毒理数据库检索真实文献摘要与化学-基因/疾病关系快照。",
+        "Retrieve real literature abstracts and chemical-gene/disease relation snapshots from PubMed and CTD.",
         RetrievalArgs,
         tool_retrieve_mechanism_knowledge,
     ),
     ToolSpec(
         "extract_mechanism_relations",
         "从 PubMed/CTD 检索包抽取结构化生物学关系（支持 local_csv 传入或模型抽取），保留原文逐字证据。",
+        "Extract structured biological relations from PubMed/CTD retrieval packages (local_csv or model extraction) while preserving verbatim source evidence.",
         ExtractionArgs,
         tool_extract_mechanism_relations,
     ),
     ToolSpec(
         "bind_experiment_evidence",
         "将结构化知识关系与 M06/通路及已审核身份表绑定，不篡改统计数值。",
+        "Bind structured knowledge relations to M06/pathway results and reviewed identity tables without altering numeric statistics.",
         BindingArgs,
         tool_bind_experiment_evidence,
     ),
     ToolSpec(
         "build_mechanism_evidence_chains",
         "编译暴露—代谢—疾病候选证据链、冲突、证据缺口和验证建议。",
+        "Compile exposure-metabolite-disease candidate evidence chains, conflicts, evidence gaps, and validation suggestions.",
         ChainArgs,
         tool_build_mechanism_evidence_chains,
     ),
     ToolSpec(
         "infer_metabolomics_mechanisms",
         "汇总分析产物与已审核知识/身份表生成机制假说草稿（review_status=needs_review）。",
+        "Aggregate analysis outputs and reviewed knowledge/identity tables into mechanistic hypothesis drafts (review_status=needs_review).",
         MechanismArgs,
         tool_infer_metabolomics_mechanisms,
     ),
     ToolSpec(
         "generate_scientific_report",
         "汇集差异分析、通路、机制与证据链输出中文科学报告与可追溯附表。",
+        "Assemble differential analysis, pathway, mechanism, and evidence-chain outputs into a scientific report with traceable appendix tables.",
         ReportArgs,
         tool_generate_scientific_report,
     ),
     ToolSpec(
         "prepare_pathway_library",
         "下载并冻结多物种 KEGG REST 或 MetaboAnalyst 通路库快照（含 SHA-256 校验清单）。",
+        "Download and freeze multi-species KEGG REST or MetaboAnalyst pathway library snapshots with a SHA-256 checksum manifest.",
         PreparePathwayLibraryArgs,
         tool_prepare_pathway_library,
     ),
     ToolSpec(
         "draft_mechanism_knowledge",
         "将 PubMed/CTD 抽取关系转换为待人工审核的 knowledge.csv 草稿（全部为 needs_review，绝不自动批准）。",
+        "Convert PubMed/CTD extracted relations into a knowledge.csv draft for manual review (all needs_review, never auto-approved).",
         DraftKnowledgeArgs,
         tool_draft_mechanism_knowledge,
     ),
     ToolSpec(
         "analyze_exposome_integration",
         "计算环境污染物与内源差异代谢物/通路活性的 Spearman（或协变量偏秩）相关，并关联 CTD AOP 候选链。",
+        "Compute Spearman (or covariate-adjusted partial rank) correlations between environmental contaminants and endogenous differential metabolites/pathway activity, and link CTD AOP candidate chains.",
         ExposomeIntegrationArgs,
         tool_analyze_exposome_integration,
     ),
     ToolSpec(
         "generate_metabolomics_figures",
         "无头生成发表级 300 DPI PNG 与矢量 SVG 科研图表（PCA、火山图、来源构成、KEGG 气泡图、暴露-代谢热图）。",
+        "Headlessly generate publication-grade 300 DPI PNG and vector SVG figures (PCA, volcano plots, source composition, KEGG bubble plots, exposure-metabolite heatmaps).",
         GenerateFiguresArgs,
         tool_generate_metabolomics_figures,
     ),
     ToolSpec(
         "export_delivery_bundle",
         "打包报告、图表、结果表与审核日志为可追溯 ZIP 交付包（内含 MANIFEST.json SHA-256 清单）。",
+        "Package reports, figures, result tables, and review logs into a traceable ZIP delivery bundle (with a MANIFEST.json SHA-256 manifest).",
         DeliveryBundleArgs,
         tool_export_delivery_bundle,
     ),
@@ -1213,6 +1254,6 @@ TOOL_REGISTRY: dict[str, ToolSpec] = {spec.name: spec for spec in TOOL_SPECS}
 def run_tool(tool_name: str, arguments: dict[str, Any] | None = None) -> dict[str, object]:
     spec = TOOL_REGISTRY.get(tool_name)
     if spec is None:
-        raise ValueError(f"未知代谢组学工具：{tool_name}")
+        raise ValueError(_t(f"未知代谢组学工具：{tool_name}", f"Unknown metabolomics tool: {tool_name}"))
     parsed = spec.schema.model_validate(arguments or {})
     return spec.runner(parsed)

@@ -7,6 +7,7 @@ import * as routing from "@tanstack/react-router";
 import * as react from "react";
 import * as jsx from "react/jsx-runtime";
 import ts from "typescript";
+import { zhMessages } from "./paraglideMock.mjs";
 import * as workspace from "../src/workspaceState.ts";
 
 // Run complete route modules with UI-only dependencies stubbed; route definitions stay real.
@@ -40,6 +41,7 @@ function loadModule(filename, api = {}, remembered = null) {
       if (id === "../product/DisciplinesPage") return { DisciplinesPage: () => null };
       if (id === "../product/PaperLibraryPage") return { PaperLibraryPage: () => null };
       if (id === "../product/DiscoverPage") return { DiscoverPage: () => null };
+      if (id === "../product/tracking/PaperTrackingPage") return { PaperTrackingPage: () => null };
       if (id === "../product/LiteraturePage") return { LiteraturePage: () => null };
       if (id === "../product/FeaturedCases") return { CasesPage: () => null, CaseDetailPage: () => null };
       if (id === "../product/AdminLayout") return { AdminLayout: () => null };
@@ -52,6 +54,7 @@ function loadModule(filename, api = {}, remembered = null) {
       if (id === "../product/ManageCasesPage") return { ManageCasesPage: () => null };
       if (id === "../components/ui") return { Spinner: () => null };
       if (id === "../product/ProductNav") return { PlatformFrame: () => null };
+      if (id === "../paraglide/messages.js") return { m: zhMessages };
       if (id === "../workflow/WorkflowStudio") return { WorkflowStudio: () => null };
       if (id.startsWith("./routes/")) return load(new URL(`${id}.tsx`, url));
       throw new Error(`Unexpected dependency: ${id}`);
@@ -79,7 +82,9 @@ test("real file routes distinguish task/new, task IDs, project index, and settin
     ["/settings/quota", "/settings/quota"],
     ["/admin/quotas", "/admin/quotas"],
     ["/discover", "/discover"],
-    ["/literature", "/literature"],
+    ["/literature", "/literature/"],
+    ["/literature/library", "/literature/library"],
+    ["/literature/2501.00001", "/literature/$paperId"],
     ["/workflows", "/workflows"],
     ["/projects/p/workflows", "/projects/$projectId/workflows"],
     ["/projects", "/projects/"],
@@ -127,6 +132,17 @@ test("retired deliverables bookmarks redirect to the project conversation", () =
   }
 });
 
+test("download route redirects to the embedded landing download section", () => {
+  const { Route } = loadModule("routes/download.tsx");
+  assert.throws(() => Route.options.beforeLoad({}), (error) => {
+    assert.equal(routing.isRedirect(error), true);
+    assert.equal(error.options.to, "/");
+    assert.equal(error.options.hash, "download");
+    assert.equal(error.options.replace, true);
+    return true;
+  });
+});
+
 test("hidden configuration tabs are rejected by the settings route guard", () => {
   const { Route } = loadModule("routes/projects.$projectId.settings.$tab.tsx");
   for (const tab of ["environment", "%65nvironment"]) assert.throws(() => Route.options.beforeLoad({ params: { tab } }), routing.isNotFound);
@@ -149,45 +165,50 @@ test("product start links only support blank project creation", async () => {
   assert.deepEqual(parseProjectsSearch({ paper: "arxiv:2401.00001" }), { new: undefined });
 });
 
-test("Deep Literature links route through SSO start when unified auth is active and preserve /deepxiv subpaths", () => {
-  const source = readFileSync(new URL("../src/product/LiteraturePage.tsx", import.meta.url), "utf8");
-  const code = ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+test("Native literature routes resolve dual-mode API base and stay in-app without external /deepxiv jumps", () => {
+  const apiSource = readFileSync(new URL("../src/product/literature/api.ts", import.meta.url), "utf8");
+  const code = ts.transpileModule(apiSource, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
   const exports = {};
   const mocks = {
-    react,
-    "react/jsx-runtime": jsx,
-    "@tanstack/react-query": query,
-    "lucide-react": new Proxy({}, { get: () => () => null }),
-    "../api": {},
-    "./AuthSession": { useOptionalAuthSession: () => null },
-    "./ProductNav": { PlatformFrame: () => null },
+    "../../appBasePath": { appHref: (p) => p },
+    "../CloudWorkspace": { isCloudWorkspace: () => false },
+    "../../locale": { withLocaleHeaders: (h) => new Headers(h) },
+    "../../paraglide/messages.js": { m: zhMessages },
   };
+  globalThis.location = new URL("http://localhost:5201/literature");
   new Function("require", "exports", code)((id) => {
     if (id in mocks) return mocks[id];
     throw new Error(`Unexpected dependency: ${id}`);
   }, exports);
 
   assert.equal(
-    exports.deepLiteratureUrl("http://localhost:3000", "/library", false),
-    "http://localhost:3000/library",
+    exports.resolveLiteratureApiBase("http://localhost:5300", "gateway"),
+    "/api/platform-gateway/literature",
   );
   assert.equal(
-    exports.deepLiteratureUrl("http://49.232.238.110:20281/deepxiv", "/library", false),
-    "http://49.232.238.110:20281/deepxiv/library",
+    exports.resolveLiteratureApiBase("http://localhost:5300", "cookie"),
+    "http://localhost:5300/api/platform/literature",
   );
   assert.equal(
-    exports.deepLiteratureUrl("http://49.232.238.110:20281/deepxiv", "/library", true),
-    "http://49.232.238.110:20281/deepxiv/api/auth/openresearch/start?returnTo=%2Flibrary",
+    exports.resolveLiteratureApiBase("http://localhost:5201", "cookie"),
+    "/api/platform/literature",
   );
   assert.equal(
-    exports.deepLiteratureUrl("http://49.232.238.110:20281/deepxiv", "/abs/2611.01234", true),
-    "http://49.232.238.110:20281/deepxiv/api/auth/openresearch/start?returnTo=%2Fabs%2F2611.01234",
+    exports.literaturePdfUrl("/api/platform/literature", { id: "2501.00001", pdfStorageKey: "2501.00001-abc.pdf" }),
+    "/api/platform/literature/assets/2501.00001-abc.pdf",
   );
-  assert.match(source, /Boolean\(auth\?\.user && auth\?\.deepLiteratureUrl\)/);
-  assert.match(source, /refetchOnWindowFocus:\s*false/);
-  assert.doesNotMatch(source, /opacity-60/);
+  assert.equal(
+    exports.literaturePdfUrl("/api/platform/literature", { id: "2501.00001" }),
+    "/api/platform/literature/papers/2501.00001/pdf",
+  );
+
+  const pageSource = readFileSync(new URL("../src/product/LiteraturePage.tsx", import.meta.url), "utf8");
+  assert.match(pageSource, /to="\/literature\/library"/);
+  assert.match(pageSource, /to="\/literature\/\$paperId"/);
+  assert.match(pageSource, /refetchOnWindowFocus:\s*false/);
+  assert.doesNotMatch(pageSource, /api\/auth\/openresearch\/start/);
 });
 
 test("project search validates every pane variant and rejects malformed panes", async () => {

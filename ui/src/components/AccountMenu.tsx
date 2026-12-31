@@ -5,6 +5,7 @@ import {
   ChevronRight,
   ChevronUp,
   Cloud,
+  Download,
   ExternalLink,
   Globe,
   LogOut,
@@ -20,10 +21,13 @@ import {
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { getPlatformGatewayQuota } from "../api";
 import { isNativeDesktop, settingsShortcutLabel } from "../desktopBridge";
-import { setLocale, useLocale } from "../locale";
+import { LOCALE_DISPLAY_NAMES, setLocale, useLocale } from "../locale";
+import { m } from "../paraglide/messages.js";
 import { isLocale, type Locale } from "../paraglide/runtime.js";
 import { useAuthSession } from "../product/AuthSession";
+import { fetchLatestClientRelease } from "../product/clientReleases";
 import { isCloudHostEnvironment } from "../product/CloudWorkspace";
+import { useUpdateStatus } from "./UpdateBanner";
 import { ownQuota } from "../product/tokenQuotaApi";
 import { buildWebPortalUrl } from "../product/WebPortalNotice";
 import { useRuntime } from "../RemoteRuntime";
@@ -35,16 +39,14 @@ import { SshConfigDialog } from "./SshConfigDialog";
 import { MenuItem } from "./ui";
 
 const QUICK_LOCALES: { id: Locale; label: string }[] = [
-  { id: "zh-CN", label: "简体中文" },
-  { id: "en", label: "English" },
-  { id: "ja", label: "日本語" },
-  { id: "ko", label: "한국어" },
+  { id: "zh-CN", label: LOCALE_DISPLAY_NAMES["zh-CN"] },
+  { id: "en", label: LOCALE_DISPLAY_NAMES.en },
 ];
 
-const THEME_CHOICES: { value: ThemePreference; label: string; Icon: typeof Monitor }[] = [
-  { value: "system", label: "跟随系统", Icon: Monitor },
-  { value: "light", label: "浅色", Icon: Sun },
-  { value: "dark", label: "深色", Icon: Moon },
+const THEME_CHOICES: { value: ThemePreference; label: () => string; Icon: typeof Monitor }[] = [
+  { value: "system", label: m.settings_theme_system, Icon: Monitor },
+  { value: "light", label: m.settings_theme_light, Icon: Sun },
+  { value: "dark", label: m.settings_theme_dark, Icon: Moon },
 ];
 
 export function AccountMenu({
@@ -69,6 +71,21 @@ export function AccountMenu({
   const isSsh = runtime.kind === "ssh";
   const inDesktop = isNativeDesktop();
   const desktopAdminExternal = inDesktop || sessionSource === "gateway";
+  const updateState = useUpdateStatus(!isCloud && !isSsh);
+  const hasDesktopUpdate = Boolean(
+    updateState.status?.restartRequired || updateState.status?.updateAvailable,
+  );
+
+  const clientReleaseQuery = useQuery({
+    queryKey: ["account-menu-client-release", accountUrl],
+    queryFn: ({ signal }) => fetchLatestClientRelease(accountUrl, signal),
+    enabled: Boolean(isCloud && !inDesktop && menu.open),
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  const latestClientVersion = clientReleaseQuery.data?.available
+    ? clientReleaseQuery.data.manifest?.version ?? null
+    : null;
 
   const quotaQuery = useQuery({
     queryKey: ["account-menu-quota", accountUrl, user?.id, sessionSource ?? "cookie"],
@@ -96,8 +113,8 @@ export function AccountMenu({
 
   if (!user && !isSsh) return null;
 
-  const userName = user?.name ?? "工作区用户";
-  const userEmail = user?.email ?? "远程连接";
+  const userName = user?.name ?? m.account_workspace_user();
+  const userEmail = user?.email ?? m.account_remote_connection();
   const initial = (userName.trim().slice(0, 1) || "U").toUpperCase();
   const cloudPortalUrl = accountUrl && !isCloud && !isSsh ? accountUrl : null;
   const adminPortalUrl = desktopAdminExternal
@@ -126,11 +143,15 @@ export function AccountMenu({
   const remainPct = Math.max(0, 100 - usedPct);
 
   const envLabel = isCloud
-    ? "云端空间"
+    ? m.account_env_cloud()
     : isSsh
-      ? `SSH · ${runtime.session.host}`
-      : "本地工作区 · 本地文件夹";
-  const envActionLabel = isCloud ? "管理设备" : isSsh ? "管理连接" : "切换主机";
+      ? m.account_env_ssh({ host: runtime.session.host })
+      : m.account_env_local();
+  const envActionLabel = isCloud
+    ? m.account_env_manage_devices()
+    : isSsh
+      ? m.account_env_manage_connection()
+      : m.account_env_switch_host();
   const dotTone = isCloud ? "bg-primary" : isSsh ? "bg-accent-teal" : "bg-accent-green";
 
   return (
@@ -138,7 +159,7 @@ export function AccountMenu({
       <button
         ref={trigger}
         type="button"
-        aria-label={`个人用户菜单 · ${userName}`}
+        aria-label={m.account_menu_aria({ name: userName })}
         aria-haspopup="menu"
         aria-expanded={menu.open}
         aria-controls={menuId}
@@ -156,6 +177,12 @@ export function AccountMenu({
             aria-hidden="true"
             className={`absolute end-0 bottom-0 size-2.5 rounded-full border-2 border-background ${dotTone}`}
           />
+          {!isCloud && !isSsh && hasDesktopUpdate && (
+            <span
+              aria-hidden="true"
+              className="absolute end-0 top-0 size-2 rounded-full border border-background bg-accent-amber"
+            />
+          )}
         </span>
         {!collapsed && (
           <>
@@ -173,7 +200,7 @@ export function AccountMenu({
         id={menuId}
         hidden={!menu.open}
         role="menu"
-        aria-label="个人用户配置"
+        aria-label={m.account_menu_dialog_aria()}
         className={`absolute z-50 w-68 rounded-lg border border-border bg-background p-1.5 shadow-menu ${
           collapsed ? "bottom-0 start-[calc(100%_+_10px)]" : "bottom-[calc(100%_+_8px)] start-0"
         }`}
@@ -203,7 +230,7 @@ export function AccountMenu({
                 <strong className="truncate text-sm font-semibold text-text">{userName}</strong>
                 {user?.isAdmin && (
                   <span className="shrink-0 rounded-full bg-primary-subtle px-1.5 py-px text-xs font-medium text-primary">
-                    管理员
+                    {m.account_admin_badge()}
                   </span>
                 )}
               </div>
@@ -239,9 +266,9 @@ export function AccountMenu({
               className="mt-1.5 block w-full rounded-md px-2 py-1.5 text-start hover:bg-surface"
             >
               <div className="mb-1 flex items-center justify-between text-xs">
-                <span className="text-subtext">本月 Token 额度</span>
+                <span className="text-subtext">{m.account_quota_monthly()}</span>
                 <span className="inline-flex items-center gap-0.5 font-mono font-medium text-text">
-                  剩余 {remainPct}%
+                  {m.account_quota_remaining({ percent: String(remainPct) })}
                   <ChevronRight size={11} className="text-muted" />
                 </span>
               </div>
@@ -260,7 +287,7 @@ export function AccountMenu({
         <MenuItem role="menuitem" onClick={() => openSettings()}>
           <span className="flex items-center gap-2.5">
             <Settings size={15} className="text-subtext" />
-            <span>设置</span>
+            <span>{m.account_settings()}</span>
           </span>
           <kbd className="rounded border border-border-variant bg-surface px-1.5 py-0.5 font-mono text-xs text-subtext">
             {settingsShortcutLabel()}
@@ -270,21 +297,22 @@ export function AccountMenu({
         <div className="flex min-h-8 items-center justify-between gap-2 rounded-sm px-2 py-1 text-sm">
           <span className="flex items-center gap-2.5 text-text">
             <Palette size={15} className="text-subtext" />
-            <span>外观</span>
+            <span>{m.account_appearance()}</span>
           </span>
           <div
             role="group"
-            aria-label="快捷切换主题"
+            aria-label={m.account_theme_quick_switch()}
             className="inline-flex gap-0.5 rounded-md border border-border-variant bg-surface p-0.5"
           >
             {THEME_CHOICES.map(({ value, label, Icon }) => {
               const active = themePref === value;
+              const text = label();
               return (
                 <button
                   key={value}
                   type="button"
-                  title={label}
-                  aria-label={label}
+                  title={text}
+                  aria-label={text}
                   aria-pressed={active}
                   onClick={() => setThemePref(value)}
                   className={`flex h-6 w-6 items-center justify-center rounded ${
@@ -305,7 +333,7 @@ export function AccountMenu({
         >
           <span className="flex items-center gap-2.5">
             <Globe size={15} className="text-subtext" />
-            <span>语言</span>
+            <span>{m.account_language()}</span>
           </span>
           <span className="inline-flex items-center gap-1 text-xs text-muted">
             {curLocaleLabel}
@@ -355,7 +383,7 @@ export function AccountMenu({
               >
                 <span className="flex items-center gap-2.5">
                   <ShieldCheck size={15} className="text-subtext" />
-                  <span>系统管理</span>
+                  <span>{m.account_system_admin()}</span>
                 </span>
                 <ExternalLink size={12} className="text-muted" />
               </MenuItem>
@@ -370,11 +398,32 @@ export function AccountMenu({
               >
                 <span className="flex items-center gap-2.5">
                   <Cloud size={15} className="text-subtext" />
-                  <span>打开云端网页空间</span>
+                  <span>{m.account_open_cloud_portal()}</span>
                 </span>
                 <ExternalLink size={12} className="text-muted" />
               </MenuItem>
             )}
+          </>
+        )}
+
+        {isCloud && !inDesktop && (
+          <>
+            <div className="my-1 border-t border-border-variant" />
+            <MenuItem
+              role="menuitem"
+              onClick={() => {
+                menu.setOpen(false);
+                void navigate({ to: "/download" });
+              }}
+            >
+              <span className="flex items-center gap-2.5">
+                <Download size={15} className="text-subtext" />
+                <span>{m.account_download_desktop()}</span>
+              </span>
+              {latestClientVersion && (
+                <span className="font-mono text-xs text-primary">v{latestClientVersion}</span>
+              )}
+            </MenuItem>
           </>
         )}
 
@@ -383,9 +432,15 @@ export function AccountMenu({
         <MenuItem role="menuitem" onClick={() => openSettings("about")}>
           <span className="flex items-center gap-2.5">
             <RefreshCw size={15} className="text-subtext" />
-            <span>{isCloud ? "版本与隐私" : "检查更新"}</span>
+            <span>{isCloud ? m.account_version_privacy() : m.account_check_updates()}</span>
           </span>
-          <span className="font-mono text-xs text-muted">{runtime.version}</span>
+          {!isCloud && !isSsh && hasDesktopUpdate ? (
+            <span className="rounded-full bg-accent-amber-subtle px-1.5 py-px font-mono text-xs font-medium text-accent-amber">
+              {m.account_update_available()}
+            </span>
+          ) : (
+            <span className="font-mono text-xs text-muted">{runtime.version}</span>
+          )}
         </MenuItem>
 
         {user && (
@@ -401,7 +456,7 @@ export function AccountMenu({
             >
               <span className="flex items-center gap-2.5">
                 <LogOut size={15} />
-                <span>退出登录</span>
+                <span>{m.account_sign_out()}</span>
               </span>
             </MenuItem>
           </>

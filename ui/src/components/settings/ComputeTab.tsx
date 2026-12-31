@@ -33,6 +33,7 @@ import {
   TinkerSection,
 } from "./ComputeCloudSections";
 import { ComputeActivity } from "./InstancesSection";
+import { LocalUsagePanel } from "./LocalUsagePanel";
 import { SETTINGS_NOTE_CLASS_NAME } from "./shared";
 
 const TARGET_CARD_DESCRIPTIONS: Record<ComputeTargetId, () => string> = {
@@ -524,6 +525,9 @@ export function ComputeTab({
             projectId={project?.id}
             onSaved={apply}
           />
+          {configuredTargets.some((target) => target.id === "local") && (
+            <LocalUsagePanel hardware={localMachine} />
+          )}
           <section className="mb-8">
             <h2 className="mt-0 mx-0 mb-2 text-lg">{m.settings_page_ready_to_use()}</h2>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">

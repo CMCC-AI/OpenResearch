@@ -3,6 +3,9 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import { AGENT_SOURCE_FILTERS, agentDisplay, agentFilters, agentGroups, agentMatchesFilter, agentMatchesQuery, agentMatchesSource } from "../src/workflow/agentDisplay.ts";
 import { agentAvatarSrc, researchLeadAvatarSrc } from "../src/workflow/agentAvatar.ts";
+import { overwriteGetLocale } from "../src/paraglide/runtime.js";
+
+overwriteGetLocale(() => "zh-CN");
 
 const references = new URL("../../agent-skills/orx-research-team/references/", import.meta.url);
 const avatars = new URL("../public/research-experts/", import.meta.url);
@@ -101,4 +104,30 @@ test("filter and search narrow the grid by group and by plain-language fields", 
   // 能力说明里的英文术语也能搜到，大小写不敏感（每位专家的说明里都带 arXiv，这里只验证能搜到）。
   assert.ok(agents.filter((agent) => agentMatchesQuery(agent, " arXiv ")).length >= 1);
   assert.deepEqual(agents.filter((agent) => agentMatchesQuery(agent, "不存在的专家")), []);
+});
+
+test("English locale parses English expert metadata and strips Group suffix", () => {
+  overwriteGetLocale(() => "en");
+  try {
+    const enAgent = {
+      id: "as-asset-auditor",
+      name: "Asset Auditor - Jane",
+      description: "You are the Asset Auditor in the Planning Group of the AI for Science Research Team. Responsible for auditing project materials and feasibility.",
+      prompt: "",
+      version: 0,
+      builtIn: true,
+      createdAt: 0,
+      updatedAt: 0,
+      mcpServers: [],
+    };
+    const info = agentDisplay(enAgent);
+    assert.equal(info.title, "Asset Auditor");
+    assert.equal(info.nickname, "Jane");
+    assert.equal(info.group, "Planning Group");
+    assert.equal(info.summary, "auditing project materials and feasibility");
+    assert.deepEqual(AGENT_SOURCE_FILTERS.map((option) => option.label), ["All", "Built-in", "Custom"]);
+    assert.deepEqual(agentFilters([enAgent]).map((option) => option.label), ["All", "Planning"]);
+  } finally {
+    overwriteGetLocale(() => "zh-CN");
+  }
 });

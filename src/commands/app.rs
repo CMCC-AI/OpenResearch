@@ -49,10 +49,6 @@ pub fn launched_as_app_bundle() -> bool {
 #[cfg(all(desktop_app, not(target_os = "macos")))]
 pub const APP_ARG: &str = "app";
 
-/// Carries `--no-telemetry` into `orx app`, whose argument list must stay exactly [`APP_ARG`].
-#[cfg(all(desktop_app, not(target_os = "macos")))]
-pub const APP_NO_TELEMETRY_ENV: &str = "ORX_APP_NO_TELEMETRY";
-
 #[cfg(all(desktop_app, not(target_os = "macos")))]
 pub fn launched_with_app_arg() -> bool {
     let mut args = std::env::args_os().skip(1);
@@ -220,15 +216,43 @@ pub async fn run() {
             None => return,
         }
     };
+    #[cfg(windows)]
+    if wry::webview_version().is_err() {
+        let loc = crate::locale::Locale::effective_local();
+        let repair_label = loc.text("Repair", "修复");
+        let quit_label = loc.text("Quit", "退出");
+        let answer = rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title(loc.text(
+                "MobileSci could not open a window",
+                "MobileSci 无法打开窗口",
+            ))
+            .set_description(loc.text(
+                "The Microsoft Edge WebView2 runtime used to render the interface is missing or damaged. Repair takes about 1 minute, may require administrator permission, and will launch MobileSci automatically when finished.",
+                "用于渲染界面的 Microsoft Edge WebView2 运行时缺失或已损坏。修复大约需要 1 分钟，可能需要管理员权限，完成后将自动启动。",
+            ))
+            .set_buttons(rfd::MessageButtons::OkCancelCustom(
+                repair_label.into(),
+                quit_label.into(),
+            ))
+            .show();
+        if answer != rfd::MessageDialogResult::Custom(repair_label.into()) {
+            return;
+        }
+        if let Err(error) = crate::updates::repair_webview2().await {
+            crate::show_error_dialog(&format!(
+                "{}\n\n{error}",
+                loc.text("WebView2 repair failed.", "WebView2 修复失败。")
+            ));
+            return;
+        }
+    }
     // A launcher's environment lacks .bashrc's PATH. Before storage and telemetry,
     // which read the directories it may change.
     #[cfg(target_os = "linux")]
     hydrate_shell_env().await;
     #[cfg(target_os = "linux")]
     install_desktop_entry();
-    // After the claim, so a launch that only brings the window forward isn't a
-    // start. The durable outbox covers a quit before delivery.
-    let _telemetry = crate::telemetry::TelemetrySession::start_app();
     if let Err(error) = crate::local::storage::prepare().await {
         eprintln!("MobileSci storage: {error}");
         crate::show_error_dialog(&error.to_string());
@@ -797,12 +821,54 @@ mod imp {
     }
 
     #[cfg(target_os = "macos")]
-    fn create_macos_tray(active_tasks: usize, show_count: bool) -> Option<TrayHandles> {
+    fn desktop_active_tasks_label(locale: crate::locale::Locale, count: usize) -> String {
+        if locale.is_zh() {
+            format!("运行中任务：{count}")
+        } else {
+            format!("Active tasks: {count}")
+        }
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    fn confirm_quit_copy(
+        locale: crate::locale::Locale,
+        active_tasks: usize,
+    ) -> (&'static str, String, &'static str) {
+        if locale.is_zh() {
+            (
+                "仍有任务正在运行",
+                format!("当前有 {active_tasks} 个任务正在运行，确定要退出 MobileSci 吗？"),
+                "仍然退出",
+            )
+        } else {
+            let noun = if active_tasks == 1 {
+                "task is"
+            } else {
+                "tasks are"
+            };
+            (
+                "Tasks still running",
+                format!("{active_tasks} {noun} still running. Quit MobileSci anyway?"),
+                "Quit Anyway",
+            )
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn create_macos_tray(
+        locale: crate::locale::Locale,
+        active_tasks: usize,
+        show_count: bool,
+    ) -> Option<TrayHandles> {
         let mtm = MainThreadMarker::new()?;
-        let status_line = MenuItem::new(format!("运行中任务：{active_tasks}"), false, None);
-        let show = MenuItem::new("显示 MobileSci", true, None);
-        let settings = MenuItem::new("设置…", true, None);
-        let quit = MenuItem::new("退出 MobileSci", true, None);
+        let status_line = MenuItem::new(
+            desktop_active_tasks_label(locale, active_tasks),
+            false,
+            None,
+        );
+        let show = MenuItem::new(locale.text("Show MobileSci", "显示 MobileSci"), true, None);
+        let settings = MenuItem::new(locale.text("Settings…", "设置…"), true, None);
+        let quit = MenuItem::new(locale.text("Quit MobileSci", "退出 MobileSci"), true, None);
         let menu = Menu::with_items(&[
             &show,
             &status_line,
@@ -837,12 +903,22 @@ mod imp {
     }
 
     #[cfg(target_os = "macos")]
-    fn update_macos_tray(tray: &TrayHandles, active_tasks: usize, show_count: bool) {
+    fn update_macos_tray(
+        tray: &TrayHandles,
+        locale: crate::locale::Locale,
+        active_tasks: usize,
+        show_count: bool,
+    ) {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
         tray.status_line
-            .set_text(format!("运行中任务：{active_tasks}"));
+            .set_text(desktop_active_tasks_label(locale, active_tasks));
+        tray.show
+            .set_text(locale.text("Show MobileSci", "显示 MobileSci"));
+        tray.settings.set_text(locale.text("Settings…", "设置…"));
+        tray.quit
+            .set_text(locale.text("Quit MobileSci", "退出 MobileSci"));
         if let Some(button) = tray.item.button(mtm) {
             let label = if show_count && active_tasks > 0 {
                 format!("MS · {active_tasks}")
@@ -858,11 +934,12 @@ mod imp {
         let Some(mtm) = MainThreadMarker::new() else {
             return true;
         };
+        let locale = crate::locale::Locale::effective_local();
         let alert = NSAlert::new(mtm);
         alert.setMessageText(&NSString::from_str(title));
         alert.setInformativeText(&NSString::from_str(message));
         alert.addButtonWithTitle(&NSString::from_str(ok_label));
-        alert.addButtonWithTitle(&NSString::from_str("取消"));
+        alert.addButtonWithTitle(&NSString::from_str(locale.text("Cancel", "取消")));
         alert.runModal() == NSAlertFirstButtonReturn
     }
 
@@ -1047,9 +1124,12 @@ mod imp {
                     } else if event == WM_RBUTTONUP {
                         let menu = CreatePopupMenu();
                         if !menu.is_null() {
-                            let show = super::super::wide("显示 MobileSci");
-                            let settings = super::super::wide("设置…");
-                            let quit = super::super::wide("退出 MobileSci");
+                            let loc = crate::locale::Locale::effective_local();
+                            let show =
+                                super::super::wide(loc.text("Show MobileSci", "显示 MobileSci"));
+                            let settings = super::super::wide(loc.text("Settings…", "设置…"));
+                            let quit =
+                                super::super::wide(loc.text("Quit MobileSci", "退出 MobileSci"));
                             AppendMenuW(menu, MF_STRING, CMD_SHOW, show.as_ptr());
                             AppendMenuW(menu, MF_STRING, CMD_SETTINGS, settings.as_ptr());
                             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
@@ -1111,8 +1191,13 @@ mod imp {
             if let Ok(mut guard) = PROXY.lock() {
                 *guard = Some(proxy.clone());
             }
+            let loc = crate::locale::Locale::effective_local();
             let tip = if show_count && active_tasks > 0 {
-                format!("MobileSci · 运行中任务：{active_tasks}")
+                if loc.is_zh() {
+                    format!("MobileSci · 运行中任务：{active_tasks}")
+                } else {
+                    format!("MobileSci · Active tasks: {active_tasks}")
+                }
             } else {
                 "MobileSci".to_string()
             };
@@ -1220,6 +1305,7 @@ mod imp {
         PageLoaded,
         Reload,
         PrefsUpdated,
+        LocaleChanged(crate::locale::Locale),
         ActiveTasksTick(usize),
         OpenSettings(Option<String>),
         #[cfg(target_os = "macos")]
@@ -1307,8 +1393,24 @@ mod imp {
                 ));
             });
         }
+        {
+            let locale_proxy = event_loop.create_proxy();
+            std::thread::spawn(move || {
+                let mut rx = crate::locale::subscribe_locale_changes();
+                loop {
+                    match rx.blocking_recv() {
+                        Ok(next) => {
+                            let _ = locale_proxy.send_event(UserEvent::LocaleChanged(next));
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+            });
+        }
 
         let initial_prefs = crate::desktop_prefs::load();
+        let mut current_locale = crate::locale::Locale::effective_local();
         #[cfg(target_os = "macos")]
         let (menu, menu_handles) = {
             let menu_proxy = event_loop.create_proxy();
@@ -1317,43 +1419,51 @@ mod imp {
             }));
             let handles = NativeMenuHandles {
                 settings: MenuItem::new(
-                    "设置…",
+                    current_locale.text("Settings…", "设置…"),
                     true,
                     Some(Accelerator::new(Modifiers::META, Code::Comma)),
                 ),
-                check_updates: MenuItem::new("检查更新…", true, None),
+                check_updates: MenuItem::new(
+                    current_locale.text("Check for Updates…", "检查更新…"),
+                    true,
+                    None,
+                ),
                 zoom_in: MenuItem::new(
-                    "放大界面",
+                    current_locale.text("Zoom In", "放大界面"),
                     true,
                     Some(Accelerator::new(Modifiers::META, Code::Equal)),
                 ),
                 zoom_out: MenuItem::new(
-                    "缩小界面",
+                    current_locale.text("Zoom Out", "缩小界面"),
                     true,
                     Some(Accelerator::new(Modifiers::META, Code::Minus)),
                 ),
                 zoom_reset: MenuItem::new(
-                    "实际大小 (100%)",
+                    current_locale.text("Actual Size (100%)", "实际大小 (100%)"),
                     true,
                     Some(Accelerator::new(Modifiers::META, Code::Digit0)),
                 ),
                 always_on_top: MenuItem::new(
                     if initial_prefs.always_on_top {
-                        "取消始终置顶"
+                        current_locale.text("Unpin Always on Top", "取消始终置顶")
                     } else {
-                        "窗口始终置顶"
+                        current_locale.text("Always on Top", "窗口始终置顶")
                     },
                     true,
                     None,
                 ),
-                reset_bounds: MenuItem::new("重置默认尺寸 (1280×820)", true, None),
+                reset_bounds: MenuItem::new(
+                    current_locale.text("Reset Window Size (1280×820)", "重置默认尺寸 (1280×820)"),
+                    true,
+                    None,
+                ),
                 quit: MenuItem::new(
-                    "Quit MobileSci",
+                    current_locale.text("Quit MobileSci", "退出 MobileSci"),
                     true,
                     Some(Accelerator::new(Modifiers::META, Code::KeyQ)),
                 ),
                 reload: MenuItem::new(
-                    "Reload",
+                    current_locale.text("Reload", "重新加载"),
                     true,
                     Some(Accelerator::new(Modifiers::META, Code::KeyR)),
                 ),
@@ -1456,7 +1566,15 @@ mod imp {
                     let allowed = match prefs.external_link_policy {
                         crate::desktop_prefs::ExternalLinkPolicy::SystemBrowser => true,
                         crate::desktop_prefs::ExternalLinkPolicy::Ask => {
-                            confirm_native("在浏览器中打开外部链接？", &url, "打开浏览器")
+                            let loc = crate::locale::Locale::effective_local();
+                            confirm_native(
+                                loc.text(
+                                    "Open external link in browser?",
+                                    "在浏览器中打开外部链接？",
+                                ),
+                                &url,
+                                loc.text("Open in Browser", "打开浏览器"),
+                            )
                         }
                     };
                     if allowed {
@@ -1606,7 +1724,11 @@ mod imp {
                 {
                     menu.init_for_nsapp();
                     if prefs.tray_enabled {
-                        mac_tray = create_macos_tray(active_tasks, prefs.tray_show_active_count);
+                        mac_tray = create_macos_tray(
+                            current_locale,
+                            active_tasks,
+                            prefs.tray_show_active_count,
+                        );
                     }
                 }
                 #[cfg(windows)]
@@ -1617,6 +1739,59 @@ mod imp {
                     &tray_proxy,
                 );
             }
+            Event::UserEvent(UserEvent::LocaleChanged(next)) => {
+                current_locale = next;
+                let prefs = crate::desktop_prefs::load();
+                #[cfg(target_os = "macos")]
+                {
+                    menu_handles
+                        .settings
+                        .set_text(current_locale.text("Settings…", "设置…"));
+                    menu_handles
+                        .check_updates
+                        .set_text(current_locale.text("Check for Updates…", "检查更新…"));
+                    menu_handles
+                        .zoom_in
+                        .set_text(current_locale.text("Zoom In", "放大界面"));
+                    menu_handles
+                        .zoom_out
+                        .set_text(current_locale.text("Zoom Out", "缩小界面"));
+                    menu_handles
+                        .zoom_reset
+                        .set_text(current_locale.text("Actual Size (100%)", "实际大小 (100%)"));
+                    menu_handles.always_on_top.set_text(if prefs.always_on_top {
+                        current_locale.text("Unpin Always on Top", "取消始终置顶")
+                    } else {
+                        current_locale.text("Always on Top", "窗口始终置顶")
+                    });
+                    menu_handles.reset_bounds.set_text(
+                        current_locale.text("Reset Window Size (1280×820)", "重置默认尺寸 (1280×820)"),
+                    );
+                    menu_handles
+                        .quit
+                        .set_text(current_locale.text("Quit MobileSci", "退出 MobileSci"));
+                    menu_handles
+                        .reload
+                        .set_text(current_locale.text("Reload", "重新加载"));
+                    if let Some(ref tray) = mac_tray {
+                        update_macos_tray(
+                            tray,
+                            current_locale,
+                            active_tasks,
+                            prefs.tray_show_active_count,
+                        );
+                    }
+                }
+                #[cfg(windows)]
+                tray::sync(
+                    prefs.tray_enabled,
+                    active_tasks,
+                    prefs.tray_show_active_count,
+                    &tray_proxy,
+                );
+                #[cfg(target_os = "linux")]
+                let _ = prefs;
+            }
             Event::UserEvent(UserEvent::PrefsUpdated) if matches!(quit, Quit::No) => {
                 let prefs = crate::desktop_prefs::load();
                 window.set_always_on_top(prefs.always_on_top);
@@ -1625,15 +1800,24 @@ mod imp {
                 #[cfg(target_os = "macos")]
                 {
                     menu_handles.always_on_top.set_text(if prefs.always_on_top {
-                        "取消始终置顶"
+                        current_locale.text("Unpin Always on Top", "取消始终置顶")
                     } else {
-                        "窗口始终置顶"
+                        current_locale.text("Always on Top", "窗口始终置顶")
                     });
                     if prefs.tray_enabled {
                         if let Some(ref tray) = mac_tray {
-                            update_macos_tray(tray, active_tasks, prefs.tray_show_active_count);
+                            update_macos_tray(
+                                tray,
+                                current_locale,
+                                active_tasks,
+                                prefs.tray_show_active_count,
+                            );
                         } else {
-                            mac_tray = create_macos_tray(active_tasks, prefs.tray_show_active_count);
+                            mac_tray = create_macos_tray(
+                                current_locale,
+                                active_tasks,
+                                prefs.tray_show_active_count,
+                            );
                         }
                     } else {
                         mac_tray = None;
@@ -1654,7 +1838,12 @@ mod imp {
                     keep_awake.update(prefs.prevent_sleep_while_running && active_tasks > 0);
                     #[cfg(target_os = "macos")]
                     if let Some(ref tray) = mac_tray {
-                        update_macos_tray(tray, active_tasks, prefs.tray_show_active_count);
+                        update_macos_tray(
+                            tray,
+                            current_locale,
+                            active_tasks,
+                            prefs.tray_show_active_count,
+                        );
                     }
                     #[cfg(windows)]
                     tray::sync(
@@ -1724,15 +1913,10 @@ mod imp {
                         window.set_minimized(true);
                     }
                     _ => {
+                        let (title, body, ok) = confirm_quit_copy(current_locale, active_tasks);
                         let confirmed = !prefs.confirm_quit_with_active_tasks
                             || active_tasks == 0
-                            || confirm_native(
-                                "仍有任务正在运行",
-                                &format!(
-                                    "当前有 {active_tasks} 个任务正在运行，确定要退出 MobileSci 吗？"
-                                ),
-                                "仍然退出",
-                            );
+                            || confirm_native(title, &body, ok);
                         if confirmed {
                             tray::remove();
                             begin_quit(&mut quit, &window, &webview, control_flow);
@@ -1743,15 +1927,10 @@ mod imp {
             #[cfg(windows)]
             Event::UserEvent(UserEvent::QuitRequested) => {
                 let prefs = crate::desktop_prefs::load();
+                let (title, body, ok) = confirm_quit_copy(current_locale, active_tasks);
                 let confirmed = !prefs.confirm_quit_with_active_tasks
                     || active_tasks == 0
-                    || confirm_native(
-                        "仍有任务正在运行",
-                        &format!(
-                            "当前有 {active_tasks} 个任务正在运行，确定要退出 MobileSci 吗？"
-                        ),
-                        "仍然退出",
-                    );
+                    || confirm_native(title, &body, ok);
                 if confirmed {
                     save_current_bounds(&window);
                     tray::remove();
@@ -1773,13 +1952,10 @@ mod imp {
                 let tray_quit = mac_tray.as_ref().is_some_and(|t| id == t.quit.id());
                 if id == menu_handles.quit.id() || tray_quit {
                     let prefs = crate::desktop_prefs::load();
+                    let (title, body, ok) = confirm_quit_copy(current_locale, active_tasks);
                     let confirmed = !prefs.confirm_quit_with_active_tasks
                         || active_tasks == 0
-                        || confirm_native(
-                            "仍有任务正在运行",
-                            &format!("当前有 {active_tasks} 个任务正在运行，确定要退出 MobileSci 吗？"),
-                            "仍然退出",
-                        );
+                        || confirm_native(title, &body, ok);
                     if confirmed {
                         save_current_bounds(&window);
                         mac_tray = None;
@@ -1873,13 +2049,10 @@ mod imp {
                 #[cfg(target_os = "macos")]
                 match prefs.close_behavior {
                     crate::desktop_prefs::CloseBehavior::Quit => {
+                        let (title, body, ok) = confirm_quit_copy(current_locale, active_tasks);
                         let confirmed = !prefs.confirm_quit_with_active_tasks
                             || active_tasks == 0
-                            || confirm_native(
-                                "仍有任务正在运行",
-                                &format!("当前有 {active_tasks} 个任务正在运行，确定要退出 MobileSci 吗？"),
-                                "仍然退出",
-                            );
+                            || confirm_native(title, &body, ok);
                         if confirmed {
                             mac_tray = None;
                             begin_quit(&mut quit, &window, &webview, control_flow);
@@ -1899,13 +2072,10 @@ mod imp {
                         window.set_minimized(true);
                     }
                     _ => {
+                        let (title, body, ok) = confirm_quit_copy(current_locale, active_tasks);
                         let confirmed = !prefs.confirm_quit_with_active_tasks
                             || active_tasks == 0
-                            || confirm_native(
-                                "仍有任务正在运行",
-                                &format!("当前有 {active_tasks} 个任务正在运行，确定要退出 MobileSci 吗？"),
-                                "仍然退出",
-                            );
+                            || confirm_native(title, &body, ok);
                         if confirmed {
                             tray::remove();
                             begin_quit(&mut quit, &window, &webview, control_flow);

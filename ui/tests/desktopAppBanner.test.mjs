@@ -6,7 +6,6 @@ import React from "react";
 import ts from "typescript";
 
 const require = createRequire(import.meta.url);
-const RELEASES = "https://github.com/alphaXiv/OpenResearch/releases/latest";
 const KEY = "desktop-app-banner-dismissed-on";
 
 function storage(initial = {}) {
@@ -14,7 +13,7 @@ function storage(initial = {}) {
   return { getItem: (key) => values[key] ?? null, setItem: (key, value) => { values[key] = value; }, values };
 }
 
-function mount({ platform = "MacIntel", stored = {}, desktop = false } = {}) {
+function mount({ platform = "MacIntel", stored = {}, desktop = false, basePrefix = "" } = {}) {
   const source = readFileSync(new URL("../src/components/DesktopAppBanner.tsx", import.meta.url), "utf8");
   const code = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
@@ -33,6 +32,7 @@ function mount({ platform = "MacIntel", stored = {}, desktop = false } = {}) {
   const mocks = {
     react,
     "lucide-react": { Monitor: "Monitor", X: "X" },
+    "../appBasePath": { appHref: (path) => `${basePrefix}${path}` },
     "../paraglide/messages.js": { m: new Proxy({}, { get: (_, name) => () => String(name) }) },
     "./ui": { ButtonLink: "a", IconButton: "IconButton" },
   };
@@ -58,22 +58,27 @@ function find(node, type) {
 
 test("links the download for the viewer's platform", () => {
   const cases = [
-    ["MacIntel", `${RELEASES}/download/MobileSci.dmg`],
-    ["Win32", `${RELEASES}/download/MobileSci-Setup.exe`],
-    ["Linux x86_64", `${RELEASES}/download/MobileSci-x86_64.AppImage`],
-    ["Linux aarch64", `${RELEASES}/download/MobileSci-aarch64.AppImage`],
+    ["MacIntel", "/downloads/latest/macos"],
+    ["Win32", "/downloads/latest/windows"],
+    ["Linux x86_64", "/downloads/latest/linux-x64"],
+    ["Linux aarch64", "/downloads/latest/linux-arm64"],
   ];
   for (const [platform, href] of cases) {
     const link = find(mount({ platform }).render(), "a");
     assert.equal(link.props.href, href, platform);
-    assert.equal(link.props.target, undefined, platform);
   }
 });
 
-test("falls back to the release page in a new tab", () => {
+test("falls back to the self-hosted download center", () => {
   const link = find(mount({ platform: "FreeBSD amd64" }).render(), "a");
-  assert.equal(link.props.href, RELEASES);
-  assert.equal(link.props.target, "_blank");
+  assert.equal(link.props.href, "/download");
+});
+
+test("keeps /downloads/latest root-relative under /mobilesci base prefix", () => {
+  const macLink = find(mount({ platform: "MacIntel", basePrefix: "/mobilesci" }).render(), "a");
+  assert.equal(macLink.props.href, "/downloads/latest/macos");
+  const fallbackLink = find(mount({ platform: "FreeBSD amd64", basePrefix: "/mobilesci" }).render(), "a");
+  assert.equal(fallbackLink.props.href, "/mobilesci/download");
 });
 
 test("dismissing hides the banner until the next calendar day", () => {

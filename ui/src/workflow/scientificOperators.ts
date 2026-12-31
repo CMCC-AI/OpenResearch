@@ -1,3 +1,5 @@
+import { m } from "../paraglide/messages.js";
+import { getLocale } from "../paraglide/runtime.js";
 import { appHref } from "../appBasePath";
 
 export type OperatorDomainId = "bio_med" | "chem_ms" | "image_ml";
@@ -45,13 +47,19 @@ export interface ScientificOperatorCatalog {
   operators: ScientificOperator[];
 }
 
+export function scientificOperatorCatalogPath(locale: string = getLocale()): string {
+  return locale === "en"
+    ? "/scientific-operators/catalog.en.json"
+    : "/scientific-operators/catalog.json";
+}
+
 export async function listScientificOperators(signal?: AbortSignal): Promise<ScientificOperatorCatalog> {
-  const response = await fetch(appHref("/scientific-operators/catalog.json"), {
+  const response = await fetch(appHref(scientificOperatorCatalogPath()), {
     signal,
     cache: "no-cache",
   });
   if (!response.ok) {
-    throw new Error(`无法读取科学工具算子库清单（HTTP ${response.status}）`);
+    throw new Error(m.wf_op_err_catalog({ status: response.status }));
   }
   return (await response.json()) as ScientificOperatorCatalog;
 }
@@ -63,7 +71,7 @@ export async function getScientificOperatorSource(scriptPath: string, signal?: A
     cache: "no-cache",
   });
   if (!response.ok) {
-    throw new Error(`无法读取算子脚本源码（HTTP ${response.status}）`);
+    throw new Error(m.wf_op_err_source({ status: response.status }));
   }
   return response.text();
 }
@@ -117,29 +125,29 @@ export function buildSkillMarkdownFromOperators(
   const slug = single
     ? sanitizeSkillSlug(`op-${single.id.replace(/_/g, "-")}`)
     : sanitizeSkillSlug(`op-bundle-${ops.map((o) => o.domain).filter((v, i, a) => a.indexOf(v) === i).join("-")}-${ops.length}`);
-  const title = single ? single.name : `科学工具算子组合（${ops.map((o) => o.name).join(" + ")}）`;
+  const title = single ? single.name : m.wf_op_bundle_title({ names: ops.map((o) => o.name).join(" + ") });
   const description = single
-    ? `${single.summary}（调用后台挂载算子 ${single.id}）`
-    : `调用后台挂载的 ${ops.length} 个科学分析算子：${ops.map((o) => `${o.name}(${o.id})`).join("、")}`;
+    ? m.wf_op_single_desc({ summary: single.summary, id: single.id })
+    : m.wf_op_bundle_desc({ count: ops.length, list: ops.map((o) => `${o.name}(${o.id})`).join(", ") });
 
   const sections = ops.map((op) => {
     const filename = op.scriptPath.split("/").pop() ?? `${op.id}.py`;
     const url = operatorScriptUrl(op, resolvedBaseUrl);
     const paramLines = op.parameters
-      .map((p) => `- \`${p.flag}\`（${p.required ? "必填" : "可选"}）：${p.description}`)
+      .map((p) => `- \`${p.flag}\` (${p.required ? m.wf_op_req() : m.wf_op_opt()}): ${p.description}`)
       .join("\n");
     return [
       `### ${op.name} (\`${op.id}\`)`,
-      `- **功能**：${op.summary}`,
-      `- **输入**：${op.inputs.join("；")}`,
-      `- **输出产物**：${op.outputs.join("、")}`,
-      `- **脚本地址**：\`${url}\``,
-      `- **参数说明**：\n${paramLines}`,
-      `- **推荐执行命令**：`,
+      `- **${m.wf_op_md_func()}**: ${op.summary}`,
+      `- **${m.wf_op_md_in()}**: ${op.inputs.join("; ")}`,
+      `- **${m.wf_op_md_out()}**: ${op.outputs.join(", ")}`,
+      `- **${m.wf_op_md_url()}**: \`${url}\``,
+      `- **${m.wf_op_md_params()}**:\n${paramLines}`,
+      `- **${m.wf_op_md_cmd()}**:`,
       "```bash",
       `mkdir -p .operators`,
       `curl -fsSL "${url}" -o ".operators/${filename}"`,
-      `# 优先使用 uv run（自动解析 PEP 723 依赖），若环境无 uv 可回退 python3`,
+      m.wf_op_md_uv_comment(),
       `if command -v uv >/dev/null 2>&1; then`,
       `  ${op.cliExample.replace(/^uv run\s+\S+/, `uv run .operators/${filename}`)}`,
       `else`,
@@ -157,14 +165,14 @@ export function buildSkillMarkdownFromOperators(
     "",
     `# ${title}`,
     "",
-    "本技能绑定 MobileSci 后台挂载的标准化科学分析算子脚本。执行相关实验数据分析时，**优先直接拉取并运行以下已验证脚本**，避免从零重复编写通用算法；若遇到非标数据格式，可读取拉取后的脚本源码按需小幅改写后执行。",
+    m.wf_op_md_intro(),
     "",
-    "## 执行规范",
-    "1. 先检查用户提供的数据文件路径与列名，确认参数无误后再调用对应算子。",
-    "2. 将 `--out-dir` 指向当前任务的产物输出目录（如 `outputs/<step_name>`）。",
-    "3. 执行完成后，**必须读取输出目录中的 `manifest.json`**，将关键统计指标、生成的表格与图表路径整理为结构化结论呈现给用户。",
+    m.wf_op_md_rules(),
+    m.wf_op_md_r1(),
+    m.wf_op_md_r2(),
+    m.wf_op_md_r3(),
     "",
-    "## 可调用算子清单",
+    m.wf_op_md_list(),
     "",
     ...sections,
     "",
@@ -178,9 +186,9 @@ export function buildAgentPromptSnippetForOperators(
   baseUrl?: string,
 ): string {
   const resolvedBaseUrl = resolveOperatorBaseUrl(baseUrl);
-  const lines = [
-    "## 挂载的科学工具算子库",
-    "当任务涉及以下分析时，优先通过终端从平台算子库拉取并运行标准 PEP 723 脚本（优先 `uv run`，无 `uv` 时回退 `python3`），执行后读取 `manifest.json` 汇总结果与图表路径：",
+  const lines: string[] = [
+    m.wf_op_prompt_hdr(),
+    m.wf_op_prompt_intro(),
   ];
   for (const op of ops) {
     const filename = op.scriptPath.split("/").pop() ?? `${op.id}.py`;
@@ -188,8 +196,8 @@ export function buildAgentPromptSnippetForOperators(
     const flags = op.parameters.map((p) => `${p.flag}${p.required ? "*" : ""}`).join(" ");
     lines.push(
       `- **${op.name}** (\`${op.id}\`): ${op.summary}`,
-      `  - 拉取与运行：\`mkdir -p .operators && curl -fsSL "${url}" -o ".operators/${filename}" && ${op.cliExample.replace(/^uv run\s+\S+/, `uv run .operators/${filename}`)}\``,
-      `  - 参数：\`${flags}\`；产物：${op.outputs.join(", ")}`,
+      `  - ${m.wf_op_prompt_fetch()}: \`mkdir -p .operators && curl -fsSL "${url}" -o ".operators/${filename}" && ${op.cliExample.replace(/^uv run\s+\S+/, `uv run .operators/${filename}`)}\``,
+      `  - ${m.wf_op_prompt_params()}: \`${flags}\`; ${m.wf_op_prompt_out()}: ${op.outputs.join(", ")}`,
     );
   }
   return lines.join("\n");
@@ -200,10 +208,10 @@ export function buildAgentIntentForOperators(
   baseUrl?: string,
 ): string {
   const resolvedBaseUrl = resolveOperatorBaseUrl(baseUrl);
-  const names = ops.map((o) => `「${o.name}」`).join("、");
+  const names = ops.map((o) => `"${o.name}"`).join(", ");
   return [
-    `请帮我构建一个专门负责${names}的科研数据分析专家 Agent。`,
-    "该专家在执行分析时，必须优先调用平台后台已挂载的以下标准化科学工具算子脚本（不要凭空编造脚本名或参数），并在运行后读取 manifest.json 解读关键统计量与图表产物：",
+    m.wf_op_intent_l1({ names }),
+    m.wf_op_intent_l2(),
     "",
     buildAgentPromptSnippetForOperators(ops, resolvedBaseUrl),
   ].join("\n");

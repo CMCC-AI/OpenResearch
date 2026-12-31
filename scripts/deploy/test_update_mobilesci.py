@@ -151,6 +151,9 @@ class UpdateBundleTests(unittest.TestCase):
         validate({'Env': []})
         origin = 'DEEPLIT_ORIGIN=http://61.136.101.179:20281'
         validate({'Env': [origin, 'DEEPLIT_WEB_PATH=/deepxiv']})
+        # Native integrated mode needs no legacy /deepxiv SSO path.
+        validate({'Env': ['LITERATURE_API_URL=http://127.0.0.1:3005', 'LITERATURE_INTERNAL_SECRET=' + 'a' * 32]})
+        validate({'Env': [origin, 'LITERATURE_API_URL=http://127.0.0.1:3005', 'LITERATURE_INTERNAL_SECRET=' + 'a' * 32]})
         for suffix in ([], ['DEEPLIT_WEB_PATH='], ['DEEPLIT_WEB_PATH=/wrong']):
             with self.subTest(suffix=suffix), self.assertRaisesRegex(RuntimeError, 'DEEPLIT_WEB_PATH=/deepxiv'):
                 validate({'Env': [origin, *suffix]})

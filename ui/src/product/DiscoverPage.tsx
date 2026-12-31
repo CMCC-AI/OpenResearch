@@ -47,7 +47,6 @@ import {
   fetchSemanticClusters,
   fetchServerDiscoverHistory,
   fetchServerDiscoverHistorySnapshot,
-  getDeepLiteratureStatus,
   getDiscoverLlmSettings,
   post,
   getProjectPathStatus,
@@ -79,7 +78,8 @@ import { pendingMaterials, prepareMaterialAttachments } from "../materialUploads
 import { getWorkspaceGeneration } from "../queries/client";
 import { getUiStateQuery } from "../queries/projects";
 import { useOptionalAuthSession } from "./AuthSession";
-import { deepLiteratureUrl } from "./LiteraturePage";
+import { getLiteratureStatus, resolveLiteratureApiBase } from "./literature/api";
+import { AddToTrackingSeedButton } from "./tracking/AddToTrackingSeedButton";
 import { PlatformFrame } from "./ProductNav";
 import {
   buildGraphSvg,
@@ -572,6 +572,9 @@ function PaperCard({
               一键精读
             </button>
           )}
+          {paper.arxivId && (
+            <AddToTrackingSeedButton arxivId={paper.arxivId} compact />
+          )}
           <button
             type="button"
             disabled={summaryLoading}
@@ -808,9 +811,13 @@ export function DiscoverPage() {
   const prevOwnerKeyRef = useRef(ownerKey);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const litApiBase = useMemo(
+    () => resolveLiteratureApiBase(auth?.accountUrl || "", auth?.sessionSource),
+    [auth?.accountUrl, auth?.sessionSource],
+  );
   const deepLitStatusQuery = useQuery({
-    queryKey: ["deep-literature", "status"],
-    queryFn: ({ signal }) => getDeepLiteratureStatus(signal),
+    queryKey: ["literature-native", "status", litApiBase],
+    queryFn: ({ signal }) => getLiteratureStatus(litApiBase, signal),
     retry: false,
     staleTime: 120_000,
   });
@@ -1108,14 +1115,16 @@ export function DiscoverPage() {
 
   const handleDeepRead = (paper: LiteratureHit) => {
     const deepStatus = deepLitStatusQuery.data;
-    const webUrl = auth?.deepLiteratureUrl || deepStatus?.webUrl || "";
-    const ssoLogin = Boolean(auth?.user && auth?.deepLiteratureUrl);
-    if (deepStatus?.connected && webUrl && paper.arxivId) {
-      window.open(
-        deepLiteratureUrl(webUrl, `/abs/${encodeURIComponent(paper.arxivId)}`, ssoLogin),
-        "_blank",
-        "noopener,noreferrer",
-      );
+    if (deepStatus?.connected && paper.arxivId) {
+      const bareId = paper.arxivId.replace(/v\d+$/i, "").trim();
+      void navigate({
+        to: "/literature/$paperId",
+        params: { paperId: bareId },
+        search: {
+          title: paper.title ? paper.title.slice(0, 280) : undefined,
+          abstract: paper.abstract ? paper.abstract.slice(0, 800) : undefined,
+        },
+      });
       return;
     }
     stagePromptAndNavigate(buildDeepReadPrompt(paper));
@@ -3483,6 +3492,12 @@ export function DiscoverPage() {
                       <BookOpen size={12} />
                       一键精读
                     </button>
+                    {papers[drawerPaperIndex].arxivId && (
+                      <AddToTrackingSeedButton
+                        arxivId={papers[drawerPaperIndex].arxivId}
+                        compact
+                      />
+                    )}
                     {graphData && (
                       <button
                         type="button"

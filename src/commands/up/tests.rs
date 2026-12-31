@@ -222,41 +222,6 @@ async fn empty_local_error_reports_the_http_status() {
 }
 
 #[test]
-fn successful_recheck_clears_stale_claude_warning() {
-    let host = local::claude::ClaudeHost::new();
-    let ready = local::harness::claude::parse_auth_status(
-        Some(0),
-        br#"{"loggedIn":true,"authMethod":"third_party","apiProvider":"bedrock"}"#,
-        local::harness::claude::auth_barrier_sequence(),
-    );
-    host.observe_auth_probe(&ready);
-    let failed = local::harness::claude::parse_auth_status(
-        Some(2),
-        b"bad status",
-        local::harness::claude::auth_barrier_sequence(),
-    );
-    host.observe_auth_probe(&failed);
-    let mut payload =
-        json!({"harnesses": [{"id": "claude-code", "authState": "ready", "agentReady": true}]});
-    overlay_claude_auth(&mut payload, &host.auth_snapshot());
-    assert_eq!(payload["harnesses"][0]["authCheckFailed"], true);
-    assert!(payload["harnesses"][0]["agentNote"]
-        .as_str()
-        .unwrap()
-        .contains("Could not re-check"));
-
-    let recovered = local::harness::claude::parse_auth_status(
-        Some(0),
-        br#"{"loggedIn":true,"authMethod":"third_party","apiProvider":"bedrock"}"#,
-        local::harness::claude::auth_barrier_sequence(),
-    );
-    host.observe_auth_probe(&recovered);
-    overlay_claude_auth(&mut payload, &host.auth_snapshot());
-    assert_eq!(payload["harnesses"][0]["authCheckFailed"], false);
-    assert!(payload["harnesses"][0].get("agentNote").is_none());
-}
-
-#[test]
 fn send_model_distinguishes_cli_default_from_no_override() {
     let omitted: SendChatReq = serde_json::from_value(json!({ "text": "hello" })).unwrap();
     let default: SendChatReq =
@@ -316,29 +281,20 @@ fn deep_literature_origins_reject_unsafe_or_ambiguous_urls() {
 fn harness_payload_predicates_read_the_wire_shape() {
     let provisional = json!({
         "harnesses": [
-            {"id": "claude-code", "agentReady": false, "catalogPending": true},
-            {"id": "codex", "agentReady": false},
+            {"id": "opencode", "agentReady": false, "catalogPending": true},
         ]
     });
     assert!(payload_is_provisional(&provisional));
-    assert!(claude_entry_pending(&provisional));
-    assert!(!payload_has_ready_claude(&provisional));
 
     let filled = json!({
         "harnesses": [
-            {"id": "claude-code", "agentReady": true},
-            {"id": "codex", "agentReady": false},
+            {"id": "opencode", "agentReady": true},
         ]
     });
     assert!(!payload_is_provisional(&filled));
-    assert!(!claude_entry_pending(&filled));
-    assert!(payload_has_ready_claude(&filled));
 
-    // `catalogPending` is skip-serialized when false — its absence must
-    // read as settled, not pending.
-    let no_claude = json!({ "harnesses": [{"id": "codex", "agentReady": false}] });
-    assert!(!payload_is_provisional(&no_claude));
-    assert!(!claude_entry_pending(&no_claude));
+    let settled = json!({ "harnesses": [{"id": "opencode", "agentReady": false}] });
+    assert!(!payload_is_provisional(&settled));
 }
 
 #[tokio::test]
@@ -521,10 +477,19 @@ fn ssh_workspace_blocks_local_machine_actions_but_keeps_config_editing() {
         "/api/settings/desktop",
         "/api/settings/desktop/test-proxy",
         "/api/settings/desktop/open-dir",
+        "/api/settings/env",
         "/api/settings/openresearch/login",
         "/api/settings/openresearch/ssh-key",
         "/api/settings/commands/run",
         "/api/remote/sessions",
+        "/api/files/abs",
+        "/api/files/abs/raw",
+        "/api/overleaf/status",
+        "/api/platform-gateway/status",
+        "/api/local-service/manifest",
+        "/api/mcp/servers",
+        "/api/projects/p1/file/overleaf",
+        "/api/projects/p1/file/overleaf/live",
         "/api/projects/p1/file/open",
         "/api/projects/p1/file/reveal",
     ] {
@@ -752,11 +717,7 @@ async fn project_path_status_reports_an_unborn_repository_as_importable() {
 fn plan_never_becomes_the_preferred_mode_for_new_sessions() {
     assert_eq!(
         preferred_permission_mode("claude-code", Some("plan".into())).as_deref(),
-        Some("auto")
-    );
-    assert_eq!(
-        preferred_permission_mode("codex", Some("plan".into())).as_deref(),
-        Some("approve-for-me")
+        None
     );
     // OpenCode 2.x 的默认权限档是 Auto（auto-approve）；plan 不能作为新会话偏好。
     assert_eq!(
@@ -766,8 +727,8 @@ fn plan_never_becomes_the_preferred_mode_for_new_sessions() {
 }
 
 fn expect_profile(
-    result: std::result::Result<crate::telemetry::ResearchProfile, ApiError>,
-) -> crate::telemetry::ResearchProfile {
+    result: std::result::Result<crate::local_settings::ResearchProfile, ApiError>,
+) -> crate::local_settings::ResearchProfile {
     match result {
         Ok(profile) => profile,
         Err(error) => panic!("unexpected profile error: {}", error.1),
@@ -794,7 +755,7 @@ fn research_profile_preserves_disclosed_free_text() {
         vec!["AI/ML".into(), "Other".into()],
         Some("  AI for theorem proving  ".into()),
         Some("  I study RL.\nSecond line.  ".into()),
-        vec![crate::telemetry::ProfilePaper {
+        vec![crate::local_settings::ProfilePaper {
             paper_id: "1706.03762".into(),
             title: Some("Attention Is All You Need".into()),
         }],
@@ -816,10 +777,10 @@ fn research_profile_preserves_disclosed_free_text() {
 
 #[test]
 fn legacy_profile_update_preserves_saved_research_areas() {
-    let current = crate::telemetry::ResearchProfile {
+    let current = crate::local_settings::ResearchProfile {
         research_areas: vec!["Physics".into(), "Other".into()],
         other_area: Some("Quantum information".into()),
-        ..crate::telemetry::ResearchProfile::default()
+        ..crate::local_settings::ResearchProfile::default()
     };
     let updated = expect_profile(profile_settings_update(
         SetProfileReq {
@@ -1209,11 +1170,24 @@ fn hosted_mode_blocks_local_admin_paths_and_allows_research_apis() {
         "/api/settings/desktop/open-dir",
         "/api/settings/ssh",
         "/api/settings/ssh/hosts",
+        "/api/settings/env",
+        "/api/settings/hf",
+        "/api/settings/modal",
+        "/api/settings/tinker",
+        "/api/settings/k8s",
+        "/api/settings/local/usage",
         "/api/settings/commands/run",
         "/api/settings/openresearch/login",
+        "/api/files/abs",
+        "/api/files/abs/raw",
+        "/api/local-models",
+        "/api/platform-gateway/status",
+        "/api/local-service/manifest",
         "/api/project-path/pick",
         "/api/git/install",
         "/api/harnesses/setup",
+        "/api/projects/p1/file/overleaf",
+        "/api/projects/p1/file/overleaf/live",
         "/api/projects/p1/file/open",
         "/api/projects/p1/file/reveal",
     ] {
@@ -1224,17 +1198,24 @@ fn hosted_mode_blocks_local_admin_paths_and_allows_research_apis() {
     }
 
     for allowed in [
-        "/api/internal/permissions",
         "/api/health",
         "/api/projects",
         "/api/chats/c1/messages",
         "/api/workflows",
         "/api/papers/search",
-        "/api/settings/telemetry",
     ] {
         assert!(
             !is_hosted_mode_blocked_path(allowed),
             "expected hosted mode to allow {allowed}"
         );
     }
+}
+
+#[tokio::test]
+async fn local_machine_usage_returns_snapshot() {
+    let response = local_machine_usage().await.expect("local usage response");
+    let Json(payload) = response;
+    assert!(payload["sampledAtMs"].is_u64());
+    assert!(payload["cpuCount"].is_u64());
+    assert!(payload["gpus"].is_array());
 }

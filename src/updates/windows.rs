@@ -175,6 +175,37 @@ fn stage_and_swap(installed: &Path, script: &[u8], quiet: bool, stage: &Path) ->
     Ok(())
 }
 
+/// Spawn a detached PowerShell helper that waits for this process to exit
+/// (releasing `AppMutex=Local\MobileSciApp`) before launching the verified full
+/// `MobileSci-Setup.exe` installer. Paths and PID are passed strictly via
+/// environment variables to avoid shell interpolation.
+pub(crate) fn launch_installer_after_exit(setup_path: &Path) -> Result<()> {
+    use std::os::windows::process::CommandExt;
+
+    let mut cmd = Command::new(powershell());
+    cmd.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-WindowStyle",
+        "Hidden",
+        "-Command",
+        "Wait-Process -Id ([int]$env:ORX_PARENT_PID) -Timeout 30 -ErrorAction SilentlyContinue; \
+         Start-Process -FilePath $env:ORX_INSTALLER_PATH",
+    ])
+    .env("ORX_PARENT_PID", std::process::id().to_string())
+    .env("ORX_INSTALLER_PATH", setup_path)
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::null())
+    .stderr(std::process::Stdio::null())
+    .creation_flags(
+        windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP
+            | windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
+    );
+    cmd.spawn()
+        .map_err(|err| anyhow!("Could not launch the update installer helper: {err}"))?;
+    Ok(())
+}
+
 /// Windows PowerShell by its fixed path, so a PATH without it (or with another
 /// `powershell` first) cannot break updates.
 fn powershell() -> PathBuf {

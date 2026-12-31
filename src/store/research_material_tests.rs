@@ -174,7 +174,7 @@ fn material_plan_dispatch_keeps_approved_inputs_after_parent_uploads_change() {
                 assert!(result
                     .unwrap_err()
                     .to_string()
-                    .contains("旧计划未固定材料范围"));
+                    .contains("没保存材料清单，专家读不到材料"));
                 assert_eq!(store.count_live_chat_spawns("lead").unwrap(), 0);
                 assert_eq!(
                     store

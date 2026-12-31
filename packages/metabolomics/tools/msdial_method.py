@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal, Mapping
 
+from i18n import t as _t
 from storage_paths import resolve_database_path
 
 
@@ -106,13 +107,13 @@ def write_runtime_method(
     """Copy a method template and replace only explicitly allowed settings."""
     template = Path(template_file).resolve()
     if not template.is_file() or template.stat().st_size == 0:
-        raise FileNotFoundError(f"MS-DIAL 方法模板不存在或为空：{template}")
+        raise FileNotFoundError(_t(f"MS-DIAL 方法模板不存在或为空：{template}", f"MS-DIAL method template is missing or empty: {template}"))
 
     destination = Path(output_file).resolve()
     if destination == template:
-        raise ValueError("运行时 method 不能覆盖基准模板。")
+        raise ValueError(_t("运行时 method 不能覆盖基准模板。", "Runtime method file cannot overwrite the baseline template."))
     if destination.exists():
-        raise FileExistsError(f"运行时 method 已存在：{destination}")
+        raise FileExistsError(_t(f"运行时 method 已存在：{destination}", f"Runtime method file already exists: {destination}"))
 
     canonical_keys = {key.lower(): key for key in ALLOWED_RUNTIME_METHOD_OVERRIDES}
     normalized_overrides: dict[str, str] = {}

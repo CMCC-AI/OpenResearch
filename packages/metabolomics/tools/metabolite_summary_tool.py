@@ -20,6 +20,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from analysis.metabolite_summary import ModeInput, SummaryConfig, run_metabolite_summary
+from i18n import t as _t
 from storage_paths import resolve_path, resolve_output_path, safe_replace, safe_unlink
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -41,8 +42,8 @@ class ProgressReporter:
     """仅 CLI 启用，stderr 心跳不会破坏 stdout JSON。"""
     def __init__(self, interval: float = 30) -> None:
         if not math.isfinite(interval) or interval <= 0:
-            raise ValueError("progress-interval 必须为正的有限秒数。")
-        self.interval, self.stage = interval, "准备输入"
+            raise ValueError(_t("progress-interval 必须为正的有限秒数。", "progress-interval must be a positive finite number of seconds."))
+        self.interval, self.stage = interval, _t("准备输入", "Preparing input")
         self.stop = threading.Event()
         self.started = time.monotonic()
         self.thread = threading.Thread(target=self._heartbeat, daemon=True, name="metabolite-summary-progress")
@@ -51,21 +52,21 @@ class ProgressReporter:
         self.stage = stage
 
     def write(self, status: str) -> None:
-        print(f"[代谢物汇总] {status} | {time.monotonic()-self.started:.0f}s | {self.stage}", file=sys.stderr, flush=True)
+        print(f"{_t('[代谢物汇总]', '[Metabolite Summary]')} {status} | {time.monotonic()-self.started:.0f}s | {self.stage}", file=sys.stderr, flush=True)
 
     def _heartbeat(self) -> None:
         while not self.stop.wait(self.interval):
-            self.write("运行中")
+            self.write(_t("运行中", "running"))
 
     def __enter__(self) -> "ProgressReporter":
-        self.write("开始")
+        self.write(_t("开始", "started"))
         self.thread.start()
         return self
 
     def __exit__(self, exc_type: Any, exc: Any, traceback: Any) -> None:
         self.stop.set()
         self.thread.join()
-        self.write("完成" if exc_type is None else "中止" if issubclass(exc_type, KeyboardInterrupt) else "失败")
+        self.write(_t("完成", "completed") if exc_type is None else _t("中止", "aborted") if issubclass(exc_type, KeyboardInterrupt) else _t("失败", "failed"))
 
 
 def _path(value: str | Path) -> Path:
@@ -76,7 +77,7 @@ def _json(path: Path) -> dict[str, Any]:
     with path.open(encoding="utf-8-sig") as stream:
         result = json.load(stream)
     if not isinstance(result, dict):
-        raise ValueError(f"JSON 必须为对象：{path}")
+        raise ValueError(_t(f"JSON 必须为对象：{path}", f"JSON must be an object: {path}"))
     return result
 
 
@@ -99,20 +100,20 @@ def run_metabolite_summary_pipeline(
     destination = resolve_output_path(destination)
     artifacts = {name: destination / filename for name, filename in FILENAMES.items()}
     if not overwrite and any(p.exists() for p in artifacts.values()):
-        raise FileExistsError("结果已存在；请使用新目录或显式 --overwrite。")
+        raise FileExistsError(_t("结果已存在；请使用新目录或显式 --overwrite。", "Results already exist; use a new directory or pass --overwrite explicitly."))
     manifest_file = _path(manifest_path)
     manifest = _json(manifest_file)
     if set(manifest) - {"schema_version", "config", "modes"} or manifest.get("schema_version") != 1:
-        raise ValueError("输入清单仅支持 schema_version=1、config 和 modes。")
+        raise ValueError(_t("输入清单仅支持 schema_version=1、config 和 modes。", "The input manifest only supports schema_version=1, config, and modes."))
     if not isinstance(manifest.get("config"), dict) or "groups" not in manifest["config"]:
-        raise ValueError("清单 config 必须显式指定 groups。")
+        raise ValueError(_t("清单 config 必须显式指定 groups。", "Manifest config must explicitly specify groups."))
     try:
         config = SummaryConfig(**manifest["config"])
     except TypeError as exc:
-        raise ValueError(f"无效汇总配置：{exc}") from exc
+        raise ValueError(_t(f"无效汇总配置：{exc}", f"Invalid summary configuration: {exc}")) from exc
     entries = manifest.get("modes")
     if not isinstance(entries, list) or not entries:
-        raise ValueError("modes 必须是非空列表。")
+        raise ValueError(_t("modes 必须是非空列表。", "modes must be a non-empty list."))
     files: set[Path] = {manifest_file}
 
     def read_table(path: Path) -> pd.DataFrame:
@@ -123,13 +124,13 @@ def run_metabolite_summary_pipeline(
     modes = []
     for item in entries:
         if not isinstance(item, dict) or set(item) - {"ion_mode", "qc_dir", "analysis_dirs", "annotation_csv"}:
-            raise ValueError("模式项只能含 ion_mode、qc_dir、analysis_dirs、annotation_csv。")
+            raise ValueError(_t("模式项只能含 ion_mode、qc_dir、analysis_dirs、annotation_csv。", "Mode entries may only contain ion_mode, qc_dir, analysis_dirs, and annotation_csv."))
         if not {"ion_mode", "qc_dir", "analysis_dirs"}.issubset(item):
-            raise ValueError("模式项缺少必需字段。")
+            raise ValueError(_t("模式项缺少必需字段。", "Mode entry is missing required fields."))
         if not isinstance(item["analysis_dirs"], list) or not item["analysis_dirs"]:
-            raise ValueError("analysis_dirs 必须是全量 M06 输出目录列表。")
+            raise ValueError(_t("analysis_dirs 必须是全量 M06 输出目录列表。", "analysis_dirs must be a list of full M06 output directories."))
         qc = _path(item["qc_dir"])
-        progress(f"{item['ion_mode']}：读取 M05/M06 输入文件")
+        progress(_t(f"{item['ion_mode']}：读取 M05/M06 输入文件", f"{item['ion_mode']}: reading M05/M06 input files"))
         report_path = qc / "qc_report.json"
         files.add(report_path)
         analyses = []
@@ -147,9 +148,9 @@ def run_metabolite_summary_pipeline(
             detection_matrix=read_table(qc / "qc_detection_matrix.csv") if (qc / "qc_detection_matrix.csv").is_file() else None))
     reviews = read_table(_path(review_csv)) if review_csv else None
     if any(path in files for path in artifacts.values()):
-        raise ValueError("输出不得覆盖输入文件（包括审核表）。请另存审核表或使用新输出目录。")
+        raise ValueError(_t("输出不得覆盖输入文件（包括审核表）。请另存审核表或使用新输出目录。", "Outputs must not overwrite input files (including review tables). Save the review table separately or use a new output directory."))
     result = run_metabolite_summary(modes, config, reviews, progress)
-    progress("计算输入校验值与写入结果")
+    progress(_t("计算输入校验值与写入结果", "Computing input checksums and writing results"))
     result.report["config"] = asdict(config)
     result.report["inputs"] = [_fingerprint(p) for p in sorted(files)]
     result.report["source_analysis_reports"] = [
@@ -183,10 +184,10 @@ def run_metabolite_summary_pipeline(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="汇总 M06 特征证据与候选代谢物时间变化；不重算 P/FDR。")
-    parser.add_argument("--manifest", required=True, help="schema_version=1 的输入清单 JSON")
+    parser = argparse.ArgumentParser(description=_t("汇总 M06 特征证据与候选代谢物时间变化；不重算 P/FDR。", "Summarize M06 feature evidence and candidate metabolite temporal changes without recomputing P/FDR."))
+    parser.add_argument("--manifest", required=True, help=_t("schema_version=1 的输入清单 JSON", "Input manifest JSON with schema_version=1"))
     parser.add_argument("--output-dir", default="outputs/metabolite_summary")
-    parser.add_argument("--review-csv", help="可选人工审核表；模板见 review_template.csv")
+    parser.add_argument("--review-csv", help=_t("可选人工审核表；模板见 review_template.csv", "Optional manual review CSV; see review_template.csv for template"))
     parser.add_argument("--progress-interval", type=float, default=30)
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args()

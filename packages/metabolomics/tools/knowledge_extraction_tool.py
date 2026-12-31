@@ -18,6 +18,7 @@ from analysis.knowledge_extraction import (AbstractRelation, ENTITY_COLUMNS, EVI
 from analysis.knowledge_retrieval import InputModel
 from pydantic import Field
 from typing import Literal
+from i18n import t as _t
 from storage_paths import portable_path, resolve_input_path
 from tools.evidence_io import publish, read_csv, require_columns
 from tools.report_writer_tool import ReportSources
@@ -64,7 +65,7 @@ def run_knowledge_extraction(output_dir: str, *, manifest_path: str | None = Non
         if not spec.local_relations_csv:
             raise ValueError("local_csv 模式需要 local_relations_csv。")
         local = read_csv(sources, spec.local_relations_csv)
-        require_columns(local, ["pmid", *AbstractRelation.model_fields], "本地抽取 CSV")
+        require_columns(local, ["pmid", *AbstractRelation.model_fields], _t("本地抽取 CSV", "local extraction CSV"))
         unknown = set(local.pmid) - set(tables["pubmed_articles"].pmid)
         if unknown:
             raise ValueError("本地抽取 CSV 引用了检索包不存在的 PMID。")

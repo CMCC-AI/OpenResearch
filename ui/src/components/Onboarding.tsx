@@ -15,7 +15,6 @@ import { AlertCircle, ArrowLeft, ArrowRight, RefreshCw, Terminal, X } from "luci
 import { Wordmark } from "./Wordmark";
 import { useEffect, useRef, useState } from "react";
 import {
-  captureUiEvent,
   type HarnessSetupCommands,
   completeOnboarding,
   installGit,
@@ -23,13 +22,11 @@ import {
   type AgentSelection,
   type Harness,
   type HarnessId,
-  type OnboardingStep,
   type LinkedPaper,
   type PaperHit,
   type Project,
 } from "../api";
 import { renderNote } from "./agentNote";
-import { claudeProviderLabel } from "./claudeProvider";
 import { HarnessLogo } from "./HarnessLogo";
 import { HarnessSetupDialog } from "./HarnessSetupDialog";
 
@@ -75,11 +72,7 @@ const RESEARCH_AREAS = [
  * research profile, then install and open the demo project. The local tool
  * checks gate setup; the profile is saved best-effort so it never blocks
  * installation. The data-dir choice lives in
- * Settings → Storage (which can also *move* existing data); usage analytics is
- * opt-out via Settings or `orx telemetry off`. */
-/** In order — the API funnel keys on these names for all time, so renumbering
- * the screens must not redefine a historical step. */
-const ONBOARDING_STEP_NAMES: readonly OnboardingStep[] = ["welcome", "environment", "profile"];
+ * Settings → Storage (which can also *move* existing data). */
 
 export function Onboarding({
   onDone,
@@ -93,10 +86,6 @@ export function Onboarding({
   const completeOnboardingMutation = useMutation({ mutationFn: (args: Parameters<typeof completeOnboarding>) => completeOnboarding(...args) });
 
   const [step, setStep] = useState<0 | 1 | 2>(0);
-  useEffect(() => {
-    const name = ONBOARDING_STEP_NAMES[step];
-    if (name) captureUiEvent({ name: "onboarding_step_viewed", step: name });
-  }, [step]);
   const harnessQuery = useQuery(getHarnessesQuery());
   const pathQuery = useQuery(getProjectPathStatusQuery());
   const setupCommands = useQuery(getHarnessSetupCommandsQuery());
@@ -660,14 +649,13 @@ function agentBadge(h: Harness): { tone: StatusTone; label: string } {
   // the background pass may revoke.
   if (h.catalogPending) return { tone: "warning", label: m.onboarding_checking() };
   if (h.authCheckFailed) return { tone: "warning", label: m.onboarding_unable_to_verify() };
-  if (h.agentReady) return { tone: "success", label: h.authMethod === "thirdParty" || claudeProviderLabel(h) ? m.settings_page_ready_to_use() : h.authMethod === "local" || !h.authenticated ? m.onboarding_ready() : m.onboarding_signed_in() };
+  if (h.agentReady) return { tone: "success", label: h.authMethod === "thirdParty" ? m.settings_page_ready_to_use() : h.authMethod === "local" || !h.authenticated ? m.onboarding_ready() : m.onboarding_signed_in() };
   if (!h.installed) return { tone: "neutral", label: m.onboarding_not_detected() };
   if (h.installBroken) return { tone: "warning", label: m.onboarding_install_broken() };
   if (h.authMethod === "local") return { tone: "warning", label: m.onboarding_server_unavailable() };
   // A config fault reports `unsupported`, but no update repairs it; the note
   // carries the actual repair, so the badge must not promise an update.
   if (h.needsConfigRepair || h.authState === "unknown") return { tone: "warning", label: m.onboarding_unable_to_verify() };
-  if (h.id === "claude-code" && h.authState === "needsLogin" && !h.loginEligible) return { tone: "warning", label: m.onboarding_unable_to_verify() };
   if (h.authState === "unsupported") return { tone: "warning", label: m.onboarding_update_required() };
   if (h.installed) return { tone: "warning", label: m.onboarding_not_signed_in() };
   return { tone: "neutral", label: m.onboarding_not_detected() };
@@ -705,7 +693,7 @@ function AgentCard({
   // (an environment credential overriding the saved login, a database the CLI
   // will not open). Offering one sends the user through a command that
   // provably cannot help; the agentNote below carries the actual repair.
-  const canLogin = h.id === "claude-code" ? Boolean(h.loginEligible) : h.authMethod !== "local" && h.authMethod !== "apiKey" && (h.authState === "needsLogin" || h.authState === "unknown");
+  const canLogin = h.authMethod !== "local" && h.authMethod !== "apiKey" && (h.authState === "needsLogin" || h.authState === "unknown");
   const canSetup = !remote && !h.needsConfigRepair && !h.catalogPending && (!h.installed || h.installBroken || h.authState === "unsupported" || canLogin);
   const showSetupAction = !h.agentReady && canSetup;
   const showStatusDot = canSetup && (!h.installed || (!h.agentReady && h.authState === "needsLogin"));
@@ -770,7 +758,7 @@ function AgentCard({
       {h.id !== "opencode" && (
         <div className="onb-card-detail flex items-center gap-1.5 text-sm">
           {h.accountLoading ? <><Spinner /> {m.onboarding_loading_account()}</> : <>
-            {claudeProviderLabel(h) ?? h.account ?? (h.authMethod === "apiKey" ? m.onboarding_api_key() : null)}
+            {h.account ?? (h.authMethod === "apiKey" ? m.onboarding_api_key() : null)}
             {h.plan ? ` · ${h.plan}` : ""}
           </>}
         </div>

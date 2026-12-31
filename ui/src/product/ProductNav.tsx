@@ -1,46 +1,42 @@
 import { stripAppBase } from "../appBasePath";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { LayoutGrid, PanelLeft, Star, Workflow } from "lucide-react";
+import { LayoutGrid, PanelLeft, Star } from "lucide-react";
 import brand from "../assets/workbench/brand.svg";
 import newChat from "../assets/workbench/new-chat.svg";
 import discover from "../assets/workbench/discover.svg";
+import tracking from "../assets/workbench/tracking.svg";
 import literature from "../assets/workbench/literature.svg";
 import capabilities from "../assets/workbench/capabilities.svg";
+import workflowIcon from "../assets/workbench/workflow.svg";
+import workflowMonoIcon from "../assets/workbench/workflow-mono.svg";
 import { IconButton } from "../components/ui";
 import { ResearchProjectNavigation } from "../components/ResearchNavigation";
 import { AccountMenu } from "../components/AccountMenu";
+import { m } from "../paraglide/messages.js";
 import { useAuthSession } from "./AuthSession";
 
-const productLinks = [
-  { to: "/projects" as const, label: "新对话", image: newChat },
-  { to: "/discover" as const, label: "论文发现", image: discover },
-  { to: "/literature" as const, label: "论文精读", image: literature },
-];
-
-const capabilitiesLink = { to: "/capabilities" as const, label: "能力中心", image: capabilities };
-
-function ProductImageNavLink({ to, label, image, pathname }: { to: "/projects" | "/discover" | "/literature" | "/capabilities"; label: string; image: string; pathname: string }) {
+function ProductImageNavLink({ to, label, image, pathname }: { to: "/projects" | "/discover" | "/tracking" | "/literature" | "/capabilities"; label: string; image: string; pathname: string }) {
   const active =
     to === "/projects"
       ? pathname === to
       : pathname === to ||
         pathname.startsWith(`${to}/`) ||
         (to === "/discover" && (pathname === "/paper-library" || pathname.startsWith("/paper-library/")));
-  return <Link to={to} title={label} aria-label={label} aria-current={active ? "page" : undefined} className="product-nav-item flex h-9 items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-text no-underline"><img src={image} width={18} height={18} alt="" className="shrink-0" /><span className="research-nav-label">{label}</span></Link>;
+  return <Link to={to} title={label} aria-label={label} aria-current={active ? "page" : undefined} className="product-nav-item flex h-9 min-w-0 items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-text no-underline"><img src={image} width={18} height={18} alt="" className="shrink-0" /><span className="research-nav-label truncate">{label}</span></Link>;
 }
 
 function WorkflowNavigationLink({ projectId, active }: { projectId?: string; active: boolean }) {
-  const label = "我的工作流";
-  const content = <><Workflow size={18} className="shrink-0" /><span className="research-nav-label">{label}</span></>;
-  const props = { title: label, "aria-label": label, "aria-current": active ? "page" as const : undefined, className: "product-nav-item flex h-9 items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-text no-underline" };
+  const label = m.nav_workflows();
+  const content = <><img src={active ? workflowIcon : workflowMonoIcon} width={18} height={18} alt="" className="shrink-0" /><span className="research-nav-label truncate">{label}</span></>;
+  const props = { title: label, "aria-label": label, "aria-current": active ? "page" as const : undefined, className: "product-nav-item flex h-9 min-w-0 items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-text no-underline" };
   return projectId
     ? <Link to="/projects/$projectId/workflows" params={{ projectId }} {...props}>{content}</Link>
     : <Link to="/workflows" {...props}>{content}</Link>;
 }
 
 export function ProductWordmark({ compact = false, heading = false }: { compact?: boolean; heading?: boolean }) {
-  return <Link to="/projects" className="no-underline text-text" aria-label="MobileSci 科研首页">
+  return <Link to="/projects" className="no-underline text-text" aria-label={m.nav_home_aria()}>
     <span className={`product-brand inline-flex items-center gap-3 font-semibold ${heading ? "product-brand-heading" : ""}`}>
       <img src={brand} width={heading ? 56 : 38} height={heading ? 56 : 38} alt="" className="shrink-0" />
       {!compact && <span className={`product-brand-text ${heading ? "product-brand-heading-text" : "text-2xl"}`}>MobileSci</span>}
@@ -52,6 +48,15 @@ export function ProductSidebar({ children, connectionInfo, onCollapse, collapsed
   const pathname = useRouterState({ select: (state) => stripAppBase(state.location.pathname) });
   const { user, canAccessResearch } = useAuthSession();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const productLinks = [
+    { to: "/projects" as const, label: m.nav_new_chat(), image: newChat },
+    { to: "/discover" as const, label: m.nav_discover(), image: discover },
+    { to: "/tracking" as const, label: m.nav_tracking(), image: tracking },
+    { to: "/literature" as const, label: m.nav_literature(), image: literature },
+  ];
+  const capabilitiesLink = { to: "/capabilities" as const, label: m.nav_capabilities(), image: capabilities };
+  const disciplinesLabel = m.nav_disciplines();
+  const casesLabel = m.nav_cases();
   // 桌面端收缩复用窄屏图标栏的那套隐藏规则；窄屏自身的媒体查询行为保持不变。
   const collapsedClasses = "w-16 px-2 [&_.product-brand-text]:hidden [&_.research-nav-label]:hidden [&_.research-projects]:hidden [&_.product-research-navigation>*]:hidden";
   // 拖拽宽度只在大屏生效：内联 width 会盖过窄屏的 w-16 图标栏规则，
@@ -63,8 +68,8 @@ export function ProductSidebar({ children, connectionInfo, onCollapse, collapsed
         <button
           type="button"
           onClick={onCollapse}
-          aria-label="展开导航"
-          title="展开导航"
+          aria-label={m.nav_expand()}
+          title={m.nav_expand()}
           className="group relative flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl text-text transition-colors hover:bg-base/65 focus-visible:bg-base/65 focus-visible:outline-none"
         >
           <img
@@ -82,19 +87,19 @@ export function ProductSidebar({ children, connectionInfo, onCollapse, collapsed
       ) : (
         <>
           <ProductWordmark compact={collapsed} />
-          {!children && <button type="button" aria-label={mobileOpen ? "收起项目导航" : "展开历史项目"} aria-expanded={mobileOpen} onClick={() => setMobileOpen((value) => !value)} className="hidden [@media((max-width:_820px))]:block"><PanelLeft size={17} /></button>}
-          {onCollapse && <IconButton size="small" aria-label="收起导航" title="收起导航" onClick={onCollapse}><PanelLeft size={17} /></IconButton>}
+          {!children && <button type="button" aria-label={mobileOpen ? m.nav_collapse_projects() : m.nav_expand_projects()} aria-expanded={mobileOpen} onClick={() => setMobileOpen((value) => !value)} className="hidden [@media((max-width:_820px))]:block"><PanelLeft size={17} /></button>}
+          {onCollapse && <IconButton size="small" aria-label={m.nav_collapse()} title={m.nav_collapse()} onClick={onCollapse}><PanelLeft size={17} /></IconButton>}
         </>
       )}
     </div>
-    <nav aria-label="MobileSci 菜单" className="product-navigation flex shrink-0 flex-col gap-1 pb-4">
+    <nav aria-label={m.nav_menu_aria()} className="product-navigation flex shrink-0 flex-col gap-1 pb-4">
       {canAccessResearch && productLinks.map((link) => <ProductImageNavLink key={link.to} {...link} pathname={pathname} />)}
       {canAccessResearch && <WorkflowNavigationLink projectId={projectId} active={pathname === "/workflows" || pathname === `/projects/${encodeURIComponent(projectId ?? "")}/workflows`} />}
-      <Link to="/disciplines" title="学科广场" aria-label="学科广场" aria-current={pathname === "/disciplines" || pathname.startsWith("/disciplines/") || pathname.startsWith("/apps/") ? "page" : undefined} className="product-nav-item flex h-9 items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-text no-underline"><LayoutGrid size={18} className="shrink-0" /><span className="research-nav-label">学科广场</span></Link>
-      <Link to="/cases" title="精选案例" aria-label="精选案例" aria-current={pathname === "/cases" || pathname.startsWith("/cases/") ? "page" : undefined} className="product-nav-item flex h-9 items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-text no-underline"><Star size={18} className="shrink-0" /><span className="research-nav-label">精选案例</span></Link>
+      <Link to="/disciplines" title={disciplinesLabel} aria-label={disciplinesLabel} aria-current={pathname === "/disciplines" || pathname.startsWith("/disciplines/") || pathname.startsWith("/apps/") ? "page" : undefined} className="product-nav-item flex h-9 min-w-0 items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-text no-underline"><LayoutGrid size={18} className="shrink-0" /><span className="research-nav-label truncate">{disciplinesLabel}</span></Link>
+      <Link to="/cases" title={casesLabel} aria-label={casesLabel} aria-current={pathname === "/cases" || pathname.startsWith("/cases/") ? "page" : undefined} className="product-nav-item flex h-9 min-w-0 items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-text no-underline"><Star size={18} className="shrink-0" /><span className="research-nav-label truncate">{casesLabel}</span></Link>
       {canAccessResearch && <ProductImageNavLink {...capabilitiesLink} pathname={pathname} />}
     </nav>
-    <div aria-label="MobileSci 项目与会话" className="product-research-navigation flex min-h-0 flex-1 flex-col border-t border-border-variant pt-2">{children ?? (canAccessResearch ? <ResearchProjectNavigation enabled={Boolean(user) && pathname !== "/settings/account" && pathname !== "/settings/quota"} /> : <p className="px-2 text-xs text-subtext">浏览管理员发布的公共案例，原项目保持独立访问权限。</p>)}</div>
+    <div aria-label={m.nav_projects_aria()} className="product-research-navigation flex min-h-0 flex-1 flex-col border-t border-border-variant pt-2">{children ?? (canAccessResearch ? <ResearchProjectNavigation enabled={Boolean(user) && pathname !== "/settings/account" && pathname !== "/settings/quota"} /> : <p className="px-2 text-xs text-subtext">{m.nav_catalog_only_hint()}</p>)}</div>
     <AccountMenu connectionInfo={connectionInfo} collapsed={collapsed} />
   </aside>;
 }
@@ -153,7 +158,7 @@ export function useProductSidebarWidth() {
 }
 
 export function ProductSidebarResizer({ width, onPointerDown }: { width: number; onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void }) {
-  return <div role="separator" aria-orientation="vertical" aria-label="拖拽调整导航宽度" className="absolute top-0 mac-titlebar:top-8 bottom-0 z-30 hidden w-1.5 cursor-col-resize [&:hover]:bg-resizer-hover [&:active]:bg-resizer-hover [@media((min-width:_821px))]:block" style={{ insetInlineStart: `${width - 3}px` }} onPointerDown={onPointerDown} />;
+  return <div role="separator" aria-orientation="vertical" aria-label={m.product_nav_resize_aria()} className="absolute top-0 mac-titlebar:top-8 bottom-0 z-30 hidden w-1.5 cursor-col-resize [&:hover]:bg-resizer-hover [&:active]:bg-resizer-hover [@media((min-width:_821px))]:block" style={{ insetInlineStart: `${width - 3}px` }} onPointerDown={onPointerDown} />;
 }
 
 export function PlatformFrame({ title, actions, children, projectId }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; projectId?: string }) {

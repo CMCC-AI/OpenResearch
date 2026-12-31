@@ -1,9 +1,11 @@
 // AI 排流程的生成编排：一句话 → 阶段进度 → 流式节点预览 → 一次成稿。
 // 状态挂在编排页（而不是小弹层）上，切到别的标签再回来不会丢掉正在跑的生成。
 import { useCallback, useEffect, useRef, useState } from "react";
+import { m } from "../paraglide/messages.js";
 import { generateWorkflowDraft } from "../api";
 import { createClientTurnId } from "../clientTurnId";
 import { onWorkflowDraftDelta, onWorkflowDraftProgress, onWorkflowDraftReasoning, type WorkflowDraftStage } from "../events";
+import { useClock } from "../useClock";
 import { useLocale } from "../locale";
 import {
   generatedToDraftInput,
@@ -14,10 +16,10 @@ import {
 
 /** 生成状态条的阶段与文案；key 与后端 workflowDraft.progress 的 stage 一一对应。 */
 export const WORKFLOW_DRAFT_STAGES = [
-  { key: "inventory", label: "整理可用的专家" },
-  { key: "engine", label: "启动生成引擎" },
-  { key: "writing", label: "AI 正在编排流程" },
-  { key: "reviewing", label: "检查并整理草稿" },
+  { key: "inventory", get label() { return m.wf_gen_stage_inventory(); } },
+  { key: "engine", get label() { return m.wf_gen_stage_engine(); } },
+  { key: "writing", get label() { return m.wf_gen_stage_writing(); } },
+  { key: "reviewing", get label() { return m.wf_gen_stage_reviewing(); } },
 ] as const;
 
 export interface WorkflowDraftGeneration {
@@ -51,14 +53,9 @@ export function useWorkflowDraftGeneration(options: {
   const callbacks = useRef(options);
   callbacks.current = options;
 
-  // 生成期间每秒刷新计时；结束即停。
-  useEffect(() => {
-    if (!running) return;
-    const tick = () => setElapsed(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
-    tick();
-    const timer = window.setInterval(tick, 1000);
-    return () => window.clearInterval(timer);
-  }, [running, startedAt]);
+  // 生成期间每秒刷新计时；结束即停（共享可见性门控时钟）。
+  const now = useClock(1000, running);
+  const liveElapsed = running ? Math.max(0, Math.floor((now - startedAt) / 1000)) : elapsed;
 
   // 卸载时取消还在跑的生成，服务端随之收尾。
   useEffect(() => () => abortRef.current?.abort(), []);
@@ -127,5 +124,5 @@ export function useWorkflowDraftGeneration(options: {
 
   const stop = useCallback(() => abortRef.current?.abort(), []);
 
-  return { running, stage, elapsed, thinking, previewTasks, start, stop };
+  return { running, stage, elapsed: liveElapsed, thinking, previewTasks, start, stop };
 }

@@ -2,6 +2,9 @@ fn main() {
     println!("cargo:rerun-if-env-changed=ORX_OFFICIAL_RELEASE_BUILD");
     println!("cargo:rerun-if-env-changed=GITHUB_ACTIONS");
     println!("cargo:rerun-if-env-changed=GITHUB_REPOSITORY");
+    println!("cargo:rerun-if-env-changed=ORX_UPDATE_PUBLIC_KEY");
+    println!("cargo:rerun-if-env-changed=ORX_DEFAULT_ACCOUNT_URL");
+    println!("cargo:rerun-if-env-changed=ORX_MACOS_EXPECTED_TEAM_ID");
 
     let channel = match std::env::var("ORX_OFFICIAL_RELEASE_BUILD") {
         Ok(value)

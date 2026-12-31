@@ -1,6 +1,6 @@
 {
   "name": "@openresearch/platform",
-  "version": "0.2.30-mobilesci.1",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "engines": {

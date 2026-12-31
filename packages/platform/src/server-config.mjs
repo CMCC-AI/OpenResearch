@@ -11,6 +11,7 @@ import {
   SECURITY_HEADERS,
   workspaceOrigin,
 } from "./security.mjs";
+import { t } from "./i18n.mjs";
 import { body } from "./tunnel.mjs";
 
 export function configuration(env = process.env) {
@@ -123,11 +124,43 @@ export function configuration(env = process.env) {
       500,
       "DEEPLIT_ORIGIN must be an HTTPS origin (localhost may use HTTP)",
     );
+  const literatureApiUrl = env.LITERATURE_API_URL
+    ? new URL(env.LITERATURE_API_URL)
+    : null;
+  const literatureInternalSecret = env.LITERATURE_INTERNAL_SECRET || "";
+  check(
+    (!literatureApiUrl && !literatureInternalSecret) ||
+      (literatureApiUrl && literatureInternalSecret.length >= 32),
+    500,
+    "LITERATURE_API_URL and a 32-character LITERATURE_INTERNAL_SECRET are required together",
+  );
+  if (literatureApiUrl)
+    check(
+      ["http:", "https:"].includes(literatureApiUrl.protocol) &&
+        !literatureApiUrl.username &&
+        !literatureApiUrl.password &&
+        literatureApiUrl.pathname === "/" &&
+        !literatureApiUrl.search &&
+        !literatureApiUrl.hash,
+      500,
+      "LITERATURE_API_URL must be an HTTP(S) origin without credentials, path, query, or fragment",
+    );
+  const clientReleaseChannel = String(env.CLIENT_RELEASE_CHANNEL || "").trim();
+  check(
+    clientReleaseChannel === "" ||
+      ["production", "staging", "development"].includes(clientReleaseChannel),
+    500,
+    "Unsupported CLIENT_RELEASE_CHANNEL",
+  );
   return {
     origin,
     tokenQuota: quotaConfiguration(env),
     opencodeConfigFile: env.OPENCODE_ADMIN_CONFIG_FILE || "",
     opencodeAdminUrl: env.OPENCODE_ADMIN_URL || "",
+    clientReleasesDir: env.CLIENT_RELEASES_DIR
+      ? resolve(env.CLIENT_RELEASES_DIR)
+      : "",
+    clientReleaseChannel,
     sendPasswordReset: resetMailer(env),
     appOrigin: appOrigin.origin,
     appEntry: `${appOrigin.origin}${appPath}`,
@@ -148,6 +181,12 @@ export function configuration(env = process.env) {
           path: deepLiteraturePath,
           webUrl: `${deepLiteratureOrigin.origin}${deepLiteraturePath}`,
           secret: deepLiteratureSecret,
+        }
+      : null,
+    literatureApi: literatureApiUrl
+      ? {
+          origin: literatureApiUrl.origin,
+          secret: literatureInternalSecret,
         }
       : null,
     ui: resolve(
@@ -197,7 +236,7 @@ export const input = async (req) => {
     return value;
   } catch (error) {
     if (error instanceof HttpError) throw error;
-    throw new HttpError(400, "JSON 格式无效");
+    throw new HttpError(400, t("Invalid JSON format.", "JSON 格式无效"));
   }
 };
 export const audit = (db, actor, workspace, action, resource = null) =>

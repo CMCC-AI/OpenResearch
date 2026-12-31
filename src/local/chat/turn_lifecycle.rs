@@ -2,6 +2,44 @@ use sha2::{Digest as _, Sha256};
 
 use super::*;
 
+pub(super) async fn flush_final_with_retry<F>(ctx: &mut TurnCtx, mut open: F) -> bool
+where
+    F: FnMut() -> Result<Store> + Send + 'static,
+{
+    const BACKOFFS_MS: [u64; 3] = [0, 100, 300];
+    let mut last_error = None;
+    for (attempt, delay_ms) in BACKOFFS_MS.iter().enumerate() {
+        if *delay_ms > 0 {
+            tokio::time::sleep(Duration::from_millis(*delay_ms)).await;
+        }
+        // Snapshot a clone of `open`? `FnMut` isn't `FnOnce` across awaits, so
+        // box the call using a mutex-free retry loop by calling a closure factory.
+        let result = match open() {
+            Ok(store) => ctx.flush_final_async_with_store(move || Ok(store)).await,
+            Err(error) => Err(error),
+        };
+        match result {
+            Ok(()) => return true,
+            Err(error) => {
+                eprintln!(
+                    "orx up: final chat message flush failed for {} (attempt {}/{}): {error}",
+                    ctx.session_id,
+                    attempt + 1,
+                    BACKOFFS_MS.len()
+                );
+                last_error = Some(error);
+            }
+        }
+    }
+    if let Some(error) = last_error {
+        eprintln!(
+            "orx up: preserving recovery target files for {} after final flush failed: {error}",
+            ctx.session_id
+        );
+    }
+    false
+}
+
 impl ChatHost {
     pub(super) async fn launch_turn_ctx(
         self: &Arc<Self>,
@@ -151,32 +189,14 @@ impl ChatHost {
                 if terminal_won {
                     ctx.push_turn_failure(&kind, message, ctx.delivery_state.recovery_action());
                 }
-                if terminal_won && ctx.retry_exhausted {
-                    let retry_owner = ctx.retry_owner.as_deref().unwrap_or_else(|| {
-                        if kind.ends_with("_terminal") {
-                            "native"
-                        } else {
-                            "orx"
-                        }
-                    });
-                    crate::telemetry::capture(
-                        "chat_retry_exhausted",
-                        json!({
-                            "harness": ctx.harness,
-                            "owner": retry_owner,
-                            "reason": kind,
-                            "attempt": ctx.attempt_count,
-                        }),
-                    );
-                }
             }
-            crate::telemetry::retry_outbox_async().await;
             ctx.assistant.completed_at = Some(now_ms());
-            let _ = ctx.flush_final_async_with_store(Store::open).await;
-            if let Some(path) = ctx.target_event_path.as_ref() {
-                let _ = std::fs::remove_file(path);
+            if flush_final_with_retry(&mut ctx, Store::open).await {
+                if let Some(path) = ctx.target_event_path.as_ref() {
+                    let _ = std::fs::remove_file(path);
+                }
+                remove_target_pointer_if_matches(&ctx.session_id, &ctx.assistant.id);
             }
-            remove_target_pointer_if_matches(&ctx.session_id, &ctx.assistant.id);
             let _ = ctx.save_context_usage_with_store(Store::open).await;
             ctx.host
                 .finish_turn(&ctx.session_id, Some(&ctx.assistant.id))
@@ -500,9 +520,6 @@ impl ChatHost {
         if !should_finish {
             return;
         }
-        // Any bridge card still pending belongs to the turn that just ended —
-        // deny it so the (dying) bridge child's long-poll unblocks.
-        self.cancel_pending_permissions(session_id);
         let mut session = self
             .finish_session_metadata_with_store(session_id, message_id, Store::open)
             .await
@@ -636,7 +653,6 @@ impl ChatHost {
             if let Some(active) = active.as_ref() {
                 active.handle.abort();
             }
-            host.cancel_pending_permissions(&session_id);
             let turn_id = active.as_ref().map(|a| a.turn_id.clone()).or(reserved_turn);
             let cancel_turn_id = (mode == StopMode::Cancel)
                 .then(|| turn_id.clone())
@@ -645,7 +661,7 @@ impl ChatHost {
             let native_shutdown = async {
                 if mode == StopMode::Shutdown {
                     host.clear_opencode_steers(&session_id);
-                    return (None, Vec::new());
+                    return (Option::<crate::error::Error>::None, Vec::new());
                 }
                 if let Some(active) = active.as_ref() {
                     let native_id = active
@@ -682,10 +698,6 @@ impl ChatHost {
                             host.opencode.kill_session(&session_id).await;
                         }
                         return (None, read_steers);
-                    } else if active.native.harness == "codex" {
-                        return (host.codex.interrupt_session(&session_id).await, Vec::new());
-                    } else if active.native.harness == "claude-code" {
-                        host.claude.kill_session(&session_id).await;
                     }
                 }
                 (None, Vec::new())
@@ -705,7 +717,8 @@ impl ChatHost {
                 tokio::time::timeout(Duration::from_secs(10), native_shutdown),
                 persistence,
             );
-            let (interrupted_items, read_steers) = native_result.ok().unwrap_or((None, Vec::new()));
+            let (_interrupted_items, read_steers) =
+                native_result.ok().unwrap_or((None, Vec::new()));
             if let Ok(Some(message)) = persisted {
                 host.emit("chat.message", message_json(&message, &session_id));
             }
@@ -732,16 +745,7 @@ impl ChatHost {
                     Store::open,
                 )
                 .await;
-                crate::telemetry::retry_outbox_async().await;
-                let mut message = reconcile_target_file(&session_id, &active.message_id);
-                if let Some(items) = interrupted_items.as_deref() {
-                    message = crate::local::harness::codex::reconcile_interrupted_items(
-                        &session_id,
-                        &active.message_id,
-                        items,
-                    )
-                    .or(message);
-                }
+                let message = reconcile_target_file(&session_id, &active.message_id);
                 if let Some(message) = message {
                     host.emit("chat.message", message_json(&message, &session_id));
                 }

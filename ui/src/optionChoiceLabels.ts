@@ -1,4 +1,5 @@
 import type { OptionChoice } from "./api";
+import { m } from "./paraglide/messages.js";
 import { getLocale } from "./paraglide/runtime.js";
 
 /**
@@ -7,47 +8,48 @@ import { getLocale } from "./paraglide/runtime.js";
  * dashboard translates the known vocabulary for display only and leaves
  * unknown native ids untouched.
  */
-const ZH_CN: Record<string, string> = {
+const LABELS: Record<string, () => string> = {
   // Reasoning variants / effort tiers.
-  Default: "默认",
-  Minimal: "最低",
-  Low: "低",
-  Medium: "中",
-  High: "高",
-  XHigh: "超高",
-  Max: "最高",
+  Default: m.opt_default,
+  Minimal: m.opt_minimal,
+  Low: m.opt_low,
+  Medium: m.opt_medium,
+  High: m.opt_high,
+  XHigh: m.opt_xhigh,
+  Max: m.opt_max,
   // Permission modes.
-  "Auto-approve": "自动批准",
-  "Ask for approval": "请求批准",
-  "Bypass permissions": "跳过权限确认",
-  Manual: "手动",
-  "Accept edits": "自动接受编辑",
-  Plan: "计划",
-  Auto: "自动",
-  "Approve for me": "代为审批",
-  "Full access": "完全访问",
-  Ask: "仅问答",
+  "Auto-approve": m.opt_auto_approve,
+  "Ask for approval": m.opt_ask_approval,
+  "Bypass permissions": m.opt_bypass_permissions,
+  Manual: m.opt_manual,
+  "Accept edits": m.opt_accept_edits,
+  Plan: m.opt_plan,
+  Auto: m.opt_auto,
+  "Approve for me": m.opt_approve_for_me,
+  "Full access": m.opt_full_access,
+  Ask: m.opt_ask,
   // Permission mode descriptions.
-  "Ask before actions that need your approval": "执行需要授权的操作前先询问你",
-  "Approve requests automatically, except actions you have denied": "自动批准请求，已拒绝的操作除外",
-  "Approve every request without asking, except actions you have denied": "无需询问直接批准所有请求，已拒绝的操作除外",
-  "Ask before changes; allow read-only planning": "修改前先询问；允许只读规划",
-  "Allow commands and skip tool confirmation prompts": "允许执行命令并跳过工具确认",
-  "Always ask before making changes": "每次修改前都先询问",
-  "Automatically accept all file edits": "自动接受所有文件编辑",
-  "Create a plan before making changes": "修改前先制定计划",
-  "Claude handles permission decisions": "由 Claude 自行决定权限",
-  "Accepts all permissions": "接受所有权限请求",
-  "Ask before commands that need elevated access": "执行需要提升权限的命令前先询问",
-  "Codex reviews approval requests automatically": "由 Codex 自动审核批准请求",
-  "Run without sandbox or approval prompts": "不使用沙箱，也不弹出批准确认",
-  "Answer questions without changing files": "只回答问题，不修改文件",
-  "Allow commands unless explicitly denied": "允许执行命令，明确拒绝的除外",
-  "Allow commands and disable the sandbox": "允许执行命令并关闭沙箱",
+  "Ask before actions that need your approval": m.opt_desc_ask_before_actions,
+  "Approve requests automatically, except actions you have denied": m.opt_desc_approve_except_denied,
+  "Approve every request without asking, except actions you have denied": m.opt_desc_approve_all_except_denied,
+  "Ask before changes; allow read-only planning": m.opt_desc_ask_before_changes_plan,
+  "Allow commands and skip tool confirmation prompts": m.opt_desc_allow_commands_skip,
+  "Always ask before making changes": m.opt_desc_always_ask,
+  "Automatically accept all file edits": m.opt_desc_auto_accept_edits,
+  "Create a plan before making changes": m.opt_desc_create_plan,
+  "Claude handles permission decisions": m.opt_desc_claude_handles,
+  "Accepts all permissions": m.opt_desc_accepts_all,
+  "Ask before commands that need elevated access": m.opt_desc_ask_elevated,
+  "Codex reviews approval requests automatically": m.opt_desc_codex_reviews,
+  "Run without sandbox or approval prompts": m.opt_desc_no_sandbox,
+  "Answer questions without changing files": m.opt_desc_answer_only,
+  "Allow commands unless explicitly denied": m.opt_desc_allow_unless_denied,
+  "Allow commands and disable the sandbox": m.opt_desc_allow_disable_sandbox,
 };
 
 function translate(text: string): string {
-  return ZH_CN[text] ?? text;
+  const fn = LABELS[text];
+  return fn ? fn() : text;
 }
 
 export function localizeOptionChoices(choices: OptionChoice[]): OptionChoice[] {

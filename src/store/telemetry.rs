@@ -145,19 +145,6 @@ impl Store {
         Ok(())
     }
 
-    /// A native turn's current model after a reroute; unlike tool invocations, a later reroute
-    /// replaces it.
-    pub(crate) fn record_native_reroute(
-        &self,
-        call_id: &str,
-        identity: &InvocationIdentity,
-    ) -> Result<()> {
-        identity.validate()?;
-        self.prune_unowned_invocations()?;
-        self.conn.execute("INSERT INTO native_invocation_identities (harness, call_id, identity_json, session_id, created_at) VALUES (?1, ?2, ?3, NULL, ?4) ON CONFLICT(harness, call_id) DO UPDATE SET identity_json = excluded.identity_json", params![identity.harness, call_id, serde_json::to_string(identity)?, now_ms()])?;
-        Ok(())
-    }
-
     /// Identities no chat owns are kept for a week.
     fn prune_unowned_invocations(&self) -> Result<()> {
         self.conn.execute(
@@ -193,8 +180,7 @@ impl Store {
         if let Some(report) = report {
             let mut payload: serde_json::Value = serde_json::from_str(&report)?;
             payload["events"][0]["properties"]["status"] = serde_json::json!(status.as_str());
-            payload["events"][0]["occurredAt"] =
-                serde_json::json!(crate::telemetry::iso8601_utc(now_ms()));
+            payload["events"][0]["occurredAt"] = serde_json::json!(now_ms().to_string());
             let id = payload["events"][0]["eventId"]
                 .as_str()
                 .ok_or_else(|| anyhow!("Missing run telemetry event ID"))?
@@ -237,19 +223,6 @@ impl Store {
             }
         }
         Ok(latest)
-    }
-
-    /// Whether `total` is already this native turn's counted total.
-    pub(crate) fn cumulative_counted(
-        &self,
-        harness: &str,
-        native_scope: &str,
-        native_turn: &str,
-        total: &TokenUsage,
-    ) -> Result<bool> {
-        Ok(self
-            .cumulative_baseline(harness, native_scope, native_turn)?
-            .is_some_and(|baseline| &baseline.usage == total))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -425,7 +398,7 @@ impl Store {
         turn_id: &str,
         harness: &str,
     ) -> Result<()> {
-        self.conn.execute("INSERT INTO chat_usage_executions (execution_id, turn_id, harness, report_id, suppressed) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(execution_id) DO NOTHING", params![execution_id, turn_id, harness, uuid::Uuid::new_v4().to_string(), !crate::telemetry::accounting_reports_enabled()])?;
+        self.conn.execute("INSERT INTO chat_usage_executions (execution_id, turn_id, harness, report_id, suppressed) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(execution_id) DO NOTHING", params![execution_id, turn_id, harness, uuid::Uuid::new_v4().to_string(), true])?;
         Ok(())
     }
 
@@ -541,7 +514,7 @@ impl Store {
                     |row| row.get(0),
                 )
                 .optional()?;
-            let mut reports = Vec::new();
+            let reports = Vec::new();
             if !suppressed {
                 for ((model, provider, _), samples) in grouped {
                     let sum = |field: fn(&TokenUsage) -> Option<u64>| -> Option<u64> {
@@ -602,11 +575,7 @@ impl Store {
                     } else {
                         "partial"
                     });
-                    if let Some(report) =
-                        crate::telemetry::pending_event_payload("chat_model_usage", properties)
-                    {
-                        reports.push(report);
-                    }
+                    let _ = properties;
                 }
             }
             drop(samples);
@@ -641,6 +610,7 @@ impl Store {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn pending_telemetry(&self) -> Result<Vec<(String, serde_json::Value)>> {
         let mut stmt = self.conn.prepare(
             "SELECT event_id, payload_json FROM telemetry_pending_events ORDER BY rowid LIMIT 100",
@@ -655,6 +625,7 @@ impl Store {
         .collect()
     }
 
+    #[cfg(test)]
     pub(crate) fn acknowledge_pending_telemetry(&self, event_id: &str) -> Result<()> {
         self.conn.execute(
             "DELETE FROM telemetry_pending_events WHERE event_id = ?1",
@@ -663,6 +634,7 @@ impl Store {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn purge_pending_telemetry(&self) -> Result<()> {
         let tx = self.begin()?;
         tx.execute("DELETE FROM telemetry_pending_events", [])?;
@@ -736,171 +708,6 @@ mod tests {
     /// late execution counts the increase since the parent's last total (requests between them
     /// included), a replay adds nothing, a new native turn starts its own baseline, and a legacy
     /// store's replayed total (no shared row) opens no execution.
-    #[test]
-    fn late_codex_child_usage_continues_from_its_parent_execution() {
-        let dir = std::env::temp_dir().join(format!("orx-late-child-{}", uuid::Uuid::new_v4()));
-        let store = Store::open_at(dir.clone()).unwrap();
-        let models = std::sync::Mutex::new(std::collections::HashMap::new());
-        let record = |method: &str, params: serde_json::Value| {
-            crate::local::harness::codex::record_unowned_in(&store, "s", &models, method, &params)
-                .unwrap()
-        };
-        let counters = |n: u64| TokenUsage {
-            input_tokens: Some(n),
-            output_tokens: Some(n),
-            ..Default::default()
-        };
-        let usage = |turn: &str, total: u64, last: u64| {
-            serde_json::json!({"threadId": "child", "turnId": turn, "tokenUsage": {
-                "total": {"inputTokens": total, "outputTokens": total},
-                "last": {"inputTokens": last, "outputTokens": last}}})
-        };
-        let samples = |execution: &str| -> Vec<(Option<String>, u64)> {
-            store
-                .conn
-                .prepare("SELECT model, usage_json FROM chat_usage_samples WHERE execution_id = ?1")
-                .unwrap()
-                .query_map([execution], |row| {
-                    Ok((row.get(0)?, row.get::<_, String>(1)?))
-                })
-                .unwrap()
-                .map(|row| {
-                    let (model, json) = row.unwrap();
-                    (
-                        model,
-                        serde_json::from_str::<TokenUsage>(&json)
-                            .unwrap()
-                            .input_tokens
-                            .unwrap(),
-                    )
-                })
-                .collect()
-        };
-        let executions = || -> i64 {
-            store
-                .conn
-                .query_row("SELECT COUNT(*) FROM chat_usage_executions WHERE execution_id LIKE 'codex-late:%'", [], |row| row.get(0))
-                .unwrap()
-        };
-        let safe = || Some("gpt-6-safe".to_string());
-        store
-            .begin_usage_execution("parent", "parent-turn", "codex")
-            .unwrap();
-        store
-            .record_cumulative_usage(
-                "parent",
-                "codex",
-                "child",
-                "ct",
-                safe().as_deref(),
-                &counters(10),
-                &counters(4),
-            )
-            .unwrap();
-        store.finalize_turn_usage("parent-turn", "done").unwrap();
-        crate::local::harness::codex::capture_reroute(
-            Some(&store),
-            &models,
-            &serde_json::json!({"threadId": "child", "turnId": "ct", "toModel": "gpt-6-safe"}),
-        );
-        models.lock().unwrap().clear();
-        record("thread/tokenUsage/updated", usage("ct", 10, 4));
-        assert_eq!(executions(), 0);
-        record("thread/tokenUsage/updated", usage("ct", 30, 5));
-        record("thread/tokenUsage/updated", usage("ct", 30, 5));
-        record(
-            "turn/completed",
-            serde_json::json!({"threadId": "child", "turn": {"id": "ct", "status": "completed"}}),
-        );
-        record("thread/tokenUsage/updated", usage("ct", 40, 5));
-        assert_eq!(samples("parent"), [(safe(), 4)]);
-        assert_eq!(samples("codex-late:s:child:ct"), [(safe(), 20)]);
-        let outcome: String = store
-            .conn
-            .query_row("SELECT outcome FROM chat_usage_executions WHERE execution_id = 'codex-late:s:child:ct'", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(outcome, "done");
-        models
-            .lock()
-            .unwrap()
-            .insert(("child".into(), "ct2".into()), "gpt-6-sol".into());
-        record("thread/tokenUsage/updated", usage("ct2", 47, 7));
-        assert_eq!(
-            samples("codex-late:s:child:ct2"),
-            [(Some("gpt-6-sol".into()), 7)]
-        );
-        // A store from before the shared baseline knows a finished turn only by its sample ids.
-        store
-            .begin_usage_execution("old", "old-turn", "codex")
-            .unwrap();
-        store
-            .record_cumulative_usage(
-                "old",
-                "codex",
-                "child",
-                "ct3",
-                None,
-                &counters(60),
-                &counters(3),
-            )
-            .unwrap();
-        store.finalize_turn_usage("old-turn", "done").unwrap();
-        store
-            .conn
-            .execute(
-                "DELETE FROM native_usage_baselines WHERE prefix = 'cumulative:child:ct3'",
-                [],
-            )
-            .unwrap();
-        record("thread/tokenUsage/updated", usage("ct3", 60, 3));
-        assert_eq!(executions(), 2);
-        drop(store);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    /// A hook without a planner row may be a call that failed before running: its model is kept
-    /// as invocation evidence but never becomes an executed sample.
-    #[test]
-    fn antigravity_hooks_record_executed_models_only_with_a_planner() {
-        let dir = std::env::temp_dir().join(format!("orx-agy-planner-{}", uuid::Uuid::new_v4()));
-        let store = Store::open_at(dir.clone()).unwrap();
-        let transcript = dir.join("transcript.jsonl");
-        std::fs::write(
-            &transcript,
-            serde_json::json!({"step_index": 4, "type": "PLANNER_RESPONSE"}).to_string(),
-        )
-        .unwrap();
-        store
-            .begin_usage_execution("e", "t", "antigravity")
-            .unwrap();
-        for step in [3, 5] {
-            let payload = serde_json::json!({"conversationId": "c", "initialNumSteps": step,
-                "modelName": "gemini-3.8-flash-high", "transcriptPath": transcript});
-            crate::commands::mcp_gate::record_post_invocation(&store, &payload, Some("e")).unwrap();
-        }
-        let samples: Vec<(String, Option<String>)> = store
-            .conn
-            .prepare("SELECT sample_id, model FROM chat_usage_samples")
-            .unwrap()
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
-            .unwrap()
-            .collect::<std::result::Result<_, _>>()
-            .unwrap();
-        assert_eq!(
-            samples,
-            [(
-                "antigravity:c:step:4".into(),
-                Some("gemini-3.8-flash-high".into())
-            )]
-        );
-        assert!(store
-            .native_invocation_identity("antigravity", "antigravity:c:invocation:5")
-            .unwrap()
-            .is_some());
-        drop(store);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
     #[test]
     fn complementary_partial_samples_finalize_without_losing_measured_counters() {
         let dir = std::env::temp_dir().join(format!("orx-partial-usage-{}", uuid::Uuid::new_v4()));

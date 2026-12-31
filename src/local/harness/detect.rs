@@ -10,7 +10,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub(super) const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
@@ -124,7 +124,7 @@ pub enum HarnessAuthState {
     Unsupported,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelInfo {
     pub id: String,
@@ -250,8 +250,6 @@ pub struct HarnessInfo {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub auth_check_failed: bool,
     #[serde(skip)]
-    pub auth_observation: Option<super::claude::AuthProbe>,
-    #[serde(skip)]
     pub claude_ultracode: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
@@ -300,7 +298,6 @@ impl HarnessInfo {
             auth_provider: None,
             login_eligible: false,
             auth_check_failed: false,
-            auth_observation: None,
             claude_ultracode: false,
             account: None,
             org: None,

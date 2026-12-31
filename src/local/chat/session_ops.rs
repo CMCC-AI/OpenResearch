@@ -1,5 +1,14 @@
 use super::*;
 
+/// Stable machine-readable marker for active-study delete rejection.
+pub(crate) const RESEARCH_ACTIVE_ERR_CODE: &str = "RESEARCH_ACTIVE";
+
+/// Returns true when an error from `delete_session` was caused by an active research study.
+pub(crate) fn is_research_active_delete_error(err: &crate::error::Error) -> bool {
+    let msg = err.to_string();
+    msg.contains("研究还没结束") || msg.to_ascii_lowercase().contains("active research")
+}
+
 impl ChatHost {
     /// Broadcast a freshly re-read session row, resolving `busy` live from the
     /// turn map.
@@ -184,14 +193,6 @@ impl ChatHost {
                     (revision, permission_mode.to_string()),
                 );
             }
-            if let Some(gate) = host
-                .gate_tokens
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get_mut(session_id)
-            {
-                gate.bypass = permission_mode == "bypass";
-            }
             store.get_chat_session(session_id)
         })
         .await??;
@@ -277,8 +278,6 @@ impl ChatHost {
         // session's worktree; the resident claude child's cwd is that worktree
         // too, so reap it before `cleanup_session_worktree` below.
         self.opencode.kill_session(session_id).await;
-        self.codex.kill_session(session_id).await;
-        self.claude.forget_session(session_id).await;
         self.respond_locks.lock().await.remove(session_id);
         self.recovery_locks.lock().await.remove(session_id);
         self.queue_dispatch_cancelled

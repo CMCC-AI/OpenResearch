@@ -17,6 +17,7 @@ from dotenv import load_dotenv
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from i18n import t as _t
 from storage_paths import resolve_path
 
 
@@ -392,14 +393,14 @@ def convert_batch(
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="将厂商 RAW 质谱数据批量转换为 mzML。")
+    parser = argparse.ArgumentParser(description=_t("将厂商 RAW 质谱数据批量转换为 mzML。", "Batch-convert vendor raw MS data to mzML."))
     input_group = parser.add_mutually_exclusive_group(required=True)
-    input_group.add_argument("--input-dir", type=Path, help="包含厂商原始数据的目录。")
-    input_group.add_argument("--input-file", type=Path, help="单个厂商原始文件或样本目录。")
+    input_group.add_argument("--input-dir", type=Path, help=_t("包含厂商原始数据的目录。", "Directory containing vendor raw MS data."))
+    input_group.add_argument("--input-file", type=Path, help=_t("单个厂商原始文件或样本目录。", "Single vendor raw file or sample directory."))
     parser.add_argument("--output-dir", type=Path, default=Path("outputs/msconvert"))
-    parser.add_argument("--msconvert-path", type=Path, help="msconvert 路径，优先于环境变量。")
+    parser.add_argument("--msconvert-path", type=Path, help=_t("msconvert 路径，优先于环境变量。", "Path to msconvert; overrides environment variables."))
     parser.add_argument("--centroid", choices=("vendor", "cwt", "none"), default="vendor")
-    parser.add_argument("--overwrite", action="store_true", help="覆盖已有 mzML 输出。")
+    parser.add_argument("--overwrite", action="store_true", help=_t("覆盖已有 mzML 输出。", "Overwrite existing mzML outputs."))
     return parser.parse_args()
 
 
@@ -409,17 +410,17 @@ def main() -> int:
         executable = args.msconvert_path
         raw_files = [resolve_path(args.input_file)] if args.input_file else discover_raw_files(args.input_dir)
         if not raw_files:
-            print("未发现受支持的原始质谱数据（.raw/.d/.wiff/.wiff2/.lcd）。")
+            print(_t("未发现受支持的原始质谱数据（.raw/.d/.wiff/.wiff2/.lcd）。", "No supported raw MS data found (.raw/.d/.wiff/.wiff2/.lcd)."))
             return 1
 
         results = convert_batch(raw_files, args.output_dir, executable, args.centroid, args.overwrite)
     except (FileNotFoundError, NotADirectoryError, ValueError) as exc:
-        print(f"错误：{exc}")
+        print(_t(f"错误：{exc}", f"Error: {exc}"))
         return 1
 
     failed_count = int((results["status"] == "failed").sum())
-    print(f"处理完成：共 {len(results)} 个，失败 {failed_count} 个。")
-    print(f"转换清单：{resolve_path(args.output_dir) / 'conversion_manifest.csv'}")
+    print(_t(f"处理完成：共 {len(results)} 个，失败 {failed_count} 个。", f"Completed: {len(results)} total, {failed_count} failed."))
+    print(_t(f"转换清单：{resolve_path(args.output_dir) / 'conversion_manifest.csv'}", f"Conversion manifest: {resolve_path(args.output_dir) / 'conversion_manifest.csv'}"))
     return 1 if failed_count else 0
 
 

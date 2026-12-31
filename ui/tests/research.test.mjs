@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { overwriteGetLocale } from "../src/paraglide/runtime.js";
+overwriteGetLocale(() => "zh-CN");
 import { currentDecisions, researchProgress, expertRoles } from "../src/research.ts";
 
 test("only decisions for the current plan are actionable", () => {
@@ -338,7 +340,7 @@ test("approval scope summaries count people, branches and outputs instead of tem
     { id: "pass", role: "as-research-synthesizer", outputs: ["pass/result.md"] },
     { id: "fallback", role: "as-research-synthesizer", outputs: ["fallback/result.md"] },
   ];
-  assert.equal(researchScopeSentence(tasks), "将执行 5 个步骤：3 位专家参与，预计最多 4 份文件。");
+  assert.equal(researchScopeSentence(tasks), "将执行 5 个步骤: 3 位专家参与，预计最多 4 份文件。");
   assert.equal(researchScopeControls(tasks), "含 1 处条件分流 · 1 项结论把关（最多返工 1 轮）");
   assert.equal(researchScopeSentence([]), "");
   assert.equal(researchScopeSentence([{ id: "collect", kind: "human", outputs: ["notes/points.md"] }]), "将执行 1 个步骤，都由你亲自完成，预计产出 1 份文件。");
@@ -346,7 +348,7 @@ test("approval scope summaries count people, branches and outputs instead of tem
   // 智能体判断的分流单独点明（会开判断对话）；判断记录不算交付文件。
   const judged = [...tasks, { id: "fork", kind: "route", route: { on: "agent", branches: [] }, outputs: ["routes/fork.decision.json"] }];
   assert.equal(researchScopeControls(judged), "含 1 处智能体分流 · 含 1 处条件分流 · 1 项结论把关（最多返工 1 轮）");
-  assert.equal(researchScopeSentence(judged), "将执行 6 个步骤：3 位专家参与，预计最多 4 份文件。");
+  assert.equal(researchScopeSentence(judged), "将执行 6 个步骤: 3 位专家参与，预计最多 4 份文件。");
   assert.equal(isTemplatePlanSummary("围绕目标「x」，按「y」流程执行 1 个专家任务，各任务按依赖顺序登记产物。"), true);
   assert.equal(isTemplatePlanSummary("这是研究负责人写的真实研究边界与停止条件。"), false);
 });

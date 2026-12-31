@@ -838,19 +838,55 @@ test("localClient exposes read-only published cases via Bearer auth only", async
       query: async (sql, params) => {
         queries.push({ sql, params });
         if (sql.includes("ORDER BY sort_order")) {
-          return { rows: [{ id: caseId, title: "公开案例", status: "published" }] };
+          return {
+            rows: [{ id: caseId, title: "公开案例", status: "published" }],
+          };
         }
-        if (sql.includes("FROM featured_case_files f JOIN featured_cases c") && sql.includes("f.name=$2")) {
-          return { rows: [{ content: pngBytes, size: pngBytes.length, sha256: "a".repeat(64) }] };
+        if (
+          sql.includes("FROM featured_case_files f JOIN featured_cases c") &&
+          sql.includes("f.name=$2")
+        ) {
+          return {
+            rows: [
+              {
+                content: pngBytes,
+                size: pngBytes.length,
+                sha256: "a".repeat(64),
+              },
+            ],
+          };
         }
-        if (sql.includes("FROM featured_case_files f JOIN featured_cases c") && sql.includes("f.id=$2")) {
-          return { rows: [{ name: "report.txt", size: 4, sha256: "b".repeat(64), content: Buffer.from("data") }] };
+        if (
+          sql.includes("FROM featured_case_files f JOIN featured_cases c") &&
+          sql.includes("f.id=$2")
+        ) {
+          return {
+            rows: [
+              {
+                name: "report.txt",
+                size: 4,
+                sha256: "b".repeat(64),
+                content: Buffer.from("data"),
+              },
+            ],
+          };
         }
-        if (sql.includes("SELECT id,name,size,sha256 FROM featured_case_files")) {
+        if (
+          sql.includes("SELECT id,name,size,sha256 FROM featured_case_files")
+        ) {
           return { rows: [] };
         }
         if (sql.includes("FROM featured_cases WHERE id=$1")) {
-          return { rows: [{ id: caseId, title: "公开案例", summary: bigText, status: "published" }] };
+          return {
+            rows: [
+              {
+                id: caseId,
+                title: "公开案例",
+                summary: bigText,
+                status: "published",
+              },
+            ],
+          };
         }
         return { rows: [] };
       },
@@ -898,12 +934,23 @@ test("localClient exposes read-only published cases via Bearer auth only", async
   };
 
   assert.equal(
-    await route.localClient({ method: "GET", headers: {} }, makeRes(), "/api/platform/admin/cases", authenticateBearer),
+    await route.localClient(
+      { method: "GET", headers: {} },
+      makeRes(),
+      "/api/platform/admin/cases",
+      authenticateBearer,
+    ),
     false,
   );
   await assert.rejects(
     route.localClient(
-      { method: "GET", headers: { origin: "http://127.0.0.1:4791", authorization: "Bearer valid" } },
+      {
+        method: "GET",
+        headers: {
+          origin: "http://127.0.0.1:4791",
+          authorization: "Bearer valid",
+        },
+      },
       makeRes(),
       "/api/platform/local-client/cases",
       authenticateBearer,
@@ -957,7 +1004,10 @@ test("localClient exposes read-only published cases via Bearer auth only", async
   assert.equal(detailRes.status, 200);
   assert.equal(detailRes.headers.get("content-encoding"), "gzip");
   assert.equal(detailRes.headers.get("vary"), "Accept-Encoding");
-  assert.equal(JSON.parse(gunzipSync(detailRes.body).toString("utf8")).id, caseId);
+  assert.equal(
+    JSON.parse(gunzipSync(detailRes.body).toString("utf8")).id,
+    caseId,
+  );
 
   const assetRes = makeRes();
   await route.localClient(
@@ -986,7 +1036,10 @@ test("localClient exposes read-only published cases via Bearer auth only", async
     authenticateBearer,
   );
   assert.equal(rangeRes.status, 206);
-  assert.equal(rangeRes.headers.get("content-range"), `bytes 0-3/${pngBytes.length}`);
+  assert.equal(
+    rangeRes.headers.get("content-range"),
+    `bytes 0-3/${pngBytes.length}`,
+  );
   assert.deepEqual(rangeRes.body, pngBytes.subarray(0, 4));
 
   const fileRes = makeRes();
@@ -1003,7 +1056,11 @@ test("localClient exposes read-only published cases via Bearer auth only", async
   assert.equal(fileRes.status, 200);
   assert.match(fileRes.headers.get("content-disposition"), /^attachment;/);
   assert.deepEqual(fileRes.body, Buffer.from("data"));
-  assert.ok(queries.filter((q) => q.sql.includes("featured_cases")).every((q) => q.sql.includes("status='published'")));
+  assert.ok(
+    queries
+      .filter((q) => q.sql.includes("featured_cases"))
+      .every((q) => q.sql.includes("status='published'")),
+  );
 });
 
 test("localClientAdmin exposes case management only to authenticated admins without browser Origin", async () => {
@@ -1018,7 +1075,9 @@ test("localClientAdmin exposes case management only to authenticated admins with
       query: async (sql, params) => {
         queries.push({ sql, params });
         if (sql.includes("FROM featured_cases")) {
-          return { rows: [{ id: caseId, title: "Draft Case", status: "draft" }] };
+          return {
+            rows: [{ id: caseId, title: "Draft Case", status: "draft" }],
+          };
         }
         return { rows: [] };
       },
@@ -1033,13 +1092,25 @@ test("localClientAdmin exposes case management only to authenticated admins with
     audit: async () => {},
     limit: async () => {},
   });
-  const makeRes = () => ({ headers: new Map(), setHeader(k, v) { this.headers.set(k.toLowerCase(), v); } });
+  const makeRes = () => ({
+    headers: new Map(),
+    setHeader(k, v) {
+      this.headers.set(k.toLowerCase(), v);
+    },
+  });
   const adminAuth = async () => ({ user_id: "admin-1", is_admin: true });
   const memberAuth = async () => ({ user_id: "user-1", is_admin: false });
 
   await assert.rejects(
     route.localClientAdmin(
-      { method: "GET", url: "/api/platform/local-client/admin/cases", headers: { authorization: "Bearer user" } },
+      {
+        method: "GET",
+        url: "/api/platform/local-client/admin/cases",
+        headers: {
+          authorization: "Bearer user",
+          "x-orx-locale": "zh-CN",
+        },
+      },
       makeRes(),
       "/api/platform/local-client/admin/cases",
       memberAuth,
@@ -1049,7 +1120,11 @@ test("localClientAdmin exposes case management only to authenticated admins with
 
   const listRes = makeRes();
   const handled = await route.localClientAdmin(
-    { method: "GET", url: "/api/platform/local-client/admin/cases", headers: { authorization: "Bearer admin" } },
+    {
+      method: "GET",
+      url: "/api/platform/local-client/admin/cases",
+      headers: { authorization: "Bearer admin" },
+    },
     listRes,
     "/api/platform/local-client/admin/cases",
     adminAuth,
@@ -1057,5 +1132,167 @@ test("localClientAdmin exposes case management only to authenticated admins with
   assert.equal(handled, true);
   assert.equal(listRes.status, 200);
   assert.equal(listRes.body.cases[0].status, "draft");
-  assert.equal(queries.some((q) => q.sql.includes("status='published'")), false);
+  assert.equal(
+    queries.some((q) => q.sql.includes("status='published'")),
+    false,
+  );
+});
+
+test("public case listing projects translations.en while preserving locale: zh-CN", async () => {
+  const caseId = "22222222-2222-4222-8222-222222222222";
+  const route = featuredCaseRoutes({
+    config: {
+      origin: new URL("http://localhost:5300"),
+      appOrigin: "http://localhost:5201",
+    },
+    pool: {
+      query: async (sql) => {
+        if (sql.includes("FROM featured_cases")) {
+          return {
+            rows: [
+              {
+                id: caseId,
+                title: "建筑电力负荷预测实证研究",
+                summary: "利用气象数据改善预测精度。",
+                category: "实证分析",
+                locale: "zh-CN",
+                translations: {
+                  en: {
+                    title: "Empirical Study of Building Load Forecasting",
+                    summary: "Improving forecast accuracy with weather data.",
+                    category: "Empirical Analysis",
+                  },
+                },
+                status: "published",
+              },
+            ],
+          };
+        }
+        return { rows: [] };
+      },
+    },
+    session: async () => ({ user_id: "user-1", is_admin: false }),
+    json: (res, data, status = 200) => {
+      res.status = status;
+      res.body = data;
+    },
+    audit: async () => {},
+    limit: async () => {},
+  });
+  const makeRes = () => ({
+    headers: new Map(),
+    setHeader(k, v) {
+      this.headers.set(k.toLowerCase(), v);
+    },
+  });
+  const enRes = makeRes();
+  await route(
+    {
+      method: "GET",
+      url: "/api/platform/cases",
+      headers: { origin: "http://localhost:5201", "x-orx-locale": "en" },
+    },
+    enRes,
+    "/api/platform/cases",
+  );
+  assert.equal(enRes.status, 200);
+  assert.equal(enRes.body.cases[0].locale, "zh-CN");
+  assert.equal(
+    enRes.body.cases[0].title,
+    "Empirical Study of Building Load Forecasting",
+  );
+  assert.equal(
+    enRes.body.cases[0].summary,
+    "Improving forecast accuracy with weather data.",
+  );
+  assert.equal(enRes.body.cases[0].category, "Empirical Analysis");
+
+  const zhRes = makeRes();
+  await route(
+    {
+      method: "GET",
+      url: "/api/platform/cases",
+      headers: { origin: "http://localhost:5201", "x-orx-locale": "zh-CN" },
+    },
+    zhRes,
+    "/api/platform/cases",
+  );
+  assert.equal(zhRes.body.cases[0].title, "建筑电力负荷预测实证研究");
+});
+
+test("admin meta endpoint persists translations and locale", async () => {
+  const caseId = "33333333-3333-4333-8333-333333333333";
+  const queries = [];
+  let jsonOut = null;
+  const route = featuredCaseRoutes({
+    config: {
+      origin: new URL("http://localhost:5300"),
+      appOrigin: "http://localhost:5201",
+    },
+    pool: {
+      connect: async () => ({
+        query: async (sql, params) => {
+          queries.push([sql, params]);
+          if (sql.includes("SELECT status,revision,expected_file_count")) {
+            return {
+              rows: [{ status: "draft", revision: 1, expected_file_count: 0 }],
+            };
+          }
+          return { rows: [] };
+        },
+        release() {},
+      }),
+    },
+    session: async () => ({ user_id: "admin-1", is_admin: true }),
+    json: (_res, data, status = 200) => {
+      assert.equal(status, 200);
+      jsonOut = data;
+    },
+    audit: async () => {},
+    limit: async () => {},
+  });
+  await route(
+    Object.assign(
+      Readable.from([
+        Buffer.from(
+          JSON.stringify({
+            revision: 1,
+            title: "中文标题",
+            summary: "中文简介",
+            category: "科研实践",
+            locale: "zh-CN",
+            translations: {
+              en: {
+                title: "  English Title  ",
+                summary: "English Summary",
+                category: "Research Practice",
+              },
+            },
+          }),
+        ),
+      ]),
+      {
+        method: "POST",
+        headers: {
+          origin: "http://localhost:5201",
+          "content-type": "application/json",
+        },
+      },
+    ),
+    { setHeader() {} },
+    `/api/platform/admin/cases/${caseId}/meta`,
+  );
+  assert.deepEqual(jsonOut, { ok: true });
+  const update = queries.find(([sql]) =>
+    sql.startsWith("UPDATE featured_cases SET title=$2"),
+  );
+  assert.ok(update[0].includes("translations=CASE WHEN $7"));
+  assert.deepEqual(JSON.parse(update[1][7]), {
+    en: {
+      title: "English Title",
+      summary: "English Summary",
+      category: "Research Practice",
+    },
+  });
+  assert.equal(update[1][8], "zh-CN");
 });

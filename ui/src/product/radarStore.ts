@@ -1,3 +1,4 @@
+import { m } from "../paraglide/messages.js";
 import type { RadarFeedResponse } from "../api";
 
 const RADAR_STORAGE_PREFIX = "orx:discover-radar:v1:";
@@ -96,10 +97,10 @@ export function formatRadarFreshnessZh(
   }
   const diffMs = Math.max(0, now - fetchedAt);
   const minutes = Math.floor(diffMs / 60_000);
-  if (minutes < 1) return "刚刚更新";
-  if (minutes < 60) return `${minutes} 分钟前更新`;
+  if (minutes < 1) return m.radar_fresh_just_now();
+  if (minutes < 60) return m.radar_fresh_mins({ count: minutes });
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} 小时前更新`;
+  if (hours < 24) return m.radar_fresh_hours({ count: hours });
   const days = Math.floor(hours / 24);
-  return `${days} 天前更新`;
+  return m.radar_fresh_days({ count: days });
 }

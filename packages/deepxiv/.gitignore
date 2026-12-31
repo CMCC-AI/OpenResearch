@@ -1,0 +1,7 @@
+node_modules/
+dist/
+papers/
+.env
+.env.local
+.env.production
+*.log

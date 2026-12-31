@@ -33,10 +33,23 @@ RUN orx-check-executor-tools
 FROM rust:1.93-bookworm AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock build.rs ./
+COPY crates/msci-core/Cargo.toml crates/msci-core/Cargo.toml
+COPY crates/msci-contracts/Cargo.toml crates/msci-contracts/Cargo.toml
+COPY crates/msci-literature/Cargo.toml crates/msci-literature/Cargo.toml
+COPY crates/msci-compute/Cargo.toml crates/msci-compute/Cargo.toml
 # Pre-build third-party crates so source or UI changes reuse cached dependency artifacts.
-RUN mkdir -p src && printf 'fn main() {}\n' > src/main.rs && \
+RUN mkdir -p src crates/msci-core/src crates/msci-contracts/src crates/msci-literature/src crates/msci-compute/src && \
+    printf 'fn main() {}\n' > src/main.rs && \
+    printf 'pub fn _stub() {}\n' > crates/msci-core/src/lib.rs && \
+    printf 'pub fn _stub() {}\n' > crates/msci-contracts/src/lib.rs && \
+    printf 'pub fn _stub() {}\n' > crates/msci-literature/src/lib.rs && \
+    printf 'pub fn _stub() {}\n' > crates/msci-compute/src/lib.rs && \
     cargo build --release --locked && \
-    rm -rf src target/release/orx* target/release/deps/orx* target/release/deps/openresearch_cli* target/release/build/openresearch-cli-* target/release/.fingerprint/openresearch-cli-*
+    rm -rf src crates/msci-core/src crates/msci-contracts/src crates/msci-literature/src crates/msci-compute/src \
+      target/release/orx* target/release/deps/orx* target/release/deps/openresearch_cli* \
+      target/release/deps/libmsci_* target/release/build/openresearch-cli-* \
+      target/release/.fingerprint/openresearch-cli-* target/release/.fingerprint/msci-*
+COPY crates ./crates
 COPY src ./src
 COPY linux ./linux
 COPY ui/dist ./ui/dist

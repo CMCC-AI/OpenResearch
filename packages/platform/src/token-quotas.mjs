@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { transaction } from "./db.mjs";
 import { check } from "./security.mjs";
+import { t } from "./i18n.mjs";
 
 export function tokenInteger(value) {
   check(
@@ -86,7 +87,10 @@ export function tokenQuotas(pool, defaultLimit) {
             (row) => row.id === actor && row.is_admin && !row.disabled,
           ),
           403,
-          "管理员权限已变更，请重新登录",
+          t(
+            "Administrator permissions have changed. Please sign in again.",
+            "管理员权限已变更，请重新登录",
+          ),
         );
         const { period } = await current(db, user, defaultLimit);
         const existing = (
@@ -194,7 +198,14 @@ export function tokenQuotas(pool, defaultLimit) {
             "SELECT id FROM platform_users WHERE id=$1 AND is_admin AND NOT disabled FOR SHARE",
             [actor],
           );
-          check(active.rowCount === 1, 403, "管理员权限已变更，请重新登录");
+          check(
+            active.rowCount === 1,
+            403,
+            t(
+              "Administrator permissions have changed. Please sign in again.",
+              "管理员权限已变更，请重新登录",
+            ),
+          );
         }
         const r = (
           await db.query(
@@ -202,7 +213,7 @@ export function tokenQuotas(pool, defaultLimit) {
             [id],
           )
         ).rows[0];
-        check(r, 404, "请求不存在");
+        check(r, 404, t("Request not found.", "请求不存在"));
         if (actor)
           check(
             r.state !== "reserved" || r.orphaned,
@@ -210,7 +221,14 @@ export function tokenQuotas(pool, defaultLimit) {
             "请求仍可能执行，请稍后核实用量再补账",
           );
         if (r.state === "settled") {
-          check(Number(r.actual) === actual, 409, "请求已按其他用量结算");
+          check(
+            Number(r.actual) === actual,
+            409,
+            t(
+              "The request was already settled with a different usage amount.",
+              "请求已按其他用量结算",
+            ),
+          );
           return;
         }
         await db.query(

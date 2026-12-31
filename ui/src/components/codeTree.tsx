@@ -7,7 +7,8 @@ import { ltr } from "../i18n";
 // source-agnostic — the caller decides which checkout the paths came from and
 // how a file open resolves.
 
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, Search, X } from "lucide-react";
+import type { RefObject } from "react";
 import { FileTypeIcon } from "./FileTypeIcon";
 import {
   FileRenameInput,
@@ -72,6 +73,7 @@ function DirRow({
   path,
   depth,
   toggled,
+  autoExpandDirs,
   onToggle,
   onOpenFile,
   renamingPath,
@@ -85,6 +87,7 @@ function DirRow({
   path: string;
   depth: number;
   toggled: ReadonlySet<string>;
+  autoExpandDirs?: ReadonlySet<string>;
   onToggle: (path: string) => void;
   onOpenFile: (path: string, intent: TabOpenIntent) => void;
   renamingPath?: string | null;
@@ -93,7 +96,7 @@ function DirRow({
   onCancelRename?: () => void;
 }) {
   const defaultOpen = depth === 0;
-  const isOpen = toggled.has(path) ? !defaultOpen : defaultOpen;
+  const isOpen = autoExpandDirs?.has(path) ? true : toggled.has(path) ? !defaultOpen : defaultOpen;
   return (
     <>
       <button
@@ -116,6 +119,7 @@ function DirRow({
           parentPath={path}
           depth={depth + 1}
           toggled={toggled}
+          autoExpandDirs={autoExpandDirs}
           onToggle={onToggle}
           onOpenFile={onOpenFile}
           renamingPath={renamingPath}
@@ -133,6 +137,7 @@ export function TreeLevel({
   parentPath,
   depth,
   toggled,
+  autoExpandDirs,
   onToggle,
   onOpenFile,
   renamingPath,
@@ -144,6 +149,7 @@ export function TreeLevel({
   parentPath: string;
   depth: number;
   toggled: ReadonlySet<string>;
+  autoExpandDirs?: ReadonlySet<string>;
   onToggle: (path: string) => void;
   onOpenFile: (path: string, intent: TabOpenIntent) => void;
   renamingPath?: string | null;
@@ -165,6 +171,7 @@ export function TreeLevel({
             path={path}
             depth={depth}
             toggled={toggled}
+            autoExpandDirs={autoExpandDirs}
             onToggle={onToggle}
             onOpenFile={onOpenFile}
             renamingPath={renamingPath}
@@ -223,5 +230,78 @@ export function TreeLevel({
         );
       })}
     </>
+  );
+}
+
+/** Shared scoped filter bar for CodeTab, WorktreeTab, and ArtifactsTab. */
+export function FileTreeFilterBar({
+  inputRef,
+  query,
+  matchCount,
+  totalCount,
+  onQueryChange,
+  onOpenFirstMatch,
+}: {
+  inputRef: RefObject<HTMLInputElement | null>;
+  query: string;
+  matchCount: number;
+  totalCount: number;
+  onQueryChange: (value: string) => void;
+  onOpenFirstMatch?: () => void;
+}) {
+  const hasQuery = query.trim().length > 0;
+  return (
+    <div className="flex shrink-0 items-center gap-1.5 border-b border-b-border-variant bg-background px-2 py-1.5">
+      <div className="relative flex min-w-0 flex-1 items-center">
+        <Search size={12} className="pointer-events-none absolute start-2 text-muted" aria-hidden="true" />
+        <input
+          ref={inputRef}
+          type="search"
+          value={query}
+          placeholder={m.code_filter_placeholder()}
+          aria-label={m.code_filter_aria()}
+          className="h-6 w-full rounded border border-border bg-panel ps-6.5 pe-6 text-xs text-text placeholder:text-muted focus:border-primary focus:outline-none"
+          onChange={(event) => onQueryChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              if (query) {
+                onQueryChange("");
+              } else {
+                event.currentTarget.blur();
+              }
+              return;
+            }
+            // IME-safe Enter: never trigger open while confirming a CJK composition candidate.
+            if (event.key === "Enter" && !(event.nativeEvent.isComposing || event.keyCode === 229)) {
+              if (onOpenFirstMatch && hasQuery && matchCount > 0) {
+                event.preventDefault();
+                event.stopPropagation();
+                onOpenFirstMatch();
+              }
+            }
+          }}
+        />
+        {query && (
+          <button
+            type="button"
+            aria-label={m.code_filter_clear()}
+            className="absolute end-1 inline-flex h-4 w-4 items-center justify-center rounded text-muted hover:bg-background hover:text-text"
+            onClick={() => {
+              onQueryChange("");
+              inputRef.current?.focus();
+            }}
+          >
+            <X size={11} aria-hidden="true" />
+          </button>
+        )}
+      </div>
+      {hasQuery && (
+        <span className="shrink-0 font-mono text-xs tabular-nums text-muted" aria-live="polite">
+          {matchCount}/{totalCount}
+        </span>
+      )}
+    </div>
   );
 }

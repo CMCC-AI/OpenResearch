@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { overwriteGetLocale } from "../src/paraglide/runtime.js";
+overwriteGetLocale(() => "zh-CN");
 import { layoutOverviewElk } from "../src/workflow/overviewElk.ts";
 
 function samples(path) {

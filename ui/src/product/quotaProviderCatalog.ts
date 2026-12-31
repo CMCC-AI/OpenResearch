@@ -1,3 +1,5 @@
+import { m } from "../paraglide/messages.js";
+
 export interface QuotaModel {
   id: string;
   name?: string;
@@ -107,7 +109,7 @@ export const QUOTA_PROVIDERS: CatalogProvider[] = [
   {
     id: "moonshotai-cn",
     name: "Kimi / Moonshot",
-    description: "Moonshot AI 国内开放平台（OpenAI 兼容接口）",
+    description: "Moonshot AI Open Platform (OpenAI-compatible)",
     defaultBaseUrl: "https://api.moonshot.cn/v1",
     models: [
       { model: "kimi-k2.6", name: "Kimi K2.6", contextTokens: 131072, maxOutputTokens: 8192, opencode: { tool_call: true } },
@@ -123,7 +125,7 @@ export const QUOTA_PROVIDERS: CatalogProvider[] = [
   {
     id: "deepseek",
     name: "DeepSeek",
-    description: "DeepSeek 官方 OpenAI 兼容接口",
+    description: "DeepSeek official OpenAI-compatible API",
     defaultBaseUrl: "https://api.deepseek.com/v1",
     models: [
       { model: "deepseek-chat", name: "DeepSeek Chat (V3)", contextTokens: 131072, maxOutputTokens: 8192, opencode: { tool_call: true } },
@@ -133,7 +135,7 @@ export const QUOTA_PROVIDERS: CatalogProvider[] = [
   {
     id: "openai",
     name: "OpenAI",
-    description: "OpenAI Chat Completions 接口或兼容网关",
+    description: "OpenAI Chat Completions API or compatible gateway",
     defaultBaseUrl: "https://api.openai.com/v1",
     models: [
       { model: "gpt-4.1", name: "GPT-4.1", contextTokens: 1047576, maxOutputTokens: 32768, outputParameter: "max_completion_tokens", opencode: { tool_call: true, attachment: true } },
@@ -146,8 +148,8 @@ export const QUOTA_PROVIDERS: CatalogProvider[] = [
   },
   {
     id: "zhipuai",
-    name: "智谱 GLM",
-    description: "智谱开放平台 OpenAI 兼容接口",
+    name: "Zhipu GLM",
+    description: "Zhipu Open Platform (OpenAI-compatible)",
     defaultBaseUrl: "https://open.bigmodel.cn/api/paas/v4",
     models: [
       { model: "glm-4.5", name: "GLM-4.5", contextTokens: 131072, maxOutputTokens: 16384, opencode: { tool_call: true, reasoning: true } },
@@ -159,7 +161,7 @@ export const QUOTA_PROVIDERS: CatalogProvider[] = [
   {
     id: "openrouter",
     name: "OpenRouter",
-    description: "通过 OpenRouter 统一路由多厂商 OpenAI 兼容模型",
+    description: "Multi-provider routing via OpenRouter (OpenAI-compatible)",
     defaultBaseUrl: "https://openrouter.ai/api/v1",
     models: [
       { model: "anthropic/claude-sonnet-4", name: "Claude Sonnet 4", contextTokens: 200000, maxOutputTokens: 16384, opencode: { tool_call: true, reasoning: true, attachment: true } },
@@ -171,8 +173,8 @@ export const QUOTA_PROVIDERS: CatalogProvider[] = [
   },
   {
     id: "dashscope",
-    name: "阿里云百炼 / 通义千问",
-    description: "DashScope OpenAI 兼容模式",
+    name: "Alibaba Bailian / Qwen",
+    description: "DashScope OpenAI-compatible mode",
     defaultBaseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
     models: [
       { model: "qwen-max", name: "Qwen Max", contextTokens: 131072, maxOutputTokens: 8192, opencode: { tool_call: true } },
@@ -183,8 +185,8 @@ export const QUOTA_PROVIDERS: CatalogProvider[] = [
   },
   {
     id: "siliconflow",
-    name: "硅基流动 SiliconFlow",
-    description: "SiliconFlow OpenAI 兼容推理服务",
+    name: "SiliconFlow",
+    description: "SiliconFlow OpenAI-compatible inference service",
     defaultBaseUrl: "https://api.siliconflow.cn/v1",
     models: [
       { model: "deepseek-ai/DeepSeek-V3", name: "DeepSeek-V3", contextTokens: 65536, maxOutputTokens: 8192, opencode: { tool_call: true } },
@@ -219,12 +221,12 @@ export function capabilityLabels(opencode?: Record<string, unknown>): string[] {
   const labels: string[] = [];
   const mods = (opencode.modalities as { input?: unknown } | undefined)?.input;
   if (opencode.attachment || (Array.isArray(mods) && mods.includes("image"))) {
-    labels.push("识图多模态");
+    labels.push(m.qpc_cap_vision());
   } else if (opencode.attachment === false || (Array.isArray(mods) && mods.length > 0)) {
-    labels.push("纯文本");
+    labels.push(m.qpc_cap_text());
   }
-  if (opencode.reasoning) labels.push("思考");
-  if (opencode.tool_call) labels.push("工具");
+  if (opencode.reasoning) labels.push(m.qpc_cap_reasoning());
+  if (opencode.tool_call) labels.push(m.qpc_cap_tool());
   return labels;
 }
 
@@ -278,7 +280,7 @@ export function resolveConnectedProviders(
     const sessionApiKey = session?.apiKey || "";
     const hasApiKey = Boolean(sessionApiKey || session?.hasApiKey || backend?.hasApiKey || savedForProvider.some((m) => m.hasApiKey));
     const name = session?.name || backend?.name || firstSaved?.providerName || catalog?.name || id;
-    const description = catalog?.description || "自定义 OpenAI 兼容模型服务";
+    const description = catalog?.description || m.qpc_custom_provider_desc();
 
     const models: ResolvedProviderModel[] = [];
     const seenModelIds = new Set<string>();
@@ -376,15 +378,15 @@ export function resolveConnectedProviders(
 }
 
 export const OPENCODE_FREE_MODEL_PRESETS: OpenCodeFreeModelPreset[] = [
-  { id: "big-pickle", name: "Big Pickle", description: "官方内置免费模型" },
-  { id: "beam-free", name: "Beam Free", description: "官方免费通用模型" },
-  { id: "deepseek-v4.1-flash-free", name: "DeepSeek V4.1 Flash Free", description: "快速响应免费模型" },
-  { id: "flint-40b-free", name: "Flint 40B Free", description: "轻量高效免费模型" },
-  { id: "glm-5.3-flash-free", name: "GLM 5.3 Flash Free", description: "智谱 Flash 免费通道" },
-  { id: "mimo-v2.6-flash-free", name: "MiMo V2.6 Flash Free", description: "MiMo Flash 免费通道" },
-  { id: "nemotron-3-ultra-free", name: "Nemotron 3 Ultra Free", description: "NVIDIA Nemotron 免费模型" },
-  { id: "nemotron-3.5-lightning-free", name: "Nemotron 3.5 Lightning Free", description: "低延迟免费推理模型" },
-  { id: "nemotron-3.5-super-vl-free", name: "Nemotron 3.5 Super VL Free", description: "支持视觉理解的免费模型" },
+  { id: "big-pickle", name: "Big Pickle", description: "Official built-in free model" },
+  { id: "beam-free", name: "Beam Free", description: "Official free general-purpose model" },
+  { id: "deepseek-v4.1-flash-free", name: "DeepSeek V4.1 Flash Free", description: "Fast-response free model" },
+  { id: "flint-40b-free", name: "Flint 40B Free", description: "Lightweight efficient free model" },
+  { id: "glm-5.3-flash-free", name: "GLM 5.3 Flash Free", description: "Zhipu Flash free tier" },
+  { id: "mimo-v2.6-flash-free", name: "MiMo V2.6 Flash Free", description: "MiMo Flash free tier" },
+  { id: "nemotron-3-ultra-free", name: "Nemotron 3 Ultra Free", description: "NVIDIA Nemotron free model" },
+  { id: "nemotron-3.5-lightning-free", name: "Nemotron 3.5 Lightning Free", description: "Low-latency free reasoning model" },
+  { id: "nemotron-3.5-super-vl-free", name: "Nemotron 3.5 Super VL Free", description: "Vision-capable free model" },
 ];
 
 export interface ResolvedOpenCodeFreeModel {
@@ -414,7 +416,7 @@ export function resolveOpenCodeFreeModels(settings: QuotaModels): ResolvedOpenCo
     byId.set(id, {
       id,
       name: item.name || id,
-      description: item.description || "官方免费模型（不消耗平台 Token 额度）",
+      description: item.description || m.qpc_free_default_desc(),
       enabled: enabledSet.has(id),
       isCustom: false,
     });
@@ -425,7 +427,7 @@ export function resolveOpenCodeFreeModels(settings: QuotaModels): ResolvedOpenCo
       byId.set(id, {
         id,
         name: id,
-        description: "自定义免费模型 ID",
+        description: m.qpc_free_custom_desc(),
         enabled: true,
         isCustom: true,
       });

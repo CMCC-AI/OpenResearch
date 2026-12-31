@@ -7,6 +7,70 @@ let runtimeTimer;
 let sceneFrame;
 let sceneCleanup;
 let bootLoginTimer;
+let activeAuthMode = "login";
+let activeRecoveryMode = null;
+
+function resolvePortalLocale() {
+  let saved = null;
+  try {
+    saved =
+      typeof localStorage !== "undefined"
+        ? localStorage.getItem("orx:locale")
+        : null;
+  } catch {}
+  const candidates = saved
+    ? [saved]
+    : typeof navigator !== "undefined"
+      ? navigator.languages || [navigator.language]
+      : [];
+  for (const tag of candidates) {
+    if (!tag) continue;
+    const cleaned = String(tag).trim().split(/[.@]/)[0].toLowerCase();
+    if (
+      cleaned === "zh" ||
+      cleaned.startsWith("zh-") ||
+      cleaned.startsWith("zh_")
+    )
+      return "zh-CN";
+    if (
+      cleaned === "en" ||
+      cleaned.startsWith("en-") ||
+      cleaned.startsWith("en_")
+    )
+      return "en";
+  }
+  return "en";
+}
+
+let portalLocale = resolvePortalLocale();
+const t = (en, zh) => (portalLocale === "zh-CN" ? zh : en);
+function syncPortalDocumentLang() {
+  if (document.documentElement) document.documentElement.lang = portalLocale;
+  if (typeof document.title === "string")
+    document.title = t(
+      "MobileSci · Research Account",
+      "MobileSci · 统一科研账号",
+    );
+  const closeBtn = document.querySelector("#close-dialog");
+  if (closeBtn?.setAttribute)
+    closeBtn.setAttribute("aria-label", t("Close", "关闭"));
+}
+function setPortalLocale(next) {
+  portalLocale = next === "zh-CN" ? "zh-CN" : "en";
+  try {
+    if (typeof localStorage !== "undefined")
+      localStorage.setItem("orx:locale", portalLocale);
+  } catch {}
+  syncPortalDocumentLang();
+  if (activeRecoveryMode) recovery(activeRecoveryMode);
+  else if (authMounted) authentication(activeAuthMode);
+}
+function localeSwitchMarkup() {
+  const other = portalLocale === "zh-CN" ? "en" : "zh-CN";
+  const label = portalLocale === "zh-CN" ? "English" : "中文";
+  return `<button type="button" class="auth-link-btn" data-portal-locale="${other}" aria-label="${t("Switch language", "切换语言")}">${label}</button>`;
+}
+syncPortalDocumentLang();
 function stopSceneMotion() {
   if (sceneFrame && typeof cancelAnimationFrame === "function") {
     cancelAnimationFrame(sceneFrame);
@@ -28,7 +92,7 @@ async function hostedHome(capabilities) {
   authMounted = false;
   renderAccount(capabilities);
   const space = await api("/personal-space", "POST", {});
-  app.innerHTML = `<section class="auth card account-card"><h1>我的科研空间</h1><p id="runtime-status" role="status">正在准备运行环境…</p><button id="enter-space" class="primary" disabled>进入科研工作台</button><button id="retry-space" hidden>重新准备环境</button>${capabilities.deepLiteratureUrl ? '<button id="literature">进入论文精读</button>' : ""}</section>`;
+  app.innerHTML = `<section class="auth card account-card"><h1>${t("My Research Space", "我的科研空间")}</h1><p id="runtime-status" role="status">${t("Preparing runtime environment…", "正在准备运行环境…")}</p><button id="enter-space" class="primary" disabled>${t("Enter Workspace", "进入科研工作台")}</button><button id="retry-space" hidden>${t("Retry Setup", "重新准备环境")}</button>${capabilities.deepLiteratureUrl ? `<button id="literature">${t("Open Literature Reader", "进入论文精读")}</button>` : ""}</section>`;
   document.querySelector("#enter-space").onclick = async () => {
     try {
       const launch = await api(`/workspaces/${space.id}/launch`, "POST");
@@ -59,10 +123,20 @@ async function hostedHome(capabilities) {
       const runtime = await api(`/workspaces/${space.id}/runtime`);
       const ready = runtime.status === "ready" && runtime.online;
       document.querySelector("#runtime-status").textContent = ready
-        ? "环境已就绪，可使用服务器上的科研工具。"
+        ? t(
+            "Environment is ready. You can now use the hosted research tools.",
+            "环境已就绪，可使用服务器上的科研工具。",
+          )
         : runtime.status === "failed"
-          ? runtime.error || "环境准备失败，请重试。"
-          : "正在准备运行环境，请稍候…";
+          ? runtime.error ||
+            t(
+              "Environment setup failed. Please retry.",
+              "环境准备失败，请重试。",
+            )
+          : t(
+              "Preparing runtime environment. Please wait…",
+              "正在准备运行环境，请稍候…",
+            );
       document.querySelector("#enter-space").disabled = !ready;
       document.querySelector("#retry-space").hidden =
         runtime.status !== "failed";
@@ -117,17 +191,25 @@ function notice(message) {
 }
 
 async function api(path, method = "GET", data) {
+  const headers = {
+    "X-Orx-Locale": portalLocale,
+    "Accept-Language": portalLocale,
+    ...(data ? { "content-type": "application/json" } : {}),
+  };
   const response = await fetch(`/api/platform${path}`, {
     method,
-    headers: data ? { "content-type": "application/json" } : {},
+    headers,
     body: data ? JSON.stringify(data) : undefined,
     signal: AbortSignal.timeout(15000),
   });
-  const result = await response
-    .json()
-    .catch(() => ({ error: "服务暂时不可用，请稍后重试" }));
+  const result = await response.json().catch(() => ({
+    error: t(
+      "Service is temporarily unavailable. Please try again later.",
+      "服务暂时不可用，请稍后重试",
+    ),
+  }));
   if (!response.ok) {
-    const error = new Error(result.error || "请求失败");
+    const error = new Error(result.error || t("Request failed", "请求失败"));
     error.status = response.status;
     throw error;
   }
@@ -239,7 +321,7 @@ const SCIENCE_SCENE_HTML = `<div class="auth-scene" id="auth-scene" aria-hidden=
   </div>
   <div class="auth-scene__piece auth-scene__caption" data-piece="caption">
     <span class="auth-scene__caption-dot" aria-hidden="true"></span>
-    <span>每一次探索都从一个问题开始</span>
+    <span>${t("Every discovery begins with a question", "每一次探索都从一个问题开始")}</span>
   </div>
 </div>`;
 
@@ -326,35 +408,52 @@ function bindSceneMotion() {
 
 function passwordField(label, name, autocomplete, minimum = false) {
   const fieldId = `password-${name}`;
-  return `<label for="${fieldId}">${label}<span class="auth-input-wrap password-control"><input id="${fieldId}" name="${name}" type="password" autocomplete="${autocomplete}" enterkeyhint="done" placeholder="${minimum ? "至少 12 个字符" : "请输入密码"}" ${minimum ? 'minlength="12"' : ""} maxlength="256" required><button type="button" data-password-toggle="${fieldId}" aria-controls="${fieldId}" aria-label="显示${label}" aria-pressed="false">${SVG_EYE_OFF}</button></span></label>`;
+  const placeholder = minimum
+    ? t("At least 12 characters", "至少 12 个字符")
+    : t("Enter password", "请输入密码");
+  const showLabel = t(`Show ${label}`, `显示${label}`);
+  return `<label for="${fieldId}">${label}<span class="auth-input-wrap password-control"><input id="${fieldId}" name="${name}" type="password" autocomplete="${autocomplete}" enterkeyhint="done" placeholder="${placeholder}" ${minimum ? 'minlength="12"' : ""} maxlength="256" required><button type="button" data-password-toggle="${fieldId}" aria-controls="${fieldId}" aria-label="${showLabel}" aria-pressed="false">${SVG_EYE_OFF}</button></span></label>`;
 }
 document.addEventListener("click", (event) => {
+  const langBtn = event.target.closest("[data-portal-locale]");
+  if (langBtn?.dataset?.portalLocale) {
+    setPortalLocale(langBtn.dataset.portalLocale);
+    return;
+  }
   const button = event.target.closest("[data-password-toggle]");
   if (!button) return;
   const field = document.getElementById(button.dataset.passwordToggle);
   const visible = field.type === "password";
   field.type = visible ? "text" : "password";
   button.innerHTML = visible ? SVG_EYE_ON : SVG_EYE_OFF;
-  button.setAttribute("aria-label", `${visible ? "隐藏" : "显示"}密码`);
+  button.setAttribute(
+    "aria-label",
+    t(
+      `${visible ? "Hide" : "Show"} password`,
+      `${visible ? "隐藏" : "显示"}密码`,
+    ),
+  );
   button.setAttribute("aria-pressed", String(visible));
 });
 
 function recovery(mode) {
   stopSceneMotion();
   authMounted = false;
+  activeRecoveryMode = mode;
   document.body.classList.add("auth-page");
   document.body.classList.remove("auth-login-view");
-  account.innerHTML = "";
+  account.innerHTML = localeSwitchMarkup();
   const resetting = mode === "reset";
   app.removeAttribute?.("aria-busy");
-  app.innerHTML = `<section class="auth card recovery-card"><span class="eyebrow">统一科研账号</span><h1>${resetting ? "设置新密码" : "找回密码"}</h1>
-    <p>${resetting ? "链接有效期为 20 分钟，只能使用一次。重置后所有设备需要重新登录。" : "输入注册邮箱，我们会发送密码重置链接。"}</p>
+  app.innerHTML = `<section class="auth card recovery-card"><span class="eyebrow">${t("Research Account", "统一科研账号")}</span><h1>${resetting ? t("Set New Password", "设置新密码") : t("Reset Password", "找回密码")}</h1>
+    <p>${resetting ? t("This link is valid for 20 minutes and can only be used once. All devices will need to sign in again after resetting.", "链接有效期为 20 分钟，只能使用一次。重置后所有设备需要重新登录。") : t("Enter your registered email address and we will send you a password reset link.", "输入注册邮箱，我们会发送密码重置链接。")}</p>
     <form id="recovery-form" class="stack">
-    ${resetting ? passwordField("新密码", "password", "new-password", true) + passwordField("确认新密码", "confirm", "new-password", true) : `<label for="recovery-email">注册邮箱<span class="auth-input-wrap">${SVG_MAIL}<input id="recovery-email" name="email" type="email" autocomplete="username" spellcheck="false" autocapitalize="none" enterkeyhint="done" placeholder="name@example.com" required></span></label>`}
-    <button class="primary auth-submit" type="submit">${resetting ? "保存新密码" : "发送重置邮件"}<span class="auth-submit-arrow" aria-hidden="true">→</span></button></form>
-    <p id="recovery-status" role="status"></p><button class="auth-switch" id="back-login">返回登录</button></section>`;
+    ${resetting ? passwordField(t("New password", "新密码"), "password", "new-password", true) + passwordField(t("Confirm new password", "确认新密码"), "confirm", "new-password", true) : `<label for="recovery-email">${t("Email address", "注册邮箱")}<span class="auth-input-wrap">${SVG_MAIL}<input id="recovery-email" name="email" type="email" autocomplete="username" spellcheck="false" autocapitalize="none" enterkeyhint="done" placeholder="name@example.com" required></span></label>`}
+    <button class="primary auth-submit" type="submit">${resetting ? t("Save New Password", "保存新密码") : t("Send Reset Email", "发送重置邮件")}<span class="auth-submit-arrow" aria-hidden="true">→</span></button></form>
+    <p id="recovery-status" role="status"></p><button class="auth-switch" id="back-login">${t("Back to Sign In", "返回登录")}</button></section>`;
   document.querySelector("#back-login").onclick = () => {
     resetToken = null;
+    activeRecoveryMode = null;
     authentication();
   };
   if (!resetting) {
@@ -364,8 +463,10 @@ function recovery(mode) {
           !options.passwordRecovery &&
           document.querySelector("#recovery-status")
         ) {
-          document.querySelector("#recovery-status").textContent =
-            "邮件找回尚未启用，请联系管理员协助恢复账号。";
+          document.querySelector("#recovery-status").textContent = t(
+            "Password recovery by email is not enabled. Contact an administrator to recover your account.",
+            "邮件找回尚未启用，请联系管理员协助恢复账号。",
+          );
           document.querySelector(
             "#recovery-form button[type=submit]",
           ).disabled = true;
@@ -376,15 +477,21 @@ function recovery(mode) {
   bindForm("#recovery-form", async (data) => {
     if (resetting) {
       if (data.password !== data.confirm)
-        throw new Error("两次输入的新密码不一致");
+        throw new Error(t("Passwords do not match.", "两次输入的新密码不一致"));
       await api("/password/reset", "POST", {
         token: resetToken,
         password: data.password,
       });
       resetToken = null;
+      activeRecoveryMode = null;
       me = null;
       authentication();
-      notice("密码已重置，请使用新密码登录。");
+      notice(
+        t(
+          "Password updated. Please sign in with your new password.",
+          "密码已重置，请使用新密码登录。",
+        ),
+      );
     } else {
       const result = await api("/password/forgot", "POST", data);
       document.querySelector("#recovery-status").textContent = result.message;
@@ -395,38 +502,40 @@ function recovery(mode) {
 function authentication(mode = "login") {
   stopSceneMotion();
   authMounted = true;
+  activeAuthMode = mode;
+  activeRecoveryMode = null;
   const registering = mode === "register";
   document.body.classList.add("auth-page", "auth-login-view");
-  account.innerHTML = "";
+  account.innerHTML = localeSwitchMarkup();
   app.removeAttribute?.("aria-busy");
   // TODO(security): strictly static constant markup; kept compatible with account-ui.test.mjs minimal VM DOM mock.
   app.innerHTML = `<div class="auth-viewport">
     <section class="auth-shell" data-auth-mode-view="${registering ? "register" : "login"}">
       <div class="auth-story">
-        <a href="/" class="auth-brand" aria-label="MobileSci 首页">
+        <a href="/" class="auth-brand" aria-label="${t("MobileSci Home", "MobileSci 首页")}">
           ${SVG_BRAND(32, "top")}
           <span>MobileSci</span>
         </a>
-        <h1>从一个 Idea，<br>到一篇 <em>Paper。<svg class="auth-headline-underline" viewBox="0 0 180 14" fill="none" aria-hidden="true"><path d="M4 10 Q90 1 176 9" stroke="#93c5fd" stroke-width="5.5" stroke-linecap="round"/></svg></em></h1>
-        <p class="auth-story-sub">智能体协同科研全链路，让科学假设加速验证成稿。</p>
+        <h1>${t("From an Idea,<br>to a ", "从一个 Idea，<br>到一篇 ")}<em>Paper${portalLocale === "zh-CN" ? "。" : "."}<svg class="auth-headline-underline" viewBox="0 0 180 14" fill="none" aria-hidden="true"><path d="M4 10 Q90 1 176 9" stroke="#93c5fd" stroke-width="5.5" stroke-linecap="round"/></svg></em></h1>
+        <p class="auth-story-sub">${t("Multi-agent research workflows that turn scientific hypotheses into verified results and papers.", "智能体协同科研全链路，让科学假设加速验证成稿。")}</p>
         ${SCIENCE_SCENE_HTML}
       </div>
       <section class="auth auth-panel">
         <div class="auth-panel-mark" aria-hidden="true">${SVG_BRAND(42, "form")}</div>
-        <h2>${registering ? "创建 MobileSci 账号" : "欢迎使用 MobileSci"}</h2>
-        <p class="auth-lead">${registering ? "创建账号后自动进入科研工作台。" : "中国移动 AI for Science 科研平台"}</p>
-        ${safeContinue ? '<p class="continue-tip">验证完成后将自动继续当前操作</p>' : ""}
+        <h2>${registering ? t("Create MobileSci Account", "创建 MobileSci 账号") : t("Welcome to MobileSci", "欢迎使用 MobileSci")}</h2>
+        <p class="auth-lead">${registering ? t("Enter your research workspace automatically after signing up.", "创建账号后自动进入科研工作台。") : t("AI for Science Research Platform · China Mobile", "中国移动 AI for Science 科研平台")}</p>
+        ${safeContinue ? `<p class="continue-tip">${t("You will continue automatically after signing in.", "验证完成后将自动继续当前操作")}</p>` : ""}
         <form id="auth-form">
-          ${registering ? `<label for="auth-name">姓名<input id="auth-name" name="name" autocomplete="name" enterkeyhint="next" placeholder="请输入姓名" required maxlength="120"></label>` : ""}
-          <label for="auth-email">账号<input id="auth-email" name="email" type="email" autocomplete="username" spellcheck="false" autocapitalize="none" enterkeyhint="next" placeholder="请输入邮箱账号" required></label>
-          ${passwordField("密码", "password", registering ? "new-password" : "current-password", registering)}
-          ${registering ? '<small class="muted">密码至少 12 个字符，建议使用字母、数字与符号组合。</small>' : '<div class="auth-link-row"><button type="button" class="auth-link-btn" id="forgot-password">忘记密码？</button></div>'}
-          <button type="submit" class="primary auth-submit"><span>${registering ? "创建账号" : "登录"}</span><span class="auth-submit-arrow" aria-hidden="true">→</span></button>
+          ${registering ? `<label for="auth-name">${t("Full name", "姓名")}<input id="auth-name" name="name" autocomplete="name" enterkeyhint="next" placeholder="${t("Enter your name", "请输入姓名")}" required maxlength="120"></label>` : ""}
+          <label for="auth-email">${t("Email", "账号")}<input id="auth-email" name="email" type="email" autocomplete="username" spellcheck="false" autocapitalize="none" enterkeyhint="next" placeholder="${t("Enter email address", "请输入邮箱账号")}" required></label>
+          ${passwordField(t("Password", "密码"), "password", registering ? "new-password" : "current-password", registering)}
+          ${registering ? `<small class="muted">${t("Use at least 12 characters with a mix of letters, numbers, and symbols.", "密码至少 12 个字符，建议使用字母、数字与符号组合。")}</small>` : `<div class="auth-link-row"><button type="button" class="auth-link-btn" id="forgot-password">${t("Forgot password?", "忘记密码？")}</button></div>`}
+          <button type="submit" class="primary auth-submit"><span>${registering ? t("Create Account", "创建账号") : t("Sign In", "登录")}</span><span class="auth-submit-arrow" aria-hidden="true">→</span></button>
         </form>
-        <p class="auth-switch-row">${registering ? "已有账号？" : "还没有账号？"}<button type="button" class="auth-switch-link" id="auth-switch">${registering ? "立即登录" : "创建账号"}</button></p>
+        <p class="auth-switch-row">${registering ? t("Already have an account? ", "已有账号？") : t("Don't have an account? ", "还没有账号？")}<button type="button" class="auth-switch-link" id="auth-switch">${registering ? t("Sign In", "立即登录") : t("Create Account", "创建账号")}</button></p>
       </section>
     </section>
-    <footer class="auth-footer">中国移动 · MobileSci</footer>
+    <footer class="auth-footer">${t("China Mobile · MobileSci · ", "中国移动 · MobileSci · ")}<a href="/download" class="auth-footer-link">${t("Download Desktop App", "下载桌面客户端")}</a> · ${localeSwitchMarkup()}</footer>
   </div>`;
 
   bindSceneMotion();
@@ -467,14 +576,13 @@ function renderAccount(capabilities) {
   stopSceneMotion();
   authMounted = false;
   document.body.classList.remove("auth-page", "auth-login-view");
-  account.innerHTML = `<a href="${esc(personalSettingsUrl(capabilities))}">个人设置</a>`;
+  account.innerHTML = `<a href="${esc(personalSettingsUrl(capabilities))}">${t("Account Settings", "个人设置")}</a>`;
 }
 
 async function administration(capabilities) {
   authMounted = false;
   if (!me.isAdmin) {
-    app.innerHTML =
-      '<section class="card"><h1>无权访问系统管理</h1><p>此页面仅对系统管理员开放。</p><a href="/">返回主页</a></section>';
+    app.innerHTML = `<section class="card"><h1>${t("Access Denied", "无权访问系统管理")}</h1><p>${t("This page is only available to system administrators.", "此页面仅对系统管理员开放。")}</p><a href="/">${t("Back to Home", "返回主页")}</a></section>`;
     return;
   }
   location.replace(administrationUrl(capabilities));

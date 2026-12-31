@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { BaseEdge, EdgeLabelRenderer, getBezierPath, type Edge, type EdgeProps } from "@xyflow/react";
 import { FlaskConical, Plus, Split, UserRound } from "lucide-react";
+import { m } from "../paraglide/messages.js";
 import type { WorkflowIssueBadge } from "./model";
 
 export type WorkflowInsertKind = "experiment" | "human" | "route" | "agent";
@@ -17,9 +18,9 @@ export type WorkflowEdgeData = {
 };
 
 const INSERT_KINDS = [
-  { kind: "experiment", label: "实验节点", Icon: FlaskConical },
-  { kind: "human", label: "人工任务", Icon: UserRound },
-  { kind: "route", label: "条件分流", Icon: Split },
+  { kind: "experiment", get label() { return m.wf_label_exp_fallback(); }, Icon: FlaskConical },
+  { kind: "human", get label() { return m.wf_label_human_fallback(); }, Icon: UserRound },
+  { kind: "route", get label() { return m.wf_label_route_fallback(); }, Icon: Split },
 ] as const;
 
 // 工作流连线（n8n/Dify 工具风）：圆头贝塞尔曲线、不画箭头，线头收进目标节点圆点下方；
@@ -72,17 +73,17 @@ export function WorkflowEdge({ id, sourceX, sourceY, targetX, targetY, sourcePos
       <div className="nodrag nopan absolute z-40 pointer-events-auto" style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY - 14}px)` }}>
         <span
           className="flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-accent-red text-xs font-medium leading-none tabular-nums text-white"
-          aria-label={`这条连线有 ${data.errors.count} 个问题`}
+          aria-label={m.wf_edge_issues_aria({ count: data.errors.count })}
           title={data.errors.messages.join("\n")}
         >{data.errors.count}</span>
       </div>
     </EdgeLabelRenderer>}
     {showTools && <EdgeLabelRenderer>
       <div data-edge-insert className="nodrag nopan absolute z-50 pointer-events-auto" onMouseEnter={() => setHoverTools(true)} onMouseLeave={() => setHoverTools(false)} style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}>
-        <button type="button" aria-label="在两步之间插入节点" title="在两步之间插入节点" className="workflow-edge-add flex size-5 items-center justify-center rounded-full border border-border bg-background text-subtext shadow-control-subtle hover:border-primary hover:text-primary" onClick={(event) => { event.stopPropagation(); setMenuOpen((open) => !open); }}>
+        <button type="button" aria-label={m.wf_edge_insert_aria()} title={m.wf_edge_insert_aria()} className="workflow-edge-add flex size-5 items-center justify-center rounded-full border border-border bg-background text-subtext shadow-control-subtle hover:border-primary hover:text-primary" onClick={(event) => { event.stopPropagation(); setMenuOpen((open) => !open); }}>
           <Plus size={12} />
         </button>
-        {menuOpen && <div role="menu" aria-label="插入节点" className="absolute left-1/2 top-full z-20 mt-1 max-h-56 w-44 -translate-x-1/2 overflow-y-auto rounded-md border border-border bg-background p-1 text-sm shadow-control-subtle">
+        {menuOpen && <div role="menu" aria-label={m.wf_edge_insert_menu()} className="absolute left-1/2 top-full z-20 mt-1 max-h-56 w-44 -translate-x-1/2 overflow-y-auto rounded-md border border-border bg-background p-1 text-sm shadow-control-subtle">
           {INSERT_KINDS.map(({ kind, label, Icon }) => <button key={kind} type="button" role="menuitem" className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-start text-text hover:bg-surface" onClick={() => insert(kind)}><Icon size={14} className="text-subtext" />{label}</button>)}
           {!!data?.insertAgents?.length && <>
             <div className="mx-1 my-1 border-t border-border" />

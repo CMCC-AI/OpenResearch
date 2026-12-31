@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { overwriteGetLocale } from "../src/paraglide/runtime.js";
+overwriteGetLocale(() => "zh-CN");
 import { approvalNodeId, buildWorkflowGraph, systemNodeForStudy, systemNodeIds } from "../src/workflow/graph.ts";
 import { createLiteratureDraft, removeWorkflowTask } from "../src/workflow/model.ts";
 

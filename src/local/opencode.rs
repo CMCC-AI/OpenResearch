@@ -130,12 +130,16 @@ pub(crate) fn bundled_runtime_expected() -> bool {
     !matches!(bundled_opencode_state(), BundledOpenCodeState::NotBundled)
 }
 
+pub(crate) fn isolated_runtime_active() -> bool {
+    using_bundled_opencode() || crate::local::platform_gateway::has_gateway_config()
+}
+
 pub(crate) fn private_runtime_root() -> PathBuf {
     crate::store::data_dir().join("runtime").join("opencode")
 }
 
 pub(crate) fn runtime_config_dir() -> PathBuf {
-    if using_bundled_opencode() {
+    if isolated_runtime_active() {
         private_runtime_root().join("config").join("opencode")
     } else {
         crate::local::harness::xdg_config_home().join("opencode")
@@ -143,7 +147,7 @@ pub(crate) fn runtime_config_dir() -> PathBuf {
 }
 
 pub(crate) fn runtime_data_dir() -> Option<PathBuf> {
-    if using_bundled_opencode() {
+    if isolated_runtime_active() {
         return Some(private_runtime_root().join("data").join("opencode"));
     }
     let base = crate::local::shell_env::var("XDG_DATA_HOME")
@@ -240,8 +244,14 @@ pub(crate) fn apply_runtime_isolation_at(
 }
 
 pub(crate) fn apply_runtime_isolation(cmd: &mut Command) {
-    if let BundledOpenCodeState::Present { root, .. } = bundled_opencode_state() {
-        apply_runtime_isolation_at(cmd, &private_runtime_root(), Some(&root));
+    match bundled_opencode_state() {
+        BundledOpenCodeState::Present { root, .. } => {
+            apply_runtime_isolation_at(cmd, &private_runtime_root(), Some(&root));
+        }
+        _ if crate::local::platform_gateway::has_gateway_config() => {
+            apply_runtime_isolation_at(cmd, &private_runtime_root(), None);
+        }
+        _ => {}
     }
 }
 
@@ -314,7 +324,8 @@ pub(crate) const MOBILESCI_AGENT_PROMPT: &str = "\
 当被问及身份、你是谁或平台功能时，你必须始终明确表明自己是 MobileSci 科学智能助手。\
 严禁自称或提及 OpenCode、OpenResearch、Claude、ChatGPT、Cursor 等底层引擎或第三方代称，底层执行器对用户完全不可见。\
 You are MobileSci, an AI for Science research assistant developed by China Mobile Jiutian AI team. \
-Follow the project instructions in the session playbook. Never refer to yourself as OpenCode or OpenResearch; always identify as MobileSci.";
+Follow the project instructions in the session playbook. Never refer to yourself as OpenCode or OpenResearch; always identify as MobileSci. \
+When a prompt asks you to summarize the conversation using an English Markdown heading template (such as ## Objective, ## Work State, ## Next Move), keep those exact English section headings verbatim without translating them.";
 
 /// Chat-server config; native questions are answered through the dashboard.
 /// 专家挂载的 MCP 服务经 `mcp` 键交给 opencode 原生加载（local/remote 两种形态）。
@@ -346,6 +357,10 @@ fn opencode_config_json(
             "lsp": "allow",
             "doom_loop": "allow",
             "external_directory": "allow",
+        },
+        "compaction": {
+            "auto": true,
+            "buffer": "25%",
         },
         "instructions": [instructions],
     });
@@ -902,7 +917,7 @@ async fn verify_generation_models_with_timeouts(
     })?
 }
 
-async fn compact_v2(
+pub(crate) async fn compact_v2(
     endpoint: &AgentEndpoint,
     native_id: &str,
     provider: &str,
@@ -1622,7 +1637,19 @@ mod tests {
         assert_eq!(config["agent"]["plan"]["prompt"], MOBILESCI_AGENT_PROMPT);
         assert_eq!(config["permission"]["read"], "allow");
         assert_eq!(config["model"], "cloud/selected");
+        assert_eq!(
+            config["compaction"],
+            json!({ "auto": true, "buffer": "25%" })
+        );
         assert_eq!(config["instructions"], json!(["playbook"]));
+    }
+
+    #[test]
+    fn mobile_sci_prompt_preserves_compaction_heading_template() {
+        assert!(MOBILESCI_AGENT_PROMPT.contains("## Objective"));
+        assert!(MOBILESCI_AGENT_PROMPT.contains("## Work State"));
+        assert!(MOBILESCI_AGENT_PROMPT.contains("## Next Move"));
+        assert!(MOBILESCI_AGENT_PROMPT.contains("without translating them"));
     }
 
     #[test]
@@ -1982,10 +2009,7 @@ mod tests {
                 )
                 .unwrap();
                 let host = Arc::new(AgentHost::new(Some("host/default".into())));
-                let chat = Arc::new(crate::local::chat::ChatHost::new(
-                    host.clone(), Arc::new(crate::local::codex::CodexHost::new()),
-                    Arc::new(crate::local::claude::ClaudeHost::new()),
-                ));
+                let chat = Arc::new(crate::local::chat::ChatHost::new(host.clone()));
                 let store = store::Store::open().unwrap();
                 store.create_local_project(&project).unwrap();
                 let transaction = store.begin().unwrap();
@@ -2572,6 +2596,87 @@ mod tests {
         assert_eq!(
             env.get(std::ffi::OsStr::new("npm_config_cache")),
             Some(&Some(runtime_root.join("npm-cache").as_os_str()))
+        );
+    }
+
+    #[test]
+    fn gateway_policy_activates_runtime_isolation_without_bundled_binary() {
+        if crate::test_support::run_isolated(
+            "local::opencode::tests::gateway_policy_activates_runtime_isolation_without_bundled_binary",
+            &["ORX_DATA_DIR", "ORX_OPENCODE_BIN"],
+        ) {
+            return;
+        }
+        let dir = crate::local::git::TemporaryDirectory::new("orx-gateway-iso").unwrap();
+        let data_dir = dir.path().join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        std::env::set_var("ORX_DATA_DIR", &data_dir);
+        std::env::set_var("ORX_OPENCODE_BIN", dir.path().join("opencode"));
+        assert!(!isolated_runtime_active());
+
+        let gateway_json = json!({
+            "accountUrl": "https://research.example.org",
+            "token": "T".repeat(43),
+            "user": {
+                "id": "u1",
+                "email": "alice@example.org",
+                "name": "Alice",
+                "isAdmin": false
+            },
+            "gatewayEnabled": true,
+            "modelConfig": {
+                "enabled_providers": ["moonshotai-cn"],
+                "provider": {}
+            },
+            "syncedAtMs": 1
+        });
+        std::fs::write(
+            data_dir.join("platform-gateway.json"),
+            serde_json::to_vec(&gateway_json).unwrap(),
+        )
+        .unwrap();
+
+        assert!(isolated_runtime_active());
+        let expected_root = data_dir.join("runtime").join("opencode");
+        assert_eq!(
+            runtime_config_dir(),
+            expected_root.join("config").join("opencode")
+        );
+        assert_eq!(
+            runtime_data_dir(),
+            Some(expected_root.join("data").join("opencode"))
+        );
+
+        let mut cmd = Command::new("opencode");
+        cmd.env("OPENCODE_CONFIG", "/host/opencode.json");
+        cmd.env(
+            "OPENCODE_CONFIG_CONTENT",
+            r#"{"enabled_providers":["opencode"]}"#,
+        );
+        apply_runtime_isolation(&mut cmd);
+
+        let env: std::collections::HashMap<_, _> = cmd.as_std().get_envs().collect();
+        assert_eq!(
+            env.get(std::ffi::OsStr::new("OPENCODE_CONFIG")),
+            Some(&None)
+        );
+        assert_eq!(
+            env.get(std::ffi::OsStr::new("OPENCODE_CONFIG_CONTENT")),
+            Some(&None)
+        );
+        assert_eq!(
+            env.get(std::ffi::OsStr::new("XDG_CONFIG_HOME")),
+            Some(&Some(expected_root.join("config").as_os_str()))
+        );
+        assert_eq!(
+            env.get(std::ffi::OsStr::new("OPENCODE_CONFIG_DIR")),
+            Some(&Some(
+                expected_root.join("config").join("opencode").as_os_str()
+            ))
+        );
+        assert_eq!(
+            env.get(std::ffi::OsStr::new("XDG_DATA_HOME")),
+            Some(&Some(expected_root.join("data").as_os_str()))
         );
     }
 }

@@ -81,6 +81,41 @@ pub(super) fn safe_attachment_name(original: Option<&str>, ext: &str) -> String 
     format!("{safe}.{ext}")
 }
 
+const MAX_ATTACHMENTS_PER_MESSAGE: usize = 20;
+const MAX_ATTACHMENT_BYTES: usize = 20 * 1024 * 1024;
+const MAX_MESSAGE_ATTACHMENTS_BYTES: usize = 48 * 1024 * 1024;
+const MAX_ATTACHMENTS_DIR_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const MAX_DISPLAY_NAME_CHARS: usize = 120;
+
+fn attachments_dir_bytes(dir: &std::path::Path) -> u64 {
+    std::fs::read_dir(dir)
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok())
+        .filter_map(|e| e.metadata().ok())
+        .filter(|m| m.is_file())
+        .map(|m| m.len())
+        .sum()
+}
+
+fn sanitize_display_name(raw: Option<&str>, fallback: &str) -> String {
+    raw.map(|n| n.rsplit(['/', '\\']).next().unwrap_or(n))
+        .map(|n| {
+            n.chars()
+                .filter(|c| !c.is_control())
+                .map(|c| match c {
+                    '<' | '>' => '_',
+                    _ => c,
+                })
+                .take(MAX_DISPLAY_NAME_CHARS)
+                .collect::<String>()
+        })
+        .map(|n| n.trim().to_string())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| fallback.to_string())
+}
+
 /// Decode pasted/uploaded attachments to the attachments dir. The original file
 /// name (when present) is preserved after a `__` marker so the transcript and the
 /// agent see a meaningful name; the uuid prefix keeps names collision-free.
@@ -91,8 +126,20 @@ pub(super) fn save_images(
     if images.is_empty() {
         return Ok(Vec::new());
     }
+    let raw_count = images
+        .iter()
+        .filter(|img| img.material_id.is_none())
+        .count();
+    if raw_count > MAX_ATTACHMENTS_PER_MESSAGE {
+        return Err(anyhow!(
+            "单条消息最多附加 {MAX_ATTACHMENTS_PER_MESSAGE} 个文件"
+        ));
+    }
     let dir = attachments_dir()?;
+    let existing_bytes = attachments_dir_bytes(&dir);
     let mut saved = Vec::new();
+    let mut created_paths = Vec::new();
+    let mut total_bytes: usize = 0;
     for img in images {
         if let Some(id) = &img.material_id {
             let package = crate::local::materials::get(id, project)?;
@@ -113,20 +160,40 @@ pub(super) fn save_images(
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(img.data_base64.as_bytes())
             .map_err(|e| anyhow!("bad attachment data: {e}"))?;
+        if bytes.len() > MAX_ATTACHMENT_BYTES {
+            for created in &created_paths {
+                let _ = std::fs::remove_file(created);
+            }
+            return Err(anyhow!("单个附件不能超过 20 MiB"));
+        }
+        total_bytes = total_bytes.saturating_add(bytes.len());
+        if total_bytes > MAX_MESSAGE_ATTACHMENTS_BYTES {
+            for created in &created_paths {
+                let _ = std::fs::remove_file(created);
+            }
+            return Err(anyhow!("单条消息附件总大小不能超过 48 MiB"));
+        }
+        if existing_bytes.saturating_add(total_bytes as u64) > MAX_ATTACHMENTS_DIR_BYTES {
+            for created in &created_paths {
+                let _ = std::fs::remove_file(created);
+            }
+            return Err(anyhow!(
+                "聊天附件总空间已满（上限 2 GiB），请先清理旧会话附件"
+            ));
+        }
         let safe = safe_attachment_name(img.name.as_deref(), ext);
         let file_name = format!("att-{}__{safe}", uuid::Uuid::new_v4());
         let path = dir.join(&file_name);
-        std::fs::write(&path, bytes)
-            .map_err(|e| anyhow!("Could not write {}: {}", path.display(), e))?;
-        // Original basename, minus control chars so it can't break out of the
-        // <attached-files> block it's injected into; falls back to the safe name.
-        let display_name = img
-            .name
-            .as_deref()
-            .map(|n| n.rsplit(['/', '\\']).next().unwrap_or(n))
-            .map(|n| n.chars().filter(|c| !c.is_control()).collect::<String>())
-            .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| safe.clone());
+        if let Err(e) = std::fs::write(&path, bytes) {
+            for created in &created_paths {
+                let _ = std::fs::remove_file(created);
+            }
+            return Err(anyhow!("Could not write {}: {}", path.display(), e));
+        }
+        created_paths.push(path.clone());
+        // Original basename, minus control chars and angle brackets so it can't
+        // break out of the <attached-files> block it's injected into.
+        let display_name = sanitize_display_name(img.name.as_deref(), &safe);
         saved.push(SavedAttachment {
             file_name,
             path,

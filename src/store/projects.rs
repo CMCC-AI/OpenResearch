@@ -4,7 +4,97 @@ use serde::Serialize;
 use crate::error::Result;
 use crate::local::model::{LocalExperiment, LocalProject};
 
-use super::{now_ms, skills, Store, StoredChatMessage, StoredChatSession, StoredRun};
+use super::{now_ms, skills, Store};
+
+#[derive(Debug, Clone)]
+pub struct ProjectOwnerMigrationPlan<'a> {
+    pub target_user_id: &'a str,
+    pub target_email: Option<&'a str>,
+    pub target_account_url: Option<&'a str>,
+    pub project_id: Option<&'a str>,
+    pub from_owner_user_id: Option<&'a str>,
+    pub include_unowned: bool,
+    pub include_same_email: bool,
+    pub include_other_owners: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectMigrationCandidate {
+    pub id: String,
+    pub name: String,
+    pub previous_owner_user_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProjectOwnershipMigration {
+    pub migrated_projects: usize,
+    pub migrated_jobs: usize,
+    pub old_owner_ids: Vec<String>,
+}
+
+fn select_owner_migration_candidates(
+    conn: &rusqlite::Connection,
+    plan: &ProjectOwnerMigrationPlan<'_>,
+) -> Result<Vec<ProjectMigrationCandidate>> {
+    let target_user_id = plan.target_user_id.trim();
+    let target_email = plan.target_email.map(str::trim).filter(|s| !s.is_empty());
+    let from_owner_user_id = plan
+        .from_owner_user_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let project_id = plan.project_id.map(str::trim).filter(|s| !s.is_empty());
+
+    let mut stmt = conn.prepare(
+        "SELECT id, name, owner_user_id, owner_email
+         FROM local_projects
+         WHERE id != '__quick_chat__'",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Option<String>>(2)?
+                .filter(|v| !v.trim().is_empty()),
+            row.get::<_, Option<String>>(3)?
+                .filter(|v| !v.trim().is_empty()),
+        ))
+    })?;
+
+    let mut matched = Vec::new();
+    for item in rows {
+        let (pid, name, owner_uid, owner_email) = item?;
+        if let Some(only_pid) = project_id {
+            if pid != only_pid {
+                continue;
+            }
+        }
+        let owner_ref = owner_uid.as_deref();
+        if owner_ref == Some(target_user_id) {
+            continue;
+        }
+        let matches = match owner_ref {
+            None => plan.include_unowned,
+            Some(existing) => {
+                let match_from = from_owner_user_id.is_some_and(|from| existing == from);
+                let match_email = plan.include_same_email
+                    && target_email.is_some_and(|target_e| {
+                        owner_email
+                            .as_deref()
+                            .is_some_and(|e| e.eq_ignore_ascii_case(target_e))
+                    });
+                match_from || match_email || plan.include_other_owners
+            }
+        };
+        if matches {
+            matched.push(ProjectMigrationCandidate {
+                id: pid,
+                name,
+                previous_owner_user_id: owner_uid,
+            });
+        }
+    }
+    Ok(matched)
+}
 
 #[derive(Debug, Clone)]
 pub struct ProjectActivitySummary {
@@ -18,135 +108,6 @@ pub struct ProjectActivitySummary {
 
 impl Store {
     // --- local projects (orx up) ---
-
-    /// Atomically install a fully-materialized demo project. The project id is
-    /// the idempotency key: a completed prior seed is left byte-for-byte intact.
-    pub fn create_demo_snapshot(
-        &self,
-        project: &LocalProject,
-        experiments: &[crate::local::model::LocalExperiment],
-        run: &StoredRun,
-        sessions: &[StoredChatSession],
-        messages: &[StoredChatMessage],
-    ) -> Result<bool> {
-        let tx = self.begin()?;
-        let inserted = tx.execute(
-            &format!("INSERT OR IGNORE INTO local_projects ({PROJECT_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"),
-            params![
-                project.id,
-                project.name,
-                project.slug,
-                project.github_owner,
-                project.github_repo,
-                project.github_sync_enabled,
-                project.baseline_branch,
-                project.repo_path,
-                project.run_command,
-                project.paper_id,
-                project.created_at,
-                project.updated_at,
-            ],
-        )?;
-        if inserted == 0 {
-            tx.commit()?;
-            return Ok(false);
-        }
-        for experiment in experiments {
-            tx.execute(
-                &format!("INSERT INTO local_experiments ({EXPERIMENT_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"),
-                params![
-                    experiment.id,
-                    experiment.project_id,
-                    experiment.parent_experiment_id,
-                    experiment.slug,
-                    experiment.branch_name,
-                    experiment.title,
-                    experiment.description,
-                    experiment.run_command,
-                    experiment.agent_status,
-                    experiment.created_at,
-                    experiment.updated_at,
-                    experiment.chat_session_id,
-                    experiment.archived,
-                ],
-            )?;
-        }
-        tx.execute(
-            "INSERT INTO runs (id, experiment_id, project_id, status, backend_json, command,
-                               created_at, updated_at, ended_at, exit_code, commit_sha,
-                               result_markdown, cancel_requested, chat_session_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
-            params![
-                run.id,
-                run.experiment_id,
-                run.project_id,
-                run.status,
-                run.backend_json,
-                run.command,
-                run.created_at,
-                run.updated_at,
-                run.ended_at,
-                run.exit_code,
-                run.commit_sha,
-                run.result_markdown,
-                run.cancel_requested,
-                run.chat_session_id,
-            ],
-        )?;
-        for session in sessions {
-            tx.execute(
-                "INSERT INTO chat_sessions (id, project_id, harness, native_session_id, title,
-                                            title_source, model, service_tier, permission_mode, plan_mode,
-                                            plan_reset_pending, reasoning_level,
-                                            archived, context_usage_json, bootstrap_context,
-                                            active_leaf_id, created_at, updated_at, side_parent_session_id, side_parent_leaf_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
-                params![
-                    session.id,
-                    session.project_id,
-                    session.harness,
-                    session.native_session_id,
-                    session.title,
-                    session.title_source,
-                    session.model,
-                    session.service_tier,
-                    session.permission_mode,
-                    session.plan_mode,
-                    session.plan_reset_pending,
-                    session.reasoning_level,
-                    session.archived,
-                    session.context_usage_json,
-                    session.bootstrap_context,
-                    session.active_leaf_id,
-                    session.created_at,
-                    session.updated_at,
-                    session.side_parent_session_id,
-                    session.side_parent_leaf_id,
-                ],
-            )?;
-        }
-        for message in messages {
-            tx.execute(
-                "INSERT INTO chat_messages (id, session_id, role, parts_json, created_at,
-                                            parent_id, base_native_session_id,
-                                            result_native_session_id, completed_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                params![
-                    message.id,
-                    message.session_id,
-                    message.role,
-                    message.parts_json,
-                    message.created_at,
-                    message.parent_id,
-                    message.base_native_session_id,
-                    message.result_native_session_id,
-                    message.completed_at,
-                ],
-            )?;
-        }
-        tx.commit()?;
-        Ok(true)
-    }
 
     pub fn create_local_project(&self, p: &LocalProject) -> Result<()> {
         self.conn.execute(
@@ -219,12 +180,173 @@ impl Store {
             .filter(|v| !v.trim().is_empty()))
     }
 
+    #[cfg(test)]
     pub fn set_local_project_owner(&self, id: &str, owner_user_id: Option<&str>) -> Result<()> {
         self.conn.execute(
             "UPDATE local_projects SET owner_user_id = ?2 WHERE id = ?1",
             params![id, owner_user_id],
         )?;
         Ok(())
+    }
+
+    pub fn set_local_project_owner_context(
+        &self,
+        id: &str,
+        owner_user_id: Option<&str>,
+        owner_email: Option<&str>,
+        owner_account_url: Option<&str>,
+    ) -> Result<()> {
+        self.conn.execute(
+            "UPDATE local_projects
+             SET owner_user_id = ?2,
+                 owner_email = ?3,
+                 owner_account_url = ?4
+             WHERE id = ?1",
+            params![id, owner_user_id, owner_email, owner_account_url],
+        )?;
+        Ok(())
+    }
+
+    pub fn backfill_local_project_owner_context(
+        &self,
+        owner_user_id: &str,
+        owner_email: &str,
+        owner_account_url: &str,
+    ) -> Result<usize> {
+        let count = self.conn.execute(
+            "UPDATE local_projects
+             SET owner_email = ?2,
+                 owner_account_url = ?3
+             WHERE id != '__quick_chat__'
+               AND owner_user_id = ?1
+               AND (owner_email IS NULL OR owner_email = ''
+                    OR owner_account_url IS NULL OR owner_account_url = ''
+                    OR LOWER(owner_account_url) != LOWER(?3))",
+            params![owner_user_id, owner_email, owner_account_url],
+        )?;
+        Ok(count)
+    }
+
+    pub fn count_same_email_other_owner_projects(
+        &self,
+        active_user_id: &str,
+        active_email: &str,
+    ) -> Result<usize> {
+        if active_email.trim().is_empty() {
+            return Ok(0);
+        }
+        let count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM local_projects
+             WHERE id != '__quick_chat__'
+               AND owner_user_id IS NOT NULL
+               AND owner_user_id != ''
+               AND owner_user_id != ?1
+               AND owner_email IS NOT NULL
+               AND LOWER(owner_email) = LOWER(?2)",
+            params![active_user_id, active_email.trim()],
+            |row| row.get(0),
+        )?;
+        Ok(count.max(0) as usize)
+    }
+
+    pub fn preview_local_projects_owner_migration(
+        &self,
+        plan: &ProjectOwnerMigrationPlan<'_>,
+    ) -> Result<Vec<ProjectMigrationCandidate>> {
+        select_owner_migration_candidates(&self.conn, plan)
+    }
+
+    pub fn migrate_local_projects_owner(
+        &self,
+        plan: &ProjectOwnerMigrationPlan<'_>,
+    ) -> Result<ProjectOwnershipMigration> {
+        let target_user_id = plan.target_user_id.trim();
+        let target_email = plan.target_email.map(str::trim).filter(|s| !s.is_empty());
+        let target_account_url = plan
+            .target_account_url
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let from_owner_user_id = plan
+            .from_owner_user_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let project_id = plan.project_id.map(str::trim).filter(|s| !s.is_empty());
+
+        let tx = self.begin()?;
+        let matched = select_owner_migration_candidates(&tx, plan)?;
+        let old_owner_set: std::collections::BTreeSet<String> = matched
+            .iter()
+            .filter_map(|c| c.previous_owner_user_id.clone())
+            .collect();
+
+        let mut migrated_projects = 0usize;
+        let mut migrated_jobs = 0usize;
+        for candidate in &matched {
+            migrated_projects += tx.execute(
+                "UPDATE local_projects
+                 SET owner_user_id = ?2,
+                     owner_email = COALESCE(?3, owner_email),
+                     owner_account_url = COALESCE(?4, owner_account_url)
+                 WHERE id = ?1",
+                params![
+                    &candidate.id,
+                    target_user_id,
+                    target_email,
+                    target_account_url
+                ],
+            )?;
+            migrated_jobs += tx.execute(
+                "UPDATE local_jobs
+                 SET owner_user_id = ?2
+                 WHERE project_id = ?1
+                   AND (owner_user_id IS NULL OR owner_user_id = '' OR owner_user_id != ?2)",
+                params![&candidate.id, target_user_id],
+            )?;
+        }
+
+        if project_id.is_none() {
+            if plan.include_unowned {
+                migrated_jobs += tx.execute(
+                    "UPDATE local_jobs
+                     SET owner_user_id = ?1
+                     WHERE owner_user_id IS NULL OR owner_user_id = ''",
+                    params![target_user_id],
+                )?;
+            }
+            if let Some(from_uid) = from_owner_user_id {
+                migrated_jobs += tx.execute(
+                    "UPDATE local_jobs
+                     SET owner_user_id = ?2
+                     WHERE owner_user_id = ?1 AND owner_user_id != ?2",
+                    params![from_uid, target_user_id],
+                )?;
+            }
+            if plan.include_other_owners {
+                migrated_jobs += tx.execute(
+                    "UPDATE local_jobs
+                     SET owner_user_id = ?1
+                     WHERE owner_user_id IS NOT NULL
+                       AND owner_user_id != ''
+                       AND owner_user_id != ?1",
+                    params![target_user_id],
+                )?;
+            }
+            for old_uid in &old_owner_set {
+                migrated_jobs += tx.execute(
+                    "UPDATE local_jobs
+                     SET owner_user_id = ?2
+                     WHERE owner_user_id = ?1 AND owner_user_id != ?2",
+                    params![old_uid, target_user_id],
+                )?;
+            }
+        }
+
+        tx.commit()?;
+        Ok(ProjectOwnershipMigration {
+            migrated_projects,
+            migrated_jobs,
+            old_owner_ids: old_owner_set.into_iter().collect(),
+        })
     }
 
     pub fn list_local_project_owners(
@@ -255,14 +377,6 @@ impl Store {
             |row| row.get(0),
         )?;
         Ok(count.max(0) as usize)
-    }
-
-    pub fn claim_unowned_local_projects(&self, owner_user_id: &str) -> Result<usize> {
-        let count = self.conn.execute(
-            "UPDATE local_projects SET owner_user_id = ?1 WHERE id != '__quick_chat__' AND (owner_user_id IS NULL OR owner_user_id = '')",
-            [owner_user_id],
-        )?;
-        Ok(count)
     }
 
     /// Delete a project and everything hanging off it (chats, runs,

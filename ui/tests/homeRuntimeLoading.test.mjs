@@ -4,6 +4,7 @@ import React from "react";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import * as jsx from "react/jsx-runtime";
+import { zhMessages } from "./paraglideMock.mjs";
 
 const source = readFileSync(new URL("../src/routePages.tsx", import.meta.url), "utf8");
 const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -11,7 +12,7 @@ function home(projects, state) {
   let query = 0;
   const empty = new Proxy({}, { get: () => () => null });
   const mocks = {
-    react: { ...React, useEffect() {}, useRef: value => ({ current: value }), useState: value => [value, () => {}] },
+    react: { ...React, useEffect() {}, useRef: value => ({ current: value }), useState: value => [typeof value === "function" ? value() : value, () => {}] },
     "react/jsx-runtime": jsx,
     "@tanstack/react-query": { useQuery: () => [projects, state][query++], isCancelledError: () => false },
     "@tanstack/react-router": { useRouteContext: () => ({ queryClient: {} }), useNavigate: () => () => {}, useSearch: () => ({}) },
@@ -21,6 +22,7 @@ function home(projects, state) {
     "./components/UpdateBanner": { useUpdateStatus: () => ({ status: null }) },
     "./components/ProjectsHome": { ProjectsHome: "ProjectsHome" },
     "./product/ProductNav": { PlatformFrame: "PlatformFrame" },
+    "./paraglide/messages.js": { m: zhMessages },
   };
   const exports = {};
   new Function("require", "exports", code)(name => mocks[name] ?? empty, exports);

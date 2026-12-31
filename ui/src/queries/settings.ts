@@ -51,6 +51,19 @@ export const getLocalMachineQuery = () => queryOptions({
   staleTime: 300_000,
 });
 
+export const getLocalUsageQuery = (enabled = true) => queryOptions({
+  queryKey: workspaceKey("getLocalUsage"),
+  queryFn: ({ signal }) => api.getLocalUsage(signal),
+  enabled,
+  retry: false,
+  staleTime: 4_000,
+  refetchInterval: (query) => (
+    query.state.error || (typeof document !== "undefined" && document.hidden)
+      ? false
+      : 5_000
+  ),
+});
+
 export const getOpenResearchSettingsQuery = () => queryOptions({
   queryKey: workspaceKey("getOpenResearchSettings"),
   queryFn: ({ signal }) => api.getOpenResearchSettings(signal),
@@ -129,12 +142,6 @@ export const getProjectGitStatusQuery = (projectId: string) => queryOptions({
   staleTime: 30_000,
 });
 
-export const getTelemetryQuery = () => queryOptions({
-  queryKey: workspaceKey("getTelemetry"),
-  queryFn: ({ signal }) => api.getTelemetry(signal),
-  staleTime: 300_000,
-});
-
 export const getHarnessSetupCommandsQuery = () => queryOptions({
   queryKey: workspaceKey("getHarnessSetupCommands"),
   queryFn: ({ signal }) => api.getHarnessSetupCommands(signal),
@@ -204,13 +211,4 @@ export const getLocalModelsQuery = () => queryOptions({
   queryKey: workspaceKey("getLocalModels"),
   queryFn: ({ signal }) => api.getLocalModels(signal),
   staleTime: 30_000,
-});
-
-export const reportLocaleQuery = (locale: string) => queryOptions({
-  queryKey: workspaceKey("reportLocale", locale),
-  queryFn: ({ signal }) => api.reportLocale(locale, signal),
-  staleTime: 0,
-  retry: 3,
-  retryDelay: 1_000,
-  refetchOnWindowFocus: false,
 });

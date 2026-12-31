@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import ts from "typescript";
+import { zhMessages } from "./paraglideMock.mjs";
 import * as readOnlyApi from "../src/readOnlyApi.ts";
 import { stripAppBase } from "../src/appBasePath.ts";
 
@@ -11,7 +12,7 @@ function load(path, stubs) {
   const source = readFileSync(new URL(path, import.meta.url), "utf8");
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   const exports = {};
-  new Function("require", "exports", code)((name) => name in stubs ? stubs[name] : require(name), exports);
+  new Function("require", "exports", code)((name) => name in stubs ? stubs[name] : (name.endsWith("/paraglide/messages.js") ? { m: zhMessages } : require(name)), exports);
   return exports;
 }
 

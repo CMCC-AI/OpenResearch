@@ -1,7 +1,24 @@
-import { deleteChatSession, endResearchStudy, getResearchStudy } from "./api";
+import { deleteChatSession, endResearchStudy, getResearchStudy, HttpResponseError } from "./api";
 
-/** 后端在会话关联的研究仍活动时拒绝删除；用它的文案识别这一种失败。 */
-export const researchBlocksSessionDelete = (message: string) => message.includes("研究还没结束");
+/**
+ * Returns true when deleting a session was rejected because an associated research
+ * study is still active. Prefers the structured `RESEARCH_ACTIVE` error code and
+ * falls back to bilingual message matching for backward compatibility.
+ */
+export const researchBlocksSessionDelete = (errorOrMessage: unknown): boolean => {
+  if (errorOrMessage instanceof HttpResponseError && errorOrMessage.code === "RESEARCH_ACTIVE") {
+    return true;
+  }
+  const message =
+    typeof errorOrMessage === "string"
+      ? errorOrMessage
+      : errorOrMessage instanceof Error
+        ? errorOrMessage.message
+        : "";
+  if (message.includes("\u7814\u7a76\u8fd8\u6ca1\u7ed3\u675f")) return true; // i18n-legacy-cjk
+  const lower = message.toLowerCase();
+  return lower.includes("active research") || lower.includes("research study is still active");
+};
 
 /**
  * 结束会话关联的研究后再删除会话。

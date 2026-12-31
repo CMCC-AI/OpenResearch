@@ -6,15 +6,18 @@ import type { ChatState } from "../queries/chatState";
 import { queryClient, workspaceKey } from "../queries/client";
 import { useChatState } from "../queries/chatStore";
 import { activePath } from "../transcriptTree";
+import { m } from "../paraglide/messages.js";
 import { expertRoles, researchArtifactLabel, researchAttention, researchConversationNotices, researchDeliveryConfirmed, researchDisplayContent, researchFileSize, researchProgress, researchTaskStatus, resolveArtifactLinkPath, type ResearchStudy, type ResearchTask, type ResearchTaskStatus, type WorkflowState } from "../research";
 import { researchTimelineActive } from "../researchTimeline";
+import { formatTaskTiming } from "../taskTiming";
+import { useNow } from "../useNow";
 import { agentAvatarSrc } from "../workflow/agentAvatar";
 import { sha256Hex } from "../product/sha256";
 import type { TabOpenIntent } from "../tabPreview";
 import { Button, Spinner } from "./ui";
 import { Md } from "./Md";
 import { ResearchPanel } from "./ResearchPanel";
-import { HumanSubmitForm } from "./ResearchWorkflow";
+import { HumanSubmitForm } from "./ResearchWorkflowParts";
 import { useReadOnlyWorkspace } from "./ReadOnlyWorkspace";
 
 type ExpertRenderer = (message: ChatMessage, sessionId: string, running: boolean) => ReactNode;
@@ -49,9 +52,9 @@ function ExpertTranscript({ projectId, sessionId, renderMessage, live = false }:
 
 function ExpertTranscriptView({ state, history, sessionId, renderMessage, live = false }: { state: ChatState; history: ReturnType<typeof useChatState>[2]; sessionId: string; renderMessage: ExpertRenderer; live?: boolean }) {
   const messages = expertMessages(state, sessionId);
-  if (history.isPending) return <p role="status" className="flex items-center gap-2 text-sm text-subtext"><Spinner />正在读取专家记录…</p>;
-  if (history.error) return <div role="alert" className="text-sm text-accent-red">专家记录读取失败<Button size="small" onClick={() => void history.refetch()}>重试</Button></div>;
-  return <div className="flex flex-col gap-4">{messages.length ? messages.map(message => <div key={message.id} data-expert-message-id={message.id}>{renderMessage(message, sessionId, (live || state.busySessions.has(sessionId)) && message === messages.at(-1))}</div>) : <p role="status" className="m-0 text-sm text-subtext">等待专家上报进展。</p>}</div>;
+  if (history.isPending) return <p role="status" className="flex items-center gap-2 text-sm text-subtext"><Spinner />{m.rconv_loading_records()}</p>;
+  if (history.error) return <div role="alert" className="text-sm text-accent-red">{m.rconv_records_failed()}<Button size="small" onClick={() => void history.refetch()}>{m.app_retry()}</Button></div>;
+  return <div className="flex flex-col gap-4">{messages.length ? messages.map(message => <div key={message.id} data-expert-message-id={message.id}>{renderMessage(message, sessionId, (live || state.busySessions.has(sessionId)) && message === messages.at(-1))}</div>) : <p role="status" className="m-0 text-sm text-subtext">{m.rconv_waiting_progress()}</p>}</div>;
 }
 
 /** 专家最新的一句说明：从最后一条回复往前找第一段有字的正文。 */
@@ -66,20 +69,24 @@ function latestExpertLine(messages: ChatMessage[]): string | null {
   return null;
 }
 
-/** 发言行的正文区：运行中只露最新一句；展开后，或专家正等着用户回答时，才铺出全程。 */
-function ExpertSpeechBody({ projectId, sessionId, renderMessage, live, expanded }: { projectId: string; sessionId: string; renderMessage: ExpertRenderer; live: boolean; expanded: boolean }) {
+/** 发言行的正文区：运行中只露最新一句和耗时；展开后，或专家正等着用户回答时，才铺出全程。 */
+function ExpertSpeechBody({ projectId, sessionId, renderMessage, live, expanded, startedAt }: { projectId: string; sessionId: string; renderMessage: ExpertRenderer; live: boolean; expanded: boolean; startedAt?: number }) {
   const [state, , history] = useChatState(projectId, sessionId);
   const messages = expertMessages(state, sessionId);
   const awaitingAnswer = messages.some(message => message.parts.some(part => part.type === "prompt" && Boolean(part.prompt) && !part.prompt!.resolved));
+  // 时间感只在运行中展示：跑多久（会话创建时刻起算）、最近一次开口离现在多远，卡住时一眼可辨。
+  const now = useNow(30000, live);
+  const timing = live && startedAt !== undefined ? formatTaskTiming({ startedAt, now, lastOutputAt: messages.length ? messages.at(-1)!.createdAt : null }) : null;
   return <>
-    {live && <p className="m-0 truncate text-xs text-subtext">{latestExpertLine(messages) ?? "正在执行…"}</p>}
+    {live && <p className="m-0 truncate text-xs text-subtext">{latestExpertLine(messages) ?? m.rconv_executing()}</p>}
+    {timing && <p className="m-0 text-xs text-subtext">{timing}</p>}
     {(expanded || awaitingAnswer) && <div className="rounded-lg bg-surface p-3"><ExpertTranscriptView state={state} history={history} sessionId={sessionId} renderMessage={renderMessage} live={live} /></div>}
   </>;
 }
 
 /** 群聊时间线里一位专家的发言：头像加名字，正文是它的话。运行中只露最新一句，展开才看全程；
  * 完成后原位换成总结。专家的提问卡等不得折叠，出现时自动展开。 */
-export function ExpertSpeechRow({ projectId, study, task, renderMessage, onOpenSession }: { projectId: string; study: ResearchStudy; task: ResearchTask; renderMessage: ExpertRenderer; onOpenSession?: (id: string) => void }) {
+export function ExpertSpeechRow({ projectId, study, task, renderMessage, onOpenSession, onInspectInWorkflow, startedAt }: { projectId: string; study: ResearchStudy; task: ResearchTask; renderMessage: ExpertRenderer; onOpenSession?: (id: string) => void; /** 在右侧流程总览里定位这一步。 */ onInspectInWorkflow?: (taskId: string) => void; /** 专家开口时刻（会话创建时刻）：运行中用它算「已运行多久」。 */ startedAt?: number }) {
   const [expanded, setExpanded] = useState(false);
   const live = task.state === "running";
   const status = researchTaskStatus(study, task);
@@ -89,7 +96,7 @@ export function ExpertSpeechRow({ projectId, study, task, renderMessage, onOpenS
   const summary = live ? null : task.summary?.trim() || (status.headline ? [status.headline, status.detail].filter(Boolean).join("\n\n") : null);
   const avatar = route ? null : agentAvatarSrc(task.agent?.id ?? task.role);
   // 小标只放状态词：分流节点的完整判定（走了哪条分支、依据）留在正文里，不挤占名字。
-  const pill = status.headline ? "已判定" : status.state === "blocked" ? "待处理" : status.label;
+  const pill = status.headline ? m.rconv_decided_pill() : status.state === "blocked" ? m.rconv_blocked_pill() : status.label;
   return <div className="expert-speech flex min-w-0 flex-col" data-expert-task-id={task.id} data-speaker-name={name}>
     <div className="flex items-center gap-2.5">
       {route ? <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary-subtle text-primary"><Diamond size={14} aria-hidden="true" /></span>
@@ -99,13 +106,14 @@ export function ExpertSpeechRow({ projectId, study, task, renderMessage, onOpenS
       <span role="status" title={status.label} className={`ms-auto inline-flex min-w-0 shrink items-center gap-1 truncate rounded-full bg-background px-2 py-0.5 text-xs ${stateTextTone[status.state]}`}><StateIcon state={status.state} /><span className="truncate">{pill}</span></span>
     </div>
     <div className="mt-1.5 flex min-w-0 flex-col gap-2 ps-9">
-      {(live || expanded) && task.sessionId && <ExpertSpeechBody projectId={projectId} sessionId={task.sessionId} renderMessage={renderMessage} live={live} expanded={expanded} />}
+      {(live || expanded) && task.sessionId && <ExpertSpeechBody projectId={projectId} sessionId={task.sessionId} renderMessage={renderMessage} live={live} expanded={expanded} startedAt={startedAt} />}
       {summary && <div className={`min-w-0 text-sm leading-relaxed text-text${expanded ? "" : " line-clamp-4"}`}><Md text={summary} /></div>}
       {status.state === "blocked" && <p className="m-0 text-xs text-accent-amber">{status.label}</p>}
       {!summary && !live && status.state !== "blocked" && <p className="m-0 text-sm text-subtext">{status.label}</p>}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-        {task.sessionId && <button type="button" data-work-toggle aria-expanded={expanded} onClick={() => setExpanded(value => !value)} className="text-subtext hover:text-text">{expanded ? "收起全程" : "展开全程"}</button>}
-        {task.sessionId && onOpenSession && <button type="button" className="text-primary hover:underline" onClick={() => onOpenSession(task.sessionId!)}>{route ? "查看判断对话" : "打开专家对话"}</button>}
+        {task.sessionId && <button type="button" data-work-toggle aria-expanded={expanded} onClick={() => setExpanded(value => !value)} className="text-subtext hover:text-text">{expanded ? m.rconv_collapse_all() : m.rconv_expand_all()}</button>}
+        {task.sessionId && onOpenSession && <button type="button" className="text-primary hover:underline" onClick={() => onOpenSession(task.sessionId!)}>{route ? m.rconv_view_route_chat() : m.rconv_open_expert_chat()}</button>}
+        {onInspectInWorkflow && <button type="button" className="text-subtext hover:text-text" onClick={() => onInspectInWorkflow(task.id)}>{m.rconv_inspect_in_workflow()}</button>}
       </div>
     </div>
   </div>;
@@ -118,8 +126,8 @@ function useArtifactText(projectId: string, studyId: string, artifact: ResearchT
     enabled,
     queryFn: async ({ signal }) => {
       const file = await getArtifactFileText(projectId, `research/${studyId}/${artifact.path}`, signal);
-      if (!file) throw new Error("产物文件不存在，请检查执行记录。");
-      if (!file.binary && !file.truncated && await sha256Hex(new TextEncoder().encode(file.content)) !== artifact.sha256) throw new Error("产物内容已变化，与本次验收版本不一致。");
+      if (!file) throw new Error(m.rconv_artifact_missing());
+      if (!file.binary && !file.truncated && await sha256Hex(new TextEncoder().encode(file.content)) !== artifact.sha256) throw new Error(m.rconv_artifact_changed());
       // 交接用的 YAML frontmatter 不进入阅读视图；哈希仍按原文校验，下载也保留原文。
       return file.binary ? file : { ...file, content: researchDisplayContent(file.content) };
     },
@@ -156,21 +164,21 @@ function artifactLinkResolver(studyId: string, currentPath: string, paths: Set<s
 
 function ArtifactBody({ projectId, studyId, artifact, paths, query, contentClassName, onOpenArtifactFile }: { projectId: string; studyId: string; artifact: ResearchTask["artifacts"][number]; paths: Set<string>; query: ReturnType<typeof useArtifactText>; contentClassName?: string; onOpenArtifactFile?: (path: string, intent: TabOpenIntent) => void }) {
   const readOnly = useReadOnlyWorkspace();
-  if (query.isPending) return <p role="status" className="text-sm text-subtext">正在读取产物…</p>;
-  if (query.error) return <div role="alert" className="text-sm text-accent-red">{query.error.message}<Button size="small" onClick={() => void query.refetch()}>重试</Button></div>;
-  if (query.data?.binary) return <p className="text-sm text-subtext">此格式通过文件查看。</p>;
+  if (query.isPending) return <p role="status" className="text-sm text-subtext">{m.rconv_loading_artifact()}</p>;
+  if (query.error) return <div role="alert" className="text-sm text-accent-red">{query.error.message}<Button size="small" onClick={() => void query.refetch()}>{m.app_retry()}</Button></div>;
+  if (query.data?.binary) return <p className="text-sm text-subtext">{m.rconv_binary_format()}</p>;
   return <>
     <div className={`file-view-md min-w-0${contentClassName ? ` ${contentClassName}` : ""}`}><Md text={query.data?.content ?? ""} inert={Boolean(readOnly)} resolveImageSrc={artifactImageResolver(projectId, studyId, artifact, paths)} onOpenFile={onOpenArtifactFile ? (path, _line, _exp, _ref, intent) => onOpenArtifactFile(path, intent) : undefined} resolveFilePath={onOpenArtifactFile ? artifactLinkResolver(studyId, artifact.path, paths) : undefined} /></div>
-    {query.data?.truncated && <p className="m-0 text-xs text-subtext">仅显示部分内容，可下载源文件查看完整内容。</p>}
+    {query.data?.truncated && <p className="m-0 text-xs text-subtext">{m.rconv_partial_content()}</p>}
   </>;
 }
 
 function taskDisplayName(task: ResearchTask): string {
   if (task.agent?.name) return task.agent.name;
   if (task.role && expertRoles[task.role]) return expertRoles[task.role];
-  if (task.kind === "route") return "条件分流";
-  if (task.kind === "human") return "人工任务";
-  if (task.kind === "experiment") return "实验执行";
+  if (task.kind === "route") return m.rconv_kind_route();
+  if (task.kind === "human") return m.rconv_kind_human();
+  if (task.kind === "experiment") return m.rconv_kind_exp();
   return task.role || task.id;
 }
 
@@ -187,7 +195,7 @@ function ResearchArtifact({ projectId, studyId, artifact, paths, onOpenArtifactF
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-2">
           <span className="truncate text-sm text-text">{label ?? researchArtifactLabel(artifact.path)}</span>
-          {!deliverable && <span className="shrink-0 rounded bg-surface px-1.5 py-0.5 text-xs text-subtext">过程记录</span>}
+          {!deliverable && <span className="shrink-0 rounded bg-surface px-1.5 py-0.5 text-xs text-subtext">{m.rconv_process_record()}</span>}
         </span>
         <span className="mt-0.5 block truncate text-xs text-subtext">{meta}</span>
       </span>
@@ -196,15 +204,15 @@ function ResearchArtifact({ projectId, studyId, artifact, paths, onOpenArtifactF
     <div className="flex flex-col gap-2 pb-3 ps-9">
       <ArtifactBody projectId={projectId} studyId={studyId} artifact={artifact} paths={paths} query={query} contentClassName="max-h-96 overflow-y-auto rounded-lg bg-surface p-3" onOpenArtifactFile={onOpenArtifactFile} />
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-        {onOpenArtifactFile && <button type="button" className="text-primary hover:underline" onClick={() => onOpenArtifactFile(`artifacts/${path}`, "preview")}>在文件中打开</button>}
-        {!readOnly && <a className="text-primary hover:underline" href={artifactUrl(projectId, path)} download>下载源文件</a>}
+        {onOpenArtifactFile && <button type="button" className="text-primary hover:underline" onClick={() => onOpenArtifactFile(`artifacts/${path}`, "preview")}>{m.rconv_open_in_files()}</button>}
+        {!readOnly && <a className="text-primary hover:underline" href={artifactUrl(projectId, path)} download>{m.rconv_download_source()}</a>}
       </div>
     </div>
   </details>;
 }
 
 function historicalStatus(task: ResearchTask): ResearchTaskStatus {
-  return { state: task.state === "completed" ? "completed" : "stopped", label: `历史版本 · ${task.state === "completed" ? "已验收" : task.state === "running" ? "执行记录" : "未完成"}` };
+  return { state: task.state === "completed" ? "completed" : "stopped", label: m.rconv_hist_label({ status: task.state === "completed" ? m.rconv_hist_accepted() : task.state === "running" ? m.rconv_hist_running() : m.rconv_hist_incomplete() }) };
 }
 
 /** One checklist row per expert task; running rows expand to the live transcript, finished ones stay collapsed. */
@@ -239,7 +247,7 @@ function TaskRow({ projectId, study, task, version, renderMessage, onOpenArtifac
   const open = expanded && canExpand;
   const runningLive = current && task.state === "running";
   const paths = new Set(study.plans.find(plan => plan.version === version)?.tasks.flatMap(item => item.artifacts.map(file => file.path)) ?? []);
-  const counters = `${(task.reworkCount ?? 0) > 0 ? ` · 触发返工 ${task.reworkCount} 轮` : ""}${(task.attempts ?? 0) > 0 ? ` · 重试 ${task.attempts} 次` : ""}`;
+  const counters = `${(task.reworkCount ?? 0) > 0 ? m.rconv_rework_suffix({ count: task.reworkCount ?? 0 }) : ""}${(task.attempts ?? 0) > 0 ? m.rconv_retry_suffix({ count: task.attempts ?? 0 }) : ""}`;
   // 状态文案长短不定（人工任务的简介、分流判定的依据）：宽行里标题按需占宽、最多 65%，状态拿走其余空间，
   // 放不下才省略；行本身不够宽（窄视口，或宽视口里的窄栏）时状态排到标题下方完整换行。
   // 长说明（detail）另起一行；图标与箭头对齐标题行，不随行高漂移。
@@ -258,7 +266,7 @@ function TaskRow({ projectId, study, task, version, renderMessage, onOpenArtifac
     </span>
     <span className="flex h-5 shrink-0 self-start items-center"><ChevronDown size={14} className={`shrink-0 text-subtext transition-transform ${open ? "" : "-rotate-90"}`} aria-hidden="true" /></span>
   </>;
-  return <li data-research-task-id={task.id} aria-label={`专家任务 · ${name}`} className="min-w-0">
+  return <li data-research-task-id={task.id} aria-label={m.rconv_task_aria({ name })} className="min-w-0">
     {canExpand ? <button type="button" aria-expanded={open} onClick={() => setExpanded(value => !value)} className="@container flex w-full items-center gap-2.5 px-3 py-2.5 text-start transition-colors hover:bg-surface focus-visible:outline-2 focus-visible:outline-primary">{header}</button> : <div className="@container flex w-full items-center gap-2.5 px-3 py-2.5">{header}</div>}
     {open && <div className="flex flex-col gap-3 border-t border-border-variant px-3 py-3">
       <div className="flex min-w-0 items-start gap-3">
@@ -266,25 +274,25 @@ function TaskRow({ projectId, study, task, version, renderMessage, onOpenArtifac
         {runningLive && task.sessionId && !readOnly && <Button size="small" variant="ghost" disabled={cancelling} className="shrink-0" onClick={() => {
           setCancelling(true); setCancelError(null);
           void interruptChat(task.sessionId!).catch(error => { setCancelError(error instanceof Error ? error.message : String(error)); }).finally(() => { setCancelling(false); void queryClient.invalidateQueries({ queryKey: workspaceKey("researchStudy", study.sessionId) }); });
-        }}><CircleStop size={13} aria-hidden="true" />{cancelling ? "正在停止…" : "停止该专家"}</Button>}
+        }}><CircleStop size={13} aria-hidden="true" />{cancelling ? m.rconv_stopping() : m.rconv_stop_expert()}</Button>}
       </div>
       {humanAwaiting && !readOnly && <HumanSubmitForm study={study} task={task} />}
-      {cancelError && <p role="alert" className="m-0 text-sm text-accent-red">停止失败：{cancelError}</p>}
-      {task.verdict?.status === "blocked" && <p role="status" className="m-0 text-sm text-accent-amber">需处理：{task.verdict.reasons.join("；")}</p>}
-      {task.summary && <div className="flex min-w-0 flex-col gap-1 rounded-lg bg-surface p-3"><span className="text-xs text-subtext">专家工作摘要</span><div className="min-w-0 text-sm leading-relaxed text-text"><Md text={task.summary} /></div></div>}
-      {current && task.kind === "human" && task.state === "completed" && delivered && study.status === "active" && <p className="m-0 text-xs text-subtext">交付已确认；如需修改这一步，请在下方输入框让研究负责人重做这一步及其后续任务。</p>}
+      {cancelError && <p role="alert" className="m-0 text-sm text-accent-red">{m.rconv_stop_failed({ error: cancelError })}</p>}
+      {task.verdict?.status === "blocked" && <p role="status" className="m-0 text-sm text-accent-amber">{m.rconv_action_needed({ reasons: task.verdict.reasons.join("; ") })}</p>}
+      {task.summary && <div className="flex min-w-0 flex-col gap-1 rounded-lg bg-surface p-3"><span className="text-xs text-subtext">{m.rconv_expert_summary()}</span><div className="min-w-0 text-sm leading-relaxed text-text"><Md text={task.summary} /></div></div>}
+      {current && task.kind === "human" && task.state === "completed" && delivered && study.status === "active" && <p className="m-0 text-xs text-subtext">{m.rconv_delivered_edit_hint()}</p>}
       {canReopen && <div className="flex flex-col gap-2">
         {confirmReopen ? <div className="flex flex-wrap items-center gap-2 rounded-lg bg-accent-amber-subtle p-2.5 text-xs">
-          <span className="min-w-0 flex-1">修改后，这一步的下游任务和当前交付都会失效，需要重新提交。</span>
-          <Button size="small" disabled={reopening} onClick={() => void actReopen()}>{reopening ? "撤回中…" : "确认修改"}</Button>
-          <Button size="small" variant="ghost" disabled={reopening} onClick={() => setConfirmReopen(false)}>取消</Button>
-        </div> : <Button size="small" variant="ghost" className="self-start" onClick={() => setConfirmReopen(true)}>修改这一步</Button>}
-        {reopenError && <p role="alert" className="m-0 text-xs text-accent-red">撤回失败：{reopenError}</p>}
+          <span className="min-w-0 flex-1">{m.rconv_reopen_warning()}</span>
+          <Button size="small" disabled={reopening} onClick={() => void actReopen()}>{reopening ? m.rconv_reopening() : m.rconv_confirm_reopen()}</Button>
+          <Button size="small" variant="ghost" disabled={reopening} onClick={() => setConfirmReopen(false)}>{m.confirm_cancel()}</Button>
+        </div> : <Button size="small" variant="ghost" className="self-start" onClick={() => setConfirmReopen(true)}>{m.rconv_edit_step()}</Button>}
+        {reopenError && <p role="alert" className="m-0 text-xs text-accent-red">{m.rconv_reopen_failed({ error: reopenError })}</p>}
       </div>}
       {task.artifacts.length > 0 && <div className="flex min-w-0 flex-col divide-y divide-border-variant">
         {task.artifacts.map(artifact => <ResearchArtifact key={artifact.sha256 + artifact.path} projectId={projectId} studyId={study.id} artifact={artifact} label={researchArtifactLabel(artifact.path)} paths={paths} onOpenArtifactFile={onOpenArtifactFile} />)}
       </div>}
-      {task.sessionId && (runningLive ? <ExpertTranscript projectId={projectId} sessionId={task.sessionId} renderMessage={renderMessage} live /> : <details open={processOpen} onToggle={event => setProcessOpen(event.currentTarget.open)}><summary className="cursor-pointer text-xs text-subtext">执行记录</summary>{processOpen && <div className="mt-2"><ExpertTranscript projectId={projectId} sessionId={task.sessionId} renderMessage={renderMessage} /></div>}</details>)}
+      {task.sessionId && (runningLive ? <ExpertTranscript projectId={projectId} sessionId={task.sessionId} renderMessage={renderMessage} live /> : <details open={processOpen} onToggle={event => setProcessOpen(event.currentTarget.open)}><summary className="cursor-pointer text-xs text-subtext">{m.rconv_exec_log()}</summary>{processOpen && <div className="mt-2"><ExpertTranscript projectId={projectId} sessionId={task.sessionId} renderMessage={renderMessage} /></div>}</details>)}
     </div>}
   </li>;
 }
@@ -304,22 +312,22 @@ export function ResearchConversation({ projectId, study, renderMessage, onInspec
   const actionable = tasks.filter(task => task.kind === "human" && task.state === "awaiting" && study.status !== "stopped");
   const notices = researchConversationNotices(study, !timeline);
   if (timeline && !delivered && !notices && actionable.length === 0) return null;
-  return <section aria-label="对话中的工作流" className={`flex min-w-0 flex-col gap-4${timeline ? "" : " rounded-xl border border-border-variant bg-surface p-4"}`} onClickCapture={event => { if (event.target instanceof Element && event.target.closest("summary")) onInspect?.(); }}>
+  return <section aria-label={m.rconv_workflow_aria()} className={`flex min-w-0 flex-col gap-4${timeline ? "" : " rounded-xl border border-border-variant bg-surface p-4"}`} onClickCapture={event => { if (event.target instanceof Element && event.target.closest("summary")) onInspect?.(); }}>
     {!timeline && <div className="flex flex-wrap items-center justify-between gap-2">
-      <strong className="text-sm font-semibold text-text">{plan?.workflowSource?.name ?? "科研工作流"}{plan && study.plans.length > 1 ? ` · 计划 v${plan.version}` : ""}</strong>
+      <strong className="text-sm font-semibold text-text">{plan?.workflowSource?.name ?? m.rconv_default_title()}{plan && study.plans.length > 1 ? m.rconv_plan_ver_suffix({ version: plan.version }) : ""}</strong>
       <span role="status" className="rounded-full bg-background px-2 py-0.5 text-xs text-subtext">{researchAttention(study)}</span>
     </div>}
-    {!timeline && progress.total > 0 && !notStarted && <div className="flex items-center gap-3"><div className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-background" role="progressbar" aria-label="研究步骤完成情况" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.completed}><div className="h-full rounded-full bg-primary" style={{ width: `${progress.completed / progress.total * 100}%` }} /></div><span className="shrink-0 text-xs text-subtext">{progress.completed}/{progress.total} 个步骤已结束</span></div>}
+    {!timeline && progress.total > 0 && !notStarted && <div className="flex items-center gap-3"><div className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-background" role="progressbar" aria-label={m.rconv_progress_aria()} aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.completed}><div className="h-full rounded-full bg-primary" style={{ width: `${progress.completed / progress.total * 100}%` }} /></div><span className="shrink-0 text-xs text-subtext">{m.rconv_steps_done({ done: progress.completed, total: progress.total })}</span></div>}
     <ResearchPanel placement="conversation" sessionId={study.sessionId} disabled={false} records={!timeline} />
-    {timeline ? (actionable.length > 0 && <ol className="m-0 flex list-none flex-col divide-y divide-border-variant overflow-hidden rounded-lg border border-border-variant bg-background p-0" data-research-action-list aria-label="需要你完成的任务">{actionable.map(task => <TaskRow key={`${plan!.version}:${task.id}`} projectId={projectId} study={study} task={task} version={plan!.version} renderMessage={renderMessage} onOpenArtifactFile={onOpenArtifactFile} delivered={delivered} />)}</ol>) : tasks.length ? (notStarted
+    {timeline ? (actionable.length > 0 && <ol className="m-0 flex list-none flex-col divide-y divide-border-variant overflow-hidden rounded-lg border border-border-variant bg-background p-0" data-research-action-list aria-label={m.rconv_action_list_aria()}>{actionable.map(task => <TaskRow key={`${plan!.version}:${task.id}`} projectId={projectId} study={study} task={task} version={plan!.version} renderMessage={renderMessage} onOpenArtifactFile={onOpenArtifactFile} delivered={delivered} />)}</ol>) : tasks.length ? (notStarted
       ? <details className="group min-w-0 overflow-hidden rounded-lg border border-border-variant bg-background">
         <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2.5 text-sm text-subtext [&::-webkit-details-marker]:hidden">
           <Circle size={16} className="shrink-0" aria-hidden="true" />
-          <span className="min-w-0 flex-1 truncate">{tasks.length} 个步骤{sharedStatus.length === 1 ? ` · ${sharedStatus[0]}` : " · 尚未开始"}</span>
+          <span className="min-w-0 flex-1 truncate">{m.rconv_steps_count({ count: tasks.length })}{sharedStatus.length === 1 ? ` · ${sharedStatus[0]}` : m.rconv_not_started()}</span>
           <ChevronDown size={14} className="shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
         </summary>
         <div className="border-t border-border-variant">{taskList}</div>
       </details>
-      : <div className="overflow-hidden rounded-lg border border-border-variant bg-background">{taskList}</div>) : plan && <p role="status" className="m-0 text-sm text-subtext">研究已开跑，等待就绪专家开始。</p>}
+      : <div className="overflow-hidden rounded-lg border border-border-variant bg-background">{taskList}</div>) : plan && <p role="status" className="m-0 text-sm text-subtext">{m.rconv_waiting_experts()}</p>}
   </section>;
 }

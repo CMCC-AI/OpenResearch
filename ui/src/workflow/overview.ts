@@ -5,6 +5,8 @@
 // 跨行依赖不穿过中间的节点，每条依赖各自占用一条边道，并从上游连续画到目标箭头。
 // 回边单独走最右侧的琥珀色通道，不与向前依赖共用边道。
 
+import { m } from "../paraglide/messages.js";
+
 export interface OverviewItem {
   id: string;
   /** 细条节点：比卡片矮，所在行与上下行贴得更近。 */
@@ -415,7 +417,7 @@ export function routeOverview(layout: OverviewLayout, links: OverviewLink[]): { 
         target: link.target,
         backward: true,
         path: pathOf([centreStart, { x: centreStart.x, y: below }, { x: lane.x, y: below }, { x: lane.x, y: above }, { x: centreEnd.x, y: above }, centreEnd]),
-        label: { text: link.label?.trim() || "循环返回", x: (centreStart.x + lane.x) / 2, y: below, anchor: "middle" },
+        label: { text: link.label?.trim() || m.wf_overview_loop_back(), x: (centreStart.x + lane.x) / 2, y: below, anchor: "middle" },
       });
       continue;
     }

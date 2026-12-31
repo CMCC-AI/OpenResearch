@@ -1,17 +1,14 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Bot, Check, Search, X } from "lucide-react";
+import { m } from "../paraglide/messages.js";
 import { Badge, Button, IconButton, Input } from "../components/ui";
 import { useDialogFocus } from "../components/useDialogFocus";
 import { agentAvatarSrc } from "./agentAvatar";
 import { AGENT_SOURCE_FILTERS, agentDisplay, expertGroupRank, type AgentDisplay, type AgentSourceFilter } from "./agentDisplay";
 import type { WorkflowAgent } from "./model";
 
-/** Agents 页与「添加专家」共用同一套卡片栅格：两处看到的专家条目尺寸与节奏一致。 */
 export const AGENT_CARD_GRID = "grid gap-x-5 gap-y-2.5 sm:grid-cols-2 xl:grid-cols-3";
 
-/** 专家头像：内置专家用专家团的头像图（与节点库、画布卡片同一张）；
- * 自定义专家优先用用户选定的头像池条目，没选的按 id 从头像池里稳定分一张；
- * 头像图加载失败退回机器人图标。 */
 export function AgentAvatar({ agent, size }: { agent: Pick<WorkflowAgent, "id" | "icon">; size: "card" | "detail" }) {
   return <AvatarImage key={`${agent.id}:${agent.icon ?? ""}`} src={agentAvatarSrc(agent.id, agent.icon)} size={size} />;
 }
@@ -23,11 +20,6 @@ function AvatarImage({ src, size }: { src: string | null; size: "card" | "detail
   return <img src={src} alt="" className={`shrink-0 object-cover ${box}`} onError={() => setFailed(true)} />;
 }
 
-/** 专家条目：头像 + 角色名 + 一行「专家组 · 职责」，不描边、不套卡片框。
- *
- * checked 为 undefined 时是浏览模式（Agents 页，点开看详情）；
- * 传入 checked 后进入选择模式（添加专家，点一下切换勾选），行尾圆形勾选表达选中，
- * 已加入工作流的条目显示「已加入」并禁用。 */
 export function AgentCard({ agent, info, onClick, checked, added = false }: {
   agent: WorkflowAgent;
   info: AgentDisplay;
@@ -35,15 +27,15 @@ export function AgentCard({ agent, info, onClick, checked, added = false }: {
   checked?: boolean;
   added?: boolean;
 }) {
-  const summary = info.summary || "暂无能力说明";
+  const summary = info.summary || m.wf_ab_no_desc();
   const selecting = checked !== undefined;
   return <button
     type="button"
     onClick={onClick}
     disabled={added}
     aria-pressed={selecting ? checked : undefined}
-    aria-label={selecting ? `选择专家 ${agent.name}` : undefined}
-    title={`${info.title}：${summary}`}
+    aria-label={selecting ? m.wf_ab_select_aria({ name: agent.name }) : undefined}
+    title={`${info.title}: ${summary}`}
     className={`capability-card flex min-w-0 items-center gap-3 rounded-lg p-2.5 text-start focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-text focus-visible:outline-offset-2 ${selecting && checked ? "bg-primary/5" : ""} ${added ? "cursor-default opacity-60" : ""}`}
   >
     <AgentAvatar agent={agent} size="card" />
@@ -55,12 +47,11 @@ export function AgentCard({ agent, info, onClick, checked, added = false }: {
       <span className="mt-1 block truncate text-xs leading-relaxed text-subtext">{info.group ? `${info.group} · ` : ""}{summary}</span>
     </span>
     {selecting && (added
-      ? <span className="flex shrink-0 items-center gap-1 text-xs text-subtext"><Check size={12} aria-hidden="true" />已加入</span>
+      ? <span className="flex shrink-0 items-center gap-1 text-xs text-subtext"><Check size={12} aria-hidden="true" />{m.wf_ab_added()}</span>
       : <span aria-hidden="true" className={`agent-toggle-check${checked ? " is-checked" : ""}`}><Check size={9} strokeWidth={2.75} /></span>)}
   </button>;
 }
 
-/** 专家列表分区：自定义 Agent 单独一组排在前面，内置专家按专家组（规划→文献→方法→实验→写作→审查）排。 */
 export function AgentSections({ agents, activeFilter = "all", render }: {
   agents: WorkflowAgent[];
   activeFilter?: string;
@@ -70,24 +61,23 @@ export function AgentSections({ agents, activeFilter = "all", render }: {
   const builtin = agents.filter((agent) => agent.builtIn).sort(byGroup);
   const custom = agents.filter((agent) => !agent.builtIn);
   return <>
-    {custom.length > 0 && <section aria-label="自定义 Agent" className="flex flex-col gap-2">
-      <h3 className="mb-1 mt-0 text-xs font-normal text-subtext">自定义 Agent（{custom.length}）</h3>
+    {custom.length > 0 && <section aria-label={m.wf_ab_sec_custom_aria()} className="flex flex-col gap-2">
+      <h3 className="mb-1 mt-0 text-xs font-normal text-subtext">{m.wf_ab_sec_custom_title({ count: custom.length })}</h3>
       <div className={AGENT_CARD_GRID}>{custom.map((agent) => render(agent))}</div>
     </section>}
-    {builtin.length > 0 && <section aria-label="内置专家" className="flex flex-col gap-2">
-      <h3 className="mb-1 mt-0 text-xs font-normal text-subtext">{activeFilter === "all" ? "内置专家" : activeFilter}（{builtin.length}）</h3>
+    {builtin.length > 0 && <section aria-label={m.wf_ab_sec_builtin_aria()} className="flex flex-col gap-2">
+      <h3 className="mb-1 mt-0 text-xs font-normal text-subtext">{m.wf_ab_sec_builtin_title({ label: activeFilter === "all" ? m.wf_ab_builtin_label() : activeFilter, count: builtin.length })}</h3>
       <div className={AGENT_CARD_GRID}>{builtin.map((agent) => render(agent))}</div>
     </section>}
   </>;
 }
 
-/** 来源标签：全部 / 内置 / 自定义，标签上先标出各边数量，点之前就知道会不会空。 */
 export function AgentSourceTabs({ value, counts, onChange }: {
   value: AgentSourceFilter;
   counts: Record<AgentSourceFilter, number>;
   onChange: (next: AgentSourceFilter) => void;
 }) {
-  return <div role="group" aria-label="按来源筛选" className="inline-flex flex-none items-center gap-0.5 rounded-full bg-surface p-0.5">
+  return <div role="group" aria-label={m.wf_ab_filter_source_aria()} className="inline-flex flex-none items-center gap-0.5 rounded-full bg-surface p-0.5">
     {AGENT_SOURCE_FILTERS.map((option) => {
       const active = value === option.value;
       return <Button key={option.value} size="small" variant="ghost" className={`rounded-full ${active ? "bg-background text-text" : ""}`} aria-pressed={active} onClick={() => onChange(option.value)}>
@@ -103,29 +93,26 @@ export function agentSourceCounts(agents: WorkflowAgent[]): Record<AgentSourceFi
   return { all: agents.length, builtin, custom: agents.length - builtin };
 }
 
-/** 专家搜索：按名称、昵称、专家组与职责匹配。 */
 export function AgentSearchField({ value, onChange, label }: { value: string; onChange: (next: string) => void; label: string }) {
   return <label className="relative min-w-0 flex-1 sm:max-w-xs">
     <Search size={14} aria-hidden="true" className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-subtext" />
-    <Input value={value} onChange={(event) => onChange(event.target.value)} placeholder="搜索名称、昵称或职责" aria-label={label} className="rounded-full border-border-variant ps-9" />
+    <Input value={value} onChange={(event) => onChange(event.target.value)} placeholder={m.wf_ab_search_placeholder()} aria-label={label} className="rounded-full border-border-variant ps-9" />
   </label>;
 }
 
-/** 专家组筛选只归属内置专家：内置页里再细分，另起一行并标出「专家组」，避免和来源标签里的「全部」重名。 */
 export function AgentGroupTabs({ options, value, onChange }: {
   options: { value: string; label: string }[];
   value: string;
   onChange: (next: string) => void;
 }) {
   return <div className="flex flex-wrap items-center gap-2">
-    <span className="text-xs text-subtext">专家组</span>
-    <div role="group" aria-label="按专家组筛选" className="flex flex-wrap items-center gap-1">
+    <span className="text-xs text-subtext">{m.wf_ab_group_label()}</span>
+    <div role="group" aria-label={m.wf_ab_filter_group_aria()} className="flex flex-wrap items-center gap-1">
       {options.map((option) => <Button key={option.value} size="small" variant="ghost" className={`rounded-full ${value === option.value ? "bg-background text-text" : ""}`} aria-pressed={value === option.value} onClick={() => onChange(option.value)}>{option.label}</Button>)}
     </div>
   </div>;
 }
 
-/** 内置 skill 名称对非开发者不直观；悬浮展开名称与用途说明（内容来自后端技能描述）。 */
 function SkillBadge({ skill }: { skill: { name: string; description: string } }) {
   const triggerRef = useRef<HTMLSpanElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -160,7 +147,7 @@ function SkillBadge({ skill }: { skill: { name: string; description: string } })
     ref={triggerRef}
     tabIndex={0}
     role="img"
-    aria-label={`${skill.name}：${skill.description}`}
+    aria-label={`${skill.name}: ${skill.description}`}
     className="inline-flex cursor-help rounded-full outline-none focus-visible:outline-2 focus-visible:outline-text focus-visible:outline-offset-2"
     onMouseEnter={show}
     onMouseLeave={hide}
@@ -184,12 +171,11 @@ function SkillBadge({ skill }: { skill: { name: string; description: string } })
       className="pointer-events-none fixed inset-auto z-100 m-0 w-80 whitespace-normal rounded-md border-0 bg-text px-3 py-2.5 font-sans text-sm font-normal leading-relaxed text-background shadow-control-subtle"
     >
       <strong className="mb-1 block font-mono text-xs font-normal opacity-80">{skill.name}</strong>
-      {skill.description || "暂无说明"}
+      {skill.description || m.wf_ab_no_skill_desc()}
     </div>
   </span>;
 }
 
-/** 内置专家的说明弹窗：大头像、角色名与昵称、能力说明、专家组，往下是工具权限与内置技能。 */
 export function AgentDetail({ agent, onClose }: { agent: WorkflowAgent; onClose: () => void }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -202,24 +188,24 @@ export function AgentDetail({ agent, onClose }: { agent: WorkflowAgent; onClose:
         <h2 id={titleId} className="m-0 text-lg font-normal leading-6 text-text">{info.title}</h2>
         {info.nickname && <p className="mb-0 mt-1 text-sm text-subtext">{info.nickname}</p>}
       </div>
-      <IconButton data-initial-focus aria-label="关闭" onClick={onClose}><X size={16} /></IconButton>
+      <IconButton data-initial-focus aria-label={m.wf_ab_close()} onClick={onClose}><X size={16} /></IconButton>
     </div>
-    <p className="mb-0 mt-4 text-sm leading-relaxed text-text">{info.brief || "暂无能力说明"}</p>
+    <p className="mb-0 mt-4 text-sm leading-relaxed text-text">{info.brief || m.wf_ab_no_desc()}</p>
     <div className="mt-3 flex flex-wrap gap-1.5">
       {info.group && <Badge size="small">{info.group}</Badge>}
-      <Badge size="small">内置</Badge>
+      <Badge size="small">{m.wf_ab_badge_builtin()}</Badge>
     </div>
     {(agent.toolPermissions || agent.skills) && <div className="mt-5 flex flex-col gap-5 border-t border-border pt-5">
-      {agent.toolPermissions && <section className="flex flex-col gap-1.5 text-sm" aria-label="工具与执行权限">
-        <h3 className="m-0 text-sm font-normal">工具与执行权限</h3>
+      {agent.toolPermissions && <section className="flex flex-col gap-1.5 text-sm" aria-label={m.wf_ab_perm_title()}>
+        <h3 className="m-0 text-sm font-normal">{m.wf_ab_perm_title()}</h3>
         <ul className="m-0 flex list-disc flex-col gap-2 ps-5 leading-relaxed text-text">{agent.toolPermissions.map((permission) => <li key={permission}>{permission}</li>)}</ul>
       </section>}
-      {agent.skills && <section className="flex flex-col gap-1.5 text-sm" aria-label="内置 Skills">
-        <h3 className="m-0 text-sm font-normal">内置 Skills（{agent.skills.length}）<span className="ms-2 text-xs font-normal text-subtext">悬浮查看用途说明</span></h3>
+      {agent.skills && <section className="flex flex-col gap-1.5 text-sm" aria-label={m.wf_ab_skills_title({ count: agent.skills.length })}>
+        <h3 className="m-0 text-sm font-normal">{m.wf_ab_skills_title({ count: agent.skills.length })}<span className="ms-2 text-xs font-normal text-subtext">{m.wf_ab_skills_hint()}</span></h3>
         <div className="flex flex-wrap gap-2">{agent.skills.map((skill) => <SkillBadge key={skill.name} skill={skill} />)}</div>
       </section>}
     </div>}
-    <p className="mb-0 mt-5 text-xs leading-relaxed text-subtext">这是现有专家团的内置角色，可直接加入工作流。角色配置保持只读；提示词由团队统一调优维护，不对外展示，确保历史计划按原规范执行。</p>
+    <p className="mb-0 mt-5 text-xs leading-relaxed text-subtext">{m.wf_ab_readonly_note()}</p>
     <p className="mb-0 mt-2 font-mono text-xs text-muted">{agent.id}</p>
   </div>;
 }

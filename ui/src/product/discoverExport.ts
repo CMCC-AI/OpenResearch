@@ -1,3 +1,4 @@
+import { m } from "../paraglide/messages.js";
 import type {
   DeterministicBrief,
   DiscoveryScope,
@@ -67,10 +68,10 @@ const SOURCE_LABELS: Record<LiteratureSource, string> = {
 };
 
 const SCOPE_LABELS: Record<DiscoveryScope, string> = {
-  all: "全学科",
-  ai: "AI / 计算机",
-  biomed: "生物医学",
-  engineering: "工程与系统",
+  get all() { return m.disc_scope_all(); },
+  get ai() { return m.disc_scope_ai(); },
+  get biomed() { return m.disc_scope_biomed(); },
+  get engineering() { return m.disc_scope_eng(); },
 };
 
 function readCssVar(style: CSSStyleDeclaration, name: string, fallback: string): string {
@@ -131,7 +132,7 @@ function isSafeHttpUrl(raw?: string | null): raw is string {
   }
 }
 
-import { alphaxivPaperUrl } from "../components/LitSourceLogo";
+import { alphaxivPaperUrl } from "../components/litSourceUrls.ts";
 
 export function paperLinkUrl(source: LiteratureSource, id: string): string {
   if (id.startsWith("http://") || id.startsWith("https://")) return id;
@@ -475,18 +476,18 @@ export function buildGraphSvg({
       const badgeLabel =
         n.kind === "topic"
           ? n.key === "query:root"
-            ? "核心主题"
-            : "研究方向"
+            ? m.disc_node_root()
+            : m.disc_node_topic()
           : n.kind === "anchor"
-            ? "奠基锚点"
+            ? m.disc_node_anchor()
             : n.kind === "artifact"
               ? n.artifactType === "benchmark"
-                ? "评测基准"
+                ? m.disc_node_benchmark()
                 : n.artifactType === "method"
-                  ? "核心方法"
-                  : "开源项目"
+                  ? m.disc_node_method()
+                  : m.disc_node_repo()
               : n.kind === "author"
-                ? "核心作者"
+                ? m.disc_node_author()
                 : n.paperIndex !== undefined
                   ? `[${n.paperIndex + 1}] ${SOURCE_LABELS[n.source] ?? n.source}`
                   : SOURCE_LABELS[n.source] ?? n.source;
@@ -494,10 +495,10 @@ export function buildGraphSvg({
       const titleLines = wrapLines(n.title, n.kind === "paper" || n.kind === "anchor" ? 28 : 22, 2);
       const metaParts: string[] = [];
       if (n.year) metaParts.push(n.year);
-      if (n.citations !== undefined) metaParts.push(`${n.citations} 引用`);
-      if (n.hasCode) metaParts.push("有源码");
+      if (n.citations !== undefined) metaParts.push(m.disc_count_citations({ count: n.citations }));
+      if (n.hasCode) metaParts.push(m.disc_has_code());
       if (n.hasOa) metaParts.push("OA");
-      if (n.count !== undefined && metaParts.length === 0) metaParts.push(`${n.count} 篇`);
+      if (n.count !== undefined && metaParts.length === 0) metaParts.push(m.disc_count_papers({ count: n.count }));
 
       const titleText = titleLines
         .map(
@@ -525,8 +526,8 @@ export function buildGraphSvg({
     })
     .join("\n");
 
-  const headerTitle = query.trim() ? `论文发现知识图谱 · ${query.trim()}` : "论文发现知识图谱";
-  const statsText = `${nodes.length} 节点 · ${validEdges.length} 关系 · 点击论文节点可直达原文`;
+  const headerTitle = query.trim() ? m.disc_graph_title_q({ query: query.trim() }) : m.disc_graph_title();
+  const statsText = m.disc_graph_stats({ nodes: nodes.length, edges: validEdges.length });
 
   return [
     `<?xml version="1.0" encoding="UTF-8"?>`,
@@ -548,7 +549,7 @@ export async function renderSvgToPngBlob(
   scale = 2,
 ): Promise<Blob> {
   if (typeof document === "undefined" || typeof Image === "undefined") {
-    throw new Error("当前环境不支持位图导出");
+    throw new Error(m.disc_export_no_bitmap());
   }
   const widthMatch = /width="(\d+)"/.exec(svgMarkup);
   const heightMatch = /height="(\d+)"/.exec(svgMarkup);
@@ -566,7 +567,7 @@ export async function renderSvgToPngBlob(
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const image = new Image();
       image.onload = () => resolve(image);
-      image.onerror = () => reject(new Error("图谱 SVG 渲染 PNG 失败"));
+      image.onerror = () => reject(new Error(m.disc_export_svg_failed()));
       image.src = url;
     });
 
@@ -574,7 +575,7 @@ export async function renderSvgToPngBlob(
     canvas.width = outW;
     canvas.height = outH;
     const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("无法创建绘图上下文");
+    if (!ctx) throw new Error(m.disc_export_no_ctx());
     ctx.fillStyle = backgroundColor;
     ctx.fillRect(0, 0, outW, outH);
     ctx.drawImage(img, 0, 0, outW, outH);
@@ -582,7 +583,7 @@ export async function renderSvgToPngBlob(
     return await new Promise<Blob>((resolve, reject) => {
       canvas.toBlob((blob) => {
         if (blob) resolve(blob);
-        else reject(new Error("生成 PNG 图片失败"));
+        else reject(new Error(m.disc_export_png_failed()));
       }, "image/png");
     });
   } finally {
@@ -615,14 +616,14 @@ export function buildGraphMermaid({
 
   const lines: string[] = [
     "flowchart LR",
-    `  %% ${escapeMermaidText(query || "论文发现知识图谱")}`,
+    `  %% ${escapeMermaidText(query || m.disc_graph_title())}`,
   ];
 
   const groups: { title: string; kinds: GraphNode["kind"][] }[] = [
-    { title: "主题方向", kinds: ["topic"] },
-    { title: "核心检索论文", kinds: ["paper"] },
-    { title: "奠基锚点与引文", kinds: ["anchor"] },
-    { title: "开源工具 / 基准 / 作者", kinds: ["artifact", "author"] },
+    { title: m.disc_mermaid_topics(), kinds: ["topic"] },
+    { title: m.disc_mermaid_papers(), kinds: ["paper"] },
+    { title: m.disc_mermaid_anchors(), kinds: ["anchor"] },
+    { title: m.disc_mermaid_artifacts(), kinds: ["artifact", "author"] },
   ];
 
   for (const grp of groups) {
@@ -716,40 +717,40 @@ export function buildResearchBundleMarkdown({
   const exportedAt = new Date().toISOString().slice(0, 19).replace("T", " ");
   const { nodes, edges } = mergeNodesAndEdges(graph, graphExtras);
   const lines: string[] = [
-    `# 论文发现研究包：${query.trim() || "前沿文献调研"}`,
+    m.disc_pack_title({ query: query.trim() || m.disc_pack_default_topic() }),
     "",
-    `- **检索范围**: ${SCOPE_LABELS[scope]}`,
-    `- **核心文献数**: ${papers.length} 篇`,
-    `- **导出时间**: ${exportedAt}`,
+    m.disc_pack_scope({ scope: SCOPE_LABELS[scope] }),
+    m.disc_pack_count({ count: papers.length }),
+    m.disc_pack_time({ time: exportedAt }),
   ];
   if (summary) {
     lines.push(
-      `- **开放全文 / 开源实现**: ${summary.openAccessCount} 篇开放全文 · ${summary.openSourceCount} 篇附带开源代码`,
+      m.disc_pack_oa_code({ oa: summary.openAccessCount, code: summary.openSourceCount }),
     );
   }
   lines.push("");
 
   if (briefText && briefText.trim()) {
-    lines.push("## 一、AI 研究简报", "", briefText.trim(), "");
+    lines.push(m.disc_pack_sec1(), "", briefText.trim(), "");
   }
 
   const anchors = summary?.anchors ?? [];
   if (summary && (summary.clusters.length > 0 || anchors.length > 0)) {
-    lines.push("## 二、研究子方向与奠基脉络", "");
+    lines.push(m.disc_pack_sec2(), "");
     if (summary.clusters.length > 0) {
-      lines.push("### 主题聚类方向", "");
+      lines.push(m.disc_pack_sec2_clusters(), "");
       for (const c of summary.clusters) {
-        lines.push(`- **${c.label}**（${c.count} 篇）`);
+        lines.push(`- **${c.label}** (${m.disc_count_papers({ count: c.count })})`);
       }
       lines.push("");
     }
     if (anchors.length > 0) {
-      lines.push("### 高共引奠基锚点", "");
+      lines.push(m.disc_pack_sec2_anchors(), "");
       for (const anchor of anchors.slice(0, 6)) {
         const meta = [
           anchor.year ? `${anchor.year}` : null,
-          anchor.citations !== undefined ? `${anchor.citations} 总引用` : null,
-          `被当前列表 ${anchor.citedByCount} 篇引用`,
+          anchor.citations !== undefined ? m.disc_pack_total_cit({ count: anchor.citations }) : null,
+          m.disc_pack_anchor_cited_by({ count: anchor.citedByCount }),
         ]
           .filter(Boolean)
           .join(" · ");
@@ -761,7 +762,7 @@ export function buildResearchBundleMarkdown({
 
   if (nodes.length > 0) {
     lines.push(
-      "## 三、知识图谱（Mermaid 关系图）",
+      m.disc_pack_sec3(),
       "",
       "```mermaid",
       buildGraphMermaid({ nodes, edges, query }),
@@ -771,7 +772,7 @@ export function buildResearchBundleMarkdown({
   }
 
   if (papers.length > 0) {
-    lines.push("## 四、核心文献清单", "");
+    lines.push(m.disc_pack_sec4(), "");
     papers.forEach((paper, idx) => {
       const key = paperSelectionKey(paper);
       const url = paperLinkUrl(paper.source, paper.id);
@@ -779,26 +780,26 @@ export function buildResearchBundleMarkdown({
         SOURCE_LABELS[paper.source] ?? paper.source,
         paper.publicationDate ?? null,
         paper.venue ?? null,
-        paper.citations !== undefined ? `${paper.citations} 引用` : null,
+        paper.citations !== undefined ? m.disc_count_citations({ count: paper.citations }) : null,
       ]
         .filter(Boolean)
         .join(" · ");
       lines.push(`### [${idx + 1}] [${paper.title}](${url})`, "");
-      lines.push(`- **元信息**: ${meta}`);
+      lines.push(m.disc_pack_meta_line({ meta }));
       if (paper.authors && paper.authors.length > 0) {
-        lines.push(`- **作者**: ${paper.authors.join(", ")}`);
+        lines.push(m.disc_pack_authors_line({ authors: paper.authors.join(", ") }));
       }
       const links = [
-        paper.oaUrl ? `[开放全文](${paper.oaUrl})` : null,
-        paper.githubRepo ? `[GitHub 源码](${paper.githubRepo})` : null,
-        paper.projectUrl ? `[项目主页](${paper.projectUrl})` : null,
+        paper.oaUrl ? `[${m.disc_open_access()}](${paper.oaUrl})` : null,
+        paper.githubRepo ? `[${m.disc_github_code()}](${paper.githubRepo})` : null,
+        paper.projectUrl ? `[${m.disc_project_page()}](${paper.projectUrl})` : null,
       ].filter(Boolean);
       if (links.length > 0) {
-        lines.push(`- **相关链接**: ${links.join(" | ")}`);
+        lines.push(m.disc_pack_links_line({ links: links.join(" | ") }));
       }
       const zhTldr = batchTldrMap[key];
       if (zhTldr) {
-        lines.push(`- **中文核心结论**: ${zhTldr}`);
+        lines.push(m.disc_pack_tldr_line({ tldr: zhTldr }));
       } else if (paper.tldr) {
         lines.push(`- **TL;DR**: ${paper.tldr}`);
       }
@@ -809,7 +810,7 @@ export function buildResearchBundleMarkdown({
     });
 
     lines.push(
-      "## 五、BibTeX 引用汇总",
+      m.disc_pack_sec5(),
       "",
       "```bibtex",
       formatBatchBibtex(papers),
@@ -856,7 +857,7 @@ export function buildInteractiveDiscoverHtml({
   const bibtexAll = papers.length > 0 ? formatBatchBibtex(papers) : "";
 
   const payload = {
-    query: query.trim() || "论文发现探索结果",
+    query: query.trim() || m.disc_html_default_q(),
     scopeLabel: SCOPE_LABELS[scope],
     exportedAt: new Date().toISOString().slice(0, 19).replace("T", " "),
     nodes: nodes.map((n) => ({
@@ -937,12 +938,12 @@ export function buildInteractiveDiscoverHtml({
   function renderTabs() {
     var btns = [];
     if (data.nodes.length > 0) {
-      btns.push({ id: "graph", label: "知识图谱 (" + data.nodes.length + ")" });
+      btns.push({ id: "graph", label: ${JSON.stringify(m.disc_html_tab_graph())} + " (" + data.nodes.length + ")" });
     }
     if (data.briefText) {
-      btns.push({ id: "brief", label: "AI 研究简报" });
+      btns.push({ id: "brief", label: ${JSON.stringify(m.disc_html_tab_brief())} });
     }
-    btns.push({ id: "list", label: "论文列表 (" + data.papers.length + ")" });
+    btns.push({ id: "list", label: ${JSON.stringify(m.disc_html_tab_list())} + " (" + data.papers.length + ")" });
     tabsEl.innerHTML = btns.map(function (b) {
       var cls = "orx-tab" + (state.tab === b.id ? " is-active" : "");
       return '<button type="button" class="' + cls + '" data-tab="' + b.id + '">' + esc(b.label) + '</button>';
@@ -968,11 +969,11 @@ export function buildInteractiveDiscoverHtml({
 
   function renderLayersBar() {
     var labels = [
-      { k: "topic", l: "主题方向" },
-      { k: "paper", l: "检索论文" },
-      { k: "anchor", l: "奠基锚点" },
-      { k: "artifact", l: "开源与基准" },
-      { k: "author", l: "核心作者" }
+      { k: "topic", l: ${JSON.stringify(m.disc_mermaid_topics())} },
+      { k: "paper", l: ${JSON.stringify(m.disc_node_paper())} },
+      { k: "anchor", l: ${JSON.stringify(m.disc_node_anchor())} },
+      { k: "artifact", l: ${JSON.stringify(m.disc_node_artifact_group())} },
+      { k: "author", l: ${JSON.stringify(m.disc_node_author())} }
     ];
     var counts = { topic: 0, paper: 0, anchor: 0, artifact: 0, author: 0 };
     data.nodes.forEach(function (n) { counts[n.kind] = (counts[n.kind] || 0) + 1; });
@@ -1046,16 +1047,16 @@ export function buildInteractiveDiscoverHtml({
     var ghUrl = safeUrl(n.githubRepo || (paper && paper.githubRepo));
     var projUrl = safeUrl(paper && paper.projectUrl);
     var anchors = [];
-    if (extUrl) anchors.push('<a class="orx-btn orx-btn-primary" href="' + esc(extUrl) + '" target="_blank" rel="noopener noreferrer">打开原文</a>');
-    if (oaUrl) anchors.push('<a class="orx-btn" href="' + esc(oaUrl) + '" target="_blank" rel="noopener noreferrer">开放全文</a>');
-    if (ghUrl) anchors.push('<a class="orx-btn" href="' + esc(ghUrl) + '" target="_blank" rel="noopener noreferrer">GitHub 源码</a>');
-    if (projUrl) anchors.push('<a class="orx-btn" href="' + esc(projUrl) + '" target="_blank" rel="noopener noreferrer">项目主页</a>');
-    if (paper) anchors.push('<button type="button" class="orx-btn" data-jump-paper="' + paper.index + '">在列表中定位 [' + (paper.index + 1) + ']</button>');
+    if (extUrl) anchors.push('<a class="orx-btn orx-btn-primary" href="' + esc(extUrl) + '" target="_blank" rel="noopener noreferrer">' + ${JSON.stringify(m.disc_open_paper())} + '</a>');
+    if (oaUrl) anchors.push('<a class="orx-btn" href="' + esc(oaUrl) + '" target="_blank" rel="noopener noreferrer">' + ${JSON.stringify(m.disc_open_access())} + '</a>');
+    if (ghUrl) anchors.push('<a class="orx-btn" href="' + esc(ghUrl) + '" target="_blank" rel="noopener noreferrer">' + ${JSON.stringify(m.disc_github_code())} + '</a>');
+    if (projUrl) anchors.push('<a class="orx-btn" href="' + esc(projUrl) + '" target="_blank" rel="noopener noreferrer">' + ${JSON.stringify(m.disc_project_page())} + '</a>');
+    if (paper) anchors.push('<button type="button" class="orx-btn" data-jump-paper="' + paper.index + '">[' + (paper.index + 1) + ']</button>');
     if (anchors.length) linksHtml = '<div class="orx-detail-actions">' + anchors.join("") + '</div>';
 
     var meta = [];
     if (n.year) meta.push(esc(n.year));
-    if (typeof n.citations === "number") meta.push(n.citations + " 次引用");
+    if (typeof n.citations === "number") meta.push(n.citations + " cit.");
     if (n.venue) meta.push(esc(n.venue));
     if (n.clusterLabel) meta.push(esc(n.clusterLabel));
 
@@ -1065,14 +1066,14 @@ export function buildInteractiveDiscoverHtml({
     panel.innerHTML =
       '<div class="orx-detail-head">' +
         '<span class="orx-badge">' + esc(n.kind) + '</span>' +
-        '<button type="button" class="orx-close" aria-label="关闭">&times;</button>' +
+        '<button type="button" class="orx-close" aria-label="' + ${JSON.stringify(m.disc_close())} + '">&times;</button>' +
       '</div>' +
       '<h3 class="orx-detail-title">' + esc(n.title) + '</h3>' +
       (authorsText ? '<p class="orx-detail-authors">' + esc(authorsText) + '</p>' : '') +
       (meta.length ? '<p class="orx-detail-meta">' + meta.join(" · ") + '</p>' : '') +
       (summaryText ? '<p class="orx-detail-abs">' + esc(summaryText) + '</p>' : '') +
       linksHtml +
-      (linked.length ? '<div class="orx-linked"><div class="orx-linked-title">关联节点 (' + linked.length + ')</div>' +
+      (linked.length ? '<div class="orx-linked"><div class="orx-linked-title">' + ${JSON.stringify(m.disc_html_linked_nodes())} + ' (' + linked.length + ')</div>' +
         linked.slice(0, 12).map(function (item) {
           return '<button type="button" class="orx-linked-btn" data-focus-node="' + esc(item.node.key) + '"><span class="orx-linked-rel">' + esc(item.rel) + '</span> ' + esc(item.node.title) + '</button>';
         }).join("") +
@@ -1136,7 +1137,7 @@ export function buildInteractiveDiscoverHtml({
       var sel = state.selectedKey === n.key;
       var cls = "orx-node orx-kind-" + esc(n.kind) + (sel ? " is-selected" : "") + (dim ? " is-dim" : "");
       var sub = n.paperIndex !== undefined ? "[" + (n.paperIndex + 1) + "] " + esc(n.clusterLabel) : esc(n.clusterLabel || n.kind);
-      var foot = [n.year || "", typeof n.citations === "number" ? n.citations + " 引用" : "", n.hasCode ? "源码" : "", n.hasOa ? "OA" : ""].filter(Boolean).join(" · ");
+      var foot = [n.year || "", typeof n.citations === "number" ? n.citations + " cit." : "", n.hasCode ? ${JSON.stringify(m.disc_html_code_short())} : "", n.hasOa ? "OA" : ""].filter(Boolean).join(" · ");
       return '<g class="' + cls + '" data-node-key="' + esc(n.key) + '" transform="translate(' + p.x + ' ' + p.y + ')">' +
         '<rect width="' + sz.w + '" height="' + sz.h + '" rx="' + (n.kind === "author" ? 22 : 12) + '" />' +
         '<foreignObject x="10" y="8" width="' + (sz.w - 20) + '" height="' + (sz.h - 16) + '">' +
@@ -1207,7 +1208,7 @@ export function buildInteractiveDiscoverHtml({
     var active = Boolean(document.fullscreenElement === graphSec || graphSec.classList.contains("is-fullscreen"));
     state.fullscreen = active;
     if (fsBtn) {
-      fsBtn.textContent = active ? "退出全屏" : "全屏";
+      fsBtn.textContent = active ? ${JSON.stringify(m.disc_exit_fullscreen())} : ${JSON.stringify(m.disc_fullscreen())};
       fsBtn.classList.toggle("is-active", active);
     }
     requestAnimationFrame(function () { fitGraph(); });
@@ -1272,7 +1273,7 @@ export function buildInteractiveDiscoverHtml({
   function renderBrief() {
     var box = document.querySelector(".orx-brief-body");
     if (!data.briefText) {
-      box.innerHTML = "<p class=\\"orx-muted\\">暂无生成的 AI 研究简报。</p>";
+      box.innerHTML = "<p class=\\"orx-muted\\">' + ${JSON.stringify(m.disc_html_no_brief())} + '</p>";
       return;
     }
     var lines = data.briefText.replace(/\\r\\n?/g, "\\n").split("\\n");
@@ -1346,20 +1347,20 @@ export function buildInteractiveDiscoverHtml({
     var container = document.querySelector(".orx-paper-cards");
     container.innerHTML = filtered.map(function (p) {
       var links = [
-        '<a href="' + esc(safeUrl(p.externalUrl)) + '" target="_blank" rel="noopener noreferrer">打开原文</a>',
-        safeUrl(p.oaUrl) ? '<a href="' + esc(safeUrl(p.oaUrl)) + '" target="_blank" rel="noopener noreferrer">开放全文</a>' : '',
-        safeUrl(p.githubRepo) ? '<a href="' + esc(safeUrl(p.githubRepo)) + '" target="_blank" rel="noopener noreferrer">GitHub 源码</a>' : '',
-        safeUrl(p.projectUrl) ? '<a href="' + esc(safeUrl(p.projectUrl)) + '" target="_blank" rel="noopener noreferrer">项目主页</a>' : ''
+        '<a href="' + esc(safeUrl(p.externalUrl)) + '" target="_blank" rel="noopener noreferrer">' + ${JSON.stringify(m.disc_open_paper())} + '</a>',
+        safeUrl(p.oaUrl) ? '<a href="' + esc(safeUrl(p.oaUrl)) + '" target="_blank" rel="noopener noreferrer">' + ${JSON.stringify(m.disc_open_access())} + '</a>' : '',
+        safeUrl(p.githubRepo) ? '<a href="' + esc(safeUrl(p.githubRepo)) + '" target="_blank" rel="noopener noreferrer">' + ${JSON.stringify(m.disc_github_code())} + '</a>' : '',
+        safeUrl(p.projectUrl) ? '<a href="' + esc(safeUrl(p.projectUrl)) + '" target="_blank" rel="noopener noreferrer">' + ${JSON.stringify(m.disc_project_page())} + '</a>' : ''
       ].filter(Boolean).join(" · ");
       return '<article class="orx-paper-card" data-paper-idx="' + p.index + '">' +
         '<div class="orx-paper-meta"><span>[' + (p.index + 1) + '] ' + esc(p.sourceLabel) + '</span>' +
           (p.publicationDate ? '<span>' + esc(p.publicationDate) + '</span>' : '') +
-          (typeof p.citations === "number" ? '<span>' + p.citations + ' 次引用</span>' : '') +
+          (typeof p.citations === "number" ? '<span>' + p.citations + ' cit.</span>' : '') +
           (p.venue ? '<span>' + esc(p.venue) + '</span>' : '') +
         '</div>' +
         '<h3 class="orx-paper-title"><a href="' + esc(safeUrl(p.externalUrl)) + '" target="_blank" rel="noopener noreferrer">' + esc(p.title) + '</a></h3>' +
         (p.authors.length ? '<div class="orx-paper-authors">' + esc(p.authors.slice(0, 6).join(", ")) + '</div>' : '') +
-        (p.zhTldr ? '<div class="orx-paper-tldr"><strong>中文结论：</strong>' + esc(p.zhTldr) + '</div>' : '') +
+        (p.zhTldr ? '<div class="orx-paper-tldr"><strong>' + ${JSON.stringify(m.disc_html_tldr_prefix())} + '</strong>' + esc(p.zhTldr) + '</div>' : '') +
         (p.abstract ? '<p class="orx-paper-abs">' + esc(p.abstract) + '</p>' : '') +
         '<div class="orx-paper-links">' + links + '</div>' +
       '</article>';
@@ -1392,8 +1393,8 @@ export function buildInteractiveDiscoverHtml({
     copyBibBtn.addEventListener("click", function () {
       if (!navigator.clipboard) return;
       navigator.clipboard.writeText(data.bibtexAll).then(function () {
-        copyBibBtn.textContent = "已复制全部 BibTeX";
-        setTimeout(function () { copyBibBtn.textContent = "复制全部 BibTeX"; }, 1800);
+        copyBibBtn.textContent = ${JSON.stringify(m.disc_html_copied_bib())};
+        setTimeout(function () { copyBibBtn.textContent = ${JSON.stringify(m.disc_html_copy_bib())}; }, 1800);
       });
     });
   }
@@ -1411,7 +1412,7 @@ export function buildInteractiveDiscoverHtml({
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>${titleSafe} — 论文发现交互归档</title>
+<title>${titleSafe} — ${escapeXml(m.disc_html_archive_title())}</title>
 <style>
   :root {
     --bg: ${palette.background};
@@ -1518,19 +1519,19 @@ export function buildInteractiveDiscoverHtml({
 <header class="orx-header">
   <div class="orx-hgroup">
     <h1>${titleSafe}</h1>
-    <div class="orx-hmeta">${escapeXml(payload.scopeLabel)} · ${payload.papers.length} 篇文献 · ${payload.nodes.length} 图谱节点 · 导出于 ${escapeXml(payload.exportedAt)}</div>
+    <div class="orx-hmeta">${escapeXml(m.disc_html_meta({ scope: payload.scopeLabel, papers: payload.papers.length, nodes: payload.nodes.length }))} · ${escapeXml(payload.exportedAt)}</div>
   </div>
-  <nav class="orx-tabs" aria-label="视图切换"></nav>
+  <nav class="orx-tabs" aria-label="${escapeXml(m.disc_html_tabs_aria())}"></nav>
 </header>
 <main class="orx-main">
   <section class="orx-card orx-sec-graph">
     <div class="orx-toolbar">
       <div class="orx-layer-bar"></div>
       <div class="orx-zoom-controls">
-        <button type="button" class="orx-btn" data-zoom-action="in">放大 +</button>
-        <button type="button" class="orx-btn" data-zoom-action="out">缩小 -</button>
-        <button type="button" class="orx-btn" data-zoom-action="fit">适应画布</button>
-        <button type="button" class="orx-btn" data-zoom-action="fullscreen">全屏</button>
+        <button type="button" class="orx-btn" data-zoom-action="in">${escapeXml(m.disc_html_zoom_in())}</button>
+        <button type="button" class="orx-btn" data-zoom-action="out">${escapeXml(m.disc_html_zoom_out())}</button>
+        <button type="button" class="orx-btn" data-zoom-action="fit">${escapeXml(m.disc_html_zoom_fit())}</button>
+        <button type="button" class="orx-btn" data-zoom-action="fullscreen">${escapeXml(m.disc_fullscreen())}</button>
       </div>
     </div>
     <div class="orx-stage">
@@ -1543,8 +1544,8 @@ export function buildInteractiveDiscoverHtml({
   </section>
   <section class="orx-sec-list" hidden>
     <div class="orx-list-bar">
-      <input type="search" class="orx-filter-input" placeholder="在导出的论文中按标题、摘要、作者筛选…" />
-      <button type="button" class="orx-btn orx-btn-primary orx-copy-bib">复制全部 BibTeX</button>
+      <input type="search" class="orx-filter-input" placeholder="${escapeXml(m.disc_html_filter_ph())}" />
+      <button type="button" class="orx-btn orx-btn-primary orx-copy-bib">${escapeXml(m.disc_html_copy_bib())}</button>
     </div>
     <div class="orx-paper-cards"></div>
   </section>

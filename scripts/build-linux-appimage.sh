@@ -62,6 +62,10 @@ export APPIMAGE_EXTRACT_AND_RUN=1
 
 echo "==> Staging the AppDir"
 install -Dm755 "$ORX" "$APPDIR/usr/bin/orx"
+if [ -n "${ORX_DEFAULT_ACCOUNT_URL:-}" ]; then
+  echo "==> Writing bundled account-url.txt ($ORX_DEFAULT_ACCOUNT_URL)"
+  printf '%s\n' "${ORX_DEFAULT_ACCOUNT_URL%/}" > "$APPDIR/usr/bin/account-url.txt"
+fi
 # WebKit starts these helpers from a path compiled into libwebkit2gtk, which the
 # sed below makes relative to AppRun's working directory, $APPDIR/usr.
 for helper in WebKitNetworkProcess WebKitWebProcess injected-bundle/libwebkit2gtkinjectedbundle.so; do

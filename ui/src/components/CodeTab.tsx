@@ -7,7 +7,7 @@ import { ltr } from "../i18n";
 // Files and committed changes for one experiment branch. The opening
 // experiment fixes the Git source; users only switch between Files/Changes.
 
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
   githubBranchUrl,
   type Experiment,
@@ -15,7 +15,8 @@ import {
 } from "../api";
 import { BranchChanges } from "./BranchChanges";
 import { CodeBrowserHeader, type CodeBrowserView } from "./CodeBrowserHeader";
-import { buildTree, TreeLevel } from "./codeTree";
+import { buildTree, FileTreeFilterBar, TreeLevel } from "./codeTree";
+import { filterFilePaths } from "./fileTreeFilter";
 import type { TabOpenIntent } from "../tabPreview";
 import { CodeTabBody, CodeTabNote } from "./layout/TabBody";
 
@@ -60,8 +61,22 @@ export function CodeTab({
   const editSessionId = worktree.data?.exists && worktree.data.branch === branch ? experiment.chatSessionId ?? undefined : undefined;
   const load = () => { void files.refetch(); };
 
-  const tree = useMemo(() => (data ? buildTree(data.entries) : null), [data]);
+  const [filterQuery, setFilterQuery] = useState("");
+  const filterInputRef = useRef<HTMLInputElement>(null);
+  const filtered = useMemo(
+    () => (data ? filterFilePaths(data.entries, filterQuery) : null),
+    [data, filterQuery],
+  );
+  const tree = useMemo(() => (filtered ? buildTree(filtered.matchedPaths) : null), [filtered]);
   const refreshing = view === "files" ? loading : changesLoading;
+
+  const openFile = useCallback(
+    (path: string, intent: TabOpenIntent) =>
+      editSessionId
+        ? onOpenFile(path, editSessionId, undefined, intent)
+        : onOpenFile(path, undefined, branch, intent),
+    [editSessionId, branch, onOpenFile],
+  );
 
   const toggle = useCallback(
     (path: string) => {
@@ -74,7 +89,16 @@ export function CodeTab({
   );
 
   return (
-    <div className="code-tab flex flex-col h-full min-h-0">
+    <div
+      className="code-tab flex flex-col h-full min-h-0"
+      onKeyDownCapture={(event) => {
+        if (view === "files" && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
+          event.preventDefault();
+          filterInputRef.current?.focus();
+          filterInputRef.current?.select();
+        }
+      }}
+    >
       <CodeBrowserHeader
         view={view}
         onViewChange={onViewChange}
@@ -100,13 +124,25 @@ export function CodeTab({
         <>
           {data?.truncated && <CodeTabNote>{m.code_tab_listing_truncated()}</CodeTabNote>}
           {error && tree && <CodeTabNote>{m.code_tab_refresh_failed()} {ltr(error)}</CodeTabNote>}
+          {data && data.entries.length > 0 && (
+            <FileTreeFilterBar
+              inputRef={filterInputRef}
+              query={filterQuery}
+              matchCount={filtered?.matchedPaths.length ?? 0}
+              totalCount={data.entries.length}
+              onQueryChange={setFilterQuery}
+              onOpenFirstMatch={() => {
+                if (filtered?.firstMatch) openFile(filtered.firstMatch, "preview");
+              }}
+            />
+          )}
           <CodeTabBody>
             {!tree ? (
               <CodeTabNote>
                 {error ? m.common_failed_to_load({ error: ltr(error) }) : m.common_loading()}
               </CodeTabNote>
             ) : tree.dirs.size === 0 && tree.files.length === 0 ? (
-              <CodeTabNote>{m.code_tab_no_files()}</CodeTabNote>
+              <CodeTabNote>{filterQuery.trim() ? m.code_no_match() : m.code_tab_no_files()}</CodeTabNote>
             ) : (
               <div className="file-tree py-1.5 px-0 text-sm">
                 <TreeLevel
@@ -114,12 +150,9 @@ export function CodeTab({
                   parentPath=""
                   depth={0}
                   toggled={toggled}
+                  autoExpandDirs={filtered?.autoExpandDirs}
                   onToggle={toggle}
-                  onOpenFile={(path, intent) =>
-                    editSessionId
-                      ? onOpenFile(path, editSessionId, undefined, intent)
-                      : onOpenFile(path, undefined, branch, intent)
-                  }
+                  onOpenFile={openFile}
                 />
               </div>
             )}

@@ -4,7 +4,7 @@ import { validateApiResponse } from "../src/apiValidation.ts";
 
 test("core responses reject incompatible envelopes before cache insertion", () => {
   for (const [url, value] of [["/api/projects", { projects: {} }], ["/api/runs/r", { run: { id: "r" } }], ["/api/chat/sessions/s/messages", { messages: [{ id: "m", parts: null }] }]])
-    assert.throws(() => validateApiResponse(url, value), /不兼容/);
+    assert.throws(() => validateApiResponse(url, value), /incompatible/i);
 });
 test("core responses preserve optional and additive fields", () => {
   validateApiResponse("/api/projects", { projects: [{ id: "p", updatedAt: 1, name: "project", repoPath: "/repo", futureField: true }] });

@@ -1,4 +1,5 @@
 import { isChatMessage } from "./chatMessageDelta.ts";
+import { m } from "./paraglide/messages.js";
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 const entity = (value: unknown) => record(value) && typeof value.id === "string" && typeof value.updatedAt === "number" && Number.isFinite(value.updatedAt);
 const project = (value: unknown) => entity(value) && record(value) && typeof value.name === "string" && typeof value.repoPath === "string";
@@ -19,5 +20,5 @@ export function validateApiResponse(url: string, data: unknown): void {
   if (!key || !predicate) return;
   const value = record(data) ? data[key] : undefined;
   if (!(many ? Array.isArray(value) && value.every(predicate) : predicate(value)))
-    throw new Error("服务器数据格式不兼容，请刷新页面或更新客户端。");
+    throw new Error(m.api_incompatible_response());
 }

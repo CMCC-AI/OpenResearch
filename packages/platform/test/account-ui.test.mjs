@@ -132,9 +132,7 @@ test("administrator lands on home by default and user management only with ?admi
     },
   });
   await b.ui.load();
-  assert.deepEqual(b.redirects, [
-    "http://localhost:4791/mobilesci/projects",
-  ]);
+  assert.deepEqual(b.redirects, ["http://localhost:4791/mobilesci/projects"]);
   const explicitAdmin = browser({
     "/api/platform/me": {
       name: "Admin",
@@ -151,7 +149,9 @@ test("administrator lands on home by default and user management only with ?admi
     "http://localhost:4791/mobilesci/admin/users",
   ]);
   assert.ok(
-    !explicitAdmin.calls.some((path) => path.startsWith("/api/platform/admin/users")),
+    !explicitAdmin.calls.some((path) =>
+      path.startsWith("/api/platform/admin/users"),
+    ),
   );
   const ordinary = browser({
     "/api/platform/me": { name: "Reader", isAdmin: false },
@@ -161,7 +161,10 @@ test("administrator lands on home by default and user management only with ?admi
   });
   ordinary.context.location.search = "?admin=1";
   await ordinary.ui.load();
-  assert.match(ordinary.node("#app").innerHTML, /仅对系统管理员开放/);
+  assert.match(
+    ordinary.node("#app").innerHTML,
+    /only available to system administrators/,
+  );
   assert.deepEqual(ordinary.redirects, []);
 });
 
@@ -210,7 +213,7 @@ test("login and registration render autofill attributes and interactive science 
   assert.match(loginHtml, /autocomplete="current-password"/);
   assert.match(loginHtml, /id="auth-scene"/);
   assert.match(loginHtml, /data-piece="flask"/);
-  assert.match(loginHtml, /每一次探索都从一个问题开始/);
+  assert.match(loginHtml, /Every discovery begins with a question/);
 
   b.ui.authentication("register");
   const registerHtml = b.node("#app").innerHTML;
@@ -231,9 +234,76 @@ test("explicit /_account/login renders login UI immediately before /me completes
   });
   b.context.location.pathname = "/_account/login";
   const pending = b.ui.boot();
-  assert.match(b.node("#app").innerHTML, /欢迎使用 MobileSci/);
+  assert.match(b.node("#app").innerHTML, /Welcome to MobileSci/);
   assert.match(b.node("#app").innerHTML, /id="auth-scene"/);
   assert.ok(b.calls.includes("/api/platform/me"));
   releaseMe();
   await pending.catch(() => {});
+});
+
+test("portal honors saved zh-CN locale preference and defaults to English", () => {
+  const en = browser();
+  en.ui.authentication("login");
+  assert.match(en.node("#app").innerHTML, /Welcome to MobileSci/);
+  assert.match(en.node("#app").innerHTML, /Sign In/);
+
+  const zhContext = vm.createContext({
+    URL,
+    URLSearchParams,
+    crypto: { getRandomValues: (bytes) => webcrypto.getRandomValues(bytes) },
+    AbortSignal,
+    setTimeout,
+    clearTimeout,
+    localStorage: {
+      getItem: (key) => (key === "orx:locale" ? "zh-CN" : null),
+      setItem() {},
+    },
+    navigator: { languages: ["en-US"], language: "en-US" },
+    FormData: class {},
+    window: { addEventListener() {} },
+    document: {
+      documentElement: { lang: "en" },
+      title: "",
+      querySelector: (id) => {
+        if (!zhNodes.has(id))
+          zhNodes.set(id, {
+            innerHTML: "",
+            textContent: "",
+            setAttribute() {},
+            removeAttribute() {},
+            classList: { add() {}, remove() {} },
+            querySelector: () => ({}),
+          });
+        return zhNodes.get(id);
+      },
+      getElementById: (id) => {
+        if (!zhNodes.has(id))
+          zhNodes.set(id, {
+            innerHTML: "",
+            textContent: "",
+            setAttribute() {},
+            removeAttribute() {},
+            classList: { add() {}, remove() {} },
+            querySelector: () => ({}),
+          });
+        return zhNodes.get(id);
+      },
+      body: { classList: { add() {}, remove() {} } },
+      addEventListener() {},
+    },
+    history: { replaceState() {} },
+    location: {
+      hash: "",
+      search: "",
+      pathname: "/",
+      replace() {},
+      assign() {},
+    },
+    fetch: async () => ({ ok: true, status: 200, json: async () => ({}) }),
+  });
+  const zhNodes = new Map();
+  vm.runInContext(source + "\nglobalThis.ui = { authentication };", zhContext);
+  zhContext.ui.authentication("login");
+  assert.match(zhNodes.get("#app").innerHTML, /欢迎使用 MobileSci/);
+  assert.match(zhNodes.get("#app").innerHTML, /每一次探索都从一个问题开始/);
 });

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { m } from "../paraglide/messages.js";
 import { Pause, Play } from "lucide-react";
 import { pauseResearchStudy, resumeResearchStudy } from "../api";
 import { queryClient, workspaceKey } from "../queries/client";
@@ -20,7 +21,7 @@ export function ResearchPauseControl({ study }: { study: ResearchStudy }) {
       void queryClient.invalidateQueries({ queryKey: workspaceKey("researchStudy", study.sessionId) });
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setWorking(false); }
   };
-  const label = paused ? "继续研究" : "暂停研究";
+  const label = paused ? m.research_resume() : m.research_pause();
   return <span className="relative inline-flex items-center">
     <IconButton aria-label={label} data-tip={label} disabled={working} onClick={() => void toggle()}>
       {working ? <Spinner aria-hidden="true" /> : paused ? <Play size={15} aria-hidden="true" /> : <Pause size={15} aria-hidden="true" />}

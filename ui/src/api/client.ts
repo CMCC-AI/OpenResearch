@@ -39,8 +39,9 @@ export class FileChangedError extends Error {
   }
 }
 
-export type RunStatus = "starting" | "running" | "done" | "failed" | "cancelled";
-export type RunDisplayStatus = RunStatus | "cancelling";
+import type { RunDisplayStatus, RunStatus } from "../generated/contracts";
+
+export type { RunDisplayStatus, RunStatus };
 
 export interface Run {
   id: string;
@@ -105,7 +106,12 @@ export const checkoutQuery = (opts: CheckoutRef, params: URLSearchParams = new U
 const writeScopes = new WeakMap<Response, ReturnType<typeof workspaceScope>>();
 
 export class HttpResponseError extends Error {
-  constructor(message: string, public readonly status: number) {
+  constructor(
+    message: string,
+    public readonly status: number,
+    public readonly code?: string,
+    public readonly params?: Record<string, unknown>,
+  ) {
     super(message);
     this.name = "HttpResponseError";
   }
@@ -115,10 +121,16 @@ export async function json<T>(res: Response): Promise<T> {
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     let message = httpErrorMessage(res.status, res.headers.get("content-type") || "", text, m.api_proxy_error({ status: String(res.status) }));
+    let code: string | undefined;
+    let params: Record<string, unknown> | undefined;
     try {
       const parsed: unknown = JSON.parse(text);
       if (typeof parsed === "object" && parsed !== null) {
         if ("error" in parsed && typeof parsed.error === "string") message = httpErrorMessage(res.status, "", parsed.error, m.api_proxy_error({ status: String(res.status) }));
+        if ("code" in parsed && typeof parsed.code === "string") code = parsed.code;
+        if ("params" in parsed && typeof parsed.params === "object" && parsed.params !== null && !Array.isArray(parsed.params)) {
+          params = parsed.params as Record<string, unknown>;
+        }
         if (
           res.status === 409 &&
           "code" in parsed &&
@@ -137,7 +149,7 @@ export async function json<T>(res: Response): Promise<T> {
       if (error instanceof FileChangedError) throw error;
       // Keep proxy HTML out of the user-facing error message.
     }
-    throw new HttpResponseError(message || `HTTP ${res.status}`, res.status);
+    throw new HttpResponseError(message || `HTTP ${res.status}`, res.status, code, params);
   }
   const data: T = await res.json();
   const scope = writeScopes.get(res);

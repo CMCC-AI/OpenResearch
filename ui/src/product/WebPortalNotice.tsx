@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { ExternalLink } from "lucide-react";
+import { m } from "../paraglide/messages.js";
 
 export function buildWebPortalUrl(rawBase: string, path: string): string | null {
   const trimmed = rawBase.trim();
@@ -17,7 +18,7 @@ export function WebPortalNotice({
   accountUrl,
   targetPath,
   headingId = "web-portal-notice-title",
-  title = "请在网页管理后台操作",
+  title = m.portal_notice_default_title(),
   description,
   openLabel,
   note,
@@ -67,13 +68,13 @@ export function WebPortalNotice({
           </p>
         )}
         <p className="m-0 text-xs text-muted">
-          当前平台地址：{homeUrl ? homeUrl.replace(/\/$/, "") : "未配置"}。若平台部署在{" "}
-          <code className="font-mono">/mobilesci</code> 等子路径下，请先点击“打开平台首页”登录后再进入对应页面。
+          {m.portal_notice_address({ url: homeUrl ? homeUrl.replace(/\/$/, "") : m.portal_notice_unconfigured() })}{" "}
+          {m.portal_notice_subpath_hint()}
           {!targetUrl && (
             <>
               {" "}
               <Link to="/settings/account" className="text-primary no-underline hover:underline">
-                前往设置平台地址
+                {m.portal_notice_configure_url()}
               </Link>
             </>
           )}
@@ -99,7 +100,7 @@ export function WebPortalNotice({
             rel="noopener noreferrer"
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-background px-4 text-sm font-medium text-text no-underline transition-colors hover:bg-surface"
           >
-            <span>打开平台首页</span>
+            <span>{m.portal_notice_open_home()}</span>
             <ExternalLink size={14} aria-hidden="true" />
           </a>
         )}
@@ -108,7 +109,7 @@ export function WebPortalNotice({
             to="/settings/account"
             className="inline-flex h-9 items-center rounded-lg border border-border-variant px-3 text-sm text-subtext no-underline transition-colors hover:bg-surface hover:text-text"
           >
-            核对平台地址
+            {m.portal_notice_verify_url()}
           </Link>
         )}
         {showCasesBackLink && (
@@ -116,7 +117,7 @@ export function WebPortalNotice({
             to="/cases"
             className="inline-flex h-9 items-center px-2 text-sm text-primary no-underline hover:underline"
           >
-            返回案例集
+            {m.portal_notice_back_cases()}
           </Link>
         )}
       </div>

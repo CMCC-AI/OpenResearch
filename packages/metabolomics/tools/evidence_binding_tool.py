@@ -13,6 +13,7 @@ if __package__ in {None, ""}:
 
 from analysis.evidence_binding import BINDING_COLUMNS, BindingInput, bind_experiment
 from analysis.knowledge_retrieval import stable_id
+from i18n import t as _t
 from storage_paths import portable_path, resolve_input_path
 from tools.evidence_io import load_package, publish, read_csv, require_columns
 from tools.report_writer_tool import ReportSources, build_analysis_bundle
@@ -36,7 +37,7 @@ def run_evidence_binding(output_dir: str, *, manifest_path: str | None = None, b
     if spec.observations_csv:
         observations = read_csv(sources, spec.observations_csv)
         required = ["analysis_id", "observation_id", "node_id", "role", "measurement", "value", "unit", "source_file", "review_status", "reviewer", "reviewed_at", "evidence"]
-        require_columns(observations, required, "观测表")
+        require_columns(observations, required, _t("观测表", "observations table"))
         if observations.duplicated(["analysis_id", "observation_id"]).any():
             raise ValueError("观测 ID 在分析内必须唯一。")
         nodes = knowledge["entities"].set_index("entity_id")

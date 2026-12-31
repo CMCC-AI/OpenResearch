@@ -1,6 +1,8 @@
 """M05 面积质控的文件与命令行接口。"""
 from __future__ import annotations
 
+from i18n import t as _t
+
 import argparse
 from dataclasses import asdict, dataclass, fields
 import hashlib
@@ -40,7 +42,7 @@ class _ProgressReporter:
     def __init__(self, interval: float, label: str) -> None:
         if not math.isfinite(interval) or interval <= 0:
             raise ValueError("Progress interval must be finite and positive.")
-        self.interval, self.label, self.stage = interval, label, "读取输入"
+        self.interval, self.label, self.stage = interval, label, _t("读取输入", "Loading input")
         self.started = time.monotonic()
         self.stop = threading.Event()
         self._thread = threading.Thread(target=self._heartbeat, daemon=True)
@@ -54,17 +56,17 @@ class _ProgressReporter:
 
     def _heartbeat(self) -> None:
         while not self.stop.wait(self.interval):
-            self._write("运行中")
+            self._write(_t("运行中", "running"))
 
     def __enter__(self) -> "_ProgressReporter":
-        self._write("开始")
+        self._write(_t("开始", "started"))
         self._thread.start()
         return self
 
     def __exit__(self, exc_type: Any, exc: Any, traceback: Any) -> None:
         self.stop.set()
         self._thread.join()
-        self._write("完成" if exc_type is None else "已中止" if issubclass(exc_type, KeyboardInterrupt) else "失败")
+        self._write(_t("完成", "completed") if exc_type is None else _t("已中止", "aborted") if issubclass(exc_type, KeyboardInterrupt) else _t("失败", "failed"))
 
 
 def _path(value: str | Path) -> Path:
@@ -158,7 +160,7 @@ def run_qc_pipeline(
     area_report = json.loads(paths["area_report"].read_text(encoding="utf-8-sig"))
     if area_report.get("status") != "success" or area_report.get("quantification_type") != "area":
         raise ValueError("A successful native MS-DIAL area export is required.")
-    notify("读取峰面积、定量状态、积分边界和样本元数据")
+    notify(_t("读取峰面积、定量状态、积分边界和样本元数据", "Loading peak areas, quantification states, integration boundaries, and sample metadata"))
     dtype = {"Alignment ID": "string", "feature_id": "string"}
     areas = pd.read_csv(paths["area"], dtype=dtype)
     statuses = pd.read_csv(paths["status"], dtype=dtype, keep_default_na=False)
@@ -183,7 +185,7 @@ def run_qc_pipeline(
     stage.mkdir()
     artifacts: dict[str, Path] = {}
     try:
-        notify("写入质控结果与诊断图")
+        notify(_t("写入质控结果与诊断图", "Writing QC results and diagnostic plots"))
         for name, table in result.tables.items():
             if name == "qc_drift_audit" and table.empty:
                 continue
@@ -205,12 +207,12 @@ def run_qc_pipeline(
         for temporary in stage.iterdir():
             temporary.unlink()
         stage.rmdir()
-    notify("结果写入完成")
+    notify(_t("结果写入完成", "QC results written"))
     return QCArtifacts(artifacts, report["summary"], report["warnings"], report["status"], report["ready_for_statistics"])
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=_t("运行 M05 质控过滤、预处理与技术重复聚合。", "Run M05 QC filtering, preprocessing, and technical-replicate aggregation."))
     parser.add_argument("--msdial-run-dir", required=True)
     parser.add_argument("--sample-metadata", dest="sample_metadata_path", required=True)
     parser.add_argument("--output-dir", required=True, help="New outputs/ subdirectory")

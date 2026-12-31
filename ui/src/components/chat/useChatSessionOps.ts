@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRe
 import {
   cancelQueuedMessage,
   deleteChatSession,
+  editQueuedMessage,
   DEMO_FIGURE_SESSION_ID,
   DEMO_LITERATURE_SESSION_ID,
   DEMO_PROJECT_ID,
@@ -335,6 +336,22 @@ export function useChatSessionOps({
     }
   }
 
+  async function editQueued(itemId: string, text: string): Promise<boolean> {
+    if (!activeId) return false;
+    const trimmed = text.trim();
+    if (!trimmed) return false;
+    const sid = activeId;
+    setSettingsError(null);
+    try {
+      const { updated } = await editQueuedMessage(sid, itemId, trimmed);
+      if (updated) await reseedSession(sid);
+      return updated;
+    } catch {
+      setSettingsError(m.queue_update_failed());
+      return false;
+    }
+  }
+
   useEffect(() => {
     const onDown = (e: PointerEvent) => { lastPointerInSide.current = inSideChat(e.target); };
     document.addEventListener("pointerdown", onDown, true);
@@ -387,7 +404,7 @@ export function useChatSessionOps({
       await deleteChatSessionMutation.mutateAsync(session.id);
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
-      const alertId = showAlert(failed(reason), "error", researchBlocksSessionDelete(reason) ? {
+      const alertId = showAlert(failed(reason), "error", researchBlocksSessionDelete(err) ? {
         action: {
           label: m.chat_end_research_then_delete(),
           onClick: () => {
@@ -438,6 +455,7 @@ export function useChatSessionOps({
     forkTurn,
     selectBranch,
     cancelQueued,
+    editQueued,
     retryQueued,
     setArchived,
     rename,

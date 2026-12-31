@@ -1,3 +1,4 @@
+import { m } from "../paraglide/messages.js";
 import type {
   AnchorHighlight,
   BuildGraphResponse,
@@ -8,7 +9,7 @@ import type {
   LiteratureSource,
   SemanticClusterItem,
 } from "../api";
-import { alphaxivPaperUrl } from "../components/LitSourceLogo";
+import { alphaxivPaperUrl } from "../components/litSourceUrls.ts";
 import type { WorkflowDraftInput, WorkflowTask } from "../workflow/model";
 import type { DisciplineCategory } from "./disciplinesData";
 
@@ -81,26 +82,26 @@ export function pickDiverseSources(papers: LiteratureHit[], limit = 4): Literatu
 
 export function buildComparePrompt(papers: LiteratureHit[], query?: string): string {
   const header = query?.trim()
-    ? `请围绕研究主题「${query.trim()}」，对以下 ${papers.length} 篇选定论文进行横向对比与综合研判：`
-    : `请对以下 ${papers.length} 篇选定论文进行横向对比与综合研判：`;
+    ? m.disc_wf_compare_hdr_q({ query: query.trim(), count: papers.length })
+    : m.disc_wf_compare_hdr({ count: papers.length });
 
   const items = papers.map((paper, idx) => {
     const authors =
       paper.authors && paper.authors.length > 0
-        ? paper.authors.slice(0, 4).join(", ") + (paper.authors.length > 4 ? " 等" : "")
-        : "未知作者";
+        ? paper.authors.slice(0, 4).join(", ") + (paper.authors.length > 4 ? m.disc_wf_et_al() : "")
+        : m.disc_wf_unknown_authors();
     const meta = [
-      `来源：${SOURCE_LABELS[paper.source] ?? paper.source}`,
-      paper.publicationDate ? `日期：${paper.publicationDate}` : null,
-      paper.venue ? `发表：${paper.venue}` : null,
-      paper.citations !== undefined ? `引用：${paper.citations}` : null,
+      m.disc_wf_source({ source: SOURCE_LABELS[paper.source] ?? paper.source }),
+      paper.publicationDate ? m.disc_wf_date({ date: paper.publicationDate }) : null,
+      paper.venue ? m.disc_wf_venue({ venue: paper.venue }) : null,
+      paper.citations !== undefined ? m.disc_wf_citations({ count: paper.citations }) : null,
     ]
       .filter(Boolean)
       .join(" | ");
     const links = [
-      `原文：${paperDirectUrl(paper.source, paper.id)}`,
-      paper.oaUrl ? `OA全文：${paper.oaUrl}` : null,
-      paper.githubRepo ? `源码：${paper.githubRepo}` : null,
+      m.disc_wf_url({ url: paperDirectUrl(paper.source, paper.id) }),
+      paper.oaUrl ? m.disc_wf_oa({ url: paper.oaUrl }) : null,
+      paper.githubRepo ? m.disc_wf_code({ url: paper.githubRepo }) : null,
     ]
       .filter(Boolean)
       .join(" | ");
@@ -108,10 +109,10 @@ export function buildComparePrompt(papers: LiteratureHit[], query?: string): str
 
     return [
       `[${idx + 1}] ${paper.title}`,
-      `- 作者：${authors}`,
-      `- 元信息：${meta}`,
-      `- 链接：${links}`,
-      summary ? `- 摘要：${summary}${summary.length >= 320 ? "…" : ""}` : null,
+      `- ${m.disc_wf_authors({ authors })}`,
+      `- ${m.disc_wf_meta({ meta })}`,
+      `- ${m.disc_wf_links({ links })}`,
+      summary ? `- ${m.disc_wf_abstract({ abs: `${summary}${summary.length >= 320 ? "…" : ""}` })}` : null,
     ]
       .filter(Boolean)
       .join("\n");
@@ -122,10 +123,7 @@ export function buildComparePrompt(papers: LiteratureHit[], query?: string): str
     "",
     ...items,
     "",
-    "请输出：",
-    "1. 一张 Markdown 横向对比表（核心问题、方法/架构创新、评测基准与数据集、主要实验结论、开源与局限性）；",
-    "2. 各篇论文之间的继承、互补或分歧关系；",
-    "3. 基于以上文献的下一步研究切入点与优先精读建议。",
+    m.disc_wf_compare_out(),
   ].join("\n");
 }
 
@@ -142,27 +140,27 @@ export function paperToMarkdownContent(paper: LiteratureHit): string {
   const lines: string[] = [
     `# ${paper.title}`,
     "",
-    `- **来源**: ${SOURCE_LABELS[paper.source] ?? paper.source} (${paper.id})`,
-    `- **原文链接**: ${paperDirectUrl(paper.source, paper.id)}`,
+    m.disc_wf_md_source({ source: SOURCE_LABELS[paper.source] ?? paper.source, id: paper.id }),
+    m.disc_wf_md_url({ url: paperDirectUrl(paper.source, paper.id) }),
   ];
-  if (paper.publicationDate) lines.push(`- **发表日期**: ${paper.publicationDate}`);
+  if (paper.publicationDate) lines.push(m.disc_wf_md_date({ date: paper.publicationDate }));
   if (paper.authors && paper.authors.length > 0) {
-    lines.push(`- **作者**: ${paper.authors.join(", ")}`);
+    lines.push(m.disc_wf_md_authors({ authors: paper.authors.join(", ") }));
   }
-  if (paper.venue) lines.push(`- **期刊/会议**: ${paper.venue}`);
-  if (paper.citations !== undefined) lines.push(`- **引用数**: ${paper.citations}`);
+  if (paper.venue) lines.push(m.disc_wf_md_venue({ venue: paper.venue }));
+  if (paper.citations !== undefined) lines.push(m.disc_wf_md_citations({ count: paper.citations }));
   if (paper.doi) lines.push(`- **DOI**: ${paper.doi}`);
   if (paper.arxivId) lines.push(`- **arXiv**: ${paper.arxivId}`);
-  if (paper.oaUrl) lines.push(`- **开放全文**: ${paper.oaUrl}`);
-  if (paper.githubRepo) lines.push(`- **开源仓库**: ${paper.githubRepo}`);
+  if (paper.oaUrl) lines.push(m.disc_wf_md_oa({ url: paper.oaUrl }));
+  if (paper.githubRepo) lines.push(m.disc_wf_md_code({ url: paper.githubRepo }));
   if (paper.topics && paper.topics.length > 0) {
-    lines.push(`- **主题标签**: ${paper.topics.join(", ")}`);
+    lines.push(m.disc_wf_md_topics({ topics: paper.topics.join(", ") }));
   }
   if (paper.tldr) {
     lines.push("", "## TL;DR", "", paper.tldr);
   }
   if (paper.abstract) {
-    lines.push("", "## 摘要 (Abstract)", "", paper.abstract);
+    lines.push("", m.disc_wf_md_abstract(), "", paper.abstract);
   }
   lines.push("");
   return lines.join("\n");
@@ -176,7 +174,7 @@ export function paperToMarkdownFile(paper: LiteratureHit): File {
 
 export interface DisciplineRadarPreset {
   id: string;
-  label: Exclude<DisciplineCategory, "全部"> | "AI / Agent 前沿";
+  label: Exclude<DisciplineCategory, "all"> | string;
   query: string;
   scope: DiscoveryScope;
   description: string;
@@ -185,52 +183,52 @@ export interface DisciplineRadarPreset {
 export const DISCIPLINE_RADAR_PRESETS: DisciplineRadarPreset[] = [
   {
     id: "ai-agent",
-    label: "AI / Agent 前沿",
+    get label() { return m.disc_wf_preset_ai_label(); },
     query: "coding agent harness LLM",
     scope: "ai",
-    description: "代码智能体、工具调用与评测体系",
+    get description() { return m.disc_wf_preset_ai_desc(); },
   },
   {
     id: "embodied",
-    label: "具身智能",
+    get label() { return m.disc_wf_preset_embodied_label(); },
     query: "embodied AI robotics world model",
     scope: "ai",
-    description: "机器人具身操作、世界模型与仿真迁移",
+    get description() { return m.disc_wf_preset_embodied_desc(); },
   },
   {
     id: "compute-grid",
-    label: "算电协同",
+    get label() { return m.disc_wf_preset_grid_label(); },
     query: "data center power grid scheduling optimization",
     scope: "engineering",
-    description: "智算中心能源调度与算力电力协同",
+    get description() { return m.disc_wf_preset_grid_desc(); },
   },
   {
     id: "industrial",
-    label: "工业优化",
+    get label() { return m.disc_wf_preset_ind_label(); },
     query: "industrial process optimization surrogate model",
     scope: "engineering",
-    description: "复杂流程优化与工业机理建模",
+    get description() { return m.disc_wf_preset_ind_desc(); },
   },
   {
     id: "safety",
-    label: "安全对抗",
+    get label() { return m.disc_wf_preset_safety_label(); },
     query: "LLM agent safety red teaming alignment",
     scope: "ai",
-    description: "智能体越狱防御与多模态安全对齐",
+    get description() { return m.disc_wf_preset_safety_desc(); },
   },
   {
     id: "trustworthy",
-    label: "可信科研",
+    get label() { return m.disc_wf_preset_trust_label(); },
     query: "scientific reasoning verification hallucination",
     scope: "ai",
-    description: "科研事实核验与可信推理评估",
+    get description() { return m.disc_wf_preset_trust_desc(); },
   },
   {
     id: "precision-health",
-    label: "精准健康",
+    get label() { return m.disc_wf_preset_health_label(); },
     query: "protein design multimodal biomedical",
     scope: "biomed",
-    description: "蛋白设计、生物医学多模态与精准诊疗",
+    get description() { return m.disc_wf_preset_health_desc(); },
   },
 ];
 
@@ -241,9 +239,9 @@ const GENERIC_PROJECT_NAMES = new Set([
   "project",
   "new project",
   "untitled",
-  "新建项目",
-  "默认项目",
-  "测试",
+  "\u65b0\u5efa\u9879\u76ee", // i18n-legacy-cjk
+  "\u9ed8\u8ba4\u9879\u76ee", // i18n-legacy-cjk
+  "\u6d4b\u8bd5", // i18n-legacy-cjk
 ]);
 
 export function deriveProjectRadarQuery(projectName?: string | null): string {
@@ -327,10 +325,10 @@ export function classifyPaperType(
 }
 
 const TOP_VENUES: { pattern: RegExp; badge: string }[] = [
-  { pattern: /\bnature\b/i, badge: "Nature 系列" },
-  { pattern: /\bscience\b/i, badge: "Science 系列" },
-  { pattern: /\bcell\b/i, badge: "Cell 系列" },
-  { pattern: /\blancet\b|\bnew england journal of medicine\b|\bnejm\b/i, badge: "医学顶刊" },
+  { pattern: /\bnature\b/i, get badge() { return m.disc_badge_nature(); } },
+  { pattern: /\bscience\b/i, get badge() { return m.disc_badge_science(); } },
+  { pattern: /\bcell\b/i, get badge() { return m.disc_badge_cell(); } },
+  { pattern: /\blancet\b|\bnew england journal of medicine\b|\bnejm\b/i, get badge() { return m.disc_badge_med(); } },
   { pattern: /\bneurips\b|\badvances in neural information processing systems\b/i, badge: "NeurIPS (CCF-A)" },
   { pattern: /\bicml\b|\binternational conference on machine learning\b/i, badge: "ICML (CCF-A)" },
   { pattern: /\biclr\b|\binternational conference on learning representations\b/i, badge: "ICLR" },
@@ -382,8 +380,8 @@ export function formatBibtex(paper: LiteratureHit): string {
 export function formatGbt7714(paper: LiteratureHit): string {
   const authors =
     paper.authors && paper.authors.length > 0
-      ? paper.authors.slice(0, 3).join(", ") + (paper.authors.length > 3 ? ", 等" : "")
-      : "佚名";
+      ? paper.authors.slice(0, 3).join(", ") + (paper.authors.length > 3 ? m.disc_wf_et_al() : "")
+      : m.disc_wf_unknown_anon();
   const year = paper.publicationDate?.slice(0, 4) || "2026";
   const venue = paper.venue || SOURCE_LABELS[paper.source] || paper.source;
   const tag = paper.arxivId ? "[EB/OL]" : "[J/OL]";
@@ -394,19 +392,19 @@ export function formatGbt7714(paper: LiteratureHit): string {
 
 export function buildDeepReadPrompt(paper: LiteratureHit): string {
   const links = [
-    `原文：${paperDirectUrl(paper.source, paper.id)}`,
+    m.disc_wf_url({ url: paperDirectUrl(paper.source, paper.id) }),
     paper.oaUrl ? `PDF/OA：${paper.oaUrl}` : null,
-    paper.githubRepo ? `源码：${paper.githubRepo}` : null,
+    paper.githubRepo ? m.disc_wf_code({ url: paper.githubRepo }) : null,
   ]
     .filter(Boolean)
     .join(" | ");
   return [
-    `请对论文《${paper.title}》进行深度精读与拆解：`,
-    `- 作者：${paper.authors?.join(", ") || "未知"}`,
-    `- 发表信息：${paper.publicationDate || "未知日期"} | ${paper.venue || SOURCE_LABELS[paper.source]}`,
-    `- 链接：${links}`,
-    paper.abstract ? `\n摘要参考：\n${paper.abstract.slice(0, 800)}` : "",
-    "\n请围绕研究动机、核心方法/数学建模、实验设置与消融结果、关键局限性与可复现切入点输出结构化精读笔记。",
+    m.disc_wf_deep_title({ title: paper.title }),
+    `- ${m.disc_wf_authors({ authors: paper.authors?.join(", ") || m.disc_wf_unknown_anon() })}`,
+    m.disc_wf_deep_venue({ date: paper.publicationDate || m.disc_wf_unknown_date(), venue: paper.venue || SOURCE_LABELS[paper.source] }),
+    `- ${m.disc_wf_links({ links })}`,
+    paper.abstract ? m.disc_wf_deep_ref({ abs: paper.abstract.slice(0, 800) }) : "",
+    m.disc_wf_deep_ask(),
   ]
     .filter(Boolean)
     .join("\n");
@@ -414,52 +412,52 @@ export function buildDeepReadPrompt(paper: LiteratureHit): string {
 
 export function buildBriefFollowUpPrompt(query: string, briefText: string): string {
   return [
-    `基于此前「${query || "学术主题"}」的研究简报结论，请继续深入分析：`,
+    m.disc_wf_followup_hdr({ query: query || m.disc_pack_default_topic() }),
     "",
     briefText.slice(0, 2000),
     "",
-    "请补充关键方法之间的定量对比细节，并给出下一步可落地验证的研究假设与实验方案。",
+    m.disc_wf_followup_ask(),
   ].join("\n");
 }
 
 export function briefToMarkdownFile(query: string, briefText: string): File {
   const slug = sanitizeSlug(query || "research-brief");
-  const content = `# 研究简报：${query || "文献综述"}\n\n${briefText}\n`;
+  const content = m.disc_wf_brief_md({ query: query || m.disc_pack_default_topic(), text: briefText });
   return new File([content], `briefs/${slug}-brief.md`, { type: "text/markdown" });
 }
 
 export function buildTopicRadarWorkflow(query: string, scope: DiscoveryScope): WorkflowDraftInput {
   const cleanQuery = query.trim();
   const scopeLabel =
-    scope === "ai" ? "AI / 计算机" : scope === "biomed" ? "生物医学" : scope === "engineering" ? "工程与系统" : "全学科";
+    scope === "ai" ? m.disc_scope_ai() : scope === "biomed" ? m.disc_scope_biomed() : scope === "engineering" ? m.disc_scope_eng() : m.disc_scope_all();
   const tasks: WorkflowTask[] = [
     {
       id: "radar-fetch",
       role: "as-asset-auditor",
-      brief: `检索主题「${cleanQuery}」（学科范围：${scopeLabel}）在 arXiv 与 OpenAlex 的最新增量论文，核验开放全文、开源仓库与核心作者元信息。`,
+      brief: m.disc_wf_topic_brief1({ query: cleanQuery, scope: scopeLabel }),
       dependsOn: [],
       outputs: ["radar/new_papers.md"],
     },
     {
       id: "radar-analyze",
       role: "as-result-analyst",
-      brief: `对比「${cleanQuery}」近期新工作与已有奠基工作的差异、评测基准变化与性能/成本增益，筛选值得精读的高价值文献。`,
+      brief: m.disc_wf_topic_brief2({ query: cleanQuery }),
       dependsOn: ["radar-fetch"],
       outputs: ["radar/trend_delta.md"],
     },
     {
       id: "radar-brief",
       role: "as-evidence-writer",
-      brief: `汇总「${cleanQuery}」本期增量速读简报（带可追溯编号、开源代码链接与精读建议），生成可归档简报文档。`,
+      brief: m.disc_wf_topic_brief3({ query: cleanQuery }),
       dependsOn: ["radar-analyze"],
       outputs: ["radar/weekly_digest.md"],
       gateDownstream: true,
     },
   ];
   return {
-    name: `主题追踪：${cleanQuery.slice(0, 24)}`,
-    objective: `持续追踪「${cleanQuery}」（${scopeLabel}）最新学术进展并产出增量速读简报`,
-    summary: `围绕「${cleanQuery}」建立自动化文献追踪、差异分析与简报归档流水线。`,
+    name: m.disc_wf_track_name({ query: cleanQuery.slice(0, 24) }),
+    objective: m.disc_wf_track_obj({ query: cleanQuery, scope: scopeLabel }),
+    summary: m.disc_wf_track_sum({ query: cleanQuery }),
     workflow: "custom",
     tasks,
     positions: {
@@ -509,9 +507,9 @@ export function detectDisambiguationOptions(
   }
 
   const options: DisambiguationOption[] = [];
-  if (aiCount > 0) options.push({ scope: "ai", label: "仅看 AI / Agent", count: aiCount });
-  if (biomedCount > 0) options.push({ scope: "biomed", label: "生物医学", count: biomedCount });
-  if (otherCount > 0) options.push({ scope: "engineering", label: "工程与其他", count: otherCount });
+  if (aiCount > 0) options.push({ scope: "ai", label: m.disc_scope_ai_only(), count: aiCount });
+  if (biomedCount > 0) options.push({ scope: "biomed", label: m.disc_scope_biomed(), count: biomedCount });
+  if (otherCount > 0) options.push({ scope: "engineering", label: m.disc_scope_eng_other(), count: otherCount });
   return options.length >= 2 ? options : [];
 }
 
@@ -526,23 +524,23 @@ export function starterRoadmapToMarkdownFile(
 ): File {
   const slug = sanitizeSlug(query || "reading-roadmap");
   const lines: string[] = [
-    `# 新手必读路线：${query || "文献探索"}`,
+    m.disc_wf_starter_title({ query: query || m.disc_pack_default_topic() }),
     "",
   ];
   if (anchors.length > 0) {
-    lines.push("## 共引奠基锚点", "");
+    lines.push(m.disc_wf_starter_anchors(), "");
     for (const anchor of anchors) {
       lines.push(
-        `- **${anchor.title}** (${anchor.year ?? "年份未知"}, 被本批 ${anchor.citedByCount} 篇引用) — https://openalex.org/${anchor.id}`,
+        `- **${anchor.title}** (${anchor.year ?? m.disc_wf_unknown_year()}, ${m.disc_wf_starter_cited_by({ count: anchor.citedByCount })}) — https://openalex.org/${anchor.id}`,
       );
     }
     lines.push("");
   }
   if (starterPapers.length > 0) {
-    lines.push("## 领域综述与高引代表作", "");
+    lines.push(m.disc_wf_starter_papers(), "");
     for (const paper of starterPapers) {
       lines.push(
-        `- **${paper.title}** (${paper.publicationDate ?? "日期未知"}) — ${paperDirectUrl(paper.source, paper.id)}`,
+        `- **${paper.title}** (${paper.publicationDate ?? m.disc_wf_unknown_date()}) — ${paperDirectUrl(paper.source, paper.id)}`,
       );
     }
     lines.push("");
@@ -623,7 +621,7 @@ export function applySemanticClustersToGraph(
       id: qLabel,
       title: qLabel,
       clusterId: "root",
-      clusterLabel: "检索主题",
+      clusterLabel: m.disc_node_topic(),
       kind: "topic",
       hasCode: false,
       hasOa: false,
@@ -636,7 +634,7 @@ export function applySemanticClustersToGraph(
         target: `topic:${c.id}`,
         kind: "belongs_to",
         weight: 2,
-        label: "子方向",
+        label: m.disc_edge_subtopic(),
       });
     }
   }

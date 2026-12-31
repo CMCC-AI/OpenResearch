@@ -205,7 +205,6 @@ export function useChatComposerControls({
   const setupPath = (command: string) => {
     if (!activeHarness) return undefined;
     const setup = setupCommands?.[activeHarness.id];
-    if (activeHarness.id === "claude-code" && command === setup?.login && !activeHarness.loginEligible) return undefined;
     return harnessSetupPath(activeHarness, setup, command);
   };
 
@@ -282,11 +281,9 @@ export function useChatComposerControls({
   }, [queued]);
 
   const sessionGoal = openSession?.goal?.trim() || "";
-  const planActive = composerSelection?.harness === "claude-code"
-    ? composerSelection.permissionMode === "plan"
-    : opts?.planActivation === "command"
-      ? planModeOverride ?? openSession?.planMode ?? false
-      : false;
+  const planActive = opts?.planActivation === "command"
+    ? planModeOverride ?? openSession?.planMode ?? false
+    : false;
 
   useEffect(() => {
     if (planModeOverride === null || openSession?.planMode !== planModeOverride) return;
@@ -358,7 +355,7 @@ export function useChatComposerControls({
   }
 
   async function uploadSendMaterials(pending: ComposerAttachment[]) {
-    if (uploadingMaterialsRef.current) throw new Error("材料正在上传，请稍候。");
+    if (uploadingMaterialsRef.current) throw new Error(m.composer_materials_uploading());
     uploadingMaterialsRef.current = true;
     setUploadingMaterials(pending.some((a) => a.file));
     try {
@@ -430,17 +427,12 @@ export function useChatComposerControls({
   };
 
   const setPermissionMode = (id: string) => {
-    if (id === "plan" && activeHarness?.id === "claude-code") {
-      setRecoveryOverrides((current) => ({ ...current, permissionMode: id }));
-      setSessionOverride((current) => ({ ...current, permissionMode: id }));
-    } else {
-      setSessionOverride((current) => {
-        const next = { ...current };
-        delete next.permissionMode;
-        return next;
-      });
-      selectModel({ permissionMode: id });
-    }
+    setSessionOverride((current) => {
+      const next = { ...current };
+      delete next.permissionMode;
+      return next;
+    });
+    selectModel({ permissionMode: id });
     if (!openSession) return;
     const sessionId = openSession.id;
     const mutation = ++settingsMutationSeq.current;
@@ -499,10 +491,6 @@ export function useChatComposerControls({
   }
 
   async function exitPlanMode() {
-    if (composerSelection?.harness === "claude-code") {
-      setPermissionMode("auto");
-      return;
-    }
     if (!openSession) return;
     try {
       await setIndependentPlanMode(false);
@@ -514,9 +502,7 @@ export function useChatComposerControls({
   async function togglePlanMode() {
     const nextPlanMode = !planActive;
     try {
-      if (composerSelection?.harness === "claude-code") {
-        setPermissionMode(nextPlanMode ? "plan" : "auto");
-      } else if (opts?.planActivation === "command") {
+      if (opts?.planActivation === "command") {
         await setIndependentPlanMode(nextPlanMode);
       } else {
         throw new Error(m.chat_selected_harness_unavailable());
@@ -687,7 +673,7 @@ export function useChatComposerControls({
     const command = shellCommand;
     if (!command) return;
     if (!activeId && researchMode === "workflow" && !workflowDraftId) {
-      setSettingsError("请先选择一条工作流，再运行命令。");
+      setSettingsError(m.composer_select_workflow_cmd());
       return;
     }
     setSettingsError(null);

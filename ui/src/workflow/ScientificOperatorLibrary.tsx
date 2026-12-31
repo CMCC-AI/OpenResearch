@@ -1,6 +1,8 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Blocks, Check, Code2, Copy, Cpu, FlaskConical, Search, Sparkles, Terminal } from "lucide-react";
+import { m } from "../paraglide/messages.js";
+import { useLocale } from "../locale";
 import { uploadUserSkill } from "../api";
 import { Badge, Button, Input, showAlert, Spinner } from "../components/ui";
 import { ErrorState } from "../components/ErrorState";
@@ -17,11 +19,16 @@ import {
   type ScientificOperator,
 } from "./scientificOperators";
 
-const DOMAIN_BADGE_LABEL: Record<OperatorDomainId, string> = {
-  bio_med: "生物信息与医学",
-  chem_ms: "化学与质谱",
-  image_ml: "数字图像处理",
-};
+function domainBadgeLabel(domain: OperatorDomainId): string {
+  switch (domain) {
+    case "bio_med":
+      return m.wf_op_domain_bio_med();
+    case "chem_ms":
+      return m.wf_op_domain_chem_ms();
+    case "image_ml":
+      return m.wf_op_domain_image_ml();
+  }
+}
 
 export function ScientificOperatorLibrary({
   onSkillCreated,
@@ -30,8 +37,9 @@ export function ScientificOperatorLibrary({
   onSkillCreated?: (skillName: string) => void | Promise<unknown>;
   onCreateAgentWithOperators?: (ops: ScientificOperator[], intent: string) => void;
 }) {
+  const locale = useLocale();
   const catalogQuery = useQuery({
-    queryKey: ["scientificOperatorsCatalog"],
+    queryKey: ["scientificOperatorsCatalog", locale],
     queryFn: ({ signal }) => listScientificOperators(signal),
   });
 
@@ -80,7 +88,7 @@ export function ScientificOperatorLibrary({
         contentBase64: textToBase64(markdown),
       });
       await onSkillCreated?.(saved.name);
-      showAlert(`已生成并注册 Skill「${saved.name}」，现在可以在 Skills 页查看、绑定给 Agent，或在对话里输入 /${saved.name} 调用`, "success");
+      showAlert(m.wf_op_skill_created({ name: saved.name }), "success");
     } catch (error) {
       showAlert(error instanceof Error ? error.message : String(error), "error");
     } finally {
@@ -95,7 +103,7 @@ export function ScientificOperatorLibrary({
       onCreateAgentWithOperators(ops, intent);
     } else {
       void navigator.clipboard?.writeText(intent);
-      showAlert("已复制包含算子调用规范的专家提示词；请打开任意工作流 → Agents → 新建 Agent → AI 帮我建 粘贴生成", "success");
+      showAlert(m.wf_op_prompt_copied(), "success");
     }
   }
 
@@ -103,7 +111,7 @@ export function ScientificOperatorLibrary({
     const cmd = operatorFetchAndRunCommand(op, baseUrl);
     try {
       await navigator.clipboard.writeText(cmd);
-      showAlert("已复制拉取并运行命令", "success");
+      showAlert(m.wf_op_cmd_copied(), "success");
     } catch {
       showAlert(cmd, "info");
     }
@@ -112,7 +120,7 @@ export function ScientificOperatorLibrary({
   if (catalogQuery.isPending) {
     return (
       <div role="status" className="flex flex-1 items-center justify-center gap-2 p-8 text-sm text-subtext">
-        <Spinner />正在读取后台挂载的科学工具算子库…
+        <Spinner />{m.wf_op_loading()}
       </div>
     );
   }
@@ -120,7 +128,7 @@ export function ScientificOperatorLibrary({
   if (catalogQuery.error) {
     return (
       <ErrorState
-        title="算子库加载失败"
+        title={m.wf_op_load_err()}
         detail={catalogQuery.error instanceof Error ? catalogQuery.error.message : undefined}
         onRetry={() => void catalogQuery.refetch()}
       />
@@ -134,17 +142,17 @@ export function ScientificOperatorLibrary({
         <div className="mx-auto flex w-full max-w-4xl flex-col gap-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Button variant="ghost" onClick={() => { setSelectedId(null); setShowSource(false); }}>
-              <ArrowLeft size={14} />返回科学工具算子库
+              <ArrowLeft size={14} />{m.wf_op_back()}
             </Button>
             <div className="flex flex-wrap items-center gap-2">
               <Button variant="ghost" onClick={() => void copyCommand(selected)}>
-                <Copy size={14} />复制调用命令
+                <Copy size={14} />{m.wf_op_copy_cmd()}
               </Button>
               <Button variant="ghost" disabled={busyKey !== null} onClick={() => void generateSkill([selected], `skill:${selected.id}`)}>
-                {busyKey === `skill:${selected.id}` ? <Spinner /> : <Blocks size={14} />}一键生成 Skill
+                {busyKey === `skill:${selected.id}` ? <Spinner /> : <Blocks size={14} />}{m.wf_op_gen_skill_one()}
               </Button>
               <Button variant="primary" disabled={busyKey !== null} onClick={() => triggerAgentCreation([selected])}>
-                <Sparkles size={14} />AI 润色生成 Agent
+                <Sparkles size={14} />{m.wf_op_ai_agent()}
               </Button>
             </div>
           </div>
@@ -155,9 +163,9 @@ export function ScientificOperatorLibrary({
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="m-0 text-lg font-medium text-text">{selected.name}</h2>
-                  <Badge variant="default">{DOMAIN_BADGE_LABEL[selected.domain]}</Badge>
+                  <Badge variant="default">{domainBadgeLabel(selected.domain)}</Badge>
                   <Badge variant={selected.compute === "gpu_recommended" ? "warning" : "success"}>
-                    {selected.compute === "gpu_recommended" ? "建议远程 GPU" : "轻量 CPU 即跑"}
+                    {selected.compute === "gpu_recommended" ? m.wf_op_gpu_rec() : m.wf_op_cpu_light()}
                   </Badge>
                   <span className="text-xs text-subtext">v{selected.version} · {selected.id}</span>
                 </div>
@@ -173,39 +181,39 @@ export function ScientificOperatorLibrary({
 
           <div className="grid grid-cols-2 gap-4 max-md:grid-cols-1">
             <section className="rounded-xl border border-border bg-background p-4">
-              <h3 className="m-0 text-sm font-medium text-text">输入与输出契约</h3>
+              <h3 className="m-0 text-sm font-medium text-text">{m.wf_op_io_title()}</h3>
               <div className="mt-3 flex flex-col gap-2 text-xs text-subtext">
-                <div><strong className="text-text">输入数据：</strong>{selected.inputs.join("；")}</div>
-                <div><strong className="text-text">标准产物：</strong>{selected.outputs.join("、")}</div>
-                <div><strong className="text-text">PEP 723 依赖：</strong>{selected.dependencies.join(", ")}</div>
-                <div><strong className="text-text">脚本路径：</strong><code>{selected.scriptPath}</code></div>
+                <div><strong className="text-text">{m.wf_op_io_in()}</strong>{selected.inputs.join("; ")}</div>
+                <div><strong className="text-text">{m.wf_op_io_out()}</strong>{selected.outputs.join(", ")}</div>
+                <div><strong className="text-text">{m.wf_op_io_deps()}</strong>{selected.dependencies.join(", ")}</div>
+                <div><strong className="text-text">{m.wf_op_io_path()}</strong><code>{selected.scriptPath}</code></div>
               </div>
             </section>
 
             <section className="rounded-xl border border-border bg-background p-4">
               <h3 className="m-0 flex items-center gap-1.5 text-sm font-medium text-text">
-                <Terminal size={14} />轻量化调用方式（uv run 按需即跑）
+                <Terminal size={14} />{m.wf_op_cli_title()}
               </h3>
               <pre className="mb-0 mt-3 overflow-x-auto rounded-lg bg-surface-hover p-3 text-xs leading-relaxed text-text"><code>{cmd}</code></pre>
             </section>
           </div>
 
           <section className="rounded-xl border border-border bg-background p-4">
-            <h3 className="m-0 text-sm font-medium text-text">命令行参数规范</h3>
+            <h3 className="m-0 text-sm font-medium text-text">{m.wf_op_params_title()}</h3>
             <div className="mt-3 overflow-x-auto">
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-border text-subtext">
-                    <th className="py-2 pe-4 font-medium">参数</th>
-                    <th className="py-2 pe-4 font-medium">必填</th>
-                    <th className="py-2 font-medium">说明</th>
+                    <th className="py-2 pe-4 font-medium">{m.wf_op_th_flag()}</th>
+                    <th className="py-2 pe-4 font-medium">{m.wf_op_th_req()}</th>
+                    <th className="py-2 font-medium">{m.wf_op_th_desc()}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {selected.parameters.map((param) => (
                     <tr key={param.flag} className="border-b border-border/50 last:border-0">
                       <td className="py-2 pe-4 font-mono text-text">{param.flag}</td>
-                      <td className="py-2 pe-4 text-subtext">{param.required ? "是" : "否"}</td>
+                      <td className="py-2 pe-4 text-subtext">{param.required ? m.wf_op_yes() : m.wf_op_no()}</td>
                       <td className="py-2 text-subtext">{param.description}</td>
                     </tr>
                   ))}
@@ -217,17 +225,17 @@ export function ScientificOperatorLibrary({
           <section className="rounded-xl border border-border bg-background p-4">
             <div className="flex items-center justify-between gap-2">
               <h3 className="m-0 flex items-center gap-1.5 text-sm font-medium text-text">
-                <Code2 size={14} />算子脚本源码（PEP 723 单文件）
+                <Code2 size={14} />{m.wf_op_src_title()}
               </h3>
               <Button size="small" variant="ghost" onClick={() => setShowSource((v) => !v)}>
-                {showSource ? "收起源码" : "查看源码"}
+                {showSource ? m.wf_op_src_hide() : m.wf_op_src_show()}
               </Button>
             </div>
             {showSource && (
               sourceQuery.isPending ? (
-                <p className="mt-3 flex items-center gap-2 text-xs text-subtext"><Spinner />正在读取脚本源码…</p>
+                <p className="mt-3 flex items-center gap-2 text-xs text-subtext"><Spinner />{m.wf_op_src_loading()}</p>
               ) : sourceQuery.error ? (
-                <p className="mt-3 text-xs text-accent-red">{sourceQuery.error instanceof Error ? sourceQuery.error.message : "读取失败"}</p>
+                <p className="mt-3 text-xs text-accent-red">{sourceQuery.error instanceof Error ? sourceQuery.error.message : m.wf_op_src_err()}</p>
               ) : (
                 <pre className="mb-0 mt-3 max-h-96 overflow-auto rounded-lg bg-surface-hover p-3 text-xs leading-relaxed text-text"><code>{sourceQuery.data}</code></pre>
               )
@@ -242,25 +250,20 @@ export function ScientificOperatorLibrary({
     <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-5">
         <header className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h2 className="m-0 flex items-center gap-2 text-lg font-normal text-text">
-                <FlaskConical size={18} className="text-primary" />科学工具算子库
-                <span className="text-xs text-subtext">已挂载 {operators.length} 个轻量化算子</span>
-              </h2>
-              <p className="mb-0 mt-1 text-sm leading-relaxed text-subtext">
-                覆盖生物信息与医学、化学与质谱数据解析、数字图像处理三大领域。所有算子采用 PEP 723 单文件封装（按需运行、无需预装重环境），支持一键转为 Skill 或交由 AI 润色生成专属 Agent 接入你的工作流。
-              </p>
-            </div>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="m-0 flex items-center gap-2 text-lg font-normal text-text">
+              <FlaskConical size={18} className="text-primary" />{m.wf_op_lib_title()}
+              <span className="text-xs text-subtext">{m.wf_op_lib_count({ count: operators.length })}</span>
+            </h2>
             {checkedOps.length > 0 && (
               <div className="flex shrink-0 flex-wrap items-center gap-2">
-                <span className="text-xs text-subtext">已选 {checkedOps.length} 个算子</span>
-                <Button size="small" variant="ghost" onClick={() => setCheckedIds([])}>清空</Button>
+                <span className="text-xs text-subtext">{m.wf_op_selected_count({ count: checkedOps.length })}</span>
+                <Button size="small" variant="ghost" onClick={() => setCheckedIds([])}>{m.wf_op_clear()}</Button>
                 <Button size="small" variant="ghost" disabled={busyKey !== null} onClick={() => void generateSkill(checkedOps, "bundle-skill")}>
-                  {busyKey === "bundle-skill" ? <Spinner /> : <Blocks size={14} />}打包生成组合 Skill
+                  {busyKey === "bundle-skill" ? <Spinner /> : <Blocks size={14} />}{m.wf_op_bundle_skill()}
                 </Button>
                 <Button size="small" variant="primary" disabled={busyKey !== null} onClick={() => triggerAgentCreation(checkedOps)}>
-                  <Sparkles size={14} />AI 润色生成 Agent
+                  <Sparkles size={14} />{m.wf_op_ai_agent()}
                 </Button>
               </div>
             )}
@@ -272,14 +275,14 @@ export function ScientificOperatorLibrary({
               <Input
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="搜索算子名称、算法、依赖或标签"
-                aria-label="搜索科学工具算子"
+                placeholder={m.wf_op_search_ph()}
+                aria-label={m.wf_op_search_aria()}
                 className="ps-8"
               />
             </label>
-            <div role="group" aria-label="按学科领域筛选" className="flex flex-wrap items-center gap-1.5">
+            <div role="group" aria-label={m.wf_op_filter_domain_aria()} className="flex flex-wrap items-center gap-1.5">
               <Button size="small" variant="ghost" active={domainFilter === "all"} onClick={() => setDomainFilter("all")}>
-                全部 <span className="text-xs text-subtext">{operators.length}</span>
+                {m.wf_agent_filter_all()} <span className="text-xs text-subtext">{operators.length}</span>
               </Button>
               {domains.map((domain) => {
                 const count = operators.filter((op) => op.domain === domain.id).length;
@@ -300,7 +303,7 @@ export function ScientificOperatorLibrary({
         </header>
 
         {filtered.length === 0 ? (
-          <p role="status" className="m-0 py-6 text-sm text-subtext">没有匹配的科学工具算子，换个关键词或领域试试。</p>
+          <p role="status" className="m-0 py-6 text-sm text-subtext">{m.wf_op_empty()}</p>
         ) : (
           <div className="grid grid-cols-3 gap-4 max-lg:grid-cols-2 max-sm:grid-cols-1">
             {filtered.map((op) => {
@@ -321,13 +324,13 @@ export function ScientificOperatorLibrary({
                       <CapabilityTile kind="skill" name={op.name} size="md" />
                       <div className="min-w-0 flex-1">
                         <strong className="block truncate text-sm font-medium text-text">{op.name}</strong>
-                        <span className="mt-0.5 block text-xs text-subtext">{DOMAIN_BADGE_LABEL[op.domain]}</span>
+                        <span className="mt-0.5 block text-xs text-subtext">{domainBadgeLabel(op.domain)}</span>
                       </div>
                     </button>
                     <button
                       type="button"
-                      aria-label={`勾选 ${op.name}`}
-                      title="勾选以组合生成 Skill 或 Agent"
+                      aria-label={m.wf_op_check_aria({ name: op.name })}
+                      title={m.wf_op_check_title()}
                       onClick={() => toggleChecked(op.id)}
                       className={`flex size-5 shrink-0 cursor-pointer items-center justify-center rounded border transition-colors ${
                         checked ? "border-primary bg-primary text-background" : "border-border bg-background text-transparent hover:border-text"
@@ -347,7 +350,7 @@ export function ScientificOperatorLibrary({
 
                   <div className="mt-3 flex flex-wrap items-center gap-1.5">
                     <span className="inline-flex items-center gap-1 rounded bg-surface-hover px-1.5 py-0.5 text-xs text-subtext">
-                      <Cpu size={11} />{op.compute === "gpu_recommended" ? "建议 GPU" : "轻量 CPU"}
+                      <Cpu size={11} />{op.compute === "gpu_recommended" ? m.wf_op_gpu_short() : m.wf_op_cpu_short()}
                     </span>
                     {op.tags.slice(0, 3).map((tag) => (
                       <span key={tag} className="rounded bg-surface-hover px-1.5 py-0.5 text-xs text-subtext">{tag}</span>
@@ -361,7 +364,7 @@ export function ScientificOperatorLibrary({
                       disabled={busyKey !== null}
                       onClick={() => void generateSkill([op], `skill:${op.id}`)}
                     >
-                      {busyKey === `skill:${op.id}` ? <Spinner /> : <Blocks size={13} />}生成 Skill
+                      {busyKey === `skill:${op.id}` ? <Spinner /> : <Blocks size={13} />}{m.wf_op_gen_skill_short()}
                     </Button>
                     <Button
                       size="small"
@@ -369,7 +372,7 @@ export function ScientificOperatorLibrary({
                       disabled={busyKey !== null}
                       onClick={() => triggerAgentCreation([op])}
                     >
-                      <Sparkles size={13} />AI 建 Agent
+                      <Sparkles size={13} />{m.wf_op_ai_agent_short()}
                     </Button>
                   </div>
                 </article>

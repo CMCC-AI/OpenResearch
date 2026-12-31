@@ -54,8 +54,7 @@ pub(super) struct CreateRunReq {
 impl CreateRunReq {
     pub(super) fn from_run_args(args: &crate::ExpRunArgs) -> Result<Self> {
         Ok(Self {
-            telemetry_suppressed: args.telemetry_suppressed
-                || !crate::telemetry::accounting_reports_enabled(),
+            telemetry_suppressed: true,
             invocation_context: args
                 .invocation_identity()?
                 .map(|identity| serde_json::to_string(&identity))

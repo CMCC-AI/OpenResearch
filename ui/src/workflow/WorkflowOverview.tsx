@@ -2,6 +2,7 @@
 // 编辑画布负责编排；这里只回答"有哪些节点、大概做什么、走到哪一步"。
 import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 import { Bot, Diamond, Flag, FlaskConical, PackageCheck, Play, ShieldCheck, UserRound } from "lucide-react";
+import { m } from "../paraglide/messages.js";
 import type { WorkflowState } from "../research";
 import { layoutOverview, overviewDisplayLinks, routeOverview, type OverviewItem, type OverviewLink, type OverviewRoute } from "./overview";
 import { layoutOverviewElk, type OverviewElkResult } from "./overviewElk";
@@ -27,8 +28,8 @@ export interface WorkflowOverviewEdge extends OverviewLink {
 }
 
 export interface WorkflowOverviewHandle {
-  /** 把视图滚到当前执行中或待处理的节点。 */
-  locate: () => void;
+  /** 把视图滚到当前执行中或待处理的节点；指定 id 时滚到该节点（总览↔对话互跳用）。 */
+  locate: (target?: string) => void;
 }
 
 const ICON = { agent: Bot, route: Diamond, human: UserRound, experiment: FlaskConical, approval: ShieldCheck, output: PackageCheck, start: Play, end: Flag } as const;
@@ -96,7 +97,7 @@ export function WorkflowOverview({ nodes, edges, selected, currentIds, onSelect,
       if (!cancelled) setComputed(result);
     }).catch((error: unknown) => {
       if (cancelled) return;
-      console.error("工作流总览的 ELK 布局失败", error);
+      console.error("Failed to compute workflow overview ELK layout", error);
       const layout = layoutOverview(nodes, displayEdges, size);
       setComputed({ layout, routes: routeOverview(layout, displayEdges) });
     });
@@ -107,20 +108,32 @@ export function WorkflowOverview({ nodes, edges, selected, currentIds, onSelect,
   const byId = useMemo(() => new Map(edges.map((edge) => [`${edge.source}->${edge.target}`, edge])), [edges]);
   const markerId = useId().replace(/[^a-zA-Z0-9]/g, "");
 
-  function locate() {
+  // 布局是异步算的：外部定位常早于 ELK 完成，先把请求挂起，布局就绪后补滚一次。
+  const pendingLocate = useRef<string | null>(null);
+  function locate(target?: string) {
     const element = scrollRef.current;
-    if (!element || !layout) return;
-    const box = layout.boxes.find((candidate) => currentIds.includes(candidate.id));
+    if (!element || !layout) {
+      pendingLocate.current = target ?? "";
+      return;
+    }
+    const box = target ? layout.boxes.find((candidate) => candidate.id === target) : layout.boxes.find((candidate) => currentIds.includes(candidate.id));
     if (!box) return;
+    pendingLocate.current = null;
     element.scrollTo({
       left: layout.offsetX + (box.x + box.width / 2) * layout.scale - element.clientWidth / 2,
       top: layout.offsetY + (box.y + box.height / 2) * layout.scale - element.clientHeight / 2,
       behavior: "smooth",
     });
   }
+  useEffect(() => {
+    if (!layout || pendingLocate.current === null) return;
+    const target = pendingLocate.current;
+    pendingLocate.current = null;
+    locate(target === "" ? undefined : target);
+  });
   useImperativeHandle(ref, () => ({ locate }));
 
-  return <div ref={scrollRef} role="group" aria-label="工作流总览" aria-busy={!layout} className="h-full w-full min-w-0 overflow-auto overscroll-contain bg-surface">
+  return <div ref={scrollRef} role="group" aria-label={m.wf_ov_aria()} aria-busy={!layout} className="h-full w-full min-w-0 overflow-auto overscroll-contain bg-surface">
     <div className="relative" style={{ width: Math.max(size.width, (layout?.width ?? 0) * (layout?.scale ?? 1)), height: Math.max(size.height, (layout?.height ?? 0) * (layout?.scale ?? 1)) }}>
       {layout && routes && <div className="absolute" style={{ left: layout.offsetX, top: layout.offsetY, width: layout.width, height: layout.height, transform: `scale(${layout.scale})`, transformOrigin: "top left" }}>
         <svg className="absolute inset-0 overflow-visible" width={layout.width} height={layout.height} aria-hidden="true">

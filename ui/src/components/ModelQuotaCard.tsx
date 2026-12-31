@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { m } from "../paraglide/messages.js";
 import { useQueryClient } from "@tanstack/react-query";
 import { modelLabel, switchResearchModel, type ChatSession } from "../api";
 import { getChatMessagesQuery, listChatSessionsQuery } from "../queries/chat";
@@ -25,7 +26,7 @@ export function ModelQuotaCard({ study, session, onSwitched }: { study: Research
     permissionMode: session.permissionMode,
     reasoningLevel: session.reasoningLevel,
   } : null);
-  const blocked = block.model ? modelLabel(block.model) : "当前模型";
+  const blocked = block.model ? modelLabel(block.model) : m.model_quota_current();
   // 只有 opencode 有可选的模型目录；其他 harness（以及额度定期重置的场景）
   // 走“沿用当前模型”的恢复：服务端空 model 即只清阻断继续。
   const pickable = session?.harness === "opencode";
@@ -46,7 +47,7 @@ export function ModelQuotaCard({ study, session, onSwitched }: { study: Research
       void queryClient.invalidateQueries({ queryKey: getChatMessagesQuery(study.sessionId).queryKey });
       // 沿用原模型的恢复不改变任何选择，不写 preferred-agent 状态。
       if (pickable && current) onSwitched?.(current);
-      if (result.resumeError) showAlert(`已发起继续，但自动续跑没有启动：${result.resumeError}`, "error");
+      if (result.resumeError) showAlert(m.model_quota_resume_err({ error: result.resumeError }), "error");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -56,16 +57,16 @@ export function ModelQuotaCard({ study, session, onSwitched }: { study: Research
 
   return (
     <section
-      aria-label="模型额度已用完"
+      aria-label={m.model_quota_aria()}
       className="model-quota-card mb-2 flex flex-col gap-2 rounded-lg border border-border bg-background p-3 shadow-control"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <Badge variant="error" size="small">额度用完</Badge>
-        <strong className="text-sm font-medium text-text">模型额度已用完</strong>
+        <Badge variant="error" size="small">{m.model_quota_badge()}</Badge>
+        <strong className="text-sm font-medium text-text">{m.model_quota_title()}</strong>
       </div>
       <p className="m-0 text-sm text-subtext">
-        「{blocked}」无法继续运行，工作流已暂停。
-        {pickable ? "换一个有额度的模型后会接着跑。" : "额度会定期重置：已恢复就用原模型继续；仍受限会再次暂停。"}
+        {m.model_quota_blocked({ model: blocked })}
+        {pickable ? m.model_quota_pickable_hint() : m.model_quota_reset_hint()}
       </p>
       {pickable ? (
         <div className="flex flex-wrap items-center gap-2">
@@ -77,14 +78,14 @@ export function ModelQuotaCard({ study, session, onSwitched }: { study: Research
             onClick={() => void submit()}
           >
             {working && <Spinner aria-hidden="true" />}
-            切换并继续
+            {m.model_quota_switch_btn()}
           </Button>
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="primary" size="small" disabled={working} onClick={() => void submit()}>
             {working && <Spinner aria-hidden="true" />}
-            额度已恢复，继续
+            {m.model_quota_retry_btn()}
           </Button>
         </div>
       )}

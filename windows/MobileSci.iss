@@ -49,6 +49,12 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
+#if FileExists(AddBackslash(CompilerPath) + "Languages\ChineseSimplified.isl")
+Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+#endif
+
 [Tasks]
 Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
@@ -144,16 +150,5 @@ begin
       ReportMissingWebView2;
   except
     ReportMissingWebView2;
-  end;
-end;
-
-// Without the runtime the app can't open its window, so don't offer to start it.
-procedure CurPageChanged(CurPageID: Integer);
-begin
-  if (CurPageID = wpFinished) and not WebView2Installed
-    and (WizardForm.RunList.Items.Count > 0) then
-  begin
-    WizardForm.RunList.Checked[0] := False;
-    WizardForm.RunList.Visible := False;
   end;
 end;

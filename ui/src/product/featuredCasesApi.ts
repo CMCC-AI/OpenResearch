@@ -1,10 +1,14 @@
 import { appHref } from "../appBasePath";
+import { withLocaleHeaders } from "../locale";
+import { m } from "../paraglide/messages.js";
 import { listChatSessions, getChatMessages, getResearchStudy, listExperiments, listRuns } from "../api";
 import { snapshotMessages, type CaseSnapshot } from "./caseSnapshot";
 
 export interface FeaturedCase {
   id: string; title: string; summary: string; category: string;
   cover?: string | null;
+  locale?: "en" | "zh-CN";
+  translations?: Partial<Record<"en" | "zh-CN", { title?: string; summary?: string; category?: string }>>;
   source_project_id?: string;
   source_session_id?: string | null;
   status: "draft" | "published"; revision: number; sort_order: number;
@@ -66,10 +70,10 @@ export function casesApiUrl(base: string, path: string): string {
 }
 
 export async function caseRequest<T>(base: string, path: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(casesApiUrl(base, path), { ...init, credentials: "include", cache: "no-store" });
+  const response = await fetch(casesApiUrl(base, path), { ...init, headers: withLocaleHeaders(init.headers), credentials: "include", cache: "no-store" });
   if (!response.ok) {
     const value = await response.json().catch(() => null) as { error?: string } | null;
-    throw new Error(value?.error || `请求失败（${response.status}）`);
+    throw new Error(value?.error || m.case_req_failed({ status: response.status }));
   }
   return response.json() as Promise<T>;
 }
@@ -86,10 +90,10 @@ export async function caseDetailRequest(
   const { signal, progressKey } = options;
   setCaseLoadProgress(progressKey, { phase: "connecting", loadedBytes: 0, totalBytes: null });
   try {
-    const response = await fetch(casesApiUrl(base, path), { credentials: "include", cache: "no-store", signal });
+    const response = await fetch(casesApiUrl(base, path), { headers: withLocaleHeaders(), credentials: "include", cache: "no-store", signal });
     if (!response.ok) {
       const value = await response.json().catch(() => null) as { error?: string } | null;
-      throw new Error(value?.error || `请求失败（${response.status}）`);
+      throw new Error(value?.error || m.case_req_failed({ status: response.status }));
     }
     const reader = response.body?.getReader();
     if (!reader) {
@@ -147,15 +151,15 @@ export async function uploadCaseCover(base: string, caseId: string, file: File, 
 
 export async function captureProject(projectId: string, projectName?: string): Promise<CaseSnapshot> {
   const sessions = await listChatSessions(projectId);
-  if (sessions.some((session) => session.busy)) throw new Error("项目仍有运行中的研究，请结束后再生成案例快照。");
+  if (sessions.some((session) => session.busy)) throw new Error(m.case_snap_busy_research());
   const aliases = new Map(sessions.map((session, index) => [session.id, `session-${index + 1}`]));
   const [experiments, runs] = await Promise.all([listExperiments(projectId), listRuns(projectId)]);
-  if (runs.some((run) => run.status === "starting" || run.status === "running")) throw new Error("项目仍有运行中的实验，请结束后再生成案例快照。");
+  if (runs.some((run) => run.status === "starting" || run.status === "running")) throw new Error(m.case_snap_busy_run());
   const result: CaseSnapshot = { ...(projectName ? { projectName } : {}), sessions: [], experiments: experiments.map((row) => ({ ...row, projectId: "snapshot", chatSessionId: aliases.get(row.chatSessionId ?? "") ?? null })), runs: runs.map((row) => ({ ...row, projectId: "snapshot", backend: null })) };
   // Serial reads avoid overwhelming a large project's local database.
   for (const session of [...sessions].sort((a, b) => a.createdAt - b.createdAt)) {
     const record = await getChatMessages(session.id);
-    if (record.queued.length) throw new Error("项目还有排队消息，请处理完毕后再生成案例快照。");
+    if (record.queued.length) throw new Error(m.case_snap_queued());
     if (record.messages.length) {
       const research = await getResearchStudy(session.id);
       const study = research.study ? structuredClone(research.study) : null;
@@ -166,7 +170,7 @@ export async function captureProject(projectId: string, projectName?: string): P
       const messages = snapshotMessages(record.messages);
       const leaf = record.messages.findIndex((message) => message.id === record.activeLeafId);
       result.sessions.push({
-        id: aliases.get(session.id), title: session.title || "未命名研究会话", harness: session.harness,
+        id: aliases.get(session.id), title: session.title || m.case_snap_untitled_session(), harness: session.harness,
         parentSessionId: aliases.get(session.parentSessionId ?? "") ?? null, archived: session.archived,
         activeLeafId: leaf >= 0 ? messages[leaf].id : null, messages,
         research: { study, runs: study ? research.runs.map((run) => ({ ...run, projectId: "snapshot", backend: null })) : [] },
@@ -174,16 +178,16 @@ export async function captureProject(projectId: string, projectName?: string): P
     }
   }
   const after = await listChatSessions(projectId);
-  if (after.length !== sessions.length || after.some((session) => session.busy || sessions.find((before) => before.id === session.id)?.updatedAt !== session.updatedAt)) throw new Error("读取期间研究记录发生变化，请重新生成快照。");
-  if (!result.sessions.length) throw new Error("这个项目还没有研究对话，不能发布为空案例。");
+  if (after.length !== sessions.length || after.some((session) => session.busy || sessions.find((before) => before.id === session.id)?.updatedAt !== session.updatedAt)) throw new Error(m.case_snap_changed());
+  if (!result.sessions.length) throw new Error(m.case_snap_empty());
   return result;
 }
 
 export async function sourceFile(url: string): Promise<Blob> {
   const response = await fetch(appHref(url), { credentials: "include", cache: "no-store" });
-  if (!response.ok) throw new Error(`成果文件读取失败（${response.status}）`);
+  if (!response.ok) throw new Error(m.case_source_file_failed({ status: response.status }));
   const length = Number(response.headers.get("content-length"));
-  if (length > 25 * 1024 * 1024) { await response.body?.cancel(); throw new Error("单个成果文件不能超过 25 MB。"); }
+  if (length > 25 * 1024 * 1024) { await response.body?.cancel(); throw new Error(m.case_source_file_too_large()); }
   const reader = response.body?.getReader();
   if (!reader) return new Blob();
   const chunks: ArrayBuffer[] = []; let size = 0;
@@ -191,14 +195,14 @@ export async function sourceFile(url: string): Promise<Blob> {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > 25 * 1024 * 1024) { await reader.cancel(); throw new Error("单个成果文件不能超过 25 MB。"); }
+    if (size > 25 * 1024 * 1024) { await reader.cancel(); throw new Error(m.case_source_file_too_large()); }
     chunks.push(value.slice().buffer);
   }
   return new Blob(chunks);
 }
 
 export async function caseFileBlob(base: string, caseId: string, fileId: string, admin: boolean) {
-  const response = await fetch(casesApiUrl(base, `${admin ? "admin/cases" : "cases"}/${encodeURIComponent(caseId)}/files/${encodeURIComponent(fileId)}`), { credentials: "include", cache: "no-store" });
-  if (!response.ok) throw new Error(`文件不可访问，案例可能已下架（${response.status}）`);
+  const response = await fetch(casesApiUrl(base, `${admin ? "admin/cases" : "cases"}/${encodeURIComponent(caseId)}/files/${encodeURIComponent(fileId)}`), { headers: withLocaleHeaders(), credentials: "include", cache: "no-store" });
+  if (!response.ok) throw new Error(m.case_file_inaccessible({ status: response.status }));
   return response.blob();
 }

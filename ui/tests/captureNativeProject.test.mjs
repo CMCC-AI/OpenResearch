@@ -1,5 +1,8 @@
 import * as caseArtifacts from "../src/product/caseArtifacts.ts";
 import * as runtimeRequest from "../src/runtimeRequest.ts";
+import { overwriteGetLocale } from "../src/paraglide/runtime.js";
+import { zhMessages } from "./paraglideMock.mjs";
+overwriteGetLocale(() => "zh-CN");
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -9,6 +12,7 @@ import ts from "typescript";
 import { canonicalRequest, createReadOnlyProjectApi } from "../src/readOnlyApi.ts";
 import { sha256Hex } from "../src/product/sha256.ts";
 import * as security from "../../packages/platform/src/security.mjs";
+import * as platformI18n from "../../packages/platform/src/i18n.mjs";
 
 // Run the actual server validator without loading its database or HTTP dependencies.
 const loadPlatformValidator = (file) => {
@@ -18,6 +22,7 @@ const loadPlatformValidator = (file) => {
   const mod = {};
   new Function("require", "exports", src)((name) => {
     if (name === "./security.mjs") return security;
+    if (name === "./i18n.mjs") return platformI18n;
     if (name === "node:crypto") return { createHash };
     if (name === "node:zlib") return { gzip };
     if (name === "./db.mjs" || name === "./tunnel.mjs") return {};
@@ -38,6 +43,7 @@ new Function("require", "exports", code)((name) => {
   if (name === "../readOnlyApi") return { canonicalRequest };
   if (name === "./caseArtifacts") return caseArtifacts;
   if (name === "./sha256") return { sha256Hex };
+  if (name === "../paraglide/messages.js") return zhMessages;
   throw new Error(`Unexpected import: ${name}`);
 }, exports);
 

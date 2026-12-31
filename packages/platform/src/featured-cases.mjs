@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { gzip } from "node:zlib";
 import { transaction } from "./db.mjs";
+import { localize, requestLocale } from "./i18n.mjs";
 import { body } from "./tunnel.mjs";
 import {
   check,
@@ -22,9 +23,12 @@ import {
   jsonbString,
   list,
   normalizeCase,
+  normalizeCaseLocale,
   normalizeCover,
   normalizeNativeWorkspace,
+  normalizeTranslations,
   object,
+  projectCaseForLocale,
   string,
   uuid,
 } from "./featured-cases-normalize.mjs";
@@ -52,11 +56,16 @@ export function featuredCaseRoutes({
   audit,
   limit,
 }) {
-  async function handleList(res, admin) {
+  async function handleList(req, res, admin) {
+    const locale = requestLocale(req);
     const result = await pool.query(
       `SELECT ${fields}${admin ? ",source_project_id,snapshot #>> '{workspace,sourceSessionId}' AS source_session_id" : ""} FROM featured_cases ${admin ? "" : "WHERE status='published'"} ORDER BY sort_order,published_at DESC NULLS LAST,created_at DESC LIMIT 200`,
     );
-    json(res, { cases: result.rows });
+    json(res, {
+      cases: result.rows.map((row) =>
+        projectCaseForLocale(row, locale, { admin }),
+      ),
+    });
     return true;
   }
   async function handleRead(
@@ -68,6 +77,7 @@ export function featuredCaseRoutes({
     admin,
     isLocalClient = false,
   ) {
+    const locale = requestLocale(req);
     if (action === "assets" && !fileId) {
       check(req.method === "GET" || req.method === "HEAD", 405);
       const name = new URL(req.url, config.origin).searchParams.get("name");
@@ -81,7 +91,15 @@ export function featuredCaseRoutes({
         [caseId, name],
       );
       const file = result.rows[0];
-      check(file, 404, "案例文件不存在或案例已下架");
+      check(
+        file,
+        404,
+        localize(
+          locale,
+          "Case file not found or case is unpublished",
+          "案例文件不存在或案例已下架",
+        ),
+      );
       const extension = name.split(".").at(-1).toLowerCase();
       const mime =
         {
@@ -154,7 +172,15 @@ export function featuredCaseRoutes({
         [caseId, fileId],
       );
       const file = result.rows[0];
-      check(file, 404, "成果文件不存在或案例已下架");
+      check(
+        file,
+        404,
+        localize(
+          locale,
+          "Artifact file not found or case is unpublished",
+          "成果文件不存在或案例已下架",
+        ),
+      );
       const name = encodeURIComponent(file.name).replace(
         /['()*]/g,
         (char) => "%" + char.charCodeAt(0).toString(16),
@@ -178,20 +204,39 @@ export function featuredCaseRoutes({
           `SELECT ${fields}${admin ? ",source_project_id,expected_file_count,snapshot #>> '{workspace,sourceSessionId}' AS source_session_id" : ""} FROM featured_cases WHERE id=$1 ${admin ? "" : "AND status='published'"}`,
           [caseId],
         );
-        check(result.rows[0], 404, "案例不存在或尚未发布");
-        json(res, result.rows[0]);
+        check(
+          result.rows[0],
+          404,
+          localize(
+            locale,
+            "Case not found or not yet published",
+            "案例不存在或尚未发布",
+          ),
+        );
+        json(res, projectCaseForLocale(result.rows[0], locale, { admin }));
         return true;
       }
       const result = await pool.query(
         `SELECT ${fields},snapshot${admin ? ",source_project_id,expected_file_count,snapshot #>> '{workspace,sourceSessionId}' AS source_session_id" : ""} FROM featured_cases WHERE id=$1 ${admin ? "" : "AND status='published'"}`,
         [caseId],
       );
-      check(result.rows[0], 404, "案例不存在或尚未发布");
+      check(
+        result.rows[0],
+        404,
+        localize(
+          locale,
+          "Case not found or not yet published",
+          "案例不存在或尚未发布",
+        ),
+      );
       const files = await pool.query(
         "SELECT id,name,size,sha256 FROM featured_case_files WHERE case_id=$1 ORDER BY name,id",
         [caseId],
       );
-      const payload = { ...result.rows[0], files: files.rows };
+      const payload = {
+        ...projectCaseForLocale(result.rows[0], locale, { admin }),
+        files: files.rows,
+      };
       const acceptsGzip = String(req.headers?.["accept-encoding"] ?? "")
         .toLowerCase()
         .includes("gzip");
@@ -223,13 +268,7 @@ export function featuredCaseRoutes({
     }
     return false;
   }
-  const handler = async (
-    req,
-    res,
-    path,
-    workspace,
-    options = null,
-  ) => {
+  const handler = async (req, res, path, workspace, options = null) => {
     const isLocalAdmin = Boolean(options?.localClientAdmin);
     const admin = isLocalAdmin
       ? true
@@ -240,10 +279,16 @@ export function featuredCaseRoutes({
       : admin
         ? "/api/platform/admin/cases"
         : "/api/platform/cases";
-    if (!isLocalAdmin && !admin && path !== prefix && !path.startsWith(prefix + "/"))
+    if (
+      !isLocalAdmin &&
+      !admin &&
+      path !== prefix &&
+      !path.startsWith(prefix + "/")
+    )
       return false;
     if (isLocalAdmin && path !== prefix && !path.startsWith(prefix + "/"))
       return false;
+    const locale = requestLocale(req);
     if (!isLocalAdmin) {
       const origin =
         req.headers.origin === config.origin.origin
@@ -265,7 +310,10 @@ export function featuredCaseRoutes({
           "access-control-allow-methods",
           "GET, HEAD, POST, DELETE, OPTIONS",
         );
-        res.setHeader("access-control-allow-headers", "content-type,range");
+        res.setHeader(
+          "access-control-allow-headers",
+          "content-type,range,x-orx-locale",
+        );
         res.writeHead(204);
         res.end();
         return true;
@@ -277,7 +325,18 @@ export function featuredCaseRoutes({
       const user = isLocalAdmin
         ? await options.authenticateBearer(req)
         : await session(req);
-      if (admin) check(user.is_admin, 403, "仅系统管理员可发布精选案例");
+      if (admin) {
+        const locale = requestLocale(req);
+        check(
+          user.is_admin,
+          403,
+          localize(
+            locale,
+            "Only system administrators can manage featured cases",
+            "仅系统管理员可发布精选案例",
+          ),
+        );
+      }
       return user;
     };
     const user = await authorize();
@@ -291,7 +350,7 @@ export function featuredCaseRoutes({
     const suffix = path.slice(prefix.length).split("/").filter(Boolean);
     check(suffix.length <= 3, 404);
     if (suffix.length === 0) {
-      if (req.method === "GET") return await handleList(res, admin);
+      if (req.method === "GET") return await handleList(req, res, admin);
       check(admin && req.method === "POST", 405);
       const value = await caseInput(req);
       const snapshot = normalizeCase(value.snapshot);
@@ -302,23 +361,52 @@ export function featuredCaseRoutes({
       );
       const source = text(value.sourceProjectId, 100);
       const cover = normalizeCover(value.cover);
+      const hasLocaleFields =
+        value.locale !== undefined || value.translations !== undefined;
+      const caseLocale =
+        value.locale === undefined
+          ? "zh-CN"
+          : normalizeCaseLocale(value.locale) || "zh-CN";
+      const caseTranslations =
+        value.translations === undefined
+          ? {}
+          : normalizeTranslations(value.translations) || {};
       const caseId = id();
       await authorize();
       await transaction(pool, async (db) => {
-        await db.query(
-          `INSERT INTO featured_cases(id,created_by,source_project_id,title,summary,category,snapshot,expected_file_count,cover) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-          [
-            caseId,
-            user.user_id,
-            source,
-            text(value.title, 200),
-            text(value.summary, 4000),
-            text(value.category, 80),
-            jsonbString(snapshot),
-            value.expectedFileCount,
-            cover,
-          ],
-        );
+        if (hasLocaleFields) {
+          await db.query(
+            `INSERT INTO featured_cases(id,created_by,source_project_id,title,summary,category,snapshot,expected_file_count,cover,locale,translations) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb)`,
+            [
+              caseId,
+              user.user_id,
+              source,
+              text(value.title, 200),
+              text(value.summary, 4000),
+              text(value.category, 80),
+              jsonbString(snapshot),
+              value.expectedFileCount,
+              cover,
+              caseLocale,
+              jsonbString(caseTranslations),
+            ],
+          );
+        } else {
+          await db.query(
+            `INSERT INTO featured_cases(id,created_by,source_project_id,title,summary,category,snapshot,expected_file_count,cover) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+            [
+              caseId,
+              user.user_id,
+              source,
+              text(value.title, 200),
+              text(value.summary, 4000),
+              text(value.category, 80),
+              jsonbString(snapshot),
+              value.expectedFileCount,
+              cover,
+            ],
+          );
+        }
         await audit(db, user.user_id, null, "case.draft", caseId);
       });
       json(res, { id: caseId }, 201);
@@ -342,7 +430,15 @@ export function featuredCaseRoutes({
       const updateCover = value.cover !== undefined;
       const nextCover = updateCover ? normalizeCover(value.cover) : null;
       const manifestNames = new Set(Object.values(native.assets));
-      check(manifestNames.size <= 2000, 413, "原项目副本最多包含 2,000 个文件");
+      check(
+        manifestNames.size <= 2000,
+        413,
+        localize(
+          locale,
+          "Original project copy can contain at most 2,000 files.",
+          "原项目副本最多包含 2,000 个文件",
+        ),
+      );
       const copies = list(
         value.assets ?? [],
         (file) => {
@@ -357,7 +453,11 @@ export function featuredCaseRoutes({
           const content = Buffer.from(file.content, "base64");
           check(content.length <= NATIVE_FILE_LIMIT, 413);
           const sha256 = createHash("sha256").update(content).digest("hex");
-          check(file.name.startsWith(`native-${sha256}.`), 400, "文件校验失败");
+          check(
+            file.name.startsWith(`native-${sha256}.`),
+            400,
+            localize(locale, "File verification failed.", "文件校验失败"),
+          );
           return {
             id: id(),
             name: file.name,
@@ -377,7 +477,11 @@ export function featuredCaseRoutes({
       check(
         [...names].every((name) => manifestNames.has(name)),
         400,
-        "上传了不属于原项目的文件",
+        localize(
+          locale,
+          "Uploaded files do not belong to the original project.",
+          "上传了不属于原项目的文件",
+        ),
       );
       await authorize();
       await transaction(pool, async (db) => {
@@ -391,18 +495,30 @@ export function featuredCaseRoutes({
         check(
           current.revision === value.revision,
           409,
-          "案例已变化，请重新读取",
+          localize(
+            locale,
+            "Case has changed. Reload and try again.",
+            "案例已变化，请重新读取",
+          ),
         );
         check(
           current.source_project_id === native.projectId,
           400,
-          "只允许同步原关联项目",
+          localize(
+            locale,
+            "Only the originally linked project can be synced.",
+            "只允许同步原关联项目",
+          ),
         );
         check(
           (current.snapshot?.workspace?.sourceSessionId ?? null) ===
             (native.sourceSessionId ?? null),
           400,
-          "只允许同步原关联对话范围",
+          localize(
+            locale,
+            "Only the originally linked conversation scope can be synced.",
+            "只允许同步原关联对话范围",
+          ),
         );
         const existing = await db.query(
           "SELECT name FROM featured_case_files WHERE case_id=$1",
@@ -449,7 +565,11 @@ export function featuredCaseRoutes({
       check(
         !/[\\/\x00-\x1f\x7f]/.test(name) && ![".", ".."].includes(name),
         400,
-        "请使用不含目录的公开文件名",
+        localize(
+          locale,
+          "Use a public filename without directory separators.",
+          "请使用不含目录的公开文件名",
+        ),
       );
       check(req.headers["content-type"] === "application/octet-stream", 415);
       const nativeFile = /^native-[0-9a-f]{64}\.[a-z0-9]{1,10}$/i.test(name);
@@ -472,7 +592,15 @@ export function featuredCaseRoutes({
           )
         ).rows[0];
         check(row, 404);
-        check(row.status === "draft", 409, "请先下架案例，再修改公开内容");
+        check(
+          row.status === "draft",
+          409,
+          localize(
+            locale,
+            "Unpublish the case before editing public content.",
+            "请先下架案例，再修改公开内容",
+          ),
+        );
         const usage = (
           await db.query(
             "SELECT count(*)::int AS count,coalesce(sum(size),0)::bigint AS bytes FROM featured_case_files WHERE case_id=$1",
@@ -485,14 +613,26 @@ export function featuredCaseRoutes({
               (nativeFile ? NATIVE_TOTAL_LIMIT : CASE_TOTAL_LIMIT),
           413,
           nativeFile
-            ? "原项目副本最多 2,000 个文件，总计 512 MB"
-            : "补充成果最多 200 个文件，总计 200 MB",
+            ? localize(
+                locale,
+                "Original project copy allows at most 2,000 files and 512 MB total",
+                "原项目副本最多 2,000 个文件，总计 512 MB",
+              )
+            : localize(
+                locale,
+                "Supplementary artifacts allow at most 200 files and 200 MB total",
+                "补充成果最多 200 个文件，总计 200 MB",
+              ),
         );
         const exists = await db.query(
           "SELECT 1 FROM featured_case_files WHERE case_id=$1 AND name=$2",
           [caseId, name],
         );
-        check(!exists.rows.length, 409, "公开文件名重复");
+        check(
+          !exists.rows.length,
+          409,
+          localize(locale, "Public filename already exists.", "公开文件名重复"),
+        );
         await db.query(
           "INSERT INTO featured_case_files VALUES($1,$2,$3,$4,$5,$6)",
           [file.id, caseId, name, file.size, file.sha256, content],
@@ -518,9 +658,21 @@ export function featuredCaseRoutes({
         "image/webp": "webp",
         "image/svg+xml": "svg",
       }[mimeType];
-      check(extension, 415, "仅支持 PNG、JPG、WebP 或 SVG 格式封面图");
+      check(
+        extension,
+        415,
+        localize(
+          locale,
+          "Cover image must be PNG, JPG, WebP, or SVG.",
+          "仅支持 PNG、JPG、WebP 或 SVG 格式封面图",
+        ),
+      );
       const content = await body(req, 5 * 1024 * 1024);
-      check(content.length > 0, 400, "封面图不能为空");
+      check(
+        content.length > 0,
+        400,
+        localize(locale, "Cover image cannot be empty.", "封面图不能为空"),
+      );
       const revisionParam = new URL(req.url, config.origin).searchParams.get(
         "revision",
       );
@@ -544,7 +696,11 @@ export function featuredCaseRoutes({
         check(
           expectedRevision === null || row.revision === expectedRevision,
           409,
-          "案例已变化，请重新读取",
+          localize(
+            locale,
+            "Case has changed. Reload and try again.",
+            "案例已变化，请重新读取",
+          ),
         );
         await db.query(
           "DELETE FROM featured_case_files WHERE case_id=$1 AND name LIKE 'cover-%' AND name <> $2",
@@ -572,7 +728,11 @@ export function featuredCaseRoutes({
           )
         ).rows[0];
         check(row, 404);
-        check(row.status === "draft", 409, "请先下架案例");
+        check(
+          row.status === "draft",
+          409,
+          localize(locale, "Unpublish the case first.", "请先下架案例"),
+        );
         await db.query("DELETE FROM featured_cases WHERE id=$1", [caseId]);
         await audit(db, user.user_id, null, "case.delete", caseId);
       });
@@ -597,13 +757,21 @@ export function featuredCaseRoutes({
       check(
         Number.isSafeInteger(value.revision) && row.revision === value.revision,
         409,
-        "案例已变化，请重新预览确认",
+        localize(
+          locale,
+          "Case has changed. Preview and confirm again.",
+          "案例已变化，请重新预览确认",
+        ),
       );
       if (action === "publish") {
         check(
           row.status === "draft" && value.reviewed === true,
           400,
-          "请先审核完整对话和成果文件",
+          localize(
+            locale,
+            "Review the full conversation and artifact files before publishing.",
+            "请先审核完整对话和成果文件",
+          ),
         );
         const files = await db.query(
           "SELECT count(*)::int AS count FROM featured_case_files WHERE case_id=$1 AND name NOT LIKE 'cover-%'",
@@ -612,7 +780,11 @@ export function featuredCaseRoutes({
         check(
           files.rows[0].count === row.expected_file_count,
           409,
-          "成果文件尚未复制完整，不能发布；请删除草稿后重新导入",
+          localize(
+            locale,
+            "Artifact files have not finished copying, so the case cannot be published. Delete the draft and re-import.",
+            "成果文件尚未复制完整，不能发布；请删除草稿后重新导入",
+          ),
         );
         await db.query(
           "UPDATE featured_cases SET status='published',published_at=now(),revision=revision+1,updated_at=now() WHERE id=$1",
@@ -629,17 +801,40 @@ export function featuredCaseRoutes({
         const nextCategory = text(value.category, 80);
         const updateCover = value.cover !== undefined;
         const nextCover = updateCover ? normalizeCover(value.cover) : null;
-        await db.query(
-          "UPDATE featured_cases SET title=$2,summary=$3,category=$4,cover=CASE WHEN $5 THEN $6 ELSE cover END,revision=revision+1,updated_at=now() WHERE id=$1",
-          [
-            caseId,
-            nextTitle,
-            nextSummary,
-            nextCategory,
-            updateCover,
-            nextCover,
-          ],
-        );
+        const updateTranslations = value.translations !== undefined;
+        const nextTranslations = updateTranslations
+          ? (normalizeTranslations(value.translations) ?? {})
+          : null;
+        const nextLocale =
+          value.locale === undefined ? null : normalizeCaseLocale(value.locale);
+        if (updateTranslations || value.locale !== undefined) {
+          await db.query(
+            "UPDATE featured_cases SET title=$2,summary=$3,category=$4,cover=CASE WHEN $5 THEN $6 ELSE cover END,translations=CASE WHEN $7 THEN $8::jsonb ELSE translations END,locale=COALESCE($9,locale),revision=revision+1,updated_at=now() WHERE id=$1",
+            [
+              caseId,
+              nextTitle,
+              nextSummary,
+              nextCategory,
+              updateCover,
+              nextCover,
+              updateTranslations,
+              nextTranslations ? jsonbString(nextTranslations) : null,
+              nextLocale,
+            ],
+          );
+        } else {
+          await db.query(
+            "UPDATE featured_cases SET title=$2,summary=$3,category=$4,cover=CASE WHEN $5 THEN $6 ELSE cover END,revision=revision+1,updated_at=now() WHERE id=$1",
+            [
+              caseId,
+              nextTitle,
+              nextSummary,
+              nextCategory,
+              updateCover,
+              nextCover,
+            ],
+          );
+        }
       } else {
         check(
           Number.isSafeInteger(value.order) && Math.abs(value.order) <= 100000,
@@ -667,7 +862,7 @@ export function featuredCaseRoutes({
     );
     const suffix = path.slice(prefix.length).split("/").filter(Boolean);
     check(suffix.length <= 3, 404);
-    if (suffix.length === 0) return await handleList(res, false);
+    if (suffix.length === 0) return await handleList(req, res, false);
     const [caseId, action, fileId] = suffix;
     check(uuid(caseId), 404);
     check(!fileId || action === "files", 404);

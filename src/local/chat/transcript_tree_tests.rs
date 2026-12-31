@@ -155,13 +155,6 @@ fn a_side_chat_is_seeded_from_the_parents_live_branch_only() {
 }
 
 #[test]
-fn a_side_chat_leaves_claudes_plan_permission_behind() {
-    let mut parent = parent_session("claude-code");
-    parent.permission_mode = Some("plan".into());
-    assert_eq!(side_chat_session(&parent, &[]).permission_mode, None);
-}
-
-#[test]
 fn a_side_chat_of_an_empty_chat_has_no_seed_context() {
     let side = side_chat_session(&parent_session("claude-code"), &[]);
     assert_eq!(side.bootstrap_context, None);

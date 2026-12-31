@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { m } from "../paraglide/messages.js";
 import { Link } from "@tanstack/react-router";
 import {
   ArrowUpRight,
@@ -56,9 +57,9 @@ function TimelinePaperRow({
   const href = paperUrl(paper.source, paper.id);
   const metricLabel =
     paper.citations && paper.citations > 0
-      ? `${paper.citations} 引用`
+      ? m.radar_citations({ count: paper.citations })
       : paper.votes && paper.votes > 0
-        ? `${paper.votes} 热度`
+        ? m.radar_votes({ count: paper.votes })
         : null;
 
   return (
@@ -119,7 +120,7 @@ function TimelinePaperRow({
               className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted no-underline transition-colors hover:bg-surface hover:text-primary"
             >
               <GitBranch size={11} />
-              开源
+              {m.radar_open_source()}
             </a>
           )}
           <button
@@ -132,7 +133,7 @@ function TimelinePaperRow({
             }`}
           >
             {selected ? <Check size={12} /> : <Plus size={12} />}
-            {selected ? "已选" : "对比"}
+            {selected ? m.radar_selected() : m.radar_compare()}
           </button>
           <button
             type="button"
@@ -141,7 +142,7 @@ function TimelinePaperRow({
             className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted transition-colors hover:bg-surface hover:text-primary disabled:opacity-50"
           >
             <BookmarkPlus size={12} />
-            收藏
+            {m.radar_save()}
           </button>
           <button
             type="button"
@@ -151,7 +152,7 @@ function TimelinePaperRow({
             className="ml-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted transition-colors hover:bg-surface hover:text-primary"
           >
             <Search size={11} />
-            同主题
+            {m.radar_similar()}
           </button>
         </div>
       </div>
@@ -420,14 +421,14 @@ export function DiscoverEmptyRadar({
   };
 
   return (
-    <section aria-label="研究动态" className="mt-7">
+    <section aria-label={m.radar_section_aria()} className="mt-7">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
-          <h2 className="product-page-section-title m-0">研究动态</h2>
+          <h2 className="product-page-section-title m-0">{m.radar_section_title()}</h2>
           {isRefreshing ? (
             <span className="inline-flex items-center gap-1 rounded-full bg-surface px-2 py-0.5 text-xs text-muted">
               <RefreshCw size={11} className="animate-spin" aria-hidden="true" />
-              后台更新中…
+              {m.radar_updating_bg()}
             </span>
           ) : (
             freshnessLabel && (
@@ -438,7 +439,7 @@ export function DiscoverEmptyRadar({
         <div className="flex items-center gap-3 text-xs">
           <button
             type="button"
-            aria-label="刷新研究动态"
+            aria-label={m.radar_refresh_aria()}
             disabled={manualRefreshing}
             onClick={() => void handleManualRefresh()}
             className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-subtext transition-colors hover:bg-surface hover:text-primary disabled:opacity-50"
@@ -448,20 +449,20 @@ export function DiscoverEmptyRadar({
               className={manualRefreshing ? "animate-spin" : undefined}
               aria-hidden="true"
             />
-            刷新
+            {m.radar_refresh()}
           </button>
           <button
             type="button"
             onClick={() => onRunSearch(currentSearchTarget.query, currentSearchTarget.scope)}
             className="font-medium text-primary hover:underline"
           >
-            全源检索
+            {m.radar_all_sources()}
           </button>
           <Link
             to="/disciplines"
             className="text-subtext no-underline hover:text-primary hover:underline"
           >
-            学科广场
+            {m.radar_disciplines()}
           </Link>
         </div>
       </div>
@@ -489,7 +490,7 @@ export function DiscoverEmptyRadar({
                 : "border-border-variant bg-surface text-subtext hover:border-primary"
             }`}
           >
-            全部动态
+            {m.radar_all_feed()}
           </button>
           {projectTabs.map((project) => {
             const tabId = `project:${project.id}`;
@@ -531,7 +532,7 @@ export function DiscoverEmptyRadar({
           <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center bg-gradient-to-r from-background via-background/90 to-transparent pr-4">
             <button
               type="button"
-              aria-label="向左滑动分类"
+              aria-label={m.radar_scroll_left()}
               onClick={() => scrollTabsBy(-240)}
               className="pointer-events-auto inline-flex size-6 items-center justify-center rounded-full border border-border-variant bg-background text-subtext shadow-sm transition-colors hover:border-primary hover:text-primary"
             >
@@ -543,7 +544,7 @@ export function DiscoverEmptyRadar({
           <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center bg-gradient-to-l from-background via-background/90 to-transparent pl-4">
             <button
               type="button"
-              aria-label="向右滑动分类"
+              aria-label={m.radar_scroll_right()}
               onClick={() => scrollTabsBy(240)}
               className="pointer-events-auto inline-flex size-6 items-center justify-center rounded-full border border-border-variant bg-background text-subtext shadow-sm transition-colors hover:border-primary hover:text-primary"
             >
@@ -592,17 +593,17 @@ export function DiscoverEmptyRadar({
             {loadingMore ? (
               <span className="inline-flex items-center gap-1.5">
                 <RefreshCw size={12} className="animate-spin" aria-hidden="true" />
-                正在加载更多研究动态…
+                {m.radar_loading_more()}
               </span>
             ) : loadMoreError ? (
               <span className="inline-flex items-center gap-2">
-                <span>加载更多失败</span>
+                <span>{m.radar_load_more_failed()}</span>
                 <button
                   type="button"
                   onClick={() => void handleLoadMore()}
                   className="rounded-full border border-border-variant bg-surface px-2.5 py-0.5 font-medium text-primary transition-colors hover:border-primary"
                 >
-                  重试
+                  {m.radar_retry()}
                 </button>
               </span>
             ) : hasMore ? (
@@ -611,16 +612,16 @@ export function DiscoverEmptyRadar({
                 onClick={() => void handleLoadMore()}
                 className="rounded-full border border-border-variant bg-surface px-3 py-1 text-subtext transition-colors hover:border-primary hover:text-primary"
               >
-                加载更多
+                {m.radar_load_more()}
               </button>
             ) : (
-              <span>已加载全部相关动态</span>
+              <span>{m.radar_all_loaded()}</span>
             )}
           </div>
         </>
       ) : (
         <div className="rounded-xl border border-border-variant bg-surface px-4 py-6 text-center text-xs text-subtext">
-          <p className="m-0">暂无匹配动态</p>
+          <p className="m-0">{m.radar_empty()}</p>
           {data?.lastError && (
             <p className="mt-1 mb-0 text-muted">{data.lastError}</p>
           )}
@@ -631,7 +632,7 @@ export function DiscoverEmptyRadar({
             className="mt-3 inline-flex items-center gap-1 rounded-full border border-border-variant bg-background px-3 py-1 text-xs font-medium text-primary transition-colors hover:border-primary disabled:opacity-50"
           >
             <RefreshCw size={12} className={manualRefreshing ? "animate-spin" : undefined} />
-            重试
+            {m.tracking_retry()}
           </button>
         </div>
       )}

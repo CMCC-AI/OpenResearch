@@ -1,6 +1,7 @@
 import type { ComposerAttachment } from "./composerStash";
 import type { ChatImageAttachment } from "./api";
 import { projectRequest } from "./readOnlyApi";
+import { m } from "./paraglide/messages.js";
 
 export const MAX_MATERIAL_FILE = 100 * 1024 * 1024;
 export const MAX_MATERIAL_ARCHIVE = 512 * 1024 * 1024;
@@ -73,16 +74,16 @@ function formatMiB(bytes: number): string {
 
 export function validateMaterialFiles(files: { name: string; size: number }[], existing: { size: number }[] = []) {
   const limits = activeLimits;
-  if (files.length + existing.length > limits.maxFiles) throw new Error(`每次最多上传 ${limits.maxFiles} 个文件。`);
+  if (files.length + existing.length > limits.maxFiles) throw new Error(m.mat_up_max_files({ count: limits.maxFiles }));
   for (const file of files) {
     if (isZipName(file.name)) {
-      if (file.size > limits.maxArchiveBytes) throw new Error(`${file.name} 超过 ${formatMiB(limits.maxArchiveBytes)}。`);
+      if (file.size > limits.maxArchiveBytes) throw new Error(m.mat_up_exceeds({ name: file.name, limit: formatMiB(limits.maxArchiveBytes) }));
     } else if (file.size > limits.maxFileBytes) {
-      throw new Error(`${file.name} 超过 ${formatMiB(limits.maxFileBytes)}。`);
+      throw new Error(m.mat_up_exceeds({ name: file.name, limit: formatMiB(limits.maxFileBytes) }));
     }
   }
   if ([...files, ...existing].reduce((n, f) => n + f.size, 0) > limits.maxTotalBytes) {
-    throw new Error(`材料总大小不能超过 ${formatMiB(limits.maxTotalBytes)}。`);
+    throw new Error(m.mat_up_total_limit({ limit: formatMiB(limits.maxTotalBytes) }));
   }
 }
 const ignoredMaterialPath = (path: string) => path.split("/").some(part =>
@@ -104,7 +105,7 @@ export async function droppedMaterials(transfer: DataTransfer): Promise<Composer
   // Capture browser-owned items before awaiting; the drop data store expires after the event.
   const captured = items.map(item => ({ entry: item.webkitGetAsEntry?.(), file: item.getAsFile?.() }));
   if (captured.some(item => !item.entry && !item.file)) {
-    throw new Error("浏览器无法读取拖入的材料，请使用文件或文件夹选择按钮。");
+    throw new Error(m.mat_up_drop_unsupported());
   }
   const result: ComposerAttachment[] = [];
   const visit = async (entry: FileSystemEntry, prefix: string): Promise<void> => {
@@ -148,13 +149,56 @@ type UploadProjectState = {
 const uploads = new WeakMap<ComposerAttachment[], Map<string, UploadProjectState>>();
 function sizeError(filename: string): string {
   const limit = isZipName(filename) ? activeLimits.maxArchiveBytes : activeLimits.maxFileBytes;
-  const kind = isZipName(filename) ? "压缩包" : "单文件";
-  return `材料「${filename}」上传失败：服务器拒绝了文件大小（HTTP 413）。${kind}支持上限为 ${formatMiB(limit)}，请联系管理员检查服务器上传限制。`;
+  const kind = isZipName(filename) ? m.mat_up_kind_archive() : m.mat_up_kind_file();
+  return m.mat_up_413({ name: filename, kind, limit: formatMiB(limit) });
 }
+export class MaterialUploadError extends Error {
+  readonly code?: string;
+  readonly retryable: boolean;
+  constructor(
+    message: string,
+    code?: string,
+    retryable = false,
+  ) {
+    super(message);
+    this.name = "MaterialUploadError";
+    this.code = code;
+    this.retryable = retryable;
+  }
+}
+
+async function parseUploadErrorBody(result: Response): Promise<{ message: string; code?: string }> {
+  const raw = await result.text().catch(() => "");
+  try {
+    const parsed = JSON.parse(raw) as { error?: unknown; code?: unknown };
+    return {
+      message: typeof parsed.error === "string" && parsed.error ? parsed.error : raw,
+      code: typeof parsed.code === "string" ? parsed.code : undefined,
+    };
+  } catch {
+    return { message: raw };
+  }
+}
+
+function isMissingUploadSessionError(error: unknown): boolean {
+  if (error instanceof MaterialUploadError && error.code === "UPLOAD_SESSION_NOT_FOUND") {
+    return true;
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return message.includes("\u5206\u7247\u4e0a\u4f20\u4f1a\u8bdd\u4e0d\u5b58\u5728") || /upload session (not found|expired)/i.test(message); // i18n-legacy-cjk
+}
+
 async function response<T>(result: Response, filename?: string): Promise<T> {
   if (!result.ok) {
-    if (result.status === 413 && filename) throw new Error(sizeError(filename));
-    throw new Error(`材料上传失败${filename ? `（${filename}）` : ""}：${await result.text()}`);
+    if (result.status === 413 && filename) {
+      throw new MaterialUploadError(sizeError(filename), "MATERIAL_TOO_LARGE", false);
+    }
+    const { message, code } = await parseUploadErrorBody(result);
+    throw new MaterialUploadError(
+      m.mat_up_failed({ name: filename ? ` (${filename})` : "", message }),
+      code,
+      TRANSIENT_STATUSES.has(result.status),
+    );
   }
   return result.json() as Promise<T>;
 }
@@ -169,12 +213,17 @@ async function uploadChunkWithRetry(url: string, chunk: Blob, filename: string):
         body: chunk,
       });
       if (res.ok) return;
-      if (res.status === 413) throw new Error(sizeError(filename));
+      if (res.status === 413) throw new MaterialUploadError(sizeError(filename), "MATERIAL_TOO_LARGE", false);
       if (!TRANSIENT_STATUSES.has(res.status) || attempt === 2) {
-        throw new Error(`材料上传失败（${filename}）：${await res.text()}`);
+        const { message, code } = await parseUploadErrorBody(res);
+        throw new MaterialUploadError(
+          m.mat_up_failed({ name: ` (${filename})`, message }),
+          code,
+          TRANSIENT_STATUSES.has(res.status),
+        );
       }
     } catch (error) {
-      if (attempt === 2 || (error instanceof Error && error.message.startsWith("材料"))) throw error;
+      if (attempt === 2 || (error instanceof MaterialUploadError && !error.retryable)) throw error;
     }
     await sleep(250 * (attempt + 1));
   }
@@ -207,7 +256,7 @@ export async function prepareMaterialAttachments(projectId: string, attachments:
         });
         if (initRes.status === 404) {
           if (file.size > LEGACY_MAX_MATERIAL_FILE) {
-            throw new Error(`当前工作空间版本暂不支持超过 ${formatMiB(LEGACY_MAX_MATERIAL_FILE)} 的分片上传，请刷新或稍后重试。`);
+            throw new Error(m.mat_up_legacy_chunk({ limit: formatMiB(LEGACY_MAX_MATERIAL_FILE) }));
           }
           await response<Snapshot>(await projectRequest(`${base}/${current.id}/files?path=${encodeURIComponent(filename)}`, { method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body: file }), filename);
           uploaded.add(attachment);
@@ -231,7 +280,7 @@ export async function prepareMaterialAttachments(projectId: string, attachments:
           body: "{}",
         }), filename);
       } catch (error) {
-        if (error instanceof Error && error.message.includes("分片上传会话不存在")) sessions.delete(attachment);
+        if (isMissingUploadSessionError(error)) sessions.delete(attachment);
         throw error;
       }
       sessions.delete(attachment);
@@ -239,7 +288,7 @@ export async function prepareMaterialAttachments(projectId: string, attachments:
     }
     const snapshot = await response<Snapshot>(await projectRequest(`${base}/${current.id}/finalize`, { method: "POST" }));
     const legacy = attachments.filter(a => !a.file).map(a => ({ mediaType: a.mediaType, dataBase64: a.dataUrl.slice(a.dataUrl.indexOf(",") + 1), name: a.name }));
-    current.complete = [...legacy, { mediaType: "application/vnd.orx.materials", dataBase64: "", materialId: snapshot.id, name: `研究材料 · ${snapshot.files.length} 个文件` }];
+    current.complete = [...legacy, { mediaType: "application/vnd.orx.materials", dataBase64: "", materialId: snapshot.id, name: m.mat_up_package_name({ count: snapshot.files.length }) }];
     return current.complete;
   })();
   try { return await current.promise; } finally { current.promise = undefined; }

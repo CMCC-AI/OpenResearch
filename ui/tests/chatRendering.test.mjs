@@ -166,12 +166,12 @@ test("Codex and OpenCode terminal limits use the shared disclosure without class
 
 test("live OpenCode questions route composer text to the existing prompt", () => {
   const question = { id: "question", type: "prompt", prompt: { kind: "question", nativeId: '["frm_test","answer"]', resolved: false } };
-  for (const harness of ["opencode", "claude-code", "codex"]) {
-    assert.equal(pendingQuestionId([message(question)], harness, true), "question");
-    assert.equal(pendingQuestionId([message(question)], harness, false), null);
-  }
+  assert.equal(pendingQuestionId([message(question)], "opencode", true), "question");
+  assert.equal(pendingQuestionId([message(question)], "opencode", false), null);
   assert.equal(pendingQuestionId([message({ ...question, prompt: { ...question.prompt, resolved: true } })], "opencode", true), null);
-  assert.equal(pendingQuestionId([message(question)], "cursor", true), null);
+  for (const legacy of ["claude-code", "codex", "cursor"]) {
+    assert.equal(pendingQuestionId([message(question)], legacy, true), null);
+  }
 });
 
 test("docked cards take exactly the pending question and permission, in transcript order", () => {

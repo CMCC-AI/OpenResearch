@@ -1,3 +1,5 @@
+import { m } from "../paraglide/messages.js";
+
 export interface WorkflowAgentSkill {
   name: string;
   description: string;
@@ -219,6 +221,50 @@ export interface WorkflowDraft extends WorkflowDraftInput {
   updatedAt: number;
 }
 
+const WORKFLOW_NAME_MAX_BYTES = 200;
+
+/** 与后端 workflow_name_stem 一致：只剥末尾「 (数字)」（括号前必须有空格），无空格括号留在词干里。 */
+function workflowNameStem(name: string): string {
+  const trimmed = name.trim();
+  const open = trimmed.lastIndexOf(" (");
+  if (open >= 0 && trimmed.endsWith(")")) {
+    const inner = trimmed.slice(open + 2, -1);
+    if (inner.length > 0 && /^[0-9]+$/.test(inner)) {
+      const stem = trimmed.slice(0, open).trimEnd();
+      if (stem) return stem;
+    }
+  }
+  return trimmed;
+}
+
+function truncateUtf8(value: string, maxBytes: number): string {
+  const encoder = new TextEncoder();
+  let used = 0;
+  let out = "";
+  for (const char of value) {
+    const size = encoder.encode(char).length;
+    if (used + size > maxBytes) break;
+    used += size;
+    out += char;
+  }
+  return out;
+}
+
+/** 与后端 unique_workflow_name 同一套规则：名称不撞名就原样返回，撞名时按「词干 (n)」递增并把词干截断进 200 字节预算；用于编辑器改名时的重名预览提示。 */
+export function nextAvailableWorkflowName(name: string, takenNames: Iterable<string>): string {
+  const base = name.trim();
+  const taken = new Set(Array.from(takenNames, (item) => item.trim()));
+  if (!base || !taken.has(base)) return base;
+  const stem = workflowNameStem(base);
+  const encoder = new TextEncoder();
+  for (let index = 1; ; index += 1) {
+    const suffix = ` (${index})`;
+    const budget = Math.max(0, WORKFLOW_NAME_MAX_BYTES - encoder.encode(suffix).length);
+    const candidate = `${truncateUtf8(stem, budget).trimEnd()}${suffix}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+}
+
 /** 工作流挑选界面的统一搜索：名称与任务说明都参与匹配，大小写不敏感；空关键词原样返回。 */
 export function searchWorkflows(drafts: WorkflowDraft[], keyword: string): WorkflowDraft[] {
   const query = keyword.trim().toLowerCase();
@@ -227,25 +273,25 @@ export function searchWorkflows(drafts: WorkflowDraft[], keyword: string): Workf
 }
 
 const literatureTasks = [
-  ["as-literature-strategist", "search-strategy", "制定可复现的检索问题、数据库、关键词、时间范围、纳入排除标准与去重规则。", "strategy/search.md"],
-  ["as-literature-researcher", "literature-discovery", "按检索策略执行文献发现，记录检索式、命中量、筛选过程与排除原因。", "discovery/papers.md"],
-  ["as-paper-evidence-analyst", "paper-evidence", "逐篇阅读入选论文，提取带页码或章节定位的方法、结果、限制与原文证据。", "evidence/papers.md"],
-  ["as-research-synthesizer", "evidence-synthesis", "比较研究主题、方法、共识、争议与证据强弱，形成有来源的研究空白分析。", "synthesis/themes.md"],
-  ["as-outline-architect", "review-outline", "基于证据综合组织综述论点、章节结构和引用映射。", "outline/outline.md"],
-  ["as-evidence-writer", "review-writing", "按大纲撰写中文综述，区分原文声明、综合推论与研究空白，保留引用定位。", "writing/review.md"],
-  ["as-independent-reviewer", "independent-review", "独立检查论证、证据覆盖、引用支持、负面结果与研究限制，列出需要处理的问题。", "review/independent.md"],
-  ["as-quality-citation-auditor", "citation-audit", "逐项核验正文声明与原文定位、实验证据和推论边界，输出引用审计记录。", "audit/citations.md"],
-  ["as-research-package-curator", "research-package", "整理最终综述、证据、审查记录、失败与限制，形成成果归档清单。", "package/manifest.md"],
+  ["as-literature-strategist", "search-strategy", () => m.wf_lit_t1(), "strategy/search.md"],
+  ["as-literature-researcher", "literature-discovery", () => m.wf_lit_t2(), "discovery/papers.md"],
+  ["as-paper-evidence-analyst", "paper-evidence", () => m.wf_lit_t3(), "evidence/papers.md"],
+  ["as-research-synthesizer", "evidence-synthesis", () => m.wf_lit_t4(), "synthesis/themes.md"],
+  ["as-outline-architect", "review-outline", () => m.wf_lit_t5(), "outline/outline.md"],
+  ["as-evidence-writer", "review-writing", () => m.wf_lit_t6(), "writing/review.md"],
+  ["as-independent-reviewer", "independent-review", () => m.wf_lit_t7(), "review/independent.md"],
+  ["as-quality-citation-auditor", "citation-audit", () => m.wf_lit_t8(), "audit/citations.md"],
+  ["as-research-package-curator", "research-package", () => m.wf_lit_t9(), "package/manifest.md"],
 ] as const;
 
-/** 自动保存下编辑器不再强制先命名：新草稿先用默认名落库，研究负责人随时可以改名。 */
-export const DEFAULT_WORKFLOW_NAME = "未命名工作流";
+export const defaultWorkflowName = () => m.wf_default_name();
+export const isDefaultWorkflowName = (name: string) =>
+  name === m.wf_default_name() || name === "\u672a\u547d\u540d\u5de5\u4f5c\u6d41" || name === "Untitled Workflow"; // i18n-legacy-cjk
+export const DEFAULT_WORKFLOW_NAME = defaultWorkflowName();
 
 export function createBlankDraft(): WorkflowDraftInput {
-  // 新建工作流从空白画布开始：任务为空，由研究负责人自行组合专家；名称先用默认名，
-  // 编辑器里的改动由自动保存落库，改名直接覆盖。
   return {
-    name: DEFAULT_WORKFLOW_NAME,
+    name: defaultWorkflowName(),
     objective: "",
     summary: "",
     workflow: "custom",
@@ -258,9 +304,6 @@ export function createBlankDraft(): WorkflowDraftInput {
 }
 
 export function createLiteratureDraft(): WorkflowDraftInput {
-  // 文献综述模板：不再作为新建默认，仅供测试当作结构完整的夹具；节点可自由增删重连，
-  // 草稿按自定义编排提交，不绑定预设契约。
-  // 默认展示三种控制属性：检索策略需研究负责人确认，审稿阻塞时自动返工写作，审计阻塞时拦截下游。
   const controls: Partial<Record<string, Pick<WorkflowTask, "requiresApproval" | "gateDownstream" | "maxRework">>> = {
     "search-strategy": { requiresApproval: true },
     "independent-review": { gateDownstream: true, maxRework: 2 },
@@ -269,13 +312,13 @@ export function createLiteratureDraft(): WorkflowDraftInput {
   const tasks: WorkflowTask[] = literatureTasks.map(([role, id, brief, output], index) => ({
     id,
     role,
-    brief,
+    brief: brief(),
     dependsOn: index ? [literatureTasks[index - 1][1]] : [],
     outputs: [output],
     ...controls[id],
   }));
   return {
-    name: "系统文献综述",
+    name: m.wf_lit_name(),
     objective: "",
     summary: "",
     workflow: "custom",
@@ -378,7 +421,7 @@ export function workflowExpertIds(draft: Pick<WorkflowDraftInput, "expertIds" | 
 
 export function generatedToDraftInput(generated: GeneratedWorkflowDraft): WorkflowDraftInput {
   return {
-    name: generated.name.trim() || DEFAULT_WORKFLOW_NAME,
+    name: generated.name.trim() || defaultWorkflowName(),
     objective: "",
     summary: "",
     workflow: "custom",
@@ -479,7 +522,7 @@ export function addAgentTask(draft: WorkflowDraftInput, agent: WorkflowAgent, po
     tasks: [...draft.tasks, {
       id,
       role: agent.id,
-      brief: `请完成“${agent.name}”承担的科研任务，并记录使用的方法、证据和限制。`,
+      brief: m.wf_new_agent_brief({ name: agent.name }),
       dependsOn: [],
       outputs: [`${id}/result.md`],
     }],
@@ -501,7 +544,7 @@ export function addRouteTask(draft: WorkflowDraftInput, position?: FlowPoint): W
     tasks: [...draft.tasks, {
       id,
       role: "",
-      brief: "条件分流",
+      brief: m.wf_new_route_brief(),
       dependsOn: [],
       outputs: [routeDecisionPath(id)],
       kind: "route",
@@ -573,7 +616,7 @@ export function addHumanTask(draft: WorkflowDraftInput, position?: FlowPoint): W
     tasks: [...draft.tasks, {
       id,
       role: "",
-      brief: "等你完成的一项",
+      brief: m.wf_new_human_brief(),
       dependsOn: [],
       outputs: [`${id}.md`],
       kind: "human",
@@ -585,11 +628,6 @@ export function addHumanTask(draft: WorkflowDraftInput, position?: FlowPoint): W
   };
 }
 
-/** 人工任务的产物路径默认取任务 id，属性面板可改；这里先占位，保存前由校验提示补全。 */
-export function humanOutputDraftPath(task: WorkflowTask): string {
-  return task.outputs[0] ?? `${task.id}.md`;
-}
-
 export function addExperimentTask(draft: WorkflowDraftInput, position?: FlowPoint): WorkflowDraftInput {
   let index = draft.tasks.length + 1;
   while (draft.tasks.some((task) => task.id === `exp-${index}`)) index++;
@@ -599,7 +637,7 @@ export function addExperimentTask(draft: WorkflowDraftInput, position?: FlowPoin
     tasks: [...draft.tasks, {
       id,
       role: "",
-      brief: "运行实验",
+      brief: m.wf_new_exp_brief(),
       dependsOn: [],
       outputs: [`${id}/metrics.md`],
       kind: "experiment",
@@ -652,27 +690,26 @@ const isFixedGate = (id: string) => id === SCOPE_GATE_ID || id === DELIVERY_GATE
 function connectSystemLine(draft: WorkflowDraftInput, source: string, target: string): WorkflowDraftInput {
   if (isFixedGate(source) || isFixedGate(target)) {
     const forward = isFixedGate(source);
-    if (forward && isFixedGate(target)) throw new Error("「研究开始」和「研究结束」之间要先放任务，再分别连线");
+    if (forward && isFixedGate(target)) throw new Error(m.wf_err_sys_between_gates());
     const gate = forward ? source : target;
-    if (gate === DELIVERY_GATE_ID && forward) throw new Error("「研究结束」在流程最后面，只能从任务连向它");
-    if (gate === SCOPE_GATE_ID && !forward) throw new Error("「研究开始」在流程最前面，只能从它连向任务");
-    if (!draft.tasks.some((task) => task.id === (forward ? target : source))) throw new Error(forward ? "「研究开始」只能连到任务" : "只能从任务连向「研究结束」");
+    if (gate === DELIVERY_GATE_ID && forward) throw new Error(m.wf_err_sys_end_out());
+    if (gate === SCOPE_GATE_ID && !forward) throw new Error(m.wf_err_sys_start_in());
+    if (!draft.tasks.some((task) => task.id === (forward ? target : source))) throw new Error(forward ? m.wf_err_sys_start_target() : m.wf_err_sys_end_source());
   } else if (isApprovalGateId(source) || isApprovalGateId(target)) {
-    throw new Error("确认点已自动接在它的任务和下游任务之间，不用手动连线");
+    throw new Error(m.wf_err_sys_approval_auto());
   } else {
-    throw new Error("系统环节之间不能直接连线：从「研究开始」连向任务，或从任务连向「研究结束」");
+    throw new Error(m.wf_err_sys_direct());
   }
   if ((draft.systemLinks ?? []).some((link) => link.source === source && link.target === target)) return draft;
   return { ...draft, systemLinks: [...(draft.systemLinks ?? []), { source, target }] };
 }
 
 export function connectWorkflowTasks(draft: WorkflowDraftInput, source: string, target: string): WorkflowDraftInput {
-  if (source === target) throw new Error("任务不能依赖自身");
+  if (source === target) throw new Error(m.wf_err_self_dep());
   const sourceTask = draft.tasks.find((task) => task.id === source);
   const targetTask = draft.tasks.find((task) => task.id === target);
-  // 系统展示节点的 id 以冒号开头（合法任务 ID 不含冒号）：与它们相连的线单独登记，不进依赖。
   if (source.startsWith(":system:") || target.startsWith(":system:")) return connectSystemLine(draft, source, target);
-  if (!sourceTask || !targetTask) throw new Error("依赖任务不存在");
+  if (!sourceTask || !targetTask) throw new Error(m.wf_err_missing_dep());
   if (targetTask.dependsOn.includes(source)) return draft;
   const reachesTarget = (id: string, visited = new Set<string>()): boolean => {
     if (id === target) return true;
@@ -680,7 +717,7 @@ export function connectWorkflowTasks(draft: WorkflowDraftInput, source: string, 
     visited.add(id);
     return draft.tasks.find((task) => task.id === id)?.dependsOn.some((dependency) => reachesTarget(dependency, visited)) ?? false;
   };
-  if (reachesTarget(source)) throw new Error("这条连线会形成循环依赖");
+  if (reachesTarget(source)) throw new Error(m.wf_err_cycle());
   return {
     ...draft,
     tasks: draft.tasks.map((task) => {
@@ -704,7 +741,7 @@ export function reconnectWorkflowTasks(
 ): WorkflowDraftInput {
   const oldLink = (draft.systemLinks ?? []).find((link) => link.source === oldEdge.source && link.target === oldEdge.target);
   const oldDependency = draft.tasks.some((task) => task.id === oldEdge.target && task.dependsOn.includes(oldEdge.source));
-  if (!oldLink && !oldDependency) throw new Error("这条连线不再存在，请刷新后重试");
+  if (!oldLink && !oldDependency) throw new Error(m.wf_err_edge_gone());
   if (oldEdge.source === nextSource && oldEdge.target === nextTarget) return draft;
   const withoutOld: WorkflowDraftInput = oldLink
     ? withoutSystemLinks(draft, (link) => link === oldLink)
@@ -718,11 +755,11 @@ export function reconnectWorkflowTasks(
 // 报错与提醒要能和画布对上：卡片上显示的就是节点名（专家名或自起的名称），这里只用名字指代节点。
 // 内部 ID 不进文案——画布上看不到它，写出来只会增加阅读负担。
 function taskLabel(agents: WorkflowAgent[], task: WorkflowTask): string {
-  if (task.kind === "route") return `「${task.brief.trim() || "条件分流"}」`;
-  if (task.kind === "human") return `「${task.brief.trim() || "人工任务"}」`;
-  if (task.kind === "experiment") return `「${task.brief.trim() || "实验节点"}」`;
+  if (task.kind === "route") return m.wf_quoted_name({ name: task.brief.trim() || m.wf_label_route_fallback() });
+  if (task.kind === "human") return m.wf_quoted_name({ name: task.brief.trim() || m.wf_label_human_fallback() });
+  if (task.kind === "experiment") return m.wf_quoted_name({ name: task.brief.trim() || m.wf_label_exp_fallback() });
   const name = agents.find((agent) => agent.id === task.role)?.name;
-  return `「${name?.trim() || task.role || task.id}」`;
+  return m.wf_quoted_name({ name: name?.trim() || task.role || task.id });
 }
 
 /** 任务的全部上游 id（依赖的传递闭包）。 */
@@ -763,104 +800,96 @@ export function validateWorkflowDraft(draft: WorkflowDraftInput, agents: Workflo
   // 定位信息跟着问题走：能落到任务/连线上的，画布才能标红、弹窗才能跳转。
   const push = (message: string, locate: { taskIds?: string[]; edge?: { source: string; target: string } } = {}) => errors.push({ message, ...locate });
   const labelOf = (task: WorkflowTask) => taskLabel(agents, task);
-  if (!draft.tasks.length) push("画布上还没有任务：从左侧拖一个专家进来，或点「AI 排流程」用一句话生成。");
-  if (draft.tasks.length > 40) push("任务太多了：一个工作流最多 40 个任务，先合并或删掉一些。");
+  if (!draft.tasks.length) push(m.wf_val_empty());
+  if (draft.tasks.length > 40) push(m.wf_val_too_many());
   const ids = new Set(draft.tasks.map((task) => task.id));
-  if (ids.size !== draft.tasks.length) push("有两个任务的内部编号重复：删掉其中一个，再加回来。");
+  if (ids.size !== draft.tasks.length) push(m.wf_val_dup_id());
   const knownAgents = new Set(agents.map((agent) => agent.id));
-  // 产物路径 → 首个声明它的任务：路径冲突时把两个任务一起标出来。
   const outputs = new Map<string, string>();
   for (const task of draft.tasks) {
-    // 旧草稿里可能还留着已下线的节点：画布上照常显示、可以删，这里只说明该怎么处理。
     if (RETIRED_NODE_KINDS.has(task.kind ?? "")) {
-      push(`「${task.brief.trim() || task.id}」是已经下线的节点：把它删掉，需要的话换成专家任务。`, { taskIds: [task.id] });
+      push(m.wf_val_retired({ label: task.brief.trim() || task.id }), { taskIds: [task.id] });
       continue;
     }
     const label = labelOf(task);
-    if (!task.id || task.id.length > 80 || !/^[A-Za-z0-9_-]+$/.test(task.id)) push(`任务的内部编号无效（当前：${task.id || "空"}）：只能用字母、数字、下划线和短横线，最多 80 个字符。`, { taskIds: [task.id] });
+    if (!task.id || task.id.length > 80 || !/^[A-Za-z0-9_-]+$/.test(task.id)) push(m.wf_val_bad_id({ id: task.id || m.wf_val_empty_word() }), { taskIds: [task.id] });
     const isRoute = task.kind === "route";
     if (isRoute) {
-      // 分流节点的规则：不选专家、必须有前置；选项是全部直连下游任务，判断标准写清楚什么情况下选哪一个。
-      if (task.role) push(`${label}是分流节点，只负责选下一步，不用选专家：删掉这个节点，重新拖一个「条件分流」。`, { taskIds: [task.id] });
-      if (!task.brief.trim()) push(`${label}还没起名：在右侧「名称」里写一个，方便在画布上认出它。`, { taskIds: [task.id] });
-      if (!task.dependsOn.length) push(`${label}还没有前置任务：先从上游连一条线进来。`, { taskIds: [task.id] });
+      if (task.role) push(m.wf_val_route_role({ label }), { taskIds: [task.id] });
+      if (!task.brief.trim()) push(m.wf_val_route_name({ label }), { taskIds: [task.id] });
+      if (!task.dependsOn.length) push(m.wf_val_route_no_dep({ label }), { taskIds: [task.id] });
       const route = task.route;
       if (!route) {
-        push(`${label}的分流配置缺失：删掉这个节点，重新拖一个「条件分流」。`, { taskIds: [task.id] });
+        push(m.wf_val_route_no_cfg({ label }), { taskIds: [task.id] });
       } else if (isAgentRoute(task)) {
-        if (route.source || route.verdictIs) push(`${label}由智能体判断，用不到结论来源：删掉这个节点，重新拖一个「条件分流」。`, { taskIds: [task.id] });
-        if (!route.criteria?.trim()) push(`${label}还没写判断标准：在右侧「判断标准」里写清楚什么情况下选哪个下游任务。`, { taskIds: [task.id] });
+        if (route.source || route.verdictIs) push(m.wf_val_route_legacy_src({ label }), { taskIds: [task.id] });
+        if (!route.criteria?.trim()) push(m.wf_val_route_no_criteria({ label }), { taskIds: [task.id] });
         const options = draft.tasks.filter((candidate) => candidate.dependsOn.includes(task.id));
-        if (options.length < 2 || options.length > MAX_ROUTE_BRANCHES) push(`${label}要有 2–${MAX_ROUTE_BRANCHES} 个直连下游任务作为选项：从它向下连线，每条线就是一个选项。`, { taskIds: [task.id] });
-        if (route.defaultBranch && !options.some((candidate) => candidate.id === route.defaultBranch)) push(`${label}的「判断不了时怎么办」指向一个不存在或不直连的任务：在右侧重新选一次。`, { taskIds: [task.id] });
-        if (task.outputs.length !== 1 || task.outputs[0] !== routeDecisionPath(task.id)) push(`${label}的判断记录被改动了：删掉这个节点，重新拖一个「条件分流」。`, { taskIds: [task.id] });
+        if (options.length < 2 || options.length > MAX_ROUTE_BRANCHES) push(m.wf_val_route_options_count({ label, max: MAX_ROUTE_BRANCHES }), { taskIds: [task.id] });
+        if (route.defaultBranch && !options.some((candidate) => candidate.id === route.defaultBranch)) push(m.wf_val_route_bad_default({ label }), { taskIds: [task.id] });
+        if (task.outputs.length !== 1 || task.outputs[0] !== routeDecisionPath(task.id)) push(m.wf_val_route_bad_output({ label }), { taskIds: [task.id] });
       } else {
-        push(`${label}是旧的固定规则分流，已不支持：删掉这个节点，重新拖一个「条件分流」，写判断标准即可。`, { taskIds: [task.id] });
+        push(m.wf_val_route_legacy({ label }), { taskIds: [task.id] });
       }
     } else if (task.kind === "human") {
-      // 人工任务的规则：用户亲自完成，提交即验收，不叠加确认或把关。
-      if (task.role) push(`${label}是人工任务，由你亲自完成，不用选专家：删掉这个节点，重新拖一个「人工任务」。`, { taskIds: [task.id] });
-      if (task.outputs.length !== 1) push(`${label}的「产出文件」只能填一个路径：你提交的内容会写进这个文件。`, { taskIds: [task.id] });
-      if (task.requiresApproval) push(`${label}是人工任务，提交就算完成，不用再设「完成后确认」：这处设置要去掉（删掉节点重新拖一个即可）。`, { taskIds: [task.id] });
-      if (task.gateDownstream || (task.maxRework ?? 0) > 0) push(`${label}是人工任务，不支持「结论把关」或「返工」：删掉这个节点，重新拖一个「人工任务」。`, { taskIds: [task.id] });
-      if (task.route) push(`${label}是人工任务，用不到分流：删掉这个节点，重新拖一个「人工任务」。`, { taskIds: [task.id] });
+      if (task.role) push(m.wf_val_human_role({ label }), { taskIds: [task.id] });
+      if (task.outputs.length !== 1) push(m.wf_val_human_outputs({ label }), { taskIds: [task.id] });
+      if (task.requiresApproval) push(m.wf_val_human_approval({ label }), { taskIds: [task.id] });
+      if (task.gateDownstream || (task.maxRework ?? 0) > 0) push(m.wf_val_human_gate({ label }), { taskIds: [task.id] });
+      if (task.route) push(m.wf_val_human_route({ label }), { taskIds: [task.id] });
     } else if (task.kind === "experiment") {
-      // 实验节点的规则：无专家、声明运行产物；契约绑定与 G2/G3 授权沿用运行流程。
-      if (task.role) push(`${label}是实验节点，由系统直接运行，不用选专家：删掉这个节点，重新拖一个「实验节点」。`, { taskIds: [task.id] });
-      if (!task.outputs.length || task.outputs.length > 30) push(`${label}需要声明 1–30 个产物路径（每行一个）：跑完后系统逐个检查是否生成。`, { taskIds: [task.id] });
-      if (task.requiresApproval) push(`${label}是实验节点，开跑前你已经确认过一次，跑完不再停：这处「完成后确认」要去掉（删掉节点重新拖一个即可）。`, { taskIds: [task.id] });
-      if (task.gateDownstream || (task.maxRework ?? 0) > 0) push(`${label}是实验节点，不支持「结论把关」或「返工」：删掉这个节点，重新拖一个「实验节点」。`, { taskIds: [task.id] });
-      if (task.route) push(`${label}是实验节点，用不到分流：删掉这个节点，重新拖一个「实验节点」。`, { taskIds: [task.id] });
+      if (task.role) push(m.wf_val_exp_role({ label }), { taskIds: [task.id] });
+      if (!task.outputs.length || task.outputs.length > 30) push(m.wf_val_exp_outputs({ label }), { taskIds: [task.id] });
+      if (task.requiresApproval) push(m.wf_val_exp_approval({ label }), { taskIds: [task.id] });
+      if (task.gateDownstream || (task.maxRework ?? 0) > 0) push(m.wf_val_exp_gate({ label }), { taskIds: [task.id] });
+      if (task.route) push(m.wf_val_exp_route({ label }), { taskIds: [task.id] });
     } else {
-      if (!knownAgents.has(task.role)) push(`${label}选的专家已经不在了：在右侧「Agent」里换一位。`, { taskIds: [task.id] });
-      if (!task.brief.trim()) push(`${label}还没写任务简报：在右侧「任务简报」里写清楚要它做什么。`, { taskIds: [task.id] });
-      if (!task.outputs.length) push(`${label}还没写产物：在右侧「声明产物」里写上它会生成的文件路径。`, { taskIds: [task.id] });
-      if (task.route) push(`${label}不是分流节点，用不到分流条件：这处设置要去掉（删掉节点重新拖一个即可）。`, { taskIds: [task.id] });
+      if (!knownAgents.has(task.role)) push(m.wf_val_missing_agent({ label }), { taskIds: [task.id] });
+      if (!task.brief.trim()) push(m.wf_val_no_brief({ label }), { taskIds: [task.id] });
+      if (!task.outputs.length) push(m.wf_val_no_outputs({ label }), { taskIds: [task.id] });
+      if (task.route) push(m.wf_val_non_route_cond({ label }), { taskIds: [task.id] });
     }
     for (const output of task.outputs) {
-      if (!output || output.startsWith("/") || output.includes("..") || output.includes("\\") || output.includes(":")) push(`${label}的产物路径无效（${output || "空"}）：要填研究目录里的相对路径，不能以 / 开头，也不能带 .. \\ :。`, { taskIds: [task.id] });
+      if (!output || output.startsWith("/") || output.includes("..") || output.includes("\\") || output.includes(":")) push(m.wf_val_bad_output_path({ label, path: output || m.wf_val_empty_word() }), { taskIds: [task.id] });
       const owner = outputs.get(output);
-      if (owner !== undefined) push(`有两个任务要把结果写进同一个文件（${output}）：改掉其中一个路径。`, { taskIds: owner !== task.id ? [task.id, owner] : [task.id] });
+      if (owner !== undefined) push(m.wf_val_dup_output_path({ path: output }), { taskIds: owner !== task.id ? [task.id, owner] : [task.id] });
       else outputs.set(output, task.id);
     }
-    for (const dependency of task.dependsOn) if (!ids.has(dependency)) push(`${label}连着一个已经不存在的任务（${dependency}）：重新连一条线，或删掉这条线。`, { taskIds: [task.id] });
-    // 传递冗余的依赖线只会在画布上画出平行的重复线：前置已经经由其他前置可达时，这条线多余。
-    // 「任一前置完成即继续」靠直接连线提前放行，分流节点的出线是选项声明，都不参与化简。
+    for (const dependency of task.dependsOn) if (!ids.has(dependency)) push(m.wf_val_missing_dep({ label, dep: dependency }), { taskIds: [task.id] });
     if (task.waitFor !== "any") {
       for (const dependency of task.dependsOn) {
         const source = draft.tasks.find((candidate) => candidate.id === dependency);
         if (!source || source.kind === "route") continue;
         if (task.dependsOn.some((other) => other !== dependency && upstreamTaskIds(draft, other).has(dependency))) {
-          push(`${label}到「${taskLabel(agents, source)}」的连线是多余的：它已经经由其他前置在上游，删掉这条线。`, { taskIds: [task.id], edge: { source: dependency, target: task.id } });
+          push(m.wf_val_redundant_edge({ label, source: taskLabel(agents, source) }), { taskIds: [task.id], edge: { source: dependency, target: task.id } });
         }
       }
     }
     const waitFor = task.waitFor;
-    if (waitFor && waitFor !== "all" && waitFor !== "any") push(`${label}的汇合方式无效：在右侧「汇合方式」里重新选。`, { taskIds: [task.id] });
-    if (waitFor === "any" && task.dependsOn.length < 2) push(`${label}选了「任一前置完成即继续」，但只连了一个前置：再连一个，或改回「等全部前置完成」。`, { taskIds: [task.id] });
+    if (waitFor && waitFor !== "all" && waitFor !== "any") push(m.wf_val_bad_wait({ label }), { taskIds: [task.id] });
+    if (waitFor === "any" && task.dependsOn.length < 2) push(m.wf_val_wait_any_count({ label }), { taskIds: [task.id] });
     const ancestorOutputs = new Set(upstreamTaskOutputs(draft, task.id));
     const seenInputs = new Set<string>();
     for (const input of task.inputs ?? []) {
-      if (!ancestorOutputs.has(input)) push(`${label}的输入 ${input} 不是上游任务的产物：把产出这个文件的任务连到它的上游，或取消勾选。`, { taskIds: [task.id] });
-      if (seenInputs.has(input)) push(`${label}重复勾了同一个输入：${input}。`, { taskIds: [task.id] });
+      if (!ancestorOutputs.has(input)) push(m.wf_val_bad_input({ label, input }), { taskIds: [task.id] });
+      if (seenInputs.has(input)) push(m.wf_val_dup_input({ label, input }), { taskIds: [task.id] });
       seenInputs.add(input);
     }
     const maxRework = task.maxRework ?? 0;
-    if (!Number.isInteger(maxRework) || maxRework < 0 || maxRework > MAX_REWORK) push(`${label}的返工上限要在 0–${MAX_REWORK} 之间：在右侧「结论有问题时自动返工」里重新选。`, { taskIds: [task.id] });
-    if (maxRework > 0 && !task.gateDownstream) push(`${label}设了自动返工，但没开「结论把关」：返工由结论触发，先打开结论把关。`, { taskIds: [task.id] });
-    if (task.gateDownstream && !task.dependsOn.length) push(`${label}开了「结论把关」，但前面没有任务可把关：先连一个前置任务进来，或关掉结论把关。`, { taskIds: [task.id] });
+    if (!Number.isInteger(maxRework) || maxRework < 0 || maxRework > MAX_REWORK) push(m.wf_val_bad_rework({ label, max: MAX_REWORK }), { taskIds: [task.id] });
+    if (maxRework > 0 && !task.gateDownstream) push(m.wf_val_rework_no_gate({ label }), { taskIds: [task.id] });
+    if (task.gateDownstream && !task.dependsOn.length) push(m.wf_val_gate_no_dep({ label }), { taskIds: [task.id] });
     if (isRoute && (task.requiresApproval || task.gateDownstream || (task.maxRework ?? 0) > 0)) {
-      push(`${label}是分流节点，不支持「完成后确认 / 结论把关 / 返工」：删掉这个节点，重新拖一个「条件分流」。`, { taskIds: [task.id] });
+      push(m.wf_val_route_controls({ label }), { taskIds: [task.id] });
     }
   }
-  // 环检测要带定位：维护显式栈，撞见回头边时从栈里截出整圈任务。
   const visiting = new Set<string>();
   const visited = new Set<string>();
   const stack: string[] = [];
   const visit = (id: string) => {
     if (visiting.has(id)) {
       const cycle = stack.slice(stack.indexOf(id));
-      push("任务的连线绕成了圈：删掉多余的一条线，让流程只往一个方向走。", cycle.length ? { taskIds: cycle } : {});
+      push(m.wf_val_cycle(), cycle.length ? { taskIds: cycle } : {});
       return;
     }
     if (visited.has(id)) return;
@@ -872,11 +901,10 @@ export function validateWorkflowDraft(draft: WorkflowDraftInput, agents: Workflo
     visited.add(id);
   };
   draft.tasks.forEach((task) => visit(task.id));
-  // 阶段分组框只占画布空间，与后端约定同一套上限。
-  if ((draft.frames?.length ?? 0) > 12) push("阶段分组最多 12 个：先合并或删掉一些。");
+  if ((draft.frames?.length ?? 0) > 12) push(m.wf_val_frame_max());
   for (const frame of draft.frames ?? []) {
-    if (!frame.title.trim() || frame.title.length > 60) push(`阶段分组的名称要 1–60 个字符（当前：${frame.title || frame.id}）。`);
-    if (!Number.isFinite(frame.width) || !Number.isFinite(frame.height) || frame.width < 160 || frame.height < 120 || frame.width > 6000 || frame.height > 6000) push(`阶段分组「${frame.title}」的尺寸超出了画布范围：拖动右下角把它调小。`);
+    if (!frame.title.trim() || frame.title.length > 60) push(m.wf_val_frame_name({ name: frame.title || frame.id }));
+    if (!Number.isFinite(frame.width) || !Number.isFinite(frame.height) || frame.width < 160 || frame.height < 120 || frame.width > 6000 || frame.height > 6000) push(m.wf_val_frame_size({ title: frame.title }));
   }
   // 画布草稿按自定义编排提交：专家与依赖由研究负责人自由组合，不做预设名册检查。
   // W1–W4 预设契约只约束聊天里 AI 自动路由登记的计划。
@@ -922,9 +950,9 @@ export function workflowDraftWarnings(draft: WorkflowDraftInput, agents: Workflo
   // 最大的一块视为主流程（并列时取画布顺序靠前的），其余的逐块提醒。
   const main = components.reduce((best, component) => (component.length > best.length ? component : best));
   return components.filter((component) => component !== main).map((component) => {
-    const names = component.map((task) => taskLabel(agents, task)).join("、");
+    const names = component.map((task) => taskLabel(agents, task)).join(", ");
     return component.length === 1
-      ? `${names}与主流程没有连线：批准研究范围后会作为独立起点直接开跑。有意并行就继续，否则先把它连回主流程。`
-      : `${names}连在一起但与主流程不相连：批准研究范围后会作为独立的一组直接开跑。有意并行就继续，否则先把它们连回主流程。`;
+      ? m.wf_warn_island_one({ names })
+      : m.wf_warn_island_many({ names });
   });
 }

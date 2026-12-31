@@ -8,6 +8,7 @@ from typing import Any
 
 import pandas as pd
 
+from i18n import t as _t
 from storage_paths import portable_path, resolve_input_path, resolve_output_path, safe_replace
 from tools.report_writer_tool import ReportSources, file_hash
 
@@ -18,12 +19,13 @@ def read_csv(sources: ReportSources, value: str | Path) -> pd.DataFrame:
 
 def require_columns(frame: pd.DataFrame, columns: list[str], label: str) -> None:
     if not set(columns).issubset(frame.columns):
-        raise ValueError(f"{label} 缺少字段：{sorted(set(columns) - set(frame.columns))}")
+        missing = sorted(set(columns) - set(frame.columns))
+        raise ValueError(_t(f"{label} 缺少字段：{missing}", f"{label} is missing columns: {missing}"))
 
 
 def truth(value: object) -> bool:
     if str(value).lower() not in {"true", "false", "1", "0"}:
-        raise ValueError(f"无效布尔值：{value}")
+        raise ValueError(_t(f"无效布尔值：{value}", f"Invalid boolean value: {value}"))
     return str(value).lower() in {"true", "1"}
 
 
@@ -31,17 +33,22 @@ def load_package(sources: ReportSources, directory: str | Path, pipeline: str, m
     folder = resolve_input_path(directory)
     report = sources.json(folder / manifest)
     if report.get("pipeline") != pipeline or report.get("success") is not True or report.get("status") != "completed":
-        raise ValueError(f"需要完整完成的 {pipeline} 产物，不能使用失败/部分失败结果。")
+        raise ValueError(
+            _t(
+                f"需要完整完成的 {pipeline} 产物，不能使用失败/部分失败结果。",
+                f"A completed {pipeline} artifact is required; failed or partial results cannot be used.",
+            )
+        )
     files, hashes = report.get("table_files", {}), report.get("output_hashes", {})
     if not files or not set(files).issubset(hashes):
-        raise ValueError(f"{pipeline} 缺少输出文件及哈希。")
+        raise ValueError(_t(f"{pipeline} 缺少输出文件及哈希。", f"{pipeline} is missing output files or hashes."))
     for item in report.get("inputs", []):
         sources.add(item["path"], item["sha256"])
     tables = {}
     for key, filename in files.items():
         path = (folder / filename).resolve()
         if path.parent != folder or path.suffix != ".csv":
-            raise ValueError("证据包表格路径无效。")
+            raise ValueError(_t("证据包表格路径无效。", "Invalid evidence package table path."))
         sources.add(path, hashes[key])
         tables[key] = read_csv(sources, path)
     return report, tables
@@ -51,9 +58,9 @@ def publish(output_dir: str | Path, pipeline: str, manifest_name: str, tables: d
             sources: ReportSources, metadata: dict[str, Any], payloads: dict[str, Any] | None = None) -> dict:
     destination = resolve_output_path(output_dir)
     if destination.exists():
-        raise FileExistsError("输出目录已存在，请使用新目录。")
+        raise FileExistsError(_t("输出目录已存在，请使用新目录。", "Output directory already exists; use a new directory."))
     if any(path.is_relative_to(destination) for path in sources.files):
-        raise ValueError("输出不得包含输入文件。")
+        raise ValueError(_t("输出不得包含输入文件。", "Output directory must not contain input files."))
     sources.verify()
     destination.mkdir(parents=True)
     artifacts = {}

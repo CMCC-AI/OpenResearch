@@ -1,4 +1,3 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { LiteraturePage } from "../product/LiteraturePage";
+import { createFileRoute, Outlet } from "@tanstack/react-router";
 
-export const Route = createFileRoute("/literature")({ component: LiteraturePage });
+export const Route = createFileRoute("/literature")({ component: Outlet });

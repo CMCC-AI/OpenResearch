@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
+import { zhMessages } from "./paraglideMock.mjs";
 
 const require = createRequire(import.meta.url);
 
@@ -14,7 +15,10 @@ function loadCatalog() {
     { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
   ).outputText;
   const exports = {};
-  new Function("require", "exports", code)(require, exports);
+  const mocks = {
+    "../paraglide/messages.js": zhMessages,
+  };
+  new Function("require", "exports", code)((id) => (id in mocks ? mocks[id] : require(id)), exports);
   return exports;
 }
 
@@ -40,6 +44,7 @@ function renderAdminQuotaModels(settings) {
       caseWrite: async () => settings,
     },
     "./quotaProviderCatalog": catalogExports,
+    "../paraglide/messages.js": zhMessages,
   };
   new Function("require", "exports", code)((id) => (id in mocks ? mocks[id] : require(id)), exports);
   return renderToStaticMarkup(React.createElement(exports.AdminQuotaModels, { settings, base: "/mobilesci" }));

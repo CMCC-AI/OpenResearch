@@ -16,6 +16,7 @@ import { getWorkspaceGeneration } from "../queries/client";
 import { useNavigate } from "@tanstack/react-router";
 import { ResearchStartPanel, ResearchCases } from "../product/ResearchStartPanel";
 import { LocalEngineBanner } from "./LocalEngineBanner";
+import { homeWorkflowDefaults, type PendingWorkflowUse } from "../workflow/pendingUse";
 
 export function NewProjectDialog({
   onClose,
@@ -113,6 +114,8 @@ export function ProjectsHome({
   preferredAgent,
   initialDialogOpen = false,
   initialProjectId,
+  pendingWorkflow,
+  onPendingWorkflowClear,
   onResume,
   onStartQuickChat,
 }: {
@@ -122,6 +125,8 @@ export function ProjectsHome({
   preferredAgent: AgentSelection | null;
   initialDialogOpen?: boolean;
   initialProjectId?: string;
+  pendingWorkflow?: PendingWorkflowUse | null;
+  onPendingWorkflowClear?: () => void;
   onResume: (project: Project, draft: ComposerStash) => void;
   onStartQuickChat: (draft: ComposerStash) => void;
 }) {
@@ -132,8 +137,8 @@ export function ProjectsHome({
   const homeStashes = getComposerStashStore(getWorkspaceGeneration());
   const stashKey = initialProjectId ? `${initialProjectId}:new` : "research-home";
   const [draft, setDraft] = useState(() => homeStashes.get(stashKey)?.draft ?? "");
-  const [workMode, setWorkMode] = useState<NonNullable<ComposerStash["workMode"]>>(() => homeStashes.get(stashKey)?.workMode ?? "normal");
-  const [workflowDraftId, setWorkflowDraftId] = useState<string | null>(() => homeStashes.get(stashKey)?.workflowDraftId ?? null);
+  const [workMode, setWorkMode] = useState<NonNullable<ComposerStash["workMode"]>>(() => homeWorkflowDefaults(homeStashes.get(stashKey), pendingWorkflow).workMode);
+  const [workflowDraftId, setWorkflowDraftId] = useState<string | null>(() => homeWorkflowDefaults(homeStashes.get(stashKey), pendingWorkflow).workflowDraftId);
   const [attachments, setAttachments] = useState<ComposerStash["attachments"]>(() => homeStashes.get(stashKey)?.attachments ?? []);
   useEffect(() => { homeStashes.set(stashKey, { draft, attachments, annotations: [], workMode, workflowDraftId }); }, [homeStashes, stashKey, draft, attachments, workMode, workflowDraftId]);
   useEffect(() => { if (initialDialogOpen) setModalOpen(true); }, [initialDialogOpen]);
@@ -143,8 +148,8 @@ export function ProjectsHome({
     <div className="home research-home flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable_both-edges] bg-canvas">
       <div className="home-inner research-home-inner max-w-294 my-0 mx-auto pt-10 px-7 pb-16 [@media((max-width:_960px))]:px-5 max-sm:px-4">
         <LocalEngineBanner className="mb-4 rounded-xl border" />
-        {existingProject && <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-background p-3 text-sm"><span>继续研究：{existingProject.name}</span><Button size="small" onClick={() => void navigate({ to: "/projects", search: {} })}>切换为快速对话</Button></div>}
-        <ResearchStartPanel starting={starting} preferredAgent={preferredAgent} projects={visibleProjects} activity={activity.data ?? []} project={existingProject} onSelectProject={(id) => void navigate({ to: "/projects", search: id ? { project: id } : {} })} onNewProject={() => setModalOpen(true)} workMode={workMode} onWorkModeChange={setWorkMode} workflowDraftId={workflowDraftId} onWorkflowDraftChange={setWorkflowDraftId} draft={draft} onDraftChange={setDraft} attachments={attachments} onAttachmentsChange={setAttachments} onStart={() => existingProject ? onResume(existingProject, { draft, attachments, annotations: [], workMode, workflowDraftId }) : onStartQuickChat({ draft, attachments, annotations: [], workMode, workflowDraftId })} onError={(message) => showAlert(message, "error")} />
+        {existingProject && <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-background p-3 text-sm"><span>{m.projects_home_continuing({ name: existingProject.name })}</span><Button size="small" onClick={() => void navigate({ to: "/projects", search: {} })}>{m.projects_home_switch_quick()}</Button></div>}
+        <ResearchStartPanel starting={starting} preferredAgent={preferredAgent} projects={visibleProjects} activity={activity.data ?? []} project={existingProject} onSelectProject={(id) => void navigate({ to: "/projects", search: id ? { project: id } : {} })} onNewProject={() => setModalOpen(true)} workMode={workMode} onWorkModeChange={(mode) => { setWorkMode(mode); onPendingWorkflowClear?.(); }} workflowDraftId={workflowDraftId} onWorkflowDraftChange={(id) => { setWorkflowDraftId(id); onPendingWorkflowClear?.(); }} draft={draft} onDraftChange={setDraft} attachments={attachments} onAttachmentsChange={setAttachments} onStart={() => existingProject ? onResume(existingProject, { draft, attachments, annotations: [], workMode, workflowDraftId }) : onStartQuickChat({ draft, attachments, annotations: [], workMode, workflowDraftId })} onError={(message) => showAlert(message, "error")} />
         <ResearchCases />
       </div>
 

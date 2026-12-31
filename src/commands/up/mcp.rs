@@ -314,14 +314,36 @@ fn test_stdio(input: &McpServerInput) -> Result<Vec<String>> {
     Ok(names)
 }
 
+fn validate_mcp_probe_url(raw: &str) -> Result<reqwest::Url> {
+    let url = reqwest::Url::parse(raw).map_err(|e| anyhow!("MCP URL 无效: {e}"))?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(anyhow!("MCP URL 仅支持 http/https 协议"));
+    }
+    if let Some(host) = url.host_str() {
+        let lower = host.trim_matches(['[', ']']).to_ascii_lowercase();
+        if let Ok(ip) = lower.parse::<std::net::IpAddr>() {
+            let link_local = match ip {
+                std::net::IpAddr::V4(v4) => v4.is_link_local(),
+                std::net::IpAddr::V6(v6) => (v6.segments()[0] & 0xffc0) == 0xfe80,
+            };
+            if link_local {
+                return Err(anyhow!("拒绝探测链路本地元数据地址"));
+            }
+        }
+    }
+    Ok(url)
+}
+
 async fn test_http(input: &McpServerInput) -> Result<Vec<String>> {
+    let target_url = validate_mcp_probe_url(&input.url)?;
     let client = crate::net::remote_client()
+        .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(std::time::Duration::from_secs(5))
         .timeout(MCP_TIMEOUT)
         .build()
         .map_err(|error| anyhow!("无法构建 HTTP 客户端: {error}"))?;
     let mut request = client
-        .post(&input.url)
+        .post(target_url)
         .header("content-type", "application/json")
         .header("accept", "application/json, text/event-stream");
     for (key, value) in &input.headers {

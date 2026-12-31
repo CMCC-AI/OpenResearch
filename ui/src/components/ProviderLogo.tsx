@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { m } from "../paraglide/messages.js";
 import type { HarnessModel } from "../api";
 import { cn } from "./ui/cn";
 
@@ -24,24 +25,25 @@ export interface ProviderMeta {
 }
 
 const PROVIDER_META: Record<ProviderKey, Omit<ProviderMeta, "groupId">> = {
-  jiutian: { key: "jiutian", label: "九天 Jiutian" },
+  jiutian: { key: "jiutian", get label() { return m.provider_jiutian(); } },
   moonshot: { key: "moonshot", label: "Kimi / Moonshot" },
   deepseek: { key: "deepseek", label: "DeepSeek" },
   openai: { key: "openai", label: "OpenAI" },
   anthropic: { key: "anthropic", label: "Anthropic" },
-  zhipuai: { key: "zhipuai", label: "智谱 GLM" },
-  dashscope: { key: "dashscope", label: "通义千问 Qwen" },
+  zhipuai: { key: "zhipuai", get label() { return m.provider_zhipuai(); } },
+  dashscope: { key: "dashscope", get label() { return m.provider_dashscope(); } },
   google: { key: "google", label: "Google Gemini" },
   openrouter: { key: "openrouter", label: "OpenRouter" },
-  siliconflow: { key: "siliconflow", label: "硅基流动 SiliconFlow" },
-  opencode: { key: "opencode", label: "免费模型" },
-  local: { key: "local", label: "本地模型" },
-  other: { key: "other", label: "其他模型" },
+  siliconflow: { key: "siliconflow", get label() { return m.provider_siliconflow(); } },
+  opencode: { key: "opencode", get label() { return m.provider_free_models(); } },
+  local: { key: "local", get label() { return m.provider_local_models(); } },
+  other: { key: "other", get label() { return m.provider_other_models(); } },
 };
 
-function normalizeProviderKey(rawProvider: string, modelId: string): ProviderKey {
+function normalizeProviderKey(rawProvider: string, modelId: string, displayName?: string): ProviderKey {
   const p = rawProvider.toLowerCase();
   const id = modelId.toLowerCase();
+  const name = displayName?.toLowerCase() ?? "";
   if (p.startsWith("orx-local-") || id.startsWith("orx-local-")) return "local";
   if (p === "jt236b" || p === "jiutian" || p.includes("jiutian")) return "jiutian";
   if (p.startsWith("moonshot") || p.includes("kimi")) return "moonshot";
@@ -54,6 +56,7 @@ function normalizeProviderKey(rawProvider: string, modelId: string): ProviderKey
   if (p === "openrouter") return "openrouter";
   if (p === "siliconflow") return "siliconflow";
   if (p === "opencode") return "opencode";
+  if (id.includes("deepseek") || name.includes("deepseek")) return "deepseek";
   return "other";
 }
 
@@ -66,10 +69,10 @@ function prettifyProviderId(rawProvider: string): string {
     .join(" ");
 }
 
-export function resolveModelProvider(modelId: string): ProviderMeta {
+export function resolveModelProvider(modelId: string, displayName?: string): ProviderMeta {
   const slashIndex = modelId.indexOf("/");
   const rawProvider = slashIndex > 0 ? modelId.slice(0, slashIndex) : "";
-  const key = normalizeProviderKey(rawProvider, modelId);
+  const key = normalizeProviderKey(rawProvider, modelId, displayName);
   if (key === "other" && rawProvider) {
     return {
       key: "other",
@@ -93,7 +96,7 @@ export function groupModelsByProvider(models: HarnessModel[]): ProviderModelGrou
   const byId = new Map<string, ProviderModelGroup>();
 
   for (const model of models) {
-    const meta = resolveModelProvider(model.id);
+    const meta = resolveModelProvider(model.id, model.displayName);
     let group = byId.get(meta.groupId);
     if (!group) {
       group = {

@@ -1,45 +1,16 @@
-export type Pane =
-  | { kind: "home"; view: "experiments" | "files" | "artifacts" | "terminal" | "research" | "materials" | "workflow" }
-  | { kind: "experiment"; experimentId: string; view: "overview" | "terminal"; runId?: string }
-  | { kind: "file"; path: string; source?: "repo" | "artifacts" | "abs"; sessionId?: string; ref?: string; line?: number; branchLabel?: string }
-  | { kind: "code"; experimentId: string; branch: string; view: "files" | "changes" }
-  | { kind: "plan"; sessionId: string; promptId: string }
-  | { kind: "subagent"; sessionId: string; spawnPartId: string }
-  | { kind: "side"; sessionId: string | null };
+import type {
+  GlobalWorkspace,
+  Pane,
+  ProjectWorkspace,
+  TaskWorkspace,
+} from "./generated/contracts";
 
-export interface TaskWorkspace {
-  tabs: Pane[];
-  active: Pane | null;
-  previewKey: string | null;
-  history: string[];
-  expanded: Record<string, string[]>;
-  scroll: Record<string, { top: number; left: number }>;
-  sourceModes: Record<string, boolean>;
-  filesView: "files" | "changes";
-  scope: "agent" | "project";
-  panelMax: boolean;
-  /** Last React Flow viewport for the experiments tree, if it was opened. */
-  treeViewport?: { x: number; y: number; zoom: number } | null;
-}
-
-export interface ProjectWorkspace {
-  version: 1;
-  lastTaskId: string | null;
-  lastLocation: string | null;
-  tasks: Record<string, TaskWorkspace>;
-}
+export type { GlobalWorkspace, Pane, ProjectWorkspace, TaskWorkspace };
 
 export function getTaskWorkspace(workspace: ProjectWorkspace | null | undefined, key: string): TaskWorkspace | undefined {
   return workspace?.tasks && typeof workspace.tasks === "object" && Object.hasOwn(workspace.tasks, key)
     ? workspace.tasks[key]
     : undefined;
-}
-
-export interface GlobalWorkspace {
-  lastLocation: string | null;
-  railOpen: boolean;
-  panelWidth: number;
-  experimentsView: "tree" | "table";
 }
 
 export const settingsTabs = ["settings", "harnesses", "projects", "compute", "instances", "environment", "git", "storage"] as const;

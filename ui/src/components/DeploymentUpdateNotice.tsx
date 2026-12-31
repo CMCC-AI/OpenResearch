@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { appHref } from "../appBasePath";
+import { m } from "../paraglide/messages.js";
 
 /** Cache headers affect document requests, not an already running SPA. Compare
  * its loaded entry with the deployment without restarting active conversations. */
@@ -48,6 +49,6 @@ export function DeploymentUpdateNotice() {
     };
   }, []);
   return updated ? <div role="status" className="fixed top-3 mac-titlebar:top-9 win-titlebar:top-9 left-1/2 z-100 w-fit max-w-full -translate-x-1/2 rounded-lg border border-border bg-background px-4 py-3 text-sm text-text shadow-elevated">
-    页面已更新，请保存当前输入后刷新，以使用最新版本。
+    {m.deploy_update_notice()}
   </div> : null;
 }

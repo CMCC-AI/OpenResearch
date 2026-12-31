@@ -92,11 +92,8 @@ use files::{
 use files::{
     resolve_checkout_root, resolve_project_tex, validated_project_file_path, FILE_WRITE_LIMIT,
 };
-#[cfg(test)]
-use harnesses::{claude_entry_pending, overlay_claude_auth, payload_has_ready_claude};
 use harnesses::{
-    harnesses_payload, list_harnesses, payload_is_provisional, publish_harness, ClaudeCatalogQueue,
-    HarnessQuery,
+    harnesses_payload, list_harnesses, payload_is_provisional, publish_harness, HarnessQuery,
 };
 #[cfg(test)]
 use papers::{deep_literature_origin, validate_literature_query, DeepLiteraturePage};
@@ -107,11 +104,11 @@ pub(crate) use background::track_active;
 use background::ACTIVE;
 use background::{
     adopt_orphaned_runs, agent_status, begin_restart, spawn_agent_preflight,
-    spawn_background_tasks, spawn_claude_auth_monitor, spawn_restart_when_idle, Active, DRAINING,
+    spawn_background_tasks, spawn_restart_when_idle, Active, DRAINING,
 };
 use guards::{
-    bad_request, enforce_hosted_mode, hosted_mode_enabled, not_found, reject_if_moving,
-    reject_if_stopping, require_remote_auth, ApiError, ApiResult,
+    bad_request, coded_error_response, enforce_hosted_mode, hosted_mode_enabled, not_found,
+    reject_if_moving, reject_if_stopping, require_remote_auth, ApiError, ApiResult,
 };
 #[cfg(test)]
 use guards::{is_hosted_mode_blocked_path, is_remote_callback_route, remote_route_forbidden};
@@ -180,9 +177,11 @@ pub async fn run(args: UpArgs) -> Result<()> {
         .await
         .map_err(|error| anyhow!("Could not bind 127.0.0.1:{}: {}", port, error))?;
     let actual_port = listener.local_addr()?.port();
+    let store_pool = crate::store::StorePool::new();
+    let _pool_guard = crate::store::install_process_pool(store_pool.clone());
     // Open early so the schema exists before any request or agent spawn.
     {
-        let store = Store::open()?;
+        let store = store_pool.open()?;
         local::chat::reconcile_unfinished_turns(&store)?;
         for run in store.list_active_runs()? {
             if store.get_local_experiment(&run.experiment_id)?.is_some() {
@@ -211,10 +210,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
     // no eager agent bring-up. (--no-agent is now a no-op kept for compat.)
     let agent = Arc::new(AgentHost::new(args.model.clone()));
     agent.start_reaper();
-    let codex = Arc::new(local::codex::CodexHost::new());
-    let claude = Arc::new(local::claude::ClaudeHost::new());
-    claude.start_reaper();
-    codex.start_reaper();
     let remote_instance_id = persistent_host.then(|| uuid::Uuid::new_v4().to_string());
     let stopping = Arc::new(AtomicBool::new(false));
     let data_dir_move_in_progress = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -223,19 +218,21 @@ pub async fn run(args: UpArgs) -> Result<()> {
         data_dir_move_in_progress.clone(),
         data_dir_gate.clone(),
     ));
-    let chat = Arc::new(ChatHost::new(agent.clone(), codex.clone(), claude.clone()));
+    let chat = Arc::new(ChatHost::new(agent.clone()));
     let metabolomics_jobs = local::metabolomics_jobs::MetabolomicsJobManager::new();
     metabolomics_jobs.reconcile_on_startup(chat.clone());
+    let event_hub = event_stream::EventHub::new(store_pool.clone());
+    event_hub.clone().spawn_poller();
     let state = AppState {
+        store: store_pool,
+        event_hub,
         agent: agent.clone(),
         chat,
-        claude: claude.clone(),
         harnesses: Arc::new(tokio::sync::Mutex::new(None)),
         project_lifecycle: Arc::new(ProjectLifecycle::default()),
         project_creation_lock: Arc::new(tokio::sync::Mutex::new(())),
         publication_locks: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
         harness_fill_in_flight: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        claude_catalog_queue: Arc::new(std::sync::Mutex::new(ClaudeCatalogQueue::default())),
         data_dir_move_in_progress,
         data_dir_gate,
         radar,
@@ -247,7 +244,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         restart: Arc::new(tokio::sync::Notify::new()),
         desktop_app: args.desktop_app,
     };
-    // Plan-mode turns hand this port to the `orx mcp-gate` permission bridge.
+    // Share the bound port with the OpenCode host.
     state.chat.set_up_port(actual_port);
     // Before any queue, notice or lease sweep can take a quit turn's slot.
     state.chat.resume_quit_turns().await;
@@ -276,15 +273,13 @@ pub async fn run(args: UpArgs) -> Result<()> {
     }
 
     spawn_agent_preflight(state.clone());
-    // A fresh install's demo worktree takes ~15 sequential git spawns — build
-    // it while the onboarding screen is up instead of inside the confirm click.
-    // On Windows those spawns run at idle priority (see `demo::prewarm`) so
-    // they only take cores the catalog fill's probes leave free. The data-dir
-    // gate keeps it from racing a mid-flight directory move.
-    if !persistent_host {
-        let move_in_progress = state.data_dir_move_in_progress.clone();
-        let gate = state.data_dir_gate.clone();
-        tokio::task::spawn_blocking(move || local::demo::prewarm(move_in_progress, gate));
+    // First launch of a data dir provisions the metabolism example pack (six
+    // agents + skills) so the library page's example workflow resolves out of
+    // the box. Runs synchronously before axum::serve and before the browser
+    // opens: milliseconds of DB/file work once per data dir, and a failure
+    // only logs — the next start retries.
+    if let Err(err) = local::example_pack::ensure_example_pack() {
+        eprintln!("orx up: could not install the example pack: {err}");
     }
     // Deliver explicitly registered run wake-ups once their chat becomes idle.
     tokio::spawn(local::chat::watch_runs(
@@ -296,11 +291,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
         state.data_dir_move_in_progress.clone(),
         state.data_dir_gate.clone(),
     ));
-    spawn_claude_auth_monitor(
-        state.chat.clone(),
-        claude.clone(),
-        state.harness_fill_in_flight.clone(),
-    );
     spawn_background_tasks(remote_auth.is_none());
     #[cfg(not(test))]
     radar::spawn_radar_scheduler(state.radar.clone(), stopping.clone());
@@ -364,13 +354,15 @@ pub async fn run(args: UpArgs) -> Result<()> {
             eprintln!("orx up: warning: {warning}");
         }
         if !args.desktop_app && !persistent_host && std::io::stderr().is_terminal() {
-            eprintln!(
-                "orx up: the MobileSci desktop app opens these same projects: {}",
-                crate::updates::desktop_app_download_url()
-            );
+            let download_url = crate::updates::desktop_app_download_url();
+            if !download_url.is_empty() {
+                eprintln!(
+                    "orx up: the MobileSci desktop app opens these same projects: {download_url}"
+                );
+            }
         }
         if !args.no_browser {
-            browser::open_dashboard(&url, crate::telemetry::UpLaunchMode::of(&args));
+            browser::open_dashboard(&url);
         }
     }
 
@@ -413,8 +405,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
     }
     state.remote_sessions.shutdown().await;
     agent.shutdown().await;
-    codex.shutdown().await;
-    claude.shutdown().await;
     if let Some(server) = control_server {
         server.shutdown().await;
     }
@@ -520,9 +510,10 @@ async fn persistent_shutdown_signal() {
 
 #[derive(Clone)]
 struct AppState {
+    store: Arc<crate::store::StorePool>,
+    event_hub: Arc<event_stream::EventHub>,
     agent: Arc<AgentHost>,
     chat: Arc<ChatHost>,
-    claude: Arc<local::claude::ClaudeHost>,
     /// Harness detection cache — detection shells out to CLIs, so it's rate-
     /// limited to once per TTL unless the UI asks for a refresh.
     harnesses: Arc<tokio::sync::Mutex<Option<(std::time::Instant, Value)>>>,
@@ -532,7 +523,6 @@ struct AppState {
     /// Single-flight guard for the background catalog fill: without it every
     /// expired read would start its own full detection sweep.
     harness_fill_in_flight: Arc<std::sync::atomic::AtomicBool>,
-    claude_catalog_queue: Arc<std::sync::Mutex<ClaudeCatalogQueue>>,
     /// Set while a data-dir move is running. New chat turns and run launches
     /// check it and refuse (409) so nothing starts writing the store mid-move —
     /// closing the window between the move's in-flight check and its completion.
@@ -1024,24 +1014,16 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
             post(settings::open_desktop_dir),
         )
         .route(
-            "/api/settings/telemetry",
-            get(updates_telemetry::telemetry_settings)
-                .post(updates_telemetry::set_telemetry_settings),
-        )
-        .route(
-            "/api/telemetry/event",
-            post(updates_telemetry::record_ui_event),
-        )
-        .route(
-            "/api/telemetry/locale",
-            post(updates_telemetry::set_dashboard_locale),
-        )
-        .route(
             "/api/settings/profile",
             get(settings::profile_settings).post(settings::set_profile_settings),
         )
         .route("/api/update", get(updates_telemetry::update_status))
+        .route("/api/update/check", post(updates_telemetry::check_update))
         .route("/api/update/apply", post(updates_telemetry::apply_update))
+        .route(
+            "/api/update/open-installer",
+            post(updates_telemetry::open_installer),
+        )
         .route(
             "/api/update/restart",
             post(updates_telemetry::restart_after_update),
@@ -1054,6 +1036,10 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
         .route(
             "/api/settings/ui-state",
             get(settings::ui_state).post(settings::set_ui_state),
+        )
+        .route(
+            "/api/settings/locale",
+            get(settings::locale_settings).put(settings::set_locale_settings),
         )
         .route(
             "/api/projects/{id}/ui-state",
@@ -1094,6 +1080,7 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
         .route("/api/settings/compute", get(compute_settings))
         .route("/api/settings/compute/default", post(set_compute_default))
         .route("/api/settings/local", get(local_machine_settings))
+        .route("/api/settings/local/usage", get(local_machine_usage))
         .route("/api/settings/openresearch", get(openresearch_settings))
         .route(
             "/api/settings/openresearch/login",
@@ -1203,6 +1190,27 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
             get(harnesses::platform_gateway_case_file),
         )
         .route(
+            "/api/platform-gateway/paper-tracking",
+            get(harnesses::platform_gateway_paper_tracking_root)
+                .post(harnesses::platform_gateway_paper_tracking_root),
+        )
+        .route(
+            "/api/platform-gateway/paper-tracking/{*rest}",
+            get(harnesses::platform_gateway_paper_tracking_proxy)
+                .post(harnesses::platform_gateway_paper_tracking_proxy)
+                .patch(harnesses::platform_gateway_paper_tracking_proxy)
+                .delete(harnesses::platform_gateway_paper_tracking_proxy),
+        )
+        .route(
+            "/api/platform-gateway/literature/{*rest}",
+            get(harnesses::platform_gateway_literature_proxy)
+                .head(harnesses::platform_gateway_literature_proxy)
+                .post(harnesses::platform_gateway_literature_proxy)
+                .patch(harnesses::platform_gateway_literature_proxy)
+                .delete(harnesses::platform_gateway_literature_proxy)
+                .layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024)),
+        )
+        .route(
             "/api/platform-gateway/admin/{*rest}",
             get(harnesses::platform_gateway_admin_proxy)
                 .post(harnesses::platform_gateway_admin_proxy)
@@ -1278,7 +1286,7 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
         )
         .route(
             "/api/chat/sessions/{id}/message",
-            post(chat::send_chat_message),
+            post(chat::send_chat_message).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
         )
         .route(
             "/api/chat/sessions/{id}/submissions/{clientId}",
@@ -1313,13 +1321,11 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
         )
         .route(
             "/api/chat/sessions/{id}/queue/{itemId}",
-            axum::routing::delete(chat::cancel_queued_chat).post(chat::retry_queued_chat),
+            axum::routing::delete(chat::cancel_queued_chat)
+                .post(chat::retry_queued_chat)
+                .patch(chat::edit_queued_chat),
         )
         .route("/api/chat/sessions/{id}/respond", post(chat::respond_chat))
-        // Internal: the `orx mcp-gate` permission bridge's long-poll (plan
-        // mode). Token-authenticated in the handler; blocks until the surfaced
-        // card is answered.
-        .route("/api/internal/permissions", post(chat::bridge_permission))
         .route("/api/projects/{project}/materials", post(materials::create))
         .route(
             "/api/projects/{project}/materials/{id}",
@@ -1464,10 +1470,9 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
             get(metabolomics::serve_artifact),
         )
         .fallback(spa)
-        // Chat attachments (PDFs, images) ride as base64 in the send-message
-        // JSON body; the 2 MB axum default rejects any real paper. Cap it well
-        // above the client-side per-file limit so a full message still fits.
-        .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
+        // Chat attachments (PDFs, images) carry 64 MiB on send-message; keep the
+        // global JSON default bounded to 8 MiB to limit per-request buffering.
+        .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
         .with_state(state);
     let app = app
         .layer(middleware::from_fn(track_active))

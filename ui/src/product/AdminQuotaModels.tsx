@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { Badge, Button, Input, Switch } from "../components/ui";
+import { m } from "../paraglide/messages.js";
 import { caseWrite } from "./featuredCasesApi";
 import {
   buildModelAlias,
@@ -236,9 +237,9 @@ export function AdminQuotaModels({
       setMessage(successMessage);
       onModelsChanged?.();
     } catch (cause) {
-      const msg = cause instanceof Error ? cause.message : "保存免费模型配置失败";
-      if (msg.includes("不支持的模型配置操作")) {
-        setError("当前服务端尚未启用 setOpenCodeFreeModels 接口，请同步更新平台后端（admin/opencode 与 runner/model-config）后保存生效。");
+      const msg = cause instanceof Error ? cause.message : m.aqm_err_save_free();
+      if (msg.includes("\u4e0d\u652f\u6301\u7684\u6a21\u578b\u914d\u7f6e\u64cd\u4f5c") || msg.includes("Unsupported model config")) { // i18n-legacy-cjk
+        setError(m.aqm_err_free_api_disabled());
       } else {
         setError(msg);
       }
@@ -257,10 +258,10 @@ export function AdminQuotaModels({
       if (isQuotaModelsResponse(result)) {
         setSaved(result);
         const count = result.availableOpenCodeFreeModels?.length ?? resolveOpenCodeFreeModels(result).length;
-        setMessage(`已刷新免费模型列表，共 ${count} 个免费模型并更新缓存。`);
+        setMessage(m.aqm_msg_free_refreshed({ count }));
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "刷新免费模型失败，请稍后重试。");
+      setError(cause instanceof Error ? cause.message : m.aqm_err_free_refresh());
     } finally {
       setBusy(false);
     }
@@ -273,7 +274,7 @@ export function AdminQuotaModels({
     const baseUrl = connectDraft.baseUrl.trim();
     const apiKey = connectDraft.apiKey.trim();
     if (!id || !baseUrl) {
-      setError("请填写供应商 ID 与服务地址（Base URL）。");
+      setError(m.aqm_err_provider_required());
       return;
     }
 
@@ -297,7 +298,7 @@ export function AdminQuotaModels({
         }
       } catch (cause) {
         const msg = cause instanceof Error ? cause.message : "";
-        if (!msg.includes("不支持的模型配置操作")) {
+        if (!msg.includes("\u4e0d\u652f\u6301\u7684\u6a21\u578b\u914d\u7f6e\u64cd\u4f5c") && !msg.includes("Unsupported model config")) { // i18n-legacy-cjk
           throw cause;
         }
       }
@@ -336,12 +337,12 @@ export function AdminQuotaModels({
       setTab("models");
       setMessage(
         discoveredModels.length > 0
-          ? `已连接 ${connectDraft.name.trim() || id}，并探测到 ${discoveredModels.length} 个可用模型。请在下方勾选需要向用户开放的模型。`
-          : `已连接 ${connectDraft.name.trim() || id}。请在下方展开并启用需要向用户开放的模型（平台至少保留一个启用模型）。`,
+          ? m.aqm_msg_connected_with_models({ name: connectDraft.name.trim() || id, count: discoveredModels.length })
+          : m.aqm_msg_connected_no_models({ name: connectDraft.name.trim() || id }),
       );
       onModelsChanged?.();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "连接供应商失败，请重试");
+      setError(cause instanceof Error ? cause.message : m.aqm_err_connect_failed());
     } finally {
       setBusy(false);
     }
@@ -377,14 +378,14 @@ export function AdminQuotaModels({
       setMessage(
         list.length > 0
           ? autoMatchedCount === list.length
-            ? `已从 ${provider.name} 探测到 ${list.length} 个模型，参数已自动匹配，可直接点击开关一键启用。`
+            ? m.aqm_msg_probe_all_matched({ name: provider.name, count: list.length })
             : autoMatchedCount > 0
-              ? `已从 ${provider.name} 探测到 ${list.length} 个模型（${autoMatchedCount} 个已自动匹配参数，可直接一键启用；其余需确认上下文上限）。`
-              : `已从 ${provider.name} 探测到 ${list.length} 个模型，启用前请确认上下文上限。`
-          : `${provider.name} 未返回额外模型，可直接添加自定义模型 ID。`,
+              ? m.aqm_msg_probe_some_matched({ name: provider.name, count: list.length, matched: autoMatchedCount })
+              : m.aqm_msg_probe_none_matched({ name: provider.name, count: list.length })
+          : m.aqm_msg_probe_empty({ name: provider.name }),
       );
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : `从 ${provider.name} 探测模型失败，请检查服务地址与 API Key。`);
+      setError(cause instanceof Error ? cause.message : m.aqm_err_probe_failed({ name: provider.name }));
     } finally {
       setBusy(false);
     }
@@ -392,7 +393,7 @@ export function AdminQuotaModels({
 
   async function disconnectProvider(provider: ResolvedProvider) {
     if (provider.enabledCount > 0 && saved.models.length - provider.enabledCount < 1) {
-      setError("平台至少需要保留 1 个已启用网关模型，请先启用其他模型后再断开此供应商。");
+      setError(m.aqm_err_keep_one_before_disconnect());
       return;
     }
     setBusy(true);
@@ -410,7 +411,7 @@ export function AdminQuotaModels({
         }
       } catch (cause) {
         const msg = cause instanceof Error ? cause.message : "";
-        if (!msg.includes("不支持的模型配置操作")) {
+        if (!msg.includes("\u4e0d\u652f\u6301\u7684\u6a21\u578b\u914d\u7f6e\u64cd\u4f5c") && !msg.includes("Unsupported model config")) { // i18n-legacy-cjk
           throw cause;
         }
         const toRemove = current.models.filter((m) => (m.providerId || "mobilesci") === provider.id);
@@ -428,10 +429,10 @@ export function AdminQuotaModels({
         delete next[provider.id];
         return next;
       });
-      setMessage(`已断开 ${provider.name}，其下属模型已停止接受新调用。`);
+      setMessage(m.aqm_msg_disconnected({ name: provider.name }));
       onModelsChanged?.();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "断开供应商失败");
+      setError(cause instanceof Error ? cause.message : m.aqm_err_disconnect_failed());
     } finally {
       setBusy(false);
     }
@@ -477,7 +478,7 @@ export function AdminQuotaModels({
     setSaved(result);
     setModelEditor(null);
     setCustomModelDraft(null);
-    setMessage("网关模型清单已保存，后续调用使用新配置；私人空间下次唤醒时刷新可用模型，用户额度与历史账本不变。");
+    setMessage(m.aqm_msg_gateway_saved());
     onModelsChanged?.();
   }
 
@@ -485,7 +486,7 @@ export function AdminQuotaModels({
     clearFeedback();
     if (item.enabled && item.savedModel) {
       if (saved.models.length <= 1) {
-        setError("平台至少需要保留 1 个可用网关模型。");
+        setError(m.aqm_err_keep_one_model());
         return;
       }
       setBusy(true);
@@ -496,10 +497,10 @@ export function AdminQuotaModels({
           revision: saved.revision,
         });
         setSaved(result);
-        setMessage(`已关闭模型「${item.name}」，该模型已停止接受新调用。`);
+        setMessage(m.aqm_msg_model_disabled({ name: item.name }));
         onModelsChanged?.();
       } catch (cause) {
-        setError(cause instanceof Error ? cause.message : "关闭模型失败");
+        setError(cause instanceof Error ? cause.message : m.aqm_err_disable_model());
       } finally {
         setBusy(false);
       }
@@ -509,7 +510,7 @@ export function AdminQuotaModels({
     if (item.needsLimitConfirmation || (!provider.sessionApiKey && !provider.hasApiKey) || !provider.baseUrl) {
       openModelEditor(provider, item, true);
       if (item.needsLimitConfirmation) {
-        setMessage("该模型来自探测/自定义列表，请确认其真实上下文上限与最大输出 Token 后启用（用于额度预占）。");
+        setMessage(m.aqm_msg_confirm_limits_hint());
       }
       return;
     }
@@ -531,7 +532,7 @@ export function AdminQuotaModels({
       });
     } catch (cause) {
       openModelEditor(provider, item, true);
-      setError(cause instanceof Error ? cause.message : "启用模型失败，请检查参数或补充 API Key 后重试。");
+      setError(cause instanceof Error ? cause.message : m.aqm_err_enable_model());
     } finally {
       setBusy(false);
     }
@@ -547,10 +548,10 @@ export function AdminQuotaModels({
         revision: saved.revision,
       });
       setSaved(result);
-      setMessage(`已将「${model.name || model.id}」设为平台默认模型。`);
+      setMessage(m.aqm_msg_default_set({ name: model.name || model.id }));
       onModelsChanged?.();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "设置默认模型失败");
+      setError(cause instanceof Error ? cause.message : m.aqm_err_default_set());
     } finally {
       setBusy(false);
     }
@@ -568,12 +569,12 @@ export function AdminQuotaModels({
       setSaved(result);
       setMessage(
         modelRef
-          ? `已将论文发现默认模型设为「${modelRef}」。`
-          : "已将论文发现默认模型恢复为跟随平台默认模型。",
+          ? m.aqm_msg_discover_default_set({ ref: modelRef })
+          : m.aqm_msg_discover_default_follow(),
       );
       onModelsChanged?.();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "设置论文发现默认模型失败");
+      setError(cause instanceof Error ? cause.message : m.aqm_err_discover_default_set());
     } finally {
       setBusy(false);
     }
@@ -586,12 +587,12 @@ export function AdminQuotaModels({
     try {
       const parsed: unknown = JSON.parse(modelEditor.capabilitiesJson);
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        setError("高级模型能力必须为有效的 JSON 对象。");
+        setError(m.aqm_err_capabilities_json());
         return;
       }
       parsedCapabilities = parsed as Record<string, unknown>;
     } catch {
-      setError("高级模型能力必须为有效的 JSON 对象。");
+      setError(m.aqm_err_capabilities_json());
       return;
     }
 
@@ -613,7 +614,7 @@ export function AdminQuotaModels({
         opencode: parsedCapabilities,
       });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "保存模型参数失败");
+      setError(cause instanceof Error ? cause.message : m.aqm_err_save_model_params());
     } finally {
       setBusy(false);
     }
@@ -642,7 +643,7 @@ export function AdminQuotaModels({
         opencode: { tool_call: true },
       });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "添加自定义模型失败，请确认供应商凭据有效。");
+      setError(cause instanceof Error ? cause.message : m.aqm_err_add_custom_model());
     } finally {
       setBusy(false);
     }
@@ -650,12 +651,12 @@ export function AdminQuotaModels({
 
   return (
     <div className="flex flex-col gap-6">
-      <section aria-label="模型接入概览" className="grid grid-cols-4 gap-4 max-lg:grid-cols-2 max-sm:grid-cols-1">
+      <section aria-label={m.aqm_overview_aria()} className="grid grid-cols-4 gap-4 max-lg:grid-cols-2 max-sm:grid-cols-1">
         <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-background p-4 shadow-xs">
           <div className="min-w-0">
-            <span className="block text-xs font-medium text-subtext">默认模型</span>
+            <span className="block text-xs font-medium text-subtext">{m.aqm_stat_default_model()}</span>
             <strong className="mt-1 block truncate text-sm font-semibold text-text">
-              {defaultModel?.name || defaultModel?.id || "未配置"}
+              {defaultModel?.name || defaultModel?.id || m.aqm_unconfigured()}
             </strong>
           </div>
           <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary-subtle text-primary">
@@ -665,7 +666,7 @@ export function AdminQuotaModels({
 
         <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-background p-4 shadow-xs">
           <div className="min-w-0">
-            <span className="block text-xs font-medium text-subtext">已开放网关模型</span>
+            <span className="block text-xs font-medium text-subtext">{m.aqm_stat_enabled_gateway()}</span>
             <strong className="mt-1 block text-xl font-semibold tabular-nums text-text">
               {saved.models.length}
             </strong>
@@ -677,7 +678,7 @@ export function AdminQuotaModels({
 
         <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-background p-4 shadow-xs">
           <div className="min-w-0">
-            <span className="block text-xs font-medium text-subtext">已连接提供商</span>
+            <span className="block text-xs font-medium text-subtext">{m.aqm_stat_connected_providers()}</span>
             <strong className="mt-1 block text-xl font-semibold tabular-nums text-text">
               {connectedProviders.length}
             </strong>
@@ -689,7 +690,7 @@ export function AdminQuotaModels({
 
         <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-background p-4 shadow-xs">
           <div className="min-w-0">
-            <span className="block text-xs font-medium text-subtext">免费模型</span>
+            <span className="block text-xs font-medium text-subtext">{m.aqm_stat_free_models()}</span>
             <strong className="mt-1 block text-xl font-semibold tabular-nums text-text">
               {enabledFreeModels.length}
             </strong>
@@ -701,44 +702,44 @@ export function AdminQuotaModels({
       </section>
 
       <section
-        aria-label="论文发现默认模型"
+        aria-label={m.aqm_discover_default_title()}
         className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-background p-4 shadow-xs"
       >
         <div className="min-w-0 flex-1">
-          <h2 className="m-0 text-sm font-semibold text-text">论文发现默认模型</h2>
+          <h2 className="m-0 text-sm font-semibold text-text">{m.aqm_discover_default_title()}</h2>
           <p className="mt-1 mb-0 text-xs text-subtext">
-            「论文发现」的研究简报、中文速读、语义聚类与横向对比默认使用此模型；用户也可在论文发现页自行切换其他已开放模型。
+            {m.aqm_discover_default_desc()}
           </p>
         </div>
         <select
-          aria-label="论文发现默认模型"
+          aria-label={m.aqm_discover_default_title()}
           disabled={busy}
           value={saved.discoverDefaultModel ?? ""}
           onChange={(event) => void setDiscoverDefaultModel(event.target.value)}
           className="h-9 min-w-64 rounded-md border border-border bg-background px-2.5 text-sm text-text disabled:opacity-50"
         >
           <option value="">
-            跟随平台默认模型（当前：{defaultModel?.name || defaultModel?.id || "未配置"}）
+            {m.aqm_discover_follow_default({ name: defaultModel?.name || defaultModel?.id || m.aqm_unconfigured() })}
           </option>
           {saved.models.length > 0 && (
-            <optgroup label="已开放网关模型">
+            <optgroup label={m.aqm_optgroup_gateway()}>
               {saved.models.map((model) => {
                 const ref = `${model.providerId || "mobilesci"}/${model.id}`;
                 return (
                   <option key={ref} value={ref}>
-                    {model.name || model.id}（{model.providerName || model.providerId || "平台网关"}）
+                    {model.name || model.id} ({model.providerName || model.providerId || m.aqm_platform_gateway()})
                   </option>
                 );
               })}
             </optgroup>
           )}
           {enabledFreeModels.length > 0 && (
-            <optgroup label="免费模型（免额度）">
+            <optgroup label={m.aqm_optgroup_free()}>
               {enabledFreeModels.map((model) => {
                 const ref = `opencode/${model.id}`;
                 return (
                   <option key={ref} value={ref}>
-                    {model.name}（免费）
+                    {m.aqm_free_suffix({ name: model.name })}
                   </option>
                 );
               })}
@@ -748,7 +749,7 @@ export function AdminQuotaModels({
       </section>
 
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-1">
-        <div role="tablist" aria-label="大模型接入视图" className="flex items-center gap-1">
+        <div role="tablist" aria-label={m.aqm_tablist_aria()} className="flex items-center gap-1">
           <button
             type="button"
             role="tab"
@@ -759,7 +760,7 @@ export function AdminQuotaModels({
                 ? "text-primary after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:bg-primary"
                 : "text-subtext hover:text-text"
             }`}
-          >提供商</button>
+          >{m.aqm_tab_providers()}</button>
           <button
             type="button"
             role="tab"
@@ -770,7 +771,7 @@ export function AdminQuotaModels({
                 ? "text-primary after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:bg-primary"
                 : "text-subtext hover:text-text"
             }`}
-          >模型</button>
+          >{m.aqm_tab_models()}</button>
           <button
             type="button"
             role="tab"
@@ -781,11 +782,11 @@ export function AdminQuotaModels({
                 ? "text-primary after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:bg-primary"
                 : "text-subtext hover:text-text"
             }`}
-          >免费模型</button>
+          >{m.aqm_tab_free()}</button>
         </div>
 
         <p className="m-0 pb-2 text-xs text-subtext">
-          网关模型经过额度预占与结算；免费模型不设额度限制。
+          {m.aqm_billing_note()}
         </p>
       </div>
 
@@ -802,14 +803,14 @@ export function AdminQuotaModels({
 
       {tab === "providers" && (
         <div className="flex flex-col gap-6">
-          <section className="flex flex-col gap-3" aria-label="已连接的提供商">
+          <section className="flex flex-col gap-3" aria-label={m.aqm_connected_providers_aria()}>
             <div className="flex items-center justify-between">
-              <h2 className="m-0 text-sm font-semibold text-text">已连接的提供商（{connectedProviders.length}）</h2>
+              <h2 className="m-0 text-sm font-semibold text-text">{m.aqm_connected_providers_title({ count: connectedProviders.length })}</h2>
             </div>
             {connectedProviders.length === 0 ? (
               <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border bg-background/60 p-8 text-center">
                 <Layers size={24} className="text-muted" />
-                <p className="m-0 text-sm text-subtext">暂无已连接的提供商，请从下方选择一个 OpenAI 兼容供应商进行连接。</p>
+                <p className="m-0 text-sm text-subtext">{m.aqm_no_connected_providers()}</p>
               </div>
             ) : (
               <div className="flex flex-col divide-y divide-border-variant rounded-xl border border-border bg-background shadow-xs">
@@ -821,22 +822,22 @@ export function AdminQuotaModels({
                         {provider.hasApiKey && (
                           <Badge size="small" className="gap-1">
                             <KeyRound size={11} />
-                            API 密钥
+                            {m.aqm_api_key_badge()}
                           </Badge>
                         )}
-                        <Badge size="small" variant="success">已开放 {provider.enabledCount} 个模型</Badge>
+                        <Badge size="small" variant="success">{m.aqm_enabled_count_badge({ count: provider.enabledCount })}</Badge>
                       </div>
                       <p className="m-0 truncate font-mono text-xs text-subtext">
-                        {provider.id} · {provider.baseUrl || "未配置地址"}
+                        {provider.id} · {provider.baseUrl || m.aqm_url_unconfigured()}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <Button type="button" variant="default" size="small" disabled={busy} onClick={() => openConnectForm(provider.id, provider)}>
-                        更新密钥 / 地址
+                        {m.aqm_btn_update_key()}
                       </Button>
                       <Button type="button" variant="default" size="small" disabled={busy} onClick={() => void probeProviderModels(provider)}>
                         <RefreshCw size={13} />
-                        探测模型
+                        {m.aqm_btn_probe_models()}
                       </Button>
                       <Button
                         type="button"
@@ -848,10 +849,10 @@ export function AdminQuotaModels({
                           setTab("models");
                         }}
                       >
-                        管理模型
+                        {m.aqm_btn_manage_models()}
                       </Button>
                       <Button type="button" variant="danger" size="small" disabled={busy} onClick={() => void disconnectProvider(provider)}>
-                        断开
+                        {m.aqm_btn_disconnect()}
                       </Button>
                     </div>
                   </div>
@@ -860,20 +861,20 @@ export function AdminQuotaModels({
             )}
           </section>
 
-          <section className="flex flex-col gap-3" aria-label="可连接的提供商">
+          <section className="flex flex-col gap-3" aria-label={m.aqm_catalog_providers_aria()}>
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="m-0 text-sm font-semibold text-text">可连接的 OpenAI 兼容提供商</h2>
+              <h2 className="m-0 text-sm font-semibold text-text">{m.aqm_catalog_providers_title()}</h2>
               <Button type="button" variant="default" size="small" disabled={busy} onClick={() => openConnectForm()}>
                 <Plus size={14} />
-                自定义 OpenAI 兼容服务
+                {m.aqm_btn_custom_provider()}
               </Button>
             </div>
             <div className="relative">
               <Search size={15} className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-muted" />
               <Input
-                aria-label="搜索提供商"
+                aria-label={m.aqm_search_providers_aria()}
                 className="h-9 ps-9"
-                placeholder="搜索 OpenAI 兼容提供商（如 DeepSeek、Kimi、OpenRouter）…"
+                placeholder={m.aqm_search_providers_placeholder()}
                 value={providerQuery}
                 onChange={(e) => setProviderQuery(e.target.value)}
               />
@@ -889,10 +890,10 @@ export function AdminQuotaModels({
                     <div className="flex min-w-0 flex-col gap-1">
                       <div className="flex items-center gap-2">
                         <span className="truncate text-sm font-medium text-text">{provider.name}</span>
-                        {connected && <Badge size="small" variant="success">已连接</Badge>}
+                        {connected && <Badge size="small" variant="success">{m.aqm_badge_connected()}</Badge>}
                       </div>
                       <p className="m-0 truncate text-xs text-subtext">
-                        {provider.description} · 内置 {provider.models.length} 个模型
+                        {m.aqm_builtin_models_count({ desc: provider.description, count: provider.models.length })}
                       </p>
                     </div>
                     <Button
@@ -903,7 +904,7 @@ export function AdminQuotaModels({
                       onClick={() => openConnectForm(provider.id, connected)}
                     >
                       <Plus size={13} />
-                      {connected ? "编辑" : "连接"}
+                      {connected ? m.aqm_btn_edit() : m.aqm_btn_connect()}
                     </Button>
                   </div>
                 );
@@ -919,16 +920,16 @@ export function AdminQuotaModels({
             <div className="relative min-w-60 flex-1">
               <Search size={15} className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-muted" />
               <Input
-                aria-label="搜索模型"
+                aria-label={m.aqm_search_models_aria()}
                 className="h-9 ps-9"
-                placeholder="搜索模型名称、ID 或提供商…"
+                placeholder={m.aqm_search_models_placeholder()}
                 value={modelQuery}
                 onChange={(e) => setModelQuery(e.target.value)}
               />
             </div>
             <Button type="button" variant="default" disabled={busy} onClick={() => setTab("providers")}>
               <Plus size={14} />
-              连接提供商
+              {m.aqm_btn_connect_provider()}
             </Button>
           </div>
 
@@ -936,11 +937,11 @@ export function AdminQuotaModels({
             <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border bg-background/60 p-10 text-center">
               <Cpu size={28} className="text-muted" />
               <p className="m-0 text-sm text-subtext">
-                {connectedProviders.length === 0 ? "尚未连接任何提供商。" : "没有匹配的模型。"}
+                {connectedProviders.length === 0 ? m.aqm_no_providers_yet() : m.aqm_no_matching_models()}
               </p>
               {connectedProviders.length === 0 && (
                 <Button type="button" variant="primary" onClick={() => setTab("providers")}>
-                  前往连接提供商
+                  {m.aqm_btn_go_connect()}
                 </Button>
               )}
             </div>
@@ -970,7 +971,7 @@ export function AdminQuotaModels({
                         )}
                         <span className="text-sm font-semibold text-text">{provider.name}</span>
                         <Badge size="small" variant={provider.enabledCount > 0 ? "success" : "default"}>
-                          {provider.enabledCount}/{provider.models.length} 已开放
+                          {m.aqm_provider_enabled_ratio({ enabled: provider.enabledCount, total: provider.models.length })}
                         </Badge>
                       </button>
                       <Button
@@ -991,7 +992,7 @@ export function AdminQuotaModels({
                         }}
                       >
                         <Plus size={13} />
-                        添加自定义模型
+                        {m.aqm_btn_add_custom_model()}
                       </Button>
                     </div>
 
@@ -1000,33 +1001,33 @@ export function AdminQuotaModels({
                         {isAddingCustom && customModelDraft && (
                           <form onSubmit={(event) => void submitCustomModel(event, provider)} className="flex flex-col gap-3 bg-surface/40 p-4">
                             <div className="flex items-center justify-between">
-                              <span className="text-sm font-medium text-text">为 {provider.name} 添加自定义模型</span>
+                              <span className="text-sm font-medium text-text">{m.aqm_custom_model_title({ name: provider.name })}</span>
                               <Button type="button" variant="ghost" size="small" onClick={() => setCustomModelDraft(null)}>
-                                取消
+                                {m.aqm_btn_cancel()}
                               </Button>
                             </div>
                             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                               <label className="flex flex-col gap-1 text-xs font-medium text-subtext">
-                                上游模型 ID
+                                {m.aqm_label_upstream_model_id()}
                                 <Input
                                   required
                                   maxLength={200}
-                                  placeholder="例如 gpt-4o-2024-11-20"
+                                  placeholder={m.aqm_placeholder_model_id()}
                                   value={customModelDraft.model}
                                   onChange={(e) => setCustomModelDraft({ ...customModelDraft, model: e.target.value })}
                                 />
                               </label>
                               <label className="flex flex-col gap-1 text-xs font-medium text-subtext">
-                                显示名称
+                                {m.aqm_label_display_name()}
                                 <Input
                                   maxLength={200}
-                                  placeholder="留空则使用模型 ID"
+                                  placeholder={m.aqm_placeholder_display_name()}
                                   value={customModelDraft.name}
                                   onChange={(e) => setCustomModelDraft({ ...customModelDraft, name: e.target.value })}
                                 />
                               </label>
                               <label className="flex flex-col gap-1 text-xs font-medium text-subtext">
-                                真实上下文上限
+                                {m.aqm_label_context_tokens()}
                                 <Input
                                   type="number"
                                   required
@@ -1037,7 +1038,7 @@ export function AdminQuotaModels({
                                 />
                               </label>
                               <label className="flex flex-col gap-1 text-xs font-medium text-subtext">
-                                最大输出 Token
+                                {m.aqm_label_max_output_tokens()}
                                 <Input
                                   type="number"
                                   required
@@ -1050,10 +1051,10 @@ export function AdminQuotaModels({
                             </div>
                             <div className="flex gap-2">
                               <Button type="submit" size="small" variant="primary" disabled={busy}>
-                                {busy ? "正在保存…" : "确认并启用"}
+                                {busy ? m.aqm_btn_saving() : m.aqm_btn_confirm_enable()}
                               </Button>
                               <Button type="button" variant="default" size="small" onClick={() => setCustomModelDraft(null)}>
-                                取消
+                                {m.aqm_btn_cancel()}
                               </Button>
                             </div>
                           </form>
@@ -1061,7 +1062,7 @@ export function AdminQuotaModels({
 
                         {provider.models.length === 0 ? (
                           <div className="p-4 text-sm text-subtext">
-                            该供应商暂无预设模型，请点击右上角「添加自定义模型」或前往「提供商」探测模型。
+                            {m.aqm_empty_provider_models()}
                           </div>
                         ) : (
                           provider.models.map((item) => {
@@ -1074,26 +1075,26 @@ export function AdminQuotaModels({
                                   <div className="flex min-w-0 flex-1 flex-col gap-1">
                                     <div className="flex flex-wrap items-center gap-2">
                                       <span className="text-sm font-medium text-text">{item.name}</span>
-                                      {item.isDefault && <Badge size="small" variant="success">默认模型</Badge>}
+                                      {item.isDefault && <Badge size="small" variant="success">{m.aqm_badge_default_model()}</Badge>}
                                       {item.enabled && item.savedModel && saved.discoverDefaultModel === `${provider.id}/${item.savedModel.id}` && (
-                                        <Badge size="small">论文发现默认</Badge>
+                                        <Badge size="small">{m.aqm_badge_discover_default()}</Badge>
                                       )}
-                                      {!item.enabled && item.source === "catalog" && <Badge size="small">内置目录</Badge>}
+                                      {!item.enabled && item.source === "catalog" && <Badge size="small">{m.aqm_badge_catalog()}</Badge>}
                                       {!item.enabled && item.source === "discovered" && (
                                         item.needsLimitConfirmation ? (
-                                          <Badge size="small" variant="warning">需确认上下文上限</Badge>
+                                          <Badge size="small" variant="warning">{m.aqm_badge_needs_limit()}</Badge>
                                         ) : (
-                                          <Badge size="small" variant="success">已自动识别</Badge>
+                                          <Badge size="small" variant="success">{m.aqm_badge_auto_matched()}</Badge>
                                         )
                                       )}
                                     </div>
                                     <div className="flex flex-wrap items-center gap-2 text-xs text-subtext">
                                       <span className="font-mono">{item.model}</span>
                                       {item.savedModel && item.savedModel.id !== item.model && (
-                                        <span>· 别名 {item.savedModel.id}</span>
+                                        <span>{m.aqm_alias_prefix({ id: item.savedModel.id })}</span>
                                       )}
-                                      <span className="tabular-nums">· {formatTokenCount(item.contextTokens)} 上下文</span>
-                                      <span className="tabular-nums">· {formatTokenCount(item.maxOutputTokens)} 输出</span>
+                                      <span className="tabular-nums">{m.aqm_context_suffix({ count: formatTokenCount(item.contextTokens) })}</span>
+                                      <span className="tabular-nums">{m.aqm_output_suffix({ count: formatTokenCount(item.maxOutputTokens) })}</span>
                                       {caps.map((cap) => (
                                         <span key={cap} className="rounded bg-surface px-1.5 py-0.5 text-xs text-subtext">
                                           {cap}
@@ -1111,7 +1112,7 @@ export function AdminQuotaModels({
                                         disabled={busy}
                                         onClick={() => void setDefaultModel(item.savedModel!)}
                                       >
-                                        设为默认
+                                        {m.aqm_btn_set_default()}
                                       </Button>
                                     )}
                                     <Button
@@ -1119,16 +1120,16 @@ export function AdminQuotaModels({
                                       variant="ghost"
                                       size="small"
                                       disabled={busy}
-                                      aria-label={`编辑 ${item.name} 参数`}
+                                      aria-label={m.aqm_edit_params_aria({ name: item.name })}
                                       onClick={() => (editingThis ? setModelEditor(null) : openModelEditor(provider, item, !item.enabled))}
                                     >
                                       <SlidersHorizontal size={13} />
-                                      参数
+                                      {m.aqm_btn_params()}
                                     </Button>
                                     <Switch
                                       checked={item.enabled}
                                       disabled={busy}
-                                      aria-label={`${item.enabled ? "关闭" : "启用"}模型 ${item.name}`}
+                                      aria-label={item.enabled ? m.aqm_toggle_disable_aria({ name: item.name }) : m.aqm_toggle_enable_aria({ name: item.name })}
                                       onClick={() => void toggleModel(provider, item)}
                                     />
                                   </div>
@@ -1141,7 +1142,7 @@ export function AdminQuotaModels({
                                   >
                                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                                       <label className="flex flex-col gap-1 text-xs font-medium text-subtext">
-                                        模型别名（固定标识）
+                                        {m.aqm_label_model_alias()}
                                         <Input
                                           required
                                           readOnly={modelEditor.isSaved}
@@ -1152,7 +1153,7 @@ export function AdminQuotaModels({
                                         />
                                       </label>
                                       <label className="flex flex-col gap-1 text-xs font-medium text-subtext">
-                                        显示名称
+                                        {m.aqm_label_display_name()}
                                         <Input
                                           maxLength={200}
                                           value={modelEditor.name}
@@ -1160,7 +1161,7 @@ export function AdminQuotaModels({
                                         />
                                       </label>
                                       <label className="flex flex-col gap-1 text-xs font-medium text-subtext">
-                                        真实上下文上限（用于额度预占）
+                                        {m.aqm_label_context_for_quota()}
                                         <Input
                                           type="number"
                                           required
@@ -1171,7 +1172,7 @@ export function AdminQuotaModels({
                                         />
                                       </label>
                                       <label className="flex flex-col gap-1 text-xs font-medium text-subtext">
-                                        最大输出 Token
+                                        {m.aqm_label_max_output_tokens()}
                                         <Input
                                           type="number"
                                           required
@@ -1182,7 +1183,7 @@ export function AdminQuotaModels({
                                         />
                                       </label>
                                       <label className="flex flex-col gap-1 text-xs font-medium text-subtext">
-                                        输出限制参数
+                                        {m.aqm_label_output_param()}
                                         <select
                                           className="h-8 rounded-md border border-border bg-background px-2.5 text-sm text-text"
                                           value={modelEditor.outputParameter}
@@ -1198,20 +1199,20 @@ export function AdminQuotaModels({
                                         </select>
                                       </label>
                                       <label className="flex flex-col gap-1 text-xs font-medium text-subtext">
-                                        API Key{provider.hasApiKey || provider.sessionApiKey ? "（留空保留供应商凭据）" : "（必填）"}
+                                        {provider.hasApiKey || provider.sessionApiKey ? m.aqm_label_api_key_optional() : m.aqm_label_api_key_required()}
                                         <Input
                                           type="password"
                                           autoComplete="new-password"
                                           required={!provider.hasApiKey && !provider.sessionApiKey}
                                           maxLength={8192}
-                                          placeholder={provider.hasApiKey || provider.sessionApiKey ? "留空保留原凭据" : "填写 API Key"}
+                                          placeholder={provider.hasApiKey || provider.sessionApiKey ? m.aqm_placeholder_keep_key() : m.aqm_placeholder_enter_key()}
                                           value={modelEditor.apiKey}
                                           onChange={(e) => setModelEditor({ ...modelEditor, apiKey: e.target.value })}
                                         />
                                       </label>
                                     </div>
                                     <details>
-                                      <summary className="cursor-pointer text-xs text-subtext">高级模型能力（JSON）</summary>
+                                      <summary className="cursor-pointer text-xs text-subtext">{m.aqm_details_capabilities()}</summary>
                                       <textarea
                                         className="mt-2 w-full rounded-lg border border-border bg-background p-2 font-mono text-xs text-text"
                                         rows={5}
@@ -1221,10 +1222,10 @@ export function AdminQuotaModels({
                                     </details>
                                     <div className="flex gap-2">
                                       <Button type="submit" size="small" variant="primary" disabled={busy}>
-                                        {busy ? "正在保存…" : modelEditor.enableOnSave ? "确认并启用模型" : "保存参数"}
+                                        {busy ? m.aqm_btn_saving() : modelEditor.enableOnSave ? m.aqm_btn_confirm_enable_model() : m.aqm_btn_save_params()}
                                       </Button>
                                       <Button type="button" variant="default" size="small" onClick={() => setModelEditor(null)}>
-                                        取消
+                                        {m.aqm_btn_cancel()}
                                       </Button>
                                     </div>
                                   </form>
@@ -1251,10 +1252,11 @@ export function AdminQuotaModels({
                 <Gift size={16} />
               </span>
               <div className="min-w-0">
-                <h2 className="m-0 text-sm font-semibold text-text">免费模型（免额度）</h2>
+                <h2 className="m-0 text-sm font-semibold text-text">{m.aqm_free_section_title()}</h2>
                 <p className="mb-0 mt-1 text-xs text-subtext">
-                  已启用的免费模型将直接出现在用户的模型选择器中，直连官方免费通道，
-                  <strong className="font-medium text-text">不经过平台额度网关，不扣减用户的月度 Token 额度</strong>。未勾选的模型保持隐藏。
+                  {m.aqm_free_section_desc_prefix()}
+                  <strong className="font-medium text-text">{m.aqm_free_section_desc_strong()}</strong>
+                  {m.aqm_free_section_desc_suffix()}
                 </p>
               </div>
             </div>
@@ -1266,7 +1268,7 @@ export function AdminQuotaModels({
                 onClick={() => void probeOpenCodeFreeModels()}
               >
                 <RefreshCw size={13} className={busy ? "animate-spin" : undefined} />
-                刷新免费模型
+                {m.aqm_btn_refresh_free()}
               </Button>
               <Button
                 type="button"
@@ -1275,21 +1277,21 @@ export function AdminQuotaModels({
                 onClick={() =>
                   void saveOpenCodeFreeModels(
                     freeModels.map((m) => m.id),
-                    `已启用全部 ${freeModels.length} 个免费模型（不限额度）。`,
+                    m.aqm_msg_all_free_enabled({ count: freeModels.length }),
                   )
                 }
               >
-                全部启用
+                {m.aqm_btn_enable_all()}
               </Button>
               <Button
                 type="button"
                 size="small"
                 disabled={busy || enabledFreeModels.length === 0}
                 onClick={() =>
-                  void saveOpenCodeFreeModels([], "已隐藏所有免费模型。")
+                  void saveOpenCodeFreeModels([], m.aqm_msg_all_free_hidden())
                 }
               >
-                全部隐藏
+                {m.aqm_btn_hide_all()}
               </Button>
             </div>
           </div>
@@ -1298,9 +1300,9 @@ export function AdminQuotaModels({
             <div className="relative min-w-60 flex-1">
               <Search size={15} className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-muted" />
               <Input
-                aria-label="搜索免费模型"
+                aria-label={m.aqm_search_free_aria()}
                 className="h-9 ps-9"
-                placeholder="筛选免费模型名称或 ID…"
+                placeholder={m.aqm_search_free_placeholder()}
                 value={freeQuery}
                 onChange={(e) => setFreeQuery(e.target.value)}
               />
@@ -1314,20 +1316,20 @@ export function AdminQuotaModels({
                 if (!id) return;
                 const next = [...enabledFreeModels.map((m) => m.id), id];
                 setCustomFreeId("");
-                void saveOpenCodeFreeModels(next, `已添加并启用免费模型「${id}」。`);
+                void saveOpenCodeFreeModels(next, m.aqm_msg_custom_free_enabled({ id }));
               }}
             >
               <Input
-                aria-label="添加自定义免费模型 ID"
+                aria-label={m.aqm_add_custom_free_aria()}
                 className="h-9 w-56 font-mono text-xs"
-                placeholder="自定义模型 ID（如 big-pickle）"
+                placeholder={m.aqm_placeholder_custom_free()}
                 maxLength={120}
                 value={customFreeId}
                 onChange={(e) => setCustomFreeId(e.target.value)}
               />
               <Button type="submit" size="small" disabled={busy || !normalizeOpenCodeFreeModelId(customFreeId)}>
                 <Plus size={13} />
-                添加并启用
+                {m.aqm_btn_add_and_enable()}
               </Button>
             </form>
           </div>
@@ -1341,11 +1343,11 @@ export function AdminQuotaModels({
                 <div className="flex min-w-0 flex-1 flex-col gap-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-medium text-text">{item.name}</span>
-                    <Badge size="small" variant="success">免费 · 不限额度</Badge>
+                    <Badge size="small" variant="success">{m.aqm_badge_free_unlimited()}</Badge>
                     {item.enabled && saved.discoverDefaultModel === `opencode/${item.id}` && (
-                      <Badge size="small">论文发现默认</Badge>
+                      <Badge size="small">{m.aqm_badge_discover_default()}</Badge>
                     )}
-                    {item.isCustom && <Badge size="small">自定义</Badge>}
+                    {item.isCustom && <Badge size="small">{m.aqm_badge_custom()}</Badge>}
                   </div>
                   <div className="flex flex-wrap items-center gap-2 text-xs text-subtext">
                     <code className="font-mono text-text">{item.id}</code>
@@ -1355,7 +1357,7 @@ export function AdminQuotaModels({
                 <Switch
                   checked={item.enabled}
                   disabled={busy}
-                  aria-label={`${item.enabled ? "隐藏" : "开放"}免费模型 ${item.name}`}
+                  aria-label={item.enabled ? m.aqm_toggle_hide_free_aria({ name: item.name }) : m.aqm_toggle_enable_free_aria({ name: item.name })}
                   onClick={() => {
                     const current = enabledFreeModels.map((m) => m.id);
                     const next = item.enabled
@@ -1364,8 +1366,8 @@ export function AdminQuotaModels({
                     void saveOpenCodeFreeModels(
                       next,
                       item.enabled
-                        ? `已隐藏免费模型「${item.id}」。`
-                        : `已开放免费模型「${item.id}」（不限额度）。`,
+                        ? m.aqm_msg_free_hidden({ id: item.id })
+                        : m.aqm_msg_free_enabled({ id: item.id }),
                     );
                   }}
                 />
@@ -1373,7 +1375,7 @@ export function AdminQuotaModels({
             ))}
             {filteredFreeModels.length === 0 && (
               <div className="p-8 text-center text-sm text-subtext">
-                没有匹配的免费模型。
+                {m.aqm_no_matching_free()}
               </div>
             )}
           </div>
@@ -1397,15 +1399,15 @@ export function AdminQuotaModels({
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h2 id="provider-connect-dialog-title" className="m-0 text-lg font-semibold text-text">
-                  {connectDraft.isNewCustom ? "连接自定义 OpenAI 兼容服务" : `连接供应商：${connectDraft.name}`}
+                  {connectDraft.isNewCustom ? m.aqm_dialog_new_custom_title() : m.aqm_dialog_connect_title({ name: connectDraft.name })}
                 </h2>
                 <p className="mb-0 mt-1 text-xs text-subtext">
-                  输入一次 API Key 即可在该供应商下展开并开关多个模型；留空密钥将保留已保存凭据。
+                  {m.aqm_dialog_connect_desc()}
                 </p>
               </div>
               <button
                 type="button"
-                aria-label="关闭弹窗"
+                aria-label={m.aqm_dialog_close_aria()}
                 disabled={busy}
                 onClick={() => setConnectDraft(null)}
                 className="rounded-md p-1 text-muted transition-colors hover:bg-surface hover:text-text disabled:opacity-45"
@@ -1416,23 +1418,23 @@ export function AdminQuotaModels({
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <label className="flex flex-col gap-1.5 text-sm font-medium text-text">
-                供应商 ID
+                {m.aqm_label_provider_id()}
                 <Input
                   autoFocus={connectDraft.isNewCustom}
                   required
                   readOnly={!connectDraft.isNewCustom}
                   pattern="[a-zA-Z0-9_-]+"
                   maxLength={100}
-                  placeholder="例如 my-proxy"
+                  placeholder={m.aqm_placeholder_provider_id()}
                   value={connectDraft.id}
                   onChange={(e) => setConnectDraft({ ...connectDraft, id: e.target.value })}
                 />
               </label>
               <label className="flex flex-col gap-1.5 text-sm font-medium text-text">
-                显示名称
+                {m.aqm_label_display_name()}
                 <Input
                   maxLength={100}
-                  placeholder="例如 内部模型网关"
+                  placeholder={m.aqm_placeholder_provider_name()}
                   value={connectDraft.name}
                   onChange={(e) => setConnectDraft({ ...connectDraft, name: e.target.value })}
                 />
@@ -1440,7 +1442,7 @@ export function AdminQuotaModels({
             </div>
 
             <label className="flex flex-col gap-1.5 text-sm font-medium text-text">
-              服务地址（OpenAI 兼容 Base URL）
+              {m.aqm_label_base_url()}
               <Input
                 type="url"
                 required
@@ -1459,7 +1461,7 @@ export function AdminQuotaModels({
                 autoComplete="new-password"
                 required={!connectDraft.hasExistingKey}
                 maxLength={8192}
-                placeholder={connectDraft.hasExistingKey ? "已配置，留空保留原凭据" : "输入该供应商的 API Key"}
+                placeholder={connectDraft.hasExistingKey ? m.aqm_placeholder_api_key_saved() : m.aqm_placeholder_api_key_new()}
                 value={connectDraft.apiKey}
                 onChange={(e) => setConnectDraft({ ...connectDraft, apiKey: e.target.value })}
               />
@@ -1467,10 +1469,10 @@ export function AdminQuotaModels({
 
             <div className="flex justify-end gap-2.5 pt-2">
               <Button type="button" variant="default" disabled={busy} onClick={() => setConnectDraft(null)}>
-                取消
+                {m.aqm_btn_cancel()}
               </Button>
               <Button type="submit" variant="primary" disabled={busy}>
-                {busy ? "正在连接…" : "保存连接并展开模型"}
+                {busy ? m.aqm_btn_connecting() : m.aqm_btn_save_connect()}
               </Button>
             </div>
           </form>

@@ -66,7 +66,7 @@ export function ProjectInfoCard({ project, chatCount, collapsed, busy, onToggleC
 
   return <>
     <SidebarGroupToggle name={project.name} collapsed={collapsed} busy={busy} onToggle={onToggleCollapsed} />
-    {onOpen && <IconButton size="small" aria-label={`${readOnly ? "查看项目" : "继续研究"} ${project.name}`} onClick={onOpen}><ArrowRight size={15} /></IconButton>}
+    {onOpen && <IconButton size="small" aria-label={readOnly ? m.project_card_view({ name: project.name }) : m.project_card_continue({ name: project.name })} onClick={onOpen}><ArrowRight size={15} /></IconButton>}
     {!readOnly && <>
     <IconButton ref={triggerRef} size="small" className={`text-text group-hover:opacity-100 group-focus-within:opacity-100 ${menuOpen ? "bg-surface opacity-100" : "opacity-0"}`}
       aria-label={m.sidebar_project_details({ name: project.name })} aria-controls={menuId} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => {
@@ -91,7 +91,7 @@ export function ProjectInfoCard({ project, chatCount, collapsed, busy, onToggleC
       </div>
       <MenuItem role="menuitem" onClick={() => { onPin(); menuRef.current?.hidePopover(); }}><span className="flex items-center gap-2"><Pin size={16} />{pinned ? m.sidebar_unpin_project() : m.sidebar_pin_project()}</span></MenuItem>
       <MenuItem role="menuitem" onClick={edit}><span className="flex items-center gap-2"><Settings size={16} />{m.activity_edit()}</span></MenuItem>
-      {onFeature && <MenuItem role="menuitem" disabled={busy} onClick={() => { menuRef.current?.hidePopover(); onFeature(); }}><span className="flex items-center gap-2"><Star size={16} />添加到精选案例</span></MenuItem>}
+      {onFeature && <MenuItem role="menuitem" disabled={busy} onClick={() => { menuRef.current?.hidePopover(); onFeature(); }}><span className="flex items-center gap-2"><Star size={16} />{m.project_card_feature()}</span></MenuItem>}
       {canUseLocalFileActions && <MenuItem role="menuitem" onClick={() => {
         menuRef.current?.hidePopover();
         void revealFileInManager(project.id, ".", {}, personal).catch((err: unknown) => showAlert(err instanceof Error ? err.message : String(err), "error"));

@@ -68,11 +68,21 @@ pub struct PlatformGatewayState {
     pub last_error: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActiveAccountContext {
+    pub user_id: String,
+    pub email: String,
+    pub account_url: String,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlatformGatewayStatus {
     pub connected: bool,
     pub account_url: Option<String>,
+    pub configured_account_url: String,
+    pub installer_account_url: Option<String>,
+    pub account_url_mismatch: bool,
     pub user: Option<GatewayUser>,
     pub deep_literature_url: Option<String>,
     pub gateway_enabled: bool,
@@ -201,7 +211,7 @@ pub fn normalize_account_origin(raw: &str) -> Result<String> {
     Ok(origin)
 }
 
-fn installer_account_url() -> Option<String> {
+pub fn installer_account_url() -> Option<String> {
     raw_installer_account_origin()
 }
 
@@ -215,7 +225,7 @@ pub fn default_account_url() -> String {
             return trimmed.trim_end_matches('/').to_string();
         }
     }
-    if let Some(persisted) = crate::telemetry::persisted_account_url() {
+    if let Some(persisted) = crate::local_settings::persisted_account_url() {
         if let Ok(normalized) = normalize_account_origin(&persisted) {
             return normalized;
         }
@@ -235,11 +245,17 @@ pub fn save_account_url(raw: Option<&str>) -> Result<String> {
     match raw.map(str::trim).filter(|s| !s.is_empty()) {
         Some(value) => {
             let normalized = normalize_account_origin(value)?;
-            crate::telemetry::set_persisted_account_url(Some(normalized.clone()))?;
+            if installer_account_url()
+                .is_some_and(|bundled| bundled.eq_ignore_ascii_case(&normalized))
+            {
+                crate::local_settings::set_persisted_account_url(None)?;
+            } else {
+                crate::local_settings::set_persisted_account_url(Some(normalized.clone()))?;
+            }
             Ok(normalized)
         }
         None => {
-            crate::telemetry::set_persisted_account_url(None)?;
+            crate::local_settings::set_persisted_account_url(None)?;
             Ok(default_account_url())
         }
     }
@@ -539,7 +555,23 @@ pub fn active_user_id() -> Option<String> {
         .filter(|id| !id.trim().is_empty())
 }
 
+pub fn active_account() -> Option<ActiveAccountContext> {
+    read_state()
+        .ok()
+        .flatten()
+        .filter(|st| !st.user.id.trim().is_empty())
+        .map(|st| ActiveAccountContext {
+            user_id: st.user.id,
+            email: st.user.email,
+            account_url: st.account_url,
+        })
+}
+
 pub fn status_from_state(state: Option<&PlatformGatewayState>) -> PlatformGatewayStatus {
+    let configured_account_url = default_account_url();
+    let installer_url = installer_account_url();
+    let account_url_mismatch =
+        state.is_some_and(|st| !st.account_url.eq_ignore_ascii_case(&configured_account_url));
     match state {
         Some(st) => {
             let model_count = st
@@ -557,6 +589,9 @@ pub fn status_from_state(state: Option<&PlatformGatewayState>) -> PlatformGatewa
             PlatformGatewayStatus {
                 connected: true,
                 account_url: Some(st.account_url.clone()),
+                configured_account_url,
+                installer_account_url: installer_url,
+                account_url_mismatch,
                 user: Some(st.user.clone()),
                 deep_literature_url: st.deep_literature_url.clone(),
                 gateway_enabled: st.gateway_enabled,
@@ -572,6 +607,9 @@ pub fn status_from_state(state: Option<&PlatformGatewayState>) -> PlatformGatewa
         None => PlatformGatewayStatus {
             connected: false,
             account_url: None,
+            configured_account_url,
+            installer_account_url: installer_url,
+            account_url_mismatch: false,
             user: None,
             deep_literature_url: None,
             gateway_enabled: false,
@@ -589,6 +627,63 @@ pub fn status_from_state(state: Option<&PlatformGatewayState>) -> PlatformGatewa
 pub fn status() -> Result<PlatformGatewayStatus> {
     let state = read_state()?;
     Ok(status_from_state(state.as_ref()))
+}
+
+fn state_has_gateway_policy(state: &PlatformGatewayState) -> bool {
+    state.gateway_enabled
+        && state.model_config.is_object()
+        && (state
+            .model_config
+            .get("enabled_providers")
+            .is_some_and(Value::is_array)
+            || state
+                .model_config
+                .get("provider")
+                .is_some_and(Value::is_object))
+}
+
+pub fn has_gateway_config() -> bool {
+    let Ok(Some(state)) = read_state() else {
+        return false;
+    };
+    state_has_gateway_policy(&state)
+}
+
+fn state_allows_opencode_free_models(state: &PlatformGatewayState) -> bool {
+    let enabled_allows = state
+        .model_config
+        .get("enabled_providers")
+        .and_then(Value::as_array)
+        .is_none_or(|list| list.iter().any(|v| v.as_str() == Some("opencode")));
+    if !enabled_allows {
+        return false;
+    }
+    state
+        .model_config
+        .pointer("/provider/opencode/whitelist")
+        .and_then(Value::as_array)
+        .is_some_and(|list| {
+            list.iter()
+                .any(|v| v.as_str().is_some_and(|s| !s.trim().is_empty()))
+        })
+}
+
+fn is_blocked_opencode_model(
+    model: &str,
+    state: &PlatformGatewayState,
+    opencode_free_enabled: bool,
+) -> bool {
+    let Some(model_id) = model.strip_prefix("opencode/") else {
+        return false;
+    };
+    if !opencode_free_enabled || model_id.trim().is_empty() {
+        return true;
+    }
+    !state
+        .model_config
+        .pointer("/provider/opencode/whitelist")
+        .and_then(Value::as_array)
+        .is_some_and(|list| list.iter().any(|v| v.as_str() == Some(model_id)))
 }
 
 pub fn has_gateway_models() -> bool {
@@ -945,6 +1040,7 @@ struct AuthedRequest<'a> {
     raw_body: Option<(Vec<u8>, Option<String>)>,
     accept_encoding: Option<&'a str>,
     range: Option<&'a str>,
+    locale: Option<&'a str>,
 }
 
 async fn send_authed_response(
@@ -972,6 +1068,11 @@ async fn send_authed_response(
         }
         if let Some(range_val) = request.range {
             req = req.header(reqwest::header::RANGE, range_val);
+        }
+        if let Some(loc) = request.locale {
+            req = req
+                .header(crate::locale::HEADER_ORX_LOCALE, loc)
+                .header(reqwest::header::ACCEPT_LANGUAGE, loc);
         }
         req.send()
     };
@@ -1021,6 +1122,15 @@ async fn send_authed_json(
     path_suffix: &str,
     body: Option<Value>,
 ) -> Result<Value> {
+    send_authed_json_with_locale(method, path_suffix, body, None).await
+}
+
+async fn send_authed_json_with_locale(
+    method: reqwest::Method,
+    path_suffix: &str,
+    body: Option<Value>,
+    locale: Option<&str>,
+) -> Result<Value> {
     let Some(mut state) = read_state()? else {
         return Err(anyhow!("尚未连接云端账号"));
     };
@@ -1037,6 +1147,7 @@ async fn send_authed_json(
             raw_body: None,
             accept_encoding: None,
             range: None,
+            locale,
         },
     )
     .await?
@@ -1071,6 +1182,7 @@ pub async fn proxy_public_case_request(
     path_suffix: &str,
     accept_encoding: Option<&str>,
     range: Option<&str>,
+    locale: Option<&str>,
 ) -> Result<reqwest::Response> {
     let Some(mut state) = read_state()? else {
         return Err(anyhow!("尚未连接云端账号"));
@@ -1088,6 +1200,7 @@ pub async fn proxy_public_case_request(
             raw_body: None,
             accept_encoding,
             range,
+            locale,
         },
     )
     .await?
@@ -1096,6 +1209,97 @@ pub async fn proxy_public_case_request(
         AuthedResponse::RouteRejected { .. } => Err(anyhow!(
             "当前云端平台暂不支持桌面端代理访问公开案例，请升级平台服务或前往网页端查看"
         )),
+    }
+}
+
+pub fn is_valid_literature_proxy_path(method: &reqwest::Method, path: &str) -> bool {
+    let trimmed = path.trim_start_matches('/');
+    if trimmed.is_empty()
+        || trimmed.contains("..")
+        || trimmed.contains('\\')
+        || trimmed.contains('?')
+        || trimmed.contains('#')
+        || trimmed.contains('\0')
+    {
+        return false;
+    }
+    let parts: Vec<&str> = trimmed.split('/').collect();
+    if parts.iter().any(|p| p.is_empty()) {
+        return false;
+    }
+    let valid_paper_id = |id: &str| {
+        (2..=80).contains(&id.len())
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    };
+    let valid_pdf_filename = |name: &str| {
+        name.ends_with(".pdf")
+            && name.len() <= 160
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    };
+    match (method.as_str(), parts.as_slice()) {
+        ("GET", ["status" | "papers" | "researchers"]) => true,
+        ("GET", ["papers", id]) => valid_paper_id(id),
+        ("GET" | "HEAD", ["papers", id, "pdf"]) => valid_paper_id(id),
+        ("GET" | "HEAD", ["assets", filename]) => valid_pdf_filename(filename),
+        ("GET" | "POST", ["papers", id, "danmaku"]) => valid_paper_id(id),
+        ("POST", ["papers", id, "ingest"]) => valid_paper_id(id),
+        ("GET" | "POST" | "DELETE", ["library"]) => true,
+        ("GET" | "POST" | "PATCH" | "DELETE", ["notes"]) => true,
+        ("GET" | "POST", ["comments"]) => true,
+        ("GET" | "PATCH", ["profile"]) => true,
+        ("POST", ["chat"]) => true,
+        _ => false,
+    }
+}
+
+pub async fn proxy_literature_request(
+    method: reqwest::Method,
+    literature_path: &str,
+    query: Option<&str>,
+    raw_body: Option<(Vec<u8>, Option<String>)>,
+    range: Option<&str>,
+    locale: Option<&str>,
+) -> Result<reqwest::Response> {
+    if !is_valid_literature_proxy_path(&method, literature_path) {
+        return Err(anyhow!("不支持的文献代理路径"));
+    }
+    let Some(mut state) = read_state()? else {
+        return Err(anyhow!("尚未连接云端账号"));
+    };
+    let origin = normalize_account_origin(&state.account_url)?;
+    let client = build_streaming_client(&origin)?;
+    let trimmed = literature_path.trim_start_matches('/');
+    let path_suffix = match query.filter(|q| !q.is_empty()) {
+        Some(q) => format!("/api/platform/local-client/literature/{trimmed}?{q}"),
+        None => format!("/api/platform/local-client/literature/{trimmed}"),
+    };
+    match send_authed_response(
+        &client,
+        &origin,
+        &mut state,
+        AuthedRequest {
+            method,
+            path_suffix: &path_suffix,
+            body: None,
+            raw_body,
+            accept_encoding: None,
+            range,
+            locale,
+        },
+    )
+    .await?
+    {
+        AuthedResponse::Ok(resp) => Ok(resp),
+        AuthedResponse::RouteRejected { detail } => {
+            let reason = detail.unwrap_or_else(|| "HTTP 401".to_string());
+            Err(anyhow!(
+                "当前云端平台暂不支持桌面端原生文献精读接口（{reason}），请升级平台服务"
+            ))
+        }
     }
 }
 
@@ -1170,6 +1374,7 @@ pub async fn proxy_admin_request(
             raw_body,
             accept_encoding,
             range,
+            locale: None,
         },
     )
     .await?
@@ -1271,6 +1476,46 @@ pub async fn revoke_device(id: &str) -> Result<Value> {
         let _ = remove_local_credentials();
     }
     Ok(data)
+}
+
+pub fn build_paper_tracking_path(subpath: &str, raw_query: Option<&str>) -> Result<String> {
+    let trimmed = subpath.trim_matches('/');
+    if !trimmed.is_empty() {
+        for seg in trimmed.split('/') {
+            if seg.is_empty()
+                || seg == "."
+                || seg == ".."
+                || seg.contains('\\')
+                || seg.chars().any(|c| c.is_control() || c.is_whitespace())
+            {
+                return Err(anyhow!("论文追踪接口路径无效"));
+            }
+        }
+    }
+    let mut path = if trimmed.is_empty() {
+        "/api/platform/local-client/paper-tracking".to_string()
+    } else {
+        format!("/api/platform/local-client/paper-tracking/{trimmed}")
+    };
+    if let Some(q) = raw_query.map(str::trim).filter(|q| !q.is_empty()) {
+        if q.chars().any(|c| c.is_control()) {
+            return Err(anyhow!("论文追踪查询参数无效"));
+        }
+        path.push('?');
+        path.push_str(q);
+    }
+    Ok(path)
+}
+
+pub async fn proxy_paper_tracking(
+    method: reqwest::Method,
+    subpath: &str,
+    raw_query: Option<&str>,
+    body: Option<Value>,
+    locale: Option<&str>,
+) -> Result<Value> {
+    let path = build_paper_tracking_path(subpath, raw_query)?;
+    send_authed_json_with_locale(method, &path, body, locale).await
 }
 
 pub async fn disconnect() -> Result<()> {
@@ -1421,19 +1666,10 @@ pub(crate) fn merge_state_into_config(
     state: &PlatformGatewayState,
     _model: Option<&str>,
 ) -> Result<()> {
-    if !state.gateway_enabled {
+    if !state_has_gateway_policy(state) {
         return Ok(());
     }
-    let Some(src_providers) = state
-        .model_config
-        .get("provider")
-        .and_then(Value::as_object)
-    else {
-        return Ok(());
-    };
-    if src_providers.is_empty() {
-        return Ok(());
-    }
+    let opencode_free_enabled = state_allows_opencode_free_models(state);
     let config = config
         .as_object_mut()
         .ok_or_else(|| anyhow!("OpenCode inline config must be a JSON object."))?;
@@ -1444,51 +1680,88 @@ pub(crate) fn merge_state_into_config(
         .ok_or_else(|| anyhow!("OpenCode provider config must be a JSON object."))?;
 
     let mut added_ids: Vec<String> = Vec::new();
-    for (id, raw_entry) in src_providers {
-        let mut entry = raw_entry.clone();
-        if id != "opencode" {
-            if let Some(obj) = entry.as_object_mut() {
-                let options = obj
-                    .entry("options")
-                    .or_insert_with(|| json!({}))
-                    .as_object_mut();
-                if let Some(opt) = options {
-                    let existing_base = opt
-                        .get("baseURL")
-                        .and_then(Value::as_str)
-                        .map(str::to_string);
-                    opt.insert(
-                        "baseURL".into(),
-                        json!(rewrite_gateway_url(
-                            &state.account_url,
-                            existing_base.as_deref()
-                        )),
-                    );
-                    opt.insert("apiKey".into(), json!(state.token));
-                }
-                if let Some(models) = obj.get_mut("models").and_then(Value::as_object_mut) {
-                    for model_entry in models.values_mut() {
-                        if let Some(api_val) = model_entry
-                            .pointer("/provider/api")
+    if let Some(src_providers) = state
+        .model_config
+        .get("provider")
+        .and_then(Value::as_object)
+    {
+        for (id, raw_entry) in src_providers {
+            if id == "opencode" && !opencode_free_enabled {
+                continue;
+            }
+            let mut entry = raw_entry.clone();
+            if id != "opencode" {
+                if let Some(obj) = entry.as_object_mut() {
+                    let options = obj
+                        .entry("options")
+                        .or_insert_with(|| json!({}))
+                        .as_object_mut();
+                    if let Some(opt) = options {
+                        let existing_base = opt
+                            .get("baseURL")
                             .and_then(Value::as_str)
-                            .map(str::to_string)
-                        {
-                            if let Some(prov) = model_entry
-                                .get_mut("provider")
-                                .and_then(Value::as_object_mut)
+                            .map(str::to_string);
+                        opt.insert(
+                            "baseURL".into(),
+                            json!(rewrite_gateway_url(
+                                &state.account_url,
+                                existing_base.as_deref()
+                            )),
+                        );
+                        opt.insert("apiKey".into(), json!(state.token));
+                    }
+                    if let Some(models) = obj.get_mut("models").and_then(Value::as_object_mut) {
+                        for model_entry in models.values_mut() {
+                            if let Some(api_val) = model_entry
+                                .pointer("/provider/api")
+                                .and_then(Value::as_str)
+                                .map(str::to_string)
                             {
-                                prov.insert(
-                                    "api".into(),
-                                    json!(rewrite_gateway_url(&state.account_url, Some(&api_val))),
-                                );
+                                if let Some(prov) = model_entry
+                                    .get_mut("provider")
+                                    .and_then(Value::as_object_mut)
+                                {
+                                    prov.insert(
+                                        "api".into(),
+                                        json!(rewrite_gateway_url(
+                                            &state.account_url,
+                                            Some(&api_val)
+                                        )),
+                                    );
+                                }
                             }
                         }
                     }
                 }
             }
+            providers.insert(id.clone(), entry);
+            added_ids.push(id.clone());
         }
-        providers.insert(id.clone(), entry);
-        added_ids.push(id.clone());
+    }
+
+    if !opencode_free_enabled {
+        providers.remove("opencode");
+        if let Some(existing) = config
+            .get_mut("enabled_providers")
+            .and_then(Value::as_array_mut)
+        {
+            existing.retain(|v| v.as_str() != Some("opencode"));
+        }
+        match config.get_mut("disabled_providers") {
+            Some(Value::Array(disabled)) => {
+                if !disabled.iter().any(|v| v.as_str() == Some("opencode")) {
+                    disabled.push(json!("opencode"));
+                }
+            }
+            _ => {
+                config.insert("disabled_providers".into(), json!(["opencode"]));
+            }
+        }
+    } else if let Some(disabled) = config
+        .get_mut("disabled_providers")
+        .and_then(Value::as_array_mut)
+    {
+        disabled.retain(|v| v.as_str() != Some("opencode"));
     }
 
     if let Some(existing) = config
@@ -1506,18 +1779,26 @@ pub(crate) fn merge_state_into_config(
         }
     }
 
-    if config.get("model").is_none() {
-        if let Some(default_model) = state.model_config.get("model").and_then(Value::as_str) {
-            config.insert("model".into(), json!(default_model));
-        }
-    }
-    if config.get("small_model").is_none() {
-        if let Some(small) = state
-            .model_config
-            .get("small_model")
+    for key in ["model", "small_model"] {
+        if config
+            .get(key)
             .and_then(Value::as_str)
+            .is_some_and(|cur| is_blocked_opencode_model(cur, state, opencode_free_enabled))
         {
-            config.insert("small_model".into(), json!(small));
+            config.remove(key);
+        }
+        if config.get(key).is_none() {
+            if let Some(default_model) = state
+                .model_config
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                if !is_blocked_opencode_model(default_model, state, opencode_free_enabled) {
+                    config.insert(key.into(), json!(default_model));
+                }
+            }
         }
     }
     config.insert("share".into(), json!("disabled"));
@@ -1894,6 +2175,166 @@ mod tests {
         assert!(enabled.iter().any(|v| v == "moonshotai-cn"));
         assert_eq!(config["model"], "moonshotai-cn/kimi-k2.6");
         assert_eq!(config["share"], "disabled");
+    }
+
+    #[test]
+    fn merge_state_into_config_disables_opencode_free_models_when_backend_switch_is_off() {
+        let state = PlatformGatewayState {
+            account_url: "https://research.example.org".into(),
+            token: "T".repeat(43),
+            refresh_token: None,
+            expires_at: None,
+            node_id: None,
+            user: GatewayUser {
+                id: "u1".into(),
+                email: "alice@example.org".into(),
+                name: "Alice".into(),
+                is_admin: false,
+            },
+            deep_literature_url: None,
+            gateway_enabled: true,
+            model_config: json!({
+                "enabled_providers": ["moonshotai-cn"],
+                "model": "moonshotai-cn/kimi-k2.6",
+                "small_model": "moonshotai-cn/kimi-k2.6",
+                "provider": {
+                    "moonshotai-cn": {
+                        "name": "平台额度模型",
+                        "npm": "@ai-sdk/openai-compatible",
+                        "options": {
+                            "baseURL": "/api/platform/model-gateway/v1",
+                            "apiKey": ""
+                        },
+                        "whitelist": ["kimi-k2.6"],
+                        "models": {
+                            "kimi-k2.6": { "name": "Kimi K2.6" }
+                        }
+                    }
+                }
+            }),
+            synced_at_ms: 1,
+            offline: false,
+            last_error: None,
+        };
+
+        let mut empty = json!({});
+        merge_state_into_config(&mut empty, &state, None).unwrap();
+        assert_eq!(empty["disabled_providers"], json!(["opencode"]));
+        assert!(empty["provider"].get("opencode").is_none());
+        assert_eq!(empty["model"], "moonshotai-cn/kimi-k2.6");
+        assert_eq!(empty["small_model"], "moonshotai-cn/kimi-k2.6");
+
+        let mut existing = json!({
+            "enabled_providers": ["opencode", "openai"],
+            "provider": {
+                "opencode": { "whitelist": ["big-pickle"] }
+            },
+            "model": "opencode/big-pickle",
+            "small_model": "opencode/big-pickle"
+        });
+        merge_state_into_config(&mut existing, &state, None).unwrap();
+        assert_eq!(existing["disabled_providers"], json!(["opencode"]));
+        assert!(existing["provider"].get("opencode").is_none());
+        let enabled = existing["enabled_providers"].as_array().unwrap();
+        assert!(!enabled.iter().any(|v| v == "opencode"));
+        assert!(enabled.iter().any(|v| v == "openai"));
+        assert!(enabled.iter().any(|v| v == "moonshotai-cn"));
+        assert_eq!(existing["model"], "moonshotai-cn/kimi-k2.6");
+        assert_eq!(existing["small_model"], "moonshotai-cn/kimi-k2.6");
+    }
+
+    #[test]
+    fn merge_state_into_config_enables_only_whitelisted_free_models_when_backend_switch_is_on() {
+        let state = PlatformGatewayState {
+            account_url: "https://research.example.org".into(),
+            token: "T".repeat(43),
+            refresh_token: None,
+            expires_at: None,
+            node_id: None,
+            user: GatewayUser {
+                id: "u1".into(),
+                email: "alice@example.org".into(),
+                name: "Alice".into(),
+                is_admin: false,
+            },
+            deep_literature_url: None,
+            gateway_enabled: true,
+            model_config: json!({
+                "enabled_providers": ["moonshotai-cn", "opencode"],
+                "model": "moonshotai-cn/kimi-k2.6",
+                "small_model": "moonshotai-cn/kimi-k2.6",
+                "provider": {
+                    "moonshotai-cn": {
+                        "name": "平台额度模型",
+                        "npm": "@ai-sdk/openai-compatible",
+                        "options": {
+                            "baseURL": "/api/platform/model-gateway/v1",
+                            "apiKey": ""
+                        },
+                        "whitelist": ["kimi-k2.6"],
+                        "models": {
+                            "kimi-k2.6": { "name": "Kimi K2.6" }
+                        }
+                    },
+                    "opencode": {
+                        "whitelist": ["hy4-flash-free"]
+                    }
+                }
+            }),
+            synced_at_ms: 1,
+            offline: false,
+            last_error: None,
+        };
+
+        let mut config = json!({
+            "disabled_providers": ["opencode"],
+            "provider": {
+                "opencode": { "whitelist": ["big-pickle"] }
+            },
+            "model": "opencode/big-pickle"
+        });
+        merge_state_into_config(&mut config, &state, None).unwrap();
+        assert_eq!(config["disabled_providers"], json!([]));
+        assert_eq!(
+            config["provider"]["opencode"]["whitelist"],
+            json!(["hy4-flash-free"])
+        );
+        assert_eq!(config["model"], "moonshotai-cn/kimi-k2.6");
+    }
+
+    #[test]
+    fn merge_state_into_config_handles_empty_providers_and_rejects_undefined_default() {
+        let state = PlatformGatewayState {
+            account_url: "https://research.example.org".into(),
+            token: "T".repeat(43),
+            refresh_token: None,
+            expires_at: None,
+            node_id: None,
+            user: GatewayUser {
+                id: "u1".into(),
+                email: "alice@example.org".into(),
+                name: "Alice".into(),
+                is_admin: false,
+            },
+            deep_literature_url: None,
+            gateway_enabled: true,
+            model_config: json!({
+                "enabled_providers": [],
+                "model": "opencode/undefined",
+                "small_model": "opencode/undefined",
+                "provider": {}
+            }),
+            synced_at_ms: 1,
+            offline: false,
+            last_error: None,
+        };
+
+        let mut config = json!({});
+        merge_state_into_config(&mut config, &state, None).unwrap();
+        assert_eq!(config["disabled_providers"], json!(["opencode"]));
+        assert!(config.get("model").is_none());
+        assert!(config.get("small_model").is_none());
+        assert!(config["provider"].get("opencode").is_none());
     }
 
     #[test]
@@ -2278,6 +2719,7 @@ mod tests {
             "/api/platform/local-client/cases",
             None,
             None,
+            None,
         )
         .await
         .unwrap_err();
@@ -2487,6 +2929,7 @@ mod tests {
             "/api/platform/local-client/cases",
             None,
             None,
+            None,
         )
         .await
         .unwrap();
@@ -2498,5 +2941,145 @@ mod tests {
         server.abort();
         let _ = remove_local_credentials();
         let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn literature_proxy_path_validation_allows_expected_routes_and_rejects_traversal() {
+        assert!(is_valid_literature_proxy_path(
+            &reqwest::Method::GET,
+            "status"
+        ));
+        assert!(is_valid_literature_proxy_path(
+            &reqwest::Method::GET,
+            "papers"
+        ));
+        assert!(is_valid_literature_proxy_path(
+            &reqwest::Method::GET,
+            "papers/2501.00001"
+        ));
+        assert!(is_valid_literature_proxy_path(
+            &reqwest::Method::HEAD,
+            "papers/2501.00001/pdf"
+        ));
+        assert!(is_valid_literature_proxy_path(
+            &reqwest::Method::GET,
+            "assets/2501.00001-abc.pdf"
+        ));
+        assert!(is_valid_literature_proxy_path(
+            &reqwest::Method::POST,
+            "papers/2501.00001/danmaku"
+        ));
+        assert!(is_valid_literature_proxy_path(
+            &reqwest::Method::POST,
+            "papers/2501.00001/ingest"
+        ));
+        assert!(is_valid_literature_proxy_path(
+            &reqwest::Method::POST,
+            "chat"
+        ));
+        assert!(is_valid_literature_proxy_path(
+            &reqwest::Method::PATCH,
+            "notes"
+        ));
+        assert!(is_valid_literature_proxy_path(
+            &reqwest::Method::DELETE,
+            "library"
+        ));
+        assert!(is_valid_literature_proxy_path(
+            &reqwest::Method::PATCH,
+            "profile"
+        ));
+
+        assert!(!is_valid_literature_proxy_path(
+            &reqwest::Method::GET,
+            "../admin/users"
+        ));
+        assert!(!is_valid_literature_proxy_path(
+            &reqwest::Method::GET,
+            "assets/not-a-pdf.txt"
+        ));
+        assert!(!is_valid_literature_proxy_path(
+            &reqwest::Method::GET,
+            "chat"
+        ));
+        assert!(!is_valid_literature_proxy_path(
+            &reqwest::Method::DELETE,
+            "papers/2501.00001"
+        ));
+        assert!(!is_valid_literature_proxy_path(
+            &reqwest::Method::POST,
+            "status"
+        ));
+        assert!(!is_valid_literature_proxy_path(
+            &reqwest::Method::GET,
+            "papers/bad/path/pdf"
+        ));
+    }
+
+    #[test]
+    fn status_reports_account_url_mismatch_without_touching_store() {
+        let prev_account_url = std::env::var_os("ORX_ACCOUNT_URL");
+        std::env::set_var("ORX_ACCOUNT_URL", "http://127.0.0.1:4901");
+
+        let staging_state = PlatformGatewayState {
+            account_url: "http://127.0.0.1:4900".into(),
+            token: "tok-staging-1234567890".into(),
+            refresh_token: None,
+            expires_at: None,
+            node_id: None,
+            user: GatewayUser {
+                id: "staging-uid".into(),
+                email: "owner@research.local".into(),
+                name: "Owner".into(),
+                is_admin: true,
+            },
+            deep_literature_url: None,
+            gateway_enabled: false,
+            model_config: json!({}),
+            synced_at_ms: 1,
+            offline: false,
+            last_error: None,
+        };
+        let mismatched = status_from_state(Some(&staging_state));
+        assert!(mismatched.account_url_mismatch);
+        assert_eq!(mismatched.configured_account_url, "http://127.0.0.1:4901");
+
+        let prod_state = PlatformGatewayState {
+            account_url: "http://127.0.0.1:4901".into(),
+            token: "tok-prod-1234567890".into(),
+            user: GatewayUser {
+                id: "prod-uid".into(),
+                email: "OWNER@research.local".into(),
+                name: "Owner".into(),
+                is_admin: true,
+            },
+            ..staging_state
+        };
+        let matched = status_from_state(Some(&prod_state));
+        assert!(!matched.account_url_mismatch);
+
+        match prev_account_url {
+            Some(v) => std::env::set_var("ORX_ACCOUNT_URL", v),
+            None => std::env::remove_var("ORX_ACCOUNT_URL"),
+        }
+    }
+
+    #[test]
+    fn paper_tracking_path_validates_and_builds_namespace() {
+        assert_eq!(
+            build_paper_tracking_path("", None).unwrap(),
+            "/api/platform/local-client/paper-tracking"
+        );
+        assert_eq!(
+            build_paper_tracking_path("brief", Some("subscriptionId=abc&mode=daily")).unwrap(),
+            "/api/platform/local-client/paper-tracking/brief?subscriptionId=abc&mode=daily"
+        );
+        assert_eq!(
+            build_paper_tracking_path("/subscriptions/123/run/", None).unwrap(),
+            "/api/platform/local-client/paper-tracking/subscriptions/123/run"
+        );
+        assert!(build_paper_tracking_path("../admin/users", None).is_err());
+        assert!(build_paper_tracking_path("subscriptions/..\\cases", None).is_err());
+        assert!(build_paper_tracking_path("brief", Some("a=1\nb=2")).is_err());
     }
 }

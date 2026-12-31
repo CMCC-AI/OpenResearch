@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 
 use crate::error::{anyhow, Result};
 use crate::local::model::LocalProject;
+use crate::locale::Locale;
 use crate::store::{now_ms, Store};
 
 const WORKBENCH_STATE_FILE: &str = ".metabolomics-workbench.json";
@@ -33,22 +34,23 @@ impl WorkspaceStatusCache {
             .clone()
     }
 
-    fn get_fresh(&self, project_id: &str) -> Option<Value> {
+    fn get_fresh(&self, cache_key: &str) -> Option<Value> {
         let entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         entries
-            .get(project_id)
+            .get(cache_key)
             .filter(|(ts, _)| ts.elapsed() < WORKSPACE_STATUS_CACHE_TTL)
             .map(|(_, val)| val.clone())
     }
 
-    fn insert(&self, project_id: &str, value: Value) {
+    fn insert(&self, cache_key: &str, value: Value) {
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        entries.insert(project_id.to_string(), (Instant::now(), value));
+        entries.insert(cache_key.to_string(), (Instant::now(), value));
     }
 
     fn invalidate(&self, project_id: &str) {
+        let prefix = format!("{project_id}:");
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        entries.remove(project_id);
+        entries.retain(|k, _| k != project_id && !k.starts_with(&prefix));
     }
 }
 
@@ -469,16 +471,24 @@ pub fn analysis_container_image() -> String {
         .unwrap_or_else(|| DEFAULT_ANALYSIS_IMAGE.to_string())
 }
 
-pub(crate) fn build_engine_command(
+pub(crate) fn build_engine_command_for_locale(
     project: Option<&LocalProject>,
     state: Option<&WorkbenchState>,
     args: &[String],
+    locale: Locale,
 ) -> Result<std::process::Command> {
     let pkg_dir = resolve_package_dir()?;
     let db_dir = resolve_database_dir(&pkg_dir);
+    let is_en = locale == Locale::En;
 
     let cmd = if container_mode_enabled() {
-        let project = project.ok_or_else(|| anyhow!("Docker 容器模式需要绑定活动项目目录。"))?;
+        let project = project.ok_or_else(|| {
+            anyhow!(if is_en {
+                "Docker container mode requires an active project directory."
+            } else {
+                "Docker 容器模式需要绑定活动项目目录。"
+            })
+        })?;
         let st = state.cloned().unwrap_or_default();
         let mut docker = std::process::Command::new("docker");
         docker
@@ -487,6 +497,8 @@ pub(crate) fn build_engine_command(
             .arg("--platform=linux/amd64")
             .arg("-v")
             .arg(format!("{}:/workspace:rw", project.repo_path))
+            .arg("-e")
+            .arg(format!("ORX_LOCALE={}", locale.as_tag()))
             .arg("-e")
             .arg("ORX_METABOLOMICS_PROJECT_ROOT=/workspace")
             .arg("-e")
@@ -530,6 +542,7 @@ pub(crate) fn build_engine_command(
             py.creation_flags(CREATE_NO_WINDOW);
         }
         apply_python_runtime_env(&mut py);
+        py.env("ORX_LOCALE", locale.as_tag());
         py.arg(pkg_dir.join("orx_metabolomics.py"));
         for arg in args {
             py.arg(arg);
@@ -561,13 +574,18 @@ fn run_engine_cli(
     project: Option<&LocalProject>,
     state: Option<&WorkbenchState>,
     args: &[String],
+    locale: Locale,
 ) -> Result<Value> {
-    let mut cmd = build_engine_command(project, state, args)?;
+    let mut cmd = build_engine_command_for_locale(project, state, args, locale)?;
+    let is_en = locale == Locale::En;
 
-    let output = cmd
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| anyhow!("启动代谢组学引擎失败：{e}"))?;
+    let output = cmd.stdin(Stdio::null()).output().map_err(|e| {
+        anyhow!(if is_en {
+            format!("Failed to start metabolomics engine: {e}")
+        } else {
+            format!("启动代谢组学引擎失败：{e}")
+        })
+    })?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -607,8 +625,15 @@ fn run_engine_cli(
 }
 
 pub fn check_environment(project: Option<&LocalProject>) -> Result<Value> {
+    check_environment_for_locale(project, Locale::effective_local())
+}
+
+pub fn check_environment_for_locale(
+    project: Option<&LocalProject>,
+    locale: Locale,
+) -> Result<Value> {
     let state = project.and_then(|p| load_workbench_state(p).ok());
-    let mut env = run_engine_cli(project, state.as_ref(), &["check-env".to_string()])?;
+    let mut env = run_engine_cli(project, state.as_ref(), &["check-env".to_string()], locale)?;
     if let Some(obj) = env.as_object_mut() {
         obj.insert(
             "executionMode".into(),
@@ -624,6 +649,14 @@ pub fn check_environment(project: Option<&LocalProject>) -> Result<Value> {
 }
 
 pub fn scan_inputs(project: Option<&LocalProject>, dir: &str) -> Result<Value> {
+    scan_inputs_for_locale(project, dir, Locale::effective_local())
+}
+
+pub fn scan_inputs_for_locale(
+    project: Option<&LocalProject>,
+    dir: &str,
+    locale: Locale,
+) -> Result<Value> {
     let state = project.and_then(|p| load_workbench_state(p).ok());
     run_engine_cli(
         project,
@@ -633,6 +666,7 @@ pub fn scan_inputs(project: Option<&LocalProject>, dir: &str) -> Result<Value> {
             "--path".to_string(),
             dir.to_string(),
         ],
+        locale,
     )
 }
 
@@ -641,16 +675,39 @@ pub fn mount_dataset(
     dir: &str,
     label: Option<&str>,
 ) -> Result<WorkbenchState> {
+    mount_dataset_for_locale(project, dir, label, Locale::effective_local())
+}
+
+pub fn mount_dataset_for_locale(
+    project: &LocalProject,
+    dir: &str,
+    label: Option<&str>,
+    locale: Locale,
+) -> Result<WorkbenchState> {
+    let is_en = locale == Locale::En;
     let trimmed = dir.trim();
     if trimmed.is_empty() {
-        return Err(anyhow!("数据目录路径不能为空"));
+        return Err(anyhow!(if is_en {
+            "Data directory path cannot be empty."
+        } else {
+            "数据目录路径不能为空"
+        }));
     }
-    let canonical = crate::paths::canonicalize(Path::new(trimmed))
-        .map_err(|e| anyhow!("无法访问目录 {trimmed}: {e}"))?;
+    let canonical = crate::paths::canonicalize(Path::new(trimmed)).map_err(|e| {
+        anyhow!(if is_en {
+            format!("Cannot access directory {trimmed}: {e}")
+        } else {
+            format!("无法访问目录 {trimmed}: {e}")
+        })
+    })?;
     if !canonical.is_dir() {
-        return Err(anyhow!("挂载路径必须是目录：{}", canonical.display()));
+        return Err(anyhow!(if is_en {
+            format!("Mount path must be a directory: {}", canonical.display())
+        } else {
+            format!("挂载路径必须是目录：{}", canonical.display())
+        }));
     }
-    let scan = scan_inputs(Some(project), &canonical.to_string_lossy())?;
+    let scan = scan_inputs_for_locale(Some(project), &canonical.to_string_lossy(), locale)?;
     let mut state = load_workbench_state(project)?;
     let canonical_str = canonical.to_string_lossy().into_owned();
     let display_label = label
@@ -721,37 +778,58 @@ pub fn resolve_valid_session_id(
         .map(|s| s.id)
 }
 
+pub(crate) fn resolve_workspace_session_id(
+    has_workspace: bool,
+    store: Option<&Store>,
+    project_id: &str,
+    saved_session_id: Option<&str>,
+) -> Option<String> {
+    if !has_workspace {
+        return None;
+    }
+    match store {
+        Some(store) => resolve_valid_session_id(store, project_id, saved_session_id),
+        None => saved_session_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned),
+    }
+}
+
 pub fn workspace_status(project: &LocalProject) -> Result<Value> {
+    workspace_status_for_locale(project, Locale::effective_local())
+}
+
+pub fn workspace_status_for_locale(project: &LocalProject, locale: Locale) -> Result<Value> {
     let cache = workspace_status_cache();
-    if let Some(cached) = cache.get_fresh(&project.id) {
+    let cache_key = format!("{}:{}", project.id, locale.as_tag());
+    if let Some(cached) = cache.get_fresh(&cache_key) {
         return Ok(cached);
     }
     // Single-flight lock per project prevents overlapping Python `workspace-status`
     // subprocess storms when a call takes longer than the frontend poll interval.
-    let project_lock = cache.lock_for(&project.id);
+    let project_lock = cache.lock_for(&cache_key);
     let _guard = project_lock.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(cached) = cache.get_fresh(&project.id) {
+    if let Some(cached) = cache.get_fresh(&cache_key) {
         return Ok(cached);
     }
-    let mut state = load_workbench_state(project)?;
+    let state = load_workbench_state(project)?;
+    let has_workspace = project_has_metabolomics_workspace(project);
     let mut status = run_engine_cli(
         Some(project),
         Some(&state),
         &["workspace-status".to_string()],
+        locale,
     )?;
     let store = Store::open().ok();
-    let effective_session_id = match store.as_ref() {
-        Some(store) => {
-            let resolved =
-                resolve_valid_session_id(store, &project.id, state.session_id.as_deref());
-            if resolved != state.session_id {
-                state.session_id = resolved.clone();
-                let _ = save_workbench_state(project, &mut state);
-            }
-            resolved
-        }
-        None => state.session_id.clone(),
-    };
+    // Read-only invariant: never create `.metabolomics-workbench.json` or bind
+    // an unrelated project's chat session during a status query.
+    let effective_session_id = resolve_workspace_session_id(
+        has_workspace,
+        store.as_ref(),
+        &project.id,
+        state.session_id.as_deref(),
+    );
     let jobs = store
         .as_ref()
         .and_then(|s| s.list_local_jobs_for_project(&project.id, 20).ok())
@@ -763,7 +841,7 @@ pub fn workspace_status(project: &LocalProject) -> Result<Value> {
         .collect();
     if let Some(obj) = status.as_object_mut() {
         if let Some(stages) = obj.get_mut("stages").and_then(Value::as_array_mut) {
-            overlay_active_jobs_onto_stages(stages, &active_jobs);
+            overlay_active_jobs_onto_stages_for_locale(stages, &active_jobs, locale);
         }
         obj.insert("projectId".into(), json!(project.id));
         obj.insert("projectName".into(), json!(project.name));
@@ -773,14 +851,24 @@ pub fn workspace_status(project: &LocalProject) -> Result<Value> {
         obj.insert("recentRuns".into(), json!(state.recent_runs));
         obj.insert("activeJobs".into(), json!(active_jobs));
     }
-    cache.insert(&project.id, status.clone());
+    cache.insert(&cache_key, status.clone());
     Ok(status)
 }
 
+#[cfg(test)]
 fn overlay_active_jobs_onto_stages(
     stages: &mut [Value],
     active_jobs: &[crate::store::local_jobs::LocalJobRecord],
 ) {
+    overlay_active_jobs_onto_stages_for_locale(stages, active_jobs, Locale::ZhCn);
+}
+
+fn overlay_active_jobs_onto_stages_for_locale(
+    stages: &mut [Value],
+    active_jobs: &[crate::store::local_jobs::LocalJobRecord],
+    locale: Locale,
+) {
+    let is_en = locale == Locale::En;
     for stage in stages.iter_mut() {
         let Some(stage_obj) = stage.as_object_mut() else {
             continue;
@@ -836,11 +924,17 @@ fn overlay_active_jobs_onto_stages(
                     .map(str::trim)
                     .filter(|s| !s.is_empty()),
             ) {
-                (Some(msg), Some(item)) if !msg.contains(item) => {
-                    Some(format!("{msg}（当前：{item}）"))
-                }
+                (Some(msg), Some(item)) if !msg.contains(item) => Some(if is_en {
+                    format!("{msg} (current: {item})")
+                } else {
+                    format!("{msg}（当前：{item}）")
+                }),
                 (Some(msg), _) => Some(msg.to_string()),
-                (None, Some(item)) => Some(format!("正在处理：{item}")),
+                (None, Some(item)) => Some(if is_en {
+                    format!("Processing: {item}")
+                } else {
+                    format!("正在处理：{item}")
+                }),
                 (None, None) => job.phase.clone(),
             };
             // Prefer the manifest's feature-export detail when it is more specific, otherwise job message.
@@ -848,7 +942,13 @@ fn overlay_active_jobs_onto_stages(
                 (Some(ed), Some(jd)) if ed.contains('/') && !jd.contains('/') => ed,
                 (_, Some(jd)) => jd,
                 (Some(ed), None) => ed,
-                (None, None) => "后台任务运行中".to_string(),
+                (None, None) => {
+                    if is_en {
+                        "Background job running".to_string()
+                    } else {
+                        "后台任务运行中".to_string()
+                    }
+                }
             };
             stage_obj.insert("detail".into(), json!(chosen));
         } else if stage_obj.get("status").and_then(Value::as_str) == Some("running")
@@ -862,7 +962,11 @@ fn overlay_active_jobs_onto_stages(
             {
                 stage_obj.insert(
                     "detail".into(),
-                    json!("检测到未正常结束的运行记录（进程已不在运行且无活动更新）"),
+                    json!(if is_en {
+                        "Detected an incomplete run record (process is no longer running with no recent updates)"
+                    } else {
+                        "检测到未正常结束的运行记录（进程已不在运行且无活动更新）"
+                    }),
                 );
             }
         }
@@ -870,13 +974,27 @@ fn overlay_active_jobs_onto_stages(
 }
 
 pub fn list_tools() -> Result<Value> {
-    run_engine_cli(None, None, &["list-tools".to_string()])
+    run_engine_cli(
+        None,
+        None,
+        &["list-tools".to_string()],
+        Locale::effective_local(),
+    )
 }
 
 pub fn run_deterministic_tool(
     project: &LocalProject,
     tool_name: &str,
     arguments: &Value,
+) -> Result<Value> {
+    run_deterministic_tool_for_locale(project, tool_name, arguments, Locale::effective_local())
+}
+
+pub fn run_deterministic_tool_for_locale(
+    project: &LocalProject,
+    tool_name: &str,
+    arguments: &Value,
+    locale: Locale,
 ) -> Result<Value> {
     let mut state = load_workbench_state(project)?;
     let args_json = serde_json::to_string(arguments)?;
@@ -890,6 +1008,7 @@ pub fn run_deterministic_tool(
             "--args-json".to_string(),
             args_json,
         ],
+        locale,
     )?;
     state.recent_runs.insert(
         0,
@@ -907,8 +1026,17 @@ pub fn run_deterministic_tool(
 }
 
 pub fn list_reviews(project: &LocalProject) -> Result<Value> {
+    list_reviews_for_locale(project, Locale::effective_local())
+}
+
+pub fn list_reviews_for_locale(project: &LocalProject, locale: Locale) -> Result<Value> {
     let state = load_workbench_state(project)?;
-    run_engine_cli(Some(project), Some(&state), &["review-list".to_string()])
+    run_engine_cli(
+        Some(project),
+        Some(&state),
+        &["review-list".to_string()],
+        locale,
+    )
 }
 
 pub fn get_review(
@@ -916,6 +1044,16 @@ pub fn get_review(
     file_id: &str,
     offset: usize,
     limit: usize,
+) -> Result<Value> {
+    get_review_for_locale(project, file_id, offset, limit, Locale::effective_local())
+}
+
+pub fn get_review_for_locale(
+    project: &LocalProject,
+    file_id: &str,
+    offset: usize,
+    limit: usize,
+    locale: Locale,
 ) -> Result<Value> {
     let state = load_workbench_state(project)?;
     run_engine_cli(
@@ -930,10 +1068,20 @@ pub fn get_review(
             "--limit".to_string(),
             limit.to_string(),
         ],
+        locale,
     )
 }
 
 pub fn save_review(project: &LocalProject, file_id: &str, payload: &Value) -> Result<Value> {
+    save_review_for_locale(project, file_id, payload, Locale::effective_local())
+}
+
+pub fn save_review_for_locale(
+    project: &LocalProject,
+    file_id: &str,
+    payload: &Value,
+    locale: Locale,
+) -> Result<Value> {
     let state = load_workbench_state(project)?;
     run_engine_cli(
         Some(project),
@@ -945,10 +1093,20 @@ pub fn save_review(project: &LocalProject, file_id: &str, payload: &Value) -> Re
             "--payload-json".to_string(),
             serde_json::to_string(payload)?,
         ],
+        locale,
     )
 }
 
 pub fn validate_review(project: &LocalProject, file_id: &str, sha256: &str) -> Result<Value> {
+    validate_review_for_locale(project, file_id, sha256, Locale::effective_local())
+}
+
+pub fn validate_review_for_locale(
+    project: &LocalProject,
+    file_id: &str,
+    sha256: &str,
+    locale: Locale,
+) -> Result<Value> {
     let state = load_workbench_state(project)?;
     run_engine_cli(
         Some(project),
@@ -960,10 +1118,20 @@ pub fn validate_review(project: &LocalProject, file_id: &str, sha256: &str) -> R
             "--sha256".to_string(),
             sha256.to_string(),
         ],
+        locale,
     )
 }
 
 pub fn approve_review(project: &LocalProject, file_id: &str, payload: &Value) -> Result<Value> {
+    approve_review_for_locale(project, file_id, payload, Locale::effective_local())
+}
+
+pub fn approve_review_for_locale(
+    project: &LocalProject,
+    file_id: &str,
+    payload: &Value,
+    locale: Locale,
+) -> Result<Value> {
     let state = load_workbench_state(project)?;
     run_engine_cli(
         Some(project),
@@ -975,6 +1143,7 @@ pub fn approve_review(project: &LocalProject, file_id: &str, payload: &Value) ->
             "--payload-json".to_string(),
             serde_json::to_string(payload)?,
         ],
+        locale,
     )
 }
 
@@ -983,6 +1152,22 @@ pub fn preview_artifact(
     rel_or_abs: &str,
     offset: usize,
     limit: usize,
+) -> Result<Value> {
+    preview_artifact_for_locale(
+        project,
+        rel_or_abs,
+        offset,
+        limit,
+        Locale::effective_local(),
+    )
+}
+
+pub fn preview_artifact_for_locale(
+    project: &LocalProject,
+    rel_or_abs: &str,
+    offset: usize,
+    limit: usize,
+    locale: Locale,
 ) -> Result<Value> {
     let state = load_workbench_state(project)?;
     run_engine_cli(
@@ -997,12 +1182,27 @@ pub fn preview_artifact(
             "--limit".to_string(),
             limit.to_string(),
         ],
+        locale,
     )
 }
 
 pub fn resolve_output_artifact_path(project: &LocalProject, rel_or_abs: &str) -> Result<PathBuf> {
-    let out_root = crate::paths::canonicalize(project_outputs_dir(project))
-        .map_err(|e| anyhow!("项目输出目录不可访问：{e}"))?;
+    resolve_output_artifact_path_for_locale(project, rel_or_abs, Locale::effective_local())
+}
+
+pub fn resolve_output_artifact_path_for_locale(
+    project: &LocalProject,
+    rel_or_abs: &str,
+    locale: Locale,
+) -> Result<PathBuf> {
+    let is_en = locale == Locale::En;
+    let out_root = crate::paths::canonicalize(project_outputs_dir(project)).map_err(|e| {
+        anyhow!(if is_en {
+            format!("Project outputs directory is inaccessible: {e}")
+        } else {
+            format!("项目输出目录不可访问：{e}")
+        })
+    })?;
     let candidate = Path::new(rel_or_abs);
     let joined = if candidate.is_absolute() {
         candidate.to_path_buf()
@@ -1011,15 +1211,26 @@ pub fn resolve_output_artifact_path(project: &LocalProject, rel_or_abs: &str) ->
     } else {
         PathBuf::from(&project.repo_path).join(candidate)
     };
-    let resolved = crate::paths::canonicalize(&joined)
-        .map_err(|e| anyhow!("产物文件不存在或不可访问：{e}"))?;
+    let resolved = crate::paths::canonicalize(&joined).map_err(|e| {
+        anyhow!(if is_en {
+            format!("Artifact file does not exist or is inaccessible: {e}")
+        } else {
+            format!("产物文件不存在或不可访问：{e}")
+        })
+    })?;
     if !resolved.starts_with(&out_root) {
-        return Err(anyhow!(
+        return Err(anyhow!(if is_en {
+            "Security restriction: only files inside the project outputs/ directory are allowed."
+        } else {
             "安全限制：仅允许访问当前项目 outputs/ 下的产物文件"
-        ));
+        }));
     }
     if !resolved.is_file() {
-        return Err(anyhow!("目标不是文件：{}", resolved.display()));
+        return Err(anyhow!(if is_en {
+            format!("Target is not a file: {}", resolved.display())
+        } else {
+            format!("目标不是文件：{}", resolved.display())
+        }));
     }
     Ok(resolved)
 }
@@ -1251,6 +1462,67 @@ mod tests {
         assert_eq!(
             resolve_valid_session_id(&store, &proj.id, Some("chat_deleted")),
             None
+        );
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_workspace_session_id_never_exposes_non_metabolomics_project_sessions() {
+        let dir = std::env::temp_dir().join(format!(
+            "orx-meta-non-ws-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open_at(dir.clone()).unwrap();
+        let proj = sample_project(&dir);
+        store.create_local_project(&proj).unwrap();
+
+        let unrelated = crate::store::StoredChatSession {
+            id: "chat_unrelated".into(),
+            project_id: proj.id.clone(),
+            harness: "opencode".into(),
+            native_session_id: None,
+            title: Some("无关历史任务".into()),
+            title_source: None,
+            model: None,
+            service_tier: None,
+            permission_mode: None,
+            plan_mode: false,
+            plan_reset_pending: false,
+            reasoning_level: None,
+            archived: false,
+            context_usage_json: None,
+            bootstrap_context: None,
+            goal: None,
+            autonomy: Some("agentic".into()),
+            active_leaf_id: None,
+            parent_session_id: None,
+            side_parent_session_id: None,
+            side_parent_leaf_id: None,
+            created_at: 10,
+            updated_at: 20,
+        };
+        store.create_chat_session(&unrelated).unwrap();
+
+        assert!(!project_has_metabolomics_workspace(&proj));
+        assert_eq!(
+            resolve_workspace_session_id(false, Some(&store), &proj.id, None),
+            None
+        );
+        assert_eq!(
+            resolve_workspace_session_id(false, Some(&store), &proj.id, Some("chat_unrelated")),
+            None
+        );
+        assert!(!workbench_state_path(&proj).exists());
+
+        assert_eq!(
+            resolve_workspace_session_id(true, Some(&store), &proj.id, Some("chat_unrelated"))
+                .as_deref(),
+            Some("chat_unrelated")
         );
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);

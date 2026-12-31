@@ -4,7 +4,7 @@
 //! `$XDG_CONFIG_HOME/mobilesci/credentials.json` (falling back to
 //! `~/.config/mobilesci/credentials.json`), written owner-only (mode 0600).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use tokio::fs;
@@ -257,23 +257,49 @@ pub async fn load_credentials() -> Result<Option<Credentials>> {
     }
 }
 
-/// Persists credentials as pretty JSON with a trailing newline, mode 0600.
+/// Write bytes to a sibling temporary file created with mode 0600 on Unix,
+/// then atomically rename into place so credentials are never briefly readable.
+fn write_owner_only_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_file_name(format!(
+        ".{}.tmp-{}",
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("secret"),
+        uuid::Uuid::new_v4()
+    ));
+    let write_res = (|| -> Result<()> {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts.open(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+    if let Err(err) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err.into());
+    }
+    Ok(())
+}
+
+/// Persists credentials as pretty JSON with a trailing newline, atomically mode 0600.
 pub async fn save_credentials(creds: &Credentials) -> Result<()> {
     let path = credentials_path();
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).await?;
-    }
     let body = format!("{}\n", serde_json::to_string_pretty(creds)?);
-    fs::write(&path, body).await?;
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let perms = std::fs::Permissions::from_mode(0o600);
-        fs::set_permissions(&path, perms).await?;
-    }
-
-    Ok(())
+    write_owner_only_file(&path, body.as_bytes())
 }
 
 /// Removes the credentials file. Succeeds even if it does not exist (`force`).
@@ -325,17 +351,8 @@ fn save_overleaf_credentials(credentials: &OverleafCredentials) -> Result<()> {
             Err(e) => Err(e.into()),
         };
     }
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let body = serde_json::to_string_pretty(credentials)?;
-    std::fs::write(&path, format!("{body}\n"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-    }
-    Ok(())
+    let body = format!("{}\n", serde_json::to_string_pretty(credentials)?);
+    write_owner_only_file(&path, body.as_bytes())
 }
 
 fn non_empty(value: String) -> Option<String> {
@@ -385,46 +402,46 @@ pub fn clear_overleaf_session() -> Result<()> {
 /// `store::data_dir()` between the `$ORX_DATA_DIR` override and the XDG default.
 ///
 /// `settings.json` (in `config_dir()`, deliberately *outside* the data dir so it
-/// can point *at* it without a chicken-and-egg) is owned by `crate::telemetry`,
+/// can point *at* it without a chicken-and-egg) is owned by `crate::local_settings`,
 /// which already guards it with an in-process mutex + cross-process flock +
 /// atomic temp-and-rename RMW. We delegate rather than add a second writer — a
-/// naive whole-object write here would clobber `installId`/`telemetryDisabled`
+/// naive whole-object write here would clobber other persisted settings fields
 /// (and vice-versa). Sync because `store::data_dir()` calls it on every open.
 pub fn settings_data_dir() -> Option<PathBuf> {
-    crate::telemetry::persisted_data_dir().map(PathBuf::from)
+    crate::local_settings::persisted_data_dir().map(PathBuf::from)
 }
 
 pub fn settings_cache_dir() -> Option<PathBuf> {
-    crate::telemetry::persisted_cache_dir().map(PathBuf::from)
+    crate::local_settings::persisted_cache_dir().map(PathBuf::from)
 }
 
 /// Set or clear the persisted data dir, preserving every other settings field.
-/// Delegates to `telemetry::set_persisted_data_dir` (the locked, atomic RMW).
+/// Delegates to `local_settings::set_persisted_data_dir` (the locked, atomic RMW).
 /// `None` clears it (revert to the env/XDG/default chain).
 pub fn set_settings_data_dir(data_dir: Option<String>) -> Result<()> {
-    crate::telemetry::set_persisted_data_dir(data_dir)?;
+    crate::local_settings::set_persisted_data_dir(data_dir)?;
     Ok(())
 }
 
 /// The persisted default compute target for local-mode launches, if any:
-/// `(backend, flavor)`. Lives in the telemetry-owned `settings.json` for the
+/// `(backend, flavor)`. Lives in the `local_settings`-owned `settings.json` for the
 /// same single-writer reason as the data dir above.
 pub fn compute_default() -> Option<(String, Option<String>)> {
-    crate::telemetry::compute_default()
+    crate::local_settings::compute_default()
 }
 
 /// Set or clear the default compute target, preserving every other settings
-/// field. Delegates to `telemetry::set_compute_default` (the locked, atomic
+/// field. Delegates to `local_settings::set_compute_default` (the locked, atomic
 /// RMW). `None` backend clears both backend and flavor.
 pub fn set_compute_default(backend: Option<String>, flavor: Option<String>) -> Result<()> {
-    crate::telemetry::set_compute_default(backend, flavor)?;
+    crate::local_settings::set_compute_default(backend, flavor)?;
     Ok(())
 }
 
 /// Literature sources disabled in Settings (`settings.json`) or via
 /// `ORX_DISABLED_LIT_SOURCES` (comma-separated `LitSource::as_str()` names).
 pub fn disabled_lit_sources() -> Vec<String> {
-    let mut disabled = crate::telemetry::disabled_lit_sources();
+    let mut disabled = crate::local_settings::disabled_lit_sources();
     if let Ok(raw) = std::env::var("ORX_DISABLED_LIT_SOURCES") {
         for item in raw.split(',').map(|s| s.trim().to_ascii_lowercase()) {
             if !item.is_empty() && !disabled.iter().any(|existing| existing == &item) {
@@ -436,11 +453,11 @@ pub fn disabled_lit_sources() -> Vec<String> {
 }
 
 pub fn github_for_new_projects() -> bool {
-    crate::telemetry::github_for_new_projects()
+    crate::local_settings::github_for_new_projects()
 }
 
 pub fn set_github_for_new_projects(enabled: bool) -> Result<()> {
-    crate::telemetry::set_github_for_new_projects(enabled)?;
+    crate::local_settings::set_github_for_new_projects(enabled)?;
     Ok(())
 }
 
@@ -448,20 +465,20 @@ pub fn set_github_for_new_projects(enabled: bool) -> Result<()> {
 /// the telemetry-owned `settings.json` for the same single-writer reason as the
 /// data dir above. Read by `updates::auto_update_eligible`.
 pub fn auto_update_enabled() -> bool {
-    crate::telemetry::auto_update_enabled()
+    crate::local_settings::auto_update_enabled()
 }
 
 pub fn set_auto_update_enabled(enabled: bool) -> Result<()> {
-    crate::telemetry::set_auto_update_enabled(enabled)?;
+    crate::local_settings::set_auto_update_enabled(enabled)?;
     Ok(())
 }
 
 pub fn github_default_prompt_seen() -> bool {
-    crate::telemetry::github_default_prompt_seen()
+    crate::local_settings::github_default_prompt_seen()
 }
 
 pub fn set_github_default_prompt_seen(seen: bool) -> Result<()> {
-    crate::telemetry::set_github_default_prompt_seen(seen)?;
+    crate::local_settings::set_github_default_prompt_seen(seen)?;
     Ok(())
 }
 
@@ -607,17 +624,17 @@ pub struct SshSettings {
 }
 
 pub fn ssh_settings() -> Result<SshSettings> {
-    crate::telemetry::ssh_settings()
+    crate::local_settings::ssh_settings()
 }
 
 pub fn set_ssh_host(host: String, options: SshHostSettings) -> Result<()> {
     crate::jobs::ssh::validate_host_options(&options)?;
-    crate::telemetry::set_ssh_host(host, options)?;
+    crate::local_settings::set_ssh_host(host, options)?;
     Ok(())
 }
 
 pub fn set_ssh_default(host: Option<String>) -> Result<()> {
-    crate::telemetry::set_ssh_default(host)?;
+    crate::local_settings::set_ssh_default(host)?;
     Ok(())
 }
 

@@ -120,7 +120,7 @@ export function LocalModelSetup({ installed, onConnected, dialogOnly = false, on
         }>
           <div className="space-y-4">
             {!installed && <div className="text-sm text-accent-red">
-              <p>模型执行环境未就绪，请联系管理员检查配置。</p>
+              <p>{m.local_model_env_not_ready()}</p>
             </div>}
             <OptionPicker choices={SERVERS} value={serverId} title={m.local_models_server()} header={m.local_models_server()} variant="field" floating dropDown disabled={busy}
               renderLabel={(choice) => <>{choice.id === "openai-compatible" ? m.local_models_custom_endpoint() : choice.label}{choice.id === "openai-compatible" && <span className="ml-1 text-xs font-normal text-subtext">{m.local_models_compatible_api()}</span>}</>}
@@ -151,7 +151,7 @@ export function LocalModelSetup({ installed, onConnected, dialogOnly = false, on
               <p className="text-sm text-subtext">{m.local_models_context_hint()}</p>
               <label className="flex items-center gap-2 text-sm text-text cursor-pointer select-none">
                 <input type="checkbox" checked={imageInput} disabled={busy} onChange={(e) => { updateDraft({ imageInput: e.target.checked }); }} className="size-4 accent-primary rounded border-border" />
-                <span>支持图片输入（多模态识图）</span>
+                <span>{m.local_model_vision()}</span>
               </label>
 
             </>}

@@ -1,4 +1,5 @@
 import { isExternalMarkdownTarget, resolveMarkdownTarget } from "./markdownTarget.ts";
+import { m } from "./paraglide/messages.js";
 
 export interface MaterialFile { id: string; path: string; size: number; sha256: string; format: string; status: string; note?: string }
 export interface MaterialPackage { id: string; projectId: string; createdAt?: number; ready?: boolean; files: MaterialFile[] }
@@ -13,8 +14,15 @@ export function materialKind(file: MaterialFile): MaterialKind {
   return /\.(md|markdown|mdown)$/i.test(file.path) ? "markdown" : "text";
 }
 export function materialStatus(file: MaterialFile): string {
-  const statuses: Record<string, string> = { ready: "可读取", "on-demand": "按页读取", "needs-vision": "需视觉读取", unsupported: "需专用工具", failed: "解析失败", stored: "原件已保存" };
-  return statuses[file.status] ?? file.status;
+  const statuses: Record<string, () => string> = {
+    ready: m.mat_status_ready,
+    "on-demand": m.mat_status_on_demand,
+    "needs-vision": m.mat_status_needs_vision,
+    unsupported: m.mat_status_unsupported,
+    failed: m.mat_status_failed,
+    stored: m.mat_status_stored,
+  };
+  return statuses[file.status] ? statuses[file.status]() : file.status;
 }
 export function materialUrl(id: string, source: string, action: "preview" | "download") {
   return `/api/materials/${encodeURIComponent(id)}/${encodeURIComponent(source)}/${action}`;
@@ -29,7 +37,7 @@ export function materialTree(files: MaterialFile[]): MaterialNode[] {
   const folders = new Map<string, Extract<MaterialNode, { kind: "folder" }>>();
   for (const file of files) {
     const parts = file.path.split("/");
-    if (parts.some(part => !part || part === "." || part === "..") || file.path.includes("\\")) throw new Error("材料目录包含无效路径");
+    if (parts.some(part => !part || part === "." || part === "..") || file.path.includes("\\")) throw new Error(m.mat_invalid_path());
     let children = root;
     for (let index = 0; index < parts.length - 1; index++) {
       const path = parts.slice(0, index + 1).join("/");

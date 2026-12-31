@@ -1,6 +1,17 @@
+[workspace]
+members = [
+    ".",
+    "crates/msci-core",
+    "crates/msci-contracts",
+    "crates/msci-literature",
+    "crates/msci-compute",
+]
+exclude = ["windows/launcher"]
+resolver = "2"
+
 [package]
 name = "openresearch-cli"
-version = "0.2.30-mobilesci.1"
+version = "1.1.0"
 edition = "2021"
 description = "OpenResearch CLI (orx) — Rust port"
 repository = "https://github.com/alphaXiv/OpenResearch"
@@ -18,6 +29,10 @@ desktop = ["dep:tao", "dep:wry", "dep:gtk", "dep:png"]
 
 [dependencies]
 dom_query = "0.28"
+msci-core = { path = "crates/msci-core" }
+msci-contracts = { path = "crates/msci-contracts" }
+msci-literature = { path = "crates/msci-literature" }
+msci-compute = { path = "crates/msci-compute" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "time", "fs", "process", "sync", "signal"] }
 tokio-util = { version = "0.7", features = ["io", "rt"] }
 # rustls instead of the default native-tls: avoids an OpenSSL dependency so the
@@ -57,6 +72,9 @@ portable-pty = "0.9"
 # async fns in the Harness trait (object-safe `dyn Harness` in the registry).
 async-trait = "0.1"
 sha2 = "0.10"
+# Ed25519 manifest signature verification for self-hosted client updates.
+# Already present in Cargo.lock transitively via rustls.
+ring = "0.17"
 # Import the Overleaf editor session cookie from a local browser store, so the
 # user need not paste it. Chromium on macOS encrypts cookies with AES-128-CBC
 # under a Keychain-held key (PBKDF2-HMAC-SHA1). Pure-Rust RustCrypto crates, so
@@ -87,7 +105,7 @@ libc = "0.2"
 # `--version` fast path in harness detection), total RAM for the agent idle
 # policy, the desktop app's single instance and taskbar identity, and the
 # registry PATH a running orx re-reads. Already in the tree.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Power", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_Console", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Power", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_Console", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
 # Desktop app mode (src/commands/app.rs): the dashboard in its own window. tao

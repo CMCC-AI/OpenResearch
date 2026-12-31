@@ -184,8 +184,8 @@ pub(crate) fn first_json_object(text: &str) -> Option<&str> {
 /// The built-in roles as picks: id plus the first two lines of the role
 /// prompt (its title and one-line summary). The prompt body itself is tuned
 /// by the core team and never leaves the process.
-pub(crate) fn built_in_picks() -> Vec<Pick> {
-    crate::local::research::ROLES
+pub fn built_in_picks_for_locale(locale: crate::locale::Locale) -> Vec<Pick> {
+    crate::local::research::roles_for_locale(locale)
         .iter()
         .map(|(id, prompt)| {
             let (name, description) = crate::local::research::role_brief(id, prompt);
@@ -196,6 +196,10 @@ pub(crate) fn built_in_picks() -> Vec<Pick> {
             }
         })
         .collect()
+}
+
+pub(crate) fn built_in_picks() -> Vec<Pick> {
+    built_in_picks_for_locale(crate::locale::Locale::effective_local())
 }
 
 /// The custom agents the user has saved, as picks.

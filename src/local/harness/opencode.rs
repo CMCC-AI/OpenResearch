@@ -48,6 +48,8 @@ use crate::local::opencode::{find_opencode, ResolvedBinary};
 const OPENCODE_REINSTALL: &str =
     "Reinstall opencode (curl -fsSL https://opencode.ai/install | bash)";
 
+#[path = "opencode_catalog_cache.rs"]
+mod catalog_cache;
 #[path = "opencode_v2.rs"]
 mod v2;
 
@@ -67,6 +69,11 @@ impl OpenCode {
             if snapshot {
                 info.record_bin(&discovered, BinProbe::Unknown);
                 config = snapshot_config().0;
+                if let Some(cached) = catalog_cache::load(&discovered) {
+                    info.models = cached.models;
+                    info.authenticated |= cached.authenticated;
+                    info.supports_steering = cached.supports_steering;
+                }
             } else {
                 match super::detect::timed_probe(
                     "opencode",
@@ -352,8 +359,8 @@ fn snapshot_config() -> (Value, bool) {
     let connections = crate::local::local_models::read().unwrap_or_default();
     let global = crate::local::opencode::runtime_config_dir();
     let mut paths = vec![global.join("opencode.json")];
-    let bundled = crate::local::opencode::using_bundled_opencode();
-    if !bundled {
+    let isolated = crate::local::opencode::isolated_runtime_active();
+    if !isolated {
         if let Some(custom) = crate::local::shell_env::var("OPENCODE_CONFIG") {
             paths.push(PathBuf::from(custom));
         }
@@ -364,7 +371,7 @@ fn snapshot_config() -> (Value, bool) {
             }
         }
     }
-    let inline = if bundled {
+    let inline = if isolated {
         None
     } else {
         crate::local::shell_env::var("OPENCODE_CONFIG_CONTENT")
@@ -376,7 +383,7 @@ fn snapshot_config() -> (Value, bool) {
             .map(|value| value.to_string_lossy())
             .as_deref(),
     );
-    if crate::local::platform_gateway::has_gateway_models() {
+    if crate::local::platform_gateway::has_gateway_config() {
         let _ = crate::local::platform_gateway::merge_config(&mut config, None);
     }
     if !connections.is_empty() {
@@ -1122,80 +1129,6 @@ fn question_cards(props: &Value, plan_exit_calls: &HashSet<String>) -> Option<Ve
         .collect()
 }
 
-fn question_reply(
-    prompt: &WirePrompt,
-    answer: &PromptAnswer,
-    saved: &[WirePart],
-) -> Result<(String, Option<Vec<Vec<String>>>)> {
-    let id = prompt
-        .native_id
-        .as_deref()
-        .ok_or_else(|| anyhow!("question has no reply id"))?;
-    let submitted = if answer.approve {
-        submitted_answers(&answer.answers, answer.note.as_ref()).to_vec()
-    } else {
-        Vec::new()
-    };
-    let count = prompt
-        .tool_input
-        .as_ref()
-        .and_then(|input| input["questionCount"].as_u64())
-        .unwrap_or(1) as usize;
-    if count <= 1 {
-        return Ok((id.into(), Some(vec![submitted])));
-    }
-    let (request, index): (String, usize) = serde_json::from_str(id)?;
-    let mut answers = vec![None; count];
-    for part in saved {
-        let Some(prior) = part
-            .prompt
-            .as_ref()
-            .filter(|p| p.resolved && p.approved.is_some())
-        else {
-            continue;
-        };
-        let Some((saved_request, saved_index)) = prior
-            .native_id
-            .as_deref()
-            .and_then(|id| serde_json::from_str::<(String, usize)>(id).ok())
-        else {
-            continue;
-        };
-        if saved_request == request {
-            if let Some(slot) = answers.get_mut(saved_index) {
-                *slot = Some(if prior.approved == Some(true) {
-                    submitted_answers(&prior.answers, prior.note.as_ref()).to_vec()
-                } else {
-                    Vec::new()
-                });
-            }
-        }
-    }
-    *answers
-        .get_mut(index)
-        .ok_or_else(|| anyhow!("question index is out of range"))? = Some(submitted);
-    Ok((request, answers.into_iter().collect()))
-}
-
-/// POST a permission decision to the live serve session (v1 API). `response` is
-/// `once` | `always` | `reject`.
-async fn post_permission(
-    http: &reqwest::Client,
-    base: &str,
-    native_session: &str,
-    permission_id: &str,
-    response: &str,
-) -> Result<()> {
-    http.post(format!(
-        "{base}/session/{native_session}/permissions/{permission_id}"
-    ))
-    .json(&json!({ "response": response }))
-    .send()
-    .await?
-    .error_for_status()?;
-    Ok(())
-}
-
 fn submitted_answers<'a>(answers: &'a [String], note: Option<&'a String>) -> &'a [String] {
     if !answers.is_empty() {
         answers
@@ -1236,56 +1169,6 @@ async fn reply_inline(ctx: &ResumeCtx, prompt: &WirePrompt, answer: &PromptAnswe
         .await
         .ok_or_else(|| anyhow!("OpenCode serve is not running"))?;
     v2::reply(ctx, &endpoint, prompt, answer).await
-}
-
-async fn reply_v1(
-    endpoint: &crate::local::opencode::AgentEndpoint,
-    native_session: Option<&str>,
-    prompt: &WirePrompt,
-    answer: &PromptAnswer,
-    saved: &[WirePart],
-) -> Result<bool> {
-    let request_id = prompt
-        .native_id
-        .as_deref()
-        .ok_or_else(|| anyhow!("opencode prompt has no reply id"))?;
-    let base = &endpoint.base_url;
-    let http = &endpoint.client;
-
-    match prompt.kind.as_str() {
-        "permission" => {
-            let native_session = native_session.ok_or_else(|| {
-                anyhow!("opencode session has no native id — cannot deliver the reply")
-            })?;
-            let response = if answer.approve { "once" } else { "reject" };
-            post_permission(http, base, native_session, request_id, response).await?;
-        }
-        "question" => {
-            let (request_id, answers) = question_reply(prompt, answer, saved)?;
-            let Some(answers) = answers else {
-                return Ok(false);
-            };
-            if answers.iter().all(Vec::is_empty) {
-                http.post(format!("{base}/question/{request_id}/reject"))
-                    .json(&json!({}))
-                    .send()
-                    .await?
-                    .error_for_status()?;
-            } else {
-                http.post(format!("{base}/question/{request_id}/reply"))
-                    .json(&json!({ "answers": answers }))
-                    .send()
-                    .await?
-                    .error_for_status()?;
-            }
-        }
-        other => {
-            return Err(anyhow!(
-                "opencode cannot reply to a `{other}` prompt inline"
-            ))
-        }
-    }
-    Ok(true)
 }
 
 /// Session mode → opencode built-in agent name. `Plan` runs the read-only
@@ -1838,78 +1721,6 @@ async fn surface_card(ctx: &mut TurnCtx, card: WirePrompt) {
     let part_id = format!("{}:{request_id}", ctx.assistant.id);
     ctx.upsert_part(WirePart::prompt(part_id, card));
     let _ = ctx.flush_active_async().await;
-}
-
-/// Handle an interactive-prompt SSE event (`permission.asked` / `question.asked`)
-/// for this session. Returns `true` if it consumed the event (so the caller
-/// skips `handle_event`), `false` otherwise.
-///
-/// Permissions honor the session's policy: Auto-approve replies `once` to an
-/// `ask` request, while Default surfaces a card. Explicit denies never emit an
-/// approval request, so neither policy overrides them. Questions always surface — there's no
-/// sensible auto-answer. A single flaky auto-reply must not lose the whole turn,
-/// so on POST failure we fall back to surfacing the card rather than erroring.
-async fn handle_prompt_event(
-    ctx: &mut TurnCtx,
-    native_id: &str,
-    base: &str,
-    event: &Value,
-    plan_exit_calls: &HashSet<String>,
-) -> Result<bool> {
-    let props = event.get("properties").unwrap_or(&Value::Null);
-    // Only this session's prompts (the /event stream is global across sessions).
-    if props.get("sessionID").and_then(Value::as_str) != Some(native_id) {
-        // Not a match — but if it *is* a prompt event for another session, still
-        // report "not consumed" so handle_event ignores it too (it will, by id).
-        return Ok(false);
-    }
-    match event.get("type").and_then(Value::as_str) {
-        Some("permission.asked") => {
-            let Some(card) = permission_card(props) else {
-                // No request id to reply to — surface it as an error so the turn
-                // isn't silently wedged waiting on an answer no one can give.
-                ctx.push_error("opencode asked for a permission we couldn't parse".into());
-                let _ = ctx.flush_active_async().await;
-                return Ok(true);
-            };
-            // Auto-approve handles native `ask` requests; Default surfaces them.
-            let auto_approve = opencode_auto_approve(ctx.permission_mode);
-            match (auto_approve, card.native_id.as_deref()) {
-                (true, Some(id)) => {
-                    // Reply without surfacing a card — keep the turn flowing. If
-                    // the reply POST fails, don't kill the turn: fall back to a
-                    // card so the user can decide.
-                    if let Err(err) = post_permission(ctx.http(), base, native_id, id, "once").await
-                    {
-                        eprintln!("orx up: opencode auto-approve failed, surfacing card: {err}");
-                        surface_card(ctx, card).await;
-                    }
-                }
-                _ => surface_card(ctx, card).await,
-            }
-            Ok(true)
-        }
-        Some("question.asked") => {
-            match question_cards(props, plan_exit_calls) {
-                Some(cards) => {
-                    for card in cards {
-                        let request_id = card.native_id.as_deref().unwrap_or_default();
-                        ctx.upsert_part(WirePart::prompt(
-                            format!("{}:{request_id}", ctx.assistant.id),
-                            card,
-                        ));
-                    }
-                    ctx.flush_active_async().await?;
-                }
-                None => {
-                    ctx.push_error("opencode asked a question we couldn't parse".into());
-                    let _ = ctx.flush_active_async().await;
-                }
-            }
-            Ok(true)
-        }
-        _ => Ok(false),
-    }
 }
 
 #[cfg(test)]
@@ -2824,5 +2635,51 @@ mod managed_provider_tests {
         });
         assert_eq!(configured_providers(&config), vec!["anonymous", "company"]);
         assert!(configured_providers(&serde_json::json!({})).is_empty());
+    }
+
+    #[test]
+    fn provider_enabled_respects_gateway_free_model_switch() {
+        let make_state = |model_config| crate::local::platform_gateway::PlatformGatewayState {
+            account_url: "https://research.example.org".into(),
+            token: "T".repeat(43),
+            refresh_token: None,
+            expires_at: None,
+            node_id: None,
+            user: crate::local::platform_gateway::GatewayUser {
+                id: "u1".into(),
+                email: "alice@example.org".into(),
+                name: "Alice".into(),
+                is_admin: false,
+            },
+            deep_literature_url: None,
+            gateway_enabled: true,
+            model_config,
+            synced_at_ms: 1,
+            offline: false,
+            last_error: None,
+        };
+
+        let mut off_cfg = json!({});
+        let off_state = make_state(json!({
+            "enabled_providers": ["moonshotai-cn"],
+            "provider": {
+                "moonshotai-cn": { "whitelist": ["kimi-k2.6"], "models": { "kimi-k2.6": {} } }
+            }
+        }));
+        crate::local::platform_gateway::merge_state_into_config(&mut off_cfg, &off_state, None)
+            .unwrap();
+        assert!(!provider_enabled(&off_cfg, "opencode"));
+
+        let mut on_cfg = off_cfg.clone();
+        let on_state = make_state(json!({
+            "enabled_providers": ["moonshotai-cn", "opencode"],
+            "provider": {
+                "moonshotai-cn": { "whitelist": ["kimi-k2.6"], "models": { "kimi-k2.6": {} } },
+                "opencode": { "whitelist": ["hy4-flash-free"] }
+            }
+        }));
+        crate::local::platform_gateway::merge_state_into_config(&mut on_cfg, &on_state, None)
+            .unwrap();
+        assert!(provider_enabled(&on_cfg, "opencode"));
     }
 }

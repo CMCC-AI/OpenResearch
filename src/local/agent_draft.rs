@@ -8,7 +8,7 @@
 use serde::Deserialize;
 
 use super::draft_support::{
-    built_in_picks, clip, custom_agent_picks, first_json_object, generation_agent, Pick,
+    built_in_picks_for_locale, clip, custom_agent_picks, first_json_object, generation_agent, Pick,
     GENERATION_TIMEOUT,
 };
 use super::harness::{OneShot, OneShotQuality, OneShotSink};
@@ -58,8 +58,8 @@ pub use super::draft_support::DraftStage;
 
 /// 本机库存：内置角色（只带名称/说明）、现有自定义专家、已启用的 MCP 服务、
 /// 上传技能。store 访问由调用侧包在 spawn_blocking 里。
-pub fn inventories(store: &Store) -> Result<Inventories> {
-    let built_in = built_in_picks();
+pub fn inventories_for_locale(store: &Store, locale: crate::locale::Locale) -> Result<Inventories> {
+    let built_in = built_in_picks_for_locale(locale);
     let custom = custom_agent_picks(store)?
         .into_iter()
         .map(|agent| (agent.name, agent.description))
@@ -90,6 +90,11 @@ pub fn inventories(store: &Store) -> Result<Inventories> {
     })
 }
 
+#[cfg(test)]
+pub fn inventories(store: &Store) -> Result<Inventories> {
+    inventories_for_locale(store, crate::locale::Locale::effective_local())
+}
+
 /// 生成一份可直接进创建接口的专家草稿。引擎不可用、模型超时或答非所问时
 /// 返回带可读文案的错误。`on_stage` 在推进到真实节点时回调（选定引擎、
 /// 开始撰写、开始校验），调用侧借此把进度广播给前端。`sink` 让这次调用走
@@ -101,9 +106,14 @@ pub async fn generate(
     on_stage: impl Fn(DraftStage) + Send + Sync,
     sink: OneShotSink,
 ) -> Result<Draft> {
-    let (harness, model, reasoning) = generation_agent()
-        .await
-        .ok_or_else(|| anyhow!("没有可用的对话引擎；请先在对话设置里登录一个引擎"))?;
+    let is_zh = crate::locale::Locale::from_tag(locale) == Some(crate::locale::Locale::ZhCn);
+    let (harness, model, reasoning) = generation_agent().await.ok_or_else(|| {
+        if is_zh {
+            anyhow!("没有可用的对话引擎；请先在对话设置里登录一个引擎")
+        } else {
+            anyhow!("No available chat engine. Please sign in to an engine in chat settings first.")
+        }
+    })?;
     let raw = staged(&on_stage, || async {
         harness
             .one_shot_streaming(
@@ -118,10 +128,22 @@ pub async fn generate(
                 sink,
             )
             .await
-            .map_err(|e| anyhow!("引擎调用失败：{e}"))
+            .map_err(|e| {
+                if is_zh {
+                    anyhow!("引擎调用失败：{e}")
+                } else {
+                    anyhow!("Engine call failed: {e}")
+                }
+            })
     })
     .await?;
-    parse_draft(&raw, inv).ok_or_else(|| anyhow!("模型没有返回有效的专家草稿；请重试或换个说法"))
+    parse_draft(&raw, inv).ok_or_else(|| {
+        if is_zh {
+            anyhow!("模型没有返回有效的专家草稿；请重试或换个说法")
+        } else {
+            anyhow!("The model did not return a valid expert draft. Please retry or rephrase.")
+        }
+    })
 }
 
 /// 流式正文里是否已经有一份完整草稿。模型写完 JSON 后常接着写说明，偶尔还会把
@@ -152,8 +174,7 @@ fn generation_prompt(intent: &str, locale: &str, inv: &Inventories) -> String {
          boundaries, its working method, how to use evidence and any mounted tools \
          or skills, the required output form, and what it must not do. End it with \
          these hard rules, verbatim:\n\
-         实验必须通过受管的 orx exp run，不得用 Bash 直接启动训练或评测；\
-         不得自行派生其他专家；不得自行批准 G1–G4。\n\
+         {hard_rules}\n\
          - \"mcpServers\": ids picked only from the MCP list below, only what the \
          job actually needs; use [] when none fit.\n\
          - \"userSkills\": names picked only from the skill list below; use [] when \
@@ -174,6 +195,12 @@ fn generation_prompt(intent: &str, locale: &str, inv: &Inventories) -> String {
             ""
         } else {
             ", \"operators\""
+        },
+        hard_rules = if crate::locale::Locale::from_tag(locale) == Some(crate::locale::Locale::ZhCn)
+        {
+            "实验必须通过受管的 orx exp run，不得用 Bash 直接启动训练或评测；不得自行派生其他专家；不得自行批准 G1–G4。"
+        } else {
+            "Experiments must run through managed orx exp run, never directly in Bash; never spawn other experts; never approve G1–G4 yourself."
         },
     );
     section(

@@ -1,3 +1,4 @@
+import { m } from "../paraglide/messages.js";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   BookOpen,
@@ -451,13 +452,13 @@ function DiscoverModelPicker({
         disabled={disabled}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label="选择论文发现模型"
+        aria-label={m.brief_model_select_aria()}
         onClick={() => setOpen((v) => !v)}
         className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border-variant bg-surface px-2.5 text-xs text-text transition-colors hover:border-primary disabled:opacity-50"
       >
         <ProviderLogo providerKey={activeProviderKey} size={13} />
         <span className="max-w-36 truncate font-medium">{activeLabel}</span>
-        {selectedModel === null && <span className="text-muted">· 默认</span>}
+        {selectedModel === null && <span className="text-muted">{m.brief_model_default_suffix()}</span>}
         <ChevronDown size={12} className="shrink-0 text-muted" />
       </button>
 
@@ -465,7 +466,7 @@ function DiscoverModelPicker({
         <div
           ref={ref}
           role="menu"
-          aria-label="论文发现可用模型"
+          aria-label={m.brief_model_list_aria()}
           className="absolute right-0 z-50 mt-1.5 max-h-80 w-64 overflow-y-auto rounded-xl border border-border bg-background p-1.5 shadow-modal"
         >
           <button
@@ -479,9 +480,9 @@ function DiscoverModelPicker({
             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs text-text hover:bg-surface"
           >
             <div className="min-w-0 flex-1">
-              <div className="font-medium">默认模型</div>
+              <div className="font-medium">{m.brief_model_default_title()}</div>
               <div className="truncate text-muted">
-                跟随默认 · {defaultOption?.label || defaultOption?.model}
+                {m.brief_model_follow_default({ name: defaultOption?.label || defaultOption?.model || "" })}
               </div>
             </div>
             {selectedModel === null && <Check size={13} className="shrink-0 text-primary" />}
@@ -512,12 +513,12 @@ function DiscoverModelPicker({
                     <span className="min-w-0 flex-1 truncate">{model.label || model.model}</span>
                     {model.isDefault && (
                       <span className="shrink-0 rounded bg-surface px-1 py-0.5 text-xs text-subtext">
-                        默认
+                        {m.brief_model_default_badge()}
                       </span>
                     )}
                     {model.isFree && (
                       <span className="shrink-0 rounded bg-accent-green-subtle px-1 py-0.5 text-xs text-accent-green">
-                        免费
+                        {m.brief_model_free_badge()}
                       </span>
                     )}
                     {isSelected && <Check size={13} className="shrink-0 text-primary" />}
@@ -680,7 +681,7 @@ export function DiscoverBriefPanel({
       setBriefStageText("");
       setBriefLoading(false);
       if (!result || !isPublishedBrief({ ...EMPTY_BRIEF_SNAPSHOT, ...result })) {
-        setBriefError("本次未找到足够的原文依据，请更换文献或重试。");
+        setBriefError(m.brief_insufficient_evidence());
         return;
       }
       setOpenCitation(null);
@@ -689,21 +690,19 @@ export function DiscoverBriefPanel({
       if (controller.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) return;
       setBriefStageText("");
       setBriefLoading(false);
-      setBriefError(briefText
-        ? "未能更新研究速览，已保留上次结果。请稍后重新生成。"
-        : "未能生成研究速览，请检查网络和模型设置后重试。");
+      setBriefError(briefText ? m.brief_update_failed_keep_previous() : m.brief_generate_failed_retry());
     });
   };
 
   const exportBriefMarkdown = () => {
     if (!briefText) return;
-    const blob = new Blob([`# 研究速览：${query}\n\n${briefText}\n`], {
+    const blob = new Blob([m.brief_md_heading({ query, text: briefText })], {
       type: "text/markdown;charset=utf-8",
     });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${(query || "research-brief").replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]+/g, "-")}.md`;
+    a.download = `${(query || "research-brief").replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]+/g, "-")}.md`; // i18n-legacy-cjk
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -714,26 +713,26 @@ export function DiscoverBriefPanel({
 
   return (
     <section
-      aria-label="主题聚类与研究速览"
+      aria-label={m.brief_section_aria()}
       className="mt-2.5 rounded-xl border border-border-variant bg-background p-3 shadow-hairline"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 text-xs text-subtext">
           <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-text">
             <Layers size={15} className="text-primary" />
-            主题聚类与研究速览
+            {m.brief_section_title()}
           </span>
           {summary.clusterMode === "llm" ? (
             <span className="rounded bg-primary-subtle px-1.5 py-0.5 font-medium text-primary">
-              AI 语义聚类
+              {m.brief_ai_clustering()}
             </span>
           ) : clusteringLoading ? (
             <span className="inline-flex items-center gap-1 rounded bg-surface px-1.5 py-0.5 text-muted">
               <span className="h-2.5 w-2.5 animate-spin rounded-full border-2 border-border border-t-primary" />
-              聚类中…
+              {m.brief_clustering()}
             </span>
           ) : null}
-          <span>开放全文 {summary.openAccessCount} · 开源 {summary.openSourceCount}</span>
+          <span>{m.brief_oa_code_stats({ oa: summary.openAccessCount, code: summary.openSourceCount })}</span>
           {summary.clusters.length > 0 && (
             <div ref={clusterPopover.ref} className="relative inline-flex">
               <button
@@ -749,8 +748,8 @@ export function DiscoverBriefPanel({
               >
                 <span className="max-w-44 truncate">
                   {activeCluster
-                    ? `方向：${activeCluster.label} (${activeCluster.count})`
-                    : `研究方向 (${summary.clusters.length})`}
+                    ? m.brief_cluster_active({ label: activeCluster.label, count: activeCluster.count })
+                    : m.brief_cluster_all_count({ count: summary.clusters.length })}
                 </span>
                 <ChevronDown
                   size={12}
@@ -760,7 +759,7 @@ export function DiscoverBriefPanel({
               {clusterPopover.open && (
                 <div
                   role="menu"
-                  aria-label="按研究方向筛选"
+                  aria-label={m.brief_filter_aria()}
                   className="absolute top-full left-0 z-30 mt-1.5 max-h-72 w-72 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-border bg-background p-1.5 text-xs shadow-dropdown"
                 >
                   <button
@@ -773,7 +772,7 @@ export function DiscoverBriefPanel({
                     }}
                     className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-start text-text hover:bg-surface"
                   >
-                    <span className="truncate font-medium">全部方向</span>
+                    <span className="truncate font-medium">{m.brief_all_topics()}</span>
                     <span className="flex shrink-0 items-center gap-1.5 tabular-nums text-muted">
                       <span>{summary.totalPapers}</span>
                       {activeClusterId === null && <Check size={13} className="text-primary" />}
@@ -813,7 +812,7 @@ export function DiscoverBriefPanel({
               className="inline-flex items-center gap-1 rounded-full border border-primary bg-primary-subtle px-2.5 py-0.5 font-medium text-primary"
             >
               <Compass size={12} />
-              新手必读路线 ({anchorItems.length + starterReadings.length})
+              {m.brief_reading_path({ count: anchorItems.length + starterReadings.length })}
               <ChevronDown size={12} className={anchorsOpen ? "rotate-180" : ""} />
             </button>
           )}
@@ -825,11 +824,11 @@ export function DiscoverBriefPanel({
                 to="/admin/opencode"
                 className="rounded-full border border-accent-amber bg-accent-amber-subtle px-2.5 py-0.5 text-xs font-medium text-accent-amber no-underline hover:underline"
               >
-                未配置模型
+                {m.brief_no_model()}
               </Link>
             ) : (
               <span className="rounded-full border border-border-variant bg-surface px-2.5 py-0.5 text-xs font-medium text-subtext">
-                未配置模型
+                {m.brief_no_model()}
               </span>
             )
           )}
@@ -850,20 +849,22 @@ export function DiscoverBriefPanel({
               setBriefLoading(false);
             } : generateBrief}
             title={
-              briefLoading ? "停止生成，保留已有速览" : llmSettings?.effective.configured
-                ? `模型：${
-                    (selectedModel
-                      ? llmSettings.models.find((m) => m.id === selectedModel)?.label
-                      : llmSettings.effective.label) ||
-                    llmSettings.effective.model ||
-                    llmSettings.effective.provider
-                  }`
-                : "生成研究速览"
+              briefLoading ? m.brief_stop_tooltip() : llmSettings?.effective.configured
+                ? m.brief_model_prefix({
+                    name:
+                      (selectedModel
+                        ? llmSettings.models.find((mItem) => mItem.id === selectedModel)?.label
+                        : llmSettings.effective.label) ||
+                      llmSettings.effective.model ||
+                      llmSettings.effective.provider ||
+                      "",
+                  })
+                : m.brief_generate()
             }
             className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-background disabled:opacity-60"
           >
             {briefLoading ? <X size={13} /> : <Sparkles size={13} />}
-            {briefLoading ? "停止生成" : clusteringLoading ? "正在聚类…" : briefText ? "重新生成速览" : "生成研究速览"}
+            {briefLoading ? m.brief_stop() : clusteringLoading ? m.brief_clustering() : briefText ? m.brief_regenerate() : m.brief_generate()}
           </button>
         </div>
       </div>
@@ -878,7 +879,7 @@ export function DiscoverBriefPanel({
         <div className="mt-2.5 rounded-lg border border-border-variant bg-surface p-3 text-xs">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <span className="font-semibold text-text">
-              核心脉络与新手必读路线（共引奠基锚点 + 综述 / 高引精选）
+              {m.brief_starter_heading()}
             </span>
             {onCreateProjectFromDiscover && (
               <button
@@ -893,7 +894,7 @@ export function DiscoverBriefPanel({
                 className="inline-flex items-center gap-1 rounded-md border border-primary bg-primary-subtle px-2 py-0.5 font-medium text-primary hover:opacity-90"
               >
                 <FolderPlus size={12} />
-                一键基于此创建研究项目
+                {m.brief_create_project()}
               </button>
             )}
           </div>
@@ -906,11 +907,11 @@ export function DiscoverBriefPanel({
                 <div>
                   <div className="mb-1 flex items-center gap-1.5 text-xs">
                     <span className="rounded bg-accent-blue-subtle px-1.5 py-0.5 font-medium text-accent-blue">
-                      共引奠基 · 被 {anchor.citedByCount} 篇引用
+                      {m.brief_anchor_cited_by({ count: anchor.citedByCount })}
                     </span>
                     {anchor.year && <span className="text-muted">{anchor.year}</span>}
                     {anchor.citations !== undefined && (
-                      <span className="text-muted">{anchor.citations} 总引用</span>
+                      <span className="text-muted">{m.brief_total_citations({ count: anchor.citations })}</span>
                     )}
                   </div>
                   <div className="font-medium text-text">
@@ -927,7 +928,7 @@ export function DiscoverBriefPanel({
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 text-primary no-underline hover:underline"
                   >
-                    OpenAlex 详情 <ExternalLink size={11} />
+                    {m.brief_openalex_details()} <ExternalLink size={11} />
                   </a>
                   {anchor.oaUrl && (
                     <a
@@ -936,7 +937,7 @@ export function DiscoverBriefPanel({
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 text-primary no-underline hover:underline"
                     >
-                      <BookOpen size={11} /> 开放全文
+                      <BookOpen size={11} /> {m.brief_open_access()}
                     </a>
                   )}
                 </div>
@@ -950,13 +951,13 @@ export function DiscoverBriefPanel({
                 <div>
                   <div className="mb-1 flex items-center gap-1.5 text-xs">
                     <span className="rounded bg-primary-subtle px-1.5 py-0.5 font-medium text-primary">
-                      {isSurvey ? "领域综述" : "高引代表作"} · [{idx + 1}]
+                      {isSurvey ? m.brief_survey() : m.brief_top_cited()} · [{idx + 1}]
                     </span>
                     {paper.publicationDate && (
                       <span className="text-muted">{paper.publicationDate}</span>
                     )}
                     {paper.citations !== undefined && (
-                      <span className="text-muted">{paper.citations} 引用</span>
+                      <span className="text-muted">{m.brief_citations_short({ count: paper.citations })}</span>
                     )}
                   </div>
                   <div className="font-medium text-text">
@@ -969,7 +970,7 @@ export function DiscoverBriefPanel({
                     onClick={() => onJumpToPaper(idx)}
                     className="font-medium text-primary hover:underline"
                   >
-                    定位论文卡片 [{idx + 1}]
+                    {m.brief_locate_card({ index: idx + 1 })}
                   </button>
                   {paper.oaUrl && (
                     <a
@@ -978,7 +979,7 @@ export function DiscoverBriefPanel({
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 text-primary no-underline hover:underline"
                     >
-                      <BookOpen size={11} /> 开放全文
+                      <BookOpen size={11} /> {m.brief_open_access()}
                     </a>
                   )}
                 </div>
@@ -990,8 +991,16 @@ export function DiscoverBriefPanel({
 
       {(briefText || briefLoading) && (
         <div className="mt-3 border-t border-border-variant pt-3">
-          {briefLoading && briefStageText && (
-            <p role="status" className="mb-2 text-xs text-muted">{briefStageText}{briefText && " 下方仍显示上次的速览。"}</p>
+          {briefLoading ? (
+            <p role="status" className="mb-2 text-xs text-muted">{briefStageText || m.brief_generating()}{briefText && m.brief_still_showing_previous()}</p>
+          ) : (
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+              <span>
+                {effectiveBrief.briefMeta?.configured && effectiveBrief.briefMode !== "deterministic"
+                  ? m.brief_ai_caption({ model: effectiveBrief.briefMeta.label || effectiveBrief.briefMeta.model || "" })
+                  : m.brief_det_caption()}
+              </span>
+            </div>
           )}
           {briefText ? (
             <>
@@ -1004,7 +1013,7 @@ export function DiscoverBriefPanel({
                     className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 font-medium text-background"
                   >
                     <MessageSquarePlus size={12} />
-                    基于此速览发起追问
+                    {m.brief_follow_up()}
                   </button>
                 )}
                 {onSaveBriefToProject && (
@@ -1015,7 +1024,7 @@ export function DiscoverBriefPanel({
                     className="inline-flex items-center gap-1 rounded-lg border border-border-variant bg-surface px-2.5 py-1 text-text hover:border-primary disabled:opacity-50"
                   >
                     <FolderPlus size={12} />
-                    {savingBrief ? "保存中…" : "保存速览至项目"}
+                    {savingBrief ? m.brief_saving() : m.brief_save_to_project()}
                   </button>
                 )}
                 {onCreateProjectFromDiscover && (
@@ -1031,7 +1040,7 @@ export function DiscoverBriefPanel({
                     className="inline-flex items-center gap-1 rounded-lg border border-primary bg-primary-subtle px-2.5 py-1 font-medium text-primary hover:opacity-90"
                   >
                     <FolderPlus size={12} />
-                    一键基于此创建研究项目
+                    {m.brief_create_project()}
                   </button>
                 )}
                 <button
@@ -1040,7 +1049,7 @@ export function DiscoverBriefPanel({
                   className="inline-flex items-center gap-1 rounded-lg border border-border-variant bg-surface px-2.5 py-1 text-subtext hover:border-primary hover:text-primary"
                 >
                   <Download size={12} />
-                  导出 Markdown
+                  {m.brief_export_md()}
                 </button>
               </div>
             </>

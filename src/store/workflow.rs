@@ -8,6 +8,71 @@ use crate::workflow::{
 
 pub(crate) const GLOBAL_WORKFLOW_DRAFT_PROJECT: &str = "";
 
+const WORKFLOW_NAME_MAX_BYTES: usize = 200;
+
+fn truncate_utf8(value: &str, max_bytes: usize) -> &str {
+    if value.len() <= max_bytes {
+        return value;
+    }
+    let mut end = max_bytes;
+    while !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    &value[..end]
+}
+
+/// 剥掉末尾已有的「 (数字)」后缀，让重复保存「名字 (2)」时接着递增，而不是叠成「名字 (2) (2)」。
+fn workflow_name_stem(name: &str) -> &str {
+    let trimmed = name.trim();
+    if let Some(open) = trimmed.rfind(" (") {
+        if let Some(inner) = trimmed[open + 2..].strip_suffix(')') {
+            if !inner.is_empty() && inner.bytes().all(|b| b.is_ascii_digit()) {
+                let stem = trimmed[..open].trim_end();
+                if !stem.is_empty() {
+                    return stem;
+                }
+            }
+        }
+    }
+    trimmed
+}
+
+/// 名称全局唯一：与库内其他草稿（排除 exclude_id）重名时自动追加「 (1)」「 (2)」……，
+/// 并把序号算在 200 字节名称上限内，保证改名后的草稿仍能再次通过 `validate_draft`。
+fn unique_workflow_name(
+    conn: &rusqlite::Connection,
+    requested: &str,
+    exclude_id: Option<&str>,
+) -> Result<String> {
+    let mut statement = conn.prepare("SELECT id, document FROM workflow_drafts")?;
+    let rows = statement.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut taken = std::collections::HashSet::new();
+    for row in rows {
+        let (id, document) = row?;
+        if Some(id.as_str()) == exclude_id {
+            continue;
+        }
+        let draft: WorkflowDraft = serde_json::from_str(&document)?;
+        taken.insert(draft.input.name.trim().to_string());
+    }
+    let base = requested.trim();
+    if !taken.contains(base) {
+        return Ok(base.to_string());
+    }
+    let stem = workflow_name_stem(base);
+    for index in 1usize.. {
+        let suffix = format!(" ({index})");
+        let stem_budget = WORKFLOW_NAME_MAX_BYTES.saturating_sub(suffix.len());
+        let candidate = format!("{}{}", truncate_utf8(stem, stem_budget).trim_end(), suffix);
+        if !taken.contains(candidate.as_str()) {
+            return Ok(candidate);
+        }
+    }
+    unreachable!("name sequence always yields an unused candidate")
+}
+
 pub(super) fn migrate(conn: &rusqlite::Connection) -> Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS workflow_agents (
@@ -33,6 +98,7 @@ pub(super) fn migrate(conn: &rusqlite::Connection) -> Result<()> {
         );",
     )?;
     migrate_shared_workflow_drafts(conn)?;
+    migrate_unique_workflow_draft_names(conn)?;
     migrate_drop_agent_version(conn)?;
     migrate_agent_icon(conn)
 }
@@ -127,6 +193,72 @@ fn migrate_shared_workflow_drafts(conn: &rusqlite::Connection) -> Result<()> {
          ALTER TABLE workflow_drafts_shared RENAME TO workflow_drafts;
          CREATE INDEX IF NOT EXISTS workflow_drafts_project ON workflow_drafts(project_id);
          INSERT INTO product_migrations (name) VALUES ('shared-workflow-drafts-v1');",
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// 一次性给历史存量草稿去重名称：按 created_at、id 顺序遍历并维护全局 taken 集合，
+/// 名字不重名就原样保留，只在真正撞名时复用 unique_workflow_name 的「词干 (n)」避让规则
+/// 分配不冲突的新名。不重排「流程 (3)」「代谢组分析 (2025)」这类本就不重名的草稿，
+/// 也避免词干截断或嵌套括号造成跨组撞名。
+/// 只改 JSON 里的 name（走 Value 保留全部字段），不动 updated_at，避免打乱库列表排序。
+fn migrate_unique_workflow_draft_names(conn: &rusqlite::Connection) -> Result<()> {
+    const MIGRATION_NAME: &str = "unique-workflow-draft-names-v3";
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS product_migrations (name TEXT PRIMARY KEY)")?;
+    let migrated: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM product_migrations WHERE name = ?1)",
+        params![MIGRATION_NAME],
+        |row| row.get(0),
+    )?;
+    if migrated {
+        tx.commit()?;
+        return Ok(());
+    }
+    let mut entries = Vec::new();
+    {
+        let mut statement =
+            tx.prepare("SELECT id, document FROM workflow_drafts ORDER BY created_at ASC, id ASC")?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (id, document) = row?;
+            let value: serde_json::Value = serde_json::from_str(&document)?;
+            let current = value
+                .get("name")
+                .and_then(|field| field.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            entries.push((id, value, current));
+        }
+    }
+    let mut taken = std::collections::HashSet::new();
+    for (id, mut value, current) in entries {
+        if current.is_empty() || taken.insert(current.clone()) {
+            continue;
+        }
+        let stem = workflow_name_stem(&current);
+        for index in 1usize.. {
+            let suffix = format!(" ({index})");
+            let budget = WORKFLOW_NAME_MAX_BYTES.saturating_sub(suffix.len());
+            let candidate = format!("{}{}", truncate_utf8(stem, budget).trim_end(), suffix);
+            if !taken.contains(candidate.as_str()) {
+                taken.insert(candidate.clone());
+                value["name"] = serde_json::Value::String(candidate);
+                tx.execute(
+                    "UPDATE workflow_drafts SET document=?2 WHERE id=?1",
+                    params![id.as_str(), value.to_string()],
+                )?;
+                break;
+            }
+        }
+    }
+    tx.execute(
+        "INSERT INTO product_migrations(name) VALUES(?1)",
+        params![MIGRATION_NAME],
     )?;
     tx.commit()?;
     Ok(())
@@ -334,10 +466,16 @@ impl Store {
     pub fn create_workflow_draft(
         &self,
         project_id: &str,
-        input: WorkflowDraftInput,
+        mut input: WorkflowDraftInput,
     ) -> Result<WorkflowDraft> {
         validate_draft(&input)?;
         self.ensure_draft_project_exists(project_id)?;
+        // 写事务里查重并改名，避免两个并发创建同时拿到同一个可用名。
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        input.name = unique_workflow_name(&tx, &input.name, None)?;
         let now = now_ms();
         let draft = WorkflowDraft {
             id: format!("workflow-{}", uuid::Uuid::new_v4().simple()),
@@ -346,7 +484,7 @@ impl Store {
             created_at: now,
             updated_at: now,
         };
-        self.conn.execute(
+        tx.execute(
             "INSERT INTO workflow_drafts(id,project_id,document,created_at,updated_at) VALUES(?1,?2,?3,?4,?5)",
             params![
                 draft.id,
@@ -356,18 +494,31 @@ impl Store {
                 draft.updated_at
             ],
         )?;
+        tx.commit()?;
         Ok(draft)
     }
 
     pub fn save_workflow_draft_by_id(
         &self,
         id: &str,
-        input: WorkflowDraftInput,
+        mut input: WorkflowDraftInput,
     ) -> Result<WorkflowDraft> {
         validate_draft(&input)?;
-        let previous = self
-            .workflow_draft_by_id(id)?
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let previous = tx
+            .query_row(
+                "SELECT document FROM workflow_drafts WHERE id=?1",
+                [id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+            .map(|document| serde_json::from_str::<WorkflowDraft>(&document))
+            .transpose()?
             .ok_or_else(|| crate::error::anyhow!("工作流不存在"))?;
+        input.name = unique_workflow_name(&tx, &input.name, Some(id))?;
         let draft = WorkflowDraft {
             id: previous.id,
             // Provenance is fixed at creation; saving never re-parents a draft.
@@ -376,10 +527,14 @@ impl Store {
             created_at: previous.created_at,
             updated_at: now_ms(),
         };
-        self.conn.execute(
+        let updated = tx.execute(
             "UPDATE workflow_drafts SET document=?2,updated_at=?3 WHERE id=?1",
             params![draft.id, serde_json::to_string(&draft)?, draft.updated_at],
         )?;
+        if updated == 0 {
+            return Err(crate::error::anyhow!("工作流不存在"));
+        }
+        tx.commit()?;
         Ok(draft)
     }
 
@@ -819,6 +974,342 @@ mod tests {
         assert!(store
             .create_workflow_draft("missing-project", second.input)
             .is_err());
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn workflow_draft_names_stay_unique_on_create_and_save() {
+        let (root, store) = fixture();
+        let input_named = |name: &str| WorkflowDraftInput {
+            name: name.into(),
+            objective: String::new(),
+            summary: String::new(),
+            workflow: "custom".into(),
+            tasks: vec![],
+            positions: std::collections::HashMap::new(),
+            viewport: None,
+            frames: Vec::new(),
+            expert_ids: Vec::new(),
+            system_links: Vec::new(),
+        };
+
+        let first = store
+            .create_workflow_draft("project", input_named("代谢组定量"))
+            .unwrap();
+        assert_eq!(first.input.name, "代谢组定量");
+        // 第二条同名从 (1) 起编，并忽略首尾空格。
+        let second = store
+            .create_workflow_draft("project", input_named(" 代谢组定量 "))
+            .unwrap();
+        assert_eq!(second.input.name, "代谢组定量 (1)");
+        let third = store
+            .create_workflow_draft("project", input_named("代谢组定量"))
+            .unwrap();
+        assert_eq!(third.input.name, "代谢组定量 (2)");
+
+        // 保存自己时排除自身 id，不会因为自己已占用的名字而改名。
+        let self_saved = store
+            .save_workflow_draft_by_id(&second.id, second.input.clone())
+            .unwrap();
+        assert_eq!(self_saved.input.name, "代谢组定量 (1)");
+
+        // 再创建一份以「 (1)」结尾的草稿，剥掉旧序号接着递增，不叠成「 (1) (2)」。
+        let fourth = store
+            .create_workflow_draft("project", input_named("代谢组定量 (1)"))
+            .unwrap();
+        assert_eq!(fourth.input.name, "代谢组定量 (3)");
+
+        // 改名撞到别人的名字时自动加序号：此时 (1)(2)(3) 均被占，first 拿到 (4)。
+        let mut rename_to_taken = first.input.clone();
+        rename_to_taken.name = "代谢组定量 (1)".into();
+        let renamed = store
+            .save_workflow_draft_by_id(&first.id, rename_to_taken)
+            .unwrap();
+        assert_eq!(renamed.input.name, "代谢组定量 (4)");
+
+        // first 改名后裸名「代谢组定量」已被释放，改回来直接复用原名。
+        let reused = store
+            .save_workflow_draft_by_id(&first.id, input_named("代谢组定量"))
+            .unwrap();
+        assert_eq!(reused.input.name, "代谢组定量");
+        // 再改成仍被别人占用的「代谢组定量 (2)」则避让到当前最低空位 (4)（first 刚释放出的旧号）。
+        let bumped = store
+            .save_workflow_draft_by_id(&first.id, input_named("代谢组定量 (2)"))
+            .unwrap();
+        assert_eq!(bumped.input.name, "代谢组定量 (4)");
+
+        // 长中文名加序号后仍不超过 200 字节上限，重新读库再自动保存也不报错。
+        let long_name = format!("{}abcdef", "长".repeat(60)); // 186 字节
+        assert!(long_name.len() <= 200);
+        store
+            .create_workflow_draft("project", input_named(&long_name))
+            .unwrap();
+        let long_dup = store
+            .create_workflow_draft("project", input_named(&long_name))
+            .unwrap();
+        assert!(
+            long_dup.input.name.len() <= 200,
+            "got {} bytes",
+            long_dup.input.name.len()
+        );
+        assert!(long_dup.input.name.starts_with("长"));
+        assert!(long_dup.input.name.ends_with(" (1)"));
+        validate_draft(&long_dup.input).unwrap();
+        let long_resaved = store
+            .save_workflow_draft_by_id(&long_dup.id, long_dup.input.clone())
+            .unwrap();
+        assert_eq!(long_resaved.input.name, long_dup.input.name);
+
+        // 空白默认名反复新建同样从 (1) 递增。
+        let blank_a = store
+            .create_workflow_draft("", input_named("未命名工作流"))
+            .unwrap();
+        let blank_b = store
+            .create_workflow_draft("", input_named("未命名工作流"))
+            .unwrap();
+        assert_eq!(blank_a.input.name, "未命名工作流");
+        assert_eq!(blank_b.input.name, "未命名工作流 (1)");
+
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn existing_duplicate_draft_names_are_deduplicated_once_without_touching_timestamps() {
+        let (root, store) = fixture();
+        // 模拟旧库直接重名 + 旧版迁移留下的从 (2) 起编结果。
+        for (id, name, created_at, updated_at) in [
+            ("wf-d", "科学数据分析与绘图", 40_i64, 700_i64),
+            ("wf-b", "科学数据分析与绘图 (2)", 20_i64, 500_i64),
+            ("wf-a", "科学数据分析与绘图", 10_i64, 400_i64),
+            ("wf-c", "科学数据分析与绘图 (3)", 30_i64, 600_i64),
+        ] {
+            let doc = serde_json::json!({
+                "id": id, "projectId": "project", "name": name,
+                "objective": "", "summary": "", "workflow": "custom",
+                "tasks": [], "positions": {}, "viewport": null,
+                "frames": [], "expertIds": [], "systemLinks": [],
+                "createdAt": created_at, "updatedAt": updated_at,
+            });
+            store.conn.execute(
+                "INSERT INTO workflow_drafts(id,project_id,document,created_at,updated_at) VALUES(?1,'project',?2,?3,?4)",
+                params![id, doc.to_string(), created_at, updated_at],
+            ).unwrap();
+        }
+        store
+            .conn
+            .execute(
+                "DELETE FROM product_migrations WHERE name='unique-workflow-draft-names-v3'",
+                [],
+            )
+            .unwrap();
+        migrate(&store.conn).unwrap();
+
+        // 按 created_at 顺序遍历：wf-a 保留原名；wf-b/c 的 (2)/(3) 本身不重名，原样保留；
+        // wf-d 与 wf-a 重名，避让已占用的名字拿到最小空闲序号 (1)。
+        assert_eq!(
+            store
+                .workflow_draft_by_id("wf-a")
+                .unwrap()
+                .unwrap()
+                .input
+                .name,
+            "科学数据分析与绘图"
+        );
+        assert_eq!(
+            store
+                .workflow_draft_by_id("wf-b")
+                .unwrap()
+                .unwrap()
+                .input
+                .name,
+            "科学数据分析与绘图 (2)"
+        );
+        assert_eq!(
+            store
+                .workflow_draft_by_id("wf-c")
+                .unwrap()
+                .unwrap()
+                .input
+                .name,
+            "科学数据分析与绘图 (3)"
+        );
+        assert_eq!(
+            store
+                .workflow_draft_by_id("wf-d")
+                .unwrap()
+                .unwrap()
+                .input
+                .name,
+            "科学数据分析与绘图 (1)"
+        );
+        let updated_at_of = |id: &str| {
+            store
+                .workflow_draft_by_id(id)
+                .map(|d| d.unwrap().updated_at)
+        };
+        assert_eq!(updated_at_of("wf-a").unwrap(), 400);
+        assert_eq!(updated_at_of("wf-b").unwrap(), 500);
+        assert_eq!(updated_at_of("wf-c").unwrap(), 600);
+        assert_eq!(updated_at_of("wf-d").unwrap(), 700);
+
+        migrate(&store.conn).unwrap();
+        assert_eq!(
+            store
+                .workflow_draft_by_id("wf-d")
+                .unwrap()
+                .unwrap()
+                .input
+                .name,
+            "科学数据分析与绘图 (1)"
+        );
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn unique_name_migration_keeps_non_duplicate_year_and_gap_suffixes() {
+        let (root, store) = fixture();
+        for (id, name, created_at) in [
+            ("y-a", "代谢组分析 (2025)", 10_i64),
+            ("y-b", "代谢组分析 (2026)", 20_i64),
+            ("g-a", "报告 (3)", 30_i64),
+            ("g-b", "报告", 40_i64),
+            ("h-a", "流程", 50_i64),
+            ("h-b", "流程 (3)", 60_i64),
+            ("d-a", "方法", 70_i64),
+            ("d-b", "方法", 80_i64),
+        ] {
+            let doc = serde_json::json!({
+                "id": id, "projectId": "", "name": name,
+                "objective": "", "summary": "", "workflow": "custom",
+                "tasks": [], "positions": {}, "viewport": null,
+                "frames": [], "expertIds": [], "systemLinks": [],
+                "createdAt": created_at, "updatedAt": 900 + created_at,
+            });
+            store.conn.execute(
+                "INSERT INTO workflow_drafts(id,project_id,document,created_at,updated_at) VALUES(?1,'',?2,?3,?4)",
+                params![id, doc.to_string(), created_at, 900 + created_at],
+            ).unwrap();
+        }
+        store
+            .conn
+            .execute(
+                "DELETE FROM product_migrations WHERE name='unique-workflow-draft-names-v3'",
+                [],
+            )
+            .unwrap();
+        migrate(&store.conn).unwrap();
+
+        for (id, expected) in [
+            ("y-a", "代谢组分析 (2025)"),
+            ("y-b", "代谢组分析 (2026)"),
+            ("g-a", "报告 (3)"),
+            ("g-b", "报告"),
+            ("h-a", "流程"),
+            ("h-b", "流程 (3)"),
+            ("d-a", "方法"),
+            ("d-b", "方法 (1)"),
+        ] {
+            let draft = store.workflow_draft_by_id(id).unwrap().unwrap();
+            assert_eq!(draft.input.name, expected, "{id}");
+            assert_eq!(
+                draft.updated_at,
+                900 + draft.created_at,
+                "{id} 不动 updated_at"
+            );
+        }
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn unique_name_migration_avoids_cross_group_and_long_stem_collisions() {
+        let (root, store) = fixture();
+        let long_stem = "长".repeat(70); // 210 字节，截断到 196 字节预算后为 65 个「长」（195 字节）
+        let truncated_prefix = "长".repeat(65);
+        let names = [
+            ("taken-early", format!("{truncated_prefix} (1)"), 5_i64),
+            ("long-a", long_stem.clone(), 10_i64),
+            ("long-b", long_stem.clone(), 20_i64),
+            ("nest-a", "A (1) (2)".to_string(), 30_i64),
+            ("nest-b", "A (1) (2)".to_string(), 40_i64),
+            ("plain-a", "A".to_string(), 50_i64),
+            ("plain-b", "A".to_string(), 60_i64),
+        ];
+        for (id, name, created_at) in &names {
+            let doc = serde_json::json!({
+                "id": id, "projectId": "", "name": name,
+                "objective": "", "summary": "", "workflow": "custom",
+                "tasks": [], "positions": {}, "viewport": null,
+                "frames": [], "expertIds": [], "systemLinks": [],
+                "createdAt": created_at, "updatedAt": created_at,
+            });
+            store.conn.execute(
+                "INSERT INTO workflow_drafts(id,project_id,document,created_at,updated_at) VALUES(?1,'',?2,?3,?4)",
+                params![id, doc.to_string(), created_at, created_at],
+            ).unwrap();
+        }
+        store
+            .conn
+            .execute(
+                "DELETE FROM product_migrations WHERE name='unique-workflow-draft-names-v3'",
+                [],
+            )
+            .unwrap();
+        migrate(&store.conn).unwrap();
+
+        assert_eq!(
+            store
+                .workflow_draft_by_id("taken-early")
+                .unwrap()
+                .unwrap()
+                .input
+                .name,
+            format!("{truncated_prefix} (1)")
+        );
+        assert_eq!(
+            store
+                .workflow_draft_by_id("long-a")
+                .unwrap()
+                .unwrap()
+                .input
+                .name,
+            long_stem
+        );
+        // (1) 已被前面的独立草稿占用，跨组避让到 (2) 而不是撞名。
+        assert_eq!(
+            store
+                .workflow_draft_by_id("long-b")
+                .unwrap()
+                .unwrap()
+                .input
+                .name,
+            format!("{truncated_prefix} (2)")
+        );
+
+        let all_names: Vec<String> = {
+            let mut stmt = store
+                .conn
+                .prepare("SELECT document FROM workflow_drafts")
+                .unwrap();
+            let docs: Vec<String> = stmt
+                .query_map([], |row| row.get::<_, String>(0))
+                .unwrap()
+                .map(|row| row.unwrap())
+                .collect();
+            docs.iter()
+                .map(|doc| {
+                    serde_json::from_str::<serde_json::Value>(doc).unwrap()["name"]
+                        .as_str()
+                        .unwrap()
+                        .to_string()
+                })
+                .collect()
+        };
+        let unique: std::collections::HashSet<_> = all_names.iter().collect();
+        assert_eq!(unique.len(), all_names.len(), "迁移后所有草稿名称全局唯一");
         drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }

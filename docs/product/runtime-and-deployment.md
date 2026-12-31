@@ -125,3 +125,7 @@ OpenCode、Claude 和 Codex 共用闲置策略。有效内存不超过 8 GiB 时
    - **先备份**：备份生产 PostgreSQL、`/opt/mobilesci/state`（Compose、`.env`、配额账本）并记录当前镜像 Tag。
    - **空闲窗口切换**：确认无活跃运行中的科研任务后执行升级，同步平台、静态资源、`provisioner` 未来镜像引用及存量执行器（保留 HOME 卷）。
    - **上线后核验**：检查页面 JS 哈希、`/api/platform/capabilities`、登录态与模型目录；若出现异常，立即使用备份的旧镜像 Tag 与数据库快照回滚。
+
+## 桌面客户端分发与更新
+
+三端桌面客户端（macOS / Windows / Linux）通过同源 `/api/platform/client-releases/latest`、宿主机 `/opt/mobilesci/client-releases/` + Nginx `Range` 静态托管与 `scripts/publish-client-release.mjs` 实现预发/生产隔离分发、Ed25519 清单验签及引导/原地更新闭环。完整流程见[桌面客户端分发与更新说明](client-release-and-update.md)。

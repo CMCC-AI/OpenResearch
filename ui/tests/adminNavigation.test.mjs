@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
+import { zhMessages } from "./paraglideMock.mjs";
 const require=createRequire(import.meta.url);
 function layout(user, canAccessResearch=false) {
   const code=ts.transpileModule(readFileSync(new URL("../src/product/AdminLayout.tsx",import.meta.url),"utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
@@ -12,6 +13,7 @@ function layout(user, canAccessResearch=false) {
     "@tanstack/react-router": { Link:({to,children,...props})=>React.createElement("a",{href:to,...props},children),Outlet:()=>React.createElement("div",null,"protected-management-content"),useRouterState:({select})=>select({location:{pathname:"/mobilesci/admin/cases"}}) },
     "./AuthSession":{useAuthSession:()=>({user,canAccessResearch,logout:async()=>{}})},
     "../appBasePath":{stripAppBase:(path)=>path.replace(/^\/mobilesci/,"")},
+    "../paraglide/messages.js": { m: zhMessages },
   };
   new Function("require","exports",code)((id)=>id in mocks?mocks[id]:require(id),exports);
   return renderToStaticMarkup(React.createElement(exports.AdminLayout));
@@ -47,6 +49,7 @@ function loadProductNav(user, canAccessResearch = true, pathname = "/mobilesci/p
     "../components/ui": { IconButton: () => null },
     "../components/ResearchNavigation": { ResearchProjectNavigation: () => null },
     "../components/AccountMenu": { AccountMenu: () => null },
+    "../paraglide/messages.js": { m: zhMessages },
   };
   new Function("require", "exports", code)((id) => id in mocks ? mocks[id] : /\.(svg|png)$/.test(id) ? { default: id } : require(id), exports);
   return exports;
@@ -76,15 +79,15 @@ test("product navigation uses the consolidated new conversation entry", () => {
 
 test("workflow navigation opens the selected project and marks only the workflow active", () => {
   const html = researchSidebar({ id: "researcher" }, true, "project-id", "/mobilesci/projects/project-id/workflows");
-  assert.match(html, /href="\/projects\/project-id\/workflows" title="我的工作流" aria-label="我的工作流" aria-current="page"/);
+  assert.match(html, /href="\/projects\/project-id\/workflows" title="工作流" aria-label="工作流" aria-current="page"/);
   assert.doesNotMatch(html, /aria-label="新对话" aria-current="page"/);
 });
 
 test("workflow navigation opens the global studio without a project and remains private", () => {
   const html = researchSidebar({ id: "researcher" }, true, undefined, "/mobilesci/workflows");
-  assert.match(html, /href="\/workflows" title="我的工作流" aria-label="我的工作流" aria-current="page"/);
+  assert.match(html, /href="\/workflows" title="工作流" aria-label="工作流" aria-current="page"/);
   assert.ok(!html.includes('/projects?new=true'));
-  assert.ok(!researchSidebar({ id: "reader" }, false).includes("我的工作流"));
+  assert.ok(!researchSidebar({ id: "reader" }, false).includes('aria-label="工作流"'));
 });
 
 test("ProductSidebar and ProductSidebarResizer keep fixed fallback width and shared resize geometry", () => {
@@ -134,7 +137,10 @@ test("desktop gateway sessions direct admin pages to web portal and disable admi
     return exports;
   };
   const router = { Link: ({ to, children, ...props }) => React.createElement("a", { href: to, ...props }, children) };
-  const notice = transpile("../src/product/WebPortalNotice.tsx", { "@tanstack/react-router": router });
+  const notice = transpile("../src/product/WebPortalNotice.tsx", {
+    "@tanstack/react-router": router,
+    "../paraglide/messages.js": { m: zhMessages },
+  });
   const queryCalls = [];
   const rq = {
     useQuery: (options) => {
@@ -158,6 +164,8 @@ test("desktop gateway sessions direct admin pages to web portal and disable admi
     "./FeaturedCases": { useCasesBase: () => "/api/platform-gateway" },
     "./featuredCasesApi": { caseRequest: async () => ({}), caseWrite: async () => ({}) },
     "./WebPortalNotice": notice,
+    "../paraglide/messages.js": { m: zhMessages },
+    "../locale": { useLocale: () => "zh-CN", formatDateTime: (v) => String(v), formatDate: (v) => String(v) },
   };
 
   const users = transpile("../src/product/AdminUsersPage.tsx", common);
@@ -207,7 +215,7 @@ test("macOS and Windows titlebars clear floating sidebar and header controls", (
   assert.match(appCss, /\.win-titlebar \.product-landing \.site-header\s*\{[^}]*top:\s*2\.25rem;/);
 });
 
-test("workflows route renders the shared top header bar clearing Windows caption controls", () => {
+test("workflows route omits the duplicate global header bar above its own tabs and title", () => {
   const { PlatformFrame } = loadProductNav({ id: "researcher" }, true, "/mobilesci/workflows");
   const code = ts.transpileModule(readFileSync(new URL("../src/routes/workflows.tsx", import.meta.url), "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
@@ -220,9 +228,16 @@ test("workflows route renders the shared top header bar clearing Windows caption
     },
     "../product/ProductNav": { PlatformFrame },
     "../workflow/WorkflowStudio": { WorkflowStudio: () => null },
+    "../paraglide/messages.js": { m: zhMessages },
   };
   new Function("require", "exports", code)((id) => (id in mocks ? mocks[id] : require(id)), exports);
   const html = renderToStaticMarkup(React.createElement(exports.Route.options.component));
-  assert.match(html, /class="product-header [^"]*win-titlebar:pe-38"/);
-  assert.match(html, /<div class="product-header-title [^"]*">我的工作流<\/div>/);
+  assert.ok(html.includes("product-sidebar"));
+  assert.ok(!html.includes("product-header"));
+
+  // 没有共享页头护航后，编辑器与库页各自的顶栏必须自行避让 Windows 右上角窗口按钮。
+  const studioSource = readFileSync(new URL("../src/workflow/WorkflowStudio.tsx", import.meta.url), "utf8");
+  const librarySource = readFileSync(new URL("../src/workflow/WorkflowLibrary.tsx", import.meta.url), "utf8");
+  assert.match(studioSource, /<header className="[^"]*win-titlebar:pe-38[^"]*">/);
+  assert.match(librarySource, /<header className="[^"]*win-titlebar:pe-38[^"]*">/);
 });

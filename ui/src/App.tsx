@@ -1,6 +1,7 @@
 import { useSessionNavigation } from "./useSessionNavigation";
 import { MaterialNavigationContext } from "./materialNavigation";
 import { mainSessionId } from "./researchSessions";
+import { expertGuestRowId } from "./researchTimeline";
 import { lazy, Suspense } from "react";
 import { useReadOnlyWorkspace } from "./components/ReadOnlyWorkspace";
 import { readHarnesses } from "./queries/settings";
@@ -97,9 +98,7 @@ import {
   cancelRun,
   DEMO_MAIN_SESSION_ID,
   DEMO_OVERVIEW_ARTIFACT,
-  captureUiEvent,
   isDemoProjectId,
-  type FirstAction,
   updateUiState,
   type AgentSelection,
   type Autonomy,
@@ -141,7 +140,8 @@ import { Md } from "./components/Md";
 import type { SettingsTab } from "./components/SettingsPage";
 const SettingsView = lazy(() => import("./components/SettingsPage").then(module => ({ default: module.SettingsView })));
 import { DemoWelcomeModal } from "./components/Tour";
-import { TreeView } from "./components/TreeView";
+const TreeView = lazy(() => import("./components/TreeView").then((module) => ({ default: module.TreeView })));
+const ExperimentsChart = lazy(() => import("./components/ExperimentsChart").then((module) => ({ default: module.ExperimentsChart })));
 import { onChatEvent, useOrxEvents } from "./events";
 import { closeTab, openTab, type TabOpenIntent } from "./tabPreview";
 import { Button, IconButton, MenuItem, showAlert, Spinner } from "./components/ui";
@@ -245,7 +245,7 @@ function fileBranchLabel(tab: FileViewDef, baselineBranch?: string): string | un
   return tab.ref ?? tab.branchLabel ?? baselineBranch;
 }
 
-type ExperimentsView = "tree" | "table";
+type ExperimentsView = import("./generated/contracts").ExperimentsView;
 
 const PANEL_MARGIN = 10;
 const WORKSPACE_CARD_MIN_WIDTH = 1448; // 1420px content plus the body’s 14px gutters.
@@ -302,6 +302,11 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const visitKey = `${location.href}\n${JSON.stringify(pane ?? null)}\n${lineJump}`;
   const lineVisit = useRef({ key: "", value: 0 });
   if (lineVisit.current.key !== visitKey) lineVisit.current = { key: visitKey, value: lineVisit.current.value + 1 };
+  // 总览↔时间线互跳的定位请求：visit 自增让同一目标可重复触发（沿用 lineJump 的父命令子滚动模式）。
+  const [chatFocusGuest, setChatFocusGuest] = useState<{ rowId: string; visit: number } | null>(null);
+  const [workflowFocusTask, setWorkflowFocusTask] = useState<{ taskId: string; visit: number } | null>(null);
+  const chatFocusVisit = useRef(0);
+  const workflowFocusVisit = useRef(0);
   const rightTab = useMemo<RightTab>(() => {
     const tab = pane ? paneTab(pane) : "experiments";
     return typeof tab === "object" && "path" in tab && tab.line && consumedLine !== lineVisit.current.value
@@ -786,9 +791,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const [composerFocusNonce, setComposerFocusNonce] = useState(0);
   const openDemoWelcome = useCallback(() => setDemoWelcomeOpen(true), []);
   const closeDemoWelcome = useCallback(async (choice: "explore_demo" | "create_project" | "dismiss") => {
-    const firstClose = tourCompletedRef.current === false;
     const saved = await updateUiStateMutation.mutateAsync({ tourCompleted: true });
-    if (firstClose) captureUiEvent({ name: "demo_welcome_choice", choice });
     setUiState((current) => current && { ...current, tourCompleted: saved.tourCompleted });
     setDemoWelcomeOpen(false);
     if (choice === "explore_demo") setComposerFocusNonce((n) => n + 1);
@@ -819,29 +822,11 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const projectIdRef = useRef(projectId);
   projectIdRef.current = projectId;
 
-  // The CLI keeps only the earliest report per surface, so these are safe to
-  // fire on every open.
-  const reportFirstAction = useCallback(
-    (action: FirstAction) => {
-      if (!projectId) return;
-      captureUiEvent({
-        name: "first_action",
-        surface: isDemoProjectId(projectId) ? "demo" : "project",
-        action,
-      });
-    },
-    [projectId],
-  );
-  useEffect(() => {
-    if (mainView !== "chat" && mainView !== "skills") reportFirstAction("open_settings");
-  }, [mainView, reportFirstAction]);
-
   const openExperimentsTab = useCallback((replace = false) => {
     if (replace && (!navigationRef.current.isTask || navigationRef.current.pane)) return;
-    reportFirstAction("open_experiment");
     setExperimentsTabOpen(true);
     navigatePane({ kind: "home", view: "experiments" }, replace);
-  }, [navigatePane, reportFirstAction]);
+  }, [navigatePane]);
 
   const loadInitialState = () => {
     void projectsQuery.refetch();
@@ -920,7 +905,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     intent: TabOpenIntent = "preview",
     runId?: string,
   ) => {
-    reportFirstAction("open_experiment");
     const tab = { id, view };
     setExpTabs((prev) => (prev.some((t) => sameExpTab(t, tab)) ? prev : [...prev, tab]));
     if (view === "terminal" && isDemoProjectId(projectIdRef.current)) {
@@ -1007,6 +991,22 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     setWorkflowTabOpen(true);
     selectRightTab("workflow");
   }, [selectRightTab]);
+
+  // 总览节点 → 主对话时间线：不在主会话就先切回（ preservePane 保住右侧工作流页签），
+  // 再命令 Transcript 滚到那一行。切回主会话会重挂 Transcript，focus 请求在挂载后消费。
+  const inspectTaskInChat = useCallback((taskId: string, taskSessionId: string) => {
+    const mainId = researchSessionId;
+    if (!mainId || !taskSessionId) return;
+    if (activeSessionId !== mainId) onActiveSessionChange(mainId, { preservePane: true });
+    setChatFocusGuest({ rowId: expertGuestRowId(taskId, taskSessionId), visit: ++chatFocusVisit.current });
+  }, [activeSessionId, researchSessionId, onActiveSessionChange]);
+  useEffect(() => { setChatFocusGuest(null); }, [researchSessionId]);
+
+  // 时间线发言 → 右侧总览：打开工作流页签并定位该节点。
+  const inspectRowInWorkflow = useCallback((taskId: string) => {
+    setWorkflowFocusTask({ taskId, visit: ++workflowFocusVisit.current });
+    openWorkflowTab();
+  }, [openWorkflowTab]);
 
   const openArtifactsTab = useCallback(() => {
     setArtifactsTabOpen(true);
@@ -1805,7 +1805,12 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const retryConversation = () => { retryWorkspace(); void sessionsQuery.refetch(); };
   const isMetabolomicsProject = !readOnly && Boolean(
     activeProject.hasMetabolomicsWorkspace ||
-      sessionsQuery.data?.some((session) => session.title === "环境暴露代谢组学工作台"),
+      sessionsQuery.data?.some(
+        (session) =>
+          session.title === "\u73af\u5883\u66b4\u9732\u4ee3\u8c22\u7ec4\u5b66\u5de5\u4f5c\u53f0" || // i18n-legacy-cjk
+          session.title === "Environmental Exposure Metabolomics Workbench" ||
+          session.title === "Environmental Exposome Metabolomics Workbench",
+      ),
   );
   const workspaceTools = mainView === "chat" && workspaceReady && !conversationError ? (
   <WorkspaceTools
@@ -1840,7 +1845,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       {workspaceError && <div role="alert" className="flex items-center gap-2 px-4 mac-titlebar:ps-20 win-titlebar:pe-36 py-2 text-subtext"><span>{workspaceError}</span><Button onClick={retryWorkspace}>{m.app_retry()}</Button></div>}
       <div className={`app-body workspace-body relative grid flex-1 min-h-0 grid-rows-[4rem_minmax(0,1fr)] [&>.product-sidebar]:row-span-2 [&>.product-sidebar]:row-start-1 [&>.chat-pane]:row-start-2 [&>.right-pane]:row-start-2 grid-cols-[auto_minmax(0,1fr)_auto] ${workspaceCardVisible ? "workspace-card-visible" : ""}`}>
         {railOpen && <ProductSidebarResizer width={sidebarWidth} onPointerDown={startSidebarResize} />}
-        <div className="workspace-global-header min-w-0" style={{ gridColumn: "2 / -1", gridRow: 1 }}><ProductHeader actions={!workspaceCardVisible ? workspaceTools : undefined} title={<div className="flex min-w-0 items-center gap-2"><nav aria-label="当前位置" className="flex min-w-0 items-center gap-2"><Link to="/projects" className="shrink-0 text-subtext no-underline hover:text-primary">科研首页</Link><span aria-hidden="true">/</span>{mainView !== "workflows" && <>{readOnly ? <Link to="/cases" className="truncate text-subtext no-underline hover:text-primary">精选案例 · {activeProject.name}</Link> : <Link to="/projects/$projectId" params={{ projectId }} className="truncate text-subtext no-underline hover:text-primary">{activeProject.name}</Link>}<span aria-hidden="true">/</span></>}<span className="shrink-0 text-text">{mainView === "workflows" ? "工作流" : mainView === "chat" ? "研究工作区" : mainView === "skills" ? "自定义能力" : "项目设置"}</span></nav>{isMetabolomicsProject && <Link to="/apps/metabolomics" search={{ project: projectId, session: activeSessionId ?? undefined }} title="在代谢组学工作台打开" className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-primary/30 bg-primary-subtle px-2.5 text-xs font-medium text-primary no-underline transition-colors hover:border-primary"><FlaskConical size={13} aria-hidden="true" /><span className="hidden md:inline">在代谢组学工作台打开</span><span className="md:hidden">代谢工作台</span></Link>}{mainView === "workflows" && <span ref={setWorkflowNameSlot} className="flex min-w-0 flex-1 items-center gap-2" />}</div>} /></div>
+        <div className="workspace-global-header min-w-0" style={{ gridColumn: "2 / -1", gridRow: 1 }}><ProductHeader actions={!workspaceCardVisible ? workspaceTools : undefined} title={<div className="flex min-w-0 items-center gap-2"><nav aria-label={m.app_breadcrumb_aria()} className="flex min-w-0 items-center gap-2"><Link to="/projects" className="shrink-0 text-subtext no-underline hover:text-primary">{m.app_breadcrumb_home()}</Link><span aria-hidden="true">/</span>{mainView !== "workflows" && <>{readOnly ? <Link to="/cases" className="truncate text-subtext no-underline hover:text-primary">{m.app_breadcrumb_case({ name: activeProject.name })}</Link> : <Link to="/projects/$projectId" params={{ projectId }} className="truncate text-subtext no-underline hover:text-primary">{activeProject.name}</Link>}<span aria-hidden="true">/</span></>}<span className="shrink-0 text-text">{mainView === "workflows" ? m.app_view_workflows() : mainView === "chat" ? m.app_view_chat() : mainView === "skills" ? m.app_view_skills() : m.app_view_settings()}</span></nav>{isMetabolomicsProject && <Link to="/apps/metabolomics" search={{ project: projectId, session: activeSessionId ?? undefined }} title={m.app_open_metabolomics()} className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-primary/30 bg-primary-subtle px-2.5 text-xs font-medium text-primary no-underline transition-colors hover:border-primary"><FlaskConical size={13} aria-hidden="true" /><span className="hidden md:inline">{m.app_open_metabolomics()}</span><span className="md:hidden">{m.app_open_metabolomics_short()}</span></Link>}{mainView === "workflows" && <span ref={setWorkflowNameSlot} className="flex min-w-0 flex-1 items-center gap-2" />}</div>} /></div>
         {projectId && (
           <ChatPanel
             projectId={projectId}
@@ -1862,6 +1867,8 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
             experimentName={experimentName}
             onOpenResearch={openResearchTab}
             onOpenWorkflow={openWorkflowTab}
+            onInspectInWorkflow={inspectRowInWorkflow}
+            focusGuest={chatFocusGuest}
             onOpenPlan={openPlanTab}
             onOpenSubagent={openSubagentTab}
             onOpenSideChat={readOnly ? undefined : (parentSessionId, question) => void startSideChat(parentSessionId, question)}
@@ -1913,9 +1920,9 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
             />
             <div className="tabs flex items-end gap-0 pt-1 pe-1.5 pb-0 ps-2 h-10 border-b border-b-border bg-background shrink-0">
               <TabStrip activeKey={rightTabKey(rightTab)}>
-                {materialsTabOpen && <ClosableTab active={rightTab === "materials"} label="研究材料" icon={<FolderOpen size={12} />} onSelect={() => selectRightTab("materials")} onClose={() => closeHomeTab("materials")} />}
-                {researchTabOpen && <ClosableTab active={rightTab === "research"} label="科研专家团" onSelect={() => selectRightTab("research")} onClose={() => closeHomeTab("research")} />}
-                {workflowTabOpen && <ClosableTab active={rightTab === "workflow"} label="工作流" icon={<Workflow size={12} className="shrink-0" />} onSelect={() => selectRightTab("workflow")} onClose={() => closeHomeTab("workflow")} />}
+                {materialsTabOpen && <ClosableTab active={rightTab === "materials"} label={m.app_tab_materials()} icon={<FolderOpen size={12} />} onSelect={() => selectRightTab("materials")} onClose={() => closeHomeTab("materials")} />}
+                {researchTabOpen && <ClosableTab active={rightTab === "research"} label={m.app_tab_research()} onSelect={() => selectRightTab("research")} onClose={() => closeHomeTab("research")} />}
+                {workflowTabOpen && <ClosableTab active={rightTab === "workflow"} label={m.app_tab_workflow()} icon={<Workflow size={12} className="shrink-0" />} onSelect={() => selectRightTab("workflow")} onClose={() => closeHomeTab("workflow")} />}
                 {leadingFileTabs.map(renderFileTab)}
                 {filesTabOpen && (
                   <ClosableTab
@@ -1983,11 +1990,11 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
               || (pane && "sessionId" in pane && pane.sessionId && !sessions?.includes(pane.sessionId)) ? (
               <TabBody><div className="p-6 text-subtext">{m.model_picker_unavailable()}</div></TabBody>
             ) : rightTab === "materials" ? (
-              <TabBody><Suspense fallback={<p role="status" className="p-4 text-sm text-subtext">正在打开材料…</p>}><MaterialWorkspace key={`${activeProject.id}:${activeSessionId}:${materialTarget?.nonce ?? 0}`} sessionId={activeSessionId} requestedId={materialTarget?.session === activeSessionId ? materialTarget.id : undefined} /></Suspense></TabBody>
+              <TabBody><Suspense fallback={<p role="status" className="p-4 text-sm text-subtext">{m.app_loading_materials()}</p>}><MaterialWorkspace key={`${activeProject.id}:${activeSessionId}:${materialTarget?.nonce ?? 0}`} sessionId={activeSessionId} requestedId={materialTarget?.session === activeSessionId ? materialTarget.id : undefined} /></Suspense></TabBody>
             ) : rightTab === "research" ? (
-              <TabBody><Suspense fallback={<p role="status" className="p-4 text-sm text-subtext">正在打开研究确认…</p>}><ResearchPanel key={researchSessionId ?? "preview"} placement="pane" sessionId={researchSessionId} disabled={false} onOpenSession={(id) => onActiveSessionChange(id, { preservePane: true })} /></Suspense></TabBody>
+              <TabBody><Suspense fallback={<p role="status" className="p-4 text-sm text-subtext">{m.app_loading_research()}</p>}><ResearchPanel key={researchSessionId ?? "preview"} placement="pane" sessionId={researchSessionId} disabled={false} onOpenSession={(id) => onActiveSessionChange(id, { preservePane: true })} /></Suspense></TabBody>
             ) : rightTab === "workflow" ? (
-              <TabBody><Suspense fallback={<p role="status" className="p-4 text-sm text-subtext">正在打开工作流…</p>}><WorkflowPane key={researchSessionId ?? "preview"} sessionId={researchSessionId} onOpenSession={(id) => onActiveSessionChange(id, { preservePane: true })} onOpenStudio={() => selectMainView("workflows")} /></Suspense></TabBody>
+              <TabBody><Suspense fallback={<p role="status" className="p-4 text-sm text-subtext">{m.app_loading_workflow()}</p>}><WorkflowPane key={researchSessionId ?? "preview"} sessionId={researchSessionId} sessions={sessionsQuery.data ?? []} onOpenSession={(id) => onActiveSessionChange(id, { preservePane: true })} onOpenStudio={() => selectMainView("workflows")} onInspectInChat={inspectTaskInChat} focusTask={workflowFocusTask} /></Suspense></TabBody>
             ) : rightTab === "artifacts" ? (
               <TabBody>
                 {activeProject && (
@@ -2082,27 +2089,46 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                       >
                         {m.app_tree()}
                       </button>
+                      <button
+                        className={view === "chart" ? "active" : ""}
+                        aria-pressed={view === "chart"}
+                        onClick={() => setView("chart")}
+                      >
+                        {m.app_tab_trend_chart()}
+                      </button>
                     </div>
                   </div>
                 </div>
                 <div className="pane-content flex-1 min-h-0 relative bg-background">
-                  {view === "tree" ? (
-                    activeProject && (
-                      <TreeView
-                        experiments={experiments}
-                        archiveActions={archiveActions}
-                        showArchived={showArchivedExperiments}
+                  {view === "chart" ? (
+                    <Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-subtext">{m.app_loading_trend_chart()}</div>}>
+                      <ExperimentsChart
+                        experiments={visibleScopedExperiments}
                         runs={scopedRuns}
-                        project={activeProject}
-                        onOpenView={openExperimentTab}
-                        onOpenCode={openCodeTabForExperiment}
-                        onArchive={archiveExperiment}
-                        agentSessionId={effectiveScope === "agent" ? activeSessionId : null}
-                        onShowProjectScope={showProjectScope}
-                        onRestoreRegion={restoreArchivedRegion}
-                        viewport={treeViewport}
-                        onViewportChange={setTreeViewport}
+                        onOpen={(experiment, intent) => {
+                          openExperimentTab(experiment.id, "overview", intent);
+                        }}
                       />
+                    </Suspense>
+                  ) : view === "tree" ? (
+                    activeProject && (
+                      <Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-subtext">{m.app_loading_exp_graph()}</div>}>
+                        <TreeView
+                          experiments={experiments}
+                          archiveActions={archiveActions}
+                          showArchived={showArchivedExperiments}
+                          runs={scopedRuns}
+                          project={activeProject}
+                          onOpenView={openExperimentTab}
+                          onOpenCode={openCodeTabForExperiment}
+                          onArchive={archiveExperiment}
+                          agentSessionId={effectiveScope === "agent" ? activeSessionId : null}
+                          onShowProjectScope={showProjectScope}
+                          onRestoreRegion={restoreArchivedRegion}
+                          viewport={treeViewport}
+                          onViewportChange={setTreeViewport}
+                        />
+                      </Suspense>
                     )
                   ) : (
                     <ExperimentsTable

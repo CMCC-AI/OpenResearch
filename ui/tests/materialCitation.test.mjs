@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import ts from "typescript";
+import { zhMessages } from "./paraglideMock.mjs";
 import { readPreviewResponse } from "../src/previewText.ts";
 import { projectRequest, installReadOnlyApi, createReadOnlyProjectApi } from "../src/readOnlyApi.ts";
 
@@ -13,7 +14,7 @@ export const citation = { readEventId: "event", packageId: "package", source: "S
 const require = createRequire(import.meta.url);
 const code = ts.transpileModule(readFileSync(new URL("../src/materialCitation.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const exported = {};
-const mocks = { "./readOnlyApi": { projectRequest }, "./previewText": { readPreviewResponse }, "@noble/hashes/sha2.js": { sha256: value => createHash("sha256").update(value).digest() }, "@noble/hashes/utils.js": { bytesToHex: value => Buffer.from(value).toString("hex") } };
+const mocks = { "./paraglide/messages.js": { m: zhMessages }, "./readOnlyApi": { projectRequest }, "./previewText": { readPreviewResponse }, "@noble/hashes/sha2.js": { sha256: value => createHash("sha256").update(value).digest() }, "@noble/hashes/utils.js": { bytesToHex: value => Buffer.from(value).toString("hex") } };
 new Function("require", "exports", code)(id => mocks[id] ?? require(id), exported);
 const { loadMaterialCitation, citationUrl, citationRange } = exported;
 const signal = () => new AbortController().signal;
@@ -61,7 +62,7 @@ test("read-only cases never fall through to the viewer's private executor", asyn
   const api = createReadOnlyProjectApi({ id: "case", base: "https://example.invalid", admin: false, workspace: { projectId: "case-project", sessionId: "case-session", assets: {}, responses: {} } });
   const remove = installReadOnlyApi(api);
   try {
-    await withFetch(async () => { throw new Error("private fetch must not run"); }, async () => { await assert.rejects(loadMaterialCitation(citation, signal()), /副本中没有该资源/); });
+    await withFetch(async () => { throw new Error("private fetch must not run"); }, async () => { await assert.rejects(loadMaterialCitation(citation, signal()), /not included in this project snapshot/i); });
   } finally { remove(); }
 });
 

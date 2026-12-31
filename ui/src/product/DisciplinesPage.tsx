@@ -21,6 +21,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import { m } from "../paraglide/messages.js";
 import { createWorkflow, listWorkflows } from "../api";
 import { showAlert } from "../components/ui";
 import { queryClient, workspaceKey } from "../queries/client";
@@ -37,9 +38,12 @@ import {
   WORKFLOW_ROLE_LABELS,
   WORKFLOW_SHELF_CATEGORIES,
   WORKFLOW_SHELF_ITEMS,
+  coBuildStatusLabel,
+  disciplineCategoryLabel,
   filterDisciplinePlatforms,
   filterWorkflowShelf,
   toWorkflowDraftInput,
+  workflowShelfCategoryLabel,
   type CoBuildStatus,
   type DisciplineCategory,
   type DisciplinePlatform,
@@ -65,11 +69,11 @@ const WORKFLOW_ICON_MAP = {
 
 function statusBadgeClass(status: CoBuildStatus): string {
   switch (status) {
-    case "重点共建":
+    case "key_cobuild":
       return "discipline-tier-badge--key";
-    case "深度协同":
+    case "deep_collab":
       return "discipline-tier-badge--deep";
-    case "重点筹备":
+    case "key_prep":
       return "discipline-tier-badge--prep";
   }
 }
@@ -82,9 +86,9 @@ export function DisciplinesPage() {
   const auth = useOptionalAuthSession();
   const canAccessResearch = auth ? auth.canAccessResearch : true;
   const [searchInput, setSearchInput] = useState("");
-  const [selectedDiscipline, setSelectedDiscipline] = useState<DisciplineCategory>("全部");
+  const [selectedDiscipline, setSelectedDiscipline] = useState<DisciplineCategory>("all");
   const [selectedUniversity, setSelectedUniversity] = useState<UniversityId | "all">("all");
-  const [selectedWorkflowCategory, setSelectedWorkflowCategory] = useState<WorkflowShelfCategory>("全部方法");
+  const [selectedWorkflowCategory, setSelectedWorkflowCategory] = useState<WorkflowShelfCategory>("all");
   const [savedDraftIds, setSavedDraftIds] = useState<Record<string, string>>({});
   const [busyWorkflowId, setBusyWorkflowId] = useState<string | null>(null);
   const [modal, setModal] = useState<ModalState>(null);
@@ -132,7 +136,7 @@ export function DisciplinesPage() {
   const addToMyWorkflows = async (item: WorkflowShelfItem) => {
     const result = await ensureWorkflowDraft(item);
     if (result?.created) {
-      showAlert("已加入「我的工作流」", "success");
+      showAlert(m.disc_alert_added_wf(), "success");
     }
   };
 
@@ -193,13 +197,13 @@ export function DisciplinesPage() {
 
   const resetFilters = () => {
     setSearchInput("");
-    setSelectedDiscipline("全部");
+    setSelectedDiscipline("all");
     setSelectedUniversity("all");
-    setSelectedWorkflowCategory("全部方法");
+    setSelectedWorkflowCategory("all");
   };
 
   return (
-    <PlatformFrame title="学科广场">
+    <PlatformFrame title={m.disc_page_title()}>
       <main
         ref={mainRef}
         className="min-h-0 flex-1 overflow-y-auto px-7 py-8 [@media((max-width:_960px))]:px-5 max-sm:px-4"
@@ -208,22 +212,22 @@ export function DisciplinesPage() {
           <header className="flex flex-col gap-5">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="min-w-0 flex-1">
-                <h1 className="product-page-title m-0">学科广场</h1>
+                <h1 className="product-page-title m-0">{m.disc_page_title()}</h1>
                 <p className="product-page-description m-0 mt-2">
-                  发现高校好工具，复用各领域好方法。
+                  {m.disc_page_subtitle()}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2.5">
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-border-variant bg-surface px-3 py-1 text-xs font-medium text-subtext">
                   <Sparkles size={13} className="text-primary" aria-hidden="true" />
-                  高校联动共建 · 展示入口
+                  {m.disc_header_badge()}
                 </span>
                 <button
                   type="button"
                   onClick={() => setModal({ kind: "cobuild" })}
                   className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-3.5 text-xs font-medium text-background transition-colors hover:bg-primary-hover"
                 >
-                  共建入驻
+                  {m.disc_btn_cobuild()}
                 </button>
               </div>
             </div>
@@ -244,14 +248,14 @@ export function DisciplinesPage() {
                 type="search"
                 value={searchInput}
                 onChange={(event) => setSearchInput(event.target.value)}
-                placeholder="搜索高校平台、研究方向或工作流…"
-                aria-label="搜索高校平台或工作流"
+                placeholder={m.disc_search_placeholder()}
+                aria-label={m.disc_search_aria()}
                 className="min-w-0 flex-1 border-0 bg-transparent px-1 py-2 text-sm text-text placeholder:text-muted focus:border-0 focus:outline-none"
               />
               {searchInput && (
                 <button
                   type="button"
-                  aria-label="清除搜索"
+                  aria-label={m.disc_search_clear_aria()}
                   onClick={() => setSearchInput("")}
                   className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted hover:bg-surface hover:text-text"
                 >
@@ -262,12 +266,12 @@ export function DisciplinesPage() {
                 type="submit"
                 className="inline-flex h-9 shrink-0 cursor-pointer items-center justify-center rounded-xl bg-primary px-5 text-sm font-medium text-background transition-colors hover:bg-primary-hover"
               >
-                搜索
+                {m.disc_btn_search()}
               </button>
             </form>
 
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div role="group" aria-label="按学科方向筛选" className="flex flex-wrap items-center gap-2">
+              <div role="group" aria-label={m.disc_filter_discipline_aria()} className="flex flex-wrap items-center gap-2">
                 {DISCIPLINE_CATEGORIES.map((category) => {
                   const active = selectedDiscipline === category;
                   return (
@@ -282,7 +286,7 @@ export function DisciplinesPage() {
                           : "border-border-variant bg-background text-subtext hover:border-border hover:text-text"
                       }`}
                     >
-                      {category}
+                      {disciplineCategoryLabel(category)}
                     </button>
                   );
                 })}
@@ -294,7 +298,7 @@ export function DisciplinesPage() {
                   onClick={() => scrollToSection("discipline-platforms")}
                   className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border-variant bg-background px-3 py-1.5 text-xs font-medium text-subtext transition-colors hover:border-primary hover:text-primary"
                 >
-                  <span>高校平台</span>
+                  <span>{m.disc_nav_platforms()}</span>
                   <ArrowDown size={12} aria-hidden="true" />
                 </button>
                 <button
@@ -302,7 +306,7 @@ export function DisciplinesPage() {
                   onClick={() => scrollToSection("discipline-workflows")}
                   className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border-variant bg-background px-3 py-1.5 text-xs font-medium text-subtext transition-colors hover:border-primary hover:text-primary"
                 >
-                  <span>工作流货架</span>
+                  <span>{m.disc_nav_workflows()}</span>
                   <ArrowDown size={12} aria-hidden="true" />
                 </button>
               </div>
@@ -310,7 +314,7 @@ export function DisciplinesPage() {
           </header>
 
           <section
-            aria-label="高校共建精选"
+            aria-label={m.disc_hero_aria()}
             className="discipline-hero relative overflow-hidden rounded-2xl"
           >
             <img
@@ -321,14 +325,14 @@ export function DisciplinesPage() {
             />
             <div className="discipline-hero-scrim relative z-10 flex flex-col items-start gap-4 px-7 py-7 max-sm:px-5 max-sm:py-6">
               <span className="inline-flex items-center rounded-full border border-accent-blue-border bg-accent-blue-subtle px-3 py-1 text-xs font-medium text-primary">
-                共建精选
+                {m.disc_hero_badge()}
               </span>
               <div className="max-w-140">
                 <h2 className="product-page-section-title m-0 text-text">
-                  让高校的专业能力，连接更多研究
+                  {m.disc_hero_title()}
                 </h2>
                 <p className="m-0 mt-2 text-sm leading-relaxed text-subtext">
-                  中国移动联合北京大学、西安交通大学、北京邮电大学、东南大学，围绕具身智能、算电协同、工业优化、安全对抗、可信科研与精准健康深耕共创。
+                  {m.disc_hero_desc()}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -337,7 +341,7 @@ export function DisciplinesPage() {
                   onClick={() => scrollToSection("discipline-platforms")}
                   className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-primary px-4 text-sm font-medium text-background transition-colors hover:bg-primary-hover"
                 >
-                  <span>探索高校平台</span>
+                  <span>{m.disc_hero_explore()}</span>
                   <ArrowRight size={15} aria-hidden="true" />
                 </button>
                 <button
@@ -345,7 +349,7 @@ export function DisciplinesPage() {
                   onClick={() => scrollToSection("discipline-workflows")}
                   className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-background/90 px-4 text-sm font-medium text-text transition-colors hover:border-primary hover:text-primary"
                 >
-                  <span>浏览工作流</span>
+                  <span>{m.disc_hero_browse_wf()}</span>
                 </button>
               </div>
             </div>
@@ -355,13 +359,13 @@ export function DisciplinesPage() {
             <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
               <div>
                 <h2 id="discipline-platforms-title" className="product-page-section-title m-0 text-text">
-                  高校平台
+                  {m.disc_nav_platforms()}
                 </h2>
                 <p className="m-0 mt-1 text-sm text-subtext">
-                  走进高校自主建设的专业系统，探索各学科的研究能力。
+                  {m.disc_platforms_subtitle()}
                 </p>
               </div>
-              <div role="group" aria-label="按合作高校筛选" className="flex flex-wrap items-center gap-1.5">
+              <div role="group" aria-label={m.disc_filter_uni_aria()} className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
                   aria-pressed={selectedUniversity === "all"}
@@ -372,7 +376,7 @@ export function DisciplinesPage() {
                       : "border-border-variant bg-background text-subtext hover:border-border hover:text-text"
                   }`}
                 >
-                  全部院校
+                  {m.disc_filter_all_unis()}
                 </button>
                 {UNIVERSITY_PARTNERS.map((partner) => {
                   const active = selectedUniversity === partner.universityId;
@@ -397,18 +401,18 @@ export function DisciplinesPage() {
             </div>
 
             <p className="m-0 mb-5 text-xs text-muted">
-              点击「查看能力」前往高校共建平台；当前未配置公网地址的平台将展示共建详情与接入状态。
+              {m.disc_platforms_note()}
             </p>
 
             {visiblePlatforms.length === 0 ? (
               <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border bg-background/70 px-6 py-12 text-center">
-                <p className="m-0 text-sm text-subtext">没有找到符合当前筛选条件的高校平台。</p>
+                <p className="m-0 text-sm text-subtext">{m.disc_platforms_empty()}</p>
                 <button
                   type="button"
                   onClick={resetFilters}
                   className="inline-flex h-8 cursor-pointer items-center rounded-lg border border-border bg-background px-3.5 text-xs font-medium text-text hover:border-primary hover:text-primary"
                 >
-                  重置筛选
+                  {m.disc_btn_reset_filters()}
                 </button>
               </div>
             ) : (
@@ -428,12 +432,12 @@ export function DisciplinesPage() {
                       />
                       <div className="pointer-events-none absolute inset-x-3 top-3 flex items-center justify-between gap-2">
                         <span className="inline-flex items-center rounded-full border border-border-variant bg-background/90 px-2.5 py-0.5 text-xs font-medium text-text shadow-hairline">
-                          {item.discipline}
+                          {disciplineCategoryLabel(item.discipline)}
                         </span>
                         <span
                           className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium shadow-hairline ${statusBadgeClass(item.status)}`}
                         >
-                          {item.status}
+                          {coBuildStatusLabel(item.status)}
                         </span>
                       </div>
                     </div>
@@ -459,10 +463,10 @@ export function DisciplinesPage() {
                       {item.appRoute ? (
                         <Link
                           to={item.appRoute}
-                          aria-label={`${item.actionLabel ?? "进入工作台"}：${item.title}`}
+                          aria-label={m.disc_aria_action_item({ action: item.actionLabel ?? m.disc_app_metab_action(), title: item.title })}
                           className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary px-3 py-1 text-xs font-medium text-background no-underline transition-colors hover:bg-primary-hover"
                         >
-                          <span>{item.actionLabel ?? "进入工作台"}</span>
+                          <span>{item.actionLabel ?? m.disc_app_metab_action()}</span>
                           <ArrowUpRight size={13} aria-hidden="true" />
                         </Link>
                       ) : item.url ? (
@@ -470,20 +474,20 @@ export function DisciplinesPage() {
                           href={item.url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          aria-label={`查看能力：${item.title}`}
+                          aria-label={m.disc_aria_view_capability({ title: item.title })}
                           className="discipline-action-pill inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs font-medium no-underline"
                         >
-                          <span>查看能力</span>
+                          <span>{m.disc_btn_view_capability()}</span>
                           <ArrowUpRight size={13} aria-hidden="true" />
                         </a>
                       ) : (
                         <button
                           type="button"
-                          aria-label={`查看能力：${item.title}`}
+                          aria-label={m.disc_aria_view_capability({ title: item.title })}
                           onClick={() => setModal({ kind: "platform", platform: item })}
                           className="discipline-action-pill inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-xs font-medium"
                         >
-                          <span>查看能力</span>
+                          <span>{m.disc_btn_view_capability()}</span>
                           <ArrowUpRight size={13} aria-hidden="true" />
                         </button>
                       )}
@@ -494,31 +498,31 @@ export function DisciplinesPage() {
             )}
 
             <p className="m-0 mt-4 text-xs text-muted">
-              校徽及标识以高校最终提供素材为准，当前为界面示意。
+              {m.disc_logo_disclaimer()}
             </p>
           </section>
 
           <section id="discipline-workflows" aria-labelledby="discipline-workflows-title" className="scroll-mt-4">
             <div className="mb-3">
               <h2 id="discipline-workflows-title" className="product-page-section-title m-0 text-text">
-                工作流货架
+                {m.disc_nav_workflows()}
               </h2>
               <p className="m-0 mt-1 text-sm text-subtext">
-                把各领域的方法，带回自己的研究。
+                {m.disc_workflows_subtitle()}
               </p>
             </div>
 
             <div className="mb-4 flex flex-wrap items-center gap-2.5">
               <span className="inline-flex items-center rounded-full bg-primary px-3 py-1 text-xs font-medium text-background">
-                在 MobileSci 中使用
+                {m.disc_wf_pill()}
               </span>
               <span className="text-xs text-subtext">
-                高校与研究者发布的可复用流程，可查看方法结构，再加入自己的工作流。
+                {m.disc_wf_hint()}
               </span>
             </div>
 
             <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-              <div role="group" aria-label="按工作流方法分类筛选" className="flex flex-wrap items-center gap-2">
+              <div role="group" aria-label={m.disc_filter_wf_aria()} className="flex flex-wrap items-center gap-2">
                 {WORKFLOW_SHELF_CATEGORIES.map((category) => {
                   const active = selectedWorkflowCategory === category;
                   return (
@@ -533,7 +537,7 @@ export function DisciplinesPage() {
                           : "border-border-variant bg-background text-subtext hover:border-border hover:text-text"
                       }`}
                     >
-                      {category}
+                      {workflowShelfCategoryLabel(category)}
                     </button>
                   );
                 })}
@@ -544,7 +548,7 @@ export function DisciplinesPage() {
                   to="/workflows"
                   className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-primary no-underline hover:underline"
                 >
-                  <span>查看全部工作流</span>
+                  <span>{m.disc_link_all_workflows()}</span>
                   <ArrowRight size={13} aria-hidden="true" />
                 </Link>
               )}
@@ -552,13 +556,13 @@ export function DisciplinesPage() {
 
             {visibleWorkflows.length === 0 ? (
               <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border bg-background/70 px-6 py-12 text-center">
-                <p className="m-0 text-sm text-subtext">没有找到符合当前筛选条件的工作流。</p>
+                <p className="m-0 text-sm text-subtext">{m.disc_workflows_empty()}</p>
                 <button
                   type="button"
                   onClick={resetFilters}
                   className="inline-flex h-8 cursor-pointer items-center rounded-lg border border-border bg-background px-3.5 text-xs font-medium text-text hover:border-primary hover:text-primary"
                 >
-                  重置筛选
+                  {m.disc_btn_reset_filters()}
                 </button>
               </div>
             ) : (
@@ -578,11 +582,11 @@ export function DisciplinesPage() {
                             <Icon size={15} aria-hidden="true" />
                           </span>
                           <span className="inline-flex items-center rounded-full border border-border-variant bg-background/85 px-2.5 py-0.5 text-xs font-medium text-subtext">
-                            {item.discipline}
+                            {disciplineCategoryLabel(item.discipline)}
                           </span>
                         </div>
 
-                        <div className="flex items-center gap-1 text-xs" aria-label={`流程步骤：${item.steps.join(" → ")}`}>
+                        <div className="flex items-center gap-1 text-xs" aria-label={m.disc_wf_steps_aria({ steps: item.steps.join(" -> ") })}>
                           {item.steps.map((step, index) => (
                             <div key={step} className="flex min-w-0 flex-1 items-center gap-1">
                               <span className="discipline-wf-step min-w-0 flex-1 truncate rounded-md px-2 py-1 text-center font-medium">
@@ -622,7 +626,7 @@ export function DisciplinesPage() {
                           onClick={() => setModal({ kind: "workflow", workflow: item })}
                           className="discipline-action-pill inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-xs font-medium"
                         >
-                          <span>查看工作流</span>
+                          <span>{m.disc_btn_view_workflow()}</span>
                           <ArrowRight size={13} aria-hidden="true" />
                         </button>
 
@@ -631,8 +635,8 @@ export function DisciplinesPage() {
                             <Link
                               to="/workflows"
                               search={{ draftId: savedId }}
-                              aria-label={`在我的工作流中打开：${item.title}`}
-                              title="已加入我的工作流，点击编辑"
+                              aria-label={m.disc_aria_open_in_my_wf({ title: item.title })}
+                              title={m.disc_title_added_edit()}
                               className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-accent-blue-border bg-accent-blue-subtle text-primary transition-colors hover:bg-primary hover:text-background"
                             >
                               <BookmarkCheck size={15} aria-hidden="true" />
@@ -641,8 +645,8 @@ export function DisciplinesPage() {
                             <button
                               type="button"
                               disabled={isBusy}
-                              aria-label={`加入我的工作流：${item.title}`}
-                              title="加入我的工作流"
+                              aria-label={m.disc_aria_add_my_wf({ title: item.title })}
+                              title={m.disc_title_add_my_wf()}
                               onClick={() => void addToMyWorkflows(item)}
                               className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border-variant bg-background text-subtext transition-colors hover:border-primary hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
                             >
@@ -658,17 +662,17 @@ export function DisciplinesPage() {
             )}
 
             <p className="m-0 mt-4 text-xs text-muted">
-              获取流程后，在对话中补充您的研究目标与材料。
+              {m.disc_wf_footer_note()}
             </p>
           </section>
 
           <section className="discipline-cta-banner flex flex-wrap items-center justify-between gap-4 rounded-2xl px-6 py-5">
             <div>
               <h2 className="m-0 text-base font-semibold text-text">
-                让你的研究方法，被更多人使用
+                {m.disc_cta_title()}
               </h2>
               <p className="m-0 mt-1 text-sm text-subtext">
-                共建团队可提交高校平台链接，也可发布可复用科研工作流。
+                {m.disc_cta_desc()}
               </p>
             </div>
             <button
@@ -676,19 +680,19 @@ export function DisciplinesPage() {
               onClick={() => setModal({ kind: "cobuild" })}
               className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-primary px-4 text-sm font-medium text-background transition-colors hover:bg-primary-hover"
             >
-              <span>参与共建</span>
+              <span>{m.disc_cta_btn()}</span>
               <ArrowRight size={15} aria-hidden="true" />
             </button>
           </section>
 
           <footer className="flex items-center justify-between border-t border-border-variant pt-4 pb-2 text-xs text-muted">
-            <span>MobileSci · 学科广场</span>
+            <span>{m.disc_footer_brand()}</span>
             <button
               type="button"
               onClick={() => mainRef.current?.scrollTo({ top: 0, behavior: "smooth" })}
               className="inline-flex cursor-pointer items-center gap-1 text-xs text-subtext hover:text-primary"
             >
-              <span>回到顶部</span>
+              <span>{m.disc_back_to_top()}</span>
               <ArrowUp size={12} aria-hidden="true" />
             </button>
           </footer>
@@ -714,7 +718,7 @@ export function DisciplinesPage() {
                 className="block h-full w-full object-cover"
               />
               <span className="absolute top-3 left-4 inline-flex items-center rounded-full border border-border-variant bg-background/90 px-3 py-0.5 text-xs font-medium text-text">
-                {modal.platform.discipline}
+                {disciplineCategoryLabel(modal.platform.discipline)}
               </span>
             </div>
 
@@ -730,7 +734,7 @@ export function DisciplinesPage() {
                 <span
                   className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${statusBadgeClass(modal.platform.status)}`}
                 >
-                  {modal.platform.status}
+                  {coBuildStatusLabel(modal.platform.status)}
                 </span>
               </div>
 
@@ -744,7 +748,7 @@ export function DisciplinesPage() {
               </div>
 
               <div className="rounded-xl border border-border-variant bg-surface p-4">
-                <h2 className="m-0 text-xs font-semibold text-text">核心合作与技术攻关</h2>
+                <h2 className="m-0 text-xs font-semibold text-text">{m.disc_modal_core_collab()}</h2>
                 <ul className="m-0 mt-2.5 space-y-2 ps-4 text-sm leading-relaxed text-subtext">
                   {modal.platform.highlights.map((highlight) => (
                     <li key={highlight}>{highlight}</li>
@@ -755,10 +759,10 @@ export function DisciplinesPage() {
               <div className="flex flex-col gap-1.5 rounded-xl border border-accent-blue-border bg-accent-blue-subtle px-4 py-3 text-xs leading-relaxed text-text">
                 <div className="flex items-center gap-1.5 font-semibold text-primary">
                   <ExternalLink size={13} aria-hidden="true" />
-                  <span>外部跳转地址接入中</span>
+                  <span>{m.disc_modal_ext_pending()}</span>
                 </div>
                 <p className="m-0 text-subtext">
-                  {modal.platform.ecosystemRole} · {modal.platform.ecosystemProgress} 平台访问地址配置完成后，点击卡片入口将直接在新标签页打开该高校平台。
+                  {m.disc_modal_ext_desc({ role: modal.platform.ecosystemRole, progress: modal.platform.ecosystemProgress })}
                 </p>
               </div>
 
@@ -768,7 +772,7 @@ export function DisciplinesPage() {
                   search={{ new: true }}
                   className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-background px-4 text-sm font-medium text-text no-underline transition-colors hover:border-primary hover:text-primary"
                 >
-                  <span>在 MobileSci 发起相关研究</span>
+                  <span>{m.disc_modal_start_research()}</span>
                   <ArrowRight size={14} aria-hidden="true" />
                 </Link>
                 <form method="dialog">
@@ -778,7 +782,7 @@ export function DisciplinesPage() {
                     autoFocus
                     className="inline-flex h-9 cursor-pointer items-center rounded-lg bg-primary px-4 text-sm font-medium text-background transition-colors hover:bg-primary-hover"
                   >
-                    关闭
+                    {m.disc_btn_close()}
                   </button>
                 </form>
               </div>
@@ -800,10 +804,10 @@ export function DisciplinesPage() {
                   </span>
                   <div className="flex items-center gap-2">
                     <span className="inline-flex items-center rounded-full border border-border-variant bg-background/85 px-2.5 py-0.5 text-xs font-medium text-text">
-                      {item.category}
+                      {workflowShelfCategoryLabel(item.category)}
                     </span>
                     <span className="inline-flex items-center rounded-full border border-border-variant bg-background/85 px-2.5 py-0.5 text-xs font-medium text-subtext">
-                      {item.discipline}
+                      {disciplineCategoryLabel(item.discipline)}
                     </span>
                   </div>
                 </div>
@@ -823,16 +827,16 @@ export function DisciplinesPage() {
                   </p>
                   <div className="mt-3 inline-flex items-center gap-2 rounded-full border border-border-variant bg-surface px-3 py-1 text-xs text-subtext">
                     <FileInput size={13} aria-hidden="true" />
-                    <span>输入：{item.inputLabel}</span>
+                    <span>{m.disc_modal_input({ label: item.inputLabel })}</span>
                     <ArrowRight size={12} aria-hidden="true" />
-                    <span>输出：{item.outputLabel}</span>
+                    <span>{m.disc_modal_output({ label: item.outputLabel })}</span>
                   </div>
                 </div>
 
                 <div className="rounded-xl border border-border-variant bg-surface p-4">
                   <div className="flex items-center justify-between gap-2">
-                    <h2 className="m-0 text-xs font-semibold text-text">方法结构</h2>
-                    <span className="text-xs text-muted">{item.tasks.length} 个协作步骤</span>
+                    <h2 className="m-0 text-xs font-semibold text-text">{m.disc_modal_method_struct()}</h2>
+                    <span className="text-xs text-muted">{m.disc_modal_step_count({ count: item.tasks.length })}</span>
                   </div>
                   <ol className="m-0 mt-3 space-y-2.5 p-0 list-none">
                     {item.tasks.map((task, index) => (
@@ -850,12 +854,12 @@ export function DisciplinesPage() {
                             </span>
                             {task.requiresApproval && (
                               <span className="inline-flex items-center rounded-full border border-border-variant bg-surface px-2 py-0.5 text-xs text-subtext">
-                                需人工确认
+                                {m.disc_badge_needs_approval()}
                               </span>
                             )}
                             {task.gateDownstream && (
                               <span className="inline-flex items-center rounded-full border border-accent-blue-border bg-accent-blue-subtle px-2 py-0.5 text-xs text-primary">
-                                结论把关
+                                {m.disc_badge_gate()}
                               </span>
                             )}
                           </div>
@@ -864,7 +868,7 @@ export function DisciplinesPage() {
                           </p>
                           {task.outputs[0] && (
                             <p className="m-0 mt-1 text-xs text-muted">
-                              产物：{task.outputs[0]}
+                              {m.disc_modal_output_artifact({ path: task.outputs[0] })}
                             </p>
                           )}
                         </div>
@@ -875,7 +879,7 @@ export function DisciplinesPage() {
 
                 {!canAccessResearch && (
                   <p className="m-0 text-xs text-muted">
-                    当前账号未开通个人研究空间，暂无法加入或运行工作流。
+                    {m.disc_modal_no_space()}
                   </p>
                 )}
 
@@ -889,7 +893,7 @@ export function DisciplinesPage() {
                           className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-background px-4 text-sm font-medium text-text no-underline transition-colors hover:border-primary hover:text-primary"
                         >
                           <BookmarkCheck size={14} aria-hidden="true" />
-                          <span>在工作流中编辑</span>
+                          <span>{m.disc_btn_edit_in_wf()}</span>
                         </Link>
                       ) : (
                         <button
@@ -899,7 +903,7 @@ export function DisciplinesPage() {
                           className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-4 text-sm font-medium text-text transition-colors hover:border-primary hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           <Bookmark size={14} aria-hidden="true" />
-                          <span>{isBusy ? "正在加入…" : "加入我的工作流"}</span>
+                          <span>{isBusy ? m.disc_btn_adding() : m.disc_title_add_my_wf()}</span>
                         </button>
                       )}
                       <button
@@ -908,7 +912,7 @@ export function DisciplinesPage() {
                         onClick={() => void useInConversation(item)}
                         className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-medium text-background transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
                       >
-                        <span>在对话中使用</span>
+                        <span>{m.disc_btn_use_in_chat()}</span>
                         <ArrowRight size={14} aria-hidden="true" />
                       </button>
                     </>
@@ -920,7 +924,7 @@ export function DisciplinesPage() {
                       autoFocus
                       className="inline-flex h-9 cursor-pointer items-center rounded-lg border border-border bg-background px-4 text-sm font-medium text-subtext transition-colors hover:border-primary hover:text-text"
                     >
-                      关闭
+                      {m.disc_btn_close()}
                     </button>
                   </form>
                 </div>
@@ -933,18 +937,18 @@ export function DisciplinesPage() {
           <div className="flex flex-col gap-4 p-6">
             <div className="flex items-center gap-2 text-primary">
               <CheckCircle2 size={18} aria-hidden="true" />
-              <span className="text-xs font-semibold">高校联动共建 · 学科广场</span>
+              <span className="text-xs font-semibold">{m.disc_cobuild_badge()}</span>
             </div>
             <h1 id={modalHeadingId} className="m-0 text-xl font-semibold text-text">
-              参与高校平台与工作流共建
+              {m.disc_cobuild_title()}
             </h1>
             <p className="m-0 text-sm leading-relaxed text-subtext">
-              MobileSci 学科广场面向高校科研团队与重点实验室开放。首批重点共建院校包括北京大学、西安交通大学、北京邮电大学与东南大学，覆盖具身智能、算电协同、工业优化、安全对抗、可信科研与精准健康等方向。
+              {m.disc_cobuild_desc()}
             </p>
             <div className="rounded-xl border border-border-variant bg-surface p-4 text-sm leading-relaxed text-subtext">
               <ul className="m-0 space-y-1.5 ps-4">
-                <li>提交高校自建研究平台入口地址、简介与学科标签，配置后即可支持一键直达。</li>
-                <li>沉淀可复用的科研工作流与教学仿真案例，融入 MobileSci 科研生态社区。</li>
+                <li>{m.disc_cobuild_li1()}</li>
+                <li>{m.disc_cobuild_li2()}</li>
               </ul>
             </div>
             <div className="flex justify-end pt-2">
@@ -955,7 +959,7 @@ export function DisciplinesPage() {
                   autoFocus
                   className="inline-flex h-9 cursor-pointer items-center rounded-lg bg-primary px-4 text-sm font-medium text-background transition-colors hover:bg-primary-hover"
                 >
-                  我知道了
+                  {m.disc_btn_got_it()}
                 </button>
               </form>
             </div>

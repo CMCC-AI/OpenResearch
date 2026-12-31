@@ -25,7 +25,7 @@ pub(super) struct CompleteOnboardingReq {
     #[serde(default)]
     background: Option<String>,
     #[serde(default)]
-    papers: Vec<crate::telemetry::ProfilePaper>,
+    papers: Vec<crate::local_settings::ProfilePaper>,
 }
 
 const RESEARCH_AREAS: [&str; 4] = ["AI/ML", "Biology", "Physics", "Other"];
@@ -41,8 +41,8 @@ pub(super) fn normalize_research_profile(
     research_areas: Vec<String>,
     other_area: Option<String>,
     background: Option<String>,
-    papers: Vec<crate::telemetry::ProfilePaper>,
-) -> std::result::Result<crate::telemetry::ResearchProfile, ApiError> {
+    papers: Vec<crate::local_settings::ProfilePaper>,
+) -> std::result::Result<crate::local_settings::ResearchProfile, ApiError> {
     if research_areas.is_empty() {
         return Err(bad_request("choose at least one research area"));
     }
@@ -69,7 +69,7 @@ pub(super) fn normalize_research_profile(
             "choose Other before describing another research area",
         ));
     }
-    Ok(crate::telemetry::ResearchProfile {
+    Ok(crate::local_settings::ResearchProfile {
         research_areas: normalized_areas,
         other_area,
         background: background.filter(|value| !value.trim().is_empty()),
@@ -93,44 +93,39 @@ pub(super) async fn complete_onboarding(
     {
         return Err(bad_request("invalid permission mode for selected harness"));
     }
-    let selection = local::demo::DemoSelection {
-        harness: req.harness,
-        model: nonempty(req.model),
-        permission_mode,
-        reasoning_level: nonempty(req.reasoning_level),
-    };
+    let selection = json!({
+        "harness": req.harness,
+        "model": nonempty(req.model),
+        "permissionMode": permission_mode,
+        "reasoningLevel": nonempty(req.reasoning_level),
+    });
     let profile = normalize_research_profile(
         req.research_areas,
         req.other_area,
         req.background,
         req.papers,
     )?;
-    let profile_for_event = profile.clone();
-    let completion = tokio::task::spawn_blocking(move || -> Result<_> {
-        let _ = crate::telemetry::set_profile(profile);
-        let completion = local::demo::complete_onboarding(selection)?;
+    let harness_id = req.harness.clone();
+    let model = selection["model"].as_str().map(str::to_string);
+    let perm = selection["permissionMode"].as_str().map(str::to_string);
+    let reasoning = selection["reasoningLevel"].as_str().map(str::to_string);
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let _ = crate::local_settings::set_profile(profile);
         let store = Store::open()?;
         store.set_preferred_agent(&StoredAgentSelection {
-            harness: completion.selection.harness.clone(),
-            model: completion.selection.model.clone(),
+            harness: harness_id.clone(),
+            model,
             service_tier: None,
-            permission_mode: preferred_permission_mode(
-                &completion.selection.harness,
-                completion.selection.permission_mode.clone(),
-            ),
-            reasoning_level: completion.selection.reasoning_level.clone(),
+            permission_mode: preferred_permission_mode(&harness_id, perm),
+            reasoning_level: reasoning,
         })?;
         store.set_onboarding_completed(true)?;
-        Ok(completion)
+        Ok(())
     })
     .await
-    .map_err(|e| ApiError::from(anyhow!("demo seed task failed: {e}")))??;
-    if completion.newly_created {
-        crate::telemetry::capture_onboarding_completed();
-        crate::telemetry::capture_onboarding_research_profile(&profile_for_event);
-    }
+    .map_err(|e| ApiError::from(anyhow!("onboarding task failed: {e}")))??;
     Ok(Json(json!({
-        "project": project_json(&completion.project),
-        "selection": completion.selection,
+        "project": Value::Null,
+        "selection": selection,
     })))
 }

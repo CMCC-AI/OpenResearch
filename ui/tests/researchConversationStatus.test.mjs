@@ -5,6 +5,8 @@ import { createRequire } from "node:module";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
+import { overwriteGetLocale } from "../src/paraglide/runtime.js";
+overwriteGetLocale(() => "zh-CN");
 import { researchConversationStatus } from "../src/researchConversationStatus.ts";
 
 const task = (state = "running") => ({ id: "task", role: "as-literature-researcher", state, sessionId: "expert", artifacts: [], runIds: [], dependsOn: [], outputs: [], brief: "read" });
@@ -109,7 +111,8 @@ const require = createRequire(import.meta.url);
 const source = readFileSync(new URL("../src/components/ResearchConversationStatus.tsx", import.meta.url), "utf8");
 const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
 const exported = {};
-new Function("require", "exports", code)(require, exported);
+import { zhMessages } from "./paraglideMock.mjs";
+new Function("require", "exports", code)(id => id === "../paraglide/messages.js" ? { m: zhMessages } : require(id), exported);
 
 test("the status is announced and offers progress navigation without a stop control", () => {
   const props = { status: status(study()), onOpen() {} };

@@ -1,24 +1,52 @@
 import type { MaterialCitation } from "./materialCitation";
+import { m } from "./paraglide/messages.js";
 import presets from "./researchWorkflows.json" with { type: "json" };
+
+function dynamicRecord<K extends string>(entries: Record<K, () => string>): Record<K, string> {
+  const out = {} as Record<K, string>;
+  for (const key of Object.keys(entries) as K[]) {
+    Object.defineProperty(out, key, {
+      enumerable: true,
+      configurable: false,
+      get: () => entries[key](),
+    });
+  }
+  return out;
+}
 
 export type PresetWorkflowMode = keyof typeof presets;
 export const presetWorkflowModes = Object.keys(presets) as PresetWorkflowMode[];
 export const researchPresets = presets;
 /** Legacy modes remain readable for existing studies. */
 export type ResearchMode = PresetWorkflowMode | "team" | "design" | "diagnosis" | "review";
-export const researchModes: Record<ResearchMode, string> = {
-  literature: presets.literature.title, reproduction: presets.reproduction.title, analysis: presets.analysis.title, proposal: presets.proposal.title,
-  team: "专家团模式", design: "方案设计会诊", diagnosis: "失败异常诊断", review: "独立审稿与引用核验",
-};
-export const researchStates: Record<string, string> = {
-  pending: "待执行", running: "执行中 / 待验收", completed: "产物已验收", failed: "未通过", cancelled: "已取消",
-};
-export const gateNames: Record<string, string> = { G1: "研究范围与目标", G2: "资源与权限", G3: "实验方案与执行", G4: "成果交付" };
+export const researchModes: Record<ResearchMode, string> = dynamicRecord({
+  literature: m.rm_literature,
+  reproduction: m.rm_reproduction,
+  analysis: m.rm_analysis,
+  proposal: m.rm_proposal,
+  team: m.rm_team,
+  design: m.rm_design,
+  diagnosis: m.rm_diagnosis,
+  review: m.rm_review,
+});
+export const researchStates: Record<string, string> = dynamicRecord({
+  pending: m.rs_pending,
+  running: m.rs_running,
+  completed: m.rs_completed,
+  failed: m.rs_failed,
+  cancelled: m.rs_cancelled,
+});
+export const gateNames: Record<string, string> = dynamicRecord({
+  G1: m.rg_g1,
+  G2: m.rg_g2,
+  G3: m.rg_g3,
+  G4: m.rg_g4,
+});
 /** G1/G4 是逻辑节点：登记即开跑、验收即交付，不再作为待确认事项展示；旧数据里残留的待确认记录同样忽略。 */
 export const isLogicalGate = (gate: string) => gate === "G1" || gate === "G4";
 /** G5:{任务id} 是任务确认门：任务完成后需研究负责人批准才放行下游。 */
 export function gateDisplayName(gate: string): string {
-  if (gate.startsWith("G5:")) return `任务确认 · ${gate.slice(3)}`;
+  if (gate.startsWith("G5:")) return m.rg_task_confirm({ name: gate.slice(3) });
   return gateNames[gate] ?? gate;
 }
 export interface ResearchTaskVerdict {
@@ -55,7 +83,7 @@ export interface ResearchTask {
 export function researchRouteBranches(task: ResearchTask): { id: string; label: string }[] {
   const branches = task.route?.branches ?? [];
   if (branches.length) return branches;
-  return [{ id: "then", label: "成立" }, { id: "else", label: "不成立" }];
+  return [{ id: "then", label: m.rbranch_then() }, { id: "else", label: m.rbranch_else() }];
 }
 /** 分流任务这一轮选中的下游任务 id；还没判定时为空。旧判定记录没有 branch 字段，按 outcome 推断（then/else 是旧固定规则的分支 id）。 */
 export function researchRouteChoice(task: ResearchTask): string | null {
@@ -72,7 +100,9 @@ export interface ResearchDecision {
 }
 export interface ResearchStudy {
   id: string; projectId: string; sessionId: string; mode: ResearchMode; objective: string; status: string;
-  plans: { version: number; workflow?: PresetWorkflowMode | null; workflowSource?: { id: string; name: string; updatedAt: number } | null; summary: string; tasks: ResearchTask[] }[];
+  /** 新会话带草稿创建时已选好但尚未随首条消息登记计划的工作流草稿 id；计划登记后即清除。 */
+  pendingWorkflowDraftId?: string | null;
+  plans: { version: number; workflow?: PresetWorkflowMode | null; workflowSource?: { id: string; name: string; updatedAt: number } | null; /** 计划登记时冻结的材料包 id；旧计划没有该字段。 */ materialIds?: string[]; summary: string; tasks: ResearchTask[] }[];
   decisions: ResearchDecision[];
   deliveryError?: string | null;
   /** 交付已确认、但工作区文件在确认后被改动；不是阻断错误。界面不展示，仅后端对账记录。 */
@@ -123,7 +153,7 @@ export function researchDuration(metrics: ResearchMetrics | null | undefined, no
   const seconds = Math.max(0, Math.floor((metrics.activeDurationMs + (metrics.running ? Math.max(0, now - metrics.measuredAt) : 0)) / 1000));
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor(seconds % 3600 / 60);
-  const duration = hours ? `${hours}小时${String(minutes).padStart(2, "0")}分` : `${minutes}分${String(seconds % 60).padStart(2, "0")}秒`;
+  const duration = hours ? m.rdur_hm({ h: hours, m: String(minutes).padStart(2, "0") }) : m.rdur_ms({ m: minutes, s: String(seconds % 60).padStart(2, "0") });
   return `${metrics.activeDurationComplete === false ? "≥" : ""}${duration}`;
 }
 
@@ -151,73 +181,73 @@ export function researchProgress(study: ResearchStudy) {
   return { completed: tasks.filter((task) => task.state === "completed" || task.state === "skipped").length, total: tasks.length };
 }
 
-export const expertRoles: Record<string, string> = {
-  "as-asset-auditor": "科研资产审计专家",
-  "as-code-data-engineer": "科研代码工程专家",
-  "as-evidence-writer": "证据写作专家",
-  "as-experiment-designer": "实验设计专家",
-  "as-experiment-diagnostician": "实验诊断专家",
-  "as-experiment-operator": "实验执行专家",
-  "as-feasibility-advisor": "科研可行性顾问",
-  "as-figure-citation-editor": "图表引用编辑专家",
-  "as-independent-reviewer": "独立审稿专家",
-  "as-intent-router": "科研需求识别专家",
-  "as-literature-researcher": "论文发现专家",
-  "as-literature-strategist": "文献检索策略专家",
-  "as-methodology-designer": "方法论设计专家",
-  "as-outline-architect": "论证大纲专家",
-  "as-paper-evidence-analyst": "论文证据分析专家",
-  "as-quality-citation-auditor": "引用审计专家",
-  "as-research-package-curator": "成果归档专家",
-  "as-research-planner": "研究规划专家",
-  "as-research-synthesizer": "研究综合专家",
-  "as-result-analyst": "结果分析专家",
-};
+export const expertRoles: Record<string, string> = dynamicRecord({
+  "as-asset-auditor": m.role_asset_auditor,
+  "as-code-data-engineer": m.role_code_data_engineer,
+  "as-evidence-writer": m.role_evidence_writer,
+  "as-experiment-designer": m.role_experiment_designer,
+  "as-experiment-diagnostician": m.role_experiment_diagnostician,
+  "as-experiment-operator": m.role_experiment_operator,
+  "as-feasibility-advisor": m.role_feasibility_advisor,
+  "as-figure-citation-editor": m.role_figure_citation_editor,
+  "as-independent-reviewer": m.role_independent_reviewer,
+  "as-intent-router": m.role_intent_router,
+  "as-literature-researcher": m.role_literature_researcher,
+  "as-literature-strategist": m.role_literature_strategist,
+  "as-methodology-designer": m.role_methodology_designer,
+  "as-outline-architect": m.role_outline_architect,
+  "as-paper-evidence-analyst": m.role_paper_evidence_analyst,
+  "as-quality-citation-auditor": m.role_quality_citation_auditor,
+  "as-research-package-curator": m.role_research_package_curator,
+  "as-research-planner": m.role_research_planner,
+  "as-research-synthesizer": m.role_research_synthesizer,
+  "as-result-analyst": m.role_result_analyst,
+});
 
-const artifactLabels: [RegExp, string][] = [
-  [/(^|\/)landmark-papers\.[^.]+$/i, "领域论文清单"],
-  [/(^|\/)domain-evolution\.[^.]+$/i, "领域演进图谱"],
-  [/(^|\/)evidence-cards\.[^.]+$/i, "论文证据卡"],
-  [/(^|\/)reproduction-spec\.[^.]+$/i, "复现规格"],
-  [/(^|\/)repro-code\.[^.]+$/i, "复现代码说明"],
-  [/(^|\/)run-guide\.[^.]+$/i, "复现运行指南"],
-  [/(^|\/)run-log\.[^.]+$/i, "运行日志"],
-  [/(^|\/)results-summary\.[^.]+$/i, "结果摘要"],
-  [/(^|\/)slides?\.[^.]+$/i, "幻灯片内容"],
-  [/(^|\/)speech\.[^.]+$/i, "演讲稿"],
-  [/(^|\/)research-package\.[^.]+$/i, "研究包归档"],
-  [/(^|\/)audit-report\.[^.]+$/i, "引用审计报告"],
-  [/(^|\/)review-report\.[^.]+$/i, "独立审查报告"],
-  [/(^|\/)package-archive\//i, "研究包归档"],
-  [/(^|\/)genealogy-scan\//i, "领域谱系材料"],
-  [/(^|\/)paper-deepread\//i, "论文深读材料"],
-  [/(^|\/)repro-code\//i, "复现代码"],
-  [/(^|\/)repro-run\//i, "复现运行记录"],
-  [/(^|\/)groupmeeting-report\//i, "组会汇报"],
-  [/(^|\/)one[-_ ]?liner\.[^.]+$/i, "一句话结论"],
-  [/(^|\/)review\/verdict\.[^.]+$/i, "复核意见"],
-  [/(^|\/)pass\/[^/]+\.[^.]+$/i, "通过报告"],
-  [/(^|\/)fallback\/[^/]+\.[^.]+$/i, "阻塞说明"],
-  [/(^|\/)audit\/[^/]+\.[^.]+$/i, "引用核验"],
-  [/(^|\/)package\/manifest\.[^.]+$/i, "成果清单"],
-  [/(^|\/)writing\/[^/]+\.[^.]+$/i, "研究正文"],
-  [/(^|\/)draft\/[^/]+\.[^.]+$/i, "研究草稿"],
-  [/(^|\/)synthesis\/[^/]+\.[^.]+$/i, "综合分析"],
-  [/(^|\/)evidence\/[^/]+\.[^.]+$/i, "证据笔记"],
-  [/(^|\/)discovery\/[^/]+\.[^.]+$/i, "文献清单"],
-  [/(^|\/)strategy\/[^/]+\.[^.]+$/i, "检索策略"],
-  [/(^|\/)outline\/[^/]+\.[^.]+$/i, "研究提纲"],
-  [/(^|\/)review\/[^/]+\.[^.]+$/i, "审阅记录"],
-  [/(^|\/)report\.[^.]+$/i, "研究报告"],
-  [/(^|\/)verdict\.[^.]+$/i, "复核意见"],
-  [/(^|\/)metrics?\.[^.]+$/i, "指标记录"],
-  [/(^|\/)result\.[^.]+$/i, "结果报告"],
-  [/(^|\/)manifest\.[^.]+$/i, "成果清单"],
-  [/(^|\/)survey\.[^.]+$/i, "文献综述"],
+const artifactLabels: [RegExp, () => string][] = [
+  [/(^|\/)landmark-papers\.[^.]+$/i, m.ral_landmark_papers],
+  [/(^|\/)domain-evolution\.[^.]+$/i, m.ral_domain_evolution],
+  [/(^|\/)evidence-cards\.[^.]+$/i, m.ral_evidence_cards],
+  [/(^|\/)reproduction-spec\.[^.]+$/i, m.ral_repro_spec],
+  [/(^|\/)repro-code\.[^.]+$/i, m.ral_repro_code_doc],
+  [/(^|\/)run-guide\.[^.]+$/i, m.ral_run_guide],
+  [/(^|\/)run-log\.[^.]+$/i, m.ral_run_log],
+  [/(^|\/)results-summary\.[^.]+$/i, m.ral_results_summary],
+  [/(^|\/)slides?\.[^.]+$/i, m.ral_slides],
+  [/(^|\/)speech\.[^.]+$/i, m.ral_speech],
+  [/(^|\/)research-package\.[^.]+$/i, m.ral_research_package],
+  [/(^|\/)audit-report\.[^.]+$/i, m.ral_audit_report],
+  [/(^|\/)review-report\.[^.]+$/i, m.ral_review_report],
+  [/(^|\/)package-archive\//i, m.ral_research_package],
+  [/(^|\/)genealogy-scan\//i, m.ral_genealogy_scan],
+  [/(^|\/)paper-deepread\//i, m.ral_paper_deepread],
+  [/(^|\/)repro-code\//i, m.ral_repro_code],
+  [/(^|\/)repro-run\//i, m.ral_repro_run],
+  [/(^|\/)groupmeeting-report\//i, m.ral_groupmeeting],
+  [/(^|\/)one[-_ ]?liner\.[^.]+$/i, m.ral_one_liner],
+  [/(^|\/)review\/verdict\.[^.]+$/i, m.ral_verdict],
+  [/(^|\/)pass\/[^/]+\.[^.]+$/i, m.ral_pass_report],
+  [/(^|\/)fallback\/[^/]+\.[^.]+$/i, m.ral_fallback_note],
+  [/(^|\/)audit\/[^/]+\.[^.]+$/i, m.ral_audit],
+  [/(^|\/)package\/manifest\.[^.]+$/i, m.ral_manifest],
+  [/(^|\/)writing\/[^/]+\.[^.]+$/i, m.ral_writing],
+  [/(^|\/)draft\/[^/]+\.[^.]+$/i, m.ral_draft],
+  [/(^|\/)synthesis\/[^/]+\.[^.]+$/i, m.ral_synthesis],
+  [/(^|\/)evidence\/[^/]+\.[^.]+$/i, m.ral_evidence],
+  [/(^|\/)discovery\/[^/]+\.[^.]+$/i, m.ral_discovery],
+  [/(^|\/)strategy\/[^/]+\.[^.]+$/i, m.ral_strategy],
+  [/(^|\/)outline\/[^/]+\.[^.]+$/i, m.ral_outline],
+  [/(^|\/)review\/[^/]+\.[^.]+$/i, m.ral_review],
+  [/(^|\/)report\.[^.]+$/i, m.ral_report],
+  [/(^|\/)verdict\.[^.]+$/i, m.ral_verdict],
+  [/(^|\/)metrics?\.[^.]+$/i, m.ral_metrics],
+  [/(^|\/)result\.[^.]+$/i, m.ral_result],
+  [/(^|\/)manifest\.[^.]+$/i, m.ral_manifest],
+  [/(^|\/)survey\.[^.]+$/i, m.ral_survey],
 ];
 /** 路径只用于兜底；用户优先看到的是文件在研究里的角色。 */
 export function researchArtifactLabel(path: string): string {
-  for (const [pattern, label] of artifactLabels) if (pattern.test(path)) return label;
+  for (const [pattern, label] of artifactLabels) if (pattern.test(path)) return label();
   const name = path.split("/").at(-1) ?? path;
   return name.replace(/\.[^.\\/]+$/, "") || path;
 }
@@ -235,7 +265,7 @@ export function researchFileSize(bytes: number): string {
 
 /** 结论的证据支撑类型：界面只说人话，不暴露 support 编码。 */
 export function claimSupportLabel(support: string): string {
-  return support === "experiment" ? "有实验证据" : support === "paper" ? "有论文原文依据" : "推测性结论";
+  return support === "experiment" ? m.rclaim_experiment() : support === "paper" ? m.rclaim_paper() : m.rclaim_speculative();
 }
 
 export interface ResearchScopeTask {
@@ -269,13 +299,13 @@ export function researchScopeOutline(tasks: ResearchScopeTask[]): ResearchScopeO
 export function researchScopeSentence(tasks: ResearchScopeTask[]): string {
   const outline = researchScopeOutline(tasks);
   if (!outline.steps) return "";
-  const files = outline.outputs.length ? `${outline.routeSteps ? "，预计最多" : "，预计产出"} ${outline.outputs.length} 份文件` : "";
-  if (outline.humanSteps === outline.steps) return `将执行 ${outline.steps} 个步骤，都由你亲自完成${files}。`;
+  const files = outline.outputs.length ? (outline.routeSteps ? m.rscope_files_max({ count: outline.outputs.length }) : m.rscope_files_est({ count: outline.outputs.length })) : "";
+  if (outline.humanSteps === outline.steps) return m.rscope_all_human({ steps: outline.steps, files });
   const people = [
-    outline.expertCount ? `${outline.expertCount} 位专家参与` : null,
-    outline.humanSteps ? `${outline.humanSteps} 项由你完成` : null,
+    outline.expertCount ? m.rscope_experts({ count: outline.expertCount }) : null,
+    outline.humanSteps ? m.rscope_humans({ count: outline.humanSteps }) : null,
   ].filter(Boolean);
-  return `将执行 ${outline.steps} 个步骤${people.length ? `：${people.join("，")}` : ""}${files}。`;
+  return m.rscope_sentence({ steps: outline.steps, people: people.length ? `: ${people.join(", ")}` : "", files });
 }
 export function researchScopeControls(tasks: ResearchScopeTask[]): string {
   const outline = researchScopeOutline(tasks);
@@ -283,21 +313,30 @@ export function researchScopeControls(tasks: ResearchScopeTask[]): string {
   const judged = tasks.filter((task) => task.kind === "route" && task.route?.on === "agent").length;
   const fixed = outline.routeSteps - judged;
   return [
-    judged ? `含 ${judged} 处智能体分流` : null,
-    fixed ? `含 ${fixed} 处条件分流` : null,
-    outline.gateSteps ? `${outline.gateSteps} 项结论把关${outline.maxRework ? `（最多返工 ${outline.maxRework} 轮）` : ""}` : null,
+    judged ? m.rscope_ctrl_agent_route({ count: judged }) : null,
+    fixed ? m.rscope_ctrl_fixed_route({ count: fixed }) : null,
+    outline.gateSteps ? m.rscope_ctrl_gates({ count: outline.gateSteps, rework: outline.maxRework ? m.rscope_ctrl_rework({ max: outline.maxRework }) : "" }) : null,
   ].filter(Boolean).join(" · ");
 }
 /** 研究负责人生成的通用计划说明；有结构化任务时不再把它整段展示给用户。 */
 export function isTemplatePlanSummary(summary?: string | null): boolean {
-  return Boolean(summary && summary.startsWith("围绕目标「") && summary.includes("各任务按依赖顺序登记产物"));
+  if (!summary) return false;
+  return (
+    (summary.startsWith("\u56f4\u7ed5\u76ee\u6807\u300c") && summary.includes("\u5404\u4efb\u52a1\u6309\u4f9d\u8d56\u987a\u5e8f\u767b\u8bb0\u4ea7\u7269")) || // i18n-legacy-cjk
+    (summary.startsWith("For objective \"") && summary.includes("register deliverables in dependency order"))
+  );
 }
 
 
 export type WorkflowState = "waiting" | "running" | "completed" | "blocked" | "optional" | "stopped";
-export const workflowStateNames: Record<WorkflowState, string> = {
-  waiting: "待推进", running: "进行中", completed: "已完成", blocked: "待处理", optional: "按需安排", stopped: "已停止",
-};
+export const workflowStateNames: Record<WorkflowState, string> = dynamicRecord({
+  waiting: m.rws_waiting,
+  running: m.rws_running,
+  completed: m.rws_completed,
+  blocked: m.rws_blocked,
+  optional: m.rws_optional,
+  stopped: m.rws_stopped,
+});
 /** Single state-to-colour language for every research view. */
 export const workflowTone: Record<WorkflowState, string> = {
   completed: "border-accent-green bg-accent-green-subtle text-accent-green",
@@ -317,13 +356,13 @@ export const workflowTextColor: Record<WorkflowState, string> = {
   stopped: "text-subtext",
 };
 export const researchStages = [
-  { id: "intake", title: "目标与材料", description: "澄清目标，盘点已有论文、代码和数据", gates: [], roles: ["as-intent-router", "as-asset-auditor", "as-research-planner"] },
-  { id: "scope", title: "研究开始", description: "计划登记后自动开跑，无需人工确认", gates: [], roles: [] },
-  { id: "design", title: "文献与方案", description: "检索证据，设计方法、基线与评价方案", gates: [], roles: ["as-literature-researcher", "as-literature-strategist", "as-paper-evidence-analyst", "as-feasibility-advisor", "as-methodology-designer", "as-experiment-designer", "as-code-data-engineer", "as-outline-architect"] },
-  { id: "approval", title: "实验授权", description: "确认算力资源、代码版本和运行方案", gates: ["G2", "G3"], roles: [] },
-  { id: "execution", title: "实验与论证", description: "运行实验，分析结果并形成有证据的结论", gates: [], roles: ["as-experiment-operator", "as-experiment-diagnostician", "as-result-analyst", "as-research-synthesizer", "as-evidence-writer", "as-figure-citation-editor"] },
-  { id: "review", title: "独立审查", description: "独立审稿与引用核验，提出需要处理的问题", gates: [], roles: ["as-independent-reviewer", "as-quality-citation-auditor"] },
-  { id: "delivery", title: "研究交付", description: "归档产物和证据，验收后自动交付", gates: [], roles: ["as-research-package-curator"] },
+  { id: "intake", get title() { return m.rstage_intake_t(); }, get description() { return m.rstage_intake_d(); }, gates: [], roles: ["as-intent-router", "as-asset-auditor", "as-research-planner"] },
+  { id: "scope", get title() { return m.rstage_scope_t(); }, get description() { return m.rstage_scope_d(); }, gates: [], roles: [] },
+  { id: "design", get title() { return m.rstage_design_t(); }, get description() { return m.rstage_design_d(); }, gates: [], roles: ["as-literature-researcher", "as-literature-strategist", "as-paper-evidence-analyst", "as-feasibility-advisor", "as-methodology-designer", "as-experiment-designer", "as-code-data-engineer", "as-outline-architect"] },
+  { id: "approval", get title() { return m.rstage_approval_t(); }, get description() { return m.rstage_approval_d(); }, gates: ["G2", "G3"], roles: [] },
+  { id: "execution", get title() { return m.rstage_execution_t(); }, get description() { return m.rstage_execution_d(); }, gates: [], roles: ["as-experiment-operator", "as-experiment-diagnostician", "as-result-analyst", "as-research-synthesizer", "as-evidence-writer", "as-figure-citation-editor"] },
+  { id: "review", get title() { return m.rstage_review_t(); }, get description() { return m.rstage_review_d(); }, gates: [], roles: ["as-independent-reviewer", "as-quality-citation-auditor"] },
+  { id: "delivery", get title() { return m.rstage_delivery_t(); }, get description() { return m.rstage_delivery_d(); }, gates: [], roles: ["as-research-package-curator"] },
 ] as const;
 
 /** Derived from persisted facts; the overview is a guide, not a second scheduler. */
@@ -333,7 +372,7 @@ export function researchWorkflow(study: ResearchStudy) {
   const experimental = tasks.some((task) => task.role === "as-experiment-operator");
   return researchStages.map((originalStage) => {
     const stage = researchWorkflowMode(study) === "proposal" && originalStage.id === "delivery"
-      ? { ...originalStage, title: "方案交付", description: "确认实验方案；不自动运行实验", gates: ["G3"] } : originalStage;
+      ? { ...originalStage, title: m.rstage_proposal_delivery_t(), description: m.rstage_proposal_delivery_d(), gates: ["G3"] } : originalStage;
     const members = tasks.filter((task) => (stage.roles as readonly string[]).includes(task.role));
     const gates = decisions.filter((decision) => (stage.gates as readonly string[]).includes(decision.gate));
     const optional = stage.id === "approval" && (!experimental && (study.mode !== "team" || study.plans.length > 0));
@@ -359,40 +398,40 @@ function attentionGateName(study: ResearchStudy, gate: string): string {
   if (!gate.startsWith("G5:")) return gateDisplayName(gate);
   const id = gate.slice(3);
   const task = study.plans.at(-1)?.tasks.find((entry) => entry.id === id);
-  return `任务确认 · ${task?.agent?.name ?? expertRoles[task?.role ?? ""] ?? id}`;
+  return m.rg_task_confirm({ name: task?.agent?.name ?? expertRoles[task?.role ?? ""] ?? id });
 }
 
 export function researchAttention(study: ResearchStudy) {
-  if (study.status === "stopped") return "研究已停止";
-  if (study.status === "paused") return "研究已暂停 · 可继续";
+  if (study.status === "stopped") return m.ratt_stopped();
+  if (study.status === "paused") return m.ratt_paused();
   const decisions = currentDecisions(study);
   const rejected = decisions.filter((decision) => decision.status === "rejected" && !isLogicalGate(decision.gate));
-  if (rejected.length) return `${[...new Set(rejected.map((decision) => attentionGateName(study, decision.gate)))].join(" / ")} 已拒绝 · 等待调整计划`;
+  if (rejected.length) return m.ratt_rejected({ gates: [...new Set(rejected.map((decision) => attentionGateName(study, decision.gate)))].join(" / ") });
   const pending = decisions.filter((decision) => decision.status === "pending" && !isLogicalGate(decision.gate));
-  if (pending.length) return `等待你确认 ${[...new Set(pending.map((decision) => attentionGateName(study, decision.gate)))].join(" / ")}`;
-  if (study.evidenceReviewRequired) return "结论已修改 · 等待重新审查";
+  if (pending.length) return m.ratt_pending({ gates: [...new Set(pending.map((decision) => attentionGateName(study, decision.gate)))].join(" / ") });
+  if (study.evidenceReviewRequired) return m.ratt_stale_review();
   const tasks = study.plans.at(-1)?.tasks ?? [];
   const failed = tasks.filter((task) => ["failed", "cancelled"].includes(task.state));
-  if (failed.length) return `${failed.length} 个任务需处理`;
+  if (failed.length) return m.ratt_failed_tasks({ count: failed.length });
   const active = tasks.filter((task) => task.state === "running");
-  if (active.length) return `${active.length} 位专家执行中 / 待验收`;
-  if (decisions.some((decision) => decision.gate === deliveryGate(researchWorkflowMode(study)) && decision.status === "approved")) return researchWorkflowMode(study) === "proposal" ? "实验方案已确认 · 未授权运行实验" : "成果已确认";
-  if (!tasks.length) return "研究负责人正在梳理目标与材料";
+  if (active.length) return m.ratt_active_experts({ count: active.length });
+  if (decisions.some((decision) => decision.gate === deliveryGate(researchWorkflowMode(study)) && decision.status === "approved")) return researchWorkflowMode(study) === "proposal" ? m.ratt_proposal_approved() : m.ratt_delivered();
+  if (!tasks.length) return m.ratt_lead_scoping();
   const awaitingHuman = tasks.find((task) => task.state === "awaiting");
-  if (awaitingHuman) return `等你完成一项 · ${awaitingHuman.brief.slice(0, 40)}`;
-  if (tasks.every((task) => task.state === "completed" || task.state === "skipped")) return study.deliveryError ? `交付受阻 · ${study.deliveryError}` : "任务已验收 · 正在生成交付";
-  return "计划已登记 · 等待推进就绪任务";
+  if (awaitingHuman) return m.ratt_awaiting_human({ brief: awaitingHuman.brief.slice(0, 40) });
+  if (tasks.every((task) => task.state === "completed" || task.state === "skipped")) return study.deliveryError ? m.ratt_delivery_blocked({ error: study.deliveryError }) : m.ratt_generating_delivery();
+  return m.ratt_plan_ready();
 }
 
 /** 任务状态。`label` 是完整文案；分流判定另给 `headline`（走了哪条分支）与 `detail`（判定依据，长短不定），供清单行把长依据挪出行首状态位。 */
 export type ResearchTaskStatus = { state: WorkflowState; label: string; headline?: string; detail?: string };
 export function researchTaskStatus(study: ResearchStudy, task: ResearchTask): ResearchTaskStatus {
-  if (study.staleReviewTaskIds?.includes(task.id) && task.state === "completed") return { state: "blocked", label: "结论已修改 · 这份审查需要重做" };
-  if (task.state === "skipped") return { state: "optional", label: "已跳过 · 分流未选中此任务" };
-  if (task.state === "awaiting") return { state: "blocked", label: `等你完成 · ${task.brief}` };
-  if (task.state === "running" && task.kind === "experiment") return { state: "running", label: "实验运行中 · 结束后按产物验收" };
-  if (task.state === "running" && task.kind === "route") return { state: "running", label: task.route?.on === "agent" ? "流程管控智能体判断中" : "正在判定" };
-  if (task.state === "failed" && task.kind === "route") return { state: "blocked", label: "没能完成判断 · 等你处理" };
+  if (study.staleReviewTaskIds?.includes(task.id) && task.state === "completed") return { state: "blocked", label: m.rtask_stale_review() };
+  if (task.state === "skipped") return { state: "optional", label: m.rtask_skipped() };
+  if (task.state === "awaiting") return { state: "blocked", label: m.rtask_awaiting_human({ brief: task.brief }) };
+  if (task.state === "running" && task.kind === "experiment") return { state: "running", label: m.rtask_exp_running() };
+  if (task.state === "running" && task.kind === "route") return { state: "running", label: task.route?.on === "agent" ? m.rtask_route_agent() : m.rtask_route_eval() };
+  if (task.state === "failed" && task.kind === "route") return { state: "blocked", label: m.rtask_route_failed() };
   if (task.state === "completed" && task.kind === "route") {
     const decision = task.routeDecision;
     const chosen = researchRouteChoice(task);
@@ -400,40 +439,40 @@ export function researchTaskStatus(study: ResearchStudy, task: ResearchTask): Re
     const chosenTask = (study.plans.at(-1)?.tasks ?? []).find((candidate) => candidate.id === chosen);
     const name = chosenTask
       ? (chosenTask.brief.trim() || chosenTask.id)
-      : researchRouteBranches(task).find((branch) => branch.id === chosen)?.label ?? "未判定";
+      : researchRouteBranches(task).find((branch) => branch.id === chosen)?.label ?? m.rtask_route_undecided();
     // 判定依据是智能体写的整句话，可能很长：行首状态位只留「选了哪个任务」，依据另起一行换行。
-    const headline = decision?.outcome === "fallback" ? `没能判断，按约定继续「${name}」` : `已继续「${name}」`;
-    const detail = decision?.basis ?? "等待判定";
+    const headline = decision?.outcome === "fallback" ? m.rtask_route_fallback({ name }) : m.rtask_route_chosen({ name });
+    const detail = decision?.basis ?? m.rtask_route_waiting_basis();
     return { state: "completed", label: `${headline} · ${detail}`, headline, detail };
   }
   if (task.state === "completed") {
-    if (task.verdict?.status === "blocked") return { state: "blocked", label: "结论有问题 · 等待研究负责人处理" };
-    if (task.requiresApproval && !currentDecisions(study).some((decision) => decision.gate === `G5:${task.id}` && decision.status === "approved")) return { state: "blocked", label: "已验收 · 等待你批准" };
-    return { state: "completed", label: "产物已验收" };
+    if (task.verdict?.status === "blocked") return { state: "blocked", label: m.rtask_verdict_blocked() };
+    if (task.requiresApproval && !currentDecisions(study).some((decision) => decision.gate === `G5:${task.id}` && decision.status === "approved")) return { state: "blocked", label: m.rtask_needs_approval() };
+    return { state: "completed", label: m.rtask_accepted() };
   }
-  if (study.status === "paused") return { state: "stopped", label: "已暂停" };
-  if (study.status === "stopped") return { state: "stopped", label: "已停止" };
-  if (task.state === "running") return { state: "running", label: "执行中 / 待验收" };
+  if (study.status === "paused") return { state: "stopped", label: m.rtask_paused() };
+  if (study.status === "stopped") return { state: "stopped", label: m.rtask_stopped() };
+  if (task.state === "running") return { state: "running", label: m.rtask_running() };
   if (["failed", "cancelled"].includes(task.state)) return { state: "blocked", label: researchStates[task.state] };
-  if (task.state === "pending" && (task.reworkCount ?? 0) > 0) return { state: "running", label: `返工修订中 · 第 ${task.reworkCount} 轮（上限 ${task.maxRework ?? 0} 轮）` };
+  if (task.state === "pending" && (task.reworkCount ?? 0) > 0) return { state: "running", label: m.rtask_reworking({ round: task.reworkCount ?? 0, max: task.maxRework ?? 0 }) };
   const decisions = currentDecisions(study);
   const tasks = study.plans.at(-1)?.tasks ?? [];
   const depTasks = task.dependsOn.map((id) => tasks.find((entry) => entry.id === id));
   // 被分流跳过的前置按「无需执行」处理：默认汇合下不阻塞派发。
-  if (depTasks.some((dep) => dep?.state !== "completed" && dep?.state !== "skipped")) return { state: "waiting", label: "等待前置任务" };
+  if (depTasks.some((dep) => dep?.state !== "completed" && dep?.state !== "skipped")) return { state: "waiting", label: m.rtask_waiting_deps() };
   const blockedDep = depTasks.find((dep) => dep?.verdict?.status === "blocked");
-  if (blockedDep) return { state: "blocked", label: `前置结论有问题 · ${blockedDep.agent?.name ?? expertRoles[blockedDep.role] ?? blockedDep.role}` };
+  if (blockedDep) return { state: "blocked", label: m.rtask_blocked_dep({ name: blockedDep.agent?.name ?? expertRoles[blockedDep.role] ?? blockedDep.role }) };
   const unapprovedDep = depTasks.find((dep) => dep?.requiresApproval && !decisions.some((decision) => decision.gate === `G5:${dep.id}` && decision.status === "approved"));
-  if (unapprovedDep) return { state: "blocked", label: `等待你确认 ${unapprovedDep.agent?.name ?? expertRoles[unapprovedDep.role] ?? unapprovedDep.role}` };
+  if (unapprovedDep) return { state: "blocked", label: m.rtask_unapproved_dep({ name: unapprovedDep.agent?.name ?? expertRoles[unapprovedDep.role] ?? unapprovedDep.role }) };
   if (task.role === "as-experiment-operator") {
     const contract = task.runContract;
-    if (!contract) return { state: "waiting", label: "正在准备实验运行" };
+    if (!contract) return { state: "waiting", label: m.rtask_preparing_exp() };
     const approvals = decisions.filter((decision) => {
       try { return JSON.parse(decision.scope).experimentId === contract.experimentId; } catch { return false; }
     });
-    if (["G2", "G3"].some((gate) => !approvals.some((decision) => decision.gate === gate && decision.status === "approved"))) return { state: "blocked", label: "等待 G2 / G3 授权" };
+    if (["G2", "G3"].some((gate) => !approvals.some((decision) => decision.gate === gate && decision.status === "approved"))) return { state: "blocked", label: m.rtask_waiting_g2g3() };
   }
-  return { state: "waiting", label: "已就绪 · 即将开始" };
+  return { state: "waiting", label: m.rtask_ready() };
 }
 
 /** Topological ranks preserve real parallel branches, independent of plan order. */
@@ -474,39 +513,39 @@ export interface ConsultationModule {
 export const consultationModules: Record<ConsultationMode, ConsultationModule> = {
   ...presets,
   design: {
-    purpose: "判断课题是否可行，形成可执行的研究方案。",
-    inputs: "研究问题、已有论文 / 代码 / 数据、期望成果及时间或资源限制；缺失材料可先说明。",
-    deliverables: "可行性建议、方法与基线、评价方案、风险和后续实验建议。",
+    get purpose() { return m.rcm_design_purpose(); },
+    get inputs() { return m.rcm_design_inputs(); },
+    get deliverables() { return m.rcm_design_deliverables(); },
     requiredRoles: [],
     steps: [
-      { title: "理解目标与材料", description: "澄清研究问题，盘点已有资产。", roles: ["as-intent-router", "as-asset-auditor", "as-research-planner"] },
-      { title: "查找与分析证据", description: "按需检索相关工作，核对可用证据。", roles: ["as-literature-strategist", "as-literature-researcher", "as-paper-evidence-analyst"] },
-      { title: "评估与设计方案", description: "比较可行性，设计方法、基线和评价。", roles: ["as-feasibility-advisor", "as-methodology-designer", "as-experiment-designer", "as-code-data-engineer"] },
-      { title: "汇总设计建议", description: "解释推荐方案、局限和下一步。", roles: ["as-research-synthesizer", "as-outline-architect", "as-evidence-writer"] },
+      { get title() { return m.rcm_design_s1_t(); }, get description() { return m.rcm_design_s1_d(); }, roles: ["as-intent-router", "as-asset-auditor", "as-research-planner"] },
+      { get title() { return m.rcm_design_s2_t(); }, get description() { return m.rcm_design_s2_d(); }, roles: ["as-literature-strategist", "as-literature-researcher", "as-paper-evidence-analyst"] },
+      { get title() { return m.rcm_design_s3_t(); }, get description() { return m.rcm_design_s3_d(); }, roles: ["as-feasibility-advisor", "as-methodology-designer", "as-experiment-designer", "as-code-data-engineer"] },
+      { get title() { return m.rcm_design_s4_t(); }, get description() { return m.rcm_design_s4_d(); }, roles: ["as-research-synthesizer", "as-outline-architect", "as-evidence-writer"] },
     ],
   },
   diagnosis: {
-    purpose: "分析已有失败或异常，给出可检查的原因假设与排查建议。",
-    inputs: "异常现象、预期结果、日志、代码 / 数据版本及运行配置；请明确哪些材料尚不可用。",
-    deliverables: "异常分析、证据与原因假设、排查顺序及补充验证建议。",
+    get purpose() { return m.rcm_diag_purpose(); },
+    get inputs() { return m.rcm_diag_inputs(); },
+    get deliverables() { return m.rcm_diag_deliverables(); },
     requiredRoles: [],
     steps: [
-      { title: "收集异常与上下文", description: "确认预期行为和可用运行材料。", roles: ["as-intent-router", "as-asset-auditor", "as-research-planner"] },
-      { title: "检查代码与数据", description: "按需检查实现、输入和配置。", roles: ["as-code-data-engineer", "as-paper-evidence-analyst"] },
-      { title: "分析原因与结果", description: "从实际证据提出原因假设，区分已证实与待验证。", roles: ["as-experiment-diagnostician", "as-result-analyst", "as-methodology-designer"] },
-      { title: "形成排查建议", description: "汇总排查步骤和所需补充实验。", roles: ["as-research-synthesizer", "as-evidence-writer", "as-experiment-designer"] },
+      { get title() { return m.rcm_diag_s1_t(); }, get description() { return m.rcm_diag_s1_d(); }, roles: ["as-intent-router", "as-asset-auditor", "as-research-planner"] },
+      { get title() { return m.rcm_diag_s2_t(); }, get description() { return m.rcm_diag_s2_d(); }, roles: ["as-code-data-engineer", "as-paper-evidence-analyst"] },
+      { get title() { return m.rcm_diag_s3_t(); }, get description() { return m.rcm_diag_s3_d(); }, roles: ["as-experiment-diagnostician", "as-result-analyst", "as-methodology-designer"] },
+      { get title() { return m.rcm_diag_s4_t(); }, get description() { return m.rcm_diag_s4_d(); }, roles: ["as-research-synthesizer", "as-evidence-writer", "as-experiment-designer"] },
     ],
   },
   review: {
-    purpose: "独立检查结论、论证和引用是否得到证据支持。",
-    inputs: "待审报告 / 论文、引用来源、已有实验结果与日志，并说明希望重点审查的部分。",
-    deliverables: "独立审稿报告、引用核验记录、需要处理的问题与改进清单。",
+    get purpose() { return m.rcm_rev_purpose(); },
+    get inputs() { return m.rcm_rev_inputs(); },
+    get deliverables() { return m.rcm_rev_deliverables(); },
     requiredRoles: ["as-independent-reviewer", "as-quality-citation-auditor"],
     steps: [
-      { title: "盘点报告与证据", description: "整理待审结论及其来源。", roles: ["as-intent-router", "as-asset-auditor", "as-paper-evidence-analyst"] },
-      { title: "独立审查论证", description: "检查方法、结论和研究局限，报告需要处理的问题。", roles: ["as-independent-reviewer"] },
-      { title: "核验引用", description: "在独立审稿之后审计引用与证据支持。", roles: ["as-quality-citation-auditor"] },
-      { title: "汇总审查交付", description: "按需整理问题清单和审查产物。", roles: ["as-research-synthesizer", "as-figure-citation-editor", "as-research-package-curator"] },
+      { get title() { return m.rcm_rev_s1_t(); }, get description() { return m.rcm_rev_s1_d(); }, roles: ["as-intent-router", "as-asset-auditor", "as-paper-evidence-analyst"] },
+      { get title() { return m.rcm_rev_s2_t(); }, get description() { return m.rcm_rev_s2_d(); }, roles: ["as-independent-reviewer"] },
+      { get title() { return m.rcm_rev_s3_t(); }, get description() { return m.rcm_rev_s3_d(); }, roles: ["as-quality-citation-auditor"] },
+      { get title() { return m.rcm_rev_s4_t(); }, get description() { return m.rcm_rev_s4_d(); }, roles: ["as-research-synthesizer", "as-figure-citation-editor", "as-research-package-curator"] },
     ],
   },
 };
@@ -576,11 +615,11 @@ export const researchTeamEdges = [
 export function researchTeamGraph(study: ResearchStudy | null, actual = false) {
   const tasks = study?.plans.at(-1)?.tasks ?? [];
   const status = (members: ResearchTask[]) => {
-    if (!members.length) return { state: "optional" as WorkflowState, label: study?.plans.length ? "本次未安排" : "能力预览" };
+    if (!members.length) return { state: "optional" as WorkflowState, label: study?.plans.length ? m.rgraph_unassigned() : m.rgraph_preview() };
     const states = members.map((task) => researchTaskStatus(study!, task));
     const completed = members.filter((task) => task.state === "completed").length;
     const current = states.find((entry) => entry.state === "running") ?? states.find((entry) => entry.state === "blocked") ?? states.find((entry) => entry.state === "stopped") ?? states.find((entry) => entry.state === "waiting") ?? states[0];
-    return { state: current.state, label: members.length === 1 ? current.label : `${completed}/${members.length} 已验收 · ${current.label}` };
+    return { state: current.state, label: members.length === 1 ? current.label : m.rgraph_ratio({ done: completed, total: members.length, label: current.label }) };
   };
   if (!actual) return {
     nodes: researchTeamLevels.flatMap((level, rank) => level.map((role, index) => {

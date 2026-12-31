@@ -1,21 +1,17 @@
 use super::*;
 
-/// Keep update checks, telemetry delivery, and local node heartbeat running for long-lived dashboards.
+/// Keep update checks and local node heartbeat running for long-lived dashboards.
 pub(super) fn spawn_background_tasks(check_updates: bool) {
     if check_updates {
         tokio::spawn(async {
+            // Delay startup check so local dashboard boot never contends with network I/O.
+            tokio::time::sleep(Duration::from_secs(30)).await;
             loop {
                 updates::periodic_update_pass().await;
                 tokio::time::sleep(updates::PERIODIC_CHECK_INTERVAL).await;
             }
         });
     }
-    tokio::spawn(async {
-        loop {
-            tokio::time::sleep(Duration::from_secs(60)).await;
-            crate::telemetry::retry_outbox_async().await;
-        }
-    });
     if !hosted_mode_enabled() {
         tokio::spawn(async {
             loop {
@@ -268,66 +264,6 @@ pub(super) fn spawn_agent_preflight(state: AppState) {
             eprintln!(
                 "orx up: warning: no coding agent ready — install Claude Code, Codex, OpenCode, Cursor or Antigravity, then connect a local model or sign in."
             );
-        }
-    });
-}
-
-/// A signed-out harness is the only state that needs polling. Normal turns and
-/// healthy idle sessions do no auth work; this loop merely notices a login the
-/// user completed separately and wakes the UI immediately. The cache is left
-/// alone: served payloads get the live auth snapshot overlaid on the way out,
-/// the ready-claude gate re-detects a promoted login, and a wholesale clear
-/// here used to discard in-flight catalog fills on every flap.
-pub(super) fn spawn_claude_auth_monitor(
-    chat: Arc<ChatHost>,
-    claude: Arc<local::claude::ClaudeHost>,
-    fill_in_flight: Arc<std::sync::atomic::AtomicBool>,
-) {
-    tokio::spawn(async move {
-        let mut delay = Duration::from_secs(5);
-        let mut observed_generation = claude.auth_snapshot().generation;
-        loop {
-            tokio::time::sleep(delay).await;
-            let before = claude.auth_snapshot();
-            if before.generation != observed_generation {
-                observed_generation = before.generation;
-                if claude.claim_auth_announcement(before.generation) {
-                    chat.emit_event(
-                        "harness.auth",
-                        json!({ "harness": "claude-code", "authState": before.state }),
-                    );
-                }
-            }
-            if fill_in_flight.load(std::sync::atomic::Ordering::Acquire)
-                || before.runtime_rejected
-                || matches!(
-                    before.state,
-                    local::harness::HarnessAuthState::Ready
-                        | local::harness::HarnessAuthState::Unsupported
-                ) && !before.auth_check_failed
-            {
-                delay = Duration::from_secs(5);
-                continue;
-            }
-            let probe = local::harness::claude::current_auth_state().await;
-            let changed = claude.observe_auth_probe(&probe);
-            let after = claude.auth_snapshot();
-            if after.generation != observed_generation {
-                observed_generation = after.generation;
-                if claude.claim_auth_announcement(after.generation) {
-                    chat.emit_event(
-                        "harness.auth",
-                        json!({ "harness": "claude-code", "authState": after.state }),
-                    );
-                }
-            } else if changed {
-                chat.emit_event("harness.catalog", json!({}));
-            }
-            delay = if after.auth_check_failed {
-                (delay * 2).min(Duration::from_secs(60))
-            } else {
-                Duration::from_secs(5)
-            };
         }
     });
 }

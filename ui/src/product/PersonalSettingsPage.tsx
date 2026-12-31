@@ -27,8 +27,11 @@ import { Button, showAlert } from "../components/ui";
 import { LocalEngineBanner } from "../components/LocalEngineBanner";
 import { workspaceKey } from "../queries/client";
 import { getHarnessesQuery } from "../queries/settings";
+import { useLocale } from "../locale";
+import { m } from "../paraglide/messages.js";
 import { useRuntime } from "../RemoteRuntime";
 import { useAuthSession } from "./AuthSession";
+import { fetchLatestClientRelease, isVersionOutdated } from "./clientReleases";
 import { isCloudHostEnvironment } from "./CloudWorkspace";
 import { PlatformFrame } from "./ProductNav";
 import { caseWrite } from "./featuredCasesApi";
@@ -43,7 +46,7 @@ export function PersonalSettingsNav() {
   const { canAccessResearch } = useAuthSession();
   return (
     <nav
-      aria-label="设置导航"
+      aria-label={m.personal_settings_nav_aria()}
       className="flex flex-wrap gap-2 text-sm [&_a]:rounded-lg [&_a]:px-3 [&_a]:py-2 [&_a]:text-subtext [&_a]:no-underline"
     >
       <Link
@@ -52,7 +55,7 @@ export function PersonalSettingsNav() {
           className: "bg-primary-subtle font-semibold text-primary",
         }}
       >
-        账户与安全
+        {m.personal_nav_account()}
       </Link>
       <Link
         to="/settings/quota"
@@ -60,7 +63,7 @@ export function PersonalSettingsNav() {
           className: "bg-primary-subtle font-semibold text-primary",
         }}
       >
-        Token 额度
+        {m.personal_nav_quota()}
       </Link>
       {canAccessResearch && (
         <Link
@@ -70,7 +73,7 @@ export function PersonalSettingsNav() {
             className: "bg-primary-subtle font-semibold text-primary",
           }}
         >
-          工作区设置
+          {m.personal_nav_workspace()}
         </Link>
       )}
     </nav>
@@ -78,14 +81,15 @@ export function PersonalSettingsNav() {
 }
 
 export function QuotaUsage({ quota }: { quota: QuotaBalance }) {
+  const locale = useLocale();
   return (
     <dl className="grid grid-cols-2 gap-3 text-sm">
       {[
-        ["当前月份", `${quota.period}（上海时间）`],
-        ["月额度", quota.monthlyLimit.toLocaleString()],
-        ["已用", quota.used.toLocaleString()],
-        ["在途及待确认", quota.reserved.toLocaleString()],
-        ["可用", quota.available.toLocaleString()],
+        [m.personal_quota_period(), m.personal_quota_period_val({ period: quota.period })],
+        [m.personal_quota_limit(), quota.monthlyLimit.toLocaleString(locale)],
+        [m.personal_quota_used(), quota.used.toLocaleString(locale)],
+        [m.personal_quota_reserved(), quota.reserved.toLocaleString(locale)],
+        [m.personal_quota_available(), quota.available.toLocaleString(locale)],
       ].map(([label, value]) => (
         <div key={label} className="min-w-0 rounded-lg bg-canvas p-3">
           <dt className="text-subtext">{label}</dt>
@@ -110,11 +114,11 @@ export function AccountProfileCard() {
         <div className="flex items-center gap-2">
           {user?.isAdmin && (
             <span className="rounded-full bg-primary-subtle px-2 py-0.5 text-xs font-medium text-primary">
-              系统管理员
+              {m.personal_profile_admin()}
             </span>
           )}
           <Button size="small" onClick={() => void logout()}>
-            退出登录
+            {m.personal_profile_logout()}
           </Button>
         </div>
       </div>
@@ -133,7 +137,7 @@ export function AccountPasswordCard() {
     const form = event.currentTarget;
     const data = Object.fromEntries(new FormData(form));
     if (data.password !== data.confirmation) {
-      setError("两次输入的新密码不一致");
+      setError(m.personal_password_mismatch());
       return;
     }
     setBusy(true);
@@ -146,7 +150,7 @@ export function AccountPasswordCard() {
       form.reset();
       await logout();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "密码修改失败");
+      setError(cause instanceof Error ? cause.message : m.personal_password_failed());
     } finally {
       setBusy(false);
     }
@@ -159,17 +163,17 @@ export function AccountPasswordCard() {
         accountUrl={authAccountUrl || accountUrl}
         targetPath="/settings/account"
         headingId="web-password-settings-title"
-        title="修改密码"
-        description="当前桌面客户端通过本机令牌登录，暂不支持直接调用平台改密接口。请在系统浏览器中打开网页端个人设置修改密码；保存后本机令牌会同步失效，需要重新登录。"
-        openLabel="在浏览器中修改密码"
+        title={m.personal_password_title()}
+        description={m.personal_password_web_desc()}
+        openLabel={m.personal_password_web_btn()}
       />
     );
   }
   return (
     <section className={accountCard}>
-      <h2 className="mb-2 text-lg font-semibold">修改密码</h2>
+      <h2 className="mb-2 text-lg font-semibold">{m.personal_password_title()}</h2>
       <p className="mb-4 text-sm text-subtext">
-        保存后将退出所有登录会话，请使用新密码重新登录。
+        {m.personal_password_desc()}
       </p>
       <form
         onSubmit={(event) => void changePassword(event)}
@@ -179,17 +183,17 @@ export function AccountPasswordCard() {
           [
             {
               name: "current",
-              label: "当前密码",
+              label: m.personal_password_current(),
               autoComplete: "current-password",
             },
             {
               name: "password",
-              label: "新密码",
+              label: m.personal_password_new(),
               autoComplete: "new-password",
             },
             {
               name: "confirmation",
-              label: "确认新密码",
+              label: m.personal_password_confirm(),
               autoComplete: "new-password",
             },
           ] as const
@@ -215,7 +219,7 @@ export function AccountPasswordCard() {
         )}
         <div>
           <Button type="submit" disabled={busy}>
-            {busy ? "正在保存…" : "保存并重新登录"}
+            {busy ? m.personal_password_saving() : m.personal_password_save()}
           </Button>
         </div>
       </form>
@@ -235,11 +239,11 @@ function AccountSecurity() {
   );
 }
 
-function formatDeviceTime(value: string | null | undefined): string {
-  if (!value) return "尚无记录";
+function formatDeviceTime(value: string | null | undefined, locale: string): string {
+  if (!value) return m.personal_device_no_record();
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "尚无记录";
-  return date.toLocaleString();
+  if (Number.isNaN(date.getTime())) return m.personal_device_no_record();
+  return date.toLocaleString(locale);
 }
 
 function LocalDeviceList({
@@ -248,6 +252,7 @@ function LocalDeviceList({
   error,
   working,
   emptyText,
+  latestClientVersion,
   onRetry,
   onRevoke,
 }: {
@@ -256,18 +261,20 @@ function LocalDeviceList({
   error: unknown;
   working: boolean;
   emptyText: string;
+  latestClientVersion?: string | null;
   onRetry: () => void;
   onRevoke: (deviceId: string, isCurrent?: boolean) => void;
 }) {
+  const locale = useLocale();
   if (loading) {
-    return <p className="m-0 text-xs text-subtext">正在加载已接入设备…</p>;
+    return <p className="m-0 text-xs text-subtext">{m.personal_device_loading()}</p>;
   }
   if (error) {
     return (
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-danger-notice-border bg-accent-red-subtle px-3 py-2 text-xs text-accent-red">
-        <span>{error instanceof Error ? error.message : "读取已接入设备失败"}</span>
+        <span>{error instanceof Error ? error.message : m.personal_device_load_failed()}</span>
         <Button size="small" onClick={onRetry}>
-          重试
+          {m.personal_device_retry()}
         </Button>
       </div>
     );
@@ -291,7 +298,7 @@ function LocalDeviceList({
                 <span className="font-medium text-text">{dev.deviceName}</span>
                 {dev.current && (
                   <span className="rounded bg-primary-subtle px-1.5 py-0.5 text-primary">
-                    当前设备
+                    {m.personal_device_current()}
                   </span>
                 )}
                 <span
@@ -301,21 +308,31 @@ function LocalDeviceList({
                       : "bg-surface text-muted"
                   }`}
                 >
-                  {dev.online ? "在线" : "离线"}
+                  {dev.online ? m.personal_device_online() : m.personal_device_offline()}
                 </span>
                 {dev.expired && (
                   <span className="rounded bg-accent-amber-subtle px-1.5 py-0.5 text-accent-amber">
-                    已过期
+                    {m.personal_device_expired()}
                   </span>
                 )}
+                {latestClientVersion &&
+                  dev.appVersion &&
+                  isVersionOutdated(dev.appVersion, latestClientVersion) && (
+                    <Link
+                      to="/download"
+                      className="rounded bg-accent-amber-subtle px-1.5 py-0.5 text-accent-amber no-underline hover:underline"
+                    >
+                      {m.personal_device_upgrade({ version: latestClientVersion })}
+                    </Link>
+                  )}
               </div>
               <div className="text-muted">
-                {[dev.os, dev.arch, dev.appVersion].filter(Boolean).join(" · ") || "桌面客户端"}
+                {[dev.os, dev.arch, dev.appVersion].filter(Boolean).join(" · ") || m.personal_device_fallback_name()}
                 {typeof dev.projectsCount === "number" && dev.projectsCount > 0
-                  ? ` · 本地项目 ${dev.projectsCount}`
+                  ? m.personal_device_projects({ count: dev.projectsCount })
                   : ""}
                 {typeof dev.activeJobsCount === "number" && dev.activeJobsCount > 0
-                  ? ` · 运行任务 ${dev.activeJobsCount}`
+                  ? m.personal_device_jobs({ count: dev.activeJobsCount })
                   : ""}
               </div>
               {swList && swList.length > 0 && (
@@ -329,14 +346,16 @@ function LocalDeviceList({
                           : "border border-border-variant bg-background text-muted"
                       }`}
                     >
-                      {sw.name} {sw.ready ? "就绪" : "未就绪"}
+                      {sw.name} {sw.ready ? m.personal_device_ready() : m.personal_device_not_ready()}
                     </span>
                   ))}
                 </div>
               )}
               <div className="text-muted">
-                最近心跳：{formatDeviceTime(dev.lastHeartbeatAt)} · 最近使用：
-                {formatDeviceTime(dev.lastUsedAt)}
+                {m.personal_device_meta({
+                  heartbeat: formatDeviceTime(dev.lastHeartbeatAt, locale),
+                  used: formatDeviceTime(dev.lastUsedAt, locale),
+                })}
               </div>
             </div>
             <Button
@@ -344,7 +363,7 @@ function LocalDeviceList({
               disabled={working}
               onClick={() => onRevoke(dev.id, Boolean(dev.current))}
             >
-              {dev.current ? "退出此设备" : "踢出"}
+              {dev.current ? m.personal_device_signout() : m.personal_device_revoke()}
             </Button>
           </div>
         );
@@ -377,6 +396,17 @@ export function ConnectedLocalClientsCard() {
     retry: false,
   });
 
+  const releaseQuery = useQuery({
+    queryKey: ["client-release-latest", accountUrl],
+    queryFn: ({ signal }) => fetchLatestClientRelease(accountUrl, signal),
+    enabled: isCloud && Boolean(user),
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  const latestClientVersion = releaseQuery.data?.available
+    ? releaseQuery.data.manifest?.version ?? null
+    : null;
+
   if (!isCloud || !user) return null;
 
   const mergedDevices = (devicesQuery.data ?? []).map((dev) => {
@@ -397,9 +427,9 @@ export function ConnectedLocalClientsCard() {
     try {
       await revokeCloudLocalDevice(accountUrl, deviceId);
       await Promise.all([devicesQuery.refetch(), nodesQuery.refetch()]);
-      showAlert("已吊销该本地客户端授权", "success");
+      showAlert(m.personal_clients_revoked(), "success");
     } catch (cause) {
-      showAlert(cause instanceof Error ? cause.message : "吊销设备失败", "error");
+      showAlert(cause instanceof Error ? cause.message : m.personal_clients_revoke_failed(), "error");
     } finally {
       setWorking(false);
     }
@@ -408,7 +438,7 @@ export function ConnectedLocalClientsCard() {
   return (
     <section id="local-clients" className={accountCard}>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="m-0 text-lg font-semibold">已接入的本地客户端</h2>
+        <h2 className="m-0 text-lg font-semibold">{m.personal_clients_title()}</h2>
         <Button
           size="small"
           disabled={devicesQuery.isFetching || nodesQuery.isFetching}
@@ -417,24 +447,35 @@ export function ConnectedLocalClientsCard() {
             void nodesQuery.refetch();
           }}
         >
-          刷新
+          {m.personal_clients_refresh()}
         </Button>
       </div>
       <p className="mb-3 text-sm text-subtext">
-        展示当前账号下已授权连接的 Windows / macOS 桌面客户端及实时在线心跳、软件就绪状态。可随时吊销旧设备授权。
+        {m.personal_clients_desc()}
       </p>
       <LocalDeviceList
         devices={mergedDevices}
         loading={devicesQuery.isPending}
         error={devicesQuery.error}
         working={working}
-        emptyText="当前账号尚未接入任何本地桌面客户端。请在桌面客户端点击“在浏览器中一键授权登录”完成绑定。"
+        latestClientVersion={latestClientVersion}
+        emptyText={m.personal_clients_empty()}
         onRetry={() => {
           void devicesQuery.refetch();
           void nodesQuery.refetch();
         }}
         onRevoke={(id) => void handleRevoke(id)}
       />
+      {!devicesQuery.isPending && mergedDevices.length === 0 && (
+        <div className="mt-3">
+          <Link
+            to="/download"
+            className="inline-flex h-8 items-center rounded-lg bg-primary px-3.5 text-xs font-medium text-background no-underline transition-colors hover:bg-primary-hover"
+          >
+            {m.personal_clients_download()}
+          </Link>
+        </div>
+      )}
     </section>
   );
 }
@@ -484,10 +525,32 @@ export function LocalGatewayCard() {
       const res = await updatePlatformAccountUrl(serverUrlDraft.trim() || null);
       setServerUrlDraft(res.accountUrl);
       await statusQuery.refetch();
+      await manifestQuery.refetch();
       void devicesQuery.refetch();
-      showAlert(`已保存云端服务器地址：${res.accountUrl}`, "success");
+      showAlert(
+        res.accountUrlMismatch
+          ? m.personal_gw_url_switched({ url: res.accountUrl })
+          : m.personal_gw_url_saved({ url: res.accountUrl }),
+        res.accountUrlMismatch ? "info" : "success",
+      );
     } catch (cause) {
-      showAlert(cause instanceof Error ? cause.message : "保存服务器地址失败", "error");
+      showAlert(cause instanceof Error ? cause.message : m.personal_gw_url_failed(), "error");
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const handleResetServerUrl = async () => {
+    setWorking(true);
+    try {
+      const res = await updatePlatformAccountUrl(null);
+      setServerUrlDraft(res.accountUrl);
+      await statusQuery.refetch();
+      await manifestQuery.refetch();
+      void devicesQuery.refetch();
+      showAlert(m.personal_gw_url_reset({ url: res.accountUrl }), "success");
+    } catch (cause) {
+      showAlert(cause instanceof Error ? cause.message : m.personal_gw_url_reset_failed(), "error");
     } finally {
       setWorking(false);
     }
@@ -503,14 +566,14 @@ export function LocalGatewayCard() {
       });
       if (openedInBrowser) {
         setWaitingBrowserAuth(true);
-        showAlert("已在系统默认浏览器打开登录授权页，完成后将自动连接", "info");
+        showAlert(m.personal_gw_auth_opened(), "info");
         setWorking(false);
         return;
       }
       window.location.assign(authorizeUrl);
     } catch (cause) {
       showAlert(
-        cause instanceof Error ? cause.message : "发起本机授权失败",
+        cause instanceof Error ? cause.message : m.personal_gw_auth_failed(),
         "error",
       );
       setWorking(false);
@@ -523,9 +586,9 @@ export function LocalGatewayCard() {
       await refreshPlatformGateway();
       await statusQuery.refetch();
       void qc.invalidateQueries({ queryKey: getHarnessesQuery().queryKey });
-      showAlert("已同步平台模型目录与额度网关", "success");
+      showAlert(m.personal_gw_refreshed(), "success");
     } catch (cause) {
-      showAlert(cause instanceof Error ? cause.message : "刷新失败", "error");
+      showAlert(cause instanceof Error ? cause.message : m.personal_gw_refresh_failed(), "error");
     } finally {
       setWorking(false);
     }
@@ -538,9 +601,9 @@ export function LocalGatewayCard() {
       await statusQuery.refetch();
       await manifestQuery.refetch();
       void qc.invalidateQueries({ queryKey: workspaceKey("listProjects") });
-      showAlert("已断开本机云端账号绑定", "success");
+      showAlert(m.personal_gw_disconnected(), "success");
     } catch (cause) {
-      showAlert(cause instanceof Error ? cause.message : "断开失败", "error");
+      showAlert(cause instanceof Error ? cause.message : m.personal_gw_disconnect_failed(), "error");
     } finally {
       setWorking(false);
     }
@@ -552,9 +615,9 @@ export function LocalGatewayCard() {
       const res = await claimUnownedProjects();
       await manifestQuery.refetch();
       void qc.invalidateQueries({ queryKey: workspaceKey("listProjects") });
-      showAlert(`已将 ${res.claimed} 个历史本地项目关联到当前账号`, "success");
+      showAlert(m.personal_gw_claimed({ count: res.claimed }), "success");
     } catch (cause) {
-      showAlert(cause instanceof Error ? cause.message : "认领项目失败", "error");
+      showAlert(cause instanceof Error ? cause.message : m.personal_gw_claim_failed(), "error");
     } finally {
       setWorking(false);
     }
@@ -572,14 +635,14 @@ export function LocalGatewayCard() {
         await statusQuery.refetch();
         await manifestQuery.refetch();
         void qc.invalidateQueries({ queryKey: workspaceKey("listProjects") });
-        showAlert("已吊销当前设备授权并退出本机连接", "success");
+        showAlert(m.personal_gw_device_revoked_current(), "success");
         return;
       }
       await devicesQuery.refetch();
       await statusQuery.refetch();
-      showAlert("已吊销该设备授权", "success");
+      showAlert(m.personal_gw_device_revoked(), "success");
     } catch (cause) {
-      showAlert(cause instanceof Error ? cause.message : "吊销设备失败", "error");
+      showAlert(cause instanceof Error ? cause.message : m.personal_clients_revoke_failed(), "error");
     } finally {
       setWorking(false);
     }
@@ -587,35 +650,35 @@ export function LocalGatewayCard() {
 
   return (
     <section className={accountCard}>
-      <h2 className="mb-2 text-lg font-semibold">本机客户端模型网关与云端连接</h2>
+      <h2 className="mb-2 text-lg font-semibold">{m.personal_gw_title()}</h2>
       <p className="mb-3 text-sm text-subtext">
-        本地安装版连接平台账号后，无需填写供应商 API Key 即可直接调用云端开放模型并共用账号月额度；原始实验文件安全保留在本机硬盘，多账号共用一台实验室电脑时自动隔离项目列表。
+        {m.personal_gw_desc()}
       </p>
 
       <div className="mb-4 flex flex-wrap items-end gap-2">
         <label className="min-w-60 flex-1 text-xs text-subtext">
-          云端平台地址
+          {m.personal_gw_url_label()}
           <input
             type="url"
             value={effectiveUrl}
             onChange={(e) => setServerUrlDraft(e.target.value)}
-            placeholder="https://mobilesci.example.org 或 http://localhost:5300"
+            placeholder={m.personal_gw_url_placeholder()}
             className={`${accountInput} mt-1 text-sm`}
           />
         </label>
         <Button disabled={working} onClick={() => void handleSaveServerUrl()}>
-          保存地址
+          {m.personal_gw_url_save()}
         </Button>
       </div>
 
       {statusQuery.isPending ? (
-        <p className="m-0 text-sm text-subtext">正在读取连接状态…</p>
+        <p className="m-0 text-sm text-subtext">{m.personal_gw_loading()}</p>
       ) : gw?.connected ? (
         <div className="space-y-3 text-sm">
           <div className="rounded-lg bg-canvas p-3 text-subtext">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                已关联账号：<strong className="text-text">{gw.user?.email}</strong>
+                {m.personal_gw_linked_account()}<strong className="text-text">{gw.user?.email}</strong>
               </div>
               <span
                 className={`rounded-full px-2 py-0.5 text-xs font-medium ${
@@ -624,59 +687,80 @@ export function LocalGatewayCard() {
                     : "bg-accent-green-subtle text-accent-green"
                 }`}
               >
-                {gw.offline ? "离线降级（本地仍可运行）" : "在线已连接"}
+                {gw.offline ? m.personal_gw_offline() : m.personal_gw_online()}
               </span>
             </div>
             <div className="mt-1">
-              网关状态：
+              {m.personal_gw_status_prefix()}
               {gw.gatewayEnabled
-                ? `已连通 · 可用模型 ${gw.modelCount} 个`
-                : "当前账号服务未开启托管额度网关（仅同步账号身份）"}
+                ? m.personal_gw_status_enabled({ count: gw.modelCount })
+                : m.personal_gw_status_disabled()}
             </div>
             {gw.offline && gw.lastError && (
               <div className="mt-1 text-xs text-accent-amber">
-                最近网络提示：{gw.lastError}（本地数据与软件不受影响，恢复联网后点刷新即可）
+                {m.personal_gw_network_hint({ error: gw.lastError })}
               </div>
             )}
           </div>
 
           <LocalEngineBanner className="rounded-lg border" />
 
-          {manifest && manifest.unownedProjectCount > 0 && (
+          {gw.accountUrlMismatch && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent-amber-border bg-accent-amber-subtle p-3 text-xs text-text">
+              <span className="min-w-0 flex-1">
+                {m.personal_gw_mismatch_1()}<strong>{gw.accountUrl}</strong>{m.personal_gw_mismatch_2()}
+                <strong>{gw.configuredAccountUrl}</strong>{m.personal_gw_mismatch_3()}
+              </span>
+              <div className="flex shrink-0 flex-wrap gap-2">
+                <Button size="small" variant="primary" disabled={working} onClick={() => void handleAuthorize()}>
+                  {m.personal_gw_auth_target()}
+                </Button>
+                {gw.installerAccountUrl && gw.configuredAccountUrl !== gw.installerAccountUrl && (
+                  <Button size="small" disabled={working} onClick={() => void handleResetServerUrl()}>
+                    {m.personal_gw_reset_url()}
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {manifest && (manifest.unownedProjectCount > 0 || (manifest.sameEmailOtherEnvProjectCount ?? 0) > 0) && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent-amber-border bg-accent-amber-subtle p-3 text-xs text-text">
               <span>
-                发现 {manifest.unownedProjectCount} 个升级前创建的无归属本地项目，是否关联到当前账号？
+                {m.personal_gw_unowned_notice({
+                  count: manifest.unownedProjectCount + (manifest.sameEmailOtherEnvProjectCount ?? 0),
+                })}
               </span>
               <Button size="small" disabled={working} onClick={() => void handleClaimProjects()}>
-                一键认领到当前账号
+                {m.personal_gw_claim_btn()}
               </Button>
             </div>
           )}
 
           <div className="flex flex-wrap gap-2">
             <Button disabled={working} onClick={() => void handleRefresh()}>
-              刷新模型目录与连接
+              {m.personal_gw_refresh_btn()}
             </Button>
             <Button disabled={working} onClick={() => void handleAuthorize()}>
-              重新授权设备令牌
+              {m.personal_gw_reauth_btn()}
             </Button>
             <Button disabled={working} onClick={() => void handleDisconnect()}>
-              断开当前账号
+              {m.personal_gw_disconnect_btn()}
             </Button>
           </div>
 
           <div className="border-t border-border-variant pt-3">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs font-semibold text-text">
-                已接入的本机设备
-                {devicesQuery.data ? `（${devicesQuery.data.length}）` : ""}
+                {m.personal_gw_devices_title()}
+                {devicesQuery.data ? ` (${devicesQuery.data.length})` : ""}
               </div>
               <Button
                 size="small"
                 disabled={devicesQuery.isFetching}
                 onClick={() => void devicesQuery.refetch()}
               >
-                刷新设备
+                {m.personal_gw_devices_refresh()}
               </Button>
             </div>
             <LocalDeviceList
@@ -684,7 +768,7 @@ export function LocalGatewayCard() {
               loading={devicesQuery.isPending}
               error={devicesQuery.error}
               working={working}
-              emptyText="当前账号暂无其他在线或已绑定的本机设备。"
+              emptyText={m.personal_gw_devices_empty()}
               onRetry={() => void devicesQuery.refetch()}
               onRevoke={(id, isCurrent) => void handleRevokeDevice(id, isCurrent)}
             />
@@ -694,11 +778,11 @@ export function LocalGatewayCard() {
         <div className="space-y-3 text-sm">
           <p className="m-0 text-subtext">
             {waitingBrowserAuth
-              ? "正在等待系统浏览器完成登录授权…授权完成后本页面将自动连接。"
-              : "当前尚未绑定本机模型网关设备令牌。"}
+              ? m.personal_gw_waiting_browser()
+              : m.personal_gw_not_connected()}
           </p>
           <Button variant="primary" disabled={working} onClick={() => void handleAuthorize()}>
-            {inNativeDesktop ? "在浏览器中一键授权登录" : "一键授权连接云端额度网关"}
+            {inNativeDesktop ? m.personal_gw_authorize_browser() : m.personal_gw_authorize_direct()}
           </Button>
         </div>
       )}
@@ -707,6 +791,7 @@ export function LocalGatewayCard() {
 }
 
 export function CloudHistoryCard() {
+  const locale = useLocale();
   const { user, accountUrl } = useAuthSession();
   const runtime = useRuntime();
   const isCloud = isCloudHostEnvironment(accountUrl, runtime.version);
@@ -739,32 +824,32 @@ export function CloudHistoryCard() {
         await deletePlatformGatewayHistory(id);
       }
       await historyQuery.refetch();
-      showAlert("已移除云端历史索引条目", "success");
+      showAlert(m.personal_history_deleted(), "success");
     } catch (cause) {
-      showAlert(cause instanceof Error ? cause.message : "删除失败", "error");
+      showAlert(cause instanceof Error ? cause.message : m.personal_history_delete_failed(), "error");
     }
   };
 
   return (
     <section ref={sectionRef} id="cloud-history" className={accountCard}>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="m-0 text-lg font-semibold">云端历史索引（轻量跨端查看）</h2>
+        <h2 className="m-0 text-lg font-semibold">{m.personal_history_title()}</h2>
         <Button size="small" onClick={() => void historyQuery.refetch()}>
-          刷新
+          {m.personal_clients_refresh()}
         </Button>
       </div>
       <p className="mb-3 text-sm text-subtext">
-        云端历史与本地客户端工作区互相独立、不强制同步。此处展示云端任务记录以及您从各台本机工作站主动归档的结果摘要，无需唤醒云端容器即可秒级浏览。
+        {m.personal_history_desc()}
       </p>
       {historyQuery.isPending ? (
-        <p className="m-0 text-sm text-subtext">正在加载云端历史索引…</p>
+        <p className="m-0 text-sm text-subtext">{m.personal_history_loading()}</p>
       ) : historyQuery.error ? (
         <p className="m-0 text-sm text-subtext">
-          当前离线或未连接云端网关，暂无法拉取云端历史索引。
+          {m.personal_history_offline()}
         </p>
       ) : items.length === 0 ? (
         <p className="m-0 text-sm text-subtext">
-          暂无云端历史归档条目。您可在本地代谢组学工作台分析完成后，选择将报告摘要归档至云端。
+          {m.personal_history_empty()}
         </p>
       ) : (
         <div className="space-y-2">
@@ -780,14 +865,19 @@ export function CloudHistoryCard() {
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="rounded bg-surface px-1.5 py-0.5 text-xs text-subtext">
                         {entry.sourceKind === "local"
-                          ? `本机归档${entry.nodeDeviceName ? ` · ${entry.nodeDeviceName}` : ""}`
-                          : "云端工作区"}
+                          ? m.personal_history_source_local({
+                              device: entry.nodeDeviceName ? ` · ${entry.nodeDeviceName}` : "",
+                            })
+                          : m.personal_history_source_cloud()}
                       </span>
                       <strong className="truncate text-text">{entry.title}</strong>
                     </div>
                     <div className="mt-1 text-xs text-muted">
-                      领域：{entry.domain} · 状态：{entry.status} · 更新于{" "}
-                      {new Date(entry.updatedAt).toLocaleString()}
+                      {m.personal_history_meta({
+                        domain: entry.domain,
+                        status: entry.status,
+                        time: new Date(entry.updatedAt).toLocaleString(locale),
+                      })}
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -796,11 +886,11 @@ export function CloudHistoryCard() {
                         size="small"
                         onClick={() => setExpandedId(expanded ? null : entry.id)}
                       >
-                        {expanded ? "收起报告" : "查看报告"}
+                        {expanded ? m.personal_history_hide_report() : m.personal_history_view_report()}
                       </Button>
                     )}
                     <Button size="small" onClick={() => void handleDelete(entry.id)}>
-                      移除
+                      {m.personal_history_remove()}
                     </Button>
                   </div>
                 </div>
@@ -841,23 +931,23 @@ export function PersonalQuota() {
   });
   return (
     <section className={accountCard}>
-      <h2 className="mb-4 text-lg font-semibold">我的 Token 额度</h2>
-      {result.isPending && <p role="status">正在加载额度…</p>}
+      <h2 className="mb-4 text-lg font-semibold">{m.personal_quota_title()}</h2>
+      {result.isPending && <p role="status">{m.personal_quota_loading()}</p>}
       {result.error && (
         <p role="alert">
           {result.error.message}{" "}
-          <Button onClick={() => void result.refetch()}>重试</Button>
+          <Button onClick={() => void result.refetch()}>{m.personal_device_retry()}</Button>
         </p>
       )}
-      {result.data?.enabled === false && <p>当前部署尚未启用平台模型额度。</p>}
+      {result.data?.enabled === false && <p>{m.personal_quota_disabled()}</p>}
       {result.data?.enabled && (
         <>
           <QuotaUsage quota={result.data} />
           <p className="mt-4 text-sm text-subtext">
-            每月按上海时间重置，余额不累积；仅计入平台提供的模型。在途请求按发起月份结算。
+            {m.personal_quota_note_1()}
           </p>
           <p className="mt-2 text-sm text-subtext">
-            “在途及待确认”是尚未结算的预占额度，包括执行中的请求，以及断流、超时后未取得用量回执的请求，并非已用量。请求先按模型上下文和输出上限预占，取得实际用量后退回差额；未确认的请求需核实后补账。余额不足预占时也会拒绝请求，可选择上限较小的模型或联系管理员。
+            {m.personal_quota_note_2()}
           </p>
         </>
       )}
@@ -867,10 +957,10 @@ export function PersonalQuota() {
 
 export function PersonalSettingsFrame({ children }: { children: ReactNode }) {
   return (
-    <PlatformFrame title="个人设置">
+    <PlatformFrame title={m.personal_settings_title()}>
       <main className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
         <div className="mx-auto flex max-w-2xl flex-col gap-5">
-          <h1 className="m-0 text-2xl font-semibold">个人设置</h1>
+          <h1 className="m-0 text-2xl font-semibold">{m.personal_settings_title()}</h1>
           <PersonalSettingsNav />
           {children}
         </div>

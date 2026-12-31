@@ -143,6 +143,7 @@ pub struct LocalServiceManifest {
     pub account_url: String,
     pub offline: bool,
     pub unowned_project_count: usize,
+    pub same_email_other_env_project_count: usize,
     pub hardware: HardwareInfo,
     pub software: Vec<SoftwareStatus>,
     pub database: MetabolomicsDatabaseStatus,
@@ -1906,6 +1907,59 @@ pub fn remove_authorized_root(
         .collect())
 }
 
+pub fn migrate_authorized_roots_owner(
+    old_owners: &[String],
+    include_unowned: bool,
+    include_other_owners: bool,
+    target_owner_user_id: &str,
+) -> Result<usize> {
+    let target = target_owner_user_id.trim();
+    if target.is_empty() {
+        return Ok(0);
+    }
+    let old_set: BTreeSet<&str> = old_owners
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty() && *s != target)
+        .collect();
+    if old_set.is_empty() && !include_unowned && !include_other_owners {
+        return Ok(0);
+    }
+    let _lock = CONFIG_LOCK
+        .lock()
+        .map_err(|_| anyhow!("本地能力配置锁不可用"))?;
+    let mut cfg = load_config_unlocked()?;
+    let mut migrated = 0usize;
+    let mut seen_target_paths: BTreeSet<String> = cfg
+        .authorized_roots
+        .iter()
+        .filter(|r| r.owner_user_id.as_deref() == Some(target))
+        .map(|r| r.path.clone())
+        .collect();
+    let mut next_roots = Vec::with_capacity(cfg.authorized_roots.len());
+    for mut root in cfg.authorized_roots.drain(..) {
+        let should_migrate = match root.owner_user_id.as_deref().map(str::trim) {
+            None | Some("") => include_unowned,
+            Some(owner) if owner == target => false,
+            Some(owner) => include_other_owners || old_set.contains(owner),
+        };
+        if should_migrate {
+            migrated += 1;
+            if seen_target_paths.contains(&root.path) {
+                continue;
+            }
+            root.owner_user_id = Some(target.to_string());
+            seen_target_paths.insert(root.path.clone());
+        }
+        next_roots.push(root);
+    }
+    cfg.authorized_roots = next_roots;
+    if migrated > 0 {
+        save_config_unlocked(&cfg)?;
+    }
+    Ok(migrated)
+}
+
 fn dir_size_bounded(path: &Path, limit_entries: &mut usize) -> u64 {
     let mut total = 0_u64;
     let mut stack = vec![path.to_path_buf()];
@@ -2064,6 +2118,10 @@ pub fn build_manifest(store: &Store) -> Result<LocalServiceManifest> {
     let database = inspect_database_status(&cfg);
     let discovered_datasets = scan_authorized_roots(&cfg, owner_uid);
     let unowned_project_count = store.count_unowned_local_projects()?;
+    let same_email_other_env_project_count = match gw.user.as_ref() {
+        Some(u) => store.count_same_email_other_owner_projects(&u.id, &u.email)?,
+        None => 0,
+    };
 
     Ok(LocalServiceManifest {
         node_id: cfg.node_id,
@@ -2076,9 +2134,10 @@ pub fn build_manifest(store: &Store) -> Result<LocalServiceManifest> {
         account_email: gw.user.as_ref().map(|u| u.email.clone()),
         account_url: gw
             .account_url
-            .unwrap_or_else(crate::local::platform_gateway::default_account_url),
+            .unwrap_or_else(|| gw.configured_account_url.clone()),
         offline: gw.offline,
         unowned_project_count,
+        same_email_other_env_project_count,
         hardware,
         software,
         database,
@@ -2299,5 +2358,72 @@ mod tests {
             ),
             Some(10)
         );
+    }
+
+    #[test]
+    fn migrate_authorized_roots_owner_deduplicates_and_updates() {
+        let _guard = CONFIG_LOCK.lock().unwrap();
+        let data_tmp = std::env::temp_dir().join(format!("orx-root-mig-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&data_tmp).unwrap();
+        let prev_data_dir = std::env::var_os("ORX_DATA_DIR");
+        std::env::set_var("ORX_DATA_DIR", &data_tmp);
+
+        let cfg = LocalCapabilitiesConfig {
+            node_id: "node-1".into(),
+            software_overrides: BTreeMap::new(),
+            database_dir: None,
+            authorized_roots: vec![
+                AuthorizedRoot {
+                    id: "r1".into(),
+                    path: "/data/a".into(),
+                    label: "A".into(),
+                    owner_user_id: Some("staging-u".into()),
+                    added_at: 1,
+                },
+                AuthorizedRoot {
+                    id: "r2".into(),
+                    path: "/data/a".into(),
+                    label: "A prod".into(),
+                    owner_user_id: Some("prod-u".into()),
+                    added_at: 2,
+                },
+                AuthorizedRoot {
+                    id: "r3".into(),
+                    path: "/data/b".into(),
+                    label: "B".into(),
+                    owner_user_id: Some("staging-u".into()),
+                    added_at: 3,
+                },
+                AuthorizedRoot {
+                    id: "r4".into(),
+                    path: "/data/c".into(),
+                    label: "C".into(),
+                    owner_user_id: Some("colleague-u".into()),
+                    added_at: 4,
+                },
+            ],
+        };
+        save_config_unlocked(&cfg).unwrap();
+        drop(_guard);
+
+        let migrated =
+            migrate_authorized_roots_owner(&["staging-u".into()], false, false, "prod-u").unwrap();
+        assert_eq!(migrated, 2);
+        let reloaded = load_config().unwrap();
+        assert_eq!(reloaded.authorized_roots.len(), 3);
+        assert!(reloaded
+            .authorized_roots
+            .iter()
+            .any(|r| r.path == "/data/b" && r.owner_user_id.as_deref() == Some("prod-u")));
+        assert!(reloaded
+            .authorized_roots
+            .iter()
+            .any(|r| r.path == "/data/c" && r.owner_user_id.as_deref() == Some("colleague-u")));
+
+        match prev_data_dir {
+            Some(v) => std::env::set_var("ORX_DATA_DIR", v),
+            None => std::env::remove_var("ORX_DATA_DIR"),
+        }
+        let _ = std::fs::remove_dir_all(&data_tmp);
     }
 }

@@ -863,23 +863,8 @@ pub async fn submit(args: &crate::ExpRunArgs) -> Result<StoredRun> {
         cancel_reason: None,
         chat_session_id: args.launching_chat_session(),
     };
-    let chat_harness = match &pending.chat_session_id {
-        Some(session) => store.get_chat_session(session)?.map(|chat| chat.harness),
-        None => None,
-    };
     let identity = args.invocation_identity()?;
-    let report = (!args.telemetry_suppressed)
-        .then(|| {
-            crate::telemetry::pending_event_payload(
-                "experiment_finished",
-                run_attribution(
-                    identity.as_ref(),
-                    chat_harness,
-                    args.agent_origin.as_deref(),
-                ),
-            )
-        })
-        .flatten();
+    let report: Option<(String, serde_json::Value)> = None;
     if research_contract
         .as_ref()
         .is_some_and(|contract| source.0.revision != contract.revision)
@@ -936,6 +921,7 @@ pub async fn submit(args: &crate::ExpRunArgs) -> Result<StoredRun> {
 
 /// The run report's invoker: the forwarded native identity, else an explicit exception. A context
 /// inherited from another agent around the app never stands in for the launching chat's own.
+#[cfg(test)]
 fn run_attribution(
     identity: Option<&crate::store::InvocationIdentity>,
     chat_harness: Option<String>,

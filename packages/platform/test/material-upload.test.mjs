@@ -206,7 +206,10 @@ test(
     });
     upstream.listen(0, "127.0.0.1");
     gateway.listen(0, "127.0.0.1");
-    await Promise.all([once(upstream, "listening"), once(gateway, "listening")]);
+    await Promise.all([
+      once(upstream, "listening"),
+      once(gateway, "listening"),
+    ]);
     const origin = `http://127.0.0.1:${gateway.address().port}`;
     runner = connectRunner({
       platform: origin,

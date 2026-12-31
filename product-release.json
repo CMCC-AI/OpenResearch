@@ -1,0 +1,13 @@
+{
+  "product": "MobileSci",
+  "version": "1.1.0",
+  "evolutionMode": "independent",
+  "updateChannel": "self-hosted",
+  "adr": "docs/product/independent-evolution-and-debt-plan.md",
+  "historicalOrigin": {
+    "repository": "https://github.com/alphaXiv/OpenResearch",
+    "forkTag": "v0.2.19",
+    "forkCommit": "1d8a285468aed5d5a1f1ea86ecf6e2f63fcaa8bd",
+    "detachedDate": "2026-12-27"
+  }
+}

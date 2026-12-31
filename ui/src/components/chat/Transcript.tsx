@@ -9,7 +9,14 @@ import { LOCAL_PREFIX } from "../../queries/chatState";
 import { workspaceKey } from "../../queries/client";
 import { type TabOpenIntent } from "../../tabPreview";
 import { readTranscriptScroll, rememberTranscriptScroll } from "../../transcriptScrollMemory";
-import { forkPositions, interleaveTranscriptRows, type TranscriptGuest, type TranscriptRow } from "../../transcriptTree";
+import {
+  forkPositions,
+  formatTranscriptDateLabel,
+  insertTranscriptDateDividers,
+  interleaveTranscriptRows,
+  type TranscriptGuest,
+  type TranscriptTimelineRow,
+} from "../../transcriptTree";
 import {
   firstPendingPermission,
   Message,
@@ -62,6 +69,7 @@ export const Transcript = memo(function Transcript({
   recoveringTurnId,
   onRecover,
   skills,
+  focusGuest,
 }: {
   /** The branch on screen, oldest first. */
   messages: ChatMessage[];
@@ -97,6 +105,8 @@ export const Transcript = memo(function Transcript({
   recoveringTurnId?: string | null;
   onRecover?: (turnId: string, action: "retry" | "continue") => void;
   skills?: SkillInfo[];
+  /** 外部定位一条来宾发言（总览「在对话中查看」）：`visit` 每次请求自增，行就绪后滚到视口中部并短暂闪示。 */
+  focusGuest?: { rowId: string; visit: number } | null;
 }) {
   useLocale();
   const activePermissionId = firstPendingPermission(messages)?.id ?? null;
@@ -105,10 +115,11 @@ export const Transcript = memo(function Transcript({
     [messages, activePermissionId],
   );
   // 来宾发言按时间插进消息之间；分支、提示与输出尾巴仍只看本会话的 visibleMessages。
-  const visibleRows = useMemo(
-    () => interleaveTranscriptRows(visibleMessages, guests, (id) => id.startsWith(LOCAL_PREFIX)),
-    [visibleMessages, guests],
-  );
+  const isLocalId = useCallback((id: string) => id.startsWith(LOCAL_PREFIX), []);
+  const visibleRows = useMemo(() => {
+    const interleaved = interleaveTranscriptRows(visibleMessages, guests, isLocalId);
+    return insertTranscriptDateDividers(interleaved, { isLocal: isLocalId });
+  }, [visibleMessages, guests, isLocalId]);
   const rowIndexOf = useMemo(() => new Map(visibleRows.map((row, index) => [row.id, index])), [visibleRows]);
   // forkPositions indexes only non-local ids, so a local bearer would page as 0/1.
   const positions = useMemo(() => {
@@ -231,6 +242,31 @@ export const Transcript = memo(function Transcript({
     document.addEventListener("selectionchange", retainSelection);
     return () => document.removeEventListener("selectionchange", retainSelection);
   }, [scrollRef]);
+  // 外部定位来宾发言（总览「在对话中查看」）：解除滚底钉住，滚到视口中部，行本体短暂描边闪示。
+  // 滚动放进 rAF：virtualizer 的 scrollToIndex 会同步 flushSync，在 effect 里直接调会触发 React 警告。
+  const [flashGuest, setFlashGuest] = useState<string | null>(null);
+  const focusVisit = focusGuest?.visit ?? 0;
+  const focusRowId = focusGuest?.rowId ?? null;
+  const consumedFocusVisitRef = useRef(0);
+  useEffect(() => {
+    if (!focusRowId || focusVisit === 0 || consumedFocusVisitRef.current === focusVisit) return;
+    const index = rowIndexOf.get(focusRowId);
+    if (index === undefined) return; // 行还没就绪（消息仍在载入）：rows 变化后 effect 重跑。
+    stickToBottom.current = false;
+    virtualizer.setOptions({ ...virtualizer.options, anchorTo: "start" });
+    const frame = requestAnimationFrame(() => {
+      // 真正执行滚动时再记已消费：StrictMode 挂载清理取消未执行的 rAF 后还能重排。
+      consumedFocusVisitRef.current = focusVisit;
+      virtualizer.scrollToIndex(index, { align: "center" });
+      setFlashGuest(focusRowId);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusVisit, focusRowId, rowIndexOf, virtualizer, stickToBottom]);
+  useEffect(() => {
+    if (!flashGuest) return;
+    const timer = window.setTimeout(() => setFlashGuest(null), 1600);
+    return () => window.clearTimeout(timer);
+  }, [flashGuest]);
   const activeMessage = visibleMessages.at(-1);
   // A later agent turn takes a failed turn's place; shell exchanges and local send errors start none.
   let latestTurnRow = visibleMessages.length - 1;
@@ -248,8 +284,26 @@ export const Transcript = memo(function Transcript({
       </button>
       <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
       {virtualizer.getVirtualItems().map((item) => {
-        const row: TranscriptRow<ChatMessage, TranscriptGuest> | undefined = visibleRows[item.index];
+        const row: TranscriptTimelineRow<ChatMessage, TranscriptGuest> | undefined = visibleRows[item.index];
         if (!row) return null;
+        if (row.kind === "date") {
+          return (
+            <div
+              key={row.id}
+              data-index={item.index}
+              ref={virtualizer.measureElement}
+              role="separator"
+              className="absolute left-0 flex w-full items-center gap-3 pb-4"
+              style={{ top: item.start }}
+            >
+              <span className="h-px flex-1 bg-border" aria-hidden="true" />
+              <span className="shrink-0 text-xs font-medium text-muted">
+                {formatTranscriptDateLabel(row.timestamp, Date.now(), getLocale())}
+              </span>
+              <span className="h-px flex-1 bg-border" aria-hidden="true" />
+            </div>
+          );
+        }
         const rowEvents = {
           onClickCapture: (event: React.MouseEvent) => {
             if (!(event.target instanceof Element) || !event.target.closest("[data-work-toggle]")) return;
@@ -267,7 +321,7 @@ export const Transcript = memo(function Transcript({
               data-index={item.index}
               data-transcript-guest={row.id}
               ref={virtualizer.measureElement}
-              className="absolute left-0 w-full pb-4"
+              className={`absolute left-0 w-full pb-4 transition-shadow${row.id === flashGuest ? " rounded-lg ring-2 ring-primary" : ""}`}
               style={{ top: item.start }}
               {...rowEvents}
             >

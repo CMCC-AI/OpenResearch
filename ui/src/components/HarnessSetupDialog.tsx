@@ -52,7 +52,6 @@ export function HarnessSetupDialog({ harness, commands, onReady, onClose }: {
       if (current?.agentReady && (action !== "login" || current.authenticated)) {
         onReady?.(current);
         setPhase("success");
-        if (harness.id === "antigravity" && action === "login") onClose();
       } else if (action !== "login" && current?.installed && !current.installBroken && !current.needsConfigRepair && current.authState === "needsLogin") {
         setAction("login");
         setStarted(true);

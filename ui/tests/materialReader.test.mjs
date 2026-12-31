@@ -19,8 +19,8 @@ test("material folders preserve hierarchy and distinguish equal basenames", () =
   assert.equal(root[1].file.id, "root");
   const leaves = root[0].children.flatMap(folder => folder.children);
   assert.deepEqual(new Set(leaves.map(node => node.file.id)), new Set(["one", "two"]));
-  assert.throws(() => materialTree([file("bad", "../outside.md")]), /无效路径/);
-  assert.throws(() => materialTree([file("bad", "/outside.md")]), /无效路径/);
+  assert.throws(() => materialTree([file("bad", "../outside.md")]), /invalid path/i);
+  assert.throws(() => materialTree([file("bad", "/outside.md")]), /invalid path/i);
 });
 
 test("material references decode Chinese paths once and never escape their package", () => {
@@ -44,7 +44,7 @@ test("reader respects detected formats and keeps exact source line numbers", () 
 
 let source = await readFile(new URL("../src/materialPreview.ts", import.meta.url), "utf8");
 source = source.replace('import { getReadOnlyApi, projectAssetUrl, projectRequest } from "./readOnlyApi";', 'const getReadOnlyApi = () => globalThis.materialPreviewTransport.readOnly; const projectAssetUrl = url => globalThis.materialPreviewTransport.asset(url); const projectRequest = (...args) => globalThis.materialPreviewTransport.read(...args);');
-source = source.replace(/from "([^"]+)"/g, (_match, path) => `from "${path.startsWith(".") ? new URL(`../src/${path.endsWith(".ts") ? path : `${path}.ts`}`, import.meta.url).href : import.meta.resolve(path)}"`);
+source = source.replace(/from "([^"]+)"/g, (_match, path) => `from "${path.startsWith(".") ? new URL(`../src/${path.endsWith(".ts") || path.endsWith(".js") ? path : `${path}.ts`}`, import.meta.url).href : import.meta.resolve(path)}"`);
 const { loadMaterialPreview } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(source)).toString("base64")}`);
 
 test("preview validates the recorded version and propagates cancellation", async () => {
@@ -57,7 +57,7 @@ test("preview validates the recorded version and propagates cancellation", async
   assert.equal(calls[0][0], "/api/materials/pack/source/preview");
   assert.equal(calls[0][1].signal, controller.signal);
   globalThis.materialPreviewTransport.read = async () => new Response("损坏");
-  await assert.rejects(loadMaterialPreview("pack", input, controller.signal), /版本不一致/);
+  await assert.rejects(loadMaterialPreview("pack", input, controller.signal), /version mismatch|does not match/i);
   globalThis.materialPreviewTransport.read = async () => { controller.abort(); return new Response("内容"); };
   await assert.rejects(loadMaterialPreview("pack", input, controller.signal), { name: "AbortError" });
 });
@@ -65,7 +65,7 @@ test("preview validates the recorded version and propagates cancellation", async
 test("oversized and unsupported files make no preview request", async () => {
   globalThis.materialPreviewTransport = { readOnly: null, read: () => { throw new Error("must not fetch"); } };
   await assert.rejects(loadMaterialPreview("pack", { ...file("big", "large.txt"), size: 1024 * 1024 + 1 }, new AbortController().signal), /1 MiB/);
-  await assert.rejects(loadMaterialPreview("pack", file("book", "book.xlsx", "binary"), new AbortController().signal), /暂不支持/);
+  await assert.rejects(loadMaterialPreview("pack", file("book", "book.xlsx", "binary"), new AbortController().signal), /not supported|unsupported/i);
 });
 
 test("a missing preview route falls back to verified originals on older backends", async () => {
@@ -80,7 +80,7 @@ test("a missing preview route falls back to verified originals on older backends
   assert.equal((await loadMaterialPreview("pack", input, signal)).content, "内容");
   assert.deepEqual(calls, ["/api/materials/pack/source/preview", "/api/materials/pack/source/download"]);
   globalThis.materialPreviewTransport.read = async url => url.endsWith("/preview") ? Response.json({ error: "route not found" }, { status: 404 }) : new Response("损坏");
-  await assert.rejects(loadMaterialPreview("pack", input, signal), /版本不一致/);
+  await assert.rejects(loadMaterialPreview("pack", input, signal), /version mismatch|does not match/i);
 });
 
 test("preview resource, authorization and version failures never trigger compatibility fallback", async () => {

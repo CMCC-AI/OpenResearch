@@ -29,11 +29,9 @@ fn user_stop_owned_settlement_handles_active_reservation_and_storage_failures() 
             .unwrap()
             .block_on(async {
                 let store = Store::open().unwrap();
-                let host = Arc::new(ChatHost::new(
-                    Arc::new(crate::local::opencode::AgentHost::new(None)),
-                    Arc::new(crate::local::codex::CodexHost::new()),
-                    Arc::new(crate::local::claude::ClaudeHost::new()),
-                ));
+                let host = Arc::new(ChatHost::new(Arc::new(
+                    crate::local::opencode::AgentHost::new(None),
+                )));
                 host.durable_turns
                     .lock()
                     .unwrap()
@@ -1037,11 +1035,7 @@ fn queued_plan_dispatch_skips_completed_replays_and_preserves_legacy_overrides()
     if let Ok(case) = std::env::var(CHILD) {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let store = Store::open().unwrap();
-            let host = Arc::new(ChatHost::new(
-                Arc::new(AgentHost::new(None)),
-                Arc::new(crate::local::codex::CodexHost::new()),
-                Arc::new(crate::local::claude::ClaudeHost::new()),
-            ));
+            let host = Arc::new(ChatHost::new(Arc::new(AgentHost::new(None))));
             host.turns
                 .lock()
                 .await
@@ -1104,7 +1098,7 @@ fn queued_plan_dispatch_skips_completed_replays_and_preserves_legacy_overrides()
         });
         return;
     }
-    for (harness, case) in ["codex", "opencode"]
+    for (harness, case) in ["opencode"]
         .into_iter()
         .flat_map(|harness| ["replay", "unchanged", "legacy", "exit"].map(|case| (harness, case)))
     {
@@ -1173,11 +1167,7 @@ fn metadata_phase_preserves_sticky_settings_archive_and_title_on_admission_failu
     if std::env::var_os(CHILD).is_some() {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let store = Store::open().unwrap();
-            let host = Arc::new(ChatHost::new(
-                Arc::new(AgentHost::new(None)),
-                Arc::new(crate::local::codex::CodexHost::new()),
-                Arc::new(crate::local::claude::ClaudeHost::new()),
-            ));
+            let host = Arc::new(ChatHost::new(Arc::new(AgentHost::new(None))));
             let guard = TurnGuard::reserve(&host, "session", &mut *host.turns.lock().await);
             let result = host
                 .send_message_showing(
@@ -2510,11 +2500,7 @@ fn checkpoint_fixture_at(dir: PathBuf, suffix: &str) -> (PathBuf, Store, TurnCtx
         created_at: 1,
         updated_at: 1,
     };
-    let host = Arc::new(ChatHost::new(
-        Arc::new(AgentHost::new(None)),
-        Arc::new(crate::local::codex::CodexHost::new()),
-        Arc::new(crate::local::claude::ClaudeHost::new()),
-    ));
+    let host = Arc::new(ChatHost::new(Arc::new(AgentHost::new(None))));
     store.admit_chat_turn(None, &turn).unwrap();
     let ctx = turn_ctx_from_stored(
         host,
@@ -4251,6 +4237,56 @@ async fn streaming_checkpoints_keep_branch_parent_and_force_final_and_prompt_wri
         .unwrap()
         .parts_json
         .contains("permission"));
+    drop(ctx);
+    drop(store);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn flush_final_with_retry_recovers_from_transient_errors() {
+    let (dir, store, mut ctx) = checkpoint_fixture();
+    ctx.assistant.parts = vec![WirePart::text("t0", "finished")];
+    ctx.assistant.completed_at = Some(99);
+    let attempts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let attempts_clone = attempts.clone();
+    let dir_clone = dir.clone();
+    let ok = super::turn_lifecycle::flush_final_with_retry(&mut ctx, move || {
+        let n = attempts_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if n < 2 {
+            return Err(anyhow!("transient disk busy"));
+        }
+        Store::open_at(dir_clone.clone())
+    })
+    .await;
+    assert!(ok);
+    assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 3);
+    assert_eq!(
+        store
+            .get_chat_message("assistant")
+            .unwrap()
+            .unwrap()
+            .completed_at,
+        Some(99)
+    );
+    drop(ctx);
+    drop(store);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn flush_final_with_retry_returns_false_when_all_attempts_fail() {
+    let (dir, store, mut ctx) = checkpoint_fixture();
+    ctx.assistant.parts = vec![WirePart::text("t0", "finished")];
+    ctx.assistant.completed_at = Some(99);
+    let attempts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let attempts_clone = attempts.clone();
+    let ok = super::turn_lifecycle::flush_final_with_retry(&mut ctx, move || {
+        attempts_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Err(anyhow!("persistent disk error"))
+    })
+    .await;
+    assert!(!ok);
+    assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 3);
     drop(ctx);
     drop(store);
     std::fs::remove_dir_all(dir).unwrap();

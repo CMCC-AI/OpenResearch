@@ -28,12 +28,19 @@ pub(super) async fn package(Path(id): Path<String>) -> std::result::Result<Respo
         "x-content-sha256",
         snapshot.archive.sha256.parse().map_err(bad_request)?,
     );
-    let stream = tokio_util::io::ReaderStream::new(file.into_async_reader().map_err(|err| {
-        ApiError(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("打开封存研究包失败: {err}"),
-        )
-    })?);
+    let stream = tokio_util::io::ReaderStream::new(
+        crate::file_lock::into_async_reader(file).map_err(|err| {
+            let is_zh = crate::locale::Locale::effective_local() == crate::locale::Locale::ZhCn;
+            ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                if is_zh {
+                    format!("打开封存研究包失败: {err}")
+                } else {
+                    format!("Failed to open sealed research package: {err}")
+                },
+            )
+        })?,
+    );
     Ok((headers, axum::body::Body::from_stream(stream)).into_response())
 }
 
@@ -50,10 +57,14 @@ pub(super) async fn deliveries(Path(project): Path<String>) -> ApiResult {
             .iter()
             .map(|study| -> Result<serde_json::Value> {
                 let plan = study.plan()?;
-                let snapshot = study
-                    .delivery_snapshot
-                    .as_ref()
-                    .ok_or_else(|| anyhow!("交付快照缺失"))?;
+                let is_zh = crate::locale::Locale::effective_local() == crate::locale::Locale::ZhCn;
+                let snapshot = study.delivery_snapshot.as_ref().ok_or_else(|| {
+                    anyhow!(if is_zh {
+                        "交付快照缺失"
+                    } else {
+                        "Delivery snapshot is missing"
+                    })
+                })?;
                 let gate = crate::local::research::delivery_gate(study.workflow_mode());
                 let decided_at = study
                     .decisions
@@ -90,7 +101,7 @@ pub(super) async fn deliveries(Path(project): Path<String>) -> ApiResult {
 pub(super) struct NewResearch {
     pub mode: String,
     pub objective: String,
-    /// 新会话首条消息直接绑定保存的工作流；与 study 同事务落计划并登记 G1 确认。
+    /// 新会话暂存选好的工作流；首条用户消息（含材料附件）入库时在同一事务里落计划 v1 并冻结材料范围。
     #[serde(default)]
     pub workflow_draft_id: Option<String>,
 }
@@ -382,20 +393,36 @@ pub(super) async fn switch_model(
         // has work in flight and will wake the lead by itself.
         let should_continue = switched.lead_failed || (dispatched.is_empty() && !running);
         let resume_error = if should_continue {
+            let is_zh = crate::locale::Locale::effective_local() == crate::locale::Locale::ZhCn;
             let text = if model.is_empty() {
-                // 沿用原模型的恢复：措辞不再提“切换”。
-                if switched.lead_failed {
-                    "[orx 研究编排] 额度限制已解除（沿用原模型），请从中断处继续推进当前研究；已完成的任务不要重做。".to_string()
+                if is_zh {
+                    if switched.lead_failed {
+                        "[orx 研究编排] 额度限制已解除（沿用原模型），请从中断处继续推进当前研究；已完成的任务不要重做。".to_string()
+                    } else {
+                        "[orx 研究编排] 额度限制已解除（沿用原模型），研究已恢复。请查看当前状态并继续推进剩余任务。".to_string()
+                    }
+                } else if switched.lead_failed {
+                    "[Research orchestration] Quota limit cleared (keeping current model). Please resume the study from where it stopped without redoing completed tasks.".to_string()
                 } else {
-                    "[orx 研究编排] 额度限制已解除（沿用原模型），研究已恢复。请查看当前状态并继续推进剩余任务。".to_string()
+                    "[Research orchestration] Quota limit cleared (keeping current model). The study has resumed; please check status and continue remaining tasks.".to_string()
+                }
+            } else if is_zh {
+                if switched.lead_failed {
+                    format!(
+                        "[orx 研究编排] 模型已切换为 {model}，额度问题已解除。请从中断处继续推进当前研究；已完成的任务不要重做。"
+                    )
+                } else {
+                    format!(
+                        "[orx 研究编排] 模型已切换为 {model}，额度问题已解除，研究已恢复。请查看当前状态并继续推进剩余任务。"
+                    )
                 }
             } else if switched.lead_failed {
                 format!(
-                    "[orx 研究编排] 模型已切换为 {model}，额度问题已解除。请从中断处继续推进当前研究；已完成的任务不要重做。"
+                    "[Research orchestration] Switched model to {model} and cleared quota block. Please resume the study without redoing completed tasks."
                 )
             } else {
                 format!(
-                    "[orx 研究编排] 模型已切换为 {model}，额度问题已解除，研究已恢复。请查看当前状态并继续推进剩余任务。"
+                    "[Research orchestration] Switched model to {model} and cleared quota block. The study has resumed; please check status and continue remaining tasks."
                 )
             };
             state
@@ -427,7 +454,12 @@ pub(super) async fn decide(
     reject_if_stopping(&state)?;
     reject_if_moving(&state)?;
     if req.reason.len() > 8000 {
-        return Err(bad_request("决策说明过长"));
+        let is_zh = crate::locale::Locale::from_headers(&headers) == crate::locale::Locale::ZhCn;
+        return Err(bad_request(if is_zh {
+            "决策说明过长"
+        } else {
+            "Decision rationale is too long"
+        }));
     }
     // Complete persistence and resumption even when the browser disconnects.
     tokio::spawn(apply_decision(state, id, decision, req))
@@ -473,16 +505,27 @@ async fn prepare_decision(
         let has_running_task = study
             .plan()
             .is_ok_and(|p| p.tasks.iter().any(|t| t.state == "running"));
+        let is_zh = crate::locale::Locale::effective_local() == crate::locale::Locale::ZhCn;
         let prompt = if !req.approved {
-            Some(format!(
-                "研究闸门 {gate} 已被用户拒绝。请读取当前状态与用户反馈意见，调整方案或仅重做受影响的任务（已完成且产物未变动的任务会自动保留进度，请勿无故重置全部任务）。"
-            ))
+            if is_zh {
+                Some(format!(
+                    "研究闸门 {gate} 已被用户拒绝。请读取当前状态与用户反馈意见，调整方案或仅重做受影响的任务（已完成且产物未变动的任务会自动保留进度，请勿无故重置全部任务）。"
+                ))
+            } else {
+                Some(format!(
+                    "Research gate {gate} was rejected by the user. Read the current status and feedback, adjust the plan or redo only affected tasks (completed tasks with unchanged artifacts will be preserved)."
+                ))
+            }
         } else if gate == delivery || !dispatched.is_empty() || has_pending_gate || has_running_task
         {
             None
-        } else {
+        } else if is_zh {
             Some(format!(
                 "研究闸门 {gate} 已由用户批准。前置已完成任务已保留，请查看当前研究状态并推进剩余未完成步骤；如下一环节是实验节点，再执行 `orx research prepare-run` 绑定运行契约。严禁重新调用 `orx research plan` 重置已有进度。"
+            ))
+        } else {
+            Some(format!(
+                "Research gate {gate} was approved by the user. Prior completed tasks are preserved; check status and advance the remaining steps (run `orx research prepare-run` if the next step is an experiment node). Do not call `orx research plan` to reset existing progress."
             ))
         };
         Ok::<_, ApiError>((lifecycle_gate, study.session_id, prompt))

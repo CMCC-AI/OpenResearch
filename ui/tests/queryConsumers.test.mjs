@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { CancelledError } from "@tanstack/react-query";
+import { zhMessages } from "./paraglideMock.mjs";
 
 const source = (file) => ts.createSourceFile(file, readFileSync(new URL(`../src/components/${file}`, import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 function evaluate(code, bindings) {
@@ -439,7 +440,7 @@ test("lost send responses use request receipts rather than another turn's busy s
       restoreComposer: () => { restored++; }, clearFailedPlanCommand: () => {},
       reseedSession: async () => { reseeded++; }, inSourceScope: () => resolution !== "late-retired",
       setAttachError: warning => warnings.push(warning), dispatch: action => actions.push(action),
-      m: { chat_message_not_sent: ({error}) => error }, ltr: value => value,
+      m: zhMessages, ltr: value => value,
       queryClient: { fetchQuery: () => assert.fail("busy is not a request receipt") },
     });
     if (resolution === "accepted") {
@@ -651,6 +652,7 @@ test("explicit recovery restores original settings but refuses to replace differ
       setDraft: value => changes.push(["draft", value]), setAttachments: () => {}, setAnnotations: () => {}, setResearchMode: () => {},
       setSessionOverride: value => changes.push(["settings", value]), setPlanModeOverride: value => changes.push(["plan", value]), planModeOverrideRef: { current: null },
       setAttachError: value => changes.push(["warning", value]),
+      m: zhMessages,
     });
     restore();
     if (draft === "original") { assert.deepEqual(changes[1], ["settings", { model: null }]); assert.deepEqual(changes[2], ["plan", false]); }

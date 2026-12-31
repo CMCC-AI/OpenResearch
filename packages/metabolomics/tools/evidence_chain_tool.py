@@ -8,6 +8,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from analysis.evidence_chains import ChainInput, build_chains
 from analysis.reporting import records
+from i18n import t as _t
 from storage_paths import portable_path, resolve_input_path
 from tools.evidence_io import load_package, publish
 from tools.report_writer_tool import ReportSources, _same_table
@@ -41,7 +42,7 @@ def load_chains_for_report(sources: ReportSources, directory: str, manifest, dat
         path = resolve_input_path(item["path"])
         if path not in sources.files or sources.files[path]["sha256"] != item["sha256"]:
             raise ValueError("证据链与当前报告的实验源文件不一致。")
-    _same_table(tables["data_evidence"], evidence, ["evidence_id"], "证据链实验数据")
+    _same_table(tables["data_evidence"], evidence, ["evidence_id"], _t("证据链实验数据", "evidence-chain experiment data"))
     folder = resolve_input_path(directory)
     sources.add(folder / "candidate_chains.json", report["output_hashes"]["candidate_chains"])
     payload = sources.json(folder / "candidate_chains.json")

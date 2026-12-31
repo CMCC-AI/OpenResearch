@@ -44,50 +44,64 @@ const RADAR_DISCIPLINE_DAYS_BACK: i64 = 540;
 pub(super) struct DisciplineRadarPreset {
     pub id: &'static str,
     pub label: &'static str,
+    pub label_en: &'static str,
     pub query: &'static str,
     pub scope: &'static str,
+}
+
+impl DisciplineRadarPreset {
+    pub(super) fn localized_label(&self, locale: crate::locale::Locale) -> &'static str {
+        locale.text(self.label_en, self.label)
+    }
 }
 
 pub(super) const DISCIPLINE_RADAR_PRESETS: &[DisciplineRadarPreset] = &[
     DisciplineRadarPreset {
         id: "ai-agent",
         label: "AI / Agent 前沿",
+        label_en: "AI / Agent Frontiers",
         query: "coding agent harness LLM",
         scope: "ai",
     },
     DisciplineRadarPreset {
         id: "embodied",
         label: "具身智能",
+        label_en: "Embodied AI",
         query: "embodied AI robotics world model",
         scope: "ai",
     },
     DisciplineRadarPreset {
         id: "compute-grid",
         label: "算电协同",
+        label_en: "Compute-Grid Synergy",
         query: "data center power grid scheduling optimization",
         scope: "engineering",
     },
     DisciplineRadarPreset {
         id: "industrial",
         label: "工业优化",
+        label_en: "Industrial Optimization",
         query: "industrial process optimization surrogate model",
         scope: "engineering",
     },
     DisciplineRadarPreset {
         id: "safety",
         label: "安全对抗",
+        label_en: "Safety & Alignment",
         query: "LLM agent safety red teaming alignment",
         scope: "ai",
     },
     DisciplineRadarPreset {
         id: "trustworthy",
         label: "可信科研",
+        label_en: "Trustworthy Science",
         query: "scientific reasoning verification hallucination",
         scope: "ai",
     },
     DisciplineRadarPreset {
         id: "precision-health",
         label: "精准健康",
+        label_en: "Precision Health",
         query: "protein design multimodal biomedical",
         scope: "biomed",
     },
@@ -1946,7 +1960,38 @@ pub(super) fn spawn_radar_scheduler(radar: Arc<RadarManager>, stopping: Arc<Atom
     });
 }
 
+fn localize_radar_response(resp: &mut RadarFeedResponse, locale: crate::locale::Locale) {
+    if locale == crate::locale::Locale::ZhCn {
+        return;
+    }
+    let localize_reason = |r: &str| -> Option<&'static str> {
+        match r {
+            "项目相关" => Some("Project Related"),
+            "社区热门" => Some("Trending"),
+            "开源代码" => Some("Open Source"),
+            "高引前沿" => Some("Highly Cited"),
+            "最新发表" => Some("Latest"),
+            _ => None,
+        }
+    };
+    for entry in &mut resp.entries {
+        if let Some(preset) = DISCIPLINE_RADAR_PRESETS
+            .iter()
+            .find(|p| p.id == entry.preset_id)
+        {
+            entry.badge_label = preset.localized_label(locale).to_string();
+        }
+        if let Some(reason) = entry.signal_reason.and_then(localize_reason) {
+            entry.signal_reason = Some(reason);
+        }
+    }
+    if resp.last_error.as_deref() == Some("暂无匹配文献") {
+        resp.last_error = Some("No matching papers found".to_string());
+    }
+}
+
 pub(super) async fn get_radar_feed_api(
+    crate::locale::RequestLocale(locale): crate::locale::RequestLocale,
     State(state): State<AppState>,
     Query(q): Query<RadarFeedQuery>,
 ) -> ApiResult {
@@ -1954,21 +1999,24 @@ pub(super) async fn get_radar_feed_api(
     let force = is_truthy(q.force.as_deref());
     let offset = q.offset.unwrap_or(0);
     let limit = q.limit.unwrap_or(RADAR_PAGE_SIZE).clamp(1, 30);
-    let resp = state
+    let mut resp = state
         .radar
         .serve_feed_page(tab, force, offset, limit)
         .await?;
+    localize_radar_response(&mut resp, locale);
     Ok(Json(serde_json::to_value(resp).map_err(|e| {
         ApiError::from(crate::error::anyhow!("serialize radar response: {e}"))
     })?))
 }
 
 pub(super) async fn refresh_radar_feed_api(
+    crate::locale::RequestLocale(locale): crate::locale::RequestLocale,
     State(state): State<AppState>,
     Query(q): Query<RadarFeedQuery>,
 ) -> ApiResult {
     let tab = q.tab.as_deref().unwrap_or("all");
-    let resp = state.radar.serve_feed(tab, true).await?;
+    let mut resp = state.radar.serve_feed(tab, true).await?;
+    localize_radar_response(&mut resp, locale);
     Ok(Json(serde_json::to_value(resp).map_err(|e| {
         ApiError::from(crate::error::anyhow!("serialize radar response: {e}"))
     })?))

@@ -71,7 +71,6 @@ const settingsFamilies: Record<string, readonly string[]> = {
   profile: ["getProfile"],
   "lit-sources": ["getLitSources"],
   projects: ["getProjectDefaults", "getProjectGitStatus"],
-  telemetry: ["getTelemetry"],
 };
 
 export function invalidateWrite(url: string, scope: ReturnType<typeof workspaceScope>) {

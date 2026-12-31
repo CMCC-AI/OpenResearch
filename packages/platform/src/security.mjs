@@ -6,6 +6,7 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import { promisify } from "node:util";
+import { localize, currentLocale } from "./i18n.mjs";
 const scrypt = promisify(derive);
 export const id = () => randomUUID();
 export const token = () => randomBytes(32).toString("base64url");
@@ -23,10 +24,19 @@ export class HttpError extends Error {
     super(message);
     this.status = status;
     if (options.code) this.code = options.code;
+    if (options.type) this.errorType = options.type;
     if (options.headers) this.headers = options.headers;
   }
 }
-export function check(condition, status = 400, message = "请求参数无效") {
+export function check(
+  condition,
+  status = 400,
+  message = localize(
+    currentLocale(),
+    "Invalid request parameters.",
+    "请求参数无效",
+  ),
+) {
   if (!condition) throw new HttpError(status, message);
 }
 export function text(value, max = 120) {
@@ -129,13 +139,25 @@ export function workspaceOrigin(config, workspace) {
 export function hostWorkspace(config, host) {
   if (host === config.origin.host) return null;
   const suffix = `.${config.origin.host}`;
-  check(host?.endsWith(suffix), 421, "未知访问域名");
+  check(
+    host?.endsWith(suffix),
+    421,
+    localize(currentLocale(), "Unknown access host.", "未知访问域名"),
+  );
   const workspace = host.slice(0, -suffix.length);
-  check(/^[0-9a-f-]{36}$/.test(workspace), 421, "未知访问域名");
+  check(
+    /^[0-9a-f-]{36}$/.test(workspace),
+    421,
+    localize(currentLocale(), "Unknown access host.", "未知访问域名"),
+  );
   return workspace;
 }
 export function sameOrigin(req, origin) {
-  check(req.headers.origin === origin, 403, "请求来源不受信任");
+  check(
+    req.headers.origin === origin,
+    403,
+    localize(currentLocale(), "Untrusted request origin.", "请求来源不受信任"),
+  );
 }
 // Browsers omit Origin on same-origin GETs; writes still require it.
 export function browserSessionOrigin(req, origin) {
@@ -171,10 +193,20 @@ export const SECURITY_HEADERS = {
 // Never expose machine administration or internal callback endpoints through the gateway.
 export function permitted(method, path) {
   if (!/^\/api\/[a-zA-Z0-9/_.,-]+$/.test(path)) return false;
-  if (/^\/api\/(internal|remote|update|overleaf)(\/|$)/.test(path))
+  if (
+    /^\/api\/(internal|remote|update|overleaf|platform-gateway|local-service|local-models)(\/|$)/.test(
+      path,
+    )
+  )
     return false;
-  if (/^\/api\/settings\/(data-dir|ssh|commands|openresearch)(\/|$)/.test(path))
+  if (/^\/api\/files\/abs(\/|$)/.test(path)) return false;
+  if (
+    /^\/api\/settings\/(data-dir|desktop|ssh|commands|openresearch|env|hf|modal|tinker|k8s|local\/usage)(\/|$)/.test(
+      path,
+    )
+  )
     return false;
+  if (/^\/api\/projects\/[^/]+\/file\/overleaf(\/|$)/.test(path)) return false;
   if (
     path === "/api/project-path/pick" ||
     path === "/api/git/install" ||

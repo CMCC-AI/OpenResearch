@@ -21,7 +21,6 @@ import { appBasePath } from "../../appBasePath";
 import { isCloudWorkspace } from "../../product/CloudWorkspace";
 import { useOptionalAuthSession } from "../../product/AuthSession";
 import { m } from "../../paraglide/messages.js";
-import { claudeProviderLabel } from "../claudeProvider";
 import { OptionPicker } from "../ModelPicker";
 import { HarnessLogo } from "../HarnessLogo";
 import { LocalModelSetup } from "../LocalModelSetup";
@@ -47,7 +46,7 @@ function harnessStatus(h: Harness): { cls: string; variant: BadgeVariant; label:
   if (h.catalogPending) return { cls: "warn", variant: "warning", label: m.onboarding_checking() };
   if (h.authCheckFailed) return { cls: "warn", variant: "warning", label: m.settings_page_unable_to_verify() };
   if (h.agentReady && !h.authenticated && h.authMethod !== "local") return { cls: "warn", variant: "warning", label: m.onboarding_not_signed_in() };
-  if (h.agentReady) return { cls: "ok", variant: "success", label: h.authMethod === "thirdParty" || claudeProviderLabel(h) ? m.settings_page_ready_to_use() : h.authMethod === "local" ? m.onboarding_ready() : m.settings_page_signed_in() };
+  if (h.agentReady) return { cls: "ok", variant: "success", label: h.authMethod === "thirdParty" ? m.settings_page_ready_to_use() : h.authMethod === "local" ? m.onboarding_ready() : m.settings_page_signed_in() };
   // Not installed — the same blocker whether or not there's saved auth: the
   // CLI has to be installed before anything can run. Amber "action needed".
   if (!h.installed) return { cls: "warn", variant: "warning", label: m.settings_page_not_installed() };
@@ -62,8 +61,6 @@ function harnessStatus(h: Harness): { cls: string; variant: BadgeVariant; label:
 
 function AuthLabel({ h }: { h: Harness }) {
   if (h.id === "opencode" && h.agentReady && !h.authenticated && !h.authMethod) return <>{m.settings_free_models_no_sign_in()}</>;
-  const provider = claudeProviderLabel(h);
-  if (provider) return <>{provider}</>;
   if (!h.authMethod) return <>—</>;
   if (h.authMethod === "local") return <>{m.projects_local()}</>;
   if (h.authMethod === "thirdParty") return <>{m.settings_providers()}</>;
@@ -150,10 +147,10 @@ export function HarnessesTab({ remote }: { remote: boolean }) {
             <div className="spacer flex-1" />
             {!remote && !h.catalogPending && !h.bundled && (!h.installed || h.installBroken) && (
               <Button size="small" variant="primary" onClick={() => setSetupHarness(h)} disabled={!setupCommands.data} aria-haspopup="dialog">
-                <SquareTerminal size={14} /> {h.installBroken ? "修复安装" : "一键安装"}
+                <SquareTerminal size={14} /> {h.installBroken ? m.settings_harness_repair_install() : m.settings_harness_quick_install()}
               </Button>
             )}
-            {!remote && !h.catalogPending && h.installed && !h.installBroken && !h.authenticated && !h.needsConfigRepair && (h.id === "claude-code" ? h.loginEligible : h.authMethod !== "local" && h.authMethod !== "apiKey" && h.authState !== "unsupported") && (
+            {!remote && !h.catalogPending && h.installed && !h.installBroken && !h.authenticated && !h.needsConfigRepair && h.authMethod !== "local" && h.authMethod !== "apiKey" && h.authState !== "unsupported" && (
               <Button size="small" onClick={() => setSetupHarness(h)} disabled={!setupCommands.data} aria-haspopup="dialog">
                 <SquareTerminal size={14} /> {m.harness_setup_login()}
               </Button>
@@ -167,7 +164,7 @@ export function HarnessesTab({ remote }: { remote: boolean }) {
             <span className="v">{h.binPath ?? m.settings_not_found_on_path()}</span>
             <span className="k">{m.settings_page_version()}</span>
             <span className="v">{h.version ?? "—"}</span>
-            {(h.authMethod === "apiKey" || h.authMethod === "thirdParty" || h.authMethod === "local" || claudeProviderLabel(h)) && (
+            {(h.authMethod === "apiKey" || h.authMethod === "thirdParty" || h.authMethod === "local") && (
               <>
                 <span className="k">{m.settings_page_auth()}</span>
                 <span className="v"><AuthLabel h={h} /></span>

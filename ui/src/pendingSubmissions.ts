@@ -1,5 +1,6 @@
 import type { ComposerStash } from "./composerStash";
 import type { ChatImageAttachment, ChatTextAnnotation, TurnOptions } from "./api";
+import { m } from "./paraglide/messages.js";
 
 export interface PendingIdentity {
   signature: string;
@@ -30,7 +31,7 @@ export function samePendingComposer(a: ComposerStash, b: ComposerStash) {
 }
 
 export class PendingConflictError extends Error {
-  constructor() { super("上次发送仍未确认，请先核实结果或放弃本地记录。"); }
+  constructor() { super(m.pending_submission_unconfirmed()); }
 }
 
 /** A reload changes the query generation, not the original request payload. */
@@ -86,7 +87,7 @@ export function createPendingJournal(storage: PendingStorage) {
     async read(scope: string, session: string) {
       const row = await storage.read(pendingKey(scope, session));
       if (row === undefined || row === null) return null;
-      if (!valid(row, scope, session)) throw new Error("本地待确认记录无效，未自动恢复；请先检查对话与排队消息。");
+      if (!valid(row, scope, session)) throw new Error(m.pending_submission_invalid());
       return { ...row, composer: { ...row.composer, annotations: row.composer.annotations.map(({ range: _range, ...a }) => a) } };
     },
     save: async (value: PendingSubmission) => (await storage.put(value)) !== false,
@@ -103,10 +104,10 @@ function openDatabase(): Promise<IDBDatabase> {
     const request = indexedDB.open(DATABASE, 1);
     let finished = false;
     const fail = (error: unknown) => { if (!finished) { finished = true; clearTimeout(timer); reject(error); } };
-    const timer = setTimeout(() => fail(new Error("恢复记录存储响应超时")), 3000);
+    const timer = setTimeout(() => fail(new Error(m.pending_submission_store_timeout())), 3000);
     request.onupgradeneeded = () => request.result.createObjectStore(TABLE, { keyPath: "key" }).createIndex("owner", "owner");
     request.onerror = () => fail(request.error);
-    request.onblocked = () => fail(new Error("恢复记录存储正被其他页面占用"));
+    request.onblocked = () => fail(new Error(m.pending_submission_store_blocked()));
     request.onsuccess = () => {
       if (finished) { request.result.close(); return; }
       finished = true; clearTimeout(timer);
@@ -122,9 +123,9 @@ async function transaction<T>(mode: IDBTransactionMode, run: (store: IDBObjectSt
     const tx = db.transaction(TABLE, mode);
     let value: T;
     let error: unknown;
-    const timer = setTimeout(() => { error = new Error("恢复记录事务超时"); tx.abort(); }, 3000);
+    const timer = setTimeout(() => { error = new Error(m.pending_submission_tx_timeout()); tx.abort(); }, 3000);
     tx.oncomplete = () => { clearTimeout(timer); db.close(); resolve(value); };
-    tx.onabort = tx.onerror = () => { clearTimeout(timer); db.close(); reject(error ?? tx.error ?? new Error("无法保存发送恢复记录")); };
+    tx.onabort = tx.onerror = () => { clearTimeout(timer); db.close(); reject(error ?? tx.error ?? new Error(m.pending_submission_save_failed())); };
     const fail = (cause: unknown) => { error = cause; tx.abort(); };
     try { run(tx.objectStore(TABLE), next => { value = next; }, fail); }
     catch (cause) { fail(cause); }
@@ -136,7 +137,7 @@ export const indexedPendingStorage: PendingStorage = {
   put: value => transaction<void>("readwrite", (store, result, fail) => {
     const request = store.get(value.key);
     request.onsuccess = () => {
-      if (revokedOwners.has(value.owner)) { fail(new Error("账号已退出")); return; }
+      if (revokedOwners.has(value.owner)) { fail(new Error(m.pending_submission_signed_out())); return; }
       if (valid(request.result, value.scope, value.sessionId) && request.result.id !== value.id) { fail(new PendingConflictError()); return; }
       store.put(value); result(undefined);
     };
@@ -161,7 +162,7 @@ export const pendingJournal = createPendingJournal({
     catch (error) { if (memory.has(key)) return memory.get(key); throw error; }
   },
   async put(value) {
-    if (revokedOwners.has(value.owner)) throw new Error("账号已退出");
+    if (revokedOwners.has(value.owner)) throw new Error(m.pending_submission_signed_out());
     const previous = memory.get(value.key);
     if (previous && previous.id !== value.id) throw new PendingConflictError();
     try { await indexedPendingStorage.put(value); memory.set(value.key, value); persistedKeys.add(value.key); return true; }

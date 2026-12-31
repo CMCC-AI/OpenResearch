@@ -29,6 +29,8 @@ export interface HarnessModel {
 
 const MODEL_DISPLAY_ALIASES: Record<string, string> = {
   jt236b: "jiutian-236b",
+  "deepseek-flash": "DeepSeek-V4.1 Flash",
+  "deepseek flash": "DeepSeek-V4.1 Flash",
 };
 
 function resolveModelDisplayAlias(id: string, displayName?: string): string | undefined {
@@ -130,32 +132,18 @@ export function reasoningFor(
 export const SERVICE_TIER_DEFAULT_ID = "default";
 
 export function serviceTiersFor(
-  harness: Harness | undefined,
-  modelId: string | null | undefined,
+  _harness: Harness | undefined,
+  _modelId: string | null | undefined,
 ): OptionChoice[] {
-  if (harness?.id !== "codex") return [];
-  const tiers = harness.models.find((model) => model.id === modelId)?.serviceTiers;
-  if (!tiers?.length) return [];
-  return [
-    { id: SERVICE_TIER_DEFAULT_ID, label: m.service_tier_standard(), description: m.service_tier_default_speed() },
-    ...tiers,
-  ];
+  return [];
 }
 
 export function reconcileServiceTier(
-  harness: Harness | undefined,
-  modelId: string | null | undefined,
-  current: string | null | undefined,
+  _harness: Harness | undefined,
+  _modelId: string | null | undefined,
+  _current: string | null | undefined,
 ): string | null {
-  if (!harness) return current ?? null;
-  if (harness.id !== "codex") return null;
-  const tiers = harness.models.find((model) => model.id === modelId)?.serviceTiers;
-  if (tiers === undefined) return null;
-  const choices = serviceTiersFor(harness, modelId);
-  if (choices.length === 0) return SERVICE_TIER_DEFAULT_ID;
-  return current != null && choices.some((choice) => choice.id === current)
-    ? current
-    : SERVICE_TIER_DEFAULT_ID;
+  return null;
 }
 
 /**

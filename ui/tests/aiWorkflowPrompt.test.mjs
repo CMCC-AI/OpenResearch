@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import React from "react";
 import ts from "typescript";
+import { zhMessages } from "./paraglideMock.mjs";
 const require = createRequire(import.meta.url);
 const code = ts.transpileModule(readFileSync(new URL("../src/workflow/AiWorkflowPrompt.tsx", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
 
@@ -20,6 +21,7 @@ function harness({ accept = true, props = {} } = {}) {
     if (name === "react") return { ...React, useState: state };
     if (name === "lucide-react") return new Proxy({}, { get: (_, icon) => (props) => React.createElement("i", { "data-icon": String(icon), ...props }) });
     if (name === "../components/ui") return { Button: "Button" };
+    if (name === "../paraglide/messages.js") return { m: zhMessages };
     return require(name);
   }, exported);
   const render = () => {

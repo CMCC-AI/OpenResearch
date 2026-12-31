@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, FolderOpen, MessageCircle, Plus } from "lucide-react";
-import { QUICK_CHAT_PROJECT_NAME, type Project, type ProjectActivity } from "../api";
+import type { Project, ProjectActivity } from "../api";
 import { m } from "../paraglide/messages.js";
 import { usePopover } from "./ModelPicker";
 import { useFloatingMenuPosition } from "../useFloatingMenuPosition";
@@ -25,13 +25,13 @@ export function ComposerProjectPicker({ projects, activity, projectId, projectNa
     <span ref={triggerRef} className="inline-flex max-w-full">
       <Button className="max-w-full gap-2 rounded-lg px-3 text-sm font-normal text-text" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
         {isQuickChat ? <MessageCircle size={15} className="shrink-0" /> : <FolderOpen size={15} className="shrink-0" />}
-        <span className="truncate">{isQuickChat ? QUICK_CHAT_PROJECT_NAME : projectName}</span>
+        <span className="truncate">{isQuickChat ? m.quick_chat_name() : projectName}</span>
         <ChevronDown size={12} className="shrink-0 text-subtext" />
       </Button>
     </span>
     {open && createPortal(<div ref={ref} style={menuPosition ?? { visibility: "hidden" }} role="menu" aria-label={m.projects_home_projects()} className="fixed z-1000 overflow-y-auto overscroll-contain rounded-xl border border-border bg-background p-1.5 shadow-dropdown">
       <MenuItem role="menuitemradio" aria-checked={isQuickChat} size="compact" className="text-sm" onClick={() => { setOpen(false); onSelect(""); }}>
-        <span className="flex min-w-0 items-center gap-2"><MessageCircle size={14} className="shrink-0 text-subtext" /><span className="truncate">{QUICK_CHAT_PROJECT_NAME}</span></span>
+        <span className="flex min-w-0 items-center gap-2"><MessageCircle size={14} className="shrink-0 text-subtext" /><span className="truncate">{m.quick_chat_name()}</span></span>
         {isQuickChat && <Check size={13} className="shrink-0" />}
       </MenuItem>
       {recent.length > 0 && <>

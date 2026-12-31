@@ -1,7 +1,7 @@
 import { appHref, stripAppBase } from "./appBasePath";
 import { useQuery } from "@tanstack/react-query";
 
-import { getRuntimeQuery, reportLocaleQuery, getHarnessesQuery } from "./queries/settings";
+import { getRuntimeQuery, getHarnessesQuery } from "./queries/settings";
 import {
   activateWorkspace,
   getWorkspaceGeneration,
@@ -61,10 +61,10 @@ const RuntimeContext = createContext<RuntimeInfo | null>(null);
 
 function LocalResearchEffects() {
   const { user, canAccessResearch, loading, accountUrl } = useAuthSession();
-  const locale = useLocale();
   const syncedGatewayUserRef = useRef<string | null>(null);
   const passivePage = useLocation({ select: (location) => { const path = stripAppBase(location.pathname); return path === "/cases" || path.startsWith("/cases/") || path === "/disciplines" || path.startsWith("/disciplines/") || path === "/admin" || path.startsWith("/admin/") || path === "/settings/account" || path === "/settings/quota"; } });
-  useQuery({ ...reportLocaleQuery(locale), enabled: !passivePage && !loading && Boolean(user) && canAccessResearch });
+  void passivePage;
+  void canAccessResearch;
 
   useEffect(() => {
     const sameOriginPortal = (() => {
@@ -155,7 +155,7 @@ function applyRemotePreferences(runtime: RuntimeInfo) {
     setThemePreference(theme);
   }
   if (!hasStoredPreference("orx:locale") && locale && isLocale(locale)) {
-    setLocale(locale);
+    setLocale(locale, { syncRemote: false });
   }
 }
 
@@ -519,7 +519,7 @@ function RemoteOverlay({ children }: { children: ReactNode }) {
 }
 
 export function RuntimeRoot() {
-  const locale = useLocale();
+  useLocale();
   useSyncExternalStore(subscribeWorkspace, getWorkspaceGeneration);
   useEffect(() => subscribeWorkspace(() => {
     resetGlobalWorkspace();
@@ -539,10 +539,6 @@ export function RuntimeRoot() {
     enabled: !launchPlaceholder,
     refetchInterval: (query) => query.state.status === "error" || query.state.data?.kind === "ssh" ? 2_000 : false,
     refetchIntervalInBackground: true,
-  });
-  useQuery({
-    ...reportLocaleQuery(locale),
-    enabled: !launchPlaceholder && runtime?.kind === "ssh" && runtime.session.status === "connected",
   });
   useEffect(() => {
     if (launchPlaceholder) return;

@@ -128,16 +128,42 @@ mod imp {
         if !path.exists() {
             return Ok(Vec::new());
         }
+        struct TempCookieFiles {
+            base: PathBuf,
+        }
+        impl Drop for TempCookieFiles {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.base);
+                for suffix in ["-wal", "-shm"] {
+                    let _ = std::fs::remove_file(format!("{}{suffix}", self.base.display()));
+                }
+            }
+        }
+        fn copy_owner_only(src: &Path, dst: &Path) -> std::io::Result<()> {
+            let mut opts = std::fs::OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            let mut reader = std::fs::File::open(src)?;
+            let mut writer = opts.open(dst)?;
+            std::io::copy(&mut reader, &mut writer)?;
+            Ok(())
+        }
         let copy =
             std::env::temp_dir().join(format!("orx-cookies-{}.sqlite", uuid::Uuid::new_v4()));
-        std::fs::copy(path, &copy)?;
+        let _guard = TempCookieFiles { base: copy.clone() };
+        copy_owner_only(path, &copy)?;
         for suffix in ["-wal", "-shm"] {
             let sidecar = path.with_file_name(format!(
                 "{}{suffix}",
                 path.file_name().unwrap_or_default().to_string_lossy()
             ));
             if sidecar.exists() {
-                let _ = std::fs::copy(&sidecar, format!("{}{suffix}", copy.display()));
+                let sidecar_dst = PathBuf::from(format!("{}{suffix}", copy.display()));
+                let _ = copy_owner_only(&sidecar, &sidecar_dst);
             }
         }
         let result = (|| {
@@ -151,7 +177,6 @@ mod imp {
                 .collect::<rusqlite::Result<Vec<T>>>()?;
             Ok(rows)
         })();
-        let _ = std::fs::remove_file(&copy);
         result.map_err(|e: rusqlite::Error| anyhow!("could not read the cookie store: {e}"))
     }
 

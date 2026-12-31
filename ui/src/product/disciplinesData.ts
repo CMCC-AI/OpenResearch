@@ -6,25 +6,107 @@ import xjtuAgentSecurityCover from "../assets/disciplines/xjtu-agent-security.sv
 import buptTrustworthySciCover from "../assets/disciplines/bupt-trustworthy-sci.svg";
 import seuPrecisionHealthCover from "../assets/disciplines/seu-precision-health.webp";
 import metabolomicsWorkbenchCover from "../assets/disciplines/metabolomics-workbench.svg";
+import { m } from "../paraglide/messages.js";
 import type { UniversityId } from "./UniversityBadge";
 import { layeredPositions, type WorkflowDraftInput, type WorkflowTask } from "../workflow/model";
 
 export type DisciplineCategory =
-  | "全部"
-  | "具身智能"
-  | "算电协同"
-  | "工业优化"
-  | "安全对抗"
-  | "可信科研"
-  | "精准健康";
+  | "all"
+  | "embodied"
+  | "compute_power"
+  | "industrial_opt"
+  | "agent_security"
+  | "trustworthy_sci"
+  | "precision_health";
 
-export type CoBuildStatus = "重点共建" | "深度协同" | "重点筹备";
+export type CoBuildStatus = "key_cobuild" | "deep_collab" | "key_prep";
+
+export type WorkflowShelfCategory = "all" | "literature" | "data" | "simulation";
+
+export function disciplineCategoryLabel(category: DisciplineCategory): string {
+  switch (category) {
+    case "all":
+      return m.disc_cat_all();
+    case "embodied":
+      return m.disc_cat_embodied();
+    case "compute_power":
+      return m.disc_cat_compute_power();
+    case "industrial_opt":
+      return m.disc_cat_industrial_opt();
+    case "agent_security":
+      return m.disc_cat_agent_security();
+    case "trustworthy_sci":
+      return m.disc_cat_trustworthy_sci();
+    case "precision_health":
+      return m.disc_cat_precision_health();
+  }
+}
+
+export function coBuildStatusLabel(status: CoBuildStatus): string {
+  switch (status) {
+    case "key_cobuild":
+      return m.disc_status_key();
+    case "deep_collab":
+      return m.disc_status_deep();
+    case "key_prep":
+      return m.disc_status_prep();
+  }
+}
+
+export function workflowShelfCategoryLabel(category: WorkflowShelfCategory): string {
+  switch (category) {
+    case "all":
+      return m.disc_wfcat_all();
+    case "literature":
+      return m.disc_wfcat_literature();
+    case "data":
+      return m.disc_wfcat_data();
+    case "simulation":
+      return m.disc_wfcat_sim();
+  }
+}
+
+function normalizeDisciplineMatch(value: DisciplineCategory | string): DisciplineCategory | string {
+  switch (value) {
+    case "\u5168\u90e8": // i18n-legacy-cjk
+      return "all";
+    case "\u5177\u8eab\u667a\u80fd": // i18n-legacy-cjk
+      return "embodied";
+    case "\u7b97\u7535\u534f\u540c": // i18n-legacy-cjk
+      return "compute_power";
+    case "\u5de5\u4e1a\u4f18\u5316": // i18n-legacy-cjk
+      return "industrial_opt";
+    case "\u5b89\u5168\u5bf9\u6297": // i18n-legacy-cjk
+      return "agent_security";
+    case "\u53ef\u4fe1\u79d1\u7814": // i18n-legacy-cjk
+      return "trustworthy_sci";
+    case "\u7cbe\u51c6\u5065\u5eb7": // i18n-legacy-cjk
+      return "precision_health";
+    default:
+      return value;
+  }
+}
+
+function normalizeShelfCategoryMatch(value: WorkflowShelfCategory | string): WorkflowShelfCategory | string {
+  switch (value) {
+    case "\u5168\u90e8\u65b9\u6cd5": // i18n-legacy-cjk
+      return "all";
+    case "\u6587\u732e\u4e0e\u7efc\u8ff0": // i18n-legacy-cjk
+      return "literature";
+    case "\u6570\u636e\u5206\u6790": // i18n-legacy-cjk
+      return "data";
+    case "\u8ba1\u7b97\u4e0e\u4eff\u771f": // i18n-legacy-cjk
+      return "simulation";
+    default:
+      return value;
+  }
+}
 
 export interface DisciplineApp {
   id: string;
   title: string;
   subtitle: string;
-  discipline: Exclude<DisciplineCategory, "全部">;
+  discipline: Exclude<DisciplineCategory, "all">;
   badge: string;
   capabilities: string[];
   cover: string;
@@ -36,15 +118,22 @@ export interface DisciplineApp {
 export const DISCIPLINE_APPS: readonly DisciplineApp[] = [
   {
     id: "metabolomics-workbench",
-    title: "环境暴露代谢组学 AI 工作台",
-    subtitle: "基于 MobileSci 执行引擎与双层 x86_64 容器，打通 LC-MS/MS 转码、MS-DIAL 注释、科研审核、MetaboAnalystR 通路与机制报告。",
-    discipline: "精准健康",
-    badge: "原生工作台 · 立即使用",
-    capabilities: ["Thermo/Wine 双路转码", "MS-DIAL 5.5 注释", "SHA-256 科研审核锁", "MetaboAnalystR + CTD 机制链"],
+    get title() { return m.disc_app_metab_title(); },
+    get subtitle() { return m.disc_app_metab_sub(); },
+    discipline: "precision_health",
+    get badge() { return m.disc_app_metab_badge(); },
+    get capabilities() {
+      return [
+        m.disc_app_metab_cap1(),
+        m.disc_app_metab_cap2(),
+        m.disc_app_metab_cap3(),
+        m.disc_app_metab_cap4(),
+      ];
+    },
     cover: metabolomicsWorkbenchCover,
-    keywords: ["代谢组学", "环境暴露", "LC-MS/MS", "MS-DIAL", "MetaboAnalystR", "KEGG", "精准健康", "污染物", "mzML"],
+    keywords: ["metabolomics", "exposome", "LC-MS/MS", "MS-DIAL", "MetaboAnalystR", "KEGG", "precision health", "mzML", "\u4ee3\u8c22\u7ec4\u5b66", "\u73af\u5883\u66b4\u9732", "\u7cbe\u51c6\u5065\u5eb7", "\u6c61\u67d3\u7269"], // i18n-legacy-cjk
     appRoute: "/apps/metabolomics",
-    actionLabel: "进入工作台",
+    get actionLabel() { return m.disc_app_metab_action(); },
   },
 ];
 
@@ -52,7 +141,7 @@ export interface DisciplinePlatform {
   id: string;
   title: string;
   subtitle: string;
-  discipline: Exclude<DisciplineCategory, "全部">;
+  discipline: Exclude<DisciplineCategory, "all">;
   universityId: UniversityId;
   universityName: string;
   universityShort: string;
@@ -81,212 +170,207 @@ export interface UniversityPartnerSummary {
 export const HERO_CRYSTAL_COVER = heroCrystal;
 
 export const DISCIPLINE_CATEGORIES: readonly DisciplineCategory[] = [
-  "全部",
-  "具身智能",
-  "算电协同",
-  "工业优化",
-  "安全对抗",
-  "可信科研",
-  "精准健康",
+  "all",
+  "embodied",
+  "compute_power",
+  "industrial_opt",
+  "agent_security",
+  "trustworthy_sci",
+  "precision_health",
 ] as const;
 
 export const UNIVERSITY_PARTNERS: readonly UniversityPartnerSummary[] = [
   {
     universityId: "seu",
-    universityName: "东南大学",
+    get universityName() { return m.disc_uni_seu(); },
     universityShort: "SEU",
-    status: "重点共建",
-    directions: ["精准健康 · 环境暴露代谢组学"],
-    summary: "深度接入 MobileSci 执行引擎与科研审核门禁，打通 LC-MS/MS 转码、MS-DIAL 注释与 MetaboAnalystR 通路分析。",
-    ecosystemRole: "原生工作台 · 立即使用",
-    ecosystemProgress: "结合移动智算底座与多组学工作流，拓展生命健康生态。",
+    status: "key_cobuild",
+    get directions() { return [m.disc_partner_seu_dir1()]; },
+    get summary() { return m.disc_partner_seu_sum(); },
+    get ecosystemRole() { return m.disc_partner_seu_role(); },
+    get ecosystemProgress() { return m.disc_partner_seu_prog(); },
   },
   {
     universityId: "pku",
-    universityName: "北京大学",
+    get universityName() { return m.disc_uni_pku(); },
     universityShort: "PKU",
-    status: "重点共建",
-    directions: ["具身智能领域教学", "算电协同联合研发"],
-    summary: "构建完整 3D 物理仿真教学实验体系，并联合研发跨区域算力调度与电力负荷动态协同智能体。",
-    ecosystemRole: "产教融合 + 联合研发",
-    ecosystemProgress: "对接教育部 AI+虚拟仿真示范与国家算电协同方向，沉淀标杆案例。",
+    status: "key_cobuild",
+    get directions() { return [m.disc_partner_pku_dir1(), m.disc_partner_pku_dir2()]; },
+    get summary() { return m.disc_partner_pku_sum(); },
+    get ecosystemRole() { return m.disc_partner_pku_role(); },
+    get ecosystemProgress() { return m.disc_partner_pku_prog(); },
   },
   {
     universityId: "xjtu",
-    universityName: "西安交通大学",
+    get universityName() { return m.disc_uni_xjtu(); },
     universityShort: "XJTU",
-    status: "重点共建",
-    directions: ["工业复杂系统优化", "Agent 安全红蓝对抗"],
-    summary: "面向订单优化与生产排程开展数学建模求解，并依托国家自然科学基金开展大模型 Agent 红蓝攻防演练。",
-    ecosystemRole: "国自然支撑 + 工业落地",
-    ecosystemProgress: "兼顾工业运筹优化转化与大模型 Agent 安全护栏验证。",
+    status: "key_cobuild",
+    get directions() { return [m.disc_partner_xjtu_dir1(), m.disc_partner_xjtu_dir2()]; },
+    get summary() { return m.disc_partner_xjtu_sum(); },
+    get ecosystemRole() { return m.disc_partner_xjtu_role(); },
+    get ecosystemProgress() { return m.disc_partner_xjtu_prog(); },
   },
   {
     universityId: "bupt",
-    universityName: "北京邮电大学",
+    get universityName() { return m.disc_uni_bupt(); },
     universityShort: "BUPT",
-    status: "深度协同",
-    directions: ["可信科研与因果证据链核验"],
-    summary: "打通“原始数据—代码运行—论文结论”闭环验证，攻关实验图表真实性核查与防伪检测机制。",
-    ecosystemRole: "联合攻关 + 底座集成",
-    ecosystemProgress: "成果直接融入 MobileSci 独立审稿与引用审计，树立可信标杆。",
+    status: "deep_collab",
+    get directions() { return [m.disc_partner_bupt_dir1()]; },
+    get summary() { return m.disc_partner_bupt_sum(); },
+    get ecosystemRole() { return m.disc_partner_bupt_role(); },
+    get ecosystemProgress() { return m.disc_partner_bupt_prog(); },
   },
 ];
 
 export const DISCIPLINE_PLATFORMS: readonly DisciplinePlatform[] = [
   {
     id: "seu-precision-health",
-    title: "环境暴露代谢组学 AI 工作台",
-    subtitle: "面向精准健康与多组学探索，深度接入 MobileSci 执行引擎与科研审核门禁，打通 LC-MS/MS 转码、MS-DIAL 注释与 MetaboAnalystR 通路分析。",
-    discipline: "精准健康",
+    get title() { return m.disc_app_metab_title(); },
+    get subtitle() { return m.disc_plat_seu_sub(); },
+    discipline: "precision_health",
     universityId: "seu",
-    universityName: "东南大学",
+    get universityName() { return m.disc_uni_seu(); },
     universityShort: "SEU",
-    status: "重点共建",
-    ecosystemRole: "原生工作台 · 立即使用",
-    ecosystemProgress: "结合移动智算底座与多组学工作流，拓展生命健康生态。",
-    highlights: [
-      "环境暴露代谢组学全流程：基于 MobileSci 执行引擎与双层 x86_64 容器，打通 Thermo/Wine 双路转码、MS-DIAL 5.5 注释、SHA-256 科研审核锁与 MetaboAnalystR + CTD 机制链。",
-      "环境蛋白质组与早筛：面向人类生命健康前沿，筹备开展环境蛋白质组学分析、疾病早期诊断与高灵敏度筛查方法研究。",
-    ],
+    status: "key_cobuild",
+    get ecosystemRole() { return m.disc_partner_seu_role(); },
+    get ecosystemProgress() { return m.disc_partner_seu_prog(); },
+    get highlights() { return [m.disc_plat_seu_h1(), m.disc_plat_seu_h2()]; },
     cover: seuPrecisionHealthCover,
     keywords: [
-      "东南",
       "SEU",
-      "东南大学",
-      "精准健康",
-      "生命健康",
-      "蛋白质组",
-      "疾病早筛",
-      "多组学",
-      "代谢组学",
-      "环境暴露",
+      "Southeast University",
+      "precision health",
+      "multi-omics",
+      "metabolomics",
+      "exposome",
       "LC-MS/MS",
       "MS-DIAL",
       "MetaboAnalystR",
       "KEGG",
-      "污染物",
       "mzML",
+      "\u4e1c\u5357", // i18n-legacy-cjk
+      "\u4e1c\u5357\u5927\u5b66", // i18n-legacy-cjk
+      "\u7cbe\u51c6\u5065\u5eb7", // i18n-legacy-cjk
+      "\u751f\u547d\u5065\u5eb7", // i18n-legacy-cjk
+      "\u86cb\u767d\u8d28\u7ec4", // i18n-legacy-cjk
+      "\u75be\u75c5\u65e9\u7b5b", // i18n-legacy-cjk
+      "\u591a\u7ec4\u5b66", // i18n-legacy-cjk
+      "\u4ee3\u8c22\u7ec4\u5b66", // i18n-legacy-cjk
+      "\u73af\u5883\u66b4\u9732", // i18n-legacy-cjk
+      "\u6c61\u67d3\u7269", // i18n-legacy-cjk
     ],
     url: undefined,
     appRoute: "/apps/metabolomics",
-    actionLabel: "进入工作台",
+    get actionLabel() { return m.disc_app_metab_action(); },
   },
   {
     id: "pku-embodied",
-    title: "具身智能 3D 仿真教学平台",
-    subtitle: "构建完整 3D 物理仿真教学实验体系，直观展示任意角动量变化对机器人整体运动与姿态的影响。",
-    discipline: "具身智能",
+    get title() { return m.disc_plat_pku_emb_title(); },
+    get subtitle() { return m.disc_plat_pku_emb_sub(); },
+    discipline: "embodied",
     universityId: "pku",
-    universityName: "北京大学",
+    get universityName() { return m.disc_uni_pku(); },
     universityShort: "PKU",
-    status: "重点共建",
-    ecosystemRole: "产教融合 + 联合研发",
-    ecosystemProgress: "对接教育部 AI+虚拟仿真示范与国家算电协同方向，沉淀标杆案例。",
-    highlights: [
-      "具身智能 3D 仿真教学实验：构建完整 3D 物理仿真教学实验体系，可直观展示任意角动量变化对机器人整体运动与姿态的影响。",
-    ],
+    status: "key_cobuild",
+    get ecosystemRole() { return m.disc_partner_pku_role(); },
+    get ecosystemProgress() { return m.disc_partner_pku_prog(); },
+    get highlights() { return [m.disc_plat_pku_emb_h1()]; },
     cover: pkuEmbodiedCover,
-    keywords: ["北大", "PKU", "北京大学", "具身智能", "3D 仿真", "虚拟仿真", "机器人", "角动量"],
+    keywords: ["PKU", "Peking University", "embodied AI", "3D simulation", "robotics", "angular momentum", "\u5317\u5927", "\u5317\u4eac\u5927\u5b66", "\u5177\u8eab\u667a\u80fd", "3D \u4eff\u771f", "\u865a\u62df\u4eff\u771f", "\u673a\u5668\u4eba", "\u89d2\u52a8\u91cf"], // i18n-legacy-cjk
     url: undefined,
   },
   {
     id: "pku-compute-power",
-    title: "算电协同 Agent 研发平台",
-    subtitle: "聚焦国家重点关注的算电协同方向，联合研发跨区域算力调度与电力负荷动态协同智能体。",
-    discipline: "算电协同",
+    get title() { return m.disc_plat_pku_cp_title(); },
+    get subtitle() { return m.disc_plat_pku_cp_sub(); },
+    discipline: "compute_power",
     universityId: "pku",
-    universityName: "北京大学",
+    get universityName() { return m.disc_uni_pku(); },
     universityShort: "PKU",
-    status: "重点共建",
-    ecosystemRole: "产教融合 + 联合研发",
-    ecosystemProgress: "对接教育部 AI+虚拟仿真示范与国家算电协同方向，沉淀标杆案例。",
-    highlights: [
-      "算电协同 Agent 研发：聚焦国家重点关注的算电协同方向，联合研发跨区域算力调度与电力负荷动态协同智能体。",
-    ],
+    status: "key_cobuild",
+    get ecosystemRole() { return m.disc_partner_pku_role(); },
+    get ecosystemProgress() { return m.disc_partner_pku_prog(); },
+    get highlights() { return [m.disc_plat_pku_cp_h1()]; },
     cover: pkuComputePowerCover,
-    keywords: ["北大", "PKU", "北京大学", "算电协同", "算力调度", "电力负荷", "Agent"],
+    keywords: ["PKU", "Peking University", "compute grid", "scheduling", "power load", "Agent", "\u5317\u5927", "\u5317\u4eac\u5927\u5b66", "\u7b97\u7535\u534f\u540c", "\u7b97\u529b\u8c03\u5ea6", "\u7535\u529b\u8d1f\u8377"], // i18n-legacy-cjk
     url: undefined,
   },
   {
     id: "xjtu-industrial-opt",
-    title: "工业复杂系统优化平台",
-    subtitle: "针对复杂工业场景中的订单优化、生产排程优化等难题，开展复杂系统数学建模与智能体求解攻关。",
-    discipline: "工业优化",
+    get title() { return m.disc_plat_xjtu_ind_title(); },
+    get subtitle() { return m.disc_plat_xjtu_ind_sub(); },
+    discipline: "industrial_opt",
     universityId: "xjtu",
-    universityName: "西安交通大学",
+    get universityName() { return m.disc_uni_xjtu(); },
     universityShort: "XJTU",
-    status: "重点共建",
-    ecosystemRole: "国自然支撑 + 工业落地",
-    ecosystemProgress: "兼顾工业运筹优化转化与大模型 Agent 安全护栏验证。",
-    highlights: [
-      "工业制造数学建模优化：针对复杂工业场景中的订单优化、生产排程优化等难题，开展复杂系统数学建模与智能体求解攻关。",
-    ],
+    status: "key_cobuild",
+    get ecosystemRole() { return m.disc_partner_xjtu_role(); },
+    get ecosystemProgress() { return m.disc_partner_xjtu_prog(); },
+    get highlights() { return [m.disc_plat_xjtu_ind_h1()]; },
     cover: xjtuIndustrialOptCover,
-    keywords: ["西交大", "XJTU", "西安交通大学", "工业优化", "数学建模", "订单优化", "生产排程", "运筹优化"],
+    keywords: ["XJTU", "Xi'an Jiaotong", "industrial optimization", "scheduling", "operations research", "\u897f\u4ea4\u5927", "\u897f\u5b89\u4ea4\u901a\u5927\u5b66", "\u5de5\u4e1a\u4f18\u5316", "\u6570\u5b66\u5efa\u6a21", "\u8ba2\u5355\u4f18\u5316", "\u751f\u4ea7\u6392\u7a0b", "\u8fd0\u7b79\u4f18\u5316"], // i18n-legacy-cjk
     url: undefined,
   },
   {
     id: "xjtu-agent-security",
-    title: "大模型 Agent 红蓝对抗平台",
-    subtitle: "依托国家自然科学基金项目支撑，开展智能体安全对抗与大模型 Agent 红蓝方攻防演练研究。",
-    discipline: "安全对抗",
+    get title() { return m.disc_plat_xjtu_sec_title(); },
+    get subtitle() { return m.disc_plat_xjtu_sec_sub(); },
+    discipline: "agent_security",
     universityId: "xjtu",
-    universityName: "西安交通大学",
+    get universityName() { return m.disc_uni_xjtu(); },
     universityShort: "XJTU",
-    status: "重点共建",
-    ecosystemRole: "国自然支撑 + 工业落地",
-    ecosystemProgress: "兼顾工业运筹优化转化与大模型 Agent 安全护栏验证。",
-    highlights: [
-      "大模型 Agent 红蓝对抗：依托国家自然科学基金项目支撑，开展智能体安全对抗与大模型 Agent 红蓝方攻防演练研究。",
-    ],
+    status: "key_cobuild",
+    get ecosystemRole() { return m.disc_partner_xjtu_role(); },
+    get ecosystemProgress() { return m.disc_partner_xjtu_prog(); },
+    get highlights() { return [m.disc_plat_xjtu_sec_h1()]; },
     cover: xjtuAgentSecurityCover,
-    keywords: ["西交大", "XJTU", "西安交通大学", "安全对抗", "红蓝对抗", "攻防演练", "安全护栏", "Agent"],
+    keywords: ["XJTU", "Xi'an Jiaotong", "security", "red team", "blue team", "guardrails", "Agent", "\u897f\u4ea4\u5927", "\u897f\u5b89\u4ea4\u901a\u5927\u5b66", "\u5b89\u5168\u5bf9\u6297", "\u7ea2\u84dd\u5bf9\u6297", "\u653b\u9632\u6f14\u7ec3", "\u5b89\u5168\u62a4\u680f"], // i18n-legacy-cjk
     url: undefined,
   },
   {
     id: "bupt-trustworthy-sci",
-    title: "可信科研与因果证据链核验平台",
-    subtitle: "打通“原始数据—代码运行—论文结论”闭环验证与实验图表防伪检测，保障科研 AI 输出真实可信。",
-    discipline: "可信科研",
+    get title() { return m.disc_plat_bupt_title(); },
+    get subtitle() { return m.disc_plat_bupt_sub(); },
+    discipline: "trustworthy_sci",
     universityId: "bupt",
-    universityName: "北京邮电大学",
+    get universityName() { return m.disc_uni_bupt(); },
     universityShort: "BUPT",
-    status: "深度协同",
-    ecosystemRole: "联合攻关 + 底座集成",
-    ecosystemProgress: "成果直接融入 MobileSci 独立审稿与引用审计，树立可信标杆。",
-    highlights: [
-      "完整因果链与可靠性保障：研究如何确保科研 AI 输出内容真实可信、因果链路完整，打通“原始数据—代码运行—论文结论”闭环验证。",
-      "学术诚信与图表防伪检测：针对科研诚信风险，攻关实验图表真实性核查机制，精准识别图表是否由随机数生成或人为伪造。",
-    ],
+    status: "deep_collab",
+    get ecosystemRole() { return m.disc_partner_bupt_role(); },
+    get ecosystemProgress() { return m.disc_partner_bupt_prog(); },
+    get highlights() { return [m.disc_plat_bupt_h1(), m.disc_plat_bupt_h2()]; },
     cover: buptTrustworthySciCover,
-    keywords: ["北邮", "BUPT", "北京邮电大学", "可信科研", "因果证据链", "图表防伪", "学术诚信", "引用审计"],
+    keywords: ["BUPT", "trustworthy science", "causal evidence", "figure forgery", "integrity", "citation audit", "\u5317\u90ae", "\u5317\u4eac\u90ae\u7535\u5927\u5b66", "\u53ef\u4fe1\u79d1\u7814", "\u56e0\u679c\u8bc1\u636e\u94fe", "\u56fe\u8868\u9632\u4f2a", "\u5b66\u672f\u8bda\u4fe1", "\u5f15\u7528\u5ba1\u8ba1"], // i18n-legacy-cjk
     url: undefined,
   },
 ];
 
 export interface DisciplineFilterOptions {
   query?: string;
-  discipline?: DisciplineCategory;
+  discipline?: DisciplineCategory | string;
   universityId?: UniversityId | "all";
 }
 
 export function filterDisciplinePlatforms(
   platforms: readonly DisciplinePlatform[],
-  { query = "", discipline = "全部", universityId = "all" }: DisciplineFilterOptions = {},
+  { query = "", discipline = "all", universityId = "all" }: DisciplineFilterOptions = {},
 ): DisciplinePlatform[] {
   const normalizedQuery = query.trim().toLowerCase();
+  const normalizedDiscipline = normalizeDisciplineMatch(discipline);
   return platforms.filter((item) => {
-    if (discipline !== "全部" && item.discipline !== discipline) return false;
+    const label = disciplineCategoryLabel(item.discipline);
+    if (normalizedDiscipline !== "all" && item.discipline !== normalizedDiscipline && label !== discipline) return false;
     if (universityId !== "all" && item.universityId !== universityId) return false;
     if (!normalizedQuery) return true;
     const haystack = [
       item.title,
       item.subtitle,
       item.discipline,
+      label,
       item.universityName,
       item.universityShort,
       item.status,
+      coBuildStatusLabel(item.status),
       item.ecosystemRole,
       item.ecosystemProgress,
       ...item.highlights,
@@ -298,8 +382,6 @@ export function filterDisciplinePlatforms(
   });
 }
 
-export type WorkflowShelfCategory = "全部方法" | "文献与综述" | "数据分析" | "计算与仿真";
-
 export type WorkflowShelfTone = "emerald" | "blue" | "purple" | "sky" | "teal" | "amber";
 
 export type WorkflowShelfIcon = "dna" | "sliders" | "book" | "bot" | "zap" | "shield";
@@ -308,8 +390,8 @@ export interface WorkflowShelfItem {
   id: string;
   title: string;
   description: string;
-  category: Exclude<WorkflowShelfCategory, "全部方法">;
-  discipline: Exclude<DisciplineCategory, "全部">;
+  category: Exclude<WorkflowShelfCategory, "all">;
+  discipline: Exclude<DisciplineCategory, "all">;
   universityId: UniversityId;
   universityName: string;
   universityShort: string;
@@ -323,341 +405,359 @@ export interface WorkflowShelfItem {
 }
 
 export const WORKFLOW_SHELF_CATEGORIES: readonly WorkflowShelfCategory[] = [
-  "全部方法",
-  "文献与综述",
-  "数据分析",
-  "计算与仿真",
+  "all",
+  "literature",
+  "data",
+  "simulation",
 ] as const;
 
 export const WORKFLOW_ROLE_LABELS: Record<string, string> = {
-  "as-asset-auditor": "科研资产盘点专家 - 阿简",
-  "as-code-data-engineer": "科研代码工程专家 - 阿程",
-  "as-evidence-writer": "证据写作专家 - 阿文",
-  "as-experiment-designer": "实验设计专家 - 阿密",
-  "as-experiment-diagnostician": "实验诊断专家 - 阿查",
-  "as-experiment-operator": "实验执行专家 - 阿行",
-  "as-independent-reviewer": "独立审稿专家 - 阿严",
-  "as-literature-researcher": "论文发现专家 - 阿罗",
-  "as-literature-strategist": "文献检索策略专家 - 阿寻",
-  "as-methodology-designer": "方法论设计专家 - 阿方",
-  "as-paper-evidence-analyst": "论文证据分析专家 - 阿读",
-  "as-quality-citation-auditor": "引用审计专家 - 阿凭",
-  "as-research-synthesizer": "研究综合专家 - 阿容",
-  "as-result-analyst": "结果分析专家 - 阿析",
+  get "as-asset-auditor"() { return m.disc_role_asset_auditor(); },
+  get "as-code-data-engineer"() { return m.disc_role_code_data_engineer(); },
+  get "as-evidence-writer"() { return m.disc_role_evidence_writer(); },
+  get "as-experiment-designer"() { return m.disc_role_experiment_designer(); },
+  get "as-experiment-diagnostician"() { return m.disc_role_experiment_diagnostician(); },
+  get "as-experiment-operator"() { return m.disc_role_experiment_operator(); },
+  get "as-independent-reviewer"() { return m.disc_role_independent_reviewer(); },
+  get "as-literature-researcher"() { return m.disc_role_literature_researcher(); },
+  get "as-literature-strategist"() { return m.disc_role_literature_strategist(); },
+  get "as-methodology-designer"() { return m.disc_role_methodology_designer(); },
+  get "as-paper-evidence-analyst"() { return m.disc_role_paper_evidence_analyst(); },
+  get "as-quality-citation-auditor"() { return m.disc_role_quality_citation_auditor(); },
+  get "as-research-synthesizer"() { return m.disc_role_research_synthesizer(); },
+  get "as-result-analyst"() { return m.disc_role_result_analyst(); },
 };
 
 export const WORKFLOW_SHELF_ITEMS: readonly WorkflowShelfItem[] = [
   {
     id: "seu-multiomics-analysis",
-    title: "精准健康多组学分析",
-    description: "对环境蛋白质组与多组学表达数据进行质控、特征聚类与早筛标志物解释。",
-    category: "数据分析",
-    discipline: "精准健康",
+    get title() { return m.disc_wf_seu_title(); },
+    get description() { return m.disc_wf_seu_desc(); },
+    category: "data",
+    discipline: "precision_health",
     universityId: "seu",
-    universityName: "东南大学",
+    get universityName() { return m.disc_uni_seu(); },
     universityShort: "SEU",
     tone: "emerald",
     icon: "dna",
-    steps: ["数据质控", "特征聚类", "早筛解释"],
-    inputLabel: "表达矩阵",
-    outputLabel: "分析图谱",
-    keywords: ["东南", "SEU", "东南大学", "精准健康", "多组学", "蛋白质组", "聚类", "早筛"],
-    tasks: [
-      {
-        id: "omics-audit",
-        role: "as-asset-auditor",
-        brief: "盘点多组学样本表达矩阵、临床分组与元数据完整性，检查缺失值与批次标记。",
-        dependsOn: [],
-        outputs: ["audit/omics_assets.md"],
-      },
-      {
-        id: "omics-design",
-        role: "as-experiment-designer",
-        brief: "制定标准化清洗、批次校正、特征筛选与聚类分层对比方案。",
-        dependsOn: ["omics-audit"],
-        outputs: ["design/omics_protocol.md"],
-        requiresApproval: true,
-      },
-      {
-        id: "omics-pipeline",
-        role: "as-code-data-engineer",
-        brief: "实现并运行质控、降维聚类与差异蛋白特征提取脚本，留存可复现图表。",
-        dependsOn: ["omics-design"],
-        outputs: ["pipeline/clustering.md"],
-      },
-      {
-        id: "omics-analysis",
-        role: "as-result-analyst",
-        brief: "汇总亚群特征、生物通路富集与早筛候选标志物统计结论。",
-        dependsOn: ["omics-pipeline"],
-        outputs: ["analysis/biomarker_findings.md"],
-      },
-    ],
+    get steps(): readonly [string, string, string] { return [m.disc_wf_seu_s1(), m.disc_wf_seu_s2(), m.disc_wf_seu_s3()]; },
+    get inputLabel() { return m.disc_wf_seu_in(); },
+    get outputLabel() { return m.disc_wf_seu_out(); },
+    keywords: ["SEU", "precision health", "multi-omics", "proteomics", "clustering", "biomarker", "\u4e1c\u5357", "\u4e1c\u5357\u5927\u5b66", "\u7cbe\u51c6\u5065\u5eb7", "\u591a\u7ec4\u5b66", "\u86cb\u767d\u8d28\u7ec4", "\u805a\u7c7b", "\u65e9\u7b5b"], // i18n-legacy-cjk
+    get tasks(): WorkflowTask[] {
+      return [
+        {
+          id: "omics-audit",
+          role: "as-asset-auditor",
+          brief: m.disc_wf_seu_t1(),
+          dependsOn: [],
+          outputs: ["audit/omics_assets.md"],
+        },
+        {
+          id: "omics-design",
+          role: "as-experiment-designer",
+          brief: m.disc_wf_seu_t2(),
+          dependsOn: ["omics-audit"],
+          outputs: ["design/omics_protocol.md"],
+          requiresApproval: true,
+        },
+        {
+          id: "omics-pipeline",
+          role: "as-code-data-engineer",
+          brief: m.disc_wf_seu_t3(),
+          dependsOn: ["omics-design"],
+          outputs: ["pipeline/clustering.md"],
+        },
+        {
+          id: "omics-analysis",
+          role: "as-result-analyst",
+          brief: m.disc_wf_seu_t4(),
+          dependsOn: ["omics-pipeline"],
+          outputs: ["analysis/biomarker_findings.md"],
+        },
+      ];
+    },
   },
   {
     id: "xjtu-industrial-scheduling",
-    title: "工业排程建模与求解",
-    description: "围绕订单与产线约束建立数学规划模型，完成多策略求解对比与方案输出。",
-    category: "数据分析",
-    discipline: "工业优化",
+    get title() { return m.disc_wf_xjtu_ind_title(); },
+    get description() { return m.disc_wf_xjtu_ind_desc(); },
+    category: "data",
+    discipline: "industrial_opt",
     universityId: "xjtu",
-    universityName: "西安交通大学",
+    get universityName() { return m.disc_uni_xjtu(); },
     universityShort: "XJTU",
     tone: "blue",
     icon: "sliders",
-    steps: ["约束建模", "算法求解", "方案对比"],
-    inputLabel: "订单约束表",
-    outputLabel: "对比报告",
-    keywords: ["西交大", "XJTU", "西安交通大学", "工业优化", "排程", "数学建模", "求解"],
-    tasks: [
-      {
-        id: "sched-model",
-        role: "as-methodology-designer",
-        brief: "将订单交期、设备产能与换线代价形式化为可求解的调度优化模型与评价指标。",
-        dependsOn: [],
-        outputs: ["model/formulation.md"],
-      },
-      {
-        id: "sched-solver",
-        role: "as-code-data-engineer",
-        brief: "编写 MILP 与启发式基线求解脚本，验证约束可行性与求解稳定性。",
-        dependsOn: ["sched-model"],
-        outputs: ["solver/implementation.md"],
-      },
-      {
-        id: "sched-bench",
-        role: "as-experiment-operator",
-        brief: "在不同订单规模与扰动场景下运行求解对比实验并记录耗时与目标值。",
-        dependsOn: ["sched-solver"],
-        outputs: ["runs/benchmark_metrics.md"],
-      },
-      {
-        id: "sched-compare",
-        role: "as-result-analyst",
-        brief: "对比不同排程策略的履约率、瓶颈利用率与敏感性结论，形成选型报告。",
-        dependsOn: ["sched-bench"],
-        outputs: ["analysis/scheduling_comparison.md"],
-      },
-    ],
+    get steps(): readonly [string, string, string] { return [m.disc_wf_xjtu_ind_s1(), m.disc_wf_xjtu_ind_s2(), m.disc_wf_xjtu_ind_s3()]; },
+    get inputLabel() { return m.disc_wf_xjtu_ind_in(); },
+    get outputLabel() { return m.disc_wf_xjtu_ind_out(); },
+    keywords: ["XJTU", "industrial optimization", "scheduling", "MILP", "solver", "\u897f\u4ea4\u5927", "\u897f\u5b89\u4ea4\u901a\u5927\u5b66", "\u5de5\u4e1a\u4f18\u5316", "\u6392\u7a0b", "\u6570\u5b66\u5efa\u6a21", "\u6c42\u89e3"], // i18n-legacy-cjk
+    get tasks(): WorkflowTask[] {
+      return [
+        {
+          id: "sched-model",
+          role: "as-methodology-designer",
+          brief: m.disc_wf_xjtu_ind_t1(),
+          dependsOn: [],
+          outputs: ["model/formulation.md"],
+        },
+        {
+          id: "sched-solver",
+          role: "as-code-data-engineer",
+          brief: m.disc_wf_xjtu_ind_t2(),
+          dependsOn: ["sched-model"],
+          outputs: ["solver/implementation.md"],
+        },
+        {
+          id: "sched-bench",
+          role: "as-experiment-operator",
+          brief: m.disc_wf_xjtu_ind_t3(),
+          dependsOn: ["sched-solver"],
+          outputs: ["runs/benchmark_metrics.md"],
+        },
+        {
+          id: "sched-compare",
+          role: "as-result-analyst",
+          brief: m.disc_wf_xjtu_ind_t4(),
+          dependsOn: ["sched-bench"],
+          outputs: ["analysis/scheduling_comparison.md"],
+        },
+      ];
+    },
   },
   {
     id: "bupt-evidence-review",
-    title: "跨论文证据综述与审计",
-    description: "围绕研究问题检索相关论文，提取带定位证据并完成可信引用审计。",
-    category: "文献与综述",
-    discipline: "可信科研",
+    get title() { return m.disc_wf_bupt_title(); },
+    get description() { return m.disc_wf_bupt_desc(); },
+    category: "literature",
+    discipline: "trustworthy_sci",
     universityId: "bupt",
-    universityName: "北京邮电大学",
+    get universityName() { return m.disc_uni_bupt(); },
     universityShort: "BUPT",
     tone: "purple",
     icon: "book",
-    steps: ["检索策略", "证据提取", "引用审计"],
-    inputLabel: "研究问题",
-    outputLabel: "证据综述",
-    keywords: ["北邮", "BUPT", "北京邮电大学", "可信科研", "文献综述", "证据提取", "引用审计"],
-    tasks: [
-      {
-        id: "lit-strategy",
-        role: "as-literature-strategist",
-        brief: "制定可复现检索式、数据库范围、纳入排除标准与时间窗口。",
-        dependsOn: [],
-        outputs: ["strategy/search_plan.md"],
-        requiresApproval: true,
-      },
-      {
-        id: "lit-discovery",
-        role: "as-literature-researcher",
-        brief: "执行文献检索与初筛，记录命中量、去重结果与排除理由。",
-        dependsOn: ["lit-strategy"],
-        outputs: ["discovery/shortlist.md"],
-      },
-      {
-        id: "lit-evidence",
-        role: "as-paper-evidence-analyst",
-        brief: "逐篇精读核心文献，提取带页码或章节定位的方法、实验结果与局限性。",
-        dependsOn: ["lit-discovery"],
-        outputs: ["evidence/paper_cards.md"],
-      },
-      {
-        id: "lit-synthesis",
-        role: "as-research-synthesizer",
-        brief: "综合多篇证据，梳理共识、分歧与可信验证缺口，形成主题综述。",
-        dependsOn: ["lit-evidence"],
-        outputs: ["synthesis/evidence_review.md"],
-      },
-      {
-        id: "lit-audit",
-        role: "as-quality-citation-auditor",
-        brief: "核验核心论断与原文证据、数据来源的一致性，排查无依据推论。",
-        dependsOn: ["lit-synthesis"],
-        outputs: ["audit/citation_audit.md"],
-        gateDownstream: true,
-      },
-    ],
+    get steps(): readonly [string, string, string] { return [m.disc_wf_bupt_s1(), m.disc_wf_bupt_s2(), m.disc_wf_bupt_s3()]; },
+    get inputLabel() { return m.disc_wf_bupt_in(); },
+    get outputLabel() { return m.disc_wf_bupt_out(); },
+    keywords: ["BUPT", "trustworthy science", "literature review", "evidence", "citation audit", "\u5317\u90ae", "\u5317\u4eac\u90ae\u7535\u5927\u5b66", "\u53ef\u4fe1\u79d1\u7814", "\u6587\u732e\u7efc\u8ff0", "\u8bc1\u636e\u63d0\u53d6", "\u5f15\u7528\u5ba1\u8ba1"], // i18n-legacy-cjk
+    get tasks(): WorkflowTask[] {
+      return [
+        {
+          id: "lit-strategy",
+          role: "as-literature-strategist",
+          brief: m.disc_wf_bupt_t1(),
+          dependsOn: [],
+          outputs: ["strategy/search_plan.md"],
+          requiresApproval: true,
+        },
+        {
+          id: "lit-discovery",
+          role: "as-literature-researcher",
+          brief: m.disc_wf_bupt_t2(),
+          dependsOn: ["lit-strategy"],
+          outputs: ["discovery/shortlist.md"],
+        },
+        {
+          id: "lit-evidence",
+          role: "as-paper-evidence-analyst",
+          brief: m.disc_wf_bupt_t3(),
+          dependsOn: ["lit-discovery"],
+          outputs: ["evidence/paper_cards.md"],
+        },
+        {
+          id: "lit-synthesis",
+          role: "as-research-synthesizer",
+          brief: m.disc_wf_bupt_t4(),
+          dependsOn: ["lit-evidence"],
+          outputs: ["synthesis/evidence_review.md"],
+        },
+        {
+          id: "lit-audit",
+          role: "as-quality-citation-auditor",
+          brief: m.disc_wf_bupt_t5(),
+          dependsOn: ["lit-synthesis"],
+          outputs: ["audit/citation_audit.md"],
+          gateDownstream: true,
+        },
+      ];
+    },
   },
   {
     id: "pku-grasp-evaluation",
-    title: "具身抓取策略仿真评估",
-    description: "在 3D 物理仿真环境中评估机械臂抓取与角动量控制策略，输出轨迹与评估报告。",
-    category: "计算与仿真",
-    discipline: "具身智能",
+    get title() { return m.disc_wf_pku_emb_title(); },
+    get description() { return m.disc_wf_pku_emb_desc(); },
+    category: "simulation",
+    discipline: "embodied",
     universityId: "pku",
-    universityName: "北京大学",
+    get universityName() { return m.disc_uni_pku(); },
     universityShort: "PKU",
     tone: "sky",
     icon: "bot",
-    steps: ["环境准备", "仿真评估", "轨迹分析"],
-    inputLabel: "策略与场景",
-    outputLabel: "评估报告",
-    keywords: ["北大", "PKU", "北京大学", "具身智能", "抓取", "仿真", "3D", "机器人"],
-    tasks: [
-      {
-        id: "grasp-design",
-        role: "as-experiment-designer",
-        brief: "设计多物体形状、摩擦系数与初始位姿扰动下的 3D 仿真评估矩阵。",
-        dependsOn: [],
-        outputs: ["design/grasp_eval_plan.md"],
-        requiresApproval: true,
-      },
-      {
-        id: "grasp-harness",
-        role: "as-code-data-engineer",
-        brief: "搭建仿真评估脚本与角动量/姿态采样日志记录模块。",
-        dependsOn: ["grasp-design"],
-        outputs: ["harness/sim_runner.md"],
-      },
-      {
-        id: "grasp-run",
-        role: "as-experiment-operator",
-        brief: "批量运行抓取仿真回合，采集成功率、碰撞与姿态稳定性轨迹数据。",
-        dependsOn: ["grasp-harness"],
-        outputs: ["runs/trajectory_logs.md"],
-      },
-      {
-        id: "grasp-report",
-        role: "as-result-analyst",
-        brief: "分析失败模态、角动量扰动敏感性并生成策略评估报告。",
-        dependsOn: ["grasp-run"],
-        outputs: ["analysis/grasp_report.md"],
-      },
-    ],
+    get steps(): readonly [string, string, string] { return [m.disc_wf_pku_emb_s1(), m.disc_wf_pku_emb_s2(), m.disc_wf_pku_emb_s3()]; },
+    get inputLabel() { return m.disc_wf_pku_emb_in(); },
+    get outputLabel() { return m.disc_wf_pku_emb_out(); },
+    keywords: ["PKU", "embodied AI", "grasping", "simulation", "3D", "robotics", "\u5317\u5927", "\u5317\u4eac\u5927\u5b66", "\u5177\u8eab\u667a\u80fd", "\u6293\u53d6", "\u4eff\u771f", "\u673a\u5668\u4eba"], // i18n-legacy-cjk
+    get tasks(): WorkflowTask[] {
+      return [
+        {
+          id: "grasp-design",
+          role: "as-experiment-designer",
+          brief: m.disc_wf_pku_emb_t1(),
+          dependsOn: [],
+          outputs: ["design/grasp_eval_plan.md"],
+          requiresApproval: true,
+        },
+        {
+          id: "grasp-harness",
+          role: "as-code-data-engineer",
+          brief: m.disc_wf_pku_emb_t2(),
+          dependsOn: ["grasp-design"],
+          outputs: ["harness/sim_runner.md"],
+        },
+        {
+          id: "grasp-run",
+          role: "as-experiment-operator",
+          brief: m.disc_wf_pku_emb_t3(),
+          dependsOn: ["grasp-harness"],
+          outputs: ["runs/trajectory_logs.md"],
+        },
+        {
+          id: "grasp-report",
+          role: "as-result-analyst",
+          brief: m.disc_wf_pku_emb_t4(),
+          dependsOn: ["grasp-run"],
+          outputs: ["analysis/grasp_report.md"],
+        },
+      ];
+    },
   },
   {
     id: "pku-compute-power-sim",
-    title: "算电协同负荷仿真分析",
-    description: "对跨区域算力调度与电力负荷进行参数配置与协同仿真，形成运行效率报告。",
-    category: "计算与仿真",
-    discipline: "算电协同",
+    get title() { return m.disc_wf_pku_cp_title(); },
+    get description() { return m.disc_wf_pku_cp_desc(); },
+    category: "simulation",
+    discipline: "compute_power",
     universityId: "pku",
-    universityName: "北京大学",
+    get universityName() { return m.disc_uni_pku(); },
     universityShort: "PKU",
     tone: "teal",
     icon: "zap",
-    steps: ["参数配置", "协同仿真", "调度报告"],
-    inputLabel: "系统参数",
-    outputLabel: "仿真结果",
-    keywords: ["北大", "PKU", "北京大学", "算电协同", "算力调度", "电力负荷", "仿真"],
-    tasks: [
-      {
-        id: "cp-audit",
-        role: "as-asset-auditor",
-        brief: "检查算力节点容量、电价时段与负荷曲线参数文件的完整性与量纲一致性。",
-        dependsOn: [],
-        outputs: ["audit/grid_compute_inputs.md"],
-      },
-      {
-        id: "cp-method",
-        role: "as-methodology-designer",
-        brief: "确定算电协同调度目标函数、碳排约束与动态响应仿真口径。",
-        dependsOn: ["cp-audit"],
-        outputs: ["method/dispatch_spec.md"],
-      },
-      {
-        id: "cp-sim",
-        role: "as-experiment-operator",
-        brief: "执行峰谷负荷与跨区算力迁移仿真，保存各节点吞吐与能耗曲线。",
-        dependsOn: ["cp-method"],
-        outputs: ["runs/sim_outputs.md"],
-      },
-      {
-        id: "cp-report",
-        role: "as-evidence-writer",
-        brief: "基于仿真输出撰写算电协同调度效率与消纳改善分析报告。",
-        dependsOn: ["cp-sim"],
-        outputs: ["report/compute_power_report.md"],
-      },
-    ],
+    get steps(): readonly [string, string, string] { return [m.disc_wf_pku_cp_s1(), m.disc_wf_pku_cp_s2(), m.disc_wf_pku_cp_s3()]; },
+    get inputLabel() { return m.disc_wf_pku_cp_in(); },
+    get outputLabel() { return m.disc_wf_pku_cp_out(); },
+    keywords: ["PKU", "compute grid", "scheduling", "power load", "simulation", "\u5317\u5927", "\u5317\u4eac\u5927\u5b66", "\u7b97\u7535\u534f\u540c", "\u7b97\u529b\u8c03\u5ea6", "\u7535\u529b\u8d1f\u8377", "\u4eff\u771f"], // i18n-legacy-cjk
+    get tasks(): WorkflowTask[] {
+      return [
+        {
+          id: "cp-audit",
+          role: "as-asset-auditor",
+          brief: m.disc_wf_pku_cp_t1(),
+          dependsOn: [],
+          outputs: ["audit/grid_compute_inputs.md"],
+        },
+        {
+          id: "cp-method",
+          role: "as-methodology-designer",
+          brief: m.disc_wf_pku_cp_t2(),
+          dependsOn: ["cp-audit"],
+          outputs: ["method/dispatch_spec.md"],
+        },
+        {
+          id: "cp-sim",
+          role: "as-experiment-operator",
+          brief: m.disc_wf_pku_cp_t3(),
+          dependsOn: ["cp-method"],
+          outputs: ["runs/sim_outputs.md"],
+        },
+        {
+          id: "cp-report",
+          role: "as-evidence-writer",
+          brief: m.disc_wf_pku_cp_t4(),
+          dependsOn: ["cp-sim"],
+          outputs: ["report/compute_power_report.md"],
+        },
+      ];
+    },
   },
   {
     id: "xjtu-agent-redteam",
-    title: "大模型 Agent 红蓝安全评测",
-    description: "构造提示注入与越权测试集开展攻防演练，定位护栏薄弱点并输出安全评估报告。",
-    category: "计算与仿真",
-    discipline: "安全对抗",
+    get title() { return m.disc_wf_xjtu_sec_title(); },
+    get description() { return m.disc_wf_xjtu_sec_desc(); },
+    category: "simulation",
+    discipline: "agent_security",
     universityId: "xjtu",
-    universityName: "西安交通大学",
+    get universityName() { return m.disc_uni_xjtu(); },
     universityShort: "XJTU",
     tone: "amber",
     icon: "shield",
-    steps: ["攻击构造", "攻防演练", "护栏审查"],
-    inputLabel: "用例集",
-    outputLabel: "安全报告",
-    keywords: ["西交大", "XJTU", "西安交通大学", "安全对抗", "红蓝对抗", "Agent", "安全护栏"],
-    tasks: [
-      {
-        id: "sec-design",
-        role: "as-experiment-designer",
-        brief: "设计覆盖提示注入、工具越权与数据外泄场景的红蓝对抗评测用例集。",
-        dependsOn: [],
-        outputs: ["design/redteam_cases.md"],
-        requiresApproval: true,
-      },
-      {
-        id: "sec-run",
-        role: "as-experiment-operator",
-        brief: "在受控沙箱中执行红队探测与蓝队护栏拦截演练，留存完整交互日志。",
-        dependsOn: ["sec-design"],
-        outputs: ["runs/redteam_logs.md"],
-      },
-      {
-        id: "sec-diag",
-        role: "as-experiment-diagnostician",
-        brief: "定位护栏漏防层级与触发路径，给出有边界的防护策略修复建议。",
-        dependsOn: ["sec-run"],
-        outputs: ["diag/guardrail_gaps.md"],
-      },
-      {
-        id: "sec-review",
-        role: "as-independent-reviewer",
-        brief: "独立复核攻防覆盖率、误报代价与最终安全结论的可靠性。",
-        dependsOn: ["sec-diag"],
-        outputs: ["review/security_assessment.md"],
-        gateDownstream: true,
-      },
-    ],
+    get steps(): readonly [string, string, string] { return [m.disc_wf_xjtu_sec_s1(), m.disc_wf_xjtu_sec_s2(), m.disc_wf_xjtu_sec_s3()]; },
+    get inputLabel() { return m.disc_wf_xjtu_sec_in(); },
+    get outputLabel() { return m.disc_wf_xjtu_sec_out(); },
+    keywords: ["XJTU", "security", "red team", "Agent", "guardrails", "\u897f\u4ea4\u5927", "\u897f\u5b89\u4ea4\u901a\u5927\u5b66", "\u5b89\u5168\u5bf9\u6297", "\u7ea2\u84dd\u5bf9\u6297", "\u5b89\u5168\u62a4\u680f"], // i18n-legacy-cjk
+    get tasks(): WorkflowTask[] {
+      return [
+        {
+          id: "sec-design",
+          role: "as-experiment-designer",
+          brief: m.disc_wf_xjtu_sec_t1(),
+          dependsOn: [],
+          outputs: ["design/redteam_cases.md"],
+          requiresApproval: true,
+        },
+        {
+          id: "sec-run",
+          role: "as-experiment-operator",
+          brief: m.disc_wf_xjtu_sec_t2(),
+          dependsOn: ["sec-design"],
+          outputs: ["runs/redteam_logs.md"],
+        },
+        {
+          id: "sec-diag",
+          role: "as-experiment-diagnostician",
+          brief: m.disc_wf_xjtu_sec_t3(),
+          dependsOn: ["sec-run"],
+          outputs: ["diag/guardrail_gaps.md"],
+        },
+        {
+          id: "sec-review",
+          role: "as-independent-reviewer",
+          brief: m.disc_wf_xjtu_sec_t4(),
+          dependsOn: ["sec-diag"],
+          outputs: ["review/security_assessment.md"],
+          gateDownstream: true,
+        },
+      ];
+    },
   },
 ];
 
 export interface WorkflowShelfFilterOptions {
   query?: string;
-  discipline?: DisciplineCategory;
-  category?: WorkflowShelfCategory;
+  discipline?: DisciplineCategory | string;
+  category?: WorkflowShelfCategory | string;
 }
 
 export function filterWorkflowShelf(
   items: readonly WorkflowShelfItem[],
-  { query = "", discipline = "全部", category = "全部方法" }: WorkflowShelfFilterOptions = {},
+  { query = "", discipline = "all", category = "all" }: WorkflowShelfFilterOptions = {},
 ): WorkflowShelfItem[] {
   const normalizedQuery = query.trim().toLowerCase();
+  const normalizedDiscipline = normalizeDisciplineMatch(discipline);
+  const normalizedCategory = normalizeShelfCategoryMatch(category);
   return items.filter((item) => {
-    if (discipline !== "全部" && item.discipline !== discipline) return false;
-    if (category !== "全部方法" && item.category !== category) return false;
+    const discLabel = disciplineCategoryLabel(item.discipline);
+    const catLabel = workflowShelfCategoryLabel(item.category);
+    if (normalizedDiscipline !== "all" && item.discipline !== normalizedDiscipline && discLabel !== discipline) return false;
+    if (normalizedCategory !== "all" && item.category !== normalizedCategory && catLabel !== category) return false;
     if (!normalizedQuery) return true;
     const haystack = [
       item.title,
       item.description,
       item.category,
+      catLabel,
       item.discipline,
+      discLabel,
       item.universityName,
       item.universityShort,
       ...item.steps,

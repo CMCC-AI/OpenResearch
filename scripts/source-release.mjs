@@ -31,10 +31,10 @@ export async function prepareSourceRelease(root, output, revision) {
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
   if (!/^[0-9a-f]{40}$/.test(revision) || git('rev-parse', 'HEAD') !== revision) throw Error('Release revision must equal HEAD')
   if (git('status', '--porcelain')) throw Error('Source release requires a clean checkout')
-  const metadata = JSON.parse(await readFile(resolve(root, 'product-upstream.json'), 'utf8'))
+  const metadata = JSON.parse(await readFile(resolve(root, 'product-release.json'), 'utf8'))
   const cargo = await readFile(resolve(root, 'Cargo.toml'), 'utf8')
   const version = validateProductVersion(metadata, /^version = "([^"]+)"/m.exec(cargo)?.[1])
-  if (!/^\d+\.\d+\.\d+-mobilesci\.\d+(?:\.\d+)?$/.test(version)) throw Error('Expected a MobileSci product version')
+  if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) throw Error('Expected a valid MobileSci SemVer version')
   const lock = await readFile(resolve(root, 'Cargo.lock'), 'utf8')
   if (!lock.includes(`name = "openresearch-cli"\nversion = "${version}"`)) throw Error('Cargo.lock version differs')
   const notes = await readFile(resolve(root, `release-notes/v${version}.md`), 'utf8')
@@ -64,9 +64,8 @@ export async function prepareSourceRelease(root, output, revision) {
   await archive('zip', resolve(output, zip))
   const manifest = {
     version, tag: `v${version}`, revision, format: 'source',
-    upstreamBase: { repository: metadata.repository, tag: metadata.tag, commit: metadata.commit },
-    backportTarget: metadata.backportTarget ?? null,
-    backportLedger: metadata.backportLedger ?? null,
+    evolutionMode: metadata.evolutionMode ?? 'independent',
+    historicalOrigin: metadata.historicalOrigin ?? null,
     artifacts: [tgz, zip],
   }
   await writeFile(resolve(output, 'source-release.json'), `${JSON.stringify(manifest, null, 2)}\n`, { flag: 'wx' })

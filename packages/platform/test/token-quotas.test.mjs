@@ -182,7 +182,7 @@ test("model registry requires trusted bounds and never accepts redirect credenti
         ],
       }),
     );
-    await assert.rejects(loadQuotaModels(file), /地址无效/);
+    await assert.rejects(loadQuotaModels(file), /Invalid model URL/);
     await writeFile(file, "{}");
     await assert.rejects(loadQuotaModels(file));
   } finally {

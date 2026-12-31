@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { Fragment } from "react";
+import { m } from "../paraglide/messages.js";
 import { capabilityStages } from "./researchCapabilities";
 import { PlatformFrame } from "./ProductNav";
 import stage1 from "../assets/workbench/capability-stage-1.png";
@@ -27,31 +28,31 @@ const stageIcons: Record<string, { src: string; className: string }> = {
 };
 
 const supports = [
-  { label: "全程支撑", icon: support1, photo: true },
-  { label: "研究上下文", icon: support2, photo: true },
-  { label: "证据与溯源", icon: support3, photo: true },
-  { label: "人工确认", icon: support4, photo: true },
-  { label: "算力接入", icon: support5, photo: true },
+  { key: "support1", get label() { return m.cap_support_1(); }, icon: support1, photo: true },
+  { key: "support2", get label() { return m.cap_support_2(); }, icon: support2, photo: true },
+  { key: "support3", get label() { return m.cap_support_3(); }, icon: support3, photo: true },
+  { key: "support4", get label() { return m.cap_support_4(); }, icon: support4, photo: true },
+  { key: "support5", get label() { return m.cap_support_5(); }, icon: support5, photo: true },
 ];
 
 export function CapabilitiesPage() {
-  return <PlatformFrame title="科研能力中心">
+  return <PlatformFrame title={m.cap_page_title()}>
     <main className="min-h-0 flex-1 overflow-y-auto px-7 py-10 [@media((max-width:_960px))]:px-5 max-sm:px-4">
       <div className="mx-auto max-w-280">
         <header className="mb-8 flex items-end justify-between gap-8 [@media((max-width:_720px))]:items-start [@media((max-width:_720px))]:flex-col">
           <div>
-            <h1 className="product-page-title m-0">科研能力全景</h1>
-            <p className="product-page-description capabilities-subtitle m-0 mt-2.5">从研究问题到可信成果，一张图看清完整科研能力。</p>
+            <h1 className="product-page-title m-0">{m.cap_hero_title()}</h1>
+            <p className="product-page-description capabilities-subtitle m-0 mt-2.5">{m.cap_hero_subtitle()}</p>
           </div>
           <div className="text-end [@media((max-width:_720px))]:text-start">
-            <Link to="/projects" search={{ new: true }} className="capabilities-gradient-text inline-flex items-center gap-0.5 text-base no-underline">点击任一能力，开始科研项目 <img src={arrow} alt="" className="capabilities-arrow h-2 w-3" /></Link>
-            <p className="m-0 mt-2 text-xs text-muted">可从任一环节开始，按研究目标自由组合</p>
+            <Link to="/projects" search={{ new: true }} className="capabilities-gradient-text inline-flex items-center gap-0.5 text-base no-underline">{m.cap_cta_start()} <img src={arrow} alt="" className="capabilities-arrow h-2 w-3" /></Link>
+            <p className="m-0 mt-2 text-xs text-muted">{m.cap_cta_hint()}</p>
           </div>
         </header>
 
         <section className="capabilities-card relative overflow-hidden rounded-2xl pb-3">
           <img src={flowStrip} alt="" className="capabilities-flow-strip absolute inset-x-0 top-0 h-12 w-full" />
-          <p className="capabilities-gradient-text relative z-10 m-0 flex h-12 items-center justify-center text-base">研究全流程 · 从问题到成果 · 持续迭代</p>
+          <p className="capabilities-gradient-text relative z-10 m-0 flex h-12 items-center justify-center text-base">{m.cap_flow_strip()}</p>
           <div className="relative z-10 mt-6 flex flex-wrap items-start justify-center [@media((max-width:_640px))]:flex-col [@media((max-width:_640px))]:items-center [@media((max-width:_640px))]:gap-4">
             {capabilityStages.map((stage, index) => (
               <Fragment key={stage.number}>
@@ -89,8 +90,8 @@ export function CapabilitiesPage() {
 
         <div className="capabilities-card mt-4 rounded-2xl p-4">
           <div className="flex flex-wrap items-center justify-center gap-4">
-            {supports.map(({ label, icon, photo }) => (
-              <div key={label} className="capabilities-support-chip relative flex h-14 w-40 items-center overflow-hidden rounded-md">
+            {supports.map(({ key, label, icon, photo }) => (
+              <div key={key} className="capabilities-support-chip relative flex h-14 w-40 items-center overflow-hidden rounded-md">
                 <img src={icon} alt="" className={`ms-3.5 shrink-0 ${photo ? "h-[18px] w-[18px]" : "h-4 w-4"}`} />
                 <span className="min-w-0 flex-1 text-center text-base font-medium">{label}</span>
                 {photo && <img src={supportPhoto} alt="" className="absolute right-0 top-[9px] h-10 w-10 rounded-lg object-cover" />}

@@ -467,6 +467,13 @@ form.stack {
   font-size: 12px;
   color: #64748b;
 }
+.auth-footer-link {
+  color: #1d6ef5;
+  text-decoration: none;
+}
+.auth-footer-link:hover {
+  text-decoration: underline;
+}
 .continue-tip {
   margin: -10px 0 16px;
   border-radius: 10px;

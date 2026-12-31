@@ -263,13 +263,15 @@ pub fn log_path(run_id: &str) -> PathBuf {
 mod chat_sessions;
 mod chat_turns;
 mod migrations;
+mod pool;
 mod projects;
 mod runs;
 mod ui_state;
 
 pub use chat_sessions::{StoredChatMessage, StoredChatSession};
 pub use chat_turns::{ChatTurnAdmission, StoredChatTurn, StoredQueuedChatMessage};
-pub use projects::{OverleafLink, ProjectActivitySummary, SshHostTest};
+pub(crate) use pool::{install_process_pool, StorePool};
+pub use projects::{OverleafLink, ProjectActivitySummary, ProjectOwnerMigrationPlan, SshHostTest};
 pub(crate) use runs::CHAT_TURN_LEASE_TTL_MS;
 pub use runs::{
     is_terminal_status, ChatSpawn, ChatSpawnState, RunStatus, RunWakeup, RunWakeupRegistration,
@@ -290,11 +292,50 @@ const SCHEMA: i64 = match i64::from_str_radix(env!("ORX_STORE_SCHEMA"), 10) {
 };
 
 pub struct Store {
-    conn: Connection,
+    conn: std::mem::ManuallyDrop<Connection>,
+    pool_slot: Option<pool::PoolSlot>,
+    timeout_modified: std::cell::Cell<bool>,
     data_dir_move_lock_path: PathBuf,
 }
 
+impl Drop for Store {
+    fn drop(&mut self) {
+        // SAFETY: `Drop` runs at most once per `Store` value, and `pool_slot`
+        // takes ownership of `conn` without running `ManuallyDrop` again.
+        let conn = unsafe { std::mem::ManuallyDrop::take(&mut self.conn) };
+        if let Some(slot) = self.pool_slot.take() {
+            slot.release(conn, self.timeout_modified.get());
+        } else {
+            drop(conn);
+        }
+    }
+}
+
 impl Store {
+    /// Read a boolean store-level flag from the `store_metadata` key-value
+    /// table. Absent means false, so callers can probe without a prior write.
+    pub fn metadata_flag(&self, key: &str) -> Result<bool> {
+        match self.conn.query_row(
+            "SELECT value FROM store_metadata WHERE key = ?1",
+            params![key],
+            |row| row.get::<_, i64>(0),
+        ) {
+            Ok(value) => Ok(value != 0),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(false),
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    /// Set a store-level flag to true; used for one-time provisioning markers.
+    pub fn set_metadata_flag(&self, key: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO store_metadata(key, value) VALUES(?1, 1)
+             ON CONFLICT(key) DO UPDATE SET value = 1",
+            params![key],
+        )?;
+        Ok(())
+    }
+
     pub(crate) fn relocate_project_paths(&self, paths: &[(String, String)]) -> Result<()> {
         let tx = self.begin()?;
         for (old, new) in paths {
@@ -308,15 +349,27 @@ impl Store {
     }
 
     /// Open (creating dirs/schema as needed). WAL so the supervise writers and
-    /// the serve readers never block each other.
+    /// the serve readers never block each other. Routes through the process
+    /// [`StorePool`] when installed by `orx up`.
     pub fn open() -> Result<Self> {
-        Self::open_at_with_move_lock(data_dir(), data_dir_move_lock_path(), BUSY_TIMEOUT)
+        Self::open_with_busy_timeout(BUSY_TIMEOUT)
     }
 
     /// Open like `open`, but cap SQLite's lock wait — `orx exp wait` shrinks
     /// this to its deadline so one blocked open can't overshoot it.
     pub fn open_with_busy_timeout(busy_timeout: Duration) -> Result<Self> {
-        Self::open_at_with_move_lock(data_dir(), data_dir_move_lock_path(), busy_timeout)
+        if let Some(pool) = pool::active_process_pool() {
+            return pool.open_with_busy_timeout(busy_timeout);
+        }
+        Self::open_uncached(data_dir(), data_dir_move_lock_path(), busy_timeout)
+    }
+
+    pub(super) fn open_uncached(
+        dir: PathBuf,
+        data_dir_move_lock_path: PathBuf,
+        busy_timeout: Duration,
+    ) -> Result<Self> {
+        Self::open_profiled(dir, data_dir_move_lock_path, busy_timeout, |_| {})
     }
 
     /// Open a store rooted at an explicit directory, bypassing `data_dir()`
@@ -357,7 +410,9 @@ impl Store {
         }
         conn.pragma_update(None, "busy_timeout", busy_timeout.as_millis() as u64)?;
         Ok(Self {
-            conn,
+            conn: std::mem::ManuallyDrop::new(conn),
+            pool_slot: None,
+            timeout_modified: std::cell::Cell::new(false),
             data_dir_move_lock_path: data_dir_move_lock_path(),
         })
     }
@@ -376,7 +431,9 @@ impl Store {
             .with_context(|| format!("Could not open {}", db.display()))?;
         conn.busy_timeout(BUSY_TIMEOUT)?;
         Ok(Self {
-            conn,
+            conn: std::mem::ManuallyDrop::new(conn),
+            pool_slot: None,
+            timeout_modified: std::cell::Cell::new(false),
             data_dir_move_lock_path: data_dir_move_lock_path(),
         })
     }
@@ -386,6 +443,7 @@ impl Store {
     pub(crate) fn set_busy_timeout(&self, timeout: Duration) -> Result<()> {
         self.conn
             .pragma_update(None, "busy_timeout", timeout.as_millis() as u64)?;
+        self.timeout_modified.set(true);
         Ok(())
     }
 
@@ -404,8 +462,19 @@ impl Store {
         mut phase: impl FnMut(&'static str),
     ) -> Result<Self> {
         crate::paths::create_dir_all(&dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        }
         crate::paths::create_dir_all(&dir.join("run-logs"))?;
-        let conn = Connection::open(dir.join("orx.db"))?;
+        let db_path = dir.join("orx.db");
+        let conn = Connection::open(&db_path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&db_path, std::fs::Permissions::from_mode(0o600));
+        }
         conn.busy_timeout(busy_timeout)?;
         // WAL conversion can return SQLITE_BUSY without invoking SQLite's busy handler.
         let wal_start = std::time::Instant::now();
@@ -445,7 +514,9 @@ impl Store {
         if set_up {
             conn.busy_timeout(busy_timeout)?;
             return Ok(Self {
-                conn,
+                conn: std::mem::ManuallyDrop::new(conn),
+                pool_slot: None,
+                timeout_modified: std::cell::Cell::new(false),
                 data_dir_move_lock_path,
             });
         }
@@ -798,6 +869,14 @@ impl Store {
             "discover-model-v1",
             &["ALTER TABLE ui_state ADD COLUMN discover_model TEXT"],
         )?;
+        schema::migrate_columns(
+            &conn,
+            "project-owner-context-v1",
+            &[
+                "ALTER TABLE local_projects ADD COLUMN owner_email TEXT",
+                "ALTER TABLE local_projects ADD COLUMN owner_account_url TEXT",
+            ],
+        )?;
         phase("columns");
         conn.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_chat_invocation_identities AFTER DELETE ON chat_sessions BEGIN DELETE FROM native_invocation_identities WHERE session_id = OLD.id; END;")?;
         // Legacy tool failures cannot identify the missing dependency, so require one fresh check.
@@ -878,6 +957,7 @@ impl Store {
         extractions::migrate(&conn)?;
         paper_library::migrate(&conn)?;
         migrate_chat_spawns(&conn)?;
+        schema::run_numbered_migrations(&conn, schema::NUMBERED_MIGRATIONS)?;
         phase("research-and-spawns");
         conn.execute(
             "INSERT INTO store_metadata (key, value) VALUES ('schema', ?1)
@@ -885,7 +965,9 @@ impl Store {
             params![SCHEMA],
         )?;
         Ok(Self {
-            conn,
+            conn: std::mem::ManuallyDrop::new(conn),
+            pool_slot: None,
+            timeout_modified: std::cell::Cell::new(false),
             data_dir_move_lock_path,
         })
     }

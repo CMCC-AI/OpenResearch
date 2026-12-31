@@ -406,7 +406,7 @@ async fn prepare_remote_session_inner(session: Arc<RemoteSession>, generation: u
     let remote_orx = match remote_orx_result {
         Ok(Some(orx)) => orx,
         Ok(None) => {
-            let guidance = (crate::telemetry::build_channel() != "production").then(|| {
+            let guidance = (crate::local_settings::build_channel() != "production").then(|| {
                 "This development build cannot install an unreleased public version. Build this branch for the remote machine and place the binary at the path shown below."
                     .to_string()
             });
@@ -486,7 +486,7 @@ async fn prepare_remote_session_inner(session: Arc<RemoteSession>, generation: u
             let message = protocol
                 .filter(|protocol| *protocol > DASHBOARD_PROTOCOL)
                 .map(|_| "This remote MobileSci is newer than the local app. Update MobileSci locally, then reconnect.".to_string())
-                .or_else(|| (crate::telemetry::build_channel() != "production").then(|| {
+                .or_else(|| (crate::local_settings::build_channel() != "production").then(|| {
                     "This development build cannot install an unreleased public version. Build this branch for the remote machine and replace the binary at the path shown below."
                         .to_string()
                 }));
@@ -606,7 +606,7 @@ async fn install_and_connect(
     } else {
         None
     };
-    if crate::telemetry::build_channel() != "production" {
+    if crate::local_settings::build_channel() != "production" {
         return Err(anyhow!(
             "This development build cannot install an unreleased remote protocol. Build this branch for the remote machine and place the binary at the selected path."
         ));
@@ -1179,7 +1179,7 @@ pub async fn run(host: &str, args: UpArgs) -> Result<()> {
     };
     eprintln!("orx up --remote: dashboard on {}", session.gateway_url);
     if !args.no_browser {
-        browser::open_dashboard(&session.gateway_url, crate::telemetry::UpLaunchMode::Remote);
+        browser::open_dashboard(&session.gateway_url);
     }
     eprintln!("orx up --remote: press Ctrl-C to stop.");
     let _ = tokio::signal::ctrl_c().await;

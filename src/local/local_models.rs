@@ -196,7 +196,7 @@ pub fn prepare_env(cmd: &mut tokio::process::Command, model: Option<&str>) -> Re
     crate::local::chat::prepare_env(cmd);
     crate::local::opencode::apply_runtime_isolation(cmd);
     let connections = read()?;
-    let has_gateway = crate::local::platform_gateway::has_gateway_models();
+    let has_gateway = crate::local::platform_gateway::has_gateway_config();
     if connections.is_empty() && !has_gateway {
         return Ok(());
     }
@@ -340,6 +340,16 @@ pub(crate) fn merge_config(
             json!({"npm":"@ai-sdk/openai-compatible", "name":c.name,
             "options":{"baseURL":c.base_url,"apiKey":c.api_key}, "models":models}),
         );
+    }
+    if let Some(existing) = config
+        .get_mut("enabled_providers")
+        .and_then(Value::as_array_mut)
+    {
+        for id in connections.keys() {
+            if !existing.iter().any(|v| v.as_str() == Some(id.as_str())) {
+                existing.push(json!(id));
+            }
+        }
     }
     if model.is_some_and(|model| {
         connections
@@ -501,5 +511,30 @@ mod tests {
         })
         .await
         .is_err());
+    }
+
+    #[test]
+    fn local_models_coexist_with_disabled_opencode_and_append_to_enabled_providers() {
+        let connections = BTreeMap::from([(
+            "orx-local-1".into(),
+            Connection {
+                name: "LM Studio".into(),
+                base_url: "http://127.0.0.1:1234/v1".into(),
+                api_key: String::new(),
+                models: BTreeMap::from([("qwen".into(), 32768)]),
+                image_inputs: BTreeMap::new(),
+            },
+        )]);
+        let mut config = json!({
+            "enabled_providers": ["moonshotai-cn"],
+            "disabled_providers": ["opencode"]
+        });
+        merge_config(&mut config, &connections, None).unwrap();
+        assert_eq!(config["disabled_providers"], json!(["opencode"]));
+        assert_eq!(
+            config["enabled_providers"],
+            json!(["moonshotai-cn", "orx-local-1"])
+        );
+        assert!(config["provider"]["orx-local-1"].is_object());
     }
 }
