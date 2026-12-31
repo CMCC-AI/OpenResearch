@@ -32,6 +32,8 @@ pub mod local_models;
 pub mod localrun;
 pub mod materials;
 pub mod mcp_registry;
+pub mod ai4net;
+pub mod ai4net_jobs;
 pub mod metabolomics;
 pub mod metabolomics_jobs;
 pub mod modal;

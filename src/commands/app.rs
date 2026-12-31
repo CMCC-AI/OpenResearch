@@ -151,11 +151,18 @@ pub(crate) fn parse_deeplink_route(raw: &str) -> Option<String> {
             None => "/apps/metabolomics".to_string(),
         });
     }
+    if app_param.as_deref() == Some("ai4net") {
+        return Some(match project_param {
+            Some(pid) => format!("/apps/ai4net?project={pid}"),
+            None => "/apps/ai4net".to_string(),
+        });
+    }
     if let Some(path) = path_param {
         let trimmed = path.trim();
         let allowed = trimmed == "/"
             || trimmed == "/projects"
             || trimmed == "/apps/metabolomics"
+            || trimmed == "/apps/ai4net"
             || trimmed == "/settings/account"
             || trimmed == "/settings/quota"
             || trimmed == "/discover"

@@ -1,0 +1,4954 @@
+{
+  "schema_version": 1,
+  "version": 77,
+  "capacity": {
+    "strategy": 15,
+    "dsl_repair": 10
+  },
+  "cards": [
+    {
+      "id": "exp-01-startup_tradeoff",
+      "category": "experimental_experience",
+      "knowledge_status": "candidate",
+      "operations": [
+        "allgather"
+      ],
+      "roles": [
+        "planner",
+        "chief",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "message_size",
+        "dependency"
+      ],
+      "task_predicates": {},
+      "mechanism": "串行启动代价必须与跨组载荷节省一起比较。",
+      "conditions": [
+        "同任务与执行参数的方案比较",
+        "检查实际DAG和实测关键路径",
+        "当前证据仅覆盖所列开发配置"
+      ],
+      "tradeoffs": [
+        "结构收益可能被启动、资源争用或失去重叠抵消"
+      ],
+      "misuse": [
+        "不能把跨组字节减少当成必然加速。"
+      ],
+      "supporting_evidence": [
+        {
+          "comparison_file": "../rsi-evidence-20261127/comparison/comparison.json",
+          "case_id": "ag16-chunks-b4096",
+          "before_record_id": "3a22879c1830546b96b81277db3e84434d4df7ef5afb53d1a7ea20d906101edd",
+          "after_record_id": "b90e791461c7e2f9d91e7c45dfd099a9e6fd90bb5b7bbfd257550734a22352bf",
+          "before_result_evidence": "51d27cf4a86ffaba6c8ce77a1226b29cc0b7e09fdafdab4ed99b5d9557abdedd",
+          "after_result_evidence": "f4b50836f9ec0cdb2f39d53f5b1ebdd45fcd2ab636d4a4a86b0677629811df50",
+          "source_index_before": "../rsi-evidence-20261127/v1-fast/evidence_index.json",
+          "source_index_after": "../rsi-evidence-20261127/v2/evidence_index.json"
+        }
+      ],
+      "counterexample_tests": [
+        {
+          "case_id": "ag4-direct-b16777216",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ag16-chunks-b16777216",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ar16-chunks-b4096",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ag16-chunks-b1048576",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        }
+      ],
+      "boundary_evidence": [
+        {
+          "case_id": "ag16-chunks-b1048576",
+          "claim": "新增12000ns关键路径启动但活动时间减少156680ns，说明新增依赖不必然退化。",
+          "evidence_type": "counterexample_to_universal_fewer_stages_rule"
+        },
+        {
+          "case_id": "ar16-chunks-b4096",
+          "claim": "QP增加420但总耗时减少3384ns，说明QP增加不必然退化。",
+          "evidence_type": "counterexample_to_universal_fewer_QPs_rule"
+        }
+      ],
+      "evidence_level": "observation",
+      "causal_claim": "generator-only causality not established",
+      "validation_status": "not_generation_validated",
+      "counterexamples": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 1
+      },
+      "created_at": "2026-12-04T07:04:45.619467+00:00"
+    },
+    {
+      "id": "exp-02-reduce_payload_tradeoff",
+      "category": "experimental_experience",
+      "knowledge_status": "candidate",
+      "operations": [
+        "allreduce"
+      ],
+      "roles": [
+        "planner",
+        "chief",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "message_size",
+        "dependency"
+      ],
+      "task_predicates": {},
+      "mechanism": "规约减少载荷时仍需检查新增依赖与启动。",
+      "conditions": [
+        "同任务与执行参数的方案比较",
+        "检查实际DAG和实测关键路径",
+        "当前证据仅覆盖所列开发配置"
+      ],
+      "tradeoffs": [
+        "结构收益可能被启动、资源争用或失去重叠抵消"
+      ],
+      "misuse": [
+        "不能由小消息案例推出所有规模都应直接交换。"
+      ],
+      "supporting_evidence": [
+        {
+          "comparison_file": "../rsi-evidence-20261127/comparison/comparison.json",
+          "case_id": "ar4-bitbalance-b4096",
+          "before_record_id": "353c6062e9c70e83f5aacd4327e7cd55258710f3160ac290ae71d8e000f0d2e2",
+          "after_record_id": "61f4affe81598ea13aef52030b2ad1310a70527be56b5ee1e8de67c40e4f9f15",
+          "before_result_evidence": "19cbb5a396b52d760d1abaab38a7eef46a9bb53964351c93ad8bbc0bc8409909",
+          "after_result_evidence": "71b36fba4e43504f79901731426165eee94cd84664f7bb46360752c9860f1867",
+          "source_index_before": "../rsi-evidence-20261127/v1-fast/evidence_index.json",
+          "source_index_after": "../rsi-evidence-20261127/v2/evidence_index.json"
+        }
+      ],
+      "counterexample_tests": [
+        {
+          "case_id": "ag4-direct-b16777216",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ag16-chunks-b16777216",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ar16-chunks-b4096",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ag16-chunks-b1048576",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        }
+      ],
+      "boundary_evidence": [
+        {
+          "case_id": "ag16-chunks-b1048576",
+          "claim": "新增12000ns关键路径启动但活动时间减少156680ns，说明新增依赖不必然退化。",
+          "evidence_type": "counterexample_to_universal_fewer_stages_rule"
+        },
+        {
+          "case_id": "ar16-chunks-b4096",
+          "claim": "QP增加420但总耗时减少3384ns，说明QP增加不必然退化。",
+          "evidence_type": "counterexample_to_universal_fewer_QPs_rule"
+        }
+      ],
+      "evidence_level": "observation",
+      "causal_claim": "generator-only causality not established",
+      "validation_status": "not_generation_validated",
+      "counterexamples": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 1
+      },
+      "created_at": "2026-12-04T07:04:45.619493+00:00"
+    },
+    {
+      "id": "exp-03-split_repair",
+      "category": "experimental_experience",
+      "knowledge_status": "candidate",
+      "operations": [
+        "allgather"
+      ],
+      "roles": [
+        "planner",
+        "chief",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "dependency",
+        "dependency"
+      ],
+      "task_predicates": {
+        "pieces": 2
+      },
+      "mechanism": "分片并发超过约束后的串行修复需要重新评价性能。",
+      "conditions": [
+        "同任务与执行参数的方案比较",
+        "检查实际DAG和实测关键路径",
+        "当前证据仅覆盖所列开发配置"
+      ],
+      "tradeoffs": [
+        "结构收益可能被启动、资源争用或失去重叠抵消"
+      ],
+      "misuse": [
+        "不能删除必要依赖，也不能把合法串行修复认定为最优修复。"
+      ],
+      "supporting_evidence": [
+        {
+          "comparison_file": "../rsi-evidence-20261127/comparison/comparison.json",
+          "case_id": "ag8-fullmesh-direct-b65536",
+          "before_record_id": "c5f9a15ac2cca66f0903f77e0477c7bfc2c4c4d733c0100854263d519ef17115",
+          "after_record_id": "a5f997683ca942a901f62982e31397614a973b86eacf1f76ceffb415945d3b56",
+          "before_result_evidence": "f91e13aaa9414146b5e00847c59c585b47cafb4a67b8523beb1fcb052cff6b11",
+          "after_result_evidence": "73200e71e32cf43db65205678029f84863c0f50293a4bba31f0a506c31d05b0d",
+          "source_index_before": "../rsi-evidence-20261127/v1-fast/evidence_index.json",
+          "source_index_after": "../rsi-evidence-20261127/v2/evidence_index.json"
+        }
+      ],
+      "counterexample_tests": [
+        {
+          "case_id": "ag4-direct-b16777216",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ag16-chunks-b16777216",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ar16-chunks-b4096",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ag16-chunks-b1048576",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        }
+      ],
+      "boundary_evidence": [
+        {
+          "case_id": "ag16-chunks-b1048576",
+          "claim": "新增12000ns关键路径启动但活动时间减少156680ns，说明新增依赖不必然退化。",
+          "evidence_type": "counterexample_to_universal_fewer_stages_rule"
+        },
+        {
+          "case_id": "ar16-chunks-b4096",
+          "claim": "QP增加420但总耗时减少3384ns，说明QP增加不必然退化。",
+          "evidence_type": "counterexample_to_universal_fewer_QPs_rule"
+        }
+      ],
+      "evidence_level": "observation",
+      "causal_claim": "generator-only causality not established",
+      "validation_status": "not_generation_validated",
+      "counterexamples": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 1
+      },
+      "created_at": "2026-12-04T07:04:45.619514+00:00"
+    },
+    {
+      "id": "exp-04-boundary_relay",
+      "category": "experimental_experience",
+      "knowledge_status": "candidate",
+      "operations": [
+        "allgather"
+      ],
+      "roles": [
+        "planner",
+        "chief",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "heterogeneity",
+        "dependency"
+      ],
+      "task_predicates": {
+        "heterogeneous_links": true
+      },
+      "mechanism": "评估中继策略时同时检查所有组的跨组载荷及屏障。",
+      "conditions": [
+        "同任务与执行参数的方案比较",
+        "检查实际DAG和实测关键路径",
+        "当前证据仅覆盖所列开发配置"
+      ],
+      "tradeoffs": [
+        "结构收益可能被启动、资源争用或失去重叠抵消"
+      ],
+      "misuse": [
+        "不能仅优化慢组外发而忽略其他组重复传输。"
+      ],
+      "supporting_evidence": [
+        {
+          "comparison_file": "../rsi-evidence-20261127/comparison/comparison.json",
+          "case_id": "ag16-slow-uplinks-b262144",
+          "before_record_id": "a2474c57c985af9990e6b63d8bdab2360b4687f875ca7ddbd51b540f84e9d1b5",
+          "after_record_id": "76a0a557168e962f8fef3a14e73117df9cff52e03abc9602e69321c829bfe673",
+          "before_result_evidence": "318e908f3c25b027b0b28de0b1534ef089c4a2dff92a9e8188ea66f491ff76ba",
+          "after_result_evidence": "3e7f5a9133559b870e82a98bf2307f6eb4104effb09a2e12243c4919eca0ff0d",
+          "source_index_before": "../rsi-evidence-20261127/v1-fast/evidence_index.json",
+          "source_index_after": "../rsi-evidence-20261127/v2/evidence_index.json"
+        }
+      ],
+      "counterexample_tests": [
+        {
+          "case_id": "ag4-direct-b16777216",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ag16-chunks-b16777216",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ar16-chunks-b4096",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ag16-chunks-b1048576",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        }
+      ],
+      "boundary_evidence": [
+        {
+          "case_id": "ag16-chunks-b1048576",
+          "claim": "新增12000ns关键路径启动但活动时间减少156680ns，说明新增依赖不必然退化。",
+          "evidence_type": "counterexample_to_universal_fewer_stages_rule"
+        },
+        {
+          "case_id": "ar16-chunks-b4096",
+          "claim": "QP增加420但总耗时减少3384ns，说明QP增加不必然退化。",
+          "evidence_type": "counterexample_to_universal_fewer_QPs_rule"
+        }
+      ],
+      "evidence_level": "observation",
+      "causal_claim": "generator-only causality not established",
+      "validation_status": "not_generation_validated",
+      "counterexamples": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 1
+      },
+      "created_at": "2026-12-04T07:04:45.619534+00:00"
+    },
+    {
+      "id": "exp-05-depth_traffic",
+      "category": "experimental_experience",
+      "knowledge_status": "candidate",
+      "operations": [
+        "allgather"
+      ],
+      "roles": [
+        "planner",
+        "chief",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "topology",
+        "dependency"
+      ],
+      "task_predicates": {
+        "has_group_boundary": true
+      },
+      "mechanism": "降低依赖深度可能增加组间传输和关键路径活动时间。",
+      "conditions": [
+        "同任务与执行参数的方案比较",
+        "检查实际DAG和实测关键路径",
+        "当前证据仅覆盖所列开发配置"
+      ],
+      "tradeoffs": [
+        "结构收益可能被启动、资源争用或失去重叠抵消"
+      ],
+      "misuse": [
+        "不能按阶段数排序方案性能。"
+      ],
+      "supporting_evidence": [
+        {
+          "comparison_file": "../rsi-evidence-20261127/comparison/comparison.json",
+          "case_id": "ag8-direct-b1048576",
+          "before_record_id": "d9dccc7ba8dce0f3b7a472a4131e1694ec7192715db18230e9fd7aad3ccd1469",
+          "after_record_id": "ea9fe42f0ad18d299e9024836957ce290180ea65d9b3b12bf59ef41d79587fbf",
+          "before_result_evidence": "ae9ea4645fba6f04a1ec70c21a250089ed65bbabab62f68feb31791b4b25ded4",
+          "after_result_evidence": "48e97e2c3972f97a52b330f7e95d6c01ad49321cf5611dcf032453839601e3f3",
+          "source_index_before": "../rsi-evidence-20261127/v1-fast/evidence_index.json",
+          "source_index_after": "../rsi-evidence-20261127/v2/evidence_index.json"
+        }
+      ],
+      "counterexample_tests": [
+        {
+          "case_id": "ag4-direct-b16777216",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ag16-chunks-b16777216",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ar16-chunks-b4096",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ag16-chunks-b1048576",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        }
+      ],
+      "boundary_evidence": [
+        {
+          "case_id": "ag16-chunks-b1048576",
+          "claim": "新增12000ns关键路径启动但活动时间减少156680ns，说明新增依赖不必然退化。",
+          "evidence_type": "counterexample_to_universal_fewer_stages_rule"
+        },
+        {
+          "case_id": "ar16-chunks-b4096",
+          "claim": "QP增加420但总耗时减少3384ns，说明QP增加不必然退化。",
+          "evidence_type": "counterexample_to_universal_fewer_QPs_rule"
+        }
+      ],
+      "evidence_level": "observation",
+      "causal_claim": "generator-only causality not established",
+      "validation_status": "not_generation_validated",
+      "counterexamples": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 1
+      },
+      "created_at": "2026-12-04T07:04:45.619554+00:00"
+    },
+    {
+      "id": "exp-06-same_payload_dependency",
+      "category": "experimental_experience",
+      "knowledge_status": "candidate",
+      "operations": [
+        "allgather"
+      ],
+      "roles": [
+        "planner",
+        "chief",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "dependency",
+        "dependency"
+      ],
+      "task_predicates": {},
+      "mechanism": "总载荷和跨组载荷相同，依赖与流组织仍可能改变耗时。",
+      "conditions": [
+        "同任务与执行参数的方案比较",
+        "检查实际DAG和实测关键路径",
+        "当前证据仅覆盖所列开发配置"
+      ],
+      "tradeoffs": [
+        "结构收益可能被启动、资源争用或失去重叠抵消"
+      ],
+      "misuse": [
+        "不能把等字节数视为等执行成本。"
+      ],
+      "supporting_evidence": [
+        {
+          "comparison_file": "../rsi-evidence-20261127/comparison/comparison.json",
+          "case_id": "ag16-chunks-b65536",
+          "before_record_id": "e2bfe9634b41f154f775099c953780126868fe954514df0413fed5319b552b19",
+          "after_record_id": "63720d6e522384e9f211e31fdca6dfc2035e4d8c5efe338b9027750d4249378b",
+          "before_result_evidence": "d5f04ff30b0e0531d9e50b548dae9ada101c700c4b088908fb2ba27ad149bb5c",
+          "after_result_evidence": "1bff6dd18dd4d5ec294505202d27036f8a09ab49e2452735153c42f45cf0957e",
+          "source_index_before": "../rsi-evidence-20261127/v1-fast/evidence_index.json",
+          "source_index_after": "../rsi-evidence-20261127/v2/evidence_index.json"
+        }
+      ],
+      "counterexample_tests": [
+        {
+          "case_id": "ag4-direct-b16777216",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ag16-chunks-b16777216",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ar16-chunks-b4096",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ag16-chunks-b1048576",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        }
+      ],
+      "boundary_evidence": [
+        {
+          "case_id": "ag16-chunks-b1048576",
+          "claim": "新增12000ns关键路径启动但活动时间减少156680ns，说明新增依赖不必然退化。",
+          "evidence_type": "counterexample_to_universal_fewer_stages_rule"
+        },
+        {
+          "case_id": "ar16-chunks-b4096",
+          "claim": "QP增加420但总耗时减少3384ns，说明QP增加不必然退化。",
+          "evidence_type": "counterexample_to_universal_fewer_QPs_rule"
+        }
+      ],
+      "evidence_level": "observation",
+      "causal_claim": "generator-only causality not established",
+      "validation_status": "not_generation_validated",
+      "counterexamples": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 1
+      },
+      "created_at": "2026-12-04T07:04:45.619577+00:00"
+    },
+    {
+      "id": "exp-07-small_heterogeneous",
+      "category": "experimental_experience",
+      "knowledge_status": "candidate",
+      "operations": [
+        "allgather"
+      ],
+      "roles": [
+        "planner",
+        "chief",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "heterogeneity",
+        "dependency"
+      ],
+      "task_predicates": {
+        "heterogeneous_links": true
+      },
+      "mechanism": "异构拓扑下仍需权衡启动等待，不能无条件采用多级转发。",
+      "conditions": [
+        "同任务与执行参数的方案比较",
+        "检查实际DAG和实测关键路径",
+        "当前证据仅覆盖所列开发配置"
+      ],
+      "tradeoffs": [
+        "结构收益可能被启动、资源争用或失去重叠抵消"
+      ],
+      "misuse": [
+        "不能因存在慢链路就把所有消息强制分层。"
+      ],
+      "supporting_evidence": [
+        {
+          "comparison_file": "../rsi-evidence-20261127/comparison/comparison.json",
+          "case_id": "ag16-slow-uplinks-b4096",
+          "before_record_id": "89206c04af662ae13da4d374a69798f70104fd939746ed2ba555a86b7a9dda00",
+          "after_record_id": "05a79ed70943ec5121d26eb503617b223fca0533d6f32d2bb8a093d6162c0d60",
+          "before_result_evidence": "d342d8befd0f96dd91c375d6ef2c6e3836c42f972654d99a148d2a17ad07eeae",
+          "after_result_evidence": "2d98a5a5fcb0872ac24539e032537da9a8582ec7aa00bc525752aad16c92126f",
+          "source_index_before": "../rsi-evidence-20261127/v1-fast/evidence_index.json",
+          "source_index_after": "../rsi-evidence-20261127/v2/evidence_index.json"
+        }
+      ],
+      "counterexample_tests": [
+        {
+          "case_id": "ag4-direct-b16777216",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ag16-chunks-b16777216",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ar16-chunks-b4096",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ag16-chunks-b1048576",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        }
+      ],
+      "boundary_evidence": [
+        {
+          "case_id": "ag16-chunks-b1048576",
+          "claim": "新增12000ns关键路径启动但活动时间减少156680ns，说明新增依赖不必然退化。",
+          "evidence_type": "counterexample_to_universal_fewer_stages_rule"
+        },
+        {
+          "case_id": "ar16-chunks-b4096",
+          "claim": "QP增加420但总耗时减少3384ns，说明QP增加不必然退化。",
+          "evidence_type": "counterexample_to_universal_fewer_QPs_rule"
+        }
+      ],
+      "evidence_level": "observation",
+      "causal_claim": "generator-only causality not established",
+      "validation_status": "not_generation_validated",
+      "counterexamples": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 1
+      },
+      "created_at": "2026-12-04T07:04:45.619596+00:00"
+    },
+    {
+      "id": "exp-08-pipeline_preservation",
+      "category": "experimental_experience",
+      "knowledge_status": "candidate",
+      "operations": [
+        "allreduce"
+      ],
+      "roles": [
+        "planner",
+        "chief",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "partitioning",
+        "dependency"
+      ],
+      "task_predicates": {
+        "pieces": 2
+      },
+      "mechanism": "合并阶段或分片前检查是否失去独立分支的有效重叠。",
+      "conditions": [
+        "同任务与执行参数的方案比较",
+        "检查实际DAG和实测关键路径",
+        "当前证据仅覆盖所列开发配置"
+      ],
+      "tradeoffs": [
+        "结构收益可能被启动、资源争用或失去重叠抵消"
+      ],
+      "misuse": [
+        "不能将更少QP或更浅DAG直接等同更快。"
+      ],
+      "supporting_evidence": [
+        {
+          "comparison_file": "../rsi-evidence-20261127/comparison/comparison.json",
+          "case_id": "ar16-chunks-b16777216",
+          "before_record_id": "cfd6aa4e60032d3171fe5832e6c1cbf018156736676f46fb1eb06b26159e43ef",
+          "after_record_id": "95557f526314880baff39ec391d0c48635c01d9dcd47c2d2d4a33a6a855a2517",
+          "before_result_evidence": "0f697b13d6a80a16236a8901364dcf7e7aef3675a59b628f1171cab0099d8273",
+          "after_result_evidence": "3c3c5443fe2c15aec96ce6a4c688ca6e701ca23de2b8418badd67f6a0bcf880c",
+          "source_index_before": "../rsi-evidence-20261127/v1-fast/evidence_index.json",
+          "source_index_after": "../rsi-evidence-20261127/v2/evidence_index.json"
+        }
+      ],
+      "counterexample_tests": [
+        {
+          "case_id": "ag4-direct-b16777216",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ag16-chunks-b16777216",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ar16-chunks-b4096",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ag16-chunks-b1048576",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        }
+      ],
+      "boundary_evidence": [
+        {
+          "case_id": "ag16-chunks-b1048576",
+          "claim": "新增12000ns关键路径启动但活动时间减少156680ns，说明新增依赖不必然退化。",
+          "evidence_type": "counterexample_to_universal_fewer_stages_rule"
+        },
+        {
+          "case_id": "ar16-chunks-b4096",
+          "claim": "QP增加420但总耗时减少3384ns，说明QP增加不必然退化。",
+          "evidence_type": "counterexample_to_universal_fewer_QPs_rule"
+        }
+      ],
+      "evidence_level": "observation",
+      "causal_claim": "generator-only causality not established",
+      "validation_status": "not_generation_validated",
+      "counterexamples": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 1
+      },
+      "created_at": "2026-12-04T07:04:45.619615+00:00"
+    },
+    {
+      "id": "lit-k01-swing_rounds_congestion",
+      "title": "通信轮次、字节量和物理拥塞必须联合权衡",
+      "category": "literature_mechanism",
+      "knowledge_status": "candidate",
+      "priority_tier": "tier2_search_routing",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "planner",
+        "chief",
+        "auditor"
+      ],
+      "dimensions": [
+        "topology",
+        "dependency",
+        "message_size"
+      ],
+      "task_predicates": {},
+      "mechanism": "Swing 通过改变每轮通信伙伴减少 torus 上的路由距离，并提供不同延迟/带宽取舍的变体。",
+      "conditions": [
+        "物理拓扑及路由可确认，且通信轮次、逐链路负载与端点端口限制可评估。"
+      ],
+      "tradeoffs": [
+        "低轮次伙伴映射可能增加物理跳数或共享链路拥塞，需结合真实拓扑与载荷联合评估"
+      ],
+      "misuse": [
+        "不能把逻辑 rank 距离当成物理跳数；不能把 torus 上的优势推广到任意交换网络。"
+      ],
+      "proposed_agent_action": "Planner 同时提出低轮次与低拥塞方案；Auditor 比较带权关键路径与瓶颈链路负载。",
+      "validation_plan": "固定字节、分片和预算，在 ring/torus 与交换网络分别比较，保留失败及退化案例。",
+      "supporting_evidence": [
+        {
+          "source_id": "lit2026_swing",
+          "url": "https://www.usenix.org/system/files/nsdi24-de-sensi.pdf",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/swing.pdf",
+          "sha256": "0b30e4305ac6614420b584f0a24a90ea176f7bc4833772125d300214a13031f8",
+          "locators": [
+            "§2–4; PDF pp.3–8"
+          ]
+        }
+      ],
+      "evidence_kind": "paper_analysis",
+      "evidence_level": "literature_supported",
+      "causal_claim": "literature_mechanism_not_locally_measured",
+      "validation_status": "not_generation_validated",
+      "human_review_status": "approved_20261201",
+      "counterexamples": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 1
+      },
+      "created_at": "2026-12-04T07:04:45.619628+00:00"
+    },
+    {
+      "id": "lit-k02-tasp_multiring_allgather",
+      "title": "将 AllGather 数据分片映射到不同哈密尔顿环",
+      "category": "literature_mechanism",
+      "knowledge_status": "candidate",
+      "priority_tier": "tier1_generation_audit",
+      "operations": [
+        "allgather"
+      ],
+      "roles": [
+        "planner",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "topology",
+        "partitioning",
+        "execution_constraints"
+      ],
+      "task_predicates": {},
+      "mechanism": "TASP 的通用通信核心是 Multi-Ring AllGather：各 rank 的不同数据分片分别沿不同全覆盖有向环传播。每片经过 n-1 次转发可到达全部其他 rank。",
+      "conditions": [
+        "存在可用的多个环、可分配的固定数据分片，以及真实的多端口/并发容量；不要求任务属于序列并行。"
+      ],
+      "tradeoffs": [
+        "多环并行提升理想带宽利用，但受固定 task.pieces 数量、端点并发上限与共享物理链路制约"
+      ],
+      "misuse": [
+        "访问过全部数据不等于终态保留全部数据；Attention 循环缓冲的内存结论不能直接用于通用 AllGather。逻辑边不重合也不保证物理资源独立。"
+      ],
+      "proposed_agent_action": "Generator 给 origin:piece 分配环、逐跳展开依赖并保存最终所需数据；Validator 验证每片到每个目标恰一次。",
+      "validation_plan": "在相同总字节、pieces、并发上限下比较单环和多环；逐片核对覆盖、保留语义、来源与共享链路容量。",
+      "supporting_evidence": [
+        {
+          "source_id": "lit2026_tasp",
+          "url": "https://arxiv.org/pdf/2509.26541v2",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/tasp.pdf",
+          "sha256": "09ed66a6f2aece617072bfc6bba1134c2e09e49844d8b25e7b8c7b55cab1bbd9",
+          "locators": [
+            "§3.1–3.2.2, Fig.2/4; PDF pp.4–7"
+          ]
+        }
+      ],
+      "evidence_kind": "paper_construction_plus_transfer_inference",
+      "evidence_level": "literature_supported",
+      "causal_claim": "literature_mechanism_not_locally_measured",
+      "validation_status": "not_generation_validated",
+      "human_review_status": "approved_20261201",
+      "counterexamples": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 1
+      },
+      "created_at": "2026-12-04T07:04:45.619641+00:00"
+    },
+    {
+      "id": "lit-k03-tasp_hierarchical_multiring",
+      "title": "多节点多环应匹配带宽分层和 NIC 归属",
+      "category": "literature_mechanism",
+      "knowledge_status": "candidate",
+      "priority_tier": "tier1_generation_audit",
+      "operations": [
+        "allgather"
+      ],
+      "roles": [
+        "planner",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "heterogeneity",
+        "topology",
+        "partitioning",
+        "execution_constraints"
+      ],
+      "task_predicates": {
+        "has_group_boundary": true,
+        "heterogeneous_links": true
+      },
+      "mechanism": "TASP 对比整体完全图分解与节点内 Hamiltonian paths 加跨节点连接的分解，避免快的节点内链路被较慢跨节点链路限制。",
+      "conditions": [
+        "拓扑具有可确认的节点内快链路、跨节点慢链路及多 NIC；知道 rank 到 NIC 和共享资源映射。"
+      ],
+      "tradeoffs": [
+        "追求最大环数可能使节点内快链路被跨节点慢链路拖累，需权衡跨节点割负载与最忙 NIC"
+      ],
+      "misuse": [
+        "不要只追求环数最大；论文 Algorithm 1 的具体构造要求 n>=8 且 n%4=0，这不是所有多环方法的普遍限制。"
+      ],
+      "proposed_agent_action": "Planner 比较整体多环与保留局部结构的多环，按跨节点割负载与最忙 NIC 选择候选。",
+      "validation_plan": "同一集群对比扁平分解与带宽感知分解；改变快慢带宽比及 NIC 共享方式，检查最忙边界。",
+      "supporting_evidence": [
+        {
+          "source_id": "lit2026_tasp",
+          "url": "https://arxiv.org/pdf/2509.26541v2",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/tasp.pdf",
+          "sha256": "09ed66a6f2aece617072bfc6bba1134c2e09e49844d8b25e7b8c7b55cab1bbd9",
+          "locators": [
+            "§3.1.3, Fig.3; PDF p.5–6"
+          ]
+        }
+      ],
+      "evidence_kind": "paper_design",
+      "evidence_level": "literature_supported",
+      "causal_claim": "literature_mechanism_not_locally_measured",
+      "validation_status": "not_generation_validated",
+      "human_review_status": "approved_20261201",
+      "counterexamples": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 1
+      },
+      "created_at": "2026-12-04T07:04:45.619655+00:00"
+    },
+    {
+      "id": "lit-k04-taccl_communication_sketch",
+      "title": "把设计意图表达为可检查的 communication sketch",
+      "category": "literature_mechanism",
+      "knowledge_status": "candidate",
+      "priority_tier": "tier1_generation_audit",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "planner",
+        "chief",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "topology",
+        "dependency",
+        "execution_constraints"
+      ],
+      "task_predicates": {},
+      "mechanism": "TACCL 以逻辑拓扑、交换机超边及算法对称性等 sketch 缩小搜索，再执行 routing、heuristic ordering、contiguity/exact scheduling。",
+      "conditions": [
+        "搜索空间大，且存在有硬件或问题结构依据的设计约束。"
+      ],
+      "tradeoffs": [
+        "sketch 缩小搜索空间并提升有效候选率，但可能排除未覆盖的更优路径"
+      ],
+      "misuse": [
+        "LLM 生成 sketch 是本项目迁移建议；原论文并未证明任意 sketch 不损失最优性。"
+      ],
+      "proposed_agent_action": "Planner 明确约束的依据；Chief 选择 sketch；Generator 展开完整候选；Auditor 检查约束是否排除了有价值的路径。",
+      "validation_plan": "相同候选预算比较有/无 sketch，记录有效候选率、通信完成时间和生成成本。",
+      "supporting_evidence": [
+        {
+          "source_id": "lit2026_taccl",
+          "url": "https://www.usenix.org/system/files/nsdi23-shah.pdf",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/taccl.pdf",
+          "sha256": "376bee50850bda3a434330299c2505a4ca3933ae4cd90cb53a3b6965b7b4101e",
+          "locators": [
+            "§3–5, Fig.1; PDF pp.2,5–11"
+          ]
+        }
+      ],
+      "evidence_kind": "paper_design",
+      "evidence_level": "literature_supported",
+      "causal_claim": "literature_mechanism_not_locally_measured",
+      "validation_status": "not_generation_validated",
+      "human_review_status": "approved_20261201",
+      "counterexamples": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 1
+      },
+      "created_at": "2026-12-04T07:04:45.619668+00:00"
+    },
+    {
+      "id": "lit-k05-teccl_copy_semantics",
+      "title": "按 copy 语义选择流模型",
+      "category": "literature_mechanism",
+      "knowledge_status": "candidate",
+      "priority_tier": "tier1_generation_audit",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "planner",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "dependency",
+        "execution_constraints"
+      ],
+      "task_predicates": {},
+      "mechanism": "TE-CCL 的无 copy 需求可用 LP；AllGather 的一个源数据需要到达多个目的地，需保留复制语义，采用支持 copy 的 MILP 或 A*-inspired 扩展。",
+      "conditions": [
+        "已明确区分独占需求和复制需求，且拓扑组件的复制能力已知。"
+      ],
+      "tradeoffs": [
+        "显式复制语义避免点对点流模型误建模，但 MILP 求解复杂度高，A* 分轮扩展牺牲全局最优性"
+      ],
+      "misuse": [
+        "不是所有集合通信都可直接套一个普通 MCF LP；TE-CCL 的 A* 是分轮启发式，不具有一般 A* 全局最优保证。"
+      ],
+      "proposed_agent_action": "求解器或评分器将 AllGather 的复制与 AllReduce 的规约作为显式语义，不能只写普通点对点流守恒。",
+      "validation_plan": "小拓扑人工核对广播分叉与共享前缀，验证模型既不漏掉合法复制也不凭空创造数据。",
+      "supporting_evidence": [
+        {
+          "source_id": "lit2026_te_ccl",
+          "url": "https://cs.stanford.edu/~keithw/sigcomm2024/sigcomm24-final601-acmpaginated.pdf",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/te-ccl.pdf",
+          "sha256": "9665117348955b594ca8f61fbb38f74f5a321d7539346c6e84530c848bb05009",
+          "locators": [
+            "§2–4.2; PDF pp.3–7"
+          ]
+        }
+      ],
+      "evidence_kind": "paper_formulation",
+      "evidence_level": "literature_supported",
+      "causal_claim": "literature_mechanism_not_locally_measured",
+      "validation_status": "not_generation_validated",
+      "human_review_status": "approved_20261201",
+      "counterexamples": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 1
+      },
+      "created_at": "2026-12-04T07:04:45.619680+00:00"
+    },
+    {
+      "id": "lit-k06-teccl_epoch_horizon",
+      "title": "离散时间粒度和求解时域改变质量与开销",
+      "category": "literature_mechanism",
+      "knowledge_status": "candidate",
+      "priority_tier": "tier2_search_routing",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "chief",
+        "auditor"
+      ],
+      "dimensions": [
+        "dependency",
+        "execution_constraints"
+      ],
+      "task_predicates": {},
+      "mechanism": "更细的 epoch、更多的每轮展望可改善表达能力，也增大求解成本；容量模型必须与粒度一致。",
+      "conditions": [
+        "采用离散时间或分阶段调度，并能保持跨轮在途数据和依赖。"
+      ],
+      "tradeoffs": [
+        "更细时间粒度与更长展望提升调度表达能力，但显著增大求解与搜索开销"
+      ],
+      "misuse": [
+        "论文中的 epoch 不是本项目 stage 的同义词；不得据此让 Generator 擅自修改 task.pieces。"
+      ],
+      "proposed_agent_action": "Chief 区分求得可行解、证明最优和超时；比较方案时固定建模粒度及预算。",
+      "validation_plan": "在外部实验配置中扫粒度和时域，记录可行性、求解 gap、耗时以及生成调度的仿真耗时。",
+      "supporting_evidence": [
+        {
+          "source_id": "lit2026_te_ccl",
+          "url": "https://cs.stanford.edu/~keithw/sigcomm2024/sigcomm24-final601-acmpaginated.pdf",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/te-ccl.pdf",
+          "sha256": "9665117348955b594ca8f61fbb38f74f5a321d7539346c6e84530c848bb05009",
+          "locators": [
+            "§4.2–5; PDF p.7; Appendix F"
+          ]
+        }
+      ],
+      "evidence_kind": "paper_design",
+      "evidence_level": "literature_supported",
+      "causal_claim": "literature_mechanism_not_locally_measured",
+      "validation_status": "not_generation_validated",
+      "human_review_status": "approved_20261201",
+      "counterexamples": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 1
+      },
+      "created_at": "2026-12-04T07:04:45.619693+00:00"
+    },
+    {
+      "id": "lit-k07-optccl_lp_lower_bound_feasibility",
+      "title": "LP 松弛给下界，算法可行性还需证书",
+      "category": "literature_mechanism",
+      "knowledge_status": "candidate",
+      "priority_tier": "tier2_search_routing",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "planner",
+        "chief",
+        "auditor"
+      ],
+      "dimensions": [
+        "topology",
+        "execution_constraints"
+      ],
+      "task_predicates": {},
+      "mechanism": "OptCCL 将 sender-destination 对建为 commodity，并用额外容量结构表达 collective；特定 ideal topology 类的松弛可直接得到算法可行解，其他情况需加强。",
+      "conditions": [
+        "满足论文硬件能力与容量模型，并已验证解属于可实现 collective，而非只满足松弛约束。"
+      ],
+      "tradeoffs": [
+        "LP 松弛提供快速理论下界，但在非 ideal topology 或含共享能力约束时未必对应可执行调度"
+      ],
+      "misuse": [
+        "求得 LP 最优不等于真实执行最优；ideal topology 要按 §4.2 两项定义核对，不能只看拓扑名称。"
+      ],
+      "proposed_agent_action": "Auditor 可把模型下界与可执行候选完成时间并列，明确证书、gap 与缺失约束。",
+      "validation_plan": "小图比较精确模型、松弛和展开后的候选；特意加入共享能力约束及无法直接实现的松弛案例。",
+      "supporting_evidence": [
+        {
+          "source_id": "lit2026_optccl",
+          "url": "https://www.cs.cornell.edu/~ragarwal/pubs/optccl.pdf",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/optccl.pdf",
+          "sha256": "9204defdc2948cd1398dac553e69fc1b991bc4777c29b23e42b81414e8fa9224",
+          "locators": [
+            "§3–4.2, Theorems 1–3; PDF pp.3–6"
+          ]
+        }
+      ],
+      "evidence_kind": "paper_theorem_with_conditions",
+      "evidence_level": "literature_supported",
+      "causal_claim": "literature_mechanism_not_locally_measured",
+      "validation_status": "not_generation_validated",
+      "human_review_status": "approved_20261201",
+      "counterexamples": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 1
+      },
+      "created_at": "2026-12-04T07:04:45.619705+00:00"
+    },
+    {
+      "id": "lit-k08-optccl_fixed_chunk_discretization",
+      "title": "最优流到固定 chunk 调度之间保留离散化误差",
+      "category": "literature_mechanism",
+      "knowledge_status": "candidate",
+      "priority_tier": "tier1_generation_audit",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "partitioning",
+        "dependency",
+        "message_size"
+      ],
+      "task_predicates": {},
+      "mechanism": "OptCCL 用 path/tree decomposition 和虚拟时间队列构造固定 chunk 调度；误差界依赖 chunk 大小、慢链路及最小树流量。",
+      "conditions": [
+        "模型下已有可行路由解，且所需分片及队列规则可以实现。"
+      ],
+      "tradeoffs": [
+        "更小 chunk 降低流到离散调度的误差，但增加阶段启动、QP 与协议开销"
+      ],
+      "misuse": [
+        "论文定理4不是任意固定分片下的零误差保证；GPU launch、QP 和协议成本还需另外建模。"
+      ],
+      "proposed_agent_action": "Generator 保留逐块来源与因果依赖；Auditor 分开报告流下界、展开后模型时间、仿真时间和实机时间。",
+      "validation_plan": "同路由下按外部任务配置比较不同固定 pieces，检查离散化损失与执行开销何时抵消。",
+      "supporting_evidence": [
+        {
+          "source_id": "lit2026_optccl",
+          "url": "https://www.cs.cornell.edu/~ragarwal/pubs/optccl.pdf",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/optccl.pdf",
+          "sha256": "9204defdc2948cd1398dac553e69fc1b991bc4777c29b23e42b81414e8fa9224",
+          "locators": [
+            "§4.3, Theorem 4; PDF pp.6–7"
+          ]
+        }
+      ],
+      "evidence_kind": "paper_theorem_with_conditions",
+      "evidence_level": "literature_supported",
+      "causal_claim": "literature_mechanism_not_locally_measured",
+      "validation_status": "not_generation_validated",
+      "human_review_status": "approved_20261201",
+      "counterexamples": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 1
+      },
+      "created_at": "2026-12-04T07:04:45.619719+00:00"
+    },
+    {
+      "id": "lit-k09-optccl_shared_resource_capacity",
+      "title": "以资源集合容量表达共享 NIC 和内存瓶颈",
+      "category": "literature_mechanism",
+      "knowledge_status": "candidate",
+      "priority_tier": "tier1_generation_audit",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "planner",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "heterogeneity",
+        "topology",
+        "execution_constraints"
+      ],
+      "task_predicates": {},
+      "mechanism": "OptCCL 允许对一组边施加总容量约束，并区分 transmit、store、copy、reduce 等组件能力。",
+      "conditions": [
+        "任务或实测能提供共享资源的边集合与容量，且执行器支持该约束。"
+      ],
+      "tradeoffs": [
+        "仅按独立逻辑边评估会忽略共享 NIC/内存瓶颈，但引入资源集合约束依赖真实硬件映射信息"
+      ],
+      "misuse": [
+        "不能为方便而凭空假设普通交换机能复制或规约；当前任务若没有共享 NIC 模型则不能宣称已经捕获实机瓶颈。"
+      ],
+      "proposed_agent_action": "建模 GPU/NIC/内存与交换机能力；检索时把缺失的共享资源信息标为 unknown。",
+      "validation_plan": "保持逻辑连通相同，分别施加独立 NIC 和共享 NIC 容量，验证排名是否改变。",
+      "supporting_evidence": [
+        {
+          "source_id": "lit2026_optccl",
+          "url": "https://www.cs.cornell.edu/~ragarwal/pubs/optccl.pdf",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/optccl.pdf",
+          "sha256": "9204defdc2948cd1398dac553e69fc1b991bc4777c29b23e42b81414e8fa9224",
+          "locators": [
+            "§2, §5.1; PDF pp.2–3,7–8"
+          ]
+        }
+      ],
+      "evidence_kind": "paper_model",
+      "evidence_level": "literature_supported",
+      "causal_claim": "literature_mechanism_not_locally_measured",
+      "validation_status": "not_generation_validated",
+      "human_review_status": "approved_20261201",
+      "counterexamples": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 1
+      },
+      "created_at": "2026-12-04T07:04:45.619732+00:00"
+    },
+    {
+      "id": "lit-k10-syccl_optccl_symmetry",
+      "title": "对称性来自加权拓扑与通信需求的共同结构",
+      "category": "literature_mechanism",
+      "knowledge_status": "candidate",
+      "priority_tier": "tier2_search_routing",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "planner",
+        "chief"
+      ],
+      "dimensions": [
+        "topology",
+        "topology_size",
+        "heterogeneity"
+      ],
+      "task_predicates": {},
+      "mechanism": "SyCCL 通过对称子需求/子拓扑合成并组合；OptCCL 在其对称定义下保留目标值，并用 mirrored Dantzig-Wolfe 复用同构子问题。",
+      "conditions": [
+        "映射保留带宽、资源能力和需求；故障或不均匀需求后需重新确认。"
+      ],
+      "tradeoffs": [
+        "对称分解大幅降低大规模搜索成本，但链路故障或异构需求会破坏等价类导致复用失效"
+      ],
+      "misuse": [
+        "两篇论文的对称性方法及保证不同。SyCCL §8 明确讨论高度不对称和动态场景下优势下降。"
+      ],
+      "proposed_agent_action": "Planner 先识别可证明的等价类，再复用局部模式；不符合对称条件时保留局部复用或转用其他方法。",
+      "validation_plan": "在对称图上先验证映射，再降速/移除单链路或改变需求，检查旧映射是否失效。",
+      "supporting_evidence": [
+        {
+          "source_id": "lit2026_syccl",
+          "url": "https://ennanzhai.github.io/pub/sigcomm25-syccl.pdf",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/syccl.pdf",
+          "sha256": "b9ffd26585730cf230996de4bd3550c3772323e3fd94620d227e073d238e24c9",
+          "locators": [
+            "SyCCL §3–5/§8; PDF pp.3–9,13",
+            "OptCCL §6, Theorem 6; PDF pp.9–10"
+          ]
+        },
+        {
+          "source_id": "lit2026_optccl",
+          "url": "https://www.cs.cornell.edu/~ragarwal/pubs/optccl.pdf",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/optccl.pdf",
+          "sha256": "9204defdc2948cd1398dac553e69fc1b991bc4777c29b23e42b81414e8fa9224",
+          "locators": [
+            "SyCCL §3–5/§8; PDF pp.3–9,13",
+            "OptCCL §6, Theorem 6; PDF pp.9–10"
+          ]
+        }
+      ],
+      "evidence_kind": "cross_paper_design_and_theorem",
+      "evidence_level": "literature_supported",
+      "causal_claim": "literature_mechanism_not_locally_measured",
+      "validation_status": "not_generation_validated",
+      "human_review_status": "approved_20261201",
+      "counterexamples": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 1
+      },
+      "created_at": "2026-12-04T07:04:45.619747+00:00"
+    },
+    {
+      "id": "lit-k11-forestcoll_blink_multitree_packing",
+      "title": "带宽主导时考虑容量加权的多树 packing",
+      "category": "literature_mechanism",
+      "knowledge_status": "candidate",
+      "priority_tier": "tier2_search_routing",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "planner",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "heterogeneity",
+        "topology",
+        "partitioning",
+        "message_size"
+      ],
+      "task_predicates": {
+        "heterogeneous_links": true
+      },
+      "mechanism": "ForestColl 用广播/聚合生成树及容量分配构造吞吐最优调度；Blink 提供更早的近似树 packing 路线。",
+      "conditions": [
+        "带宽主导，且具备正确的交换机和异构链路容量模型。"
+      ],
+      "tradeoffs": [
+        "容量加权多树在大消息带宽主导场景下可分散瓶颈负载，但不保证小消息延迟最优"
+      ],
+      "misuse": [
+        "ForestColl 的吞吐最优不等于小消息延迟最优；不能把其保证追溯赋予 Blink，也不能从树数量推断性能。"
+      ],
+      "proposed_agent_action": "对不同数据片分配不同 in-tree/out-tree 与权重，分散根、网关及瓶颈链路负载。",
+      "validation_plan": "分别测小/大消息，比较单树、均匀多树与容量加权树，报告最大链路负载和完成时间。",
+      "supporting_evidence": [
+        {
+          "source_id": "lit2026_forestcoll",
+          "url": "https://www.usenix.org/system/files/nsdi26-zhao-liangyu.pdf",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/forestcoll.pdf",
+          "sha256": "240e07ce03f0dcf385892888dc96cbb0898f198912f112132b0c1ba807bf9afd",
+          "locators": [
+            "ForestColl §3–5, Limitations; PDF pp.4–9",
+            "Blink §3–4"
+          ]
+        },
+        {
+          "source_id": "lit2026_blink",
+          "url": "https://proceedings.mlsys.org/paper_files/paper/2020/file/cd3a9a55f7f3723133fa4a13628cdf03-Paper.pdf",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/blink.pdf",
+          "sha256": "811ceda80cd6c9133d6294c742f5ecc9901445476b8032e530c702e91e6a3b5e",
+          "locators": [
+            "ForestColl §3–5, Limitations; PDF pp.4–9",
+            "Blink §3–4"
+          ]
+        }
+      ],
+      "evidence_kind": "paper_algorithm_with_objective_boundary",
+      "evidence_level": "literature_supported",
+      "causal_claim": "literature_mechanism_not_locally_measured",
+      "validation_status": "not_generation_validated",
+      "human_review_status": "approved_20261201",
+      "counterexamples": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 1
+      },
+      "created_at": "2026-12-04T07:04:45.619763+00:00"
+    },
+    {
+      "id": "lit-k12-heteccl_cegis_counterexample_constraints",
+      "title": "把反例转成结构约束，减少重复错误搜索",
+      "category": "literature_mechanism",
+      "knowledge_status": "candidate",
+      "priority_tier": "tier3_research_hypothesis",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "chief",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "dependency",
+        "execution_constraints",
+        "heterogeneity"
+      ],
+      "task_predicates": {},
+      "mechanism": "HeteCCL 以 step 级 chunking 表达异构容量，并通过 SMT 和 CEGIS 用反例细化搜索空间。",
+      "conditions": [
+        "反例能由验证器给出，且新约束只排除已证明不合法的结构。"
+      ],
+      "tradeoffs": [
+        "将已证不合法结构转为约束可减少无效重试，但误把性能慢当不可行反例会过早剪枝"
+      ],
+      "misuse": [
+        "本项目一次仿真慢于基线不是 SMT 不可行反例，不能据此永久剪掉一个算法族。chunking 也不能覆盖固定分片契约。"
+      ],
+      "proposed_agent_action": "提议将来源缺失、重复规约、依赖冲突转成可复用约束；这属于 Agent 系统迁移假设。",
+      "validation_plan": "对固定预算比较反例结构化与原始报错反馈的无效重试率、通过率及最终性能。",
+      "supporting_evidence": [
+        {
+          "source_id": "lit2026_heteccl",
+          "url": "https://www.usenix.org/system/files/nsdi26-hei.pdf",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/heteccl.pdf",
+          "sha256": "f2fcc67fafe4fdf47681f8ed0a4d06bb3f756d579b0576d95397a2446dc22156",
+          "locators": [
+            "§3–5; PDF pp.5–10"
+          ]
+        }
+      ],
+      "evidence_kind": "paper_design_plus_agent_transfer_inference",
+      "evidence_level": "literature_supported",
+      "causal_claim": "literature_mechanism_not_locally_measured",
+      "validation_status": "not_generation_validated",
+      "human_review_status": "approved_20261201",
+      "counterexamples": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 1
+      },
+      "created_at": "2026-12-04T07:04:45.619777+00:00"
+    },
+    {
+      "id": "lit-k13-sccl_latency_bandwidth_pareto",
+      "title": "保留延迟与带宽的 Pareto 候选",
+      "category": "literature_mechanism",
+      "knowledge_status": "candidate",
+      "priority_tier": "tier2_search_routing",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "planner",
+        "chief",
+        "auditor"
+      ],
+      "dimensions": [
+        "message_size",
+        "dependency",
+        "topology"
+      ],
+      "task_predicates": {},
+      "mechanism": "SCCL 在其算法类与拓扑成本模型内搜索从延迟到带宽的 Pareto 前沿。",
+      "conditions": [
+        "目标间存在可解释取舍，且可以保存多个非支配候选。"
+      ],
+      "tradeoffs": [
+        "保留多非支配候选避免硬编码排名，但增加候选管理与跨消息规模评估成本"
+      ],
+      "misuse": [
+        "只在声明的模型/算法类中称 Pareto 最优；不能当作全硬件、全消息尺寸的全局最优。"
+      ],
+      "proposed_agent_action": "知识卡保存条件与代价；Chief 按当前任务成本选择候选，避免形成永久算法排名。",
+      "validation_plan": "固定候选集合跨消息规模及启动成本评估，核对候选优劣的交叉点。",
+      "supporting_evidence": [
+        {
+          "source_id": "lit2026_sccl",
+          "url": "https://arxiv.org/pdf/2008.08708",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/sccl.pdf",
+          "sha256": "39212630e9cb68af6ea68758eb63a9250fbbd2701371e13b160fc40698a894a6",
+          "locators": [
+            "§2–3.7; PDF pp.3–6"
+          ]
+        }
+      ],
+      "evidence_kind": "paper_formulation",
+      "evidence_level": "literature_supported",
+      "causal_claim": "literature_mechanism_not_locally_measured",
+      "validation_status": "not_generation_validated",
+      "human_review_status": "approved_20261201",
+      "counterexamples": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 1
+      },
+      "created_at": "2026-12-04T07:04:45.619790+00:00"
+    },
+    {
+      "id": "lit-k14-tacos_fast_heuristic_vs_optimality",
+      "title": "把快速拓扑感知合成与最优性证明分开",
+      "category": "literature_mechanism",
+      "knowledge_status": "candidate",
+      "priority_tier": "tier3_research_hypothesis",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "chief",
+        "planner"
+      ],
+      "dimensions": [
+        "topology_size",
+        "topology",
+        "execution_constraints"
+      ],
+      "task_predicates": {},
+      "mechanism": "TACOS 使用 time-expanded network 与贪心匹配路线扩展拓扑感知合成规模。",
+      "conditions": [
+        "规模导致精确搜索不现实，且可接受有预算约束的启发式。"
+      ],
+      "tradeoffs": [
+        "贪心/启发式扩展大规模合成速度，但不提供性能最优证书"
+      ],
+      "misuse": [
+        "快速合成不构成性能最优证书；TACOS 与 TACCL 是不同工作。"
+      ],
+      "proposed_agent_action": "Chief 按预算选择精确合成、结构化启发式或模板，并分别记录合成时间和通信完成时间。",
+      "validation_plan": "小规模用可行下界/精确解检查 gap，大规模在同硬件模型和同预算下比完成时间。",
+      "supporting_evidence": [
+        {
+          "source_id": "lit2026_tacos",
+          "url": "https://arxiv.org/pdf/2304.05301",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/tacos.pdf",
+          "sha256": "244793e529d02171983ffa7addbb2b777987a3b48d0211c08961f39ae80d6e60",
+          "locators": [
+            "§III–IV; PDF pp.4–8"
+          ]
+        }
+      ],
+      "evidence_kind": "paper_heuristic",
+      "evidence_level": "literature_supported",
+      "causal_claim": "literature_mechanism_not_locally_measured",
+      "validation_status": "not_generation_validated",
+      "human_review_status": "approved_20261201",
+      "counterexamples": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 1
+      },
+      "created_at": "2026-12-04T07:04:45.619808+00:00"
+    },
+    {
+      "id": "lit-k15-mscclang_semantic_vs_execution_dag",
+      "title": "分开表示数据语义 DAG 与执行 DAG",
+      "category": "literature_mechanism",
+      "knowledge_status": "candidate",
+      "priority_tier": "tier1_generation_audit",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "dependency",
+        "partitioning",
+        "execution_constraints"
+      ],
+      "task_predicates": {},
+      "mechanism": "MSCCLang 将 chunk 级依赖降低为指令与执行安排，使流水、并行和融合保持正确的数据依赖。",
+      "conditions": [
+        "能明确表达每个数据片的产生、消费和更新，并保留必要因果顺序。"
+      ],
+      "tradeoffs": [
+        "精简非必要全局屏障可释放并行与流水，但需严格保证逐片因果顺序与无读写冲突"
+      ],
+      "misuse": [
+        "论文 GPU 编译器的无竞态与死锁保证不能自动赋予本项目 JSON 或 ns-3 调度；阶段少也不等于 kernel 开销低。"
+      ],
+      "proposed_agent_action": "当前 Generator 的 dependonstage 只承载必要依赖；Validator 检查覆盖、来源、读写冲突。",
+      "validation_plan": "保持通信语义不变比较逐片依赖与额外全局屏障，并检查执行器语义与冲突检测。",
+      "supporting_evidence": [
+        {
+          "source_id": "lit2026_mscclang",
+          "url": "https://parsa.epfl.ch/course-info/cs723/papers/MSCCLang.pdf",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/mscclang.pdf",
+          "sha256": "5818167aab8dba6529195e33bfff775cb892badf170568acaee1ae1efc63c180",
+          "locators": [
+            "§3–4; PDF pp.3–7"
+          ]
+        }
+      ],
+      "evidence_kind": "paper_compiler_design",
+      "evidence_level": "literature_supported",
+      "causal_claim": "literature_mechanism_not_locally_measured",
+      "validation_status": "not_generation_validated",
+      "human_review_status": "approved_20261201",
+      "counterexamples": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 1
+      },
+      "created_at": "2026-12-04T07:04:45.619821+00:00"
+    },
+    {
+      "id": "lit-k16-autoccl_runtime_context_interference",
+      "title": "通信微基准的赢家需要在运行上下文中复核",
+      "category": "literature_mechanism",
+      "knowledge_status": "candidate",
+      "priority_tier": "tier3_research_hypothesis",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "chief",
+        "auditor"
+      ],
+      "dimensions": [
+        "message_size",
+        "execution_constraints"
+      ],
+      "task_predicates": {},
+      "mechanism": "AutoCCL 将参数选择与计算通信干扰一起考虑；Theseus 的官方材料展示运行时 schedule 选择和一致切换方向，全文证明尚未审核。",
+      "conditions": [
+        "可提供并发计算、上下文与切换成本；若只有网络仿真则保留这些字段为未知。"
+      ],
+      "tradeoffs": [
+        "孤立通信仿真中的最优方案在并发计算干扰或切换开销下可能退化，需实机上下文复核"
+      ],
+      "misuse": [
+        "ns-3 结果不能证明 GPU kernel/SM 干扰收益；Theseus 尚未全文归档，不据摘要制造切换安全证明。"
+      ],
+      "proposed_agent_action": "知识检索绑定版本、消息大小和并发环境；运行时适配列为后续系统层候选。",
+      "validation_plan": "先完成隔离通信测量；有实机后比较有/无并发计算，并测选择和切换开销。",
+      "supporting_evidence": [
+        {
+          "source_id": "lit2026_autoccl",
+          "url": "https://www.usenix.org/system/files/nsdi25-xu-guanbin.pdf",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/autoccl.pdf",
+          "sha256": "6c3ba0f6e7ec0e7a08121b14b8a3e09ea64051ebbdd590ce7ab83f8c8264a039",
+          "locators": [
+            "§3–5; PDF正文; Theseus only indexed via official program/repository"
+          ]
+        }
+      ],
+      "evidence_kind": "paper_tuning_design",
+      "evidence_level": "literature_supported",
+      "causal_claim": "literature_mechanism_not_locally_measured",
+      "validation_status": "not_generation_validated",
+      "human_review_status": "approved_20261201",
+      "counterexamples": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 1
+      },
+      "created_at": "2026-12-04T07:04:45.619835+00:00"
+    },
+    {
+      "id": "rsi-json-only-schedule-emission",
+      "category": "dsl_repair",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "dependency",
+        "heterogeneity"
+      ],
+      "task_predicates": {
+        "topology_kind": "leaf_spine",
+        "heterogeneous_links": true,
+        "size_regime": "latency_dominated"
+      },
+      "mechanism": "Treat candidate schedule emission as a machine interface: output exactly one strict JSON object, preflight with JSON parse plus schema/DAG checks before audit, and on parse failure regenerate the same schedule without prose.",
+      "conditions": [
+        "Apply when candidate DSL/schedule text can be rejected by parsing, e.g. 'Expecting value: line 1 column 1', or when a matched run ends with generated_valid_candidates=0.",
+        "Use as a generator preflight before semantic checks for dependency-DAG collectives in this regime."
+      ],
+      "tradeoffs": [
+        "Adds a regeneration/repair step and removes explanatory formatting, but only fixes interface validity; it does not guarantee lower ns-3 latency."
+      ],
+      "misuse": [
+        "Do not equate JSON-valid output with a good schedule; keep channel/QP, dependency, and physics audits mandatory.",
+        "Do not generalize the allreduce win to allgather solely from shared predicates; the matched allgather trajectory produced no valid candidates."
+      ],
+      "dsl_template": "Emit exactly one JSON candidate object with no markdown fences or comments; if strict JSON parsing fails, regenerate the identical DAG silently and resubmit.",
+      "knowledge_status": "active",
+      "counterexamples": [],
+      "supporting_evidence": [
+        {
+          "card_id": "rsi-json-only-schedule-emission",
+          "decision": "promote",
+          "reason": "Passed A/B gate: 2 wins (>= 2), mean_gain=0.0939, 0 regressions.",
+          "in_predicate_wins": 2,
+          "min_support": 2,
+          "mean_gain": 0.0939,
+          "regressions": [],
+          "pairs": [
+            {
+              "case_id": "val-1",
+              "source": "gate_val",
+              "in_predicate": true,
+              "task_features": {
+                "op": "allgather",
+                "ranks": 8,
+                "input_bytes_per_rank": 32768,
+                "pieces": 2,
+                "bytes_per_piece": 16384.0,
+                "atom_bytes": 16384.0,
+                "topology_kind": "leaf_spine",
+                "link_speeds_gbps": [
+                  25,
+                  100
+                ],
+                "bandwidth_ratio": 4.0,
+                "heterogeneous_links": true,
+                "group_count": 2,
+                "has_group_boundary": true,
+                "latency_bw_ratio": 1.1444091796875,
+                "size_regime": "latency_dominated",
+                "has_qp_cap": true,
+                "has_channel_cap": false,
+                "max_sends": 4,
+                "max_recvs": 4,
+                "max_concurrent_qps": 8,
+                "max_total_qps_per_rank": null,
+                "launch_ns": 6000,
+                "min_chunk_bytes": 64,
+                "max_channels": 16,
+                "dependency_model": "dependency_dag",
+                "candidate_depth": null,
+                "physical_congestion": null
+              },
+              "verdict": "win",
+              "score": 0.1691,
+              "valid_delta": 1,
+              "duration_gain": 0.1691,
+              "rounds_saved": 0,
+              "ctrl_ns": 74274,
+              "treat_ns": 61717
+            },
+            {
+              "case_id": "val-2",
+              "source": "gate_val",
+              "in_predicate": true,
+              "task_features": {
+                "op": "allreduce",
+                "ranks": 8,
+                "input_bytes_per_rank": 524288,
+                "pieces": 2,
+                "bytes_per_piece": 262144.0,
+                "atom_bytes": 32768.0,
+                "topology_kind": "leaf_spine",
+                "link_speeds_gbps": [
+                  25,
+                  100
+                ],
+                "bandwidth_ratio": 4.0,
+                "heterogeneous_links": true,
+                "group_count": 2,
+                "has_group_boundary": true,
+                "latency_bw_ratio": 0.57220458984375,
+                "size_regime": "latency_dominated",
+                "has_qp_cap": true,
+                "has_channel_cap": false,
+                "max_sends": 4,
+                "max_recvs": 4,
+                "max_concurrent_qps": 8,
+                "max_total_qps_per_rank": null,
+                "launch_ns": 6000,
+                "min_chunk_bytes": 64,
+                "max_channels": 16,
+                "dependency_model": "dependency_dag",
+                "candidate_depth": null,
+                "physical_congestion": null
+              },
+              "verdict": "win",
+              "score": 0.0187,
+              "valid_delta": 1,
+              "duration_gain": 0.0187,
+              "rounds_saved": 0,
+              "ctrl_ns": 204656,
+              "treat_ns": 200829
+            },
+            {
+              "case_id": "val-3",
+              "source": "gate_val",
+              "in_predicate": false,
+              "task_features": {
+                "op": "allgather",
+                "ranks": 8,
+                "input_bytes_per_rank": 262144,
+                "pieces": 2,
+                "bytes_per_piece": 131072.0,
+                "atom_bytes": 131072.0,
+                "topology_kind": "leaf_spine",
+                "link_speeds_gbps": [
+                  25,
+                  100
+                ],
+                "bandwidth_ratio": 4.0,
+                "heterogeneous_links": true,
+                "group_count": 2,
+                "has_group_boundary": true,
+                "latency_bw_ratio": 0.1430511474609375,
+                "size_regime": "balanced",
+                "has_qp_cap": true,
+                "has_channel_cap": false,
+                "max_sends": 4,
+                "max_recvs": 4,
+                "max_concurrent_qps": 8,
+                "max_total_qps_per_rank": null,
+                "launch_ns": 6000,
+                "min_chunk_bytes": 64,
+                "max_channels": 16,
+                "dependency_model": "dependency_dag",
+                "candidate_depth": null,
+                "physical_congestion": null
+              },
+              "verdict": "skipped_out_of_predicate",
+              "score": 0.0,
+              "valid_delta": 0,
+              "duration_gain": null,
+              "rounds_saved": 0,
+              "ctrl_ns": null,
+              "treat_ns": null
+            },
+            {
+              "case_id": "val-4",
+              "source": "gate_val",
+              "in_predicate": false,
+              "task_features": {
+                "op": "allreduce",
+                "ranks": 8,
+                "input_bytes_per_rank": 2097152,
+                "pieces": 2,
+                "bytes_per_piece": 1048576.0,
+                "atom_bytes": 131072.0,
+                "topology_kind": "leaf_spine",
+                "link_speeds_gbps": [
+                  25,
+                  100
+                ],
+                "bandwidth_ratio": 4.0,
+                "heterogeneous_links": true,
+                "group_count": 2,
+                "has_group_boundary": true,
+                "latency_bw_ratio": 0.1430511474609375,
+                "size_regime": "balanced",
+                "has_qp_cap": true,
+                "has_channel_cap": false,
+                "max_sends": 4,
+                "max_recvs": 4,
+                "max_concurrent_qps": 8,
+                "max_total_qps_per_rank": null,
+                "launch_ns": 6000,
+                "min_chunk_bytes": 64,
+                "max_channels": 16,
+                "dependency_model": "dependency_dag",
+                "candidate_depth": null,
+                "physical_congestion": null
+              },
+              "verdict": "skipped_out_of_predicate",
+              "score": 0.0,
+              "valid_delta": 0,
+              "duration_gain": null,
+              "rounds_saved": 0,
+              "ctrl_ns": null,
+              "treat_ns": null
+            },
+            {
+              "case_id": "val-5",
+              "source": "gate_val",
+              "in_predicate": false,
+              "task_features": {
+                "op": "allgather",
+                "ranks": 8,
+                "input_bytes_per_rank": 2097152,
+                "pieces": 2,
+                "bytes_per_piece": 1048576.0,
+                "atom_bytes": 1048576.0,
+                "topology_kind": "leaf_spine",
+                "link_speeds_gbps": [
+                  25,
+                  100
+                ],
+                "bandwidth_ratio": 4.0,
+                "heterogeneous_links": true,
+                "group_count": 2,
+                "has_group_boundary": true,
+                "latency_bw_ratio": 0.017881393432617188,
+                "size_regime": "bandwidth_dominated",
+                "has_qp_cap": true,
+                "has_channel_cap": false,
+                "max_sends": 4,
+                "max_recvs": 4,
+                "max_concurrent_qps": 8,
+                "max_total_qps_per_rank": null,
+                "launch_ns": 6000,
+                "min_chunk_bytes": 64,
+                "max_channels": 16,
+                "dependency_model": "dependency_dag",
+                "candidate_depth": null,
+                "physical_congestion": null
+              },
+              "verdict": "skipped_out_of_predicate",
+              "score": 0.0,
+              "valid_delta": 0,
+              "duration_gain": null,
+              "rounds_saved": 0,
+              "ctrl_ns": null,
+              "treat_ns": null
+            },
+            {
+              "case_id": "val-6",
+              "source": "gate_val",
+              "in_predicate": false,
+              "task_features": {
+                "op": "allreduce",
+                "ranks": 8,
+                "input_bytes_per_rank": 8388608,
+                "pieces": 2,
+                "bytes_per_piece": 4194304.0,
+                "atom_bytes": 524288.0,
+                "topology_kind": "leaf_spine",
+                "link_speeds_gbps": [
+                  25,
+                  100
+                ],
+                "bandwidth_ratio": 4.0,
+                "heterogeneous_links": true,
+                "group_count": 2,
+                "has_group_boundary": true,
+                "latency_bw_ratio": 0.035762786865234375,
+                "size_regime": "bandwidth_dominated",
+                "has_qp_cap": true,
+                "has_channel_cap": false,
+                "max_sends": 4,
+                "max_recvs": 4,
+                "max_concurrent_qps": 8,
+                "max_total_qps_per_rank": null,
+                "launch_ns": 6000,
+                "min_chunk_bytes": 64,
+                "max_channels": 16,
+                "dependency_model": "dependency_dag",
+                "candidate_depth": null,
+                "physical_congestion": null
+              },
+              "verdict": "skipped_out_of_predicate",
+              "score": 0.0,
+              "valid_delta": 0,
+              "duration_gain": null,
+              "rounds_saved": 0,
+              "ctrl_ns": null,
+              "treat_ns": null
+            }
+          ]
+        }
+      ],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5939,
+        "last_updated_version": 5
+      },
+      "created_at": "2026-12-04T07:33:33.346479+00:00"
+    },
+    {
+      "id": "rsi-reduce-once-chunk-invariant",
+      "category": "dsl_repair",
+      "operations": [
+        "allreduce"
+      ],
+      "roles": [
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "dependency"
+      ],
+      "task_predicates": {
+        "topology_kind": "leaf_spine",
+        "heterogeneous_links": true,
+        "size_regime": "latency_dominated"
+      },
+      "mechanism": "Enforce a reduce-once invariant across the emitted schedule DAG: for every (rank, chunk) pair, at most one reduction of the same partial contribution may occur. Before emission, simulate chunk flow in topological order, tracking reduced[rank] as a set of chunk indices; any step that would reduce a chunk already reduced at that rank (observed rejection: 'stage 2: double reduction at rank 1 chunk 0') is a hard violation — regenerate the step by removing the duplicate reduction or rerouting the partial so each chunk's contributions are combined exactly once per rank before the broadcast phase.",
+      "conditions": [
+        "Chunked allreduce emitted as a multi-stage dependency DAG over pieces (observed with 2 pieces, latency-dominated messages on 25/100G leaf-spine)",
+        "Generator adds extra fan-in/tree levels to exploit fast intra-leaf 100G links, which is precisely where duplicate (rank, chunk) reductions are introduced"
+      ],
+      "tradeoffs": [
+        "Preflight chunk-ownership simulation adds O(steps) bookkeeping per candidate before audit",
+        "Prunes schedules using intentionally redundant reductions, slightly shrinking the exploration space"
+      ],
+      "misuse": [
+        "Do not apply to allgather/broadcast: they have no reduction semantics and duplicate chunk copies are expected",
+        "Do not flag legitimate staged accumulation where a rank combines *different* partial sets of the same chunk across stages; the invariant forbids re-reducing an already-reduced contribution, not multi-stage combining"
+      ],
+      "dsl_template": "preflight(schedule): reduced = {r: set() for r in ranks}; for step in topo_order(schedule.steps): if step.op == 'reduce': assert step.chunk not in reduced[step.dst], 'double reduction at rank {step.dst} chunk {step.chunk}'; reduced[step.dst].add(step.chunk)",
+      "knowledge_status": "archived",
+      "counterexamples": [
+        {
+          "case_id": "val-2",
+          "source": "gate_val",
+          "in_predicate": true,
+          "task_features": {
+            "op": "allreduce",
+            "ranks": 8,
+            "input_bytes_per_rank": 524288,
+            "pieces": 2,
+            "bytes_per_piece": 262144.0,
+            "atom_bytes": 32768.0,
+            "topology_kind": "leaf_spine",
+            "link_speeds_gbps": [
+              25,
+              100
+            ],
+            "bandwidth_ratio": 4.0,
+            "heterogeneous_links": true,
+            "group_count": 2,
+            "has_group_boundary": true,
+            "latency_bw_ratio": 0.57220458984375,
+            "size_regime": "latency_dominated",
+            "has_qp_cap": true,
+            "has_channel_cap": false,
+            "max_sends": 4,
+            "max_recvs": 4,
+            "max_concurrent_qps": 8,
+            "max_total_qps_per_rank": null,
+            "launch_ns": 6000,
+            "min_chunk_bytes": 64,
+            "max_channels": 16,
+            "dependency_model": "dependency_dag",
+            "candidate_depth": null,
+            "physical_congestion": null
+          },
+          "verdict": "regress",
+          "score": -1.0,
+          "valid_delta": -2,
+          "duration_gain": -0.9526,
+          "rounds_saved": 2,
+          "ctrl_ns": 250994,
+          "treat_ns": 490095
+        }
+      ],
+      "supporting_evidence": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 5
+      },
+      "created_at": "2026-12-04T10:02:51.770164+00:00",
+      "archived_reason": "Regressed on 1 case(s) with zero in-predicate wins."
+    },
+    {
+      "id": "rsi-rail-bandwidth-weighted-partition",
+      "category": "experimental_experience",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "planner",
+        "generator"
+      ],
+      "dimensions": [
+        "heterogeneity",
+        "message_size",
+        "dependency"
+      ],
+      "task_predicates": {
+        "has_multi_rail": true,
+        "heterogeneous_links": true,
+        "rail_asymmetry_ratio": {
+          "$gte": 2.0
+        },
+        "size_regime": "bandwidth_dominated"
+      },
+      "mechanism": "On asymmetric multi-rail topologies, partition payload by effective per-rail bandwidth so every rail drains simultaneously. For allgather/reduction ring schedules, proportional weights (e.g. degraded rail ~1/4 of healthy rail bytes) avoid a single slow rail dominating; for reduction designs that can keep correctness coverage, the degraded rail may be starved to a near-zero lane while healthy rails carry the bulk. Verify sum(piece_bytes/chunk_weights) exactly equals the input byte budget before emission.",
+      "conditions": [
+        "One logical piece/chunk can be mapped to each rail or rail-pair and the partition API allows nonuniform piece_bytes or chunk_weights.",
+        "Degraded and healthy rails are distinguishable from topology metadata and the collective is bandwidth-dominated.",
+        "Macro expansion still preserves complete data coverage and reduction-once invariants."
+      ],
+      "tradeoffs": [
+        "Exact byte-sum and coverage checks are required; rounding errors cause immediate rejection.",
+        "Over-starving a rail can underuse available path diversity and leave a small final tail on healthy rails.",
+        "More slices/rounds can add stage-launch and dependency depth."
+      ],
+      "misuse": [
+        "Do not use proportional unequal weights when rails are symmetric or the macro requires equal chunks.",
+        "Do not starve a degraded rail if it is the only path carrying a required unique data segment.",
+        "Avoid near-zero lanes for latency-dominated tiny messages where launch overhead dominates."
+      ],
+      "dsl_template": "partition: use explicit piece_bytes or chunk_weights scaled by effective rail bandwidth; assert sum(bytes)==input_bytes and every rank/rail mapping is covered.",
+      "knowledge_status": "active",
+      "counterexamples": [
+        {
+          "case_id": "val-2",
+          "source": "gate_val",
+          "in_predicate": true,
+          "task_features": {
+            "op": "allreduce",
+            "ranks": 8,
+            "input_bytes_per_rank": 4194304,
+            "pieces": 1,
+            "bytes_per_piece": 4194304.0,
+            "atom_bytes": 524288.0,
+            "topology_kind": "rail_optimized",
+            "link_speeds_gbps": [
+              25,
+              100,
+              400
+            ],
+            "bandwidth_ratio": 16.0,
+            "heterogeneous_links": true,
+            "has_multi_rail": true,
+            "intra_inter_bw_ratio": 16.0,
+            "rail_asymmetry_ratio": 4.0,
+            "group_count": 4,
+            "has_group_boundary": true,
+            "latency_bw_ratio": 0.035762786865234375,
+            "size_regime": "bandwidth_dominated",
+            "has_qp_cap": true,
+            "has_channel_cap": false,
+            "max_sends": 4,
+            "max_recvs": 4,
+            "max_concurrent_qps": 8,
+            "max_total_qps_per_rank": null,
+            "launch_ns": 6000,
+            "min_chunk_bytes": 64,
+            "max_channels": 16,
+            "dependency_model": "dependency_dag",
+            "candidate_depth": null,
+            "physical_congestion": null
+          },
+          "verdict": "regress",
+          "score": -1.0,
+          "valid_delta": -1,
+          "duration_gain": -4.1931,
+          "rounds_saved": 2,
+          "ctrl_ns": 283271,
+          "treat_ns": 1471044
+        }
+      ],
+      "supporting_evidence": [
+        {
+          "card_id": "rsi-rail-bandwidth-weighted-partition",
+          "decision": "promote",
+          "reason": "Passed A/B gate: 1/2 wins (rate=0.50 >= 0.5), mean_gain=0.4037, severe_regressions=0.",
+          "in_predicate_wins": 1,
+          "total_matched": 2,
+          "win_rate": 0.5,
+          "min_support": 1,
+          "mean_gain": 0.4037,
+          "regressions": [],
+          "pairs": [
+            {
+              "case_id": "val-3",
+              "source": "gate_val",
+              "in_predicate": false,
+              "task_features": {
+                "op": "allgather",
+                "ranks": 8,
+                "input_bytes_per_rank": 4194304,
+                "pieces": 1,
+                "bytes_per_piece": 4194304.0,
+                "atom_bytes": 4194304.0,
+                "topology_kind": "leaf_spine",
+                "link_speeds_gbps": [
+                  25,
+                  100
+                ],
+                "bandwidth_ratio": 4.0,
+                "heterogeneous_links": true,
+                "has_multi_rail": false,
+                "intra_inter_bw_ratio": null,
+                "rail_asymmetry_ratio": null,
+                "group_count": 2,
+                "has_group_boundary": true,
+                "latency_bw_ratio": 0.004470348358154297,
+                "size_regime": "bandwidth_dominated",
+                "has_qp_cap": true,
+                "has_channel_cap": false,
+                "max_sends": 4,
+                "max_recvs": 4,
+                "max_concurrent_qps": 8,
+                "max_total_qps_per_rank": null,
+                "launch_ns": 6000,
+                "min_chunk_bytes": 64,
+                "max_channels": 16,
+                "dependency_model": "dependency_dag",
+                "candidate_depth": null,
+                "physical_congestion": null
+              },
+              "verdict": "skipped_out_of_predicate",
+              "score": 0.0,
+              "valid_delta": 0,
+              "duration_gain": null,
+              "rounds_saved": 0,
+              "ctrl_ns": null,
+              "treat_ns": null
+            },
+            {
+              "case_id": "val-4",
+              "source": "gate_val",
+              "in_predicate": false,
+              "task_features": {
+                "op": "allreduce",
+                "ranks": 8,
+                "input_bytes_per_rank": 4194304,
+                "pieces": 1,
+                "bytes_per_piece": 4194304.0,
+                "atom_bytes": 524288.0,
+                "topology_kind": "leaf_spine",
+                "link_speeds_gbps": [
+                  25,
+                  100
+                ],
+                "bandwidth_ratio": 4.0,
+                "heterogeneous_links": true,
+                "has_multi_rail": false,
+                "intra_inter_bw_ratio": null,
+                "rail_asymmetry_ratio": null,
+                "group_count": 2,
+                "has_group_boundary": true,
+                "latency_bw_ratio": 0.035762786865234375,
+                "size_regime": "bandwidth_dominated",
+                "has_qp_cap": true,
+                "has_channel_cap": false,
+                "max_sends": 4,
+                "max_recvs": 4,
+                "max_concurrent_qps": 8,
+                "max_total_qps_per_rank": null,
+                "launch_ns": 6000,
+                "min_chunk_bytes": 64,
+                "max_channels": 16,
+                "dependency_model": "dependency_dag",
+                "candidate_depth": null,
+                "physical_congestion": null
+              },
+              "verdict": "skipped_out_of_predicate",
+              "score": 0.0,
+              "valid_delta": 0,
+              "duration_gain": null,
+              "rounds_saved": 0,
+              "ctrl_ns": null,
+              "treat_ns": null
+            },
+            {
+              "case_id": "val-5",
+              "source": "gate_val",
+              "in_predicate": false,
+              "task_features": {
+                "op": "allgather",
+                "ranks": 8,
+                "input_bytes_per_rank": 4194304,
+                "pieces": 1,
+                "bytes_per_piece": 4194304.0,
+                "atom_bytes": 4194304.0,
+                "topology_kind": "fat_tree",
+                "link_speeds_gbps": [
+                  25,
+                  100
+                ],
+                "bandwidth_ratio": 4.0,
+                "heterogeneous_links": true,
+                "has_multi_rail": false,
+                "intra_inter_bw_ratio": null,
+                "rail_asymmetry_ratio": null,
+                "group_count": 4,
+                "has_group_boundary": true,
+                "latency_bw_ratio": 0.004470348358154297,
+                "size_regime": "bandwidth_dominated",
+                "has_qp_cap": true,
+                "has_channel_cap": false,
+                "max_sends": 4,
+                "max_recvs": 4,
+                "max_concurrent_qps": 8,
+                "max_total_qps_per_rank": null,
+                "launch_ns": 6000,
+                "min_chunk_bytes": 64,
+                "max_channels": 16,
+                "dependency_model": "dependency_dag",
+                "candidate_depth": null,
+                "physical_congestion": null
+              },
+              "verdict": "skipped_out_of_predicate",
+              "score": 0.0,
+              "valid_delta": 0,
+              "duration_gain": null,
+              "rounds_saved": 0,
+              "ctrl_ns": null,
+              "treat_ns": null
+            },
+            {
+              "case_id": "val-6",
+              "source": "gate_val",
+              "in_predicate": false,
+              "task_features": {
+                "op": "allreduce",
+                "ranks": 8,
+                "input_bytes_per_rank": 4194304,
+                "pieces": 1,
+                "bytes_per_piece": 4194304.0,
+                "atom_bytes": 524288.0,
+                "topology_kind": "fat_tree",
+                "link_speeds_gbps": [
+                  25,
+                  100
+                ],
+                "bandwidth_ratio": 4.0,
+                "heterogeneous_links": true,
+                "has_multi_rail": false,
+                "intra_inter_bw_ratio": null,
+                "rail_asymmetry_ratio": null,
+                "group_count": 4,
+                "has_group_boundary": true,
+                "latency_bw_ratio": 0.035762786865234375,
+                "size_regime": "bandwidth_dominated",
+                "has_qp_cap": true,
+                "has_channel_cap": false,
+                "max_sends": 4,
+                "max_recvs": 4,
+                "max_concurrent_qps": 8,
+                "max_total_qps_per_rank": null,
+                "launch_ns": 6000,
+                "min_chunk_bytes": 64,
+                "max_channels": 16,
+                "dependency_model": "dependency_dag",
+                "candidate_depth": null,
+                "physical_congestion": null
+              },
+              "verdict": "skipped_out_of_predicate",
+              "score": 0.0,
+              "valid_delta": 0,
+              "duration_gain": null,
+              "rounds_saved": 0,
+              "ctrl_ns": null,
+              "treat_ns": null
+            },
+            {
+              "case_id": "val-1",
+              "source": "gate_val",
+              "in_predicate": true,
+              "task_features": {
+                "op": "allgather",
+                "ranks": 8,
+                "input_bytes_per_rank": 4194304,
+                "pieces": 1,
+                "bytes_per_piece": 4194304.0,
+                "atom_bytes": 4194304.0,
+                "topology_kind": "rail_optimized",
+                "link_speeds_gbps": [
+                  25,
+                  100,
+                  400
+                ],
+                "bandwidth_ratio": 16.0,
+                "heterogeneous_links": true,
+                "has_multi_rail": true,
+                "intra_inter_bw_ratio": 16.0,
+                "rail_asymmetry_ratio": 4.0,
+                "group_count": 4,
+                "has_group_boundary": true,
+                "latency_bw_ratio": 0.004470348358154297,
+                "size_regime": "bandwidth_dominated",
+                "has_qp_cap": true,
+                "has_channel_cap": false,
+                "max_sends": 4,
+                "max_recvs": 4,
+                "max_concurrent_qps": 8,
+                "max_total_qps_per_rank": null,
+                "launch_ns": 6000,
+                "min_chunk_bytes": 64,
+                "max_channels": 16,
+                "dependency_model": "dependency_dag",
+                "candidate_depth": null,
+                "physical_congestion": null
+              },
+              "verdict": "neutral",
+              "score": 0.0,
+              "valid_delta": 0,
+              "duration_gain": 0.0,
+              "rounds_saved": 0,
+              "ctrl_ns": 1065564,
+              "treat_ns": 1065564
+            },
+            {
+              "case_id": "val-2",
+              "source": "gate_val",
+              "in_predicate": true,
+              "task_features": {
+                "op": "allreduce",
+                "ranks": 8,
+                "input_bytes_per_rank": 4194304,
+                "pieces": 1,
+                "bytes_per_piece": 4194304.0,
+                "atom_bytes": 524288.0,
+                "topology_kind": "rail_optimized",
+                "link_speeds_gbps": [
+                  25,
+                  100,
+                  400
+                ],
+                "bandwidth_ratio": 16.0,
+                "heterogeneous_links": true,
+                "has_multi_rail": true,
+                "intra_inter_bw_ratio": 16.0,
+                "rail_asymmetry_ratio": 4.0,
+                "group_count": 4,
+                "has_group_boundary": true,
+                "latency_bw_ratio": 0.035762786865234375,
+                "size_regime": "bandwidth_dominated",
+                "has_qp_cap": true,
+                "has_channel_cap": false,
+                "max_sends": 4,
+                "max_recvs": 4,
+                "max_concurrent_qps": 8,
+                "max_total_qps_per_rank": null,
+                "launch_ns": 6000,
+                "min_chunk_bytes": 64,
+                "max_channels": 16,
+                "dependency_model": "dependency_dag",
+                "candidate_depth": null,
+                "physical_congestion": null
+              },
+              "verdict": "win",
+              "score": 0.8074,
+              "valid_delta": 1,
+              "duration_gain": 0.8074,
+              "rounds_saved": -2,
+              "ctrl_ns": 1471044,
+              "treat_ns": 283271
+            }
+          ]
+        }
+      ],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.9037,
+        "last_updated_version": 33
+      },
+      "created_at": "2026-12-22T07:07:15.428179+00:00",
+      "archived_reason": "Regressed on 1 case(s) with zero in-predicate wins."
+    },
+    {
+      "id": "rsi-large-ecmp-fine-slice-pipeline",
+      "category": "experimental_experience",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "planner",
+        "generator"
+      ],
+      "dimensions": [
+        "heterogeneity",
+        "message_size",
+        "dependency"
+      ],
+      "task_predicates": {
+        "heterogeneous_links": true,
+        "bandwidth_ratio": {
+          "$gte": 8.0
+        },
+        "has_group_boundary": true,
+        "size_regime": "bandwidth_dominated"
+      },
+      "mechanism": "When large payloads traverse a degraded shared fabric with ECMP multipath, split each channel payload into >=4 fine slices and pipeline slice-level dependencies across channels. Multiplying flows spreads load over multipath links, reducing hash-collision variance and macro-level head-of-line blocking; align dependencies to slice-level [stage,channel] cells so ready slices advance without a cross-channel barrier while keeping peak concurrent QPs within the cap.",
+      "conditions": [
+        "Latency_bw_ratio is small enough that stage/launch overhead is amortized by large message transfer.",
+        "Topology provides multipath ECMP entropy across the degraded fabric.",
+        "Per-rank max_sends/max_recvs and concurrent QP caps permit slice-level concurrency."
+      ],
+      "tradeoffs": [
+        "Stage and event counts can grow by an order of magnitude (e.g. 20->160 stages), adding startup overhead.",
+        "Excessive slice count can increase contention on degraded links or exceed QP caps.",
+        "Fine slicing requires exact dependency coordinates for every slice/channel cell."
+      ],
+      "misuse": [
+        "Do not apply to moderate balanced or latency-dominated payloads where launch overhead dominates.",
+        "Do not apply when the topology has a single non-ECMP bottleneck path where extra flows only add contention.",
+        "Avoid when the QP/send/recv caps forbid concurrent slice flows.",
+        "Do NOT apply to AllReduce where fine slicing inflates two-phase reduction stage overhead."
+      ],
+      "dsl_template": "Subdivide each channel payload into K>=4 equal slices; emit per-slice [stage,channel] work and depend only on that slice's prior-stage cells; cap concurrent send/recv QPs.",
+      "knowledge_status": "archived",
+      "counterexamples": [
+        {
+          "case_id": "val-2",
+          "source": "gate_val",
+          "in_predicate": true,
+          "task_features": {
+            "op": "allreduce",
+            "ranks": 8,
+            "input_bytes_per_rank": 4194304,
+            "pieces": 1,
+            "bytes_per_piece": 4194304.0,
+            "atom_bytes": 524288.0,
+            "topology_kind": "rail_optimized",
+            "link_speeds_gbps": [
+              25,
+              100,
+              400
+            ],
+            "bandwidth_ratio": 16.0,
+            "heterogeneous_links": true,
+            "has_multi_rail": true,
+            "intra_inter_bw_ratio": 16.0,
+            "rail_asymmetry_ratio": 4.0,
+            "group_count": 4,
+            "has_group_boundary": true,
+            "latency_bw_ratio": 0.035762786865234375,
+            "size_regime": "bandwidth_dominated",
+            "has_qp_cap": true,
+            "has_channel_cap": false,
+            "max_sends": 4,
+            "max_recvs": 4,
+            "max_concurrent_qps": 8,
+            "max_total_qps_per_rank": null,
+            "launch_ns": 6000,
+            "min_chunk_bytes": 64,
+            "max_channels": 16,
+            "dependency_model": "dependency_dag",
+            "candidate_depth": null,
+            "physical_congestion": null
+          },
+          "verdict": "regress",
+          "score": -1.0,
+          "valid_delta": -1,
+          "duration_gain": -0.1279,
+          "rounds_saved": 0,
+          "ctrl_ns": 268516,
+          "treat_ns": 302848
+        },
+        {
+          "case_id": "val-2",
+          "op": "allreduce",
+          "topology": "rail_optimized",
+          "gain": -0.1279,
+          "reason": "Fine slicing increases two-phase reduction overhead on AllReduce; restrict to AllGather."
+        },
+        {
+          "case_id": "val-2",
+          "source": "gate_val",
+          "in_predicate": true,
+          "task_features": {
+            "op": "allreduce",
+            "ranks": 8,
+            "input_bytes_per_rank": 4194304,
+            "pieces": 1,
+            "bytes_per_piece": 4194304.0,
+            "atom_bytes": 524288.0,
+            "topology_kind": "rail_optimized",
+            "link_speeds_gbps": [
+              25,
+              100,
+              400
+            ],
+            "bandwidth_ratio": 16.0,
+            "heterogeneous_links": true,
+            "has_multi_rail": true,
+            "intra_inter_bw_ratio": 16.0,
+            "rail_asymmetry_ratio": 4.0,
+            "group_count": 4,
+            "has_group_boundary": true,
+            "latency_bw_ratio": 0.035762786865234375,
+            "size_regime": "bandwidth_dominated",
+            "has_qp_cap": true,
+            "has_channel_cap": false,
+            "max_sends": 4,
+            "max_recvs": 4,
+            "max_concurrent_qps": 8,
+            "max_total_qps_per_rank": null,
+            "launch_ns": 6000,
+            "min_chunk_bytes": 64,
+            "max_channels": 16,
+            "dependency_model": "dependency_dag",
+            "candidate_depth": null,
+            "physical_congestion": null
+          },
+          "verdict": "regress",
+          "score": -0.4842,
+          "valid_delta": 0,
+          "duration_gain": -0.4842,
+          "rounds_saved": 0,
+          "ctrl_ns": 283271,
+          "treat_ns": 420428
+        }
+      ],
+      "supporting_evidence": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 11
+      },
+      "created_at": "2026-12-22T07:07:57.638339+00:00",
+      "archived_reason": "Regressed on 1 case(s) with zero in-predicate wins."
+    },
+    {
+      "id": "rsi-moderate-coarse-slice-overlap",
+      "category": "experimental_experience",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "planner",
+        "generator"
+      ],
+      "dimensions": [
+        "heterogeneity",
+        "message_size",
+        "dependency"
+      ],
+      "task_predicates": {
+        "heterogeneous_links": true,
+        "bandwidth_ratio": {
+          "$gte": 8.0
+        },
+        "has_group_boundary": true,
+        "size_regime": "balanced"
+      },
+      "mechanism": "In balanced regimes where launch cost and bandwidth cost are comparable, prefer coarse 2-slice partitioning and assign all available channels concurrently across the two slices. Remove serial inter-slice dependon that creates false barriers; this cuts dependency depth (e.g. 15->6) and startup overhead while still balancing degraded-link drain.",
+      "conditions": [
+        "Max_channels is sufficient to give both slices concurrent channel segments.",
+        "Payload is large enough to saturate degraded links but small enough that deep stage chains and launch overhead are material.",
+        "Each slice's dependency can be expressed directly against its lane and intra-group doubling/broadcast footprint."
+      ],
+      "tradeoffs": [
+        "Fewer slices create larger per-flow bytes on bottleneck edges, increasing single-flow drain time.",
+        "Concurrency peaks can rise (e.g. ~6 QPs) and must stay under caps.",
+        "If slice weights are imbalanced, one slice becomes a tail."
+      ],
+      "misuse": [
+        "Do not use coarse slicing for very large bandwidth-dominated messages needing many flows to average ECMP collisions.",
+        "Do not use for tiny latency-dominated messages where splitting itself is overhead.",
+        "Do not remove dependencies if stage footprints overlap in (stage,channel) space."
+      ],
+      "dsl_template": "Use 2 coarse slices; map channels to both slices concurrently; let slice C depend only on its matching lane slice and group-local macro cells, not on the other slice.",
+      "knowledge_status": "archived",
+      "counterexamples": [],
+      "supporting_evidence": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 14
+      },
+      "created_at": "2026-12-22T07:08:30.725980+00:00",
+      "archived_reason": "Insufficient support/gain: wins=0 (need 1), mean_gain=0.0000."
+    },
+    {
+      "id": "rsi-degraded-cut-min-crossing",
+      "category": "experimental_experience",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "planner",
+        "generator"
+      ],
+      "dimensions": [
+        "heterogeneity",
+        "message_size",
+        "dependency"
+      ],
+      "task_predicates": {
+        "topology_kind": "leaf_spine",
+        "heterogeneous_links": true,
+        "has_group_boundary": true,
+        "size_regime": "bandwidth_dominated"
+      },
+      "mechanism": "Identify the tightest degraded group cut (e.g. leaf uplink) and structure the collective so each datum crosses that cut at most once, then relay via an elected gateway or democratic-gateway pattern to the remaining groups. Stripe equal slices across cut flows, keep cut traffic near the physical-cut lower bound, and overlap fast intra-group exchange/relay with slow cut drain using per-channel DAG dependencies instead of cross-channel barriers.",
+      "conditions": [
+        "The topology exposes a clear group boundary whose cut bandwidth is the dominant bottleneck.",
+        "Relay/gateway ranks or groups can be selected without violating send/recv and QP caps.",
+        "Partitioning/ring macros allow equal stripes to be mapped to cut-crossing flows."
+      ],
+      "tradeoffs": [
+        "Gateway/relay groups bear extra traffic and may create send imbalance or a final relay tail.",
+        "More channels and dependency cells are needed to overlap fast-side work with cut drain.",
+        "ECMP hash skew can still double worst-case drain on degraded cut links."
+      ],
+      "misuse": [
+        "Do not apply when the bottleneck is endpoint NVLink or compute, not a group cut.",
+        "Do not relay through a gateway if it duplicates reduction or breaks allgather uniqueness.",
+        "Avoid if sufficient cut-bypass paths exist and direct exchange is cheaper."
+      ],
+      "dsl_template": "Stripe payload into equal pieces; emit one cut-crossing ring/direct flow per stripe; relay remaining groups through gateway; depend on per-channel slice cells only.",
+      "knowledge_status": "archived",
+      "counterexamples": [
+        {
+          "case_id": "val-3",
+          "source": "gate_val",
+          "in_predicate": true,
+          "task_features": {
+            "op": "allgather",
+            "ranks": 8,
+            "input_bytes_per_rank": 4194304,
+            "pieces": 1,
+            "bytes_per_piece": 4194304.0,
+            "atom_bytes": 4194304.0,
+            "topology_kind": "leaf_spine",
+            "link_speeds_gbps": [
+              25,
+              100
+            ],
+            "bandwidth_ratio": 4.0,
+            "heterogeneous_links": true,
+            "has_multi_rail": false,
+            "intra_inter_bw_ratio": null,
+            "rail_asymmetry_ratio": null,
+            "group_count": 2,
+            "has_group_boundary": true,
+            "latency_bw_ratio": 0.004470348358154297,
+            "size_regime": "bandwidth_dominated",
+            "has_qp_cap": true,
+            "has_channel_cap": false,
+            "max_sends": 4,
+            "max_recvs": 4,
+            "max_concurrent_qps": 8,
+            "max_total_qps_per_rank": null,
+            "launch_ns": 6000,
+            "min_chunk_bytes": 64,
+            "max_channels": 16,
+            "dependency_model": "dependency_dag",
+            "candidate_depth": null,
+            "physical_congestion": null
+          },
+          "verdict": "regress",
+          "score": -0.2049,
+          "valid_delta": 0,
+          "duration_gain": -0.2049,
+          "rounds_saved": 0,
+          "ctrl_ns": 4879258,
+          "treat_ns": 5878966
+        }
+      ],
+      "supporting_evidence": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 17
+      },
+      "created_at": "2026-12-22T07:40:16.110798+00:00",
+      "archived_reason": "Regressed on 2 case(s) with zero in-predicate wins."
+    },
+    {
+      "id": "rsi-two-round-nvlink-saturation",
+      "category": "experimental_experience",
+      "operations": [
+        "allreduce",
+        "allgather"
+      ],
+      "roles": [
+        "planner",
+        "generator"
+      ],
+      "dimensions": [
+        "heterogeneity",
+        "message_size",
+        "dependency"
+      ],
+      "task_predicates": {
+        "has_multi_rail": true,
+        "heterogeneous_links": true,
+        "intra_inter_bw_ratio": {
+          "$gte": 4.0
+        },
+        "size_regime": "bandwidth_dominated"
+      },
+      "mechanism": "For large messages where fast intra-node links are expected to dominate measured drain, split the weighted multi-rail schedule into >=2 rounds and pipeline them: overlap next-round reduce-scatter with current-round rail exchange and prior-round allgather with next exchange. This keeps intra-node links near-continuously busy instead of serializing RS->rail exchange->AG; use bandwidth-weighted partitions within each round.",
+      "conditions": [
+        "Intra-inter bandwidth ratio is large enough that NVLink/intra-node traffic becomes the structural bottleneck once slow rails are avoided.",
+        "Payload is large enough to amortize doubled step count and stage-launch overhead.",
+        "QP and send/recv caps allow overlapping rounds without exceeding limits."
+      ],
+      "tradeoffs": [
+        "Dependency depth, stage count, and QP count increase significantly (e.g. 36->72 stages, 240->480 QPs).",
+        "Requires exact per-round partition sums and careful overlap dependencies.",
+        "Macro-level exchange barriers may cap achievable overlap."
+      ],
+      "misuse": [
+        "Do not use for small balanced messages where extra launch overhead exceeds overlap gain.",
+        "Do not use if inter-rail transfer, not intra-node traffic, is the true bottleneck.",
+        "Avoid if overlap would exceed max concurrent QPs."
+      ],
+      "dsl_template": "Create R>=2 weighted rounds; emit RS_r, exchange_r, AG_r with dependencies allowing RS_{r+1} to overlap exchange_r and AG_r to overlap exchange_{r+1}.",
+      "knowledge_status": "archived",
+      "counterexamples": [
+        {
+          "case_id": "val-2",
+          "source": "gate_val",
+          "in_predicate": true,
+          "task_features": {
+            "op": "allreduce",
+            "ranks": 8,
+            "input_bytes_per_rank": 4194304,
+            "pieces": 1,
+            "bytes_per_piece": 4194304.0,
+            "atom_bytes": 524288.0,
+            "topology_kind": "rail_optimized",
+            "link_speeds_gbps": [
+              25,
+              100,
+              400
+            ],
+            "bandwidth_ratio": 16.0,
+            "heterogeneous_links": true,
+            "has_multi_rail": true,
+            "intra_inter_bw_ratio": 16.0,
+            "rail_asymmetry_ratio": 4.0,
+            "group_count": 4,
+            "has_group_boundary": true,
+            "latency_bw_ratio": 0.035762786865234375,
+            "size_regime": "bandwidth_dominated",
+            "has_qp_cap": true,
+            "has_channel_cap": false,
+            "max_sends": 4,
+            "max_recvs": 4,
+            "max_concurrent_qps": 8,
+            "max_total_qps_per_rank": null,
+            "launch_ns": 6000,
+            "min_chunk_bytes": 64,
+            "max_channels": 16,
+            "dependency_model": "dependency_dag",
+            "candidate_depth": null,
+            "physical_congestion": null
+          },
+          "verdict": "regress",
+          "score": -0.6433,
+          "valid_delta": 0,
+          "duration_gain": -0.6433,
+          "rounds_saved": -1,
+          "ctrl_ns": 292248,
+          "treat_ns": 480253
+        }
+      ],
+      "supporting_evidence": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 20
+      },
+      "created_at": "2026-12-22T07:41:12.085637+00:00",
+      "archived_reason": "Regressed on 1 case(s) with zero in-predicate wins."
+    },
+    {
+      "id": "rsi-preflight-grid-json-legality",
+      "category": "dsl_repair",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "dependency"
+      ],
+      "task_predicates": {},
+      "mechanism": "Treat schedule emission as a machine interface and run a preflight before audit: emit exactly one strict JSON object with no prose; verify every (stage, channel) cell is unique; verify overlapping macro footprints declare complete dependon sets to prevent unordered 2D races; verify each rank's concurrent src/dst peers per stage do not exceed max_sends/max_recvs and peak QPs stay under the cap; verify nonuniform piece/chunk byte sums exactly equal the required payload. On parse or invariant failure, regenerate the same schedule cleanly rather than emitting partial text.",
+      "conditions": [
+        "Applied to all candidate emissions regardless of topology, message size, or collective type.",
+        "Checks use only the candidate JSON schedule and task execution constraints."
+      ],
+      "tradeoffs": [
+        "Preflight adds a small validation pass before audit.",
+        "Strict regeneration may reduce candidate count per round but avoids wasted audits."
+      ],
+      "misuse": [
+        "This is a legality/emission rule, not a performance heuristic.",
+        "Do not bind it to topology or heterogeneity predicates; keep it execution-general."
+      ],
+      "dsl_template": "Preflight checklist: JSON.parse(output)==object; unique(stage,channel); complete dependon coverage for overlapping footprints; concurrent_peers<=caps; sum(partition_bytes)==required_bytes.",
+      "knowledge_status": "archived",
+      "counterexamples": [
+        {
+          "case_id": "val-2",
+          "source": "gate_val",
+          "in_predicate": true,
+          "task_features": {
+            "op": "allreduce",
+            "ranks": 8,
+            "input_bytes_per_rank": 1048576,
+            "pieces": 1,
+            "bytes_per_piece": 1048576.0,
+            "atom_bytes": 131072.0,
+            "topology_kind": "rail_optimized",
+            "link_speeds_gbps": [
+              25,
+              100,
+              400
+            ],
+            "bandwidth_ratio": 16.0,
+            "heterogeneous_links": true,
+            "has_multi_rail": true,
+            "intra_inter_bw_ratio": 16.0,
+            "rail_asymmetry_ratio": 4.0,
+            "group_count": 4,
+            "has_group_boundary": true,
+            "latency_bw_ratio": 0.1430511474609375,
+            "size_regime": "balanced",
+            "has_qp_cap": true,
+            "has_channel_cap": false,
+            "max_sends": 4,
+            "max_recvs": 4,
+            "max_concurrent_qps": 8,
+            "max_total_qps_per_rank": null,
+            "launch_ns": 6000,
+            "min_chunk_bytes": 64,
+            "max_channels": 16,
+            "dependency_model": "dependency_dag",
+            "candidate_depth": null,
+            "physical_congestion": null
+          },
+          "verdict": "regress",
+          "score": -1.0,
+          "valid_delta": -1,
+          "duration_gain": -3.1887,
+          "rounds_saved": 2,
+          "ctrl_ns": 96557,
+          "treat_ns": 404450
+        }
+      ],
+      "supporting_evidence": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 23
+      },
+      "created_at": "2026-12-22T07:42:05.101819+00:00",
+      "archived_reason": "Regressed on 2 case(s) with zero in-predicate wins."
+    },
+    {
+      "id": "rsi-strict-json-schedule-universal",
+      "category": "dsl_repair",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "execution",
+        "dsl"
+      ],
+      "task_predicates": {},
+      "mechanism": "Treat schedule emission as a strict machine interface: output exactly one bare JSON object with no prose or fences, validate JSON parsing plus schema before audit, and on a parser error regenerate the same semantic schedule as strict JSON rather than changing the algorithm. Recurrent parser failures must not be interpreted as algorithmic rejection.",
+      "conditions": [
+        "Applies to every generator/auditor schedule emission path.",
+        "A parse failure should trigger deterministic reserialization of the same candidate."
+      ],
+      "tradeoffs": [
+        "Reserialization preserves the intended schedule but does not fix genuine schema errors.",
+        "Adds one preflight parse step before audit."
+      ],
+      "misuse": [
+        "Do not claim JSON formatting repair if the underlying dependency graph or data coverage is invalid.",
+        "Do not use this as a substitute for duplicate-cell or QP-limit audit."
+      ],
+      "dsl_template": "Emit one JSON object only; if JSON.parse fails, rerun emission for the identical schedule without prose/comments and revalidate before submitting to audit.",
+      "knowledge_status": "archived",
+      "counterexamples": [
+        {
+          "case_id": "val-2",
+          "source": "gate_val",
+          "in_predicate": true,
+          "task_features": {
+            "op": "allreduce",
+            "ranks": 8,
+            "input_bytes_per_rank": 65536,
+            "pieces": 1,
+            "bytes_per_piece": 65536.0,
+            "atom_bytes": 8192.0,
+            "topology_kind": "rail_optimized",
+            "link_speeds_gbps": [
+              25,
+              100,
+              400
+            ],
+            "bandwidth_ratio": 16.0,
+            "heterogeneous_links": true,
+            "has_multi_rail": true,
+            "intra_inter_bw_ratio": 16.0,
+            "rail_asymmetry_ratio": 4.0,
+            "group_count": 4,
+            "has_group_boundary": true,
+            "latency_bw_ratio": 2.288818359375,
+            "size_regime": "latency_dominated",
+            "has_qp_cap": true,
+            "has_channel_cap": false,
+            "max_sends": 4,
+            "max_recvs": 4,
+            "max_concurrent_qps": 8,
+            "max_total_qps_per_rank": null,
+            "launch_ns": 6000,
+            "min_chunk_bytes": 64,
+            "max_channels": 16,
+            "dependency_model": "dependency_dag",
+            "candidate_depth": null,
+            "physical_congestion": null
+          },
+          "verdict": "regress",
+          "score": -1.0,
+          "valid_delta": -1,
+          "duration_gain": 0.0,
+          "rounds_saved": 0,
+          "ctrl_ns": 48339,
+          "treat_ns": 48339
+        }
+      ],
+      "supporting_evidence": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 42
+      },
+      "created_at": "2026-12-23T15:47:08.374219+00:00",
+      "archived_reason": "Refined predicates matched only 0 (< 1) gate_val tasks."
+    },
+    {
+      "id": "rsi-macro-explicit-key-disjoint",
+      "category": "dsl_repair",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "dependency",
+        "layout"
+      ],
+      "task_predicates": {
+        "dependency_model": "dependency_dag",
+        "size_regime": "bandwidth_dominated"
+      },
+      "mechanism": "Partition the 2D schedule key space between macro operations and explicit cells: each macro must own either a dedicated channel or an exclusive contiguous stage band, and explicit cells must avoid every (stage, channel) coordinate that macro expansion can occupy. Preflight expands macros and fails on duplicate (stage, channel) cells before semantic audit.",
+      "conditions": [
+        "Applies when macro_ops and explicit stage/channel cells coexist in one candidate.",
+        "Macro expansion stage/channel coordinates must be known or deterministically bounded."
+      ],
+      "tradeoffs": [
+        "Exclusive channel/stage allocation can reduce packing density or limit overlap.",
+        "Requires an explicit expansion preflight rather than trusting macro header fields."
+      ],
+      "misuse": [
+        "Do not enforce exclusive macro channel/stage bands in latency_dominated or low-volume single-piece schedules, where overlap is needed to hide latency and exclusivity can serialize stages and regress duration.",
+        "In latency-dominated cases, use only a semantic duplicate-coordinate audit without imposing exclusive reservation."
+      ],
+      "dsl_template": "Reserve dedicated channels or contiguous stage ranges for each macro entry; verify expanded macro coordinates are disjoint from all explicit (stage, channel) cells.",
+      "knowledge_status": "shadow",
+      "counterexamples": [
+        {
+          "case_id": "val-4",
+          "source": "gate_val",
+          "in_predicate": true,
+          "task_features": {
+            "op": "allreduce",
+            "ranks": 8,
+            "input_bytes_per_rank": 65536,
+            "pieces": 1,
+            "bytes_per_piece": 65536.0,
+            "atom_bytes": 8192.0,
+            "topology_kind": "leaf_spine",
+            "link_speeds_gbps": [
+              25,
+              100
+            ],
+            "bandwidth_ratio": 4.0,
+            "heterogeneous_links": true,
+            "has_multi_rail": false,
+            "intra_inter_bw_ratio": null,
+            "rail_asymmetry_ratio": null,
+            "group_count": 2,
+            "has_group_boundary": true,
+            "latency_bw_ratio": 2.288818359375,
+            "size_regime": "latency_dominated",
+            "has_qp_cap": true,
+            "has_channel_cap": false,
+            "max_sends": 4,
+            "max_recvs": 4,
+            "max_concurrent_qps": 8,
+            "max_total_qps_per_rank": null,
+            "launch_ns": 6000,
+            "min_chunk_bytes": 64,
+            "max_channels": 16,
+            "dependency_model": "dependency_dag",
+            "candidate_depth": null,
+            "physical_congestion": null
+          },
+          "verdict": "regress",
+          "score": -1.0,
+          "valid_delta": -1,
+          "duration_gain": -0.2615,
+          "rounds_saved": 0,
+          "ctrl_ns": 53608,
+          "treat_ns": 67626
+        }
+      ],
+      "supporting_evidence": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 45
+      },
+      "created_at": "2026-12-23T19:02:22.250412+00:00"
+    },
+    {
+      "id": "rsi-qp-cap-antichain-widen",
+      "category": "constraints_and_misuse",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "planner",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "consistency",
+        "dependency"
+      ],
+      "task_predicates": {
+        "has_qp_cap": true,
+        "dependency_model": "dependency_dag"
+      },
+      "mechanism": "When narrowing cross-channel dependencies to remove false barriers, compute the worst-case dependency antichain and its simultaneous src/dst peers per rank. If any rank exceeds the send/recv peer cap or total QP cap, widen depends_on by restoring a group or slot barrier instead of splitting cells. Cross-trajectory failures such as 'concurrent src peers 7/9 exceeds 4' show nominal per-stage counts do not bound antichain concurrency.",
+      "conditions": [
+        "Applies when per-rank send/recv or concurrent QP caps exist.",
+        "Applies when multiple channels can be active concurrently under the dependency DAG."
+      ],
+      "tradeoffs": [
+        "Barrier widening serializes independent lanes and may sacrifice some overlap or latency.",
+        "Splitting cells can avoid the barrier but must itself respect the peer and QP caps."
+      ],
+      "misuse": [
+        "Do not insert global barriers when no QP or peer cap exists.",
+        "Do not estimate concurrency only from declared stage rows; always inspect reachable concurrent cells."
+      ],
+      "knowledge_status": "archived",
+      "counterexamples": [],
+      "supporting_evidence": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 49
+      },
+      "created_at": "2026-12-24T04:25:25.921598+00:00",
+      "archived_reason": "Insufficient support/gain: wins=1 (need 1), mean_gain=0.1646."
+    },
+    {
+      "id": "rsi-channel-local-dependency-decouple",
+      "category": "experimental_experience",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "planner",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "heterogeneity",
+        "dependency"
+      ],
+      "task_predicates": {
+        "heterogeneous_links": true,
+        "bandwidth_ratio": {
+          "$gte": 4.0
+        },
+        "dependency_model": "dependency_dag"
+      },
+      "mechanism": "Assign fast healthy lanes and degraded lanes to separate logical channels and encode only causal dependencies within each lane plus genuine data-ready dependencies between lanes. Do not place a global stage barrier across unrelated channels: healthy-rail progress must overlap slow degraded-rail drain, while a QP antichain guard prevents the overlap from violating peer/QP caps.",
+      "conditions": [
+        "Applies when independent logical traffic lanes exist over heterogeneous links.",
+        "Data production/consumption dependencies are explicit enough to decouple channels."
+      ],
+      "tradeoffs": [
+        "Increases channel/cell count and audit complexity.",
+        "Unchecked channel overlap can create QP antichain violations."
+      ],
+      "misuse": [
+        "Do not decouple when all lanes share one physical bottleneck cut or when QP caps force serialization.",
+        "Do not omit cross-lane dependencies where a later stage consumes data produced by the degraded lane."
+      ],
+      "knowledge_status": "archived",
+      "counterexamples": [],
+      "supporting_evidence": [
+        {
+          "card_id": "rsi-channel-local-dependency-decouple",
+          "decision": "promote",
+          "reason": "Passed A/B gate: 2/3 wins (rate=0.67 >= 0.5), mean_gain=0.3123, severe_regressions=0.",
+          "in_predicate_wins": 2,
+          "total_matched": 3,
+          "win_rate": 0.6667,
+          "mean_gain": 0.3123,
+          "regressions": [],
+          "pairs": [
+            {
+              "case_id": "val-1",
+              "task_idx": 0,
+              "in_predicate": true,
+              "task_features": {
+                "op": "allgather",
+                "ranks": 8,
+                "input_bytes_per_rank": 16384,
+                "pieces": 1,
+                "bytes_per_piece": 16384.0,
+                "atom_bytes": 16384.0,
+                "topology_kind": "rail_optimized",
+                "link_speeds_gbps": [
+                  25,
+                  100,
+                  400
+                ],
+                "bandwidth_ratio": 16.0,
+                "heterogeneous_links": true,
+                "has_multi_rail": true,
+                "intra_inter_bw_ratio": 16.0,
+                "rail_asymmetry_ratio": 4.0,
+                "group_count": 4,
+                "has_group_boundary": true,
+                "latency_bw_ratio": 1.1444091796875,
+                "size_regime": "latency_dominated",
+                "has_qp_cap": true,
+                "has_channel_cap": false,
+                "max_sends": 4,
+                "max_recvs": 4,
+                "max_concurrent_qps": 8,
+                "max_total_qps_per_rank": null,
+                "launch_ns": 6000,
+                "min_chunk_bytes": 64,
+                "max_channels": 16,
+                "dependency_model": "dependency_dag",
+                "candidate_depth": null,
+                "physical_congestion": null
+              },
+              "verdict": "win",
+              "score": 0.4871,
+              "valid_delta": 1,
+              "duration_gain": 0.4871,
+              "rounds_saved": -1,
+              "ctrl_ns": 46683,
+              "treat_ns": 23946
+            },
+            {
+              "case_id": "val-2",
+              "task_idx": 1,
+              "in_predicate": true,
+              "task_features": {
+                "op": "allreduce",
+                "ranks": 8,
+                "input_bytes_per_rank": 65536,
+                "pieces": 1,
+                "bytes_per_piece": 65536.0,
+                "atom_bytes": 8192.0,
+                "topology_kind": "rail_optimized",
+                "link_speeds_gbps": [
+                  25,
+                  100,
+                  400
+                ],
+                "bandwidth_ratio": 16.0,
+                "heterogeneous_links": true,
+                "has_multi_rail": true,
+                "intra_inter_bw_ratio": 16.0,
+                "rail_asymmetry_ratio": 4.0,
+                "group_count": 4,
+                "has_group_boundary": true,
+                "latency_bw_ratio": 2.288818359375,
+                "size_regime": "latency_dominated",
+                "has_qp_cap": true,
+                "has_channel_cap": false,
+                "max_sends": 4,
+                "max_recvs": 4,
+                "max_concurrent_qps": 8,
+                "max_total_qps_per_rank": null,
+                "launch_ns": 6000,
+                "min_chunk_bytes": 64,
+                "max_channels": 16,
+                "dependency_model": "dependency_dag",
+                "candidate_depth": null,
+                "physical_congestion": null
+              },
+              "verdict": "win",
+              "score": 0.4499,
+              "valid_delta": 1,
+              "duration_gain": 0.4499,
+              "rounds_saved": 0,
+              "ctrl_ns": 48339,
+              "treat_ns": 26590
+            },
+            {
+              "case_id": "val-3",
+              "task_idx": 2,
+              "in_predicate": true,
+              "task_features": {
+                "op": "allgather",
+                "ranks": 8,
+                "input_bytes_per_rank": 16384,
+                "pieces": 1,
+                "bytes_per_piece": 16384.0,
+                "atom_bytes": 16384.0,
+                "topology_kind": "leaf_spine",
+                "link_speeds_gbps": [
+                  25,
+                  100
+                ],
+                "bandwidth_ratio": 4.0,
+                "heterogeneous_links": true,
+                "has_multi_rail": false,
+                "intra_inter_bw_ratio": null,
+                "rail_asymmetry_ratio": null,
+                "group_count": 2,
+                "has_group_boundary": true,
+                "latency_bw_ratio": 1.1444091796875,
+                "size_regime": "latency_dominated",
+                "has_qp_cap": true,
+                "has_channel_cap": false,
+                "max_sends": 4,
+                "max_recvs": 4,
+                "max_concurrent_qps": 8,
+                "max_total_qps_per_rank": null,
+                "launch_ns": 6000,
+                "min_chunk_bytes": 64,
+                "max_channels": 16,
+                "dependency_model": "dependency_dag",
+                "candidate_depth": null,
+                "physical_congestion": null
+              },
+              "verdict": "neutral",
+              "score": 0.0,
+              "valid_delta": 0,
+              "duration_gain": 0.0,
+              "rounds_saved": 0,
+              "ctrl_ns": 98880,
+              "treat_ns": 98880
+            }
+          ]
+        }
+      ],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.8123,
+        "last_updated_version": 55
+      },
+      "created_at": "2026-12-24T04:25:25.927831+00:00",
+      "archived_reason": "LOO_demoted: induced duplicate/unordered 2D (stage,channel) races on AllReduce and >32k token truncation when stacked on n=32."
+    },
+    {
+      "id": "rsi-group-cut-weighted-slice",
+      "category": "experimental_experience",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "planner",
+        "generator"
+      ],
+      "dimensions": [
+        "heterogeneity",
+        "message_size"
+      ],
+      "task_predicates": {
+        "heterogeneous_links": true,
+        "has_group_boundary": true,
+        "bandwidth_ratio": {
+          "$gte": 4.0
+        },
+        "size_regime": "bandwidth_dominated"
+      },
+      "mechanism": "When a leaf or pod group has a degraded uplink cut while peer groups have healthy links, allocate nonuniform slice weights inversely related to each group's cut bandwidth so the degraded group carries a much smaller share of the global payload. For example, one degraded group versus three healthy groups can use weights such as [1,21,21,21]. Verify 64B alignment, exact byte conservation, and per-origin chunk coverage.",
+      "conditions": [
+        "Bandwidth-dominated payload where cut drain, not launch latency, sets completion.",
+        "Planner supports nonuniform partition and explicitly permits weighted slices."
+      ],
+      "tradeoffs": [
+        "Healthy groups own more bytes and absorb additional local fanout traffic.",
+        "Weights must be recalculated for topology and cut asymmetry; unaligned weights break coverage."
+      ],
+      "misuse": [
+        "Do not use in latency-dominated small-message regimes where launch overhead dominates.",
+        "Do not confuse with rail-level weighting when asymmetric cuts are on multi-rail fabrics."
+      ],
+      "knowledge_status": "archived",
+      "counterexamples": [
+        {
+          "case_id": "val-15",
+          "task_idx": 14,
+          "in_predicate": true,
+          "task_features": {
+            "op": "allgather",
+            "ranks": 8,
+            "input_bytes_per_rank": 4194304,
+            "pieces": 1,
+            "bytes_per_piece": 4194304.0,
+            "atom_bytes": 4194304.0,
+            "topology_kind": "leaf_spine",
+            "link_speeds_gbps": [
+              25,
+              100
+            ],
+            "bandwidth_ratio": 4.0,
+            "heterogeneous_links": true,
+            "has_multi_rail": false,
+            "intra_inter_bw_ratio": null,
+            "rail_asymmetry_ratio": null,
+            "group_count": 2,
+            "has_group_boundary": true,
+            "latency_bw_ratio": 0.004470348358154297,
+            "size_regime": "bandwidth_dominated",
+            "has_qp_cap": true,
+            "has_channel_cap": false,
+            "max_sends": 4,
+            "max_recvs": 4,
+            "max_concurrent_qps": 8,
+            "max_total_qps_per_rank": null,
+            "launch_ns": 6000,
+            "min_chunk_bytes": 64,
+            "max_channels": 16,
+            "dependency_model": "dependency_dag",
+            "candidate_depth": null,
+            "physical_congestion": null
+          },
+          "verdict": "regress",
+          "score": -1.0,
+          "valid_delta": -1,
+          "duration_gain": -0.9888,
+          "rounds_saved": 1,
+          "ctrl_ns": 5515579,
+          "treat_ns": 10969144
+        }
+      ],
+      "supporting_evidence": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 55
+      },
+      "created_at": "2026-12-24T04:25:25.933630+00:00",
+      "archived_reason": "Won 2/3 case(s) but regressed on 1 case(s)."
+    },
+    {
+      "id": "rsi-rail-pxn-proxy-offload",
+      "category": "experimental_experience",
+      "operations": [
+        "allgather"
+      ],
+      "roles": [
+        "planner",
+        "generator"
+      ],
+      "dimensions": [
+        "heterogeneity",
+        "message_size"
+      ],
+      "task_predicates": {
+        "has_multi_rail": true,
+        "rail_asymmetry_ratio": {
+          "$gte": 2.0
+        },
+        "size_regime": "bandwidth_dominated"
+      },
+      "mechanism": "On asymmetric rail fabrics where one rail is degraded and intra-node fabric is faster, split that rail's origin payload into two aligned pieces. Carry only the larger piece across the degraded rail; after intra-node recursive-doubling or intra-node allgather delivers the smaller piece to a healthy-rail peer, have that peer proxy the smaller piece across its healthy rail. This lowers degraded-rail load below its per-origin share while preserving exact per-origin coverage.",
+      "conditions": [
+        "Multi-rail topology with degraded rail and high intra_inter_bw_ratio.",
+        "A healthy-rail peer can receive local origin data before proxy transmission and reach the destination rail pair."
+      ],
+      "tradeoffs": [
+        "Adds proxy fanout/copy stage and more dependency edges.",
+        "ECMP imbalance or proxy-peer congestion can shift the bottleneck to a healthy rail."
+      ],
+      "misuse": [
+        "Do not apply to latency-dominated small messages or symmetric rails.",
+        "Do not use if proxy transmission creates a second cut bottleneck or violates QP antichain limits."
+      ],
+      "knowledge_status": "archived",
+      "counterexamples": [],
+      "supporting_evidence": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 58
+      },
+      "created_at": "2026-12-24T04:25:25.939419+00:00",
+      "archived_reason": "Insufficient support/gain: wins=0 (need 1), mean_gain=0.0000."
+    },
+    {
+      "id": "rsi-rail-parallel-start-mincut",
+      "category": "experimental_experience",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "planner",
+        "generator"
+      ],
+      "dimensions": [
+        "heterogeneity",
+        "dependency"
+      ],
+      "task_predicates": {
+        "has_multi_rail": true,
+        "heterogeneous_links": true,
+        "size_regime": {
+          "$in": [
+            "balanced",
+            "bandwidth_dominated"
+          ]
+        }
+      },
+      "mechanism": "For two-node rail-optimized topologies, launch intra-node recursive-doubling/ring aggregation and all same-rail inter-node pair exchanges at t=0 in parallel. Each rail pair exchanges only that rail's origin slice rather than an aggregated multi-megabyte payload, and a final intra-node ring redistributes remote origin groups. Cross-node bytes match the one-crossing cut minimum and healthy rails are not serialized behind the degraded rail. Keep schedule representation compact using structured macros or minimal channels so large-scale (n>=32) JSON emission stays concise and never truncates.",
+      "conditions": [
+        "Rail-aligned peer mapping where each rank has one inter-node rail peer.",
+        "Intra-node fabric bandwidth is higher than degraded inter-node rail bandwidth."
+      ],
+      "tradeoffs": [
+        "Requires a final intra-node redistribution stage and more concurrent channels/QPs.",
+        "Dependency depth may be higher than a single flattened ring for very small payloads."
+      ],
+      "misuse": [
+        "Do not use when intra-node fabric is not faster or rail mapping is not one-peer-per-rail.",
+        "Do not expect improvement if the degraded rail still carries a full per-origin slice; combine with rail weighting or PXN offload when needed."
+      ],
+      "knowledge_status": "active",
+      "counterexamples": [],
+      "supporting_evidence": [
+        {
+          "card_id": "rsi-rail-parallel-start-mincut",
+          "decision": "promote",
+          "reason": "Passed A/B gate: 2/3 wins (rate=0.67 >= 0.5), mean_gain=0.2942, severe_regressions=0.",
+          "in_predicate_wins": 2,
+          "total_matched": 3,
+          "win_rate": 0.6667,
+          "mean_gain": 0.2942,
+          "regressions": [],
+          "pairs": [
+            {
+              "case_id": "val-7",
+              "task_idx": 6,
+              "in_predicate": true,
+              "task_features": {
+                "op": "allgather",
+                "ranks": 8,
+                "input_bytes_per_rank": 262144,
+                "pieces": 1,
+                "bytes_per_piece": 262144.0,
+                "atom_bytes": 262144.0,
+                "topology_kind": "rail_optimized",
+                "link_speeds_gbps": [
+                  25,
+                  100,
+                  400
+                ],
+                "bandwidth_ratio": 16.0,
+                "heterogeneous_links": true,
+                "has_multi_rail": true,
+                "intra_inter_bw_ratio": 16.0,
+                "rail_asymmetry_ratio": 4.0,
+                "group_count": 4,
+                "has_group_boundary": true,
+                "latency_bw_ratio": 0.07152557373046875,
+                "size_regime": "balanced",
+                "has_qp_cap": true,
+                "has_channel_cap": false,
+                "max_sends": 4,
+                "max_recvs": 4,
+                "max_concurrent_qps": 8,
+                "max_total_qps_per_rank": null,
+                "launch_ns": 6000,
+                "min_chunk_bytes": 64,
+                "max_channels": 16,
+                "dependency_model": "dependency_dag",
+                "candidate_depth": null,
+                "physical_congestion": null
+              },
+              "verdict": "win",
+              "score": 0.0673,
+              "valid_delta": 0,
+              "duration_gain": 0.0673,
+              "rounds_saved": 0,
+              "ctrl_ns": 94095,
+              "treat_ns": 87765
+            },
+            {
+              "case_id": "val-8",
+              "task_idx": 7,
+              "in_predicate": true,
+              "task_features": {
+                "op": "allreduce",
+                "ranks": 8,
+                "input_bytes_per_rank": 1048576,
+                "pieces": 1,
+                "bytes_per_piece": 1048576.0,
+                "atom_bytes": 131072.0,
+                "topology_kind": "rail_optimized",
+                "link_speeds_gbps": [
+                  25,
+                  100,
+                  400
+                ],
+                "bandwidth_ratio": 16.0,
+                "heterogeneous_links": true,
+                "has_multi_rail": true,
+                "intra_inter_bw_ratio": 16.0,
+                "rail_asymmetry_ratio": 4.0,
+                "group_count": 4,
+                "has_group_boundary": true,
+                "latency_bw_ratio": 0.1430511474609375,
+                "size_regime": "balanced",
+                "has_qp_cap": true,
+                "has_channel_cap": false,
+                "max_sends": 4,
+                "max_recvs": 4,
+                "max_concurrent_qps": 8,
+                "max_total_qps_per_rank": null,
+                "launch_ns": 6000,
+                "min_chunk_bytes": 64,
+                "max_channels": 16,
+                "dependency_model": "dependency_dag",
+                "candidate_depth": null,
+                "physical_congestion": null
+              },
+              "verdict": "neutral",
+              "score": 0.0017,
+              "valid_delta": 0,
+              "duration_gain": 0.0017,
+              "rounds_saved": 0,
+              "ctrl_ns": 87955,
+              "treat_ns": 87806
+            },
+            {
+              "case_id": "val-13",
+              "task_idx": 12,
+              "in_predicate": true,
+              "task_features": {
+                "op": "allgather",
+                "ranks": 8,
+                "input_bytes_per_rank": 4194304,
+                "pieces": 1,
+                "bytes_per_piece": 4194304.0,
+                "atom_bytes": 4194304.0,
+                "topology_kind": "rail_optimized",
+                "link_speeds_gbps": [
+                  25,
+                  100,
+                  400
+                ],
+                "bandwidth_ratio": 16.0,
+                "heterogeneous_links": true,
+                "has_multi_rail": true,
+                "intra_inter_bw_ratio": 16.0,
+                "rail_asymmetry_ratio": 4.0,
+                "group_count": 4,
+                "has_group_boundary": true,
+                "latency_bw_ratio": 0.004470348358154297,
+                "size_regime": "bandwidth_dominated",
+                "has_qp_cap": true,
+                "has_channel_cap": false,
+                "max_sends": 4,
+                "max_recvs": 4,
+                "max_concurrent_qps": 8,
+                "max_total_qps_per_rank": null,
+                "launch_ns": 6000,
+                "min_chunk_bytes": 64,
+                "max_channels": 16,
+                "dependency_model": "dependency_dag",
+                "candidate_depth": null,
+                "physical_congestion": null
+              },
+              "verdict": "win",
+              "score": 0.8135,
+              "valid_delta": 1,
+              "duration_gain": 0.8135,
+              "rounds_saved": 0,
+              "ctrl_ns": 5712877,
+              "treat_ns": 1065557
+            }
+          ]
+        }
+      ],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.7942,
+        "last_updated_version": 64
+      },
+      "created_at": "2026-12-24T04:25:25.945329+00:00"
+    },
+    {
+      "id": "rsi-intragroup-fan-replace-rd",
+      "category": "experimental_experience",
+      "operations": [
+        "allgather"
+      ],
+      "roles": [
+        "planner",
+        "generator"
+      ],
+      "dimensions": [
+        "latency",
+        "dependency"
+      ],
+      "task_predicates": {
+        "heterogeneous_links": true,
+        "has_group_boundary": true,
+        "size_regime": "latency_dominated",
+        "has_multi_rail": false
+      },
+      "mechanism": "In latency-dominated small local groups, replace three-level recursive doubling with one or two rounds of direct intra-group scatter/gather (for example send to up to four local peers then gather from four/three). This cuts critical dependency depth by roughly one stage, saving about one launch interval, then couples the local group to same-rail peer exchange. Keep peak concurrency at four sends and four receives and total QPs within eight.",
+      "conditions": [
+        "Local group size fits the fan limit, typically four to eight ranks.",
+        "Launch latency is significant relative to payload drain and QP headroom permits fan-four bursts."
+      ],
+      "tradeoffs": [
+        "Expands explicit transfer count and creates bursty QP usage at phase boundaries.",
+        "A full local barrier may be required to prevent QP antichain overflow."
+      ],
+      "misuse": [
+        "Do not use for bandwidth-dominated large payloads where recursive doubling or ring is more balanced.",
+        "Do not use when local fan-four would exceed send/recv or QP caps.",
+        "Do NOT apply to AllReduce or multi-rail topologies (handled by dedicated multi-rail card)."
+      ],
+      "knowledge_status": "active",
+      "counterexamples": [],
+      "supporting_evidence": [
+        {
+          "card_id": "rsi-intragroup-fan-replace-rd",
+          "decision": "promote",
+          "reason": "Passed A/B gate: 2/3 wins (rate=0.67 >= 0.5), mean_gain=0.3168, severe_regressions=0.",
+          "in_predicate_wins": 2,
+          "total_matched": 3,
+          "win_rate": 0.6667,
+          "mean_gain": 0.3168,
+          "regressions": [],
+          "pairs": [
+            {
+              "case_id": "val-1",
+              "task_idx": 0,
+              "in_predicate": true,
+              "task_features": {
+                "op": "allgather",
+                "ranks": 8,
+                "input_bytes_per_rank": 16384,
+                "pieces": 1,
+                "bytes_per_piece": 16384.0,
+                "atom_bytes": 16384.0,
+                "topology_kind": "rail_optimized",
+                "link_speeds_gbps": [
+                  25,
+                  100,
+                  400
+                ],
+                "bandwidth_ratio": 16.0,
+                "heterogeneous_links": true,
+                "has_multi_rail": true,
+                "intra_inter_bw_ratio": 16.0,
+                "rail_asymmetry_ratio": 4.0,
+                "group_count": 4,
+                "has_group_boundary": true,
+                "latency_bw_ratio": 1.1444091796875,
+                "size_regime": "latency_dominated",
+                "has_qp_cap": true,
+                "has_channel_cap": false,
+                "max_sends": 4,
+                "max_recvs": 4,
+                "max_concurrent_qps": 8,
+                "max_total_qps_per_rank": null,
+                "launch_ns": 6000,
+                "min_chunk_bytes": 64,
+                "max_channels": 16,
+                "dependency_model": "dependency_dag",
+                "candidate_depth": null,
+                "physical_congestion": null
+              },
+              "verdict": "win",
+              "score": 0.396,
+              "valid_delta": 1,
+              "duration_gain": 0.396,
+              "rounds_saved": -1,
+              "ctrl_ns": 46683,
+              "treat_ns": 28197
+            },
+            {
+              "case_id": "val-2",
+              "task_idx": 1,
+              "in_predicate": true,
+              "task_features": {
+                "op": "allreduce",
+                "ranks": 8,
+                "input_bytes_per_rank": 65536,
+                "pieces": 1,
+                "bytes_per_piece": 65536.0,
+                "atom_bytes": 8192.0,
+                "topology_kind": "rail_optimized",
+                "link_speeds_gbps": [
+                  25,
+                  100,
+                  400
+                ],
+                "bandwidth_ratio": 16.0,
+                "heterogeneous_links": true,
+                "has_multi_rail": true,
+                "intra_inter_bw_ratio": 16.0,
+                "rail_asymmetry_ratio": 4.0,
+                "group_count": 4,
+                "has_group_boundary": true,
+                "latency_bw_ratio": 2.288818359375,
+                "size_regime": "latency_dominated",
+                "has_qp_cap": true,
+                "has_channel_cap": false,
+                "max_sends": 4,
+                "max_recvs": 4,
+                "max_concurrent_qps": 8,
+                "max_total_qps_per_rank": null,
+                "launch_ns": 6000,
+                "min_chunk_bytes": 64,
+                "max_channels": 16,
+                "dependency_model": "dependency_dag",
+                "candidate_depth": null,
+                "physical_congestion": null
+              },
+              "verdict": "neutral",
+              "score": 0.0,
+              "valid_delta": 0,
+              "duration_gain": 0.0,
+              "rounds_saved": 0,
+              "ctrl_ns": 48339,
+              "treat_ns": 48339
+            },
+            {
+              "case_id": "val-3",
+              "task_idx": 2,
+              "in_predicate": true,
+              "task_features": {
+                "op": "allgather",
+                "ranks": 8,
+                "input_bytes_per_rank": 16384,
+                "pieces": 1,
+                "bytes_per_piece": 16384.0,
+                "atom_bytes": 16384.0,
+                "topology_kind": "leaf_spine",
+                "link_speeds_gbps": [
+                  25,
+                  100
+                ],
+                "bandwidth_ratio": 4.0,
+                "heterogeneous_links": true,
+                "has_multi_rail": false,
+                "intra_inter_bw_ratio": null,
+                "rail_asymmetry_ratio": null,
+                "group_count": 2,
+                "has_group_boundary": true,
+                "latency_bw_ratio": 1.1444091796875,
+                "size_regime": "latency_dominated",
+                "has_qp_cap": true,
+                "has_channel_cap": false,
+                "max_sends": 4,
+                "max_recvs": 4,
+                "max_concurrent_qps": 8,
+                "max_total_qps_per_rank": null,
+                "launch_ns": 6000,
+                "min_chunk_bytes": 64,
+                "max_channels": 16,
+                "dependency_model": "dependency_dag",
+                "candidate_depth": null,
+                "physical_congestion": null
+              },
+              "verdict": "win",
+              "score": 0.5543,
+              "valid_delta": 1,
+              "duration_gain": 0.5543,
+              "rounds_saved": -1,
+              "ctrl_ns": 98880,
+              "treat_ns": 44074
+            }
+          ]
+        }
+      ],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.8168,
+        "last_updated_version": 67
+      },
+      "created_at": "2026-12-24T04:25:25.951457+00:00"
+    },
+    {
+      "id": "rsi-position-ring-distinct-chunk-inject",
+      "category": "experimental_experience",
+      "operations": [
+        "allreduce"
+      ],
+      "roles": [
+        "planner",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "consistency",
+        "dependency"
+      ],
+      "task_predicates": {
+        "has_group_boundary": true,
+        "dependency_model": "dependency_dag"
+      },
+      "mechanism": "In hierarchical ring allreduce with strided position groups, assign each ring member a distinct chunk index before reduction-scatter, for example ring {j,j+4,j+8,j+12} owns chunks [j,j+4,j+8,j+12]. Every input chunk must be injected once and reduced exactly once; assigning identical chunk indices to ring members causes rotational double reduction. The auditor should count reductions per chunk across the DAG.",
+      "conditions": [
+        "Cross-group allreduce uses position or stride rings over disjoint rank subsets.",
+        "Chunk indices can be mapped injectively across ring members and cover all inputs."
+      ],
+      "tradeoffs": [
+        "Chunk-to-member mapping must be recomputed for each ring geometry.",
+        "Uneven chunk weights may require careful conservation checks."
+      ],
+      "misuse": [
+        "Do not apply to allgather, which performs no reduction.",
+        "Do not use if position groups do not partition ranks or if the schedule is already a flattened single ring."
+      ],
+      "knowledge_status": "archived",
+      "counterexamples": [],
+      "supporting_evidence": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 67
+      },
+      "created_at": "2026-12-24T04:25:25.958000+00:00",
+      "archived_reason": "Insufficient support/gain: wins=1 (need 1), mean_gain=0.1502."
+    },
+    {
+      "id": "rsi-degraded-group-egress-relay",
+      "category": "experimental_experience",
+      "operations": [
+        "allgather"
+      ],
+      "roles": [
+        "planner",
+        "generator"
+      ],
+      "dimensions": [
+        "heterogeneity",
+        "topology"
+      ],
+      "task_predicates": {
+        "heterogeneous_links": true,
+        "has_group_boundary": true,
+        "topology_kind": {
+          "$in": [
+            "leaf_spine",
+            "fat_tree"
+          ]
+        }
+      },
+      "mechanism": "When one leaf or pod group has degraded uplinks and its origins must reach several other groups, cross the degraded cut only once into one healthy gateway group and let that gateway relay to remaining groups over healthy links. This reduces degraded-group egress from repeated direct fanout to one payload crossing, matching the cut minimum, while healthy groups absorb relay fanout.",
+      "conditions": [
+        "Allgather fanout where the degraded group uplink is the tight physical cut.",
+        "At least one healthy peer group has spare inter-group relay capacity."
+      ],
+      "tradeoffs": [
+        "Gateway group carries extra relay traffic and may need additional stages.",
+        "ECMP hash variance on the degraded cut still causes worst-case drain skew."
+      ],
+      "misuse": [
+        "Do not apply blindly to allreduce where reduction placement differs.",
+        "Do not use if the relay group is itself congested or if no healthy inter-group path exists."
+      ],
+      "knowledge_status": "archived",
+      "counterexamples": [
+        {
+          "case_id": "val-9",
+          "task_idx": 8,
+          "in_predicate": true,
+          "task_features": {
+            "op": "allgather",
+            "ranks": 8,
+            "input_bytes_per_rank": 262144,
+            "pieces": 1,
+            "bytes_per_piece": 262144.0,
+            "atom_bytes": 262144.0,
+            "topology_kind": "leaf_spine",
+            "link_speeds_gbps": [
+              25,
+              100
+            ],
+            "bandwidth_ratio": 4.0,
+            "heterogeneous_links": true,
+            "has_multi_rail": false,
+            "intra_inter_bw_ratio": null,
+            "rail_asymmetry_ratio": null,
+            "group_count": 2,
+            "has_group_boundary": true,
+            "latency_bw_ratio": 0.07152557373046875,
+            "size_regime": "balanced",
+            "has_qp_cap": true,
+            "has_channel_cap": false,
+            "max_sends": 4,
+            "max_recvs": 4,
+            "max_concurrent_qps": 8,
+            "max_total_qps_per_rank": null,
+            "launch_ns": 6000,
+            "min_chunk_bytes": 64,
+            "max_channels": 16,
+            "dependency_model": "dependency_dag",
+            "candidate_depth": null,
+            "physical_congestion": null
+          },
+          "verdict": "regress",
+          "score": -0.084,
+          "valid_delta": 0,
+          "duration_gain": -0.084,
+          "rounds_saved": 0,
+          "ctrl_ns": 339697,
+          "treat_ns": 368241
+        }
+      ],
+      "supporting_evidence": [],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.5,
+        "last_updated_version": 70
+      },
+      "created_at": "2026-12-24T04:25:25.964798+00:00",
+      "archived_reason": "Won 1/3 case(s) but regressed on 1 case(s)."
+    },
+    {
+      "id": "rsi-three-phase-fan-pair-fan-latency",
+      "category": "experimental_experience",
+      "operations": [
+        "allgather"
+      ],
+      "roles": [
+        "planner",
+        "generator"
+      ],
+      "dimensions": [
+        "latency",
+        "heterogeneity"
+      ],
+      "task_predicates": {
+        "has_multi_rail": true,
+        "heterogeneous_links": true,
+        "latency_bw_ratio": {
+          "$gte": 0.1
+        },
+        "size_regime": "latency_dominated"
+      },
+      "mechanism": "For two-node multi-rail latency-dominated schedules, collapse the hierarchy into three phases and about five dependency levels: intra-node fan-out scatter to up to four local peers, same-rail pair exchange or reduction across rails, and intra-node fan-in gather. Optionally assign the degraded rail a smaller chunk weight. This avoids three-level recursive doubling and deep ring pipelines while preserving per-rank coverage and staying within eight concurrent QPs.",
+      "conditions": [
+        "Small payload where launch and dependency depth dominate.",
+        "Node group size fits the fan limit and each rail has a direct inter-node peer."
+      ],
+      "tradeoffs": [
+        "Explicit transfer lists are large and macro fan-four may be inexpressible in some DSLs.",
+        "Bursty fan-four traffic can saturate QP caps at phase boundaries."
+      ],
+      "misuse": [
+        "Do not use for bandwidth-dominated large payloads where ring or recursive doubling is more balanced.",
+        "Do not use when local group size exceeds the fan limit or QP headroom is insufficient.",
+        "Do NOT apply to AllReduce where scatter/gather fan-out violates two-phase reduction conservation."
+      ],
+      "knowledge_status": "active",
+      "counterexamples": [],
+      "supporting_evidence": [
+        {
+          "card_id": "rsi-three-phase-fan-pair-fan-latency",
+          "decision": "promote",
+          "reason": "Passed A/B gate: 2/2 wins (rate=1.00 >= 0.5), mean_gain=0.4418, severe_regressions=0.",
+          "in_predicate_wins": 2,
+          "total_matched": 2,
+          "win_rate": 1.0,
+          "mean_gain": 0.4418,
+          "regressions": [],
+          "pairs": [
+            {
+              "case_id": "val-1",
+              "task_idx": 0,
+              "in_predicate": true,
+              "task_features": {
+                "op": "allgather",
+                "ranks": 8,
+                "input_bytes_per_rank": 16384,
+                "pieces": 1,
+                "bytes_per_piece": 16384.0,
+                "atom_bytes": 16384.0,
+                "topology_kind": "rail_optimized",
+                "link_speeds_gbps": [
+                  25,
+                  100,
+                  400
+                ],
+                "bandwidth_ratio": 16.0,
+                "heterogeneous_links": true,
+                "has_multi_rail": true,
+                "intra_inter_bw_ratio": 16.0,
+                "rail_asymmetry_ratio": 4.0,
+                "group_count": 4,
+                "has_group_boundary": true,
+                "latency_bw_ratio": 1.1444091796875,
+                "size_regime": "latency_dominated",
+                "has_qp_cap": true,
+                "has_channel_cap": false,
+                "max_sends": 4,
+                "max_recvs": 4,
+                "max_concurrent_qps": 8,
+                "max_total_qps_per_rank": null,
+                "launch_ns": 6000,
+                "min_chunk_bytes": 64,
+                "max_channels": 16,
+                "dependency_model": "dependency_dag",
+                "candidate_depth": null,
+                "physical_congestion": null
+              },
+              "verdict": "win",
+              "score": 0.4334,
+              "valid_delta": 1,
+              "duration_gain": 0.4334,
+              "rounds_saved": -1,
+              "ctrl_ns": 46683,
+              "treat_ns": 26450
+            },
+            {
+              "case_id": "val-2",
+              "task_idx": 1,
+              "in_predicate": true,
+              "task_features": {
+                "op": "allreduce",
+                "ranks": 8,
+                "input_bytes_per_rank": 65536,
+                "pieces": 1,
+                "bytes_per_piece": 65536.0,
+                "atom_bytes": 8192.0,
+                "topology_kind": "rail_optimized",
+                "link_speeds_gbps": [
+                  25,
+                  100,
+                  400
+                ],
+                "bandwidth_ratio": 16.0,
+                "heterogeneous_links": true,
+                "has_multi_rail": true,
+                "intra_inter_bw_ratio": 16.0,
+                "rail_asymmetry_ratio": 4.0,
+                "group_count": 4,
+                "has_group_boundary": true,
+                "latency_bw_ratio": 2.288818359375,
+                "size_regime": "latency_dominated",
+                "has_qp_cap": true,
+                "has_channel_cap": false,
+                "max_sends": 4,
+                "max_recvs": 4,
+                "max_concurrent_qps": 8,
+                "max_total_qps_per_rank": null,
+                "launch_ns": 6000,
+                "min_chunk_bytes": 64,
+                "max_channels": 16,
+                "dependency_model": "dependency_dag",
+                "candidate_depth": null,
+                "physical_congestion": null
+              },
+              "verdict": "win",
+              "score": 0.4503,
+              "valid_delta": 1,
+              "duration_gain": 0.4503,
+              "rounds_saved": 0,
+              "ctrl_ns": 48339,
+              "treat_ns": 26571
+            }
+          ]
+        }
+      ],
+      "utility_stats": {
+        "hits": 0,
+        "wins": 0,
+        "regresses": 0,
+        "ema_score": 0.9418,
+        "last_updated_version": 76
+      },
+      "created_at": "2026-12-24T04:25:25.971548+00:00"
+    }
+  ],
+  "history": [
+    {
+      "version": 1,
+      "timestamp": "2026-12-04T07:04:45.618864+00:00",
+      "action": "init",
+      "detail": {
+        "note": "initialized empty RSI knowledge store"
+      }
+    },
+    {
+      "version": 2,
+      "timestamp": "2026-12-04T07:04:45.619837+00:00",
+      "action": "seed",
+      "detail": {
+        "source": "/home/wyx/kzy/collective-validation-prototype/knowledge/rsi/candidate_library.json",
+        "added_count": 24,
+        "ids": [
+          "exp-01-startup_tradeoff",
+          "exp-02-reduce_payload_tradeoff",
+          "exp-03-split_repair",
+          "exp-04-boundary_relay",
+          "exp-05-depth_traffic",
+          "exp-06-same_payload_dependency",
+          "exp-07-small_heterogeneous",
+          "exp-08-pipeline_preservation",
+          "lit-k01-swing_rounds_congestion",
+          "lit-k02-tasp_multiring_allgather",
+          "lit-k03-tasp_hierarchical_multiring",
+          "lit-k04-taccl_communication_sketch",
+          "lit-k05-teccl_copy_semantics",
+          "lit-k06-teccl_epoch_horizon",
+          "lit-k07-optccl_lp_lower_bound_feasibility",
+          "lit-k08-optccl_fixed_chunk_discretization",
+          "lit-k09-optccl_shared_resource_capacity",
+          "lit-k10-syccl_optccl_symmetry",
+          "lit-k11-forestcoll_blink_multitree_packing",
+          "lit-k12-heteccl_cegis_counterexample_constraints",
+          "lit-k13-sccl_latency_bandwidth_pareto",
+          "lit-k14-tacos_fast_heuristic_vs_optimality",
+          "lit-k15-mscclang_semantic_vs_execution_dag",
+          "lit-k16-autoccl_runtime_context_interference"
+        ]
+      }
+    },
+    {
+      "version": 3,
+      "timestamp": "2026-12-04T07:33:33.346507+00:00",
+      "action": "add_candidate",
+      "detail": {
+        "card_id": "rsi-json-only-schedule-emission",
+        "bucket": "dsl_repair"
+      }
+    },
+    {
+      "version": 4,
+      "timestamp": "2026-12-04T07:33:33.348248+00:00",
+      "action": "set_shadow",
+      "detail": {
+        "card_id": "rsi-json-only-schedule-emission"
+      }
+    },
+    {
+      "version": 5,
+      "timestamp": "2026-12-04T09:22:14.347775+00:00",
+      "action": "promote",
+      "detail": {
+        "card_id": "rsi-json-only-schedule-emission",
+        "bucket": "dsl_repair",
+        "gain_score": 0.0939,
+        "evicted_id": null
+      }
+    },
+    {
+      "version": 6,
+      "timestamp": "2026-12-04T10:02:51.770193+00:00",
+      "action": "add_candidate",
+      "detail": {
+        "card_id": "rsi-reduce-once-chunk-invariant",
+        "bucket": "dsl_repair"
+      }
+    },
+    {
+      "version": 7,
+      "timestamp": "2026-12-04T10:02:51.772262+00:00",
+      "action": "set_shadow",
+      "detail": {
+        "card_id": "rsi-reduce-once-chunk-invariant"
+      }
+    },
+    {
+      "version": 8,
+      "timestamp": "2026-12-04T10:30:09.329312+00:00",
+      "action": "reject",
+      "detail": {
+        "card_id": "rsi-reduce-once-chunk-invariant",
+        "reason": "Regressed on 1 case(s) with zero in-predicate wins."
+      }
+    },
+    {
+      "version": 9,
+      "timestamp": "2026-12-22T07:07:15.428209+00:00",
+      "action": "add_candidate",
+      "detail": {
+        "card_id": "rsi-rail-bandwidth-weighted-partition",
+        "bucket": "strategy"
+      }
+    },
+    {
+      "version": 10,
+      "timestamp": "2026-12-22T07:07:57.633325+00:00",
+      "action": "set_shadow",
+      "detail": {
+        "card_id": "rsi-rail-bandwidth-weighted-partition"
+      }
+    },
+    {
+      "version": 11,
+      "timestamp": "2026-12-22T07:07:57.636391+00:00",
+      "action": "reject",
+      "detail": {
+        "card_id": "rsi-rail-bandwidth-weighted-partition",
+        "reason": "Insufficient support/gain: wins=0 (need 1), mean_gain=0.0000."
+      }
+    },
+    {
+      "version": 12,
+      "timestamp": "2026-12-22T07:07:57.638355+00:00",
+      "action": "add_candidate",
+      "detail": {
+        "card_id": "rsi-large-ecmp-fine-slice-pipeline",
+        "bucket": "strategy"
+      }
+    },
+    {
+      "version": 13,
+      "timestamp": "2026-12-22T07:08:30.707431+00:00",
+      "action": "set_shadow",
+      "detail": {
+        "card_id": "rsi-large-ecmp-fine-slice-pipeline"
+      }
+    },
+    {
+      "version": 14,
+      "timestamp": "2026-12-22T07:08:30.710329+00:00",
+      "action": "reject",
+      "detail": {
+        "card_id": "rsi-large-ecmp-fine-slice-pipeline",
+        "reason": "Insufficient support/gain: wins=0 (need 1), mean_gain=0.0000."
+      }
+    },
+    {
+      "version": 15,
+      "timestamp": "2026-12-22T07:08:30.725998+00:00",
+      "action": "add_candidate",
+      "detail": {
+        "card_id": "rsi-moderate-coarse-slice-overlap",
+        "bucket": "strategy"
+      }
+    },
+    {
+      "version": 16,
+      "timestamp": "2026-12-22T07:09:20.640583+00:00",
+      "action": "set_shadow",
+      "detail": {
+        "card_id": "rsi-moderate-coarse-slice-overlap"
+      }
+    },
+    {
+      "version": 17,
+      "timestamp": "2026-12-22T07:40:16.108484+00:00",
+      "action": "reject",
+      "detail": {
+        "card_id": "rsi-moderate-coarse-slice-overlap",
+        "reason": "Insufficient support/gain: wins=0 (need 1), mean_gain=0.0000."
+      }
+    },
+    {
+      "version": 18,
+      "timestamp": "2026-12-22T07:40:16.110816+00:00",
+      "action": "add_candidate",
+      "detail": {
+        "card_id": "rsi-degraded-cut-min-crossing",
+        "bucket": "strategy"
+      }
+    },
+    {
+      "version": 19,
+      "timestamp": "2026-12-22T07:41:12.067388+00:00",
+      "action": "set_shadow",
+      "detail": {
+        "card_id": "rsi-degraded-cut-min-crossing"
+      }
+    },
+    {
+      "version": 20,
+      "timestamp": "2026-12-22T07:41:12.070515+00:00",
+      "action": "reject",
+      "detail": {
+        "card_id": "rsi-degraded-cut-min-crossing",
+        "reason": "Insufficient support/gain: wins=0 (need 1), mean_gain=0.0000."
+      }
+    },
+    {
+      "version": 21,
+      "timestamp": "2026-12-22T07:41:12.085656+00:00",
+      "action": "add_candidate",
+      "detail": {
+        "card_id": "rsi-two-round-nvlink-saturation",
+        "bucket": "strategy"
+      }
+    },
+    {
+      "version": 22,
+      "timestamp": "2026-12-22T07:42:05.083741+00:00",
+      "action": "set_shadow",
+      "detail": {
+        "card_id": "rsi-two-round-nvlink-saturation"
+      }
+    },
+    {
+      "version": 23,
+      "timestamp": "2026-12-22T07:42:05.087034+00:00",
+      "action": "reject",
+      "detail": {
+        "card_id": "rsi-two-round-nvlink-saturation",
+        "reason": "Insufficient support/gain: wins=0 (need 1), mean_gain=0.0000."
+      }
+    },
+    {
+      "version": 24,
+      "timestamp": "2026-12-22T07:42:05.101834+00:00",
+      "action": "add_candidate",
+      "detail": {
+        "card_id": "rsi-preflight-grid-json-legality",
+        "bucket": "dsl_repair"
+      }
+    },
+    {
+      "version": 25,
+      "timestamp": "2026-12-22T07:43:35.181930+00:00",
+      "action": "set_shadow",
+      "detail": {
+        "card_id": "rsi-preflight-grid-json-legality"
+      }
+    },
+    {
+      "version": 26,
+      "timestamp": "2026-12-22T09:15:14.202625+00:00",
+      "action": "reject",
+      "detail": {
+        "card_id": "rsi-preflight-grid-json-legality",
+        "reason": "Regressed on 2 case(s) with zero in-predicate wins."
+      }
+    },
+    {
+      "version": 27,
+      "timestamp": "2026-12-23T01:47:40.614360+00:00",
+      "action": "set_shadow",
+      "detail": {
+        "card_id": "rsi-rail-bandwidth-weighted-partition"
+      }
+    },
+    {
+      "version": 28,
+      "timestamp": "2026-12-23T02:45:19.031041+00:00",
+      "action": "reject",
+      "detail": {
+        "card_id": "rsi-rail-bandwidth-weighted-partition",
+        "reason": "Regressed on 1 case(s) with zero in-predicate wins."
+      }
+    },
+    {
+      "version": 29,
+      "timestamp": "2026-12-23T02:45:19.032514+00:00",
+      "action": "set_shadow",
+      "detail": {
+        "card_id": "rsi-large-ecmp-fine-slice-pipeline"
+      }
+    },
+    {
+      "version": 30,
+      "timestamp": "2026-12-23T03:20:15.919905+00:00",
+      "action": "reject",
+      "detail": {
+        "card_id": "rsi-large-ecmp-fine-slice-pipeline",
+        "reason": "Insufficient support/gain: wins=0 (need 1), mean_gain=0.0000."
+      }
+    },
+    {
+      "version": 31,
+      "timestamp": "2026-12-23T03:20:15.921468+00:00",
+      "action": "set_shadow",
+      "detail": {
+        "card_id": "rsi-degraded-cut-min-crossing"
+      }
+    },
+    {
+      "version": 32,
+      "timestamp": "2026-12-23T03:32:47.112593+00:00",
+      "action": "set_shadow",
+      "detail": {
+        "card_id": "rsi-rail-bandwidth-weighted-partition"
+      }
+    },
+    {
+      "version": 33,
+      "timestamp": "2026-12-23T05:41:52.229928+00:00",
+      "action": "promote",
+      "detail": {
+        "card_id": "rsi-rail-bandwidth-weighted-partition",
+        "bucket": "strategy",
+        "gain_score": 0.4037,
+        "evicted_id": null
+      }
+    },
+    {
+      "version": 34,
+      "timestamp": "2026-12-23T05:41:52.231805+00:00",
+      "action": "set_shadow",
+      "detail": {
+        "card_id": "rsi-large-ecmp-fine-slice-pipeline"
+      }
+    },
+    {
+      "version": 35,
+      "timestamp": "2026-12-23T07:33:51.082756+00:00",
+      "action": "reject",
+      "detail": {
+        "card_id": "rsi-large-ecmp-fine-slice-pipeline",
+        "reason": "Won 1/2 case(s) but regressed on 1 case(s)."
+      }
+    },
+    {
+      "version": 36,
+      "timestamp": "2026-12-23T07:33:51.084641+00:00",
+      "action": "set_shadow",
+      "detail": {
+        "card_id": "rsi-degraded-cut-min-crossing"
+      }
+    },
+    {
+      "version": 37,
+      "timestamp": "2026-12-23T09:13:01.816781+00:00",
+      "action": "reject",
+      "detail": {
+        "card_id": "rsi-degraded-cut-min-crossing",
+        "reason": "Regressed on 2 case(s) with zero in-predicate wins."
+      }
+    },
+    {
+      "version": 38,
+      "timestamp": "2026-12-23T09:13:01.818709+00:00",
+      "action": "set_shadow",
+      "detail": {
+        "card_id": "rsi-two-round-nvlink-saturation"
+      }
+    },
+    {
+      "version": 39,
+      "timestamp": "2026-12-23T10:33:34.960385+00:00",
+      "action": "reject",
+      "detail": {
+        "card_id": "rsi-two-round-nvlink-saturation",
+        "reason": "Regressed on 1 case(s) with zero in-predicate wins."
+      }
+    },
+    {
+      "version": 40,
+      "timestamp": "2026-12-23T10:51:19.917281+00:00",
+      "action": "refine_candidate",
+      "detail": {
+        "card_id": "rsi-large-ecmp-fine-slice-pipeline",
+        "old_predicates": {
+          "heterogeneous_links": true,
+          "bandwidth_ratio": {
+            "$gte": 8.0
+          },
+          "has_group_boundary": true,
+          "size_regime": "bandwidth_dominated"
+        },
+        "new_predicates": {
+          "heterogeneous_links": true,
+          "bandwidth_ratio": {
+            "$gte": 8.0
+          },
+          "has_group_boundary": true,
+          "size_regime": "bandwidth_dominated"
+        },
+        "has_counterexample": true
+      }
+    },
+    {
+      "version": 41,
+      "timestamp": "2026-12-23T10:51:19.919377+00:00",
+      "action": "set_shadow",
+      "detail": {
+        "card_id": "rsi-large-ecmp-fine-slice-pipeline"
+      }
+    },
+    {
+      "version": 42,
+      "timestamp": "2026-12-23T12:30:57.197718+00:00",
+      "action": "reject",
+      "detail": {
+        "card_id": "rsi-large-ecmp-fine-slice-pipeline",
+        "reason": "Regressed on 1 case(s) with zero in-predicate wins."
+      }
+    },
+    {
+      "version": 43,
+      "timestamp": "2026-12-23T15:47:08.374251+00:00",
+      "action": "add_candidate",
+      "detail": {
+        "card_id": "rsi-strict-json-schedule-universal",
+        "bucket": "dsl_repair"
+      }
+    },
+    {
+      "version": 44,
+      "timestamp": "2026-12-23T15:47:46.317673+00:00",
+      "action": "set_shadow",
+      "detail": {
+        "card_id": "rsi-strict-json-schedule-universal"
+      }
+    },
+    {
+      "version": 45,
+      "timestamp": "2026-12-23T19:02:22.246884+00:00",
+      "action": "reject",
+      "detail": {
+        "card_id": "rsi-strict-json-schedule-universal",
+        "reason": "Refined predicates matched only 0 (< 1) gate_val tasks."
+      }
+    },
+    {
+      "version": 46,
+      "timestamp": "2026-12-23T19:02:22.250429+00:00",
+      "action": "add_candidate",
+      "detail": {
+        "card_id": "rsi-macro-explicit-key-disjoint",
+        "bucket": "dsl_repair"
+      }
+    },
+    {
+      "version": 47,
+      "timestamp": "2026-12-23T19:04:16.846911+00:00",
+      "action": "set_shadow",
+      "detail": {
+        "card_id": "rsi-macro-explicit-key-disjoint"
+      }
+    },
+    {
+      "version": 48,
+      "timestamp": "2026-12-23T21:51:24.391060+00:00",
+      "action": "refine_candidate",
+      "detail": {
+        "card_id": "rsi-macro-explicit-key-disjoint",
+        "old_predicates": {
+          "dependency_model": "dependency_dag"
+        },
+        "new_predicates": {
+          "dependency_model": "dependency_dag",
+          "size_regime": "bandwidth_dominated"
+        },
+        "has_counterexample": true
+      }
+    },
+    {
+      "version": 49,
+      "timestamp": "2026-12-23T21:51:24.394684+00:00",
+      "action": "set_shadow",
+      "detail": {
+        "card_id": "rsi-macro-explicit-key-disjoint"
+      }
+    },
+    {
+      "version": 50,
+      "timestamp": "2026-12-24T04:25:25.921627+00:00",
+      "action": "add_candidate",
+      "detail": {
+        "card_id": "rsi-qp-cap-antichain-widen",
+        "bucket": "strategy"
+      }
+    },
+    {
+      "version": 51,
+      "timestamp": "2026-12-24T04:25:25.924098+00:00",
+      "action": "set_shadow",
+      "detail": {
+        "card_id": "rsi-qp-cap-antichain-widen"
+      }
+    },
+    {
+      "version": 52,
+      "timestamp": "2026-12-24T04:25:25.925964+00:00",
+      "action": "reject",
+      "detail": {
+        "card_id": "rsi-qp-cap-antichain-widen",
+        "reason": "Insufficient support/gain: wins=1 (need 1), mean_gain=0.1646."
+      }
+    },
+    {
+      "version": 53,
+      "timestamp": "2026-12-24T04:25:25.927841+00:00",
+      "action": "add_candidate",
+      "detail": {
+        "card_id": "rsi-channel-local-dependency-decouple",
+        "bucket": "strategy"
+      }
+    },
+    {
+      "version": 54,
+      "timestamp": "2026-12-24T04:25:25.929740+00:00",
+      "action": "set_shadow",
+      "detail": {
+        "card_id": "rsi-channel-local-dependency-decouple"
+      }
+    },
+    {
+      "version": 55,
+      "timestamp": "2026-12-24T04:25:25.931668+00:00",
+      "action": "promote",
+      "detail": {
+        "card_id": "rsi-channel-local-dependency-decouple",
+        "bucket": "strategy",
+        "gain_score": 0.3123,
+        "evicted_id": null
+      }
+    },
+    {
+      "version": 56,
+      "timestamp": "2026-12-24T04:25:25.933638+00:00",
+      "action": "add_candidate",
+      "detail": {
+        "card_id": "rsi-group-cut-weighted-slice",
+        "bucket": "strategy"
+      }
+    },
+    {
+      "version": 57,
+      "timestamp": "2026-12-24T04:25:25.935515+00:00",
+      "action": "set_shadow",
+      "detail": {
+        "card_id": "rsi-group-cut-weighted-slice"
+      }
+    },
+    {
+      "version": 58,
+      "timestamp": "2026-12-24T04:25:25.937408+00:00",
+      "action": "reject",
+      "detail": {
+        "card_id": "rsi-group-cut-weighted-slice",
+        "reason": "Won 2/3 case(s) but regressed on 1 case(s)."
+      }
+    },
+    {
+      "version": 59,
+      "timestamp": "2026-12-24T04:25:25.939426+00:00",
+      "action": "add_candidate",
+      "detail": {
+        "card_id": "rsi-rail-pxn-proxy-offload",
+        "bucket": "strategy"
+      }
+    },
+    {
+      "version": 60,
+      "timestamp": "2026-12-24T04:25:25.941437+00:00",
+      "action": "set_shadow",
+      "detail": {
+        "card_id": "rsi-rail-pxn-proxy-offload"
+      }
+    },
+    {
+      "version": 61,
+      "timestamp": "2026-12-24T04:25:25.943334+00:00",
+      "action": "reject",
+      "detail": {
+        "card_id": "rsi-rail-pxn-proxy-offload",
+        "reason": "Insufficient support/gain: wins=0 (need 1), mean_gain=0.0000."
+      }
+    },
+    {
+      "version": 62,
+      "timestamp": "2026-12-24T04:25:25.945335+00:00",
+      "action": "add_candidate",
+      "detail": {
+        "card_id": "rsi-rail-parallel-start-mincut",
+        "bucket": "strategy"
+      }
+    },
+    {
+      "version": 63,
+      "timestamp": "2026-12-24T04:25:25.947375+00:00",
+      "action": "set_shadow",
+      "detail": {
+        "card_id": "rsi-rail-parallel-start-mincut"
+      }
+    },
+    {
+      "version": 64,
+      "timestamp": "2026-12-24T04:25:25.949356+00:00",
+      "action": "promote",
+      "detail": {
+        "card_id": "rsi-rail-parallel-start-mincut",
+        "bucket": "strategy",
+        "gain_score": 0.2942,
+        "evicted_id": null
+      }
+    },
+    {
+      "version": 65,
+      "timestamp": "2026-12-24T04:25:25.951463+00:00",
+      "action": "add_candidate",
+      "detail": {
+        "card_id": "rsi-intragroup-fan-replace-rd",
+        "bucket": "strategy"
+      }
+    },
+    {
+      "version": 66,
+      "timestamp": "2026-12-24T04:25:25.953512+00:00",
+      "action": "set_shadow",
+      "detail": {
+        "card_id": "rsi-intragroup-fan-replace-rd"
+      }
+    },
+    {
+      "version": 67,
+      "timestamp": "2026-12-24T04:25:25.955715+00:00",
+      "action": "promote",
+      "detail": {
+        "card_id": "rsi-intragroup-fan-replace-rd",
+        "bucket": "strategy",
+        "gain_score": 0.3168,
+        "evicted_id": null
+      }
+    },
+    {
+      "version": 68,
+      "timestamp": "2026-12-24T04:25:25.958006+00:00",
+      "action": "add_candidate",
+      "detail": {
+        "card_id": "rsi-position-ring-distinct-chunk-inject",
+        "bucket": "strategy"
+      }
+    },
+    {
+      "version": 69,
+      "timestamp": "2026-12-24T04:25:25.960254+00:00",
+      "action": "set_shadow",
+      "detail": {
+        "card_id": "rsi-position-ring-distinct-chunk-inject"
+      }
+    },
+    {
+      "version": 70,
+      "timestamp": "2026-12-24T04:25:25.962545+00:00",
+      "action": "reject",
+      "detail": {
+        "card_id": "rsi-position-ring-distinct-chunk-inject",
+        "reason": "Insufficient support/gain: wins=1 (need 1), mean_gain=0.1502."
+      }
+    },
+    {
+      "version": 71,
+      "timestamp": "2026-12-24T04:25:25.964805+00:00",
+      "action": "add_candidate",
+      "detail": {
+        "card_id": "rsi-degraded-group-egress-relay",
+        "bucket": "strategy"
+      }
+    },
+    {
+      "version": 72,
+      "timestamp": "2026-12-24T04:25:25.967087+00:00",
+      "action": "set_shadow",
+      "detail": {
+        "card_id": "rsi-degraded-group-egress-relay"
+      }
+    },
+    {
+      "version": 73,
+      "timestamp": "2026-12-24T04:25:25.969319+00:00",
+      "action": "reject",
+      "detail": {
+        "card_id": "rsi-degraded-group-egress-relay",
+        "reason": "Won 1/3 case(s) but regressed on 1 case(s)."
+      }
+    },
+    {
+      "version": 74,
+      "timestamp": "2026-12-24T04:25:25.971554+00:00",
+      "action": "add_candidate",
+      "detail": {
+        "card_id": "rsi-three-phase-fan-pair-fan-latency",
+        "bucket": "strategy"
+      }
+    },
+    {
+      "version": 75,
+      "timestamp": "2026-12-24T04:25:25.973804+00:00",
+      "action": "set_shadow",
+      "detail": {
+        "card_id": "rsi-three-phase-fan-pair-fan-latency"
+      }
+    },
+    {
+      "version": 76,
+      "timestamp": "2026-12-24T04:25:25.976186+00:00",
+      "action": "promote",
+      "detail": {
+        "card_id": "rsi-three-phase-fan-pair-fan-latency",
+        "bucket": "strategy",
+        "gain_score": 0.4418,
+        "evicted_id": null
+      }
+    }
+  ]
+}

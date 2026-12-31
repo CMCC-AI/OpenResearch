@@ -26,6 +26,7 @@ import { Route as AdminCasesRouteImport } from './routes/admin.cases'
 import { Route as AdminOpencodeRouteImport } from './routes/admin.opencode'
 import { Route as AdminQuotasRouteImport } from './routes/admin.quotas'
 import { Route as AdminUsersRouteImport } from './routes/admin.users'
+import { Route as AppsAi4netRouteImport } from './routes/apps.ai4net'
 import { Route as AppsMetabolomicsRouteImport } from './routes/apps.metabolomics'
 import { Route as CasesIndexRouteImport } from './routes/cases.index'
 import { Route as CasesCaseIdRouteImport } from './routes/cases.$caseId'
@@ -130,6 +131,11 @@ const AdminUsersRoute = AdminUsersRouteImport.update({
   id: '/users',
   path: '/users',
   getParentRoute: () => AdminRoute,
+} as any)
+const AppsAi4netRoute = AppsAi4netRouteImport.update({
+  id: '/apps/ai4net',
+  path: '/apps/ai4net',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const AppsMetabolomicsRoute = AppsMetabolomicsRouteImport.update({
   id: '/apps/metabolomics',
@@ -249,6 +255,7 @@ export interface FileRoutesByFullPath {
   '/admin/opencode': typeof AdminOpencodeRoute
   '/admin/quotas': typeof AdminQuotasRoute
   '/admin/users': typeof AdminUsersRoute
+  '/apps/ai4net': typeof AppsAi4netRoute
   '/apps/metabolomics': typeof AppsMetabolomicsRoute
   '/cases/$caseId': typeof CasesCaseIdRoute
   '/cases/manage': typeof CasesManageRoute
@@ -283,6 +290,7 @@ export interface FileRoutesByTo {
   '/admin/opencode': typeof AdminOpencodeRoute
   '/admin/quotas': typeof AdminQuotasRoute
   '/admin/users': typeof AdminUsersRoute
+  '/apps/ai4net': typeof AppsAi4netRoute
   '/apps/metabolomics': typeof AppsMetabolomicsRoute
   '/cases/$caseId': typeof CasesCaseIdRoute
   '/cases/manage': typeof CasesManageRoute
@@ -321,6 +329,7 @@ export interface FileRoutesById {
   '/admin/opencode': typeof AdminOpencodeRoute
   '/admin/quotas': typeof AdminQuotasRoute
   '/admin/users': typeof AdminUsersRoute
+  '/apps/ai4net': typeof AppsAi4netRoute
   '/apps/metabolomics': typeof AppsMetabolomicsRoute
   '/cases/$caseId': typeof CasesCaseIdRoute
   '/cases/manage': typeof CasesManageRoute
@@ -361,6 +370,7 @@ export interface FileRouteTypes {
     | '/admin/opencode'
     | '/admin/quotas'
     | '/admin/users'
+    | '/apps/ai4net'
     | '/apps/metabolomics'
     | '/cases/$caseId'
     | '/cases/manage'
@@ -395,6 +405,7 @@ export interface FileRouteTypes {
     | '/admin/opencode'
     | '/admin/quotas'
     | '/admin/users'
+    | '/apps/ai4net'
     | '/apps/metabolomics'
     | '/cases/$caseId'
     | '/cases/manage'
@@ -432,6 +443,7 @@ export interface FileRouteTypes {
     | '/admin/opencode'
     | '/admin/quotas'
     | '/admin/users'
+    | '/apps/ai4net'
     | '/apps/metabolomics'
     | '/cases/$caseId'
     | '/cases/manage'
@@ -467,6 +479,7 @@ export interface RootRouteChildren {
   RemoteLaunchRoute: typeof RemoteLaunchRoute
   TrackingRoute: typeof TrackingRoute
   WorkflowsRoute: typeof WorkflowsRoute
+  AppsAi4netRoute: typeof AppsAi4netRoute
   AppsMetabolomicsRoute: typeof AppsMetabolomicsRoute
   SettingsTabRoute: typeof SettingsTabRoute
   SettingsAccountRoute: typeof SettingsAccountRoute
@@ -593,6 +606,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/admin/users'
       preLoaderRoute: typeof AdminUsersRouteImport
       parentRoute: typeof AdminRoute
+    }
+    '/apps/ai4net': {
+      id: '/apps/ai4net'
+      path: '/apps/ai4net'
+      fullPath: '/apps/ai4net'
+      preLoaderRoute: typeof AppsAi4netRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/apps/metabolomics': {
       id: '/apps/metabolomics'
@@ -828,6 +848,7 @@ const rootRouteChildren: RootRouteChildren = {
   RemoteLaunchRoute: RemoteLaunchRoute,
   TrackingRoute: TrackingRoute,
   WorkflowsRoute: WorkflowsRoute,
+  AppsAi4netRoute: AppsAi4netRoute,
   AppsMetabolomicsRoute: AppsMetabolomicsRoute,
   SettingsTabRoute: SettingsTabRoute,
   SettingsAccountRoute: SettingsAccountRoute,

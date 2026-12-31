@@ -63,6 +63,7 @@ mod local_service;
 mod materials;
 mod mcp;
 mod message_delta;
+mod ai4net;
 mod metabolomics;
 mod onboarding;
 mod overleaf;
@@ -120,8 +121,8 @@ use runs::ApiRun;
 #[cfg(test)]
 use runs::{absolute_config_dir, decode_local_response, require_caller_config_dir, CreateRunReq};
 pub(crate) use runs::{
-    cancel_run_via_up, chat_request_via_up, harness_install_via_up, metabolomics_request_via_up,
-    submit_run_via_up, HarnessInstall,
+    ai4net_request_via_up, cancel_run_via_up, chat_request_via_up, harness_install_via_up,
+    metabolomics_request_via_up, submit_run_via_up, HarnessInstall,
 };
 #[cfg(test)]
 use settings::{
@@ -205,6 +206,8 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let chat = Arc::new(ChatHost::new(agent.clone()));
     let metabolomics_jobs = local::metabolomics_jobs::MetabolomicsJobManager::new();
     metabolomics_jobs.reconcile_on_startup(chat.clone());
+    let ai4net_jobs = local::ai4net_jobs::Ai4NetJobManager::new();
+    ai4net_jobs.reconcile_on_startup(chat.clone());
     let event_hub = event_stream::EventHub::new(store_pool.clone());
     event_hub.clone().spawn_poller();
     let state = AppState {
@@ -221,6 +224,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         data_dir_gate,
         radar,
         metabolomics_jobs,
+        ai4net_jobs,
         remote_sessions: crate::commands::up_remote::RemoteSessionManager::new(),
         remote_instance_id: remote_instance_id.clone(),
         stopping: stopping.clone(),
@@ -515,6 +519,7 @@ struct AppState {
     data_dir_gate: Arc<tokio::sync::Mutex<()>>,
     radar: Arc<radar::RadarManager>,
     metabolomics_jobs: local::metabolomics_jobs::MetabolomicsJobManager,
+    ai4net_jobs: local::ai4net_jobs::Ai4NetJobManager,
     remote_sessions: crate::commands::up_remote::RemoteSessionManager,
     remote_instance_id: Option<String>,
     stopping: Arc<AtomicBool>,
@@ -1400,6 +1405,53 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
         .route(
             "/api/metabolomics/projects/{id}/artifacts/file",
             get(metabolomics::serve_artifact),
+        )
+        .route("/api/ai4net/environment", get(ai4net::environment))
+        .route("/api/ai4net/tools", get(ai4net::tools))
+        .route(
+            "/api/ai4net/projects/{id}/workspace",
+            get(ai4net::workspace),
+        )
+        .route(
+            "/api/ai4net/projects/{id}/session",
+            post(ai4net::ensure_or_dispatch_session),
+        )
+        .route("/api/ai4net/projects/{id}/run", post(ai4net::run_tool))
+        .route(
+            "/api/ai4net/projects/{id}/jobs",
+            get(ai4net::list_jobs).post(ai4net::enqueue_job),
+        )
+        .route(
+            "/api/ai4net/projects/{id}/jobs/{job_id}",
+            get(ai4net::get_job),
+        )
+        .route(
+            "/api/ai4net/projects/{id}/jobs/{job_id}/cancel",
+            post(ai4net::cancel_job),
+        )
+        .route(
+            "/api/ai4net/projects/{id}/reviews",
+            get(ai4net::list_reviews),
+        )
+        .route(
+            "/api/ai4net/projects/{id}/reviews/{file_id}",
+            get(ai4net::get_review),
+        )
+        .route(
+            "/api/ai4net/projects/{id}/reviews/mutate",
+            post(ai4net::mutate_card),
+        )
+        .route(
+            "/api/ai4net/projects/{id}/reviews/rollback",
+            post(ai4net::rollback_kb),
+        )
+        .route(
+            "/api/ai4net/projects/{id}/artifacts/preview",
+            get(ai4net::preview_artifact),
+        )
+        .route(
+            "/api/ai4net/projects/{id}/artifacts/file",
+            get(ai4net::serve_artifact),
         )
         .fallback(spa)
         // Chat attachments (PDFs, images) carry 64 MiB on send-message; keep the

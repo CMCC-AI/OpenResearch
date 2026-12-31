@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" fill="none">
+  <defs>
+    <linearGradient id="ai4net-bg" x1="0" y1="0" x2="640" y2="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#071324"/>
+      <stop offset="55%" stop-color="#0C213D"/>
+      <stop offset="100%" stop-color="#08182E"/>
+    </linearGradient>
+    <radialGradient id="ai4net-glow" cx="50%" cy="46%" r="52%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.34"/>
+      <stop offset="55%" stop-color="#2563EB" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#071324" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="link-cyan" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#818CF8"/>
+    </linearGradient>
+    <linearGradient id="link-emerald" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="360" fill="url(#ai4net-bg)"/>
+  <rect width="640" height="360" fill="url(#ai4net-glow)"/>
+  <g opacity="0.14" stroke="#60A5FA" stroke-width="1">
+    <path d="M0 60H640M0 120H640M0 180H640M0 240H640M0 300H640"/>
+    <path d="M80 0V360M160 0V360M240 0V360M320 0V360M400 0V360M480 0V360M560 0V360"/>
+  </g>
+  <!-- Spine switches -->
+  <g stroke="url(#link-cyan)" stroke-width="2" opacity="0.72">
+    <line x1="210" y1="92" x2="140" y2="188"/>
+    <line x1="210" y1="92" x2="260" y2="188"/>
+    <line x1="210" y1="92" x2="380" y2="188"/>
+    <line x1="210" y1="92" x2="500" y2="188"/>
+    <line x1="430" y1="92" x2="140" y2="188"/>
+    <line x1="430" y1="92" x2="260" y2="188"/>
+    <line x1="430" y1="92" x2="380" y2="188"/>
+    <line x1="430" y1="92" x2="500" y2="188"/>
+  </g>
+  <!-- Leaf to GPU NICs -->
+  <g stroke="url(#link-emerald)" stroke-width="2" opacity="0.85">
+    <line x1="140" y1="188" x2="105" y2="274"/>
+    <line x1="140" y1="188" x2="175" y2="274"/>
+    <line x1="260" y1="188" x2="230" y2="274"/>
+    <line x1="260" y1="188" x2="290" y2="274"/>
+    <line x1="380" y1="188" x2="350" y2="274"/>
+    <line x1="380" y1="188" x2="410" y2="274"/>
+    <line x1="500" y1="188" x2="465" y2="274"/>
+    <line x1="500" y1="188" x2="535" y2="274"/>
+  </g>
+  <!-- Animated-look collective ring arc -->
+  <path d="M105 292 C 210 332, 430 332, 535 292" stroke="#34D399" stroke-width="2.2" stroke-dasharray="6 4" opacity="0.85"/>
+  <!-- Spine nodes -->
+  <g>
+    <rect x="174" y="72" width="72" height="36" rx="8" fill="#0F2B4E" stroke="#38BDF8" stroke-width="2"/>
+    <text x="210" y="95" text-anchor="middle" fill="#E0F2FE" font-family="monospace" font-size="12" font-weight="600">SPINE-0</text>
+    <rect x="394" y="72" width="72" height="36" rx="8" fill="#0F2B4E" stroke="#38BDF8" stroke-width="2"/>
+    <text x="430" y="95" text-anchor="middle" fill="#E0F2FE" font-family="monospace" font-size="12" font-weight="600">SPINE-1</text>
+  </g>
+  <!-- Leaf nodes -->
+  <g>
+    <rect x="110" y="172" width="60" height="30" rx="7" fill="#10294B" stroke="#818CF8" stroke-width="1.8"/>
+    <text x="140" y="191" text-anchor="middle" fill="#E0E7FF" font-family="monospace" font-size="11">LEAF-0</text>
+    <rect x="230" y="172" width="60" height="30" rx="7" fill="#10294B" stroke="#818CF8" stroke-width="1.8"/>
+    <text x="260" y="191" text-anchor="middle" fill="#E0E7FF" font-family="monospace" font-size="11">LEAF-1</text>
+    <rect x="350" y="172" width="60" height="30" rx="7" fill="#10294B" stroke="#818CF8" stroke-width="1.8"/>
+    <text x="380" y="191" text-anchor="middle" fill="#E0E7FF" font-family="monospace" font-size="11">LEAF-2</text>
+    <rect x="470" y="172" width="60" height="30" rx="7" fill="#10294B" stroke="#818CF8" stroke-width="1.8"/>
+    <text x="500" y="191" text-anchor="middle" fill="#E0E7FF" font-family="monospace" font-size="11">LEAF-3</text>
+  </g>
+  <!-- GPU / RDMA rank dots -->
+  <g fill="#064E3B" stroke="#34D399" stroke-width="2">
+    <circle cx="105" cy="274" r="11"/><circle cx="175" cy="274" r="11"/>
+    <circle cx="230" cy="274" r="11"/><circle cx="290" cy="274" r="11"/>
+    <circle cx="350" cy="274" r="11"/><circle cx="410" cy="274" r="11"/>
+    <circle cx="465" cy="274" r="11"/><circle cx="535" cy="274" r="11"/>
+  </g>
+  <!-- Telemetry waveform overlay -->
+  <path d="M40 132 L78 128 L108 112 L138 140 L166 122" stroke="#F59E0B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.8"/>
+  <path d="M474 134 L506 118 L536 128 L566 106 L600 116" stroke="#34D399" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.8"/>
+  <!-- Corner badges -->
+  <rect x="24" y="22" width="164" height="26" rx="13" fill="#0F2948" stroke="#38BDF8" stroke-opacity="0.5"/>
+  <text x="106" y="39" text-anchor="middle" fill="#7DD3FC" font-family="monospace" font-size="11" font-weight="600">SimAI / ns-3 · RSI-CCL</text>
+  <rect x="466" y="22" width="150" height="26" rx="13" fill="#0B302C" stroke="#34D399" stroke-opacity="0.5"/>
+  <text x="541" y="39" text-anchor="middle" fill="#6EE7B7" font-family="monospace" font-size="11" font-weight="600">CCL · CC · LB · RSI</text>
+</svg>

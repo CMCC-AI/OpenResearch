@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" fill="none">
+  <defs>
+    <linearGradient id="buaa-bg" x1="0" y1="0" x2="640" y2="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#061630"/>
+      <stop offset="50%" stop-color="#0A2856"/>
+      <stop offset="100%" stop-color="#081C3E"/>
+    </linearGradient>
+    <radialGradient id="buaa-halo" cx="72%" cy="38%" r="48%">
+      <stop offset="0%" stop-color="#60A5FA" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#061630" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="640" height="360" fill="url(#buaa-bg)"/>
+  <rect width="640" height="360" fill="url(#buaa-halo)"/>
+  <!-- Concentric orbital rings -->
+  <g stroke="#38BDF8" stroke-opacity="0.22" stroke-width="1.4">
+    <ellipse cx="445" cy="176" rx="140" ry="72" transform="rotate(-18 445 176)"/>
+    <ellipse cx="445" cy="176" rx="110" ry="52" transform="rotate(22 445 176)"/>
+    <circle cx="445" cy="176" r="64" stroke-dasharray="5 5"/>
+  </g>
+  <!-- Network graph nodes -->
+  <g stroke="#93C5FD" stroke-width="1.8" opacity="0.85">
+    <line x1="395" y1="138" x2="495" y2="146"/>
+    <line x1="395" y1="138" x2="445" y2="226"/>
+    <line x1="495" y1="146" x2="445" y2="226"/>
+    <line x1="445" y1="176" x2="395" y2="138"/>
+    <line x1="445" y1="176" x2="495" y2="146"/>
+    <line x1="445" y1="176" x2="445" y2="226"/>
+    <line x1="350" y1="196" x2="395" y2="138"/>
+    <line x1="350" y1="196" x2="445" y2="226"/>
+    <line x1="538" y1="202" x2="495" y2="146"/>
+    <line x1="538" y1="202" x2="445" y2="226"/>
+  </g>
+  <g>
+    <circle cx="445" cy="176" r="14" fill="#1D4ED8" stroke="#93C5FD" stroke-width="2.5"/>
+    <circle cx="395" cy="138" r="9" fill="#0EA5E9" stroke="#E0F2FE" stroke-width="2"/>
+    <circle cx="495" cy="146" r="9" fill="#0EA5E9" stroke="#E0F2FE" stroke-width="2"/>
+    <circle cx="445" cy="226" r="9" fill="#34D399" stroke="#ECFDF5" stroke-width="2"/>
+    <circle cx="350" cy="196" r="7" fill="#6366F1" stroke="#E0E7FF" stroke-width="1.8"/>
+    <circle cx="538" cy="202" r="7" fill="#6366F1" stroke="#E0E7FF" stroke-width="1.8"/>
+  </g>
+  <!-- Left editorial badge block -->
+  <rect x="34" y="42" width="136" height="26" rx="13" fill="#0F356E" stroke="#60A5FA" stroke-opacity="0.6"/>
+  <text x="102" y="59" text-anchor="middle" fill="#BFDBFE" font-family="sans-serif" font-size="11" font-weight="600">BUAA · 智算网络团队</text>
+  <text x="34" y="136" fill="#F8FAFC" font-family="sans-serif" font-size="28" font-weight="700">AI for Network</text>
+  <text x="34" y="168" fill="#93C5FD" font-family="sans-serif" font-size="16" font-weight="600">集合通信 · 拥塞控制 · 负载均衡</text>
+  <g font-family="monospace" font-size="12" fill="#CBD5E1">
+    <text x="34" y="216">▸ RSI-CCL 2D-DAG Synthesis</text>
+    <text x="34" y="242">▸ RDMA DCQCN / HPCC / TIMELY / PINT</text>
+    <text x="34" y="268">▸ ECMP Polarization &amp; Multi-QP LB</text>
+    <text x="34" y="294">▸ HiGHS + CP-SAT + Z3 + SimAI ns-3</text>
+  </g>
+</svg>

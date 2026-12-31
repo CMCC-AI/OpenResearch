@@ -198,6 +198,17 @@ function emitMetabolomicsJobEvent(projectId: string) {
   metabolomicsJobListeners.forEach((fn) => fn(projectId));
 }
 
+const ai4netJobListeners = new Set<(projectId: string) => void>();
+export function onAi4NetJobEvent(fn: (projectId: string) => void): () => void {
+  ai4netJobListeners.add(fn);
+  return () => {
+    ai4netJobListeners.delete(fn);
+  };
+}
+function emitAi4NetJobEvent(projectId: string) {
+  ai4netJobListeners.forEach((fn) => fn(projectId));
+}
+
 const localServiceListeners = new Set<() => void>();
 export function onLocalServiceEvent(fn: () => void): () => void {
   localServiceListeners.add(fn);
@@ -571,6 +582,10 @@ export function useOrxEventStream(handlers: OrxEventHandlers) {
       es.addEventListener("metabolomics.job", (e) => {
         const d = parse<{ projectId?: string }>(e as MessageEvent);
         if (d?.projectId) emitMetabolomicsJobEvent(d.projectId);
+      });
+      es.addEventListener("ai4net.job", (e) => {
+        const d = parse<{ projectId?: string }>(e as MessageEvent);
+        if (d?.projectId) emitAi4NetJobEvent(d.projectId);
       });
       es.addEventListener("local.service.scanned", () => {
         emitLocalServiceEvent();

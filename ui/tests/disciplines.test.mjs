@@ -33,14 +33,14 @@ const dataModule = loadModule("product/disciplinesData.ts", {
   "../workflow/model": workflowModelModule,
 });
 
-test("disciplines catalog covers the 4 partner universities and 6 co-built platforms", () => {
+test("disciplines catalog covers the 5 partner universities and 7 co-built platforms", () => {
   const universities = new Set(dataModule.DISCIPLINE_PLATFORMS.map((item) => item.universityName));
   assert.deepEqual(
     [...universities].sort(),
-    ["北京大学", "北京邮电大学", "东南大学", "西安交通大学"].sort(),
+    ["北京大学", "北京航空航天大学", "北京邮电大学", "东南大学", "西安交通大学"].sort(),
   );
-  assert.equal(dataModule.DISCIPLINE_PLATFORMS.length, 6);
-  assert.equal(dataModule.UNIVERSITY_PARTNERS.length, 4);
+  assert.equal(dataModule.DISCIPLINE_PLATFORMS.length, 7);
+  assert.equal(dataModule.UNIVERSITY_PARTNERS.length, 5);
 });
 
 test("filterDisciplinePlatforms filters by discipline, university, and keyword queries", () => {
@@ -60,6 +60,8 @@ test("filterDisciplinePlatforms filters by discipline, university, and keyword q
     ["西交大", "西安交通大学"],
     ["北邮", "北京邮电大学"],
     ["东南", "东南大学"],
+    ["北航", "北京航空航天大学"],
+    ["智算网络", "北京航空航天大学"],
     ["红蓝对抗", "西安交通大学"],
     ["蛋白质组", "东南大学"],
   ]) {
@@ -72,7 +74,7 @@ test("filterDisciplinePlatforms filters by discipline, university, and keyword q
   }
 });
 
-test("DisciplinesPage renders all 4 universities, 6 platforms, workflow shelf, and emblem disclaimer", () => {
+test("DisciplinesPage renders all 5 universities, 7 platforms, workflow shelf, and emblem disclaimer", () => {
   const icons = new Proxy({}, { get: () => () => null });
   const { DisciplinesPage } = loadModule("product/DisciplinesPage.tsx", {
     "@tanstack/react-router": {
@@ -113,7 +115,7 @@ test("DisciplinesPage renders all 4 universities, 6 platforms, workflow shelf, a
   assert.ok(html.includes("获取流程后，在对话中补充您的研究目标与材料。"));
   assert.ok(!html.includes("高校联动共建生态"));
   assert.ok(html.includes("校徽及标识以高校最终提供素材为准，当前为界面示意。"));
-  for (const name of ["北京大学", "西安交通大学", "北京邮电大学", "东南大学"]) {
+  for (const name of ["北京大学", "北京航空航天大学", "西安交通大学", "北京邮电大学", "东南大学"]) {
     assert.ok(html.includes(name), `missing university ${name}`);
   }
   for (const platform of dataModule.DISCIPLINE_PLATFORMS) {
@@ -127,6 +129,8 @@ test("DisciplinesPage renders all 4 universities, 6 platforms, workflow shelf, a
   assert.equal(dataModule.UNIVERSITY_PARTNERS[0].universityId, "seu");
   assert.ok(html.includes("环境暴露代谢组学 AI 工作台"));
   assert.ok(html.includes("/apps/metabolomics"));
+  assert.ok(html.includes("智算网络 AI 科研工作台"));
+  assert.ok(html.includes("/apps/ai4net"));
 });
 
 test("WORKFLOW_SHELF_ITEMS covers categories, universities, valid DAGs, and filters cleanly", () => {

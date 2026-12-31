@@ -35,6 +35,7 @@ pub mod logout;
 pub mod logs;
 pub mod materials;
 pub mod mcp;
+pub mod ai4net;
 pub mod metabolomics;
 pub mod metrics;
 pub mod orgs;

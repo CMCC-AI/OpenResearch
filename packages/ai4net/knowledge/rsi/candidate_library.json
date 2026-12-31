@@ -1,0 +1,1473 @@
+{
+  "schema_version": 1,
+  "status": "experimental_not_default",
+  "categories": {
+    "algorithm_structure": {
+      "source": "legacy_knowledge.json",
+      "note": "Preserved source material; includes operators outside executable contract. Filter by supported task."
+    },
+    "design_mechanism": {
+      "source": "candidate card mechanism fields",
+      "note": "Do not duplicate empirical support as independent evidence."
+    },
+    "constraints_and_misuse": {
+      "source": "candidate card conditions/misuse fields",
+      "authority": "runtime validators remain authoritative"
+    },
+    "experimental_experience": {
+      "source": "cards.json",
+      "note": "All eight are candidates, not validated production rules."
+    },
+    "literature_mechanism": {
+      "source": "collective-literature-review-20261127 (human-reviewed 2026-12-01)",
+      "note": "Primary-source literature cards (K01-K16); literature_supported, not locally validated until measured on this runtime."
+    }
+  },
+  "dimensions": [
+    "message_size",
+    "topology_size",
+    "heterogeneity",
+    "topology",
+    "partitioning",
+    "dependency",
+    "execution_constraints"
+  ],
+  "cards": [
+    {
+      "id": "exp-01-startup_tradeoff",
+      "category": "experimental_experience",
+      "knowledge_status": "candidate",
+      "operations": [
+        "allgather"
+      ],
+      "roles": [
+        "planner",
+        "chief",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "message_size",
+        "dependency"
+      ],
+      "task_predicates": {},
+      "mechanism": "串行启动代价必须与跨组载荷节省一起比较。",
+      "conditions": [
+        "同任务与执行参数的方案比较",
+        "检查实际DAG和实测关键路径",
+        "当前证据仅覆盖所列开发配置"
+      ],
+      "tradeoffs": [
+        "结构收益可能被启动、资源争用或失去重叠抵消"
+      ],
+      "misuse": [
+        "不能把跨组字节减少当成必然加速。"
+      ],
+      "supporting_evidence": [
+        {
+          "comparison_file": "../rsi-evidence-20261127/comparison/comparison.json",
+          "case_id": "ag16-chunks-b4096",
+          "before_record_id": "3a22879c1830546b96b81277db3e84434d4df7ef5afb53d1a7ea20d906101edd",
+          "after_record_id": "b90e791461c7e2f9d91e7c45dfd099a9e6fd90bb5b7bbfd257550734a22352bf",
+          "before_result_evidence": "51d27cf4a86ffaba6c8ce77a1226b29cc0b7e09fdafdab4ed99b5d9557abdedd",
+          "after_result_evidence": "f4b50836f9ec0cdb2f39d53f5b1ebdd45fcd2ab636d4a4a86b0677629811df50",
+          "source_index_before": "../rsi-evidence-20261127/v1-fast/evidence_index.json",
+          "source_index_after": "../rsi-evidence-20261127/v2/evidence_index.json"
+        }
+      ],
+      "counterexample_tests": [
+        {
+          "case_id": "ag4-direct-b16777216",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ag16-chunks-b16777216",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ar16-chunks-b4096",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ag16-chunks-b1048576",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        }
+      ],
+      "boundary_evidence": [
+        {
+          "case_id": "ag16-chunks-b1048576",
+          "claim": "新增12000ns关键路径启动但活动时间减少156680ns，说明新增依赖不必然退化。",
+          "evidence_type": "counterexample_to_universal_fewer_stages_rule"
+        },
+        {
+          "case_id": "ar16-chunks-b4096",
+          "claim": "QP增加420但总耗时减少3384ns，说明QP增加不必然退化。",
+          "evidence_type": "counterexample_to_universal_fewer_QPs_rule"
+        }
+      ],
+      "evidence_level": "observation",
+      "causal_claim": "generator-only causality not established",
+      "validation_status": "not_generation_validated"
+    },
+    {
+      "id": "exp-02-reduce_payload_tradeoff",
+      "category": "experimental_experience",
+      "knowledge_status": "candidate",
+      "operations": [
+        "allreduce"
+      ],
+      "roles": [
+        "planner",
+        "chief",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "message_size",
+        "dependency"
+      ],
+      "task_predicates": {},
+      "mechanism": "规约减少载荷时仍需检查新增依赖与启动。",
+      "conditions": [
+        "同任务与执行参数的方案比较",
+        "检查实际DAG和实测关键路径",
+        "当前证据仅覆盖所列开发配置"
+      ],
+      "tradeoffs": [
+        "结构收益可能被启动、资源争用或失去重叠抵消"
+      ],
+      "misuse": [
+        "不能由小消息案例推出所有规模都应直接交换。"
+      ],
+      "supporting_evidence": [
+        {
+          "comparison_file": "../rsi-evidence-20261127/comparison/comparison.json",
+          "case_id": "ar4-bitbalance-b4096",
+          "before_record_id": "353c6062e9c70e83f5aacd4327e7cd55258710f3160ac290ae71d8e000f0d2e2",
+          "after_record_id": "61f4affe81598ea13aef52030b2ad1310a70527be56b5ee1e8de67c40e4f9f15",
+          "before_result_evidence": "19cbb5a396b52d760d1abaab38a7eef46a9bb53964351c93ad8bbc0bc8409909",
+          "after_result_evidence": "71b36fba4e43504f79901731426165eee94cd84664f7bb46360752c9860f1867",
+          "source_index_before": "../rsi-evidence-20261127/v1-fast/evidence_index.json",
+          "source_index_after": "../rsi-evidence-20261127/v2/evidence_index.json"
+        }
+      ],
+      "counterexample_tests": [
+        {
+          "case_id": "ag4-direct-b16777216",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ag16-chunks-b16777216",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ar16-chunks-b4096",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ag16-chunks-b1048576",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        }
+      ],
+      "boundary_evidence": [
+        {
+          "case_id": "ag16-chunks-b1048576",
+          "claim": "新增12000ns关键路径启动但活动时间减少156680ns，说明新增依赖不必然退化。",
+          "evidence_type": "counterexample_to_universal_fewer_stages_rule"
+        },
+        {
+          "case_id": "ar16-chunks-b4096",
+          "claim": "QP增加420但总耗时减少3384ns，说明QP增加不必然退化。",
+          "evidence_type": "counterexample_to_universal_fewer_QPs_rule"
+        }
+      ],
+      "evidence_level": "observation",
+      "causal_claim": "generator-only causality not established",
+      "validation_status": "not_generation_validated"
+    },
+    {
+      "id": "exp-03-split_repair",
+      "category": "experimental_experience",
+      "knowledge_status": "candidate",
+      "operations": [
+        "allgather"
+      ],
+      "roles": [
+        "planner",
+        "chief",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "dependency",
+        "dependency"
+      ],
+      "task_predicates": {
+        "pieces": 2
+      },
+      "mechanism": "分片并发超过约束后的串行修复需要重新评价性能。",
+      "conditions": [
+        "同任务与执行参数的方案比较",
+        "检查实际DAG和实测关键路径",
+        "当前证据仅覆盖所列开发配置"
+      ],
+      "tradeoffs": [
+        "结构收益可能被启动、资源争用或失去重叠抵消"
+      ],
+      "misuse": [
+        "不能删除必要依赖，也不能把合法串行修复认定为最优修复。"
+      ],
+      "supporting_evidence": [
+        {
+          "comparison_file": "../rsi-evidence-20261127/comparison/comparison.json",
+          "case_id": "ag8-fullmesh-direct-b65536",
+          "before_record_id": "c5f9a15ac2cca66f0903f77e0477c7bfc2c4c4d733c0100854263d519ef17115",
+          "after_record_id": "a5f997683ca942a901f62982e31397614a973b86eacf1f76ceffb415945d3b56",
+          "before_result_evidence": "f91e13aaa9414146b5e00847c59c585b47cafb4a67b8523beb1fcb052cff6b11",
+          "after_result_evidence": "73200e71e32cf43db65205678029f84863c0f50293a4bba31f0a506c31d05b0d",
+          "source_index_before": "../rsi-evidence-20261127/v1-fast/evidence_index.json",
+          "source_index_after": "../rsi-evidence-20261127/v2/evidence_index.json"
+        }
+      ],
+      "counterexample_tests": [
+        {
+          "case_id": "ag4-direct-b16777216",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ag16-chunks-b16777216",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ar16-chunks-b4096",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ag16-chunks-b1048576",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        }
+      ],
+      "boundary_evidence": [
+        {
+          "case_id": "ag16-chunks-b1048576",
+          "claim": "新增12000ns关键路径启动但活动时间减少156680ns，说明新增依赖不必然退化。",
+          "evidence_type": "counterexample_to_universal_fewer_stages_rule"
+        },
+        {
+          "case_id": "ar16-chunks-b4096",
+          "claim": "QP增加420但总耗时减少3384ns，说明QP增加不必然退化。",
+          "evidence_type": "counterexample_to_universal_fewer_QPs_rule"
+        }
+      ],
+      "evidence_level": "observation",
+      "causal_claim": "generator-only causality not established",
+      "validation_status": "not_generation_validated"
+    },
+    {
+      "id": "exp-04-boundary_relay",
+      "category": "experimental_experience",
+      "knowledge_status": "candidate",
+      "operations": [
+        "allgather"
+      ],
+      "roles": [
+        "planner",
+        "chief",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "heterogeneity",
+        "dependency"
+      ],
+      "task_predicates": {
+        "heterogeneous_links": true
+      },
+      "mechanism": "评估中继策略时同时检查所有组的跨组载荷及屏障。",
+      "conditions": [
+        "同任务与执行参数的方案比较",
+        "检查实际DAG和实测关键路径",
+        "当前证据仅覆盖所列开发配置"
+      ],
+      "tradeoffs": [
+        "结构收益可能被启动、资源争用或失去重叠抵消"
+      ],
+      "misuse": [
+        "不能仅优化慢组外发而忽略其他组重复传输。"
+      ],
+      "supporting_evidence": [
+        {
+          "comparison_file": "../rsi-evidence-20261127/comparison/comparison.json",
+          "case_id": "ag16-slow-uplinks-b262144",
+          "before_record_id": "a2474c57c985af9990e6b63d8bdab2360b4687f875ca7ddbd51b540f84e9d1b5",
+          "after_record_id": "76a0a557168e962f8fef3a14e73117df9cff52e03abc9602e69321c829bfe673",
+          "before_result_evidence": "318e908f3c25b027b0b28de0b1534ef089c4a2dff92a9e8188ea66f491ff76ba",
+          "after_result_evidence": "3e7f5a9133559b870e82a98bf2307f6eb4104effb09a2e12243c4919eca0ff0d",
+          "source_index_before": "../rsi-evidence-20261127/v1-fast/evidence_index.json",
+          "source_index_after": "../rsi-evidence-20261127/v2/evidence_index.json"
+        }
+      ],
+      "counterexample_tests": [
+        {
+          "case_id": "ag4-direct-b16777216",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ag16-chunks-b16777216",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ar16-chunks-b4096",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ag16-chunks-b1048576",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        }
+      ],
+      "boundary_evidence": [
+        {
+          "case_id": "ag16-chunks-b1048576",
+          "claim": "新增12000ns关键路径启动但活动时间减少156680ns，说明新增依赖不必然退化。",
+          "evidence_type": "counterexample_to_universal_fewer_stages_rule"
+        },
+        {
+          "case_id": "ar16-chunks-b4096",
+          "claim": "QP增加420但总耗时减少3384ns，说明QP增加不必然退化。",
+          "evidence_type": "counterexample_to_universal_fewer_QPs_rule"
+        }
+      ],
+      "evidence_level": "observation",
+      "causal_claim": "generator-only causality not established",
+      "validation_status": "not_generation_validated"
+    },
+    {
+      "id": "exp-05-depth_traffic",
+      "category": "experimental_experience",
+      "knowledge_status": "candidate",
+      "operations": [
+        "allgather"
+      ],
+      "roles": [
+        "planner",
+        "chief",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "topology",
+        "dependency"
+      ],
+      "task_predicates": {
+        "has_group_boundary": true
+      },
+      "mechanism": "降低依赖深度可能增加组间传输和关键路径活动时间。",
+      "conditions": [
+        "同任务与执行参数的方案比较",
+        "检查实际DAG和实测关键路径",
+        "当前证据仅覆盖所列开发配置"
+      ],
+      "tradeoffs": [
+        "结构收益可能被启动、资源争用或失去重叠抵消"
+      ],
+      "misuse": [
+        "不能按阶段数排序方案性能。"
+      ],
+      "supporting_evidence": [
+        {
+          "comparison_file": "../rsi-evidence-20261127/comparison/comparison.json",
+          "case_id": "ag8-direct-b1048576",
+          "before_record_id": "d9dccc7ba8dce0f3b7a472a4131e1694ec7192715db18230e9fd7aad3ccd1469",
+          "after_record_id": "ea9fe42f0ad18d299e9024836957ce290180ea65d9b3b12bf59ef41d79587fbf",
+          "before_result_evidence": "ae9ea4645fba6f04a1ec70c21a250089ed65bbabab62f68feb31791b4b25ded4",
+          "after_result_evidence": "48e97e2c3972f97a52b330f7e95d6c01ad49321cf5611dcf032453839601e3f3",
+          "source_index_before": "../rsi-evidence-20261127/v1-fast/evidence_index.json",
+          "source_index_after": "../rsi-evidence-20261127/v2/evidence_index.json"
+        }
+      ],
+      "counterexample_tests": [
+        {
+          "case_id": "ag4-direct-b16777216",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ag16-chunks-b16777216",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ar16-chunks-b4096",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ag16-chunks-b1048576",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        }
+      ],
+      "boundary_evidence": [
+        {
+          "case_id": "ag16-chunks-b1048576",
+          "claim": "新增12000ns关键路径启动但活动时间减少156680ns，说明新增依赖不必然退化。",
+          "evidence_type": "counterexample_to_universal_fewer_stages_rule"
+        },
+        {
+          "case_id": "ar16-chunks-b4096",
+          "claim": "QP增加420但总耗时减少3384ns，说明QP增加不必然退化。",
+          "evidence_type": "counterexample_to_universal_fewer_QPs_rule"
+        }
+      ],
+      "evidence_level": "observation",
+      "causal_claim": "generator-only causality not established",
+      "validation_status": "not_generation_validated"
+    },
+    {
+      "id": "exp-06-same_payload_dependency",
+      "category": "experimental_experience",
+      "knowledge_status": "candidate",
+      "operations": [
+        "allgather"
+      ],
+      "roles": [
+        "planner",
+        "chief",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "dependency",
+        "dependency"
+      ],
+      "task_predicates": {},
+      "mechanism": "总载荷和跨组载荷相同，依赖与流组织仍可能改变耗时。",
+      "conditions": [
+        "同任务与执行参数的方案比较",
+        "检查实际DAG和实测关键路径",
+        "当前证据仅覆盖所列开发配置"
+      ],
+      "tradeoffs": [
+        "结构收益可能被启动、资源争用或失去重叠抵消"
+      ],
+      "misuse": [
+        "不能把等字节数视为等执行成本。"
+      ],
+      "supporting_evidence": [
+        {
+          "comparison_file": "../rsi-evidence-20261127/comparison/comparison.json",
+          "case_id": "ag16-chunks-b65536",
+          "before_record_id": "e2bfe9634b41f154f775099c953780126868fe954514df0413fed5319b552b19",
+          "after_record_id": "63720d6e522384e9f211e31fdca6dfc2035e4d8c5efe338b9027750d4249378b",
+          "before_result_evidence": "d5f04ff30b0e0531d9e50b548dae9ada101c700c4b088908fb2ba27ad149bb5c",
+          "after_result_evidence": "1bff6dd18dd4d5ec294505202d27036f8a09ab49e2452735153c42f45cf0957e",
+          "source_index_before": "../rsi-evidence-20261127/v1-fast/evidence_index.json",
+          "source_index_after": "../rsi-evidence-20261127/v2/evidence_index.json"
+        }
+      ],
+      "counterexample_tests": [
+        {
+          "case_id": "ag4-direct-b16777216",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ag16-chunks-b16777216",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ar16-chunks-b4096",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ag16-chunks-b1048576",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        }
+      ],
+      "boundary_evidence": [
+        {
+          "case_id": "ag16-chunks-b1048576",
+          "claim": "新增12000ns关键路径启动但活动时间减少156680ns，说明新增依赖不必然退化。",
+          "evidence_type": "counterexample_to_universal_fewer_stages_rule"
+        },
+        {
+          "case_id": "ar16-chunks-b4096",
+          "claim": "QP增加420但总耗时减少3384ns，说明QP增加不必然退化。",
+          "evidence_type": "counterexample_to_universal_fewer_QPs_rule"
+        }
+      ],
+      "evidence_level": "observation",
+      "causal_claim": "generator-only causality not established",
+      "validation_status": "not_generation_validated"
+    },
+    {
+      "id": "exp-07-small_heterogeneous",
+      "category": "experimental_experience",
+      "knowledge_status": "candidate",
+      "operations": [
+        "allgather"
+      ],
+      "roles": [
+        "planner",
+        "chief",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "heterogeneity",
+        "dependency"
+      ],
+      "task_predicates": {
+        "heterogeneous_links": true
+      },
+      "mechanism": "异构拓扑下仍需权衡启动等待，不能无条件采用多级转发。",
+      "conditions": [
+        "同任务与执行参数的方案比较",
+        "检查实际DAG和实测关键路径",
+        "当前证据仅覆盖所列开发配置"
+      ],
+      "tradeoffs": [
+        "结构收益可能被启动、资源争用或失去重叠抵消"
+      ],
+      "misuse": [
+        "不能因存在慢链路就把所有消息强制分层。"
+      ],
+      "supporting_evidence": [
+        {
+          "comparison_file": "../rsi-evidence-20261127/comparison/comparison.json",
+          "case_id": "ag16-slow-uplinks-b4096",
+          "before_record_id": "89206c04af662ae13da4d374a69798f70104fd939746ed2ba555a86b7a9dda00",
+          "after_record_id": "05a79ed70943ec5121d26eb503617b223fca0533d6f32d2bb8a093d6162c0d60",
+          "before_result_evidence": "d342d8befd0f96dd91c375d6ef2c6e3836c42f972654d99a148d2a17ad07eeae",
+          "after_result_evidence": "2d98a5a5fcb0872ac24539e032537da9a8582ec7aa00bc525752aad16c92126f",
+          "source_index_before": "../rsi-evidence-20261127/v1-fast/evidence_index.json",
+          "source_index_after": "../rsi-evidence-20261127/v2/evidence_index.json"
+        }
+      ],
+      "counterexample_tests": [
+        {
+          "case_id": "ag4-direct-b16777216",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ag16-chunks-b16777216",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ar16-chunks-b4096",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ag16-chunks-b1048576",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        }
+      ],
+      "boundary_evidence": [
+        {
+          "case_id": "ag16-chunks-b1048576",
+          "claim": "新增12000ns关键路径启动但活动时间减少156680ns，说明新增依赖不必然退化。",
+          "evidence_type": "counterexample_to_universal_fewer_stages_rule"
+        },
+        {
+          "case_id": "ar16-chunks-b4096",
+          "claim": "QP增加420但总耗时减少3384ns，说明QP增加不必然退化。",
+          "evidence_type": "counterexample_to_universal_fewer_QPs_rule"
+        }
+      ],
+      "evidence_level": "observation",
+      "causal_claim": "generator-only causality not established",
+      "validation_status": "not_generation_validated"
+    },
+    {
+      "id": "exp-08-pipeline_preservation",
+      "category": "experimental_experience",
+      "knowledge_status": "candidate",
+      "operations": [
+        "allreduce"
+      ],
+      "roles": [
+        "planner",
+        "chief",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "partitioning",
+        "dependency"
+      ],
+      "task_predicates": {
+        "pieces": 2
+      },
+      "mechanism": "合并阶段或分片前检查是否失去独立分支的有效重叠。",
+      "conditions": [
+        "同任务与执行参数的方案比较",
+        "检查实际DAG和实测关键路径",
+        "当前证据仅覆盖所列开发配置"
+      ],
+      "tradeoffs": [
+        "结构收益可能被启动、资源争用或失去重叠抵消"
+      ],
+      "misuse": [
+        "不能将更少QP或更浅DAG直接等同更快。"
+      ],
+      "supporting_evidence": [
+        {
+          "comparison_file": "../rsi-evidence-20261127/comparison/comparison.json",
+          "case_id": "ar16-chunks-b16777216",
+          "before_record_id": "cfd6aa4e60032d3171fe5832e6c1cbf018156736676f46fb1eb06b26159e43ef",
+          "after_record_id": "95557f526314880baff39ec391d0c48635c01d9dcd47c2d2d4a33a6a855a2517",
+          "before_result_evidence": "0f697b13d6a80a16236a8901364dcf7e7aef3675a59b628f1171cab0099d8273",
+          "after_result_evidence": "3c3c5443fe2c15aec96ce6a4c688ca6e701ca23de2b8418badd67f6a0bcf880c",
+          "source_index_before": "../rsi-evidence-20261127/v1-fast/evidence_index.json",
+          "source_index_after": "../rsi-evidence-20261127/v2/evidence_index.json"
+        }
+      ],
+      "counterexample_tests": [
+        {
+          "case_id": "ag4-direct-b16777216",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ag16-chunks-b16777216",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ar16-chunks-b4096",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        },
+        {
+          "case_id": "ag16-chunks-b1048576",
+          "purpose": "改善案例回归检查；并非已证明的机制反例"
+        }
+      ],
+      "boundary_evidence": [
+        {
+          "case_id": "ag16-chunks-b1048576",
+          "claim": "新增12000ns关键路径启动但活动时间减少156680ns，说明新增依赖不必然退化。",
+          "evidence_type": "counterexample_to_universal_fewer_stages_rule"
+        },
+        {
+          "case_id": "ar16-chunks-b4096",
+          "claim": "QP增加420但总耗时减少3384ns，说明QP增加不必然退化。",
+          "evidence_type": "counterexample_to_universal_fewer_QPs_rule"
+        }
+      ],
+      "evidence_level": "observation",
+      "causal_claim": "generator-only causality not established",
+      "validation_status": "not_generation_validated"
+    },
+    {
+      "id": "lit-k01-swing_rounds_congestion",
+      "title": "通信轮次、字节量和物理拥塞必须联合权衡",
+      "category": "literature_mechanism",
+      "knowledge_status": "literature_supported",
+      "priority_tier": "tier2_search_routing",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "planner",
+        "chief",
+        "auditor"
+      ],
+      "dimensions": [
+        "topology",
+        "dependency",
+        "message_size"
+      ],
+      "task_predicates": {},
+      "mechanism": "Swing 通过改变每轮通信伙伴减少 torus 上的路由距离，并提供不同延迟/带宽取舍的变体。",
+      "conditions": [
+        "物理拓扑及路由可确认，且通信轮次、逐链路负载与端点端口限制可评估。"
+      ],
+      "tradeoffs": [
+        "低轮次伙伴映射可能增加物理跳数或共享链路拥塞，需结合真实拓扑与载荷联合评估"
+      ],
+      "misuse": [
+        "不能把逻辑 rank 距离当成物理跳数；不能把 torus 上的优势推广到任意交换网络。"
+      ],
+      "proposed_agent_action": "Planner 同时提出低轮次与低拥塞方案；Auditor 比较带权关键路径与瓶颈链路负载。",
+      "validation_plan": "固定字节、分片和预算，在 ring/torus 与交换网络分别比较，保留失败及退化案例。",
+      "supporting_evidence": [
+        {
+          "source_id": "lit2026_swing",
+          "url": "https://www.usenix.org/system/files/nsdi24-de-sensi.pdf",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/swing.pdf",
+          "sha256": "0b30e4305ac6614420b584f0a24a90ea176f7bc4833772125d300214a13031f8",
+          "locators": [
+            "§2–4; PDF pp.3–8"
+          ]
+        }
+      ],
+      "evidence_kind": "paper_analysis",
+      "evidence_level": "literature_supported",
+      "causal_claim": "literature_mechanism_not_locally_measured",
+      "validation_status": "not_generation_validated",
+      "human_review_status": "approved_20261201"
+    },
+    {
+      "id": "lit-k02-tasp_multiring_allgather",
+      "title": "将 AllGather 数据分片映射到不同哈密尔顿环",
+      "category": "literature_mechanism",
+      "knowledge_status": "literature_supported",
+      "priority_tier": "tier1_generation_audit",
+      "operations": [
+        "allgather"
+      ],
+      "roles": [
+        "planner",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "topology",
+        "partitioning",
+        "execution_constraints"
+      ],
+      "task_predicates": {},
+      "mechanism": "TASP 的通用通信核心是 Multi-Ring AllGather：各 rank 的不同数据分片分别沿不同全覆盖有向环传播。每片经过 n-1 次转发可到达全部其他 rank。",
+      "conditions": [
+        "存在可用的多个环、可分配的固定数据分片，以及真实的多端口/并发容量；不要求任务属于序列并行。"
+      ],
+      "tradeoffs": [
+        "多环并行提升理想带宽利用，但受固定 task.pieces 数量、端点并发上限与共享物理链路制约"
+      ],
+      "misuse": [
+        "访问过全部数据不等于终态保留全部数据；Attention 循环缓冲的内存结论不能直接用于通用 AllGather。逻辑边不重合也不保证物理资源独立。"
+      ],
+      "proposed_agent_action": "Generator 给 origin:piece 分配环、逐跳展开依赖并保存最终所需数据；Validator 验证每片到每个目标恰一次。",
+      "validation_plan": "在相同总字节、pieces、并发上限下比较单环和多环；逐片核对覆盖、保留语义、来源与共享链路容量。",
+      "supporting_evidence": [
+        {
+          "source_id": "lit2026_tasp",
+          "url": "https://arxiv.org/pdf/2509.26541v2",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/tasp.pdf",
+          "sha256": "09ed66a6f2aece617072bfc6bba1134c2e09e49844d8b25e7b8c7b55cab1bbd9",
+          "locators": [
+            "§3.1–3.2.2, Fig.2/4; PDF pp.4–7"
+          ]
+        }
+      ],
+      "evidence_kind": "paper_construction_plus_transfer_inference",
+      "evidence_level": "literature_supported",
+      "causal_claim": "literature_mechanism_not_locally_measured",
+      "validation_status": "not_generation_validated",
+      "human_review_status": "approved_20261201"
+    },
+    {
+      "id": "lit-k03-tasp_hierarchical_multiring",
+      "title": "多节点多环应匹配带宽分层和 NIC 归属",
+      "category": "literature_mechanism",
+      "knowledge_status": "literature_supported",
+      "priority_tier": "tier1_generation_audit",
+      "operations": [
+        "allgather"
+      ],
+      "roles": [
+        "planner",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "heterogeneity",
+        "topology",
+        "partitioning",
+        "execution_constraints"
+      ],
+      "task_predicates": {
+        "has_group_boundary": true,
+        "heterogeneous_links": true
+      },
+      "mechanism": "TASP 对比整体完全图分解与节点内 Hamiltonian paths 加跨节点连接的分解，避免快的节点内链路被较慢跨节点链路限制。",
+      "conditions": [
+        "拓扑具有可确认的节点内快链路、跨节点慢链路及多 NIC；知道 rank 到 NIC 和共享资源映射。"
+      ],
+      "tradeoffs": [
+        "追求最大环数可能使节点内快链路被跨节点慢链路拖累，需权衡跨节点割负载与最忙 NIC"
+      ],
+      "misuse": [
+        "不要只追求环数最大；论文 Algorithm 1 的具体构造要求 n>=8 且 n%4=0，这不是所有多环方法的普遍限制。"
+      ],
+      "proposed_agent_action": "Planner 比较整体多环与保留局部结构的多环，按跨节点割负载与最忙 NIC 选择候选。",
+      "validation_plan": "同一集群对比扁平分解与带宽感知分解；改变快慢带宽比及 NIC 共享方式，检查最忙边界。",
+      "supporting_evidence": [
+        {
+          "source_id": "lit2026_tasp",
+          "url": "https://arxiv.org/pdf/2509.26541v2",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/tasp.pdf",
+          "sha256": "09ed66a6f2aece617072bfc6bba1134c2e09e49844d8b25e7b8c7b55cab1bbd9",
+          "locators": [
+            "§3.1.3, Fig.3; PDF p.5–6"
+          ]
+        }
+      ],
+      "evidence_kind": "paper_design",
+      "evidence_level": "literature_supported",
+      "causal_claim": "literature_mechanism_not_locally_measured",
+      "validation_status": "not_generation_validated",
+      "human_review_status": "approved_20261201"
+    },
+    {
+      "id": "lit-k04-taccl_communication_sketch",
+      "title": "把设计意图表达为可检查的 communication sketch",
+      "category": "literature_mechanism",
+      "knowledge_status": "literature_supported",
+      "priority_tier": "tier1_generation_audit",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "planner",
+        "chief",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "topology",
+        "dependency",
+        "execution_constraints"
+      ],
+      "task_predicates": {},
+      "mechanism": "TACCL 以逻辑拓扑、交换机超边及算法对称性等 sketch 缩小搜索，再执行 routing、heuristic ordering、contiguity/exact scheduling。",
+      "conditions": [
+        "搜索空间大，且存在有硬件或问题结构依据的设计约束。"
+      ],
+      "tradeoffs": [
+        "sketch 缩小搜索空间并提升有效候选率，但可能排除未覆盖的更优路径"
+      ],
+      "misuse": [
+        "LLM 生成 sketch 是本项目迁移建议；原论文并未证明任意 sketch 不损失最优性。"
+      ],
+      "proposed_agent_action": "Planner 明确约束的依据；Chief 选择 sketch；Generator 展开完整候选；Auditor 检查约束是否排除了有价值的路径。",
+      "validation_plan": "相同候选预算比较有/无 sketch，记录有效候选率、通信完成时间和生成成本。",
+      "supporting_evidence": [
+        {
+          "source_id": "lit2026_taccl",
+          "url": "https://www.usenix.org/system/files/nsdi23-shah.pdf",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/taccl.pdf",
+          "sha256": "376bee50850bda3a434330299c2505a4ca3933ae4cd90cb53a3b6965b7b4101e",
+          "locators": [
+            "§3–5, Fig.1; PDF pp.2,5–11"
+          ]
+        }
+      ],
+      "evidence_kind": "paper_design",
+      "evidence_level": "literature_supported",
+      "causal_claim": "literature_mechanism_not_locally_measured",
+      "validation_status": "not_generation_validated",
+      "human_review_status": "approved_20261201"
+    },
+    {
+      "id": "lit-k05-teccl_copy_semantics",
+      "title": "按 copy 语义选择流模型",
+      "category": "literature_mechanism",
+      "knowledge_status": "literature_supported",
+      "priority_tier": "tier1_generation_audit",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "planner",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "dependency",
+        "execution_constraints"
+      ],
+      "task_predicates": {},
+      "mechanism": "TE-CCL 的无 copy 需求可用 LP；AllGather 的一个源数据需要到达多个目的地，需保留复制语义，采用支持 copy 的 MILP 或 A*-inspired 扩展。",
+      "conditions": [
+        "已明确区分独占需求和复制需求，且拓扑组件的复制能力已知。"
+      ],
+      "tradeoffs": [
+        "显式复制语义避免点对点流模型误建模，但 MILP 求解复杂度高，A* 分轮扩展牺牲全局最优性"
+      ],
+      "misuse": [
+        "不是所有集合通信都可直接套一个普通 MCF LP；TE-CCL 的 A* 是分轮启发式，不具有一般 A* 全局最优保证。"
+      ],
+      "proposed_agent_action": "求解器或评分器将 AllGather 的复制与 AllReduce 的规约作为显式语义，不能只写普通点对点流守恒。",
+      "validation_plan": "小拓扑人工核对广播分叉与共享前缀，验证模型既不漏掉合法复制也不凭空创造数据。",
+      "supporting_evidence": [
+        {
+          "source_id": "lit2026_te_ccl",
+          "url": "https://cs.stanford.edu/~keithw/sigcomm2024/sigcomm24-final601-acmpaginated.pdf",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/te-ccl.pdf",
+          "sha256": "9665117348955b594ca8f61fbb38f74f5a321d7539346c6e84530c848bb05009",
+          "locators": [
+            "§2–4.2; PDF pp.3–7"
+          ]
+        }
+      ],
+      "evidence_kind": "paper_formulation",
+      "evidence_level": "literature_supported",
+      "causal_claim": "literature_mechanism_not_locally_measured",
+      "validation_status": "not_generation_validated",
+      "human_review_status": "approved_20261201"
+    },
+    {
+      "id": "lit-k06-teccl_epoch_horizon",
+      "title": "离散时间粒度和求解时域改变质量与开销",
+      "category": "literature_mechanism",
+      "knowledge_status": "literature_supported",
+      "priority_tier": "tier2_search_routing",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "chief",
+        "auditor"
+      ],
+      "dimensions": [
+        "dependency",
+        "execution_constraints"
+      ],
+      "task_predicates": {},
+      "mechanism": "更细的 epoch、更多的每轮展望可改善表达能力，也增大求解成本；容量模型必须与粒度一致。",
+      "conditions": [
+        "采用离散时间或分阶段调度，并能保持跨轮在途数据和依赖。"
+      ],
+      "tradeoffs": [
+        "更细时间粒度与更长展望提升调度表达能力，但显著增大求解与搜索开销"
+      ],
+      "misuse": [
+        "论文中的 epoch 不是本项目 stage 的同义词；不得据此让 Generator 擅自修改 task.pieces。"
+      ],
+      "proposed_agent_action": "Chief 区分求得可行解、证明最优和超时；比较方案时固定建模粒度及预算。",
+      "validation_plan": "在外部实验配置中扫粒度和时域，记录可行性、求解 gap、耗时以及生成调度的仿真耗时。",
+      "supporting_evidence": [
+        {
+          "source_id": "lit2026_te_ccl",
+          "url": "https://cs.stanford.edu/~keithw/sigcomm2024/sigcomm24-final601-acmpaginated.pdf",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/te-ccl.pdf",
+          "sha256": "9665117348955b594ca8f61fbb38f74f5a321d7539346c6e84530c848bb05009",
+          "locators": [
+            "§4.2–5; PDF p.7; Appendix F"
+          ]
+        }
+      ],
+      "evidence_kind": "paper_design",
+      "evidence_level": "literature_supported",
+      "causal_claim": "literature_mechanism_not_locally_measured",
+      "validation_status": "not_generation_validated",
+      "human_review_status": "approved_20261201"
+    },
+    {
+      "id": "lit-k07-optccl_lp_lower_bound_feasibility",
+      "title": "LP 松弛给下界，算法可行性还需证书",
+      "category": "literature_mechanism",
+      "knowledge_status": "literature_supported",
+      "priority_tier": "tier2_search_routing",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "planner",
+        "chief",
+        "auditor"
+      ],
+      "dimensions": [
+        "topology",
+        "execution_constraints"
+      ],
+      "task_predicates": {},
+      "mechanism": "OptCCL 将 sender-destination 对建为 commodity，并用额外容量结构表达 collective；特定 ideal topology 类的松弛可直接得到算法可行解，其他情况需加强。",
+      "conditions": [
+        "满足论文硬件能力与容量模型，并已验证解属于可实现 collective，而非只满足松弛约束。"
+      ],
+      "tradeoffs": [
+        "LP 松弛提供快速理论下界，但在非 ideal topology 或含共享能力约束时未必对应可执行调度"
+      ],
+      "misuse": [
+        "求得 LP 最优不等于真实执行最优；ideal topology 要按 §4.2 两项定义核对，不能只看拓扑名称。"
+      ],
+      "proposed_agent_action": "Auditor 可把模型下界与可执行候选完成时间并列，明确证书、gap 与缺失约束。",
+      "validation_plan": "小图比较精确模型、松弛和展开后的候选；特意加入共享能力约束及无法直接实现的松弛案例。",
+      "supporting_evidence": [
+        {
+          "source_id": "lit2026_optccl",
+          "url": "https://www.cs.cornell.edu/~ragarwal/pubs/optccl.pdf",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/optccl.pdf",
+          "sha256": "9204defdc2948cd1398dac553e69fc1b991bc4777c29b23e42b81414e8fa9224",
+          "locators": [
+            "§3–4.2, Theorems 1–3; PDF pp.3–6"
+          ]
+        }
+      ],
+      "evidence_kind": "paper_theorem_with_conditions",
+      "evidence_level": "literature_supported",
+      "causal_claim": "literature_mechanism_not_locally_measured",
+      "validation_status": "not_generation_validated",
+      "human_review_status": "approved_20261201"
+    },
+    {
+      "id": "lit-k08-optccl_fixed_chunk_discretization",
+      "title": "最优流到固定 chunk 调度之间保留离散化误差",
+      "category": "literature_mechanism",
+      "knowledge_status": "literature_supported",
+      "priority_tier": "tier1_generation_audit",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "partitioning",
+        "dependency",
+        "message_size"
+      ],
+      "task_predicates": {},
+      "mechanism": "OptCCL 用 path/tree decomposition 和虚拟时间队列构造固定 chunk 调度；误差界依赖 chunk 大小、慢链路及最小树流量。",
+      "conditions": [
+        "模型下已有可行路由解，且所需分片及队列规则可以实现。"
+      ],
+      "tradeoffs": [
+        "更小 chunk 降低流到离散调度的误差，但增加阶段启动、QP 与协议开销"
+      ],
+      "misuse": [
+        "论文定理4不是任意固定分片下的零误差保证；GPU launch、QP 和协议成本还需另外建模。"
+      ],
+      "proposed_agent_action": "Generator 保留逐块来源与因果依赖；Auditor 分开报告流下界、展开后模型时间、仿真时间和实机时间。",
+      "validation_plan": "同路由下按外部任务配置比较不同固定 pieces，检查离散化损失与执行开销何时抵消。",
+      "supporting_evidence": [
+        {
+          "source_id": "lit2026_optccl",
+          "url": "https://www.cs.cornell.edu/~ragarwal/pubs/optccl.pdf",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/optccl.pdf",
+          "sha256": "9204defdc2948cd1398dac553e69fc1b991bc4777c29b23e42b81414e8fa9224",
+          "locators": [
+            "§4.3, Theorem 4; PDF pp.6–7"
+          ]
+        }
+      ],
+      "evidence_kind": "paper_theorem_with_conditions",
+      "evidence_level": "literature_supported",
+      "causal_claim": "literature_mechanism_not_locally_measured",
+      "validation_status": "not_generation_validated",
+      "human_review_status": "approved_20261201"
+    },
+    {
+      "id": "lit-k09-optccl_shared_resource_capacity",
+      "title": "以资源集合容量表达共享 NIC 和内存瓶颈",
+      "category": "literature_mechanism",
+      "knowledge_status": "literature_supported",
+      "priority_tier": "tier1_generation_audit",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "planner",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "heterogeneity",
+        "topology",
+        "execution_constraints"
+      ],
+      "task_predicates": {},
+      "mechanism": "OptCCL 允许对一组边施加总容量约束，并区分 transmit、store、copy、reduce 等组件能力。",
+      "conditions": [
+        "任务或实测能提供共享资源的边集合与容量，且执行器支持该约束。"
+      ],
+      "tradeoffs": [
+        "仅按独立逻辑边评估会忽略共享 NIC/内存瓶颈，但引入资源集合约束依赖真实硬件映射信息"
+      ],
+      "misuse": [
+        "不能为方便而凭空假设普通交换机能复制或规约；当前任务若没有共享 NIC 模型则不能宣称已经捕获实机瓶颈。"
+      ],
+      "proposed_agent_action": "建模 GPU/NIC/内存与交换机能力；检索时把缺失的共享资源信息标为 unknown。",
+      "validation_plan": "保持逻辑连通相同，分别施加独立 NIC 和共享 NIC 容量，验证排名是否改变。",
+      "supporting_evidence": [
+        {
+          "source_id": "lit2026_optccl",
+          "url": "https://www.cs.cornell.edu/~ragarwal/pubs/optccl.pdf",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/optccl.pdf",
+          "sha256": "9204defdc2948cd1398dac553e69fc1b991bc4777c29b23e42b81414e8fa9224",
+          "locators": [
+            "§2, §5.1; PDF pp.2–3,7–8"
+          ]
+        }
+      ],
+      "evidence_kind": "paper_model",
+      "evidence_level": "literature_supported",
+      "causal_claim": "literature_mechanism_not_locally_measured",
+      "validation_status": "not_generation_validated",
+      "human_review_status": "approved_20261201"
+    },
+    {
+      "id": "lit-k10-syccl_optccl_symmetry",
+      "title": "对称性来自加权拓扑与通信需求的共同结构",
+      "category": "literature_mechanism",
+      "knowledge_status": "literature_supported",
+      "priority_tier": "tier2_search_routing",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "planner",
+        "chief"
+      ],
+      "dimensions": [
+        "topology",
+        "topology_size",
+        "heterogeneity"
+      ],
+      "task_predicates": {},
+      "mechanism": "SyCCL 通过对称子需求/子拓扑合成并组合；OptCCL 在其对称定义下保留目标值，并用 mirrored Dantzig-Wolfe 复用同构子问题。",
+      "conditions": [
+        "映射保留带宽、资源能力和需求；故障或不均匀需求后需重新确认。"
+      ],
+      "tradeoffs": [
+        "对称分解大幅降低大规模搜索成本，但链路故障或异构需求会破坏等价类导致复用失效"
+      ],
+      "misuse": [
+        "两篇论文的对称性方法及保证不同。SyCCL §8 明确讨论高度不对称和动态场景下优势下降。"
+      ],
+      "proposed_agent_action": "Planner 先识别可证明的等价类，再复用局部模式；不符合对称条件时保留局部复用或转用其他方法。",
+      "validation_plan": "在对称图上先验证映射，再降速/移除单链路或改变需求，检查旧映射是否失效。",
+      "supporting_evidence": [
+        {
+          "source_id": "lit2026_syccl",
+          "url": "https://ennanzhai.github.io/pub/sigcomm25-syccl.pdf",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/syccl.pdf",
+          "sha256": "b9ffd26585730cf230996de4bd3550c3772323e3fd94620d227e073d238e24c9",
+          "locators": [
+            "SyCCL §3–5/§8; PDF pp.3–9,13",
+            "OptCCL §6, Theorem 6; PDF pp.9–10"
+          ]
+        },
+        {
+          "source_id": "lit2026_optccl",
+          "url": "https://www.cs.cornell.edu/~ragarwal/pubs/optccl.pdf",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/optccl.pdf",
+          "sha256": "9204defdc2948cd1398dac553e69fc1b991bc4777c29b23e42b81414e8fa9224",
+          "locators": [
+            "SyCCL §3–5/§8; PDF pp.3–9,13",
+            "OptCCL §6, Theorem 6; PDF pp.9–10"
+          ]
+        }
+      ],
+      "evidence_kind": "cross_paper_design_and_theorem",
+      "evidence_level": "literature_supported",
+      "causal_claim": "literature_mechanism_not_locally_measured",
+      "validation_status": "not_generation_validated",
+      "human_review_status": "approved_20261201"
+    },
+    {
+      "id": "lit-k11-forestcoll_blink_multitree_packing",
+      "title": "带宽主导时考虑容量加权的多树 packing",
+      "category": "literature_mechanism",
+      "knowledge_status": "literature_supported",
+      "priority_tier": "tier2_search_routing",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "planner",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "heterogeneity",
+        "topology",
+        "partitioning",
+        "message_size"
+      ],
+      "task_predicates": {
+        "heterogeneous_links": true
+      },
+      "mechanism": "ForestColl 用广播/聚合生成树及容量分配构造吞吐最优调度；Blink 提供更早的近似树 packing 路线。",
+      "conditions": [
+        "带宽主导，且具备正确的交换机和异构链路容量模型。"
+      ],
+      "tradeoffs": [
+        "容量加权多树在大消息带宽主导场景下可分散瓶颈负载，但不保证小消息延迟最优"
+      ],
+      "misuse": [
+        "ForestColl 的吞吐最优不等于小消息延迟最优；不能把其保证追溯赋予 Blink，也不能从树数量推断性能。"
+      ],
+      "proposed_agent_action": "对不同数据片分配不同 in-tree/out-tree 与权重，分散根、网关及瓶颈链路负载。",
+      "validation_plan": "分别测小/大消息，比较单树、均匀多树与容量加权树，报告最大链路负载和完成时间。",
+      "supporting_evidence": [
+        {
+          "source_id": "lit2026_forestcoll",
+          "url": "https://www.usenix.org/system/files/nsdi26-zhao-liangyu.pdf",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/forestcoll.pdf",
+          "sha256": "240e07ce03f0dcf385892888dc96cbb0898f198912f112132b0c1ba807bf9afd",
+          "locators": [
+            "ForestColl §3–5, Limitations; PDF pp.4–9",
+            "Blink §3–4"
+          ]
+        },
+        {
+          "source_id": "lit2026_blink",
+          "url": "https://proceedings.mlsys.org/paper_files/paper/2020/file/cd3a9a55f7f3723133fa4a13628cdf03-Paper.pdf",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/blink.pdf",
+          "sha256": "811ceda80cd6c9133d6294c742f5ecc9901445476b8032e530c702e91e6a3b5e",
+          "locators": [
+            "ForestColl §3–5, Limitations; PDF pp.4–9",
+            "Blink §3–4"
+          ]
+        }
+      ],
+      "evidence_kind": "paper_algorithm_with_objective_boundary",
+      "evidence_level": "literature_supported",
+      "causal_claim": "literature_mechanism_not_locally_measured",
+      "validation_status": "not_generation_validated",
+      "human_review_status": "approved_20261201"
+    },
+    {
+      "id": "lit-k12-heteccl_cegis_counterexample_constraints",
+      "title": "把反例转成结构约束，减少重复错误搜索",
+      "category": "literature_mechanism",
+      "knowledge_status": "literature_supported",
+      "priority_tier": "tier3_research_hypothesis",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "chief",
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "dependency",
+        "execution_constraints",
+        "heterogeneity"
+      ],
+      "task_predicates": {},
+      "mechanism": "HeteCCL 以 step 级 chunking 表达异构容量，并通过 SMT 和 CEGIS 用反例细化搜索空间。",
+      "conditions": [
+        "反例能由验证器给出，且新约束只排除已证明不合法的结构。"
+      ],
+      "tradeoffs": [
+        "将已证不合法结构转为约束可减少无效重试，但误把性能慢当不可行反例会过早剪枝"
+      ],
+      "misuse": [
+        "本项目一次仿真慢于基线不是 SMT 不可行反例，不能据此永久剪掉一个算法族。chunking 也不能覆盖固定分片契约。"
+      ],
+      "proposed_agent_action": "提议将来源缺失、重复规约、依赖冲突转成可复用约束；这属于 Agent 系统迁移假设。",
+      "validation_plan": "对固定预算比较反例结构化与原始报错反馈的无效重试率、通过率及最终性能。",
+      "supporting_evidence": [
+        {
+          "source_id": "lit2026_heteccl",
+          "url": "https://www.usenix.org/system/files/nsdi26-hei.pdf",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/heteccl.pdf",
+          "sha256": "f2fcc67fafe4fdf47681f8ed0a4d06bb3f756d579b0576d95397a2446dc22156",
+          "locators": [
+            "§3–5; PDF pp.5–10"
+          ]
+        }
+      ],
+      "evidence_kind": "paper_design_plus_agent_transfer_inference",
+      "evidence_level": "literature_supported",
+      "causal_claim": "literature_mechanism_not_locally_measured",
+      "validation_status": "not_generation_validated",
+      "human_review_status": "approved_20261201"
+    },
+    {
+      "id": "lit-k13-sccl_latency_bandwidth_pareto",
+      "title": "保留延迟与带宽的 Pareto 候选",
+      "category": "literature_mechanism",
+      "knowledge_status": "literature_supported",
+      "priority_tier": "tier2_search_routing",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "planner",
+        "chief",
+        "auditor"
+      ],
+      "dimensions": [
+        "message_size",
+        "dependency",
+        "topology"
+      ],
+      "task_predicates": {},
+      "mechanism": "SCCL 在其算法类与拓扑成本模型内搜索从延迟到带宽的 Pareto 前沿。",
+      "conditions": [
+        "目标间存在可解释取舍，且可以保存多个非支配候选。"
+      ],
+      "tradeoffs": [
+        "保留多非支配候选避免硬编码排名，但增加候选管理与跨消息规模评估成本"
+      ],
+      "misuse": [
+        "只在声明的模型/算法类中称 Pareto 最优；不能当作全硬件、全消息尺寸的全局最优。"
+      ],
+      "proposed_agent_action": "知识卡保存条件与代价；Chief 按当前任务成本选择候选，避免形成永久算法排名。",
+      "validation_plan": "固定候选集合跨消息规模及启动成本评估，核对候选优劣的交叉点。",
+      "supporting_evidence": [
+        {
+          "source_id": "lit2026_sccl",
+          "url": "https://arxiv.org/pdf/2008.08708",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/sccl.pdf",
+          "sha256": "39212630e9cb68af6ea68758eb63a9250fbbd2701371e13b160fc40698a894a6",
+          "locators": [
+            "§2–3.7; PDF pp.3–6"
+          ]
+        }
+      ],
+      "evidence_kind": "paper_formulation",
+      "evidence_level": "literature_supported",
+      "causal_claim": "literature_mechanism_not_locally_measured",
+      "validation_status": "not_generation_validated",
+      "human_review_status": "approved_20261201"
+    },
+    {
+      "id": "lit-k14-tacos_fast_heuristic_vs_optimality",
+      "title": "把快速拓扑感知合成与最优性证明分开",
+      "category": "literature_mechanism",
+      "knowledge_status": "literature_supported",
+      "priority_tier": "tier3_research_hypothesis",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "chief",
+        "planner"
+      ],
+      "dimensions": [
+        "topology_size",
+        "topology",
+        "execution_constraints"
+      ],
+      "task_predicates": {},
+      "mechanism": "TACOS 使用 time-expanded network 与贪心匹配路线扩展拓扑感知合成规模。",
+      "conditions": [
+        "规模导致精确搜索不现实，且可接受有预算约束的启发式。"
+      ],
+      "tradeoffs": [
+        "贪心/启发式扩展大规模合成速度，但不提供性能最优证书"
+      ],
+      "misuse": [
+        "快速合成不构成性能最优证书；TACOS 与 TACCL 是不同工作。"
+      ],
+      "proposed_agent_action": "Chief 按预算选择精确合成、结构化启发式或模板，并分别记录合成时间和通信完成时间。",
+      "validation_plan": "小规模用可行下界/精确解检查 gap，大规模在同硬件模型和同预算下比完成时间。",
+      "supporting_evidence": [
+        {
+          "source_id": "lit2026_tacos",
+          "url": "https://arxiv.org/pdf/2304.05301",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/tacos.pdf",
+          "sha256": "244793e529d02171983ffa7addbb2b777987a3b48d0211c08961f39ae80d6e60",
+          "locators": [
+            "§III–IV; PDF pp.4–8"
+          ]
+        }
+      ],
+      "evidence_kind": "paper_heuristic",
+      "evidence_level": "literature_supported",
+      "causal_claim": "literature_mechanism_not_locally_measured",
+      "validation_status": "not_generation_validated",
+      "human_review_status": "approved_20261201"
+    },
+    {
+      "id": "lit-k15-mscclang_semantic_vs_execution_dag",
+      "title": "分开表示数据语义 DAG 与执行 DAG",
+      "category": "literature_mechanism",
+      "knowledge_status": "literature_supported",
+      "priority_tier": "tier1_generation_audit",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "generator",
+        "auditor"
+      ],
+      "dimensions": [
+        "dependency",
+        "partitioning",
+        "execution_constraints"
+      ],
+      "task_predicates": {},
+      "mechanism": "MSCCLang 将 chunk 级依赖降低为指令与执行安排，使流水、并行和融合保持正确的数据依赖。",
+      "conditions": [
+        "能明确表达每个数据片的产生、消费和更新，并保留必要因果顺序。"
+      ],
+      "tradeoffs": [
+        "精简非必要全局屏障可释放并行与流水，但需严格保证逐片因果顺序与无读写冲突"
+      ],
+      "misuse": [
+        "论文 GPU 编译器的无竞态与死锁保证不能自动赋予本项目 JSON 或 ns-3 调度；阶段少也不等于 kernel 开销低。"
+      ],
+      "proposed_agent_action": "当前 Generator 的 dependonstage 只承载必要依赖；Validator 检查覆盖、来源、读写冲突。",
+      "validation_plan": "保持通信语义不变比较逐片依赖与额外全局屏障，并检查执行器语义与冲突检测。",
+      "supporting_evidence": [
+        {
+          "source_id": "lit2026_mscclang",
+          "url": "https://parsa.epfl.ch/course-info/cs723/papers/MSCCLang.pdf",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/mscclang.pdf",
+          "sha256": "5818167aab8dba6529195e33bfff775cb892badf170568acaee1ae1efc63c180",
+          "locators": [
+            "§3–4; PDF pp.3–7"
+          ]
+        }
+      ],
+      "evidence_kind": "paper_compiler_design",
+      "evidence_level": "literature_supported",
+      "causal_claim": "literature_mechanism_not_locally_measured",
+      "validation_status": "not_generation_validated",
+      "human_review_status": "approved_20261201"
+    },
+    {
+      "id": "lit-k16-autoccl_runtime_context_interference",
+      "title": "通信微基准的赢家需要在运行上下文中复核",
+      "category": "literature_mechanism",
+      "knowledge_status": "literature_supported",
+      "priority_tier": "tier3_research_hypothesis",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "roles": [
+        "chief",
+        "auditor"
+      ],
+      "dimensions": [
+        "message_size",
+        "execution_constraints"
+      ],
+      "task_predicates": {},
+      "mechanism": "AutoCCL 将参数选择与计算通信干扰一起考虑；Theseus 的官方材料展示运行时 schedule 选择和一致切换方向，全文证明尚未审核。",
+      "conditions": [
+        "可提供并发计算、上下文与切换成本；若只有网络仿真则保留这些字段为未知。"
+      ],
+      "tradeoffs": [
+        "孤立通信仿真中的最优方案在并发计算干扰或切换开销下可能退化，需实机上下文复核"
+      ],
+      "misuse": [
+        "ns-3 结果不能证明 GPU kernel/SM 干扰收益；Theseus 尚未全文归档，不据摘要制造切换安全证明。"
+      ],
+      "proposed_agent_action": "知识检索绑定版本、消息大小和并发环境；运行时适配列为后续系统层候选。",
+      "validation_plan": "先完成隔离通信测量；有实机后比较有/无并发计算，并测选择和切换开销。",
+      "supporting_evidence": [
+        {
+          "source_id": "lit2026_autoccl",
+          "url": "https://www.usenix.org/system/files/nsdi25-xu-guanbin.pdf",
+          "local_pdf": "knowledge/sources/collective-literature-20261127/autoccl.pdf",
+          "sha256": "6c3ba0f6e7ec0e7a08121b14b8a3e09ea64051ebbdd590ce7ab83f8c8264a039",
+          "locators": [
+            "§3–5; PDF正文; Theseus only indexed via official program/repository"
+          ]
+        }
+      ],
+      "evidence_kind": "paper_tuning_design",
+      "evidence_level": "literature_supported",
+      "causal_claim": "literature_mechanism_not_locally_measured",
+      "validation_status": "not_generation_validated",
+      "human_review_status": "approved_20261201"
+    }
+  ]
+}

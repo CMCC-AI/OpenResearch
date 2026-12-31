@@ -1,4 +1,4 @@
-export type UniversityId = "pku" | "xjtu" | "bupt" | "seu";
+export type UniversityId = "pku" | "xjtu" | "bupt" | "seu" | "buaa";
 
 export function UniversityBadge({
   universityId,
@@ -100,6 +100,29 @@ export function UniversityBadge({
             strokeLinecap="round"
             strokeLinejoin="round"
           />
+        </svg>
+      );
+    case "buaa":
+      return (
+        <svg
+          width={size}
+          height={size}
+          viewBox="0 0 24 24"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+          className={`shrink-0 ${className}`.trim()}
+          aria-hidden="true"
+        >
+          <circle cx="12" cy="12" r="11" fill="#003E8C" />
+          <circle cx="12" cy="12" r="8.5" stroke="#60A5FA" strokeWidth="1.2" />
+          <path
+            d="M7.4 15.2L12 6.8L16.6 15.2M9.4 12.8H14.6"
+            stroke="#FFFFFF"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <circle cx="12" cy="15.8" r="1.2" fill="#38BDF8" />
         </svg>
       );
   }

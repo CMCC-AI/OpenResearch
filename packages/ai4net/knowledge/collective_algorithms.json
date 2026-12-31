@@ -1,0 +1,4000 @@
+{
+  "schema_version": 1,
+  "scope": "Collective algorithm family priors for proposal generation; current executable task interface supports AllGather and AllReduce, configurable uniform or non-uniform discrete partition under min_chunk_bytes.",
+  "evidence_policy": "Sources are references, not measured performance evidence. No universal size threshold or version-specific algorithm availability is asserted. Runtime must bind observations to task/topology/message size/library version and measured execution model.",
+  "algorithms": [
+    {
+      "id": "ring",
+      "name": "Ring",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "conditions": {
+        "favorable": [
+          "带宽成本主导且可找到负载均衡的环映射",
+          "分片可流水，端点注入带宽有限"
+        ],
+        "unfavorable": [
+          "小消息受逐步启动延迟主导",
+          "逻辑环反复穿过相同上行链路",
+          "全局屏障使最慢链路拖延所有节点"
+        ],
+        "message_size": "优先探索较大消息；大小分界由硬件与执行器实测确定",
+        "scale": "适用于任意节点数；步骤随节点数增长",
+        "topology": "环、拓扑映射良好的交换网络；需检查共享链路"
+      },
+      "strengths": [
+        "AllReduce 的 reduce-scatter 加 allgather 结构可实现良好带宽效率",
+        "每步端点通信度较低"
+      ],
+      "weaknesses": [
+        "启动/依赖步数较多",
+        "坏的 rank 排列造成热点"
+      ],
+      "tunable_parameters": [
+        "rank 顺序",
+        "环方向",
+        "阶段划分",
+        "分片与非均匀权重（支持通过顶层 partition.piece_weights / chunk_weights 在 min_chunk_bytes 约束下调整）"
+      ],
+      "resource_assumptions": [
+        "端点具备并行收发能力",
+        "网络实际路径可能与逻辑环不同"
+      ],
+      "library_mapping": [
+        "NCCL/RCCL: Ring 算法族，具体可用性查安装版本",
+        "MPI: ring 族依算子/组件而定"
+      ],
+      "sources": [
+        {
+          "title": "NCCL user guide: environment variables and algorithm selection",
+          "url": "https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/env.html",
+          "scope": "NCCL_ALGO 等算法选择接口；本库未核查具体安装版本的实现或测量阈值"
+        },
+        {
+          "title": "AMD RCCL documentation",
+          "url": "https://rocm.docs.amd.com/projects/rccl/en/latest/",
+          "scope": "RCCL 的集合通信接口与运行环境；不表示每个算法族均在指定版本启用"
+        },
+        {
+          "title": "Open MPI collective tuning documentation",
+          "url": "https://docs.open-mpi.org/en/main/tuning-apps/coll-tuned.html",
+          "scope": "coll_tuned 算法族和选择原则；具体算法编号与阈值须按实际版本核对"
+        }
+      ],
+      "evidence_level": "qualitative_algorithm_prior_not_current_hardware_measurement",
+      "survey_related_entry_ids": [
+        "xccl2023_classic_allgather_ring",
+        "xccl2023_classic_allreduce_ring",
+        "xccl2023_nccl_allreduce_ring",
+        "xccl2023_msccl_allreduce_ring",
+        "xccl2023_gloo_allreduce_ring"
+      ]
+    },
+    {
+      "id": "recursive_doubling",
+      "name": "Recursive doubling",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "conditions": {
+        "favorable": [
+          "延迟成本占比高",
+          "互连能承受逐步增大的交换载荷"
+        ],
+        "unfavorable": [
+          "AllReduce 大消息时额外数据通信成本明显",
+          "跨组伙伴交换集中占用上行链路"
+        ],
+        "message_size": "优先探索小至中等消息；无统一字节阈值",
+        "scale": "基本形式常要求 2 的幂；非幂节点需要独立正确扩展",
+        "topology": "低直径且伙伴交换均衡的互连"
+      },
+      "strengths": [
+        "对数级依赖步骤",
+        "结构规则，易参数化"
+      ],
+      "weaknesses": [
+        "AllReduce 每步可能交换完整向量",
+        "伙伴映射不合适会产生竞争"
+      ],
+      "tunable_parameters": [
+        "异或伙伴对应的 rank 映射",
+        "阶段依赖",
+        "分组次序"
+      ],
+      "resource_assumptions": [
+        "每轮开始时输入必须就绪",
+        "AllReduce 同一块贡献集合必须互不重复"
+      ],
+      "library_mapping": [
+        "MPI: recursive_doubling 族，按组件/版本核实",
+        "不能把此族直接等同于所有 NCCL/RCCL Tree 实现"
+      ],
+      "sources": [
+        {
+          "title": "Open MPI collective tuning documentation",
+          "url": "https://docs.open-mpi.org/en/main/tuning-apps/coll-tuned.html",
+          "scope": "coll_tuned 算法族和选择原则；具体算法编号与阈值须按实际版本核对"
+        }
+      ],
+      "evidence_level": "qualitative_algorithm_prior_not_current_hardware_measurement",
+      "survey_related_entry_ids": [
+        "xccl2023_classic_allgather_recursive_doubling",
+        "xccl2023_classic_reducescatter_recursive_doubling",
+        "xccl2023_classic_allreduce_recursive_doubling"
+      ]
+    },
+    {
+      "id": "bruck",
+      "name": "Bruck-style AllGather",
+      "operations": [
+        "allgather"
+      ],
+      "conditions": {
+        "favorable": [
+          "需要较少依赖步骤",
+          "任意规模且可以处理最终不满一轮的数据集合"
+        ],
+        "unfavorable": [
+          "大消息聚合与本地重排代价明显",
+          "伙伴交换经过拥挤共享链路"
+        ],
+        "message_size": "优先探索小至中等消息；本地重排成本需另测",
+        "scale": "可支持非 2 的幂，必须严格处理尾轮",
+        "topology": "低直径网络；逻辑距离与物理距离应共同考虑"
+      },
+      "strengths": [
+        "对数级通信轮次",
+        "可设计非幂规模版本"
+      ],
+      "weaknesses": [
+        "真实库可能有额外本地拷贝和重排",
+        "网络回放不反映 GPU 本地拷贝成本"
+      ],
+      "tunable_parameters": [
+        "伙伴顺序",
+        "数据聚合方式",
+        "rank 排列"
+      ],
+      "resource_assumptions": [
+        "运行时需提供相应缓冲和重排能力；当前符号模型不计本地拷贝时间"
+      ],
+      "library_mapping": [
+        "MPI: Bruck 相关算法族，命名/变体按版本确认"
+      ],
+      "sources": [
+        {
+          "title": "Open MPI collective tuning documentation",
+          "url": "https://docs.open-mpi.org/en/main/tuning-apps/coll-tuned.html",
+          "scope": "coll_tuned 算法族和选择原则；具体算法编号与阈值须按实际版本核对"
+        }
+      ],
+      "evidence_level": "qualitative_algorithm_prior_not_current_hardware_measurement",
+      "survey_related_entry_ids": [
+        "xccl2023_classic_alltoall_bruck",
+        "xccl2023_classic_allgather_bruck"
+      ]
+    },
+    {
+      "id": "tree_allreduce",
+      "name": "Tree reduce + broadcast",
+      "operations": [
+        "allreduce"
+      ],
+      "conditions": {
+        "favorable": [
+          "小消息或启动成本主导",
+          "树边可映射至拓扑局部性"
+        ],
+        "unfavorable": [
+          "单树上层链路和根节点成为吞吐瓶颈",
+          "大消息且无分片/双树平衡"
+        ],
+        "message_size": "优先探索小消息；大消息需要进一步流水与负载均衡",
+        "scale": "树深通常随规模对数增长；非均匀分支可适应异构链路",
+        "topology": "分层网络、树状互连；避免根所在端点成为热点"
+      },
+      "strengths": [
+        "减少顺序依赖步数",
+        "结构可与分层拓扑匹配"
+      ],
+      "weaknesses": [
+        "根或上层资源可能集中",
+        "每个块先规约后广播的依赖必须成立"
+      ],
+      "tunable_parameters": [
+        "根节点",
+        "分支数",
+        "父子映射",
+        "规约与广播阶段"
+      ],
+      "resource_assumptions": [
+        "规约必须验证贡献集合",
+        "真实规约计算、buffer 同步开销未在当前网络模型模拟"
+      ],
+      "library_mapping": [
+        "NCCL/RCCL: Tree 族存在但实现可能使用双树等不同结构",
+        "MPI: reduce+broadcast/树相关算法依组件而定"
+      ],
+      "sources": [
+        {
+          "title": "NCCL user guide: environment variables and algorithm selection",
+          "url": "https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/env.html",
+          "scope": "NCCL_ALGO 等算法选择接口；本库未核查具体安装版本的实现或测量阈值"
+        },
+        {
+          "title": "AMD RCCL documentation",
+          "url": "https://rocm.docs.amd.com/projects/rccl/en/latest/",
+          "scope": "RCCL 的集合通信接口与运行环境；不表示每个算法族均在指定版本启用"
+        },
+        {
+          "title": "Open MPI collective tuning documentation",
+          "url": "https://docs.open-mpi.org/en/main/tuning-apps/coll-tuned.html",
+          "scope": "coll_tuned 算法族和选择原则；具体算法编号与阈值须按实际版本核对"
+        }
+      ],
+      "evidence_level": "qualitative_algorithm_prior_not_current_hardware_measurement",
+      "survey_related_entry_ids": []
+    },
+    {
+      "id": "rabenseifner",
+      "name": "Recursive halving + recursive doubling",
+      "operations": [
+        "allreduce"
+      ],
+      "conditions": {
+        "favorable": [
+          "希望兼顾较低步数和带宽效率",
+          "伙伴交换可较均衡地映射网络"
+        ],
+        "unfavorable": [
+          "小消息被分块和调度开销主导",
+          "非 2 的幂节点未经正确适配",
+          "同阶段规约和转发导致依赖错误"
+        ],
+        "message_size": "优先探索中至大消息；阈值依实测",
+        "scale": "基本形式常要求 2 的幂，非幂需要预处理/后处理",
+        "topology": "低直径网络和较均衡的双向伙伴链路"
+      },
+      "strengths": [
+        "reduce-scatter 后 allgather 可降低总通信量",
+        "对数级阶段结构"
+      ],
+      "weaknesses": [
+        "分块所有权与贡献跟踪复杂",
+        "非幂扩展易遗漏贡献"
+      ],
+      "tunable_parameters": [
+        "halving 位序",
+        "伙伴映射",
+        "分块所有权",
+        "阶段依赖"
+      ],
+      "resource_assumptions": [
+        "输入字节必须满足固定分块契约",
+        "不能在 reduce-scatter 完成前传播未完成规约结果"
+      ],
+      "library_mapping": [
+        "MPI: Rabenseifner 族；其他库的同名/等价实现需单独核查"
+      ],
+      "sources": [
+        {
+          "title": "Open MPI collective tuning documentation",
+          "url": "https://docs.open-mpi.org/en/main/tuning-apps/coll-tuned.html",
+          "scope": "coll_tuned 算法族和选择原则；具体算法编号与阈值须按实际版本核对"
+        }
+      ],
+      "evidence_level": "qualitative_algorithm_prior_not_current_hardware_measurement",
+      "survey_related_entry_ids": [
+        "xccl2023_classic_reduce_rabenseifner",
+        "xccl2023_classic_allreduce_rabenseifner"
+      ]
+    },
+    {
+      "id": "hierarchical",
+      "name": "Hierarchical collective",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "conditions": {
+        "favorable": [
+          "节点内/组内明显快于组间",
+          "可以根据真实 leaf/节点拓扑分组"
+        ],
+        "unfavorable": [
+          "组内外带宽近似且增加阶段开销",
+          "所有组间流量都压到单一 leader/NIC",
+          "机械按 rank 编号分组与物理拓扑不符"
+        ],
+        "message_size": "大小消息均可探索；应对组内外载荷和启动成本建模",
+        "scale": "适合多节点/多层结构；小规模未必获益",
+        "topology": "机内 NVLink/PCIe 与机间网络、leaf-spine 等分层互连"
+      },
+      "strengths": [
+        "利用局部带宽",
+        "可降低或均衡跨层流量"
+      ],
+      "weaknesses": [
+        "leader 热点",
+        "阶段增加",
+        "分组过时会造成负迁移"
+      ],
+      "tunable_parameters": [
+        "分组",
+        "leader 数量",
+        "跨组对等映射",
+        "局部/全局阶段依赖"
+      ],
+      "resource_assumptions": [
+        "组成员来自任务拓扑；不能假定编号连续即物理邻近",
+        "当前模型无真实 NVLink/GPU kernel 性能校准"
+      ],
+      "library_mapping": [
+        "NCCL/RCCL/MPI 可采用层次化组合，但不保证某一具体实现",
+        "MSCCL 可表达拓扑专用组合"
+      ],
+      "sources": [
+        {
+          "title": "NCCL user guide: environment variables and algorithm selection",
+          "url": "https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/env.html",
+          "scope": "NCCL_ALGO 等算法选择接口；本库未核查具体安装版本的实现或测量阈值"
+        },
+        {
+          "title": "AMD RCCL documentation",
+          "url": "https://rocm.docs.amd.com/projects/rccl/en/latest/",
+          "scope": "RCCL 的集合通信接口与运行环境；不表示每个算法族均在指定版本启用"
+        },
+        {
+          "title": "Open MPI collective tuning documentation",
+          "url": "https://docs.open-mpi.org/en/main/tuning-apps/coll-tuned.html",
+          "scope": "coll_tuned 算法族和选择原则；具体算法编号与阈值须按实际版本核对"
+        },
+        {
+          "title": "MSCCL tools and examples",
+          "url": "https://github.com/microsoft/msccl-tools",
+          "scope": "可编程集合通信与示例；不表示本原型执行 GPU XML/kernel"
+        }
+      ],
+      "evidence_level": "qualitative_algorithm_prior_not_current_hardware_measurement",
+      "survey_related_entry_ids": [
+        "xccl2023_msccl_allreduce_hierarchical"
+      ]
+    },
+    {
+      "id": "direct",
+      "name": "Direct concurrent AllGather",
+      "operations": [
+        "allgather"
+      ],
+      "conditions": {
+        "favorable": [
+          "每对端路径具有较独立容量",
+          "网络和端点能够承受高并发"
+        ],
+        "unfavorable": [
+          "共享端点注入带宽有限",
+          "超售 leaf-spine 或共享上行链路",
+          "大量小流建立成本显著"
+        ],
+        "message_size": "单阶段减少启动开销，但消息增大可能放大拥塞",
+        "scale": "传输数 N(N-1)，规模增长增加连接/并发开销",
+        "topology": "近全互连且独立链路资源充足时优先探索"
+      },
+      "strengths": [
+        "依赖浅",
+        "结构简单，无中继来源依赖"
+      ],
+      "weaknesses": [
+        "并发拥塞",
+        "QP 数多",
+        "理想 full-mesh 结果不代表真实单 NIC"
+      ],
+      "tunable_parameters": [
+        "并发分批",
+        "目的端顺序",
+        "阶段安排"
+      ],
+      "resource_assumptions": [
+        "应有真实共享注入上限；本原型未建模的上限必须明确记录"
+      ],
+      "library_mapping": [
+        "通用算法族；本条不声称是特定 NCCL/RCCL 默认实现",
+        "MPI 直接交换变体依组件存在"
+      ],
+      "sources": [
+        {
+          "title": "Open MPI collective tuning documentation",
+          "url": "https://docs.open-mpi.org/en/main/tuning-apps/coll-tuned.html",
+          "scope": "coll_tuned 算法族和选择原则；具体算法编号与阈值须按实际版本核对"
+        }
+      ],
+      "evidence_level": "qualitative_algorithm_prior_not_current_hardware_measurement",
+      "survey_related_entry_ids": []
+    },
+    {
+      "id": "bidirectional_ring",
+      "name": "Bidirectional / multi-ring family",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "conditions": {
+        "favorable": [
+          "双方向或多条映射路径可并行使用",
+          "足够大消息可以分片摊销开销"
+        ],
+        "unfavorable": [
+          "多个逻辑环共享同一物理瓶颈",
+          "分片太小且屏障过多",
+          "误把环数等同 NIC/channel 数"
+        ],
+        "message_size": "倾向较大消息；需验证分片粒度与并发代价",
+        "scale": "规模增加时需要检查环映射和路径重用",
+        "topology": "双向环、多 rail 或路径多样网络；不自动获得带宽叠加"
+      },
+      "strengths": [
+        "可平衡方向和链路负载",
+        "提供结构和映射联合搜索空间"
+      ],
+      "weaknesses": [
+        "需要分片语义",
+        "多个环可能竞争同一端点"
+      ],
+      "tunable_parameters": [
+        "环数",
+        "方向",
+        "rank 排列",
+        "分片比例"
+      ],
+      "resource_assumptions": [
+        "分片数由任务固定；pieces>1 可为不同片使用不同环或结构。相同 stage/端点会合并，独立片需不同依赖分支；仍无 channel/TB 模型",
+        "channel/TB 与物理链路不同"
+      ],
+      "library_mapping": [
+        "NCCL/RCCL 的多 channel 不自动等于本条数学多环",
+        "MSCCL 可表达受执行资源约束的多环调度"
+      ],
+      "sources": [
+        {
+          "title": "NCCL user guide: environment variables and algorithm selection",
+          "url": "https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/env.html",
+          "scope": "NCCL_ALGO 等算法选择接口；本库未核查具体安装版本的实现或测量阈值"
+        },
+        {
+          "title": "AMD RCCL documentation",
+          "url": "https://rocm.docs.amd.com/projects/rccl/en/latest/",
+          "scope": "RCCL 的集合通信接口与运行环境；不表示每个算法族均在指定版本启用"
+        },
+        {
+          "title": "MSCCL tools and examples",
+          "url": "https://github.com/microsoft/msccl-tools",
+          "scope": "可编程集合通信与示例；不表示本原型执行 GPU XML/kernel"
+        }
+      ],
+      "evidence_level": "qualitative_algorithm_prior_not_current_hardware_measurement",
+      "survey_related_entry_ids": []
+    },
+    {
+      "id": "topology_custom",
+      "name": "Topology-specific programmable schedule",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "conditions": {
+        "favorable": [
+          "固定拓扑长期复用且能摊销搜索成本",
+          "通用算法未充分利用链路多样性"
+        ],
+        "unfavorable": [
+          "拓扑频繁变化且调优成本高",
+          "未经独立验证的数据移动或规约操作",
+          "仅在开发实例上优化造成过拟合"
+        ],
+        "message_size": "按消息尺寸分别验证，不能迁移单个阈值",
+        "scale": "实例专用与参数化算法需要分别评测",
+        "topology": "明确链路和路由假设的任意可达互连"
+      },
+      "strengths": [
+        "可联合优化转发、聚合和依赖",
+        "不受固定算法族约束"
+      ],
+      "weaknesses": [
+        "生成/验证成本",
+        "对执行器假设敏感",
+        "泛化需要保留测试"
+      ],
+      "tunable_parameters": [
+        "转发树",
+        "阶段 DAG",
+        "rank 分组",
+        "聚合位置"
+      ],
+      "resource_assumptions": [
+        "模型只能生成受限 JSON",
+        "编译器不能暗中调用求解器补搜索",
+        "GPU 运行需独立编译、映射与实测"
+      ],
+      "library_mapping": [
+        "MSCCL: 可编程调度工具链；本原型只实现网络调度/符号验证"
+      ],
+      "sources": [
+        {
+          "title": "MSCCL tools and examples",
+          "url": "https://github.com/microsoft/msccl-tools",
+          "scope": "可编程集合通信与示例；不表示本原型执行 GPU XML/kernel"
+        }
+      ],
+      "evidence_level": "qualitative_algorithm_prior_not_current_hardware_measurement",
+      "survey_related_entry_ids": []
+    },
+    {
+      "id": "xccl2023_classic_alltoall_bruck",
+      "name": "Bruck",
+      "family": "bruck",
+      "operations": [
+        "alltoall"
+      ],
+      "library_mapping": [
+        "Classic / MPI (2023 survey scope; not current installed-version verification)"
+      ],
+      "conditions": {
+        "favorable": [
+          "极短消息且启动成本占主导"
+        ],
+        "unfavorable": [
+          "额外数据移动、排列和转发可能抵消步数收益"
+        ],
+        "message_size": "短消息；表中举例 <32 B",
+        "scale": "表中未限定",
+        "topology": "原表不逐行限定物理拓扑；需结合任务链路、节点分组和争用评估"
+      },
+      "strengths": [
+        "极短消息且启动成本占主导"
+      ],
+      "weaknesses": [
+        "额外数据移动、排列和转发可能抵消步数收益"
+      ],
+      "tunable_parameters": [
+        "分块/聚合粒度（任务片数固定）",
+        "伙伴、分组或树/环映射（保持算子正确）",
+        "stage / dependonstage"
+      ],
+      "resource_assumptions": [
+        "综述条件属于历史算法先验，当前硬件需测量",
+        "归约涉及真实算子顺序、数值或自定义数据类型时，来源集合检查不足以证明语义"
+      ],
+      "mechanism": "表2仅列名；实现须核对引用[42]的 All-to-All 版本，不与 AllGather Bruck 混用",
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": 2,
+        "table_row": 1,
+        "reported_suitability": "Short (e.g., < 32 B)",
+        "numerical_thresholds_are_examples": true,
+        "threshold_units": "B/KB/MB/GB exactly as printed; no unverified binary/decimal conversion",
+        "section": "Table 2",
+        "pdf_pages": [
+          9
+        ],
+        "printed_pages": [
+          174
+        ]
+      },
+      "interpretation_policy": "reported_suitability 保留原文；conditions/weaknesses 是用于规划的有出处解释或工程风险推断，非本硬件实测；机制中标明表格仅列名的条目不得视作完整实现规范。",
+      "runtime_applicability": {
+        "supported_operators": [],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Table 2 row 1; §Table 2; PDF pages [9]; historical secondary source."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement"
+    },
+    {
+      "id": "xccl2023_classic_alltoall_isend_irecv",
+      "name": "Isend-Irecv",
+      "family": "nonblocking_direct",
+      "operations": [
+        "alltoall"
+      ],
+      "library_mapping": [
+        "Classic / MPI (2023 survey scope; not current installed-version verification)"
+      ],
+      "conditions": {
+        "favorable": [
+          "中等消息，非阻塞收发可提供足够并发"
+        ],
+        "unfavorable": [
+          "同时请求过多可能增加注入与队列压力"
+        ],
+        "message_size": "表中举例 32 B–32 KB",
+        "scale": "表中未限定",
+        "topology": "原表不逐行限定物理拓扑；需结合任务链路、节点分组和争用评估"
+      },
+      "strengths": [
+        "中等消息，非阻塞收发可提供足够并发"
+      ],
+      "weaknesses": [
+        "同时请求过多可能增加注入与队列压力"
+      ],
+      "tunable_parameters": [
+        "分块/聚合粒度（任务片数固定）",
+        "伙伴、分组或树/环映射（保持算子正确）",
+        "stage / dependonstage"
+      ],
+      "resource_assumptions": [
+        "综述条件属于历史算法先验，当前硬件需测量",
+        "归约涉及真实算子顺序、数值或自定义数据类型时，来源集合检查不足以证明语义"
+      ],
+      "mechanism": "组织非阻塞 Isend/Irecv；配对、窗口、资源上限需在实现中确定",
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": 2,
+        "table_row": 2,
+        "reported_suitability": "Medium (e.g., 32 B to 32 KB)",
+        "numerical_thresholds_are_examples": true,
+        "threshold_units": "B/KB/MB/GB exactly as printed; no unverified binary/decimal conversion",
+        "section": "Table 2",
+        "pdf_pages": [
+          9
+        ],
+        "printed_pages": [
+          174
+        ]
+      },
+      "interpretation_policy": "reported_suitability 保留原文；conditions/weaknesses 是用于规划的有出处解释或工程风险推断，非本硬件实测；机制中标明表格仅列名的条目不得视作完整实现规范。",
+      "runtime_applicability": {
+        "supported_operators": [],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Table 2 row 2; §Table 2; PDF pages [9]; historical secondary source."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement"
+    },
+    {
+      "id": "xccl2023_classic_alltoall_pairwise",
+      "name": "Pairwise-Exchange",
+      "family": "pairwise_exchange",
+      "operations": [
+        "alltoall"
+      ],
+      "library_mapping": [
+        "Classic / MPI (2023 survey scope; not current installed-version verification)"
+      ],
+      "conditions": {
+        "favorable": [
+          "长消息、2 的幂次进程数的表列场景"
+        ],
+        "unfavorable": [
+          "多轮启动开销；其他规模须另核对伙伴生成"
+        ],
+        "message_size": "长消息",
+        "scale": "表列 2 的幂次；不是所有配对实现的普遍必要条件",
+        "topology": "原表不逐行限定物理拓扑；需结合任务链路、节点分组和争用评估"
+      },
+      "strengths": [
+        "长消息、2 的幂次进程数的表列场景"
+      ],
+      "weaknesses": [
+        "多轮启动开销；其他规模须另核对伙伴生成"
+      ],
+      "tunable_parameters": [
+        "分块/聚合粒度（任务片数固定）",
+        "伙伴、分组或树/环映射（保持算子正确）",
+        "stage / dependonstage"
+      ],
+      "resource_assumptions": [
+        "综述条件属于历史算法先验，当前硬件需测量",
+        "归约涉及真实算子顺序、数值或自定义数据类型时，来源集合检查不足以证明语义"
+      ],
+      "mechanism": "按轮配对交换；不能拿 Broadcast 的同名变体代替",
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": 2,
+        "table_row": 3,
+        "reported_suitability": "Long (2^n processes)",
+        "numerical_thresholds_are_examples": true,
+        "threshold_units": "B/KB/MB/GB exactly as printed; no unverified binary/decimal conversion",
+        "section": "Table 2",
+        "pdf_pages": [
+          9
+        ],
+        "printed_pages": [
+          174
+        ]
+      },
+      "interpretation_policy": "reported_suitability 保留原文；conditions/weaknesses 是用于规划的有出处解释或工程风险推断，非本硬件实测；机制中标明表格仅列名的条目不得视作完整实现规范。",
+      "runtime_applicability": {
+        "supported_operators": [],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Table 2 row 3; §Table 2; PDF pages [9]; historical secondary source."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement"
+    },
+    {
+      "id": "xccl2023_classic_allgather_ring",
+      "name": "Ring",
+      "family": "ring",
+      "operations": [
+        "allgather"
+      ],
+      "library_mapping": [
+        "Classic / MPI (2023 survey scope; not current installed-version verification)"
+      ],
+      "conditions": {
+        "favorable": [
+          "中/大消息；非 2 的幂次规模也可构造环"
+        ],
+        "unfavorable": [
+          "p−1 轮启动，坏环映射与慢链路拖累"
+        ],
+        "message_size": "中/大消息",
+        "scale": "任意 p 可构造；表特别强调非 2 的幂次",
+        "topology": "原表不逐行限定物理拓扑；需结合任务链路、节点分组和争用评估"
+      },
+      "strengths": [
+        "中/大消息；非 2 的幂次规模也可构造环"
+      ],
+      "weaknesses": [
+        "p−1 轮启动，坏环映射与慢链路拖累"
+      ],
+      "tunable_parameters": [
+        "分块/聚合粒度（任务片数固定）",
+        "伙伴、分组或树/环映射（保持算子正确）",
+        "stage / dependonstage"
+      ],
+      "resource_assumptions": [
+        "综述条件属于历史算法先验，当前硬件需测量",
+        "归约涉及真实算子顺序、数值或自定义数据类型时，来源集合检查不足以证明语义"
+      ],
+      "mechanism": "每轮把上一轮收到的数据发给下一节点，p−1 轮完成",
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": 2,
+        "table_row": 4,
+        "reported_suitability": "Long, medium (not 2^n processes)",
+        "numerical_thresholds_are_examples": true,
+        "threshold_units": "B/KB/MB/GB exactly as printed; no unverified binary/decimal conversion",
+        "section": "4.1.1",
+        "pdf_pages": [
+          9,
+          10
+        ],
+        "printed_pages": [
+          174,
+          175
+        ]
+      },
+      "interpretation_policy": "reported_suitability 保留原文；conditions/weaknesses 是用于规划的有出处解释或工程风险推断，非本硬件实测；机制中标明表格仅列名的条目不得视作完整实现规范。",
+      "runtime_applicability": {
+        "supported_operators": [
+          "allgather"
+        ],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Table 2 row 4; §4.1.1; PDF pages [9, 10]; historical secondary source."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement"
+    },
+    {
+      "id": "xccl2023_classic_allgather_recursive_doubling",
+      "name": "Recursive-Doubling",
+      "family": "recursive_doubling",
+      "operations": [
+        "allgather"
+      ],
+      "library_mapping": [
+        "Classic / MPI (2023 survey scope; not current installed-version verification)"
+      ],
+      "conditions": {
+        "favorable": [
+          "2 的幂次规模，短/中消息且启动成本重要"
+        ],
+        "unfavorable": [
+          "后期数据量增大；非幂次需额外处理"
+        ],
+        "message_size": "短/中消息",
+        "scale": "标准版本 p=2^k",
+        "topology": "原表不逐行限定物理拓扑；需结合任务链路、节点分组和争用评估"
+      },
+      "strengths": [
+        "2 的幂次规模，短/中消息且启动成本重要"
+      ],
+      "weaknesses": [
+        "后期数据量增大；非幂次需额外处理"
+      ],
+      "tunable_parameters": [
+        "分块/聚合粒度（任务片数固定）",
+        "伙伴、分组或树/环映射（保持算子正确）",
+        "stage / dependonstage"
+      ],
+      "resource_assumptions": [
+        "综述条件属于历史算法先验，当前硬件需测量",
+        "归约涉及真实算子顺序、数值或自定义数据类型时，来源集合检查不足以证明语义"
+      ],
+      "mechanism": "每轮伙伴距离加倍，交换已有来源，log2(p)轮",
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": 2,
+        "table_row": 5,
+        "reported_suitability": "Short, medium (2^n processes)",
+        "numerical_thresholds_are_examples": true,
+        "threshold_units": "B/KB/MB/GB exactly as printed; no unverified binary/decimal conversion",
+        "section": "4.1.3",
+        "pdf_pages": [
+          9,
+          10,
+          11
+        ],
+        "printed_pages": [
+          174,
+          175,
+          176
+        ]
+      },
+      "interpretation_policy": "reported_suitability 保留原文；conditions/weaknesses 是用于规划的有出处解释或工程风险推断，非本硬件实测；机制中标明表格仅列名的条目不得视作完整实现规范。",
+      "runtime_applicability": {
+        "supported_operators": [
+          "allgather"
+        ],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Table 2 row 5; §4.1.3; PDF pages [9, 10, 11]; historical secondary source."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement"
+    },
+    {
+      "id": "xccl2023_classic_allgather_bruck",
+      "name": "Bruck",
+      "family": "bruck",
+      "operations": [
+        "allgather"
+      ],
+      "library_mapping": [
+        "Classic / MPI (2023 survey scope; not current installed-version verification)"
+      ],
+      "conditions": {
+        "favorable": [
+          "短消息、非 2 的幂次进程数"
+        ],
+        "unfavorable": [
+          "排列、复制和额外流量可能影响大消息"
+        ],
+        "message_size": "短消息",
+        "scale": "表特别列非 2 的幂次",
+        "topology": "原表不逐行限定物理拓扑；需结合任务链路、节点分组和争用评估"
+      },
+      "strengths": [
+        "短消息、非 2 的幂次进程数"
+      ],
+      "weaknesses": [
+        "排列、复制和额外流量可能影响大消息"
+      ],
+      "tunable_parameters": [
+        "分块/聚合粒度（任务片数固定）",
+        "伙伴、分组或树/环映射（保持算子正确）",
+        "stage / dependonstage"
+      ],
+      "resource_assumptions": [
+        "综述条件属于历史算法先验，当前硬件需测量",
+        "归约涉及真实算子顺序、数值或自定义数据类型时，来源集合检查不足以证明语义"
+      ],
+      "mechanism": "表2仅列名；需核对[42]的非幂次构造及最终数据顺序",
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": 2,
+        "table_row": 6,
+        "reported_suitability": "Short (not 2^n processes)",
+        "numerical_thresholds_are_examples": true,
+        "threshold_units": "B/KB/MB/GB exactly as printed; no unverified binary/decimal conversion",
+        "section": "Table 2",
+        "pdf_pages": [
+          9
+        ],
+        "printed_pages": [
+          174
+        ]
+      },
+      "interpretation_policy": "reported_suitability 保留原文；conditions/weaknesses 是用于规划的有出处解释或工程风险推断，非本硬件实测；机制中标明表格仅列名的条目不得视作完整实现规范。",
+      "runtime_applicability": {
+        "supported_operators": [
+          "allgather"
+        ],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Table 2 row 6; §Table 2; PDF pages [9]; historical secondary source."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement"
+    },
+    {
+      "id": "xccl2023_classic_broadcast_binomial",
+      "name": "Binomial Tree",
+      "family": "binomial_tree",
+      "operations": [
+        "broadcast"
+      ],
+      "library_mapping": [
+        "Classic / MPI (2023 survey scope; not current installed-version verification)"
+      ],
+      "conditions": {
+        "favorable": [
+          "短消息、低树深；正文还举 <12 KB 或 p<8"
+        ],
+        "unfavorable": [
+          "每层发送整份消息，长消息带宽项可能更大"
+        ],
+        "message_size": "表2举 <32 B；§4.1.2 举 <12 KB，二者不合并成统一阈值",
+        "scale": "正文举 p<8；对数树深",
+        "topology": "原表不逐行限定物理拓扑；需结合任务链路、节点分组和争用评估"
+      },
+      "strengths": [
+        "短消息、低树深；正文还举 <12 KB 或 p<8"
+      ],
+      "weaknesses": [
+        "每层发送整份消息，长消息带宽项可能更大"
+      ],
+      "tunable_parameters": [
+        "分块/聚合粒度（任务片数固定）",
+        "伙伴、分组或树/环映射（保持算子正确）",
+        "stage / dependonstage"
+      ],
+      "resource_assumptions": [
+        "综述条件属于历史算法先验，当前硬件需测量",
+        "归约涉及真实算子顺序、数值或自定义数据类型时，来源集合检查不足以证明语义"
+      ],
+      "mechanism": "根和已收到数据的节点递归成为子树根",
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": 2,
+        "table_row": 7,
+        "reported_suitability": "Short (e.g., < 32 B)",
+        "numerical_thresholds_are_examples": true,
+        "threshold_units": "B/KB/MB/GB exactly as printed; no unverified binary/decimal conversion",
+        "section": "4.1.2",
+        "pdf_pages": [
+          9,
+          10
+        ],
+        "printed_pages": [
+          174,
+          175
+        ]
+      },
+      "interpretation_policy": "reported_suitability 保留原文；conditions/weaknesses 是用于规划的有出处解释或工程风险推断，非本硬件实测；机制中标明表格仅列名的条目不得视作完整实现规范。",
+      "runtime_applicability": {
+        "supported_operators": [],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Table 2 row 7; §4.1.2; PDF pages [9, 10]; historical secondary source."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement",
+      "source_discrepancy": "Table 2 gives <32 B; §4.1.2 gives <12 KB or p<8. Retain both as context-specific historical examples."
+    },
+    {
+      "id": "xccl2023_classic_broadcast_vandegeijn",
+      "name": "Van de Geijn",
+      "family": "van_de_geijn",
+      "operations": [
+        "broadcast"
+      ],
+      "library_mapping": [
+        "Classic / MPI (2023 survey scope; not current installed-version verification)"
+      ],
+      "conditions": {
+        "favorable": [
+          "大消息 Broadcast 的表列候选"
+        ],
+        "unfavorable": [
+          "划分、散播和重组开销对小消息不利"
+        ],
+        "message_size": "表中举 >32 KB",
+        "scale": "表中未限定",
+        "topology": "原表不逐行限定物理拓扑；需结合任务链路、节点分组和争用评估"
+      },
+      "strengths": [
+        "大消息 Broadcast 的表列候选"
+      ],
+      "weaknesses": [
+        "划分、散播和重组开销对小消息不利"
+      ],
+      "tunable_parameters": [
+        "分块/聚合粒度（任务片数固定）",
+        "伙伴、分组或树/环映射（保持算子正确）",
+        "stage / dependonstage"
+      ],
+      "resource_assumptions": [
+        "综述条件属于历史算法先验，当前硬件需测量",
+        "归约涉及真实算子顺序、数值或自定义数据类型时，来源集合检查不足以证明语义"
+      ],
+      "mechanism": "表2只列名，未展开构造；须核对引用[46,47]后实现",
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": 2,
+        "table_row": 8,
+        "reported_suitability": "Long (e.g., > 32 KB)",
+        "numerical_thresholds_are_examples": true,
+        "threshold_units": "B/KB/MB/GB exactly as printed; no unverified binary/decimal conversion",
+        "section": "Table 2",
+        "pdf_pages": [
+          9
+        ],
+        "printed_pages": [
+          174
+        ]
+      },
+      "interpretation_policy": "reported_suitability 保留原文；conditions/weaknesses 是用于规划的有出处解释或工程风险推断，非本硬件实测；机制中标明表格仅列名的条目不得视作完整实现规范。",
+      "runtime_applicability": {
+        "supported_operators": [],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Table 2 row 8; §Table 2; PDF pages [9]; historical secondary source."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement"
+    },
+    {
+      "id": "xccl2023_classic_reducescatter_recursive_halving",
+      "name": "Recursive-Halving",
+      "family": "recursive_halving",
+      "operations": [
+        "reducescatter"
+      ],
+      "library_mapping": [
+        "Classic / MPI (2023 survey scope; not current installed-version verification)"
+      ],
+      "conditions": {
+        "favorable": [
+          "短消息、可交换规约；标准版本 2 的幂次"
+        ],
+        "unfavorable": [
+          "不可交换算子不能直接使用该重排；非幂次另处理"
+        ],
+        "message_size": "短消息",
+        "scale": "标准 p=2^k",
+        "topology": "原表不逐行限定物理拓扑；需结合任务链路、节点分组和争用评估"
+      },
+      "strengths": [
+        "短消息、可交换规约；标准版本 2 的幂次"
+      ],
+      "weaknesses": [
+        "不可交换算子不能直接使用该重排；非幂次另处理"
+      ],
+      "tunable_parameters": [
+        "分块/聚合粒度（任务片数固定）",
+        "伙伴、分组或树/环映射（保持算子正确）",
+        "stage / dependonstage"
+      ],
+      "resource_assumptions": [
+        "综述条件属于历史算法先验，当前硬件需测量",
+        "归约涉及真实算子顺序、数值或自定义数据类型时，来源集合检查不足以证明语义"
+      ],
+      "mechanism": "按距离 p/2、p/4…交换数据子集并规约，每轮减半",
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": 2,
+        "table_row": 9,
+        "reported_suitability": "Short (commutative reduction)",
+        "numerical_thresholds_are_examples": true,
+        "threshold_units": "B/KB/MB/GB exactly as printed; no unverified binary/decimal conversion",
+        "section": "4.1.4",
+        "pdf_pages": [
+          9,
+          11
+        ],
+        "printed_pages": [
+          174,
+          176
+        ]
+      },
+      "interpretation_policy": "reported_suitability 保留原文；conditions/weaknesses 是用于规划的有出处解释或工程风险推断，非本硬件实测；机制中标明表格仅列名的条目不得视作完整实现规范。",
+      "runtime_applicability": {
+        "supported_operators": [],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Table 2 row 9; §4.1.4; PDF pages [9, 11]; historical secondary source."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement"
+    },
+    {
+      "id": "xccl2023_classic_reducescatter_recursive_doubling",
+      "name": "Recursive-Doubling",
+      "family": "recursive_doubling",
+      "operations": [
+        "reducescatter"
+      ],
+      "library_mapping": [
+        "Classic / MPI (2023 survey scope; not current installed-version verification)"
+      ],
+      "conditions": {
+        "favorable": [
+          "短消息、需维护非交换规约顺序的场景"
+        ],
+        "unfavorable": [
+          "当前集合来源检查不能证明非交换顺序；不得自动启用"
+        ],
+        "message_size": "表2短消息；正文举 <32 B",
+        "scale": "标准幂次伙伴结构",
+        "topology": "原表不逐行限定物理拓扑；需结合任务链路、节点分组和争用评估"
+      },
+      "strengths": [
+        "短消息、需维护非交换规约顺序的场景"
+      ],
+      "weaknesses": [
+        "当前集合来源检查不能证明非交换顺序；不得自动启用"
+      ],
+      "tunable_parameters": [
+        "分块/聚合粒度（任务片数固定）",
+        "伙伴、分组或树/环映射（保持算子正确）",
+        "stage / dependonstage"
+      ],
+      "resource_assumptions": [
+        "综述条件属于历史算法先验，当前硬件需测量",
+        "归约涉及真实算子顺序、数值或自定义数据类型时，来源集合检查不足以证明语义"
+      ],
+      "mechanism": "每轮排除本地与先前伙伴所需结果，交换其余数据；需维护算子顺序",
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": 2,
+        "table_row": 10,
+        "reported_suitability": "Short (not commutative reduction)",
+        "numerical_thresholds_are_examples": true,
+        "threshold_units": "B/KB/MB/GB exactly as printed; no unverified binary/decimal conversion",
+        "section": "4.1.3",
+        "pdf_pages": [
+          9,
+          10,
+          11
+        ],
+        "printed_pages": [
+          174,
+          175,
+          176
+        ]
+      },
+      "interpretation_policy": "reported_suitability 保留原文；conditions/weaknesses 是用于规划的有出处解释或工程风险推断，非本硬件实测；机制中标明表格仅列名的条目不得视作完整实现规范。",
+      "runtime_applicability": {
+        "supported_operators": [],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Table 2 row 10; §4.1.3; PDF pages [9, 10, 11]; historical secondary source."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement",
+      "semantic_caveat": "原文的自定义或非交换规约条件只作知识保存，当前符号模型不验证贡献顺序与实际数值，不得据此自动宣称支持。"
+    },
+    {
+      "id": "xccl2023_classic_reducescatter_pairwise",
+      "name": "Pairwise-Exchange",
+      "family": "pairwise_exchange",
+      "operations": [
+        "reducescatter"
+      ],
+      "library_mapping": [
+        "Classic / MPI (2023 survey scope; not current installed-version verification)"
+      ],
+      "conditions": {
+        "favorable": [
+          "大消息，按算子是否可交换区分选择条件"
+        ],
+        "unfavorable": [
+          "非交换版本须额外校验贡献顺序；小消息逐轮启动昂贵"
+        ],
+        "message_size": "交换型 ≥512 KB；非交换型 ≥512 B，均为表中举例",
+        "scale": "表中未限定",
+        "topology": "原表不逐行限定物理拓扑；需结合任务链路、节点分组和争用评估"
+      },
+      "strengths": [
+        "大消息，按算子是否可交换区分选择条件"
+      ],
+      "weaknesses": [
+        "非交换版本须额外校验贡献顺序；小消息逐轮启动昂贵"
+      ],
+      "tunable_parameters": [
+        "分块/聚合粒度（任务片数固定）",
+        "伙伴、分组或树/环映射（保持算子正确）",
+        "stage / dependonstage"
+      ],
+      "resource_assumptions": [
+        "综述条件属于历史算法先验，当前硬件需测量",
+        "归约涉及真实算子顺序、数值或自定义数据类型时，来源集合检查不足以证明语义"
+      ],
+      "mechanism": "表2仅命名，分别核对[43]中的交换与非交换版本",
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": 2,
+        "table_row": 11,
+        "reported_suitability": "Long (e.g., >= 512 KB for commutative, >= 512 B for noncommutative)",
+        "numerical_thresholds_are_examples": true,
+        "threshold_units": "B/KB/MB/GB exactly as printed; no unverified binary/decimal conversion",
+        "section": "Table 2",
+        "pdf_pages": [
+          9
+        ],
+        "printed_pages": [
+          174
+        ]
+      },
+      "interpretation_policy": "reported_suitability 保留原文；conditions/weaknesses 是用于规划的有出处解释或工程风险推断，非本硬件实测；机制中标明表格仅列名的条目不得视作完整实现规范。",
+      "runtime_applicability": {
+        "supported_operators": [],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Table 2 row 11; §Table 2; PDF pages [9]; historical secondary source."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement",
+      "semantic_caveat": "原文的自定义或非交换规约条件只作知识保存，当前符号模型不验证贡献顺序与实际数值，不得据此自动宣称支持。"
+    },
+    {
+      "id": "xccl2023_classic_reducescatter_tree_scatterv",
+      "name": "Binomial Tree and Linear Scatterv",
+      "family": "tree_scatterv",
+      "operations": [
+        "reducescatter"
+      ],
+      "library_mapping": [
+        "Classic / MPI (2023 survey scope; not current installed-version verification)"
+      ],
+      "conditions": {
+        "favorable": [
+          "中等消息，将规约与结果分发组合"
+        ],
+        "unfavorable": [
+          "树根可能成为集中点；组合开销须测量"
+        ],
+        "message_size": "中等消息",
+        "scale": "表中未限定",
+        "topology": "原表不逐行限定物理拓扑；需结合任务链路、节点分组和争用评估"
+      },
+      "strengths": [
+        "中等消息，将规约与结果分发组合"
+      ],
+      "weaknesses": [
+        "树根可能成为集中点；组合开销须测量"
+      ],
+      "tunable_parameters": [
+        "分块/聚合粒度（任务片数固定）",
+        "伙伴、分组或树/环映射（保持算子正确）",
+        "stage / dependonstage"
+      ],
+      "resource_assumptions": [
+        "综述条件属于历史算法先验，当前硬件需测量",
+        "归约涉及真实算子顺序、数值或自定义数据类型时，来源集合检查不足以证明语义"
+      ],
+      "mechanism": "二项树与线性 Scatterv 组合；正文未给完整逐步调度",
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": 2,
+        "table_row": 12,
+        "reported_suitability": "Medium",
+        "numerical_thresholds_are_examples": true,
+        "threshold_units": "B/KB/MB/GB exactly as printed; no unverified binary/decimal conversion",
+        "section": "Table 2",
+        "pdf_pages": [
+          9
+        ],
+        "printed_pages": [
+          174
+        ]
+      },
+      "interpretation_policy": "reported_suitability 保留原文；conditions/weaknesses 是用于规划的有出处解释或工程风险推断，非本硬件实测；机制中标明表格仅列名的条目不得视作完整实现规范。",
+      "runtime_applicability": {
+        "supported_operators": [],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Table 2 row 12; §Table 2; PDF pages [9]; historical secondary source."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement"
+    },
+    {
+      "id": "xccl2023_classic_reduce_binomial",
+      "name": "Binomial Tree",
+      "family": "binomial_tree",
+      "operations": [
+        "reduce"
+      ],
+      "library_mapping": [
+        "Classic / MPI (2023 survey scope; not current installed-version verification)"
+      ],
+      "conditions": {
+        "favorable": [
+          "预定义规约的短消息；正文另提用户自定义规约可覆盖更多尺寸"
+        ],
+        "unfavorable": [
+          "复杂算子/数据类型语义不可由来源集合证明"
+        ],
+        "message_size": "预定义 ≤2 KB 是原文示例；用户自定义须单独验证",
+        "scale": "对数树深",
+        "topology": "原表不逐行限定物理拓扑；需结合任务链路、节点分组和争用评估"
+      },
+      "strengths": [
+        "预定义规约的短消息；正文另提用户自定义规约可覆盖更多尺寸"
+      ],
+      "weaknesses": [
+        "复杂算子/数据类型语义不可由来源集合证明"
+      ],
+      "tunable_parameters": [
+        "分块/聚合粒度（任务片数固定）",
+        "伙伴、分组或树/环映射（保持算子正确）",
+        "stage / dependonstage"
+      ],
+      "resource_assumptions": [
+        "综述条件属于历史算法先验，当前硬件需测量",
+        "归约涉及真实算子顺序、数值或自定义数据类型时，来源集合检查不足以证明语义"
+      ],
+      "mechanism": "与广播反向，逐层汇聚并执行规约",
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": 2,
+        "table_row": 13,
+        "reported_suitability": "Short (e.g., <= 2 KB)",
+        "numerical_thresholds_are_examples": true,
+        "threshold_units": "B/KB/MB/GB exactly as printed; no unverified binary/decimal conversion",
+        "section": "4.1.2",
+        "pdf_pages": [
+          9,
+          10
+        ],
+        "printed_pages": [
+          174,
+          175
+        ]
+      },
+      "interpretation_policy": "reported_suitability 保留原文；conditions/weaknesses 是用于规划的有出处解释或工程风险推断，非本硬件实测；机制中标明表格仅列名的条目不得视作完整实现规范。",
+      "runtime_applicability": {
+        "supported_operators": [],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Table 2 row 13; §4.1.2; PDF pages [9, 10]; historical secondary source."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement"
+    },
+    {
+      "id": "xccl2023_classic_reduce_rabenseifner",
+      "name": "Rabenseifner’s",
+      "family": "rabenseifner",
+      "operations": [
+        "reduce"
+      ],
+      "library_mapping": [
+        "Classic / MPI (2023 survey scope; not current installed-version verification)"
+      ],
+      "conditions": {
+        "favorable": [
+          "大消息 Reduce"
+        ],
+        "unfavorable": [
+          "小消息分解开销、非幂次处理；不同于完整 AllReduce"
+        ],
+        "message_size": "表中举 >2 KB",
+        "scale": "原表未限定；变体需核查",
+        "topology": "原表不逐行限定物理拓扑；需结合任务链路、节点分组和争用评估"
+      },
+      "strengths": [
+        "大消息 Reduce"
+      ],
+      "weaknesses": [
+        "小消息分解开销、非幂次处理；不同于完整 AllReduce"
+      ],
+      "tunable_parameters": [
+        "分块/聚合粒度（任务片数固定）",
+        "伙伴、分组或树/环映射（保持算子正确）",
+        "stage / dependonstage"
+      ],
+      "resource_assumptions": [
+        "综述条件属于历史算法先验，当前硬件需测量",
+        "归约涉及真实算子顺序、数值或自定义数据类型时，来源集合检查不足以证明语义"
+      ],
+      "mechanism": "表2仅列名；Reduce 最终只需根持有结果，不可直接套用全量 AllGather",
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": 2,
+        "table_row": 14,
+        "reported_suitability": "Long (e.g., > 2 KB)",
+        "numerical_thresholds_are_examples": true,
+        "threshold_units": "B/KB/MB/GB exactly as printed; no unverified binary/decimal conversion",
+        "section": "Table 2",
+        "pdf_pages": [
+          9
+        ],
+        "printed_pages": [
+          174
+        ]
+      },
+      "interpretation_policy": "reported_suitability 保留原文；conditions/weaknesses 是用于规划的有出处解释或工程风险推断，非本硬件实测；机制中标明表格仅列名的条目不得视作完整实现规范。",
+      "runtime_applicability": {
+        "supported_operators": [],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Table 2 row 14; §Table 2; PDF pages [9]; historical secondary source."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement"
+    },
+    {
+      "id": "xccl2023_classic_allreduce_recursive_doubling",
+      "name": "Recursive-Doubling",
+      "family": "recursive_doubling",
+      "operations": [
+        "allreduce"
+      ],
+      "library_mapping": [
+        "Classic / MPI (2023 survey scope; not current installed-version verification)"
+      ],
+      "conditions": {
+        "favorable": [
+          "小消息；正文/表还列用户自定义规约的大消息场景"
+        ],
+        "unfavorable": [
+          "每轮整向量交换；非交换或自定义算子须独立语义验证"
+        ],
+        "message_size": "短消息，或用户自定义规约时长消息",
+        "scale": "标准版本 p=2^k",
+        "topology": "原表不逐行限定物理拓扑；需结合任务链路、节点分组和争用评估"
+      },
+      "strengths": [
+        "小消息；正文/表还列用户自定义规约的大消息场景"
+      ],
+      "weaknesses": [
+        "每轮整向量交换；非交换或自定义算子须独立语义验证"
+      ],
+      "tunable_parameters": [
+        "分块/聚合粒度（任务片数固定）",
+        "伙伴、分组或树/环映射（保持算子正确）",
+        "stage / dependonstage"
+      ],
+      "resource_assumptions": [
+        "综述条件属于历史算法先验，当前硬件需测量",
+        "归约涉及真实算子顺序、数值或自定义数据类型时，来源集合检查不足以证明语义"
+      ],
+      "mechanism": "伙伴递归倍增；每轮交换并规约整份数据",
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": 2,
+        "table_row": 15,
+        "reported_suitability": "Short, long (user-defined reduction)",
+        "numerical_thresholds_are_examples": true,
+        "threshold_units": "B/KB/MB/GB exactly as printed; no unverified binary/decimal conversion",
+        "section": "4.1.3",
+        "pdf_pages": [
+          9,
+          10,
+          11
+        ],
+        "printed_pages": [
+          174,
+          175,
+          176
+        ]
+      },
+      "interpretation_policy": "reported_suitability 保留原文；conditions/weaknesses 是用于规划的有出处解释或工程风险推断，非本硬件实测；机制中标明表格仅列名的条目不得视作完整实现规范。",
+      "runtime_applicability": {
+        "supported_operators": [
+          "allreduce"
+        ],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Table 2 row 15; §4.1.3; PDF pages [9, 10, 11]; historical secondary source."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement",
+      "semantic_caveat": "原文的自定义或非交换规约条件只作知识保存，当前符号模型不验证贡献顺序与实际数值，不得据此自动宣称支持。"
+    },
+    {
+      "id": "xccl2023_classic_allreduce_rabenseifner",
+      "name": "Rabenseifner’s",
+      "family": "rabenseifner",
+      "operations": [
+        "allreduce"
+      ],
+      "library_mapping": [
+        "Classic / MPI (2023 survey scope; not current installed-version verification)"
+      ],
+      "conditions": {
+        "favorable": [
+          "大消息、预定义规约，带宽成本较高"
+        ],
+        "unfavorable": [
+          "小消息两阶段启动成本；幂次或不规则规模处理需落实"
+        ],
+        "message_size": "长消息，预定义规约",
+        "scale": "幂次结构优先；非幂次须正确补充处理",
+        "topology": "原表不逐行限定物理拓扑；需结合任务链路、节点分组和争用评估"
+      },
+      "strengths": [
+        "大消息、预定义规约，带宽成本较高"
+      ],
+      "weaknesses": [
+        "小消息两阶段启动成本；幂次或不规则规模处理需落实"
+      ],
+      "tunable_parameters": [
+        "分块/聚合粒度（任务片数固定）",
+        "伙伴、分组或树/环映射（保持算子正确）",
+        "stage / dependonstage"
+      ],
+      "resource_assumptions": [
+        "综述条件属于历史算法先验，当前硬件需测量",
+        "归约涉及真实算子顺序、数值或自定义数据类型时，来源集合检查不足以证明语义"
+      ],
+      "mechanism": "递归减半 ReduceScatter 加递归倍增 AllGather；此结构属算法先验，表2仅列名",
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": 2,
+        "table_row": 16,
+        "reported_suitability": "Long (predefined reduction)",
+        "numerical_thresholds_are_examples": true,
+        "threshold_units": "B/KB/MB/GB exactly as printed; no unverified binary/decimal conversion",
+        "section": "Table 2",
+        "pdf_pages": [
+          9
+        ],
+        "printed_pages": [
+          174
+        ]
+      },
+      "interpretation_policy": "reported_suitability 保留原文；conditions/weaknesses 是用于规划的有出处解释或工程风险推断，非本硬件实测；机制中标明表格仅列名的条目不得视作完整实现规范。",
+      "runtime_applicability": {
+        "supported_operators": [
+          "allreduce"
+        ],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Table 2 row 16; §Table 2; PDF pages [9]; historical secondary source."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement"
+    },
+    {
+      "id": "xccl2023_classic_allreduce_ring",
+      "name": "Ring",
+      "family": "ring",
+      "operations": [
+        "allreduce"
+      ],
+      "library_mapping": [
+        "Classic / MPI (2023 survey scope; not current installed-version verification)"
+      ],
+      "conditions": {
+        "favorable": [
+          "中小规模或大向量；非幂次也可用"
+        ],
+        "unfavorable": [
+          "2(p−1)轮启动随规模线性增长"
+        ],
+        "message_size": "正文强调大向量",
+        "scale": "小/中等进程数是表列优势，不是合法性上限",
+        "topology": "原表不逐行限定物理拓扑；需结合任务链路、节点分组和争用评估"
+      },
+      "strengths": [
+        "中小规模或大向量；非幂次也可用"
+      ],
+      "weaknesses": [
+        "2(p−1)轮启动随规模线性增长"
+      ],
+      "tunable_parameters": [
+        "分块/聚合粒度（任务片数固定）",
+        "伙伴、分组或树/环映射（保持算子正确）",
+        "stage / dependonstage"
+      ],
+      "resource_assumptions": [
+        "综述条件属于历史算法先验，当前硬件需测量",
+        "归约涉及真实算子顺序、数值或自定义数据类型时，来源集合检查不足以证明语义"
+      ],
+      "mechanism": "ReduceScatter 加 AllGather 两阶段环形传递",
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": 2,
+        "table_row": 17,
+        "reported_suitability": "Small or medium numbers of processes",
+        "numerical_thresholds_are_examples": true,
+        "threshold_units": "B/KB/MB/GB exactly as printed; no unverified binary/decimal conversion",
+        "section": "4.1.1",
+        "pdf_pages": [
+          9,
+          10
+        ],
+        "printed_pages": [
+          174,
+          175
+        ]
+      },
+      "interpretation_policy": "reported_suitability 保留原文；conditions/weaknesses 是用于规划的有出处解释或工程风险推断，非本硬件实测；机制中标明表格仅列名的条目不得视作完整实现规范。",
+      "runtime_applicability": {
+        "supported_operators": [
+          "allreduce"
+        ],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Table 2 row 17; §4.1.1; PDF pages [9, 10]; historical secondary source."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement"
+    },
+    {
+      "id": "xccl2023_classic_vector_halving_distance_doubling",
+      "name": "Vector Halving and Distance Doubling",
+      "family": "vector_halving_distance_doubling",
+      "operations": [
+        "reduce",
+        "allreduce"
+      ],
+      "library_mapping": [
+        "Classic / MPI (2023 survey scope; not current installed-version verification)"
+      ],
+      "conditions": {
+        "favorable": [
+          "长向量，2 的幂次规模"
+        ],
+        "unfavorable": [
+          "非幂次不能直接套用；短消息启动成本"
+        ],
+        "message_size": "长向量",
+        "scale": "p=2^k",
+        "topology": "原表不逐行限定物理拓扑；需结合任务链路、节点分组和争用评估"
+      },
+      "strengths": [
+        "长向量，2 的幂次规模"
+      ],
+      "weaknesses": [
+        "非幂次不能直接套用；短消息启动成本"
+      ],
+      "tunable_parameters": [
+        "分块/聚合粒度（任务片数固定）",
+        "伙伴、分组或树/环映射（保持算子正确）",
+        "stage / dependonstage"
+      ],
+      "resource_assumptions": [
+        "综述条件属于历史算法先验，当前硬件需测量",
+        "归约涉及真实算子顺序、数值或自定义数据类型时，来源集合检查不足以证明语义"
+      ],
+      "mechanism": "表2仅命名，需核对[48]的向量划分、距离次序和最终收集",
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": 2,
+        "table_row": 18,
+        "reported_suitability": "Long (vectors and 2^n processes)",
+        "numerical_thresholds_are_examples": true,
+        "threshold_units": "B/KB/MB/GB exactly as printed; no unverified binary/decimal conversion",
+        "section": "Table 2",
+        "pdf_pages": [
+          9
+        ],
+        "printed_pages": [
+          174
+        ]
+      },
+      "interpretation_policy": "reported_suitability 保留原文；conditions/weaknesses 是用于规划的有出处解释或工程风险推断，非本硬件实测；机制中标明表格仅列名的条目不得视作完整实现规范。",
+      "runtime_applicability": {
+        "supported_operators": [
+          "allreduce"
+        ],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Table 2 row 18; §Table 2; PDF pages [9]; historical secondary source."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement"
+    },
+    {
+      "id": "xccl2023_classic_binary_blocks",
+      "name": "Binary Blocks",
+      "family": "binary_blocks",
+      "operations": [
+        "reduce",
+        "allreduce"
+      ],
+      "library_mapping": [
+        "Classic / MPI (2023 survey scope; not current installed-version verification)"
+      ],
+      "conditions": {
+        "favorable": [
+          "非 2 的幂次规模的规约"
+        ],
+        "unfavorable": [
+          "块间不均衡和额外通信；实现需完整规模处理"
+        ],
+        "message_size": "表中未指定消息阈值",
+        "scale": "非 p=2^k",
+        "topology": "原表不逐行限定物理拓扑；需结合任务链路、节点分组和争用评估"
+      },
+      "strengths": [
+        "非 2 的幂次规模的规约"
+      ],
+      "weaknesses": [
+        "块间不均衡和额外通信；实现需完整规模处理"
+      ],
+      "tunable_parameters": [
+        "分块/聚合粒度（任务片数固定）",
+        "伙伴、分组或树/环映射（保持算子正确）",
+        "stage / dependonstage"
+      ],
+      "resource_assumptions": [
+        "综述条件属于历史算法先验，当前硬件需测量",
+        "归约涉及真实算子顺序、数值或自定义数据类型时，来源集合检查不足以证明语义"
+      ],
+      "mechanism": "按二进制块处理不规则规模；完整构造须核对[48]，不能仅截断幂次算法",
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": 2,
+        "table_row": 19,
+        "reported_suitability": "Not 2^n processes",
+        "numerical_thresholds_are_examples": true,
+        "threshold_units": "B/KB/MB/GB exactly as printed; no unverified binary/decimal conversion",
+        "section": "Table 2",
+        "pdf_pages": [
+          9
+        ],
+        "printed_pages": [
+          174
+        ]
+      },
+      "interpretation_policy": "reported_suitability 保留原文；conditions/weaknesses 是用于规划的有出处解释或工程风险推断，非本硬件实测；机制中标明表格仅列名的条目不得视作完整实现规范。",
+      "runtime_applicability": {
+        "supported_operators": [
+          "allreduce"
+        ],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Table 2 row 19; §Table 2; PDF pages [9]; historical secondary source."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement"
+    },
+    {
+      "id": "xccl2023_nccl_allreduce_double_binary_trees",
+      "name": "Double Binary Trees",
+      "family": "double_binary_trees",
+      "operations": [
+        "allreduce"
+      ],
+      "library_mapping": [
+        "NCCL (2023 survey scope; not current installed-version verification)"
+      ],
+      "conditions": {
+        "favorable": [
+          "小/中消息、大规模下希望降低 Ring 启动深度"
+        ],
+        "unfavorable": [
+          "树映射和负载分配需验证；不能等同任意两棵树"
+        ],
+        "message_size": "短/中消息",
+        "scale": "对数依赖深度适合扩展",
+        "topology": "原表不逐行限定物理拓扑；需结合任务链路、节点分组和争用评估"
+      },
+      "strengths": [
+        "小/中消息、大规模下希望降低 Ring 启动深度"
+      ],
+      "weaknesses": [
+        "树映射和负载分配需验证；不能等同任意两棵树"
+      ],
+      "tunable_parameters": [
+        "分块/聚合粒度（任务片数固定）",
+        "伙伴、分组或树/环映射（保持算子正确）",
+        "stage / dependonstage"
+      ],
+      "resource_assumptions": [
+        "综述条件属于历史算法先验，当前硬件需测量",
+        "归约涉及真实算子顺序、数值或自定义数据类型时，来源集合检查不足以证明语义"
+      ],
+      "mechanism": "两棵互补二叉树，让一棵树的叶节点承担另一棵树内部工作，分配数据负载",
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": 2,
+        "table_row": 20,
+        "reported_suitability": "Short, medium",
+        "numerical_thresholds_are_examples": true,
+        "threshold_units": "B/KB/MB/GB exactly as printed; no unverified binary/decimal conversion",
+        "section": "4.2.1",
+        "pdf_pages": [
+          9,
+          11
+        ],
+        "printed_pages": [
+          174,
+          176
+        ]
+      },
+      "interpretation_policy": "reported_suitability 保留原文；conditions/weaknesses 是用于规划的有出处解释或工程风险推断，非本硬件实测；机制中标明表格仅列名的条目不得视作完整实现规范。",
+      "runtime_applicability": {
+        "supported_operators": [
+          "allreduce"
+        ],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Table 2 row 20; §4.2.1; PDF pages [9, 11]; historical secondary source."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement"
+    },
+    {
+      "id": "xccl2023_nccl_allreduce_ring",
+      "name": "Pipelined Ring",
+      "family": "ring",
+      "operations": [
+        "allreduce"
+      ],
+      "library_mapping": [
+        "NCCL (2023 survey scope; not current installed-version verification)"
+      ],
+      "conditions": {
+        "favorable": [
+          "长消息分片流水以减少等待"
+        ],
+        "unfavorable": [
+          "片太小有协议/启动成本；规模增大延迟累积"
+        ],
+        "message_size": "长消息",
+        "scale": "延迟随 GPU 数增长",
+        "topology": "原表不逐行限定物理拓扑；需结合任务链路、节点分组和争用评估"
+      },
+      "strengths": [
+        "长消息分片流水以减少等待"
+      ],
+      "weaknesses": [
+        "片太小有协议/启动成本；规模增大延迟累积"
+      ],
+      "tunable_parameters": [
+        "分块/聚合粒度（任务片数固定）",
+        "伙伴、分组或树/环映射（保持算子正确）",
+        "stage / dependonstage"
+      ],
+      "resource_assumptions": [
+        "综述条件属于历史算法先验，当前硬件需测量",
+        "归约涉及真实算子顺序、数值或自定义数据类型时，来源集合检查不足以证明语义"
+      ],
+      "mechanism": "消息切成块逐块传递；真实 CUDA block/channel 关系依版本实现",
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": 2,
+        "table_row": 21,
+        "reported_suitability": "Long",
+        "numerical_thresholds_are_examples": true,
+        "threshold_units": "B/KB/MB/GB exactly as printed; no unverified binary/decimal conversion",
+        "section": "4.2.1",
+        "pdf_pages": [
+          9,
+          11
+        ],
+        "printed_pages": [
+          174,
+          176
+        ]
+      },
+      "interpretation_policy": "reported_suitability 保留原文；conditions/weaknesses 是用于规划的有出处解释或工程风险推断，非本硬件实测；机制中标明表格仅列名的条目不得视作完整实现规范。",
+      "runtime_applicability": {
+        "supported_operators": [
+          "allreduce"
+        ],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Table 2 row 21; §4.2.1; PDF pages [9, 11]; historical secondary source."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement"
+    },
+    {
+      "id": "xccl2023_msccl_allreduce_ring",
+      "name": "Multi-channel Ring",
+      "family": "ring",
+      "operations": [
+        "allreduce"
+      ],
+      "library_mapping": [
+        "MSCCL (2023 survey scope; not current installed-version verification)"
+      ],
+      "conditions": {
+        "favorable": [
+          "中消息，可利用同一逻辑环的多连接/多 channel"
+        ],
+        "unfavorable": [
+          "本执行器没有 channel/TB 模型，不能直接声称复现收益"
+        ],
+        "message_size": "表中举 32 KB–3 MB",
+        "scale": "表中未限定",
+        "topology": "原表不逐行限定物理拓扑；需结合任务链路、节点分组和争用评估"
+      },
+      "strengths": [
+        "中消息，可利用同一逻辑环的多连接/多 channel"
+      ],
+      "weaknesses": [
+        "本执行器没有 channel/TB 模型，不能直接声称复现收益"
+      ],
+      "tunable_parameters": [
+        "分块/聚合粒度（任务片数固定）",
+        "伙伴、分组或树/环映射（保持算子正确）",
+        "stage / dependonstage"
+      ],
+      "resource_assumptions": [
+        "综述条件属于历史算法先验，当前硬件需测量",
+        "归约涉及真实算子顺序、数值或自定义数据类型时，来源集合检查不足以证明语义"
+      ],
+      "mechanism": "同一逻辑环映射多个 channel 并重叠点对点操作；映射策略随消息大小变化",
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": 2,
+        "table_row": 22,
+        "reported_suitability": "Medium (e.g., 32 KB to 3 MB)",
+        "numerical_thresholds_are_examples": true,
+        "threshold_units": "B/KB/MB/GB exactly as printed; no unverified binary/decimal conversion",
+        "section": "4.2.2",
+        "pdf_pages": [
+          9,
+          11,
+          12
+        ],
+        "printed_pages": [
+          174,
+          176,
+          177
+        ]
+      },
+      "interpretation_policy": "reported_suitability 保留原文；conditions/weaknesses 是用于规划的有出处解释或工程风险推断，非本硬件实测；机制中标明表格仅列名的条目不得视作完整实现规范。",
+      "runtime_applicability": {
+        "supported_operators": [
+          "allreduce"
+        ],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Table 2 row 22; §4.2.2; PDF pages [9, 11, 12]; historical secondary source."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement"
+    },
+    {
+      "id": "xccl2023_msccl_allreduce_allpairs",
+      "name": "All-Pairs",
+      "family": "allpairs",
+      "operations": [
+        "allreduce"
+      ],
+      "library_mapping": [
+        "MSCCL (2023 survey scope; not current installed-version verification)"
+      ],
+      "conditions": {
+        "favorable": [
+          "短/中消息、低启动轮数且端点支持较多并发"
+        ],
+        "unfavorable": [
+          "大量对端和 scratch 资源压力；不等于 AllGather Direct"
+        ],
+        "message_size": "表中举 1 KB–2 MB",
+        "scale": "大规模端点全互连代价需测量",
+        "topology": "原表不逐行限定物理拓扑；需结合任务链路、节点分组和争用评估"
+      },
+      "strengths": [
+        "短/中消息、低启动轮数且端点支持较多并发"
+      ],
+      "weaknesses": [
+        "大量对端和 scratch 资源压力；不等于 AllGather Direct"
+      ],
+      "tunable_parameters": [
+        "分块/聚合粒度（任务片数固定）",
+        "伙伴、分组或树/环映射（保持算子正确）",
+        "stage / dependonstage"
+      ],
+      "resource_assumptions": [
+        "综述条件属于历史算法先验，当前硬件需测量",
+        "归约涉及真实算子顺序、数值或自定义数据类型时，来源集合检查不足以证明语义"
+      ],
+      "mechanism": "先交换/汇聚分块并规约，再广播各部分结果，概念两步；须满足实际缓冲依赖",
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": 2,
+        "table_row": 23,
+        "reported_suitability": "Short and medium (e.g., 1 KB to 2 MB)",
+        "numerical_thresholds_are_examples": true,
+        "threshold_units": "B/KB/MB/GB exactly as printed; no unverified binary/decimal conversion",
+        "section": "4.2.2",
+        "pdf_pages": [
+          9,
+          11,
+          12
+        ],
+        "printed_pages": [
+          174,
+          176,
+          177
+        ]
+      },
+      "interpretation_policy": "reported_suitability 保留原文；conditions/weaknesses 是用于规划的有出处解释或工程风险推断，非本硬件实测；机制中标明表格仅列名的条目不得视作完整实现规范。",
+      "runtime_applicability": {
+        "supported_operators": [
+          "allreduce"
+        ],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Table 2 row 23; §4.2.2; PDF pages [9, 11, 12]; historical secondary source."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement",
+      "source_discrepancy": "§4.2.2 All-Pairs paragraph says “The Ring algorithm proceeds…” while describing two steps; treat as wording ambiguity, not evidence that Ring has two rounds."
+    },
+    {
+      "id": "xccl2023_msccl_allreduce_hierarchical",
+      "name": "Four-phase Hierarchical",
+      "family": "hierarchical",
+      "operations": [
+        "allreduce"
+      ],
+      "library_mapping": [
+        "MSCCL (2023 survey scope; not current installed-version verification)"
+      ],
+      "conditions": {
+        "favorable": [
+          "节点内外链路性能不同，多 GPU/节点"
+        ],
+        "unfavorable": [
+          "四阶段资源与屏障成本；论文区间不是普适断点"
+        ],
+        "message_size": "表中举 <64 MB 或 >1 GB，保留不连续区间而不填补",
+        "scale": "需明确节点分组与节点内/间资源",
+        "topology": "原表不逐行限定物理拓扑；需结合任务链路、节点分组和争用评估"
+      },
+      "strengths": [
+        "节点内外链路性能不同，多 GPU/节点"
+      ],
+      "weaknesses": [
+        "四阶段资源与屏障成本；论文区间不是普适断点"
+      ],
+      "tunable_parameters": [
+        "分块/聚合粒度（任务片数固定）",
+        "伙伴、分组或树/环映射（保持算子正确）",
+        "stage / dependonstage"
+      ],
+      "resource_assumptions": [
+        "综述条件属于历史算法先验，当前硬件需测量",
+        "归约涉及真实算子顺序、数值或自定义数据类型时，来源集合检查不足以证明语义"
+      ],
+      "mechanism": "节点内 ReduceScatter → 节点间 ReduceScatter → 节点间 AllGather → 节点内 AllGather",
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": 2,
+        "table_row": 24,
+        "reported_suitability": "Short or long (e.g., < 64 MB or > 1 GB)",
+        "numerical_thresholds_are_examples": true,
+        "threshold_units": "B/KB/MB/GB exactly as printed; no unverified binary/decimal conversion",
+        "section": "4.2.2",
+        "pdf_pages": [
+          9,
+          11,
+          12
+        ],
+        "printed_pages": [
+          174,
+          176,
+          177
+        ]
+      },
+      "interpretation_policy": "reported_suitability 保留原文；conditions/weaknesses 是用于规划的有出处解释或工程风险推断，非本硬件实测；机制中标明表格仅列名的条目不得视作完整实现规范。",
+      "runtime_applicability": {
+        "supported_operators": [
+          "allreduce"
+        ],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Table 2 row 24; §4.2.2; PDF pages [9, 11, 12]; historical secondary source."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement"
+    },
+    {
+      "id": "xccl2023_msccl_alltoall_twostep",
+      "name": "Two-Step",
+      "family": "two_step",
+      "operations": [
+        "alltoall"
+      ],
+      "library_mapping": [
+        "MSCCL (2023 survey scope; not current installed-version verification)"
+      ],
+      "conditions": {
+        "favorable": [
+          "跨节点小片较多时通过聚合降低跨节点成本"
+        ],
+        "unfavorable": [
+          "聚合与本地重排开销；不要误标为 AllReduce"
+        ],
+        "message_size": "表中举 >2 MB",
+        "scale": "多节点、有本地聚合机会",
+        "topology": "原表不逐行限定物理拓扑；需结合任务链路、节点分组和争用评估"
+      },
+      "strengths": [
+        "跨节点小片较多时通过聚合降低跨节点成本"
+      ],
+      "weaknesses": [
+        "聚合与本地重排开销；不要误标为 AllReduce"
+      ],
+      "tunable_parameters": [
+        "分块/聚合粒度（任务片数固定）",
+        "伙伴、分组或树/环映射（保持算子正确）",
+        "stage / dependonstage"
+      ],
+      "resource_assumptions": [
+        "综述条件属于历史算法先验，当前硬件需测量",
+        "归约涉及真实算子顺序、数值或自定义数据类型时，来源集合检查不足以证明语义"
+      ],
+      "mechanism": "两步 AlltoAll 聚合跨节点通信；正文未提供逐条调度",
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": 2,
+        "table_row": 25,
+        "reported_suitability": "Long (e.g., > 2 MB)",
+        "numerical_thresholds_are_examples": true,
+        "threshold_units": "B/KB/MB/GB exactly as printed; no unverified binary/decimal conversion",
+        "section": "4.2.2",
+        "pdf_pages": [
+          9,
+          11,
+          12
+        ],
+        "printed_pages": [
+          174,
+          176,
+          177
+        ]
+      },
+      "interpretation_policy": "reported_suitability 保留原文；conditions/weaknesses 是用于规划的有出处解释或工程风险推断，非本硬件实测；机制中标明表格仅列名的条目不得视作完整实现规范。",
+      "runtime_applicability": {
+        "supported_operators": [],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Table 2 row 25; §4.2.2; PDF pages [9, 11, 12]; historical secondary source."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement"
+    },
+    {
+      "id": "xccl2023_gloo_allreduce_ring",
+      "name": "Ring",
+      "family": "ring",
+      "operations": [
+        "allreduce"
+      ],
+      "library_mapping": [
+        "Gloo (2023 survey scope; not current installed-version verification)"
+      ],
+      "conditions": {
+        "favorable": [
+          "长消息、低端点度环形交换"
+        ],
+        "unfavorable": [
+          "线性步数和慢节点影响"
+        ],
+        "message_size": "长消息",
+        "scale": "任意 p 环结构",
+        "topology": "原表不逐行限定物理拓扑；需结合任务链路、节点分组和争用评估"
+      },
+      "strengths": [
+        "长消息、低端点度环形交换"
+      ],
+      "weaknesses": [
+        "线性步数和慢节点影响"
+      ],
+      "tunable_parameters": [
+        "分块/聚合粒度（任务片数固定）",
+        "伙伴、分组或树/环映射（保持算子正确）",
+        "stage / dependonstage"
+      ],
+      "resource_assumptions": [
+        "综述条件属于历史算法先验，当前硬件需测量",
+        "归约涉及真实算子顺序、数值或自定义数据类型时，来源集合检查不足以证明语义"
+      ],
+      "mechanism": "采用§4.1.1 Ring 结构",
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": 2,
+        "table_row": 26,
+        "reported_suitability": "Long",
+        "numerical_thresholds_are_examples": true,
+        "threshold_units": "B/KB/MB/GB exactly as printed; no unverified binary/decimal conversion",
+        "section": "4.2.3",
+        "pdf_pages": [
+          9,
+          12
+        ],
+        "printed_pages": [
+          174,
+          177
+        ]
+      },
+      "interpretation_policy": "reported_suitability 保留原文；conditions/weaknesses 是用于规划的有出处解释或工程风险推断，非本硬件实测；机制中标明表格仅列名的条目不得视作完整实现规范。",
+      "runtime_applicability": {
+        "supported_operators": [
+          "allreduce"
+        ],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Table 2 row 26; §4.2.3; PDF pages [9, 12]; historical secondary source."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement"
+    },
+    {
+      "id": "xccl2023_gloo_allreduce_ring_chunked",
+      "name": "Ring-Chunked",
+      "family": "ring_chunked",
+      "operations": [
+        "allreduce"
+      ],
+      "library_mapping": [
+        "Gloo (2023 survey scope; not current installed-version verification)"
+      ],
+      "conditions": {
+        "favorable": [
+          "长消息且分块有助于规约与通信重叠"
+        ],
+        "unfavorable": [
+          "当前回放没有 GPU 规约时间，不能证明计算重叠收益"
+        ],
+        "message_size": "长消息",
+        "scale": "环映射与分块粒度需共同调优",
+        "topology": "原表不逐行限定物理拓扑；需结合任务链路、节点分组和争用评估"
+      },
+      "strengths": [
+        "长消息且分块有助于规约与通信重叠"
+      ],
+      "weaknesses": [
+        "当前回放没有 GPU 规约时间，不能证明计算重叠收益"
+      ],
+      "tunable_parameters": [
+        "分块/聚合粒度（任务片数固定）",
+        "伙伴、分组或树/环映射（保持算子正确）",
+        "stage / dependonstage"
+      ],
+      "resource_assumptions": [
+        "综述条件属于历史算法先验，当前硬件需测量",
+        "归约涉及真实算子顺序、数值或自定义数据类型时，来源集合检查不足以证明语义"
+      ],
+      "mechanism": "划分 buffer：发送一块时可在本地规约另一块",
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": 2,
+        "table_row": 27,
+        "reported_suitability": "Long",
+        "numerical_thresholds_are_examples": true,
+        "threshold_units": "B/KB/MB/GB exactly as printed; no unverified binary/decimal conversion",
+        "section": "4.2.3",
+        "pdf_pages": [
+          9,
+          12
+        ],
+        "printed_pages": [
+          174,
+          177
+        ]
+      },
+      "interpretation_policy": "reported_suitability 保留原文；conditions/weaknesses 是用于规划的有出处解释或工程风险推断，非本硬件实测；机制中标明表格仅列名的条目不得视作完整实现规范。",
+      "runtime_applicability": {
+        "supported_operators": [
+          "allreduce"
+        ],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Table 2 row 27; §4.2.3; PDF pages [9, 12]; historical secondary source."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement"
+    },
+    {
+      "id": "xccl2023_gloo_allreduce_halving_doubling",
+      "name": "Halving-Doubling",
+      "family": "halving_doubling",
+      "operations": [
+        "allreduce"
+      ],
+      "library_mapping": [
+        "Gloo (2023 survey scope; not current installed-version verification)"
+      ],
+      "conditions": {
+        "favorable": [
+          "幂次规模，ReduceScatter/AllGather 组合"
+        ],
+        "unfavorable": [
+          "非幂次需变体；跨距可能穿过共享链路"
+        ],
+        "message_size": "表未给大小阈值",
+        "scale": "p=2^k",
+        "topology": "原表不逐行限定物理拓扑；需结合任务链路、节点分组和争用评估"
+      },
+      "strengths": [
+        "幂次规模，ReduceScatter/AllGather 组合"
+      ],
+      "weaknesses": [
+        "非幂次需变体；跨距可能穿过共享链路"
+      ],
+      "tunable_parameters": [
+        "分块/聚合粒度（任务片数固定）",
+        "伙伴、分组或树/环映射（保持算子正确）",
+        "stage / dependonstage"
+      ],
+      "resource_assumptions": [
+        "综述条件属于历史算法先验，当前硬件需测量",
+        "归约涉及真实算子顺序、数值或自定义数据类型时，来源集合检查不足以证明语义"
+      ],
+      "mechanism": "ReduceScatter 按距离倍增，AllGather 按距离减半；不要混同任意 XOR 顺序",
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": 2,
+        "table_row": 28,
+        "reported_suitability": "2^n processes",
+        "numerical_thresholds_are_examples": true,
+        "threshold_units": "B/KB/MB/GB exactly as printed; no unverified binary/decimal conversion",
+        "section": "4.2.3",
+        "pdf_pages": [
+          9,
+          12
+        ],
+        "printed_pages": [
+          174,
+          177
+        ]
+      },
+      "interpretation_policy": "reported_suitability 保留原文；conditions/weaknesses 是用于规划的有出处解释或工程风险推断，非本硬件实测；机制中标明表格仅列名的条目不得视作完整实现规范。",
+      "runtime_applicability": {
+        "supported_operators": [
+          "allreduce"
+        ],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Table 2 row 28; §4.2.3; PDF pages [9, 12]; historical secondary source."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement"
+    },
+    {
+      "id": "xccl2023_gloo_allreduce_bcube",
+      "name": "BCube",
+      "family": "bcube",
+      "operations": [
+        "allreduce"
+      ],
+      "library_mapping": [
+        "Gloo (2023 survey scope; not current installed-version verification)"
+      ],
+      "conditions": {
+        "favorable": [
+          "短消息；可利用分组和对应位置交换"
+        ],
+        "unfavorable": [
+          "组间匹配、组数及物理路径影响收益"
+        ],
+        "message_size": "短消息",
+        "scale": "需明确分组及对应节点映射",
+        "topology": "原表不逐行限定物理拓扑；需结合任务链路、节点分组和争用评估"
+      },
+      "strengths": [
+        "短消息；可利用分组和对应位置交换"
+      ],
+      "weaknesses": [
+        "组间匹配、组数及物理路径影响收益"
+      ],
+      "tunable_parameters": [
+        "分块/聚合粒度（任务片数固定）",
+        "伙伴、分组或树/环映射（保持算子正确）",
+        "stage / dependonstage"
+      ],
+      "resource_assumptions": [
+        "综述条件属于历史算法先验，当前硬件需测量",
+        "归约涉及真实算子顺序、数值或自定义数据类型时，来源集合检查不足以证明语义"
+      ],
+      "mechanism": "组内 ReduceScatter → 组间对应节点 AllReduce → 组内 AllGather",
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": 2,
+        "table_row": 29,
+        "reported_suitability": "Short",
+        "numerical_thresholds_are_examples": true,
+        "threshold_units": "B/KB/MB/GB exactly as printed; no unverified binary/decimal conversion",
+        "section": "4.2.3",
+        "pdf_pages": [
+          9,
+          12
+        ],
+        "printed_pages": [
+          174,
+          177
+        ]
+      },
+      "interpretation_policy": "reported_suitability 保留原文；conditions/weaknesses 是用于规划的有出处解释或工程风险推断，非本硬件实测；机制中标明表格仅列名的条目不得视作完整实现规范。",
+      "runtime_applicability": {
+        "supported_operators": [
+          "allreduce"
+        ],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Table 2 row 29; §4.2.3; PDF pages [9, 12]; historical secondary source."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement"
+    },
+    {
+      "id": "xccl2023_gloo_reducescatter_halving_doubling",
+      "name": "Halving-Doubling",
+      "family": "halving_doubling",
+      "operations": [
+        "reducescatter"
+      ],
+      "library_mapping": [
+        "Gloo (2023 survey scope; not current installed-version verification)"
+      ],
+      "conditions": {
+        "favorable": [
+          "幂次规模的 ReduceScatter"
+        ],
+        "unfavorable": [
+          "不要错误追加 AllGather 改变算子；非幂次需变体"
+        ],
+        "message_size": "表未给大小阈值",
+        "scale": "p=2^k",
+        "topology": "原表不逐行限定物理拓扑；需结合任务链路、节点分组和争用评估"
+      },
+      "strengths": [
+        "幂次规模的 ReduceScatter"
+      ],
+      "weaknesses": [
+        "不要错误追加 AllGather 改变算子；非幂次需变体"
+      ],
+      "tunable_parameters": [
+        "分块/聚合粒度（任务片数固定）",
+        "伙伴、分组或树/环映射（保持算子正确）",
+        "stage / dependonstage"
+      ],
+      "resource_assumptions": [
+        "综述条件属于历史算法先验，当前硬件需测量",
+        "归约涉及真实算子顺序、数值或自定义数据类型时，来源集合检查不足以证明语义"
+      ],
+      "mechanism": "作为 ReduceScatter 使用对应规约分散部分；正文整体说明 AllReduce 两阶段",
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": 2,
+        "table_row": 30,
+        "reported_suitability": "2^n processes",
+        "numerical_thresholds_are_examples": true,
+        "threshold_units": "B/KB/MB/GB exactly as printed; no unverified binary/decimal conversion",
+        "section": "4.2.3",
+        "pdf_pages": [
+          9,
+          12
+        ],
+        "printed_pages": [
+          174,
+          177
+        ]
+      },
+      "interpretation_policy": "reported_suitability 保留原文；conditions/weaknesses 是用于规划的有出处解释或工程风险推断，非本硬件实测；机制中标明表格仅列名的条目不得视作完整实现规范。",
+      "runtime_applicability": {
+        "supported_operators": [],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Table 2 row 30; §4.2.3; PDF pages [9, 12]; historical secondary source."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement"
+    },
+    {
+      "id": "xccl2023_gloo_broadcast_pairwise",
+      "name": "Pairwise-Exchange",
+      "family": "pairwise_exchange",
+      "operations": [
+        "broadcast"
+      ],
+      "library_mapping": [
+        "Gloo (2023 survey scope; not current installed-version verification)"
+      ],
+      "conditions": {
+        "favorable": [
+          "幂次规模的长消息 Broadcast（原表所列）"
+        ],
+        "unfavorable": [
+          "正文主要将同名例子用于基准；算子标注需核对原实现"
+        ],
+        "message_size": "长消息",
+        "scale": "p=2^k，按原表",
+        "topology": "原表不逐行限定物理拓扑；需结合任务链路、节点分组和争用评估"
+      },
+      "strengths": [
+        "幂次规模的长消息 Broadcast（原表所列）"
+      ],
+      "weaknesses": [
+        "正文主要将同名例子用于基准；算子标注需核对原实现"
+      ],
+      "tunable_parameters": [
+        "分块/聚合粒度（任务片数固定）",
+        "伙伴、分组或树/环映射（保持算子正确）",
+        "stage / dependonstage"
+      ],
+      "resource_assumptions": [
+        "综述条件属于历史算法先验，当前硬件需测量",
+        "归约涉及真实算子顺序、数值或自定义数据类型时，来源集合检查不足以证明语义"
+      ],
+      "mechanism": "配对且各步等长消息，正文称用于 benchmark；Broadcast 精确实现未展开",
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": 2,
+        "table_row": 31,
+        "reported_suitability": "Long (2^n processes)",
+        "numerical_thresholds_are_examples": true,
+        "threshold_units": "B/KB/MB/GB exactly as printed; no unverified binary/decimal conversion",
+        "section": "4.2.3",
+        "pdf_pages": [
+          9,
+          12
+        ],
+        "printed_pages": [
+          174,
+          177
+        ]
+      },
+      "interpretation_policy": "reported_suitability 保留原文；conditions/weaknesses 是用于规划的有出处解释或工程风险推断，非本硬件实测；机制中标明表格仅列名的条目不得视作完整实现规范。",
+      "runtime_applicability": {
+        "supported_operators": [],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Table 2 row 31; §4.2.3; PDF pages [9, 12]; historical secondary source."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement",
+      "source_discrepancy": "Table 2 associates Pairwise-Exchange with Broadcast; prose describes simplified Halving-Doubling for benchmarking. Exact Broadcast mapping requires primary implementation review."
+    },
+    {
+      "id": "xccl2023_accl_allreduce_hybrid",
+      "name": "Hybrid Ring / Halving-Doubling",
+      "family": "hybrid",
+      "operations": [
+        "allreduce"
+      ],
+      "library_mapping": [
+        "Alibaba ACCL (2023 survey scope; not current installed-version verification)"
+      ],
+      "conditions": {
+        "favorable": [
+          "节点内外异构互连、多 rail、通信开销主导"
+        ],
+        "unfavorable": [
+          "专有实现不能假定可导入；资源与带宽探测条件须匹配"
+        ],
+        "message_size": "表中举 >16 KB",
+        "scale": "多 GPU/节点、多节点，组间算法需满足规模条件",
+        "topology": "原表不逐行限定物理拓扑；需结合任务链路、节点分组和争用评估"
+      },
+      "strengths": [
+        "节点内外异构互连、多 rail、通信开销主导"
+      ],
+      "weaknesses": [
+        "专有实现不能假定可导入；资源与带宽探测条件须匹配"
+      ],
+      "tunable_parameters": [
+        "分块/聚合粒度（任务片数固定）",
+        "伙伴、分组或树/环映射（保持算子正确）",
+        "stage / dependonstage"
+      ],
+      "resource_assumptions": [
+        "综述条件属于历史算法先验，当前硬件需测量",
+        "归约涉及真实算子顺序、数值或自定义数据类型时，来源集合检查不足以证明语义"
+      ],
+      "mechanism": "节点内 Ring ReduceScatter → 节点间 Halving-Doubling AllReduce → 节点内 Ring AllGather",
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": 2,
+        "table_row": 32,
+        "reported_suitability": "Medium, long (e.g., > 16 KB)",
+        "numerical_thresholds_are_examples": true,
+        "threshold_units": "B/KB/MB/GB exactly as printed; no unverified binary/decimal conversion",
+        "section": "4.2.4;6.3.1",
+        "pdf_pages": [
+          9,
+          12,
+          18
+        ],
+        "printed_pages": [
+          174,
+          177,
+          183
+        ]
+      },
+      "interpretation_policy": "reported_suitability 保留原文；conditions/weaknesses 是用于规划的有出处解释或工程风险推断，非本硬件实测；机制中标明表格仅列名的条目不得视作完整实现规范。",
+      "runtime_applicability": {
+        "supported_operators": [
+          "allreduce"
+        ],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Table 2 row 32; §4.2.4;6.3.1; PDF pages [9, 12, 18]; historical secondary source."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement"
+    },
+    {
+      "id": "xccl2023_binomial_reduce_broadcast_allreduce",
+      "name": "Binomial Reduce + Broadcast",
+      "family": "binomial_tree",
+      "operations": [
+        "allreduce"
+      ],
+      "library_mapping": [
+        "Classic / MPICH discussion §4.1.2"
+      ],
+      "conditions": {
+        "favorable": [
+          "短消息，或正文讨论的用户自定义规约场景"
+        ],
+        "unfavorable": [
+          "整消息多层转发的带宽成本；自定义算子与派生类型需额外验证"
+        ],
+        "message_size": "参见 §4.1.2，不强设阈值",
+        "scale": "树深约 log2(p)",
+        "topology": "树映射须结合实际网络"
+      },
+      "strengths": [
+        "以树的对数深度完成汇聚与分发"
+      ],
+      "weaknesses": [
+        "不等于 NCCL 双二叉树；不验证非交换顺序"
+      ],
+      "mechanism": "先 Reduce 到 rank 0，再 Broadcast 全部结果。",
+      "tunable_parameters": [
+        "树根、伙伴映射",
+        "分块与依赖"
+      ],
+      "resource_assumptions": [
+        "关联性、算子顺序和 buffer 语义需独立核查"
+      ],
+      "runtime_applicability": {
+        "supported_operators": [
+          "allreduce"
+        ],
+        "candidate_contract_only": true,
+        "library_kernel_implemented": false,
+        "noncommutative_order_proven": false
+      },
+      "survey_conditions": {
+        "source_id": "xccl_survey_2023",
+        "table": null,
+        "section": "4.1.2",
+        "pdf_pages": [
+          10
+        ],
+        "printed_pages": [
+          175
+        ]
+      },
+      "sources": [
+        {
+          "source_id": "xccl_survey_2023",
+          "title": "xCCL Survey §4.1.2",
+          "url": "https://doi.org/10.1007/s11390-023-2894-6",
+          "scope": "Text-only supplementary construction, PDF p10 / print p175."
+        }
+      ],
+      "evidence_level": "survey_reported_prior_not_current_measurement"
+    }
+  ],
+  "source_registry": {
+    "xccl_survey_2023": {
+      "title": "xCCL: A Survey of Industry-Led Collective Communication Libraries for Deep Learning",
+      "authors": [
+        "Adam Weingram",
+        "Yuke Li",
+        "Hao Qi",
+        "Darren Ng",
+        "Liuyao Dai",
+        "Xiaoyi Lu"
+      ],
+      "year": 2023,
+      "journal": "Journal of Computer Science and Technology",
+      "volume": 38,
+      "issue": 1,
+      "printed_pages": [
+        166,
+        195
+      ],
+      "doi": "10.1007/s11390-023-2894-6",
+      "url": "https://doi.org/10.1007/s11390-023-2894-6",
+      "local_pdf": "knowledge/sources/xccl-survey-2023.pdf",
+      "sha256": "13c0f3ab12791284daef485b351dcedcd45bad88c44ede84dbf72cb9dd4b8e2e",
+      "pdf_pages": 30,
+      "page_mapping": "printed_page = pdf_page + 165",
+      "acquisition": "user-supplied PDF",
+      "reviewed_scope": "All 32 rows of Table 2; sections 4.1–4.2, 6.1.4, 6.2, 6.3.1, 6.4.1, 6.5, 6.6, 7 and 8",
+      "version_policy": "Historical 2023 survey; current library versions and hardware not independently verified."
+    },
+    "lit2026_autoccl": {
+      "title": "AutoCCL: Automated Collective Communication Tuning for Accelerating Distributed and Parallel DNN Training",
+      "venue": "NSDI 2025",
+      "url": "https://www.usenix.org/conference/nsdi25/presentation/xu-guanbin",
+      "pdf_url": "https://www.usenix.org/system/files/nsdi25-xu-guanbin.pdf",
+      "local_pdf": "knowledge/sources/collective-literature-20261127/autoccl.pdf",
+      "sha256": "6c3ba0f6e7ec0e7a08121b14b8a3e09ea64051ebbdd590ce7ab83f8c8264a039",
+      "pdf_pages": 18,
+      "retrieved_date": "2026-11-27",
+      "acquisition": "collective-literature-review-20261127 (human-reviewed 2026-12-01)",
+      "version_policy": "Primary literature source; mechanisms are literature_supported and not locally validated until measured on this runtime."
+    },
+    "lit2026_blink": {
+      "title": "Blink: Fast and Generic Collectives for Distributed ML",
+      "venue": "MLSys 2020",
+      "url": "https://proceedings.mlsys.org/paper_files/paper/2020/hash/cd3a9a55f7f3723133fa4a13628cdf03-Abstract.html",
+      "pdf_url": "https://proceedings.mlsys.org/paper_files/paper/2020/file/cd3a9a55f7f3723133fa4a13628cdf03-Paper.pdf",
+      "local_pdf": "knowledge/sources/collective-literature-20261127/blink.pdf",
+      "sha256": "811ceda80cd6c9133d6294c742f5ecc9901445476b8032e530c702e91e6a3b5e",
+      "pdf_pages": 15,
+      "retrieved_date": "2026-11-27",
+      "acquisition": "collective-literature-review-20261127 (human-reviewed 2026-12-01)",
+      "version_policy": "Primary literature source; mechanisms are literature_supported and not locally validated until measured on this runtime."
+    },
+    "lit2026_forestcoll": {
+      "title": "ForestColl: Throughput-Optimal Collective Communications on Heterogeneous Network Fabrics",
+      "venue": "NSDI 2026",
+      "url": "https://www.usenix.org/conference/nsdi26/presentation/zhao-liangyu",
+      "pdf_url": "https://www.usenix.org/system/files/nsdi26-zhao-liangyu.pdf",
+      "local_pdf": "knowledge/sources/collective-literature-20261127/forestcoll.pdf",
+      "sha256": "240e07ce03f0dcf385892888dc96cbb0898f198912f112132b0c1ba807bf9afd",
+      "pdf_pages": 30,
+      "retrieved_date": "2026-11-27",
+      "acquisition": "collective-literature-review-20261127 (human-reviewed 2026-12-01)",
+      "version_policy": "Primary literature source; mechanisms are literature_supported and not locally validated until measured on this runtime."
+    },
+    "lit2026_heteccl": {
+      "title": "HeteCCL: Synthesizing Near-Optimal Collective Communication Schedules for Heterogeneous GPU Clusters",
+      "venue": "NSDI 2026",
+      "url": "https://www.usenix.org/conference/nsdi26/presentation/hei",
+      "pdf_url": "https://www.usenix.org/system/files/nsdi26-hei.pdf",
+      "local_pdf": "knowledge/sources/collective-literature-20261127/heteccl.pdf",
+      "sha256": "f2fcc67fafe4fdf47681f8ed0a4d06bb3f756d579b0576d95397a2446dc22156",
+      "pdf_pages": 20,
+      "retrieved_date": "2026-11-27",
+      "acquisition": "collective-literature-review-20261127 (human-reviewed 2026-12-01)",
+      "version_policy": "Primary literature source; mechanisms are literature_supported and not locally validated until measured on this runtime."
+    },
+    "lit2026_mscclang": {
+      "title": "MSCCLang: Microsoft Collective Communication Language",
+      "venue": "ASPLOS 2023; paper hosted by EPFL course",
+      "url": "https://doi.org/10.1145/3575693.3575724",
+      "pdf_url": "https://parsa.epfl.ch/course-info/cs723/papers/MSCCLang.pdf",
+      "local_pdf": "knowledge/sources/collective-literature-20261127/mscclang.pdf",
+      "sha256": "5818167aab8dba6529195e33bfff775cb892badf170568acaee1ae1efc63c180",
+      "pdf_pages": 13,
+      "retrieved_date": "2026-11-27",
+      "acquisition": "collective-literature-review-20261127 (human-reviewed 2026-12-01)",
+      "version_policy": "Primary literature source; mechanisms are literature_supported and not locally validated until measured on this runtime."
+    },
+    "lit2026_optccl": {
+      "title": "OptCCL: Scalable Synthesis of Optimal Collective Communication Algorithms",
+      "venue": "SIGCOMM 2026",
+      "url": "https://doi.org/10.1145/3789240.3829207",
+      "pdf_url": "https://www.cs.cornell.edu/~ragarwal/pubs/optccl.pdf",
+      "local_pdf": "knowledge/sources/collective-literature-20261127/optccl.pdf",
+      "sha256": "9204defdc2948cd1398dac553e69fc1b991bc4777c29b23e42b81414e8fa9224",
+      "pdf_pages": 13,
+      "retrieved_date": "2026-11-27",
+      "acquisition": "collective-literature-review-20261127 (human-reviewed 2026-12-01)",
+      "version_policy": "Primary literature source; mechanisms are literature_supported and not locally validated until measured on this runtime."
+    },
+    "lit2026_sccl": {
+      "title": "Synthesizing Optimal Collective Algorithms",
+      "venue": "PPoPP 2021; arXiv version",
+      "url": "https://arxiv.org/abs/2008.08708",
+      "pdf_url": "https://arxiv.org/pdf/2008.08708",
+      "local_pdf": "knowledge/sources/collective-literature-20261127/sccl.pdf",
+      "sha256": "39212630e9cb68af6ea68758eb63a9250fbbd2701371e13b160fc40698a894a6",
+      "pdf_pages": 13,
+      "retrieved_date": "2026-11-27",
+      "acquisition": "collective-literature-review-20261127 (human-reviewed 2026-12-01)",
+      "version_policy": "Primary literature source; mechanisms are literature_supported and not locally validated until measured on this runtime."
+    },
+    "lit2026_swing": {
+      "title": "Swing: Short-cutting Rings for Higher Bandwidth Allreduce",
+      "venue": "NSDI 2024",
+      "url": "https://www.usenix.org/conference/nsdi24/presentation/de-sensi",
+      "pdf_url": "https://www.usenix.org/system/files/nsdi24-de-sensi.pdf",
+      "local_pdf": "knowledge/sources/collective-literature-20261127/swing.pdf",
+      "sha256": "0b30e4305ac6614420b584f0a24a90ea176f7bc4833772125d300214a13031f8",
+      "pdf_pages": 19,
+      "retrieved_date": "2026-11-27",
+      "acquisition": "collective-literature-review-20261127 (human-reviewed 2026-12-01)",
+      "version_policy": "Primary literature source; mechanisms are literature_supported and not locally validated until measured on this runtime."
+    },
+    "lit2026_syccl": {
+      "title": "SyCCL: Exploiting Symmetry for Efficient Collective Communication Scheduling",
+      "venue": "SIGCOMM 2025",
+      "url": "https://doi.org/10.1145/3718958.3750499",
+      "pdf_url": "https://ennanzhai.github.io/pub/sigcomm25-syccl.pdf",
+      "local_pdf": "knowledge/sources/collective-literature-20261127/syccl.pdf",
+      "sha256": "b9ffd26585730cf230996de4bd3550c3772323e3fd94620d227e073d238e24c9",
+      "pdf_pages": 18,
+      "retrieved_date": "2026-11-27",
+      "acquisition": "collective-literature-review-20261127 (human-reviewed 2026-12-01)",
+      "version_policy": "Primary literature source; mechanisms are literature_supported and not locally validated until measured on this runtime."
+    },
+    "lit2026_taccl": {
+      "title": "TACCL: Guiding Collective Algorithm Synthesis using Communication Sketches",
+      "venue": "NSDI 2023",
+      "url": "https://www.usenix.org/conference/nsdi23/presentation/shah",
+      "pdf_url": "https://www.usenix.org/system/files/nsdi23-shah.pdf",
+      "local_pdf": "knowledge/sources/collective-literature-20261127/taccl.pdf",
+      "sha256": "376bee50850bda3a434330299c2505a4ca3933ae4cd90cb53a3b6965b7b4101e",
+      "pdf_pages": 21,
+      "retrieved_date": "2026-11-27",
+      "acquisition": "collective-literature-review-20261127 (human-reviewed 2026-12-01)",
+      "version_policy": "Primary literature source; mechanisms are literature_supported and not locally validated until measured on this runtime."
+    },
+    "lit2026_tacos": {
+      "title": "TACOS: Topology-Aware Collective Algorithm Synthesizer for Distributed Machine Learning",
+      "venue": "MICRO 2024; arXiv version",
+      "url": "https://arxiv.org/abs/2304.05301",
+      "pdf_url": "https://arxiv.org/pdf/2304.05301",
+      "local_pdf": "knowledge/sources/collective-literature-20261127/tacos.pdf",
+      "sha256": "244793e529d02171983ffa7addbb2b777987a3b48d0211c08961f39ae80d6e60",
+      "pdf_pages": 15,
+      "retrieved_date": "2026-11-27",
+      "acquisition": "collective-literature-review-20261127 (human-reviewed 2026-12-01)",
+      "version_policy": "Primary literature source; mechanisms are literature_supported and not locally validated until measured on this runtime."
+    },
+    "lit2026_tasp": {
+      "title": "TASP: Topology-aware Sequence Parallelism",
+      "venue": "arXiv 2025, v2",
+      "url": "https://arxiv.org/abs/2509.26541",
+      "pdf_url": "https://arxiv.org/pdf/2509.26541v2",
+      "local_pdf": "knowledge/sources/collective-literature-20261127/tasp.pdf",
+      "sha256": "09ed66a6f2aece617072bfc6bba1134c2e09e49844d8b25e7b8c7b55cab1bbd9",
+      "pdf_pages": 13,
+      "retrieved_date": "2026-11-27",
+      "acquisition": "collective-literature-review-20261127 (human-reviewed 2026-12-01)",
+      "version_policy": "Primary literature source; mechanisms are literature_supported and not locally validated until measured on this runtime."
+    },
+    "lit2026_te_ccl": {
+      "title": "Rethinking Machine Learning Collective Communication as a Multi-Commodity Flow Problem",
+      "venue": "SIGCOMM 2024",
+      "url": "https://doi.org/10.1145/3651890.3672249",
+      "pdf_url": "https://cs.stanford.edu/~keithw/sigcomm2024/sigcomm24-final601-acmpaginated.pdf",
+      "local_pdf": "knowledge/sources/collective-literature-20261127/te-ccl.pdf",
+      "sha256": "9665117348955b594ca8f61fbb38f74f5a321d7539346c6e84530c848bb05009",
+      "pdf_pages": 22,
+      "retrieved_date": "2026-11-27",
+      "acquisition": "collective-literature-review-20261127 (human-reviewed 2026-12-01)",
+      "version_policy": "Primary literature source; mechanisms are literature_supported and not locally validated until measured on this runtime."
+    }
+  },
+  "design_patterns": [
+    {
+      "id": "xccl2023_msccl_ring_other_ops",
+      "name": "MSCCL Ring 的其他算子",
+      "operations": [
+        "allgather",
+        "reducescatter"
+      ],
+      "source_id": "xccl_survey_2023",
+      "pdf_pages": [
+        11,
+        12
+      ],
+      "printed_pages": [
+        176,
+        177
+      ],
+      "sections": [
+        "4.2.2"
+      ],
+      "mechanism": "文中明确 Ring 也支持 AllGather、ReduceScatter；多 channel 实现描述与该 Ring 家族相连。",
+      "favorable_conditions": [
+        "分块环及低端点度通信"
+      ],
+      "risks_and_limits": "不能从 AllReduce 两阶段直接照搬到单个子算子；channel/TB 性能未建模",
+      "runtime_status": "logical_candidate_only",
+      "evidence_level": "survey_description_not_local_measurement"
+    },
+    {
+      "id": "xccl2023_split_and_coalesce",
+      "name": "拆分与合并传输",
+      "operations": [
+        "allgather",
+        "allreduce",
+        "reducescatter",
+        "reduce",
+        "broadcast",
+        "alltoall"
+      ],
+      "source_id": "xccl_survey_2023",
+      "pdf_pages": [
+        20
+      ],
+      "printed_pages": [
+        185
+      ],
+      "sections": [
+        "6.6.3"
+      ],
+      "mechanism": "将传输拆成小传输以增加并行；合并同 GPU 对连续块降低启动开销。",
+      "favorable_conditions": [
+        "长传输阻塞时拆片",
+        "小块较多时聚合"
+      ],
+      "risks_and_limits": "当前所有同阶段同端点块会合并，不检查真实 GPU 内存连续性；需独立依赖分支推进片",
+      "runtime_status": "supported_logically_with_limits",
+      "evidence_level": "survey_description_not_local_measurement"
+    },
+    {
+      "id": "xccl2023_chunk_dag_instruction_dag",
+      "name": "Chunk DAG 与 Instruction DAG",
+      "operations": [
+        "allgather",
+        "allreduce",
+        "reducescatter",
+        "reduce",
+        "broadcast",
+        "alltoall"
+      ],
+      "source_id": "xccl_survey_2023",
+      "pdf_pages": [
+        20
+      ],
+      "printed_pages": [
+        185
+      ],
+      "sections": [
+        "6.6.1",
+        "6.6.3"
+      ],
+      "mechanism": "块路由形成 chunk DAG，展开 instruction DAG 后编译调度到 TB/IR。",
+      "favorable_conditions": [
+        "复杂混合和流水结构"
+      ],
+      "risks_and_limits": "本项目只有阶段 DAG，不等同指令 DAG、真实 buffer 或 kernel 正确性",
+      "runtime_status": "stage_dag_subset",
+      "evidence_level": "survey_description_not_local_measurement"
+    },
+    {
+      "id": "xccl2023_channels_tb",
+      "name": "Channel / Thread-block 映射",
+      "operations": [
+        "allgather",
+        "allreduce",
+        "reducescatter",
+        "reduce",
+        "broadcast",
+        "alltoall"
+      ],
+      "source_id": "xccl_survey_2023",
+      "pdf_pages": [
+        11,
+        12,
+        20
+      ],
+      "printed_pages": [
+        176,
+        177,
+        185
+      ],
+      "sections": [
+        "4.2.1",
+        "4.2.2",
+        "6.6.3"
+      ],
+      "mechanism": "用 channel 区分同 GPU 对多连接，调度指令到线程块。",
+      "favorable_conditions": [
+        "同一逻辑拓扑有多连接机会"
+      ],
+      "risks_and_limits": "channel 不等于独立物理链路；具体 block/channel 关系随库版本与执行路径变化",
+      "runtime_status": "not_modeled",
+      "evidence_level": "survey_description_not_local_measurement"
+    },
+    {
+      "id": "xccl2023_nccl_protocols",
+      "name": "LL / LL128 / Simple",
+      "operations": [
+        "allgather",
+        "allreduce",
+        "reducescatter",
+        "reduce",
+        "broadcast",
+        "alltoall"
+      ],
+      "source_id": "xccl_survey_2023",
+      "pdf_pages": [
+        17
+      ],
+      "printed_pages": [
+        182
+      ],
+      "sections": [
+        "6.1.4"
+      ],
+      "mechanism": "协议的同步方法带来带宽和延迟差异。",
+      "favorable_conditions": [
+        "需要联合比较协议与算法"
+      ],
+      "risks_and_limits": "只作为库执行知识；不是新的逻辑算法，也不能从网络仿真推断协议收益",
+      "runtime_status": "not_modeled",
+      "evidence_level": "survey_description_not_local_measurement"
+    },
+    {
+      "id": "xccl2023_oneccl_events",
+      "name": "oneCCL 异步事件与优先级",
+      "operations": [
+        "allgather",
+        "allreduce",
+        "reducescatter",
+        "reduce",
+        "broadcast",
+        "alltoall"
+      ],
+      "source_id": "xccl_survey_2023",
+      "pdf_pages": [
+        17,
+        18
+      ],
+      "printed_pages": [
+        182,
+        183
+      ],
+      "sections": [
+        "6.2.1",
+        "6.2.2"
+      ],
+      "mechanism": "不同主机/设备 communicator；异步集合返回 event 并允许优先级调度。",
+      "favorable_conditions": [
+        "异构设备与异步编排"
+      ],
+      "risks_and_limits": "综述未列独立 oneCCL 算法清单；不能补造库专用算法或把优先级当当前 API 字段",
+      "runtime_status": "not_modeled",
+      "evidence_level": "survey_description_not_local_measurement"
+    },
+    {
+      "id": "xccl2023_accl_probe",
+      "name": "ACCL 网络探测与混合选择",
+      "operations": [
+        "allreduce"
+      ],
+      "source_id": "xccl_survey_2023",
+      "pdf_pages": [
+        18,
+        25
+      ],
+      "printed_pages": [
+        183,
+        190
+      ],
+      "sections": [
+        "6.3",
+        "6.3.1",
+        "8"
+      ],
+      "mechanism": "探测物理网络后选择组合算法以提高异构、多 rail 资源利用。",
+      "favorable_conditions": [
+        "节点内外差异",
+        "多 rail"
+      ],
+      "risks_and_limits": "探测、自动选择和多 rail 绑定未实现，不能只凭算法名宣称 ACCL 复现",
+      "runtime_status": "design_guidance_only",
+      "evidence_level": "survey_description_not_local_measurement"
+    },
+    {
+      "id": "xccl2023_rccl_mapping",
+      "name": "RCCL Ring / Tree 家族映射",
+      "operations": [
+        "allgather",
+        "allreduce",
+        "reducescatter",
+        "reduce",
+        "broadcast",
+        "alltoall"
+      ],
+      "source_id": "xccl_survey_2023",
+      "pdf_pages": [
+        18,
+        19
+      ],
+      "printed_pages": [
+        183,
+        184
+      ],
+      "sections": [
+        "6.4.1"
+      ],
+      "mechanism": "综述描述 RCCL 采用与 NCCL 类似的 Ring/Tree 并支持 HIP、PCIe、xGMI 等。",
+      "favorable_conditions": [
+        "核对 AMD 执行路径和库版本"
+      ],
+      "risks_and_limits": "不是独立的新算法族；历史综述描述不能证明当前版本兼容与具体算法可用性",
+      "runtime_status": "library_prior_only",
+      "evidence_level": "survey_description_not_local_measurement"
+    },
+    {
+      "id": "xccl2023_gloo_buffers",
+      "name": "Gloo 多 buffer 的本地规约/广播",
+      "operations": [
+        "allreduce"
+      ],
+      "source_id": "xccl_survey_2023",
+      "pdf_pages": [
+        19,
+        20
+      ],
+      "printed_pages": [
+        184,
+        185
+      ],
+      "sections": [
+        "6.5.2"
+      ],
+      "mechanism": "进程内多个 buffer 先本地规约，再进程间 AllReduce，最后本地广播。",
+      "favorable_conditions": [
+        "单进程有多 buffer"
+      ],
+      "risks_and_limits": "当前每 rank 一个符号输入，未建模 GPU 本地 buffer 操作成本",
+      "runtime_status": "not_modeled",
+      "evidence_level": "survey_description_not_local_measurement"
+    },
+    {
+      "id": "xccl2023_gc3",
+      "name": "GC3",
+      "operations": [
+        "allgather",
+        "allreduce",
+        "reducescatter",
+        "reduce",
+        "broadcast",
+        "alltoall"
+      ],
+      "source_id": "xccl_survey_2023",
+      "pdf_pages": [
+        20
+      ],
+      "printed_pages": [
+        185
+      ],
+      "sections": [
+        "6.6",
+        "6.6.1"
+      ],
+      "mechanism": "面向块的 DSL/编译流程描述与优化 GPU 通信。",
+      "favorable_conditions": [
+        "手写可编程算法"
+      ],
+      "risks_and_limits": "编译系统不是通信算法；没有安装或执行 GC3",
+      "runtime_status": "reference_only",
+      "evidence_level": "survey_description_not_local_measurement"
+    },
+    {
+      "id": "xccl2023_taccl",
+      "name": "TACCL",
+      "operations": [
+        "allgather",
+        "allreduce",
+        "reducescatter",
+        "reduce",
+        "broadcast",
+        "alltoall"
+      ],
+      "source_id": "xccl_survey_2023",
+      "pdf_pages": [
+        20,
+        24
+      ],
+      "printed_pages": [
+        185,
+        189
+      ],
+      "sections": [
+        "6.6",
+        "8"
+      ],
+      "mechanism": "通信 sketch 引导拓扑感知合成。",
+      "favorable_conditions": [
+        "有拓扑和结构先验"
+      ],
+      "risks_and_limits": "不是本模型已发现的算法；运行本项目不隐式调用该求解器",
+      "runtime_status": "reference_only",
+      "evidence_level": "survey_description_not_local_measurement"
+    },
+    {
+      "id": "xccl2023_sccl",
+      "name": "SCCL",
+      "operations": [
+        "allgather",
+        "allreduce",
+        "reducescatter",
+        "reduce",
+        "broadcast",
+        "alltoall"
+      ],
+      "source_id": "xccl_survey_2023",
+      "pdf_pages": [
+        20
+      ],
+      "printed_pages": [
+        185
+      ],
+      "sections": [
+        "6.6"
+      ],
+      "mechanism": "按硬件拓扑合成集合算法。",
+      "favorable_conditions": [
+        "小规模可约束合成参考"
+      ],
+      "risks_and_limits": "本多 Agent 候选生成不调用 SCCL；知识不改变无求解器契约",
+      "runtime_status": "reference_only",
+      "evidence_level": "survey_description_not_local_measurement"
+    },
+    {
+      "id": "xccl2023_blink",
+      "name": "Blink",
+      "operations": [
+        "allreduce",
+        "broadcast"
+      ],
+      "source_id": "xccl_survey_2023",
+      "pdf_pages": [
+        24
+      ],
+      "printed_pages": [
+        189
+      ],
+      "sections": [
+        "8"
+      ],
+      "mechanism": "综述描述动态生成通信原语以减少训练通信开销。",
+      "favorable_conditions": [
+        "希望适应拓扑/可用资源"
+      ],
+      "risks_and_limits": "综述未给完整构造，最多约40%训练收益属于文献中的特定工作负载，不是本地算法加速",
+      "runtime_status": "reference_only",
+      "evidence_level": "survey_description_not_local_measurement"
+    },
+    {
+      "id": "lit2026_k01_swing_rounds_congestion",
+      "name": "通信轮次、字节量和物理拥塞必须联合权衡",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "source_id": "lit2026_swing",
+      "source_ids": [
+        "lit2026_swing"
+      ],
+      "evidence_locators": [
+        "§2–4; PDF pp.3–8"
+      ],
+      "mechanism": "Swing 通过改变每轮通信伙伴减少 torus 上的路由距离，并提供不同延迟/带宽取舍的变体。",
+      "favorable_conditions": [
+        "物理拓扑及路由可确认，且通信轮次、逐链路负载与端点端口限制可评估。"
+      ],
+      "proposed_agent_action": "Planner 同时提出低轮次与低拥塞方案；Auditor 比较带权关键路径与瓶颈链路负载。",
+      "risks_and_limits": "不能把逻辑 rank 距离当成物理跳数；不能把 torus 上的优势推广到任意交换网络。",
+      "validation_plan": "固定字节、分片和预算，在 ring/torus 与交换网络分别比较，保留失败及退化案例。",
+      "priority_tier": "tier2_search_routing",
+      "evidence_kind": "paper_analysis",
+      "runtime_status": "logical_candidate_only",
+      "evidence_level": "literature_supported_not_locally_validated"
+    },
+    {
+      "id": "lit2026_k02_tasp_multiring_allgather",
+      "name": "将 AllGather 数据分片映射到不同哈密尔顿环",
+      "operations": [
+        "allgather"
+      ],
+      "source_id": "lit2026_tasp",
+      "source_ids": [
+        "lit2026_tasp"
+      ],
+      "evidence_locators": [
+        "§3.1–3.2.2, Fig.2/4; PDF pp.4–7"
+      ],
+      "mechanism": "TASP 的通用通信核心是 Multi-Ring AllGather：各 rank 的不同数据分片分别沿不同全覆盖有向环传播。每片经过 n-1 次转发可到达全部其他 rank。",
+      "favorable_conditions": [
+        "存在可用的多个环、可分配的固定数据分片，以及真实的多端口/并发容量；不要求任务属于序列并行。"
+      ],
+      "proposed_agent_action": "Generator 给 origin:piece 分配环、逐跳展开依赖并保存最终所需数据；Validator 验证每片到每个目标恰一次。",
+      "risks_and_limits": "访问过全部数据不等于终态保留全部数据；Attention 循环缓冲的内存结论不能直接用于通用 AllGather。逻辑边不重合也不保证物理资源独立。",
+      "validation_plan": "在相同总字节、pieces、并发上限下比较单环和多环；逐片核对覆盖、保留语义、来源与共享链路容量。",
+      "priority_tier": "tier1_generation_audit",
+      "evidence_kind": "paper_construction_plus_transfer_inference",
+      "runtime_status": "logical_candidate_only",
+      "evidence_level": "literature_supported_not_locally_validated"
+    },
+    {
+      "id": "lit2026_k03_tasp_hierarchical_multiring",
+      "name": "多节点多环应匹配带宽分层和 NIC 归属",
+      "operations": [
+        "allgather"
+      ],
+      "source_id": "lit2026_tasp",
+      "source_ids": [
+        "lit2026_tasp"
+      ],
+      "evidence_locators": [
+        "§3.1.3, Fig.3; PDF p.5–6"
+      ],
+      "mechanism": "TASP 对比整体完全图分解与节点内 Hamiltonian paths 加跨节点连接的分解，避免快的节点内链路被较慢跨节点链路限制。",
+      "favorable_conditions": [
+        "拓扑具有可确认的节点内快链路、跨节点慢链路及多 NIC；知道 rank 到 NIC 和共享资源映射。"
+      ],
+      "proposed_agent_action": "Planner 比较整体多环与保留局部结构的多环，按跨节点割负载与最忙 NIC 选择候选。",
+      "risks_and_limits": "不要只追求环数最大；论文 Algorithm 1 的具体构造要求 n>=8 且 n%4=0，这不是所有多环方法的普遍限制。",
+      "validation_plan": "同一集群对比扁平分解与带宽感知分解；改变快慢带宽比及 NIC 共享方式，检查最忙边界。",
+      "priority_tier": "tier1_generation_audit",
+      "evidence_kind": "paper_design",
+      "runtime_status": "logical_candidate_only",
+      "evidence_level": "literature_supported_not_locally_validated"
+    },
+    {
+      "id": "lit2026_k04_taccl_communication_sketch",
+      "name": "把设计意图表达为可检查的 communication sketch",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "source_id": "lit2026_taccl",
+      "source_ids": [
+        "lit2026_taccl"
+      ],
+      "evidence_locators": [
+        "§3–5, Fig.1; PDF pp.2,5–11"
+      ],
+      "mechanism": "TACCL 以逻辑拓扑、交换机超边及算法对称性等 sketch 缩小搜索，再执行 routing、heuristic ordering、contiguity/exact scheduling。",
+      "favorable_conditions": [
+        "搜索空间大，且存在有硬件或问题结构依据的设计约束。"
+      ],
+      "proposed_agent_action": "Planner 明确约束的依据；Chief 选择 sketch；Generator 展开完整候选；Auditor 检查约束是否排除了有价值的路径。",
+      "risks_and_limits": "LLM 生成 sketch 是本项目迁移建议；原论文并未证明任意 sketch 不损失最优性。",
+      "validation_plan": "相同候选预算比较有/无 sketch，记录有效候选率、通信完成时间和生成成本。",
+      "priority_tier": "tier1_generation_audit",
+      "evidence_kind": "paper_design",
+      "runtime_status": "logical_candidate_only",
+      "evidence_level": "literature_supported_not_locally_validated"
+    },
+    {
+      "id": "lit2026_k05_teccl_copy_semantics",
+      "name": "按 copy 语义选择流模型",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "source_id": "lit2026_te_ccl",
+      "source_ids": [
+        "lit2026_te_ccl"
+      ],
+      "evidence_locators": [
+        "§2–4.2; PDF pp.3–7"
+      ],
+      "mechanism": "TE-CCL 的无 copy 需求可用 LP；AllGather 的一个源数据需要到达多个目的地，需保留复制语义，采用支持 copy 的 MILP 或 A*-inspired 扩展。",
+      "favorable_conditions": [
+        "已明确区分独占需求和复制需求，且拓扑组件的复制能力已知。"
+      ],
+      "proposed_agent_action": "求解器或评分器将 AllGather 的复制与 AllReduce 的规约作为显式语义，不能只写普通点对点流守恒。",
+      "risks_and_limits": "不是所有集合通信都可直接套一个普通 MCF LP；TE-CCL 的 A* 是分轮启发式，不具有一般 A* 全局最优保证。",
+      "validation_plan": "小拓扑人工核对广播分叉与共享前缀，验证模型既不漏掉合法复制也不凭空创造数据。",
+      "priority_tier": "tier1_generation_audit",
+      "evidence_kind": "paper_formulation",
+      "runtime_status": "logical_candidate_only",
+      "evidence_level": "literature_supported_not_locally_validated"
+    },
+    {
+      "id": "lit2026_k06_teccl_epoch_horizon",
+      "name": "离散时间粒度和求解时域改变质量与开销",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "source_id": "lit2026_te_ccl",
+      "source_ids": [
+        "lit2026_te_ccl"
+      ],
+      "evidence_locators": [
+        "§4.2–5; PDF p.7; Appendix F"
+      ],
+      "mechanism": "更细的 epoch、更多的每轮展望可改善表达能力，也增大求解成本；容量模型必须与粒度一致。",
+      "favorable_conditions": [
+        "采用离散时间或分阶段调度，并能保持跨轮在途数据和依赖。"
+      ],
+      "proposed_agent_action": "Chief 区分求得可行解、证明最优和超时；比较方案时固定建模粒度及预算。",
+      "risks_and_limits": "论文中的 epoch 不是本项目 stage 的同义词；不得据此让 Generator 擅自修改 task.pieces。",
+      "validation_plan": "在外部实验配置中扫粒度和时域，记录可行性、求解 gap、耗时以及生成调度的仿真耗时。",
+      "priority_tier": "tier2_search_routing",
+      "evidence_kind": "paper_design",
+      "runtime_status": "logical_candidate_only",
+      "evidence_level": "literature_supported_not_locally_validated"
+    },
+    {
+      "id": "lit2026_k07_optccl_lp_lower_bound_feasibility",
+      "name": "LP 松弛给下界，算法可行性还需证书",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "source_id": "lit2026_optccl",
+      "source_ids": [
+        "lit2026_optccl"
+      ],
+      "evidence_locators": [
+        "§3–4.2, Theorems 1–3; PDF pp.3–6"
+      ],
+      "mechanism": "OptCCL 将 sender-destination 对建为 commodity，并用额外容量结构表达 collective；特定 ideal topology 类的松弛可直接得到算法可行解，其他情况需加强。",
+      "favorable_conditions": [
+        "满足论文硬件能力与容量模型，并已验证解属于可实现 collective，而非只满足松弛约束。"
+      ],
+      "proposed_agent_action": "Auditor 可把模型下界与可执行候选完成时间并列，明确证书、gap 与缺失约束。",
+      "risks_and_limits": "求得 LP 最优不等于真实执行最优；ideal topology 要按 §4.2 两项定义核对，不能只看拓扑名称。",
+      "validation_plan": "小图比较精确模型、松弛和展开后的候选；特意加入共享能力约束及无法直接实现的松弛案例。",
+      "priority_tier": "tier2_search_routing",
+      "evidence_kind": "paper_theorem_with_conditions",
+      "runtime_status": "logical_candidate_only",
+      "evidence_level": "literature_supported_not_locally_validated"
+    },
+    {
+      "id": "lit2026_k08_optccl_fixed_chunk_discretization",
+      "name": "最优流到固定 chunk 调度之间保留离散化误差",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "source_id": "lit2026_optccl",
+      "source_ids": [
+        "lit2026_optccl"
+      ],
+      "evidence_locators": [
+        "§4.3, Theorem 4; PDF pp.6–7"
+      ],
+      "mechanism": "OptCCL 用 path/tree decomposition 和虚拟时间队列构造固定 chunk 调度；误差界依赖 chunk 大小、慢链路及最小树流量。",
+      "favorable_conditions": [
+        "模型下已有可行路由解，且所需分片及队列规则可以实现。"
+      ],
+      "proposed_agent_action": "Generator 保留逐块来源与因果依赖；Auditor 分开报告流下界、展开后模型时间、仿真时间和实机时间。",
+      "risks_and_limits": "论文定理4不是任意固定分片下的零误差保证；GPU launch、QP 和协议成本还需另外建模。",
+      "validation_plan": "同路由下按外部任务配置比较不同固定 pieces，检查离散化损失与执行开销何时抵消。",
+      "priority_tier": "tier1_generation_audit",
+      "evidence_kind": "paper_theorem_with_conditions",
+      "runtime_status": "logical_candidate_only",
+      "evidence_level": "literature_supported_not_locally_validated"
+    },
+    {
+      "id": "lit2026_k09_optccl_shared_resource_capacity",
+      "name": "以资源集合容量表达共享 NIC 和内存瓶颈",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "source_id": "lit2026_optccl",
+      "source_ids": [
+        "lit2026_optccl"
+      ],
+      "evidence_locators": [
+        "§2, §5.1; PDF pp.2–3,7–8"
+      ],
+      "mechanism": "OptCCL 允许对一组边施加总容量约束，并区分 transmit、store、copy、reduce 等组件能力。",
+      "favorable_conditions": [
+        "任务或实测能提供共享资源的边集合与容量，且执行器支持该约束。"
+      ],
+      "proposed_agent_action": "建模 GPU/NIC/内存与交换机能力；检索时把缺失的共享资源信息标为 unknown。",
+      "risks_and_limits": "不能为方便而凭空假设普通交换机能复制或规约；当前任务若没有共享 NIC 模型则不能宣称已经捕获实机瓶颈。",
+      "validation_plan": "保持逻辑连通相同，分别施加独立 NIC 和共享 NIC 容量，验证排名是否改变。",
+      "priority_tier": "tier1_generation_audit",
+      "evidence_kind": "paper_model",
+      "runtime_status": "logical_candidate_only",
+      "evidence_level": "literature_supported_not_locally_validated"
+    },
+    {
+      "id": "lit2026_k10_syccl_optccl_symmetry",
+      "name": "对称性来自加权拓扑与通信需求的共同结构",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "source_id": "lit2026_syccl",
+      "source_ids": [
+        "lit2026_syccl",
+        "lit2026_optccl"
+      ],
+      "evidence_locators": [
+        "SyCCL §3–5/§8; PDF pp.3–9,13",
+        "OptCCL §6, Theorem 6; PDF pp.9–10"
+      ],
+      "mechanism": "SyCCL 通过对称子需求/子拓扑合成并组合；OptCCL 在其对称定义下保留目标值，并用 mirrored Dantzig-Wolfe 复用同构子问题。",
+      "favorable_conditions": [
+        "映射保留带宽、资源能力和需求；故障或不均匀需求后需重新确认。"
+      ],
+      "proposed_agent_action": "Planner 先识别可证明的等价类，再复用局部模式；不符合对称条件时保留局部复用或转用其他方法。",
+      "risks_and_limits": "两篇论文的对称性方法及保证不同。SyCCL §8 明确讨论高度不对称和动态场景下优势下降。",
+      "validation_plan": "在对称图上先验证映射，再降速/移除单链路或改变需求，检查旧映射是否失效。",
+      "priority_tier": "tier2_search_routing",
+      "evidence_kind": "cross_paper_design_and_theorem",
+      "runtime_status": "logical_candidate_only",
+      "evidence_level": "literature_supported_not_locally_validated"
+    },
+    {
+      "id": "lit2026_k11_forestcoll_blink_multitree_packing",
+      "name": "带宽主导时考虑容量加权的多树 packing",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "source_id": "lit2026_forestcoll",
+      "source_ids": [
+        "lit2026_forestcoll",
+        "lit2026_blink"
+      ],
+      "evidence_locators": [
+        "ForestColl §3–5, Limitations; PDF pp.4–9",
+        "Blink §3–4"
+      ],
+      "mechanism": "ForestColl 用广播/聚合生成树及容量分配构造吞吐最优调度；Blink 提供更早的近似树 packing 路线。",
+      "favorable_conditions": [
+        "带宽主导，且具备正确的交换机和异构链路容量模型。"
+      ],
+      "proposed_agent_action": "对不同数据片分配不同 in-tree/out-tree 与权重，分散根、网关及瓶颈链路负载。",
+      "risks_and_limits": "ForestColl 的吞吐最优不等于小消息延迟最优；不能把其保证追溯赋予 Blink，也不能从树数量推断性能。",
+      "validation_plan": "分别测小/大消息，比较单树、均匀多树与容量加权树，报告最大链路负载和完成时间。",
+      "priority_tier": "tier2_search_routing",
+      "evidence_kind": "paper_algorithm_with_objective_boundary",
+      "runtime_status": "logical_candidate_only",
+      "evidence_level": "literature_supported_not_locally_validated"
+    },
+    {
+      "id": "lit2026_k12_heteccl_cegis_counterexample_constraints",
+      "name": "把反例转成结构约束，减少重复错误搜索",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "source_id": "lit2026_heteccl",
+      "source_ids": [
+        "lit2026_heteccl"
+      ],
+      "evidence_locators": [
+        "§3–5; PDF pp.5–10"
+      ],
+      "mechanism": "HeteCCL 以 step 级 chunking 表达异构容量，并通过 SMT 和 CEGIS 用反例细化搜索空间。",
+      "favorable_conditions": [
+        "反例能由验证器给出，且新约束只排除已证明不合法的结构。"
+      ],
+      "proposed_agent_action": "提议将来源缺失、重复规约、依赖冲突转成可复用约束；这属于 Agent 系统迁移假设。",
+      "risks_and_limits": "本项目一次仿真慢于基线不是 SMT 不可行反例，不能据此永久剪掉一个算法族。chunking 也不能覆盖固定分片契约。",
+      "validation_plan": "对固定预算比较反例结构化与原始报错反馈的无效重试率、通过率及最终性能。",
+      "priority_tier": "tier3_research_hypothesis",
+      "evidence_kind": "paper_design_plus_agent_transfer_inference",
+      "runtime_status": "logical_candidate_only",
+      "evidence_level": "literature_supported_not_locally_validated"
+    },
+    {
+      "id": "lit2026_k13_sccl_latency_bandwidth_pareto",
+      "name": "保留延迟与带宽的 Pareto 候选",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "source_id": "lit2026_sccl",
+      "source_ids": [
+        "lit2026_sccl"
+      ],
+      "evidence_locators": [
+        "§2–3.7; PDF pp.3–6"
+      ],
+      "mechanism": "SCCL 在其算法类与拓扑成本模型内搜索从延迟到带宽的 Pareto 前沿。",
+      "favorable_conditions": [
+        "目标间存在可解释取舍，且可以保存多个非支配候选。"
+      ],
+      "proposed_agent_action": "知识卡保存条件与代价；Chief 按当前任务成本选择候选，避免形成永久算法排名。",
+      "risks_and_limits": "只在声明的模型/算法类中称 Pareto 最优；不能当作全硬件、全消息尺寸的全局最优。",
+      "validation_plan": "固定候选集合跨消息规模及启动成本评估，核对候选优劣的交叉点。",
+      "priority_tier": "tier2_search_routing",
+      "evidence_kind": "paper_formulation",
+      "runtime_status": "logical_candidate_only",
+      "evidence_level": "literature_supported_not_locally_validated"
+    },
+    {
+      "id": "lit2026_k14_tacos_fast_heuristic_vs_optimality",
+      "name": "把快速拓扑感知合成与最优性证明分开",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "source_id": "lit2026_tacos",
+      "source_ids": [
+        "lit2026_tacos"
+      ],
+      "evidence_locators": [
+        "§III–IV; PDF pp.4–8"
+      ],
+      "mechanism": "TACOS 使用 time-expanded network 与贪心匹配路线扩展拓扑感知合成规模。",
+      "favorable_conditions": [
+        "规模导致精确搜索不现实，且可接受有预算约束的启发式。"
+      ],
+      "proposed_agent_action": "Chief 按预算选择精确合成、结构化启发式或模板，并分别记录合成时间和通信完成时间。",
+      "risks_and_limits": "快速合成不构成性能最优证书；TACOS 与 TACCL 是不同工作。",
+      "validation_plan": "小规模用可行下界/精确解检查 gap，大规模在同硬件模型和同预算下比完成时间。",
+      "priority_tier": "tier3_research_hypothesis",
+      "evidence_kind": "paper_heuristic",
+      "runtime_status": "logical_candidate_only",
+      "evidence_level": "literature_supported_not_locally_validated"
+    },
+    {
+      "id": "lit2026_k15_mscclang_semantic_vs_execution_dag",
+      "name": "分开表示数据语义 DAG 与执行 DAG",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "source_id": "lit2026_mscclang",
+      "source_ids": [
+        "lit2026_mscclang"
+      ],
+      "evidence_locators": [
+        "§3–4; PDF pp.3–7"
+      ],
+      "mechanism": "MSCCLang 将 chunk 级依赖降低为指令与执行安排，使流水、并行和融合保持正确的数据依赖。",
+      "favorable_conditions": [
+        "能明确表达每个数据片的产生、消费和更新，并保留必要因果顺序。"
+      ],
+      "proposed_agent_action": "当前 Generator 的 dependonstage 只承载必要依赖；Validator 检查覆盖、来源、读写冲突。",
+      "risks_and_limits": "论文 GPU 编译器的无竞态与死锁保证不能自动赋予本项目 JSON 或 ns-3 调度；阶段少也不等于 kernel 开销低。",
+      "validation_plan": "保持通信语义不变比较逐片依赖与额外全局屏障，并检查执行器语义与冲突检测。",
+      "priority_tier": "tier1_generation_audit",
+      "evidence_kind": "paper_compiler_design",
+      "runtime_status": "logical_candidate_only",
+      "evidence_level": "literature_supported_not_locally_validated"
+    },
+    {
+      "id": "lit2026_k16_autoccl_runtime_context_interference",
+      "name": "通信微基准的赢家需要在运行上下文中复核",
+      "operations": [
+        "allgather",
+        "allreduce"
+      ],
+      "source_id": "lit2026_autoccl",
+      "source_ids": [
+        "lit2026_autoccl"
+      ],
+      "evidence_locators": [
+        "§3–5; PDF正文; Theseus only indexed via official program/repository"
+      ],
+      "mechanism": "AutoCCL 将参数选择与计算通信干扰一起考虑；Theseus 的官方材料展示运行时 schedule 选择和一致切换方向，全文证明尚未审核。",
+      "favorable_conditions": [
+        "可提供并发计算、上下文与切换成本；若只有网络仿真则保留这些字段为未知。"
+      ],
+      "proposed_agent_action": "知识检索绑定版本、消息大小和并发环境；运行时适配列为后续系统层候选。",
+      "risks_and_limits": "ns-3 结果不能证明 GPU kernel/SM 干扰收益；Theseus 尚未全文归档，不据摘要制造切换安全证明。",
+      "validation_plan": "先完成隔离通信测量；有实机后比较有/无并发计算，并测选择和切换开销。",
+      "priority_tier": "tier3_research_hypothesis",
+      "evidence_kind": "paper_tuning_design",
+      "runtime_status": "logical_candidate_only",
+      "evidence_level": "literature_supported_not_locally_validated"
+    }
+  ],
+  "performance_contexts": [
+    {
+      "source_id": "xccl_survey_2023",
+      "pdf_pages": [
+        21,
+        22,
+        23,
+        24
+      ],
+      "sections": [
+        "7.1",
+        "7.2",
+        "7.3"
+      ],
+      "hardware": {
+        "gpus_per_node": 4,
+        "gpu": "NVIDIA V100 SMX2 32 GB (paper spelling)",
+        "maximum_gpus": 16,
+        "maximum_nodes": 4,
+        "network": "HDR InfiniBand; NVLink 2; Hybrid Fat-Tree"
+      },
+      "software": {
+        "Python": "3.7",
+        "PyTorch": "1.13",
+        "CUDA": "11.6",
+        "NCCL": "2.14.3",
+        "MSCCL": "0.7.3",
+        "MPICH": "4.0.2",
+        "UCX": "1.13.1"
+      },
+      "benchmarks": [
+        "NCCL Tests",
+        "PARAM",
+        "OSU MPI Micro-Benchmarks"
+      ],
+      "observations": [
+        {
+          "op": "allgather",
+          "reported": "CUDA-aware MPI lower latency for messages <1.5 KB in the stated setup",
+          "not_algorithm_specific": true
+        },
+        {
+          "op": "alltoall",
+          "reported": "CUDA-aware MPI lower latency for messages <6 KB in the stated setup",
+          "not_algorithm_specific": true
+        },
+        {
+          "op": "allreduce",
+          "reported": "NCCL latency generally about 1.07 times MSCCL in the stated experiment",
+          "not_algorithm_specific": true
+        }
+      ],
+      "policy": "Library-level historical observations, not algorithm-selection thresholds or current measurements. Table 2 thresholds may come from earlier cited studies and must not all be attributed to Expanse."
+    }
+  ],
+  "cost_models": {
+    "source_id": "xccl_survey_2023",
+    "pdf_pages": [
+      10,
+      11
+    ],
+    "symbols": {
+      "p": "process count",
+      "M": "AllGather: total final vector bytes per rank; AllReduce: full input vector bytes per rank",
+      "alpha": "message startup time",
+      "beta": "time per byte",
+      "gamma": "local reduction time per byte"
+    },
+    "formulas": {
+      "ring_allgather": "(p-1)*alpha + ((p-1)/p)*M*beta",
+      "ring_allreduce": "2*(p-1)*alpha + 2*((p-1)/p)*M*beta + ((p-1)/p)*M*gamma",
+      "binomial_broadcast": "log2(p)*(alpha + M*beta)",
+      "binomial_reduce": "log2(p)*(alpha + M*beta + M*gamma)",
+      "recursive_doubling_allgather": "log2(p)*alpha + ((p-1)/p)*M*beta",
+      "recursive_doubling_allreduce": "log2(p)*(alpha + M*beta + M*gamma)",
+      "recursive_halving_reducescatter": "log2(p)*alpha + ((p-1)/p)*M*(beta+gamma)"
+    },
+    "assumptions": "Idealized alpha-beta-gamma model, common equal-sized messages/standard power-of-two variants; no queue/ECMP or GPU execution resource model. Paper uses n for data bytes; renamed M to avoid conflict with runtime task.n ranks. Never substitute input_bytes_per_rank for final AllGather M without multiplying by p."
+  },
+  "survey_caveats": [
+    "Table 2 has 32 operator/library-specific rows, not 32 distinct universal algorithm families. Existing family entries remain for cross-reference.",
+    "Original Table 2 and §4.1.2 give different Broadcast Binomial message examples; preserve both.",
+    "§4.2.2 All-Pairs paragraph uses Ring wording while describing All-Pairs; preserve ambiguity.",
+    "§7.2 refers to Two-Step AllReduce whereas Table 2 and §4.2.2 explain Two-Step AlltoAll. Store discrepancy; no unsupported AllReduce algorithm is invented.",
+    "Gloo Pairwise-Exchange operator label in Table 2 differs in specificity from prose benchmarking discussion; primary implementation needs review.",
+    "Noncommutative or user-defined reduction correctness requires order/type/operator checks beyond contributor sets.",
+    "Conditions and thresholds are prior evidence, not guaranteed winners; historical library availability and GPU channel/TB mapping require current primary-source verification.",
+    "Paper covers six collective operators in Table 2. Current executable generation supports AllGather and AllReduce only. Knowledge coverage does not enable other operations.",
+    "No additional post-2023 algorithms (e.g. PAT or Swing) are attributed to this paper."
+  ],
+  "survey_coverage": {
+    "source_id": "xccl_survey_2023",
+    "table_2_rows": 32,
+    "table_2_covered": 32,
+    "text_only_algorithm_entries": 1,
+    "design_pattern_entries": 13,
+    "source_discrepancies_retained": true,
+    "coverage_file": "knowledge/sources/xccl-survey-2023-coverage.json"
+  }
+}
