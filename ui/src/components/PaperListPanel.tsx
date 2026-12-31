@@ -1,4 +1,4 @@
-// 论文清单：行直接对应当前搜索/知识图谱的论文列表，AI 自动定列并抽取；
+// 论文清单：行对应资料库论文，旧发现任务单独显示原始快照，AI 自动定列并抽取；
 // 列配置不进首屏，证据溯源在右侧栏看原文片段高亮与页码行区间。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -38,11 +38,23 @@ import {
   paperTitleContext,
   parseRunColumns,
   resolveCellDisplay,
-  resolveListPapers,
   type ValueGroup,
 } from "../paperListView";
 
+export interface LibraryListItemMeta {
+  fileName: string;
+  pageCount: number;
+  parseError: string | null;
+  downloadUrl: string;
+}
+
 interface PaperListPanelProps {
+  library?: {
+    selected: ReadonlySet<string>;
+    statuses: ReadonlyMap<string, string>;
+    itemMeta: ReadonlyMap<string, LibraryListItemMeta>;
+    totalCount: number;
+  };
   ownerKey: string;
   query: string;
   papers: LiteratureHit[];
@@ -367,6 +379,7 @@ function paperMetaLine(paper: LiteratureHit): string {
 }
 
 export function PaperListPanel({
+  library,
   ownerKey,
   query,
   papers,
@@ -388,6 +401,7 @@ export function PaperListPanel({
 
   const [runs, setRuns] = useState<ExtractionRun[]>([]);
   const [selectedRunId, setSelectedRunId] = useState("");
+  const runOwner = ownerKey;
   const [selectedDetail, setSelectedDetail] = useState<ExtractionRunDetail | null>(null);
   const [records, setRecords] = useState<ExtractionRecord[]>([]);
   const [supplements, setSupplements] = useState<Record<string, { url?: string; file?: File }>>({});
@@ -400,8 +414,10 @@ export function PaperListPanel({
   const [highlightedRowId, setHighlightedRowId] = useState<string | null>(null);
   const rowRefs = useRef<Map<string, HTMLTableRowElement>>(new Map());
 
-  const papersRef = useRef(papers);
-  papersRef.current = papers;
+  const targets = library ? papers.filter(p => library.selected.has(p.id)) : papers;
+  const targetKey = JSON.stringify(targets.map(p => p.id));
+  const papersRef = useRef(targets);
+  papersRef.current = targets;
 
   useEffect(() => {
     setRequest(defaultExtractionRequest(query));
@@ -411,24 +427,27 @@ export function PaperListPanel({
 
   // AI 定列预览：展开面板时按当前白话目标自动拆列，防抖且防过期响应。
   useEffect(() => {
-    if (!open || !llmConfigured || selectedRunId || !request.trim()) return;
+    if (!open || library || !llmConfigured || selectedRunId || !request.trim() || !papersRef.current.length) return;
+    let active = true;
     const timer = window.setTimeout(() => {
       const reqText = request.trim();
       const ctx = paperTitleContext(papersRef.current);
       setDeriving(true);
       void deriveExtractionColumns(reqText, ctx)
         .then((cols) => {
+          if (!active) return;
           setPreviewColumns(cols);
           setPreviewForRequest(reqText);
           setPreviewError("");
         })
         .catch((e: unknown) => {
+          if (!active) return;
           setPreviewError(e instanceof Error ? e.message : "AI 定列失败");
         })
-        .finally(() => setDeriving(false));
+        .finally(() => { if (active) setDeriving(false); });
     }, 700);
-    return () => window.clearTimeout(timer);
-  }, [open, llmConfigured, selectedRunId, request, query]);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [open, llmConfigured, selectedRunId, request, query, targetKey, library]);
 
   const refreshRuns = useCallback(async () => {
     try {
@@ -449,7 +468,7 @@ export function PaperListPanel({
     .map((p) => p.id)
     .join(",");
   useEffect(() => {
-    if (!open || papers.length === 0) return;
+    if (!open || library || papers.length === 0) return;
     const controller = new AbortController();
     void fetchExtractionFulltextStatus(papers.slice(0, 60), controller.signal)
       .then(({items, cache}) => {
@@ -475,8 +494,8 @@ export function PaperListPanel({
     const tick = async () => {
       try {
         const [detail, recs] = await Promise.all([
-          getExtraction(ownerKey, selectedRunId),
-          listExtractionRecords(ownerKey, selectedRunId),
+          getExtraction(runOwner, selectedRunId),
+          listExtractionRecords(runOwner, selectedRunId),
         ]);
         if (stopped) return;
         setSelectedDetail(detail);
@@ -497,7 +516,7 @@ export function PaperListPanel({
       stopped = true;
       if (timer !== undefined) window.clearInterval(timer);
     };
-  }, [open, ownerKey, selectedRunId, refreshRuns]);
+  }, [open, runOwner, selectedRunId, refreshRuns]);
 
   const activeRun = useMemo<ExtractionRun | null>(() => {
     if (!selectedRunId) return null;
@@ -515,26 +534,12 @@ export function PaperListPanel({
     return map;
   }, [selectedDetail]);
 
-  const listPapers = useMemo(() => {
-    const base = resolveListPapers(papers, activeRun, selectedDetail?.papers);
-    // 兜底：任务里抽到了、但不在当前基准行里的论文也补到末尾，保证记录不丢行。
-    const present = new Set(base.map((p) => p.id));
-    const extra = new Map<string, LiteratureHit>();
-    for (const r of records) {
-      if (!present.has(r.paperId) && !extra.has(r.paperId)) {
-        extra.set(r.paperId, {
-          source: (r.paperSource || "openalex") as LiteratureHit["source"],
-          id: r.paperId,
-          title: r.paperTitle,
-          abstract: "",
-        });
-      }
-    }
-    return [...base, ...extra.values()];
-  }, [papers, activeRun, selectedDetail, records]);
+  const listPapers = papers;
+  const listIds = useMemo(() => new Set(listPapers.map(p => p.id)), [listPapers]);
+  const runIds = useMemo(() => new Set(selectedDetail?.papers?.map(p => p.id)), [selectedDetail]);
 
   const stateSummary = useMemo(() => {
-    const states = selectedDetail?.paperStates ?? [];
+    const states = (selectedDetail?.paperStates ?? []).filter(s => !library || listIds.has(s.paperId));
     if (states.length === 0) return null;
     let full = 0;
     let abs = 0;
@@ -549,15 +554,21 @@ export function PaperListPanel({
       else pending += 1;
     }
     return { full, abs, none, failed, pending };
-  }, [selectedDetail]);
+  }, [selectedDetail, library, listIds]);
 
   const runningAny = runs.some((r) => r.status === "pending" || r.status === "running");
 
-  const retryPapers = abstractRetryPapers(selectedDetail?.id === selectedRunId ? selectedDetail : null);
+  useEffect(() => {
+    if (!open || !runningAny) return;
+    const timer = window.setInterval(() => { void refreshRuns(); }, 3000);
+    return () => window.clearInterval(timer);
+  }, [open, runningAny, refreshRuns]);
+
+  const retryPapers = library ? [] : abstractRetryPapers(selectedDetail?.id === selectedRunId ? selectedDetail : null);
 
   const handleStart = async (retry = false) => {
     if (retry && !retryPapers.length) return;
-    if (creating || runningAny) return;
+    if (creating || runningAny || (!retry && !papersRef.current.length)) return;
     setCreating(true);
     setNotice("");
     setEvidenceSelection(null);
@@ -604,7 +615,7 @@ export function PaperListPanel({
   const handleDelete = async (runId: string) => {
     if (!window.confirm("删除这次抽取任务？抽出的记录会一起删掉。")) return;
     try {
-      await deleteExtraction(ownerKey, runId);
+      await deleteExtraction(runOwner, runId);
       if (selectedRunId === runId) setSelectedRunId("");
       setNotice("");
       await refreshRuns();
@@ -640,6 +651,7 @@ export function PaperListPanel({
   };
 
   const renderCell = (paper: LiteratureHit, col: ExtractionColumnDef) => {
+    if (selectedDetail && !runIds.has(paper.id)) return <span className="text-muted">未参与</span>;
     const groups = groupPaperColumnValues(records, paper.id, col.key);
     const display = resolveCellDisplay(
       groups,
@@ -734,7 +746,7 @@ export function PaperListPanel({
           <span className="text-sm font-semibold text-text">论文清单</span>
           <span className="text-xs text-muted">{listPapers.length} 篇</span>
         </div>
-        {activeRun && <span className={chipClasses(activeRun.status === "failed" ? "red" : activeRun.status === "running" ? "blue" : "green")}>
+        {activeRun && listPapers.length > 0 && <span className={chipClasses(activeRun.status === "failed" ? "red" : activeRun.status === "running" ? "blue" : "green")}>
           {activeRun.status === "done" ? "抽取完成" : activeRun.status === "failed" ? "任务失败" : "抽取中"}
         </span>}
       </button>
@@ -770,12 +782,12 @@ export function PaperListPanel({
             />
             <button
               type="button"
-              disabled={creating || runningAny || !llmConfigured || papers.length === 0}
+              disabled={creating || runningAny || !llmConfigured || targets.length === 0}
               onClick={() => void handleStart()}
               className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-background disabled:opacity-50"
             >
               <Play size={14} />
-              {creating ? "创建中…" : runningAny ? "抽取中…" : "开始抽取"}
+              {creating ? "创建中…" : runningAny ? "抽取中…" : library ? `抽取已选 ${targets.length} 篇` : "开始抽取"}
             </button>
           </div>
 
@@ -818,8 +830,10 @@ export function PaperListPanel({
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
             <span>
               {activeRun
-                ? `范围：当前清单 ${listPapers.length} 篇论文（含所选任务的抽取结果）`
-                : `范围：${scopeLabel ? `聚类「${scopeLabel}」` : "全部核心论文"} · ${papers.length} 篇`}
+                ? `当前清单 ${listPapers.length} 篇 · 本次任务 ${runIds.size} 篇，仅在对应行展示结果`
+                : library
+                  ? `范围：资料库 · ${papers.length !== library.totalCount ? `只看已选 ${listPapers.length} / 共 ${library.totalCount}` : `共 ${papers.length}`} 篇`
+                  : `范围：${scopeLabel ? `聚类「${scopeLabel}」` : "当前检索范围"} · ${papers.length} 篇`}
               {!activeRun && deriving ? " · AI 定列中…" : ""}
             </span>
             <div className="flex flex-wrap items-center gap-2">
@@ -830,9 +844,9 @@ export function PaperListPanel({
               >
                 {showExtractedColumns ? "收起抽取列" : "显示抽取列"}
               </button>
-              {activeRun?.status === "done" && records.length > 0 && (
+              {activeRun?.status === "done" && records.length > 0 && listPapers.length > 0 && (
                 <a
-                  href={extractionExportUrl(ownerKey, activeRun.id)}
+                  href={extractionExportUrl(runOwner, activeRun.id)}
                   download
                   className="inline-flex items-center gap-1 rounded-md border border-border-variant bg-background px-2 py-1 text-xs text-text hover:text-primary"
                   aria-label="导出 CSV"
@@ -843,6 +857,7 @@ export function PaperListPanel({
             </div>
           </div>
 
+          {!library && papers.length > 60 && <p className="text-xs text-muted">全文状态仅预查前 60 篇，其余论文仍可参与抽取。</p>}
           {previewError && !selectedRunId && (
             <p className="rounded-md bg-accent-amber-subtle px-2.5 py-1.5 text-xs text-accent-amber">
               AI 定列暂时没成功（{previewError}）。可以直接点「开始抽取」让后台重试定列。
@@ -871,13 +886,15 @@ export function PaperListPanel({
               value={selectedRunId}
               onChange={(e) => {
                 setSelectedRunId(e.target.value);
+                setSelectedDetail(null);
+                setRecords([]);
                 setEvidenceSelection(null);
                 setExpandedPapers(new Set());
               }}
               aria-label="选择历史抽取任务"
               className="max-w-full rounded-md border border-border-variant bg-background px-2 py-1 text-xs text-text"
             >
-              <option value="">当前论文清单（看 AI 预览或发起新抽取）</option>
+              <option value="">当前论文清单（发起新抽取）</option>
               {runs.slice(0, 15).map((r) => (
                 <option key={r.id} value={r.id}>
                   {new Date(r.createdAt).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })} · {truncate(r.query, 18)} · {r.status === "done" ? "完成" : r.status === "failed" ? "失败" : "进行中"}
@@ -888,16 +905,16 @@ export function PaperListPanel({
               <button
                 type="button"
                 onClick={() => void handleDelete(activeRun.id)}
-                className="text-muted hover:text-accent-red"
+                className="rounded-md p-1.5 text-muted hover:bg-surface hover:text-accent-red"
                 aria-label="删除任务"
                 title="删除任务"
               >
                 <Trash2 size={14} />
               </button>
             )}
-            {stateSummary && activeRun && (
+            {stateSummary && activeRun && listPapers.length > 0 && (
               <span className="text-muted">
-                全文 {stateSummary.full} 篇 · 仅摘要 {stateSummary.abs} 篇 · 未获取全文 {stateSummary.none} 篇
+                {library ? "当前显示：" : ""}全文 {stateSummary.full} 篇 · 仅摘要 {stateSummary.abs} 篇 · 未获取全文 {stateSummary.none} 篇
                 {stateSummary.failed > 0 ? ` · 失败 ${stateSummary.failed}` : ""}
                 {stateSummary.pending > 0 && activeRun?.status !== "done" ? ` · 处理中 ${stateSummary.pending}` : ""}
               </span>
@@ -928,9 +945,9 @@ export function PaperListPanel({
             <table className="w-full text-xs">
               <thead>
                 <tr className="border-b border-border-variant text-left text-muted">
-                  <th className="min-w-64 px-2 py-2 font-medium">论文</th>
+                  <th className={`${library ? "min-w-48" : "min-w-64"} sticky left-0 z-10 bg-surface px-2 py-2 font-medium`}>论文</th>
                   <th className="whitespace-nowrap px-2 py-2 font-medium">全文状态</th>
-                  <th className="min-w-56 px-2 py-2 font-medium">摘要/要点</th>
+                  <th className={`${library ? "min-w-40" : "min-w-56"} px-2 py-2 font-medium`}>摘要/要点</th>
                   {visibleColumns.map((col) => (
                     <th key={col.key} className="min-w-36 px-2 py-2 font-medium" title={col.desc}>
                       {col.label}
@@ -939,17 +956,26 @@ export function PaperListPanel({
                 </tr>
               </thead>
               <tbody>
+                {listPapers.length === 0 && (
+                  <tr>
+                    <td colSpan={3 + visibleColumns.length} className="px-4 py-8 text-center text-xs text-muted">
+                      {library ? "当前没有可显示的已选论文。取消「只看已选」，或在左侧文献目录中勾选论文。" : "当前范围没有论文。"}
+                    </td>
+                  </tr>
+                )}
                 {listPapers.map((paper) => {
                   const expanded = expandedPapers.has(paper.id);
                   const state = paperStatesMap.get(paper.id);
-                  const statusChip = paperStatusChip(
+                  const localStatus = library?.statuses.get(paper.id);
+                  const meta = library?.itemMeta.get(paper.id);
+                  const statusChip = localStatus && (localStatus === "解析失败" || !state) ? { label: localStatus, tone: "muted" as const } : paperStatusChip(
                     state,
                     activeRun?.status,
                     fulltextMap[paper.id],
                     paper,
                   );
                   const paperRecords = records.filter((r) => r.paperId === paper.id);
-                  const summaryText = paper.tldr || paper.abstract || "（无摘要）";
+                  const summaryText = paper.tldr || paper.abstract || meta?.fileName || "（无摘要）";
                   return [
                     <tr
                       key={paper.id}
@@ -962,7 +988,7 @@ export function PaperListPanel({
                       }`}
                       data-highlighted={highlightedRowId === paper.id ? "true" : undefined}
                     >
-                      <td className="max-w-80 px-2 py-2.5">
+                      <td className="sticky left-0 z-10 max-w-80 bg-surface px-2 py-2.5">
                         <button
                           type="button"
                           onClick={() =>
@@ -974,7 +1000,8 @@ export function PaperListPanel({
                             })
                           }
                           className="flex w-full items-start gap-1.5 text-left font-medium text-text hover:text-primary"
-                          aria-label={`展开 ${paper.title}`}
+                          aria-expanded={expanded}
+                          aria-label={`${expanded ? "收起" : "展开"} ${paper.title}`}
                         >
                           {expanded ? (
                             <ChevronDown size={13} className="mt-0.5 shrink-0" />
@@ -984,11 +1011,11 @@ export function PaperListPanel({
                           <span className="min-w-0">
                             <span className="line-clamp-2">{paper.title}</span>
                             <span className="mt-0.5 block text-xs font-normal text-muted">
-                              {paperMetaLine(paper) || "—"}
+                              {meta ? `${paper.venue || "PDF"}${meta.pageCount > 0 ? ` · ${meta.pageCount} 页` : ""}` : paperMetaLine(paper) || "—"}
                             </span>
                           </span>
                         </button>
-                        {expanded && (
+                        {expanded && !library && (
                           <details className="mt-2 text-xs text-muted">
                             <summary className="cursor-pointer">补充全文（可选）</summary>
                             <p className="my-1">下次抽取时优先读取有权使用的网页文件，或尝试公开链接。</p>
@@ -1024,14 +1051,16 @@ export function PaperListPanel({
                         >
                           {statusChip.label}
                         </span>
-                        {state?.detail && state.status !== "fulltext" && (
+                        {state?.detail ? (
                           <div className="mt-1 max-w-40 whitespace-normal text-xs text-muted">
                             {state.detail}
                           </div>
-                        )}
+                        ) : localStatus === "解析失败" && meta?.parseError ? (
+                          <div className="mt-1 max-w-40 whitespace-normal text-xs text-muted">{meta.parseError}</div>
+                        ) : null}
                       </td>
                       <td className="max-w-72 px-2 py-2.5 text-muted">
-                        <span className="line-clamp-2" title={paper.abstract || paper.tldr || ""}>
+                        <span className="line-clamp-2" title={paper.abstract || paper.tldr || meta?.fileName || ""}>
                           {truncate(summaryText, 70)}
                         </span>
                       </td>
@@ -1045,12 +1074,22 @@ export function PaperListPanel({
                         </td>
                       ))}
                     </tr>,
-                    ...(expanded && activeRun
+                    ...(expanded && (activeRun || library)
                       ? [
                           <tr key={`${paper.id}-detail`} className="border-b border-border-variant bg-background">
                             <td colSpan={3 + visibleColumns.length} className="px-4 py-3">
-                              {paperRecords.length === 0 ? (
-                                <p className="text-xs text-muted">这篇论文在该任务下没有抽出的记录。</p>
+                              {meta && (
+                                <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+                                  <span>文件：{meta.fileName}{meta.pageCount > 0 ? ` · ${meta.pageCount} 页` : ""}</span>
+                                  <a href={meta.downloadUrl} download className="inline-flex items-center gap-1 text-primary hover:underline">
+                                    <Download size={12} /> 下载原件
+                                  </a>
+                                </div>
+                              )}
+                              {!activeRun ? null : !runIds.has(paper.id) ? (
+                                <p className="text-xs text-muted">这篇论文未参与当前查看的任务（本次任务共 {runIds.size} 篇）。</p>
+                              ) : paperRecords.length === 0 ? (
+                                <p className="text-xs text-muted">这篇论文在该任务下没有抽出的记录{state?.detail ? `（${state.detail}）` : ""}。</p>
                               ) : (
                                 <table className="w-full text-xs">
                                   <thead>
@@ -1068,15 +1107,21 @@ export function PaperListPanel({
                                     {paperRecords.map((rec) => (
                                       <tr
                                         key={rec.id}
-                                        onClick={() => openRecordEvidence(paper, activeColumns[0] ?? { key: "value", label: "记录" }, rec)}
-                                        className="cursor-pointer border-t border-border-variant text-text hover:bg-surface"
+                                        className="border-t border-border-variant text-text hover:bg-surface"
                                       >
                                         {activeColumns.map((col) => {
                                           const v =
                                             groupPaperColumnValues([rec], paper.id, col.key)[0]?.value || "—";
                                           return (
-                                            <td key={col.key} className="max-w-48 truncate px-2 py-1.5" title={v}>
-                                              {v}
+                                            <td key={col.key} className="max-w-48 px-2 py-1.5">
+                                              <button
+                                                type="button"
+                                                onClick={() => openRecordEvidence(paper, col, rec)}
+                                                className="truncate text-left text-text hover:text-primary hover:underline"
+                                                title={`查看「${col.label}」原文依据：${v}`}
+                                              >
+                                                {v}
+                                              </button>
                                             </td>
                                           );
                                         })}
@@ -1114,7 +1159,7 @@ export function PaperListPanel({
       {evidenceSelection && (
         <EvidenceSidebar
           key={evidenceSelection.key}
-          ownerKey={ownerKey}
+          ownerKey={runOwner}
           selection={evidenceSelection}
           onClose={() => setEvidenceSelection(null)}
         />

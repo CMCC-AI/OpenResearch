@@ -36,7 +36,11 @@ pub(crate) struct UploadOutcome {
     pub duplicate: bool,
 }
 
-pub(crate) async fn ingest_upload(file_name: &str, bytes: Vec<u8>) -> Result<UploadOutcome> {
+pub(crate) async fn ingest_upload(
+    file_name: &str,
+    bytes: Vec<u8>,
+    reference: Option<&crate::client::LitHit>,
+) -> Result<UploadOutcome> {
     if bytes.is_empty() {
         return Err(anyhow!("文件为空"));
     }
@@ -122,7 +126,14 @@ pub(crate) async fn ingest_upload(file_name: &str, bytes: Vec<u8>) -> Result<Upl
     };
 
     let item_id = uuid::Uuid::new_v4().to_string();
-    let title = guess_title(&safe_name);
+    let title = reference
+        .map(|hit| hit.title.clone())
+        .unwrap_or_else(|| guess_title(&safe_name));
+    let format = match reference {
+        Some(hit) if hit.abstract_.trim().is_empty() => "metadata".to_owned(),
+        Some(_) => "abstract".to_owned(),
+        None => format,
+    };
     let parse_project = project_id.clone();
     let parse_package = package_id.clone();
     let parse_source = source_id.clone();
@@ -185,7 +196,7 @@ pub(crate) async fn ingest_upload(file_name: &str, bytes: Vec<u8>) -> Result<Upl
                 id: item_id,
                 title,
                 file_name: safe_name,
-                doi: None,
+                doi: reference.and_then(|hit| hit.doi.clone()),
                 project_id,
                 package_id,
                 source_id,
@@ -214,7 +225,7 @@ pub(crate) async fn ingest_upload(file_name: &str, bytes: Vec<u8>) -> Result<Upl
             id: item_id,
             title,
             file_name: safe_name,
-            doi: None,
+            doi: reference.and_then(|hit| hit.doi.clone()),
             project_id,
             package_id,
             source_id,
@@ -302,6 +313,56 @@ async fn read_page_lines(
         next_offset = resp["nextOffset"].as_u64().map(|n| n as usize);
     }
     Ok(lines)
+}
+
+/// Read the registered item only. Never use public-paper caches for private uploads.
+pub(crate) async fn extraction_text(
+    store: &Store,
+    hit: &mut crate::client::LitHit,
+) -> Result<paper_cache::Text> {
+    hit.abstract_.clear();
+    let item = store
+        .paper_library_get_items(std::slice::from_ref(&hit.id))?
+        .pop()
+        .ok_or_else(|| anyhow!("资料已不可用"))?;
+    if item.parse_status != "parsed" || item.format == "metadata" {
+        return Err(anyhow!("没有可用正文或摘要"));
+    }
+    let ctx = store.material_read_context(&item.project_id, None, &item.package_id)?;
+    let mut pages = Vec::new();
+    if item.format == "pdf" {
+        for page in 1..=item.page_count as u32 {
+            match read_page_lines(store, &ctx, &item.package_id, &item.source_id, Some(page)).await
+            {
+                Ok(lines) => pages.push(PageLines {
+                    page: page.into(),
+                    lines,
+                }),
+                Err(e) if e.to_string().contains("本页没有提取到文本") => continue,
+                Err(e) => return Err(e),
+            }
+        }
+    } else {
+        let lines = read_page_lines(store, &ctx, &item.package_id, &item.source_id, None).await?;
+        if item.format == "abstract" {
+            let text = lines.join("\n");
+            hit.abstract_ = text
+                .split_once("\n摘要：\n")
+                .map(|(_, s)| s.trim().to_owned())
+                .unwrap_or_default();
+            return Err(anyhow!("资料库仅保存摘要"));
+        }
+        pages.push(PageLines { page: 1, lines });
+    }
+    if pages.is_empty() {
+        return Err(anyhow!("未读取到正文"));
+    }
+    Ok(paper_cache::Text {
+        pages,
+        source_id: item.source_id,
+        package_id: item.package_id,
+        basis: crate::store::extractions::EVIDENCE_BASIS_FULLTEXT.into(),
+    })
 }
 
 async fn build_pdf_chunks(

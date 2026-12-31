@@ -98,7 +98,15 @@ fn handle_mock_llm(mut stream: TcpStream, prompts: &Arc<Mutex<Vec<String>>>) {
     }
     let mut body = vec![0u8; content_length];
     let _ = reader.read_exact(&mut body);
+    let mut answer = "该方法准确率为 97.3%[1]，另外参考了[99]号来源。";
     if let Ok(value) = serde_json::from_slice::<Value>(&body) {
+        if value["messages"][0]["content"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("数据抽取器")
+        {
+            answer = "[]";
+        }
         let prompt = value["messages"][1]["content"]
             .as_str()
             .unwrap_or("")
@@ -112,7 +120,7 @@ fn handle_mock_llm(mut stream: TcpStream, prompts: &Arc<Mutex<Vec<String>>>) {
         "model": "mock-qa",
         "choices": [{
             "index": 0,
-            "message": {"role": "assistant", "content": "该方法准确率为 97.3%[1]，另外参考了[99]号来源。"},
+            "message": {"role": "assistant", "content": answer},
             "finish_reason": "stop"
         }]
     })
@@ -483,6 +491,86 @@ async fn stage0_upload_ask_cite_and_restart_loop() {
         "citation after restart failed: {cite_after}"
     );
     assert_eq!(cite_after["content"], cite1["content"]);
+
+    // A saved search result keeps its abstract separate from uploaded full texts.
+    let reference = json!({"source":"openalex", "id":"W123", "title":"Ocean study",
+        "abstract":"The new method identified 73 samples in the Atlantic Ocean.", "lowRelevance":true});
+    let mut saved_ids = Vec::new();
+    for duplicate in [false, true] {
+        let saved: Value = client
+            .post(format!("{base2}/api/paper-library/items"))
+            .json(&reference)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(saved["duplicate"], duplicate);
+        saved_ids.push(saved["itemId"].as_str().unwrap().to_owned());
+    }
+    let library: Value = client
+        .get(format!("{base2}/api/paper-library/items"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let rows = library["papers"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    assert_eq!(saved_ids[0], saved_ids[1]);
+    assert!(rows
+        .iter()
+        .any(|p| p["id"] == saved_ids[0] && p["title"] == "Ocean study"));
+    let selected: Vec<_> = rows
+        .iter()
+        .filter(|p| p["id"] == id_a || p["title"] == "Ocean study")
+        .collect();
+    assert_eq!(selected.len(), 2);
+    let task: Value = client
+        .post(format!("{base2}/api/extractions"))
+        .json(&json!({
+            "ownerKey":"library:local","query":"method", "papers":selected,
+            "columnsJson":r#"[{"key":"value","label":"数值"}]"#
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let run = task["id"].as_str().unwrap().to_owned();
+    let mut detail = task;
+    for _ in 0..100 {
+        if matches!(detail["status"].as_str(), Some("done" | "failed")) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        detail = client
+            .get(format!(
+                "{base2}/api/extractions/item?owner=library:local&id={run}"
+            ))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+    }
+    let states = detail["paperStates"].as_array().unwrap();
+    assert_eq!(states.len(), 2);
+    assert!(
+        states
+            .iter()
+            .any(|s| s["paperId"] == id_a && s["status"] == "fulltext"),
+        "{detail}"
+    );
+    assert!(states.iter().any(|s| s["status"] == "abstract"), "{detail}");
 
     // Tampering with the sealed original is detected and never presented as verified.
     let pkg_id = item_a["packageId"].as_str().unwrap();

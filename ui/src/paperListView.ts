@@ -184,3 +184,24 @@ export function abstractRetryPapers(run: ExtractionRunDetail | null): Literature
   const ids = new Set(run.paperStates?.filter((s) => s.status === "abstract").map((s) => s.paperId));
   return run.papers?.filter((paper) => ids.has(paper.id)) ?? [];
 }
+
+// Keep the original paperIndex for navigation, including after sorting or narrowing.
+export function scopedGraphNodes<T extends { key: string; kind: string; paperIndex?: number; count?: number }>(
+  nodes: T[], edges: { source: string; target: string }[], indices?: ReadonlySet<number>,
+): T[] {
+  if (!indices) return nodes;
+  const keys = new Set(nodes.filter(n => n.kind === "paper" && n.paperIndex != null && indices.has(n.paperIndex)).map(n => n.key));
+  const neighbors = new Map<string, Set<string>>();
+  function link(from: string, to: string) {
+    if (!keys.has(from)) return;
+    const adjacent = neighbors.get(to) ?? new Set<string>();
+    adjacent.add(from);
+    neighbors.set(to, adjacent);
+  }
+  for (const edge of edges) {
+    link(edge.source, edge.target);
+    link(edge.target, edge.source);
+  }
+  return nodes.filter(n => n.kind === "paper" ? keys.has(n.key) : neighbors.has(n.key))
+    .map(n => n.kind !== "paper" && n.count != null ? { ...n, count: neighbors.get(n.key)?.size } : n);
+}

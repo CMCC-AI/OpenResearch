@@ -9,11 +9,55 @@ pub(super) async fn list_items() -> std::result::Result<Json<Value>, ApiError> {
         let store = Store::open()?;
         let items = store.paper_library_list_items().map_err(bad_request)?;
         let parsed_count = items.iter().filter(|i| i.parse_status == "parsed").count();
-        Ok(json!({ "items": items, "parsedCount": parsed_count }))
+        let previews = store.paper_library_abstract_previews().map_err(bad_request)?;
+        let papers: Vec<_> = items
+            .iter()
+            .map(|item| {
+                json!({
+                    "source": "library", "id": item.id, "title": item.title, "abstract": "", "tldr": previews.get(&item.id),
+                    "venue": match item.format.as_str() {
+                        "abstract" => "检索摘要",
+                        "metadata" => "书目",
+                        "pdf" => "PDF",
+                        _ => "文本",
+                    }
+                })
+            })
+            .collect();
+        Ok(json!({ "items": items, "papers": papers, "parsedCount": parsed_count }))
     })
     .await
     .map_err(ApiError::from)??;
     Ok(Json(value))
+}
+
+/// Save a citable discovery snapshot without downloading a PDF.
+pub(super) async fn collect(
+    State(state): State<AppState>,
+    Json(hit): Json<crate::client::LitHit>,
+) -> std::result::Result<Json<Value>, ApiError> {
+    reject_if_stopping(&state)?;
+    reject_if_moving(&state)?;
+    let title = hit.title.trim();
+    if title.is_empty() || hit.id.trim().is_empty() {
+        return Err(bad_request("论文缺少标题或来源标识"));
+    }
+    let text = format!(
+        "标题：{}\n来源：{} {}\nDOI：{}\n作者：{}\n发表日期：{}\n\n摘要：\n{}",
+        title,
+        hit.source,
+        hit.id,
+        hit.doi.as_deref().unwrap_or_default(),
+        hit.authors.join(", "),
+        hit.publication_date.as_deref().unwrap_or_default(),
+        hit.abstract_.trim()
+    );
+    let outcome = lib::ingest_upload("reference.txt", text.into_bytes(), Some(&hit))
+        .await
+        .map_err(bad_request)?;
+    Ok(Json(
+        json!({"duplicate": outcome.duplicate, "itemId": outcome.item.id}),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -30,7 +74,7 @@ pub(super) async fn upload(
     reject_if_stopping(&state)?;
     reject_if_moving(&state)?;
     let filename = query.filename.unwrap_or_else(|| "paper.pdf".to_string());
-    let outcome = lib::ingest_upload(&filename, body.to_vec())
+    let outcome = lib::ingest_upload(&filename, body.to_vec(), None)
         .await
         .map_err(bad_request)?;
     Ok((

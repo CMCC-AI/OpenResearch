@@ -68,7 +68,7 @@ export interface DiscoverSessionSnapshot {
   paperTypeFilter: "all" | PaperCategoryKind;
   minCitations: number;
   timeWindow: DiscoverTimeWindow;
-  foldedExpanded: boolean;
+  resultScope?: "all" | "recommended" | "selected";
   selectedPapersMap: Record<string, LiteratureHit>;
   scrollTop: number;
 }

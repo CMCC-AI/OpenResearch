@@ -1,3 +1,4 @@
+import { scopedGraphNodes } from "../paperListView";
 import {
   Background,
   Controls,
@@ -405,9 +406,10 @@ export function PaperGraphView({
   onToggleSelect,
   activeClusterId = null,
   onSelectCluster,
-  onLocatePaperInList,
+  paperIndices,
 }: {
   graph: PaperGraph;
+  paperIndices?: ReadonlySet<number>;
   query?: string;
   papers?: LiteratureHit[];
   focusPaperIndex?: number | null;
@@ -430,7 +432,6 @@ export function PaperGraphView({
   onToggleSelect?: (paper: LiteratureHit) => void;
   activeClusterId?: string | null;
   onSelectCluster?: (clusterId: string | null) => void;
-  onLocatePaperInList?: (paper: LiteratureHit) => void;
 }) {
   const [layoutMode, setLayoutMode] = useState<GraphLayoutMode>("cluster");
   const [fullscreen, setFullscreen] = useState(false);
@@ -519,7 +520,7 @@ export function PaperGraphView({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [fullscreen]);
 
-  const mergedNodes = useMemo(() => {
+  const allNodes = useMemo(() => {
     const map = new Map<string, GraphNode>();
     for (const n of graph.nodes) map.set(n.key, n);
     for (const n of extraNodes) {
@@ -536,6 +537,8 @@ export function PaperGraphView({
     }
     return [...map.values()];
   }, [graph.edges, extraEdges]);
+
+  const mergedNodes = useMemo(() => scopedGraphNodes(allNodes, mergedEdges, paperIndices), [allNodes, mergedEdges, paperIndices]);
 
   const kindCounts = useMemo(() => {
     const counts: Record<EntityKind, number> = {
@@ -1168,10 +1171,9 @@ export function PaperGraphView({
                     className="rounded-md border border-primary bg-primary-subtle px-2.5 py-1 font-medium text-primary hover:border-primary"
                   >
                     {activeClusterId === selectedNode.clusterId
-                      ? "取消清单方向筛选"
-                      : "在清单中只看这个方向"}
+                      ? "取消方向筛选"
+                      : "只看这个方向"}
                   </button>
-                  <span className="text-muted">联动下方论文清单</span>
                 </div>
               )}
 
@@ -1284,29 +1286,15 @@ export function PaperGraphView({
                         ? "已展开引文"
                         : "展开引文"}
                   </button>
-                  {(onLocatePaperInList && selectedBackingPaper) ||
-                  (selectedNode.paperIndex !== undefined && onSelectPaperIndex) ? (
-                    <span className="ml-auto flex flex-wrap items-center gap-1.5">
-                      {onLocatePaperInList && selectedBackingPaper && (
-                        <button
-                          type="button"
-                          onClick={() => onLocatePaperInList(selectedBackingPaper)}
-                          className="rounded bg-primary-subtle px-2 py-0.5 font-medium text-primary"
-                        >
-                          在清单中定位
-                        </button>
-                      )}
-                      {selectedNode.paperIndex !== undefined && onSelectPaperIndex && (
-                        <button
-                          type="button"
-                          onClick={() => onSelectPaperIndex(selectedNode.paperIndex!)}
-                          className="rounded bg-primary-subtle px-2 py-0.5 font-medium text-primary"
-                        >
-                          定位卡片 [{selectedNode.paperIndex + 1}]
-                        </button>
-                      )}
-                    </span>
-                  ) : null}
+                  {selectedNode.paperIndex !== undefined && onSelectPaperIndex && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectPaperIndex(selectedNode.paperIndex!)}
+                      className="ml-auto rounded bg-primary-subtle px-2 py-0.5 font-medium text-primary"
+                    >
+                      定位卡片 [{selectedNode.paperIndex + 1}]
+                    </button>
+                  )}
                 </div>
               </div>
             )}

@@ -48,6 +48,7 @@ import {
   fetchServerDiscoverHistorySnapshot,
   getDeepLiteratureStatus,
   getDiscoverLlmSettings,
+  post,
   getProjectPathStatus,
   isQuickChatProject,
   listProjects,
@@ -64,8 +65,7 @@ import {
   type RewriteQueryResponse,
 } from "../api";
 import { DiscoverBriefPanel } from "../components/DiscoverBriefPanel";
-import { PaperListPanel } from "../components/PaperListPanel";
-import { resolveClusterScope } from "../paperListView";
+
 import { DiscoverEmptyRadar } from "../components/DiscoverEmptyRadar";
 import { LitSourceLogo, LIT_SOURCE_NAME, litSourceLabel, paperUrl } from "../components/LitSourceLogo";
 import { MathText } from "../components/MathText";
@@ -159,13 +159,13 @@ const SCOPE_SHORT_LABEL: Record<DiscoveryScope, string> = {
   engineering: "工程与系统",
 };
 
-function countCorePapers(list: LiteratureHit[]): number {
-  const nonLow = list.filter((p) => !p.lowRelevance).length;
-  return nonLow > 0 ? nonLow : list.length;
-}
-
-function firstCorePaperId(list: LiteratureHit[]): string {
-  return (list.find((p) => !p.lowRelevance) ?? list[0])?.id ?? "";
+function restoredGraph(snapshot: DiscoverSessionSnapshot | null | undefined) {
+  // Old snapshots may have been built without the low-relevance tail.
+  const graph = snapshot?.graphData;
+  if (!graph || !snapshot) return null;
+  const nodes = graph.graph.nodes.filter(n => n.kind === "paper");
+  return nodes.length === snapshot.papers.length && nodes.every(n =>
+    n.paperIndex != null && snapshot.papers[n.paperIndex]?.id === n.id) ? graph : null;
 }
 
 function makeSearchSig(
@@ -175,10 +175,6 @@ function makeSearchSig(
   nonce: number,
 ): string {
   return `${q}::${src}::${sc}::${nonce}`;
-}
-
-function makeGraphSig(q: string, coreCount: number, firstId: string): string {
-  return `${q}::${coreCount}::${firstId}`;
 }
 
 function DatabaseIntroductions({ defaultExpanded = false }: { defaultExpanded?: boolean }) {
@@ -595,7 +591,7 @@ function PaperCard({
               }`}
             >
               {selected ? <Check size={13} /> : <Plus size={13} />}
-              {selected ? "已选" : "对比"}
+              {selected ? "已选" : "选择"}
             </button>
           )}
           {onSaveToProject && (
@@ -694,7 +690,7 @@ export function DiscoverPage() {
   const [hasCompleted, setHasCompleted] = useState(() => initialSession?.hasCompleted ?? false);
 
   const [graphData, setGraphData] = useState<BuildGraphResponse | null>(
-    () => initialSession?.graphData ?? null,
+    () => restoredGraph(initialSession),
   );
   const [graphExtras, setGraphExtras] = useState<DiscoverGraphExtrasSnapshot>(
     () => initialSession?.graphExtras ?? EMPTY_GRAPH_EXTRAS,
@@ -710,11 +706,10 @@ export function DiscoverPage() {
   useEffect(() => () => {
     graphAbortRef.current?.abort();
   }, []);
-  const [viewMode, setViewMode] = useState<ViewMode>(() => initialSession?.viewMode ?? "list");
+  const [viewMode, setViewMode] = useState<ViewMode>(() => restoredGraph(initialSession) ? initialSession?.viewMode ?? "list" : "list");
   const [activeClusterId, setActiveClusterId] = useState<string | null>(
-    () => initialSession?.activeClusterId ?? null,
+    () => restoredGraph(initialSession) ? initialSession?.activeClusterId ?? null : null,
   );
-  const [listFocusRequest, setListFocusRequest] = useState<{ id: string; nonce: number } | null>(null);
   const [highlightedPaperIndex, setHighlightedPaperIndex] = useState<number | null>(null);
 
   const [filterSource, setFilterSource] = useState<LiteratureSource | null>(
@@ -735,8 +730,8 @@ export function DiscoverPage() {
   const [timeWindow, setTimeWindow] = useState<TimeWindow>(
     () => initialSession?.timeWindow ?? "all",
   );
-  const [foldedExpanded, setFoldedExpanded] = useState(
-    () => initialSession?.foldedExpanded ?? false,
+  const [resultScope, setResultScope] = useState<"all" | "recommended" | "selected">(
+    () => initialSession?.resultScope ?? "all",
   );
 
   const [isScrolled, setIsScrolled] = useState(() => (initialSession?.scrollTop ?? 0) > 180);
@@ -809,15 +804,6 @@ export function DiscoverPage() {
       ? makeSearchSig(initialSession.query, initialSession.source, initialSession.scope, 0)
       : null,
   );
-  const restoredGraphSigRef = useRef<string | null>(
-    initialSession?.graphData && initialSession.query.length >= 2
-      ? makeGraphSig(
-          initialSession.query,
-          countCorePapers(initialSession.papers),
-          firstCorePaperId(initialSession.papers),
-        )
-      : null,
-  );
   const prevOwnerKeyRef = useRef(ownerKey);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -879,6 +865,7 @@ export function DiscoverPage() {
   );
   const [targetProjectId, setTargetProjectId] = useState<string>("");
   const [savingKey, setSavingKey] = useState<string | null>(null);
+  const [collecting, setCollecting] = useState(false);
   const [batchSaving, setBatchSaving] = useState(false);
   const [savingBrief, setSavingBrief] = useState(false);
   const [compareModalOpen, setCompareModalOpen] = useState(false);
@@ -912,7 +899,6 @@ export function DiscoverPage() {
 
   const clearRestoredGuards = useCallback(() => {
     restoredSearchSigRef.current = null;
-    restoredGraphSigRef.current = null;
   }, []);
 
   const runSearchWithQuery = (
@@ -942,15 +928,9 @@ export function DiscoverPage() {
   const applySessionSnapshot = useCallback(
     (snap: DiscoverSessionSnapshot) => {
       const nextNonce = searchNonce + 1;
-      const coreCount = countCorePapers(snap.papers);
-      const firstId = firstCorePaperId(snap.papers);
       restoredSearchSigRef.current =
         snap.query.length >= 2 && (snap.papers.length > 0 || snap.hasCompleted)
           ? makeSearchSig(snap.query, snap.source, snap.scope, nextNonce)
-          : null;
-      restoredGraphSigRef.current =
-        snap.graphData && snap.query.length >= 2
-          ? makeGraphSig(snap.query, coreCount, firstId)
           : null;
       pendingScrollTopRef.current = snap.scrollTop ?? 0;
 
@@ -966,14 +946,14 @@ export function DiscoverPage() {
       setHasCompleted(snap.hasCompleted);
       graphAbortRef.current?.abort();
       graphAbortRef.current = null;
-      setGraphData(snap.graphData);
+      setGraphData(restoredGraph(snap));
       setGraphExtras(snap.graphExtras ?? EMPTY_GRAPH_EXTRAS);
       setBriefState(snap.brief ?? EMPTY_BRIEF_SNAPSHOT);
       setGraphLoading(false);
       setGraphError(null);
       setClusteringLoading(false);
-      setViewMode(snap.viewMode ?? "list");
-      setActiveClusterId(snap.activeClusterId ?? null);
+      setViewMode(restoredGraph(snap) ? snap.viewMode ?? "list" : "list");
+      setActiveClusterId(restoredGraph(snap) ? snap.activeClusterId ?? null : null);
       setHighlightedPaperIndex(null);
       setFilterSource(snap.filterSource ?? null);
       setSortMode(snap.sortMode ?? "relevance");
@@ -983,7 +963,7 @@ export function DiscoverPage() {
       setPaperTypeFilter(snap.paperTypeFilter ?? "all");
       setMinCitations(snap.minCitations ?? 0);
       setTimeWindow(snap.timeWindow ?? "all");
-      setFoldedExpanded(Boolean(snap.foldedExpanded));
+      setResultScope(snap.resultScope ?? "all");
       setBatchTldrMap(snap.batchTldrMap ?? {});
       setShowBatchTldr(Boolean(snap.showBatchTldr));
       setQuickSummaryMap(snap.quickSummaryMap ?? {});
@@ -1014,7 +994,7 @@ export function DiscoverPage() {
     setPaperTypeFilter("all");
     setMinCitations(0);
     setTimeWindow("all");
-    setFoldedExpanded(false);
+    setResultScope("all");
     setViewMode("list");
     setBriefState(EMPTY_BRIEF_SNAPSHOT);
     setGraphExtras(EMPTY_GRAPH_EXTRAS);
@@ -1220,15 +1200,7 @@ export function DiscoverPage() {
     setSearchNonce((n) => n + 1);
   };
 
-  const corePapers = useMemo(() => {
-    const nonLow = papers.filter((p) => !p.lowRelevance);
-    return nonLow.length > 0 ? nonLow : papers;
-  }, [papers]);
-
-  const foldedPapers = useMemo(
-    () => (corePapers.length < papers.length ? papers.filter((p) => Boolean(p.lowRelevance)) : []),
-    [corePapers.length, papers],
-  );
+  const recommendedCount = papers.filter(p => !p.lowRelevance).length;
 
   useEffect(() => {
     if (query.length < 2) {
@@ -1280,7 +1252,7 @@ export function DiscoverPage() {
     setFilterSource(null);
     setActiveClusterId(null);
     setHighlightedPaperIndex(null);
-    setFoldedExpanded(false);
+    setResultScope("all");
     setDrawerPaperIndex(null);
     setShowBatchTldr(false);
     setBatchTldrMap({});
@@ -1345,12 +1317,7 @@ export function DiscoverPage() {
   }, [query, source, scope, searchNonce]);
 
   const generateKnowledgeGraph = useCallback(() => {
-    if (corePapers.length === 0) return;
-    const currentGraphSig = makeGraphSig(
-      query,
-      corePapers.length,
-      corePapers[0]?.id ?? "",
-    );
+    if (papers.length === 0) return;
     graphAbortRef.current?.abort();
     const controller = new AbortController();
     graphAbortRef.current = controller;
@@ -1358,16 +1325,15 @@ export function DiscoverPage() {
     setGraphLoading(true);
     setClusteringLoading(true);
 
-    buildPaperGraph(corePapers, query, controller.signal)
+    buildPaperGraph(papers, query, controller.signal)
       .then((res) => {
         if (controller.signal.aborted) return;
-        restoredGraphSigRef.current = currentGraphSig;
         setGraphData(res);
         setGraphLoading(false);
 
-        if (corePapers.length >= 3) {
+        if (papers.length >= 3) {
           fetchSemanticClusters(
-            corePapers,
+            papers,
             query,
             controller.signal,
             selectedDiscoverModelRef.current ?? undefined,
@@ -1395,18 +1361,18 @@ export function DiscoverPage() {
         setGraphLoading(false);
         setClusteringLoading(false);
       });
-  }, [corePapers, query]);
+  }, [papers, query]);
 
   const openKnowledgeGraph = useCallback(() => {
     setViewMode("graph");
-    if (!graphData && !graphLoading && corePapers.length > 0) {
+    if (!graphData && !graphLoading && papers.length > 0) {
       generateKnowledgeGraph();
     }
-  }, [graphData, graphLoading, corePapers.length, generateKnowledgeGraph]);
+  }, [graphData, graphLoading, papers.length, generateKnowledgeGraph]);
 
   useEffect(() => {
-    if (!showBatchTldr || corePapers.length === 0) return;
-    const missing = corePapers
+    if (!showBatchTldr || papers.length === 0) return;
+    const missing = papers
       .slice(0, 24)
       .filter((p) => {
         const key = paperSelectionKey(p);
@@ -1456,7 +1422,7 @@ export function DiscoverPage() {
       });
 
     return () => controller.abort();
-  }, [showBatchTldr, corePapers, batchTldrMap, batchTldrLoadingKeys, query]);
+  }, [showBatchTldr, papers, batchTldrMap, batchTldrLoadingKeys, query]);
 
   useEffect(() => {
     if (drawerPaperIndex === null) return;
@@ -1477,26 +1443,16 @@ export function DiscoverPage() {
     return map;
   }, [graphData]);
 
-  // 论文清单：与图谱节点同一批 corePapers，node.paperIndex 直接对应 corePapers 下标。
-  const paperListScope = useMemo(
-    () =>
-      resolveClusterScope(
-        corePapers,
-        paperClusterMap,
-        activeClusterId,
-        graphData?.summary.clusters ?? [],
-      ),
-    [activeClusterId, paperClusterMap, corePapers, graphData],
-  );
-
   const indexedFilteredPapers = useMemo(() => {
     const currentYear = new Date().getFullYear();
     const minYear =
       timeWindow === "1y" ? currentYear - 1 : timeWindow === "3y" ? currentYear - 3 : null;
 
-    const list = corePapers
+    const list = papers
       .map((paper, originalIndex) => ({ paper, originalIndex }))
       .filter(({ paper, originalIndex }) => {
+        if (resultScope === "recommended" && paper.lowRelevance) return false;
+        if (resultScope === "selected" && !selectedKeys.has(paperSelectionKey(paper))) return false;
         if (filterSource) {
           const matchesPrimary = paper.source === filterSource;
           const matchesMerged = paper.alsoIn?.includes(filterSource) ?? false;
@@ -1532,7 +1488,9 @@ export function DiscoverPage() {
       return (b.paper.votes ?? -1) - (a.paper.votes ?? -1);
     });
   }, [
-    corePapers,
+    papers,
+    resultScope,
+    selectedKeys,
     filterSource,
     activeClusterId,
     paperClusterMap,
@@ -1545,11 +1503,13 @@ export function DiscoverPage() {
     sortMode,
   ]);
 
+  const scopedPapers = useMemo(() => indexedFilteredPapers.map(row => row.paper), [indexedFilteredPapers]);
+  const graphIndices = useMemo(() => scopedPapers.length === papers.length ? undefined :
+    new Set(indexedFilteredPapers.map(row => row.originalIndex)), [indexedFilteredPapers, scopedPapers, papers]);
+
   const jumpToPaper = (paperIndex: number) => {
     if (paperIndex < 0 || paperIndex >= papers.length) return;
-    if (papers[paperIndex]?.lowRelevance) {
-      setFoldedExpanded(true);
-    }
+    setResultScope("all");
     setViewMode("list");
     setDrawerPaperIndex(null);
     setActiveClusterId(null);
@@ -1691,7 +1651,7 @@ export function DiscoverPage() {
       paperTypeFilter,
       minCitations,
       timeWindow,
-      foldedExpanded,
+      resultScope,
       selectedPapersMap,
       scrollTop,
     }),
@@ -1723,7 +1683,7 @@ export function DiscoverPage() {
       paperTypeFilter,
       minCitations,
       timeWindow,
-      foldedExpanded,
+      resultScope,
       selectedPapersMap,
     ],
   );
@@ -1777,7 +1737,8 @@ export function DiscoverPage() {
   }, [activeClusterId, graphData]);
 
   const hasAnyFilter =
-    Boolean(filterSource)
+    resultScope !== "all"
+    || Boolean(filterSource)
     || Boolean(activeClusterId)
     || onlyWithCode
     || onlyOpenAccess
@@ -1795,7 +1756,49 @@ export function DiscoverPage() {
           ? "社区热度"
           : "综合相关";
 
+  const [analysisProgress, setAnalysisProgress] = useState("");
+  const collectPapers = async (analyze = false) => {
+    const batch = analyze ? scopedPapers : selectedPapers;
+    if (collecting || !batch.length) return;
+    setCollecting(true);
+    const ids = new Set<string>();
+    let added = 0, existing = 0, failed = 0;
+    try {
+      for (const paper of batch) {
+        if (analyze) setAnalysisProgress(`正在保存 ${added + existing + failed + 1} / ${batch.length} 篇…`);
+        try {
+          const result = await post<{ duplicate: boolean; itemId: string }>(
+            "/api/paper-library/items", paper, false, true,
+          );
+          if (result.duplicate) existing++; else added++;
+          if (result.itemId) ids.add(result.itemId);
+        } catch { failed++; }
+      }
+      const summary = `新增 ${added} 篇，已有 ${existing} 篇`;
+      if (analyze) {
+        if (failed || !ids.size) {
+          setAnalysisProgress(failed
+            ? `${summary}，失败 ${failed} 篇。请重试，已保存的论文会保留。`
+            : "论文已保存，请更新并重启服务后重试，以便自动选中论文。");
+          return;
+        }
+        setAnalysisProgress("");
+        await navigate({
+          to: "/paper-library",
+          state: { paperAnalysis: { ownerKey, ids: [...ids], query, summary } },
+        });
+        return;
+      }
+      setWorkflowNotice({ kind: failed ? "error" : "ok", text:
+        `资料库已保存书目及可用摘要：${summary}` +
+        (failed ? `，失败 ${failed} 篇，可重试` : "") });
+    } finally {
+      setCollecting(false);
+    }
+  };
+
   const clearAllFilters = () => {
+    setResultScope("all");
     setFilterSource(null);
     setActiveClusterId(null);
     setOnlyWithCode(false);
@@ -1877,7 +1880,7 @@ export function DiscoverPage() {
   const handleTopExport = async (
     format: "html" | "bundle" | "svg" | "png" | "bibtex",
   ) => {
-    if (exportBusy || corePapers.length === 0) return;
+    if (exportBusy || papers.length === 0) return;
     closeToolsMenu();
     const baseName = sanitizeExportFilename(query || "paper-discover", "paper-discover");
     const palette = resolveExportPalette();
@@ -1887,7 +1890,7 @@ export function DiscoverPage() {
         const html = buildInteractiveDiscoverHtml({
           query,
           scope,
-          papers: corePapers,
+          papers: papers,
           graph: graphData?.graph ?? null,
           graphExtras,
           summary: graphData?.summary ?? null,
@@ -1900,7 +1903,7 @@ export function DiscoverPage() {
         const md = buildResearchBundleMarkdown({
           query,
           scope,
-          papers: corePapers,
+          papers: papers,
           graph: graphData?.graph ?? null,
           graphExtras,
           summary: graphData?.summary ?? null,
@@ -1943,7 +1946,7 @@ export function DiscoverPage() {
         downloadBlobFile(blob, `${baseName}-graph.png`);
       } else if (format === "bibtex") {
         downloadTextFile(
-          formatBatchBibtex(corePapers),
+          formatBatchBibtex(papers),
           `${baseName}.bib`,
           "application/x-bibtex;charset=utf-8",
         );
@@ -2025,7 +2028,7 @@ export function DiscoverPage() {
       const papersToSeed = (
         createProjectSeed.starterPapers.length > 0
           ? createProjectSeed.starterPapers
-          : corePapers.slice(0, 5)
+          : papers.slice(0, 5)
       ).slice(0, 6);
       for (const p of papersToSeed) {
         files.push(paperToMarkdownFile(p));
@@ -2543,7 +2546,7 @@ export function DiscoverPage() {
                                 className="flex flex-col rounded-lg border-t border-border-variant px-2.5 pt-2 pb-1.5 text-left hover:bg-surface"
                               >
                                 <span className="font-medium text-primary">核心文献 BibTeX (.bib)</span>
-                                <span className="text-muted">导出当前 {corePapers.length} 篇文献引用</span>
+                                <span className="text-muted">导出当前 {papers.length} 篇文献引用</span>
                               </button>
                             </div>
                           )}
@@ -2745,7 +2748,7 @@ export function DiscoverPage() {
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      disabled={isStreaming || corePapers.length === 0}
+                      disabled={isStreaming || papers.length === 0}
                       onClick={() => {
                         if (viewMode === "list") openKnowledgeGraph();
                         else setViewMode("list");
@@ -2989,7 +2992,7 @@ export function DiscoverPage() {
           {hasActiveSearch && (
             <DiscoverBriefPanel
               query={query}
-              papers={corePapers}
+              papers={papers}
               summary={graphData?.summary ?? null}
               llmSettings={llmSettingsQuery.data ?? null}
               selectedModel={selectedDiscoverModel}
@@ -3002,7 +3005,7 @@ export function DiscoverPage() {
               onBriefStateChange={setBriefState}
               onSelectCluster={setActiveClusterId}
               onJumpToPaper={(index, paperId) => {
-                const paper = corePapers[index];
+                const paper = papers[index];
                 jumpToPaper(paperId && paper?.id !== paperId
                   ? papers.findIndex((candidate) => candidate.id === paperId)
                   : papers.indexOf(paper));
@@ -3026,11 +3029,11 @@ export function DiscoverPage() {
                   }`}
                 >
                   <List size={14} />
-                  论文列表 ({corePapers.length})
+                  论文列表 ({scopedPapers.length})
                 </button>
                 <button
                   type="button"
-                  disabled={isStreaming || corePapers.length === 0}
+                  disabled={isStreaming || papers.length === 0}
                   onClick={openKnowledgeGraph}
                   className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 disabled:opacity-50 ${
                     viewMode === "graph"
@@ -3050,11 +3053,18 @@ export function DiscoverPage() {
               <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <h2 className="product-page-section-title m-0">
-                    {viewMode === "graph" ? "知识图谱与论文清单" : "检索结果"}
+                    {viewMode === "graph" ? "知识图谱" : "检索结果"}
                   </h2>
-                  {indexedFilteredPapers.length !== corePapers.length && (
+                  <select aria-label="论文范围" value={resultScope}
+                    className="rounded-lg border border-border-variant bg-background px-2 py-1 text-xs text-text"
+                    onChange={e => setResultScope(e.target.value as typeof resultScope)}>
+                    <option value="all">全部 ({papers.length})</option>
+                    <option value="recommended">仅推荐 ({recommendedCount})</option>
+                    <option value="selected">只看已选 ({papers.filter(p => selectedKeys.has(paperSelectionKey(p))).length})</option>
+                  </select>
+                  {indexedFilteredPapers.length !== papers.length && (
                     <span className="text-sm text-muted">
-                      已筛出 {indexedFilteredPapers.length} / {corePapers.length} 篇
+                      已筛出 {indexedFilteredPapers.length} / {papers.length} 篇
                     </span>
                   )}
                   {isStreaming && (
@@ -3166,11 +3176,12 @@ export function DiscoverPage() {
               )}
 
               {viewMode === "graph" ? (
-                graphData ? (
+                !scopedPapers.length ? <p className="py-8 text-center text-sm text-muted">当前范围没有论文，请切换范围或重置筛选。</p> : graphData ? (
                   <PaperGraphView
                     graph={graphData.graph}
+                    paperIndices={graphIndices}
                     query={query}
-                    papers={corePapers}
+                    papers={papers}
                     selectedKeys={selectedKeys}
                     graphExtras={graphExtras}
                     summary={graphData.summary}
@@ -3187,10 +3198,6 @@ export function DiscoverPage() {
                     onToggleSelect={toggleSelectPaper}
                     activeClusterId={activeClusterId}
                     onSelectCluster={setActiveClusterId}
-                    onLocatePaperInList={(paper) => {
-                      setActiveClusterId(null);
-                      setListFocusRequest((prev) => ({ id: paper.id, nonce: (prev?.nonce ?? 0) + 1 }));
-                    }}
                   />
                 ) : graphLoading ? (
                   <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-border-variant bg-background px-6 py-16 text-center">
@@ -3223,7 +3230,7 @@ export function DiscoverPage() {
                     <p className="m-0 text-sm text-subtext">点击生成当前检索结果的知识图谱</p>
                     <button
                       type="button"
-                      disabled={isStreaming || corePapers.length === 0}
+                      disabled={isStreaming || papers.length === 0}
                       onClick={generateKnowledgeGraph}
                       className="rounded-lg bg-primary px-4 py-1.5 text-xs font-medium text-background hover:bg-primary-hover disabled:opacity-50"
                     >
@@ -3264,71 +3271,25 @@ export function DiscoverPage() {
                     })}
                   </div>
 
-                  {foldedPapers.length > 0 && (
-                    <div className="mt-4 rounded-xl border border-border-variant bg-surface px-4 py-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <span className="text-subtext">
-                          已折叠 <strong className="text-text">{foldedPapers.length}</strong> 篇低相关文献
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setFoldedExpanded((v) => !v)}
-                          className="inline-flex items-center gap-1 rounded-md border border-border-variant bg-background px-2.5 py-1 font-medium text-primary hover:border-primary"
-                        >
-                          {foldedExpanded ? "收起" : "展开查看"}
-                          <ChevronDown size={13} className={foldedExpanded ? "rotate-180" : ""} />
-                        </button>
-                      </div>
-                      {foldedExpanded && (
-                        <div className="mt-3 grid gap-3">
-                          {foldedPapers.map((paper, idx) => {
-                            const originalIndex = corePapers.length + idx;
-                            const key = paperSelectionKey(paper);
-                            return (
-                              <PaperCard
-                                key={key}
-                                paper={paper}
-                                paperIndex={originalIndex}
-                                highlighted={highlightedPaperIndex === originalIndex}
-                                selected={selectedKeys.has(key)}
-                                savingToProject={savingKey === key}
-                                cachedSummary={quickSummaryMap[key] ?? null}
-                                selectedModel={selectedDiscoverModel}
-                                onSummaryLoaded={(res) =>
-                                  setQuickSummaryMap((prev) => ({ ...prev, [key]: res }))
-                                }
-                                onToggleSelect={() => toggleSelectPaper(paper)}
-                                onSaveToProject={() => void handleSavePapersToProject([paper], key)}
-                                onDeepRead={() => handleDeepRead(paper)}
-                                onOpenContext={() => {
-                                  setDrawerPaperIndex(originalIndex);
-                                  setDrawerTab("snowball");
-                                }}
-                              />
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  )}
                 </>
               )}
 
-              <div className={viewMode === "graph" ? "block" : "hidden"}>
-                <PaperListPanel
-                  key={makeSearchSig(query, source, scope, searchNonce)}
-                  ownerKey={ownerKey}
-                  query={query}
-                  papers={paperListScope.papers}
-                  scopeLabel={paperListScope.label}
-                  llmConfigured={llmSettingsQuery.data?.effective?.configured ?? false}
-                  defaultOpen
-                  clusters={graphData?.summary.clusters ?? []}
-                  activeClusterId={activeClusterId}
-                  onSelectCluster={setActiveClusterId}
-                  focusRequest={listFocusRequest}
-                />
-              </div>
+              {viewMode === "graph" && scopedPapers.length > 0 && (
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-variant bg-surface px-4 py-3">
+                  <div className="text-sm text-subtext" role="status">
+                    {analysisProgress || `当前范围 ${scopedPapers.length} 篇 · 保存书目和可用摘要，已有论文不会重复加入`}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={collecting}
+                    onClick={() => void collectPapers(true)}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-background hover:bg-primary-hover disabled:opacity-50"
+                  >
+                    <BookOpen size={15} />
+                    加入资料库并分析
+                  </button>
+                </div>
+              )}
 
               {hasCompleted && !isStreaming && indexedFilteredPapers.length === 0 && viewMode === "list" && (
                 <div className="py-14 text-center text-subtext">
@@ -3359,6 +3320,11 @@ export function DiscoverPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2 text-xs">
+                <button type="button" disabled={collecting} onClick={() => void collectPapers()}
+                  title="保存书目和可用摘要，不下载全文"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-border-variant bg-surface px-3 py-1.5 text-text hover:text-primary disabled:opacity-50">
+                  <BookOpen size={13} />{collecting ? "保存中…" : "加入资料库"}
+                </button>
                 {userProjects.length > 0 && (
                   <select
                     aria-label="选择目标研究项目"
@@ -3460,7 +3426,7 @@ export function DiscoverPage() {
 
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-variant bg-surface px-5 py-2 text-xs">
                   <div className="inline-flex rounded-lg border border-border-variant bg-background p-0.5">
-                    {!papers[drawerPaperIndex].lowRelevance && !isStreaming && corePapers.length > 0 && (
+                    {!isStreaming && papers.length > 0 && (
                       <button
                         type="button"
                         onClick={() => {
@@ -3480,7 +3446,7 @@ export function DiscoverPage() {
                       type="button"
                       onClick={() => setDrawerTab("snowball")}
                       className={`rounded-md px-3 py-1 ${
-                        drawerTab === "snowball" || papers[drawerPaperIndex].lowRelevance || isStreaming || corePapers.length === 0
+                        drawerTab === "snowball" || isStreaming || papers.length === 0
                           ? "bg-primary font-medium text-background"
                           : "text-subtext hover:text-text"
                       }`}
@@ -3497,7 +3463,7 @@ export function DiscoverPage() {
                       <BookOpen size={12} />
                       一键精读
                     </button>
-                    {graphData && !papers[drawerPaperIndex].lowRelevance && (
+                    {graphData && (
                       <button
                         type="button"
                         onClick={() => {
@@ -3513,12 +3479,12 @@ export function DiscoverPage() {
                 </div>
 
                 <div className="min-h-0 flex-1 overflow-y-auto p-5">
-                  {drawerTab === "graph" && !papers[drawerPaperIndex].lowRelevance ? (
+                  {drawerTab === "graph" ? (
                     graphData ? (
                       <PaperGraphView
                         graph={graphData.graph}
                         query={query}
-                        papers={corePapers}
+                        papers={papers}
                         compact
                         focusPaperIndex={drawerPaperIndex}
                         selectedKeys={selectedKeys}
@@ -3557,7 +3523,7 @@ export function DiscoverPage() {
                         <p className="m-0 text-xs text-subtext">尚未生成知识图谱</p>
                         <button
                           type="button"
-                          disabled={isStreaming || corePapers.length === 0}
+                          disabled={isStreaming || papers.length === 0}
                           onClick={generateKnowledgeGraph}
                           className="rounded-lg bg-primary px-3.5 py-1.5 text-xs font-medium text-background hover:bg-primary-hover disabled:opacity-50"
                         >
@@ -3623,7 +3589,7 @@ export function DiscoverPage() {
                     <li>
                       {(createProjectSeed.starterPapers.length > 0
                         ? createProjectSeed.starterPapers
-                        : corePapers.slice(0, 5)
+                        : papers.slice(0, 5)
                       ).slice(0, 6).length} 篇核心论文摘要与源码/全文链接
                     </li>
                   </ul>

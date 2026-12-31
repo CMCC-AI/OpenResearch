@@ -1369,7 +1369,10 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>) -> Router {
             "/api/materials/{id}/{source}/download",
             get(materials::download),
         )
-        .route("/api/paper-library/items", get(paper_library::list_items))
+        .route(
+            "/api/paper-library/items",
+            get(paper_library::list_items).post(paper_library::collect),
+        )
         .route(
             "/api/paper-library/upload",
             post(paper_library::upload)

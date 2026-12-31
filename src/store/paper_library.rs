@@ -247,6 +247,17 @@ impl Store {
         Ok(())
     }
 
+    /// Display-only snippet from the saved reference. Never send uploaded body text with the catalog.
+    pub(crate) fn paper_library_abstract_previews(&self) -> Result<HashMap<String, String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT c.item_id, substr(c.text, 1, 800)
+             FROM paper_library_items i JOIN paper_library_chunks c ON i.id = c.item_id
+             WHERE i.format = 'abstract' AND c.chunk_index = 1",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub(crate) fn paper_library_list_items(&self) -> Result<Vec<LibraryItem>> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {ITEM_COLS} FROM paper_library_items ORDER BY created_at DESC, id"

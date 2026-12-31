@@ -38,6 +38,7 @@ function loadModule(filename, api = {}, remembered = null) {
       if (id === "../product/WorkspaceSettingsPage") return { WorkspaceSettingsPage: () => null };
       if (id === "../product/CapabilitiesPage") return { CapabilitiesPage: () => null };
       if (id === "../product/DisciplinesPage") return { DisciplinesPage: () => null };
+      if (id === "../product/PaperLibraryPage") return { PaperLibraryPage: () => null };
       if (id === "../product/DiscoverPage") return { DiscoverPage: () => null };
       if (id === "../product/LiteraturePage") return { LiteraturePage: () => null };
       if (id === "../product/FeaturedCases") return { CasesPage: () => null, CaseDetailPage: () => null };
@@ -70,6 +71,7 @@ async function match(path) {
 test("real file routes distinguish task/new, task IDs, project index, and settings", async () => {
   for (const [path, routeId] of [
     ["/", "/"],
+    ["/paper-library", "/paper-library"],
     ["/capabilities", "/capabilities"],
     ["/disciplines", "/disciplines"],
     ["/apps/metabolomics", "/apps/metabolomics"],

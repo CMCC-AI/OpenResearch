@@ -1,24 +1,35 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "@tanstack/react-router";
-import { ArrowLeft, ArrowUp, BookOpen, Download, Loader2, Upload, X } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { getDiscoverLlmSettings, type LiteratureHit } from "../api";
+import { PaperListPanel } from "../components/PaperListPanel";
+import { useOptionalAuthSession } from "./AuthSession";
+import { normalizeOwnerKey } from "./discoverHistoryStore";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ComponentType, type ReactNode } from "react";
+import { Link, useLocation } from "@tanstack/react-router";
+import { Check, CornerDownLeft, Copy, Download, Loader2, PanelLeftOpen, X } from "lucide-react";
+import { Markdown as StreamingMarkdown } from "@clo/react-markdown";
+import rehypeKatex from "rehype-katex";
+import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import remarkParse from "remark-parse";
+import remarkRehype from "remark-rehype";
+import { unified } from "unified";
 import { get, json, writeResponse } from "../api/client";
-import { Badge, Button, IconButton, showAlert } from "../components/ui";
+import { IconButton, showAlert } from "../components/ui";
 import { appBasePath } from "../appBasePath";
+import { normalizeMarkdownForRendering } from "../markdownNormalization";
 import { PlatformFrame } from "./ProductNav";
+import { PaperLibrarySources, type ImportEntry, type SourceItem } from "./PaperLibrarySources";
 
-interface LibraryItem {
-  id: string;
-  title: string;
-  fileName: string;
-  packageId: string;
-  sourceId: string;
-  format: string;
-  parseStatus: string;
-  parseError: string | null;
-  pageCount: number;
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    paperAnalysis?: { ownerKey: string; ids: string[]; query: string; summary: string };
+  }
 }
 
+type LibraryItem = SourceItem;
+
 interface ItemsResponse {
+  papers: LiteratureHit[];
   items: LibraryItem[];
   parsedCount: number;
 }
@@ -38,16 +49,9 @@ interface LibraryTurn {
   id: string;
   question: string;
   answer: string;
-  model: string;
   itemIds: string[];
   citations: TurnCitation[];
   droppedCitations: number[];
-  retrievalFallback: string | null;
-  stats: {
-    selectedCount: number;
-    searchableCount: number;
-    citedCount: number;
-  };
   createdAt: number;
 }
 
@@ -65,7 +69,16 @@ function apiUrl(path: string): string {
   return `${base}${path}`;
 }
 
-function AnswerWithCitations({
+const markdownProcessor = unified()
+  .use(remarkParse)
+  .use(remarkGfm)
+  .use(remarkMath, { singleDollarTextMath: true })
+  .use(remarkRehype)
+  .use(rehypeKatex);
+
+type MdComponents = ComponentProps<typeof StreamingMarkdown>["components"];
+
+function LibraryMarkdown({
   answer,
   citations,
   onCite,
@@ -74,54 +87,60 @@ function AnswerWithCitations({
   citations: TurnCitation[];
   onCite: (c: TurnCitation) => void;
 }) {
-  const byNum = useMemo(() => new Map(citations.map((c) => [c.number, c])), [citations]);
-  const parts: Array<string | { num: number; key: string }> = [];
-  const re = /\[(\d+(?:\s*,\s*\d+)*)\]/g;
-  let last = 0;
-  for (const match of answer.matchAll(re)) {
-    const idx = match.index ?? 0;
-    if (idx > last) parts.push(answer.slice(last, idx));
-    const raw = match[0];
-    const nums = match[1].split(",").map((n) => Number(n.trim()));
-    nums.forEach((num) => {
-      if (byNum.has(num)) parts.push({ num, key: `${idx}-${num}` });
-    });
-    last = idx + raw.length;
-  }
-  if (last < answer.length) parts.push(answer.slice(last));
+  const components = useMemo<MdComponents>(() => {
+    const byNum = new Map(citations.map((c) => [c.number, c]));
+    return {
+      a: (({ href, children }: { href?: string; children?: ReactNode }) => {
+        if (typeof href === "string" && href.startsWith("#paper-cite-")) {
+          const n = Number(href.slice("#paper-cite-".length));
+          const target = byNum.get(n);
+          if (!target) return <span>{children}</span>;
+          return (
+            <button
+              type="button"
+              title={`${target.paperTitle}${target.page != null ? ` · 第 ${target.page} 页` : ""}`}
+              aria-label={`查看引文原文 [${n}]`}
+              onClick={() => onCite(target)}
+              className="mx-0.5 inline-flex items-center rounded bg-primary-subtle px-1.5 py-0 text-xs font-medium text-primary align-baseline hover:underline"
+            >
+              [{children}]
+            </button>
+          );
+        }
+        return (
+          <a href={href} target="_blank" rel="noopener noreferrer">
+            {children}
+          </a>
+        );
+      }) as ComponentType<Record<string, unknown>>,
+    };
+  }, [citations, onCite]);
+
+  const source = answer.replace(/\[(\d+(?:\s*,\s*\d+)*)\]/g, (raw, inner: string) => {
+    const byNum = new Map(citations.map((c) => [c.number, c]));
+    const nums = inner
+      .split(",")
+      .map((s) => Number(s.trim()))
+      .filter((n) => byNum.has(n));
+    if (nums.length === 0) return raw;
+    return nums.map((n) => `[${n}](#paper-cite-${n})`).join("");
+  });
 
   return (
-    <div className="whitespace-pre-wrap text-sm leading-6 text-text">
-      {parts.map((part, i) =>
-        typeof part === "string" ? (
-          <span key={i}>{part}</span>
-        ) : (
-          <button
-            key={part.key}
-            type="button"
-            title={byNum.get(part.num)?.paperTitle}
-            aria-label={`查看引文原文 [${part.num}]`}
-            onClick={() => {
-              const target = byNum.get(part.num);
-              if (target) onCite(target);
-            }}
-            className="mx-0.5 inline-flex items-center rounded bg-primary-subtle px-1.5 py-0 text-xs font-medium text-primary hover:underline"
-          >
-            [{part.num}]
-          </button>
-        ),
-      )}
+    <div
+      dir="auto"
+      className="md min-w-0 wrap-anywhere text-text leading-[1.62] [&_>_*:first-child]:mt-0 [&_>_*:last-child]:mb-0 [&_p]:my-2.5 [&_p]:mx-0 [&_strong]:font-semibold [&_pre]:rounded-md [&_pre]:bg-surface [&_pre]:px-3 [&_pre]:py-2 [&_pre]:text-sm [&_pre]:overflow-x-auto [&_code]:font-mono [&_code]:text-sm [&_code]:text-primary [&_code]:bg-surface [&_ul]:my-1.5 [&_ul]:ps-5.5 [&_ol]:my-1.5 [&_ol]:ps-5.5 [&_a]:text-primary [&_blockquote]:my-1.5 [&_blockquote]:border-s-[3px] [&_blockquote]:border-s-border [&_blockquote]:ps-2.5 [&_blockquote]:text-subtext [&_h1]:text-base [&_h1]:font-semibold [&_h1]:mt-3 [&_h1]:mb-1.5 [&_h2]:text-base [&_h2]:font-semibold [&_h2]:mt-3 [&_h2]:mb-1.5 [&_h3]:text-base [&_h3]:font-semibold [&_h3]:mt-3 [&_h3]:mb-1.5 [&_table]:border-collapse [&_table]:block [&_table]:w-max [&_table]:max-w-full [&_table]:text-sm [&_table]:my-2.5 [&_table]:mx-0 [&_table]:border [&_table]:border-border [&_table]:rounded-md [&_th]:border-b [&_th]:border-border-variant [&_th]:px-3 [&_th]:py-1.5 [&_th]:text-start [&_th]:font-medium [&_th]:bg-surface [&_td]:border-b [&_td]:border-border-variant [&_td]:px-3 [&_td]:py-1.5 [&_td]:text-start [&_tr:last-child_td]:border-b-0"
+    >
+      <StreamingMarkdown
+        content={normalizeMarkdownForRendering(source)}
+        processor={markdownProcessor}
+        components={components}
+      />
     </div>
   );
 }
 
-function CitationAside({
-  detail,
-  onClose,
-}: {
-  detail: CitationDetail;
-  onClose: () => void;
-}) {
+function CitationAside({ detail, onClose }: { detail: CitationDetail; onClose: () => void }) {
   const [fullPage, setFullPage] = useState(false);
   const c = detail.citation;
   const isPdf = c.page != null && c.page > 0;
@@ -135,7 +154,7 @@ function CitationAside({
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [c.number, onClose]);
 
   const ls = Math.max(1, c.lineStart);
   const le = Math.max(ls, c.lineEnd);
@@ -221,17 +240,39 @@ function CitationAside({
 }
 
 export function PaperLibraryPage() {
+  const auth = useOptionalAuthSession();
+  const ownerKey = normalizeOwnerKey(auth?.user?.id);
+  const incoming = useLocation({ select: location => location.state.paperAnalysis });
+  const analysis = incoming?.ownerKey === ownerKey ? incoming : undefined;
+  const [listOpen, setListOpen] = useState(Boolean(analysis));
+  const [onlySelected, setOnlySelected] = useState(false);
+  const [papers, setPapers] = useState<LiteratureHit[]>([]);
+  const settings = useQuery({
+    queryKey: ["discover-llm-settings"],
+    queryFn: ({ signal }) => getDiscoverLlmSettings(signal),
+    enabled: listOpen,
+    staleTime: 10_000,
+  });
   const [items, setItems] = useState<LibraryItem[]>([]);
-  const [selected, setSelected] = useState<Set<string> | null>(null);
+  const [selected, setSelected] = useState<Set<string> | null>(() => analysis ? new Set(analysis.ids) : null);
   const selectedSet = selected ?? new Set<string>();
   const [turns, setTurns] = useState<LibraryTurn[]>([]);
-  const [question, setQuestion] = useState("");
+  const questionDraftKey = `paper-library:question:${ownerKey}`;
+  const [question, setQuestion] = useState(() => {
+    try { return window.sessionStorage.getItem(`paper-library:question:${ownerKey}`) ?? ""; }
+    catch { return ""; }
+  });
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState<{ done: number; total: number } | null>(null);
+  const [uploadProgress, setUploadProgress] = useState({ done: 0, total: 0 });
   const [asking, setAsking] = useState(false);
+  const [pendingQuestion, setPendingQuestion] = useState<string | null>(null);
   const [detail, setDetail] = useState<CitationDetail | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [sourcesOpen, setSourcesOpen] = useState(true);
+  const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
+  const threadRef = useRef<HTMLDivElement | null>(null);
+  const stickToBottomRef = useRef(true);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const loadAll = useCallback(async () => {
     const [itemsRes, turnsRes] = await Promise.all([
@@ -239,12 +280,11 @@ export function PaperLibraryPage() {
       get<{ turns: LibraryTurn[] }>("/api/paper-library/turns", undefined, true),
     ]);
     setItems(itemsRes.items);
+    setPapers(itemsRes.papers ?? []);
     setTurns(turnsRes.turns);
     setSelected((prev) => {
-      const valid = new Set(itemsRes.items.map((i) => i.id));
-      if (prev === null) {
-        return new Set(itemsRes.items.filter((i) => i.parseStatus === "parsed").map((i) => i.id));
-      }
+      const valid = new Set(itemsRes.items.filter((i) => i.parseStatus === "parsed").map((i) => i.id));
+      if (prev === null) return valid;
       return new Set([...prev].filter((id) => valid.has(id)));
     });
   }, []);
@@ -255,20 +295,47 @@ export function PaperLibraryPage() {
       .finally(() => setLoading(false));
   }, [loadAll]);
 
-  const importFiles = async (files: FileList | File[]) => {
-    const list = Array.from(files);
-    if (list.length === 0 || uploading) return;
+  useEffect(() => {
+    try {
+      if (question) window.sessionStorage.setItem(questionDraftKey, question);
+      else window.sessionStorage.removeItem(questionDraftKey);
+    } catch { /* sessionStorage unavailable */ }
+  }, [question, questionDraftKey]);
+
+  const statuses = useMemo(() => new Map(items.map(item => [item.id,
+    item.parseStatus !== "parsed" ? "解析失败" : item.format === "abstract" ? "仅摘要" :
+    item.format === "metadata" ? "仅书目" : item.parseError ? "部分可读" : "正文可读"])), [items]);
+  const parsedIdSet = useMemo(() => new Set(items.filter(i => i.parseStatus === "parsed").map(i => i.id)), [items]);
+  const itemMeta = useMemo(() => new Map(items.map(item => [item.id, {
+    fileName: item.fileName,
+    pageCount: item.pageCount,
+    parseError: item.parseError,
+    downloadUrl: apiUrl(`/api/materials/${item.packageId}/${item.sourceId}/download`),
+  }])), [items]);
+  const orderedTurns = useMemo(() => [...turns].reverse(), [turns]);
+
+  useEffect(() => {
+    const el = threadRef.current;
+    if (el && stickToBottomRef.current) {
+      el.scrollTo({ top: el.scrollHeight, behavior: pendingQuestion ? "smooth" : "auto" });
+    }
+  }, [orderedTurns.length, pendingQuestion]);
+
+  const importFiles = useCallback(async (entries: ImportEntry[]) => {
+    if (entries.length === 0 || uploading) return;
     setUploading(true);
-    setUploadProgress({ done: 0, total: list.length });
+    setUploadProgress({ done: 0, total: entries.length });
     const failures: string[] = [];
     const unparsed: string[] = [];
     let added = 0;
 
-    for (const file of list) {
+    for (const entry of entries) {
       try {
+        const params = new URLSearchParams({ filename: entry.file.name });
+        if (entry.folder) params.set("folder", entry.folder);
         const res = await writeResponse(
-          apiUrl(`/api/paper-library/upload?filename=${encodeURIComponent(file.name)}`),
-          { method: "POST", body: file },
+          apiUrl(`/api/paper-library/upload?${params.toString()}`),
+          { method: "POST", body: entry.file },
           true,
         );
         const outcome = await json<{ item: LibraryItem; duplicate: boolean }>(res);
@@ -276,30 +343,29 @@ export function PaperLibraryPage() {
         if (!outcome.duplicate && outcome.item.parseStatus === "parsed") {
           setSelected((prev) => new Set([...(prev ?? []), outcome.item.id]));
         }
-        if (outcome.item.parseStatus !== "parsed") unparsed.push(file.name);
+        if (outcome.item.parseStatus !== "parsed") unparsed.push(entry.file.name);
       } catch (e) {
-        failures.push(`${file.name}：${e instanceof Error ? e.message : String(e)}`);
+        failures.push(`${entry.file.name}：${e instanceof Error ? e.message : String(e)}`);
       }
-      setUploadProgress((p) => (p ? { ...p, done: p.done + 1 } : null));
+      setUploadProgress((p) => ({ ...p, done: p.done + 1 }));
     }
 
     setUploading(false);
-    setUploadProgress(null);
-    if (fileInputRef.current) fileInputRef.current.value = "";
+    setUploadProgress({ done: 0, total: 0 });
 
     if (failures.length > 0) {
       showAlert(`${failures.length} 个文件导入失败。${failures[0]}`, "error");
     } else if (unparsed.length > 0) {
-      showAlert(`${added} 篇已入库，其中 ${unparsed.length} 篇未能提取正文（可下载原件查看）`, "warning");
-    } else {
-      showAlert(added > 0 ? `已导入 ${added} 篇论文` : "所选文件已在资料库中", "success");
+      showAlert(`${added} 篇已入库，其中 ${unparsed.length} 篇未能提取正文`, "warning");
+    } else if (added > 0) {
+      showAlert(`已添加 ${added} 篇论文`, "success");
     }
     try {
       await loadAll();
     } catch (e) {
       showAlert(e instanceof Error ? e.message : String(e), "error");
     }
-  };
+  }, [loadAll, uploading]);
 
   const openCitation = useCallback(async (turnId: string, number: number) => {
     try {
@@ -320,6 +386,9 @@ export function PaperLibraryPage() {
     const q = question.trim();
     if (!q || selectedSet.size === 0 || asking) return;
     setAsking(true);
+    setPendingQuestion(q);
+    setQuestion("");
+    stickToBottomRef.current = true;
     try {
       const res = await writeResponse(
         apiUrl("/api/paper-library/ask"),
@@ -331,240 +400,194 @@ export function PaperLibraryPage() {
         true,
       );
       const turn = await json<LibraryTurn>(res);
-      setTurns((prev) => [turn, ...prev.filter((t) => t.id !== turn.id)]);
-      setQuestion("");
-      if (turn.citations.length > 0) {
-        void openCitation(turn.id, turn.citations[0].number);
-      }
+      setTurns((prev) => [turn, ...prev]);
     } catch (e) {
+      setQuestion(q);
       showAlert(e instanceof Error ? e.message : String(e), "error");
     } finally {
       setAsking(false);
+      setPendingQuestion(null);
+      window.requestAnimationFrame(() => textareaRef.current?.focus());
     }
   };
-
-  const searchableSelected = items.filter(
-    (i) => selectedSet.has(i.id) && i.parseStatus === "parsed",
-  ).length;
 
   return (
     <PlatformFrame
       title={
         <div className="flex items-center gap-1.5 text-sm">
-          <Link
-            to="/discover"
-            className="inline-flex items-center gap-1 text-subtext no-underline hover:text-primary"
-          >
-            <ArrowLeft size={13} aria-hidden="true" />
+          <Link to="/discover" className="text-subtext no-underline hover:text-primary">
             <span>论文发现</span>
           </Link>
           <span className="text-muted">/</span>
           <span className="font-medium text-text">论文资料库</span>
         </div>
       }
-      actions={
-        <div className="flex items-center gap-2">
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            accept=".pdf,.txt,.md"
-            className="hidden"
-            aria-label="选择论文文件"
-            onChange={(e) => void importFiles(e.target.files ?? [])}
-          />
-          <Button
-            size="small"
-            variant="primary"
-            disabled={uploading}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            {uploading ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
-            {uploading && uploadProgress
-              ? `正在导入 ${uploadProgress.done}/${uploadProgress.total}`
-              : "上传论文"}
-          </Button>
-        </div>
-      }
     >
-      <div className="flex min-h-0 flex-1">
-        <aside className="flex w-60 shrink-0 flex-col border-r border-border-variant bg-background xl:w-64">
-          <div className="flex items-center justify-between border-b border-border-variant px-3 py-2.5 text-xs text-muted">
-            <span>文献来源</span>
-            <span>已选 {selectedSet.size}/{items.length}</span>
-          </div>
-          <div className="flex items-center gap-3 border-b border-border-variant px-3 py-1.5 text-xs">
-            <button
-              type="button"
-              className="text-subtext hover:text-primary disabled:opacity-45"
-              disabled={items.every((i) => i.parseStatus !== "parsed")}
-              onClick={() =>
-                setSelected(new Set(items.filter((i) => i.parseStatus === "parsed").map((i) => i.id)))
-              }
-            >
-              全选可读
-            </button>
-            <button
-              type="button"
-              className="text-subtext hover:text-primary disabled:opacity-45"
-              disabled={selectedSet.size === 0}
-              onClick={() => setSelected(new Set())}
-            >
-              清空
-            </button>
-          </div>
-
-          <div
-            className="min-h-0 flex-1 overflow-y-auto p-2"
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              e.preventDefault();
-              if (e.dataTransfer.files.length > 0) void importFiles(e.dataTransfer.files);
-            }}
-          >
-            {loading ? (
-              <p className="px-2 py-4 text-xs text-muted">正在加载…</p>
-            ) : items.length === 0 ? (
-              <div className="px-2 py-4 text-xs leading-5 text-muted">
-                还没有论文。可点击右上角「上传论文」，或把 PDF 拖到这里。
-              </div>
-            ) : (
-              items.map((item) => {
-                const parsed = item.parseStatus === "parsed";
-                return (
-                  <div
-                    key={item.id}
-                    className={`group flex items-start gap-2 rounded-md px-2 py-2 hover:bg-surface ${
-                      selectedSet.has(item.id) ? "bg-surface" : ""
-                    }`}
-                  >
-                    <input
-                      id={`paper-library-check-${item.id}`}
-                      type="checkbox"
-                      aria-label={`选择 ${item.title}`}
-                      className="mt-1 shrink-0 accent-primary"
-                      checked={selectedSet.has(item.id)}
-                      onChange={() => {
-                        setSelected((prev) => {
-                          const next = new Set(prev ?? []);
-                          if (next.has(item.id)) next.delete(item.id);
-                          else next.add(item.id);
-                          return next;
-                        });
-                      }}
-                    />
-                    <div className="min-w-0 flex-1">
-                      <label
-                        htmlFor={`paper-library-check-${item.id}`}
-                        className="line-clamp-2 cursor-pointer text-xs font-medium leading-4 text-text"
-                        title={item.title}
-                      >
-                        {item.title}
-                      </label>
-                      <div className="mt-1 flex items-center gap-2 text-xs text-muted">
-                        {parsed ? (
-                          <span>{item.format === "pdf" && item.pageCount > 0 ? `${item.pageCount} 页` : "全文可读"}</span>
-                        ) : (
-                          <Badge size="small" variant="warning" title={item.parseError ?? undefined}>
-                            无法提取文字
-                          </Badge>
-                        )}
-                        <a
-                          href={apiUrl(`/api/materials/${item.packageId}/${item.sourceId}/download`)}
-                          download={item.fileName}
-                          className="inline-flex items-center gap-0.5 text-subtext hover:text-primary"
-                          title="下载原件"
-                        >
-                          <Download size={11} aria-hidden="true" />
-                          <span>原件</span>
-                        </a>
-                      </div>
-                    </div>
-                  </div>
-                );
+      <div className="flex min-h-0 flex-1 bg-background">
+        {sourcesOpen ? (
+          <PaperLibrarySources
+            items={items}
+            selectedIds={selectedSet}
+            uploading={uploading}
+            uploadDone={uploadProgress.done}
+            uploadTotal={uploadProgress.total}
+            onToggleItem={(id) =>
+              setSelected((prev) => {
+                if (!parsedIdSet.has(id)) return prev;
+                const next = new Set(prev ?? []);
+                if (next.has(id)) next.delete(id);
+                else next.add(id);
+                return next;
               })
-            )}
+            }
+            onSelectMany={(ids, selectedFlag) =>
+              setSelected((prev) => {
+                const next = new Set(prev ?? []);
+                for (const id of ids) {
+                  if (!parsedIdSet.has(id)) continue;
+                  if (selectedFlag) next.add(id);
+                  else next.delete(id);
+                }
+                return next;
+              })
+            }
+            onImport={(entries) => void importFiles(entries)}
+            onCollapse={() => setSourcesOpen(false)}
+            downloadUrl={(item) => apiUrl(`/api/materials/${item.packageId}/${item.sourceId}/download`)}
+          />
+        ) : (
+          <div className="flex w-11 shrink-0 flex-col items-center gap-1.5 border-r border-border-variant bg-surface py-3">
+            <IconButton
+              size="small"
+              onClick={() => setSourcesOpen(true)}
+              title="展开文献来源目录"
+              aria-label="展开文献来源目录"
+            >
+              <PanelLeftOpen size={15} />
+            </IconButton>
+            <span className="text-xs text-muted tabular-nums">{items.length}</span>
           </div>
-        </aside>
+        )}
 
         <main className="flex min-w-0 flex-1 flex-col bg-background">
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            <div className="mx-auto max-w-3xl px-6 py-6">
-              {turns.length === 0 ? (
-                <div className="py-14 text-center">
-                  <BookOpen className="mx-auto mb-3 text-muted" size={24} aria-hidden="true" />
-                  <h2 className="m-0 text-sm font-medium text-text">围绕同一批论文持续调研</h2>
-                  <p className="mx-auto mt-2 max-w-md text-xs leading-5 text-subtext">
-                    上传并勾选本次要参考的论文后开始提问。回答中的引用编号可以点开核对原文，下次回来资料和历史问答都还在。
-                  </p>
+          <div className="flex flex-wrap items-center gap-2 border-b border-border-variant px-4 py-2">
+            {["调研对话", "论文清单"].map((label, index) => (
+              <button type="button" key={label} aria-pressed={listOpen === Boolean(index)}
+                onClick={() => setListOpen(Boolean(index))}
+                className="rounded-lg px-3 py-1.5 text-sm text-subtext hover:bg-surface aria-pressed:bg-primary-subtle aria-pressed:font-medium aria-pressed:text-primary">
+                {label}
+              </button>
+            ))}
+            {listOpen && <label className={`ml-auto flex items-center gap-2 text-xs text-subtext ${!loading && papers.length === 0 ? "cursor-default opacity-60" : ""}`}>
+              <input type="checkbox" checked={onlySelected} disabled={loading || papers.length === 0} onChange={e => setOnlySelected(e.target.checked)} />
+              只看已选 ({selectedSet.size})
+            </label>}
+          </div>
+          <div className={listOpen ? "min-h-0 flex-1 overflow-y-auto px-4 pb-6" : "hidden"}>
+            {analysis && !loading && <p role="status" className="mt-3 text-xs text-subtext">
+              {analysis.summary}。已按图谱范围勾选论文，可调整选择后开始抽取。
+            </p>}
+            {loading ? <p className="py-4 text-sm text-muted">正在加载…</p> : !papers.length ? (
+              <div className="my-4 rounded-xl border border-border-variant bg-surface px-4 py-10 text-center">
+                <p className="text-sm font-medium text-text">资料库还没有论文</p>
+                <p className="mt-1.5 text-xs text-muted">点击左侧「添加来源」上传 PDF，或到「论文发现」检索后加入资料库。</p>
+              </div>
+            ) : (
+              <PaperListPanel defaultOpen query={analysis?.query ?? ""} ownerKey={`library:${ownerKey}`}
+                key={ownerKey} library={{ selected: selectedSet, statuses, itemMeta, totalCount: papers.length }}
+                papers={onlySelected ? papers.filter(p => selectedSet.has(p.id)) : papers}
+                llmConfigured={settings.data?.effective?.configured ?? false} />
+            )}
+          </div>
+          <div className={listOpen ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
+          <div
+            ref={threadRef}
+            role="region"
+            aria-label="资料库对话"
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+            }}
+            className="min-h-0 flex-1 overflow-y-auto"
+          >
+            <div className="chat-thread-inner max-w-readable my-0 mx-auto flex flex-col gap-4 px-4 pt-4 pb-8">
+              {!loading && orderedTurns.length === 0 && !pendingQuestion && (
+                <p className="py-12 text-center text-sm text-muted">
+                  {items.length === 0
+                    ? "从左侧添加论文，勾选后输入问题开始调研"
+                    : `已就绪，当前参考 ${selectedSet.size} 篇论文`}
+                </p>
+              )}
+
+              {orderedTurns.map((turn) => (
+                <div key={turn.id} className="flex flex-col gap-2.5">
+                  <div className="msg-user-group ms-auto self-end flex max-w-[88%] flex-col items-end gap-1.5">
+                    <div className="msg-user max-w-full rounded-[16px] bg-panel py-2.5 px-[15px] text-base text-text whitespace-pre-wrap wrap-anywhere">
+                      {turn.question}
+                    </div>
+                  </div>
+                  <div className="msg-assistant group/turn min-w-0 text-base leading-[1.62] text-text">
+                    <LibraryMarkdown
+                      answer={turn.answer}
+                      citations={turn.citations}
+                      onCite={(c) => void openCitation(turn.id, c.number)}
+                    />
+                    {turn.citations.length === 0 && (
+                      <p className="mt-1.5 text-xs text-accent-amber">
+                        这条回答未包含可核对的原文引用
+                      </p>
+                    )}
+                    {turn.droppedCitations.length > 0 && (
+                      <p className="mt-1 text-xs text-muted">
+                        已忽略 {turn.droppedCitations.length} 个无效引用编号
+                      </p>
+                    )}
+                    <div className="flex opacity-0 transition-opacity duration-80 ease-standard group-hover/turn:opacity-100 group-focus-within/turn:opacity-100">
+                      <IconButton
+                        size="small"
+                        title="复制回答"
+                        aria-label="复制回答"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(turn.answer).then(() => {
+                            setCopiedTurnId(turn.id);
+                            window.setTimeout(() => setCopiedTurnId((cur) => (cur === turn.id ? null : cur)), 1500);
+                          });
+                        }}
+                      >
+                        {copiedTurnId === turn.id ? <Check size={13} /> : <Copy size={13} />}
+                      </IconButton>
+                    </div>
+                  </div>
                 </div>
-              ) : (
-                <div className="space-y-5">
-                  {turns.map((turn) => (
-                    <article key={turn.id} className="border-b border-border-variant pb-5 last:border-b-0">
-                      <h3 className="m-0 text-sm font-semibold text-text">{turn.question}</h3>
-                      <div className="mt-3">
-                        <AnswerWithCitations
-                          answer={turn.answer}
-                          citations={turn.citations}
-                          onCite={(c) => void openCitation(turn.id, c.number)}
-                        />
-                      </div>
-                      <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
-                        <span>
-                          参考 {turn.stats.searchableCount}/{turn.stats.selectedCount} 篇可读论文 · 引用 {turn.citations.length} 处原文
-                        </span>
-                        <span title="本次使用的模型">{turn.model}</span>
-                        <button
-                          type="button"
-                          className="text-subtext hover:text-primary"
-                          title="勾选该问题当时参考的论文"
-                          onClick={() => setSelected(new Set(turn.itemIds))}
-                        >
-                          复用本次论文范围
-                        </button>
-                      </div>
-                      {turn.droppedCitations.length > 0 && (
-                        <p className="mt-1.5 text-xs text-accent-amber">
-                          已忽略模型输出的 {turn.droppedCitations.length} 个无效引用编号
-                        </p>
-                      )}
-                      {turn.citations.length === 0 && (
-                        <p className="mt-1.5 text-xs text-accent-amber">
-                          这条回答未提供可核对的原文引用，建议先核对原文再采纳
-                        </p>
-                      )}
-                    </article>
-                  ))}
+              ))}
+
+              {pendingQuestion && (
+                <div className="flex flex-col gap-2.5">
+                  <div className="msg-user-group ms-auto self-end flex max-w-[88%] flex-col items-end">
+                    <div className="msg-user max-w-full rounded-[16px] bg-panel py-2.5 px-[15px] text-base text-text whitespace-pre-wrap wrap-anywhere">
+                      {pendingQuestion}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 text-sm text-muted">
+                    <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                    <span>正在思考…</span>
+                  </div>
                 </div>
               )}
             </div>
           </div>
 
-          <div className="border-t border-border-variant bg-background px-6 py-3">
-            <div className="mx-auto max-w-3xl">
-              <div className="mb-1.5 flex items-center justify-between gap-2 text-xs text-muted">
-                <span>
-                  {selectedSet.size > 0
-                    ? `本次参考 ${selectedSet.size} 篇论文（其中 ${searchableSelected} 篇可读全文）`
-                    : "勾选左侧论文后开始提问"}
-                </span>
-                {asking && (
-                  <span className="inline-flex items-center gap-1 text-subtext">
-                    <Loader2 size={12} className="animate-spin" aria-hidden="true" />
-                    正在检索原文并生成回答…
-                  </span>
-                )}
-              </div>
-              <div className="flex items-end gap-2">
+          <div className="composer relative z-4 mx-auto my-0 w-full max-w-readable shrink-0 bg-background px-3 pb-5">
+            <div className="composer-box relative flex flex-col rounded-lg border border-border bg-background shadow-elevated focus-within:border-primary">
+              <div className="composer-input relative flex overflow-hidden [&_textarea]:flex-1 [&_textarea]:border-0 [&_textarea]:bg-transparent [&_textarea]:resize-none [&_textarea]:pt-2.5 [&_textarea]:px-3 [&_textarea]:pb-1 [&_textarea]:text-base [&_textarea]:min-h-18 [&_textarea]:max-h-45">
                 <textarea
+                  ref={textareaRef}
                   value={question}
                   onChange={(e) => setQuestion(e.target.value)}
                   rows={2}
-                  disabled={asking}
-                  placeholder="例如：这篇论文的核心方法是什么？"
                   aria-label="提问内容"
-                  className="min-w-0 flex-1 resize-none rounded-md border border-border bg-background px-3 py-2 text-sm text-text outline-none placeholder:text-muted focus:border-text disabled:opacity-60"
+                  placeholder="输入问题，Enter 发送，Shift+Enter 换行"
+                  className="relative z-1 bg-transparent text-text outline-none placeholder:text-muted"
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                       e.preventDefault();
@@ -572,20 +595,35 @@ export function PaperLibraryPage() {
                     }
                   }}
                 />
-                <Button
+              </div>
+              <div className="composer-actions flex min-w-0 items-center justify-between gap-2 pt-1.5 px-2 pb-2">
+                <div className="px-1 text-xs text-muted">
+                  {selectedSet.size > 0
+                    ? `参考 ${selectedSet.size} 篇已勾选文献`
+                    : "请在左侧勾选文献"}
+                </div>
+                <IconButton
                   variant="primary"
+                  aria-label="发送"
+                  title="发送"
                   disabled={asking || !question.trim() || selectedSet.size === 0}
                   onClick={() => void handleAsk()}
                 >
-                  {asking ? <Loader2 size={14} className="animate-spin" /> : <ArrowUp size={14} />}
-                  提问
-                </Button>
+                  <CornerDownLeft size={16} />
+                </IconButton>
               </div>
             </div>
           </div>
+          </div>
         </main>
       </div>
-      {detail && <CitationAside detail={detail} onClose={closeCitation} />}
+      {detail && (
+        <CitationAside
+          key={`${detail.citation.packageId}-${detail.citation.page}-${detail.citation.lineStart}`}
+          detail={detail}
+          onClose={closeCitation}
+        />
+      )}
     </PlatformFrame>
   );
 }

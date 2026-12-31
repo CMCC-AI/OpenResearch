@@ -136,3 +136,16 @@ test("retry only abstract rows from the completed run snapshot", () => {
   assert.deepEqual(abstractRetryPapers({ ...run, status: "running" }), []);
   assert.deepEqual(abstractRetryPapers(null), []);
 });
+
+test("graph scope preserves isolated and low-ranked papers, hides out-of-scope entities and keeps source indices", async () => {
+  const { scopedGraphNodes } = await import("../src/paperListView.ts");
+  const papers = Array.from({length: 12}, (_, i) => ({ kind: "paper", key: "p" + i, paperIndex: i, lowRelevance: i >= 9 }));
+  const nodes = [...papers, {kind: "topic", key: "a", count: 2}, {kind: "author", key: "b", count: 1}];
+  const edges = [{source: "p0", target: "a"}, {source: "a", target: "p9"}, {source: "p2", target: "b"}];
+  assert.equal(scopedGraphNodes(nodes, edges), nodes);
+  const selected = scopedGraphNodes(nodes, edges, new Set([11, 9, 4]));
+  assert.deepEqual(selected.map(n => n.key), ["p4", "p9", "p11", "a"]);
+  assert.equal(selected[3].count, 1);
+  assert.equal(nodes[12].count, 2);
+  assert.deepEqual(scopedGraphNodes(nodes, edges, new Set()), []);
+});

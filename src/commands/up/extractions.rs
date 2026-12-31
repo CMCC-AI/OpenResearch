@@ -563,7 +563,12 @@ async fn run_pipeline(
     let mut no_fulltext_count = 0usize;
 
     for hit in hits {
-        let document = if let Some(raw) = html.get(&hit.id) {
+        let document = if hit.source == "library" {
+            crate::local::paper_library::extraction_text(&store, hit)
+                .await
+                .map(|text| (text, None))
+                .map_err(|e| e.to_string())
+        } else if let Some(raw) = html.get(&hit.id) {
             crate::local::extraction::import_html(hit, raw).map(|text| (text, None))
         } else {
             prepare_paper_fulltext(&store, hit, refresh)
